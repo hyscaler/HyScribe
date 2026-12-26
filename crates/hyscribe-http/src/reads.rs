@@ -137,14 +137,17 @@ impl<'a> Reads<'a> {
         self.viewer = viewer;
     }
 
-    /// Whether a read met a database error, its answer then only its
-    /// type's default: what must not be written on is checked with this.
+    /// Whether a read met a database error or the request's time is up, an
+    /// answer then only its type's default: what must not be written on is
+    /// checked with this.
     pub(crate) fn met_error(&self) -> bool {
+        self.expired();
         self.error.borrow().is_some()
     }
 
-    /// The first database error a read met, if any.
+    /// The first database error a read met, or that the request's time is up.
     pub(crate) fn finish(self) -> Result<(), DbError> {
+        self.expired();
         self.error.into_inner().map_or(Ok(()), Err)
     }
 

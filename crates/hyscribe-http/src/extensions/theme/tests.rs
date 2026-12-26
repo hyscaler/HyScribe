@@ -8710,7 +8710,9 @@ async fn a_classic_theme_s_global_styles_are_cached_unless_the_hooks_are_attache
 #[tokio::test(flavor = "multi_thread")]
 async fn tags_past_the_request_s_time_fail_the_page() {
     for (limit, ends) in [(Duration::from_secs(30), true), (Duration::ZERO, false)] {
-        let site = Arc::try_unwrap(oracle_site().await).ok().unwrap();
+        let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+            .ok()
+            .unwrap();
         let site = Arc::new(site.with_time_limit(limit));
         let request = Request {
             posts: site.db.post(1).await.unwrap().into_iter().collect(),

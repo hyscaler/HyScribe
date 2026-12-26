@@ -714,6 +714,12 @@ impl Theme {
         site.and_then(|(site, _)| site.upgrade())
     }
 
+    /// Whether the page being rendered is no longer waited for.
+    pub(super) fn page_expired(&self) -> bool {
+        let page = lock(&self.0).page.clone();
+        page.is_some_and(|page| !page.request_only && Instant::now() >= page.until)
+    }
+
     /// The request's site, where one is read.
     pub(super) fn site_handle(&self) -> Result<(Arc<Site>, Handle), &'static str> {
         let site = lock(&self.0).site.clone();

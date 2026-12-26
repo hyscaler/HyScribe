@@ -309,7 +309,7 @@ impl HtmlProcessor {
     }
 
     fn step_once(&mut self, process: Process) -> Step {
-        if self.open.visited() > MAX_VISITED {
+        if self.open.visited() >= MAX_VISITED {
             return self.bail("Too many open elements.");
         }
         if process != Process::Reprocess {

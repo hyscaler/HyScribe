@@ -177,6 +177,7 @@ async fn reads_stop_with_the_request() {
         assert!(!reads.met_error());
         let asked = site.waits.load(std::sync::atomic::Ordering::Relaxed);
         reads.wait_until(Instant::now());
+        assert!(reads.met_error());
         assert!(RenderSite::post(&reads, 3).is_none());
         assert_eq!(site.waits.load(std::sync::atomic::Ordering::Relaxed), asked);
         assert!(RenderSite::out_of_time(&reads));

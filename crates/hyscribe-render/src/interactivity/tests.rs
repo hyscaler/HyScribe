@@ -158,6 +158,10 @@ fn templates_nested_too_deep_are_left_alone() {
     assert_eq!(shown(MAX_NESTED) - 1, shown(MAX_NESTED - 1));
     assert_eq!(shown(MAX_NESTED + 1), 1);
     assert_eq!(shown(2_000), 1);
+    // Items beside one another are not deeper.
+    let beside = process_directives(nested_lists(1, 2 * MAX_NESTED).as_bytes()).html;
+    let shown = String::from_utf8(beside).unwrap().matches(">x</i>").count();
+    assert_eq!(shown, 2 * MAX_NESTED + 1);
 }
 
 /// Lists inside lists stop at the budget, where they would double for each.

@@ -7,6 +7,17 @@ use crate::theme::twentytwentyfive;
 
 /// The item `comment` of type `kind` is in a list with `short_ping` as given.
 fn item(kind: &str, short_ping: bool) -> String {
+    in_list(kind, short_ping, |list, comment| {
+        list.own_item(comment, 1, false)
+    })
+}
+
+/// Runs `probe` over a comment of type `kind` and a list it is in.
+fn in_list(
+    kind: &str,
+    short_ping: bool,
+    probe: impl FnOnce(&List<'_, '_>, &Comment) -> String,
+) -> String {
     let theme = twentytwentyfive();
     let site = site(vec![]);
     let request = Request::default();
@@ -51,7 +62,20 @@ fn item(kind: &str, short_ping: bool) -> String {
         item: None,
         end: None,
     };
-    list.own_item(&comment, 1, false)
+    probe(&list, &comment)
+}
+
+/// The tags at an item's end read the depth of the comment that ends.
+#[test]
+fn the_end_of_an_item_has_its_own_depth() {
+    let class = in_list("", false, |list, comment| {
+        let _list = comment_list::open();
+        comment_list::start(comment, 3, 0);
+        assert_eq!(list.end(&mut true, comment, (1, false)), CLOSE_ITEM);
+        let class = comment_list::print(list.context, "comment_class", &[]).unwrap();
+        String::from_utf8(class).unwrap()
+    });
+    assert!(class.contains(" depth-2\""), "{class}");
 }
 
 /// `wp_list_comments( array( 'short_ping' => true ) )` prints a pingback or

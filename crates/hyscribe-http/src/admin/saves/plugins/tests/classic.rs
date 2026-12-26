@@ -174,8 +174,14 @@ async fn checked(chosen: impl Fn(&str) -> bool) -> usize {
         } else {
             DESKTOP
         };
+        let from = if case.contains("from-dashboard") {
+            "http://127.0.0.1:8081/hs-admin/index"
+        } else {
+            ""
+        };
         let request = axum::http::Request::builder()
             .method(*method)
+            .header(header::REFERER, from)
             .uri(format!("/hs-admin/{target}"))
             .header(header::HOST, "127.0.0.1:8081")
             .header(header::USER_AGENT, agent)
@@ -221,8 +227,10 @@ async fn checked(chosen: impl Fn(&str) -> bool) -> usize {
         if shown {
             let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
             let php = nonced(&site, &cookies, &php).await;
-            let ours = kept(&ours, case.starts_with("page-"));
-            let php = timed(&hyscribe_testkit::hs_admin_page(&php), &ours);
+            let settled = hyscribe_testkit::settled_page;
+            let ours = settled(&kept(&ours, case.starts_with("page-")));
+            let php = settled(&hyscribe_testkit::hs_admin_page(&php));
+            let php = timed(&php, &ours);
             note("page", &php, &ours);
         }
         if case.starts_with("save-") {
@@ -254,10 +262,10 @@ async fn checked(chosen: impl Fn(&str) -> bool) -> usize {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_screens_are_php_s() {
-    assert_eq!(checked(|case| !case.starts_with("save-")).await, 66);
+    assert_eq!(checked(|case| !case.starts_with("save-")).await, 77);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_form_saves_as_php_s() {
-    assert_eq!(checked(|case| case.starts_with("save-")).await, 141);
+    assert_eq!(checked(|case| case.starts_with("save-")).await, 153);
 }

@@ -96,6 +96,7 @@ while IFS=$'\t' read -r -u 3 case role options setup method target body; do
   [ "$method" = POST ] && sent=(--data-raw "$body")
   agent=$desktop
   [[ "$case" != *mobile* ]] || agent=$phone
+  [[ "$case" != *from-dashboard* ]] || sent+=(-e http://127.0.0.1:8081/wp-admin/index.php)
   : > "$TMP/page"
   status=$(curl -s -g -A "$agent" -o "$TMP/page" -D "$TMP/head" -w '%{http_code}' --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" \
     -b "hyscribe_role=$role; wp-saving-post=1001-check" ${sent[@]+"${sent[@]}"} "http://127.0.0.1:8081/wp-admin/$target")

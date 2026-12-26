@@ -507,9 +507,9 @@ pub(super) async fn heartbeat_autosave(
     write: &mut Write<'_>,
     (asked, site): (&Asked<'_>, &dyn Acting),
     sent: &Value,
-) -> Result<(bool, String), Error> {
+) -> Result<(bool, String), Stop<Ajax>> {
     let Value::Array(entries) = sent else {
-        return Err(Error::Unported("an autosave that is not an array"));
+        return Err(Error::Unported("an autosave that is not an array").into());
     };
     let mut data = Data(entries.clone());
     let id = id_of(data.get("post_id"));
@@ -537,22 +537,21 @@ pub(super) async fn heartbeat_autosave(
         let ids = Value::Array(ids.collect());
         data.set("post_category", ids);
     }
-    let refused = if own_draft(write, asked, (&post, id)).await? {
+    if own_draft(write, asked, (&post, id)).await? {
         data.close();
         let edit = Edit {
             data,
             autosave: true,
         };
-        edit_post(write, (asked, site), (&post, id), edit).await?
+        if let Some(message) = edit_post(write, (asked, site), (&post, id), edit).await? {
+            return Err(Stop::Died(Ajax::Text(message.into())));
+        }
     } else {
         match autosaved(write, (asked, site), (&caps, &post, id), data).await? {
-            Err(message) => Some(message),
-            Ok(Some(_)) => None,
-            Ok(None) => Some("Error while saving."),
+            Err(message) => return Ok((false, message.into())),
+            Ok(None) => return Ok((false, "Error while saving.".into())),
+            Ok(Some(_)) => {}
         }
-    };
-    if let Some(message) = refused {
-        return Ok((false, message.into()));
     }
     let zone = wp_timezone(write).await?;
     let time = hyscribe_render::date::format_unix("g:i:s a", asked.now, zone);

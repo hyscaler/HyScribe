@@ -1211,7 +1211,7 @@ async fn widgets_access_is_set_on_the_classic_screen_only() {
         };
         let get = hyscribe_phpser::parse_str(b"widgets-access=on");
         let browser = Browser {
-            user_agent: "",
+            user_agent: b"",
             mobile_hint: None,
             isolated: false,
         };

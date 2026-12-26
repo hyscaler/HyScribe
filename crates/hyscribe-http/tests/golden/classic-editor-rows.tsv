@@ -4460,6 +4460,570 @@ save-autosave-same-again	comment|1002|1001|0|Held.
 save-autosave-same-again	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
 save-autosave-same-again	option|cron|00
 save-autosave-same-again	option|sticky_posts|a:0:{}
+save-draft-date-invalid	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
+save-draft-date-invalid	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-draft-date-invalid	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-draft-date-invalid	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-draft-date-invalid	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-draft-date-invalid	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-draft-date-invalid	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-draft-date-invalid	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-draft-date-invalid	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-draft-date-invalid	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-draft-date-invalid	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-draft-date-invalid	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-draft-date-invalid	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-draft-date-invalid	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-draft-date-invalid	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-draft-date-invalid	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-draft-date-invalid	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-draft-date-invalid	meta|1001|1001|_thumbnail_id|1010
+save-draft-date-invalid	meta|1002|1001|size|L
+save-draft-date-invalid	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-draft-date-invalid	meta|1004|1001|_hidden|x
+save-draft-date-invalid	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-draft-date-invalid	meta|1006|1001|_edit_last|2
+save-draft-date-invalid	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-draft-date-invalid	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-draft-date-invalid	meta|1009|1009|_wp_trash_meta_status|publish
+save-draft-date-invalid	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-draft-date-invalid	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-draft-date-invalid	term|1001|News|category|0
+save-draft-date-invalid	term|1001|Local|category|0
+save-draft-date-invalid	term|1001|Tall|post_tag|0
+save-draft-date-invalid	term|1001|Blue &amp; green|post_tag|0
+save-draft-date-invalid	term|1011|Shirts|ext_product_cat|0
+save-draft-date-invalid	term|1011|Summer|ext_product_tag|0
+save-draft-date-invalid	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-draft-date-invalid	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-draft-date-invalid	taxonomy|972|News|news|category|0|1
+save-draft-date-invalid	taxonomy|973|Local|local|category|972|1
+save-draft-date-invalid	taxonomy|974|Tall|tall|post_tag|0|1
+save-draft-date-invalid	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-draft-date-invalid	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-draft-date-invalid	comment|1001|1001|1|A fine record.
+save-draft-date-invalid	comment|1002|1001|0|Held.
+save-draft-date-invalid	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-draft-date-invalid	option|cron|00
+save-draft-date-invalid	option|sticky_posts|a:0:{}
+save-auto-draft-untitled	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
+save-auto-draft-untitled	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-auto-draft-untitled	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-auto-draft-untitled	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-auto-draft-untitled	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-auto-draft-untitled	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-auto-draft-untitled	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-auto-draft-untitled	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-auto-draft-untitled	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-auto-draft-untitled	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-auto-draft-untitled	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-auto-draft-untitled	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-auto-draft-untitled	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-auto-draft-untitled	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-auto-draft-untitled	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-auto-draft-untitled	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-auto-draft-untitled	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-auto-draft-untitled	meta|1001|1001|_thumbnail_id|1010
+save-auto-draft-untitled	meta|1002|1001|size|L
+save-auto-draft-untitled	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-auto-draft-untitled	meta|1004|1001|_hidden|x
+save-auto-draft-untitled	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-auto-draft-untitled	meta|1006|1001|_edit_last|2
+save-auto-draft-untitled	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-auto-draft-untitled	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-auto-draft-untitled	meta|1009|1009|_wp_trash_meta_status|publish
+save-auto-draft-untitled	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-auto-draft-untitled	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-auto-draft-untitled	meta|1012|1017|_edit_last|1
+save-auto-draft-untitled	meta|1013|1017|_edit_lock|time:1
+save-auto-draft-untitled	term|1001|News|category|0
+save-auto-draft-untitled	term|1001|Local|category|0
+save-auto-draft-untitled	term|1001|Tall|post_tag|0
+save-auto-draft-untitled	term|1001|Blue &amp; green|post_tag|0
+save-auto-draft-untitled	term|1011|Shirts|ext_product_cat|0
+save-auto-draft-untitled	term|1011|Summer|ext_product_tag|0
+save-auto-draft-untitled	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-auto-draft-untitled	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-auto-draft-untitled	taxonomy|972|News|news|category|0|1
+save-auto-draft-untitled	taxonomy|973|Local|local|category|972|1
+save-auto-draft-untitled	taxonomy|974|Tall|tall|post_tag|0|1
+save-auto-draft-untitled	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-auto-draft-untitled	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-auto-draft-untitled	comment|1001|1001|1|A fine record.
+save-auto-draft-untitled	comment|1002|1001|0|Held.
+save-auto-draft-untitled	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-auto-draft-untitled	option|cron|00
+save-auto-draft-untitled	option|sticky_posts|a:0:{}
+save-saveasdraft	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|draft|open|closed||first-record||http://example.com/pinged|now|now|1002|http://default-install.test/?post_type=ext_record&#38;p=1001|4|ext_record||1
+save-saveasdraft	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-saveasdraft	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-saveasdraft	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-saveasdraft	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-saveasdraft	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-saveasdraft	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-saveasdraft	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-saveasdraft	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-saveasdraft	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-saveasdraft	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-saveasdraft	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-saveasdraft	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-saveasdraft	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-saveasdraft	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-saveasdraft	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-saveasdraft	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-saveasdraft	meta|1001|1001|_thumbnail_id|1010
+save-saveasdraft	meta|1002|1001|size|L
+save-saveasdraft	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-saveasdraft	meta|1004|1001|_hidden|x
+save-saveasdraft	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-saveasdraft	meta|1006|1001|_edit_last|1
+save-saveasdraft	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-saveasdraft	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-saveasdraft	meta|1009|1009|_wp_trash_meta_status|publish
+save-saveasdraft	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-saveasdraft	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-saveasdraft	meta|1012|1001|_edit_lock|time:1
+save-saveasdraft	term|1001|News|category|0
+save-saveasdraft	term|1001|Local|category|0
+save-saveasdraft	term|1001|Tall|post_tag|0
+save-saveasdraft	term|1001|Blue &amp; green|post_tag|0
+save-saveasdraft	term|1011|Shirts|ext_product_cat|0
+save-saveasdraft	term|1011|Summer|ext_product_tag|0
+save-saveasdraft	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-saveasdraft	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-saveasdraft	taxonomy|972|News|news|category|0|0
+save-saveasdraft	taxonomy|973|Local|local|category|972|0
+save-saveasdraft	taxonomy|974|Tall|tall|post_tag|0|0
+save-saveasdraft	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|0
+save-saveasdraft	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-saveasdraft	comment|1001|1001|1|A fine record.
+save-saveasdraft	comment|1002|1001|0|Held.
+save-saveasdraft	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-saveasdraft	option|cron|00
+save-saveasdraft	option|sticky_posts|a:0:{}
+save-saveasprivate	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|private|open|closed||first-record||http://example.com/pinged|now|now|1002|http://default-install.test/?post_type=ext_record&#38;p=1001|4|ext_record||1
+save-saveasprivate	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-saveasprivate	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-saveasprivate	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-saveasprivate	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-saveasprivate	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-saveasprivate	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-saveasprivate	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-saveasprivate	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-saveasprivate	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-saveasprivate	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-saveasprivate	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-saveasprivate	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-saveasprivate	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-saveasprivate	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-saveasprivate	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-saveasprivate	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-saveasprivate	meta|1001|1001|_thumbnail_id|1010
+save-saveasprivate	meta|1002|1001|size|L
+save-saveasprivate	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-saveasprivate	meta|1004|1001|_hidden|x
+save-saveasprivate	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-saveasprivate	meta|1006|1001|_edit_last|1
+save-saveasprivate	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-saveasprivate	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-saveasprivate	meta|1009|1009|_wp_trash_meta_status|publish
+save-saveasprivate	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-saveasprivate	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-saveasprivate	meta|1012|1001|_edit_lock|time:1
+save-saveasprivate	term|1001|News|category|0
+save-saveasprivate	term|1001|Local|category|0
+save-saveasprivate	term|1001|Tall|post_tag|0
+save-saveasprivate	term|1001|Blue &amp; green|post_tag|0
+save-saveasprivate	term|1011|Shirts|ext_product_cat|0
+save-saveasprivate	term|1011|Summer|ext_product_tag|0
+save-saveasprivate	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-saveasprivate	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-saveasprivate	taxonomy|972|News|news|category|0|0
+save-saveasprivate	taxonomy|973|Local|local|category|972|0
+save-saveasprivate	taxonomy|974|Tall|tall|post_tag|0|0
+save-saveasprivate	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|0
+save-saveasprivate	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-saveasprivate	comment|1001|1001|1|A fine record.
+save-saveasprivate	comment|1002|1001|0|Held.
+save-saveasprivate	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-saveasprivate	option|cron|00
+save-saveasprivate	option|sticky_posts|a:0:{}
+save-pending-button	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|pending|open|closed||first-record||http://example.com/pinged|now|now|1002|http://default-install.test/?post_type=ext_record&#38;p=1001|4|ext_record||1
+save-pending-button	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-pending-button	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-pending-button	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-pending-button	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-pending-button	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-pending-button	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-pending-button	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-pending-button	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-pending-button	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-pending-button	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-pending-button	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-pending-button	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-pending-button	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-pending-button	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-pending-button	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-pending-button	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-pending-button	meta|1001|1001|_thumbnail_id|1010
+save-pending-button	meta|1002|1001|size|L
+save-pending-button	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-pending-button	meta|1004|1001|_hidden|x
+save-pending-button	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-pending-button	meta|1006|1001|_edit_last|1
+save-pending-button	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-pending-button	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-pending-button	meta|1009|1009|_wp_trash_meta_status|publish
+save-pending-button	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-pending-button	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-pending-button	meta|1012|1001|_edit_lock|time:1
+save-pending-button	term|1001|News|category|0
+save-pending-button	term|1001|Local|category|0
+save-pending-button	term|1001|Tall|post_tag|0
+save-pending-button	term|1001|Blue &amp; green|post_tag|0
+save-pending-button	term|1011|Shirts|ext_product_cat|0
+save-pending-button	term|1011|Summer|ext_product_tag|0
+save-pending-button	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-pending-button	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-pending-button	taxonomy|972|News|news|category|0|0
+save-pending-button	taxonomy|973|Local|local|category|972|0
+save-pending-button	taxonomy|974|Tall|tall|post_tag|0|0
+save-pending-button	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|0
+save-pending-button	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-pending-button	comment|1001|1001|1|A fine record.
+save-pending-button	comment|1002|1001|0|Held.
+save-pending-button	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-pending-button	option|cron|00
+save-pending-button	option|sticky_posts|a:0:{}
+save-advanced	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|draft|open|closed||first-record||http://example.com/pinged|now|now|1002|http://default-install.test/?post_type=ext_record&#38;p=1001|4|ext_record||1
+save-advanced	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-advanced	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-advanced	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-advanced	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-advanced	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-advanced	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-advanced	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-advanced	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-advanced	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-advanced	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-advanced	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-advanced	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-advanced	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-advanced	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-advanced	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-advanced	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-advanced	meta|1001|1001|_thumbnail_id|1010
+save-advanced	meta|1002|1001|size|L
+save-advanced	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-advanced	meta|1004|1001|_hidden|x
+save-advanced	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-advanced	meta|1006|1001|_edit_last|1
+save-advanced	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-advanced	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-advanced	meta|1009|1009|_wp_trash_meta_status|publish
+save-advanced	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-advanced	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-advanced	meta|1012|1001|_edit_lock|time:1
+save-advanced	term|1001|News|category|0
+save-advanced	term|1001|Local|category|0
+save-advanced	term|1001|Tall|post_tag|0
+save-advanced	term|1001|Blue &amp; green|post_tag|0
+save-advanced	term|1011|Shirts|ext_product_cat|0
+save-advanced	term|1011|Summer|ext_product_tag|0
+save-advanced	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-advanced	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-advanced	taxonomy|972|News|news|category|0|0
+save-advanced	taxonomy|973|Local|local|category|972|0
+save-advanced	taxonomy|974|Tall|tall|post_tag|0|0
+save-advanced	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|0
+save-advanced	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-advanced	comment|1001|1001|1|A fine record.
+save-advanced	comment|1002|1001|0|Held.
+save-advanced	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-advanced	option|cron|00
+save-advanced	option|sticky_posts|a:0:{}
+save-lease-no-publish	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
+save-lease-no-publish	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-lease-no-publish	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-lease-no-publish	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-lease-no-publish	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-lease-no-publish	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-lease-no-publish	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-lease-no-publish	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-lease-no-publish	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-lease-no-publish	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-lease-no-publish	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-lease-no-publish	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor 3||publish|closed|closed||floor-3|||now|now|0|http://default-install.test/?post_type=ext_lease&#38;p=1012|1|ext_lease||0
+save-lease-no-publish	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-lease-no-publish	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-lease-no-publish	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-lease-no-publish	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-lease-no-publish	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-lease-no-publish	meta|1001|1001|_thumbnail_id|1010
+save-lease-no-publish	meta|1002|1001|size|L
+save-lease-no-publish	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-lease-no-publish	meta|1004|1001|_hidden|x
+save-lease-no-publish	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-lease-no-publish	meta|1006|1001|_edit_last|2
+save-lease-no-publish	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-lease-no-publish	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-lease-no-publish	meta|1009|1009|_wp_trash_meta_status|publish
+save-lease-no-publish	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-lease-no-publish	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-lease-no-publish	meta|1012|1012|_edit_last|1
+save-lease-no-publish	meta|1013|1012|_edit_lock|time:1
+save-lease-no-publish	term|1001|News|category|0
+save-lease-no-publish	term|1001|Local|category|0
+save-lease-no-publish	term|1001|Tall|post_tag|0
+save-lease-no-publish	term|1001|Blue &amp; green|post_tag|0
+save-lease-no-publish	term|1011|Shirts|ext_product_cat|0
+save-lease-no-publish	term|1011|Summer|ext_product_tag|0
+save-lease-no-publish	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-lease-no-publish	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-lease-no-publish	taxonomy|972|News|news|category|0|1
+save-lease-no-publish	taxonomy|973|Local|local|category|972|1
+save-lease-no-publish	taxonomy|974|Tall|tall|post_tag|0|1
+save-lease-no-publish	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-lease-no-publish	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-lease-no-publish	comment|1001|1001|1|A fine record.
+save-lease-no-publish	comment|1002|1001|0|Held.
+save-lease-no-publish	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-lease-no-publish	option|cron|00
+save-lease-no-publish	option|sticky_posts|a:0:{}
+save-autosave-draft-parent	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
+save-autosave-draft-parent	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-autosave-draft-parent	post|1003|1|now|0000-00-00 00:00:00|More.|Typed <b>||draft|closed|closed|||||now|now|1002|http://default-install.test/?post_type=ext_record&#38;p=1003|0|ext_record||0
+save-autosave-draft-parent	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-autosave-draft-parent	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-autosave-draft-parent	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-autosave-draft-parent	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-autosave-draft-parent	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-autosave-draft-parent	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-autosave-draft-parent	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-autosave-draft-parent	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-autosave-draft-parent	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-autosave-draft-parent	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-autosave-draft-parent	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-autosave-draft-parent	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-autosave-draft-parent	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-autosave-draft-parent	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-autosave-draft-parent	meta|1001|1001|_thumbnail_id|1010
+save-autosave-draft-parent	meta|1002|1001|size|L
+save-autosave-draft-parent	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-autosave-draft-parent	meta|1004|1001|_hidden|x
+save-autosave-draft-parent	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-autosave-draft-parent	meta|1006|1001|_edit_last|2
+save-autosave-draft-parent	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-autosave-draft-parent	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-autosave-draft-parent	meta|1009|1009|_wp_trash_meta_status|publish
+save-autosave-draft-parent	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-autosave-draft-parent	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-autosave-draft-parent	meta|1012|1003|_edit_lock|time:1
+save-autosave-draft-parent	meta|1013|1003|_edit_last|1
+save-autosave-draft-parent	term|1001|News|category|0
+save-autosave-draft-parent	term|1001|Local|category|0
+save-autosave-draft-parent	term|1001|Tall|post_tag|0
+save-autosave-draft-parent	term|1001|Blue &amp; green|post_tag|0
+save-autosave-draft-parent	term|1011|Shirts|ext_product_cat|0
+save-autosave-draft-parent	term|1011|Summer|ext_product_tag|0
+save-autosave-draft-parent	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-autosave-draft-parent	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-autosave-draft-parent	taxonomy|972|News|news|category|0|1
+save-autosave-draft-parent	taxonomy|973|Local|local|category|972|1
+save-autosave-draft-parent	taxonomy|974|Tall|tall|post_tag|0|1
+save-autosave-draft-parent	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-autosave-draft-parent	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-autosave-draft-parent	comment|1001|1001|1|A fine record.
+save-autosave-draft-parent	comment|1002|1001|0|Held.
+save-autosave-draft-parent	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-autosave-draft-parent	option|cron|00
+save-autosave-draft-parent	option|sticky_posts|a:0:{}
+save-autosave-draft-date-invalid	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
+save-autosave-draft-date-invalid	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-autosave-draft-date-invalid	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-autosave-draft-date-invalid	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-autosave-draft-date-invalid	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-autosave-draft-date-invalid	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-autosave-draft-date-invalid	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-autosave-draft-date-invalid	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-autosave-draft-date-invalid	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-autosave-draft-date-invalid	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-autosave-draft-date-invalid	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-autosave-draft-date-invalid	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-autosave-draft-date-invalid	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-autosave-draft-date-invalid	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-autosave-draft-date-invalid	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-autosave-draft-date-invalid	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-autosave-draft-date-invalid	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-autosave-draft-date-invalid	meta|1001|1001|_thumbnail_id|1010
+save-autosave-draft-date-invalid	meta|1002|1001|size|L
+save-autosave-draft-date-invalid	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-autosave-draft-date-invalid	meta|1004|1001|_hidden|x
+save-autosave-draft-date-invalid	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-autosave-draft-date-invalid	meta|1006|1001|_edit_last|2
+save-autosave-draft-date-invalid	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-autosave-draft-date-invalid	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-autosave-draft-date-invalid	meta|1009|1009|_wp_trash_meta_status|publish
+save-autosave-draft-date-invalid	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-autosave-draft-date-invalid	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-autosave-draft-date-invalid	term|1001|News|category|0
+save-autosave-draft-date-invalid	term|1001|Local|category|0
+save-autosave-draft-date-invalid	term|1001|Tall|post_tag|0
+save-autosave-draft-date-invalid	term|1001|Blue &amp; green|post_tag|0
+save-autosave-draft-date-invalid	term|1011|Shirts|ext_product_cat|0
+save-autosave-draft-date-invalid	term|1011|Summer|ext_product_tag|0
+save-autosave-draft-date-invalid	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-autosave-draft-date-invalid	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-autosave-draft-date-invalid	taxonomy|972|News|news|category|0|1
+save-autosave-draft-date-invalid	taxonomy|973|Local|local|category|972|1
+save-autosave-draft-date-invalid	taxonomy|974|Tall|tall|post_tag|0|1
+save-autosave-draft-date-invalid	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-autosave-draft-date-invalid	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-autosave-draft-date-invalid	comment|1001|1001|1|A fine record.
+save-autosave-draft-date-invalid	comment|1002|1001|0|Held.
+save-autosave-draft-date-invalid	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-autosave-draft-date-invalid	option|cron|00
+save-autosave-draft-date-invalid	option|sticky_posts|a:0:{}
+save-autosave-date-invalid	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
+save-autosave-date-invalid	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-autosave-date-invalid	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-autosave-date-invalid	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-autosave-date-invalid	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-autosave-date-invalid	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-autosave-date-invalid	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-autosave-date-invalid	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-autosave-date-invalid	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-autosave-date-invalid	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-autosave-date-invalid	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-autosave-date-invalid	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-autosave-date-invalid	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-autosave-date-invalid	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-autosave-date-invalid	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-autosave-date-invalid	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-autosave-date-invalid	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-autosave-date-invalid	meta|1001|1001|_thumbnail_id|1010
+save-autosave-date-invalid	meta|1002|1001|size|L
+save-autosave-date-invalid	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-autosave-date-invalid	meta|1004|1001|_hidden|x
+save-autosave-date-invalid	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-autosave-date-invalid	meta|1006|1001|_edit_last|2
+save-autosave-date-invalid	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-autosave-date-invalid	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-autosave-date-invalid	meta|1009|1009|_wp_trash_meta_status|publish
+save-autosave-date-invalid	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-autosave-date-invalid	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-autosave-date-invalid	term|1001|News|category|0
+save-autosave-date-invalid	term|1001|Local|category|0
+save-autosave-date-invalid	term|1001|Tall|post_tag|0
+save-autosave-date-invalid	term|1001|Blue &amp; green|post_tag|0
+save-autosave-date-invalid	term|1011|Shirts|ext_product_cat|0
+save-autosave-date-invalid	term|1011|Summer|ext_product_tag|0
+save-autosave-date-invalid	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-autosave-date-invalid	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-autosave-date-invalid	taxonomy|972|News|news|category|0|1
+save-autosave-date-invalid	taxonomy|973|Local|local|category|972|1
+save-autosave-date-invalid	taxonomy|974|Tall|tall|post_tag|0|1
+save-autosave-date-invalid	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-autosave-date-invalid	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-autosave-date-invalid	comment|1001|1001|1|A fine record.
+save-autosave-date-invalid	comment|1002|1001|0|Held.
+save-autosave-date-invalid	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-autosave-date-invalid	option|cron|00
+save-autosave-date-invalid	option|sticky_posts|a:0:{}
+save-autosave-again	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
+save-autosave-again	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-autosave-again	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-autosave-again	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-autosave-again	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-autosave-again	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-autosave-again	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-autosave-again	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-autosave-again	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-autosave-again	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-autosave-again	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-autosave-again	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-autosave-again	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-autosave-again	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-autosave-again	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-autosave-again	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-autosave-again	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-autosave-again	post|1018|1|now|now|Newer still.|Parent record||inherit|closed|closed||1002-autosave-v1|||now|now|1002|http://default-install.test/?p=1018|0|revision||0
+save-autosave-again	meta|1001|1001|_thumbnail_id|1010
+save-autosave-again	meta|1002|1001|size|L
+save-autosave-again	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-autosave-again	meta|1004|1001|_hidden|x
+save-autosave-again	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-autosave-again	meta|1006|1001|_edit_last|2
+save-autosave-again	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-autosave-again	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-autosave-again	meta|1009|1009|_wp_trash_meta_status|publish
+save-autosave-again	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-autosave-again	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-autosave-again	term|1001|News|category|0
+save-autosave-again	term|1001|Local|category|0
+save-autosave-again	term|1001|Tall|post_tag|0
+save-autosave-again	term|1001|Blue &amp; green|post_tag|0
+save-autosave-again	term|1011|Shirts|ext_product_cat|0
+save-autosave-again	term|1011|Summer|ext_product_tag|0
+save-autosave-again	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-autosave-again	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-autosave-again	taxonomy|972|News|news|category|0|1
+save-autosave-again	taxonomy|973|Local|local|category|972|1
+save-autosave-again	taxonomy|974|Tall|tall|post_tag|0|1
+save-autosave-again	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-autosave-again	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-autosave-again	comment|1001|1001|1|A fine record.
+save-autosave-again	comment|1002|1001|0|Held.
+save-autosave-again	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-autosave-again	option|cron|00
+save-autosave-again	option|sticky_posts|a:0:{}
+save-autosave-other-draft	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
+save-autosave-other-draft	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-autosave-other-draft	post|1003|3|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-autosave-other-draft	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-autosave-other-draft	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-autosave-other-draft	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-autosave-other-draft	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-autosave-other-draft	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-autosave-other-draft	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-autosave-other-draft	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-autosave-other-draft	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-autosave-other-draft	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-autosave-other-draft	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-autosave-other-draft	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-autosave-other-draft	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-autosave-other-draft	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-autosave-other-draft	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-autosave-other-draft	post|1018|1|now|now|More.|Theirs||inherit|closed|closed||1003-autosave-v1|||now|now|1003|http://127.0.0.1:8081/?p=1018|0|revision||0
+save-autosave-other-draft	meta|1001|1001|_thumbnail_id|1010
+save-autosave-other-draft	meta|1002|1001|size|L
+save-autosave-other-draft	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-autosave-other-draft	meta|1004|1001|_hidden|x
+save-autosave-other-draft	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-autosave-other-draft	meta|1006|1001|_edit_last|2
+save-autosave-other-draft	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-autosave-other-draft	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-autosave-other-draft	meta|1009|1009|_wp_trash_meta_status|publish
+save-autosave-other-draft	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-autosave-other-draft	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-autosave-other-draft	term|1001|News|category|0
+save-autosave-other-draft	term|1001|Local|category|0
+save-autosave-other-draft	term|1001|Tall|post_tag|0
+save-autosave-other-draft	term|1001|Blue &amp; green|post_tag|0
+save-autosave-other-draft	term|1011|Shirts|ext_product_cat|0
+save-autosave-other-draft	term|1011|Summer|ext_product_tag|0
+save-autosave-other-draft	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-autosave-other-draft	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-autosave-other-draft	taxonomy|972|News|news|category|0|1
+save-autosave-other-draft	taxonomy|973|Local|local|category|972|1
+save-autosave-other-draft	taxonomy|974|Tall|tall|post_tag|0|1
+save-autosave-other-draft	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-autosave-other-draft	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-autosave-other-draft	comment|1001|1001|1|A fine record.
+save-autosave-other-draft	comment|1002|1001|0|Held.
+save-autosave-other-draft	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-autosave-other-draft	option|cron|00
+save-autosave-other-draft	option|sticky_posts|a:0:{}
 save-permalink	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
 save-permalink	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
 save-permalink	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
@@ -6354,6 +6918,146 @@ save-get-comments-bad-nonce	comment|1002|1001|0|Held.
 save-get-comments-bad-nonce	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
 save-get-comments-bad-nonce	option|cron|00
 save-get-comments-bad-nonce	option|sticky_posts|a:0:{}
+save-comment-reply	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||2
+save-comment-reply	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-comment-reply	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-comment-reply	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-comment-reply	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-comment-reply	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-comment-reply	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-comment-reply	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-comment-reply	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-comment-reply	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-comment-reply	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-comment-reply	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-comment-reply	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-comment-reply	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-comment-reply	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-comment-reply	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-comment-reply	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-comment-reply	meta|1001|1001|_thumbnail_id|1010
+save-comment-reply	meta|1002|1001|size|L
+save-comment-reply	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-comment-reply	meta|1004|1001|_hidden|x
+save-comment-reply	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-comment-reply	meta|1006|1001|_edit_last|2
+save-comment-reply	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-comment-reply	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-comment-reply	meta|1009|1009|_wp_trash_meta_status|publish
+save-comment-reply	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-comment-reply	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-comment-reply	term|1001|News|category|0
+save-comment-reply	term|1001|Local|category|0
+save-comment-reply	term|1001|Tall|post_tag|0
+save-comment-reply	term|1001|Blue &amp; green|post_tag|0
+save-comment-reply	term|1011|Shirts|ext_product_cat|0
+save-comment-reply	term|1011|Summer|ext_product_tag|0
+save-comment-reply	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-comment-reply	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-comment-reply	taxonomy|972|News|news|category|0|1
+save-comment-reply	taxonomy|973|Local|local|category|972|1
+save-comment-reply	taxonomy|974|Tall|tall|post_tag|0|1
+save-comment-reply	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-comment-reply	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-comment-reply	comment|1001|1001|1|A fine record.
+save-comment-reply	comment|1002|1001|0|Held.
+save-comment-reply	comment|1003|1001|1|Thank you.
+save-comment-reply	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-comment-reply	option|cron|00
+save-comment-reply	option|sticky_posts|a:0:{}
+save-comment-edit	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
+save-comment-edit	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-comment-edit	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-comment-edit	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-comment-edit	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-comment-edit	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-comment-edit	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-comment-edit	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-comment-edit	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-comment-edit	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-comment-edit	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-comment-edit	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-comment-edit	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-comment-edit	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-comment-edit	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-comment-edit	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-comment-edit	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-comment-edit	meta|1001|1001|_thumbnail_id|1010
+save-comment-edit	meta|1002|1001|size|L
+save-comment-edit	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-comment-edit	meta|1004|1001|_hidden|x
+save-comment-edit	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-comment-edit	meta|1006|1001|_edit_last|2
+save-comment-edit	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-comment-edit	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-comment-edit	meta|1009|1009|_wp_trash_meta_status|publish
+save-comment-edit	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-comment-edit	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-comment-edit	term|1001|News|category|0
+save-comment-edit	term|1001|Local|category|0
+save-comment-edit	term|1001|Tall|post_tag|0
+save-comment-edit	term|1001|Blue &amp; green|post_tag|0
+save-comment-edit	term|1011|Shirts|ext_product_cat|0
+save-comment-edit	term|1011|Summer|ext_product_tag|0
+save-comment-edit	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-comment-edit	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-comment-edit	taxonomy|972|News|news|category|0|1
+save-comment-edit	taxonomy|973|Local|local|category|972|1
+save-comment-edit	taxonomy|974|Tall|tall|post_tag|0|1
+save-comment-edit	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-comment-edit	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-comment-edit	comment|1001|1001|1|A very fine record.
+save-comment-edit	comment|1002|1001|0|Held.
+save-comment-edit	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-comment-edit	option|cron|00
+save-comment-edit	option|sticky_posts|a:0:{}
+save-comment-reply-author	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||2
+save-comment-reply-author	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-comment-reply-author	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-comment-reply-author	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-comment-reply-author	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-comment-reply-author	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-comment-reply-author	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-comment-reply-author	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-comment-reply-author	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-comment-reply-author	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-comment-reply-author	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-comment-reply-author	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-comment-reply-author	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-comment-reply-author	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-comment-reply-author	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-comment-reply-author	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-comment-reply-author	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-comment-reply-author	meta|1001|1001|_thumbnail_id|1010
+save-comment-reply-author	meta|1002|1001|size|L
+save-comment-reply-author	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-comment-reply-author	meta|1004|1001|_hidden|x
+save-comment-reply-author	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-comment-reply-author	meta|1006|1001|_edit_last|2
+save-comment-reply-author	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-comment-reply-author	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-comment-reply-author	meta|1009|1009|_wp_trash_meta_status|publish
+save-comment-reply-author	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-comment-reply-author	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-comment-reply-author	term|1001|News|category|0
+save-comment-reply-author	term|1001|Local|category|0
+save-comment-reply-author	term|1001|Tall|post_tag|0
+save-comment-reply-author	term|1001|Blue &amp; green|post_tag|0
+save-comment-reply-author	term|1011|Shirts|ext_product_cat|0
+save-comment-reply-author	term|1011|Summer|ext_product_tag|0
+save-comment-reply-author	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-comment-reply-author	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-comment-reply-author	taxonomy|972|News|news|category|0|1
+save-comment-reply-author	taxonomy|973|Local|local|category|972|1
+save-comment-reply-author	taxonomy|974|Tall|tall|post_tag|0|1
+save-comment-reply-author	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-comment-reply-author	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-comment-reply-author	comment|1001|1001|1|A fine record.
+save-comment-reply-author	comment|1002|1001|0|Held.
+save-comment-reply-author	comment|1003|1001|1|Thank you.
+save-comment-reply-author	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-comment-reply-author	option|cron|00
+save-comment-reply-author	option|sticky_posts|a:0:{}
 save-links	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|2026-11-03 11:12:13|2026-11-03 11:12:13|1002|http://default-install.test/?post_type=ext_record&#038;p=1001|4|ext_record||1
 save-links	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
 save-links	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0

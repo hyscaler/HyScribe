@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use hyscribe_config::Constants;
+use hyscribe_testkit::fixture_database;
+
 use super::*;
+use crate::admin::saves::posts::tests::own_posts;
+use crate::admin::saves::tests::unread::Unread;
+use crate::admin::saves::tests::{SITE, acted, asked, fields, settled, turn, types, writer};
+use crate::admin::saves::{ajax_handler, handler};
 
 const HOME: &str = "http://site.test";
 
@@ -92,4 +99,287 @@ fn other_fields_than_the_form_s_are_refused() {
         assert!(!sent(name, Value::Array(Vec::new())), "{name}");
     }
     assert!(sent("meta", Value::Array(Vec::new())));
+}
+
+/// The time of the actions, after every date of the fixture.
+const NOW: i64 = 1_800_000_000;
+
+/// The form of the ticket `id`, `more` over its fields.
+fn form(id: u64, more: &str) -> String {
+    format!(
+        "action=editpost&originalaction=editpost&post_type=ext_ticket&post_ID={id}&post_title=Kept&content=Its+text&excerpt=&post_author=1&comment_status=open&{more}"
+    )
+}
+
+/// The classic editor's actions save nothing where one of their statements
+/// fails, and answer as PHP does what each request asks for.
+#[tokio::test]
+async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
+    let _turn = turn().await;
+    let writer = &writer().await;
+    let fixture = fixture_database();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&fixture.host)
+        .port(fixture.port)
+        .database(&fixture.name)
+        .username(&fixture.user)
+        .password(fixture.password.expose());
+    let mut conn = <hyscribe_db::Connection as sqlx::Connection>::connect_with(&options)
+        .await
+        .unwrap();
+    let mut outer = sqlx::Connection::begin(&mut conn).await.unwrap();
+    let conn = sqlx::Acquire::acquire(&mut outer).await.unwrap();
+    let tickets = [
+        (8961, "ext_ticket", "publish"),
+        (8962, "ext_ticket", "draft"),
+        (8963, "ext_ticket", "auto-draft"),
+        (8964, "ext_closed", "publish"),
+    ];
+    own_posts(writer, conn, (&tickets, &[])).await.unwrap();
+    let mut write = writer.begin_on(conn).await.unwrap();
+    let mut rows = Vec::new();
+    for (post, key) in [
+        (8961, "size"),
+        (8961, "colour"),
+        (8961, "_hidden"),
+        (8962, "size"),
+    ] {
+        let value = Value::String(b"1".to_vec());
+        let row = add_metadata(&mut write, Meta::Post, post, key, &value, false).await;
+        rows.push(row.unwrap().unwrap());
+    }
+    let pretty = Value::String(b"/%postname%/".to_vec());
+    hyscribe_write::options::update_option(&mut write, "permalink_structure", &pretty, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let [size, colour, protected, other] = rows[..] else {
+        panic!("{rows:?}");
+    };
+    let site = Unread(Constants::default(), false, None, None);
+    let mut act = async |user: u64, screen: &str, query: &str, body: &str| {
+        let (get, post) = (fields(query), fields(body));
+        let uri = format!("/hs-admin/{screen}?{query}");
+        let asked = Asked {
+            user,
+            now: NOW,
+            ..asked(&uri, &get, &post)
+        };
+        let action = hyscribe_admin::actions::action(screen, &asked);
+        let answer = async {
+            if screen == "admin-ajax" {
+                let handler = ajax_handler(&action).unwrap();
+                let saved = acted(writer, conn, (handler, &site), &asked).await;
+                saved.map(|saved| format!("{saved:?}"))
+            } else {
+                let handler = handler(screen, &action).unwrap();
+                let saved = acted(writer, conn, (handler, &site), &asked).await;
+                saved.map(|saved| format!("{saved:?}"))
+            }
+        };
+        hyscribe_model::hooks::within(Some(types::request()), answer).await
+    };
+    let link = format!("<a href=\"{SITE}/?attachment_id=7\" rel=\"wp-att-7\">it</a>");
+    let link = text(&hyscribe_phpser::rawurlencode(link.as_bytes()));
+    let linked = form(
+        8961,
+        &format!(
+            "content={}&save=Update&meta[{size}][key]=size&meta[{size}][value]=2&meta[{other}][key]=size&meta[{other}][value]=3&meta[{protected}][key]=shown&meta[{protected}][value]=4&deletemeta[{colour}]=Delete&deletemeta[x]=Delete&metakeyselect=%23NONE%23&metakeyinput=weight&metavalue=5&visibility=public",
+            link
+        ),
+    );
+    let saved = act(1, "post", "", &linked).await.unwrap();
+    assert!(saved.contains("message=1"), "{saved}");
+    let locked = act(1, "post", "post=8961&action=edit&get-post-lock=1", "").await;
+    assert!(locked.unwrap().contains("post?post=8961&action=edit"));
+    let preview =
+        |id: u64, more: &str| form(id, more).replace("action=editpost&", "action=preview&");
+    let shown = act(
+        1,
+        "post",
+        "",
+        &preview(8961, "post_title=New&_thumbnail_id=0"),
+    )
+    .await;
+    let shown = shown.unwrap();
+    assert!(
+        shown.contains("preview_id=8961&preview_nonce=nonce-post_preview_8961&_thumbnail_id=-1"),
+        "{shown}"
+    );
+    let again = act(
+        1,
+        "post",
+        "",
+        &preview(8961, "post_title=Newer&_thumbnail_id=7"),
+    )
+    .await;
+    assert!(again.unwrap().contains("_thumbnail_id=7"));
+    let own = act(1, "post", "", &preview(8962, "post_status=draft")).await;
+    assert!(own.unwrap().ends_with("/?p=8962\")"));
+    for (user, id, more, said) in [
+        (0, 8961, "", "Sorry, you are not allowed to edit this post."),
+        (
+            1,
+            8961,
+            "edit_date=1&aa=2026&mm=02&jj=31&hh=1&mn=1&ss=1",
+            "The provided date is invalid.",
+        ),
+        (
+            1,
+            8962,
+            "edit_date=1&aa=2026&mm=02&jj=31&hh=1&mn=1&ss=1",
+            "The provided date is invalid.",
+        ),
+    ] {
+        let died = act(user, "post", "", &preview(id, more)).await.unwrap();
+        assert_eq!(died, format!("Died({said:?})"));
+    }
+    let add = |id: u64, more: &str| format!("action=add-meta&post_id={id}&{more}");
+    let change = |row: u64, key: &str, value: &str| {
+        format!("action=add-meta&meta[{row}][key]={key}&meta[{row}][value]={value}")
+    };
+    let provided = "Text(\"Please provide a custom field value.\")";
+    for (body, said) in [
+        (
+            add(8961, "metakeyselect=%23NONE%23&metakeyinput="),
+            "Text(\"1\")",
+        ),
+        (add(8961, "metakeyinput=_mine&metavalue=1"), provided),
+        (
+            add(8961, "metakeyinput=height&metavalue=1"),
+            "changed: false",
+        ),
+        (
+            add(8963, "metakeyinput=height&metavalue=1"),
+            "changed: false",
+        ),
+        (
+            change(size, "+", "1"),
+            "Text(\"Please provide a custom field name.\")",
+        ),
+        (change(1, "size", "1"), "Text(\"0\")"),
+        (change(protected, "size", "1"), "Text(\"-1\")"),
+        (change(size, "_size", "1"), "Text(\"-1\")"),
+        (change(size, "size", "9"), "changed: true"),
+        (change(size, "size", "9"), "changed: true"),
+        (format!("action=delete-meta&id={protected}"), "Text(\"-1\")"),
+        (format!("action=delete-meta&id={size}"), "Text(\"1\")"),
+        (format!("action=delete-meta&id={size}"), "Text(\"1\")"),
+        (
+            "action=add-category&newcategory=One,,Two,One&newcategory_parent=1&post_category[]=1"
+                .into(),
+            "under: Some(1)",
+        ),
+        (
+            "action=add-category&newcategory=Three&newcategory_parent=-1".into(),
+            "chosen: [",
+        ),
+    ] {
+        let answer = act(1, "admin-ajax", "", &body).await.unwrap();
+        assert!(answer.contains(said), "{body}: {answer}");
+    }
+    // What the forms do not send is not ported.
+    for (screen, body) in [
+        ("post", form(8961, "meta[1][key][]=x&meta[1][value]=1")),
+        ("post", form(8961, "post_format=aside")),
+        ("post", preview(8961, "content[]=x")),
+        ("post", preview(8964, "")),
+        ("post", preview(1, "")),
+        ("admin-ajax", add(8961, "metakeyinput[]=x")),
+        (
+            "admin-ajax",
+            change(size, "", "1").replace("[key]", "[key][]"),
+        ),
+        ("admin-ajax", "action=add-meta&meta=x".into()),
+        ("admin-ajax", "action=add-category&newcategory[]=x".into()),
+        (
+            "admin-ajax",
+            "action=add-category&newcategory=x&newcategory_parent=99999".into(),
+        ),
+    ] {
+        let answer = act(1, screen, "", &body).await;
+        assert!(
+            matches!(answer, Err(Error::Unported(_))),
+            "{body}: {answer:?}"
+        );
+    }
+    // The heartbeat's autosave.
+    let mut beat = async |user: u64, sent: &str| {
+        let sent = parse(sent);
+        let request = asked("/hs-admin/admin-ajax", &[], &[]);
+        let asked = Asked {
+            user,
+            now: NOW,
+            ..request
+        };
+        let saved = settled(async |budget| {
+            let mut write = writer.begin_on(conn).await?;
+            write.fail_after(budget);
+            match heartbeat_autosave(&mut write, (&asked, &site), &sent).await {
+                Ok(saved) => write
+                    .commit()
+                    .await
+                    .map(|()| Ok(saved))
+                    .map_err(Error::from),
+                Err(Stop::Died(died)) => Ok(Err(died)),
+                Err(Stop::Failed(err)) => Err(err),
+            }
+        });
+        hyscribe_model::hooks::within(Some(types::request()), saved).await
+    };
+    let autosave = |id: u64, more: &str| {
+        format!(
+            "post_id={id}&post_type=ext_ticket&post_title=Typed&content=More&excerpt=&_wpnonce=nonce-update-post_{id}&{more}"
+        )
+    };
+    let bad_date = "edit_date=1&aa=2026&mm=02&jj=31&hh=1&mn=1&ss=1";
+    let failed = |message: &str| Ok((false, message.to_string()));
+    let invalid = "The provided date is invalid.";
+    for (user, sent, said) in [
+        (
+            1,
+            autosave(8961, "_wpnonce=no"),
+            failed("Error while saving."),
+        ),
+        (
+            0,
+            autosave(8961, ""),
+            failed("Sorry, you are not allowed to edit this item."),
+        ),
+        (1, autosave(8961, bad_date), failed(invalid)),
+        (1, autosave(8962, bad_date), Err(Ajax::Text(invalid.into()))),
+        (
+            1,
+            autosave(8961, "content=Its+text&post_title=Kept"),
+            failed("Error while saving."),
+        ),
+    ] {
+        assert_eq!(beat(user, &sent).await.unwrap(), said, "{sent}");
+    }
+    for id in [8961, 8961, 8962, 8963] {
+        let (saved, message) = beat(1, &autosave(id, "catslist=1,2"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved && message.starts_with("Draft saved at "), "{message}");
+    }
+    for sent in [
+        "=x".to_string(),
+        autosave(8961, "tags_input=x"),
+        autosave(1, ""),
+    ] {
+        let answer = beat(1, &sent).await;
+        assert!(
+            matches!(answer, Err(Error::Unported(_))),
+            "{sent}: {answer:?}"
+        );
+    }
+}
+
+/// The value `$_POST` has of `sent` as an array's fields, or the text after `=`.
+fn parse(sent: &str) -> Value {
+    match sent.strip_prefix('=') {
+        Some(text) => Value::String(text.as_bytes().to_vec()),
+        None => Value::Array(fields(sent)),
+    }
 }

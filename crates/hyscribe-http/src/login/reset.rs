@@ -255,6 +255,7 @@ pub(super) fn confirm(
         home: reads.site.home.as_bytes().to_vec(),
         upload_host: hyscribe_render::link::host(reads.site.raw_option("siteurl")),
         unfiltered_html: false,
+        is_admin: false,
         constants: reads.site.constants,
         now: reads.now,
     };

@@ -36,6 +36,7 @@ pub(in crate::admin) fn context(
         home: home.as_bytes().to_vec(),
         upload_host: hyscribe_render::link::host(site.as_bytes()),
         unfiltered_html: false,
+        is_admin: true,
         constants,
         now: crate::now(),
     }

@@ -128,6 +128,10 @@ macro_rules! sql_mode {
 /// does not work under, so values are written as PHP writes them.
 pub(crate) const WORDPRESS_SQL_MODE: &str = sql_mode!();
 
+/// The statements a connection keeps prepared. Past them each new one closes
+/// an old one, a packet without an answer that the next waits 40 ms behind.
+const CACHED_STATEMENTS: usize = 256;
+
 /// The read session: read only, in WordPress's SQL modes, as PHP reads.
 const READ_SESSION: &str = concat!("SET SESSION TRANSACTION READ ONLY; ", sql_mode!());
 
@@ -198,6 +202,7 @@ impl Dialect for MySql {
             .database(&config.name)
             .username(user)
             .password(password.expose())
+            .statement_cache_capacity(CACHED_STATEMENTS)
             .charset(&config.charset)
             .ssl_mode(match config.ssl_mode {
                 SslMode::Preferred => MySqlSslMode::Preferred,

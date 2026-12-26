@@ -17,6 +17,10 @@ if ( ! str_ends_with( $argv[1] ?? '', '-unfiltered-html' ) ) {
 if ( str_ends_with( $argv[1] ?? '', '-media-trash' ) ) {
 	define( 'MEDIA_TRASH', true );
 }
+// A plugin's posts saved in hs-admin, where is_admin() adds display filters.
+if ( preg_match( '/^admin-(own|plugins)-/', $argv[1] ?? '' ) ) {
+	define( 'WP_ADMIN', true );
+}
 require '/var/www/html/wp-load.php';
 
 // A function's scope, so no variable here overwrites a WordPress global.

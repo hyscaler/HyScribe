@@ -2622,6 +2622,12 @@ fn files_of_the_request_are_kept_by_the_host() {
         uploads::delete_file("logs/a.css"),
         Err(failed("uploads.delete-file"))
     );
+    host.state(|state| state.handled = b"notes".to_vec());
+    assert_eq!(uploads::read_handled(1, 2), Ok(b"ot".to_vec()));
+    assert_eq!(uploads::read_handled(9, 2), Ok(Vec::new()));
+    host.state(|state| state.fails.insert("uploads.read-handled"));
+    let refused = uploads::read_handled(0, 1);
+    assert_eq!(refused, Err(failed("uploads.read-handled")));
     host.state(|state| state.fails.insert("uploads.sideload"));
     let refused = uploads::sideload("logs", "a.css", b"a");
     assert_eq!(refused, Err(failed("uploads.sideload")));

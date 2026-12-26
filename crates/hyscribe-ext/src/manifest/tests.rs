@@ -1024,26 +1024,56 @@ fn comments_client_needs_sdk_0_10() {
     assert!(Manifest::parse(named.as_bytes()).is_ok());
 }
 
-/// `[comments] status` and `[uploads] sideload` (SDK 0.10) are flags of
-/// their own, refused for an earlier SDK.
+/// `[comments] status`, `[uploads] sideload` and `contents` (SDK 0.10) are
+/// flags of their own, refused for an earlier SDK.
 #[test]
-fn comment_status_and_sideload_need_sdk_0_10() {
+fn comment_status_sideload_and_contents_need_sdk_0_10() {
+    let set =
+        |grants: &Grants| grants.comment_status || grants.upload_sideload || grants.upload_contents;
     let flags = [
         ("[comments]\nstatus = true\n", "[comments] status"),
         (
             "[uploads]\nsideload = true\nfolders = ['x']\n",
             "[uploads] sideload",
         ),
+        ("[uploads]\ncontents = true\n", "[uploads] contents"),
     ];
     for (text, key) in flags {
         let on = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.10\"");
         let manifest = Manifest::parse(on.as_bytes()).unwrap();
-        assert!(manifest.grants.comment_status || manifest.grants.upload_sideload);
+        assert!(set(&manifest.grants));
         let early = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.9\"");
         assert_eq!(refused(&early), format!("{key} needs SDK 0.10 or later"));
         let off = plugin(&text.replace("true", "false")).replace("sdk = \"0.1\"", "sdk = \"0.10\"");
         let manifest = Manifest::parse(off.as_bytes()).unwrap();
-        assert!(!manifest.grants.comment_status && !manifest.grants.upload_sideload);
+        assert!(!set(&manifest.grants));
+    }
+}
+
+/// `[capabilities] change_posts` and `[taxonomies] assign` (SDK 0.10) are
+/// refused for an earlier SDK.
+#[test]
+fn changes_of_other_posts_need_sdk_0_10() {
+    let lists = [
+        (
+            "[capabilities]\nother_posts = ['post']\nchange_posts = ['post']\n",
+            "[capabilities] change_posts",
+        ),
+        (
+            "[taxonomies]\nread = ['brand']\nassign = ['brand']\n",
+            "[taxonomies] assign",
+        ),
+    ];
+    for (text, key) in lists {
+        let on = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+        let grants = Manifest::parse(on.as_bytes()).unwrap().grants;
+        assert_eq!(
+            grants.change_posts.len() + grants.assign_taxonomies.len(),
+            1
+        );
+        let early = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.9\"");
+        let why = refused(&early);
+        assert!(why.starts_with(key) && why.contains("0.10"), "{why}");
     }
 }
 

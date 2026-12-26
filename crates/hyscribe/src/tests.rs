@@ -3849,7 +3849,7 @@ fn search_replace_moves_the_addresses_of_a_site() {
         (vec!["", new], "error: the old and the new text must differ"),
         (
             vec![old, new, "--tables", "wp_nope"],
-            "error: wp_nope is not a core table",
+            "error: wp_nope is not a table of this site",
         ),
         (
             vec![old, new, "--skip-columns", "nope"],
@@ -3860,6 +3860,74 @@ fn search_replace_moves_the_addresses_of_a_site() {
         assert_eq!(refused.code, 1);
         assert!(refused.err.starts_with(message), "{}", refused.err);
     }
+    // A plugin's table is searched only where it is named, by its text
+    // columns, and in the same run as the core tables named with it.
+    saves_with(&[
+        "DROP TABLE IF EXISTS wp_hs_forms, wp_hs_pairs".into(),
+        "CREATE TABLE wp_hs_forms (id BIGINT UNSIGNED NOT NULL PRIMARY KEY, \
+         settings LONGTEXT, link VARCHAR(18), code CHAR(30))"
+            .into(),
+        r#"INSERT INTO wp_hs_forms VALUES
+        (1, 'a:1:{s:1:"u";s:17:"http://old.test/f";}', 'http://old.test', 'http://old.test'),
+        (2, 'See http://old.test', 'http://old.test/ab', NULL)"#
+            .into(),
+        "CREATE TABLE wp_hs_pairs (a INT, b INT, c TEXT, PRIMARY KEY (a, b))".into(),
+    ]);
+    let unnamed = search(&[old, new], &primary);
+    assert!(!unnamed.out.contains("wp_hs_forms"), "{}", unnamed.out);
+    let named = ["--tables", "wp_hs_forms,hs_forms,links"];
+    let dry = search(&[&[old, new][..], &named].concat(), &primary);
+    assert!(
+        dry.out.contains(
+            "wp_hs_forms.settings: 2 rows, 2 replacements\n\
+             wp_hs_forms.link: 1 rows, 1 replacements\n  1 values hold"
+        ) && dry
+            .out
+            .contains("Total: 3 rows, 3 replacements, 1 values left"),
+        "{}{}",
+        dry.out,
+        dry.err
+    );
+    let settings = |id: u64| count(&format!("SELECT settings FROM wp_hs_forms WHERE id = {id}"));
+    assert_eq!(settings(2), "See http://old.test");
+    let skip = ["--skip-columns", "link", "--apply"];
+    let applied = search(&[&[old, new][..], &named, &skip].concat(), &primary);
+    assert!(
+        applied
+            .out
+            .contains("Total: 2 rows, 2 replacements, 0 values"),
+        "{}{}",
+        applied.out,
+        applied.err
+    );
+    assert_eq!(settings(1), r#"a:1:{s:1:"u";s:18:"https://new.test/f";}"#);
+    assert_eq!(settings(2), "See https://new.test");
+    let kept = "SELECT CONCAT(link, ' ', code) FROM wp_hs_forms WHERE id = 1";
+    assert_eq!(count(kept), "http://old.test http://old.test");
+    let refused = search(&[old, new, "--tables", "wp_hs_pairs"], &primary);
+    assert!(
+        refused
+            .err
+            .starts_with("error: wp_hs_pairs has no primary key of one integer column"),
+        "{}",
+        refused.err
+    );
+    let skipped = search(
+        &[
+            old,
+            new,
+            "--tables",
+            "wp_hs_forms",
+            "--skip-columns",
+            "nope",
+        ],
+        &primary,
+    );
+    assert_eq!(skipped.code, 1);
+    let err = &skipped.err;
+    assert_eq!(err.matches("meta_value").count(), 1, "{err}");
+    assert!(err.contains("settings"), "{err}");
+    saves_with(&["DROP TABLE wp_hs_forms, wp_hs_pairs".into()]);
     let unreachable = search(&[old, new], &[("MODE", "primary"), ("DB_PORT", "1")]);
     assert!(
         unreachable
@@ -3918,6 +3986,9 @@ fn search_replace_moves_the_addresses_of_a_site() {
         "{}",
         refused.err
     );
+    let refused = search(&[old, new, "--tables", "wp_hs_forms"], &primary);
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("db_version"), "{}", refused.err);
     let root = run_as(
         &["search-replace", old, new],
         site_env(home),

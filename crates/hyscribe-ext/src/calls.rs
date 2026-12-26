@@ -45,7 +45,7 @@ use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Message,
-    NewPost, NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal,
+    NewPost, NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, SavedPost,
     ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed, ThemeCall, Unkept,
     Unmade, Unread, UploadAsk,
 };
@@ -2165,6 +2165,22 @@ fn term_given(term: &Value) -> Result<Option<Value>, SdkError> {
     }
 }
 
+/// The terms `tax_input` gives a taxonomy, a text, an ID or a list of them,
+/// `array_filter()`ed when a list.
+fn terms_given(terms: &Value) -> Result<Value, SdkError> {
+    let Value::Array(list) = terms else {
+        return term_given(terms)?.ok_or(SdkError::Invalid(
+            "a term of tax_input is an ID or a text".into(),
+        ));
+    };
+    let mut filtered = Vec::new();
+    for (key, term) in list {
+        let term = term_given(term)?.filter(|term| !term.is_empty());
+        filtered.extend(term.map(|term| (key.clone(), term)));
+    }
+    Ok(Value::Array(filtered))
+}
+
 /// `$postarr`'s `tax_input`: each taxonomy the extension's, its terms a
 /// text, an ID or a list of them, kept where the user may assign them as
 /// PHP keeps them, `array_filter()`ed when a list.
@@ -2185,19 +2201,7 @@ fn tax_input(
         // does an entry the extension may not write or did not register.
         let found = left_out(own_taxonomy(state, (shared, me), &name))?;
         let Some((own, assign)) = found else { continue };
-        let terms = match terms {
-            Value::Array(list) => {
-                let mut filtered = Vec::new();
-                for (key, term) in list {
-                    let term = term_given(term)?.filter(|term| !term.is_empty());
-                    filtered.extend(term.map(|term| (key.clone(), term)));
-                }
-                Value::Array(filtered)
-            }
-            term => term_given(term)?.ok_or(SdkError::Invalid(
-                "a term of tax_input is an ID or a text".into(),
-            ))?,
-        };
+        let terms = terms_given(terms)?;
         if site.user_can(&assign, &[]) {
             kept.push((own, terms));
         }
@@ -2577,10 +2581,21 @@ fn set_count(state: &State, (taxonomy, tt_id, count): (String, u64, u64)) -> Res
     write_counts(state, (&taxonomy, &[tt_id]), set)
 }
 
+/// Refuses a `post_type` in `postarr` that differs from `post_type`.
+fn same_type(postarr: &Value, post_type: &str) -> Result<(), SdkError> {
+    let entries = postarr.as_array().unwrap_or_default();
+    let given = lookup(entries, "post_type").map(Value::to_php_string);
+    if given.is_some_and(|given| given != post_type.as_bytes()) {
+        return Err(SdkError::Invalid("post_type is the post's own".into()));
+    }
+    Ok(())
+}
+
 /// `wp_update_post( $postarr )` of a post of a type the extension registered
-/// and its manifest grants, never of another type: 0 for no such post.
+/// and its manifest grants, or of one it changes for the person acting: 0
+/// for no such post.
 fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
-    let postarr = self::postarr(json(postarr)?, &["ID"])?;
+    let postarr = self::postarr(json(postarr)?, &["ID", "post_author", "tax_input"])?;
     let (site, shared, me) = state.live()?;
     let entries = postarr.as_array().unwrap_or_default();
     let id = match lookup(entries, "ID") {
@@ -2590,31 +2605,45 @@ fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     let Some(post) = site.post(id).map_err(failed)? else {
         return Ok(0);
     };
-    let own = own_type(state, (&shared, me), &post.post_type)?;
-    let given = lookup(entries, "post_type").map(Value::to_php_string);
-    if given.is_some_and(|given| given != post.post_type.as_bytes()) {
-        return Err(SdkError::Invalid("post_type is the post's own".into()));
+    if others::changes(state, site.as_ref(), &post) {
+        return others::update(state, postarr, &post);
     }
+    let own = own_type(state, (&shared, me), &post.post_type)?;
+    same_type(&postarr, &post.post_type)?;
+    let postarr = self::postarr(postarr, &["ID"])?;
     served(state, site.as_ref())?;
-    meta_input(state, entries)?;
+    meta_input(state, postarr.as_array().unwrap_or_default())?;
     wrote(state);
-    site.update_post(&postarr, &own).map_err(failed)
+    let changed = SavedPost {
+        post_type: post.post_type,
+        registered: Some(own),
+        publish: false,
+        category: None,
+        tags: None,
+        terms: Vec::new(),
+    };
+    site.update_post(&postarr, &changed).map_err(failed)
 }
 
 /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of a post of
-/// a type the extension registered: false for no such post.
+/// a type the extension registered, or of one it changes for the person
+/// acting: false for no such post.
 fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkError> {
     let (site, shared, me) = state.live()?;
     let Some(post) = site.post(id).map_err(failed)? else {
         return Ok(false);
     };
+    if others::changes(state, site.as_ref(), &post) {
+        return others::remove(state, &post, removal);
+    }
     if post.post_type == "page" && removal == Removal::Untrash {
         return untrash_page(state, site.as_ref(), id);
     }
     let own = own_type(state, (&shared, me), &post.post_type)?;
     served(state, site.as_ref())?;
     wrote(state);
-    site.remove_post(id, &own, removal).map_err(failed)
+    site.remove_post(id, (&own.name, Some(&own)), removal)
+        .map_err(failed)
 }
 
 /// `wp_untrash_post()` of a page, which an activation or an upgrade of an
@@ -2925,6 +2954,30 @@ fn sideload(
         Ok(kept) => kept_json(kept).map(Ok),
         Err(error) => Ok(Err(error)),
     }
+}
+
+/// The most bytes one `uploads.read-handled` answers.
+const MAX_HANDLED_READ: u32 = 1 << 20;
+
+/// `uploads.read-handled`: at most `limit` bytes from `offset` of the file
+/// `wp_handle_upload` runs over.
+fn read_handled(state: &State, (offset, limit): (u64, u32)) -> Result<Vec<u8>, SdkError> {
+    state.grants.upload_contents().map_err(denied)?;
+    if limit > MAX_HANDLED_READ {
+        return Err(SdkError::Invalid("a read is at most 1 MiB".into()));
+    }
+    let (site, shared, _) = state.live()?;
+    let Some(bytes) = site.handled_contents(offset, limit as usize) else {
+        return Err(denied(
+            "a file being uploaded is read in a callback of wp_handle_upload".into(),
+        ));
+    };
+    if !shared.charge_handled(bytes.len() as u64) {
+        return Err(SdkError::Invalid(
+            "a request reads at most 64 MiB of files being uploaded".into(),
+        ));
+    }
+    Ok(bytes)
 }
 
 /// `files.put-file`: `bytes` written as `path`, a file of a type
@@ -5109,7 +5162,14 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
             read_grants(state, &name, &args)?;
             let copying = matches!(name.as_str(), "get_post" | "get_post_custom_keys");
             let post = name == "get_post";
-            let readable = |post_type: &str| match copying {
+            let source = match (name.as_str(), args.first()) {
+                ("get_the_terms", Some(id)) => others::source(state, site, id)?,
+                _ => None,
+            };
+            if source == Some(false) {
+                return Ok(Value::Bool(false));
+            }
+            let readable = |post_type: &str| match copying || source.is_some() {
                 true => others::readable(state, post_type),
                 false => state.readable(site, post_type).is_ok(),
             };
@@ -6705,6 +6765,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "uploads", 9, {
             func_wrap "sideload" => |cx: Cx<'_>, args| answer(sideload(cx.data(), args)),
             func_wrap "put-file" => |cx: Cx<'_>, args| answer(put_file(cx.data(), args)),
+            func_wrap "read-handled" => |cx: Cx<'_>, args| answer(read_handled(cx.data(), args)),
             func_wrap "delete-file" => |cx: Cx<'_>, (path,): (String,)| answer(delete_file(cx.data(), &path)),
         }),
         interface!(linker, "content", 9, {

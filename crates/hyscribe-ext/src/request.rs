@@ -276,6 +276,8 @@ pub(crate) struct Shared {
     nonce_passed: AtomicBool,
     /// The bytes the extensions wrote to their kept files in this request.
     written: Mutex<u64>,
+    /// The bytes read of files being uploaded.
+    handled: Mutex<u64>,
     /// The account the request created and the place of the extension that
     /// did, which alone may start its session.
     account: Mutex<Option<(usize, u64)>>,
@@ -303,6 +305,10 @@ pub(crate) type SettingsError = (String, String, String, String);
 
 /// The most bytes one request may write to the files its extensions keep.
 const MAX_WRITTEN: u64 = 16 << 20;
+
+/// The most bytes the extensions of one request may read of the files being
+/// uploaded.
+pub(crate) const MAX_HANDLED: u64 = 64 << 20;
 
 /// The most entries of `$wp_settings_errors` one extension adds in a
 /// request, and the bytes of a message.
@@ -419,6 +425,7 @@ impl Request {
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
             written: Mutex::default(),
+            handled: Mutex::default(),
             account: Mutex::default(),
             tries: AtomicU32::new(0),
             background: AtomicBool::new(false),
@@ -1810,13 +1817,12 @@ impl Shared {
     /// Counts `bytes` against the most the request may write to kept files:
     /// false, and nothing counted, past it.
     pub(crate) fn charge(&self, bytes: u64) -> bool {
-        let mut written = lock(&self.written);
-        let total = written.saturating_add(bytes);
-        let within = total <= MAX_WRITTEN;
-        if within {
-            *written = total;
-        }
-        within
+        counted(&self.written, bytes, MAX_WRITTEN)
+    }
+
+    /// [`Shared::charge`] of bytes read of files being uploaded.
+    pub(crate) fn charge_handled(&self, bytes: u64) -> bool {
+        counted(&self.handled, bytes, MAX_HANDLED)
     }
 
     /// `wp_unique_id( $prefix )`: the prefix and the request's next number.
@@ -2307,6 +2313,17 @@ fn removed(slot: &Instance, registered: Registered<'_>) -> bool {
         Registered::Shortcode(tag) => state.removed_shortcodes.contains(tag),
         Registered::Other => false,
     }
+}
+
+/// Adds `bytes` to `count` unless that passes `most`: whether it did.
+fn counted(count: &Mutex<u64>, bytes: u64, most: u64) -> bool {
+    let mut count = lock(count);
+    let total = count.saturating_add(bytes);
+    let within = total <= most;
+    if within {
+        *count = total;
+    }
+    within
 }
 
 /// `registered` with each post type and taxonomy name once: a later

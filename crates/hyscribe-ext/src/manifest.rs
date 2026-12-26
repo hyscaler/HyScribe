@@ -251,6 +251,7 @@ impl Manifest {
                 read_meta: meta.names("read"),
                 read_taxonomies: taxonomies.names("read"),
                 taxonomies: taxonomies.names("write"),
+                assign_taxonomies: taxonomies.names("assign"),
                 rest: rest.names("namespaces"),
                 own_nonce: rest.names("own_nonce"),
                 nonce_action: rest.optional("nonce_action", visible),
@@ -265,6 +266,7 @@ impl Manifest {
                 editable_roles: roles.flag("editable"),
                 core_posts: capabilities.names("core_posts"),
                 other_posts: capabilities.names("other_posts"),
+                change_posts: capabilities.names("change_posts"),
                 post_writes: capabilities.names("post_writes"),
                 hosts: http.names("hosts"),
                 dynamic_hosts: http.flag("dynamic"),
@@ -286,6 +288,7 @@ impl Manifest {
                 comment_status: comments.flag("status"),
                 upload_handle: uploads.names("handle"),
                 upload_sideload: uploads.flag("sideload"),
+                upload_contents: uploads.flag("contents"),
                 upload_write: uploads.names("write"),
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
@@ -500,6 +503,16 @@ impl Manifest {
             ),
             ("[uploads] write", &self.grants.upload_write, SDK_10),
             ("[admin] meta_boxes", &self.grants.meta_boxes, SDK_10),
+            (
+                "[capabilities] change_posts",
+                &self.grants.change_posts,
+                SDK_10,
+            ),
+            (
+                "[taxonomies] assign",
+                &self.grants.assign_taxonomies,
+                SDK_10,
+            ),
         ];
         let early = keys
             .iter()
@@ -537,6 +550,9 @@ impl Manifest {
         }
         if self.grants.upload_sideload && !since(&self.sdk, SDK_10) {
             return Err(format!("[uploads] sideload needs SDK {SDK_10} or later"));
+        }
+        if self.grants.upload_contents && !since(&self.sdk, SDK_10) {
+            return Err(format!("[uploads] contents needs SDK {SDK_10} or later"));
         }
         if self.grants.comment_status && !since(&self.sdk, SDK_10) {
             return Err(format!("[comments] status needs SDK {SDK_10} or later"));

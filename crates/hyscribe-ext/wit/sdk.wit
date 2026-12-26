@@ -1296,6 +1296,10 @@ interface uploads {
     /// The file `path` deleted (0.10), of a type `[uploads] write` names, in
     /// a folder the manifest grants: whether a plain file was there.
     delete-file: func(path: string) -> result<bool, sdk-error>;
+    /// At most `limit` bytes from `offset` of the file being uploaded, in a
+    /// callback of `wp_handle_upload` alone (0.10, `[uploads] contents`):
+    /// empty past the end. 1 MiB a call and 64 MiB of a request.
+    read-handled: func(offset: u64, limit: u32) -> result<list<u8>, sdk-error>;
 }
 
 /// The cookies and headers of the request and of its answer (0.9), behind

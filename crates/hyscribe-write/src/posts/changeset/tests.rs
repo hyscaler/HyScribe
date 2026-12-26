@@ -159,7 +159,7 @@ async fn an_update_dates_a_changeset_as_wp_update_post_does() {
 #[tokio::test]
 async fn a_lock_is_taken_when_free_and_refreshed_when_ours() {
     let _one = ONE_AT_A_TIME.lock().await;
-    let (locks, now) = rolled_back(async |w, ctx| {
+    let (now, locks) = rolled_back(async |w, ctx| {
         let id = insert(w, ctx, "draft", (UUID, b"", b"{}")).await?;
         let key = "_edit_lock";
         let lock = async |w: &mut Write<'_>| {
@@ -175,11 +175,10 @@ async fn a_lock_is_taken_when_free_and_refreshed_when_ours() {
             set_lock(w, ctx, id).await?;
             locks.push(lock(w).await?);
         }
-        Ok((locks, ctx.now))
+        Ok((format!("{}:1", ctx.now).into_bytes(), locks))
     })
     .await
     .unwrap();
-    let now = format!("{now}:1").into_bytes();
     assert_eq!(locks[0], None);
     assert_eq!(locks[1], Some(now.clone()));
     assert_eq!(locks[2], Some(now));

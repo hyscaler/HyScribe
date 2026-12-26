@@ -63,6 +63,26 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `wp_insert_post_data`, a sensitive hook, runs for every save of a post, a page or a post of an extension's type, not only for the extension's own `posts::insert` and `posts::update`: Quick Edit, Bulk Edit, Quick Draft, the auto-draft of a new post, the REST API, the Trash and back, checked against PHP's rows
 - It stays off for the types core keeps for itself (menu items, privacy requests, revisions, templates, custom CSS), whose rows an extension would otherwise read and change without a permission that names them
 
+## 2026-12-26: No delay after a connection's hundredth statement
+
+- A database connection keeps 256 statements prepared instead of 100. Past its limit each new statement first closes an old one, and over TCP the statement after waited about 40 ms, which could end an extension's `WP_Query` at its time limit
+
+## 2026-12-26: A post's GUID after a save in hs-admin
+
+- A post saved in hs-admin keeps its GUID as PHP's admin writes it: `is_admin()` strips the tags of `post_guid` and passes it through kses, so an ampersand is stored as `&#38;`, where a save elsewhere stores `&#038;`. The write oracle records the saves of a plugin's posts in hs-admin with `is_admin()` true
+- An extension with `other_posts` reads the terms of a post of another extension's type with `get_the_terms`, in the taxonomies its manifest reads, where the person using it may edit that post
+
+## 2026-12-25: Extensions check uploaded files
+
+- [ADR 0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md) (proposed): `wp_handle_upload` reaches extensions as a sensitive hook that refuses a file or renames it in its folder, the host checking the new name against the file's bytes. `[uploads] contents`, a permission of its own, reads those bytes in the callback, bounded. SVG stays refused
+
+## 2026-12-25: Search and replace in a plugin's table
+
+- `hyscribe search-replace --tables` takes a plugin's own table by name, never without being named: its text columns are read from the schema, serialized values are rewritten as in the core tables, and a table without a primary key of one integer column, or of an engine that cannot roll back, is refused
+
+## 2026-12-25: Extensions change posts of other types
+
+- [ADR 0036](docs/adr/0036-posts-of-other-types.md) (proposed) gains two permissions of SDK 0.10, each approved by name and apart from copying: `[capabilities] change_posts` updates, trashes, restores and deletes posts of a type for the person using the extension, and `[taxonomies] assign` gives a post the terms of another extension's taxonomies. A post that person may not edit answers as one that is not there. Checked against PHP for each role
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 
 - `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent

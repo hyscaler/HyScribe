@@ -35,7 +35,8 @@ pub use date::checkdate as wp_checkdate;
 pub use fired::wp_post;
 pub use registered::{
     PostType, Prepared, Removal, wp_insert_core_post_data, wp_insert_page_data,
-    wp_insert_post_data, wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
+    wp_insert_post_data, wp_insert_registered_post, wp_remove_core_post, wp_remove_registered_post,
+    wp_update_core_post_data, wp_update_post_data,
 };
 pub(crate) use trash::delete_term_menu_items;
 pub use trash::{
@@ -60,10 +61,23 @@ pub struct Context {
     /// `current_user_can( 'unfiltered_html' )`: `kses_init()` leaves the
     /// post's fields unfiltered for such a user.
     pub unfiltered_html: bool,
+    /// `is_admin()`: hs-admin's requests, `admin-ajax` among them.
+    pub is_admin: bool,
     /// The configuration's constants capability checks read.
     pub constants: Constants,
     /// `time()`.
     pub now: i64,
+}
+
+/// `get_post_field( 'guid', $post_id )` in the display context, which an
+/// update writes back: `is_admin()` strips its tags and passes it through
+/// kses too.
+fn kept_guid(ctx: &Context, guid: &[u8]) -> Vec<u8> {
+    if !ctx.is_admin {
+        return hyscribe_kses::esc_url(guid);
+    }
+    let url = hyscribe_kses::esc_url(&hyscribe_kses::wp_strip_all_tags(guid, false));
+    hyscribe_render::kses::wp_kses_data(&url)
 }
 
 /// `wp_insert_post()`'s `$postarr`, unslashed.
@@ -364,7 +378,7 @@ pub async fn wp_update_post_quietly(
     registered: Option<&PostType>,
 ) -> Result<(u64, PostFields)> {
     if let Some(own) = registered
-        && !own.owns(write, id).await?
+        && !registered::is_of(write, id, own.name()).await?
     {
         return Err(Error::Refused("invalid_post"));
     }
@@ -1026,7 +1040,7 @@ async fn prepare(
         menu_order: args.menu_order,
         mime_type: std::mem::take(&mut args.mime_type),
         guid: match &before {
-            Some(post) => hyscribe_kses::esc_url(&post.guid),
+            Some(post) => kept_guid(ctx, &post.guid),
             None => std::mem::take(&mut args.guid),
         },
     };

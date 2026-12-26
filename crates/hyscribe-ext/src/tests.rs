@@ -438,7 +438,14 @@ impl Site for TestSite {
     fn post(&self, id: u64) -> Result<Option<Post>, String> {
         match id {
             99 => Err(FAIL.into()),
-            1 => Ok(Some(post(1, "post"))),
+            1 => Ok(Some(Post {
+                status: self
+                    .option("ext_status")
+                    .map_or_else(String::new, |status| {
+                        String::from_utf8(status.to_php_string()).unwrap()
+                    }),
+                ..post(1, "post")
+            })),
             3 => Ok(Some(post(3, "secret"))),
             7 | 70 | 71 => Ok(Some(post(id, "ext_item"))),
             45 => Ok(Some(post(45, "page"))),
@@ -732,6 +739,9 @@ impl Site for TestSite {
                 let password = self.option("ext_copied_password").unwrap_or_default();
                 Value::Array(vec![(Key::String("post_password".into()), password)])
             }
+            ContextCall::Get(name, _) if name == "get_the_terms" => {
+                Value::Array(vec![(Key::Int(0), Value::Bool(readable("secret")))])
+            }
             // A search asks for the types not left out of searches.
             ContextCall::Get(name, args)
                 if name == "get_post_types"
@@ -997,20 +1007,30 @@ impl Site for TestSite {
         Ok(true)
     }
 
-    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
+    fn update_post(&self, postarr: &Value, post: &SavedPost) -> Result<u64, String> {
         let title = postarr.get_str("post_title").map(Value::to_php_string);
         fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
         let postarr = String::from_utf8(hyscribe_phpser::json_encode(postarr).unwrap()).unwrap();
-        let kinds: Vec<_> = own.taxonomies.iter().map(|kind| &kind.name).collect();
-        self.note(format!("update {postarr} of {} {kinds:?}", own.name));
+        match &post.registered {
+            Some(own) => {
+                let kinds: Vec<_> = own.taxonomies.iter().map(|kind| &kind.name).collect();
+                self.note(format!("update {postarr} of {} {kinds:?}", own.name));
+            }
+            None => self.note(format!("update {postarr} as {post:?}")),
+        }
         Ok(70)
     }
 
-    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String> {
+    fn remove_post(
+        &self,
+        id: u64,
+        (name, _): (&str, Option<&OwnType>),
+        removal: Removal,
+    ) -> Result<bool, String> {
         if id == 71 {
             return Err(FAIL.into());
         }
-        self.note(format!("{removal:?} {id} of {}", own.name));
+        self.note(format!("{removal:?} {id} of {name}"));
         Ok(true)
     }
 
@@ -1366,6 +1386,11 @@ impl Site for TestSite {
 
     /// The call kept in the log; `denied.css` is refused, `failed.css`
     /// fails, `same.css` is already as it is.
+    fn handled_contents(&self, offset: u64, limit: usize) -> Option<Vec<u8>> {
+        let size = self.option("ext_handled")?.to_int() as u64;
+        Some(vec![b'a'; limit.min(size.saturating_sub(offset) as usize)])
+    }
+
     fn put_public(
         &self,
         (folder, name): (&str, &str),
@@ -4489,16 +4514,28 @@ fn posts_are_written_in_the_requests_the_grant_names() -> Result<(), Fault> {
         r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#,
         r#"Err(SdkError::Denied("the person acting may not create page posts"))"#,
     );
+    let untrashed = r#"Err(SdkError::Failed("a page is untrashed in activate and upgrade only"))"#;
+    let update = r#"Ok(70) Ok(0) Err(SdkError::Denied("post type post is not in the manifest"))"#;
     for kind in ["rest", "page", "admin"] {
         let (round, shop) = rounds(Some(kind));
-        assert_eq!(round.replace(page.1, page.0), action.0, "{kind}");
-        assert_eq!(shop.replace(page.1, page.0), action.1, "{kind}");
+        // Neither does post 1 or page 45, which nobody signed in may edit or
+        // delete, answer otherwise than a post that is not there.
+        let round = round
+            .replace(page.1, page.0)
+            .replacen("Ok(70) Ok(0) Ok(0)", update, 1);
+        assert_eq!(round, action.0, "{kind}");
+        let shop = shop.replace(page.1, page.0);
+        let shop = format!(
+            "{}{untrashed}",
+            shop.strip_suffix("Ok(false)").unwrap_or(&shop)
+        );
+        assert_eq!(shop, action.1, "{kind}");
     }
     let refused = rounds(Some("feed"));
     let denied =
         "posts are not written in a feed request: not in the manifest's [capabilities] post_writes";
     // Each write that reaches the grant is refused: posts, then terms.
-    assert_eq!(refused.0.matches(denied).count(), 12, "{}", refused.0);
+    assert_eq!(refused.0.matches(denied).count(), 13, "{}", refused.0);
     assert!(refused.1.matches(denied).count() >= 16, "{}", refused.1);
     Ok(())
 }

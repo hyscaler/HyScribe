@@ -21,6 +21,7 @@ fn folder(php: &str) -> String {
 /// The plugin the test extension stands in for, as its manifest has it.
 pub(crate) fn installed() -> Plugin {
     Plugin {
+        sha256: String::new(),
         id: "hyscribe-test".into(),
         file: "hyscribe-test/hyscribe-test.php".into(),
         name: "HyScribe Test".into(),

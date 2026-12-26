@@ -420,7 +420,7 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
         name: called(manifest),
         version: manifest.version.clone(),
         whose,
-        sha256: decisions::manifest_sha256(found).unwrap_or_default(),
+        sha256: found.sha256.clone(),
         items: shown,
         stopped,
         activate,

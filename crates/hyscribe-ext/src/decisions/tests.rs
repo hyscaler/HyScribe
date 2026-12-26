@@ -315,7 +315,7 @@ fn a_decision_is_recorded_and_kept() {
     let none = BTreeSet::new();
     let approve = set(&["hooks", "capabilities.mail"]);
     let refuse = set(&["http.hosts:api.test"]);
-    let sha = manifest_sha256(&found(plugins)).unwrap();
+    let sha = found(plugins).sha256;
     assert_eq!(sha, signature::sha256(MANIFEST.as_bytes()));
     let written = decide(plugins, "hyscribe-test", asked(&approve, &refuse)).unwrap();
     assert_eq!(
@@ -438,17 +438,6 @@ fn a_decision_is_refused_and_changes_nothing() {
         decide(plugins, "hyscribe-test", asked(&set(&["hooks"]), &none))
             .unwrap_err()
             .starts_with("cannot write")
-    );
-    fs::remove_file(dir.path().join("hyscribe-test").join(manifest::FILE)).unwrap();
-    assert_eq!(
-        manifest_sha256(&Installed {
-            manifest: Manifest::parse(MANIFEST.as_bytes()).unwrap(),
-            folder: dir.path().join("hyscribe-test"),
-            approved: false,
-            disabled: false,
-        })
-        .map_err(|why| why.contains(manifest::FILE)),
-        Err(true)
     );
 }
 

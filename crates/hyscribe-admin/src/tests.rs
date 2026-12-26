@@ -1602,6 +1602,7 @@ impl PageSite for Role {
             style: style.to_vec(),
             screenshot,
             package: crate::plugins::Plugin {
+                sha256: "0a1b".into(),
                 approved: !(self.variant() == "x36wait" && slug.ends_with("child"))
                     && self.variant() != "x36pending",
                 decided: self.variant() == "x36decided",

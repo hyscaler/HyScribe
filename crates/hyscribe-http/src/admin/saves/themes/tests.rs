@@ -388,6 +388,13 @@ fn golden_value(golden: &str, option: &str) -> String {
     row.unwrap().rsplit('\t').next().unwrap().to_string()
 }
 
+/// The argument the Themes screen's link gives of the installed `slug`'s
+/// manifest, none for an embedded theme.
+fn shown_package(dir: &std::path::Path, slug: &str) -> String {
+    let theme = hyscribe_ext::installed::theme(&dir.join("themes"), slug, slug);
+    theme.map_or(String::new(), |theme| format!("&package={}", theme.sha256))
+}
+
 /// Switching to an installed classic theme approves it, its first load
 /// carries the widgets to the sidebar it registered, and switching back to
 /// a block theme keeps that sidebar as PHP keeps it.
@@ -423,8 +430,9 @@ async fn an_installed_theme_is_switched_to_and_from() {
     };
     let activate = async |slug: &str| {
         let nonce = session_nonce(&site, &cookies, &format!("switch-theme_{slug}")).await;
+        let shown = shown_package(dir.path(), slug);
         let response = live(&format!(
-            "/hs-admin/themes?action=activate&stylesheet={slug}&_wpnonce={nonce}"
+            "/hs-admin/themes?action=activate&stylesheet={slug}&_wpnonce={nonce}{shown}"
         ))
         .await;
         assert_eq!(
@@ -553,6 +561,7 @@ async fn installed_themes_that_cannot_run_are_refused() {
     )
     .unwrap();
     let folder = dir.path().join("themes/hyscribe-theme");
+    let package = shown_package(dir.path(), "hyscribe-theme");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
     let runtime =
         hyscribe_ext::Runtime::new(&dir.path().join("plugins"), &dir.path().join("themes"));
@@ -568,8 +577,14 @@ async fn installed_themes_that_cannot_run_are_refused() {
         "admin-themes-activate-twentytwentyfour",
         async |_: &mut Connection| Ok::<(), String>(()),
         async |conn: &mut Connection, ()| {
-            for slug in ["orphan", "hyscribe-theme"] {
-                let get = format!("action=activate&stylesheet={slug}");
+            for (slug, shown) in [
+                ("orphan", ""),
+                // Shown with no manifest, or another one than is installed.
+                ("hyscribe-theme", ""),
+                ("hyscribe-theme", "&package=0000"),
+                ("hyscribe-theme", &package),
+            ] {
+                let get = format!("action=activate&stylesheet={slug}{shown}");
                 let get = crate::admin::saves::tests::fields(&get);
                 let asked = hyscribe_admin::actions::Asked {
                     user: 1,
@@ -577,7 +592,9 @@ async fn installed_themes_that_cannot_run_are_refused() {
                     ..crate::admin::saves::tests::asked("/hs-admin/", &get, &[])
                 };
                 let answer = crate::admin::saves::tests::acted(&writer, conn, (handler, &site), &asked).await;
+                let to = format!("{SITE}/hs-admin/theme-permissions?theme=hyscribe-theme&activate=1");
                 match slug {
+                    "hyscribe-theme" if shown != package => assert_eq!(answer.unwrap(), Answer::Redirect(to)),
                     "orphan" => assert!(matches!(answer, Ok(Answer::Denied(message)) if message.contains("does not exist"))),
                     _ => assert!(matches!(answer, Err(hyscribe_write::Error::Refused(_)))),
                 }

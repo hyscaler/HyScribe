@@ -300,6 +300,7 @@ fn an_approval_needs_its_manifest() {
     let dir = tempfile::tempdir().unwrap();
     let installed = Installed {
         manifest: Manifest::parse(MANIFEST.as_bytes()).unwrap(),
+        sha256: signature::sha256(MANIFEST.as_bytes()),
         folder: dir.path().join("gone"),
         approved: false,
         disabled: false,
@@ -309,6 +310,16 @@ fn an_approval_needs_its_manifest() {
     fs::create_dir(installed.folder.join(APPROVED)).unwrap();
     fs::write(installed.folder.join(manifest::FILE), MANIFEST).unwrap();
     assert!(approve(&installed).is_err());
+    fs::remove_dir(installed.folder.join(APPROVED)).unwrap();
+    // Another manifest came in since this one was read: it is not approved.
+    let other = MANIFEST.replace("0.1.0", "0.2.0");
+    fs::write(installed.folder.join(manifest::FILE), other).unwrap();
+    assert!(!approve(&installed).unwrap());
+    assert!(!installed.folder.join(APPROVED).exists());
+    fs::write(installed.folder.join(manifest::FILE), MANIFEST).unwrap();
+    assert!(approve(&installed).unwrap());
+    let approved = fs::read_to_string(installed.folder.join(APPROVED)).unwrap();
+    assert_eq!(approved, MANIFEST);
 }
 
 /// A plugin named `id` as `install` leaves it: its folder, and its package

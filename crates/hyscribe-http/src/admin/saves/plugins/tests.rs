@@ -2067,12 +2067,14 @@ fn limits_asked_for_are_listed() {
     let text = format!("{MANIFEST}\n[limits]\ncall_ms = 100\n");
     let installed = hyscribe_ext::installed::Installed {
         manifest: hyscribe_ext::Manifest::parse(text.as_bytes()).unwrap(),
+        sha256: "ab".into(),
         folder: PathBuf::new(),
         approved: false,
         disabled: false,
     };
     let plugin = crate::admin::listed(installed, None);
     assert_eq!(plugin.limits, Some((100, 250, 16)));
+    assert_eq!(plugin.sha256, "ab");
     assert_eq!(plugin.file, FILE);
 }
 
@@ -6001,7 +6003,7 @@ async fn the_extension_s_account_holds_its_grants() {
     // what is approved (ADR 0032).
     let decide = async |site: &std::sync::Arc<crate::Site>, refused: &str, password: &str| {
         let found = installed::find(plugins.path(), FILE).unwrap();
-        let sha = decisions::manifest_sha256(&found).unwrap();
+        let sha = found.sha256.clone();
         let all = hyscribe_ext::items::of(&found.manifest);
         let approve: String = all
             .iter()

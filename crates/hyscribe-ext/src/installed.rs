@@ -55,6 +55,9 @@ pub const UPGRADED: &str = "upgraded.txt";
 pub struct Installed {
     /// Its manifest.
     pub manifest: Manifest,
+    /// The SHA-256 of the manifest file `manifest` was read from, which a
+    /// decision is made for.
+    pub sha256: String,
     /// Its folder, `hyscribe/plugins/<id>/` or `hyscribe/themes/<id>/`.
     pub folder: PathBuf,
     /// Whether it may run: it has decisions that leave none of its mandatory
@@ -189,13 +192,15 @@ pub fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
         return None;
     }
     let folder = folder.join(id);
-    let manifest = manifest_in(&folder, manifest::FILE)?;
+    let bytes = read_at_most(&folder.join(manifest::FILE), manifest::MAX_BYTES).ok()?;
+    let manifest = Manifest::parse(&bytes).ok()?;
     if manifest.id != id || manifest.kind != kind {
         return None;
     }
     let disabled = faults::read(&folder).is_none_or(|record| record.disabled().is_some());
     let mut installed = Installed {
         manifest,
+        sha256: signature::sha256(&bytes),
         folder,
         approved: false,
         disabled,
@@ -220,10 +225,17 @@ pub fn read_at_most(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
 /// Approves what a theme asks for, as its first activation does, in a copy
 /// of its manifest written whole and renamed into place. A plugin's
 /// permissions, and a theme's once it has any decided, are decided item by
-/// item instead ([`decisions::decide_pages`]).
-pub fn approve(installed: &Installed) -> std::io::Result<()> {
-    let bytes = fs::read(installed.folder.join(manifest::FILE))?;
-    replace(&installed.folder.join(APPROVED), &bytes)
+/// item instead ([`decisions::decide_pages`]). Held under the install lock;
+/// false, with nothing approved, when the manifest is no longer `installed`'s.
+pub fn approve(installed: &Installed) -> std::io::Result<bool> {
+    let folder = &installed.folder;
+    let _lock = lock(folder.parent().unwrap_or(folder))?;
+    let bytes = read_at_most(&folder.join(manifest::FILE), manifest::MAX_BYTES)?;
+    let same = signature::sha256(&bytes) == installed.sha256;
+    if same {
+        replace(&folder.join(APPROVED), &bytes)?;
+    }
+    Ok(same)
 }
 
 /// The version `upgraded.txt` names, none when there is none; read strictly,

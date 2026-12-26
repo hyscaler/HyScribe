@@ -643,7 +643,7 @@ async fn an_upload_replaces_what_is_installed() {
             test.put(kind, &old, Vouch::Signed(signer, key, file.as_bytes()));
             match kind {
                 Kind::Plugin => approve(&test.there(kind)),
-                Kind::Theme => installed::approve(&test.there(kind)).unwrap(),
+                Kind::Theme => assert!(installed::approve(&test.there(kind)).unwrap()),
             }
             let sent = (new.as_slice(), "0.2.0", seed);
             let staged = test.stage_over(kind, sent, &any).await.unwrap();

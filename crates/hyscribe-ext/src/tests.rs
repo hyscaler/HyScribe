@@ -3967,8 +3967,8 @@ fn request_data_larger_than_the_extension_s_limits_is_no_fault() -> Result<(), F
     assert_eq!(answered.matches(refused).count(), 4, "{answered}");
     let length = |name: &str| request.filter("ext_grow", text(name), &[]);
     assert_eq!(length("hyscribe-upload-1"), Value::Int(5));
-    assert_eq!(length("sized-8388608"), Value::Int(8 << 20));
-    assert_eq!(length("sized-8388609"), Value::Int(-1));
+    assert_eq!(length("sized-4194304"), Value::Int(4 << 20));
+    assert_eq!(length("sized-4194305"), Value::Int(-1));
     assert_eq!(length("other"), Value::Int(-1));
     let full = Value::String(vec![b'a'; 4 << 20]);
     assert_eq!(request.filter("ext_echo", full.clone(), &[]), full);

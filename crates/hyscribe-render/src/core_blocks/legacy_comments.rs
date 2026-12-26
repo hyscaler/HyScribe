@@ -117,7 +117,7 @@ impl Thread {
         // A page or a page size of its own lists every comment, which the
         // walk pages; those the template already shows list nothing in PHP.
         let own = !page.is_empty() || !per_page.is_empty();
-        let mut shown = if own {
+        let mut shown: Vec<&Comment> = if own {
             let current = match self.page.page {
                 0 if newest => 1,
                 0 => self.max_pages,
@@ -127,12 +127,12 @@ impl Thread {
             if (page.to_int(), per_page.to_int()) == (current, size) {
                 return (Some(String::new()), var);
             }
-            (0..self.all.len()).collect()
+            self.all.iter().collect()
         } else {
             self.shown(threaded)
         };
         let kind = list.field("type").to_php_string();
-        shown.retain(|&at| of_kind(&self.all[at], &kind));
+        shown.retain(|comment| of_kind(comment, &kind));
         if shown.is_empty() {
             return (None, var);
         }
@@ -160,7 +160,7 @@ impl Thread {
         if page == none {
             if var.set {
                 let flat = max_depth.to_int() == -1;
-                let counted = shown.iter().filter(|&&at| flat || self.all[at].parent == 0);
+                let counted = shown.iter().filter(|comment| flat || comment.parent == 0);
                 let pages = (counted.count() as f64 / per_page as f64).ceil() as i64;
                 let first = if newest { pages } else { 1 };
                 var = Cpage {
@@ -212,7 +212,6 @@ impl Thread {
             item: list.item,
             end: list.end,
         };
-        let shown: Vec<&Comment> = shown.iter().map(|&at| &self.all[at]).collect();
         (Some(list.walk(&shown, &walk)), var)
     }
 
@@ -222,20 +221,21 @@ impl Thread {
     }
 
     /// `$wp_query->comments`: the page's comments, each before its replies
-    /// where they nest, as places in `all`.
-    fn shown(&self, threaded: bool) -> Vec<usize> {
+    /// where they nest.
+    fn shown(&self, threaded: bool) -> Vec<&Comment> {
+        let top = self.top.iter().filter_map(|&at| self.all.get(at));
         if !threaded {
-            return self.top.clone();
+            return top.collect();
         }
-        let mut replies: HashMap<u64, Vec<usize>> = HashMap::new();
-        for (at, comment) in self.all.iter().enumerate() {
-            replies.entry(comment.parent).or_default().push(at);
+        let mut replies: HashMap<u64, Vec<&Comment>> = HashMap::new();
+        for comment in &self.all {
+            replies.entry(comment.parent).or_default().push(comment);
         }
         let mut shown = Vec::with_capacity(self.all.len());
-        let mut left: Vec<usize> = self.top.iter().rev().copied().collect();
-        while let Some(at) = left.pop() {
-            shown.push(at);
-            let own = replies.remove(&self.all[at].id).unwrap_or_default();
+        let mut left: Vec<&Comment> = top.rev().collect();
+        while let Some(comment) = left.pop() {
+            shown.push(comment);
+            let own = replies.remove(&comment.id).unwrap_or_default();
             left.extend(own.into_iter().rev());
         }
         shown

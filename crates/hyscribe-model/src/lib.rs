@@ -904,3 +904,6 @@ pub enum UserOrder {
     /// `FIELD( user_nicename, nicenames )`.
     Nicenames,
 }
+
+#[cfg(test)]
+mod tests;

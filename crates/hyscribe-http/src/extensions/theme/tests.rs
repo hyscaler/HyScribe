@@ -2866,7 +2866,12 @@ impl ArgumentPort {
         if number == 2 {
             return [&b"</li>"[..], &id, b" ", &depth.to_php_string(), b"\n"].concat();
         }
-        let link = |more: &[Value]| get("get_comment_link", &[&[comment.clone()], more].concat());
+        let link = |more: &[Value]| {
+            get(
+                "get_comment_link",
+                &[std::slice::from_ref(comment), more].concat(),
+            )
+        };
         let own = comment.get_str("comment_ID").unwrap().clone();
         let links = [
             link(&[]),

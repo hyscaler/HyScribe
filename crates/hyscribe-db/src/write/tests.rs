@@ -2223,6 +2223,110 @@ async fn queries_posts_inside_an_action() {
         };
         assert_eq!(ids(query).await, found);
     }
+    for (post, value) in [(1, "9.6"), (1, "1"), (2, "10"), (991, "-2")] {
+        let value = Some(value.as_bytes());
+        write.add_meta(Meta::Post, post, "_n", value).await.unwrap();
+    }
+    for (post, value) in [(1, "2026-03-01 09:00:00"), (2, "2026-01-05 21:30:00")] {
+        let value = Some(value.as_bytes());
+        write.add_meta(Meta::Post, post, "_d", value).await.unwrap();
+    }
+    let of = |key: &str, test, cast| MetaClause {
+        key: key.into(),
+        test,
+        cast,
+    };
+    let is = |compare, value: &str| MetaTest::Is(compare, value.into());
+    let texts = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+    let range = |yes, low: &str, high: &str| MetaTest::Between(yes, [low.into(), high.into()]);
+    use MetaCompare::{AtLeast, AtMost, Equal, Less, More};
+    let cases = [
+        (of("_n", MetaTest::Missing, MetaCast::Char), vec![3]),
+        (of("_n", is(More, "9.6"), MetaCast::Char), vec![]),
+        (of("_n", is(More, "9"), MetaCast::Signed), vec![2]),
+        (of("_n", is(AtLeast, "9"), MetaCast::Signed), vec![1, 2]),
+        (of("_n", is(Less, "1"), MetaCast::Signed), vec![991]),
+        (of("_n", is(AtMost, "1"), MetaCast::Signed), vec![1, 991]),
+        (of("_n", is(More, "10"), MetaCast::Unsigned), vec![991]),
+        (
+            of("_n", is(Equal, "10"), MetaCast::Decimal(4, 0)),
+            vec![1, 2],
+        ),
+        (of("_n", is(Equal, "9.6"), MetaCast::Decimal(4, 1)), vec![1]),
+        (of("_d", is(Equal, "2026-01-05"), MetaCast::Date), vec![2]),
+        (
+            of("_d", is(Equal, "2026-01-05 21:30:00"), MetaCast::DateTime),
+            vec![2],
+        ),
+        (of("_d", is(Less, "10:00:00"), MetaCast::Time), vec![1]),
+        (
+            of(
+                "_n",
+                MetaTest::In(true, texts(&["10", "1"])),
+                MetaCast::Char,
+            ),
+            vec![1, 2],
+        ),
+        (
+            of(
+                "_n",
+                MetaTest::In(false, texts(&["10", "1"])),
+                MetaCast::Char,
+            ),
+            vec![1, 991],
+        ),
+        (of("_n", range(true, "5", "9"), MetaCast::Signed), vec![1]),
+        (
+            of("_n", range(false, "0", "9"), MetaCast::Signed),
+            vec![2, 991],
+        ),
+    ];
+    for (clause, found) in cases {
+        let told = format!("{clause:?}");
+        let query = PostQuery {
+            meta: Some(meta(false, vec![clause])),
+            ..any.clone()
+        };
+        assert_eq!(ids(query).await, found, "{told}");
+    }
+    // The first row of the key that meets the clause sorts the post.
+    let ones = MetaTest::Is(MetaCompare::Less, "5".into());
+    let sorted = [
+        (
+            MetaTest::Exists,
+            OrderBy::Meta(1),
+            MetaCast::Char,
+            vec![991, 2, 1],
+        ),
+        (
+            MetaTest::Exists,
+            OrderBy::Meta(1),
+            MetaCast::Signed,
+            vec![991, 1, 2],
+        ),
+        (
+            MetaTest::Exists,
+            OrderBy::MetaNumber(1),
+            MetaCast::Char,
+            vec![991, 1, 2],
+        ),
+        (ones, OrderBy::Meta(1), MetaCast::Signed, vec![991, 1]),
+    ];
+    for (test, by, cast, found) in sorted {
+        let exists = clause(MetaCompare::NotEqual, "");
+        let query = PostQuery {
+            meta: Some(meta(false, vec![exists, of("_n", test, cast)])),
+            order: vec![(by, true)],
+            ..any.clone()
+        };
+        assert_eq!(ids(query).await, found, "{by:?} {cast:?}");
+    }
+    let past = PostQuery {
+        meta: Some(meta(false, vec![clause(MetaCompare::NotEqual, "")])),
+        order: vec![(OrderBy::Meta(1), true), (OrderBy::Id, false)],
+        ..any.clone()
+    };
+    assert_eq!(ids(past).await, [991, 2, 1]);
     let either = [
         clause(MetaCompare::Equal, "banana"),
         clause(MetaCompare::Regexp, "^c"),

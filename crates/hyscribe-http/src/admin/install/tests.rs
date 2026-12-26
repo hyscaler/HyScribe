@@ -2559,3 +2559,94 @@ async fn a_replacement_is_refused_without_its_nonce_or_capability() {
         assert!(!test.home().join("themes/hyscribe-theme").exists());
     }
 }
+
+/// An update the registry cannot make says why: no kept index to offer
+/// from, a package that cannot be fetched, and a registry that is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_that_cannot_be_made_says_why() {
+    let newer = Setup { newer: true, ..ON };
+    // Nothing kept: no update is offered.
+    let test = Test::new(Setup {
+        kept: false,
+        ..newer
+    })
+    .await;
+    install_from_registry(&test);
+    let (_, page) = test.get(&test.upgrade_link(FILE).await).await;
+    let said = "kept index cannot be used, so no update is offered";
+    assert!(page.contains(said), "{page}");
+    // A package that is not there stops the update, and the version stays.
+    let test = Test::new(newer).await;
+    install_from_registry(&test);
+    let package = "v1/packages/hyscribe-test/hyscribe-test-0.2.0.hyx";
+    test._served.remove(package);
+    let (_, page) = test.upgrade(FILE, PASSWORD).await;
+    assert!(page.contains("error: "), "{page}");
+    assert!(page.contains("<p>Plugin update failed.</p>"), "{page}");
+    assert_eq!(version_installed(&test), "0.1.0");
+    // A registry that no longer has its key list answers with that.
+    test._served.remove("v1/keys.json");
+    let (_, page) = test.upgrade(FILE, PASSWORD).await;
+    assert!(page.contains("v1/keys.json is not there"), "{page}");
+    assert!(page.contains("<p>Plugin update failed.</p>"), "{page}");
+    assert_eq!(version_installed(&test), "0.1.0");
+}
+
+/// An update whose database account cannot be settled, from the registry or
+/// from an upload, says which and leaves the rest to the command.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_says_when_its_account_cannot_be_settled() {
+    let _saves = SAVES.lock().await;
+    let root = hyscribe_config::Database {
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let unreachable = hyscribe_config::Database {
+        port: 1,
+        ..root.clone()
+    };
+    let setup = Setup {
+        newer: true,
+        fewer: true,
+        ..ON
+    };
+    for upload in [false, true] {
+        let test = deleting(setup, false, true).await;
+        if upload {
+            let old = package();
+            let signature = signed(&old, 7, "0.1.0");
+            let package = (old, signature);
+            install_trusted(&test, hyscribe_ext::manifest::Kind::Plugin, &package);
+        } else {
+            install_from_registry(&test);
+        }
+        let found = hyscribe_ext::installed::find(&test.home().join("plugins"), FILE).unwrap();
+        crate::extensions::tests::approve_every(&found);
+        let writer = hyscribe_db::Writer::open(&root, hyscribe_config::Mode::Primary).await;
+        let writer = writer.unwrap().unwrap();
+        // Accounts that cannot log in fail where an update makes one again.
+        let broken = writer.accounts(&unreachable).await.unwrap();
+        let site = Arc::try_unwrap(test.site).ok().unwrap();
+        let (site, _) = site.with_writer(Some(writer)).with_accounts(Some(broken)).await;
+        let test = Test {
+            site: Arc::new(site),
+            ..test
+        };
+        let page = if upload {
+            let bytes = package_at("0.2.0", true);
+            let signature = signed(&bytes, 7, "0.2.0");
+            let (_, page) = test.upload(("hyscribe-test.hyx", &bytes), Some(&signature)).await;
+            let sha = package_of(&page);
+            test.overwrite("plugin", &sha, PASSWORD).await.1
+        } else {
+            test.upgrade(FILE, PASSWORD).await.1
+        };
+        let said = "its database account could not be settled";
+        assert!(page.contains(said), "{upload}: {page}");
+        let run = "Run hyscribe plugin update hyscribe-test on the server to settle them.";
+        assert!(page.contains(run), "{upload}: {page}");
+        assert_eq!(version_installed(&test), "0.2.0", "{upload}");
+    }
+}

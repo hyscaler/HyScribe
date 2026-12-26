@@ -5183,7 +5183,7 @@ async fn a_theme_s_registrations_reach_the_customizer() {
 /// The SQL of a changeset post of `author` that holds `data`.
 fn changeset_sql(id: u32, author: u32, status: &str, (date, data): (&str, &str)) -> String {
     format!(
-        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, {author}, '{date}', '{date}', '{}', '', '', '{status}', 'closed', 'closed', '', 'aaaaaaaa-0000-4000-8000-0000000000{id}', '', '', '{date}', '{date}', '', 0, 'http://example.com/?p={id}', 0, 'customize_changeset', '', 0);",
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, {author}, '{date}', '{date}', '{}', '', '', '{status}', 'closed', 'closed', '', 'aaaaaaaa-0000-4000-8000-{id:012}', '', '', '{date}', '{date}', '', 0, 'http://example.com/?p={id}', 0, 'customize_changeset', '', 0);",
         data.replace('\'', "''")
     )
 }
@@ -5257,4 +5257,30 @@ async fn a_user_who_may_not_customize_locks_no_changeset() {
     .await
     .unwrap();
     assert_eq!(locked, None);
+}
+
+/// A type the extensions did not register has no editor of its own, and a
+/// box they did not add prints nothing, with or without extensions running.
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_types_and_boxes_have_no_editor_and_no_print() {
+    let _saves = SAVES.lock().await;
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (plain, _) = logged_in("wordpress", one.path()).await;
+    let (themed, _, _) = themed_site(two.path(), "").await;
+    let handle = Handle::current();
+    let seen = tokio::task::spawn_blocking(move || {
+        let ask = |site: &Arc<Site>| {
+            let reads = LoginReads::new(site, handle.clone(), now());
+            let admin = Admin::new(&reads, site, hyscribe_model::User::default());
+            let post = hyscribe_model::Post::default();
+            (
+                PageSite::own_editor(&admin, "ext_nothing"),
+                PostsSite::extension_box(&admin, &post, "ext_no_such_box"),
+            )
+        };
+        [ask(&plain), ask(&themed)]
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen, [(None, None), (None, None)]);
 }

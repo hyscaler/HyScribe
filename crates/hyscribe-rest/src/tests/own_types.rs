@@ -1799,6 +1799,23 @@ fn a_taxonomy_is_served_where_it_is_registered() {
     assert_eq!(status(&none, "zones"), 404);
 }
 
+/// A taxonomy under another namespace is not served on `wp/v2`, and one on a
+/// route core serves leaves core's terms there.
+#[test]
+fn a_taxonomy_takes_no_route_of_another() {
+    let zone = |given: &str| {
+        let args = format!(r#"{{"public":true,"show_in_rest":true,{given}}}"#);
+        posts_site(vec![taxonomy("ext_zone", &["post"], &args)], &[], false)
+    };
+    let shop = zone(r#""rest_namespace":"shop/v1","rest_base":"zones""#);
+    let (status, _) = get(&shop, "visitor", "/?rest_route=/wp/v2/zones");
+    assert_eq!(status, 404);
+    let categories = zone(r#""rest_base":"categories""#);
+    let (status, body) = get(&categories, "visitor", "/?rest_route=/wp/v2/categories/1");
+    assert_eq!(status, 200);
+    assert_eq!(body.get_str("taxonomy"), Some(&text("category")));
+}
+
 /// A type under another namespace is not served on `wp/v2`.
 #[test]
 fn a_type_of_another_namespace_is_not_on_wp_v2() {
@@ -1896,11 +1913,11 @@ fn own_entities_and_templates_follow_catalog() {
         ),
         post_type(
             "ext_private",
-            r#"{"public":false,"show_in_rest":true,"supports":["title"]}"#,
+            r#"{"public":false,"show_in_rest":true,"hierarchical":true,"supports":["title"]}"#,
         ),
         post_type(
             "ext_notes",
-            r#"{"public":true,"show_in_rest":true,"supports":{"editor":{"notes":true}}}"#,
+            r#"{"public":true,"show_in_rest":true,"supports":{"editor":{"notes":true},"page-attributes":true}}"#,
         ),
         post_type("ext_hidden", r#"{"public":true,"show_in_rest":false}"#),
     ];
@@ -2014,6 +2031,10 @@ fn own_entities_and_templates_follow_catalog() {
 
     let notes_fields = ids("administrator", "entity-fields", "ext_notes", "fields");
     assert!(notes_fields.contains(&"notesCount".into()));
+
+    // A parent takes both a hierarchical type and `page-attributes`.
+    assert!(!private_fields.contains(&"parent".into()));
+    assert!(!notes_fields.contains(&"parent".into()));
 
     // Templates lookup: a user with only `edit_tickets` passes `can_edit_any`,
     // and the hierarchy resolves `single-<ext>` and `single-<ext>-<post>` to `single`.

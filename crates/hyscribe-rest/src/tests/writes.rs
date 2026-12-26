@@ -636,6 +636,42 @@ fn an_auth_callback_that_cannot_be_asked_refuses_the_meta() {
     }
 }
 
+/// An autosave given a meta that revisions keep, which PHP compares with the
+/// post's, is not ported; one given any other meta is planned.
+#[test]
+fn an_autosave_of_a_revisioned_meta_is_not_ported() {
+    let status = |revisions: &str, given: &str| {
+        let ty = r#"{"public":true,"show_in_rest":true,"rest_base":"tickets","map_meta_cap":true,"supports":["title","editor","custom-fields"]}"#;
+        let args = format!(r#"{{"type":"string","single":true,"show_in_rest":true{revisions}}}"#);
+        let mut content = super::content::default_install_with("");
+        let ticket = content.posts.iter_mut().find(|post| post.id == 1).unwrap();
+        ticket.post_type = "ext_ticket".into();
+        let site = super::Oracle {
+            registered: vec![Registered::PostType {
+                name: "ext_ticket".into(),
+                args: hyscribe_phpser::json_decode(ty.as_bytes()).unwrap(),
+            }],
+            metas: vec![RegisteredMeta {
+                subtype: "ext_ticket".into(),
+                key: "ext_note".into(),
+                args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
+            }],
+            ..super::Oracle::over(Box::leak(Box::new(content)), false)
+        };
+        let route = "/wp/v2/tickets/1/autosaves";
+        let asked = Asked::new("administrator", "POST", route, given);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        (plan.is_some(), served.status)
+    };
+    let given = r#"{"title":"x","meta":{"ext_note":"n"}}"#;
+    let other = r#"{"title":"x","meta":{"ext_other":"n"}}"#;
+    let kept = r#","revisions_enabled":true"#;
+    assert_eq!(status(kept, given), (false, 501));
+    assert_eq!(status(kept, other), (true, 200));
+    assert_eq!(status(r#","revisions_enabled":false"#, given), (true, 200));
+    assert_eq!(status("", given), (true, 200));
+}
+
 /// The `footnotes` of a post's `meta` are kept as
 /// `_wp_filter_post_meta_footnotes()` leaves them, whole for a user who may
 /// post unfiltered HTML; `null` deletes them; a value PHP refuses once the

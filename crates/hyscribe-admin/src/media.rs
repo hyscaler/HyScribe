@@ -367,8 +367,6 @@ pub fn enqueue_media_titled(
     let script_data = [
         ("media-views", media_views(site, post)),
         ("wp-plupload", plupload(site, browser)),
-        // `array_keys( $shortcode_tags )`: the shortcodes core adds, then
-        // an extension's.
         ("mce-view", mce_view_data()),
     ];
     (templates, script_data)
@@ -387,8 +385,8 @@ fn array_key(tag: &str) -> Value {
     }
 }
 
-/// `mceViewL10n` with the registered shortcodes' tags.
-fn mce_view_data() -> String {
+/// `array_keys( $shortcode_tags )`: core's shortcodes, then the extensions'.
+pub(crate) fn shortcode_keys() -> Value {
     let core = [
         "wp_caption",
         "caption",
@@ -406,12 +404,17 @@ fn mce_view_data() -> String {
             keys.push(key);
         }
     }
-    let tags = Value::Array(
+    Value::Array(
         keys.into_iter()
             .enumerate()
             .map(|(i, key)| (Key::Int(i as i64), key))
             .collect(),
-    );
+    )
+}
+
+/// `mceViewL10n` with the registered shortcodes' tags.
+fn mce_view_data() -> String {
+    let tags = shortcode_keys();
     let data = json(&object(vec![("shortcodes", tags)]));
     format!("var mceViewL10n = {data};")
 }

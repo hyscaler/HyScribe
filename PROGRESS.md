@@ -18,6 +18,8 @@ Last updated: 2026-12-25
 
 **Bounds on image crops, old BMP files, date queries and mail callbacks (2026-12-25).** A crop scaled to another shape is refused before it makes a picture over the image limits between its passes; a BMP upload never writes its JPEG sizes over another picture's; an extension's callback on a sent message does not hold the site's mail; `hyscribe search-replace` never cuts a value short.
 
+**Page lists, avatars and archives by their arguments (2026-12-26).** A classic theme's `wp_list_pages()`, `wp_page_menu()`, `get_avatar()` and `wp_get_archives()` answer as PHP for the arguments that pick, sort and size what they print, recorded over a tree of pages, and `is_customize_preview()` is true in the Customizer's preview.
+
 **Names in grants (2026-12-25).** A name an extension reads or writes is compared with its grant and with WordPress's own names as the database compares it, so no other spelling (case, accents, full width letters, backslashes, spaces at an end) reaches a user's roles and sessions, the site's roles or a protected custom field. `sanitize_option_{$option}` of an option that is not the extension's own, `user_registration_email` and `random_password` are sensitive hooks, and a role an extension adds cannot have the name of a WordPress capability.
 
 **Package updates, revocations and deletions tightened (2026-12-25).** An update drops the decisions on permissions its new version lacks and names the hooks and shortcodes it adds; revocations, the kept registry files, activations and deletions no longer overlap; `hyscribe plugin install <file>` needs the kept index for a registry signature and warns when it puts an older version over a newer one (ADR 0024 and 0032, amended).

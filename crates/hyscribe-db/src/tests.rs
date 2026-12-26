@@ -873,11 +873,11 @@ async fn every_query() -> Vec<DbError> {
         db.old_date_post("x", "post", (Some(1), None, None))
             .await
             .unwrap_err(),
-        db.date_counts(Period::Month).await.unwrap_err(),
-        db.date_counts(Period::Day).await.unwrap_err(),
-        db.date_counts(Period::Week(0)).await.unwrap_err(),
-        db.date_counts(Period::Week(1)).await.unwrap_err(),
-        db.date_counts(Period::Week(3)).await.unwrap_err(),
+        db.date_counts("post", Period::Month).await.unwrap_err(),
+        db.date_counts("post", Period::Day).await.unwrap_err(),
+        db.date_counts("post", Period::Week(0)).await.unwrap_err(),
+        db.date_counts("post", Period::Week(1)).await.unwrap_err(),
+        db.date_counts("post", Period::Week(3)).await.unwrap_err(),
         db.term_query(&slugs).await.unwrap_err(),
         db.term_query_count(&slugs).await.unwrap_err(),
         db.term_query(&include).await.unwrap_err(),
@@ -999,7 +999,7 @@ async fn every_query() -> Vec<DbError> {
         .await
         .unwrap_err(),
         db.last_post_modified(&[]).await.unwrap_err(),
-        db.date_counts(Period::Year).await.unwrap_err(),
+        db.date_counts("post", Period::Year).await.unwrap_err(),
         db.recent_comments(1).await.unwrap_err(),
         db.cloud_terms("post_tag", 1).await.unwrap_err(),
         db.taxonomy_terms("category").await.unwrap_err(),
@@ -1686,7 +1686,7 @@ async fn date_counts_group_published_posts() {
     };
     let db = fixture().await;
     assert_eq!(
-        db.date_counts(Period::Month).await.unwrap(),
+        db.date_counts("post", Period::Month).await.unwrap(),
         [count(2026, 10, 0, 1)]
     );
     let db = Db::connect(&Database {
@@ -1696,7 +1696,7 @@ async fn date_counts_group_published_posts() {
     .await
     .unwrap();
     assert_eq!(
-        db.date_counts(Period::Year).await.unwrap(),
+        db.date_counts("post", Period::Year).await.unwrap(),
         [count(2026, 0, 0, 2)]
     );
     // October has the two posts; November follows it, before nothing.
@@ -1743,7 +1743,7 @@ async fn date_counts_group_published_posts() {
     );
     assert_eq!(db.term_posts("post_tag").await.unwrap(), [(2, 1)]);
     assert_eq!(
-        db.date_counts(Period::Day).await.unwrap(),
+        db.date_counts("post", Period::Day).await.unwrap(),
         [count(2026, 10, 28, 1), count(2026, 10, 27, 1)]
     );
     // Tuesday the 27th and Wednesday the 28th: weeks from Sunday (and
@@ -1751,16 +1751,16 @@ async fn date_counts_group_published_posts() {
     // Wednesday, which splits them.
     for start in [0, 7] {
         assert_eq!(
-            db.date_counts(Period::Week(start)).await.unwrap(),
+            db.date_counts("post", Period::Week(start)).await.unwrap(),
             [week(43, 28, 2)]
         );
     }
     assert_eq!(
-        db.date_counts(Period::Week(1)).await.unwrap(),
+        db.date_counts("post", Period::Week(1)).await.unwrap(),
         [week(44, 28, 2)]
     );
     assert_eq!(
-        db.date_counts(Period::Week(3)).await.unwrap(),
+        db.date_counts("post", Period::Week(3)).await.unwrap(),
         [week(43, 28, 1), week(42, 27, 1)]
     );
 }

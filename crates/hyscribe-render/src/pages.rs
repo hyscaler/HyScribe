@@ -4,11 +4,13 @@
 //! widget calls it: no title item, every level, no dates.
 
 use std::any::Any;
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 use hyscribe_kses::{esc_attr, esc_url};
 use hyscribe_model::hooks::{apply_filters, apply_filters_among, has_filter};
-use hyscribe_model::{Post, PostQuery};
-use hyscribe_phpser::{Key, Value, php_trim};
+use hyscribe_model::{OrderBy, Post, PostQuery};
+use hyscribe_phpser::{Key, Value, absint, php_trim, wp_parse_id_list};
 
 use crate::blocks::is_pcre_space;
 use crate::core_blocks::Context;
@@ -98,19 +100,18 @@ fn list_defaults(context: &Context<'_>) -> Vec<(Key, Value)> {
     ])
 }
 
-/// The arguments of `get_pages()` that change which pages it finds, none of
-/// which is ported.
-const PAGE_QUERY: [&str; 9] = [
-    "include",
-    "exclude_tree",
-    "number",
-    "offset",
-    "meta_key",
-    "meta_value",
-    "parent",
-    "post_type",
-    "post_status",
-];
+/// Whether the host answers `args` as `get_pages()` does: published pages,
+/// listed by its own walker. A page's meta is no visitor's to search, so
+/// `meta_key` and `meta_value` are not taken.
+fn ported(args: &[(Key, Value)]) -> bool {
+    let empty = |name: &str| get(args, name).is_none_or(Value::is_empty);
+    let only = |name: &str, one: &[u8]| {
+        get(args, name).is_none_or(|v| matches!(v, Value::String(v) if v == one))
+    };
+    ["walker", "meta_key", "meta_value"].into_iter().all(empty)
+        && only("post_type", b"page")
+        && only("post_status", b"publish")
+}
 
 /// The page as the filters of a list are handed it: a list names pages the
 /// visitor may not have opened, so one with a password crosses without its
@@ -127,16 +128,11 @@ fn handed_page(page: &Post) -> Value {
 }
 
 /// `wp_list_pages( $args )` with `echo` false, and what it filters: `None`
-/// for an argument that picks other pages, another walker or an order the
-/// host does not make, and for more around the links than may be printed.
+/// for an argument the host does not take ([`ported`], an author by login),
+/// and for more around the links than may be printed.
 pub(crate) fn list_pages(context: &Context<'_>, given: &[(Key, Value)]) -> Option<Vec<u8>> {
     let mut args = parse_args(list_defaults(context), given);
-    if get(&args, "child_of").is_some_and(|v| !v.is_empty())
-        || get(&args, "authors").is_some_and(|v| !v.is_empty())
-        || get(&args, "walker").is_some_and(|v| !v.is_empty())
-        || PAGE_QUERY.iter().any(|name| get(&args, name).is_some())
-        || get(&args, "sort_order").is_some_and(|v| v.to_php_string() != b"ASC")
-    {
+    if !ported(&args) {
         return None;
     }
     if !matches!(
@@ -149,24 +145,15 @@ pub(crate) fn list_pages(context: &Context<'_>, given: &[(Key, Value)]) -> Optio
             Value::String(b"preserve".to_vec()),
         );
     }
-    // Sanitize, mostly to keep spaces out.
-    let exclude: Vec<u8> = text_of(&args, "exclude")
+    let excluded: Vec<Vec<u8>> = ids(&args, "exclude")
         .into_iter()
-        .filter(|b| b.is_ascii_digit() || *b == b',')
+        .filter(|&id| id != 0)
+        .map(|id| id.to_string().into_bytes())
         .collect();
-    let excluded: Vec<Vec<u8>> = if exclude.is_empty() || exclude == b"0" {
-        Vec::new()
-    } else {
-        exclude.split(|&b| b == b',').map(<[u8]>::to_vec).collect()
-    };
     let excluded = apply_filters("wp_list_pages_excludes", excluded, &[]);
     put(&mut args, "exclude", Value::String(excluded.join(&b',')));
     put(&mut args, "hierarchical", Value::Int(0));
-    let pages = get_pages(
-        context,
-        &text_of(&args, "sort_column"),
-        &text_of(&args, "exclude"),
-    );
+    let (places, pages): (Vec<usize>, Vec<Post>) = get_pages(context, &args)?.into_iter().unzip();
     let around =
         ["link_before", "link_after", "date_format"].map(|name| text_of(&args, name).len());
     if !repeats(pages.len(), around.iter().sum()) {
@@ -191,8 +178,8 @@ pub(crate) fn list_pages(context: &Context<'_>, given: &[(Key, Value)]) -> Optio
     let pages = Value::Array(
         pages
             .iter()
-            .enumerate()
-            .map(|(at, page)| (Key::Int(at as i64), handed_page(page)))
+            .zip(&places)
+            .map(|(page, &at)| (Key::Int(at as i64), handed_page(page)))
             .collect(),
     );
     let all = Value::Array(args);
@@ -265,24 +252,76 @@ fn walk_page_tree(context: &Context<'_>, pages: &[Post], args: &[(Key, Value)]) 
     walker.walk(pages, depth)
 }
 
-/// `get_pages()` with the published pages, no tree, and `sort_column` and
-/// `exclude` as given.
-fn get_pages(context: &Context<'_>, sort_column: &[u8], exclude: &[u8]) -> Vec<Post> {
-    // wp_list_pages() keeps digits and commas; wp_parse_id_list() then
-    // takes each number through absint().
-    let exclude: Vec<u8> = exclude
-        .iter()
-        .copied()
-        .filter(|b| b.is_ascii_digit() || *b == b',')
-        .collect();
-    let exclude = exclude
-        .split(|&b| b == b',')
-        .filter(|id| !id.is_empty())
-        .map(|id| Value::String(id.to_vec()).to_int().unsigned_abs())
-        .collect();
-    // wp_parse_list(), all ascending (a repeated key orders nothing
-    // more); none leaves the query's own `post_title`.
-    let keys: Vec<(Key, Value)> = sort_column
+/// `wp_parse_id_list( $args[ $name ] )`.
+fn ids(args: &[(Key, Value)], name: &str) -> Vec<u64> {
+    get(args, name).map(wp_parse_id_list).unwrap_or_default()
+}
+
+/// `get_pages( $args )` of published pages with `hierarchical` off, each
+/// with its key in PHP's array, which `exclude_tree` leaves gaps in. `None`
+/// for an author named by login, which a theme may not look up.
+fn get_pages(context: &Context<'_>, args: &[(Key, Value)]) -> Option<Vec<(usize, Post)>> {
+    let int = |name: &str| get(args, name).map_or(0, Value::to_int);
+    let mut query = PostQuery {
+        post_types: vec!["page".into()],
+        limit: u32::MAX,
+        ..PostQuery::default()
+    };
+    let mut child_of = int("child_of");
+    // `include` leaves `child_of`, `parent` and `exclude` out.
+    if get(args, "include").is_some_and(|v| !v.is_empty()) {
+        child_of = 0;
+        query.include = Some(ids(args, "include"));
+    } else {
+        query.exclude = ids(args, "exclude");
+        query.parents = match get(args, "parent") {
+            Some(Value::Array(parents)) => parents.iter().map(|(_, id)| absint(id)).collect(),
+            Some(parent) if parent.is_numeric() => {
+                u64::try_from(parent.to_int()).into_iter().collect()
+            }
+            _ => Vec::new(),
+        };
+    }
+    if get(args, "authors").is_some_and(|v| !v.is_empty()) {
+        query.authors = ids(args, "authors");
+        if query.authors.contains(&0) {
+            return None;
+        }
+    }
+    // `posts_per_page`, of which 0 and -1 are every page; only a page of
+    // them starts at an offset.
+    let number = int("number");
+    if !matches!(number, 0 | -1) {
+        query.limit = u32::try_from(number.unsigned_abs()).unwrap_or(u32::MAX);
+        query.offset = u32::try_from(int("offset").unsigned_abs()).unwrap_or(u32::MAX);
+    }
+    query.order = page_order(args, &query);
+    let mut pages = context.site.query(&query);
+    match u64::try_from(child_of) {
+        Ok(0) => {}
+        Ok(id) => pages = page_children(id, &pages),
+        // No page has a parent below 0.
+        Err(_) => pages.clear(),
+    }
+    let mut excluded = HashSet::new();
+    for id in ids(args, "exclude_tree") {
+        excluded.insert(id);
+        excluded.extend(page_children(id, &pages).iter().map(|page| page.id));
+    }
+    let kept = pages.into_iter().enumerate();
+    Some(
+        kept.filter(|(_, page)| !excluded.contains(&page.id))
+            .collect(),
+    )
+}
+
+/// The order `get_pages()` asks for: the columns of `sort_column`, each in
+/// `sort_order`, or `post_title` for none.
+fn page_order(args: &[(Key, Value)], query: &PostQuery) -> Vec<(OrderBy, bool)> {
+    let order = get(args, "sort_order")
+        .cloned()
+        .unwrap_or_else(|| Value::String(b"ASC".to_vec()));
+    let keys: Vec<(Key, Value)> = text_of(args, "sort_column")
         .split(|&b| b == b',' || is_pcre_space(b))
         .filter(|key| !key.is_empty())
         .map(|key| {
@@ -292,22 +331,32 @@ fn get_pages(context: &Context<'_>, sort_column: &[u8], exclude: &[u8]) -> Vec<P
                 b"modified_gmt" => b"modified",
                 key => key,
             };
-            (Key::String(key.to_vec()), Value::String(b"ASC".to_vec()))
+            (Key::String(key.to_vec()), order.clone())
         })
         .collect();
-    let by = if keys.is_empty() {
-        Value::String(b"post_title".to_vec())
-    } else {
-        Value::Array(keys)
-    };
-    let mut query = PostQuery {
-        post_types: vec!["page".into()],
-        exclude,
-        limit: u32::MAX,
-        ..PostQuery::default()
-    };
-    query.order = order_by(&by, true, &query);
-    context.site.query(&query)
+    if keys.is_empty() {
+        let ascending = order.is_empty() || order.to_php_string().eq_ignore_ascii_case(b"asc");
+        return order_by(&Value::String(b"post_title".to_vec()), ascending, query);
+    }
+    order_by(&Value::Array(keys), true, query)
+}
+
+/// `get_page_children( $id, $pages )`: the pages of `pages` below `id`, each
+/// followed by its own, once, as a chain of parents may be a circle.
+fn page_children(id: u64, pages: &[Post]) -> Vec<Post> {
+    let mut children: HashMap<u64, Vec<&Post>> = HashMap::new();
+    for page in pages {
+        children.entry(page.parent).or_default().push(page);
+    }
+    let mut to_look = children.remove(&id).unwrap_or_default();
+    to_look.reverse();
+    let mut found = Vec::new();
+    while let Some(page) = to_look.pop() {
+        found.push(page.clone());
+        let below = children.remove(&page.id).unwrap_or_default();
+        to_look.extend(below.into_iter().rev());
+    }
+    found
 }
 
 /// `Walker_Page`.
@@ -344,12 +393,10 @@ impl Walker<'_> {
             }
             return output;
         }
-        // Without a top level page, those sharing the first's parent are
-        // the top level.
         let top_parent = if pages.iter().any(|page| page.parent == 0) {
             0
         } else {
-            pages.first().map_or(0, |page| page.parent)
+            walk_root(pages, |page| (page.id, page.parent)).unwrap_or(0)
         };
         let mut children: Vec<(u64, Vec<&Post>)> = Vec::new();
         let mut top = Vec::new();
@@ -574,14 +621,13 @@ pub(crate) fn wp_page_menu(context: &Context<'_>, given: &[(Key, Value)]) -> Opt
         menu.extend(b"</a></li>");
         // If the front page is a page, add it to the exclude list.
         if context.site.option("show_on_front").as_deref() == Some(b"page".as_slice()) {
-            let mut exclude = text_of(&list_args, "exclude");
-            if get(&list_args, "exclude").is_some_and(|v| !v.is_empty()) {
-                exclude.push(b',');
-            } else {
-                exclude.clear();
-            }
-            exclude.extend(context.site.option("page_on_front").unwrap_or_default());
-            put(&mut list_args, "exclude", Value::String(exclude));
+            let front = context.site.option("page_on_front").unwrap_or_default();
+            let excluded = ids(&list_args, "exclude").into_iter().map(u64::cast_signed);
+            let excluded = excluded.chain([Value::String(front).to_int()]);
+            let excluded = (0..)
+                .zip(excluded)
+                .map(|(at, id)| (Key::Int(at), Value::Int(id)));
+            put(&mut list_args, "exclude", Value::Array(excluded.collect()));
         }
     }
     put(&mut list_args, "echo", Value::Bool(false));
@@ -643,6 +689,19 @@ pub(crate) fn add_child<T>(children: &mut Vec<(u64, Vec<T>)>, parent: u64, item:
         Some((_, siblings)) => siblings.push(item),
         None => children.push((parent, vec![item])),
     }
+}
+
+/// The parent whose children `Walker::walk()` takes as the top level of
+/// `items` where none is top level: that of the first item whose parent is
+/// not listed, else the first's. `node` is an item's ID and its parent's.
+pub(crate) fn walk_root<'a, T, K: Eq + Hash>(
+    items: &'a [T],
+    node: impl Fn(&'a T) -> (K, K),
+) -> Option<K> {
+    let listed: HashSet<K> = items.iter().map(|item| node(item).0).collect();
+    let mut parents = items.iter().map(|item| node(item).1);
+    let first = items.first().map(|item| node(item).1);
+    parents.find(|parent| !listed.contains(parent)).or(first)
 }
 
 #[cfg(test)]

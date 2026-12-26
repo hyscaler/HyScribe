@@ -19,9 +19,7 @@ use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, Size, attachment_image};
 use crate::core_blocks::comment_list::{self, Callbacks};
-use crate::core_blocks::{
-    Look, Style, Thread, comments_open_at, open_comment_form, user_tag_avatar,
-};
+use crate::core_blocks::{Look, Style, Thread, comments_open_at, open_comment_form, tag_avatar};
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, repeats, wptexturize};
 use crate::global::{Global, publishing};
 use crate::media::Loading;
@@ -106,58 +104,26 @@ impl Classic {
         renderer
     }
 
-    /// `get_avatar( $user_id, $size, '', $alt, $args )` of a user by ID,
-    /// with the arguments `class` and `extra_attr`; `false` where PHP gives
-    /// none. An address, a comment, another default and the other arguments
-    /// are not served.
+    /// `get_avatar( $id_or_email, $size, $default, $alt, $args )` of a user
+    /// by ID, an address or an address's hash; `false` where PHP gives none.
+    /// The `$args` of a query string, which PHP cannot take, are not served.
     fn avatar(&self, scope: &Scope<'_>, args: &[Value]) -> Result<Value, Unserved> {
         let Some(first) = args.first() else {
             return Err(Unserved);
         };
-        let id = match first {
-            Value::Int(id) => id.unsigned_abs(),
-            Value::String(id) if !id.is_empty() && id.iter().all(u8::is_ascii_digit) => {
-                std::str::from_utf8(id)
-                    .ok()
-                    .and_then(|id| id.parse().ok())
-                    .ok_or(Unserved)?
-            }
-            _ => return Err(Unserved),
-        };
-        let size = match args.get(1) {
-            None | Some(Value::Null) => 96,
-            Some(size) => size.to_int(),
-        };
-        if !args.get(2).is_none_or(|default| default.is_empty()) {
+        // A post, a comment or a user is an object, which no theme has here.
+        if matches!(first, Value::Array(_) | Value::Object { .. }) {
             return Err(Unserved);
         }
+        let size = args.get(1).map_or(96, Value::to_int);
+        let default = args.get(2).cloned().unwrap_or(Value::String(Vec::new()));
         let alt = args.get(3).map(Value::to_php_string).unwrap_or_default();
-        let (mut class, mut extra) = (String::new(), String::new());
-        match args.get(4) {
-            None | Some(Value::Null) => {}
-            Some(Value::Array(given)) => {
-                for (key, value) in given {
-                    let text = || String::from_utf8_lossy(&value.to_php_string()).into_owned();
-                    match (key_name(key), value) {
-                        (b"class", Value::Array(_)) => return Err(Unserved),
-                        (b"class", _) => class = text(),
-                        (b"extra_attr", _) => extra = text(),
-                        // `size`, `alt` and `default` are the parameters'.
-                        (b"size" | b"alt" | b"default", _) => {}
-                        _ => return Err(Unserved),
-                    }
-                }
-            }
+        let given = match args.get(4) {
+            None => Vec::new(),
+            Some(Value::Array(given)) => given.clone(),
+            Some(given) if given.is_empty() => Vec::new(),
             Some(_) => return Err(Unserved),
-        }
-        // get_avatar() adds these attributes unless the extra ones have them.
-        let lower = extra.to_ascii_lowercase();
-        if ["loading", "fetchpriority", "decoding"]
-            .iter()
-            .any(|name| lower.contains(name))
-        {
-            return Err(Unserved);
-        }
+        };
         let renderer = match self.post(scope.request) {
             Some(post) => self.renderer(scope, post),
             None => {
@@ -166,7 +132,7 @@ impl Classic {
                 renderer
             }
         };
-        let avatar = user_tag_avatar(&renderer.context, id, size, (&alt, &class, &extra));
+        let avatar = tag_avatar(&renderer.context, first, (size, default, &alt), given);
         Ok(if avatar.is_empty() {
             Value::Bool(false)
         } else {

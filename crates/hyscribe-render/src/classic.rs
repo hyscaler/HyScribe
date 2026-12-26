@@ -274,8 +274,7 @@ impl Classic {
             },
             // The front end, in English.
             "is_rtl" => false,
-            // The Customizer is not served: nothing is a preview of it.
-            "is_customize_preview" => false,
+            "is_customize_preview" => site.customize_preview(),
             "has_nav_menu" => match args {
                 [location] => {
                     let location = location.to_php_string();

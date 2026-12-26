@@ -83,6 +83,16 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Extensions change posts of other types
 
 - [ADR 0036](docs/adr/0036-posts-of-other-types.md) (proposed) gains two permissions of SDK 0.10, each approved by name and apart from copying: `[capabilities] change_posts` updates, trashes, restores and deletes posts of a type for the person using the extension, and `[taxonomies] assign` gives a post the terms of another extension's taxonomies. A post that person may not edit answers as one that is not there. Checked against PHP for each role
+## 2026-12-26: Page lists, avatars and archives by their arguments, and the preview flag, for classic themes
+
+- `wp_list_pages()` and `wp_page_menu()` take every argument that picks and sorts published pages: `child_of`, `parent`, `include`, `exclude` as a list or an array, `exclude_tree`, `authors` by ID, `number`, `offset`, `sort_column` and `sort_order`. A walker, meta keys, another post type or status and an author by login are not served
+- The pages widget reads its excluded pages as WordPress 7.2 does: `x10` in the list excludes nothing, where 7.1 left out page 10 (recorded again)
+- `get_avatar()` takes a user ID, an address or a hashed address, with its default image, alternative text and list of arguments
+- `wp_get_archives()` takes `post_type`, on its links too; a type without public pages lists nothing, as in PHP
+- A list of pages, categories or menu items with none at the top starts from the first one whose parent is not listed, as WordPress 7.2 does, where it started from the first
+- `is_customize_preview()` is true in the Customizer's preview and nowhere else
+- The word counter of the media edit screen leaves out the extensions' shortcodes too, as the media library does
+
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 
 - `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent

@@ -31,6 +31,11 @@
 # theme-tags-more.tsv (more.php).
 # With `author`, the calls of reference/theme-tags/author.list, for Twenty
 # Twenty-One over reference/pages/authors.sql, into theme-tags-author.tsv.
+# With `lists`, the calls of reference/theme-tags/lists.list (the page lists,
+# the archives of a post type and the avatars, by their arguments), for the
+# bare classic theme of reference/appearance/classic, put in the container for
+# the run, over pages.sql and reference/pages/authors.sql, into
+# theme-tags-lists.tsv; no pinned theme is needed.
 # HYSCRIBE_PHP_HOST names the host the requests ask for (127.0.0.1:8081 on a
 # private port, where PHP answers as its home address says).
 # The theme is active through the options of each request
@@ -45,6 +50,9 @@ PLUGIN=tags.php
 if [ "$RECORD" = more ]; then
   SLUG=hello-elementor
   PLUGIN=more.php
+elif [ "$RECORD" = lists ]; then
+  SLUG=hyscribe-classic-fixture
+  PLUGIN=more.php
 elif [ "$RECORD" = author ]; then
   SLUG=twentytwentyone
   PLUGIN=more.php
@@ -56,6 +64,7 @@ BASE="${HYSCRIBE_PHP_BASE:-http://127.0.0.1:${HYSCRIBE_PHP_PORT:-8081}}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/theme-tags-$RECORD.tsv"
 MU=/var/www/html/wp-content/mu-plugins
+THEME=/var/www/html/wp-content/themes/$SLUG
 HOSTH=()
 [ -z "${HYSCRIBE_PHP_HOST:-}" ] || HOSTH=(-H "Host: $HYSCRIBE_PHP_HOST")
 HEADERS=$(mktemp)
@@ -78,6 +87,7 @@ cleanup() {
   rm -f "$HEADERS" "$BODY"
   remove
   "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-options.php" "$MU/hyscribe-tags.php" "$MU/hyscribe-own.php" "$MU/hyscribe-more.list"
+  [ "$RECORD" != lists ] || "$DOCKER" exec "$NAME" rm -rf "$THEME"
 }
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$MU"
@@ -106,6 +116,10 @@ if [ "$PLUGIN" = more.php ]; then
   "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-more.list" < "$LIST"
   if [ "$RECORD" = author ]; then
     sql < "$ROOT/reference/pages/authors.sql"
+  elif [ "$RECORD" = lists ]; then
+    "$DOCKER" cp "$ROOT/reference/appearance/classic/$SLUG" "$NAME:$THEME" >/dev/null
+    sql < "$ROOT/reference/pages/authors.sql"
+    sql < "$ROOT/reference/theme-tags/pages.sql"
   else
     sql < "$ROOT/reference/theme-tags/media.sql"
     sql < "$ROOT/reference/theme-tags/more.sql"

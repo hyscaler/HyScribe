@@ -1478,6 +1478,7 @@ fn text_helpers_answer_and_refuse() {
 /// link with their own nonce and the admin link, and the filters.
 #[test]
 fn login_and_logout_tags_follow_the_viewer() {
+    let text_bytes = |text: &str| text.as_bytes().to_vec();
     let visitor = Fixture {
         options: HashMap::from([
             ("siteurl", &b"http://s.test"[..]),
@@ -1556,6 +1557,44 @@ fn login_and_logout_tags_follow_the_viewer() {
         "<a href=\"http://s.test/wp-login.php?redirect_to=%2Fback%2F\">Log in</a>"
     );
     assert_eq!(run(&visitor, "wp_loginout", &[]), Ok(Value::Null));
+    // Printed, the tags show their link unless `echo` is false.
+    let shown = |name: &str, args: &[Value]| {
+        let scope = Scope {
+            theme: &theme,
+            site: &visitor,
+            request: &request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+            has_template: &|_| true,
+            custom_background: &|| Ok(false),
+            header: &|| None,
+            default_headers: &[],
+            mods: &|_, default| Ok(default),
+        };
+        classic().print(&scope, (name, args))
+    };
+    assert_eq!(
+        shown("wp_loginout", &[]),
+        Ok(text_bytes(
+            "<a href=\"http://s.test/wp-login.php\">Log in</a>"
+        ))
+    );
+    assert_eq!(
+        shown("wp_loginout", &[text(""), quiet.clone()]),
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        shown("wp_register", &[]),
+        Ok(text_bytes(
+            "<li><a href=\"http://s.test/wp-login.php?action=register\">Register</a></li>"
+        ))
+    );
+    assert_eq!(
+        shown("wp_register", &[text(""), text(""), quiet.clone()]),
+        Ok(Vec::new())
+    );
     assert_eq!(
         said(run(
             &visitor,

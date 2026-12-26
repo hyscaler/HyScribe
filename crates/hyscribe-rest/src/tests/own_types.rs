@@ -2025,3 +2025,26 @@ fn an_extensions_routes_take_the_methods_of_the_routes_they_are_like() {
     let like = ask(&genres, "visitor", "PROPFIND", &route("tags"));
     assert_eq!(own.status, like.status);
 }
+
+/// An extension's taxonomy answers on its own route under `wp/v2`, as core's
+/// taxonomy it is like does, and a method the route has no endpoint for is
+/// refused.
+#[test]
+fn an_extensions_taxonomy_answers_on_its_route() {
+    let site = with(
+        vec![taxonomy(
+            "ext_genre",
+            &["post"],
+            r#"{"show_in_rest":true,"rest_base":"genres"}"#,
+        )],
+        false,
+    );
+    let (status, terms) = get(&site, "visitor", "/?rest_route=/wp/v2/genres");
+    assert_eq!(status, 200);
+    assert_eq!(terms, Value::Array(Vec::new()));
+    let (status, missing) = get(&site, "visitor", "/?rest_route=/wp/v2/genres/99");
+    assert_eq!(status, 404);
+    assert_eq!(missing.get_str("code"), Some(&text("rest_term_invalid")));
+    let (status, _) = get(&site, "visitor", "/?rest_route=/wp/v2/nothings");
+    assert_eq!(status, 404);
+}

@@ -752,6 +752,24 @@ fn an_extension_s_private_posts_and_archives_without_links() {
     assert_eq!(post_type_archive_feed_link(&pretty, "other", "rss2"), None);
 }
 
+/// `wp_force_plain_post_permalink()` leaves a private post its pretty link
+/// for a user who may read it, and the plain one for the rest.
+#[test]
+fn a_private_post_has_its_pretty_link_for_who_may_read_it() {
+    let link = |readable| {
+        let site = Shop {
+            readable,
+            structure: "/%postname%/",
+            types: Vec::new(),
+            taxonomies: Vec::new(),
+        };
+        let private = post(9, "post", "private", "secret", "2026-12-31 23:59:58");
+        String::from_utf8(permalink(&site, &private)).unwrap()
+    };
+    assert_eq!(link(true), format!("{HOME}/secret/"));
+    assert_eq!(link(false), format!("{HOME}/?p=9"));
+}
+
 /// A file attached to a post of an extension's type is linked under it
 /// where the type can be viewed, as `reference/classic-editor` records.
 #[test]

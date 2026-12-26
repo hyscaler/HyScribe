@@ -2111,6 +2111,12 @@ fn extension_styles_print_as_their_tags() {
     assert!(printed.contains("<style id=\"b-inline-css\">"), "{printed}");
     assert!(!printed.contains("a{}"), "{printed}");
     assert!(print_extension_styles(&[]).is_empty());
+    let print = classic::Link {
+        media: "print".into(),
+        ..link("a", &[])
+    };
+    let printed = String::from_utf8(print_extension_styles(&[print])).unwrap();
+    assert_eq!(printed, tag("a").replace("'all'", "'print'"));
 }
 
 /// An extension's stylesheet without an address prints its added code alone,

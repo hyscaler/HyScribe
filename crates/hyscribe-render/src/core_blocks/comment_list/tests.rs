@@ -135,7 +135,6 @@ fn the_tags_name_the_current_comment_only() {
         "get_comment_author_link",
         "get_comment_author_url",
         "get_comment_text",
-        "get_comment_link",
         "get_comment_type",
     ];
     listing(|context| {
@@ -147,6 +146,12 @@ fn the_tags_name_the_current_comment_only() {
             assert!(get(context, name, &other).is_err(), "{name}");
             assert!(get(context, name, &extra).is_err(), "{name}");
         }
+        // The link's second argument is its page, none for null.
+        assert!(get(context, "get_comment_link", &other).is_err());
+        let link = |args: &[Value]| get(context, "get_comment_link", args).ok();
+        assert!(link(&[]).is_some());
+        assert_eq!(link(&extra), link(&[]));
+        assert_eq!(link(&[Value::Null, Value::Null, Value::Null]), None);
         // The date names the comment by its second argument.
         let second = [Value::Null, Value::Int(999)];
         let three = [Value::Null, Value::Null, Value::Null];

@@ -62,7 +62,7 @@ fn a_short_ping_is_the_authors_link_alone() {
     for kind in ["pingback", "trackback"] {
         let short = item(kind, true);
         assert!(
-            short.starts_with("\t\t<li id=\"comment-7\" class=\"pingback even"),
+            short.starts_with(&format!("\t\t<li id=\"comment-7\" class=\"{kind} even")),
             "{short}"
         );
         assert!(

@@ -772,6 +772,11 @@ async fn saved(
         Err(Error::InvalidText(last_error)) => return Ok(Outcome::InvalidText(last_error)),
         Err(err) => return Err(err),
     };
+    // The templates' controller lets the insert fire its after hooks, and
+    // fires them again at the end.
+    if matches!(&*save.post_type, "wp_template" | "wp_template_part") {
+        wp_after_insert_post(write, ctx, (id, before.as_ref()), own).await?;
+    }
     match save.sticky {
         Some(true) => stick_post(write, id).await?,
         Some(false) => unstick_post(write, id).await?,

@@ -4,6 +4,7 @@
 //! extensions register: `/wp/v2/categories`, `/wp/v2/tags`,
 //! `/wp/v2/<rest_base>` and their items. Writes are planned in `write`.
 
+use hyscribe_render::link::item_route;
 use std::cell::RefCell;
 
 use hyscribe_model::{Post, Term, TermOrder, TermQuery};
@@ -11,6 +12,7 @@ use hyscribe_phpser::{Maybe, Pattern, Value, add_query_arg, encode, maybe_unseri
 use hyscribe_render::formatting::{sanitize_title, sanitize_title_for_query};
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
+use crate::own_types::items_route;
 use crate::request::{Arg, Params, collection_args, typed};
 use crate::response::{Response, RestError, int, list, paginate_at, text};
 use crate::schema::parse_list;
@@ -631,12 +633,7 @@ fn children(hierarchy: &[(u64, Vec<u64>)], id: u64) -> Vec<u64> {
 
 /// `rest_get_route_for_taxonomy_items()`.
 pub(crate) fn terms_route(taxonomy: &str) -> String {
-    let fields = fields_of(taxonomy);
-    format!(
-        "/{}/{}",
-        field(fields, &["rest_namespace"]),
-        field(fields, &["rest_base"])
-    )
+    items_route(true, taxonomy, fields_of(taxonomy))
 }
 
 /// `prepare_item_for_response()`.
@@ -668,7 +665,7 @@ fn prepare(context: &Context, params: &Params, term: &Term) -> Response {
     let mut response = item_response(&fields, &wanted, &properties, &params.context());
     if links_wanted(&wanted) {
         let route = terms_route(taxonomy);
-        crate::self_link(context, &mut response, &format!("{route}/{}", term.id));
+        crate::self_link(context, &mut response, &item_route(&route, term.id));
         response.add_link("collection", context.rest_url(&route));
         let about = format!("/wp/v2/taxonomies/{taxonomy}");
         response.add_link("about", context.rest_url(&about));
@@ -678,13 +675,15 @@ fn prepare(context: &Context, params: &Params, term: &Term) -> Response {
             ..TermQuery::default()
         };
         if !context.site.terms(&parent).is_empty() {
-            let up = context.rest_url(&format!("{route}/{}", term.parent));
+            let up = context.rest_url(&item_route(&route, term.parent));
             response.add_link_with("up", up, vec![("embeddable", Value::Bool(true))]);
         }
         let base = field(fields_of(taxonomy), &["rest_base"]);
         let id = term.id.to_string();
         let types = object_types(context, taxonomy);
         let routes = types.iter().filter_map(|ty| items_route_of(context, ty));
+        // One without a route is left out.
+        let routes = routes.filter(|route| !route.is_empty());
         for path in routes {
             let url = context.rest_url(&path);
             let href = add_query_arg(&[(base.as_bytes(), Some(id.as_bytes()))], url.as_bytes());

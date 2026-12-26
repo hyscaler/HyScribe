@@ -281,8 +281,8 @@ pub mod content {
     /// `add_post_type_support( $post_type, $feature )` (SDK 0.10) of a type
     /// this extension registered before, in `init`: its own types, never
     /// core's. `editor` is added only where `autosave` is supported, as it
-    /// implies it; a type registered again takes its arguments, features
-    /// included.
+    /// implies it; a type registered again keeps the features it had and
+    /// gains its new arguments' own.
     pub fn add_post_type_support(post_type: &str, feature: &str) -> Result<(), SdkError> {
         wit::add_post_type_support(post_type, feature)
     }

@@ -91,6 +91,9 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn user_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
         CapabilityData::user_meta(self, id, key)
     }
+    fn user_meta_all(&self, id: u64, key: &str) -> Vec<Option<Vec<u8>>> {
+        self.rest.user_meta_all(id, key)
+    }
     fn user_registered(&self, id: u64) -> String {
         self.rest.user_registered(id)
     }

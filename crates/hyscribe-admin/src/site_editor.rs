@@ -7,6 +7,7 @@ use hyscribe_auth::caps::post_type_exists;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, remove_query_arg, stripslashes};
 use hyscribe_render::formatting::sanitize_text_field;
+use hyscribe_render::link::items_route;
 use hyscribe_render::post::POST_FORMATS;
 use hyscribe_render::template_types::{DEFAULT_TYPES, theme_default_type};
 use hyscribe_render::theme::Theme;
@@ -224,9 +225,11 @@ pub fn preload_paths(
 ) -> Vec<(&'static str, String)> {
     let get = |path: &str| ("GET", path.to_string());
     let options = |path: &str| ("OPTIONS", path.to_string());
+    let items = |name: &str, route: &str| items_route(false, name, route.to_string());
+    let navigation = items("wp_navigation", "/wp/v2/navigation");
     let mut paths = vec![
-        options("/wp/v2/media"),
-        options("/wp/v2/pages"),
+        options(&items("attachment", "/wp/v2/media")),
+        options(&items("page", "/wp/v2/pages")),
         get("/wp/v2/types?context=view"),
         get("/wp/v2/types/wp_template?context=edit"),
         get("/wp/v2/types/wp_template_part?context=edit"),
@@ -241,10 +244,10 @@ pub fn preload_paths(
         get(&format!(
             "/wp/v2/global-styles/themes/{stylesheet}/variations?context=view"
         )),
-        options("/wp/v2/navigation"),
-        get(
-            "/wp/v2/navigation?context=edit&per_page=100&order=desc&orderby=date&status[0]=publish&status[1]=draft",
-        ),
+        options(&navigation),
+        get(&format!(
+            "{navigation}?context=edit&per_page=100&order=desc&orderby=date&status[0]=publish&status[1]=draft"
+        )),
         get("/wp/v2/settings"),
         options("/wp/v2/settings"),
         get("/wp/v2/block-patterns/categories"),

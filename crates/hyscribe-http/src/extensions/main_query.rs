@@ -17,7 +17,7 @@ use hyscribe_phpser::{Value, absint, lookup, php_trim};
 use crate::Site;
 
 /// The vars `WP_Query` reads that the main query does not serve.
-const UNSERVED: [&str; 60] = [
+const UNSERVED: [&str; 57] = [
     "error",
     "m",
     "p",
@@ -45,7 +45,6 @@ const UNSERVED: [&str; 60] = [
     "feed",
     "tb",
     "paged",
-    "meta_value",
     "preview",
     "s",
     "sentence",
@@ -75,8 +74,6 @@ const UNSERVED: [&str; 60] = [
     "ignore_sticky_posts",
     "suppress_filters",
     "date_query",
-    "meta_compare",
-    "meta_type",
     "perm",
 ];
 
@@ -110,30 +107,30 @@ pub(super) fn served(
     vars: &BTreeMap<String, Value>,
     stored: &[u8],
 ) -> Result<(), String> {
-    let with_meta = |meta: Option<&Value>| {
-        let meta = meta.and_then(super::query::meta_query);
-        matches!(meta, Some(Some(_)))
+    let get = |of: &str| {
+        if of == name {
+            Some(value)
+        } else {
+            vars.get(of)
+        }
     };
     match name {
         "posts_per_page" => per_page(value, stored).map(drop),
-        "orderby" => ordered(value, with_meta(vars.get("meta_query"))),
+        "orderby" => ordered(value, super::query::meta(get).flatten().as_ref()),
         "order" => match value {
             Value::String(_) => Ok(()),
             _ => Err("order is ASC or DESC".into()),
         },
-        "meta_key" if value.is_empty() => Ok(()),
-        "meta_key" => Err("a meta_key order is not served on the main query".into()),
-        "meta_query" => match super::query::meta_query(value) {
-            Some(Some(_))
-                if vars
-                    .get("orderby")
-                    .is_some_and(|by| !super::query::core_keys(by)) =>
-            {
-                Err("a meta_query with an orderby outside core's is not served".into())
+        "meta_query" | "meta_key" | "meta_value" | "meta_compare" | "meta_type" => {
+            // A value waits for its key, which PHP reads all at once.
+            let meta = super::query::meta(get).ok_or_else(|| {
+                format!("{name} is not served on the main query, or is set before its meta_key")
+            })?;
+            match (meta, vars.get("orderby")) {
+                (Some(meta), Some(by)) => ordered(by, Some(&meta)),
+                _ => Ok(()),
             }
-            Some(_) => Ok(()),
-            None => Err("the meta_query is not served on the main query".into()),
-        },
+        }
         "tax_query" => tax_query(value).map(drop),
         "post__in" => ids(value).map(drop),
         name if UNSERVED.contains(&name) => Err(format!("{name} is not served on the main query")),
@@ -151,9 +148,9 @@ fn per_page(value: &Value, stored: &[u8]) -> Result<u32, String> {
 }
 
 /// `orderby`, but the relevance order a search keeps, the database's order
-/// (`none`, `false` or an empty list) and, with a meta query, a key outside
-/// core's.
-fn ordered(value: &Value, meta: bool) -> Result<(), String> {
+/// (`none`, `false` or an empty list) and a key of a meta query that does not
+/// sort every post.
+fn ordered(value: &Value, meta: Option<&super::query::Meta>) -> Result<(), String> {
     let keys: Vec<Vec<u8>> = match value {
         Value::Array(keys) => keys.iter().map(|(key, _)| key.to_php_string()).collect(),
         Value::String(by) => by.split(|&b| b == b' ').map(<[u8]>::to_vec).collect(),
@@ -165,10 +162,10 @@ fn ordered(value: &Value, meta: bool) -> Result<(), String> {
     if super::query::unordered(value) {
         return Err("an orderby of none is not served on the main query".into());
     }
-    match meta && !super::query::core_keys(value) {
-        true => Err("an orderby outside core's with a meta_query is not served".into()),
-        false => Ok(()),
-    }
+    let order = super::query::order(Some(value), None, &PostQuery::default(), meta);
+    order
+        .map(drop)
+        .ok_or_else(|| "the orderby is not served with the meta_query".into())
 }
 
 /// `post__in`: post IDs, none for an empty list.
@@ -539,8 +536,9 @@ async fn apply_tax(site: &Site, changed: &Changed, query: &mut PostQuery) -> Res
 /// resolved to an ID must meet both that restriction and `post__in`.
 fn apply(changed: &Changed, query: &mut PostQuery, by_id: bool) {
     let get = |name: &str| changed.vars.get(name);
-    if let Some(Some(meta)) = get("meta_query").and_then(super::query::meta_query) {
-        query.meta = Some(meta);
+    let meta = super::query::meta(get).flatten();
+    if let Some(meta) = &meta {
+        query.meta = Some(meta.query.clone());
     }
     if !by_id
         && let Some(Ok(ids)) = get("post__in").map(ids)
@@ -554,7 +552,7 @@ fn apply(changed: &Changed, query: &mut PostQuery, by_id: bool) {
     if get("orderby").is_some() || get("order").is_some() {
         let by = get("orderby").cloned().unwrap_or(Value::Null);
         // An order the `query` call does not serve was refused when set.
-        let order = super::query::order(Some(&by), get("order"), query);
+        let order = super::query::order(Some(&by), get("order"), query, meta.as_ref());
         query.order = order.unwrap_or_default();
     }
     if changed.refused {

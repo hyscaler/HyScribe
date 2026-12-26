@@ -781,6 +781,44 @@ fn a_wildcard_registers_the_taxonomies_under_it() {
     assert_eq!((failed.is_none(), reports.len()), (true, 1), "{reports:?}");
 }
 
+/// The filters of an extension's registrations are asked before the
+/// request reads them, so the arguments they answer are the request's.
+#[test]
+fn registrations_are_read_past_their_filters() {
+    let (_dir, _, runtime) = installed();
+    approve(&runtime);
+    let site = TestSite::new();
+    site.update_option("ext_screens", text("again"), None)
+        .unwrap();
+    let request = runtime.request(&files(&[FILE]), None, site).0.unwrap();
+    let types = request.post_types();
+    let (_, closed) = types.iter().find(|(name, _)| name == "ext_closed").unwrap();
+    assert_eq!(closed.get_str("rest_base"), Some(&text("ext-shut")));
+    assert_eq!(closed.get_str("description"), Some(&text("Shut.")));
+    let taxonomies = request.taxonomies();
+    let hidden = taxonomies.iter().find(|t| t.name == "ext_hidden").unwrap();
+    assert_eq!(
+        hidden.args.get_str("description"),
+        Some(&text("ext_hidden of ext_ticket"))
+    );
+    assert_eq!(
+        hidden.args.get_str("show_in_rest"),
+        Some(&Value::Bool(true))
+    );
+    let links = request.core_links();
+    let of_these = ["ext_closed", "ext_ticket"];
+    let links = links.iter().map(|(on, name)| (&**on, &**name));
+    let links: Vec<_> = links.filter(|(_, name)| of_these.contains(name)).collect();
+    assert_eq!(
+        links,
+        [
+            ("post_tag", "ext_ticket"),
+            ("category", "ext_closed"),
+            ("category", "ext_ticket"),
+        ]
+    );
+}
+
 /// The folder, runtime and site of a load, and its first request's answer.
 type Loaded = (
     tempfile::TempDir,

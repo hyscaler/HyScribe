@@ -2182,7 +2182,9 @@ async fn an_action_knows_the_configured_addresses() {
 /// sticky posts first, and the count of every page.
 #[tokio::test]
 async fn queries_posts_inside_an_action() {
-    use hyscribe_model::{MetaClause, MetaCompare, MetaQuery, OrderBy, PostQuery};
+    use hyscribe_model::{
+        Clause, MetaCast, MetaClause, MetaCompare, MetaQuery, MetaTest, OrderBy, PostQuery,
+    };
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
@@ -2190,6 +2192,14 @@ async fn queries_posts_inside_an_action() {
     for (post, value) in [(1, "Apple_1"), (2, "banana"), (991, "cherry%")] {
         let value = Some(value.as_bytes());
         write.add_meta(Meta::Post, post, "_k", value).await.unwrap();
+    }
+    for (post, value) in [(1, "9.6"), (1, "1"), (2, "10"), (991, "-2")] {
+        let value = Some(value.as_bytes());
+        write.add_meta(Meta::Post, post, "_n", value).await.unwrap();
+    }
+    for (post, value) in [(1, "2026-03-01 09:00:00"), (2, "2026-01-05 21:30:00")] {
+        let value = Some(value.as_bytes());
+        write.add_meta(Meta::Post, post, "_d", value).await.unwrap();
     }
     let any = PostQuery {
         limit: 10,
@@ -2217,11 +2227,16 @@ async fn queries_posts_inside_an_action() {
         ..any.clone()
     };
     assert_eq!(ids(titled).await, [991]);
-    let clause = |compare, value: &str| MetaClause {
+    let row = |test, cast| MetaClause {
         key: "_k".into(),
-        value: Some((compare, value.into())),
+        test,
+        cast,
     };
-    let meta = |any: bool, clauses| MetaQuery { any, clauses };
+    let clause = |compare, value: &str| row(MetaTest::Is(compare, value.into()), MetaCast::Char);
+    let meta = |any: bool, clauses: Vec<MetaClause>| MetaQuery {
+        any,
+        clauses: clauses.into_iter().map(Clause::One).collect(),
+    };
     let cases = [
         (vec![clause(MetaCompare::Equal, "banana")], vec![2]),
         (vec![clause(MetaCompare::NotEqual, "banana")], vec![1, 991]),
@@ -2230,13 +2245,7 @@ async fn queries_posts_inside_an_action() {
         (vec![clause(MetaCompare::NotLike, "an")], vec![1, 991]),
         (vec![clause(MetaCompare::Regexp, "^b")], vec![2]),
         (vec![clause(MetaCompare::NotRegexp, "^b")], vec![1, 991]),
-        (
-            vec![MetaClause {
-                key: "_k".into(),
-                value: None,
-            }],
-            vec![1, 2, 991],
-        ),
+        (vec![row(MetaTest::Exists, MetaCast::Char)], vec![1, 2, 991]),
     ];
     for (clauses, found) in cases {
         let query = PostQuery {
@@ -2245,6 +2254,102 @@ async fn queries_posts_inside_an_action() {
         };
         assert_eq!(ids(query).await, found);
     }
+    let of = |key: &str, test, cast| MetaClause {
+        key: key.into(),
+        test,
+        cast,
+    };
+    let is = |compare, value: &str| MetaTest::Is(compare, value.into());
+    let texts = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+    let range = |yes, low: &str, high: &str| MetaTest::Between(yes, [low.into(), high.into()]);
+    use MetaCompare::{AtLeast, AtMost, Equal, Less, More};
+    let cases = [
+        (of("_n", MetaTest::Missing, MetaCast::Char), vec![3]),
+        (of("_n", is(More, "9.6"), MetaCast::Char), vec![]),
+        (of("_n", is(More, "9"), MetaCast::Signed), vec![2]),
+        (of("_n", is(AtLeast, "9"), MetaCast::Signed), vec![1, 2]),
+        (of("_n", is(Less, "1"), MetaCast::Signed), vec![991]),
+        (of("_n", is(AtMost, "1"), MetaCast::Signed), vec![1, 991]),
+        (of("_n", is(More, "10"), MetaCast::Unsigned), vec![991]),
+        (
+            of("_n", is(Equal, "10"), MetaCast::Decimal(4, 0)),
+            vec![1, 2],
+        ),
+        (of("_n", is(Equal, "9.6"), MetaCast::Decimal(4, 1)), vec![1]),
+        (of("_d", is(Equal, "2026-01-05"), MetaCast::Date), vec![2]),
+        (
+            of("_d", is(Equal, "2026-01-05 21:30:00"), MetaCast::DateTime),
+            vec![2],
+        ),
+        (of("_d", is(Less, "10:00:00"), MetaCast::Time), vec![1]),
+        (
+            of(
+                "_n",
+                MetaTest::In(true, texts(&["10", "1"])),
+                MetaCast::Char,
+            ),
+            vec![1, 2],
+        ),
+        (
+            of(
+                "_n",
+                MetaTest::In(false, texts(&["10", "1"])),
+                MetaCast::Char,
+            ),
+            vec![1, 991],
+        ),
+        (of("_n", range(true, "5", "9"), MetaCast::Signed), vec![1]),
+        (
+            of("_n", range(false, "0", "9"), MetaCast::Signed),
+            vec![2, 991],
+        ),
+    ];
+    for (clause, found) in cases {
+        let told = format!("{clause:?}");
+        let query = PostQuery {
+            meta: Some(meta(false, vec![clause])),
+            ..any.clone()
+        };
+        assert_eq!(ids(query).await, found, "{told}");
+    }
+    // The first row of the key that meets the clause sorts the post.
+    let ones = MetaTest::Is(MetaCompare::Less, "5".into());
+    let sorted = [
+        (
+            MetaTest::Exists,
+            OrderBy::Meta(1),
+            MetaCast::Char,
+            vec![991, 2, 1],
+        ),
+        (
+            MetaTest::Exists,
+            OrderBy::Meta(1),
+            MetaCast::Signed,
+            vec![991, 1, 2],
+        ),
+        (
+            MetaTest::Exists,
+            OrderBy::MetaNumber(1),
+            MetaCast::Char,
+            vec![991, 1, 2],
+        ),
+        (ones, OrderBy::Meta(1), MetaCast::Signed, vec![991, 1]),
+    ];
+    for (test, by, cast, found) in sorted {
+        let exists = clause(MetaCompare::NotEqual, "");
+        let query = PostQuery {
+            meta: Some(meta(false, vec![exists, of("_n", test, cast)])),
+            order: vec![(by, true)],
+            ..any.clone()
+        };
+        assert_eq!(ids(query).await, found, "{by:?} {cast:?}");
+    }
+    let past = PostQuery {
+        meta: Some(meta(false, vec![clause(MetaCompare::NotEqual, "")])),
+        order: vec![(OrderBy::Meta(1), true), (OrderBy::Id, false)],
+        ..any.clone()
+    };
+    assert_eq!(ids(past).await, [991, 2, 1]);
     let either = [
         clause(MetaCompare::Equal, "banana"),
         clause(MetaCompare::Regexp, "^c"),

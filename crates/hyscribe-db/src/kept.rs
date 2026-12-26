@@ -271,9 +271,8 @@ impl Db {
         let row = |row: &Record| {
             let mut c = Columns::new(row);
             let id = c.integer::<u64>("object_id");
-            let cell = |name| row.cell(name).map(|(_, value)| value.map(<[u8]>::to_vec));
-            let key = c.keep(cell("meta_key")).unwrap_or_default();
-            let value = c.keep(cell("meta_value"));
+            let key = c.nullable("meta_key").unwrap_or_default();
+            let value = c.nullable("meta_value");
             c.finish((id, (key, value)))
         };
         let mut found: Vec<(u64, Metadata)> = ids.iter().map(|id| (*id, Vec::new())).collect();

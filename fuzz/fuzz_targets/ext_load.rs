@@ -113,7 +113,12 @@ impl Site for Empty {
     fn public_post_type(&self, post_type: &str) -> bool {
         post_type == "post"
     }
-    fn query(&self, _: &Value, _: std::time::Duration) -> Result<Found, String> {
+    fn query(
+        &self,
+        _: &Value,
+        _: &[hyscribe_ext::OwnStatus],
+        _: std::time::Duration,
+    ) -> Result<Found, String> {
         Ok(Found::default())
     }
     fn post(&self, _: u64) -> Result<Option<Post>, String> {

@@ -16,6 +16,28 @@ use crate::clock::{Clock, Times};
 use crate::faults::{Counted, Kind, Record};
 use crate::host::State;
 
+/// `register_post_status()`'s defaults: internal without `public`, and left
+/// out of searches as that is, unless the arguments say.
+#[test]
+fn a_status_is_public_and_searched_as_php_registers_it() {
+    for (args, public, searched) in [
+        ("{}", false, false),
+        (r#"{"public":true}"#, true, true),
+        (r#"{"public":false}"#, false, true),
+        (r#"{"public":true,"exclude_from_search":true}"#, true, false),
+        (r#"{"exclude_from_search":false}"#, false, true),
+    ] {
+        let args_given = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let status = OwnStatus::registered(&("ext_hold".into(), args_given));
+        let expected = OwnStatus {
+            name: "ext_hold".into(),
+            public,
+            searched,
+        };
+        assert_eq!(status, expected, "{args}");
+    }
+}
+
 #[path = "../tests/guest/mod.rs"]
 mod guest;
 use guest::callback;
@@ -416,10 +438,26 @@ impl Site for TestSite {
         post_type == "post"
     }
 
-    fn query(&self, args: &Value, time: std::time::Duration) -> Result<Found, String> {
+    fn query(
+        &self,
+        args: &Value,
+        statuses: &[OwnStatus],
+        time: std::time::Duration,
+    ) -> Result<Found, String> {
         let failing = args.as_array().and_then(|entries| lookup(entries, "fail"));
         if failing.is_some() {
             return Err(FAIL.into());
+        }
+        // A query by a status of an extension's, with those the host knows.
+        let status = args.as_array().and_then(|e| lookup(e, "post_status"));
+        let status = format!("{status:?}");
+        if statuses.iter().any(|own| {
+            let name: Vec<String> = own.name.bytes().map(|b| b.to_string()).collect();
+            status.contains(&name.join(", "))
+        }) {
+            let known = statuses.iter();
+            let known = known.map(|own| format!("{} {} {}", own.name, own.public, own.searched));
+            return Err(known.collect::<Vec<_>>().join(", "));
         }
         // The types a search was given, a list.
         let kinds = args
@@ -1860,8 +1898,14 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "pre_wp_mail",
             "publish_page",
             "publish_post",
+            "register_ext_closed_post_type_args",
+            "register_ext_hidden_taxonomy_args",
             "register_form",
+            "register_post_type_args",
+            "register_taxonomy_args",
             "resetpass_form",
+            "rest_route_for_post_type_items",
+            "rest_route_for_taxonomy_items",
             "sanitize_option_ext_title",
             "save_post",
             "script_loader_tag",
@@ -2251,8 +2295,7 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let invalid = r#"Err(SdkError::Invalid("post_type names the post types read"))"#;
-    let unserved =
-        r#"Err(SdkError::Failed("a query by a status an extension registered is not served"))"#;
+    let by_status = r#"Err(SdkError::Failed("ext_hold false false, ext_closed false false"))"#;
     let expected = [
         "Ok(([1, 2], 3, 1)) Ok(([1, 2], 3, 1)) Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
@@ -2268,9 +2311,9 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         r#"Err(SdkError::Invalid("a meta key is a string"))"#,
         "Ok(([1, 2], 3, 1))",
         "Ok(([1, 2], 3, 1))",
-        unserved,
-        unserved,
-        unserved,
+        by_status,
+        by_status,
+        by_status,
         "Ok(([1, 2], 3, 1))",
         "Ok(([1, 2], 3, 1))",
         r#"Err(SdkError::Invalid("post__in is at most 256 entries"))"#,
@@ -2895,7 +2938,9 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
 fn answers_front_end_requests() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
-    let rewritten = extension.rewritten();
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let rewritten = request.rewritten();
     // Its post types and taxonomy come first, as its `init` registers them first.
     let names: Vec<&str> = rewritten
         .iter()
@@ -2956,10 +3001,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         size("ext_corner", 100, 100, list(&["left", "top"])),
     ];
     assert_eq!(extension.image_sizes(), sizes);
-    let site = TestSite::new();
-    let request = loaded.request(&site);
     assert_eq!(request.image_sizes(), sizes);
-    assert_eq!(request.rewritten(), rewritten);
     assert_eq!(request.query_vars(), added);
     // The post types are the extension's, for the random content requests
     // that look at the ones registered.
@@ -4599,6 +4641,27 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
             "{removed}"
         );
     }
+    Ok(())
+}
+
+/// A type another extension registered is not the asking one's to write,
+/// though its manifest grants the name as well.
+#[test]
+fn posts_of_a_type_another_extension_registered_are_refused() -> Result<(), Fault> {
+    let mut loaded = load(&["ext", "second"], Limits::default())?;
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    let second = Arc::get_mut(&mut extensions.list[1]).unwrap();
+    let types = &mut second.registered.post_types;
+    types.retain(|(name, _)| name != "ext_item");
+    assert!(!types.is_empty());
+    let chain = extensions.chains.get_mut("ext_posts").unwrap();
+    chain.retain(|(ext, _)| *ext == 1);
+    let site = TestSite::new();
+    let answered = round(&loaded.request(&site), "ext_posts");
+    let refused = r#"Err(SdkError::Invalid("a post type the extension registered"))"#;
+    assert!(answered.starts_with(refused), "{answered}");
+    let logged = site.logged();
+    assert!(!logged.iter().any(|line| line.starts_with("insert ")));
     Ok(())
 }
 

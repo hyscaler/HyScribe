@@ -10,7 +10,7 @@ use hyscribe_phpser::{Key, Value, lookup, stripslashes, wp_slash};
 use hyscribe_render::permalinks::{Permalinks, registered_post_link};
 use hyscribe_render::types;
 
-use crate::actions::apply_filters;
+use crate::actions::{apply_filters, fired};
 use crate::caps::Caps;
 
 use crate::terms::Registered;
@@ -48,6 +48,8 @@ pub struct PostType {
     /// The post statuses the extension registered, besides core's draft,
     /// publish and future, which its posts may have.
     statuses: Vec<String>,
+    /// Those of `statuses` registered as public.
+    shown: Vec<String>,
 }
 
 impl PostType {
@@ -88,6 +90,7 @@ impl PostType {
             caps: TypeCaps::registered(args),
             taxonomies: Vec::new(),
             statuses: Vec::new(),
+            shown: Vec::new(),
         })
     }
 
@@ -119,6 +122,12 @@ impl PostType {
     #[must_use]
     pub fn with_statuses(self, statuses: Vec<String>) -> PostType {
         PostType { statuses, ..self }
+    }
+
+    /// The type with those of its extension's statuses that are public.
+    #[must_use]
+    pub fn with_public_statuses(self, shown: Vec<String>) -> PostType {
+        PostType { shown, ..self }
     }
 
     /// The type with `private` and `auto-draft` as well, which core's own
@@ -177,13 +186,38 @@ pub struct Prepared {
 
 /// The filter an insert or update of a post, a page or an extension's post
 /// hands its row to before it is stored.
-pub(super) const INSERT_DATA: &str = "wp_insert_post_data";
+const INSERT_DATA: &str = "wp_insert_post_data";
 
-/// Whether a save of `kind` runs [`INSERT_DATA`]'s callbacks: PHP's also run
-/// for menu items, privacy requests, revisions, templates and the other types
-/// core keeps for itself, whose rows no extension changes here.
-pub(super) fn filtered_kind(kind: Kind) -> bool {
-    matches!(kind, Kind::Post | Kind::Page | Kind::Registered(_))
+/// The filter an attachment's row is handed to instead.
+const ATTACHMENT_DATA: &str = "wp_insert_attachment_data";
+
+/// Whether an extension is on a filter of a row to store.
+pub(super) fn rows_filtered() -> bool {
+    fired(INSERT_DATA) || fired(ATTACHMENT_DATA)
+}
+
+/// The filter a save of `kind` hands its row to. PHP's [`INSERT_DATA`] also
+/// runs for menu items, privacy requests, revisions, templates and the other
+/// types core keeps for itself, whose rows no extension changes here.
+pub(super) fn data_filter(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Attachment => Some(ATTACHMENT_DATA),
+        Kind::Post | Kind::Page | Kind::Registered(_) => Some(INSERT_DATA),
+        _ => None,
+    }
+}
+
+/// [`postarr`] with the `file` an attachment's insert is given, its path
+/// within the uploads folder, false for an update.
+pub(super) fn attachment_postarr(args: &PostArgs, file: Option<&str>) -> Value {
+    let mut fields = postarr(args);
+    if let Value::Array(fields) = &mut fields {
+        let file = file.map_or(Value::Bool(false), |file| {
+            wp_slash(Value::String(file.as_bytes().to_vec()))
+        });
+        fields.push((Key::String(b"file".to_vec()), file));
+    }
+    fields
 }
 
 /// `$postarr` as `wp_insert_post()` reads it, slashed: the fields of `args`,
@@ -296,11 +330,14 @@ impl Prepared {
     }
 
     /// `apply_filters( 'wp_insert_post_data', $data, $postarr,
-    /// $unsanitized_postarr, $update )` from within `write`.
+    /// $unsanitized_postarr, $update )` from within `write`, or the
+    /// attachments' filter.
     pub fn filter(&mut self, write: &mut Write<'_>) {
-        if let Some((postarr, unsanitized)) = self.given.take() {
+        if let (Some((postarr, unsanitized)), Some(hook)) =
+            (self.given.take(), data_filter(self.kind))
+        {
             let args = vec![postarr, unsanitized, Value::Bool(self.before.is_some())];
-            let data = apply_filters(write, INSERT_DATA, self.data(), args);
+            let data = apply_filters(write, hook, self.data(), args);
             self.filtered(&data);
         }
     }
@@ -524,8 +561,8 @@ async fn removed(
 }
 
 /// `get_post_permalink( $id )` of a post of `post_type`: its permastruct or
-/// query variable for a published post, or a private one the user acting may
-/// read, else its type and ID.
+/// query variable for a published post, one of a public status its extension
+/// registered, or a private one the user acting may read, else its type and ID.
 pub(super) async fn guid(
     write: &mut Write<'_>,
     ctx: &Context,
@@ -541,7 +578,7 @@ pub(super) async fn guid(
             let caps = Caps::load(write, ctx.user, Some(id), ctx.constants).await?;
             caps.can_read((&post_type.name, &post_type.caps), id)
         }
-        _ => false,
+        status => post_type.shown.iter().any(|shown| shown == status),
     };
     let slug = if post_type.traits.hierarchical {
         link::page_uri(write, id, post).await?

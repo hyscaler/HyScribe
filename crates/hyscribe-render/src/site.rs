@@ -152,8 +152,8 @@ pub trait Site {
     }
 
     /// `get_post_meta( $post_id, $key )`: every value, in the order stored.
-    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Vec<u8>> {
-        self.post_meta(post_id, key).into_iter().collect()
+    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Option<Vec<u8>>> {
+        self.post_meta(post_id, key).into_iter().map(Some).collect()
     }
 
     /// The published posts a `WP_Query` with `query`'s arguments finds.
@@ -230,6 +230,11 @@ pub trait Site {
     /// `get_userdata( $id )`. Sites without user data have none.
     fn user(&self, _id: u64) -> Option<User> {
         None
+    }
+
+    /// The `nickname` of the user `id`, empty for none.
+    fn nickname(&self, _id: u64) -> Vec<u8> {
+        Vec::new()
     }
 
     /// `wp_hash( $data )`, `None` without the salts it signs with.

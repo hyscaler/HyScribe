@@ -6,6 +6,7 @@
 
 use hyscribe_model::{OrderBy, Post, PostQuery, Term, TermOrder, TermQuery};
 use hyscribe_phpser::Value;
+use hyscribe_render::link::item_route;
 use hyscribe_render::post::{POST_FORMATS, admin_title};
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
@@ -350,12 +351,12 @@ fn prepare(context: &Context, params: &Params, found: &Found) -> Response {
             Found::Post(post) => {
                 let route = crate::types::items_route(&post.post_type).unwrap_or_default();
                 let about = format!("/wp/v2/types/{}", post.post_type);
-                linked(format!("{route}/{}", post.id), about);
+                linked(item_route(&route, post.id), about);
             }
             Found::Term(taxonomy, term) => {
                 let route = crate::terms::terms_route(taxonomy);
                 let about = format!("/wp/v2/taxonomies/{taxonomy}");
-                linked(format!("{route}/{}", term.id), about);
+                linked(item_route(&route, term.id), about);
             }
             Found::Format(..) => {}
         }

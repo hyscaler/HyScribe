@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use hyscribe_model::{
-    CommentOrder, CommentQuery, CommentRow, ListedUser, USER_SEARCH_COLUMNS, User, UserOrder,
-    UserQuery,
+    CommentOrder, CommentQuery, CommentRow, Group, ListedUser, USER_SEARCH_COLUMNS, User,
+    UserOrder, UserQuery,
 };
 
 use crate::dialect::Dialect;
@@ -145,13 +145,11 @@ fn user_where(sql: &mut Sql, query: &UserQuery) {
     // A user is listed once for each row a clause of `meta_query` meets, as
     // `WP_User_Query` selects them, but `DISTINCT` with `relation` `OR`.
     let joined = query.meta.as_ref().filter(|meta| !meta.any);
-    let clauses = joined.map_or(&[][..], |meta| &meta.clauses);
-    for (i, clause) in clauses.iter().enumerate() {
-        sql.push(
-            " INNER JOIN (SELECT mq.user_id AS holder FROM {prefix}usermeta mq WHERE mq.meta_key = ?",
-        );
-        sql.bind(Bind::Text(clause.key.clone()));
-        crate::meta_value(sql, clause);
+    let clauses = joined.map(Group::first_order).unwrap_or_default();
+    for (i, clause) in clauses.into_iter().enumerate() {
+        sql.push(" INNER JOIN (SELECT mq.user_id AS holder");
+        let rows = " FROM {prefix}usermeta mq WHERE mq.meta_key = ?";
+        crate::meta_rows(sql, rows, clause);
         sql.push(") m");
         sql.number(i);
         sql.push(" ON m");
@@ -229,9 +227,11 @@ fn user_where(sql: &mut Sql, query: &UserQuery) {
         sql.push(")");
     }
     if let Some(meta) = query.meta.as_ref().filter(|meta| meta.any) {
-        let row = "EXISTS (SELECT 1 FROM {prefix}usermeta mq WHERE mq.user_id = u.ID \
-                   AND mq.meta_key = ?";
-        crate::meta_criteria(sql, meta, row);
+        let rows = " FROM {prefix}usermeta mq WHERE mq.user_id = u.ID AND mq.meta_key = ?";
+        sql.push(" AND ");
+        crate::grouped(sql, meta, &|sql, clause| {
+            crate::meta_test(sql, rows, clause);
+        });
     }
     if let Some((columns, text)) = &query.search {
         let columns = columns

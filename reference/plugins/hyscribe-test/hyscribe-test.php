@@ -60,6 +60,8 @@
  *   request kept in the uploads folder (SDK 0.9): `wp_handle_upload()`'s
  *   array, in a folder of the plugin's own, or `media_handle_upload()`'s
  *   attachment, or what PHP answers for a file the request does not have
+ * - while it is `keep-media-stopped`, the same as `keep-media` with the request
+ *   stopped before the image's sizes are made
  * - while it is `scripts`, `wp_enqueue_scripts` registers and enqueues its
  *   scripts, with inline code, data and translations, and core's
  *   `comment-reply` (SDK 0.6), and its stylesheets, then localizes a
@@ -173,6 +175,8 @@
  *   when the option is `rest`, `ext_lease` has REST items, a hierarchy and
  *   capabilities that map to no others, `ext_closed` REST items and core's
  *   categories, and no one is given the tickets' capabilities
+ *   when it is `again`, tickets, leases and labels are registered twice, with
+ *   the filters of the arguments of types and taxonomies and of their routes
  *   when it is `terms`, the tickets also have a hierarchical taxonomy with
  *   capabilities of its own (`ext_label`), one not in REST (`ext_hidden`)
  *   and meta in REST
@@ -281,11 +285,113 @@ add_action(
 		if ( get_option( 'ext_term_screens' ) ) {
 			hyscribe_test_term_screens();
 		}
-		if ( get_option( 'ext_screens' ) ) {
+		if ( 'again' === get_option( 'ext_screens' ) ) {
+			hyscribe_test_again_types();
+		} elseif ( get_option( 'ext_screens' ) ) {
 			hyscribe_test_screen_types();
 		}
 	}
 );
+
+// Types and taxonomies registered twice, with features changed in between, and
+// the filters of what they are registered with and of their routes.
+function hyscribe_test_again_types() {
+	add_filter(
+		'register_post_type_args',
+		function ( $args, $name ) {
+			if ( 'ext_closed' === $name ) {
+				$args['show_in_rest'] = true;
+				$args['rest_base']    = 'ext-shut';
+			}
+			return $args;
+		},
+		10,
+		2
+	);
+	add_filter(
+		'register_ext_closed_post_type_args',
+		function ( $args ) {
+			$args['description'] = 'Shut.';
+			$args['taxonomies']  = array( 'category' );
+			return $args;
+		}
+	);
+	add_filter(
+		'register_taxonomy_args',
+		function ( $args, $name, $types ) {
+			$args['description'] = $name . ' of ' . implode( ',', $types );
+			return $args;
+		},
+		10,
+		3
+	);
+	add_filter(
+		'register_ext_hidden_taxonomy_args',
+		function ( $args ) {
+			$args['show_in_rest'] = true;
+			return $args;
+		}
+	);
+	$items = function ( $routes ) {
+		return function ( $route, $registered ) use ( $routes ) {
+			return $routes[ $registered->name ] ?? $route;
+		};
+	};
+	add_filter( 'rest_route_for_post_type_items', $items( array( 'ext_closed' => '/ext/v1/shut', 'attachment' => '/ext/v1/files' ) ), 10, 2 );
+	add_filter( 'rest_route_for_taxonomy_items', $items( array( 'ext_label' => '/ext/v1/labels', 'category' => '' ) ), 10, 2 );
+	$shown = array( 'show_in_rest' => true );
+	register_taxonomy( 'ext_ticket_kind', array( 'ext_ticket' ), $shown );
+	register_taxonomy( 'ext_label', array( 'ext_lease' ), $shown );
+	register_post_type(
+		'ext_ticket',
+		array(
+			'public'       => true,
+			'show_in_rest' => true,
+			'rest_base'    => 'ext-tickets',
+			'supports'     => array( 'title', 'excerpt', 'revisions' ),
+			'taxonomies'   => array( 'post_tag', 'ext_ticket_kind', 'ext_hidden' ),
+		)
+	);
+	remove_post_type_support( 'ext_ticket', 'excerpt' );
+	add_post_type_support( 'ext_ticket', 'page-attributes' );
+	register_post_type(
+		'ext_lease',
+		array(
+			'public'       => true,
+			'show_in_rest' => true,
+			'taxonomies'   => array( 'ext_label', 'ext_ticket_kind' ),
+		)
+	);
+	register_taxonomy( 'ext_hidden', array( 'ext_ticket' ) );
+	register_post_type(
+		'ext_closed',
+		array(
+			'public'   => true,
+			'supports' => array( 'title' ),
+		)
+	);
+	// Again: a type keeps its features and links, a taxonomy nothing.
+	register_post_type(
+		'ext_ticket',
+		array(
+			'public'       => true,
+			'show_in_rest' => true,
+			'rest_base'    => 'ext-tickets',
+			'supports'     => array( 'author' ),
+			'taxonomies'   => array( 'category' ),
+			'hierarchical' => true,
+		)
+	);
+	register_post_type(
+		'ext_lease',
+		array(
+			'public'       => true,
+			'show_in_rest' => true,
+			'supports'     => false,
+		)
+	);
+	register_taxonomy( 'ext_label', array( 'ext_ticket' ), $shown );
+}
 
 // Post types for the admin screens of an extension's own types.
 function hyscribe_test_screen_types() {
@@ -434,7 +540,7 @@ function hyscribe_test_screen_types() {
 add_filter(
 	'user_has_cap',
 	function ( $allcaps ) {
-		if ( in_array( get_option( 'ext_screens' ), array( false, 'rest', 'terms' ), true ) || empty( $allcaps['edit_others_posts'] ) ) {
+		if ( in_array( get_option( 'ext_screens' ), array( false, 'rest', 'terms', 'again' ), true ) || empty( $allcaps['edit_others_posts'] ) ) {
 			return $allcaps;
 		}
 		foreach ( array( 'edit_tickets', 'edit_others_tickets', 'delete_tickets', 'publish_tickets', 'read_private_tickets', 'delete_private_tickets', 'delete_published_tickets', 'delete_others_tickets', 'edit_private_tickets', 'edit_published_tickets' ) as $cap ) {
@@ -1387,10 +1493,8 @@ function hyscribe_test_count_terms() {
 	wp_delete_term( $gone['term_id'], 'ext_tally' );
 }
 
-// The `statuses` state's writes: a post of a status of its own, moved to
-// another, to the trash and out of it.
-function hyscribe_test_hold_note() {
-	register_post_type( 'ext_note', array( 'supports' => array( 'title', 'editor', 'revisions' ) ) );
+// The post statuses the plugin registers.
+function hyscribe_test_statuses() {
 	register_post_status(
 		'ext_hold',
 		array(
@@ -1403,6 +1507,13 @@ function hyscribe_test_hold_note() {
 		)
 	);
 	register_post_status( 'ext_closed', array( 'label' => 'Closed' ) );
+}
+
+// The `statuses` state's writes: a post of a status of its own, moved to
+// another, to the trash and out of it.
+function hyscribe_test_hold_note() {
+	register_post_type( 'ext_note', array( 'supports' => array( 'title', 'editor', 'revisions' ) ) );
+	hyscribe_test_statuses();
 	$note = wp_insert_post(
 		array(
 			'post_type'   => 'ext_note',
@@ -2072,9 +2183,21 @@ function hyscribe_test_keep( $mode ) {
 	unset( $GLOBALS['post'] );
 	$shown = array();
 	foreach ( $files as $name => $file ) {
-		if ( in_array( $mode, array( 'keep-media', 'keep-parent', 'keep-media-twice' ), true ) ) {
+		if ( in_array( $mode, array( 'keep-media', 'keep-parent', 'keep-media-twice', 'keep-media-stopped' ), true ) ) {
 			$_FILES[ $name ] = $file;
-			$id              = media_handle_upload( $name, 'keep-parent' === $mode ? 1 : 0 );
+			$id              = 0;
+			$stop            = function ( $sizes, $meta, $attachment ) use ( &$id ) {
+				$id = $attachment;
+				throw new Exception( 'stopped' );
+			};
+			if ( 'keep-media-stopped' === $mode ) {
+				add_filter( 'intermediate_image_sizes_advanced', $stop, 10, 3 );
+			}
+			try {
+				$id = media_handle_upload( $name, 'keep-parent' === $mode ? 1 : 0 );
+			} catch ( Exception $stopped ) {
+				remove_filter( 'intermediate_image_sizes_advanced', $stop );
+			}
 			if ( is_wp_error( $id ) ) {
 				$shown[] = 'error ' . $id->get_error_message();
 				continue;
@@ -2116,7 +2239,7 @@ add_filter(
 		if ( 'context' === get_option( 'ext_hooks' ) ) {
 			return array_merge( $classes, $hyscribe_test_context() );
 		}
-		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged', 'keep-sideload', 'keep-sideload-filtered', 'keep-twice', 'keep-media-twice' ), true ) ) {
+		if ( in_array( get_option( 'ext_hooks' ), array( 'keep', 'keep-folder', 'keep-media', 'keep-parent', 'keep-forged', 'keep-sideload', 'keep-sideload-filtered', 'keep-twice', 'keep-media-twice', 'keep-media-stopped' ), true ) ) {
 			$classes[] = 'ext-kept-' . hyscribe_test_keep( get_option( 'ext_hooks' ) );
 			return $classes;
 		}
@@ -3636,6 +3759,11 @@ add_action(
 			'nopaging'    => '{"nopaging":true,"posts_per_page":1,"post_status":["publish","PRIVATE"]}',
 			'cat'         => '{"cat":"1,x","post_status":"any","orderby":"ID","order":"ASC"}',
 			'tag'         => '{"tag_id":"7"}',
+			'held'              => '{"post_type":"ext_item","post_status":"ext_hold"}',
+			'closed'            => '{"post_type":"ext_item","post_status":["ext_closed"]}',
+			'held-or-published' => '{"post_type":"ext_item","post_status":"ext_hold,publish","orderby":"ID","order":"ASC"}',
+			'any-item'          => '{"post_type":"ext_item","post_status":"any"}',
+			'any-or-held'       => '{"post_type":"ext_item","post_status":["any","ext_hold"],"orderby":"ID","order":"ASC"}',
 		);
 		$post    = function ( $post ) {
 			return array( $post->ID, $post->post_type, $post->post_status, (int) $post->post_author, $post->post_parent, $post->menu_order, $post->post_name, $post->post_title, $post->post_content, $post->post_excerpt, $post->post_date_gmt, $post->post_modified_gmt );
@@ -3649,6 +3777,7 @@ add_action(
 					if ( ! isset( $queries[ $request['case'] ] ) ) {
 						return new WP_Error( 'ext_case', 'No such case.', array( 'status' => 404 ) );
 					}
+					hyscribe_test_statuses();
 					$query = new WP_Query( json_decode( $queries[ $request['case'] ], true ) );
 					return array(
 						'posts' => array_map( $post, $query->posts ?? array() ),
@@ -6868,10 +6997,19 @@ function hyscribe_test_save_actions() {
 			'trashed_post',
 			'untrash_post',
 			'untrashed_post',
+			'pre_untrash_post',
+			'wp_untrash_post_status',
+			'wp_insert_attachment_data',
 			'clean_post_cache',
 			'created_term',
 			'edited_term',
 			'delete_term',
+			'edit_terms',
+			'edited_terms',
+			'edit_term_taxonomy',
+			'edited_term_taxonomy',
+			'update_term_count',
+			'update_post_term_count_statuses',
 			'set_object_terms',
 			'user_register',
 			'profile_update',
@@ -6928,11 +7066,22 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 		function ( $hook, ...$args ) {
 			global $wpdb;
 			static $busy = false;
+			$filters = array( 'preprocess_comment', 'update_post_term_count_statuses', 'pre_untrash_post', 'wp_untrash_post_status', 'wp_insert_attachment_data' );
 			// An action has been counted by now; a filter of the same name has not.
-			if ( $busy || ( ! did_action( $hook ) && 'preprocess_comment' !== $hook ) || ! isset( hyscribe_test_save_actions()[ $hook ] ) ) {
+			if ( $busy || ( ! did_action( $hook ) && ! in_array( $hook, $filters, true ) ) || ! isset( hyscribe_test_save_actions()[ $hook ] ) ) {
 				return;
 			}
 			$busy = true;
+			foreach ( $args as $n => $arg ) {
+				// What an extension is given of a taxonomy.
+				if ( $arg instanceof WP_Taxonomy ) {
+					$args[ $n ] = array(
+						'name'         => $arg->name,
+						'object_type'  => $arg->object_type,
+						'hierarchical' => $arg->hierarchical,
+					);
+				}
+			}
 			$wpdb->insert(
 				$wpdb->prefix . 'ext_log',
 				array(

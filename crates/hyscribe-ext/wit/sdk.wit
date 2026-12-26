@@ -184,7 +184,7 @@ interface content {
     /// The type's `supports` argument takes the feature, as PHP's list of
     /// features does; `editor` is added only where `autosave` is supported,
     /// as `editor` implies it where it is read. A type registered again
-    /// takes its arguments, its features included.
+    /// keeps the features it had and gains its new arguments' own.
     add-post-type-support: func(post-type: string, feature: string) -> result<_, sdk-error>;
     /// `remove_post_type_support( $post_type, $feature )` (0.10), on the same
     /// terms; `autosave` is removed only where `editor` is not supported.

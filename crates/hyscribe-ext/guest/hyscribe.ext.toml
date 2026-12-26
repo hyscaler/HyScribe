@@ -66,6 +66,7 @@ filters = [
   "wp_get_attachment_metadata", "frontpage_template", "get_the_author_display_name", "get_the_author_description",
   "get_the_author_user_description", "the_author_description", "get_the_author_user_registered", "the_author_registered",
   "the_author_user_registered", "get_the_author_user_login", "the_author_login", "the_author_ext_title", "wp_get_custom_css", "wp_theme_json_data_theme", "wp_theme_json_data_user",
+  "register_post_type_args", "register_ext_closed_post_type_args", "register_taxonomy_args", "register_ext_hidden_taxonomy_args", "rest_route_for_post_type_items", "rest_route_for_taxonomy_items",
   "body_class", "admin_footer_text", "ext_transients", "ext_roles", "ext_http",
   "ext_slow", "ext_core", "ext_context", "wp_sitemaps_enabled", "ext_rewrite", "ext_kept",
   "pre_get_document_title", "document_title_separator", "document_title_parts",

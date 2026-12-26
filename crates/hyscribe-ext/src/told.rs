@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use hyscribe_phpser::{Key, Value};
 
 use crate::Grants;
+use crate::resolved::registration_filter;
 
 /// The actions handed a login first, `register_post` its address too and
 /// `wp_login` its user.
@@ -86,9 +87,21 @@ fn tells_author(grants: &Grants, hook: &str) -> bool {
 /// `args` of `hook` as the extension holding `grants` is given them: a login
 /// under `[users] logins`, a profile's columns under `profiles`, and user
 /// meta as `[users] meta` names it. None where it is not told at all: a
-/// change of user meta it does not read, an author's private field. A post's password goes under
+/// change of user meta it does not read, an author's private field, what a
+/// type or taxonomy it may not register is registered with. A post's password goes under
 /// `[database] personal` alone, on any hook.
 pub(crate) fn told<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<Cow<'a, [Value]>> {
+    // A registration is told to those that may register the name themselves.
+    if let Some(post_type) = registration_filter(hook) {
+        let name = args.get(1)?.to_php_string();
+        let name = String::from_utf8_lossy(&name);
+        let granted = if post_type {
+            grants.post_type(&name)
+        } else {
+            grants.taxonomy(&name)
+        };
+        granted.ok()?;
+    }
     let told = told_of_users(grants, hook, args)?;
     if grants.database.personal || !told.iter().any(holds_password) {
         return Some(told);

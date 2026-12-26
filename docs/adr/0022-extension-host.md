@@ -539,3 +539,12 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 ## Amendment: taxonomies under a prefix (2026-12-26, Proposed)
 
 - `[taxonomies] write` takes a prefix ending in `_*`, for the taxonomies a site makes as it needs them. It is bounded in length, in number and by the 1024 taxonomies of an extension, and refused where a taxonomy of WordPress's starts with it. Reading or assigning another extension's terms still names each taxonomy
+
+## Amendment: registrations made again and their filters (2026-12-26)
+
+Status: Proposed.
+
+- A post type or taxonomy registered again follows `$wp_post_types`, `$_wp_post_type_features` and `$wp_taxonomies`: a type keeps its features and its taxonomies, a taxonomy starts anew. The registrations of all extensions are put together once a request, in load order; a type links itself only to a taxonomy its own extension's manifest grants, or to one of core's
+- `register_post_type_args`, `register_taxonomy_args` and their named forms are asked once a request, after `init`, of an extension only for the types under its own `[capabilities] post_types` and the taxonomies under its `[taxonomies] write`. Such an extension could register the name itself, so the filter gives it nothing new; core's types and the names of others stay out of reach, as no item an administrator approves names them
+- An answer passes the checks and bounds of a registration, and one they refuse leaves the arguments as they were
+- `rest_route_for_post_type_items` and `rest_route_for_taxonomy_items` are plain filters: they change the text of links, never the routes served or their permission checks

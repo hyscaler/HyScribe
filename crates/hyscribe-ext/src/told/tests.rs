@@ -457,3 +457,27 @@ fn an_author_s_field_is_told_as_it_is_read() {
         }
     }
 }
+
+/// What a type or taxonomy is registered with is told to an extension that
+/// may register the name itself.
+#[test]
+fn a_registration_is_told_as_its_name_is_granted() {
+    let grants = Grants {
+        post_types: ["ext_a".to_string()].into(),
+        taxonomies: ["ext_b".to_string()].into(),
+        ..Grants::default()
+    };
+    let told = |hook: &str, name: &str| told(&grants, hook, &[Value::Null, text(name)]).is_some();
+    for (hook, name, heard) in [
+        ("register_post_type_args", "ext_a", true),
+        ("register_post_type_args", "ext_b", false),
+        ("register_post_type_args", "post", false),
+        ("register_ext_c_post_type_args", "ext_c", false),
+        ("register_taxonomy_args", "ext_b", true),
+        ("register_taxonomy_args", "ext_a", false),
+        ("register_category_taxonomy_args", "category", false),
+        ("register_sidebar_args", "ext_c", true),
+    ] {
+        assert_eq!(told(hook, name), heard, "{hook} {name}");
+    }
+}

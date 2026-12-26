@@ -97,14 +97,14 @@ fn a_page_size_is_read_against_the_stored_option() {
 
 #[test]
 fn an_order_and_a_meta_query_are_served_whichever_comes_first() {
-    let meta = json(r#"[{"key":"_ext","value":"a"}]"#);
+    let meta = json(r#"[{"key":"_ext","compare":"NOT EXISTS"}]"#);
     let held = |name: &str, value: Value| BTreeMap::from([(name.to_owned(), value)]);
     // The database's order is not served, set or already set.
     for none in [text("none"), Value::Bool(false), json("[]")] {
         assert!(served("orderby", &none).is_err(), "{none:?}");
     }
-    // A key outside core's, with a meta query set before or after it.
-    let outside = text("_price");
+    // A clause that does not sort, with a meta query set before or after it.
+    let outside = text("meta_value");
     assert_eq!(served("orderby", &outside), Ok(()));
     let after = served_with("orderby", &outside, &held("meta_query", meta.clone()));
     assert!(after.is_err());
@@ -131,6 +131,55 @@ fn an_order_and_a_meta_query_are_served_whichever_comes_first() {
     );
 }
 
+/// A meta key and its value are a clause the order may name, the value once
+/// the key is set.
+#[test]
+fn a_meta_key_is_served_with_its_value_and_order() {
+    let price = || ("meta_key".to_owned(), text("_price"));
+    let keyed = BTreeMap::from([price()]);
+    assert!(served("meta_value", &text("5")).is_err());
+    assert_eq!(served("meta_value", &text("")), Ok(()));
+    for (name, value) in [
+        ("meta_value", text("5")),
+        ("meta_compare", text(">=")),
+        ("meta_type", text("NUMERIC")),
+        ("orderby", text("meta_value_num date")),
+        ("orderby", text("_price")),
+    ] {
+        assert_eq!(served_with(name, &value, &keyed), Ok(()), "{name}");
+    }
+    assert!(served_with("meta_type", &text("BINARY"), &keyed).is_err());
+    assert_eq!(served_with("orderby", &text("_other"), &keyed), Ok(()));
+    let missing = BTreeMap::from([price(), ("meta_compare".into(), text("NOT EXISTS"))]);
+    assert!(served_with("orderby", &text("meta_value"), &missing).is_err());
+    let sorted = BTreeMap::from([("orderby".to_owned(), text("meta_value"))]);
+    assert_eq!(served_with("meta_key", &text("_price"), &sorted), Ok(()));
+}
+
+/// What the vars set make of the query: the clauses and the order by them.
+#[test]
+fn the_meta_vars_change_the_query() {
+    use hyscribe_model::{MetaTest, OrderBy};
+    let vars = BTreeMap::from([
+        ("meta_key".to_owned(), text("_price")),
+        ("orderby".to_owned(), text("meta_value_num")),
+        ("order".to_owned(), text("ASC")),
+    ]);
+    let changed = Changed {
+        vars,
+        ..Changed::default()
+    };
+    let mut query = PostQuery::default();
+    apply(&changed, &mut query, false);
+    let meta = query.meta.unwrap();
+    let clause = meta.first_order()[0];
+    assert_eq!(
+        (clause.key.as_str(), &clause.test),
+        ("_price", &MetaTest::Exists)
+    );
+    assert_eq!(query.order, [(OrderBy::MetaNumber(0), true)]);
+}
+
 #[test]
 fn the_vars_served_are_read_as_get_posts_reads_them() {
     let refused = |name: &str, value: Value| served(name, &value).unwrap_err();
@@ -150,12 +199,19 @@ fn the_vars_served_are_read_as_get_posts_reads_them() {
     assert_eq!(served("order", &text("ASC")), Ok(()));
     assert!(served("order", &Value::Int(1)).is_err());
     assert_eq!(served("meta_key", &text("")), Ok(()));
-    assert!(served("meta_key", &text("_price")).is_err());
+    assert_eq!(served("meta_key", &text("_price")), Ok(()));
+    assert!(served("meta_key", &json(r#"["_price"]"#)).is_err());
     assert_eq!(
         served("meta_query", &json(r#"[{"key":"_ext","value":"a"}]"#)),
         Ok(())
     );
-    assert!(served("meta_query", &json(r#"[{"key":"_ext","compare":">"}]"#)).is_err());
+    assert!(
+        served(
+            "meta_query",
+            &json(r#"[{"key":"_ext","compare_key":"LIKE"}]"#)
+        )
+        .is_err()
+    );
     assert_eq!(served("post__in", &json("[]")), Ok(()));
     assert_eq!(served("post__in", &json("[1,2]")), Ok(()));
     assert!(served("post__in", &json(r#"["a"]"#)).is_err());

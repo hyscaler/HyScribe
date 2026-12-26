@@ -187,7 +187,8 @@ pub(super) fn registered(
         let elements = value.as_array().filter(|_| !single);
         if *value == Value::Null || elements.is_some_and(<[_]>::is_empty) {
             let rows = stored();
-            let current = rows.first().map(|row| text(row.as_slice()));
+            let current = rows.first().and_then(Option::as_ref);
+            let current = current.map(|row| text(row.as_slice()));
             let default = || meta.args.get_str("default").cloned();
             let current = current.or_else(default).unwrap_or_else(|| text(""));
             if single && validate_value_from_schema(&current, &item, "").is_err() {
@@ -222,7 +223,7 @@ pub(super) fn registered(
         let rows = stored();
         if single {
             let value = value.to_php_string();
-            if matches!(&rows[..], [row] if *row == value) {
+            if matches!(&rows[..], [Some(row)] if *row == value) {
                 continue;
             }
             match allowed() {
@@ -232,7 +233,13 @@ pub(super) fn registered(
         } else if allowed() {
             let items = value.as_array().unwrap_or_default().iter();
             let items = items.map(|(_, item)| item.to_php_string()).collect();
-            writes.extend(rows_of(&rows, items).map(|rows| (name.clone(), rows)));
+            let (rows, done) = rows_of(&rows, items);
+            writes.extend(rows.map(|rows| (name.clone(), rows)));
+            if !done {
+                let data = [("key", text(name.as_str())), ("status", Value::Int(500))];
+                let message = format!("Could not update the meta value of {name} in database.");
+                errors.add("rest_meta_database_error", message, vec![object(data)]);
+            }
         } else {
             forbid("rest_cannot_update");
         }
@@ -242,28 +249,41 @@ pub(super) fn registered(
 
 /// `update_multi_meta_value()`: the rows of `stored` to take off and those
 /// of `given` to add, none where nothing changes. A value stored more than
-/// once is written again.
-fn rows_of(stored: &[Vec<u8>], mut given: Vec<Vec<u8>>) -> Option<MetaWrite> {
-    let mut remove: Vec<&Vec<u8>> = stored.iter().collect();
+/// once is written again. Taking off an empty value takes every row off, so
+/// the next one to take off is not found: PHP then stops, which `false` tells.
+fn rows_of(stored: &[Option<Vec<u8>>], mut given: Vec<Vec<u8>>) -> (Option<MetaWrite>, bool) {
+    let mut remove: Vec<&Option<Vec<u8>>> = stored.iter().collect();
     given.retain(|value| {
-        let once = stored.iter().filter(|row| *row == value).count() == 1;
+        let same = |row: &Option<Vec<u8>>| row.as_ref() == Some(value);
+        let once = stored.iter().filter(|row| same(row)).count() == 1;
         if once {
-            remove.retain(|row| *row != value);
+            remove.retain(|row| !same(row));
         }
         !once
     });
+    let every = |value: &Value| value.to_php_string().is_empty();
     let mut unique: Vec<Value> = Vec::new();
     for row in remove {
-        let row = crate::unserialized(row);
-        if !unique.contains(&row) {
+        let row = row.as_deref().map_or(Value::Null, crate::unserialized);
+        if !unique
+            .iter()
+            .any(|known| *known == row || every(known) && every(&row))
+        {
             unique.push(row);
         }
     }
+    let last = unique.iter().position(every);
+    let done = last.is_none_or(|last| last + 1 == unique.len());
+    if let Some(last) = last.filter(|_| !done) {
+        unique.truncate(last + 1);
+        given.clear();
+    }
     let changes = !unique.is_empty() || !given.is_empty();
-    changes.then(|| MetaWrite::Rows {
+    let rows = changes.then(|| MetaWrite::Rows {
         remove: unique,
         add: given.into_iter().map(text).collect(),
-    })
+    });
+    (rows, done)
 }
 
 fn status(status: i64) -> Value {
@@ -314,4 +334,37 @@ fn may_write(
         _ => {}
     }
     caps.iter().all(|cap| context.can(&kind.cap(cap)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a list's rows come to, as `reference/rest/own-meta.list` recorded
+    /// PHP's answers: a NULL or an empty value taken off takes every row off.
+    #[test]
+    fn the_rows_of_a_list_end_where_php_stops() {
+        let of = |stored: &[Option<&str>], given: &[&str]| {
+            let stored: Vec<_> = stored.iter().map(|row| row.map(Vec::from)).collect();
+            rows_of(&stored, given.iter().map(|row| Vec::from(*row)).collect())
+        };
+        let rows = |remove: &[Value], add: &[&str]| {
+            Some(MetaWrite::Rows {
+                remove: remove.to_vec(),
+                add: add.iter().map(|value| text(*value)).collect(),
+            })
+        };
+        let (a, b) = (Some("a"), Some("b"));
+        assert_eq!(of(&[a, b], &["a", "b"]), (None, true));
+        assert_eq!(of(&[], &["a"]), (rows(&[], &["a"]), true));
+        assert_eq!(of(&[a, b], &["b"]), (rows(&[text("a")], &[]), true));
+        let twice = [a, a, b];
+        assert_eq!(of(&twice, &["a", "b"]), (rows(&[text("a")], &["a"]), true));
+        let mixed = [a, b, None, Some("")];
+        let removed = [text("b"), Value::Null];
+        assert_eq!(of(&mixed, &["a", "c"]), (rows(&removed, &["c"]), true));
+        assert_eq!(of(&[None, a], &["a"]), (rows(&[Value::Null], &[]), true));
+        assert_eq!(of(&[None, a], &["b"]), (rows(&[Value::Null], &[]), false));
+        assert_eq!(of(&[b, None, a], &["c"]), (rows(&removed, &[]), false));
+    }
 }

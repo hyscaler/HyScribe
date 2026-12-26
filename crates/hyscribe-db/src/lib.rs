@@ -20,9 +20,10 @@ use std::sync::Arc;
 use hyscribe_config::{Database, Prefix};
 use hyscribe_model::{
     COMMENT_ORDERBY, CalendarMonth, Clause, Comment, Comparison, Credentials, DateCheck,
-    DateColumn, DateCompare, DateCount, DateTest, DateUnit, Group, MetaCompare, MetaQuery, OrderBy,
-    Period, Post, PostQuery, StatusFilter, Term, TermOfObject, TermOrder, TermQuery, TermTest,
-    TimeCondition, USER_ORDERBY, USER_SEARCH_COLUMNS, User, UserField,
+    DateColumn, DateCompare, DateCount, DateTest, DateUnit, Group, MetaCast, MetaClause,
+    MetaCompare, MetaTest, OrderBy, Period, Post, PostQuery, StatusFilter, Term, TermOfObject,
+    TermOrder, TermQuery, TermTest, TimeCondition, USER_ORDERBY, USER_SEARCH_COLUMNS, User,
+    UserField,
 };
 use hyscribe_sqlcheck::CheckedStatement;
 use hyscribe_sqlcheck::clauses::{Clauses, Compare, JoinKind, Operand, Ref, Scalar};
@@ -38,7 +39,7 @@ type Backend = <Engine as Dialect>::Backend;
 type Row = <Backend as sqlx::Database>::Row;
 
 /// A meta row: (object, key, value).
-pub type PostMeta = (u64, Vec<u8>, Vec<u8>);
+pub type PostMeta = (u64, Vec<u8>, Option<Vec<u8>>);
 /// A term of an object: (object, taxonomy, term).
 pub type ObjectTerm = (u64, String, Term);
 
@@ -197,6 +198,13 @@ impl<'r> Columns<'r> {
         self.keep(value)
     }
 
+    /// The bytes of a column that may be NULL, as the key and the value of
+    /// every meta table may.
+    fn nullable(&mut self, name: &str) -> Option<Vec<u8>> {
+        let value = self.row.cell(name);
+        self.keep(value.map(|(_, value)| value.map(<[u8]>::to_vec)))
+    }
+
     fn text(&mut self, name: &str) -> String {
         String::from_utf8_lossy(&self.bytes(name)).into_owned()
     }
@@ -248,21 +256,6 @@ fn rows_of(rows: &[Record], column: &str) -> Result<Vec<u64>, DbError> {
         .collect()
 }
 
-/// A meta row's key and value.
-pub type MetaPair = (Vec<u8>, Vec<u8>);
-
-/// The `meta_key` and `meta_value` of every row.
-fn meta_of(rows: &[Record]) -> Result<Vec<MetaPair>, DbError> {
-    rows.iter()
-        .map(|row| {
-            let mut c = Columns::new(row);
-            let key = c.bytes("meta_key");
-            let value = c.bytes("meta_value");
-            c.finish((key, value))
-        })
-        .collect()
-}
-
 /// PHP's `absint()`: the value's leading digits, a sign ignored.
 pub(crate) fn absint(value: &[u8]) -> u64 {
     value
@@ -282,7 +275,7 @@ fn thumbnail_ids(rows: &[Record]) -> Result<Vec<u64>, DbError> {
     rows.iter()
         .map(|row| {
             let mut c = Columns::new(row);
-            let value = c.bytes("meta_value");
+            let value = c.nullable("meta_value").unwrap_or_default();
             c.finish(value).map(|value| absint(&value))
         })
         .filter(|id| !matches!(id, Ok(0)))
@@ -923,7 +916,7 @@ impl Db {
                 let meta = (
                     c.integer::<u64>("post_id"),
                     c.bytes("meta_key"),
-                    c.bytes("meta_value"),
+                    c.nullable("meta_value"),
                 );
                 c.finish(meta)
             })
@@ -980,8 +973,13 @@ impl Db {
             .collect()
     }
 
-    /// `get_post_meta( $post_id, $key )`: every value, in the order stored.
-    pub async fn post_meta_all(&self, post_id: u64, key: &str) -> Result<Vec<Vec<u8>>, DbError> {
+    /// `get_post_meta( $post_id, $key )`: every value, in the order stored,
+    /// `None` for a NULL.
+    pub async fn post_meta_all(
+        &self,
+        post_id: u64,
+        key: &str,
+    ) -> Result<Vec<Option<Vec<u8>>>, DbError> {
         let rows = Sql::new(
             "SELECT meta_value FROM {prefix}postmeta WHERE post_id = ? AND meta_key = ? ORDER BY meta_id",
         )
@@ -992,7 +990,7 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let value = c.bytes("meta_value");
+                let value = c.nullable("meta_value");
                 c.finish(value)
             })
             .collect()
@@ -1236,28 +1234,6 @@ impl Db {
             }
         }
         Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
-    }
-
-    /// `export_wp()`'s meta of a term, in the order stored.
-    pub async fn term_meta(&self, term_id: u64) -> Result<Vec<MetaPair>, DbError> {
-        let rows = Sql::new(
-            "SELECT meta_key, meta_value FROM {prefix}termmeta WHERE term_id = ? ORDER BY meta_id",
-        )
-        .and(term_id)
-        .all(self)
-        .await?;
-        meta_of(&rows)
-    }
-
-    /// `export_wp()`'s meta of a comment, in the order stored.
-    pub async fn export_comment_meta(&self, comment_id: u64) -> Result<Vec<MetaPair>, DbError> {
-        let rows = Sql::new(
-            "SELECT meta_key, meta_value FROM {prefix}commentmeta WHERE comment_id = ? ORDER BY meta_id",
-        )
-        .and(comment_id)
-        .all(self)
-        .await?;
-        meta_of(&rows)
     }
 
     /// `export_wp()`'s comments of a post: every one that is no spam,
@@ -1997,7 +1973,8 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let value = (c.integer::<u64>("user_id"), c.bytes("meta_value"));
+                let value = c.nullable("meta_value").unwrap_or_default();
+                let value = (c.integer::<u64>("user_id"), value);
                 c.finish(value)
             })
             .collect()
@@ -2125,7 +2102,8 @@ impl Db {
         .await
     }
 
-    /// The first `meta_value` of `sql`'s object `id` and `key`.
+    /// The first `meta_value` of `sql`'s object `id` and `key`. A NULL is
+    /// `None`, as `get_metadata()` answers it like a key that is not set.
     async fn first_meta(
         &self,
         sql: &'static str,
@@ -2135,10 +2113,11 @@ impl Db {
         let row = Sql::new(sql).and(id).and(key).optional(self).await?;
         row.map(|row| {
             let mut c = Columns::new(&row);
-            let value = c.bytes("meta_value");
+            let value = c.nullable("meta_value");
             c.finish(value)
         })
         .transpose()
+        .map(Option::flatten)
     }
 
     /// The table prefix, which some meta keys begin with.
@@ -2697,40 +2676,114 @@ fn scalar(value: &Scalar) -> Bind {
     }
 }
 
-/// A clause's row of a post's meta.
-const POST_META: &str = "EXISTS (SELECT 1 FROM {prefix}postmeta mq WHERE mq.post_id = {prefix}posts.ID \
-                         AND mq.meta_key = ?";
+/// The rest of a `SELECT` of a post's meta rows `mq` of a key.
+const POST_META: &str =
+    " FROM {prefix}postmeta mq WHERE mq.post_id = {prefix}posts.ID AND mq.meta_key = ?";
 
-/// `WP_Meta_Query`'s condition: each clause a meta row of the object, as
-/// the rows its joins take each clause from, which `row` begins.
-fn meta_criteria(sql: &mut Sql, meta: &MetaQuery, row: &'static str) {
-    for (i, clause) in meta.clauses.iter().enumerate() {
-        sql.push(match (i, meta.any) {
-            (0, _) => " AND (",
-            (_, true) => " OR ",
-            (_, false) => " AND ",
-        });
-        sql.push(row);
-        sql.bind(Bind::Text(clause.key.clone()));
-        meta_value(sql, clause);
-        sql.push(")");
-    }
+/// A meta query's clause: a meta row of the object `from` selects those of,
+/// as the rows its joins take each clause from.
+fn meta_test(sql: &mut Sql, from: &'static str, clause: &MetaClause) {
+    sql.push(match clause.test {
+        MetaTest::Missing => "NOT EXISTS (SELECT 1",
+        _ => "EXISTS (SELECT 1",
+    });
+    meta_rows(sql, from, clause);
     sql.push(")");
 }
 
-/// `clause`'s comparison of a meta row's value, when it has one.
-fn meta_value(sql: &mut Sql, clause: &hyscribe_model::MetaClause) {
-    if let Some((compare, value)) = &clause.value {
-        sql.push(" AND ");
-        let value = value.clone();
-        match compare {
-            MetaCompare::Equal => bound(sql, "mq.meta_value = ?", value),
-            MetaCompare::NotEqual => bound(sql, "mq.meta_value != ?", value),
-            MetaCompare::Like => bound(sql, "mq.meta_value LIKE ?", like(&value)),
-            MetaCompare::NotLike => bound(sql, "mq.meta_value NOT LIKE ?", like(&value)),
-            MetaCompare::Regexp => Engine::matching(sql, "mq.meta_value", value),
-            MetaCompare::NotRegexp => Engine::not_matching(sql, "mq.meta_value", value),
+/// `from`, of the meta rows `mq` that `clause` takes.
+fn meta_rows(sql: &mut Sql, from: &'static str, clause: &MetaClause) {
+    sql.push(from);
+    sql.bind(Bind::Text(clause.key.clone()));
+    match &clause.test {
+        MetaTest::Exists | MetaTest::Missing => {}
+        MetaTest::Is(MetaCompare::Regexp, value) => {
+            sql.push(" AND ");
+            Engine::matching(sql, "mq.meta_value", value.clone());
         }
+        MetaTest::Is(MetaCompare::NotRegexp, value) => {
+            sql.push(" AND ");
+            Engine::not_matching(sql, "mq.meta_value", value.clone());
+        }
+        MetaTest::Is(compare, value) => {
+            sql.push(" AND ");
+            cast(sql, clause.cast, |sql| sql.push("mq.meta_value"));
+            let value = match compare {
+                MetaCompare::Like | MetaCompare::NotLike => like(value),
+                _ => value.clone(),
+            };
+            bound(sql, comparison(*compare), value);
+        }
+        MetaTest::In(within, values) => {
+            sql.push(" AND ");
+            cast(sql, clause.cast, |sql| sql.push("mq.meta_value"));
+            sql.push(if *within { " IN (" } else { " NOT IN (" });
+            list(sql, values.iter().map(|value| Bind::Text(value.clone())));
+        }
+        MetaTest::Between(within, [low, high]) => {
+            sql.push(" AND ");
+            cast(sql, clause.cast, |sql| sql.push("mq.meta_value"));
+            let between = if *within {
+                " BETWEEN ?"
+            } else {
+                " NOT BETWEEN ?"
+            };
+            bound(sql, between, low.clone());
+            bound(sql, " AND ?", high.clone());
+        }
+    }
+}
+
+/// `$meta_compare` and its value, but for the regular expressions.
+fn comparison(compare: MetaCompare) -> &'static str {
+    match compare {
+        MetaCompare::NotEqual => " != ?",
+        MetaCompare::More => " > ?",
+        MetaCompare::AtLeast => " >= ?",
+        MetaCompare::Less => " < ?",
+        MetaCompare::AtMost => " <= ?",
+        MetaCompare::Like => " LIKE ?",
+        MetaCompare::NotLike => " NOT LIKE ?",
+        _ => " = ?",
+    }
+}
+
+/// `CAST( $value AS $type )` of what `value` writes, which `CHAR` leaves as
+/// it is.
+fn cast(sql: &mut Sql, to: MetaCast, value: impl FnOnce(&mut Sql)) {
+    let kind = match to {
+        MetaCast::Char => return value(sql),
+        MetaCast::Signed => " AS SIGNED)",
+        MetaCast::Unsigned => " AS UNSIGNED)",
+        MetaCast::Date => " AS DATE)",
+        MetaCast::DateTime => " AS DATETIME)",
+        MetaCast::Time => " AS TIME)",
+        MetaCast::Decimal(..) => " AS DECIMAL(",
+    };
+    sql.push("CAST(");
+    value(sql);
+    sql.push(kind);
+    if let MetaCast::Decimal(digits, decimals) = to {
+        sql.number(digits.into());
+        sql.push(",");
+        sql.number(decimals.into());
+        sql.push("))");
+    }
+}
+
+/// The value `clause` takes from the post, the first of its rows as PHP's
+/// `GROUP BY` leaves one, as `CAST` or `+0` make it.
+fn meta_order(sql: &mut Sql, clause: &MetaClause, number: bool) {
+    let value = |sql: &mut Sql| {
+        sql.push("(SELECT mq.meta_value");
+        meta_rows(sql, POST_META, clause);
+        sql.push(" ORDER BY mq.meta_id LIMIT 1)");
+    };
+    if number {
+        value(sql);
+        sql.push("+0");
+    } else {
+        cast(sql, clause.cast, value);
     }
 }
 
@@ -2769,12 +2822,14 @@ fn posts_sql(query: &PostQuery, clauses: Option<&Clauses>) -> Sql {
 /// `WP_Query`'s `ORDER BY` of `query`.
 fn core_order(sql: &mut Sql, query: &PostQuery) {
     let ranked = ranked(query);
+    let meta = query.meta.as_ref().map_or(Vec::new(), Group::first_order);
     // `parse_orderby()` leaves out the order of an empty list.
     let kept = |column: OrderBy| match column {
         OrderBy::Relevance => ranked,
         OrderBy::Included => query.include.as_ref().is_some_and(|ids| !ids.is_empty()),
         OrderBy::Parents => !query.parents.is_empty(),
         OrderBy::Names => !query.names.is_empty(),
+        OrderBy::Meta(at) | OrderBy::MetaNumber(at) => at < meta.len(),
         _ => true,
     };
     let order: Vec<(OrderBy, bool)> = query
@@ -2815,6 +2870,12 @@ fn core_order(sql: &mut Sql, query: &PostQuery) {
                 "post_name",
                 query.names.iter().map(|name| Bind::Text(name.clone())),
             ),
+            OrderBy::Meta(at) | OrderBy::MetaNumber(at) => {
+                let number = matches!(column, OrderBy::MetaNumber(_));
+                if let Some(clause) = meta.get(at) {
+                    meta_order(sql, clause, number);
+                }
+            }
             column => match order_column(column) {
                 Some(column) => sql.push(column),
                 None => Engine::random(sql),
@@ -2958,7 +3019,8 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
         None => {}
     }
     if let Some(meta) = &query.meta {
-        meta_criteria(sql, meta, POST_META);
+        sql.push(" AND ");
+        grouped(sql, meta, &|sql, clause| meta_test(sql, POST_META, clause));
     }
     for filter in &query.terms {
         sql.push(if filter.exclude {

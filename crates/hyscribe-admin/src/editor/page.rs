@@ -7,6 +7,7 @@ use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, json_encode};
 use hyscribe_render::head::json_hex_tag;
+use hyscribe_render::link::item_route;
 use hyscribe_render::post::admin_title;
 use hyscribe_render::theme::Theme;
 
@@ -34,7 +35,7 @@ fn items_route(post_type: &str, own: &[OwnType]) -> String {
             .find(|own| own.name == kind)
             .map_or("/wp/v2/posts", |own| own.items_route.as_str()),
     };
-    route.to_string()
+    hyscribe_render::link::items_route(false, post_type, route.to_string())
 }
 
 /// `edit-form-blocks.php`'s `$preload_paths` for `post`: each method and
@@ -49,7 +50,7 @@ pub fn preload_paths(
 ) -> Vec<(&'static str, String)> {
     let kind = &post.post_type;
     let items_route = |kind: &str| items_route(kind, own);
-    let route = format!("{}/{}", items_route(kind), post.id);
+    let route = item_route(&items_route(kind), post.id);
     let mut lookup = if kind == "page" {
         "page".to_string()
     } else {

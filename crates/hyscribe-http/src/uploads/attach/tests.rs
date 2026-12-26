@@ -1031,4 +1031,168 @@ async fn an_upload_whose_sizes_cannot_be_written_stops_with_that_reason() {
         .unwrap_err();
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(refused, Refused::Failed("a size was not written".into()));
+    let (_, meta) = attached(&mut outer).await;
+    assert!(
+        meta.contains(r#""sizes":[]"#) && meta.contains("photo.jpg"),
+        "{meta}"
+    );
+}
+
+/// The newest attachment's `_wp_attached_file` and its metadata as JSON.
+async fn attached(conn: &mut Connection) -> (String, String) {
+    let row: (String, Vec<u8>) = sqlx::query_as(
+        "SELECT f.meta_value, CAST(m.meta_value AS BINARY) FROM wp_postmeta f \
+         JOIN wp_postmeta m ON m.post_id = f.post_id \
+         WHERE f.meta_key = '_wp_attached_file' AND m.meta_key = '_wp_attachment_metadata' \
+         ORDER BY f.post_id DESC LIMIT 1",
+    )
+    .fetch_one(conn)
+    .await
+    .unwrap();
+    let meta = hyscribe_phpser::unserialize(&row.1).unwrap();
+    let meta = String::from_utf8(hyscribe_phpser::json_encode(&meta).unwrap()).unwrap();
+    (row.0, meta.replace("\\/", "/"))
+}
+
+/// Hooks that stop the making of an image's sizes, as a filter that throws
+/// does in PHP.
+struct Stopping;
+
+impl hyscribe_image::hooks::Hooks for Stopping {
+    fn intermediate_image_sizes_advanced(
+        &self,
+        _: Vec<hyscribe_image::subsizes::SubSize>,
+        _: &Value,
+        _: u64,
+    ) -> Vec<hyscribe_image::subsizes::SubSize> {
+        panic!("stopped")
+    }
+}
+
+impl crate::uploads::UploadHooks for Stopping {}
+
+/// `meta` with what every `filesize` after the first field says left out:
+/// a copy is encoded by each its own encoder.
+fn without_filesize(meta: &str) -> String {
+    let (before, after) = meta.split_once(r#""filesize":"#).unwrap();
+    let rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
+    format!("{before}{rest}")
+}
+
+/// Where making an image's sizes stops, the metadata PHP saves before it is
+/// kept, a `-scaled` copy in it; the answer is still the failure, also
+/// where that metadata cannot be saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_whose_sizes_stop_keeps_its_first_metadata_as_php() {
+    use sqlx::Connection as _;
+    let site = crate::tests::oracle_site().await;
+    let writer = hyscribe_db::Writer::open(&fixture_database(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let db = fixture_database();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let time = upload_time(&site, None, now());
+    let golden = include_str!("../../../tests/golden/extension-keeps.tsv");
+    let mut stopped = 0;
+    for line in golden.lines() {
+        let [state, _, body, tag] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}")
+        };
+        if state != "keep-media-stopped" {
+            continue;
+        }
+        stopped += 1;
+        let (body, tag) = (hyscribe_testkit::unhex(body), hyscribe_testkit::unhex(tag));
+        let tag = String::from_utf8(tag).unwrap().replace("&quot;", "\"");
+        let php = tag.split_once(" {").unwrap().1.rsplit_once('}').unwrap().0;
+        let at = body.windows(4).position(|end| end == b"\r\n\r\n").unwrap();
+        let bytes = body[at + 4..].strip_suffix(b"\r\n--B--\r\n").unwrap();
+        let head = String::from_utf8(body[..at].to_vec()).unwrap();
+        let name = head.split_once("filename=\"").unwrap().1;
+        let name = name.split_once('"').unwrap().0;
+        let sent = || Sent::new(name.into(), Vec::new(), bytes.to_vec().into(), 64 << 20);
+        for fail in [None, Some((1, 0))] {
+            let dir = tempfile::tempdir().unwrap();
+            let uploads = Uploads::new(dir.path().into(), 64 << 20, ImageLimits::default());
+            let uploads = uploads.with_hooks(std::sync::Arc::new(Stopping));
+            let prepared = uploads
+                .media_handle_upload(&site, sent(), 0, (&time, WHO))
+                .unwrap();
+            let mut conn = Connection::connect_with(&options).await.unwrap();
+            let mut outer = conn.begin().await.unwrap();
+            let actions = Actions::On(&writer, &mut outer, fail);
+            let ctx = context();
+            let made = uploads.complete_kept(&site, actions, &ctx, &prepared);
+            let (id, later) = made.await.unwrap();
+            assert_eq!(later, Some(Refused::Failed("no metadata was made".into())));
+            if fail.is_some() {
+                let saved: (i64,) = sqlx::query_as(
+                    "SELECT COUNT(*) FROM wp_postmeta WHERE post_id = ? \
+                     AND meta_key = '_wp_attachment_metadata'",
+                )
+                .bind(id)
+                .fetch_one(&mut *outer)
+                .await
+                .unwrap();
+                assert_eq!(saved, (0,));
+                continue;
+            }
+            let (file, meta) = attached(&mut outer).await;
+            let month = format!("{}/", file.rsplit_once('/').unwrap().0);
+            let ours = meta.replace(&month, "%ym%/");
+            assert_eq!(
+                without_filesize(&ours),
+                without_filesize(&format!("{{{php}}}")),
+                "{name}"
+            );
+            assert!(meta.contains(&format!("\"file\":\"{file}\"")), "{meta}");
+            assert_eq!(file.contains("-scaled"), name == "wide.png", "{file}");
+            assert!(dir.path().join(&file).is_file(), "{file}");
+        }
+    }
+    assert_eq!(stopped, 2);
+}
+
+/// A copy that cannot be put leaves the original's metadata.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_copy_that_cannot_be_put_leaves_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = Uploads::new(dir.path().into(), 64 << 20, ImageLimits::default());
+    let site = crate::tests::oracle_site().await;
+    let time = upload_time(&site, None, now());
+    let sent = sent("small.jpg", "small.jpg");
+    let prepared = uploads.media_handle_upload(&site, sent, 0, (&time, WHO));
+    let mut handled = prepared.unwrap().handled;
+    let copy = |path: &str| hyscribe_image::editor::Saved {
+        path: path.into(),
+        file: "renamed.jpg".into(),
+        width: 1,
+        height: 1,
+        mime: "image/jpeg",
+        bytes: b"copy".to_vec(),
+    };
+    let first = |path: &str| hyscribe_image::subsizes::First {
+        original: Value::Int(1),
+        copy: Some((Value::Int(2), copy(path))),
+    };
+    handled.file = "plain.jpg".into();
+    let kept = uploads.first_kept(&handled, first("plain-scaled.jpg"));
+    assert_eq!(kept.meta, Value::Int(2));
+    assert_eq!(kept.attached_file.as_deref(), Some("plain-scaled.jpg"));
+    assert_eq!(
+        std::fs::read(dir.path().join("plain-scaled.jpg")).unwrap(),
+        b"copy"
+    );
+    std::fs::create_dir(dir.path().join("taken.jpg")).unwrap();
+    let kept = uploads.first_kept(&handled, first("taken.jpg"));
+    assert_eq!(
+        (kept.meta, kept.attached_file, kept.files),
+        (Value::Int(1), None, vec![])
+    );
 }

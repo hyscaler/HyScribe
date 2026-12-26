@@ -7,6 +7,7 @@ use hyscribe_kses::sanitize_key;
 use hyscribe_model::{Comment, CommentOrder, CommentQuery, CommentRow, Post};
 use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
+use hyscribe_render::link::item_route;
 use hyscribe_render::{comment_avatar_url, front_comment_text};
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
@@ -932,7 +933,7 @@ fn links(context: &Context, response: &mut Response, comment: &Comment) {
         })
         .map(|(route, post)| (post, route))
     {
-        let up = context.rest_url(&format!("{route}/{}", post.id));
+        let up = context.rest_url(&item_route(&route, post.id));
         let ty = ("post_type", text(post.post_type.clone()));
         response.add_link_with("up", up, vec![embeddable(), ty]);
     }

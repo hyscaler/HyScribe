@@ -286,6 +286,19 @@ pub struct Group<T> {
     pub clauses: Vec<Clause<T>>,
 }
 
+impl<T> Group<T> {
+    /// The first order clauses at any depth, in order.
+    pub fn first_order(&self) -> Vec<&T> {
+        let clauses = self.clauses.iter();
+        clauses
+            .flat_map(|clause| match clause {
+                Clause::One(one) => vec![one],
+                Clause::Group(group) => group.first_order(),
+            })
+            .collect()
+    }
+}
+
 /// A clause of a [`Group`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Clause<T> {
@@ -402,33 +415,50 @@ pub enum Comparison {
     AtMost,
 }
 
-/// `WP_Meta_Query` of first order clauses on post meta, all of which a
-/// post must meet, or one when `any` (`relation` `OR`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MetaQuery {
-    /// `relation` `OR`.
-    pub any: bool,
-    /// The clauses.
-    pub clauses: Vec<MetaClause>,
-}
+/// A `WP_Meta_Query` on post meta.
+pub type MetaQuery = Group<MetaClause>;
 
-/// A meta query clause: a row with `meta_key` `key`, and a `meta_value`
-/// that compares as asked, when it gives one.
+/// A meta query clause: what a post's rows of the key `key` must meet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetaClause {
     /// `key`.
     pub key: String,
     /// `compare` and `value`.
-    pub value: Option<(MetaCompare, String)>,
+    pub test: MetaTest,
+    /// `type`: what a value is read as to compare and to sort.
+    pub cast: MetaCast,
 }
 
-/// A meta query clause's `compare`, as far as served.
+/// The test of a [`MetaClause`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetaTest {
+    /// A row of the key, whatever its value.
+    Exists,
+    /// `NOT EXISTS`: no row of the key.
+    Missing,
+    /// A row whose value compares.
+    Is(MetaCompare, String),
+    /// `IN` the values, at least one, or with `false` `NOT IN`.
+    In(bool, Vec<String>),
+    /// `BETWEEN` the two values, or with `false` `NOT BETWEEN`.
+    Between(bool, [String; 2]),
+}
+
+/// A meta query clause's `compare` to one value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetaCompare {
     /// `=`.
     Equal,
     /// `!=`.
     NotEqual,
+    /// `>`.
+    More,
+    /// `>=`.
+    AtLeast,
+    /// `<`.
+    Less,
+    /// `<=`.
+    AtMost,
     /// `LIKE`, the value inside `%`.
     Like,
     /// `NOT LIKE`.
@@ -437,6 +467,26 @@ pub enum MetaCompare {
     Regexp,
     /// `NOT REGEXP`.
     NotRegexp,
+}
+
+/// `WP_Meta_Query::get_cast_for_type()`, as far as served.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MetaCast {
+    /// `CHAR`: the text as stored.
+    #[default]
+    Char,
+    /// `SIGNED`, and `NUMERIC`.
+    Signed,
+    /// `UNSIGNED`.
+    Unsigned,
+    /// `DATE`.
+    Date,
+    /// `DATETIME`.
+    DateTime,
+    /// `TIME`.
+    Time,
+    /// `DECIMAL(m,d)`, `DECIMAL` being `(10,0)`.
+    Decimal(u8, u8),
 }
 
 /// A status a query selects, and the only author whose posts of it it
@@ -647,6 +697,11 @@ pub enum OrderBy {
     Parents,
     /// `post_name__in`: the order of the query's `names`.
     Names,
+    /// `meta_value`, a meta key or a named clause: the value the meta
+    /// query's clause of this place takes, counted in depth.
+    Meta(usize),
+    /// `meta_value_num`: that value as a number.
+    MetaNumber(usize),
 }
 
 /// A period `wp_get_archives()` groups published posts by.
@@ -781,7 +836,7 @@ pub struct UserQuery {
     /// Users whose capabilities meta is exactly one of these, when not
     /// empty: one role and nothing else, as WordPress stores it.
     pub only: Vec<String>,
-    /// `meta_query`, on user meta.
+    /// `meta_query` of first order clauses, on user meta.
     pub meta: Option<MetaQuery>,
     /// `who=authors`: users whose `{prefix}user_level` is not `0`.
     pub level_key: Option<String>,
@@ -854,3 +909,6 @@ pub enum UserOrder {
     /// `FIELD( user_nicename, nicenames )`.
     Nicenames,
 }
+
+#[cfg(test)]
+mod tests;

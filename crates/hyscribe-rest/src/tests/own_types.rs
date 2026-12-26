@@ -1982,8 +1982,10 @@ fn own_entities_and_templates_follow_catalog() {
         registered,
         ..Oracle::over(content, false)
     };
+    assert!(site.core_links().is_empty());
     let catalog = crate::own_types::Catalog::over(&site);
-    assert!(catalog.post_type("ext_ticket").is_some());
+    let ticket = catalog.post_type("ext_ticket").unwrap();
+    assert_eq!(crate::own_types::fields_name(ticket), "ext_ticket");
     assert!(catalog.post_type("ext_hidden").is_none());
     assert!(catalog.taxonomy("ext_ticket_kind").is_some());
     assert!(catalog.taxonomy("ext_hidden_tax").is_none());

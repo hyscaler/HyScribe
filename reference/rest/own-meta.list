@@ -4,7 +4,8 @@
 # reference/rest/golden.sh records as own-meta.tsv over own-meta.sql: single
 # values, a list, a default, a protected key and one not shown, set, changed,
 # emptied and refused, several refusals at once, an invalid stored value and
-# one stored twice, the database put back after each write.
+# one stored twice, the database put back after each write; and rows whose
+# value is NULL read and written over.
 POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":"high"}}
 POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":"a \\ \"b\" <i>c</i>"}}
 POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"meta":{"ext_priority":""}}
@@ -50,3 +51,16 @@ POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"ext_labels":["t
 POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"ext_labels":["twice","once"]}}
 POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"meta":{"_ext_secret":null}}
 POST	/?rest_route=/wp/v2/ext-tickets/9803	json,restore	{"status":"publish","meta":{"ext_priority":"now"}}
+GET	/?rest_route=/wp/v2/ext-tickets/9804&_fields=meta&context=edit	
+POST	/?rest_route=/wp/v2/ext-tickets/9804	json,restore	{"meta":{"ext_priority":""}}
+POST	/?rest_route=/wp/v2/ext-tickets/9804	json,restore	{"meta":{"ext_priority":"high"}}
+POST	/?rest_route=/wp/v2/ext-tickets/9804	json,restore	{"meta":{"ext_priority":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9804	json,restore	{"meta":{"ext_count":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9804	json,restore	{"meta":{"ext_count":0}}
+POST	/?rest_route=/wp/v2/ext-tickets/9804	json,restore	{"meta":{"ext_labels":["a"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9804	json,restore	{"meta":{"ext_labels":["","b"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9804	json,restore	{"meta":{"ext_labels":["b"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9804	json,restore	{"meta":{"ext_labels":null}}
+POST	/?rest_route=/wp/v2/ext-tickets/9805	json,restore	{"meta":{"ext_labels":["a","c"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9805	json,restore	{"meta":{"ext_labels":["a"]}}
+POST	/?rest_route=/wp/v2/ext-tickets/9805	json,restore	{"meta":{"ext_labels":["","a","b"]}}

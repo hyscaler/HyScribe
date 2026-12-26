@@ -6,6 +6,7 @@
 //! (a size missing from the metadata, an original image's dimensions)
 //! answers 501.
 
+use hyscribe_render::link::item_route;
 use std::sync::LazyLock;
 
 use hyscribe_image::subsizes::{SubSize, image_resize_dimensions, registered_image_subsizes};
@@ -417,11 +418,15 @@ pub(crate) fn fields(
         put("filename", name.unwrap_or(Value::Null));
     }
     if wants("filesize") {
-        // A size the metadata lacks PHP reads from the file.
+        // A size the metadata lacks PHP reads from the file, if it has one.
         let size = meta.as_ref().and_then(|meta| meta.get_str("filesize"));
         let size = size.filter(|size| size.is_numeric() && size.to_float() > 0.0);
-        let size = size.ok_or_else(RestError::not_ported)?;
-        put("filesize", Value::Int(size.to_int()));
+        let size = match size {
+            Some(size) => Value::Int(size.to_int()),
+            None if is_empty_string(&file) => Value::Null,
+            None => return Err(RestError::not_ported()),
+        };
+        put("filesize", size);
     }
     if image {
         if wants("exif_orientation") {
@@ -477,7 +482,7 @@ pub(crate) fn edit_root_link(
         return;
     }
     let route = crate::types::items_route(&root.post_type)
-        .map_or_else(|| "/".to_string(), |route| format!("{route}/{}", root.id));
+        .map_or_else(|| "/".to_string(), |route| item_route(&route, root.id));
     response.add_link_with(
         "https://api.w.org/edit-root",
         context.rest_url(&route),
@@ -496,7 +501,7 @@ pub(crate) fn attached_to(
         return;
     };
     let route = crate::types::items_route(&parent.post_type)
-        .map_or_else(|| "/".to_string(), |route| format!("{route}/{}", parent.id));
+        .map_or_else(|| "/".to_string(), |route| item_route(&route, parent.id));
     response.add_link_with(
         "https://api.w.org/attached-to",
         context.rest_url(&route),

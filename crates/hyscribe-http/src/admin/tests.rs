@@ -4601,7 +4601,8 @@ fn export_parts(file: &[u8]) -> (String, Vec<String>) {
 /// Whole files of `reference/export/cases.list` against PHP's over the
 /// default install: the terms of a custom taxonomy, alone in `<wp:term>`
 /// with the test extension that registers it running and among every
-/// taxonomy's without, and the site icon's `<image>`.
+/// taxonomy's without, the site icon's `<image>`, and meta rows without a key
+/// or a value.
 #[tokio::test(flavor = "multi_thread")]
 async fn export_files_match_php() {
     let _saves = SAVES.lock().await;
@@ -4644,7 +4645,7 @@ async fn export_files_match_php() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    assert_eq!(seen, 4);
+    assert_eq!(seen, 5);
 }
 
 /// The post types a running extension registers are exported with core's:

@@ -44,6 +44,7 @@ pub mod origin;
 mod random;
 pub use random::wp_rand_text;
 mod request;
+mod resolved;
 mod runtime;
 pub mod signature;
 mod site;
@@ -80,9 +81,9 @@ pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
     DateCall, Found, ImageEdit, ImageSource, ImageTarget, Incoming, Index, Kept, KeptCall,
     MAX_EXPANDED, MAX_QUERY_LIST, Message, NewPost, NotDone, ObjectKind, Opened, Outgoing,
-    OwnTaxonomy, OwnType, Part, Post, Removal, SavedPost, ScriptModule, SignedOn, Site, Store,
-    Stored, Superglobals, TermCall, Termed, ThemeCall, Unedited, Unkept, Unmade, Unread, UploadAsk,
-    Uploaders,
+    OwnStatus, OwnTaxonomy, OwnType, Part, Post, Removal, SavedPost, ScriptModule, SignedOn, Site,
+    Store, Stored, Superglobals, TermCall, Termed, ThemeCall, Unedited, Unkept, Unmade, Unread,
+    UploadAsk, Uploaders,
 };
 pub use tables::Tables;
 

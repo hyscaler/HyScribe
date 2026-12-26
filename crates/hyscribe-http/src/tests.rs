@@ -3783,7 +3783,7 @@ async fn paged_lists_redirect_as_php_s() {
             failures.push(format!("{line}\n  ours {} {to}", reply.status));
         }
     }
-    assert_eq!(golden.lines().count(), 742);
+    assert_eq!(golden.lines().count(), 770);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

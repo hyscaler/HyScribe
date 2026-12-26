@@ -40,6 +40,8 @@ http://wp.test	/%postname%/	/template-comments/comment-page-2/?paged=2	301	http:
 http://wp.test	/%postname%/	/template-comments/comment-page-1/?paged=2	301	http://wp.test/template-comments/
 http://wp.test	/%postname%/	/template-comments/comment-page-2/	301	http://wp.test/template-comments/
 http://wp.test	/%postname%/	/template-comments/comment-page-2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/	/template-comments/comment-page-1/?paged=0	301	http://wp.test/template-comments/?paged=0
+http://wp.test	/%postname%/	/template-comments/comment-page-2/?x=a+b	301	http://wp.test/template-comments/?x=a%20b
 http://wp.test	/%postname%/	/?p=1148&cpage=2&paged=2	301	http://wp.test/?cpage=2
 http://wp.test	/%postname%/	/?p=1148&cpage=2	301	http://wp.test/?cpage=2
 http://wp.test	/%postname%/	/template-comments/?cpage=2	200	
@@ -93,6 +95,8 @@ http://wp.test	/%postname%	/template-comments/comment-page-2/?paged=2	301	http:/
 http://wp.test	/%postname%	/template-comments/comment-page-1/?paged=2	301	http://wp.test/template-comments
 http://wp.test	/%postname%	/template-comments/comment-page-2/	301	http://wp.test/template-comments
 http://wp.test	/%postname%	/template-comments/comment-page-2	301	http://wp.test/template-comments
+http://wp.test	/%postname%	/template-comments/comment-page-1/?paged=0	301	http://wp.test/template-comments?paged=0
+http://wp.test	/%postname%	/template-comments/comment-page-2/?x=a+b	301	http://wp.test/template-comments?x=a%20b
 http://wp.test	/%postname%	/?p=1148&cpage=2&paged=2	200	
 http://wp.test	/%postname%	/?p=1148&cpage=2	200	
 http://wp.test	/%postname%	/template-comments/?cpage=2	301	http://wp.test/template-comments?cpage=2
@@ -146,6 +150,8 @@ http://wp.test	/index.php/%postname%/	/template-comments/comment-page-2/?paged=2
 http://wp.test	/index.php/%postname%/	/template-comments/comment-page-1/?paged=2	404	
 http://wp.test	/index.php/%postname%/	/template-comments/comment-page-2/	404	
 http://wp.test	/index.php/%postname%/	/template-comments/comment-page-2	404	
+http://wp.test	/index.php/%postname%/	/template-comments/comment-page-1/?paged=0	404	
+http://wp.test	/index.php/%postname%/	/template-comments/comment-page-2/?x=a+b	404	
 http://wp.test	/index.php/%postname%/	/?p=1148&cpage=2&paged=2	301	http://wp.test/?cpage=2
 http://wp.test	/index.php/%postname%/	/?p=1148&cpage=2	301	http://wp.test/?cpage=2
 http://wp.test	/index.php/%postname%/	/template-comments/?cpage=2	404	
@@ -199,6 +205,8 @@ http://wp.test		/template-comments/comment-page-2/?paged=2	200
 http://wp.test		/template-comments/comment-page-1/?paged=2	200	
 http://wp.test		/template-comments/comment-page-2/	200	
 http://wp.test		/template-comments/comment-page-2	301	http://wp.test/template-comments/comment-page-2/
+http://wp.test		/template-comments/comment-page-1/?paged=0	200	
+http://wp.test		/template-comments/comment-page-2/?x=a+b	200	
 http://wp.test		/?p=1148&cpage=2&paged=2	200	
 http://wp.test		/?p=1148&cpage=2	200	
 http://wp.test		/template-comments/?cpage=2	200	
@@ -252,6 +260,8 @@ http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-2/?paged=2
 http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-1/?paged=2	301	http://wp.test/template-comments/
 http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-2/	301	http://wp.test/template-comments/
 http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-1/?paged=0	301	http://wp.test/template-comments/?paged=0
+http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-2/?x=a+b	301	http://wp.test/template-comments/?x=a%20b
 http://wp.test	/%postname%/|||701|703	/?p=1148&cpage=2&paged=2	301	http://wp.test/?cpage=2
 http://wp.test	/%postname%/|||701|703	/?p=1148&cpage=2	301	http://wp.test/?cpage=2
 http://wp.test	/%postname%/|||701|703	/template-comments/?cpage=2	200	
@@ -305,6 +315,8 @@ http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-2/?page
 http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-1/?paged=2	301	http://wp.test/template-comments/
 http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-2/	200	
 http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-2	301	http://wp.test/template-comments/comment-page-2/
+http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-1/?paged=0	301	http://wp.test/template-comments/?paged=0
+http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-2/?x=a+b	301	http://wp.test/template-comments/comment-page-2/?x=a%20b
 http://wp.test	/%postname%/|||||||oldest	/?p=1148&cpage=2&paged=2	301	http://wp.test/comment-page-2/
 http://wp.test	/%postname%/|||||||oldest	/?p=1148&cpage=2	301	http://wp.test/comment-page-2/
 http://wp.test	/%postname%/|||||||oldest	/template-comments/?cpage=2	301	http://wp.test/template-comments/comment-page-2/
@@ -358,6 +370,8 @@ http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-2/?page
 http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-1/?paged=2	301	http://wp.test/template-comments/comment-page-1/
 http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-2/	200	
 http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-2	301	http://wp.test/template-comments/comment-page-2/
+http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-1/?paged=0	200	
+http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-2/?x=a+b	301	http://wp.test/template-comments/comment-page-2/?x=a%20b
 http://wp.test	/%postname%/|||||||newest	/?p=1148&cpage=2&paged=2	301	http://wp.test/comment-page-2/
 http://wp.test	/%postname%/|||||||newest	/?p=1148&cpage=2	301	http://wp.test/comment-page-2/
 http://wp.test	/%postname%/|||||||newest	/template-comments/?cpage=2	301	http://wp.test/template-comments/comment-page-2/
@@ -411,6 +425,8 @@ http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-2/?paged=2	20
 http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-1/?paged=2	200	
 http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-2/	200	
 http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-2	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-2/?x=a+b	200	
 http://127.0.0.1:8081	/%postname%/	/?p=1148&cpage=2&paged=2	200	
 http://127.0.0.1:8081	/%postname%/	/?p=1148&cpage=2	200	
 http://127.0.0.1:8081	/%postname%/	/template-comments/?cpage=2	200	
@@ -464,6 +480,8 @@ http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-2/?paged=2	200
 http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-1/?paged=2	200	
 http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-2/	200	
 http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-2	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-2/?x=a+b	200	
 http://127.0.0.1:8081	/%postname%	/?p=1148&cpage=2&paged=2	200	
 http://127.0.0.1:8081	/%postname%	/?p=1148&cpage=2	200	
 http://127.0.0.1:8081	/%postname%	/template-comments/?cpage=2	200	
@@ -517,6 +535,8 @@ http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-2/?
 http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-1/?paged=2	404	
 http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-2/	404	
 http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-1/?paged=0	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-2/?x=a+b	404	
 http://127.0.0.1:8081	/index.php/%postname%/	/?p=1148&cpage=2&paged=2	200	
 http://127.0.0.1:8081	/index.php/%postname%/	/?p=1148&cpage=2	200	
 http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/?cpage=2	404	
@@ -570,6 +590,8 @@ http://127.0.0.1:8081		/template-comments/comment-page-2/?paged=2	200
 http://127.0.0.1:8081		/template-comments/comment-page-1/?paged=2	200	
 http://127.0.0.1:8081		/template-comments/comment-page-2/	200	
 http://127.0.0.1:8081		/template-comments/comment-page-2	301	http://127.0.0.1:8081/template-comments/comment-page-2/
+http://127.0.0.1:8081		/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081		/template-comments/comment-page-2/?x=a+b	200	
 http://127.0.0.1:8081		/?p=1148&cpage=2&paged=2	200	
 http://127.0.0.1:8081		/?p=1148&cpage=2	200	
 http://127.0.0.1:8081		/template-comments/?cpage=2	200	
@@ -623,6 +645,8 @@ http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-2/?
 http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-1/?paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-2/	200	
 http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-2/?x=a+b	200	
 http://127.0.0.1:8081	/%postname%/|||701|703	/?p=1148&cpage=2&paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||701|703	/?p=1148&cpage=2	200	
 http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/?cpage=2	200	
@@ -676,6 +700,8 @@ http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-1/?paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-2/	200	
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-2/?x=a+b	200	
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/?p=1148&cpage=2&paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/?p=1148&cpage=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/?cpage=2	200	
@@ -729,6 +755,8 @@ http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-
 http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-1/?paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-2/	200	
 http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-2/?x=a+b	200	
 http://127.0.0.1:8081	/%postname%/|||||||newest	/?p=1148&cpage=2&paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||newest	/?p=1148&cpage=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/?cpage=2	200	

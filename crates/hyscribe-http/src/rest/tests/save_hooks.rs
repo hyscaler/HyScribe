@@ -150,7 +150,7 @@ async fn rest_saves_fire_their_after_hooks_as_php() {
                 2 << 20,
             );
             let upload = Upload {
-                alt_text: Some(body.into()).filter(|_| !body.is_empty()),
+                alt_text: (!body.is_empty()).then(|| body.into()),
                 ..Upload::default()
             };
             let who = Who {

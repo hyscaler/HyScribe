@@ -36,7 +36,7 @@ PATHS=(
   '/?cat=1&paged=1' '/category/uncategorized/?paged=1' '/category/uncategorized/page/1/' '/?category_name=uncategorized&paged=1'
   '/?author=1&paged=1' '/?author=1&paged=2' '/?year=2010&paged=1' '/?m=2010&paged=1'
   '/page2/?paged=3' '/2010/08/?paged=2' '/template-comments/?paged=1' '/template-comments/?paged=2' '/?p=1148&paged=2'
-  '/template-comments/comment-page-2/?paged=2' '/template-comments/comment-page-1/?paged=2' '/template-comments/comment-page-2/' /template-comments/comment-page-2 '/?p=1148&cpage=2&paged=2'
+  '/template-comments/comment-page-2/?paged=2' '/template-comments/comment-page-1/?paged=2' '/template-comments/comment-page-2/' /template-comments/comment-page-2 '/template-comments/comment-page-1/?paged=0' '/template-comments/comment-page-2/?x=a+b' '/?p=1148&cpage=2&paged=2'
   '/?p=1148&cpage=2' '/template-comments/?cpage=2' '/template-comments/comment-page-1/' '/about/comment-page-2/' '/?cpage=2'
   '/about/?paged=1' '/about/?paged=2' '/?page_id=2&paged=2'
   '/about/page-markup-and-formatting/?paged=2' '/?page_id=701&paged=2'

@@ -62,8 +62,9 @@ fn what_cannot_cross_does_not() {
     assert!(lower(&Value::String(vec![0xff])).is_none());
     assert!(lower(&Value::Enum("A:B".into())).is_none());
     let values = [Value::Int(1), Value::String(vec![0xff])];
-    assert!(lower_all(&values).is_none());
-    assert_eq!(lower_all(&values[..1]).map(|all| all.len()), Some(1));
+    assert_eq!(lower_all(&values, 9).err(), Some(Uncrossed::Unencodable));
+    let crossed = lower_all(&values[..1], 9).map(|all| all.len());
+    assert_eq!(crossed, Ok(1));
     assert_eq!(lift((Kind::Json, 0, 0.0, "{".into())), None);
     assert_eq!(
         lift_all(vec![(Kind::Int, 2, 0.0, String::new())]),
@@ -76,4 +77,69 @@ fn what_cannot_cross_does_not() {
         ]),
         None
     );
+}
+
+/// The least room `value` crosses with, which its weight is.
+fn weight(value: &Value) -> usize {
+    let fits = |room| lower_within(value, room).is_ok();
+    let least = (0..10_000).find(|room| fits(*room)).unwrap();
+    assert_eq!(lower_within(value, least).map(|(_, left)| left), Ok(0));
+    assert_eq!(lower_within(value, least + 7).map(|(_, left)| left), Ok(7));
+    least
+}
+
+/// Text weighs its bytes twice, JSON three times, and each item, list and
+/// object of it what a parser keeps for one.
+#[test]
+fn a_value_weighs_what_a_guest_may_hold_of_it() {
+    let key = |name: &str| Key::String(name.into());
+    let list = |items: Vec<Value>| Value::Array((0..).map(Key::Int).zip(items).collect());
+    let long = Value::String("a".repeat(100).into());
+    assert_eq!(weight(&Value::Null), 0);
+    assert_eq!(weight(&Value::Int(7)), 0);
+    assert_eq!(weight(&long), 200);
+    assert_eq!(weight(&list(vec![])), 112 + 3 * "[]".len());
+    let two = list(vec![Value::Int(1), Value::Null]);
+    assert_eq!(weight(&two), 112 + 2 * 64 + 3 * "[1,null]".len());
+    let named = Value::Array(vec![(key("a"), list(vec![Value::Bool(true)]))]);
+    let own = 448 + 64 + 112 + 64;
+    assert_eq!(weight(&named), own + 3 * r#"{"a":[true]}"#.len());
+    let sparse = Value::Array(vec![(Key::Int(1), Value::Int(1))]);
+    assert_eq!(weight(&sparse), 448 + 64 + 3 * r#"{"1":1}"#.len());
+    let object = Value::Object {
+        class: "WP_Post".into(),
+        properties: vec![(key("ID"), Value::Int(1))],
+    };
+    assert_eq!(weight(&object), 448 + 64 + 3 * r#"{"ID":1}"#.len());
+    // A control byte is six in JSON.
+    let control = list(vec![Value::String(vec![1; 10])]);
+    assert_eq!(weight(&control), 112 + 64 + 3 * (60 + r#"[""]"#.len()));
+}
+
+/// Text too long for the room is refused before it is encoded, its keys
+/// with it, and all the values share one room.
+#[test]
+fn values_share_the_guest_s_room() {
+    let unreadable = |name: &str| {
+        let text = Value::String([&[b'a'; 50][..], &[0xff]].concat());
+        Value::Array(vec![(Key::String(name.into()), text)])
+    };
+    let own = 448 + 64;
+    let err = |value: &Value, room| lower_within(value, room).err();
+    assert_eq!(err(&unreadable("k"), own + 155), Some(Uncrossed::TooLarge));
+    assert_eq!(
+        err(&unreadable("k"), own + 156),
+        Some(Uncrossed::Unencodable)
+    );
+    assert_eq!(
+        err(&unreadable("key"), own + 161),
+        Some(Uncrossed::TooLarge)
+    );
+    assert_eq!(
+        err(&unreadable("key"), own + 162),
+        Some(Uncrossed::Unencodable)
+    );
+    let two = [Value::String("ab".into()), Value::String("abc".into())];
+    assert_eq!(lower_all(&two, 9).err(), Some(Uncrossed::TooLarge));
+    assert_eq!(lower_all(&two, 10).map(|all| all.len()), Ok(2));
 }

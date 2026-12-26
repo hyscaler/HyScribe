@@ -497,7 +497,13 @@ fn spin(_: Vec<Value>) -> Answer {
     }
 }
 
+/// Holds as many MiB as it is asked for, or the request's file of the name
+/// it is given, and answers its length, -1 for none.
 fn grow(args: Vec<Value>) -> Answer {
+    if let Some(name) = args.first().and_then(Value::text) {
+        let len = superglobals::uploaded(name).map_or(-1, |bytes| bytes.len() as i64);
+        return Ok(Value::Int(len));
+    }
     let mib = args.first().and_then(Value::int).unwrap_or_default();
     let len = black_box(vec![1u8; (mib as usize) << 20]).len();
     Ok(Value::Int(len as i64))
@@ -855,14 +861,15 @@ fn check_bottom(args: Vec<Value>) -> Answer {
     check_part(&args, "bottom")
 }
 
-/// Why the posted `ext_check` is refused: none when it is `ok`.
-fn check_refusal() -> Result<Option<&'static str>, String> {
-    let post = superglobals::post().map_err(why)?;
-    Ok(match json_field(&post, "ext_check").as_deref() {
+/// Why the posted `ext_check` is refused: none when it is `ok`. A form that
+/// does not read has no answer: an error here would let the request go on.
+fn check_refusal() -> Option<&'static str> {
+    let post = superglobals::post().unwrap_or_default();
+    match json_field(&post, "ext_check").as_deref() {
         None => Some("The check is missing."),
         Some("ok") => None,
         Some(_) => Some("The check failed."),
-    })
+    }
 }
 
 /// `authenticate` at 30: refuses a sign in with no right answer, and says
@@ -874,7 +881,7 @@ fn check_login(args: Vec<Value>) -> Answer {
     if decided || username.is_empty() {
         return Ok(given);
     }
-    match check_refusal()? {
+    match check_refusal() {
         Some(reason) => {
             let error = format!("<strong>Error:</strong> {reason}");
             Ok(Value::Json(format!(
@@ -901,7 +908,7 @@ fn who(user: Option<&Value>) -> String {
 fn held_user(args: Vec<Value>) -> Answer {
     let given = args.first().cloned().unwrap_or(Value::Null);
     let password = args.get(1).and_then(Value::text).unwrap_or("none");
-    match check_refusal()? {
+    match check_refusal() {
         Some(reason) => {
             let error = json::string(&format!("{reason} {}{password}", who(Some(&given))));
             Ok(Value::Json(format!(
@@ -946,7 +953,7 @@ fn held_reset(args: Vec<Value>) -> Answer {
 fn check_first(args: Vec<Value>) -> Answer {
     let given = args.first().cloned().unwrap_or(Value::Null);
     let username = args.get(1).and_then(Value::text).unwrap_or_default();
-    match check_refusal()? {
+    match check_refusal() {
         Some(reason) if !username.is_empty() => {
             let error = format!("<strong>Error:</strong> {reason}");
             Ok(Value::Json(format!(
@@ -961,7 +968,7 @@ fn check_first(args: Vec<Value>) -> Answer {
 /// `lostpassword_errors`: adds the refusal to the errors core found.
 fn check_lost(args: Vec<Value>) -> Answer {
     let given = args.first().cloned().unwrap_or(Value::Null);
-    match (&given, check_refusal()?) {
+    match (&given, check_refusal()) {
         (Value::Json(json), _) if json.contains("\"errors\":{\"") => Ok(given),
         (_, Some(reason)) => {
             let error = format!("<strong>Error:</strong> {reason}");
@@ -1008,7 +1015,7 @@ fn check_read(args: Vec<Value>) -> Answer {
 
 /// `pre_comment_on_post`: refuses a comment with no right answer.
 fn check_comment(_: Vec<Value>) -> Answer {
-    if let Some(reason) = check_refusal()? {
+    if let Some(reason) = check_refusal() {
         admin::wp_die(reason, "Comment Submission Failure", 403).map_err(why)?;
     }
     Ok(Value::Null)

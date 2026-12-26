@@ -1,8 +1,10 @@
 # Progress
 
-Last updated: 2026-12-25
+Last updated: 2026-12-26
 
 ## Current phase
+
+**Bounds on what a request hands to an extension (2026-12-26).** A form, a query, a file or a callback's arguments larger than an extension's memory and time limits leave room for is an error it can handle, and no fault.
 
 **The hooks an update adds wait for approval (2026-12-25).** A plugin's update that adds hooks or shortcodes runs without them until an administrator approves each, on the Permissions screen or with `hyscribe plugin grants`; the hooks of versions already installed count as approved. An installed theme's permissions are decided the same way, on a Permissions screen of its own or with `hyscribe theme grants`, so a hook that became sensitive can be approved for a theme (ADR 0032, amended).
 **The posts of extensions' types (2026-12-25).** The cron empties their trash and deletes their old auto-drafts, and the front end lists the private ones to the users who may read them.

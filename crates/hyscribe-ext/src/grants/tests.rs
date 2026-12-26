@@ -36,8 +36,8 @@ fn grants() -> Grants {
         hosts: set(&["www.google.com"]),
         dynamic_hosts: true,
         redirect_hosts: set(&["pay.example.com"]),
-        remote_hosts: set(&["cdn.example.com"]),
-        remote_admin_hosts: set(&["admin.example.com"]),
+        remote_hosts: set(&["cdn.example.com", "*.assets.example.org"]),
+        remote_admin_hosts: set(&["admin.example.com", "*.admin-assets.example.org"]),
         schedules: set(&["wpcf7_minute=60"]),
         background: true,
         client: true,
@@ -1017,6 +1017,26 @@ fn lists_what_it_asks_for() {
             "Database tables it writes",
             "Personal data in the database",
             "Indexes it adds to WordPress's tables",
+        ]
+    );
+    assert_eq!(
+        named(
+            &listed,
+            "Loads scripts and styles of other sites on its pages"
+        ),
+        [
+            "*.assets.example.org (any one label under assets.example.org)",
+            "cdn.example.com"
+        ]
+    );
+    assert_eq!(
+        named(
+            &listed,
+            "Loads scripts and styles of other sites in hs-admin"
+        ),
+        [
+            "*.admin-assets.example.org (any one label under admin-assets.example.org)",
+            "admin.example.com"
         ]
     );
     assert_eq!(named(&listed, "Options it only reads"), ["blog_public"]);
@@ -2476,6 +2496,23 @@ fn admin_grants_are_ids_and_screens() {
     };
     assert_eq!(named("a_b-1", "view-store", "permalink").check(), Ok(()));
     assert_eq!(Grants::default().check(), Ok(()));
+    let boxes = |kind: &str| Grants {
+        meta_boxes: set(&[kind]),
+        ..Grants::default()
+    };
+    assert_eq!(boxes("post").check(), Ok(()));
+    assert_eq!(
+        boxes("Post").check(),
+        Err("[admin] meta_boxes Post is not a post type".into())
+    );
+    assert_eq!(
+        boxes(&"p".repeat(21)).check(),
+        Err(format!(
+            "[admin] meta_boxes {} is not a post type",
+            "p".repeat(21)
+        ))
+    );
+    assert_eq!(boxes("post").meta_box("post"), Ok(()));
     let long = "x".repeat(65);
     for bad in ["", "A", "a b", "a.b", long.as_str()] {
         assert_eq!(

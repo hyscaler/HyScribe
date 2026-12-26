@@ -958,6 +958,8 @@ async fn a_row_without_the_columns_fails_to_decode() {
     assert!(post(&row).is_err());
     assert!(date_count(&row).is_err());
     assert!(term_id(&row).is_err());
+    assert!(object_term(&row).is_err());
+    assert!(multiple_authors(std::slice::from_ref(&row)).is_err());
     assert!(thumbnail_ids(std::slice::from_ref(&row)).is_err());
     assert!(taxonomy_terms(std::slice::from_ref(&row)).is_err());
     let undecoded = Err(DbError("undecoded".into()));
@@ -966,6 +968,11 @@ async fn a_row_without_the_columns_fails_to_decode() {
     let mut c = Columns::new(&row);
     let _ = (c.text("option_name"), c.bytes("option_value"));
     assert!(c.finish(()).is_err());
+    let rows = sqlx::query("SELECT 1 AS post_author UNION ALL SELECT 2")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert!(multiple_authors(&Record::all(&rows)).unwrap());
 }
 
 /// `DB_SSL_MODE` as MySQL's client takes it: TLS when offered or required

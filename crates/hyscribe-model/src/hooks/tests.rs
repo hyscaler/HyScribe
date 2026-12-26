@@ -75,6 +75,7 @@ fn plain_calls_without_a_dispatcher() {
     );
     scoped(&dispatch, || do_action("unattached", &[]));
     assert_eq!(seen(&fixed), Vec::new());
+    assert_eq!(dispatch.block_assets("core/paragraph"), None);
 }
 
 #[test]

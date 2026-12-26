@@ -151,10 +151,14 @@ fn refuses_what_does_not_verify_or_read() {
     );
     fs::write(path.join("state"), "keys 1\nindex 1\n").unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o555)).unwrap();
-    let unwritten = index(path, &list, NOW);
+    let keys_unwritten = keys(path, &test_roots(), NOW);
+    let index_unwritten = index(path, &list, NOW);
     writable(path);
-    let unwritten = unwritten.unwrap_err();
+    let expected = "registry/keys.json: registry/state cannot be written: ";
+    let unwritten = keys_unwritten.unwrap_err();
+    assert!(unwritten.starts_with(expected), "{unwritten}");
     let expected = "registry/index.json: registry/state cannot be written: ";
+    let unwritten = index_unwritten.unwrap_err();
     assert!(unwritten.starts_with(expected), "{unwritten}");
 }
 
@@ -267,6 +271,25 @@ fn keeps_what_was_fetched_unless_it_goes_back() {
         "{refused}"
     );
     assert_eq!(kept_state(&path), "keys 2\nindex 3\n");
+}
+
+#[test]
+fn keeps_nothing_where_the_registry_folder_cannot_be_made() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("registry");
+    fs::write(&path, b"not a folder").unwrap();
+    let verified = Verified {
+        keys: (b"keys", &[]),
+        index: (b"index", b"signature"),
+        serials: State { keys: 1, index: 1 },
+        checked: NOW,
+    };
+    let refused = keep(&path, &verified).unwrap_err();
+    assert!(
+        refused.starts_with("registry/ cannot be written: "),
+        "{refused}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"not a folder");
 }
 
 #[test]

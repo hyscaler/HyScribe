@@ -101,6 +101,30 @@ fn nothing_to_save_no_metadata_and_no_image_are_errors() {
     assert_eq!(save(&big, &small, &NoHooks), Err(Failure::Message(UNABLE)));
 }
 
+#[test]
+fn an_image_whose_output_cannot_be_encoded_is_not_saved() {
+    let width = 70_000_u32;
+    let mut bytes = vec![0_u8; 54 + width as usize * 3];
+    bytes[..2].copy_from_slice(b"BM");
+    bytes[10..14].copy_from_slice(&54_u32.to_le_bytes());
+    bytes[14..18].copy_from_slice(&40_u32.to_le_bytes());
+    bytes[18..22].copy_from_slice(&width.to_le_bytes());
+    bytes[22..26].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[26..28].copy_from_slice(&1_u16.to_le_bytes());
+    bytes[28..30].copy_from_slice(&24_u16.to_le_bytes());
+    let none = names(&[]);
+    let mut job = job(&bytes, Edit::History(Vec::new()), &none);
+    job.file = "wide.bmp";
+    let limits = Limits {
+        width,
+        ..Limits::default()
+    };
+    assert_eq!(
+        save(&job, &limits, &NoHooks),
+        Err(Failure::Message(UNSAVED))
+    );
+}
+
 /// The changes are made, and the sizes are named after the new file.
 #[test]
 fn the_sizes_are_named_after_the_file_saved() {

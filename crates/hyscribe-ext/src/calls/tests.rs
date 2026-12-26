@@ -2858,7 +2858,7 @@ fn a_read_in_init_needs_its_grant_and_a_site() {
     let clock = crate::clock::machine();
     let store = |init_reads| {
         let grants = crate::Grants {
-            transients: strings(["ext_cache"]),
+            transients: strings(["ext_cache", "other_cache"]),
             init_reads,
             ..crate::Grants::default()
         };
@@ -2881,6 +2881,17 @@ fn a_read_in_init_needs_its_grant_and_a_site() {
     assert_eq!(
         alone.data().init_reads,
         vec![InitRead::Transient("ext_cache".into(), false, None)]
+    );
+    for n in 0..1024 {
+        alone
+            .data_mut()
+            .init_reads
+            .push(InitRead::Option(format!("o{n}"), None));
+    }
+    let full = SdkError::Invalid("init reads at most 1024 options and transients".into());
+    assert_eq!(
+        get_transient(alone.data_mut(), ("other_cache".into(), false)),
+        Err(full)
     );
 }
 
@@ -3405,6 +3416,14 @@ fn a_remote_asset_reaches_the_site_only_from_an_approved_host() {
     ] {
         assert_eq!(register_asset(state, asset(src)), Ok(()));
     }
+    let failed = Asset {
+        handle: "remote_fail".into(),
+        ..asset("https://cdn.example.com/fail.css")
+    };
+    assert_eq!(
+        register_asset(state, failed),
+        Err(SdkError::Failed(crate::tests::FAIL.into()))
+    );
     for src in [
         "https://other.example.com/a.css",
         "https://cdn.example.com@evil.test/a.css",
@@ -4300,19 +4319,35 @@ fn strings_of(names: &[&str]) -> std::collections::BTreeSet<String> {
     names.iter().map(|name| name.to_string()).collect()
 }
 
+#[test]
+fn a_comment_status_write_requires_the_live_request() {
+    let grants = crate::Grants {
+        comment_status: true,
+        ..crate::Grants::default()
+    };
+    let (store, request, _site) = live_store(grants);
+    let state = store.data();
+    assert_eq!(set_comment_status(state, (3, "approve".into())), Ok(true));
+    drop(request);
+    assert_eq!(
+        set_comment_status(state, (3, "approve".into())),
+        Err(SdkError::Failed("the request ended".into()))
+    );
+}
+
 /// An insert of a post of another type, for the person acting: refused for
 /// a visitor, in an action and without the grant, and held to what the
 /// person may do.
 #[test]
 fn a_post_of_another_type_is_written_for_the_person() {
     let grants = crate::Grants {
-        other_posts: strings(["post", "page"]),
+        other_posts: strings(["post", "page", "product"]),
         post_writes: strings(["rest"]),
         meta: strings(["_ext_kept"]),
         ..crate::Grants::default()
     };
     let test_site = crate::tests::TestSite::new();
-    let (store, _request, _site) = live_over(grants, test_site.clone());
+    let (store, request, _site) = live_over(grants, test_site.clone());
     let state = store.data();
     let insert = |postarr: &str| insert_post(state, postarr);
     let denied = |why: &str| matches!(insert_post(state, r#"{"post_type":"post","post_title":"T"}"#), Err(SdkError::Denied(found)) if found.contains(why));
@@ -4420,6 +4455,10 @@ fn a_post_of_another_type_is_written_for_the_person() {
     invalid(r#"{"post_type":"post","tax_input":{"category":5}}"#);
     invalid(r#"{"post_type":"post","meta_input":{"_thumbnail_id":"x"}}"#);
     invalid(r#"{"post_type":"post","meta_input":{"_thumbnail_id":1}}"#);
+    assert!(matches!(
+        insert(r#"{"post_type":"post","meta_input":{"_thumbnail_id":99}}"#),
+        Err(SdkError::Failed(_))
+    ));
     invalid(r#"{"post_type":"post","meta_input":5}"#);
     invalid(r#"{"post_type":"post","post_parent":"x"}"#);
     invalid(r#"{"post_type":"post","ID":4}"#);
@@ -4452,6 +4491,11 @@ fn a_post_of_another_type_is_written_for_the_person() {
     let notes = test_site.logged();
     assert!(notes.iter().any(|note| note.contains("OtherPost {")));
     assert!(notes.iter().any(|note| note.contains("publish: true")));
+    drop(request);
+    assert_eq!(
+        insert(r#"{"post_type":"post"}"#),
+        Err(SdkError::Failed("the request ended".into()))
+    );
 }
 
 /// A custom field of a post the person may edit is read without a key in
@@ -4465,7 +4509,7 @@ fn the_custom_fields_of_an_editable_post_are_read() {
         ..crate::Grants::default()
     };
     let test_site = crate::tests::TestSite::new();
-    let (store, _request, _site) = live_over(grants, test_site.clone());
+    let (store, request, _site) = live_over(grants, test_site.clone());
     let state = store.data();
     let shown = |kind, id, key: &str| others::screen_meta(state, kind, id, key);
     assert!(!shown(ObjectKind::Post, 1, "color"));
@@ -4482,9 +4526,22 @@ fn the_custom_fields_of_an_editable_post_are_read() {
     // The read goes through for the person, and is denied once nobody acts.
     let read = || get_meta(state, (ObjectKind::Post, 1, "color".into()));
     assert_eq!(read(), Ok(Vec::new()));
+    assert!(matches!(
+        get_meta(state, (ObjectKind::Post, 1, "color_fail".into())),
+        Err(SdkError::Failed(_))
+    ));
+    assert!(matches!(
+        others::editable(state, 99),
+        Err(SdkError::Failed(_))
+    ));
     test_site.set_user(0);
     assert!(!shown(ObjectKind::Post, 1, "color"));
     assert!(matches!(read(), Err(SdkError::Denied(_))));
+    drop(request);
+    assert_eq!(
+        others::editable(state, 1),
+        Err(SdkError::Failed("the request ended".into()))
+    );
 }
 
 /// A type another extension registered is found with its taxonomies and
@@ -5000,7 +5057,7 @@ fn meta_boxes_are_refused_outside_their_hooks() {
         meta_boxes: strings(["post"]),
         ..crate::Grants::default()
     };
-    let (mut store, _request, _site) = live_store(grants);
+    let (mut store, request, _site) = live_store(grants);
     let state = store.data_mut();
     let denied = Err(SdkError::Denied(
         "added in init, or on add_meta_boxes or add_meta_boxes_{$post_type}".into(),
@@ -5013,6 +5070,11 @@ fn meta_boxes_are_refused_outside_their_hooks() {
     assert_eq!(
         remove_meta_box(state, ("a".into(), screens, "side".into())),
         denied
+    );
+    drop(request);
+    assert_eq!(
+        add_meta_box(state, meta_box("a", &["post"], "", "")),
+        Err(SdkError::Failed("the request ended".into()))
     );
 }
 
@@ -5207,6 +5269,7 @@ fn a_read_of_init_is_kept_once_and_bounded() {
     }
     assert_eq!(state.init_reads.len(), 1024);
     let full = SdkError::Invalid("init reads at most 1024 options and transients".into());
+    assert_eq!(get_option(state, "o"), Err(full.clone()));
     assert_eq!(keep_read(state, "o", read(1024)), Err(full));
     assert_eq!(keep_read(state, "o", read(1023)), Ok(()));
     let long = SdkError::Invalid("the name of what init reads is at most 256 bytes".into());

@@ -1072,6 +1072,17 @@ fn the_customizer_s_save_leaves_what_is_not_ported() {
     // The action is a `$_GET` one: the manager is made, but nothing is posted.
     let target = format!("admin-ajax.php?action=customize_save&{new}");
     assert_eq!(checked(&target, nonce), Some(501));
+
+    let subscriber = role("subscriber");
+    let body = format!("action=customize_save&{new}&{nonce}");
+    let refused = check(&subscriber, "admin-ajax.php", Some(&body), None)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.status, 200);
+    assert_eq!(
+        sent(&refused),
+        b"{\"success\":false,\"data\":\"cannot_create_changeset_post\"}"
+    );
 }
 
 /// The users list's refusals of a role that may list users but not change

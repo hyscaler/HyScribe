@@ -5535,7 +5535,7 @@ fn record_boxes(state: &mut State, events: Vec<BoxEvent>) -> Result<(), SdkError
         return Ok(());
     }
     if matches!(state.phase, Phase::Init) {
-        let registered = state.registering()?;
+        let registered = &mut state.registered;
         let held = registered.meta_box_events.iter();
         let ids: std::collections::BTreeSet<&str> = held
             .chain(&events)

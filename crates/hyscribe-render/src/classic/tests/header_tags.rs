@@ -440,3 +440,257 @@ fn the_image_tag_filter_gets_the_header_with_the_image_shown() {
     assert!(shown.contains(&pair("url", image)), "{shown}");
     assert!(shown.contains(&pair("thumbnail_url", "")), "{shown}");
 }
+
+/// Run a tag with the theme's header support, mods and registered defaults.
+fn with_header<R>(
+    support: Support,
+    mods: impl Fn(&str, Value) -> Result<Value, Unserved>,
+    default_headers: &[(Key, Value)],
+    run: impl FnOnce(&mut Classic, &Scope<'_>) -> R,
+) -> R {
+    let site = Fixture::default();
+    let request = Request::default();
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let header = move || support.clone();
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: false,
+        has_template: &|_| true,
+        custom_background: &|| Ok(false),
+        header: &header,
+        mods: &mods,
+        default_headers,
+    };
+    run(&mut classic(), &scope)
+}
+
+/// Header data accepts an object and ignores a scalar, as PHP's object and
+/// array casts do.
+#[test]
+fn custom_header_data_can_be_an_object_or_a_scalar() {
+    let (support, _) = state("default");
+    let object = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: vec![(key("description"), text("from object"))],
+    };
+    let answer = with_header(
+        support.clone(),
+        move |name, default| {
+            Ok((name == "header_image_data")
+                .then_some(object.clone())
+                .unwrap_or(default))
+        },
+        &[],
+        |page, scope| page.get(scope, "get_custom_header", &[]),
+    );
+    let Ok(Value::Object { properties, .. }) = answer else {
+        panic!("the custom header is an object")
+    };
+    assert_eq!(
+        lookup(&properties, "description"),
+        Some(&text("from object"))
+    );
+
+    let answer = with_header(
+        support,
+        |name, default| {
+            Ok((name == "header_image_data")
+                .then_some(Value::Int(7))
+                .unwrap_or(default))
+        },
+        &[],
+        |page, scope| page.get(scope, "get_custom_header", &[]),
+    );
+    let Ok(Value::Object { properties, .. }) = answer else {
+        panic!("the custom header is an object")
+    };
+    assert_eq!(lookup(&properties, "url"), Some(&text("")));
+}
+
+/// A failed mod read or an unsupported video-active callback is refused by
+/// every header tag that depends on it.
+#[test]
+fn header_tags_propagate_mod_and_callback_errors() {
+    let (support, _) = state("default");
+    let failed = |_: &str, _: Value| Err(Unserved);
+    for tag in [
+        "get_header_image",
+        "get_custom_header",
+        "get_header_image_tag",
+        "get_header_video_url",
+        "get_header_video_settings",
+        "has_custom_header",
+    ] {
+        let answer = with_header(support.clone(), failed, &[], |page, scope| {
+            page.get(scope, tag, &[])
+        });
+        assert_eq!(answer, Err(Unserved), "{tag}");
+    }
+    for tag in ["the_header_image_tag", "the_custom_header_markup"] {
+        let answer = with_header(support.clone(), failed, &[], |page, scope| {
+            page.print(scope, (tag, &[]))
+        });
+        assert_eq!(answer, Err(Unserved), "{tag}");
+    }
+
+    for tag in ["get_header_image", "get_custom_header"] {
+        let random = std::cell::Cell::new(0);
+        let answer = with_header(
+            support.clone(),
+            |name, _| {
+                if name == "header_image" && random.replace(random.get() + 1) == 1 {
+                    Err(Unserved)
+                } else {
+                    Ok(text("random-default-image"))
+                }
+            },
+            &[],
+            |page, scope| page.get(scope, tag, &[]),
+        );
+        assert_eq!(answer, Err(Unserved), "{tag}");
+    }
+
+    let answer = with_header(
+        support.clone(),
+        |name, default| {
+            if name == "header_image_data" {
+                Err(Unserved)
+            } else {
+                Ok(default)
+            }
+        },
+        &[],
+        |page, scope| page.get(scope, "get_custom_header", &[]),
+    );
+    assert_eq!(answer, Err(Unserved));
+    let second = std::cell::Cell::new(0);
+    let answer = with_header(
+        support.clone(),
+        |name, default| {
+            if name == "header_image" && second.replace(second.get() + 1) == 1 {
+                Err(Unserved)
+            } else {
+                Ok(default)
+            }
+        },
+        &[],
+        |page, scope| page.get(scope, "get_header_image_tag", &[]),
+    );
+    assert_eq!(answer, Err(Unserved));
+
+    let answer = with_header(
+        support.clone(),
+        |name, default| {
+            if name == "external_header_video" {
+                Err(Unserved)
+            } else {
+                Ok(default)
+            }
+        },
+        &[],
+        |page, scope| page.get(scope, "get_header_video_url", &[]),
+    );
+    assert_eq!(answer, Err(Unserved));
+    let answer = with_header(
+        support.clone(),
+        |name, default| {
+            if name == "header_video" {
+                Err(Unserved)
+            } else {
+                Ok(default)
+            }
+        },
+        &[],
+        |page, scope| page.get(scope, "get_header_video_settings", &[]),
+    );
+    assert_eq!(answer, Err(Unserved));
+    let second = std::cell::Cell::new(0);
+    let answer = with_header(
+        support.clone(),
+        |name, default| {
+            if name == "header_image" && second.replace(second.get() + 1) == 1 {
+                Err(Unserved)
+            } else {
+                Ok(default)
+            }
+        },
+        &[],
+        |page, scope| page.get(scope, "get_header_video_settings", &[]),
+    );
+    assert_eq!(answer, Err(Unserved));
+
+    let answer = with_header(
+        support.clone(),
+        |name, default| {
+            if name == "header_image_data" {
+                Err(Unserved)
+            } else {
+                Ok(default)
+            }
+        },
+        &[],
+        |page, scope| page.print(scope, ("the_custom_header_markup", &[])),
+    );
+    assert_eq!(answer, Err(Unserved));
+    let videos = std::cell::Cell::new(0);
+    let answer = with_header(
+        support.clone(),
+        |name, default| {
+            if name == "external_header_video" && videos.replace(videos.get() + 1) == 1 {
+                Err(Unserved)
+            } else if name == "external_header_video" {
+                Ok(text("https://example.org/video.mp4"))
+            } else {
+                Ok(default)
+            }
+        },
+        &[],
+        |page, scope| page.print(scope, ("the_custom_header_markup", &[])),
+    );
+    assert_eq!(answer, Err(Unserved));
+
+    let mut inactive = support.clone().unwrap_or_default();
+    crate::shortcodes::set_att(&mut inactive, "video-active-callback", text("is_nav_menu"));
+    let answer = with_header(
+        Some(inactive.clone()),
+        |name, default| {
+            if name == "header_image" {
+                Ok(text(""))
+            } else if name == "external_header_video" {
+                Ok(text("https://example.org/video.mp4"))
+            } else {
+                Ok(default)
+            }
+        },
+        &[],
+        |page, scope| page.get(scope, "has_custom_header", &[]),
+    );
+    assert_eq!(answer, Err(Unserved));
+    let answer = with_header(
+        Some(inactive),
+        |_, default| Ok(default),
+        &[],
+        |page, scope| page.get(scope, "is_header_video_active", &[]),
+    );
+    assert_eq!(answer, Err(Unserved));
+}
+
+/// A malformed registered default header is refused while its URLs are made.
+#[test]
+fn a_malformed_registered_default_header_is_refused() {
+    let (support, _) = state("default");
+    let registered = Value::Array(vec![(key("url"), text("%q"))]);
+    let headers = vec![(key("bad"), registered)];
+    let answer = with_header(
+        support,
+        |_, default| Ok(default),
+        &headers,
+        |page, scope| page.get(scope, "get_custom_header", &[]),
+    );
+    assert_eq!(answer, Err(Unserved));
+}

@@ -262,10 +262,12 @@ mod tests {
     #[test]
     fn files_outside_the_package_and_empty_entries_register_nothing() {
         let public = package(&["b/a.css", "a.css"]);
-        let json = r#"{"style":["file:../a.css","","file:","file:/etc/passwd"],"script":[1,null]}"#;
+        let json = r#"{"style":["file:../a.css","","file:","file:/etc/passwd"],"script":[1,null],"viewScript":"file:gone.js","viewScriptModule":["",1]}"#;
         let made = plan("a/b", &metadata(json), "b", public.path());
         assert!(made.assets.iter().all(|asset| asset.src.is_empty()));
         assert!(made.data.is_empty());
+        assert!(made.modules.is_empty());
+        assert!(made.enqueue.modules.is_empty());
         let many = format!(r#"{{"style":[{}]}}"#, vec![r#""s""#; 40].join(","));
         let made = plan("a/b", &metadata(&many), "b", public.path());
         assert_eq!(made.enqueue.styles.len(), MAX_ENTRIES);

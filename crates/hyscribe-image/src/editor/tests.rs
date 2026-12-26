@@ -162,6 +162,8 @@ fn names_files_as_generate_filename_does() {
         "2026/11/My.Photo-scaled.jpg"
     );
     assert_eq!(editor.generate_filename(Some("")), "2026/11/My.Photo.jpg");
+    let renamed = Editor::load(&photo, "2026/11/photo.png", &Limits::default(), &NoHooks).unwrap();
+    assert_eq!(renamed.generate_filename(None), "2026/11/photo-640x480.jpg");
     let bare = Editor::load(&photo, "photo", &Limits::default(), &NoHooks).unwrap();
     assert_eq!(bare.generate_filename(None), "photo-640x480.");
     assert_eq!(bare.save(Some("photo".into())).unwrap().file, "photo");

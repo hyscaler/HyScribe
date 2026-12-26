@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-26: The REST API's saves end with their after hooks
+
+- A save through the REST API fires `wp_after_insert_post` once the terms, the featured image, the template and the meta are written, as WordPress's controllers do, so a callback finds the whole post. A create fired it too early, and so did an update without meta, whose revision was made then too. A media upload and a media update, which never fired it, now do
+
 ## 2026-12-25: The cron reaches the posts of extensions' types
 
 - The old posts in the trash and the old auto-drafts of a type an active extension registers are deleted with their terms, checked against PHP's rows. Before, one such post stopped the job, so core's own trash waited with it

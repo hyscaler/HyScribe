@@ -283,19 +283,40 @@ pub async fn wp_insert_post(write: &mut Write<'_>, ctx: &Context, args: PostArgs
     Ok(id)
 }
 
-/// `wp_after_insert_post( $post, true, $post_before )` of a post already
-/// updated: its action, then the revision `wp_save_post_revision_on_insert()`
-/// makes where the post differs from its last, footnotes included. The
-/// post's type is described by `registered` where an extension registered it.
+/// `wp_insert_post( $postarr, true, false )`: the new post's ID, its after
+/// hooks left to the caller, which fires them with [`wp_after_insert_post`].
+/// The post's type is described by `registered` where an extension
+/// registered it.
+pub async fn wp_insert_post_quietly(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    args: PostArgs,
+    registered: Option<&PostType>,
+) -> Result<u64> {
+    let mut prepared = prepare(write, ctx, args, None, registered).await?;
+    prepared.filter(write);
+    let (id, ..) = store(write, ctx, prepared, (&[], false)).await?;
+    Ok(id)
+}
+
+/// `wp_after_insert_post( $post, $update, $post_before )` of a post already
+/// stored, `before` its row before an update: its action, then the revision
+/// `wp_save_post_revision_on_insert()` makes of an update where the post
+/// differs from its last, footnotes included. The post's type is described
+/// by `registered` where an extension registered it.
 pub async fn wp_after_insert_post(
     write: &mut Write<'_>,
     ctx: &Context,
-    (id, before): (u64, &PostFields),
+    (id, before): (u64, Option<&PostFields>),
     registered: Option<&PostType>,
 ) -> Result<()> {
     let post = existing(write, id).await?;
     let value = fired::post_for(write, id, &["wp_after_insert_post"]).await?;
-    fired::after_insert(write, (id, &value), true, Some(before)).await?;
+    fired::after_insert(write, (id, &value), before.is_some(), before).await?;
+    // An attachment has no revisions.
+    if before.is_none() || post.post_type == "attachment" {
+        return Ok(());
+    }
     // The post was just written, so `insert()` took its type.
     let kind = Kind::of_registered(&post.post_type, registered).unwrap_or(Kind::Post);
     hooks::save_revision(write, ctx, kind, id).await
@@ -342,6 +363,11 @@ pub async fn wp_update_post_quietly(
     change: &dyn Fn(&mut PostArgs),
     registered: Option<&PostType>,
 ) -> Result<(u64, PostFields)> {
+    if let Some(own) = registered
+        && !own.owns(write, id).await?
+    {
+        return Err(Error::Refused("invalid_post"));
+    }
     let before = existing(write, id).await?;
     let args = update_args(write, ctx, id, change, registered).await?;
     let mut prepared = prepare(write, ctx, args, None, registered).await?;

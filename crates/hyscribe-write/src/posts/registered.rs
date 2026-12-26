@@ -139,7 +139,7 @@ impl PostType {
 
     /// Whether post `id` is there to write, refused when it is of another
     /// type.
-    async fn owns(&self, write: &mut Write<'_>, id: u64) -> Result<bool> {
+    pub(super) async fn owns(&self, write: &mut Write<'_>, id: u64) -> Result<bool> {
         let Some(post) = write.post(id).await? else {
             return Ok(false);
         };
@@ -182,7 +182,7 @@ pub(super) fn filtered_kind(kind: Kind) -> bool {
 pub(super) fn postarr(args: &PostArgs) -> Value {
     let text = |text: &[u8]| Value::String(text.to_vec());
     // `wp_parse_args()`'s default.
-    let status = match &args.status[..] {
+    let status = match args.status.as_str() {
         "" => "draft",
         status => status,
     };

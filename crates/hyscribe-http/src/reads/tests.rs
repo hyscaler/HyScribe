@@ -170,6 +170,7 @@ async fn the_theme_s_kinds_and_hosts_are_read() {
     let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
     let site = Site::load(db, None, None).await.unwrap();
     let theme = crate::extensions::Theme::new(false);
+    theme.classic();
     let list = Value::Array(vec![(
         Key::Int(0),
         Value::String(b"navigation-widgets".to_vec()),

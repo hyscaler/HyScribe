@@ -4,7 +4,7 @@
 //! core's as the type supports them, then the extensions'.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_textarea};
-use hyscribe_model::hooks::{apply_filters_taking_any, has_action};
+use hyscribe_model::hooks::apply_filters_taking_any;
 use hyscribe_model::{Post, PostQuery, Term};
 use hyscribe_phpser::{Value, is_empty_string, php_trim};
 use hyscribe_render::date::{self, Zone, stored_unix};
@@ -147,10 +147,8 @@ fn side(editor: &Editor, core: &mut Core) -> Option<()> {
         let inside = match &taxonomy.terms_box {
             Some(TermsBox::Categories) => categories_box(editor, &taxonomy),
             Some(TermsBox::Tags) => tags_box(editor, &taxonomy),
-            Some(TermsBox::Own(action)) if has_action(action) => {
-                own_terms_box(editor, &taxonomy, (&id, action))
-            }
-            _ => continue,
+            Some(TermsBox::Own(action)) => own_terms_box(editor, &taxonomy, (&id, action)),
+            None => continue,
         };
         core.add((&id, &taxonomy.label), "side", inside);
     }

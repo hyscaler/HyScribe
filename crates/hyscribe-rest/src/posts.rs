@@ -1085,11 +1085,14 @@ pub(crate) fn render_request(context: &Context) -> Request {
 /// `wp_revisions_enabled( $post )`, of a type with revisions where
 /// `supported`.
 pub(crate) fn keeps_revisions(post: &Post, supported: bool) -> bool {
-    revisions_enabled(&post.post_type, supported, || {
-        hyscribe_render::post::wp_post(&Post {
-            password: Vec::new(),
-            ..post.clone()
-        })
+    revisions_enabled(&post.post_type, supported, || without_password(post))
+}
+
+/// `post` as a hook is handed it: its password is not.
+pub(crate) fn without_password(post: &Post) -> Value {
+    hyscribe_render::post::wp_post(&Post {
+        password: Vec::new(),
+        ..post.clone()
     })
 }
 

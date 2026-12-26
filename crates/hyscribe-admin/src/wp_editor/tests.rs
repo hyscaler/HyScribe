@@ -65,3 +65,44 @@ fn text_with_blocks_keeps_its_lines() {
     assert!(autop(false));
     assert!(!autop(true));
 }
+
+/// The link dialog comes with TinyMCE's `wplink` or a `link` button.
+#[test]
+fn the_link_dialog_comes_with_what_opens_it() {
+    let site = crate::tests::Role("administrator");
+    let links = |buttons: &str, plugin: Option<&str>| {
+        let tags = Value::Array(vec![entry("buttons", string(buttons))]);
+        let editor = WpEditor::new(Given {
+            id: "content",
+            set: vec![entry("quicktags", tags)],
+            ..Given::default()
+        });
+        let visual = plugin.map(|plugin| Visual {
+            plugins: vec![plugin.into()],
+            settings: "{}".into(),
+            loader: String::new(),
+        });
+        let footer = footer(&site, &[&editor], visual);
+        assert!(footer.tags);
+        assert_eq!(footer.html.contains("wp-link-wrap"), footer.links);
+        footer.links
+    };
+    assert!(links("em,link", None));
+    assert!(!links("em,ul", None));
+    assert!(links("em,ul", Some("wplink")));
+    assert!(!links("em,ul", Some("lists")));
+}
+
+/// A filter gives a comment's editor media buttons where the page has the
+/// library.
+#[test]
+fn media_buttons_need_the_library() {
+    let on = Value::Array(vec![entry("media_buttons", Value::Bool(true))]);
+    let answers = [("wp_editor_settings", on)];
+    for library in [true, false] {
+        let run = || plain("content", Vec::new(), library).media;
+        let (media, _) = hyscribe_testkit::hooks::recorded(&answers, run);
+        assert_eq!(media, library);
+        assert!(!run());
+    }
+}

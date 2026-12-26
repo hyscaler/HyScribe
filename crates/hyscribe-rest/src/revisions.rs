@@ -585,10 +585,7 @@ fn preview_link(context: &Context, kind: Kind, parent: &Post, autosave: bool) ->
         );
     }
     let link = Value::String(add_query_arg(&args, &link));
-    let post = hyscribe_render::post::wp_post(&Post {
-        password: Vec::new(),
-        ..parent.clone()
-    });
+    let post = posts::without_password(parent);
     apply_filters("preview_post_link", link, &[&post]).to_php_string()
 }
 

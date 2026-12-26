@@ -6,7 +6,7 @@
 
 use hyscribe_kses::{esc_html, esc_url_raw, strip_tags};
 use hyscribe_model::hooks::{apply_filters_taking_any, has_filter};
-use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter, Term, TermOrder, TermQuery};
+use hyscribe_model::{OrderBy, Post, PostQuery, Term, TermOrder, TermQuery};
 use hyscribe_phpser::{Value, is_empty_string, json_encode, php_trim};
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::sanitize_title;
@@ -217,20 +217,15 @@ pub fn links_json(
     }
     let terms = search_terms(&search);
     let searched = !terms.is_empty();
-    let published = StatusFilter {
-        status: "publish".into(),
-        author: None,
-        post_type: None,
-    };
     let narrowed = parse(&args).map(|mut query| {
         query.post_types.retain(|name| post_types.contains(name));
-        query.statuses = vec![published.clone()];
+        // Of the published posts, as a query without a status is.
+        query.statuses = Vec::new();
         query.statuses_out = None;
         query
     });
     let query = narrowed.unwrap_or(PostQuery {
         post_types,
-        statuses: vec![published],
         search: terms,
         search_count: search_count(&search),
         sentence: search,

@@ -675,6 +675,16 @@ fn the_revisions_filters_run() {
     let revisions = "/wp/v2/posts/1/revisions&_fields=id";
     assert_ne!(ask(&[], revisions), "[]");
     assert_eq!(ask(&off, revisions), "[]");
+    let post = hyscribe_model::Post {
+        password: b"secret".to_vec(),
+        ..Default::default()
+    };
+    let handed = crate::posts::without_password(&post);
+    let Value::Object { properties, .. } = handed else {
+        panic!("{handed:?}");
+    };
+    let password = hyscribe_phpser::lookup(&properties, "post_password");
+    assert_eq!(password, Some(&Value::String(Vec::new())));
     let link = [("preview_post_link", Value::String(b"/own".to_vec()))];
     let autosaves = "/wp/v2/posts/1/autosaves&context=edit&_fields=preview_link";
     let shown = ask(&link, autosaves);

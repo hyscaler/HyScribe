@@ -825,6 +825,22 @@ fn a_dropdown_takes_plain_arguments() {
     );
 }
 
+/// An option's value may be another field of its page, and the pages of a
+/// parent are listed though it is not.
+#[test]
+fn a_dropdown_takes_a_field_and_a_parent() {
+    let page = Post {
+        name: b"its-name".to_vec(),
+        ..choice(2, 1)
+    };
+    let given = [
+        ("parent", Value::Int(1)),
+        ("value_field", word("post_name")),
+    ];
+    let shown = dropdown(&[page], &given).unwrap();
+    assert!(shown.contains(" value=\"its-name\">"), "{shown}");
+}
+
 /// An option is indented by its depth, to a bound. Without `hierarchical` the
 /// pages whose parent is not listed come last, and one is listed once however
 /// they loop.
@@ -857,6 +873,8 @@ fn a_dropdown_lists_each_page_once() {
     assert_eq!(options(&orphans, 0, 1), [1, 2]);
     assert_eq!(options(&orphans, 0, 0), [1, 2, 5]);
     assert_eq!(options(&orphans, 3, 0), [1, 2]);
+    let below = [choice(5, 9), choice(6, 9)];
+    assert_eq!(options(&below, 2, 0), [5, 6]);
     let looped = [choice(6, 7), choice(7, 6)];
     let mut found = options(&looped, 0, 0);
     found.sort_unstable();

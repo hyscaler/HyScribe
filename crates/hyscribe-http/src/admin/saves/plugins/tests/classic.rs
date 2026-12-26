@@ -286,7 +286,7 @@ async fn compared((cases, answers): (&str, &str), chosen: impl Fn(&str, &str) ->
             let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
             let php = nonced(&site, &cookies, &php).await;
             let settled = hyscribe_testkit::settled_page;
-            let ours = settled(&kept(&ours, &case));
+            let ours = settled(&kept(&ours, case));
             let php = settled(&hyscribe_testkit::hs_admin_page(&php));
             let php = timed(&php, &ours);
             note("page", &php, &ours);

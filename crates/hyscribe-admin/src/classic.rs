@@ -228,9 +228,8 @@ impl Editor<'_> {
             let own = Value::String(format!("{home}?p={id}").into_bytes());
             link = hooks::apply_filters_taking_any("get_shortlink", own, args);
         }
-        let by_id = format!("{home}?page_id={id}");
         let text = link.to_php_string();
-        if link.is_empty() || text == self.permalink.as_bytes() || by_id == self.permalink {
+        if link.is_empty() || text == self.permalink.as_bytes() {
             return String::new();
         }
         format!(

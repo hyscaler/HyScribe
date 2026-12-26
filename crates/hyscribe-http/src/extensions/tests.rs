@@ -1397,6 +1397,9 @@ fn what_is_not_served_yet() {
         placement: String::new(),
     };
     assert_eq!(live.register_asset("ext", &asset), Ok(()));
+    let remote = live.register_remote_asset("ext", &asset, false, false);
+    let unapproved = "its host is not approved for this kind of page".to_string();
+    assert_eq!(remote, Err(unapproved));
     let no_page = Err("no page is being rendered".to_string());
     assert_eq!(live.enqueue(AssetKind::Style, "h"), Ok(()));
     let module = hyscribe_ext::ScriptModule {

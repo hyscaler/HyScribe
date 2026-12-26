@@ -268,3 +268,49 @@ async fn a_theme_setting_that_sanitizes_to_nothing_is_null() {
     assert!(matches!(chain.find("default_role"), Lookup::Missing));
     assert!(matches!(chain.find("mailserver_pass"), Lookup::Missing));
 }
+
+/// A deleted menu and markup in the Additional CSS are answered before the
+/// extensions' filters; a menu's fields, a location and any other setting's
+/// problems pass through them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_final_answer_skips_the_filters() {
+    use crate::extensions::theme::tests::{content_db, with_test_theme};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let running = crate::extensions::request(&site, true);
+    let reads = Stub(true);
+    let chain = Site {
+        reads: &reads,
+        running: running.as_ref(),
+        stylesheet: "child",
+    };
+    let filtered = "hyscribe_text";
+    let sanitized =
+        |menus, id: &str, value: &Value| match Setting::Menus(menus).sanitize(&chain, id, value) {
+            Sanitized::Value(value) => value,
+            _ => panic!("{id}"),
+        };
+    let deleted = Value::Bool(false);
+    let menu = Value::Array(vec![(Key::String(b"name".to_vec()), text("Main"))]);
+    assert_eq!(sanitized(Menus::Menu(3), filtered, &deleted), deleted);
+    assert_eq!(sanitized(Menus::Menu(3), filtered, &menu), text("520"));
+    assert_eq!(sanitized(Menus::Location, "plain", &deleted), Value::Int(0));
+
+    let validated = |core: &str, value: &str| {
+        let setting = Setting::Core(settings::core(core, "child").unwrap());
+        setting.validate(&chain, filtered, &text(value))
+    };
+    let problem = |code: &str, text: &str| (code.to_string(), text.to_string());
+    let worse = [problem(INVALID, "Worse.")];
+    let css = "custom_css[child]";
+    assert_eq!(validated(css, "worse"), worse);
+    assert_eq!(validated(css, "</style>")[0].0, "illegal_markup");
+    let video = "external_header_video";
+    assert_eq!(validated(video, "worse"), worse);
+    let wrong = [problem("invalid_url", "Please enter a valid YouTube URL.")];
+    assert_eq!(validated(video, "https://example.com/"), wrong);
+}

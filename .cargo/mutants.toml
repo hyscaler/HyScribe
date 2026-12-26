@@ -76,4 +76,8 @@ exclude_re = [
     "hyscribe-ext/src/items\\.rs:.*replace every_field",
     # hyscribe-admin PageSite::extension_editor_styles: the default of no styles is what an empty answer is.
     "hyscribe-admin/src/page\\.rs:.*replace PageSite::extension_editor_styles -> Vec<\\(Vec<u8>, String\\)> with vec!\\[\\]",
+    # hyscribe-http Acting::added_image_sizes: the default of no sizes is what an empty answer is.
+    "hyscribe-http/src/admin/saves\\.rs:.*replace Acting::added_image_sizes -> Vec<.*> with vec!\\[\\]",
+    # hyscribe-http customize publish: `can_publish` is read of a pending post, which a menu item never is.
+    "hyscribe-http/src/admin/saves/customize\\.rs:.*delete field can_publish from struct Context expression",
 ]

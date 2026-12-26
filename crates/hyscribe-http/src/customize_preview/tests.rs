@@ -69,3 +69,40 @@ fn what_an_update_stores_is_laid() {
     assert!(!previewable(core("header_image_data")));
     assert!(previewable(settings::core("custom_css[t]", "t").unwrap()));
 }
+
+/// A previewed option is held as `update_option()` stores it: an array
+/// serialized, and a text that would read back as serialized data too.
+#[test]
+fn a_previewed_option_is_held_as_it_is_stored() {
+    let list = Value::Array(vec![(Key::Int(0), text("a"))]);
+    assert_eq!(kept(&list), b"a:1:{i:0;s:1:\"a\";}");
+    assert_eq!(kept(&text("a:0:{}")), b"s:6:\"a:0:{}\";");
+    assert_eq!(kept(&text("plain")), b"plain");
+    assert_eq!(kept(&Value::Int(3)), b"3");
+}
+
+/// The site answers what core's settings read of it: an option decoded, and
+/// the folders of the active theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_settings_read_the_site() {
+    let site = crate::tests::oracle_site().await;
+    let ctx = Context {
+        user: 0,
+        can_publish: false,
+        home: Vec::new(),
+        upload_host: Vec::new(),
+        unfiltered_html: false,
+        constants: site.constants,
+        now: 0,
+    };
+    let front = Front {
+        site: &site,
+        running: None,
+        ctx,
+    };
+    use settings::Reads as _;
+    assert_eq!(front.option("active_plugins"), Value::Array(Vec::new()));
+    assert_eq!(front.option("show_on_front"), text("posts"));
+    let theme = "http://127.0.0.1:8081/wp-content/themes/twentytwentyfive".to_string();
+    assert_eq!(front.directory_uris(), (theme.clone(), theme));
+}

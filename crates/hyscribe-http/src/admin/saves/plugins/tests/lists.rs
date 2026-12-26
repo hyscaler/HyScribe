@@ -148,6 +148,8 @@ async fn the_extension_s_lists_are_php_s() {
     let row = page_of(quick).await;
     assert!(row.contains("id=\"post-970\""), "{row}");
     assert!(row.contains("renamed-shirt"), "{row}");
+    // The columns are those of the type's list, not of the posts'.
+    assert!(!row.contains("column-categories"), "{row}");
     admin_init_fires_once(&site).await;
     // Bulk Edit of the type's post, sent back to its list.
     let nonce = session_nonce(&site, &cookies, "bulk-posts").await;

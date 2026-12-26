@@ -177,6 +177,11 @@ fn setup(_: Vec<Value>) -> Answer {
     if note == Some(Value::Text("menus".into())) {
         theme::register_nav_menus(&[("primary", "Primary"), ("footer", "Footer")]).map_err(why)?;
     }
+    // One that asks for none has the location and not the feature.
+    if note == Some(Value::Text("unsupported".into())) {
+        theme::register_nav_menus(&[("primary", "Primary")]).map_err(why)?;
+        theme::remove_support("menus");
+    }
     if note == Some(Value::Text("supports".into())) {
         theme::register_nav_menus(&[("hyscribe-menu", "Header")]).map_err(why)?;
         for feature in ["custom-background", "custom-header", "custom-logo"] {
@@ -231,6 +236,10 @@ fn register(_: Vec<Value>) -> Answer {
     )
     .map_err(why)?;
     customize::add(CustomizeKind::Setting, "hyscribe_plain", "{}", &[]).map_err(why)?;
+    if options::get("ext_note").map_err(why)? == Some(Value::Text("unsupported".into())) {
+        let typed = r#"{"type":"hyscribe","default":"typed"}"#;
+        customize::add(CustomizeKind::Setting, "hyscribe_typed", typed, &[]).map_err(why)?;
+    }
     // An option the manifest does not name is refused.
     let own = r#"{"type":"option","capability":"manage_options","default":null}"#;
     if customize::add(CustomizeKind::Setting, "default_role", own, &[]).is_ok() {

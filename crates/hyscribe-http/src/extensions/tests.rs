@@ -4272,3 +4272,30 @@ fn the_secrets_of_the_login_screens_are_left_out() {
         assert_eq!(without(one, &SECRET_FIELDS), Value::Array(Vec::new()));
     }
 }
+
+/// A post to copy is asked of the database for the person of a page alone:
+/// over tables that do not exist, a visitor, an ID that is none and an action
+/// are answered before any read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_read_for_the_person_of_a_page_alone() {
+    let site = crate::tests::missing_tables(Default::default()).await;
+    let person = || {
+        let viewer = Viewer::default();
+        viewer.log_in(1, true);
+        viewer
+    };
+    let visitor = reading(Viewer::default(), None, None).await;
+    let signed_in = reading(person(), None, None).await;
+    let acting = reading(person(), Some(posting()), None).await;
+    for live in [&visitor, &signed_in, &acting] {
+        live.2.read_from(&site);
+    }
+    let asked = tokio::task::spawn_blocking(move || {
+        for (live, id) in [(&visitor, 1), (&signed_in, 0), (&acting, 1)] {
+            let got = context_get(live, "get_post", &[Value::Int(id)]);
+            assert_eq!(got, Ok(Value::Null), "{id}");
+        }
+        assert!(context_get(&signed_in, "get_post", &[Value::Int(1)]).is_err());
+    });
+    asked.await.unwrap();
+}

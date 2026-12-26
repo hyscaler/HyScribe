@@ -22,6 +22,8 @@ fn view(settings: bool, rules: bool) -> View {
         rules,
         plugins: None,
         editor: None,
+        new_classic: None,
+        spent: None,
         site_editor: false,
         lock: None,
         changeset: None,
@@ -1208,12 +1210,17 @@ async fn widgets_access_is_set_on_the_classic_screen_only() {
             ..hyscribe_model::User::default()
         };
         let get = hyscribe_phpser::parse_str(b"widgets-access=on");
+        let browser = Browser {
+            user_agent: "",
+            mobile_hint: None,
+            isolated: false,
+        };
         let ask = |user: hyscribe_model::User, path: &str, classic: bool| {
             let mut admin = Admin::new(&reads, &site, user);
             let answers = [("use_widgets_block_editor", Value::Bool(!classic))];
             let target = (path, "widgets-access=on", "wp.test");
             let (view, _) = hyscribe_testkit::hooks::recorded(&answers, || {
-                plan(&mut admin, &[], target, &get, 100)
+                plan(&mut admin, &[], target, (&get, &browser), 100)
             });
             view.synced.set
         };

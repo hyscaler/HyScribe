@@ -653,7 +653,7 @@ pub fn term_feed_link(site: &dyn Site, taxonomy: &str, term: &Term, feed: &str) 
 /// sample page, its `%pagename%` token kept, has the ancestors' path as the
 /// `editable_slug` filter's `urldecode()` leaves it, where a stored name is
 /// percent-encoded.
-pub fn sample_page_link(site: &dyn Site, sample: &Post, link: Vec<u8>) -> Vec<u8> {
+fn sample_page_link(site: &dyn Site, sample: &Post, link: Vec<u8>) -> Vec<u8> {
     let uri = page_uri(site, sample);
     let Some((ancestors, _)) = uri.rsplit_once('/') else {
         return link;
@@ -669,6 +669,37 @@ pub fn sample_page_link(site: &dyn Site, sample: &Post, link: Vec<u8>) -> Vec<u8
     out.extend_from_slice(b"/%pagename%");
     out.extend_from_slice(rest.split_at(encoded.len()).1);
     out
+}
+
+/// `get_sample_permalink()`'s link of a post that is no attachment: its
+/// name left as `%pagename%` for a page or an extension's type, else as
+/// `%postname%`; the post's own link where that holds no name to change.
+pub fn sample_link(site: &dyn Site, post: &Post) -> Vec<u8> {
+    let own = registered_type(site, &post.post_type);
+    // Without a permastruct, an extension's type links as it is stored: its
+    // query var with the slug once published, else its ID.
+    if own.is_some_and(|kind| !Permalinks::of(site).pretty() || kind.rewrite.is_none()) {
+        return permalink(site, post);
+    }
+    // The structure of an extension's type ends in `%pagename%` there.
+    let token: &[u8] = if post.post_type == "page" || own.is_some() {
+        b"%pagename%"
+    } else {
+        b"%postname%"
+    };
+    // Drafts are faked as published; a trashed post's link stays plain.
+    let status = match post.status.as_str() {
+        "trash" => "trash",
+        _ => "publish",
+    };
+    let sample = Post {
+        status: status.into(),
+        name: token.to_vec(),
+        ..post.clone()
+    };
+    // Only a hierarchical type has ancestors in its path; for the rest the
+    // link holds no such path and stays as it is.
+    sample_page_link(site, &sample, permalink(site, &sample))
 }
 
 /// An extension's post type of `name`.

@@ -8329,12 +8329,12 @@ async fn title_tags_print_or_answer_by_display() {
 #[test]
 fn html5_kinds_are_the_themes_own() {
     let theme = Theme::new(false);
-    assert!(!theme.html5_supports("navigation-widgets"));
+    assert!(!theme.supports_kind("html5", "navigation-widgets"));
     theme.classic();
-    assert!(!theme.html5_supports("navigation-widgets"));
+    assert!(!theme.supports_kind("html5", "navigation-widgets"));
     theme.answer(&html5(&["navigation-widgets"])).unwrap();
-    assert!(theme.html5_supports("navigation-widgets"));
-    assert!(!theme.html5_supports("script"));
+    assert!(theme.supports_kind("html5", "navigation-widgets"));
+    assert!(!theme.supports_kind("html5", "script"));
 }
 
 /// `is_admin_bar_showing()` answers for the page's viewer: shown to a user

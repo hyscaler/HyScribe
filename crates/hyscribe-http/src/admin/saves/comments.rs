@@ -502,15 +502,25 @@ pub(in crate::admin) struct Row {
     position: String,
     /// The `supplemental` fields.
     supplemental: Vec<(&'static str, String)>,
-    /// The dashboard's Activity row rather than the list's.
-    dashboard: bool,
+    list: List,
+}
+
+/// The list a comment's row is of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum List {
+    /// `WP_Comments_List_Table`.
+    Comments,
+    /// `WP_Post_Comments_List_Table`, the classic editor's.
+    Post,
+    /// The dashboard's Activity.
+    Activity,
 }
 
 impl Row {
     /// The XML with the comments list's row of the comment as it is now.
     pub(in crate::admin) fn sent(&self, admin: &Admin, asked: &Asked) -> String {
         let post = asked.request("p").map_or(0, absint);
-        let row = list_row(admin, self.id, post, self.dashboard);
+        let row = list_row(admin, self.id, post, self.list);
         let data = format!("<response_data><![CDATA[{row}]]></response_data>");
         let response = (self.what, self.id, self.position.as_str());
         ajax_xml(asked, response, &data, &self.supplemental)
@@ -537,10 +547,6 @@ pub(super) fn quick_edit<'a>(
         if asked.post("content").and_then(Value::as_bytes) == Some(b"") {
             return Ok(Ajax::Text("Please type your comment text.".into()));
         }
-        // The post screen's list (`WP_Post_Comments_List_Table`) is not ported.
-        if asked.post("checkbox").and_then(Value::as_bytes) != Some(b"1") {
-            return Err(Error::Unported("the post screen's comments").into());
-        }
         let status = match asked.post("status") {
             Some(Value::Array(_)) => return Err(Error::Unported("an array as status").into()),
             status => status.map(Value::to_php_string),
@@ -554,22 +560,26 @@ pub(super) fn quick_edit<'a>(
             id,
             position: position(asked),
             supplemental: Vec::new(),
-            dashboard: false,
+            // Sent as 0 by the comments of the post's editor.
+            list: match asked.post("checkbox").and_then(Value::as_bytes) {
+                Some(b"1") => List::Comments,
+                _ => List::Post,
+            },
         }))
     })
 }
 
-/// The comments list's row of the comment `id` as it is now, or the
-/// dashboard's.
-fn list_row(admin: &Admin, id: u64, post: u64, dashboard: bool) -> String {
+/// The row of the comment `id` in `list` as it is now.
+fn list_row(admin: &Admin, id: u64, post: u64, list: List) -> String {
     use hyscribe_admin::comments::CommentEditSite;
     // The posts the checks read are older than the action.
     admin.posts.borrow_mut().clear();
     admin
         .comment_to_edit(id)
-        .map_or_else(String::new, |row| match dashboard {
-            true => hyscribe_admin::dashboard::ajax_comment_row(admin, &row),
-            false => hyscribe_admin::comments::ajax_row(admin, &row, post),
+        .map_or_else(String::new, |row| match list {
+            List::Activity => hyscribe_admin::dashboard::ajax_comment_row(admin, &row),
+            List::Post => hyscribe_admin::comments::ajax_rows(admin, &[row]),
+            List::Comments => hyscribe_admin::comments::ajax_row(admin, &row, post),
         })
 }
 
@@ -605,10 +615,6 @@ pub(super) fn reply<'a>(
             _ => {}
         }
         let mode = asked.request("mode").and_then(Value::as_bytes);
-        // The post screen's list (`WP_Post_Comments_List_Table`) is not ported.
-        if mode == Some(b"single") {
-            return Err(Error::Unported("the post screen's comments").into());
-        }
         let Some((_, user)) = write.user(asked.user).await? else {
             return Ok(Ajax::Text(
                 "Sorry, you must be logged in to reply to a comment.".into(),
@@ -708,7 +714,11 @@ pub(super) fn reply<'a>(
             id,
             position: position(asked),
             supplemental,
-            dashboard: mode == Some(b"dashboard"),
+            list: match mode {
+                Some(b"dashboard") => List::Activity,
+                Some(b"single") => List::Post,
+                _ => List::Comments,
+            },
         }))
     })
 }

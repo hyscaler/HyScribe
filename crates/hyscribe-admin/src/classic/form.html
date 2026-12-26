@@ -1,0 +1,64 @@
+
+<div class="wrap">
+<h1 class="wp-heading-inline">
+%heading%</h1>
+
+%new%
+<hr class="wp-header-end">
+
+%notices%<form name="post" action="post.php" method="post" id="post"
+%form_tag%>
+<input type="hidden" id="_wpnonce" name="_wpnonce" value="%nonce%" />%referer%<input type="hidden" id="user-id" name="user_ID" value="%user%" />
+<input type="hidden" id="hiddenaction" name="action" value="editpost" />
+<input type="hidden" id="originalaction" name="originalaction" value="editpost" />
+<input type="hidden" id="post_author" name="post_author" value="%author%" />
+<input type="hidden" id="post_type" name="post_type" value="%type%" />
+<input type="hidden" id="original_post_status" name="original_post_status" value="%status%" />
+<input type="hidden" id="referredby" name="referredby" value="%referredby%" />
+{?locked}<input type="hidden" id="active_post_lock" value="%lock%" />
+	{/locked}%original%<input type="hidden" id="meta-box-order-nonce" name="meta-box-order-nonce" value="%order_nonce%" /><input type="hidden" id="closedpostboxesnonce" name="closedpostboxesnonce" value="%closed_nonce%" />
+%form_top%
+<div id="poststuff">
+<div id="post-body" class="metabox-holder columns-%columns%">
+<div id="post-body-content">
+
+{?title}<div id="titlediv">
+<div id="titlewrap">
+		<label class="screen-reader-text" id="title-prompt-text" for="title">%placeholder%</label>
+	<input type="text" name="post_title" size="30" value="%title%" id="title" spellcheck="true" autocomplete="off" />
+	{?skip}		<a href="#content" class="button-secondary screen-reader-text skiplink" onclick="if (tinymce) { tinymce.execCommand( 'mceFocus', false, 'content' ); }">Skip to Editor</a>
+		{/skip}</div>
+	%before_permalink%<div class="inside">
+	{?slug_box}	<div id="edit-slug-box" class="hide-if-no-js">
+			%permalink%	</div>
+			{/slug_box}</div>
+	<input type="hidden" id="samplepermalinknonce" name="samplepermalinknonce" value="%permalink_nonce%" /></div><!-- /titlediv -->
+	{/title}%after_title%{?editor}<div id="postdivrich" class="postarea%expand%">
+
+	%editor%<table id="post-status-info" role="presentation"><tbody><tr>
+	<td id="wp-word-count" class="hide-if-no-js">
+	Word count: <span class="word-count">0</span>	</td>
+	<td class="autosave-info">
+	<span class="autosave-message">&nbsp;</span>
+	%last_edit%	</td>
+	<td id="content-resize-handle" class="hide-if-no-js"><br /></td>
+</tr></tbody></table>
+
+</div>
+	{/editor}%after_editor%</div><!-- /post-body-content -->
+
+<div id="postbox-container-1" class="postbox-container">
+%side%</div>
+<div id="postbox-container-2" class="postbox-container">
+%normal%</div>
+%sidebar%</div><!-- /post-body -->
+<br class="clear" />
+</div><!-- /poststuff -->
+</form>
+</div>
+
+%reply%
+{?focus}<script>
+try{document.post.title.focus();}catch(e){}
+</script>
+{/focus}

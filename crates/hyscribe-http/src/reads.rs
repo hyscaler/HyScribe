@@ -466,7 +466,7 @@ impl RenderSite for Reads<'_> {
 
     fn html5_supports(&self, kind: &str) -> bool {
         let running = self.site.running.as_ref();
-        running.is_some_and(|running| running.theme.html5_supports(kind))
+        running.is_some_and(|running| running.theme.supports_kind("html5", kind))
     }
 
     fn viewer(&self) -> hyscribe_model::Viewer {

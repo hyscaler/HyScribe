@@ -131,7 +131,8 @@ impl PostType {
 
     /// Whether the type's posts may have `status`: a draft, pending,
     /// published or scheduled, or one its extension registered.
-    pub(super) fn serves(&self, status: &str) -> bool {
+    #[must_use]
+    pub fn serves(&self, status: &str) -> bool {
         ["draft", "pending", "publish", "future"].contains(&status)
             || self.statuses.iter().any(|s| s == status)
     }
@@ -356,6 +357,16 @@ pub async fn wp_insert_registered_post(
         hooks::save_revision(write, ctx, kind, id).await?;
     }
     Ok((id, existing(write, id).await?))
+}
+
+/// [`wp_insert_registered_post`] of an update while `DOING_AUTOSAVE`, which
+/// makes no revision.
+pub async fn wp_autosave_registered_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    prepared: Prepared,
+) -> Result<()> {
+    store(write, ctx, prepared, (&[], true)).await.map(drop)
 }
 
 /// What becomes of a post of a type an extension registered.

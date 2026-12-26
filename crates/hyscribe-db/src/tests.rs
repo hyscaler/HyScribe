@@ -235,6 +235,26 @@ async fn reads_the_default_install() {
     // Another post's slug, in any case, as `wp_unique_post_slug()` checks it.
     assert!(db.post_name_taken("Hello-World", 2).await.unwrap());
     assert!(!db.post_name_taken("hello-world", 1).await.unwrap());
+    // Its type's own, or its siblings' in a hierarchical type.
+    let taken = |name, post, parent| db.post_slug_taken(name, post, parent);
+    assert!(taken("hello-world", (2, "post"), None).await.unwrap());
+    assert!(!taken("hello-world", (1, "post"), None).await.unwrap());
+    assert!(!taken("hello-world", (2, "page"), None).await.unwrap());
+    assert!(taken("sample-page", (1, "page"), Some(0)).await.unwrap());
+    assert!(!taken("sample-page", (1, "page"), Some(1)).await.unwrap());
+    let entries = db.post_meta_entries(2).await.unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|(_, key, value)| { key == b"_wp_page_template" && value == b"default" })
+    );
+    // Every key of the fixture is a protected one.
+    assert_eq!(db.post_meta_keys().await.unwrap(), Vec::<Vec<u8>>::new());
+    assert_eq!(
+        db.post_pings(1).await.unwrap(),
+        Some((Vec::new(), Vec::new()))
+    );
+    assert_eq!(db.post_pings(99_999).await.unwrap(), None);
     let options = db.autoload_options().await.unwrap();
     assert!(
         options
@@ -1003,6 +1023,12 @@ async fn every_query() -> Vec<DbError> {
         .unwrap_err(),
         db.status_counts("post", None).await.unwrap_err(),
         db.post_name_taken("hello-world", 2).await.unwrap_err(),
+        db.post_slug_taken("hello-world", (2, "post"), None)
+            .await
+            .unwrap_err(),
+        db.post_meta_entries(1).await.unwrap_err(),
+        db.post_meta_keys().await.unwrap_err(),
+        db.post_pings(1).await.unwrap_err(),
         db.own_posts("post", 1).await.unwrap_err(),
         db.sticky_count("post", &[1]).await.unwrap_err(),
         db.post_months("post", true).await.unwrap_err(),

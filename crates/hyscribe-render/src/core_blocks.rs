@@ -2041,6 +2041,7 @@ mod post_navigation_link;
 mod site_logo;
 pub(crate) use site_logo::{custom_logo, logo};
 pub(crate) mod tag_cloud;
+pub use tag_cloud::tag_buttons;
 mod term;
 mod time_to_read;
 mod video;

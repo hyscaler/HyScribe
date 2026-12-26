@@ -2511,7 +2511,7 @@ async fn a_restored_revision_gives_back_its_footnotes() {
         (id, revision.first().copied().unwrap())
     };
     crate::tests::fails_at_each_step(setup, async |w, (id, revision)| {
-        let restored = wp_restore_post_revision(w, &ctx, revision).await?;
+        let restored = wp_restore_post_revision(w, &ctx, revision, None).await?;
         assert_eq!(restored, id);
         let notes = get_metadata(w, Meta::Post, id, "footnotes").await?;
         assert_eq!(notes, [Value::String(b"one".to_vec())]);

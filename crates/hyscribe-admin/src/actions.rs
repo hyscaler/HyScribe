@@ -45,6 +45,10 @@ pub trait ActionSite: CapabilityData {
     fn changeset(&self, uuid: &str) -> Option<(u64, String)>;
     /// The post types the extensions registered, as the admin shows them.
     fn registered_types(&self) -> Vec<crate::own_types::OwnType>;
+    /// `wp_is_post_autosave( $id )`.
+    fn autosave(&self, _id: u64) -> bool {
+        false
+    }
 }
 
 /// `post_type_exists( $name )`, core's types and the extensions'.
@@ -428,8 +432,7 @@ fn media_bulk(site: &dyn ActionSite, asked: &Asked, doaction: &Value) -> Checked
 }
 
 /// `revision.php`'s restore of a revision the user may edit the post of,
-/// unlocked; the screen sends any other back. Other types' revisions,
-/// which may be turned off, go on to what is not ported.
+/// unlocked and with its revisions on; the screen sends any other back.
 fn restore(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     let args = crate::revisions::RevisionArgs::read(&|name| asked.request(name).cloned())?;
     if args.action != "restore" {
@@ -442,10 +445,10 @@ fn restore(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     if !can_for(site, "edit_post", post.id.cast_signed()) {
         return None;
     }
-    if !["post", "page"].contains(&post.post_type.as_str()) {
-        return Some(Ok(()));
-    }
-    if site.lock_holder(post.id).is_some() {
+    let own = site.registered_types();
+    let own = own.iter().find(|own| own.name == post.post_type);
+    let off = own.is_some_and(|own| !own.supports("revisions"));
+    if off && !site.autosave(revision.id) || site.lock_holder(post.id).is_some() {
         return None;
     }
     Some(referer(
@@ -605,11 +608,7 @@ fn post_action(site: &dyn ActionSite, asked: &Asked, post: bool) -> Option<Check
     {
         return Some(Err(mismatch("A post type mismatch has been detected.")));
     }
-    let action = if asked.post("deletepost").is_some() {
-        b"delete".to_vec()
-    } else {
-        asked.action()
-    };
+    let action = action("post", asked);
     let (gone, denied, check): (&str, &str, Option<StatusCheck>) = match action.as_slice() {
         b"trash" => (
             "The item you are trying to move to the Trash no longer exists.",
@@ -626,7 +625,10 @@ fn post_action(site: &dyn ActionSite, asked: &Asked, post: bool) -> Option<Check
             "Sorry, you are not allowed to delete this item.",
             None,
         ),
-        b"editpost" => return Some(referer(site, asked, &format!("update-post_{id}"))),
+        b"editpost" | b"preview" => {
+            return Some(referer(site, asked, &format!("update-post_{id}")));
+        }
+        b"get-post-lock" => return take_lock(site, asked, (id, found)),
         b"post-quickdraft-save" if post => return Some(quickdraft(site, asked, found, id)),
         _ => return post.then_some(Ok(())),
     };
@@ -649,6 +651,53 @@ fn post_action(site: &dyn ActionSite, asked: &Asked, post: bool) -> Option<Check
         let error = check.and_then(|check| check(&found.status));
         error.map_or(Ok(()), |error| Err(died(500, error)))
     }))
+}
+
+/// `post.php`'s `$action`: `delete` for the Delete button, `preview` for the
+/// classic editor's Preview button, else `$_REQUEST['action']`; `edit` that
+/// takes a lock over is `get-post-lock`.
+fn post_php_action(asked: &Asked) -> Vec<u8> {
+    let preview = asked.post("wp-preview").and_then(Value::as_bytes);
+    if asked.post("deletepost").is_some() {
+        b"delete".to_vec()
+    } else if preview == Some(b"dopreview") {
+        b"preview".to_vec()
+    } else if asked.is("action", "edit")
+        && asked
+            .get("get-post-lock")
+            .is_some_and(|lock| !lock.is_empty())
+    {
+        b"get-post-lock".to_vec()
+    } else {
+        asked.action()
+    }
+}
+
+/// `post.php`'s checks before `get-post-lock` takes the post's lock over;
+/// `None` for a post whose editor holds none.
+fn take_lock(
+    site: &dyn ActionSite,
+    asked: &Asked,
+    (id, found): (i64, Option<CapPost>),
+) -> Option<Checked> {
+    let own = site.registered_types();
+    let edited = |post: &CapPost| {
+        let own = own.iter().find(|own| own.name == post.post_type);
+        match own {
+            Some(own) => own.show_ui,
+            None => ["post", "page", "attachment"].contains(&post.post_type.as_str()),
+        }
+    };
+    let found = found.filter(edited)?;
+    if !can_for(site, "edit_post", id) {
+        let refused = "Sorry, you are not allowed to edit this item.";
+        return Some(Err(died(403, refused)));
+    }
+    if found.status == "trash" {
+        let refused = "You cannot edit this item because it is in the Trash. Please restore it and try again.";
+        return Some(Err(died(409, refused)));
+    }
+    Some(referer(site, asked, &format!("lock-post_{id}")))
 }
 
 /// `WP_Terms_List_Table::current_action()`: `bulk-delete` for the bulk action.
@@ -880,7 +929,7 @@ pub fn action(screen: &str, asked: &Asked) -> Vec<u8> {
             .unwrap_or_default(),
         "widgets" => widgets_action(asked).unwrap_or_default().to_vec(),
         "edit-tags" => terms_action(asked).unwrap_or_default(),
-        "post" if asked.post("deletepost").is_some() => b"delete".to_vec(),
+        "post" => post_php_action(asked),
         _ => asked.action(),
     }
 }
@@ -1395,9 +1444,11 @@ const COLOR_SCHEMES: [&str; 10] = [
     "hyscribe",
 ];
 
-/// The Ajax actions core's own classes hook, the Customizer's and those of
-/// the classic header and background screens.
-const AJAX_HOOKED: [&str; 14] = [
+/// The Ajax actions core's own classes hook: those of its taxonomies, the
+/// Customizer's and those of the classic header and background screens.
+const AJAX_HOOKED: [&str; 16] = [
+    "add-category",
+    "add-post_tag",
     "customize_save",
     "customize_trash",
     "customize_refresh_nonces",
@@ -1461,11 +1512,18 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
     };
     let known = action == DEPENDENCIES
         || registered(asked.get("action"), &AJAX_GET)
-        || registered(asked.post("action"), &AJAX_POST);
+        || registered(asked.post("action"), &AJAX_POST)
+        || asked.post("action").is_some() && added_taxonomy(&action).is_some();
     if !known {
         return Err(ajax(400, "0"));
     }
     ajax_action(site, asked, &action)
+}
+
+/// The capability to edit the terms of the taxonomy whose `add-<name>`
+/// `action` is, the hook `WP_Taxonomy::add_hooks()` gives each.
+fn added_taxonomy(action: &str) -> Option<String> {
+    taxonomy_cap_of(action.strip_prefix("add-")?, "edit_terms")
 }
 
 /// `wp_send_json_error( $code )`, with the status given.
@@ -1652,6 +1710,44 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
                 }
                 None => Ok(()),
             }
+        }
+        "sample-permalink" => {
+            let field = Some("samplepermalinknonce");
+            ajax_referer(site, asked, "samplepermalink", field)?;
+            match post_int(asked, "post_id") {
+                0 => Err(ajax(200, "")),
+                id => allowed(can_for(site, "edit_post", id)),
+            }
+        }
+        "get-post-thumbnail-html" => {
+            let id = post_int(asked, "post_id");
+            ajax_referer(site, asked, &format!("update-post_{id}"), None)?;
+            allowed(can_for(site, "edit_post", id))
+        }
+        "ajax-tag-search" => assigned(site, asked.get("tax")),
+        "get-tagcloud" => assigned(site, asked.post("tax")),
+        "get-comments" => {
+            ajax_referer(site, asked, "get-comments", None)?;
+            let id = asked.request("p").map_or(0, absint);
+            allowed(id != 0 && can_for(site, "edit_post", id.cast_signed()))
+        }
+        "wp-link-ajax" => {
+            let field = Some("_ajax_linking_nonce");
+            ajax_referer(site, asked, "internal-linking", field)
+        }
+        "add-meta" => {
+            ajax_referer(site, asked, "add-meta", Some("_ajax_nonce-add-meta"))?;
+            let adds = ["metakeyselect", "metakeyinput"];
+            if adds.iter().all(|name| asked.post(name).is_none()) {
+                // The entry changed names the post whose capability is asked.
+                return Ok(());
+            }
+            let id = post_int(asked, "post_id");
+            allowed(can_for(site, "edit_post", id))
+        }
+        "delete-meta" => {
+            let id = post_int(asked, "id");
+            ajax_referer(site, asked, &format!("delete-meta_{id}"), None)
         }
         "delete-comment" | "dim-comment" => comment_ajax(site, asked, action == "dim-comment"),
         "save-attachment" | "save-attachment-compat" => attachment_ajax(site, asked, action),
@@ -1865,7 +1961,24 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
                 Err(site_health_error())
             }
         }
-        _ => Ok(()),
+        _ => match added_taxonomy(action) {
+            Some(cap) => {
+                let field = format!("_ajax_nonce-{action}");
+                ajax_referer(site, asked, action, Some(&field))?;
+                allowed(site.current_user_can(&cap, &[]))
+            }
+            None => Ok(()),
+        },
+    }
+}
+
+/// The checks of a request for the terms of `taxonomy`, as sent: one that
+/// is registered, whose terms the user may assign.
+fn assigned(site: &dyn ActionSite, taxonomy: Option<&Value>) -> Checked {
+    let name = taxonomy.and_then(Value::as_bytes).map(sanitize_key);
+    match taxonomy_cap_of(&name.unwrap_or_default(), "assign_terms") {
+        Some(cap) => allowed(site.current_user_can(&cap, &[])),
+        None => Err(ajax(200, "0")),
     }
 }
 

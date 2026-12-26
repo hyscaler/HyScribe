@@ -319,6 +319,8 @@ pub(crate) fn link_query(
         user,
         private_posts: false,
         private_pages: false,
+        // The dialog lists published posts, whatever status is asked for.
+        statuses: Vec::new(),
     };
     let children = match hyscribe_phpser::maybe_unserialize(children) {
         hyscribe_phpser::Maybe::Value(children) => children,

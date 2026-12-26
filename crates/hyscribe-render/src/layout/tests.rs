@@ -177,7 +177,7 @@ fn group_inner_containers_are_restored() {
 
 /// Layouts under a theme without a `theme.json` render as PHP's under
 /// Twenty Twenty-One (`reference/block-styles/golden.sh`): no root padding,
-/// and the gap of a theme that sets none.
+/// the gap of a theme that sets none, and no instance of a block style.
 #[test]
 fn layouts_follow_the_classic_theme_s_own_global_styles() {
     let golden = include_str!("../../../hyscribe-http/tests/golden/block-styles.tsv");
@@ -213,7 +213,7 @@ fn layouts_follow_the_classic_theme_s_own_global_styles() {
         assert_ne!(renderer.render(&decoded(markup)), rendered, "{markup}");
         layouts += 1;
     }
-    assert_eq!(layouts, 4);
+    assert_eq!(layouts, 5);
 }
 
 /// `wp_sanitize_block_gap_value()`: a float zero is `'0'` as an integer one

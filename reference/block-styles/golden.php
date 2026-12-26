@@ -45,6 +45,7 @@ $layouts = array(
 	'<!-- wp:group {"layout":{"inherit":true}} --><div class="wp-block-group"><p>a</p></div><!-- /wp:group -->',
 	'<!-- wp:group {"layout":{"type":"flex","flexWrap":"nowrap"}} --><div class="wp-block-group"><p>a</p></div><!-- /wp:group -->',
 	'<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column"><p>a</p></div><!-- /wp:column --></div><!-- /wp:columns -->',
+	'<!-- wp:separator {"className":"is-style-wide"} --><hr class="wp-block-separator is-style-wide"/><!-- /wp:separator -->',
 );
 foreach ( $layouts as $layout ) {
 	echo 'layout', "\t", wp_json_encode( $layout ), "\t", wp_json_encode( do_blocks( $layout ) ), "\n";

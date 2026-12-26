@@ -278,7 +278,8 @@ pub(crate) struct Renderer<'a> {
     pub(crate) autop_restored: bool,
     /// The theme has no `theme.json`: a classic theme without one.
     pub(crate) without_theme_json: bool,
-    /// The classic theme's own global styles, which its layouts follow.
+    /// The classic theme's own global styles, which its layouts and block
+    /// styles follow.
     pub(crate) classic_global: Option<&'a GlobalStyles>,
     /// The theme has a template for the attachment page, so the template
     /// loader took `prepend_attachment()` off `the_content`.
@@ -424,6 +425,12 @@ impl<'a> Renderer<'a> {
         }
         html.extend_from_slice(b"</div>");
         html
+    }
+
+    /// The global styles of the active theme: a classic one's own, else the
+    /// block theme's.
+    pub(crate) fn own_styles(&self) -> &GlobalStyles {
+        self.classic_global.unwrap_or(&self.context.theme.global)
     }
 
     /// `wp_unique_id( $prefix )`.
@@ -822,8 +829,7 @@ impl Renderer<'_> {
             first_chunk,
             disable_styles: self.context.site.theme_supports("disable-layout-styles"),
         };
-        let global = self.classic_global.unwrap_or(&self.context.theme.global);
-        let (html, rules) = render_layout(&layout_block, global, html);
+        let (html, rules) = render_layout(&layout_block, self.own_styles(), html);
         self.assets.rules.extend(rules);
         html
     }

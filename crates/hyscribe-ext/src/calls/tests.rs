@@ -4853,7 +4853,8 @@ fn a_post_of_another_type_is_changed_for_the_person() {
     assert_eq!(update(title), Ok(0));
     assert_eq!(update(r#"{"ID":1,"post_type":"page"}"#), Ok(0));
     assert_eq!(remove_post(state, 1, Removal::Trash), Ok(false));
-    assert!(test_site.logged().is_empty());
+    // The person's right was asked, and nothing was written.
+    assert!(test_site.logged().iter().all(|line| line == "may edit"));
     test_site.set_caps(&["edit_post"]);
     assert_eq!(update(title), Ok(70));
     let note = test_site.logged().pop().unwrap();

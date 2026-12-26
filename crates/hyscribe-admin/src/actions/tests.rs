@@ -1083,6 +1083,111 @@ fn the_customizer_s_save_leaves_what_is_not_ported() {
     assert_eq!(checked(&target, nonce), Some(501));
 }
 
+/// A widget's update from the Customizer: its own nonce and capability, for
+/// the active theme, and only where the manager is made.
+#[test]
+fn the_customizer_s_widget_update_is_checked() {
+    let checked = |role_name: &'static str, target: &str, body: &str| {
+        let checked = check(&role(role_name), target, Some(body), None);
+        checked.map(|checked| checked.map_or_else(|refusal| refusal.status, |()| 0))
+    };
+    let post = |who: &'static str, body: &str| {
+        checked(
+            who,
+            "admin-ajax.php",
+            &format!("action=update-widget&{body}"),
+        )
+    };
+    let on = "wp_customize=on&nonce=%nonce:update-widget%";
+    let uuid = "customize_changeset_uuid=11111111-1111-4111-8111-111111111111";
+    assert_eq!(post("administrator", on), Some(0));
+    assert_eq!(post("administrator", &format!("{on}&{uuid}")), Some(0));
+    let empty = format!("{on}&customize_changeset_uuid=");
+    assert_eq!(post("administrator", &empty), Some(0));
+    let by_uuid = format!("{uuid}&nonce=%nonce:update-widget%");
+    assert_eq!(post("administrator", &by_uuid), Some(0));
+    assert_eq!(post("administrator", "wp_customize=on"), Some(403));
+    assert_eq!(
+        post("administrator", &format!("{on}&customize_changeset_uuid=x")),
+        Some(200)
+    );
+    assert_eq!(post("editor", on), Some(200));
+    for unported in [
+        "wp_customize=off&nonce=%nonce:update-widget%",
+        "wp_customize=on&nonce=%nonce:update-widget%&customize_theme=twentytwentyfour",
+    ] {
+        assert_eq!(post("administrator", unported), Some(501), "{unported}");
+    }
+    let target = "admin-ajax.php?action=update-widget";
+    assert_eq!(checked("administrator", target, on), Some(501));
+    // Without the Customizer there is no such action, nonce or not.
+    for who in ["administrator", "subscriber"] {
+        let bare = "nonce=%nonce:update-widget%&widget-id=text-2";
+        assert_eq!(post(who, bare), Some(400), "{who}");
+    }
+}
+
+/// The Menus panel's actions: only where the manager is made for a user who
+/// may customize, behind their nonce, a new post behind its type's
+/// permissions too.
+#[test]
+fn the_menus_panel_s_actions_are_checked() {
+    let post = |who: &'static str, body: &str| {
+        let checked = check(&role(who), "admin-ajax.php", Some(body), None);
+        checked.map(|checked| checked.map_or_else(|refusal| refusal.status, |()| 0))
+    };
+    let field = "customize-menus-nonce=%nonce:customize-menus%";
+    let on = format!("wp_customize=on&{field}");
+    // Who may not customize gets no further than the preview without a changeset.
+    let draft = "customize_changeset_uuid=22222222-2222-4222-8222-222222222222";
+    for action in [
+        "load-available-menu-items-customizer",
+        "search-available-menu-items-customizer",
+    ] {
+        let post = |who, body: &str| post(who, &format!("action={action}&{body}"));
+        assert_eq!(post("administrator", &on), Some(0), "{action}");
+        assert_eq!(post("administrator", "wp_customize=on"), Some(403));
+        for who in ["editor", "subscriber"] {
+            assert_eq!(post(who, &on), Some(200));
+            assert_eq!(post(who, &format!("{on}&{draft}")), Some(400));
+        }
+        assert_eq!(post("administrator", field), Some(400));
+        let elsewhere = format!("{on}&customize_theme=twentytwentyfour");
+        assert_eq!(post("administrator", &elsewhere), Some(501));
+    }
+    let insert = |who, given: &str| {
+        let action = "action=customize-nav-menus-insert-auto-draft";
+        post(who, &format!("{action}&{on}{given}"))
+    };
+    let page = "&params[post_type]=page&params[post_title]=x";
+    assert_eq!(insert("administrator", page), Some(0));
+    assert_eq!(insert("editor", page), Some(200));
+    assert_eq!(insert("editor", &format!("{page}&{draft}")), Some(400));
+    // Who may customize but not write gets no post.
+    let designer = "subscriber+edit_theme_options";
+    assert_eq!(insert(designer, page), Some(403));
+    assert_eq!(insert("contributor+edit_theme_options", page), Some(403));
+    let written = "&params[post_type]=post&params[post_title]=x";
+    let contributor = "contributor+edit_theme_options";
+    assert_eq!(insert(contributor, written), Some(403));
+    assert_eq!(insert("author+edit_theme_options", written), Some(0));
+    for (given, status) in [
+        ("&params[post_type]=attachment&params[post_title]=x", 501),
+        ("&params[post_type]=nope&params[post_title]=x", 400),
+        ("&params[post_type]=page&params[post_title]=0", 200),
+        ("&params[post_type]=post&params[post_title]=0", 200),
+        ("&params[post_type]=page&params[post_title]=+", 400),
+        (
+            "&params[post_type]=page&params[post_title]=x&params[x]=1",
+            400,
+        ),
+        ("&params=x", 400),
+        ("", 400),
+    ] {
+        assert_eq!(insert("administrator", given), Some(status), "{given}");
+    }
+}
+
 /// The users list's refusals of a role that may list users but not change
 /// them, which no core role is, and of a term that does not exist.
 #[test]
@@ -1792,6 +1897,8 @@ fn widget_saves_are_checked_as_php_checks_them() {
         "order-editor",
         "clear-bad-nonce",
         "clear-editor",
+        "customize-bad-nonce",
+        "customize-editor",
         "access-bad-nonce",
         "access-editor",
     ];

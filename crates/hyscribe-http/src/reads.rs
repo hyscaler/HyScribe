@@ -151,6 +151,11 @@ impl<'a> Reads<'a> {
         self.error.into_inner().map_or(Ok(()), Err)
     }
 
+    /// Keeps `err` as the reads' error, if it is the first.
+    pub(crate) fn fail(&self, err: DbError) {
+        self.error.borrow_mut().get_or_insert(err);
+    }
+
     /// `future` run to its end on the runtime.
     pub(crate) fn block_on<T>(&self, future: impl Future<Output = T>) -> T {
         self.handle.block_on(future)
@@ -273,7 +278,13 @@ impl RenderSite for Reads<'_> {
     }
 
     fn remote_get(&self, url: &[u8], get: &Get) -> Option<Result<Response, Vec<u8>>> {
-        remote_get(self.site, self, url, get)
+        // A site without a client fetches nothing, which counts for nothing.
+        let allowed = self.site.fetch.is_some() && self.site.fetches.count();
+        allowed.then(|| remote_get(self.site, self, url, get))?
+    }
+
+    fn fetches(&self) -> Option<&hyscribe_render::outbound::Fetches> {
+        Some(&self.site.fetches)
     }
 
     fn feed_allowed(&self, host: &[u8]) -> bool {
@@ -440,6 +451,11 @@ impl RenderSite for Reads<'_> {
         self.site.previewed_live()
     }
 
+    fn previewing(&self) -> Option<&dyn hyscribe_render::site::Previewing> {
+        let page = self.site.overlay.get()?.page()?;
+        Some(page)
+    }
+
     /// `wp_get_custom_css_post()` of the active theme: the post its theme
     /// mod `custom_css_post_id` names while it is there, else the newest
     /// `custom_css` post of any status named for the theme, unless the mod
@@ -519,7 +535,7 @@ impl RenderSite for Reads<'_> {
         match found {
             Ok(found) => Some(found),
             Err(err) => {
-                self.error.borrow_mut().get_or_insert(err);
+                self.fail(err);
                 None
             }
         }
@@ -539,7 +555,7 @@ impl RenderSite for Reads<'_> {
         let built = crate::admin::toolbar::classic(self.site, viewer, request, theme);
         // A failed read fails the page, as any other.
         built.unwrap_or_else(|err| {
-            self.error.borrow_mut().get_or_insert(err);
+            self.fail(err);
             String::new()
         })
     }

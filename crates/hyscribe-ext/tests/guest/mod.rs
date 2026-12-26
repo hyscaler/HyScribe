@@ -106,6 +106,9 @@ impl Site for Quiet {
     fn now(&self) -> u64 {
         0
     }
+    fn page_over(&self) -> bool {
+        false
+    }
     fn get_option(&self, _: &str) -> Result<Option<Value>, String> {
         Ok(None)
     }

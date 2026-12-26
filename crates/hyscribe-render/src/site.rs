@@ -12,7 +12,7 @@ use hyscribe_phpser::{Key, Value};
 
 pub use crate::embed::OembedCache;
 use crate::head::classic::Link;
-pub use crate::outbound::{EmbedHosts, Get, Hooks, NavMenuItem, PreviewedItem, Response};
+pub use crate::outbound::{EmbedHosts, Fetches, Get, Hooks, NavMenuItem, PreviewedItem, Response};
 
 /// What a classic theme decides of its toolbar: whether its template
 /// opened the body with `wp_body_open()` before the toolbar rendered. The
@@ -36,6 +36,27 @@ impl ClassicBar {
             menus: supports("menus") || supports("widgets"),
         }
     }
+}
+
+/// What a page tells the Customizer's preview it is printed for:
+/// `WP_Customize_Nav_Menus` and `WP_Customize_Widgets` in the frame.
+pub trait Previewing {
+    /// A menu was asked for with the arguments `args`, signed by `hmac`.
+    fn menu(&self, hmac: &str, args: &Value);
+
+    /// The registered sidebar `index` was asked for.
+    fn sidebar(&self, index: &[u8]);
+
+    /// The widget `id` was printed.
+    fn widget(&self, id: &[u8]);
+
+    /// `start_dynamic_sidebar()`: which printing of the sidebar `index` this
+    /// is, and whether comments mark its ends.
+    fn begins(&self, index: &[u8]) -> (i64, bool);
+
+    /// The one widget to print of the sidebar `index`, where it alone is
+    /// refreshed.
+    fn only(&self, index: &[u8]) -> Option<Vec<u8>>;
 }
 
 /// The site's data, as blocks read it while rendering.
@@ -303,6 +324,11 @@ pub trait Site {
         None
     }
 
+    /// What the page fetched so far, where the site keeps it.
+    fn fetches(&self) -> Option<&Fetches> {
+        None
+    }
+
     /// `current_theme_supports( $feature )` for a feature the blocks read
     /// of a classic theme, such as `disable-layout-styles`: no embedded
     /// theme supports one.
@@ -383,6 +409,12 @@ pub trait Site {
     /// `is_customize_preview()`: the page answers a Customizer preview.
     fn customize_preview(&self) -> bool {
         false
+    }
+
+    /// The Customizer's preview this page is printed for, which refreshes
+    /// menus and widgets by themselves.
+    fn previewing(&self) -> Option<&dyn Previewing> {
+        None
     }
 
     /// The content of the `custom_css` post `wp_get_custom_css_post()` finds

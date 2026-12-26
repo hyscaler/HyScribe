@@ -89,6 +89,8 @@ pub enum Update {
 pub struct Plugin {
     /// The extension's id, which the commands name.
     pub id: String,
+    /// The SHA-256 of its manifest, which an approval is given for.
+    pub sha256: String,
     /// The plugin file it stands in for, as `active_plugins` names it.
     pub file: String,
     /// `Plugin Name`.

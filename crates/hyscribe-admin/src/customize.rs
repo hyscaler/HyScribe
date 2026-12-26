@@ -7,12 +7,21 @@
 //! [`Frame`].
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
+use hyscribe_model::hooks::do_action;
 
 use crate::admin_bar::Browser;
 use crate::assets::{Assets, Urls, site_icon_tags};
+use crate::list_table::fill;
 use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media_titled};
+use crate::nav_menus::customize::Templates as MenuTemplates;
 use crate::page::{scheme, text};
 use crate::posts::PostsSite;
+use crate::widgets::{FORM_SCRIPTS, FORM_STYLES, LATE_SCRIPTS, needs};
+
+/// Where the Text widget's pointer finds the Custom HTML widget, on the
+/// Widgets screen and in the Customizer.
+const ON_SCREEN: &str = "by scanning the list of available widgets on this screen.";
+const IN_PANEL: &str = "by pressing the &#8220;<a class=\"add-widget\" href=\"#\">Add a Widget</a>&#8221; button and searching for &#8220;HTML&#8221;.";
 
 /// The static templates of the panels, sections and controls, and of the
 /// theme details, as PHP prints them (`reference/customize/templates.py`).
@@ -20,6 +29,9 @@ const TEMPLATES: &str = include_str!("customize/templates.html");
 /// The header image control's two templates, from the page of a theme with
 /// a custom header.
 const HEADER_TEMPLATES: &str = include_str!("customize/header-templates.html");
+
+/// The texts of `nav-menu`, which the panel's script extends.
+const MENU_L10N: &str = include_str!("customize/nav-menu-l10n.json");
 
 /// What a control or panel adds to the page's styles and scripts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +75,12 @@ pub struct Frame<'a> {
     pub title_template: &'a str,
     /// The controls' enqueues, in the order their `enqueue()` runs.
     pub enqueues: &'a [Enqueue],
+    /// The Widgets panel: its scripts' data, as JSON, and the markup of the
+    /// widgets to add.
+    pub widgets: Option<(&'a str, &'a str)>,
+    /// The Menus panel: its script's data, as JSON, and what its templates
+    /// are filled with.
+    pub menus: (&'a str, &'a MenuTemplates),
     /// Whether a control printed the header image templates.
     pub header_templates: bool,
     /// `customize_pane_settings()`'s script, whole.
@@ -107,7 +125,26 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     );
     assets.set_script_data("heartbeat", "data", text(&heartbeat));
     let mut media = String::new();
-    for step in frame.enqueues {
+    // A plugin's callbacks were added before the manager's own.
+    do_action("customize_controls_enqueue_scripts", &[]);
+    site.extension_assets(&mut assets, true);
+    site.extension_assets(&mut assets, false);
+    let mut enqueues = frame.enqueues.to_vec();
+    if let Some((data, _)) = frame.widgets {
+        assets.enqueue_style("customize-widgets");
+        assets.enqueue_script("customize-widgets");
+        let data = format!("var _wpCustomizeWidgetsSettings = {data};");
+        assets.set_script_data("customize-widgets", "data", text(&data));
+        enqueues.push(Enqueue::Media);
+        enqueues.extend(FORM_SCRIPTS.map(Enqueue::Script));
+    }
+    assets.enqueue_style("customize-nav-menus");
+    assets.enqueue_script("customize-nav-menus");
+    let (data, menus) = frame.menus;
+    let data = format!("var _wpCustomizeNavMenusSettings = {data};");
+    assets.set_script_data("customize-nav-menus", "data", text(&data));
+    assets.localize_script("nav-menu", "menus", MENU_L10N);
+    for step in &enqueues {
         match step {
             Enqueue::Script(handle) => assets.enqueue_script(handle),
             Enqueue::Localize(handle, name, json) => {
@@ -134,6 +171,10 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
                 media = templates;
             }
         }
+    }
+    let forms = frame.widgets.map(|_| needs(site, browser));
+    for (handle, script) in forms.iter().flat_map(|forms| &forms.after) {
+        assets.add_inline_script(handle, "after", script);
     }
     let mut out = String::new();
     let title = frame.title_template.replace("%s", "Loading&hellip;");
@@ -185,12 +226,33 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     ));
     bytes.extend(out.into_bytes());
     bytes.extend(
-        TEMPLATES
-            .replace("%title%", &crate::page::esc_js(frame.site_title))
-            .into_bytes(),
+        fill(
+            TEMPLATES,
+            &[
+                ("title", crate::page::esc_js(frame.site_title)),
+                ("menu_columns", menus.columns.clone()),
+                ("menu_nonce", menus.nonce.clone()),
+                ("menu_locations", menus.locations.clone()),
+                ("menu_items", menus.items.clone()),
+            ],
+        )
+        .into_bytes(),
     );
     bytes.extend(b"\t");
+    if frame.widgets.is_some() {
+        for script in LATE_SCRIPTS {
+            assets.enqueue_script(script);
+        }
+        for style in FORM_STYLES {
+            assets.enqueue_style(style);
+        }
+        bytes.extend(assets.print_admin_styles(urls));
+    }
     bytes.extend(assets.print_footer_scripts(urls));
+    if let (Some(forms), Some((_, templates))) = (&forms, frame.widgets) {
+        bytes.extend(forms.footer.replace(ON_SCREEN, IN_PANEL).as_bytes());
+        bytes.extend(templates.as_bytes());
+    }
     bytes.extend(media.into_bytes());
     if frame.header_templates {
         bytes.extend(HEADER_TEMPLATES.as_bytes());

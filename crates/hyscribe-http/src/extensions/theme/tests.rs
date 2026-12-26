@@ -3757,6 +3757,26 @@ async fn mods_are_refused_where_they_cannot_be_read() {
         theme.read_from(&broken);
         let failed = theme.answer(&get).unwrap_err();
         assert!(failed.contains("missing_"), "{failed}");
+        // What that read answered is not kept: the mods are read again, and
+        // a write builds on them.
+        theme.read_from(&named);
+        let mods = ThemeCall::Get("get_theme_mods".into(), Vec::new());
+        assert_eq!(theme.answer(&mods), Ok(array(&[("a", Value::Int(1))])));
+        let theme = Theme::default();
+        theme.read_from(&broken);
+        let set = ThemeCall::SetMod("b".into(), Value::Int(2));
+        let unwritten: ModsWriter<'_> = &|_, _, _| panic!("nothing is written");
+        let failed = theme.write_mod(&set, unwritten).unwrap_err();
+        assert!(failed.contains("missing_"), "{failed}");
+        theme.read_from(&named);
+        let written = std::sync::Mutex::new(Vec::new());
+        let both: ModsWriter<'_> = &|_, _, mods| {
+            lock(&written).extend(mods.to_vec());
+            Ok(true)
+        };
+        assert_eq!(theme.write_mod(&set, both), Ok(Value::Bool(true)));
+        let kept = array(&[("a", Value::Int(1)), ("b", Value::Int(2))]);
+        assert_eq!(Value::Array(lock(&written).clone()), kept);
         let theme = Theme::default();
         theme.read_from(&legacy);
         assert_eq!(theme.answer(&get), Err(UNSERVED.into()));
@@ -4373,9 +4393,10 @@ async fn a_page_fails_with_its_first_database_error() {
             &[],
             (&untitled(), Some(Arc::new(global))),
         );
-        // The head reads `current_theme`, which the site has not loaded.
+        // The head reads `current_theme`, which the site has not loaded: the
+        // call fails too, rather than answer what a site without it has.
         let head = theme.answer(&ThemeCall::Print("wp_head".into(), Vec::new()));
-        assert!(matches!(head, Ok(Value::String(_))));
+        assert!(head.is_err_and(|why| why.contains("missing_")));
         // The logo reads `site_logo`, which the site has not loaded.
         let printed = theme.answer(&ThemeCall::Print("the_custom_logo".into(), Vec::new()));
         let unserved = theme.answer(&ThemeCall::Get("bytes".into(), Vec::new()));
@@ -4390,7 +4411,7 @@ async fn a_page_fails_with_its_first_database_error() {
     })
     .await
     .unwrap();
-    assert_eq!(printed, Ok(Value::String(Vec::new())));
+    assert!(printed.is_err_and(|why| why.contains("missing_")));
     assert_eq!(unserved, Err(UNSERVED.into()));
     let failed = ended.unwrap_err();
     assert!(matches!(failed, Failed::Database(_)), "{failed:?}");
@@ -6136,6 +6157,59 @@ async fn scripts_are_taken_as_wp_scripts_takes_them() {
         theme.for_site(&german);
         theme.register_asset("a-plugin", &registered[0].1).unwrap();
         assert_eq!(theme.set_script_translations("hello"), Err(UNSERVED.into()));
+    })
+    .await
+    .unwrap();
+}
+
+/// Marks each script's tag with whether the script is registered.
+struct TagsAsk(Arc<Theme>);
+
+impl hyscribe_model::hooks::Dispatch for TagsAsk {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "script_loader_tag"
+    }
+
+    fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+        assert!(!self.0.page_expired());
+        let handle = lossy(&args[0].to_php_string());
+        let is = AssetCall::Is(AssetKind::Script, handle, "registered".into());
+        let mut tag = value.to_php_string();
+        tag.extend(format!("<!--{:?}-->", self.0.asset_call(&is)).bytes());
+        Value::String(tag)
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// A `script_loader_tag` callback calls the theme's helpers while the
+/// scripts print, and what printed is not printed again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_s_tag_filter_calls_back() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Arc::new(Theme::default());
+        theme.for_site(&site);
+        let asset = Asset {
+            kind: AssetKind::Script,
+            handle: "lib".into(),
+            src: "lib.js".into(),
+            deps: Vec::new(),
+            version: None,
+            placement: "true".into(),
+        };
+        theme.register_asset("a-plugin", &asset).unwrap();
+        theme.begin_blocks((&site, &request));
+        theme.enqueue(AssetKind::Script, "lib").unwrap();
+        let asks: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(TagsAsk(theme.clone()));
+        let printed = || {
+            let tags = hyscribe_model::hooks::scoped(&asks, || theme.print_scripts(true, &[]));
+            String::from_utf8(tags).unwrap()
+        };
+        let tag = printed();
+        assert!(tag.contains("a-plugin/lib.js"), "{tag}");
+        assert!(tag.ends_with("<!--Ok(Bool(true))-->"), "{tag}");
+        assert_eq!(printed(), "");
     })
     .await
     .unwrap();
@@ -8872,6 +8946,35 @@ async fn tags_past_the_request_s_time_fail_the_page() {
             theme.end(Ok(Vec::new())).is_ok()
         });
         assert_eq!(ended.await.unwrap(), ends, "{limit:?}");
+    }
+}
+
+/// A page whose time is up fails as one out of time, whatever its theme's
+/// `render` came back with: the extension's stop there is no fault of the
+/// theme's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_stopped_by_its_page_s_time_is_not_at_fault() {
+    let stopped = || Err(hyscribe_ext::Fault::Stalled);
+    for (limit, over) in [(Duration::from_secs(30), false), (Duration::ZERO, true)] {
+        let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+            .ok()
+            .unwrap();
+        let site = Arc::new(site.with_time_limit(limit));
+        let theme = Theme::default();
+        theme.classic();
+        let request = Request::default();
+        for rendered in [stopped(), Ok(Vec::new())] {
+            let faulted = rendered.is_err() && !over;
+            theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+            match theme.end(rendered) {
+                Err(Failed::Database(failed)) => {
+                    assert!(over, "{failed}");
+                    assert_eq!(failed.to_string(), DbError::out_of_time().to_string());
+                }
+                Err(Failed::Theme(fault)) => assert!(faulted, "{fault:?}"),
+                Ok(_) => assert!(!over && !faulted),
+            }
+        }
     }
 }
 

@@ -11,6 +11,7 @@ use hyscribe_admin::customize::Enqueue;
 use hyscribe_phpser::{Key, Value};
 
 use super::env::{Changeset, Env, Fetched, Posted, Store, merged, post_value};
+use super::menus::{Changes, Customized};
 use super::model::{Inputs, pane};
 use crate::customize::settings::{Attachment, Reads};
 use crate::extensions::customize::{Entry, Registry};
@@ -118,6 +119,10 @@ impl Fake {
 }
 
 impl Reads for Fake {
+    fn classic_theme(&self) -> bool {
+        self.theme == "twentytwentyone"
+    }
+
     fn option(&self, name: &str) -> Value {
         if self.bare {
             return Value::Bool(false);
@@ -303,6 +308,14 @@ impl Env for Fake {
         post_value(self, None, self.theme, (id, value))
     }
 
+    // The recorded themes register no menu location.
+    fn menus(&self, _: &HashMap<String, Value>, _: &Changes) -> Customized {
+        Customized {
+            data: "the site's menus".into(),
+            ..Customized::default()
+        }
+    }
+
     fn custom_css(&self, _stylesheet: &str) -> Option<Vec<u8>> {
         self.css.map(|css| css.as_bytes().to_vec())
     }
@@ -346,6 +359,8 @@ fn inputs() -> Inputs {
         uuid: "%uuid%".into(),
         preview_url: "http://127.0.0.1:8081/".into(),
         return_url: "http://127.0.0.1:8081/".into(),
+        uri: String::new(),
+        rich: true,
         autofocus: Vec::new(),
         date: "%date%".into(),
         millis: 0,
@@ -1544,8 +1559,13 @@ fn a_changeset_s_values_are_previewed() {
 #[test]
 fn a_changeset_of_settings_that_are_not_ported_is_not_served() {
     let site = variant("c48css");
-    let held = changes(&[("nav_menu[-1]", text("x"))]);
+    let held = changes(&[("nav_menu[01]", text("x"))]);
     assert!(opened(&site, held).is_none());
+    // A block theme has no widget settings; a classic one whose panel is not
+    // shown has one that cannot be.
+    let widgets = || changes(&[("sidebars_widgets[sidebar-1]", assoc(vec![]))]);
+    assert!(opened(&site, widgets()).is_some());
+    assert!(opened(&variant("c48tt1"), widgets()).is_none());
 }
 
 /// A schedule has passed only when its time is before now.
@@ -1615,6 +1635,8 @@ fn the_previewed_site_answers_as_the_site_does() {
         preview: super::preview::Preview::default(),
     };
     assert!(!previewed.has_pages());
+    let menus = previewed.menus(&HashMap::new(), &Changes::default());
+    assert_eq!(menus.data, "the site's menus");
     // What a changeset's value makes of a setting is the site's own answer.
     let value = text("Posted");
     let posted = previewed.posted("blogname", &value);
@@ -1808,4 +1830,26 @@ fn a_posted_theme_mod_is_kept_as_one() {
         value: Some(text("ff0000")),
     };
     assert_eq!(posted, known);
+}
+
+/// The section of the menus' locations says how many the theme has.
+#[test]
+fn the_locations_are_counted() {
+    let site = variant("c48css");
+    for (count, title, said) in [
+        (1, "View Location", "display menus in one location."),
+        (2, "View All Locations", "display menus in 2 locations."),
+    ] {
+        let places = (0..count).map(|at| (format!("place-{at}"), "Place".to_string()));
+        let shown = Customized {
+            registered: places.collect(),
+            ..Customized::default()
+        };
+        let panel = super::menus::panel(&site, &shown, &super::own::Last::default());
+        let locations = &panel.sections[0].item;
+        assert_eq!(locations.id, "menu_locations");
+        assert_eq!(locations.json.get_str("title"), Some(&text(title)));
+        let described = text_of(locations.json.get_str("description").unwrap());
+        assert!(described.contains(said), "{described}");
+    }
 }

@@ -159,6 +159,24 @@ $cz_follow = function ( $name, $n, $first, $data, $status, $more = array(), $fir
 };
 
 
+// The Widgets panel's settings: `wp_hash()` signs an instance with the salt of the tests' site.
+$cz_signs = function () use ( $cz_prepare ) {
+	add_filter( 'salt', fn( $salt, $scheme ) => 'auth' === $scheme ? 'AUTH_KEYAUTH_SALT' : $salt, 10, 2 );
+	$cz_prepare();
+};
+$cz_signed = fn( $serialized, $signed = null ) => array(
+	'value' => array(
+		'encoded_serialized_instance'   => base64_encode( $serialized ),
+		'title'                         => '',
+		'is_widget_customizer_js_value' => true,
+		'instance_hash_key'             => hash_hmac( 'md5', $signed ?? $serialized, 'AUTH_KEYAUTH_SALT' ),
+	),
+);
+$cz_widget = function ( $name, $n, $data, $more = array(), $nothing = false ) use ( $cz_case, $cz_signs ) {
+	return array( 'prepare' => $cz_signs ) + $cz_case( $name, $n, $data, $more, 1, $nothing );
+};
+$cz_text = serialize( array( 'title' => 'Signed', 'text' => '<b>x</b>', 'filter' => true, 'visual' => true ) );
+
 $cz_editor = null;
 
 return array(
@@ -356,6 +374,17 @@ return array(
 			$cz_save( 'customize-css-found-by-name-unfiltered-html', $cz_uuid( 62 ), array( 'customize_changeset_status' => 'publish', 'customize_changeset_data' => wp_json_encode( array( 'custom_css[hyscribe-theme]' => array( 'value' => 'new {}' ) ) ) ) );
 		},
 	),
+	// The Widgets panel: a sidebar's widgets, and instances signed by the site or sent whole by the block editor.
+	'customize-widget-sidebar'        => $cz_widget( 'customize-widget-sidebar', 201, array( 'sidebars_widgets[wp_inactive_widgets]' => array( 'value' => array( 'text-2', 'Te xt_3<', 7 ) ) ) ),
+	'customize-widget-new-sidebar'    => $cz_widget( 'customize-widget-new-sidebar', 202, array( 'sidebars_widgets[footer]' => array( 'value' => array( 'text-2' ) ), 'widget_text[2]' => $cz_signed( $cz_text ) ) ),
+	'customize-widget-bad-hash'       => $cz_widget( 'customize-widget-bad-hash', 203, array( 'widget_text[2]' => $cz_signed( $cz_text, 'other' ) ), array(), true ),
+	'customize-widget-unsigned'       => $cz_widget( 'customize-widget-unsigned', 204, array( 'widget_text[2]' => array( 'value' => array( 'title' => 'Unsigned' ) ) ), array(), true ),
+	'customize-widget-signed-false'   => $cz_widget( 'customize-widget-signed-false', 205, array( 'widget_text[2]' => $cz_signed( 'b:0;' ) ), array(), true ),
+	'customize-widget-empty'          => $cz_widget( 'customize-widget-empty', 206, array( 'widget_search[3]' => array( 'value' => array() ) ) ),
+	'customize-widget-raw'            => $cz_widget( 'customize-widget-raw', 207, array( 'widget_search[3]' => array( 'value' => array( 'raw_instance' => array( 'title' => 'Raw' ) ) ) ) ),
+	'customize-widget-raw-block'      => $cz_widget( 'customize-widget-raw-block', 208, array( 'widget_block[2]' => array( 'value' => array( 'raw_instance' => array( 'content' => '<p>x</p><script>y</script>' ) ) ) ) ),
+	'customize-widget-raw-unfiltered-html' => $cz_widget( 'customize-widget-raw-unfiltered-html', 209, array( 'widget_custom_html[4]' => array( 'value' => array( 'raw_instance' => array( 'title' => 'T', 'content' => '<script>y</script>' ) ) ) ) ),
+	'customize-widget-draft'          => $cz_widget( 'customize-widget-draft', 210, array( 'widget_text[2]' => $cz_signed( $cz_text ), 'sidebars_widgets[wp_inactive_widgets]' => array( 'value' => array( 'text-2' ) ) ), array( 'customize_changeset_status' => 'draft' ) ),
 	'customize-editor'                => array(
 		'prepare' => $cz_prepare,
 		'setup'   => function () use ( $oracle_user ) {

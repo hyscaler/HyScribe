@@ -1,6 +1,6 @@
 # 0037: The Customizer
 
-- Status: Proposed. Stages 2 and 3 are built but for selective refresh, and of stage 4 the theme's own controls and the saves and preview of menus; what still answers 501 is in [not-supported.md](../operators/not-supported.md)
+- Status: Proposed. All four stages are built, but for what [not-supported.md](../operators/not-supported.md) lists
 - Date: 2026-12-24
 
 ## Context
@@ -71,3 +71,18 @@ Scheduled changesets, a changeset of another user (PHP lets anyone who may custo
 - A theme author can test a theme's registrations and sanitizing with the SDK's test host before the screen exists
 - Stage 3 touches the front end's request path for the preview; its overlay is the one place where a stored value is replaced for a request, and a reviewer reads it with SECURITY_MODEL.md
 - No SDK 0.9 interface changes: stages 2 to 4 use the `customize` interface as it ships
+
+## Amendment, 2026-12-25: selective refresh
+
+- The preview tells its frame the partials the user may refresh (`_customizePartialRefreshExports`) and answers `wp_customize_render_partials` with PHP's JSON: the partials core registers (the custom logo and the custom header; core has none for the title, tagline or Additional CSS, which themes add), those a theme or extension adds through `customize`, and those `customize_dynamic_partial_args` answers for. A partial needs its own capability and every one of its settings to be one the user may change, as in PHP
+- The nonce is checked where the partials render: PHP renders the stored values without one, HyScribe answers 403 `expected_customize_preview`, as it does for a changeset of another author. The answer is never cached, and one request renders at most 100 partials into 200 containers and 4 MiB; a partial past the last limit answers `false`, for which the frame reloads the page
+- A render callback runs as any callback of its extension, under its grants and limits; one that fails answers `false`
+- The header image's data (`header_image_data`) is previewed as an array, which no other core setting is
+
+## Amendment, 2026-12-25: the Menus panel, active panels and two hooks
+
+- The screen prints the Menus panel of WordPress 7.2 for a theme with menus: its sections, controls, templates and data, after the panels and sections the theme's own `customize_register` callbacks added at the default priority. Its three Ajax actions each check `edit_theme_options` (`customize` for a new page or post, with the type's own capability to publish) and PHP's nonce for that action. The panel's pages and posts are drafts of the changeset: they are published with it, become drafts when it does, and go to the trash with it
+- The preview tells its frame which panels, sections and controls are active, as the script hides what it does not name. Core's own are named whether the theme has them or not
+- A previewed menu carries the arguments it was printed with and their HMAC, and a widget its ID, so that the frame asks for that one part again. Arguments whose HMAC does not match, or a menu call the frame may not repeat, render nothing. A widget's partial renders in its sidebar only when that sidebar lists it, and its setting's capability is checked as any partial's
+- `customize_controls_enqueue_scripts` fires on the Customizer's screen and `customize_preview_init` in its preview, both without PHP's manager, under the extension's own grants. `is_customize_preview()` is true for a classic theme in a preview and nowhere else
+- A widget of an extension keeps its place in a sidebar's setting and is rendered and refreshed in the preview. One registered with its form is edited in the panel as core's are: `update-widget` runs its `update()` and `form()` under its own grants and limits and signs the instance they make. One without a form is left out of the panel, as a widget no class registers is

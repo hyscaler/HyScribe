@@ -1,0 +1,4 @@
+pane	200	controls=1 preview=0 is=yes	customize-base customize-controls hyscribe-controls customize-nav-menus customize-models customize-views	customize-controls hyscribe-controls customize-nav-menus
+preview	200	controls=0 preview=1 is=yes	customize-base customize-preview hyscribe-preview customize-selective-refresh customize-preview-nav-menus	customize-preview
+page	200	controls=0 preview=0 is=no		
+screen	200	controls=0 preview=0 is=no		

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Must-use plugin for reference/customize/golden.sh, through hooks only.
-// Every c48 variant has the Menus and Widgets panels off (the
-// `customize_loaded_components` filter), which HyScribe does not serve yet.
+// Every c48 variant has the Widgets component off (the
+// `customize_loaded_components` filter), which widgets-golden.sh records.
 // The default variant keeps the site's Twenty Twenty-Five. The c48tt1
 // variants have Twenty Twenty-One active with its own callbacks off
 // (reference/themes/own-callbacks.php) and the features its setup adds
@@ -38,7 +38,7 @@ $hyscribe_variant = $_COOKIE['hyscribe_variant'] ?? '';
 if ( ! str_starts_with( $hyscribe_variant, 'c48' ) ) {
 	return;
 }
-add_filter( 'customize_loaded_components', '__return_empty_array' );
+add_filter( 'customize_loaded_components', fn() => array( 'nav_menus' ) );
 if ( str_starts_with( $hyscribe_variant, 'c48tt1' ) ) {
 	add_filter( 'pre_option_stylesheet', fn() => 'twentytwentyone' );
 	add_filter( 'pre_option_template', fn() => 'twentytwentyone' );
@@ -179,5 +179,11 @@ if ( 'c48opts' === $hyscribe_variant ) {
 	add_filter( 'pre_option_page_on_front', fn() => '2' );
 }
 if ( in_array( $hyscribe_variant, array( 'c48own', 'c48own2' ), true ) ) {
-	require WP_CONTENT_DIR . '/hyscribe-own-registrations.php';
+	// As a theme's functions.php adds it: after the manager's own callback.
+	add_action(
+		'after_setup_theme',
+		function () {
+			require WP_CONTENT_DIR . '/hyscribe-own-registrations.php';
+		}
+	);
 }

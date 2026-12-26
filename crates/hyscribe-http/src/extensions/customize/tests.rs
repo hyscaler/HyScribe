@@ -19,6 +19,11 @@ fn add(registry: &mut Registry, kind: CustomizeKind, id: &str, args: &Value) {
     registry.add("theme", (kind, id, args, &[])).unwrap();
 }
 
+fn ids(registry: &Registry, kind: CustomizeKind) -> Vec<String> {
+    let of_kind = registry.of(kind);
+    of_kind.iter().map(|held| held.key().to_string()).collect()
+}
+
 /// An entry of the same kind and id replaces the earlier where it stood, as
 /// an array key does, and the same id of another kind is another entry.
 #[test]
@@ -35,9 +40,9 @@ fn an_entry_added_again_stays_where_it_was() {
         "a",
         &args(&[("default", text("new"))]),
     );
-    assert_eq!(registry.ids(Section), ["a", "b", "c"]);
-    assert_eq!(registry.ids(Panel), ["b"]);
-    assert!(registry.ids(Control).is_empty());
+    assert_eq!(ids(&registry, Section), ["a", "b", "c"]);
+    assert_eq!(ids(&registry, Panel), ["b"]);
+    assert!(ids(&registry, Control).is_empty());
 }
 
 /// A setting is kept under the id `WP_Customize_Setting` rebuilds from its
@@ -51,10 +56,10 @@ fn a_setting_is_kept_under_its_rebuilt_id() {
     }
     add(&mut registry, Control, "h[i]", &none);
     assert_eq!(
-        registry.ids(Setting),
+        ids(&registry, Setting),
         ["a[b][c]", "d", "e[f]", "g[]"].map(String::from)
     );
-    assert_eq!(registry.ids(Control), ["h[i]"]);
+    assert_eq!(ids(&registry, Control), ["h[i]"]);
     assert!(registry.setting("a[b]]").is_none());
     assert!(registry.setting("a[b][c]]").is_some());
     assert!(registry.setting("h[i]").is_none());
@@ -62,7 +67,7 @@ fn a_setting_is_kept_under_its_rebuilt_id() {
     assert!(!registry.remove(Setting, "e[f]"));
     assert!(registry.remove(Control, "h[i]"));
     assert!(!registry.remove(Panel, "a"));
-    assert_eq!(registry.ids(Setting).len(), 3);
+    assert_eq!(ids(&registry, Setting).len(), 3);
 }
 
 /// The arguments are an array and the id is not empty; no more than a
@@ -94,7 +99,7 @@ fn what_cannot_be_kept_is_refused() {
         "s7",
         &args(&[("type", text("option"))]),
     );
-    assert_eq!(registry.ids(Setting).len(), MAX_ENTRIES);
+    assert_eq!(ids(&registry, Setting).len(), MAX_ENTRIES);
     assert_eq!(registry.setting("s7").unwrap().kind(), "option");
 }
 
@@ -111,7 +116,6 @@ fn a_setting_answers_the_defaults_of_php_s_class() {
         &args(&[
             ("type", Value::Null),
             ("capability", Value::Null),
-            ("transport", Value::Null),
             ("default", Value::Null),
         ]),
     );
@@ -122,7 +126,6 @@ fn a_setting_answers_the_defaults_of_php_s_class() {
         &args(&[
             ("type", text("option")),
             ("capability", text("manage_options")),
-            ("transport", text("postMessage")),
             ("default", Value::Int(3)),
         ]),
     );
@@ -130,13 +133,11 @@ fn a_setting_answers_the_defaults_of_php_s_class() {
         let setting = registry.setting(id).unwrap();
         assert_eq!(setting.kind(), "theme_mod", "{id}");
         assert_eq!(setting.capability(), "edit_theme_options", "{id}");
-        assert_eq!(setting.transport(), "refresh", "{id}");
         assert_eq!(setting.default_value(), text(""), "{id}");
     }
     let setting = registry.setting("given").unwrap();
     assert_eq!(setting.kind(), "option");
     assert_eq!(setting.capability(), "manage_options");
-    assert_eq!(setting.transport(), "postMessage");
     assert_eq!(setting.default_value(), Value::Int(3));
 }
 

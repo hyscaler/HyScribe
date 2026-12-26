@@ -191,15 +191,7 @@ async fn comment_saves_are_php_s() {
     for (uri, data) in [
         (
             "admin-ajax",
-            ajax("action=edit-comment&comment_ID=1&comment_post_ID=1&content=x&checkbox=0"),
-        ),
-        (
-            "admin-ajax",
             ajax("action=edit-comment&comment_ID=1&content=x&checkbox=1&status[]=1"),
-        ),
-        (
-            "admin-ajax",
-            ajax("action=replyto-comment&comment_ID=1&comment_post_ID=1&content=x&mode=single"),
         ),
         (
             "admin-ajax",

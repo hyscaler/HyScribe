@@ -39,6 +39,7 @@ pub(in crate::admin) fn context(
         is_admin: true,
         constants,
         now: crate::now(),
+        is_admin: true,
     }
 }
 

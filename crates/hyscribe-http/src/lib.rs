@@ -102,6 +102,7 @@ pub struct BrowserInstall {
 /// from outside.
 #[doc(hidden)]
 pub mod fuzzing {
+    pub use crate::admin::saves::classic::attachment_links;
     pub use crate::comment_post::{address as forwarded_address, read_form};
     pub use crate::customize::menus::Menus;
     pub use crate::customize::settings::{Attachment, Core, Reads, Sanitized, core};

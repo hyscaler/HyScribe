@@ -122,7 +122,7 @@ fn the_users_order_and_closed_boxes_apply() {
     let placed = place(&Role("e5boxesorder:editor"), &post);
     let ids: Vec<(&str, &str, bool)> = placed
         .iter()
-        .map(|b| (b.location, b.id.as_str(), b.closed))
+        .map(|b| (b.location.as_str(), b.id.as_str(), b.closed))
         .collect();
     assert_eq!(
         ids,

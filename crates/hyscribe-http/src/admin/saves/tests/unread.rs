@@ -62,8 +62,8 @@ impl ActionSite for Unread {
         assert_eq!(cap, "switch_themes");
         true
     }
-    fn verify_nonce(&self, _: &[u8], _: &str) -> bool {
-        unreachable!()
+    fn verify_nonce(&self, nonce: &[u8], action: &str) -> bool {
+        nonce == self.create_nonce(action).as_bytes()
     }
     fn validate_redirect(&self, _: &[u8]) -> Vec<u8> {
         unreachable!()
@@ -95,6 +95,9 @@ impl ActionSite for Unread {
     fn registered_types(&self) -> Vec<hyscribe_admin::own_types::OwnType> {
         super::types::shown()
     }
+    fn autosave(&self, _: u64) -> bool {
+        false
+    }
 }
 
 impl Acting for Unread {
@@ -115,6 +118,16 @@ impl Acting for Unread {
     }
     fn create_nonce(&self, action: &str) -> String {
         format!("nonce-{action}")
+    }
+    fn thumbnail(&self, _: &str, _: i64) -> Option<u64> {
+        None
+    }
+    fn preview_url(&self, id: u64, args: &[(&str, String)]) -> Option<String> {
+        let args = args.iter().map(|(name, value)| format!("&{name}={value}"));
+        Some(format!("{SITE}/?p={id}{}", args.collect::<String>()))
+    }
+    fn attachment_page(&self, id: u64) -> Vec<u8> {
+        format!("{SITE}/file-{id}/").into_bytes()
     }
     fn added_image_names(&self) -> Vec<String> {
         Vec::new()

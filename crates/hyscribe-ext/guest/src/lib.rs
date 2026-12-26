@@ -7454,9 +7454,8 @@ fn report_page() -> Result<(), SdkError> {
 }
 
 /// The post types the admin screens of an extension's own types are shown
-/// for: capabilities of its own, a page's, and a type without a screen.
+/// for, but the tickets: a page's capabilities, and a type without a screen.
 fn screen_types() -> Result<(), SdkError> {
-    ticket_type()?;
     // The tickets' meta in REST: a string, a list, an integer with a
     // default, a protected key, and one not shown.
     let shown = r#""show_in_rest":true"#;
@@ -7489,6 +7488,15 @@ fn screen_types() -> Result<(), SdkError> {
         r#"{"labels":{"name":"Leases","singular_name":"Lease"},"public":false,"show_ui":true,"capability_type":"page","hierarchical":true,"supports":["title","page-attributes"],"menu_position":58}"#,
     )?;
     content::register_post_type("ext_closed", r#"{"public":true,"show_ui":false}"#)
+}
+
+/// A type of the classic editor: no REST items, every box core prints and
+/// labels of its own.
+fn record_type() -> Result<(), SdkError> {
+    content::register_post_type(
+        "ext_record",
+        r#"{"labels":{"name":"Records","singular_name":"Record","add_new_item":"Add record","edit_item":"Edit record","view_item":"View record","attributes":"Record place","parent_item_colon":"Under:","featured_image":"Record cover","set_featured_image":"Set record cover","remove_featured_image":"Remove record cover","use_featured_image":"Use as record cover","insert_into_item":"Insert into record","uploaded_to_this_item":"Uploaded to this record"},"public":true,"hierarchical":true,"supports":["title","editor","author","thumbnail","excerpt","trackbacks","custom-fields","comments","revisions","page-attributes"],"taxonomies":["category","post_tag"]}"#,
+    )
 }
 
 /// The same types with REST items: a lease whose capabilities map to no
@@ -9073,10 +9081,17 @@ fn changed(id: u64) -> Result<u64, SdkError> {
         }
     }
     if let Some(color) = posted("color") {
-        parts.push(format!("\"meta_input\":{{\"color\":{}}}", json::string(&slashed(&color))));
+        parts.push(format!(
+            "\"meta_input\":{{\"color\":{}}}",
+            json::string(&slashed(&color))
+        ));
     }
     let product = posted("product").is_some();
-    let (category, tag) = if product { ("ext_product_cat", "ext_product_tag") } else { ("category", "post_tag") };
+    let (category, tag) = if product {
+        ("ext_product_cat", "ext_product_tag")
+    } else {
+        ("category", "post_tag")
+    };
     let mut terms = Vec::new();
     if let Some(cats) = posted("cats") {
         terms.push(format!("\"{category}\":[{cats}]"));
@@ -10317,7 +10332,11 @@ fn boxes_form(_: Vec<Value>) -> Answer {
 /// `add_meta_boxes` callbacks add.
 fn meta_boxes_init() -> Result<(), SdkError> {
     let posts = ["post".to_string()];
-    let both = ["post".to_string(), "page".to_string()];
+    let both = [
+        "post".to_string(),
+        "page".to_string(),
+        "ext_record".to_string(),
+    ];
     admin::add_meta_box(
         "ext_box_side",
         "Ext <em>Side</em> Box",
@@ -10350,7 +10369,11 @@ fn meta_boxes_init() -> Result<(), SdkError> {
 /// `add_meta_boxes`: a box in the advanced context for both editors, and one
 /// that is taken down again, which only its own can be.
 fn boxes_add(args: Vec<Value>) -> Answer {
-    let both = ["post".to_string(), "page".to_string()];
+    let both = [
+        "post".to_string(),
+        "page".to_string(),
+        "ext_record".to_string(),
+    ];
     admin::add_meta_box(
         "ext_box_late",
         "Ext Late Box",
@@ -11249,7 +11272,15 @@ impl Plugin for Guest {
         match options::get("ext_screens") {
             Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,
             Ok(Some(Value::Text(state))) if state == "terms" => rest_terms().map_err(why)?,
-            Ok(Some(_)) => screen_types().map_err(why)?,
+            Ok(Some(Value::Text(state))) if state == "classic" => {
+                ticket_type().map_err(why)?;
+                record_type().map_err(why)?;
+                screen_types().map_err(why)?;
+            }
+            Ok(Some(_)) => {
+                ticket_type().map_err(why)?;
+                screen_types().map_err(why)?;
+            }
             _ => {}
         }
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;

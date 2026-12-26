@@ -55,6 +55,7 @@ pub(crate) fn admin() -> crate::posts::Context {
         is_admin: false,
         constants: hyscribe_config::Constants::default(),
         now: crate::now(),
+        is_admin: false,
     }
 }
 

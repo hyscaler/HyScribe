@@ -652,6 +652,13 @@ async fn a_request_writes_its_posts_as_its_user() {
     viewer.set(1, Arc::new(|_: &str, _: &[Value]| true));
     assert_eq!(asked(&page, |live| live.serving()).await, Some("rest"));
     let change = json(&format!(r#"{{"ID":{id},"post_title":"B"}}"#));
+    // The admin has two more filters of a GUID.
+    let (again, of) = (change.clone(), own.clone());
+    let updated = asked(&screen, move |live| live.update_post(&again, &of)).await;
+    assert_eq!(updated, Ok(id));
+    let guid = site.db.post(id).await.unwrap().unwrap().guid;
+    let guid = String::from_utf8(guid).unwrap();
+    assert!(guid.contains("&#38;p="), "{guid}");
     let edits = asked(&page, {
         let own = own.clone();
         move |live| {
@@ -1560,6 +1567,7 @@ pub(super) fn posting() -> Posting {
         shown: Shown::default(),
         uploads: None,
         sessions: None,
+        is_admin: false,
     }
 }
 
@@ -3286,6 +3294,7 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
             is_admin: false,
             constants: hyscribe_config::Constants::default(),
             now,
+            is_admin: false,
         };
         let uploads = dir.path().join("uploads");
         let due = wp_get_ready_cron_jobs(&mut write, now, (Some(&cron), None)).await;
@@ -3379,6 +3388,7 @@ async fn the_cron_publishes_an_extension_s_posts_as_php() {
             is_admin: false,
             constants: hyscribe_config::Constants::default(),
             now,
+            is_admin: false,
         };
         let uploads = dir.path().join("uploads");
         let due = wp_get_ready_cron_jobs(&mut write, now, (Some(&cron), None)).await;

@@ -1,0 +1,18 @@
+<div class="tagsdiv" id="%tax%">
+	<div class="jaxtag">
+	<div class="nojs-tags hide-if-js">
+		<label for="tax-input-%tax%">%add_or_remove%</label>
+		<p><textarea name="tax_input[%tax%]" rows="3" cols="20" class="the-tags" id="tax-input-%tax%" %disabled% aria-describedby="new-tag-%tax%-desc">%terms%</textarea></p>
+	</div>
+	{?assigns}	<div class="ajaxtag hide-if-no-js">
+		<label class="screen-reader-text" for="new-tag-%tax%">%add_new_item%</label>
+		<input data-wp-taxonomy="%tax%" type="text" id="new-tag-%tax%" name="newtag[%tax%]" class="newtag form-input-tip" size="16" autocomplete="off" aria-describedby="new-tag-%tax%-desc" value="" />
+		<input type="button" class="button tagadd" value="Add" />
+	</div>
+	<p class="howto" id="new-tag-%tax%-desc">%separate%</p>
+	{:assigns}{?none}		<p>%no_terms%</p>
+	{/none}{/assigns}	</div>
+	<ul class="tagchecklist" role="list"></ul>
+</div>
+	{?chooses}<p class="hide-if-no-js"><button type="button" class="button-link tagcloud-link" id="link-%tax%" aria-expanded="false">%choose%</button></p>
+{/chooses}	

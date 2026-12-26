@@ -289,6 +289,7 @@ pub(crate) async fn delete_term_menu_items(
         is_admin: false,
         constants: Constants::default(),
         now: crate::now(),
+        is_admin: false,
     };
     for item in write.linked_menu_items(id, Some(taxonomy)).await? {
         Box::pin(delete(write, &ctx, (item, true), None)).await?;

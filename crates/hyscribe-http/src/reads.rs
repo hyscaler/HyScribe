@@ -499,7 +499,7 @@ impl RenderSite for Reads<'_> {
 
     fn html5_supports(&self, kind: &str) -> bool {
         let theme = self.extension_theme();
-        theme.is_some_and(|theme| theme.html5_supports(kind))
+        theme.is_some_and(|theme| theme.supports_kind("html5", kind))
     }
 
     fn viewer(&self) -> hyscribe_model::Viewer {

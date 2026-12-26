@@ -4,6 +4,7 @@ use hyscribe_phpser::remove_query_arg;
 use hyscribe_testkit::{hs_admin_page, unhex};
 
 use super::*;
+use crate::admin_bar::Browser;
 use crate::media::tests::{nonces, own, sha256};
 use crate::page::REMOVABLE;
 use crate::tests::{Role, SITE, first_difference};
@@ -277,11 +278,13 @@ fn durations_read_as_php_s() {
 /// The Screen Options tab's reordering checkbox follows the user's option.
 #[test]
 fn the_reordering_checkbox_follows_the_option() {
-    let on = screen_options("", 2, "n", true);
+    let on = screen_options("", 2, "n", (true, true));
     assert!(on.contains("id=\"meta-box-reordering\" value=\"enabled\" checked='checked' />"));
-    let off = screen_options("", 2, "n", false);
+    let off = screen_options("", 2, "n", (false, true));
     assert!(off.contains("id=\"meta-box-reordering\" value=\"enabled\" />"));
     // The layout and the editor's toggle keep theirs.
     assert_eq!(off.matches("checked='checked'").count(), 2);
     assert_eq!(on.matches("checked='checked'").count(), 3);
+    let short = screen_options("", 2, "n", (true, false));
+    assert!(short.contains("id=\"editor-expand-toggle\" />"));
 }

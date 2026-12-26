@@ -88,6 +88,7 @@ fn context() -> Context {
         is_admin: false,
         constants: Constants::default(),
         now: now(),
+        is_admin: false,
     }
 }
 

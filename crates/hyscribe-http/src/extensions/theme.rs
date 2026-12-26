@@ -724,9 +724,9 @@ impl Theme {
             && self.filtered_support(feature, Vec::new())
     }
 
-    /// `current_theme_supports( 'html5', $kind )`.
-    pub(crate) fn html5_supports(&self, kind: &str) -> bool {
-        let asked = [Value::String(b"html5".to_vec()), Value::String(kind.into())];
+    /// `current_theme_supports( $feature, $kind )`.
+    pub(crate) fn supports_kind(&self, feature: &str, kind: &str) -> bool {
+        let asked = [Value::String(feature.into()), Value::String(kind.into())];
         self.supports(&asked) == Ok(Value::Bool(true))
     }
 

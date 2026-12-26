@@ -30,14 +30,15 @@ mod site;
 mod slug;
 pub(crate) mod trash;
 
-pub use autosave::{Revisioned, wp_create_post_autosave};
+pub use autosave::{Revisioned, wp_create_editor_autosave, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
 pub use fired::wp_post;
 pub use registered::{
-    PostType, Prepared, Removal, wp_insert_core_post_data, wp_insert_page_data,
-    wp_insert_post_data, wp_insert_registered_post, wp_remove_core_post, wp_remove_registered_post,
-    wp_update_core_post_data, wp_update_post_data,
+    PostType, Prepared, Removal, wp_autosave_registered_post, wp_insert_core_post_data,
+    wp_insert_page_data, wp_insert_post_data, wp_insert_registered_post, wp_remove_core_post,
+    wp_remove_registered_post, wp_update_core_post_data, wp_update_post_data,
 };
+pub use slug::unique_sample;
 pub(crate) use trash::delete_term_menu_items;
 pub use trash::{
     AttachmentDeleted, stick_post, unstick_post, wp_delete_attachment, wp_delete_post,
@@ -67,6 +68,9 @@ pub struct Context {
     pub constants: Constants,
     /// `time()`.
     pub now: i64,
+    /// `is_admin()`: a request of the admin, where the `post_guid` filters
+    /// have two more.
+    pub is_admin: bool,
 }
 
 /// `get_post_field( 'guid', $post_id )` in the display context, which an
@@ -144,6 +148,9 @@ pub struct PostArgs {
     pub registered_terms: Vec<(Registered, Value)>,
     /// `meta_input`: meta values `update_post_meta()` writes, slashed.
     pub meta_input: Vec<(&'static str, Value)>,
+    /// `_thumbnail_id` of a type that has featured images: the image to set,
+    /// or 0 to remove the one it has.
+    pub thumbnail: Option<u64>,
     /// `guid`: a new attachment's URL; other posts' is their permalink.
     pub guid: Vec<u8>,
     /// `context`: an attachment's `_wp_attachment_context`, such as `custom-logo`.
@@ -439,6 +446,7 @@ async fn update_args(
         tax_input: Vec::new(),
         registered_terms: Vec::new(),
         meta_input: Vec::new(),
+        thumbnail: None,
         guid: Vec::new(),
         context: Vec::new(),
     };
@@ -506,7 +514,7 @@ pub async fn get_default_post_to_edit(
 }
 
 /// [`get_default_post_to_edit`] of a type an extension registered.
-async fn default_registered_post(
+pub async fn default_registered_post(
     write: &mut Write<'_>,
     ctx: &Context,
     post_type: &PostType,
@@ -705,15 +713,24 @@ pub async fn wp_restore_post_revision(
     write: &mut Write<'_>,
     ctx: &Context,
     revision_id: u64,
+    registered: Option<&PostType>,
 ) -> Result<u64> {
     let revision = existing(write, revision_id).await?;
     let (title, content, excerpt) = (revision.title, revision.content, revision.excerpt);
-    let id = wp_update_post(write, ctx, revision.parent, &|args| {
+    let change = |args: &mut PostArgs| {
         args.title.clone_from(&title);
         args.content.clone_from(&content);
         args.excerpt.clone_from(&excerpt);
-    })
-    .await?;
+    };
+    let id = match registered {
+        Some(kind) => {
+            let prepared = wp_update_post_data(write, ctx, revision.parent, &change, kind).await?;
+            wp_insert_registered_post(write, ctx, prepared, &[])
+                .await?
+                .0
+        }
+        None => wp_update_post(write, ctx, revision.parent, &change).await?,
+    };
     let user = Value::Int(ctx.user.cast_signed());
     update_metadata(write, Meta::Post, id, "_edit_last", &user, &Value::Null).await?;
     // The `wp_restore_post_revision` action: wp_restore_post_revision_meta().
@@ -1131,12 +1148,22 @@ async fn store(
         };
         write.set_post_guid(id, &guid).await?;
     }
+    let any = Value::String(Vec::new());
+    match args.thumbnail {
+        Some(0) => {
+            delete_metadata(write, Meta::Post, id, "_thumbnail_id", &any, false).await?;
+        }
+        Some(image) => {
+            let image = Value::Int(image.cast_signed());
+            update_metadata(write, Meta::Post, id, "_thumbnail_id", &image, &any).await?;
+        }
+        None => {}
+    }
     fired::clean_post_cache(write, id);
     fired::load(write, id).await?;
     if let Some(file) = &file {
         // update_attached_file(); an attachment fires `add_attachment` alone.
         let file = Value::String(file.as_bytes().to_vec());
-        let any = Value::String(Vec::new());
         update_metadata(write, Meta::Post, id, "_wp_attached_file", &file, &any).await?;
         if !args.context.is_empty() {
             let context = Value::String(args.context.clone());
@@ -1169,7 +1196,6 @@ async fn store(
             }
         };
         let template = Value::String(stored);
-        let any = Value::String(Vec::new());
         update_metadata(write, Meta::Post, id, "_wp_page_template", &template, &any).await?;
     }
     let status = (fields.status.as_str(), previous.as_str());

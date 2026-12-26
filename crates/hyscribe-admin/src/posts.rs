@@ -188,7 +188,7 @@ impl PostType {
     }
 
     /// `is_post_type_hierarchical()`.
-    fn hierarchical(&self) -> bool {
+    pub(crate) fn hierarchical(&self) -> bool {
         self.own
             .as_ref()
             .map_or(*self == PAGE, |own| own.hierarchical)
@@ -212,7 +212,7 @@ impl PostType {
     }
 
     /// The taxonomies of its list and Quick Edit, in the order registered.
-    fn taxonomies(&self) -> Vec<OwnTaxonomy> {
+    pub(crate) fn taxonomies(&self) -> Vec<OwnTaxonomy> {
         match &self.own {
             Some(own) => own.taxonomies.clone(),
             None if *self == PAGE => Vec::new(),
@@ -229,8 +229,13 @@ impl PostType {
         self.own.as_ref().is_none_or(shown)
     }
 
+    /// `public`.
+    pub(crate) fn public(&self) -> bool {
+        self.own.as_ref().is_none_or(|own| own.public)
+    }
+
     /// `is_post_type_viewable()`.
-    fn viewable(&self) -> bool {
+    pub(crate) fn viewable(&self) -> bool {
         self.own.as_ref().is_none_or(|own| own.viewable)
     }
 
@@ -492,7 +497,7 @@ pub fn lock_holder(site: &dyn PostsSite, post: &Post) -> Option<User> {
 
 /// `get_preview_post_link( $post, $args )` of a post linked at `permalink`,
 /// in the admin's scheme, which is HTTPS with an HTTPS site URL.
-pub(crate) fn preview_link(
+pub fn preview_link(
     site: &dyn PostsSite,
     permalink: &str,
     args: &[(&[u8], Option<&[u8]>)],
@@ -699,14 +704,7 @@ fn post_row_actions(site: &dyn PostsSite, kind: &PostType, post: &Post, excerpt:
     } else {
         "post_row_actions"
     };
-    // The password of a post is a secret no extension is handed.
-    let actions = filtered_entries(hook, actions, || {
-        let open = Post {
-            password: Vec::new(),
-            ..post.clone()
-        };
-        vec![wp_post(&open)]
-    });
+    let actions = filtered_entries(hook, actions, || vec![hook_post(post)]);
     let actions: Vec<(&str, String)> = actions
         .iter()
         .map(|(action, link)| (action.as_str(), link.clone()))
@@ -752,7 +750,7 @@ fn entries(answer: &Value) -> Option<Vec<(String, String)>> {
 
 /// `apply_filters( $hook, $pairs, ...$args )` of an array of markup: the
 /// extensions' answer, or `pairs` for one that is not an array.
-fn filtered_entries(
+pub(crate) fn filtered_entries(
     hook: &str,
     pairs: Vec<(String, String)>,
     args: impl FnOnce() -> Vec<Value>,
@@ -764,8 +762,17 @@ fn filtered_entries(
     entries(&answer).unwrap_or(pairs)
 }
 
+/// `post` as a hook of the admin gives it to extensions, without its
+/// password, a secret none is handed.
+pub(crate) fn hook_post(post: &Post) -> Value {
+    wp_post(&Post {
+        password: Vec::new(),
+        ..post.clone()
+    })
+}
+
 /// What the extensions print on `do_action( $hook, ...$args )`.
-fn printed(hook: &str, args: &[Value]) -> String {
+pub(crate) fn printed(hook: &str, args: &[Value]) -> String {
     let args: Vec<&dyn std::any::Any> = args.iter().map(|arg| arg as &dyn std::any::Any).collect();
     text(&hooks::do_action_printing(hook, &args, Vec::new()))
 }
@@ -1058,14 +1065,52 @@ fn authors_dropdown(users: &[User], bulk: bool, chosen_author: &str) -> String {
     out
 }
 
-/// `wp_terms_checklist( 0, [ 'taxonomy' => $taxonomy ] )`, the popular
-/// terms marked; the page's only checklist of it, so its IDs are the first
-/// of their prefix.
-fn terms_checklist(site: &dyn PostsSite, taxonomy: &str, name: &str) -> String {
+/// `wp_terms_checklist()` of `taxonomy`, the popular terms marked and those
+/// of `chosen` on top, checked; the page's only checklist of it, so its IDs
+/// are the first of their prefix. Without `assigns` no box can be changed.
+pub(crate) fn terms_checklist(
+    site: &dyn PostsSite,
+    (taxonomy, name): (&str, &str),
+    chosen: &[u64],
+    assigns: bool,
+) -> String {
     let terms = site.terms(taxonomy);
+    terms_checklist_of(site, terms, (taxonomy, name), chosen, assigns)
+}
+
+/// [`terms_checklist`] of `terms` alone.
+pub(crate) fn terms_checklist_of(
+    site: &dyn PostsSite,
+    terms: Vec<Term>,
+    (taxonomy, name): (&str, &str),
+    chosen: &[u64],
+    assigns: bool,
+) -> String {
     let popular = site.popular_terms(taxonomy);
+    let (checked, others): (Vec<Term>, Vec<Term>) = terms
+        .into_iter()
+        .partition(|term| chosen.contains(&term.id));
+    let disabled = if assigns { "" } else { " disabled='disabled'" };
+    let list = |terms: &[Term], state: &str| {
+        checkboxes(
+            terms,
+            (taxonomy, name),
+            &popular,
+            &format!("{state}{disabled}"),
+        )
+    };
+    list(&checked, " checked='checked'") + &list(&others, "")
+}
+
+/// `Walker_Category_Checklist` over `terms`, each box in `state`.
+fn checkboxes(
+    terms: &[Term],
+    (taxonomy, name): (&str, &str),
+    popular: &[u64],
+    state: &str,
+) -> String {
     let mut out = String::new();
-    walk(&terms, true, &mut |event| match event {
+    walk(terms, true, &mut |event| match event {
         Walk::Start(term) => {
             let class = if popular.contains(&term.id) {
                 " class=\"popular-category\""
@@ -1074,7 +1119,7 @@ fn terms_checklist(site: &dyn PostsSite, taxonomy: &str, name: &str) -> String {
             };
             let id = term.id;
             out.push_str(&format!(
-                "\n<li id='in-{taxonomy}-{id}-1'{class}><label class=\"selectit\"><input value=\"{id}\" type=\"checkbox\" name=\"{name}\" id=\"in-{taxonomy}-{id}-2\" /> {}</label>",
+                "\n<li id='in-{taxonomy}-{id}-1'{class}><label class=\"selectit\"><input value=\"{id}\" type=\"checkbox\" name=\"{name}\" id=\"in-{taxonomy}-{id}-2\"{state} /> {}</label>",
                 esc_html(&term.name)
             ));
         }
@@ -1140,7 +1185,7 @@ const INLINE_TAGS: &str = include_str!("posts/inline/tags.html");
 
 /// `template` with each `{?name}` to `{/name}`, or to `{:name}` and its
 /// other branch from there, kept as `on( name )` says.
-fn shown(template: &str, on: &dyn Fn(&str) -> bool) -> String {
+pub(crate) fn shown(template: &str, on: &dyn Fn(&str) -> bool) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some((before, after)) = rest.split_once("{?") {
@@ -1158,7 +1203,7 @@ fn shown(template: &str, on: &dyn Fn(&str) -> bool) -> String {
 }
 
 /// The dropdown walkers' attribute of the chosen option.
-fn walker_selected(chosen: bool) -> &'static str {
+pub(crate) fn walker_selected(chosen: bool) -> &'static str {
     if chosen { " selected=\"selected\"" } else { "" }
 }
 
@@ -1299,7 +1344,10 @@ fn inline_edit(
                     ("label", esc_html(taxonomy.label.as_bytes())),
                     ("input_name", name.clone()),
                     ("tax", tax),
-                    ("checklist", terms_checklist(site, &taxonomy.name, &name)),
+                    (
+                        "checklist",
+                        terms_checklist(site, (&taxonomy.name, &name), &[], true),
+                    ),
                 ],
             )
         })

@@ -598,7 +598,7 @@ fn unported<T>(answer: &Result<T, String>) -> bool {
 }
 
 /// The edit screen's saves PHP dies on or this port cannot take.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn edits_stop_as_php_stops() {
     let _turn = turn().await;
     let edit = async |user: u64, sql: &[&str], body: &str| {

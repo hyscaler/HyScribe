@@ -13,6 +13,7 @@ use crate::admin_bar::{BarSite, Browser};
 use crate::assets::{cookie_path, registered_script_data};
 use crate::editor::settings::allowed_mime_types;
 use crate::list_table::fill;
+use crate::own_types::Labels;
 use crate::page::{esc_js, json, object, text};
 use crate::posts::PostsSite;
 
@@ -385,8 +386,15 @@ fn array_key(tag: &str) -> Value {
     }
 }
 
-/// `array_keys( $shortcode_tags )`: core's shortcodes, then the extensions'.
-pub(crate) fn shortcode_keys() -> Value {
+/// `mceViewL10n` with the registered shortcodes' tags.
+fn mce_view_data() -> String {
+    let data = json(&object(vec![("shortcodes", shortcode_keys())]));
+    format!("var mceViewL10n = {data};")
+}
+
+/// `array_keys( $shortcode_tags )`: the shortcodes core adds, then an
+/// extension's.
+fn shortcode_keys() -> Value {
     let core = [
         "wp_caption",
         "caption",
@@ -404,19 +412,39 @@ pub(crate) fn shortcode_keys() -> Value {
             keys.push(key);
         }
     }
-    Value::Array(
-        keys.into_iter()
-            .enumerate()
-            .map(|(i, key)| (Key::Int(i as i64), key))
-            .collect(),
-    )
+    let numbered = keys.into_iter().enumerate();
+    Value::Array(numbered.map(|(i, key)| (Key::Int(i as i64), key)).collect())
 }
 
-/// `mceViewL10n` with the registered shortcodes' tags.
-fn mce_view_data() -> String {
-    let tags = shortcode_keys();
-    let data = json(&object(vec![("shortcodes", tags)]));
-    format!("var mceViewL10n = {data};")
+/// `wordCountL10n`, of the site's language, which counts words.
+pub(crate) fn word_count_data() -> String {
+    let data = json(&object(vec![
+        ("type", text("words")),
+        ("shortcodes", shortcode_keys()),
+    ]));
+    format!("var wordCountL10n = {data};")
+}
+
+/// `data` of [`enqueue_media`] with the `labels` of the post's type.
+pub(crate) fn labelled(
+    data: [(&'static str, String); 3],
+    labels: &Labels,
+) -> [(&'static str, String); 3] {
+    let posts = Labels::defaults(false);
+    let named = |labels: &Labels| {
+        [
+            ("insertIntoPost", &labels.insert_into_item),
+            ("uploadedToThisPost", &labels.uploaded_to_this_item),
+            ("setFeaturedImageTitle", &labels.featured_image),
+            ("setFeaturedImage", &labels.set_featured_image),
+        ]
+        .map(|(key, label)| format!("\"{key}\":{}", json(&text(label))))
+    };
+    let pairs: Vec<_> = named(&posts).into_iter().zip(named(labels)).collect();
+    data.map(|(handle, data)| {
+        let fill = |data: String, (from, to): &(String, String)| data.replace(from, to);
+        (handle, pairs.iter().fold(data, fill))
+    })
 }
 
 #[cfg(test)]

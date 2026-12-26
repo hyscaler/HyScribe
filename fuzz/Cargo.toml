@@ -643,6 +643,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "attachment_links"
+path = "fuzz_targets/attachment_links.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "download_range"
 path = "fuzz_targets/download_range.rs"
 test = false

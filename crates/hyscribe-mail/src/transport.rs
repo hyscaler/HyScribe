@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use hyscribe_config::{Smtp, SmtpTls};
-use lettre::message::header::{ContentTransferEncoding, ContentType};
+use lettre::message::header::{ContentTransferEncoding, ContentType, HeaderName, HeaderValue};
 use lettre::message::{Mailbox, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
@@ -104,6 +104,10 @@ pub(crate) fn message(out: &Outgoing, id: &str) -> Option<Message> {
     }
     for reply_to in &out.reply_to {
         builder = builder.reply_to(mailbox(reply_to)?);
+    }
+    for (name, value) in &out.custom {
+        let name = HeaderName::new_from_ascii_str(name);
+        builder = builder.raw_header(HeaderValue::new(name, value.clone()));
     }
     let kind = if out.html {
         ContentType::TEXT_HTML

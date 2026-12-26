@@ -66,7 +66,7 @@ WordPress has none; HyScribe adds them because its mail goes through the owner's
 
 The ported messages carry what users typed: a commenter's name goes into `From:`, an email address into `To:` and `Reply-To:`, a post title into the subject. Saving already strips line breaks from most of these, but the transport does not rely on it:
 
-- The headers string is parsed as `wp_mail()` parses it (one header per line, `From`, `Content-Type`, `Reply-To`, `Cc` and `Bcc` understood); only `From` (its name), `Reply-To` and `Content-Type`'s charset are used, other headers are dropped and logged
+- The headers string is parsed as `wp_mail()` parses it (one header per line, `From`, `Content-Type`, `Reply-To`, `Cc` and `Bcc` understood); only `From` (its name), `Reply-To`, `Content-Type`'s charset and, since the amendment below, the two unsubscribe headers are used, other headers are dropped and logged
 - A CR, LF or NUL in the recipient, the subject, a header's value or the sender's name refuses the message (a failed send, logged)
 - Addresses go through the SMTP library's address parser; one it refuses refuses the message
 - The sender address is always `MAIL_FROM`; a `From` header only sets the name shown, so a relay that checks senders accepts every message, and no message can claim another domain. This differs from PHP only when `MAIL_FROM` is set
@@ -125,3 +125,9 @@ PHP's comment notifications name the commenter's host from `gethostbyaddr()`; Ru
 - A site without `SMTP_HOST` works, but users cannot reset their own passwords, as on a PHP host whose mail is broken; the wizard and the service's start log say so
 - New dependencies and their audits enter `supply-chain/`; `cargo deny` already allows their licences
 - An SMTP reply parser is the library's, so it is covered by the library's tests and the audit rather than a fuzz target of ours; a client of our own would need one
+
+## Amendment (2026-12-26): the unsubscribe headers
+
+- `List-Unsubscribe` and `List-Unsubscribe-Post` are sent as given: mail apps show their own unsubscribe button for a newsletter only from them (RFC 8058), and a link in the body cannot stand in for it. The last of a header given twice is sent
+- They pass the same checks as every header (a CR, LF or NUL refuses the message) and are encoded and folded by the library. They name no recipient and no sender, so no message reaches more addresses or claims another domain through them
+- `Cc`, `Bcc` and every other header are still dropped and logged

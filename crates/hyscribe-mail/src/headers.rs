@@ -8,7 +8,7 @@ use hyscribe_kses::str_replace;
 use hyscribe_phpser::php_trim;
 
 /// What `wp_mail()` takes from the headers; the transport uses only the
-/// sender's name, `Reply-To` and the content type and charset.
+/// sender's name, `Reply-To`, the content type and charset, and `custom`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Headers {
     /// The `From` header's name, its double quotes removed.
@@ -21,6 +21,9 @@ pub struct Headers {
     pub charset: Option<Vec<u8>>,
     /// The `Reply-To` addresses, each as written.
     pub reply_to: Vec<Vec<u8>>,
+    /// The custom headers sent, `List-Unsubscribe` and
+    /// `List-Unsubscribe-Post` (RFC 8058): each name and value.
+    pub custom: Vec<(&'static str, Vec<u8>)>,
     /// The names of the headers dropped: `Cc`, `Bcc` and every other.
     pub dropped: Vec<Vec<u8>>,
 }
@@ -53,6 +56,10 @@ pub fn parse(headers: &[u8]) -> Option<Headers> {
             b"reply-to" => parsed
                 .reply_to
                 .extend(content.split(|&b| b == b',').map(<[u8]>::to_vec)),
+            b"list-unsubscribe" => parsed.custom.push(("List-Unsubscribe", content.to_vec())),
+            b"list-unsubscribe-post" => parsed
+                .custom
+                .push(("List-Unsubscribe-Post", content.to_vec())),
             _ => parsed.dropped.push(name.to_vec()),
         }
     }

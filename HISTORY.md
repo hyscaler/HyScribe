@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-26: A newsletter's unsubscribe headers are sent
+
+- `wp_mail()` sends `List-Unsubscribe` and `List-Unsubscribe-Post`, so mail apps offer one-click unsubscribe (RFC 8058) for a plugin's newsletter; they were dropped before. `Cc`, `Bcc` and every other header are still dropped (ADR 0016 amended)
+
 ## 2026-12-25: v0.2.10
 
 - Security release: v0.2.9 with the fix below and nothing else. Releases since v0.2.0 are affected where an active plugin registers REST routes, as HyScribe Contact Forms does

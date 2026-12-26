@@ -88,6 +88,8 @@ pub struct Outgoing {
     pub to: Vec<Recipient>,
     /// The `Reply-To` addresses.
     pub reply_to: Vec<Recipient>,
+    /// The custom headers, each a name and value; the last of a name counts.
+    pub custom: Vec<(&'static str, String)>,
     /// The subject.
     pub subject: String,
     /// The body.
@@ -309,6 +311,11 @@ impl Mailer {
             from_name: text(&from_name),
             to,
             reply_to,
+            custom: headers
+                .custom
+                .iter()
+                .map(|(name, value)| (*name, text(value)))
+                .collect(),
             subject: text(&atts.subject),
             body: text(&atts.message),
             html,

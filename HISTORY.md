@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-26: No delay after a connection's hundredth statement
+
+- A database connection keeps 256 statements prepared instead of 100. Past its limit each new statement first closes an old one, and over TCP the statement after waited about 40 ms, which could end an extension's `WP_Query` at its time limit
+
 ## 2026-12-26: A post's GUID after a save in hs-admin
 
 - A post saved in hs-admin keeps its GUID as PHP's admin writes it: `is_admin()` strips the tags of `post_guid` and passes it through kses, so an ampersand is stored as `&#38;`, where a save elsewhere stores `&#038;`. The write oracle records the saves of a plugin's posts in hs-admin with `is_admin()` true

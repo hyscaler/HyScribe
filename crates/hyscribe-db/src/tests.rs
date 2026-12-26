@@ -202,6 +202,23 @@ async fn export_reads_thumbnails_and_meta() {
     );
 }
 
+/// The statements of a busy page stay prepared: none is closed to make room,
+/// which over TCP delays the next.
+#[tokio::test]
+async fn a_connection_keeps_the_statements_of_a_page() {
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    for column in 0..200 {
+        let sql = format!("SELECT {column}");
+        let query = sqlx::query(sqlx::AssertSqlSafe(sql));
+        query.execute(&mut *conn).await.unwrap();
+    }
+    let closed = sqlx::query("SHOW SESSION STATUS LIKE 'Com_stmt_close'");
+    let row = closed.fetch_one(&mut *conn).await.unwrap();
+    let closed = Record::of(&row);
+    assert_eq!(closed.cell(1).unwrap().1, Some(&b"0"[..]));
+}
+
 pub(crate) fn fixture_config() -> Database {
     hyscribe_testkit::fixture_database()
 }

@@ -27,7 +27,7 @@ use hyscribe_model::Term;
 use super::{Admin, HTML, JSON, XML, ajax_text};
 use crate::redirect::wp_validate_redirect;
 
-mod classic;
+pub(crate) mod classic;
 mod comments;
 pub(super) mod customize;
 pub(super) mod dashboard;

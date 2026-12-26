@@ -340,7 +340,7 @@ fn rel_id(attributes: &[u8]) -> u64 {
 /// `_fix_attachment_links()` of the content: `content` with the permalink,
 /// as `link` answers it, in each link to an attachment of the site at `home`
 /// by its ID; none where there is no such link.
-pub(super) fn attachment_links(
+pub fn attachment_links(
     content: &[u8],
     home: &str,
     link: &dyn Fn(u64) -> Vec<u8>,

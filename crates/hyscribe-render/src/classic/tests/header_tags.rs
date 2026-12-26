@@ -481,9 +481,11 @@ fn custom_header_data_can_be_an_object_or_a_scalar() {
     let answer = with_header(
         support.clone(),
         move |name, default| {
-            Ok((name == "header_image_data")
-                .then_some(object.clone())
-                .unwrap_or(default))
+            Ok(if name == "header_image_data" {
+                object.clone()
+            } else {
+                default
+            })
         },
         &[],
         |page, scope| page.get(scope, "get_custom_header", &[]),
@@ -499,9 +501,11 @@ fn custom_header_data_can_be_an_object_or_a_scalar() {
     let answer = with_header(
         support,
         |name, default| {
-            Ok((name == "header_image_data")
-                .then_some(Value::Int(7))
-                .unwrap_or(default))
+            Ok(if name == "header_image_data" {
+                Value::Int(7)
+            } else {
+                default
+            })
         },
         &[],
         |page, scope| page.get(scope, "get_custom_header", &[]),

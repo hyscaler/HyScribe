@@ -691,6 +691,8 @@ fn option_actions_count_only_for_extensions_that_can_read_the_option() -> Result
 
 #[test]
 fn missing_block_registrations_answer_none() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+
     let args = [Value::Null, Value::Null, Value::Null];
     let mut loaded = load(&["ext"], Limits::default())?;
     let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
@@ -761,18 +763,14 @@ fn rendering_and_lifecycle_calls_refuse_excess_depth() -> Result<(), Fault> {
     let _entered: Vec<_> = (0..crate::depth::DEPTH)
         .map(|_| crate::depth::enter().unwrap())
         .collect();
-    let refused = || {
-        Err(Fault::Refused(
-            "extensions call one another more than 8 deep".into(),
-        ))
-    };
+    let refused = || Fault::Refused("extensions call one another more than 8 deep".into());
     let included = crate::Included {
         ext: 0,
         callback: 0,
         file: "templates/ext-archive.php".into(),
     };
-    assert_eq!(request.render_template(&included), refused());
-    assert_eq!(request.activate(0), refused());
+    assert_eq!(request.render_template(&included), Err(refused()));
+    assert_eq!(request.activate(0), Err(refused()));
     assert_eq!(request.reports(), []);
     Ok(())
 }

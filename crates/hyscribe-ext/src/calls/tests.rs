@@ -5268,9 +5268,9 @@ fn a_read_of_init_is_kept_once_and_bounded() {
         assert_eq!(keep_read(state, "o", read(n)), Ok(()));
     }
     assert_eq!(state.init_reads.len(), 1024);
-    let full = SdkError::Invalid("init reads at most 1024 options and transients".into());
-    assert_eq!(get_option(state, "o"), Err(full.clone()));
-    assert_eq!(keep_read(state, "o", read(1024)), Err(full));
+    let full = || SdkError::Invalid("init reads at most 1024 options and transients".into());
+    assert_eq!(get_option(state, "o"), Err(full()));
+    assert_eq!(keep_read(state, "o", read(1024)), Err(full()));
     assert_eq!(keep_read(state, "o", read(1023)), Ok(()));
     let long = SdkError::Invalid("the name of what init reads is at most 256 bytes".into());
     assert_eq!(keep_read(state, &"o".repeat(257), read(0)), Err(long));

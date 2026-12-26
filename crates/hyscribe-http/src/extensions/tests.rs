@@ -3587,7 +3587,7 @@ async fn a_request_s_mail_waits_for_no_relay() {
         b"http://example.test",
         Arc::new(hyscribe_mail::NoHooks),
     );
-    let site = crate::tests::classic::site_on(&saves(), "").await;
+    let site = crate::tests::classic::site_on(&fixture_database(), "").await;
     let live = Arc::new(Live(
         Through::Own(None, site.db.clone(), None, Handle::current()),
         None,

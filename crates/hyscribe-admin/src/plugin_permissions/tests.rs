@@ -51,6 +51,7 @@ fn permissions(activate: bool) -> Permissions {
         ],
         stopped: None,
         names_hosts: false,
+        unread: false,
         activate,
     }
 }
@@ -171,6 +172,24 @@ fn the_screen_tells_what_it_does() {
     assert!(!page.contains("does not run:"));
 }
 
+/// Decisions that no longer read are made anew: the screen says what
+/// approving the hooks then covers, and the save says it was told.
+#[test]
+fn a_lost_record_says_what_approving_hooks_covers() {
+    let words = "Approving its hooks approves every hook and shortcode of this version, those refused or left undecided before among them.";
+    let field = "<input type=\"hidden\" name=\"unread\" value=\"1\" />";
+    let mut plugin = permissions(false);
+    let page = shown(&plugin, Said::Nothing);
+    assert!(!page.contains(words) && !page.contains(field), "{page}");
+    plugin.unread = true;
+    let page = shown(&plugin, Said::Nothing);
+    assert!(page.contains(words) && page.contains(field), "{page}");
+    // One that asks for no hooks has none to approve.
+    plugin.items.retain(|item| item.item != "hooks");
+    let page = shown(&plugin, Said::Nothing);
+    assert!(!page.contains(words) && page.contains(field), "{page}");
+}
+
 /// The screen is under Plugins: one who may not reach Plugins is refused.
 #[test]
 fn an_editor_is_refused() {
@@ -199,6 +218,7 @@ fn a_theme_has_the_same_screen() {
         whose: Whose::Theme("hyscribe-theme".into()),
         stopped: Some("hooks is required".into()),
         names_hosts: true,
+        unread: false,
         ..permissions(true)
     };
     let page = shown(&theme, Said::Nothing);
@@ -280,6 +300,7 @@ fn the_screen_takes_hosts_for_a_plugin_that_asks_for_them() {
     assert!(!plain.contains("new_hosts"), "{plain}");
     let plugin = Permissions {
         names_hosts: true,
+        unread: false,
         ..permissions(false)
     };
     let page = shown(&plugin, Said::Nothing);

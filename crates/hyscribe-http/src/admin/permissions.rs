@@ -48,6 +48,10 @@ const NOT_YOURS: &str = "the password is not yours";
 const PAGE_MOVED: &str =
     "a page's option holds another page than the form showed: look at the permissions again";
 
+/// Why a save is refused when the earlier decisions the form showed no
+/// longer read: it would decide anew what it only meant to keep.
+const LOST: &str = "the record of earlier decisions no longer reads: look at the permissions again";
+
 /// The installed extension `whose` names, and the folder it is in.
 fn found<'a>(admin: &'a Admin, whose: &Whose) -> Option<(&'a Path, Installed)> {
     let runtime = admin.site.extensions.as_deref()?;
@@ -111,7 +115,7 @@ pub(super) fn permissions(
             .map(Value::to_php_string)
             .unwrap_or_default()
     };
-    let (states, _) = decisions::states(&found);
+    let (states, unread) = decisions::states(&found);
     let mut checked: BTreeSet<String> = match asked.post("approve") {
         Some(Value::Array(entries)) => entries
             .iter()
@@ -169,7 +173,9 @@ pub(super) fn permissions(
         bound.get(option) != current.get(item)
     });
     let newly = newly || rebound;
-    let decided = if moved {
+    let decided = if unread.is_some() && posted("unread") != b"1" {
+        Err(LOST.to_string())
+    } else if moved {
         Err(PAGE_MOVED.to_string())
     } else if newly && !password_matches(admin, &posted("pwd"), client) {
         Err(NOT_YOURS.to_string())
@@ -411,6 +417,7 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
             .position(|(_, named)| *named == heading)
     };
     shown.sort_by_key(|permission| order(permission.heading));
+    let lost = unread.is_some();
     let stopped = match decisions::effective(found) {
         Err(why) => Some(why),
         Ok(None) => None,
@@ -420,11 +427,12 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
         name: called(manifest),
         version: manifest.version.clone(),
         whose,
-        sha256: decisions::manifest_sha256(found).unwrap_or_default(),
+        sha256: found.sha256.clone(),
         items: shown,
         stopped,
         activate,
         names_hosts: manifest.grants.dynamic_hosts,
+        unread: lost,
     }
 }
 

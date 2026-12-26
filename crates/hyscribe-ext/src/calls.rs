@@ -276,12 +276,14 @@ fn result_val(result: Result<Option<Val>, SdkError>) -> Val {
 }
 
 /// A host function of `Val`s: its one result from the store and its
-/// params, its time counted as the host's.
+/// params, its time counted as the host's. Every host function is made by
+/// this or [`timed`], so none runs past the page ([`State::within_page`]).
 fn dynamic(
     answer: impl Fn(&mut State, &[Val]) -> Val + Send + Sync + 'static,
 ) -> impl Fn(Cx<'_>, ComponentFunc, &[Val], &mut [Val]) -> wasmtime::Result<()> + Send + Sync + 'static
 {
     move |mut cx, _, params, results| {
+        cx.data_mut().within_page()?;
         cx.data_mut().meter.host_entered();
         let value = answer(cx.data_mut(), params);
         let slots = results.iter_mut().zip([value]);
@@ -296,6 +298,7 @@ fn timed<P, R>(
     call: impl Fn(Cx<'_>, P) -> wasmtime::Result<R> + Send + Sync + 'static,
 ) -> impl Fn(Cx<'_>, P) -> wasmtime::Result<R> + Send + Sync + 'static {
     move |mut cx, params| {
+        cx.data_mut().within_page()?;
         cx.data_mut().meter.host_entered();
         let answer = call(cx.as_context_mut(), params);
         cx.data_mut().meter.host_left();

@@ -154,7 +154,7 @@ async fn the_screen_decides_and_activates() {
     let reloaded = Arc::new(site.reloaded().await.unwrap());
     let page = page_of(send(&reloaded, "GET", &screen, &cookies, None).await).await;
     assert!(page.contains(&copy("author", "")), "{page}");
-    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let sha = found(&plugins).sha256;
     let all = items::of(&found(&plugins).manifest);
     // The test extension's `init` probes every item, so it loads only
     // with all of them: the cautious one is checked by hand.
@@ -271,6 +271,24 @@ async fn the_screen_decides_and_activates() {
         page.contains("every permission counts as refused."),
         "{page}"
     );
+    assert!(page.contains("Approving its hooks approves every hook"));
+    // A form shown before the record was lost saves nothing over it; the
+    // one that says so decides anew.
+    let form = body(&site, &cookies, (&approve, &sha, PASSWORD)).await;
+    let page = page_of(send(&site, "POST", SCREEN, &cookies, Some((FORM, &form))).await).await;
+    assert!(
+        page.contains(&format!("Nothing was changed: {LOST}.")),
+        "{page}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "not decisions\n");
+    let form = format!("{form}&unread=1");
+    let response = send(&site, "POST", SCREEN, &cookies, Some((FORM, &form))).await;
+    assert_eq!(response.status(), 302);
+    assert_eq!(
+        decisions::states(&found(&plugins)).0["hooks"],
+        State::Approved
+    );
+    std::fs::write(&file, "not decisions\n").unwrap();
     // A permission it requires and lacks says why it does not run.
     let manifest = plugins
         .path()
@@ -286,7 +304,7 @@ async fn the_screen_decides_and_activates() {
     std::fs::write(&manifest, requiring).unwrap();
     let page = page_of(send(&site, "GET", SCREEN, &cookies, None).await).await;
     assert!(page.contains("capabilities.mail is required"), "{page}");
-    let sha256 = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let sha256 = found(&plugins).sha256;
     for role in ["editor", "subscriber"] {
         crate::admin::media::tests::as_role(&config, role).await;
         let site = Arc::new(site.reloaded().await.unwrap());
@@ -323,7 +341,7 @@ async fn a_required_item_posted_stays_approved() {
     assert_ne!(requiring, text);
     std::fs::write(&manifest, requiring).unwrap();
     let site = Arc::new(site.reloaded().await.unwrap());
-    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let sha = found(&plugins).sha256;
     let all = items::of(&found(&plugins).manifest);
     let approve: Vec<&str> = all.iter().map(String::as_str).collect();
     let right = body(&site, &cookies, (&approve, &sha, PASSWORD)).await;
@@ -342,25 +360,25 @@ async fn an_added_hook_is_decided_on_the_screen() {
     crate::extensions::tests::approve_every(&found(&plugins));
     let record = plugins.path().join("hyscribe-test").join(decisions::FILE);
     let decided = std::fs::read_to_string(&record).unwrap();
-    let hook = "hooks.added:ext_event";
+    let hook = "hooks.added-action:ext_event";
     std::fs::write(&record, format!("{decided}pending {hook}\n")).unwrap();
     let page = page_of(send(&site, "GET", SCREEN, &cookies, None).await).await;
     let row = format!(
-        "<th scope=\"row\">Hooks an update added</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>Hooks an update added</span></legend><label for=\"permission-1\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-1\" value=\"{hook}\" checked='checked' /> ext_event</label> <span class=\"description\">Not yet decided</span>"
+        "<th scope=\"row\">Actions an update added</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>Actions an update added</span></legend><label for=\"permission-1\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-1\" value=\"{hook}\" checked='checked' /> ext_event</label> <span class=\"description\">Not yet decided</span>"
     );
     assert!(page.contains(&row), "{page}");
-    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let sha = found(&plugins).sha256;
     let all = items::of(&found(&plugins).manifest);
     let mut approve: Vec<&str> = all.iter().map(String::as_str).collect();
     // Left unchecked it is refused, without a password; one the update did
     // not add is not taken.
-    approve.push("hooks.added:wp_head");
+    approve.push("hooks.added-action:wp_head");
     let refusing = body(&site, &cookies, (&approve, &sha, "")).await;
     let response = send(&site, "POST", SCREEN, &cookies, Some((FORM, &refusing))).await;
     assert_eq!(response.status(), 302);
     let (states, _) = decisions::states(&found(&plugins));
     assert_eq!(states[hook], State::Refused);
-    assert!(!states.contains_key("hooks.added:wp_head"));
+    assert!(!states.contains_key("hooks.added-action:wp_head"));
     approve.push(hook);
     for (password, state) in [("wrong", State::Refused), (PASSWORD, State::Approved)] {
         let sent = body(&site, &cookies, (&approve, &sha, password)).await;
@@ -391,7 +409,7 @@ async fn a_theme_s_permissions_are_decided_on_the_screen() {
     let fewer = approved.replace("\"wp_footer\", ", "");
     assert_ne!(fewer, approved);
     std::fs::write(&approval, fewer).unwrap();
-    let hook = "hooks.added:wp_footer";
+    let hook = "hooks.added-action:wp_footer";
     assert_eq!(decisions::states(&theme()).0[hook], State::Pending);
     assert!(theme().approved);
     // The Themes screen links to its permissions, undecided or decided.
@@ -424,7 +442,7 @@ async fn a_theme_s_permissions_are_decided_on_the_screen() {
         page.contains("value=\"Activate with these permissions\""),
         "{page}"
     );
-    let sha = decisions::manifest_sha256(&theme()).unwrap();
+    let sha = theme().sha256;
     let nonce = session_nonce(&site, &cookies, "theme-permissions_hyscribe-theme").await;
     let sent = |nonce: &str, password: &str| {
         let mut body = format!("_wpnonce={nonce}&package={sha}&pwd={password}");
@@ -551,7 +569,7 @@ async fn a_page_is_approved_as_the_form_shows_it() {
         )
     };
     let site = changed(&site, &format!("{shop}\n{}", option("7502"))).await;
-    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let sha = found(&plugins).sha256;
     let all = items::of(&found(&plugins).manifest);
     let approve: Vec<&str> = all.iter().map(String::as_str).collect();
     let field = page_field(PAGE_ITEM);
@@ -677,7 +695,7 @@ async fn a_page_is_approved_as_the_form_shows_it() {
 async fn the_owner_names_hosts_for_a_plugin_that_asks_for_them() {
     let _saves = SAVES.lock().await;
     let (site, cookies, plugins, _dir) = served().await;
-    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let sha = found(&plugins).sha256;
     let all = items::of(&found(&plugins).manifest);
     let approve: Vec<&str> = all.iter().map(String::as_str).collect();
     let screen = SCREEN.to_string();
@@ -776,7 +794,7 @@ async fn the_owner_names_hosts_for_a_plugin_that_asks_for_them() {
     let site = Arc::new(site.reloaded().await.unwrap());
     let page = page_of(send(&site, "GET", &screen, &cookies, None).await).await;
     assert!(!page.contains("new_hosts"), "{page}");
-    let sha = decisions::manifest_sha256(&found(&plugins)).unwrap();
+    let sha = found(&plugins).sha256;
     let form = body(&site, &cookies, (&approve, &sha, PASSWORD)).await;
     let form = format!("{form}&new_hosts=hooks.example");
     let page = page_of(send(&site, "POST", &screen, &cookies, Some((FORM, &form))).await).await;

@@ -1906,6 +1906,7 @@ fn listed(
     let asked = |time: std::time::Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
     Plugin {
         id: manifest.id,
+        sha256: installed.sha256,
         file: manifest.replaces.unwrap_or_default(),
         grants: manifest.grants.listed(),
         sensitive: manifest.grants.sensitive.into_iter().collect(),

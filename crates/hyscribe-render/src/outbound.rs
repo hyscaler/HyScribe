@@ -4,6 +4,9 @@
 //! a block makes, the answer it reads, the filters around it under
 //! WordPress's names, and the site transients the feed cache keeps.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{Post, Term};
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
@@ -56,6 +59,45 @@ impl Get {
             user_agent: [user_agent_prefix().as_bytes(), &site.home_url()].concat(),
             redirects: Redirects::Any,
         }
+    }
+}
+
+/// The most fetches one page makes: past it an embed stays a plain link and
+/// a feed is unreachable, as while fetches are off.
+pub const MAX_FETCHES: usize = 50;
+
+/// What one page fetched from other sites, kept for as long as the page is
+/// made.
+#[derive(Debug, Default)]
+pub struct Fetches(Mutex<Fetched>);
+
+#[derive(Debug, Default)]
+struct Fetched {
+    made: usize,
+    failed: HashMap<Vec<u8>, Vec<u8>>,
+}
+
+impl Fetches {
+    /// Counts a fetch, or refuses it past [`MAX_FETCHES`].
+    pub fn count(&self) -> bool {
+        let mut fetched = self.fetched();
+        let allowed = fetched.made < MAX_FETCHES;
+        fetched.made += usize::from(allowed);
+        allowed
+    }
+
+    /// Why the feed at `url` failed earlier in the page, if it did.
+    pub(crate) fn failed(&self, url: &[u8]) -> Option<Vec<u8>> {
+        self.fetched().failed.get(url).cloned()
+    }
+
+    /// Keeps why the feed at `url` failed, so the page asks for it once.
+    pub(crate) fn fail(&self, url: &[u8], why: &[u8]) {
+        self.fetched().failed.insert(url.to_vec(), why.to_vec());
+    }
+
+    fn fetched(&self) -> MutexGuard<'_, Fetched> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

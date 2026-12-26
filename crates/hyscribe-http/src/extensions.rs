@@ -1284,6 +1284,15 @@ fn record(post: hyscribe_model::Post) -> Post {
     }
 }
 
+/// `read`'s answer, or the failure of one the request no longer waits for.
+async fn within<T>(
+    until: std::time::Instant,
+    read: impl Future<Output = Result<T, DbError>>,
+) -> Result<T, DbError> {
+    let read = tokio::time::timeout_at(until.into(), read);
+    read.await.unwrap_or_else(|_| Err(DbError::out_of_time()))
+}
+
 /// `query`'s posts, `found_posts` and `max_num_pages` as `WP_Query` sets
 /// them: none counted when it found no post or was told not to, every
 /// post found without paging.
@@ -1398,8 +1407,6 @@ impl Live {
         };
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
-            // An extension must not keep what it made of a page cut short.
-            Through::Own(..) if self.2.page_expired() => Err(DbError::out_of_time().to_string()),
             Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let held = lock(&self.9).take();
@@ -1416,6 +1423,11 @@ impl Live {
                     let mut write = writer.begin().await.map_err(failed)?;
                     job(&mut write).await;
                     answered.await.unwrap_or(Err(GONE.into()))?;
+                    // The write's own hooks may have been cut by the page's
+                    // end, so what they made is not whole.
+                    if self.2.page_expired() {
+                        return Err(DbError::out_of_time().to_string());
+                    }
                     write.commit().await.map_err(failed)
                 })
             }),
@@ -1590,6 +1602,10 @@ impl Live {
 impl hyscribe_ext::Site for Live {
     fn now(&self) -> u64 {
         u64::try_from(crate::now()).unwrap_or_default()
+    }
+
+    fn page_over(&self) -> bool {
+        self.2.page_expired()
     }
 
     fn get_option(&self, name: &str) -> Result<Option<Value>, String> {
@@ -1895,14 +1911,20 @@ impl hyscribe_ext::Site for Live {
         };
         let args = args.clone();
         let own = self.2.site_handle().ok().map(|(site, _)| site);
+        let until = self.2.waited_until();
         let asked: ReadWork<_, _> = Box::new(move |mut read| {
             Box::pin(async move {
-                let per_page = read.get_option("posts_per_page").await?;
-                let sticky = read.get_option("sticky_posts").await?;
-                let tree = read.get_option("category_children").await?;
-                let week = read.get_option("start_of_week").await?.to_int();
-                // The site's own reads before are the host's time.
-                let deadline = std::time::Instant::now() + time;
+                // The site's own reads are the host's time, not the query's,
+                // and end with the request's.
+                let options = async {
+                    let per_page = read.get_option("posts_per_page").await?;
+                    let sticky = read.get_option("sticky_posts").await?;
+                    let tree = read.get_option("category_children").await?;
+                    let week = read.get_option("start_of_week").await?.to_int();
+                    Ok((per_page, sticky, tree, week))
+                };
+                let (per_page, sticky, tree, week) = within(until, options).await?;
+                let deadline = until.min(std::time::Instant::now() + time);
                 let per_page = per_page.to_php_string();
                 let registered = |name: &str| match name {
                     "category" => Some(true),
@@ -1919,7 +1941,8 @@ impl hyscribe_ext::Site for Live {
                 if let Some(tax) = asked.tax.take() {
                     let held = asked.query.terms.iter().map(|filter| filter.terms.len());
                     let mut left = query::MAX_TERMS.saturating_sub(held.sum());
-                    match query::terms::looked_up(&mut read, &tax, &mut left).await? {
+                    let terms = query::terms::looked_up(&mut read, &tax, &mut left);
+                    match within(until, terms).await? {
                         Some(tests) => asked.query.tax = tests,
                         None => return Ok(None),
                     }

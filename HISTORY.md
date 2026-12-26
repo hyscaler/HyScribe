@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: An extension ends with its page, and approvals with what was shown
+
+- An extension stops with the page it runs for: once the page's time is up it reads and writes nothing more, and its open transaction rolls back. No fault is counted
+- A theme's first activation, and the permissions decided on the command line, cover exactly the manifest that was shown
+- An update's added actions and filters are approved apart, and a shortcode is never covered by a hook of its name. When earlier decisions no longer read, the Permissions screen says what approving the hooks covers
+- Theme mods are not kept from a failed read, and a query's first reads end with the request
+- A feed that failed is asked for once a page, and a page makes at most 50 outbound fetches
+
 ## 2026-12-26: What a request may hand to an extension
 
 - The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file to 4 MiB (docs/EXTENSIONS.md)

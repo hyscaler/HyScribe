@@ -164,3 +164,14 @@ fn the_filters_whose_values_cross_reach_the_extensions() {
     ];
     assert_eq!(fired, expected);
 }
+
+/// A page makes [`MAX_FETCHES`] fetches and is refused every one after.
+#[test]
+fn a_page_s_fetches_are_bounded() {
+    let fetches = Fetches::default();
+    let allowed = (0..MAX_FETCHES + 3).filter(|_| fetches.count());
+    assert_eq!(allowed.collect::<Vec<_>>(), Vec::from_iter(0..MAX_FETCHES));
+    // A site without a client keeps no count.
+    let install = crate::fixture::DefaultInstall { home: Vec::new() };
+    assert!(install.fetches().is_none());
+}

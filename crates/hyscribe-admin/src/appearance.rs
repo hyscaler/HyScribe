@@ -165,6 +165,15 @@ struct Grid<'a> {
     delete: bool,
 }
 
+/// The argument of an activation that approves the package too, as the
+/// screen shows it: its manifest's hash, so another one is not approved.
+fn shown_package(package: &crate::plugins::Plugin) -> String {
+    match package.decided {
+        true => String::new(),
+        false => format!("&package={}", package.sha256),
+    }
+}
+
 /// `esc_url()` as a string.
 fn escaped(url: &[u8]) -> String {
     String::from_utf8_lossy(&esc_url(url)).into_owned()
@@ -205,8 +214,9 @@ impl Grid<'_> {
             let url = BarSite::admin_url(
                 site,
                 &format!(
-                    "themes.php?action=activate&stylesheet={slug}&_wpnonce={}",
-                    site.nonce(&format!("switch-theme_{slug}"))
+                    "themes.php?action=activate&stylesheet={slug}&_wpnonce={}{}",
+                    site.nonce(&format!("switch-theme_{slug}")),
+                    theme.package.map(shown_package).unwrap_or_default()
                 ),
             );
             esc_html(url.as_bytes()).into_bytes()
@@ -361,9 +371,10 @@ fn waiting(site: &dyn PostsSite, theme: &Listed) -> String {
         let url = BarSite::admin_url(
             site,
             &format!(
-                "themes.php?action=activate&stylesheet={}&_wpnonce={}",
+                "themes.php?action=activate&stylesheet={}&_wpnonce={}{}",
                 theme.slug,
-                site.nonce(&format!("switch-theme_{}", theme.slug))
+                site.nonce(&format!("switch-theme_{}", theme.slug)),
+                shown_package(package)
             ),
         );
         esc_html(url.as_bytes())

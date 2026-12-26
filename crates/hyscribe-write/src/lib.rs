@@ -118,6 +118,20 @@ impl Read<'_, '_> {
         }
     }
 
+    /// The post `id`, of any type and status.
+    pub async fn post(&mut self, id: u64) -> Result<Option<hyscribe_model::Post>, DbError> {
+        let query = hyscribe_model::PostQuery {
+            include: Some(vec![id]),
+            statuses_out: Some(Vec::new()),
+            limit: 1,
+            ..hyscribe_model::PostQuery::default()
+        };
+        match self {
+            Self::Shadow(db) => db.post(id).await,
+            Self::Action(write) => Ok(write.query_posts(&query).await?.into_iter().next()),
+        }
+    }
+
     /// The same selection without the page limit.
     pub async fn count_posts(&mut self, query: &hyscribe_model::PostQuery) -> Result<u64, DbError> {
         match self {

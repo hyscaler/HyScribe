@@ -5,7 +5,7 @@
 //! functions, and `sanitize_option()` for the Settings screens' options.
 //! `update_option()` takes sanitized values.
 
-use hyscribe_db::{Db, DbError, Write};
+use hyscribe_db::{Db, DbError, OptionPair, Write};
 use hyscribe_phpser::{Maybe, Value, encode, is_empty_string, is_serialized, maybe_unserialize};
 
 use crate::actions::{do_action, fired};
@@ -359,14 +359,10 @@ fn lapsed(timeout: &Value) -> bool {
 }
 
 /// What `get_transient()` or `get_site_transient()` answers from the three
-/// options it reads, with a transient past its timeout left in place for the
-/// getter that deletes it: `autoload` and `value` of the transient's option,
-/// `timeout` of its timeout's. Read by [`peek_transient`] and
-/// [`peek_transient_in`].
-fn peeked(
-    (name, site): (&str, bool),
-    (autoload, timeout, value): (Option<String>, Option<Vec<u8>>, Option<Vec<u8>>),
-) -> Value {
+/// options it reads, `None` for a transient past its timeout, which the
+/// getter deletes: `autoload` and `value` of the transient's option,
+/// `timeout` of its timeout's.
+fn unexpired((name, site): (&str, bool), (autoload, timeout, value): OptionPair) -> Option<Value> {
     let past = timeout.is_some_and(|timeout| lapsed(&stored(&timeout)));
     // A transient autoloaded has its timeout ignored, and a site transient
     // of WordPress's update checks has none.
@@ -374,24 +370,40 @@ fn peeked(
         true => NO_TIMEOUT.contains(&name),
         false => autoload.is_some_and(|autoload| AUTOLOADED.contains(&autoload.as_str())),
     };
-    match value {
-        Some(raw) if ignored || !past => stored(&raw),
-        _ => Value::Bool(false),
-    }
+    (ignored || !past).then(|| value.map_or(Value::Bool(false), |raw| stored(&raw)))
+}
+
+/// [`unexpired`], `false` for a transient past its timeout, which stays in
+/// place. Read by [`peek_transient`] and [`peek_transient_in`].
+fn peeked(asked: (&str, bool), pair: OptionPair) -> Value {
+    unexpired(asked, pair).unwrap_or(Value::Bool(false))
 }
 
 /// [`peeked`] over the options `write` reads: a read that writes nothing.
 pub async fn peek_transient(write: &mut Write<'_>, name: &str, site: bool) -> Result<Value, Error> {
     let (option, timeout) = transient_options(name, site);
-    let (autoload, timeout, value) = write.option_pair(&option, &timeout).await?;
-    Ok(peeked((name, site), (autoload, timeout, value)))
+    let pair = write.option_pair(&option, &timeout).await?;
+    Ok(peeked((name, site), pair))
 }
 
 /// [`peeked`] over the options a read session reads.
 pub async fn peek_transient_in(db: &Db, name: &str, site: bool) -> Result<Value, Error> {
     let (option, timeout) = transient_options(name, site);
-    let (autoload, timeout, value) = db.option_pair(&option, &timeout).await?;
-    Ok(peeked((name, site), (autoload, timeout, value)))
+    let pair = db.option_pair(&option, &timeout).await?;
+    Ok(peeked((name, site), pair))
+}
+
+/// `get_transient( $name )` or `get_site_transient( $name )` over the options
+/// a read session reads; `None` for one past its timeout, which only a
+/// writer's [`Read::transient`] deletes.
+pub async fn unexpired_transient_in(
+    db: &Db,
+    name: &str,
+    site: bool,
+) -> Result<Option<Value>, Error> {
+    let (option, timeout) = transient_options(name, site);
+    let pair = db.option_pair(&option, &timeout).await?;
+    Ok(unexpired((name, site), pair))
 }
 
 impl Read<'_, '_> {

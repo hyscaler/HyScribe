@@ -17,7 +17,7 @@ use crate::write::Meta;
 use crate::write::tests::ONE_AT_A_TIME;
 use crate::{Db, Writer};
 
-fn on(bytes: usize) -> Settings {
+pub(crate) fn on(bytes: usize) -> Settings {
     Settings {
         on: true,
         bytes,
@@ -38,7 +38,7 @@ fn saves_config() -> Database {
 
 /// A fresh `wordpress_saves`, with a reader and a writer sharing one cache
 /// of their own, apart from every other test's.
-async fn saves(settings: Settings) -> (Db, Writer) {
+pub(crate) async fn saves(settings: Settings) -> (Db, Writer) {
     let config = saves_config();
     hyscribe_testkit::writes::load_default_install(&config)
         .await

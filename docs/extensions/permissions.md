@@ -295,6 +295,7 @@ No key: `print`, `Raw::is_empty`, `render`, `splice`, `esc_html`, `check_port`.
 | --- | --- | --- |
 | `add` | `[templates] own` | `init` |
 | `theme_part` | `[templates] theme_part` | |
+| `get_sidebar` | `[templates] theme_part` | |
 
 ## `post_content`
 
@@ -339,6 +340,7 @@ No key: `get_search_link`, `force_balance_tags`.
 | `get_post_field` | none for a public post type, else `[capabilities] post_types` | |
 | `the_title_attribute` | none for a public post type, else `[capabilities] post_types` | |
 | `get_the_author_meta` | `[users] profiles`, `logins` for the sign in name, `[users] meta` for its own keys | |
+| `the_author_meta` | `[users] profiles`, `logins` for the sign in name, `[users] meta` for its own keys | |
 | `get_user_meta` | `[users] meta`, or `profiles` for a profile's key | |
 | `count_user_posts` | `[users] profiles` | |
 | `get_users` | `[users] profiles`, and `queries` for users beyond the authors of published posts | |
@@ -505,11 +507,12 @@ No key: `get_current_user_id`, `wp_rand`.
 
 ## `widgets`
 
-No key: `dynamic_sidebar`, `registered_sidebars`.
+No key: `dynamic_sidebar`, `registered_sidebars`, `field_id`, `field_name`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
 | `register` | `[widgets] registers` | `init` |
+| `register_form` | `[widgets] registers` | `init` |
 
 ## `wp`
 

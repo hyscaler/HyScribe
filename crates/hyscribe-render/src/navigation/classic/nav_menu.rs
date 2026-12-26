@@ -521,7 +521,12 @@ impl Walker<'_> {
         {
             None
         } else {
-            items.first().map(|root| root.menu_item_parent.clone())
+            crate::pages::walk_root(&items, |item| {
+                (
+                    item.db_id.to_string().into_bytes(),
+                    item.menu_item_parent.clone(),
+                )
+            })
         };
         let mut top = Vec::new();
         let mut children: Children = Vec::new();

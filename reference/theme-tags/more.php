@@ -5,6 +5,17 @@
 // template loader has picked the theme's template, the lines of the page's
 // section of more.list are run and their answers printed instead of the
 // page, one line each, hyscribe-tag<TAB>name<TAB>hex(value).
+$GLOBALS['hyscribe_hierarchy'] = array();
+add_filter(
+	'all',
+	function ( $hook, $files = null ) {
+		if ( str_ends_with( $hook, '_template_hierarchy' ) ) {
+			$GLOBALS['hyscribe_hierarchy'][] = array( $hook, $files );
+		}
+	},
+	10,
+	2
+);
 add_filter(
 	'template_include',
 	function () {
@@ -35,7 +46,8 @@ add_filter(
 			if ( '#' === $line[0] || (int) $GLOBALS['hyscribe_options']['_case'] !== $at ) {
 				continue;
 			}
-			list( $kind, $name ) = $fields;
+			$kind = $fields[0];
+			$name = $fields[1] ?? '';
 			$given = isset( $fields[2] ) ? json_decode( $fields[2], true ) : null;
 			switch ( $kind ) {
 				case 'support':
@@ -57,15 +69,26 @@ add_filter(
 						9
 					);
 					break;
+				case 'postpass':
+					require_once ABSPATH . WPINC . '/class-phpass.php';
+					$_COOKIE[ 'wp-postpass_' . COOKIEHASH ] = ( new PasswordHash( 8, true ) )->HashPassword( $given );
+					break;
+				case 'hierarchy':
+					$put( 'hierarchy', wp_json_encode( $GLOBALS['hyscribe_hierarchy'] ) );
+					break;
+				case 'is':
 				case 'get':
 					ob_start();
 					$got = $name( ...$given );
-					$put( "get $name", wp_json_encode( array( $plain( $got ), ob_get_clean() ) ) );
+					$put( "$kind $name", wp_json_encode( array( $plain( $got ), ob_get_clean() ) ) );
 					break;
 				case 'print':
 					ob_start();
 					$name( ...$given );
 					$put( "print $name", ob_get_clean() );
+					break;
+				case 'echo':
+					$put( "echo $name", $name( ...$given ) );
 					break;
 				case 'scripts':
 					ob_start();

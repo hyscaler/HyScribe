@@ -125,3 +125,13 @@ PHP's comment notifications name the commenter's host from `gethostbyaddr()`; Ru
 - A site without `SMTP_HOST` works, but users cannot reset their own passwords, as on a PHP host whose mail is broken; the wizard and the service's start log say so
 - New dependencies and their audits enter `supply-chain/`; `cargo deny` already allows their licences
 - An SMTP reply parser is the library's, so it is covered by the library's tests and the audit rather than a fuzz target of ours; a client of our own would need one
+
+## Amendment (2026-12-26, Proposed): an extension's mail in a request does not wait
+
+An extension's `wp_mail()` in a request waited for the relay, up to 30 seconds. With the 60 messages of the minute sent, a shop's order that was already placed answered 503 because its notice was waiting.
+
+- `mail::send` in a request answers `true` once the message is queued, and the relay's answer reaches `wp_mail_succeeded` or `wp_mail_failed` later. PHP's `wp_mail()` answers what the relay said, so an extension that shows "sent" or "not sent" to a person learns less than it does in PHP
+- The limit of 60 messages a minute is as it was. A message past it waits its turn
+- A request's extensions mail at most 50 messages, as a cron event's do. Past that, with a full queue or with mail off, the call answers `false`, which is PHP's answer for a message not sent, and never an error
+- A message somebody waits for (a password reset, a privacy request) has a queue of its own and leaves before the others, so a shop's notices do not hold it up. Each queue holds 1,000 messages, and those nobody waits for hold at most 32 MiB
+- The queue is in memory: a message still in it when the service stops is lost, as a comment's notice is

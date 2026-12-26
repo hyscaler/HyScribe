@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt as _;
 use hyscribe_db::cache::{Changes, Table};
 use hyscribe_ext::installed::private_dir;
+use hyscribe_render::site::Agent;
 use sha2::{Digest, Sha256};
 
 /// The mark of a response its route lets the cache keep.
@@ -209,13 +210,18 @@ pub fn key(home: &str, method: &Method, uri: &Uri, headers: &HeaderMap) -> Optio
 }
 
 /// Whether a shared cache may answer the request: a `GET` or `HEAD` with
-/// no cookie of WordPress's, no conditional header and each of its query
+/// no cookie of WordPress's, no conditional header, not from Internet
+/// Explorer nor for JSON and each of its query
 /// vars once, one that only selects content, or a short search alone.
 fn admitted(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
     if method != Method::GET && method != Method::HEAD {
         return false;
     }
     if CONDITIONAL.iter().any(|name| headers.contains_key(name)) || identified(headers) {
+        return false;
+    }
+    // A page may differ for these (`Request::agent`).
+    if crate::front::agent(headers) != Agent::default() {
         return false;
     }
     if let Some(search) = uri.query().and_then(|q| q.strip_prefix("s=")) {

@@ -7,12 +7,30 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, and a file to 8 MiB (docs/EXTENSIONS.md)
 - Proposed (ADR 0022): the faults of an extension in the requests of people who may not manage plugins end its part of the request and never disable it. The Plugins screen counts them
 - The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file to 4 MiB (docs/EXTENSIONS.md)
+- A callback of a sensitive hook, `preprocess_comment` and `pre_comment_approved` among them, is called also when a text it is handed holds bytes that are not UTF-8: it is handed the text without them
 - The sketch of a form check in docs/EXTENSIONS.md treats a form that cannot be read as a missing answer, and refuses it
 
+## 2026-12-26: Fewer database calls for extensions, and the tags a plugin's template uses
+
+- What an extension reads of options, transients, posts and metadata is read once a request, as PHP's object cache keeps it, and starts no action of its own ([ADR 0026](docs/adr/0026-object-cache.md), amendment, Proposed). Writes are seen at once
+- An extension's own statement that writes a core table empties what the site keeps of it: before, a page could show the row as it was
+- On a test shop, a page of 16 products went from 6,357 statements to 728, and a product with variations from 3,069 to 225
+- Over TCP, a connection that had run more than 100 different statements waited about 40 ms for each new one, because the driver closed an old statement in a packet of its own. Connections keep more statements and are emptied between requests
+- A table's columns are read once a request, and inside a transaction the options, posts and metadata it did not write are not read again. A list of users inside a transaction shows what the transaction wrote
+- A statement counts in an extension's time budget with the time it ran, without the wait for a connection and the host's own round trips ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, Proposed)
+- An extension's mail in a request is queued and the visitor's answer does not wait for the relay. Past the limit of 60 messages a minute an order no longer answers 503 ([ADR 0016](docs/adr/0016-mail-transport.md), amendment, Proposed). A password reset leaves before queued notices
+- `comments::insert` and `comments::new` are served in page views and REST routes, as documented. They answered "not served" there
+- In a REST namespace with a nonce of its own, only the site's own origins get an answer with credentials, as WooCommerce answers for its Store API. Core's routes answer as WordPress does
+- A classic theme may call `post_password_required`, `get_the_password_form`, `has_block`, `wp_get_attachment_caption`, `wp_get_post_parent_id`, `wp_get_attachment_metadata`, `get_query_var( 'order' )`, `get_the_archive_title`, `get_the_archive_description`, `wptexturize`, `make_clickable`, `wp_kses`, `wp_is_json_request` and `$is_IE`. A page asked for as JSON or by Internet Explorer is never a shared copy. `add_editor_style()` takes a file named from `./`
+- A plugin's page template runs the main query's loop and prints its paging, a password form, a post's comments and the comment form, and the theme's sidebar (SDK 0.10). Comments need the new permission `[comments] display`
+- The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
+## 2026-12-26: The order of a Customizer setting's own checks
 ## 2026-12-26: The order of a Customizer setting's own checks, and a query's time
 
 - Fixed: an extension's query is timed from its own statements, so a busy site no longer answers 500 for a query that had not run
 - Fixed: a Customizer setting's own sanitize or validate callback runs after a plugin's filters of the same priority, as in PHP; it ran before them. A recording of PHP covers the order
+- Fixed: the REST API's `edit` context leaves the raw content of attachments and of an extension's own post types as it is stored. It ran the block hooks over it, which WordPress does for posts, pages, patterns and navigation menus only, so an editor could be given a changed text to save
+- Fixed: `get_avatar()` with `force_display` in a classic theme prints the avatar where the site shows none
 
 ## 2026-12-25: The hooks an update adds wait for approval, and a theme's permissions
 
@@ -22,6 +40,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: the update of a plugin approved whole by an earlier version wrote down the hooks made sensitive since as approved; they stay undecided
 - `grants.txt` is never written larger than it is read
 - Fixed: activating a plugin whose `grants.txt` does not read opens its Permissions screen and leaves the file as it is, as for a theme; it could run with everything refused, its earlier approvals written over
+
 ## 2026-12-26: Attachment pages, searches and first writes as PHP has them
 
 - The page of a file follows the status of the post it is attached to: who may read that private post or edit that draft sees it, by `attachment_id`, by its path and by `pagename`, and everyone else gets the 404. Under pretty permalinks a request by ID goes to the file's own link, and with attachment pages off the redirect to the file goes only to a reader who may see its post
@@ -90,6 +109,16 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-25: Extensions change posts of other types
 
 - [ADR 0036](docs/adr/0036-posts-of-other-types.md) (proposed) gains two permissions of SDK 0.10, each approved by name and apart from copying: `[capabilities] change_posts` updates, trashes, restores and deletes posts of a type for the person using the extension, and `[taxonomies] assign` gives a post the terms of another extension's taxonomies. A post that person may not edit answers as one that is not there. Checked against PHP for each role
+## 2026-12-26: Page lists, avatars and archives by their arguments, and the preview flag, for classic themes
+
+- `wp_list_pages()` and `wp_page_menu()` take every argument that picks and sorts published pages: `child_of`, `parent`, `include`, `exclude` as a list or an array, `exclude_tree`, `authors` by ID, `number`, `offset`, `sort_column` and `sort_order`. A walker, meta keys, another post type or status and an author by login are not served
+- The pages widget reads its excluded pages as WordPress 7.2 does: `x10` in the list excludes nothing, where 7.1 left out page 10 (recorded again)
+- `get_avatar()` takes a user ID, an address or a hashed address, with its default image, alternative text and list of arguments
+- `wp_get_archives()` takes `post_type`, on its links too; a type without public pages lists nothing, as in PHP
+- A list of pages, categories or menu items with none at the top starts from the first one whose parent is not listed, as WordPress 7.2 does, where it started from the first
+- `is_customize_preview()` is true in the Customizer's preview and nowhere else
+- The word counter of the media edit screen leaves out the extensions' shortcodes too, as the media library does
+
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 
 - `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent
@@ -97,6 +126,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `WP_Query` for an extension takes nested groups in `tax_query` and `date_query`, their other operators and comparisons, and `s` without a post type, which searches the types the extension may read; the bounds on clauses, terms and time stay
 - `wp_authenticate_user`, `wp_login_failed`, `login_errors` and `resetpass_form` run on the login screens as sensitive hooks, and none is handed a password
 - The Widgets screen follows `use_widgets_block_editor` and has its accessibility mode. `widgets::register_form` gives an extension's widget its form, which the screen lists, shows and saves
+- Tests over PHP's recorded answers reach more of the theme tags, menus and scheduled posts. They found that `wp_list_pages()` and `wp_page_menu()` read only a comma separated `exclude`: a list with spaces, or an array, is read as WordPress reads it now, and `wp_trim_words()` leaves an argument past its own aside
+
 ## 2026-12-25: A first plugin, and documentation held to the code
 
 - `docs/extensions/rust/first-plugin.md` builds one plugin from the manifest to a signed package, with a plain and a sensitive hook, settings, an admin page, a REST route, a post type, a table and a scheduled job. Tests build and load its plugin and check the guide's code against it

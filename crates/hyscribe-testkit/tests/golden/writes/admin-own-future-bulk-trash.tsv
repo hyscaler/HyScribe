@@ -1,16 +1,16 @@
 # The rows PHP WordPress writes for the action admin-own-future-bulk-trash (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-12-25 05:49:01 to 2026-12-25 05:49:01 UTC.
+# %now% and %unix% stand for times from 2026-12-26 14:00:16 to 2026-12-26 14:00:16 UTC.
 # %wp_posts:1% is 970.
 # %wp_posts:2% is 971.
-# %wp_posts:3% is 9304.
-# %wp_posts:4% is 9305.
-# %wp_postmeta:1% is 24.
-# %wp_postmeta:2% is 25.
-# %wp_postmeta:3% is 26.
-# %wp_postmeta:4% is 27.
-# %wp_postmeta:5% is 28.
-# %wp_postmeta:6% is 29.
-# %wp_options:1% is 140.
+# %wp_posts:3% is 973.
+# %wp_posts:4% is 974.
+# %wp_postmeta:1% is 6.
+# %wp_postmeta:2% is 7.
+# %wp_postmeta:3% is 8.
+# %wp_postmeta:4% is 9.
+# %wp_postmeta:5% is 10.
+# %wp_postmeta:6% is 11.
+# %wp_options:1% is 133.
 wp_options	cron	~	option_value	a:8:{i:1793088496;a:3:{s:32:"recovery_mode_clean_expired_keys";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}s:34:"wp_privacy_delete_old_export_files";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"hourly";s:4:"args";a:0:{}s:8:"interval";i:3600;}}s:41:"wp_privacy_personal_data_cleanup_requests";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}}i:1793092095;a:1:{s:16:"wp_version_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793093895;a:1:{s:17:"wp_update_plugins";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793095695;a:1:{s:16:"wp_update_themes";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793174896;a:1:{s:30:"wp_site_health_scheduled_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"weekly";s:4:"args";a:0:{}s:8:"interval";i:604800;}}}i:1893492000;a:1:{s:19:"publish_future_post";a:1:{s:32:"dea115b905513d8b265c134651aa5cdc";a:2:{s:8:"schedule";b:0;s:4:"args";a:1:{i:0;i:970;}}}}i:1925028000;a:1:{s:19:"publish_future_post";a:1:{s:32:"819b44dc2be1fc50ecd21ae27f8aa2cf";a:2:{s:8:"schedule";b:0;s:4:"args";a:1:{i:0;i:971;}}}}s:7:"version";i:2;}	a:6:{i:1793088496;a:3:{s:32:"recovery_mode_clean_expired_keys";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}s:34:"wp_privacy_delete_old_export_files";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"hourly";s:4:"args";a:0:{}s:8:"interval";i:3600;}}s:41:"wp_privacy_personal_data_cleanup_requests";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}}i:1793092095;a:1:{s:16:"wp_version_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793093895;a:1:{s:17:"wp_update_plugins";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793095695;a:1:{s:16:"wp_update_themes";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793174896;a:1:{s:30:"wp_site_health_scheduled_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"weekly";s:4:"args";a:0:{}s:8:"interval";i:604800;}}}s:7:"version";i:2;}
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_wp_trash_meta_status
@@ -36,12 +36,12 @@ wp_postmeta	%wp_postmeta:6%	+	meta_id	%wp_postmeta:6%
 wp_postmeta	%wp_postmeta:6%	+	meta_key	_wp_desired_post_slug
 wp_postmeta	%wp_postmeta:6%	+	meta_value	a-ext_ticket-2
 wp_postmeta	%wp_postmeta:6%	+	post_id	%wp_posts:2%
-wp_posts	%wp_posts:1%	~	guid	http://127.0.0.1:8081/?post_type=ext_ticket&p=%wp_posts:1%	http://127.0.0.1:8081/?post_type=ext_ticket&#038;p=%wp_posts:1%
+wp_posts	%wp_posts:1%	~	guid	http://127.0.0.1:8081/?post_type=ext_ticket&p=%wp_posts:1%	http://127.0.0.1:8081/?post_type=ext_ticket&#38;p=%wp_posts:1%
 wp_posts	%wp_posts:1%	~	post_modified	2030-01-01 10:00:00	%now%
 wp_posts	%wp_posts:1%	~	post_modified_gmt	2030-01-01 10:00:00	%now%
 wp_posts	%wp_posts:1%	~	post_name	a-ext_ticket	a-ext_ticket__trashed
 wp_posts	%wp_posts:1%	~	post_status	future	trash
-wp_posts	%wp_posts:2%	~	guid	http://127.0.0.1:8081/?post_type=ext_ticket&p=%wp_posts:2%	http://127.0.0.1:8081/?post_type=ext_ticket&#038;p=%wp_posts:2%
+wp_posts	%wp_posts:2%	~	guid	http://127.0.0.1:8081/?post_type=ext_ticket&p=%wp_posts:2%	http://127.0.0.1:8081/?post_type=ext_ticket&#38;p=%wp_posts:2%
 wp_posts	%wp_posts:2%	~	post_modified	2031-01-01 10:00:00	%now%
 wp_posts	%wp_posts:2%	~	post_modified_gmt	2031-01-01 10:00:00	%now%
 wp_posts	%wp_posts:2%	~	post_name	a-ext_ticket-2	a-ext_ticket-2__trashed

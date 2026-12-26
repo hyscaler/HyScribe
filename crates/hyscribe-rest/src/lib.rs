@@ -52,7 +52,7 @@ pub mod fuzzing {
 use std::sync::OnceLock;
 
 use hyscribe_fetch::{Args, Error as FetchError, Fetched};
-use hyscribe_kses::esc_url_raw;
+use hyscribe_kses::{esc_url_raw, url_host};
 use hyscribe_model::{Comment, CommentQuery, CommentRow, Post, Term, TermQuery, User, UserQuery};
 use hyscribe_phpser::{
     JsonError, Key, Value, is_empty_string, json_decode, json_encode, json_encode_pretty, lookup,
@@ -684,6 +684,40 @@ pub(crate) fn unserialized(stored: &[u8]) -> Value {
     }
 }
 
+/// The CORS headers under an extension's `[rest] own_nonce`, whose answers
+/// hold what a visitor's own cookies name: as WooCommerce's
+/// `Authentication::send_cors_headers()`, credentials for the origins of
+/// `get_allowed_http_origins()` alone. A preflight allows any origin without
+/// them; any other answer only one its extension names itself.
+fn send_own_cors(served: &mut Served, site: &dyn Site, origin: &[u8], preflight: bool) {
+    served.send("Vary", "Origin");
+    served.send("Access-Control-Allow-Methods", cors_methods(&[]));
+    // The REST API's address is on the host of `home_url()`.
+    let addresses = [
+        site.option("siteurl").unwrap_or_default(),
+        site.rest_url("/").into_bytes(),
+    ];
+    let hosts = addresses.iter().filter_map(|url| url_host(url));
+    let allowed = hosts.into_iter().any(|host| {
+        [&b"http://"[..], b"https://"]
+            .iter()
+            .any(|scheme| origin == [scheme, &host[..]].concat())
+    });
+    let sent = match origin {
+        b"null" => origin.to_vec(),
+        _ => esc_url_raw(origin),
+    };
+    if allowed || preflight {
+        served.send(
+            "Access-Control-Allow-Origin",
+            String::from_utf8_lossy(&sent),
+        );
+    }
+    if allowed {
+        served.send("Access-Control-Allow-Credentials", "true");
+    }
+}
+
 /// The methods `rest_send_cors_headers()` (7.2) advertises: those the
 /// response names in its own `Access-Control-Allow-Methods` that are
 /// method tokens (RFC 9110, section 9.1), else the default list.
@@ -1069,7 +1103,12 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
     let origin = request
         .origin
         .filter(|origin| !Value::String(origin.to_vec()).is_empty());
-    if let Some(origin) = origin {
+    let own = site
+        .plugins()
+        .is_some_and(|plugins| plugins::under_own_nonce(plugins, route));
+    if let Some(origin) = origin.filter(|_| own) {
+        send_own_cors(&mut served, site, origin, method == "OPTIONS");
+    } else if let Some(origin) = origin {
         let origin = if origin == b"null" {
             origin.to_vec()
         } else {

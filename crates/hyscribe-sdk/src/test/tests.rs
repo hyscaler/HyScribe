@@ -2756,6 +2756,12 @@ fn widgets_and_page_templates_are_added_in_init() {
     assert_eq!(footer, Ok(b"<f>".to_vec()));
     let none = plugin_templates::theme_part(ThemePartKind::Footer, None);
     assert_eq!(none, Ok(Vec::new()));
+    host.state(|state| {
+        let printed = &mut state.printed;
+        printed.insert("theme-part[sidebar-shop]".into(), b"<s>".to_vec());
+    });
+    let sidebar = plugin_templates::get_sidebar(Some("shop"));
+    assert_eq!(sidebar, Ok(b"<s>".to_vec()));
     assert_eq!(
         format!("{:?}", ThemePartKind::Header),
         "ThemePartKind::Header"

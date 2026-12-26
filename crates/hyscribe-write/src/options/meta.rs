@@ -110,13 +110,17 @@ impl crate::Read<'_, '_> {
         object: u64,
         key: &str,
     ) -> Result<Vec<Value>, DbError> {
-        let rows = match self {
-            Self::Shadow(db) => db.object_meta(meta, object).await?,
-            Self::Action(write) => write.object_meta(meta, object).await?,
+        let values: Vec<Option<Vec<u8>>> = match self {
+            Self::Shadow(db) => db.meta_values(meta, object, key).await?,
+            Self::Action(write) => {
+                let rows = write.object_meta(meta, object).await?.into_iter();
+                let rows = rows.filter(|(name, _)| name == key.as_bytes());
+                rows.map(|(_, value)| value).collect()
+            }
         };
-        let values = rows.into_iter().filter(|(name, _)| name == key.as_bytes());
+        let values = values.into_iter();
         Ok(values
-            .map(|(_, value)| value.map_or(Value::Null, |raw| stored(&raw)))
+            .map(|value| value.map_or(Value::Null, |raw| stored(&raw)))
             .collect())
     }
 }

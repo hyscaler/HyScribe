@@ -2538,6 +2538,38 @@ async fn tags_with_their_arguments_answer_as_php() {
     replays((golden, cases), content, options).await;
 }
 
+/// The page lists, the archives of a post type and the avatars answer by
+/// their arguments as PHP does (`reference/theme-tags/golden.sh lists`).
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_and_avatars_follow_their_arguments_as_php_s() {
+    let golden = include_str!("../../../tests/golden/theme-tags-lists.tsv");
+    let cases = include_str!("../../../../../reference/theme-tags/lists.list");
+    let content = concat!(
+        include_str!("../../../../../reference/pages/authors.sql"),
+        include_str!("../../../../../reference/theme-tags/pages.sql")
+    );
+    // Recorded under a bare theme, whose supports these calls do not read.
+    let options = "template=hello-elementor&stylesheet=hello-elementor";
+    replays((golden, cases), content, options).await;
+}
+
+/// The tags the ports of themes and plugins call by name answer as PHP
+/// answered them (`reference/theme-tags/golden.sh ports`), a theme and,
+/// those an extension may call, an extension too; the template hierarchy
+/// filters are handed the names PHP hands them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ports_tags_answer_as_php() {
+    let golden = include_str!("../../../tests/golden/theme-tags-ports.tsv");
+    let cases = include_str!("../../../../../reference/theme-tags/ports.list");
+    let content = concat!(
+        include_str!("../../../../../reference/theme-tags/media.sql"),
+        include_str!("../../../../../reference/theme-tags/protected.sql"),
+        include_str!("../../../../../reference/theme-tags/ports.sql")
+    );
+    let options = "template=twentytwentyone&stylesheet=twentytwentyone";
+    replays((golden, cases), content, options).await;
+}
+
 /// `the_author_meta()` and `get_the_author_meta()` answer a theme as PHP
 /// answered it (`reference/theme-tags/golden.sh author`), through the
 /// filters of the field.
@@ -2561,9 +2593,10 @@ async fn replays((golden, cases): (&str, &str), content: &str, options: &str) {
     for case in cases.split("page\t").skip(1) {
         let (path, steps) = case.split_once('\n').unwrap();
         assert!(lines.next().unwrap().starts_with("page\t"));
-        let (request, _, _) = page_of(&site, path).await.unwrap();
+        let (request, candidates, _) = page_of(&site, path).await.unwrap();
         let (site, steps) = (site.clone(), steps.to_string());
-        let got = tokio::task::spawn_blocking(move || replayed(&site, &request, &steps));
+        let got =
+            tokio::task::spawn_blocking(move || replayed(&site, (request, candidates), &steps));
         for (name, ours) in got.await.unwrap() {
             let line = lines.next().unwrap();
             let (php, value) = line
@@ -2584,7 +2617,18 @@ async fn replays((golden, cases): (&str, &str), content: &str, options: &str) {
 }
 
 /// What the `steps` of a page of `more.list` record, by name.
-fn replayed(site: &Arc<Site>, request: &Request, steps: &str) -> Vec<(String, String)> {
+fn replayed(
+    site: &Arc<Site>,
+    (mut request, candidates): (Request, Vec<String>),
+    steps: &str,
+) -> Vec<(String, String)> {
+    // The cookie of the page, which its line sets first.
+    if let Some(password) = steps.strip_prefix("postpass\t") {
+        let password = password.split('\t').next().unwrap();
+        let hash = hyscribe_auth::postpass::hash_post_password(password.as_bytes());
+        request.postpass = Some(hash);
+    }
+    let request = &request;
     let theme = Theme::default();
     theme.classic();
     theme.begin((site, request), &hello_files(), (&untitled(), None));
@@ -2601,7 +2645,7 @@ fn replayed(site: &Arc<Site>, request: &Request, steps: &str) -> Vec<(String, St
         let given = fields
             .get(2)
             .map(|given| hyscribe_phpser::json_decode(given.as_bytes()).unwrap());
-        let name = fields[1].to_string();
+        let name = fields.get(1).copied().unwrap_or_default().to_string();
         let args = || match given.clone() {
             Some(Value::Array(args)) => args.into_iter().map(|(_, arg)| arg).collect(),
             other => panic!("{other:?}"),
@@ -2622,12 +2666,33 @@ fn replayed(site: &Arc<Site>, request: &Request, steps: &str) -> Vec<(String, St
                 watched.push(name);
                 continue;
             }
+            "postpass" => continue,
+            "hierarchy" => {
+                // Twenty Twenty-One's templates.
+                let files = [
+                    "404", "archive", "image", "index", "page", "search", "single",
+                ];
+                let has = |names: &[String]| names.iter().any(|n| files.contains(&n.as_str()));
+                let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+                    crate::template_hierarchy(request, candidates.clone(), false, has)
+                });
+                let hook = |(hook, files, _): (String, Value, Vec<Value>)| {
+                    let hook = Value::String(hook.into_bytes());
+                    Value::Array(vec![(Key::Int(0), hook), (Key::Int(1), files)])
+                };
+                let fired = fired.into_iter().map(hook).enumerate();
+                let fired = fired.map(|(at, fired)| (Key::Int(at as i64), fired));
+                got.push(("hierarchy".into(), json(&Value::Array(fired.collect()))));
+                continue;
+            }
             "scripts" => {
                 let printed = theme.print_scripts(true, &[]);
                 got.push(("scripts".into(), String::from_utf8(printed).unwrap()));
                 continue;
             }
             "print" => ThemeCall::Print(name.clone(), args()),
+            "echo" => ThemeCall::Print(name.clone(), args()),
+            "is" => ThemeCall::Conditional(name.clone(), args()),
             _ => ThemeCall::Get(name.clone(), args()),
         };
         let answers: Vec<(&str, Value)> = mods
@@ -2640,6 +2705,18 @@ fn replayed(site: &Arc<Site>, request: &Request, steps: &str) -> Vec<(String, St
         } else {
             hyscribe_testkit::hooks::recorded(&answers, || theme.answer(&call))
         };
+        // An extension's call answers the same.
+        let asked = match &call {
+            ThemeCall::Conditional(name, args) => {
+                ContextCall::Conditional(name.clone(), args.clone())
+            }
+            _ => ContextCall::Get(name.clone(), args()),
+        };
+        if name == "post_password_required" || name == "get_the_password_form" {
+            assert_eq!(theme.context(&asked, &|_| true), answer, "{name}");
+            let hidden = theme.context(&asked, &|_| false);
+            assert!(hidden.is_err(), "{name}");
+        }
         for (hook, value, args) in fired {
             if watched.contains(&hook) {
                 let values = std::iter::once(value).chain(args).enumerate();
@@ -4008,13 +4085,10 @@ async fn archive_and_category_tags_refuse_and_filter() {
         let get = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
         let unserved = Err(UNSERVED.to_string());
         let quiet = ("echo", Value::Bool(false));
-        assert_eq!(
-            get(
-                "wp_get_archives",
-                vec![array(&[("post_type", text("page")), quiet.clone()])]
-            ),
-            unserved
-        );
+        let of_pages = array(&[("post_type", text("page")), quiet.clone()]);
+        let pages = get("wp_get_archives", vec![of_pages]).unwrap();
+        let link = String::from_utf8(pages.to_php_string()).unwrap();
+        assert!(link.contains("&#038;post_type=page'>October 2026</a>"));
         assert_eq!(get("wp_get_archives", vec![Value::Int(1)]), unserved);
         for bad in [
             vec![("type", text("link"))],
@@ -4065,32 +4139,12 @@ async fn archive_and_category_tags_refuse_and_filter() {
         assert_eq!(link.2[2], text("html"));
         assert_eq!(link.2[5], Value::Bool(false));
         assert!(names.contains(&"get_categories_taxonomy"));
-        // An avatar by address, a default, another argument, a class list
-        // and attributes the avatar sets itself are not served.
+        // A comment or a user, and arguments in a string, are not taken.
         let at_user = |args: Vec<Value>| get("get_avatar", args);
-        assert_eq!(at_user(vec![text("a@b.c")]), unserved);
-        assert_eq!(at_user(vec![text("")]), unserved);
-        assert_eq!(at_user(vec![Value::Bool(true)]), unserved);
-        assert_eq!(
-            at_user(vec![Value::Int(1), Value::Null, text("blank")]),
-            unserved
-        );
-        assert_eq!(
-            at_user(vec![
-                Value::Int(1),
-                Value::Int(9),
-                text(""),
-                text(""),
-                Value::Int(1)
-            ]),
-            unserved
-        );
-        for bad in [
-            array(&[("rating", text("g"))]),
-            array(&[("extra_attr", text("LOADING='lazy'"))]),
-            array(&[("class", array(&[("0", text("a"))]))]),
-        ] {
-            let args = vec![Value::Int(1), Value::Null, text(""), text(""), bad];
+        let none = || text("");
+        assert_eq!(at_user(vec![array(&[("ID", Value::Int(1))])]), unserved);
+        for bad in [Value::Int(1), text("class=x")] {
+            let args = vec![Value::Int(1), Value::Int(9), none(), none(), bad];
             assert_eq!(at_user(args), unserved);
         }
         let plain = array(&[("size", Value::Int(1)), ("class", text("a"))]);
@@ -4625,6 +4679,7 @@ fn page_state(state: &str) -> String {
         "leading" => option("07502"),
         "padded" => option("7502 "),
         "other" => option("7503"),
+        "loop" => include_str!("../../../../../reference/plugins/templates-loop.sql").into(),
         "front" => format!(
             "{}; UPDATE wp_options SET option_value = 'page' WHERE option_name = 'show_on_front'; \
              UPDATE wp_options SET option_value = '7502' WHERE option_name = 'page_on_front'",
@@ -4644,7 +4699,8 @@ fn template_marks(page: &str) -> Vec<String> {
 /// template while the option holds exactly its ID, and the front page set
 /// to it does too, as `reference/plugins/templates-golden.sh` recorded PHP's
 /// page template for the option's value; an option holding anything else
-/// takes nothing.
+/// takes nothing. In the state `loop` the template prints the main query,
+/// its paging, a post's comments and their form, and a password form.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_s_template_takes_the_page_the_option_holds_as_php_does() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -4673,7 +4729,7 @@ async fn a_plugin_s_template_takes_the_page_the_option_holds_as_php_does() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 7);
+    assert_eq!(seen, 11);
 }
 
 /// A page's template is taken for the page the administrator approved and
@@ -6322,8 +6378,8 @@ async fn is_author_naming_an_author_is_refused() {
     );
 }
 
-/// The page list tags take an array or a query string and refuse what picks
-/// other pages; with `echo` off the printed tag has nothing to print.
+/// The page list tags take an array or a query string and refuse a page's
+/// meta; with `echo` off the printed tag has nothing to print.
 #[tokio::test(flavor = "multi_thread")]
 async fn page_list_tags_refuse_what_is_not_ported() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -6338,7 +6394,10 @@ async fn page_list_tags_refuse_what_is_not_ported() {
         (true, true),
         vec![
             raw("wp_list_pages", vec![Value::Int(3)]),
-            raw("wp_list_pages", vec![array(&[("child_of", Value::Int(3))])]),
+            raw(
+                "wp_list_pages",
+                vec![array(&[("meta_key", text("_secret"))])],
+            ),
             raw("wp_list_pages", vec![quiet.clone()]),
             raw("wp_page_menu", vec![Value::Bool(true)]),
             raw("wp_page_menu", vec![array(&[("walker", text("x"))])]),
@@ -7134,6 +7193,70 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
     assert_eq!(answers, expected);
 }
 
+/// The loop, the post tags and the comments of an extension's template: no
+/// page has none, a block template's loop stays its own, a post of a type
+/// the extension does not read is refused, and so are callbacks by number
+/// and forms of a call the host does not answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_template_s_loop_and_comments_are_bounded() {
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let (request, _, _) = page_of(&site, "/?p=1").await.unwrap();
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let post = |post_type: &str| post_type == "post";
+        let get = |name: &str, args: Vec<Value>| {
+            theme.context(&ContextCall::Get(name.into(), args), &post)
+        };
+        let is =
+            |name: &str| theme.context(&ContextCall::Conditional(name.into(), Vec::new()), &post);
+        assert_eq!(get("have_posts", Vec::new()), Err(NO_PAGE.into()));
+        theme.begin_blocks((&site, &request));
+        assert_eq!(get("have_posts", Vec::new()), Err(IN_BLOCKS.into()));
+        theme.rendered();
+        assert!(theme.finish().is_ok());
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        let unserved = || Err::<Value, String>(UNSERVED.into());
+        assert_eq!(get("have_posts", vec![Value::Int(1)]), unserved());
+        assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(true)));
+        assert!(get("the_post", Vec::new()).is_ok());
+        assert!(get("rewind_posts", Vec::new()).is_ok());
+        assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(true)));
+        assert!(get("the_post", Vec::new()).is_ok());
+        assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(false)));
+        assert!(get("rewind_posts", Vec::new()).is_ok());
+        assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(true)));
+        assert!(get("wp_reset_postdata", Vec::new()).is_ok());
+        assert_eq!(is("post_password_required"), Ok(Value::Bool(false)));
+        // A conditional is no value, and a value no conditional.
+        assert_eq!(get("post_password_required", Vec::new()), unserved());
+        assert_eq!(is("comment_form"), unserved());
+        assert_eq!(
+            get("get_the_password_form", vec![Value::Int(999)]),
+            unserved()
+        );
+        assert_eq!(
+            get("get_the_password_form", vec![Value::Int(2)]),
+            unserved()
+        );
+        assert_eq!(get("comments_template", vec![text("/a.php")]), unserved());
+        assert_eq!(get("comments_template", Vec::new()), Ok(Value::Bool(true)));
+        for own in ["callback", "end-callback", "walker"] {
+            let args = vec![array(&[(own, Value::Int(1))])];
+            assert_eq!(get("wp_list_comments", args), unserved(), "{own}");
+        }
+        let Ok(Value::String(list)) = get("wp_list_comments", Vec::new()) else {
+            panic!("no list");
+        };
+        assert!(String::from_utf8(list).unwrap().contains("comment-1"));
+        let none = |_: &str| false;
+        let form = ContextCall::Get("comment_form".into(), Vec::new());
+        assert_eq!(theme.context(&form, &none), unserved());
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+    })
+    .await
+    .unwrap();
+}
+
 /// The request's own page, before a page renders: its main query answers
 /// the conditionals and values, a rendering's global post and loop answer
 /// `in_the_loop()` and `get_the_ID()` over it and over a block template,
@@ -7892,7 +8015,7 @@ async fn editor_styles_are_the_theme_s_files_as_php_gives_them() {
         .await
         .unwrap();
     }
-    assert_eq!(cases, 8);
+    assert_eq!(cases, 10);
     assert!(Theme::default().editor_styles("%site%").is_empty());
 }
 

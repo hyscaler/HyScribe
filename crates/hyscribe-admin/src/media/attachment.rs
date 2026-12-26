@@ -20,7 +20,7 @@ use hyscribe_render::template::replace;
 use hyscribe_render::user_avatar;
 
 use super::image::{attachment_image, attachment_url, image_src, metadata};
-use super::{MEDIA_SCRIPTS, MEDIA_STYLES, MediaSite, enqueue_media, size_format};
+use super::{MEDIA_SCRIPTS, MEDIA_STYLES, MediaSite, enqueue_media, shortcode_keys, size_format};
 use crate::admin_bar::{BarSite, BarView, Browser};
 use crate::assets::cookie_path;
 use crate::comments::{CommentsSite, comment_reply, editor_css, editor_footer};
@@ -28,7 +28,7 @@ use crate::dashboard::{Widget, listed, postbox, postbox_labels, sorted};
 use crate::list_table::{fill, wp_referer_field};
 use crate::menu::Screen;
 use crate::page::query_strings;
-use crate::page::{HelpTab, Page, Request, admin_page, wp_admin_notice};
+use crate::page::{HelpTab, Page, Request, admin_page, json, object, wp_admin_notice};
 use crate::posts::{Answer, lock_holder, preview_link};
 use crate::profile::{ProfileSite, wp_get_referer};
 use crate::text;
@@ -44,7 +44,13 @@ const HELP: [HelpTab; 1] = [HelpTab {
 const SIDEBAR: &str = "<p><strong>For more information:</strong></p><p><a href=\"https://wordpress.org/documentation/article/edit-media/\">Documentation on Edit Media</a></p><p><a href=\"https://wordpress.org/support/forums/\">Support forums</a></p>";
 
 /// `wp_just_in_time_script_localization()`'s data of the word counter.
-const WORD_COUNT: &str = "var wordCountL10n = {\"type\":\"words\",\"shortcodes\":[\"wp_caption\",\"caption\",\"gallery\",\"playlist\",\"audio\",\"video\",\"embed\"]};";
+pub(super) fn word_count() -> String {
+    let data = object(vec![
+        ("type", crate::page::text("words")),
+        ("shortcodes", shortcode_keys()),
+    ]);
+    format!("var wordCountL10n = {};", json(&data))
+}
 
 const ALT: &str = "\t\t\t<p class=\"attachment-alt-text\">\n\t\t\t<label for=\"attachment_alt\"><strong>Alternative Text</strong></label><br />\n\t\t\t<textarea class=\"widefat\" name=\"_wp_attachment_image_alt\" id=\"attachment_alt\" aria-describedby=\"alt-text-description\">%alt%</textarea>\n\t\t</p>\n\t\t<p class=\"attachment-alt-text-description\" id=\"alt-text-description\">\n\t\t<a href=\"https://www.w3.org/WAI/tutorials/images/decision-tree/\" target=\"_blank\">Learn how to describe the purpose of the image<span class=\"screen-reader-text\"> (opens in a new tab)</span><span aria-hidden=\"true\" class=\"dashicons dashicons-external\"></span></a>. Leave empty if the image is purely decorative.\t\t</p>\n\t\n";
 
@@ -1306,7 +1312,7 @@ impl Form<'_> {
             scripts.push("jquery-touch-punch");
         }
         let mut styles = vec!["imgareaselect"];
-        let mut script_data = vec![("word-count", WORD_COUNT.to_string())];
+        let mut script_data = vec![("word-count", word_count())];
         // The media library's scripts end with the image editor's.
         match library {
             Some(data) => {

@@ -121,6 +121,85 @@ pub(crate) fn lower_within(value: &Value, room: usize) -> Result<(Crossing<'_>, 
     Ok((crossed, left))
 }
 
+/// `value` with its texts as the database stores them, without the bytes
+/// that are not UTF-8; none when it has no such byte. In a key each is
+/// U+FFFD, so that no key becomes another's.
+pub(crate) fn stored(value: &Value) -> Option<Value> {
+    match value {
+        Value::String(text) => {
+            std::str::from_utf8(text).err()?;
+            let valid = text.utf8_chunks().map(|chunk| chunk.valid());
+            Some(Value::String(valid.collect::<String>().into_bytes()))
+        }
+        Value::Array(entries) => stored_entries(entries).map(Value::Array),
+        Value::Object { class, properties } => Some(Value::Object {
+            class: class.clone(),
+            properties: stored_entries(properties)?,
+        }),
+        _ => None,
+    }
+}
+
+fn stored_entries(entries: &[(Key, Value)]) -> Option<Vec<(Key, Value)>> {
+    let named = |key: &Key| match key {
+        Key::String(name) => {
+            std::str::from_utf8(name).err()?;
+            Some(Key::String(String::from_utf8_lossy(name).as_bytes().into()))
+        }
+        Key::Int(_) => None,
+    };
+    let clean: Vec<_> = entries
+        .iter()
+        .map(|(key, item)| (named(key), stored(item)))
+        .collect();
+    let changed = |(key, item): &(Option<Key>, Option<Value>)| key.is_some() || item.is_some();
+    clean.iter().any(changed).then(|| {
+        let pairs = entries.iter().zip(clean);
+        pairs
+            .map(|((key, item), (name, text))| {
+                (
+                    name.unwrap_or_else(|| key.clone()),
+                    text.unwrap_or_else(|| item.clone()),
+                )
+            })
+            .collect()
+    })
+}
+
+/// Every value of `values` as [`stored`] has it; none when all are whole.
+pub(crate) fn stored_all(values: &[Value]) -> Option<Vec<Value>> {
+    let clean: Vec<Option<Value>> = values.iter().map(stored).collect();
+    clean.iter().any(Option::is_some).then(|| {
+        let pairs = values.iter().zip(clean);
+        pairs
+            .map(|(value, clean)| clean.unwrap_or_else(|| value.clone()))
+            .collect()
+    })
+}
+
+/// `answer` with what a callback handed `told`, [`stored`] of `given`, left
+/// as it was put back as it was given: a byte the host took out joins no
+/// text that was checked with it.
+pub(crate) fn restored(given: &Value, told: &Value, answer: Value) -> Value {
+    if answer == *told {
+        return given.clone();
+    }
+    let (Some(before), Some(handed)) = (given.as_array(), told.as_array()) else {
+        return answer;
+    };
+    let Value::Array(entries) = answer else {
+        return answer;
+    };
+    let restore = |(key, item): (Key, Value)| {
+        let mut pairs = before.iter().zip(handed);
+        match pairs.find(|(_, (name, _))| *name == key) {
+            Some(((key, given), (_, told))) => (key.clone(), restored(given, told, item)),
+            None => (key, item),
+        }
+    };
+    Value::Array(entries.into_iter().map(restore).collect())
+}
+
 /// What the lists, objects and items of `value` weigh, and the length of
 /// its text.
 fn parts(value: &Value) -> (usize, usize) {

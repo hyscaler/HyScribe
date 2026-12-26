@@ -4568,6 +4568,7 @@ fn the_custom_fields_of_an_editable_post_are_read() {
     let grants = crate::Grants {
         other_posts: strings(["post"]),
         post_writes: strings(["rest"]),
+        meta: strings(["named"]),
         ..crate::Grants::default()
     };
     let test_site = crate::tests::TestSite::new();
@@ -4596,6 +4597,15 @@ fn the_custom_fields_of_an_editable_post_are_read() {
         others::editable(state, 99),
         Err(SdkError::Failed(_))
     ));
+    // A key the manifest names asks nothing about the person.
+    let checks = || {
+        let notes = test_site.logged();
+        notes.iter().filter(|note| *note == "may edit").count()
+    };
+    let before = checks();
+    let named = get_meta(state, (ObjectKind::Post, 1, "named".into()));
+    assert_eq!((named, checks()), (Ok(Vec::new()), before));
+    assert_eq!((read(), checks()), (Ok(Vec::new()), before + 1));
     test_site.set_user(0);
     assert!(!shown(ObjectKind::Post, 1, "color"));
     assert!(matches!(read(), Err(SdkError::Denied(_))));
@@ -4843,7 +4853,8 @@ fn a_post_of_another_type_is_changed_for_the_person() {
     assert_eq!(update(title), Ok(0));
     assert_eq!(update(r#"{"ID":1,"post_type":"page"}"#), Ok(0));
     assert_eq!(remove_post(state, 1, Removal::Trash), Ok(false));
-    assert!(test_site.logged().is_empty());
+    // The person's right was asked, and nothing was written.
+    assert!(test_site.logged().iter().all(|line| line == "may edit"));
     test_site.set_caps(&["edit_post"]);
     assert_eq!(update(title), Ok(70));
     let note = test_site.logged().pop().unwrap();

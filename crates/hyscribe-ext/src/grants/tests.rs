@@ -2784,6 +2784,7 @@ fn other_posts_are_named_one_by_one() {
             .unwrap_err()
             .contains("a post type of its own")
     );
+    grants.change_posts.clear();
     grants.other_posts = (0..16).map(|n| format!("type{n}")).collect();
     assert_eq!(grants.check(), Ok(()));
     grants.other_posts = (0..17).map(|n| format!("type{n}")).collect();

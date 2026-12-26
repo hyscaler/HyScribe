@@ -1,0 +1,14 @@
+	<# var elementId; #>
+			<ul class="menu-location-settings">
+				<li class="customize-control assigned-menu-locations-title">
+					<span class="customize-control-title">{{ wp.customize.Menus.data.l10n.locationsTitle }}</span>
+					<# if ( data.isCreating ) { #>
+						<p>
+							Where do you want this menu to appear?							(If you plan to use a menu <a href="https://wordpress.org/documentation/article/manage-wordpress-widgets/"  class="external-link" target="_blank">widget<span class="screen-reader-text"> (opens in a new tab)</span></a>, skip this step.)						</p>
+					<# } else { #>
+						<p>Here&#8217;s where this menu appears. If you would like to change that, pick another location.</p>
+					<# } #>
+				</li>
+
+%locations%							</ul>
+					

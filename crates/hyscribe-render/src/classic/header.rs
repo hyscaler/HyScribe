@@ -360,20 +360,31 @@ impl Classic {
         Ok(apply_filters("header_video_settings", settings, &[]))
     }
 
-    /// `the_custom_header_markup()`: the image, or an empty element for a
-    /// video alone, whose script and settings the page's footer prints.
-    fn custom_header_markup(&mut self, scope: &Scope<'_>) -> Result<Vec<u8>, Unserved> {
-        let video = !self.header_video_url(scope)?.is_empty() && self.header_video_active(scope)?;
-        if !video && self.header_image(scope)?.is_empty() {
+    /// `get_custom_header_markup()`: the header in its container, which the
+    /// Customizer's preview keeps with nothing in it.
+    fn header_markup(&self, scope: &Scope<'_>) -> Result<Vec<u8>, Unserved> {
+        let custom = !self.header_image(scope)?.is_empty()
+            || !self.header_video_url(scope)?.is_empty() && self.header_video_active(scope)?;
+        if !custom && !scope.site.customize_preview() {
             return Ok(Vec::new());
         }
         let tag = self.header_image_tag(scope)?;
+        let open = b"<div id=\"wp-custom-header\" class=\"wp-custom-header\">";
+        Ok([&open[..], &tag, b"</div>"].concat())
+    }
+
+    /// `the_custom_header_markup()`: the header, and the settings of a video
+    /// the page may show, which a preview always may, for the footer's script.
+    fn custom_header_markup(&mut self, scope: &Scope<'_>) -> Result<Vec<u8>, Unserved> {
+        let markup = self.header_markup(scope)?;
+        let video = !markup.is_empty()
+            && self.header_video_active(scope)?
+            && (scope.site.customize_preview() || !self.header_video_url(scope)?.is_empty());
         if video {
             let settings = self.header_video_settings(scope)?;
             self.header_videos.push(settings);
         }
-        let open = b"<div id=\"wp-custom-header\" class=\"wp-custom-header\">";
-        Ok([&open[..], &tag, b"</div>"].concat())
+        Ok(markup)
     }
 
     /// `is_header_video_active()`.
@@ -429,8 +440,9 @@ impl Classic {
                 })
             }
             ("get_header_image_tag", []) => self.header_image_tag(scope).map(Value::String),
-            ("get_header_video_settings", []) => self.header_video_settings(scope),
             ("get_header_video_url", []) => self.header_video_url(scope),
+            ("get_header_video_settings", []) => self.header_video_settings(scope),
+            ("get_custom_header_markup", []) => self.header_markup(scope).map(Value::String),
             ("has_header_video", []) => self
                 .header_video_url(scope)
                 .map(|url| Value::Bool(!url.is_empty())),

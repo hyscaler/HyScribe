@@ -91,6 +91,9 @@ impl ActionSite for Unfiltered {
 }
 
 impl Acting for Unfiltered {
+    fn adopted_changeset(&self) -> Option<String> {
+        unreachable!()
+    }
     fn thumbnail(&self, _: &str, _: i64) -> Option<u64> {
         unreachable!()
     }
@@ -104,6 +107,9 @@ impl Acting for Unfiltered {
         unreachable!()
     }
     fn widget_form(&self, _: &str, _: Option<(&str, &Value)>, _: &[u8]) -> Option<String> {
+        unreachable!()
+    }
+    fn customizer_form(&self, _: &str, _: (&str, &Value), _: &[u8]) -> Option<String> {
         unreachable!()
     }
     fn theme_name(&self) -> String {

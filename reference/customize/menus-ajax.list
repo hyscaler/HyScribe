@@ -1,0 +1,61 @@
+# name	role	state	nonce	action	body
+# Each case is a POST to admin-ajax.php with wp_customize=on over reference/customize/menus.sql. The state front makes page 2 the front page and page 9301 the posts page. %preview% is the preview's nonce.
+load-pages	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=page&item_types[0][page]=0&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+load-pages-plain	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=page&item_types[0][page]=0
+load-pages-next	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=page&item_types[0][page]=1
+load-pages-past	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=page&item_types[0][page]=9
+load-pages-front	administrator	front	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=page&item_types[0][page]=0
+load-front-previewed	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=page&item_types[0][page]=0&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401&nonce=%preview%&customized={"show_on_front":"page","page_on_front":"2","page_for_posts":"9301"}
+load-posts	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=post&item_types[0][page]=0&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+load-created-posted	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=post&item_types[0][page]=0&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401&nonce=%preview%&customized={"nav_menus_created_posts":[9402]}
+load-created-unsigned	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=post&item_types[0][page]=0&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401&nonce=x&customized={"nav_menus_created_posts":[]}
+load-several	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=post&item_types[0][page]=0&item_types[1][type]=taxonomy&item_types[1][object]=category&item_types[1][page]=0&item_types[2][type]=taxonomy&item_types[2][object]=post_tag&item_types[2][page]=0&item_types[3][type]=taxonomy&item_types[3][object]=post_format&item_types[3][page]=0
+load-terms-next	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=taxonomy&item_types[0][object]=category&item_types[0][page]=1
+load-old	administrator	-	valid	load-available-menu-items-customizer	type=post_type&object=page&page=1
+load-old-first	administrator	-	valid	load-available-menu-items-customizer	type=taxonomy&object=category
+load-no-types	administrator	-	valid	load-available-menu-items-customizer	page=1
+load-types-text	administrator	-	valid	load-available-menu-items-customizer	item_types=x
+load-types-empty	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=&item_types[0][object]=page
+load-no-object	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type
+load-unknown-type	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=nope&item_types[0][page]=0
+load-unknown-taxonomy	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=taxonomy&item_types[0][object]=nope&item_types[0][page]=0
+load-unknown-kind	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=other&item_types[0][object]=page&item_types[0][page]=0
+load-kind-cased	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=Post_Type&item_types[0][object]=Page&item_types[0][page]=0
+load-attachment	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=attachment&item_types[0][page]=0
+load-revision	administrator	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=revision&item_types[0][page]=0
+load-no-nonce	administrator	-	none	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=page&item_types[0][page]=0
+load-wrong-nonce	administrator	-	wrong	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=page&item_types[0][page]=0
+load-editor	editor	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=page&item_types[0][page]=0&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+load-subscriber	subscriber	-	valid	load-available-menu-items-customizer	item_types[0][type]=post_type&item_types[0][object]=page&item_types[0][page]=0
+search	administrator	-	valid	search-available-menu-items-customizer	search=listed&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+search-plain	administrator	-	valid	search-available-menu-items-customizer	search=listed&page=0
+search-next	administrator	-	valid	search-available-menu-items-customizer	search=listed&page=2&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+search-home	administrator	-	valid	search-available-menu-items-customizer	search=hom
+search-home-front	administrator	front	valid	search-available-menu-items-customizer	search=hom
+search-words	administrator	-	valid	search-available-menu-items-customizer	search=page listed
+search-markup	administrator	-	valid	search-available-menu-items-customizer	search=<b>Tom</b>
+search-title	administrator	-	valid	search-available-menu-items-customizer	search=sample page
+search-tag	administrator	-	valid	search-available-menu-items-customizer	search=tag
+search-menu	administrator	-	valid	search-available-menu-items-customizer	search=main
+search-theme	administrator	-	valid	search-available-menu-items-customizer	search=twenty
+search-order	administrator	-	valid	search-available-menu-items-customizer	search=i&page=1
+search-none	administrator	-	valid	search-available-menu-items-customizer	search=zzzz
+search-empty	administrator	-	valid	search-available-menu-items-customizer	search=
+search-zero	administrator	-	valid	search-available-menu-items-customizer	search=0
+search-missing	administrator	-	valid	search-available-menu-items-customizer	page=1
+search-no-nonce	administrator	-	none	search-available-menu-items-customizer	search=listed
+search-wrong-nonce	administrator	-	wrong	search-available-menu-items-customizer	search=listed
+search-editor	editor	-	valid	search-available-menu-items-customizer	search=listed&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-page	administrator	-	valid	customize-nav-menus-insert-auto-draft	params[post_type]=page&params[post_title]=New &amp; <i>page</i>&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-post	administrator	-	valid	customize-nav-menus-insert-auto-draft	params[post_type]=post&params[post_title]=  Post  &customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-no-title	administrator	-	valid	customize-nav-menus-insert-auto-draft	params[post_type]=page&params[post_title]=  &customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-no-title-given	administrator	-	valid	customize-nav-menus-insert-auto-draft	params[post_type]=page&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-no-type	administrator	-	valid	customize-nav-menus-insert-auto-draft	params[post_title]=x&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-unknown-type	administrator	-	valid	customize-nav-menus-insert-auto-draft	params[post_type]=nope&params[post_title]=x&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-no-params	administrator	-	valid	customize-nav-menus-insert-auto-draft	x=1&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-params-text	administrator	-	valid	customize-nav-menus-insert-auto-draft	params=x&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-illegal	administrator	-	valid	customize-nav-menus-insert-auto-draft	params[post_type]=page&params[post_title]=x&params[post_status]=publish&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-no-nonce	administrator	-	none	customize-nav-menus-insert-auto-draft	params[post_type]=page&params[post_title]=x&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-wrong-nonce	administrator	-	wrong	customize-nav-menus-insert-auto-draft	params[post_type]=page&params[post_title]=x&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-editor	editor	-	valid	customize-nav-menus-insert-auto-draft	params[post_type]=page&params[post_title]=x&customize_changeset_uuid=c0ffee00-0000-4000-8000-000000000401
+insert-bad-uuid	administrator	-	valid	customize-nav-menus-insert-auto-draft	params[post_type]=page&params[post_title]=x&customize_changeset_uuid=nope

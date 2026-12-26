@@ -291,7 +291,7 @@ impl Classic {
                 _ => return Err(Unserved),
             },
             "is_active_sidebar" => match args {
-                [index] => sidebars::is_active_sidebar(site, index),
+                [index] => sidebars::is_active_sidebar((site, scope.sidebars), index),
                 _ => return Err(Unserved),
             },
             _ => return self.is_post(scope, name, args),
@@ -353,7 +353,7 @@ impl Classic {
         match name {
             // With `echo` false, whatever the arguments say.
             "wp_nav_menu" => {
-                let args = NavMenuArgs::parse(args.first().unwrap_or(&Value::Null));
+                let args = NavMenuArgs::parse(site, args.first().unwrap_or(&Value::Null));
                 match wp_nav_menu(site, request, &args, &mut self.printed) {
                     NavMenu::Printed(markup) => Ok(Value::String(markup)),
                     NavMenu::False => Ok(Value::Bool(false)),

@@ -80,7 +80,7 @@ fn user_can_richedit(rich_editing: Option<Vec<u8>>, browser: &Browser) -> bool {
 }
 
 /// `user_can_richedit()` for the user of `site`.
-pub(crate) fn rich_editing(site: &dyn PostsSite, browser: &Browser) -> bool {
+pub fn rich_editing(site: &dyn PostsSite, browser: &Browser) -> bool {
     let rich = user_can_richedit(site.user_option("rich_editing"), browser);
     apply_filters_truthy("user_can_richedit", rich, &[])
 }

@@ -2,13 +2,13 @@
 
 //! The classic Widgets screen's saves: its forms without JavaScript
 //! (`widgets-form.php`) and the Ajax actions `save-widget`, `widgets-order`
-//! and `delete-inactive-widgets`.
+//! and `delete-inactive-widgets`, and the Customizer's `update-widget`.
 
 use hyscribe_admin::actions::Asked;
 use hyscribe_admin::posts::Answer;
 use hyscribe_db::Write;
 use hyscribe_model::hooks;
-use hyscribe_phpser::{Key, Maybe, Value, addslashes, maybe_unserialize};
+use hyscribe_phpser::{Key, Maybe, Value, addslashes, json_decode, json_encode, maybe_unserialize};
 use hyscribe_render::{IMAGE_SIZES, core_widgets};
 use hyscribe_rest::{Updating, update_widget, widget_feed_url};
 use hyscribe_write::Error;
@@ -19,7 +19,10 @@ use hyscribe_write::widgets::{
     save_instance, set_sidebars_widgets, stored_sidebars, without,
 };
 
+use super::super::object;
 use super::{Acting, Ajax, Saving, Stop, read, text};
+use crate::customize::settings::{Reads as _, Sanitized};
+use crate::customize::widgets::{Widget, js_instance};
 
 /// Keyed entries of an array, in order.
 type Entries = Vec<(Key, Value)>;
@@ -128,15 +131,28 @@ fn feed(site: &dyn Acting, number: &Key, fields: &Value) -> Option<Result<Vec<u8
 }
 
 /// `WP_Widget::update_callback()` of the class `base` with the instance
-/// `sent`: made by its `update()`, then `widget_update_callback`, whose
-/// `false` keeps the old one.
+/// `sent`.
 async fn update(
+    write: &mut Write<'_>,
+    site: &dyn Acting,
+    base: &str,
+    sent: (Key, Value),
+    feed: Option<Result<Vec<u8>, Vec<u8>>>,
+) -> Result<(), Error> {
+    let kept = made(write, site, base, sent, feed).await?;
+    save_instance(write, base, kept).await
+}
+
+/// The instance `update_callback()` of the class `base` stores for `sent`:
+/// made by its `update()`, then `widget_update_callback`, whose `false`
+/// keeps the old one.
+async fn made(
     write: &mut Write<'_>,
     site: &dyn Acting,
     base: &str,
     (number, new): (Key, Value),
     feed: Option<Result<Vec<u8>, Vec<u8>>>,
-) -> Result<(), Error> {
+) -> Result<Option<(Key, Value)>, Error> {
     let settings = get_settings(write, base).await?;
     let old = settings.into_iter().find(|(known, _)| *known == number);
     let old = match old.map(|(_, old)| old) {
@@ -172,8 +188,7 @@ async fn update(
         let args = vec![new, Value::Array(old), class];
         instance = apply_filters(write, hook, instance, args);
     }
-    let kept = (instance != Value::Bool(false)).then_some((number, instance));
-    save_instance(write, base, kept).await
+    Ok((instance != Value::Bool(false)).then_some((number, instance)))
 }
 
 /// `do_action( 'delete_widget', $widget_id, $sidebar_id, $id_base )`.
@@ -374,6 +389,100 @@ pub(super) fn save<'a>(
     })
 }
 
+/// `WP_Customize_Widgets::wp_ajax_update_widget()`: the instance a widget's
+/// form in the Customizer makes, signed, and its form, with nothing stored.
+pub(super) fn customize<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    site: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let error = |code: &str| format!("{{\"success\":false,\"data\":\"{code}\"}}");
+        let nonce = asked.request("nonce").and_then(Value::as_bytes);
+        let nonce = nonce.unwrap_or_default();
+        let may = read(|| {
+            site.verify_nonce(nonce, "update-widget")
+                && site.current_user_can("edit_theme_options", &[])
+        });
+        if !may {
+            return Ok(Ajax::Text("-1".into()));
+        }
+        let ctx = super::dashboard::context(asked.user, "", "", site.constants());
+        let reading = super::customize::Reading(site, &ctx);
+        if !reading.classic_theme() {
+            return Err(Error::Unported("a widget of a block theme").into());
+        }
+        if !filled(asked, "widget-id") {
+            return Ok(Ajax::Json(error("missing_widget-id")));
+        }
+        loaded(write);
+        let widget = text(&field(asked, "widget-id"));
+        let id = widget.rsplit_once('-').and_then(|(base, number)| {
+            let number = Key::from_php_string(number.as_bytes().to_vec());
+            matches!(number, Key::Int(0..)).then_some((base, number))
+        });
+        let (base, number) = id.ok_or(Error::Unported("a widget without a number"))?;
+        if core_widgets().all(|class| class != base) {
+            open_form(write, base).await?;
+        }
+        let mut fields = asked.post(&format!("widget-{base}")).cloned();
+        if matches!(&fields, Some(Value::Array(fields)) if is_template(fields)) {
+            return Ok(Ajax::Json(error("template_widget_not_updatable")));
+        }
+        if filled(asked, "sanitized_widget_setting") {
+            let sent = field(asked, "sanitized_widget_setting");
+            let sent = json_decode(&sent).unwrap_or(Value::Null);
+            let setting = Widget::Instance(base.to_string());
+            let Sanitized::Value(instance) = read(|| setting.sanitize(&reading, &sent)) else {
+                return Ok(Ajax::Json(error("widget_setting_unsanitized")));
+            };
+            fields = Some(Value::Array(vec![(number.clone(), instance)]));
+        }
+        if filled(asked, "delete_widget") {
+            return Err(Error::Unported("a widget deleted from its form").into());
+        }
+        // The class makes no instance without fields or its `id_base`.
+        let named = field(asked, "id_base") == base.as_bytes();
+        let updates = named || matches!(fields, Some(Value::Array(_)));
+        let sent = sent(asked, fields.as_ref()).filter(|_| updates);
+        let feed = match &sent {
+            Some((number, fields)) if base == "rss" => read(|| feed(site, number, fields)),
+            _ => None,
+        };
+        let made = match sent {
+            Some(sent) => made(write, site, base, sent, feed).await?,
+            None => None,
+        };
+        let stored = get_settings(write, base).await?;
+        let instance = made
+            .into_iter()
+            .chain(stored)
+            .find(|(known, _)| *known == number)
+            .map(|(_, instance)| instance)
+            .ok_or(Error::Unported("a widget that is not registered"))?;
+        let number = text(&number.to_php_string());
+        let form = read(|| site.customizer_form(base, (&number, &instance), asked.agent));
+        let form = form.ok_or(Error::Unported("a widget form"))?;
+        let data = object(vec![
+            ("form", Value::String(form.into_bytes())),
+            (
+                "instance",
+                read(|| {
+                    let made = if updates {
+                        instance.clone()
+                    } else {
+                        Value::Null
+                    };
+                    js_instance(&reading, base, made)
+                }),
+            ),
+        ]);
+        let answer = object(vec![("success", Value::Bool(true)), ("data", data)]);
+        let answer = json_encode(&answer).unwrap_or_default();
+        Ok(Ajax::Json(text(&answer)))
+    })
+}
+
 /// `wp_ajax_widgets_order()`: every sidebar's widgets, as dragged.
 pub(super) fn order<'a>(
     write: &'a mut Write<'_>,
@@ -428,4 +537,4 @@ pub(super) fn delete_inactive<'a>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

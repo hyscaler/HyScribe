@@ -61,12 +61,12 @@ fn what_an_update_stores_is_laid() {
         "page_on_front",
         "header_textcolor",
         "header_image",
+        "header_image_data",
         "background_image",
     ] {
         assert!(previewable(core(id)), "{id}");
     }
     assert!(!previewable(core("active_theme")));
-    assert!(!previewable(core("header_image_data")));
     assert!(previewable(settings::core("custom_css[t]", "t").unwrap()));
 }
 
@@ -81,13 +81,23 @@ fn a_previewed_option_is_held_as_it_is_stored() {
     assert_eq!(kept(&Value::Int(3)), b"3");
 }
 
-/// What a visitor's preview of `site` reads.
-fn front(site: &Site) -> Front<'_> {
+/// The user `id` of `site`.
+fn viewer(site: &Site, id: u64) -> Viewer {
+    tokio::task::block_in_place(|| {
+        let reads = LoginReads::new(site, Handle::current(), now());
+        Viewer::read(&reads, id, Vec::new())
+    })
+}
+
+/// What `viewer`'s preview of `site` reads.
+fn front<'a>(site: &'a Arc<Site>, viewer: &'a Viewer) -> Front<'a> {
     Front {
         site,
-        running: None,
+        running: site.running.as_ref(),
+        handle: Handle::current(),
+        viewer,
         ctx: Context {
-            user: 0,
+            user: viewer.seen.user,
             can_publish: false,
             home: Vec::new(),
             upload_host: Vec::new(),
@@ -96,6 +106,7 @@ fn front(site: &Site) -> Front<'_> {
             now: 0,
             is_admin: false,
         },
+        salt: None,
     }
 }
 
@@ -104,7 +115,8 @@ fn front(site: &Site) -> Front<'_> {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_settings_read_the_site() {
     let site = crate::tests::oracle_site().await;
-    let front = front(&site);
+    let visitor = viewer(&site, 0);
+    let front = front(&site, &visitor);
     use settings::Reads as _;
     assert_eq!(front.option("active_plugins"), Value::Array(Vec::new()));
     assert_eq!(front.option("show_on_front"), text("posts"));
@@ -116,7 +128,8 @@ async fn the_settings_read_the_site() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_previewed_item_is_its_user_s_post() {
     let site = crate::tests::oracle_site().await;
-    let front = front(&site);
+    let visitor = viewer(&site, 0);
+    let front = front(&site, &visitor);
     let chain = chain::Site {
         reads: &front,
         running: None,
@@ -154,7 +167,8 @@ fn noindex_joins_the_robots_meta_or_adds_one() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_without_a_preview_is_not_dressed() {
     let site = crate::tests::oracle_site().await;
-    assert_eq!(super::dress(&site, "<html></html>".into()), "<html></html>");
+    let dressed = super::dress(&site, &viewer(&site, 1), "<html></html>".into());
+    assert_eq!(dressed.unwrap(), "<html></html>");
 }
 
 /// A request of the site with the test theme active, before its
@@ -167,13 +181,9 @@ async fn themed(sql: &str, dir: &std::path::Path) -> (Arc<Site>, Arc<Viewer>) {
     let (site, _) = with_test_theme(&db, dir).await;
     let mut site = Arc::try_unwrap(site).ok().unwrap();
     site.running = Some(crate::extensions::request(&site, false).unwrap());
-    let (site, handle) = (Arc::new(site), Handle::current());
-    let reading = site.clone();
-    let viewer = tokio::task::spawn_blocking(move || {
-        let reads = LoginReads::new(&reading, handle, now());
-        Arc::new(Viewer::read(&reads, 1, Vec::new()))
-    });
-    (site, viewer.await.unwrap())
+    let site = Arc::new(site);
+    let viewer = Arc::new(viewer(&site, 1));
+    (site, viewer)
 }
 
 /// The keys between a setting's brackets reach into the option it is stored
@@ -215,9 +225,11 @@ async fn a_setting_reaches_into_its_option() {
     let laid = |values: Vec<(String, Value)>| {
         let (site, viewer, handle) = (site.clone(), viewer.clone(), Handle::current());
         tokio::task::spawn_blocking(move || {
-            let (prepared, _) = settings(&site, &viewer, handle, ("hyscribe-theme", values));
+            let front = front(&site, &viewer);
+            let own = ("hyscribe-theme", values);
+            let (prepared, _) = settings((&site, &front), &viewer, handle, own);
             let mut chrome = Chrome::default();
-            let laid = lay(&site, "hyscribe-theme", &prepared, &mut chrome);
+            let laid = lay((&site, &front), "hyscribe-theme", &prepared, &mut chrome);
             (laid, chrome)
         })
     };
@@ -234,39 +246,198 @@ async fn a_setting_reaches_into_its_option() {
         changed.options.get("ext_note").map(Vec::as_slice),
         Some(&br#"a:1:{s:1:"a";a:2:{s:1:"b";s:3:"new";s:1:"c";s:4:"kept";}}"#[..])
     );
-    assert_eq!(changed.options.len(), 1);
+    // Core's own setting of the posts made for menus is previewed as its
+    // default, and of the theme's only the one stored in its option.
+    let names = |laid: &Laid| {
+        let mut names: Vec<String> = laid.options.keys().cloned().collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&changed), ["ext_note", CREATED]);
     assert_eq!(shown(&changed, "ext_note[a][b]"), Some(text("new")));
     assert_eq!(shown(&changed, "ext_note[a][c]"), Some(text("kept")));
     assert_eq!(shown(&changed, "own"), Some(text("d")));
-    let named = chrome.panels.iter().filter(|(id, _)| id == "nav_menus");
+    let named = chrome
+        .told
+        .panels
+        .iter()
+        .filter(|(id, _)| id == "nav_menus");
     assert_eq!(named.count(), 1);
     // Nothing posted: what is stored is shown, and nothing is laid.
     let (kept, _) = laid(Vec::new()).await.unwrap();
-    assert!(kept.options.is_empty());
+    assert_eq!(names(&kept), [CREATED]);
     assert_eq!(shown(&kept, "ext_note[a][b]"), Some(text("old")));
 }
 
-/// Core's settings read a serialized option as the array it holds, and a
-/// preview looks at no attachment.
+/// A post that is no attachment is none to the settings.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_settings_read_the_site_s_options() {
-    use settings::Reads;
+async fn a_post_is_no_attachment() {
+    use settings::Reads as _;
     let site = crate::tests::oracle_site().await;
-    let front = Front {
-        site: &site,
-        running: None,
-        ctx: Context {
-            user: 1,
-            can_publish: false,
-            home: site.home.clone().into(),
-            upload_host: Vec::new(),
-            unfiltered_html: false,
-            constants: site.constants,
-            now: 0,
-            is_admin: false,
-        },
+    let visitor = viewer(&site, 0);
+    let front = front(&site, &visitor);
+    let none = tokio::task::block_in_place(|| front.attachment(1).is_none());
+    assert!(none);
+}
+
+/// Partials are asked for by a form that says so, never by a query.
+#[test]
+fn partials_are_asked_for_by_a_form() {
+    let query = HashMap::from([("customize_changeset_uuid".to_string(), "u".to_string())]);
+    let uri = "/".parse().unwrap();
+    let asked = |said: &str, post: bool| {
+        let form = Value::Array(vec![
+            (
+                Key::String(b"wp_customize_render_partials".to_vec()),
+                text(said),
+            ),
+            (Key::String(b"partials".to_vec()), text("{}")),
+        ]);
+        Asked::of(&query, (&form, post), &uri).unwrap().partials
     };
-    assert_eq!(front.option("active_plugins"), Value::Array(Vec::new()));
-    assert_eq!(front.option("show_on_front"), text("posts"));
-    assert!(front.attachment(1).is_none());
+    assert_eq!(asked("1", true), Some(Some(b"{}".to_vec())));
+    assert_eq!(asked("1", false), None);
+    assert_eq!(asked("", true), None);
+    assert_eq!(asked("", false), None);
+}
+
+/// The nonce of a widget's save is given where the theme has classic widgets.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_widgets_nonce_is_a_classic_theme_s() {
+    let site = crate::tests::oracle_site().await;
+    let user = viewer(&site, 1);
+    let names = |classic: bool| {
+        let given = tokio::task::block_in_place(|| nonces(&site, &user, ("t", classic)));
+        given.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    let block = names(false);
+    assert!(!block.contains(&"update-widget"));
+    assert!(block.contains(&"customize-menus") && block.contains(&"save"));
+    let classic = names(true);
+    assert!(classic.contains(&"update-widget"));
+    assert_eq!(classic.len(), block.len() + 1);
+}
+
+/// A preview knows the theme's kind, whether its user may post any HTML and
+/// every image size, the theme's own among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_reads_the_theme_and_its_user() {
+    use settings::Reads as _;
+    let site = crate::tests::oracle_site().await;
+    let user = viewer(&site, 1);
+    let mut front = front(&site, &user);
+    assert!(!front.classic_theme());
+    assert!(!front.unfiltered_html());
+    front.ctx.unfiltered_html = true;
+    assert!(front.unfiltered_html());
+    let sizes = front.image_sizes();
+    for size in ["thumbnail", "medium", "medium_large", "large", "2048x2048"] {
+        assert!(sizes.iter().any(|known| known == size), "{size}: {sizes:?}");
+    }
+}
+
+/// A post the panel made for a menu is the preview's to show while it is a
+/// draft its user may edit and publish.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_created_post_is_one_its_user_may_publish() {
+    use settings::Reads as _;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let users = include_str!("../../../../reference/rest/users.sql");
+    let posts = "INSERT INTO wp_posts (ID, post_author, post_status, post_type, post_title, post_content, \
+        post_excerpt, to_ping, pinged, post_content_filtered) VALUES \
+        (801, 702, 'auto-draft', 'post', 'A', '', '', '', '', ''), \
+        (802, 702, 'draft', 'post', 'B', '', '', '', '', ''), \
+        (803, 702, 'publish', 'post', 'C', '', '', '', '', ''), \
+        (804, 703, 'draft', 'post', 'D', '', '', '', '', '');";
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = themed(&format!("{users}{posts}"), dir.path()).await;
+    for (user, id, may) in [
+        (1, 801, true),
+        (1, 802, true),
+        (1, 803, false),
+        (1, 899, false),
+        (702, 801, true),
+        // An author may publish, but not edit another's.
+        (702, 804, false),
+        // A contributor may edit their own, but not publish it.
+        (703, 804, false),
+        (704, 801, false),
+    ] {
+        let user_seen = viewer(&site, user);
+        let front = front(&site, &user_seen);
+        let created = tokio::task::block_in_place(|| front.created_post(id));
+        assert_eq!(created, may, "{user} {id}");
+    }
+}
+
+/// What a user without the capability posts is laid nowhere, core's own
+/// setting gives way to one of the theme's of its name, and the active theme
+/// is no setting of the preview.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_is_laid_for_who_may_change_it() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = themed("", dir.path()).await;
+    let args = json_decode(br#"{"type":"option"}"#).unwrap();
+    let entry = (
+        CustomizeKind::Setting,
+        "blogdescription",
+        &args,
+        [].as_slice(),
+    );
+    let theme = &site.running.as_ref().unwrap().theme;
+    theme.customize_add("hyscribe-theme", entry).unwrap();
+    let posted = [
+        ("blogname", text("A")),
+        ("blogdescription", text("B")),
+        (
+            "sidebars_widgets[wp_inactive_widgets]",
+            Value::Array(Vec::new()),
+        ),
+        (CREATED, Value::Array(Vec::new())),
+    ];
+    for (user, may) in [(1, true), (0, false)] {
+        let user = viewer(&site, user);
+        let front = front(&site, &user);
+        let values = posted.clone().map(|(id, value)| (id.to_string(), value));
+        let own = ("hyscribe-theme", values.to_vec());
+        let (prepared, _) = tokio::task::block_in_place(|| {
+            settings((&site, &front), &user, Handle::current(), own)
+        });
+        assert!(prepared.iter().all(|setting| setting.id != "active_theme"));
+        for (id, _) in &posted {
+            let named: Vec<_> = prepared.iter().filter(|given| given.id == *id).collect();
+            let [setting] = named[..] else {
+                panic!("{id}: {}", named.len());
+            };
+            // An option the theme does not own is not shown.
+            let shown = may && *id != "blogdescription";
+            assert_eq!(setting.allowed, shown, "{id}");
+            assert_eq!(setting.value.is_some(), may, "{id}");
+        }
+    }
+}
+
+/// The messages of a problem's code are told together, each code apart.
+#[test]
+fn a_value_s_problems_are_told_by_their_code() {
+    let problem = |code: &str, said: &str| (code.to_string(), said.to_string());
+    let chrome = Chrome {
+        validities: vec![
+            ("good".into(), Vec::new()),
+            (
+                "bad".into(),
+                vec![
+                    problem("one", "First."),
+                    problem("two", "Second."),
+                    problem("one", "Third."),
+                ],
+            ),
+        ],
+        ..Chrome::default()
+    };
+    let told =
+        String::from_utf8(hyscribe_phpser::json_encode(&validities(&chrome)).unwrap()).unwrap();
+    let said = r#"{"good":true,"bad":{"one":{"message":"First. Third.","data":null},"two":{"message":"Second.","data":null}}}"#;
+    assert_eq!(told, said);
 }

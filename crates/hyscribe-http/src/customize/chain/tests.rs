@@ -24,6 +24,9 @@ impl Reads for Stub {
     fn attachment(&self, _: u64) -> Option<Attachment> {
         None
     }
+    fn classic_theme(&self) -> bool {
+        self.0
+    }
 }
 
 fn text(text: &str) -> Value {
@@ -67,13 +70,24 @@ fn a_setting_is_found_or_left_out() {
         ("header_video", "unported", "unported"),
         ("custom_css[child]", "known", "known"),
         ("custom_css[other]", "unported", "unported"),
-        ("nav_menus_created_posts", "unported", "unported"),
+        ("nav_menus_created_posts", "known", "known"),
         ("nav_menu[3]", "known", "known"),
         ("nav_menu_item[3]", "known", "known"),
         ("nav_menu_locations[primary]", "missing", "missing"),
-        ("sidebars_widgets[sidebar-1]", "unported", "unported"),
-        ("widget_text[2]", "unported", "unported"),
-        ("widget_text", "missing", "missing"),
+        ("sidebars_widgets[sidebar-1]", "known", "missing"),
+        ("sidebars_widgets", "missing", "missing"),
+        ("sidebars_widgets[]", "missing", "missing"),
+        ("sidebars_widgets[a", "missing", "missing"),
+        ("sidebars_widgets[a][b]", "unported", "missing"),
+        ("widget_text[2]", "known", "missing"),
+        ("widget_recent-posts[0]", "known", "missing"),
+        ("widget_text", "unported", "missing"),
+        ("widget_text[02]", "unported", "missing"),
+        ("widget_text[-2]", "unported", "missing"),
+        ("widget_text[a]", "unported", "missing"),
+        ("widget_text[2", "unported", "missing"),
+        ("widget_nothing[2]", "unported", "missing"),
+        ("widget_", "missing", "missing"),
     ] {
         assert_eq!(lookup_of(&all, id), with, "{id}");
         assert_eq!(lookup_of(&none, id), without, "{id}");
@@ -104,6 +118,33 @@ fn a_core_setting_has_its_type_and_capability() {
         stylesheet: "child",
     };
     assert!(!color.supported(&unsupporting));
+}
+
+/// A setting of the Widgets panel is an option whoever may edit widgets
+/// saves, and what it takes is what its callback says.
+#[test]
+fn a_widget_setting_is_judged_by_its_callback() {
+    let all = Stub(true);
+    let site = Site {
+        reads: &all,
+        running: None,
+        stylesheet: "child",
+    };
+    let id = "widget_text[2]";
+    let Lookup::Known(setting) = site.find(id) else {
+        panic!("not found");
+    };
+    assert_eq!(setting.kind(), "option");
+    assert_eq!(setting.capability(), "edit_theme_options");
+    assert!(setting.supported(&site));
+    assert!(setting.validate(&site, id, &text("x")).is_empty());
+    let invalid = ("invalid_value".to_string(), "Invalid value.".to_string());
+    assert_eq!(setting.problems(&site, id, &text("x")), [invalid]);
+    assert!(
+        setting
+            .problems(&site, id, &Value::Array(Vec::new()))
+            .is_empty()
+    );
 }
 
 /// What is wrong with a value is what core's callbacks say of it.
@@ -405,5 +446,16 @@ fn a_setting_that_is_missing_or_not_ported_is_not_known() {
     };
     assert!(chain.find("blogname").known().is_some());
     assert!(chain.find("no_such_setting").known().is_none());
-    assert!(chain.find("widget_text[2]").known().is_none());
+    assert!(chain.find("nav_menu[0]").known().is_none());
+}
+
+/// A site that does not say otherwise signs nothing, lets no one post any
+/// HTML, and has made no post for a menu and added no image size.
+#[test]
+fn a_site_grants_nothing_unasked() {
+    let reads = Stub(true);
+    assert_eq!(reads.wp_hash(b"x"), None);
+    assert!(!reads.unfiltered_html());
+    assert!(!reads.created_post(1));
+    assert_eq!(reads.image_sizes(), hyscribe_render::IMAGE_SIZES);
 }

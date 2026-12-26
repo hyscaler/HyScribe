@@ -18,11 +18,13 @@ mod context;
 mod item;
 mod menu_objects;
 mod nav_menu;
+mod refresh;
 
 pub(crate) use nav_menu::wp_term;
 pub use nav_menu::{
     NavMenu, NavMenuArgs, Printed, nav_menu_item_fields, privacy_policy_url, wp_nav_menu,
 };
+pub use refresh::hash_nav_menu_args;
 
 pub use item::{post_type_label, taxonomy_label};
 

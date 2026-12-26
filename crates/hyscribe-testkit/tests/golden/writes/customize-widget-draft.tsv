@@ -1,0 +1,31 @@
+# The rows PHP WordPress writes for the action customize-widget-draft (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-25 03:10:13 to 2026-12-25 03:10:13 UTC.
+# %wp_posts:1% is 81.
+# %wp_postmeta:1% is 101.
+wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
+wp_postmeta	%wp_postmeta:1%	+	meta_key	_edit_lock
+wp_postmeta	%wp_postmeta:1%	+	meta_value	%unix%:1
+wp_postmeta	%wp_postmeta:1%	+	post_id	%wp_posts:1%
+wp_posts	%wp_posts:1%	+	ID	%wp_posts:1%
+wp_posts	%wp_posts:1%	+	comment_count	0
+wp_posts	%wp_posts:1%	+	comment_status	closed
+wp_posts	%wp_posts:1%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:1%
+wp_posts	%wp_posts:1%	+	menu_order	0
+wp_posts	%wp_posts:1%	+	ping_status	closed
+wp_posts	%wp_posts:1%	+	pinged	
+wp_posts	%wp_posts:1%	+	post_author	1
+wp_posts	%wp_posts:1%	+	post_content	{\n    "widget_text[2]": {\n        "value": {\n            "encoded_serialized_instance": "YTo0OntzOjU6InRpdGxlIjtzOjY6IlNpZ25lZCI7czo0OiJ0ZXh0IjtzOjg6IjxiPng8L2I+IjtzOjY6ImZpbHRlciI7YjoxO3M6NjoidmlzdWFsIjtiOjE7fQ==",\n            "title": "",\n            "is_widget_customizer_js_value": true,\n            "instance_hash_key": "94a4da45860e52d2f90e47623f15e1f8"\n        },\n        "type": "option",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    },\n    "sidebars_widgets[wp_inactive_widgets]": {\n        "value": [\n            "text-2"\n        ],\n        "type": "option",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    }\n}
+wp_posts	%wp_posts:1%	+	post_content_filtered	
+wp_posts	%wp_posts:1%	+	post_date	%now%
+wp_posts	%wp_posts:1%	+	post_date_gmt	0000-00-00 00:00:00
+wp_posts	%wp_posts:1%	+	post_excerpt	
+wp_posts	%wp_posts:1%	+	post_mime_type	
+wp_posts	%wp_posts:1%	+	post_modified	%now%
+wp_posts	%wp_posts:1%	+	post_modified_gmt	0000-00-00 00:00:00
+wp_posts	%wp_posts:1%	+	post_name	c0ffee00-0000-4000-8000-000000000210
+wp_posts	%wp_posts:1%	+	post_parent	0
+wp_posts	%wp_posts:1%	+	post_password	
+wp_posts	%wp_posts:1%	+	post_status	draft
+wp_posts	%wp_posts:1%	+	post_title	
+wp_posts	%wp_posts:1%	+	post_type	customize_changeset
+wp_posts	%wp_posts:1%	+	to_ping	

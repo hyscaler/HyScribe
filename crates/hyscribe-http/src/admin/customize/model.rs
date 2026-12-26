@@ -5,15 +5,18 @@
 //! settings and controls over the site's reads, as the pane's script.
 
 use hyscribe_admin::customize::Enqueue;
+use hyscribe_admin::nav_menus::customize::Templates;
 use hyscribe_kses::esc_html;
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::{Key, Value, wp_array_set};
 use hyscribe_render::formatting::html_entity_decode_quotes;
 use hyscribe_render::head::json_hex_tag;
 
 use super::controls::{self, Attrs, Field};
 use super::env::{Env, Fetched};
+use super::menus;
 use super::own;
 use super::preview::{Preview, Previewed};
+use super::widgets::{self, Panel};
 use crate::customize::settings::{self, Core, Kind as Storage, Reads as _};
 
 /// What a request gives the pane.
@@ -21,6 +24,10 @@ pub(super) struct Inputs {
     pub(super) uuid: String,
     pub(super) preview_url: String,
     pub(super) return_url: String,
+    /// The request's URI, which the widgets' forms link to.
+    pub(super) uri: String,
+    /// Whether the user edits in the visual editor.
+    pub(super) rich: bool,
     /// `autofocus[panel|section|control]`, the strings of them.
     pub(super) autofocus: Vec<(&'static str, String)>,
     /// `current_time( 'mysql' )`.
@@ -41,6 +48,13 @@ pub(super) struct Pane {
     pub(super) script: String,
     /// What the controls' `enqueue()` adds.
     pub(super) enqueues: Vec<Enqueue>,
+    /// The Widgets panel's data, as JSON, and the markup of the widgets to
+    /// add.
+    pub(super) widgets: Option<(String, String)>,
+    /// The Menus panel's data, as JSON, and what its templates are filled
+    /// with.
+    pub(super) menus: String,
+    pub(super) menu_templates: Templates,
     /// Whether the header image templates are printed.
     pub(super) header_templates: bool,
     /// `get_option( 'blogname' )`, as the changeset previews it.
@@ -909,29 +923,54 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
 /// shows something that is not ported.
 pub(super) fn pane(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
     let preview = match &inputs.changeset {
-        Some(changeset) => Preview::of(env, changeset)?,
+        Some(changeset) => Preview::of(env, &changeset.values)?,
         None => Preview::default(),
     };
     let icon_previewed = preview.options.contains_key("site_icon");
+    let customized = match env.can("edit_theme_options") {
+        true => env.widgets(&preview.widgets, (&inputs.uri, inputs.rich)),
+        false => None,
+    };
+    if customized.is_none() && !preview.widgets.is_empty() {
+        return None;
+    }
+    let widgets = customized.as_ref();
+    let panel = widgets.map(|shown| widgets::panel(env, shown, &preview.widgets));
+    let menus = env.menus(&preview.options, &preview.menus);
     let previewed = Previewed {
         inner: env,
         preview,
     };
-    let mut pane = shown(&previewed, inputs)?;
+    let mut pane = shown(&previewed, inputs, (panel.unwrap_or_default(), &menus))?;
+    pane.menus = menus.data;
+    pane.menu_templates = menus.templates;
+    pane.widgets = customized.map(|shown| (shown.settings, shown.templates));
     pane.title = text(&previewed.option("blogname"));
     pane.icon_previewed = icon_previewed;
     Some(pane)
 }
 
-fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
+/// The pane with the Widgets panel's entries, which come before core's, and
+/// the Menus panel's, which come last.
+fn shown(
+    env: &dyn Env,
+    inputs: &Inputs,
+    (first, menus): (Panel, &menus::Customized),
+) -> Option<Pane> {
     let stylesheet = env.stylesheet();
     let video = env.supports(&["custom-header", "video"]);
     // Installing themes is the WordPress.org section, which is not ported.
     if env.can("install_themes") {
         return None;
     }
-    let sections = sections(env, video);
-    let all = controls(env, video, &stylesheet);
+    let mut sections = sections(env, video);
+    for section in &mut sections {
+        section.instance += first.sections.len();
+    }
+    let mut all = controls(env, video, &stylesheet);
+    for control in &mut all {
+        control.instance += first.controls.len();
+    }
     let section_ready =
         |section: &Section| section.supports.is_empty() || env.supports(section.supports);
     let mut shown: Vec<(&Control, &Core)> = all
@@ -955,7 +994,8 @@ fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
         Some(core) => Some((core, env.custom_css(&stylesheet)?)),
         None => None,
     };
-    let mut settings_json: Vec<(String, Value)> = Vec::new();
+    let has_widgets = !first.panels.is_empty();
+    let mut settings_json = first.settings;
     for core in settings::CORE {
         if !available(env, core) {
             continue;
@@ -985,7 +1025,7 @@ fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
     let own = own::collect(
         env,
         &own::Core {
-            panels: 1,
+            panels: 1 + first.panels.len().cast_signed() as i64,
             sections: sections
                 .iter()
                 .map(|section| section.instance as i64)
@@ -1000,11 +1040,18 @@ fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
                 .iter()
                 .map(|section| section.id)
                 .chain(["installed_themes"])
+                .chain(first.sections.iter().map(|placed| placed.item.id.as_str()))
                 .collect(),
-            control_ids: all.iter().map(|control| control.id).collect(),
+            control_ids: all
+                .iter()
+                .map(|control| control.id)
+                .chain(first.controls.iter().map(|item| item.id.as_str()))
+                .collect(),
         },
     )?;
+    let menus = menus::panel(env, menus, &own.last);
     settings_json.extend(own.settings);
+    settings_json.extend(menus.settings);
     let mut sorted: Vec<(i64, i64, String, Value)> = Vec::new();
     let mut enqueues: Vec<Enqueue> = Vec::new();
     for (control, core) in &shown {
@@ -1017,8 +1064,11 @@ fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
         enqueues.extend(enqueued(env, control, &stylesheet));
     }
     sorted.extend(
-        own.controls
+        first
+            .controls
             .into_iter()
+            .chain(own.controls)
+            .chain(menus.controls)
             .map(|item| (item.priority, item.instance, item.id, item.json)),
     );
     sorted.sort_by_key(|(priority, instance, ..)| (*priority, *instance));
@@ -1043,10 +1093,11 @@ fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             )
         })
         .collect();
-    let (nested, plain): (Vec<_>, Vec<_>) = own
-        .sections
-        .into_iter()
-        .partition(|placed| !placed.panel.is_empty());
+    let themes = 1 + first.panels.len();
+    let installed = 1 + first.sections.len();
+    let placed = first.sections.into_iter().chain(own.sections);
+    let placed = placed.chain(menus.sections);
+    let (nested, plain): (Vec<_>, Vec<_>) = placed.partition(|placed| !placed.panel.is_empty());
     top.extend(
         plain
             .into_iter()
@@ -1063,7 +1114,7 @@ fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             hidden_description: false,
             supports: &[],
             active: true,
-            instance: 1,
+            instance: installed,
         },
         (Some("themes"), "themes"),
         &action,
@@ -1077,13 +1128,16 @@ fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
         ("title", s(&theme_name)),
         ("content", s("")),
         ("active", Value::Bool(true)),
-        ("instanceNumber", int(1)),
+        ("instanceNumber", int(themes.cast_signed() as i64)),
         ("autoExpandSoleSection", Value::Bool(false)),
     ]);
     let mut panels: Vec<(i64, i64, String, Value)> = vec![(0, 1, "themes".into(), themes_panel)];
     panels.extend(
-        own.panels
+        first
+            .panels
             .into_iter()
+            .chain(own.panels)
+            .chain(menus.panels)
             .map(|item| (item.priority, item.instance, item.id, item.json)),
     );
     panels.sort_by_key(|(priority, instance, ..)| (*priority, *instance));
@@ -1116,7 +1170,13 @@ fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
             .map(|(id, json)| (Key::String(id.into_bytes()), json))
             .collect(),
     );
-    let main = main_settings(env, inputs, &stylesheet, panels_object, sections_object);
+    let mut main = main_settings(env, inputs, &stylesheet, panels_object, sections_object);
+    if has_widgets {
+        let nonce = s(&env.nonce("update-widget"));
+        wp_array_set(&mut main, &["nonce", "update-widget"], nonce);
+    }
+    let nonce = s(&env.nonce("customize-menus"));
+    wp_array_set(&mut main, &["nonce", "customize-menus"], nonce);
     let mut script = format!(
         "<script>\n\t\t\tvar _wpCustomizeSettings = {};\n\t\t\t_wpCustomizeSettings.initialClientTimestamp = _.now();\n\t\t\t_wpCustomizeSettings.controls = {{}};\n\t\t\t_wpCustomizeSettings.settings = {{}};\n\t\t\t(function ( s ){{\n",
         json(&main)
@@ -1134,6 +1194,9 @@ fn shown(env: &dyn Env, inputs: &Inputs) -> Option<Pane> {
         enqueues,
         header_templates,
         title: String::new(),
+        widgets: None,
+        menus: String::new(),
+        menu_templates: Templates::default(),
         icon_previewed: false,
     })
 }

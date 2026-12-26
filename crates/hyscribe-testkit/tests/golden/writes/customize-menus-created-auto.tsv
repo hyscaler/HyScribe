@@ -1,0 +1,92 @@
+# The rows PHP WordPress writes for the action customize-menus-created-auto (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-25 05:58:21 to 2026-12-25 05:58:21 UTC.
+# %wp_posts:1% is 8001.
+# %wp_posts:2% is 8002.
+# %wp_posts:3% is 8003.
+# %wp_posts:4% is 8004.
+# %wp_posts:5% is 8005.
+# %wp_posts:6% is 8101.
+# %wp_posts:7% is 8102.
+# %wp_posts:8% is 8103.
+# %wp_posts:9% is 8104.
+# %wp_posts:10% is 8110.
+# %wp_posts:11% is 8119.
+# %wp_postmeta:1% is 121.
+# %wp_postmeta:2% is 122.
+# %wp_postmeta:3% is 123.
+# %wp_postmeta:4% is 124.
+# %wp_postmeta:5% is 125.
+# %wp_postmeta:6% is 126.
+# %wp_postmeta:7% is 127.
+# %wp_postmeta:8% is 128.
+# %wp_postmeta:9% is 129.
+# %wp_postmeta:10% is 130.
+# %wp_postmeta:11% is 131.
+# %wp_postmeta:12% is 132.
+# %wp_postmeta:13% is 133.
+# %wp_postmeta:14% is 134.
+# %wp_postmeta:15% is 135.
+# %wp_postmeta:16% is 136.
+# %wp_postmeta:17% is 137.
+# %wp_postmeta:18% is 138.
+# %wp_postmeta:19% is 139.
+# %wp_postmeta:20% is 140.
+# %wp_postmeta:21% is 141.
+# %wp_postmeta:22% is 142.
+# %wp_postmeta:23% is 143.
+# %wp_postmeta:24% is 144.
+# %wp_postmeta:25% is 145.
+# %wp_postmeta:26% is 146.
+# %wp_postmeta:27% is 147.
+# %wp_postmeta:28% is 148.
+# %wp_postmeta:29% is 149.
+# %wp_postmeta:30% is 150.
+# %wp_postmeta:31% is 151.
+# %wp_postmeta:32% is 152.
+# %wp_postmeta:33% is 153.
+# %wp_postmeta:34% is 154.
+# %wp_postmeta:35% is 155.
+# %wp_postmeta:36% is 156.
+# %wp_postmeta:37% is 157.
+# %wp_postmeta:38% is 158.
+# %wp_postmeta:39% is 159.
+# %wp_postmeta:40% is 160.
+# %wp_postmeta:41% is 161.
+# %wp_postmeta:42% is 162.
+# %wp_postmeta:43% is 163.
+# %wp_postmeta:44% is 164.
+# %wp_postmeta:45% is 165.
+# %wp_terms:1% is 801.
+# %wp_terms:2% is 802.
+# %wp_term_taxonomy:1% is 811.
+# %wp_term_taxonomy:2% is 812.
+# %wp_options:1% is 140.
+# %wp_options:2% is 141.
+wp_postmeta	%wp_postmeta:45%	+	meta_id	%wp_postmeta:45%
+wp_postmeta	%wp_postmeta:45%	+	meta_key	_edit_lock
+wp_postmeta	%wp_postmeta:45%	+	meta_value	%unix%:1
+wp_postmeta	%wp_postmeta:45%	+	post_id	%wp_posts:11%
+wp_posts	%wp_posts:11%	+	ID	%wp_posts:11%
+wp_posts	%wp_posts:11%	+	comment_count	0
+wp_posts	%wp_posts:11%	+	comment_status	closed
+wp_posts	%wp_posts:11%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:11%
+wp_posts	%wp_posts:11%	+	menu_order	0
+wp_posts	%wp_posts:11%	+	ping_status	closed
+wp_posts	%wp_posts:11%	+	pinged	
+wp_posts	%wp_posts:11%	+	post_author	1
+wp_posts	%wp_posts:11%	+	post_content	{\n    "nav_menus_created_posts": {\n        "value": [\n            8101,\n            8103,\n            2\n        ],\n        "type": "option",\n        "user_id": 1,\n        "date_modified_gmt": "%now%"\n    }\n}
+wp_posts	%wp_posts:11%	+	post_content_filtered	
+wp_posts	%wp_posts:11%	+	post_date	%now%
+wp_posts	%wp_posts:11%	+	post_date_gmt	0000-00-00 00:00:00
+wp_posts	%wp_posts:11%	+	post_excerpt	
+wp_posts	%wp_posts:11%	+	post_mime_type	
+wp_posts	%wp_posts:11%	+	post_modified	%now%
+wp_posts	%wp_posts:11%	+	post_modified_gmt	0000-00-00 00:00:00
+wp_posts	%wp_posts:11%	+	post_name	c0ffee00-0000-4000-8000-000000000233
+wp_posts	%wp_posts:11%	+	post_parent	0
+wp_posts	%wp_posts:11%	+	post_password	
+wp_posts	%wp_posts:11%	+	post_status	auto-draft
+wp_posts	%wp_posts:11%	+	post_title	
+wp_posts	%wp_posts:11%	+	post_type	customize_changeset
+wp_posts	%wp_posts:11%	+	to_ping	
+wp_posts	%wp_posts:6%	~	post_date	2026-01-02 00:00:00	%now%

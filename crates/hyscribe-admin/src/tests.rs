@@ -936,6 +936,7 @@ impl CapabilityData for Role {
                     r#"{"list_records":true,"start_records":true,"see_records":true,"change_others":true,"change_hidden":true,"remove_records":true}"#
                 }
                 "creator" => r#"{"start_records":true}"#,
+                "drafter" => r#"{"edit_posts":true,"edit_pages":true}"#,
                 "reviewer" => r#"{"editor":true,"list_records":true}"#,
                 "owner" => {
                     r#"{"administrator":true,"list_records":true,"start_records":true,"see_records":true}"#
@@ -2958,5 +2959,14 @@ impl crate::nav_menus::MenusSite for Role {
         self.menus()
             .map(|menus| menus.registered())
             .unwrap_or_default()
+    }
+    fn previewed_menus(&self, terms: Vec<hyscribe_model::Term>) -> Vec<hyscribe_model::Term> {
+        terms
+    }
+    fn previewed_items(&self) -> &[hyscribe_render::site::PreviewedItem] {
+        &[]
+    }
+    fn previewed_setting(&self, _id: &str) -> Option<hyscribe_phpser::Value> {
+        None
     }
 }

@@ -146,6 +146,10 @@ async fn check_read(mut read: crate::Read<'_, '_>) {
     assert!(read.posts(&none).await.unwrap().is_empty());
     assert_eq!(read.count_posts(&published).await.unwrap(), 2);
     assert_eq!(read.count_posts(&none).await.unwrap(), 0);
+    // A post by its ID is read whatever its type and status: 3 is a draft page.
+    let draft = read.post(3).await.unwrap().unwrap();
+    assert_eq!((draft.id, draft.status.as_str()), (3, "draft"));
+    assert_eq!(read.post(MISSING).await.unwrap(), None);
     let collate = "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci";
     assert_eq!(read.database(), ("wp_".to_string(), collate.to_string()));
 }

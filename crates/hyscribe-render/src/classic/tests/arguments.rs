@@ -429,7 +429,15 @@ fn an_empty_archive_heading_prints_nothing() {
         };
         let printed = on_few(&site, &request, |page, scope| {
             page.reset_postdata(&request);
-            page.print(scope, (name, &[text("<b>"), text("</b>")]))
+            // Its value is what is printed between.
+            let got = page.get(scope, &name.replacen("the_", "get_the_", 1), &[]);
+            let got = got.unwrap().to_php_string();
+            let printed = page.print(scope, (name, &[text("<b>"), text("</b>")]));
+            let printed = printed.unwrap();
+            if !printed.is_empty() {
+                assert_eq!(printed, [&b"<b>"[..], &got, b"</b>"].concat());
+            }
+            Ok::<_, Unserved>(printed)
         });
         String::from_utf8(printed.unwrap()).unwrap()
     };

@@ -1262,17 +1262,12 @@ impl hyscribe_model::hooks::Dispatch for Request {
     }
 
     fn block_type(&self, name: &str) -> Option<ExtBlock> {
-        let &(ext, n) = self.0.extensions.block_names.get(name)?;
-        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled());
-        let block = extension.and_then(|e| e.block_types.get(n));
-        let render = extension
-            .zip(block)
-            .and_then(|(e, block)| e.registered.blocks.get(block.index))
-            .map(|registered| registered.render);
-        block.zip(render).map(|(block, render)| ExtBlock {
+        let found = self.0.extensions.block(name);
+        let found = found.filter(|(_, extension, ..)| !extension.disabled());
+        found.map(|(_, _, block, registered)| ExtBlock {
             name: block.name.clone(),
             metadata: block.metadata.clone(),
-            dynamic: render.is_some(),
+            dynamic: registered.render.is_some(),
         })
     }
 
@@ -1287,10 +1282,9 @@ impl hyscribe_model::hooks::Dispatch for Request {
         if let Some(known) = lock(&self.0.block_assets).get(name) {
             return Some(known.clone());
         }
-        let &(ext, n) = self.0.extensions.block_names.get(name)?;
-        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled())?;
-        let block = extension.block_types.get(n)?;
-        let registered = extension.registered.blocks.get(block.index)?;
+        let found = self.0.extensions.block(name);
+        let (_, extension, block, registered) =
+            found.filter(|(_, extension, ..)| !extension.disabled())?;
         let public = extension.folder().join("public");
         let folder = extension.folder();
         let block = (&block.metadata, registered.path.as_str());
@@ -1371,10 +1365,8 @@ impl hyscribe_model::hooks::Dispatch for Request {
     }
 
     fn render_widget(&self, id_base: &str, args: [Value; 2]) -> Option<Vec<u8>> {
-        let &(ext, n) = self.0.extensions.widget_names.get(id_base)?;
-        let widget = self.0.extensions.list.get(ext);
-        let widget = widget.and_then(|extension| extension.registered.widgets.get(n));
-        let printed = widget.and_then(|widget| {
+        let widget = self.0.extensions.widget(id_base);
+        let printed = widget.and_then(|(ext, _, widget)| {
             self.0
                 .call(ext, widget.render, id_base, &args, Registered::Other)
         })?;
@@ -1392,13 +1384,8 @@ impl hyscribe_model::hooks::Dispatch for Request {
     }
 
     fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
-        let extensions = &self.0.extensions;
-        let (ext, index) = extensions.block_names.get(name).and_then(|&(ext, n)| {
-            let extension = extensions.list.get(ext);
-            let block = extension.and_then(|e| e.block_types.get(n));
-            block.map(|block| (ext, block.index))
-        })?;
-        Request::block(self, ext, index, args)
+        let (ext, _, block, _) = self.0.extensions.block(name)?;
+        Request::block(self, ext, block.index, args)
     }
 }
 
@@ -1887,9 +1874,9 @@ impl Shared {
     /// The widget registered last as `id_base` and its extension, one still
     /// running.
     fn own_widget(&self, id_base: &str) -> Option<(usize, &crate::extension::Widget)> {
-        let &(ext, n) = self.extensions.widget_names.get(id_base)?;
-        let extension = self.extensions.list.get(ext).filter(|e| !e.disabled())?;
-        Some((ext, extension.registered.widgets.get(n)?))
+        let found = self.extensions.widget(id_base);
+        let found = found.filter(|(_, extension, _)| !extension.disabled());
+        found.map(|(ext, _, widget)| (ext, widget))
     }
 
     /// Calls one callback of an extension. None when it was not called (it

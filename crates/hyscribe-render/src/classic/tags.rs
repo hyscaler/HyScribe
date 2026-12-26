@@ -55,6 +55,18 @@ fn has_attachment_template(scope: &Scope<'_>) -> bool {
     files.iter().any(|file| (scope.has_template)(file))
 }
 
+/// `comments_open()` of `post`.
+pub(super) fn comments_open(site: &dyn Site, request: &Request, post: &Post) -> bool {
+    let option = |name: &str| site.option(name).unwrap_or_default();
+    let close = (
+        &*option("close_comments_for_old_posts"),
+        &*option("close_comments_days_old"),
+    );
+    let at = (&*post.comment_status, &*post.post_type, &*post.date_gmt);
+    let open = comments_open_at(close, at, request.now);
+    apply_filters("comments_open", open, &[&(post.id as i64)])
+}
+
 /// The post types whose edit screen is `post.php`.
 const EDITED: [&str; 3] = ["post", "page", "attachment"];
 
@@ -110,10 +122,7 @@ impl Classic {
     /// with the arguments `class` and `extra_attr`; `false` where PHP gives
     /// none. An address, a comment, another default and the other arguments
     /// are not served.
-    fn avatar(&self, scope: &Scope<'_>, args: &[Value]) -> Result<Value, Unserved> {
-        let Some(first) = args.first() else {
-            return Err(Unserved);
-        };
+    fn avatar(&self, scope: &Scope<'_>, first: &Value, args: &[Value]) -> Result<Value, Unserved> {
         let id = match first {
             Value::Int(id) => id.unsigned_abs(),
             Value::String(id) if !id.is_empty() && id.iter().all(u8::is_ascii_digit) => {
@@ -124,16 +133,16 @@ impl Classic {
             }
             _ => return Err(Unserved),
         };
-        let size = match args.get(1) {
+        let size = match args.first() {
             None | Some(Value::Null) => 96,
             Some(size) => size.to_int(),
         };
-        if !args.get(2).is_none_or(|default| default.is_empty()) {
+        if !args.get(1).is_none_or(|default| default.is_empty()) {
             return Err(Unserved);
         }
-        let alt = args.get(3).map(Value::to_php_string).unwrap_or_default();
+        let alt = args.get(2).map(Value::to_php_string).unwrap_or_default();
         let (mut class, mut extra) = (String::new(), String::new());
-        match args.get(4) {
+        match args.get(3) {
             None | Some(Value::Null) => {}
             Some(Value::Array(given)) => {
                 for (key, value) in given {
@@ -236,16 +245,7 @@ impl Classic {
         Ok(match name {
             "has_tag" => !site.post_terms(post.id, "post_tag").is_empty(),
             "has_category" => !site.post_terms(post.id, "category").is_empty(),
-            "comments_open" => {
-                let option = |name: &str| site.option(name).unwrap_or_default();
-                let close = (
-                    &*option("close_comments_for_old_posts"),
-                    &*option("close_comments_days_old"),
-                );
-                let at = (&*post.comment_status, &*post.post_type, &*post.date_gmt);
-                let open = comments_open_at(close, at, request.now);
-                apply_filters("comments_open", open, &[&(post.id as i64)])
-            }
+            "comments_open" => comments_open(site, request, post),
             _ => return Err(Unserved),
         })
     }
@@ -260,6 +260,12 @@ impl Classic {
         let (site, request) = (scope.site, scope.request);
         let text = |at: usize| args.get(at).map(Value::to_php_string);
         let first = text(0).unwrap_or_default();
+        // The tags of the comment a list's callback is printing.
+        if let Some(current) = comment_list::printing(name) {
+            let post = self.needs_post(request)?;
+            let context = &self.renderer(scope, post).context;
+            return comment_list::print(context, &current, (name, args));
+        }
         Ok(match (name, args.len()) {
             ("bloginfo", 1) => get_bloginfo(site, &Value::String(first), true)?,
             ("esc_url", 1) => esc_url(&first),
@@ -466,11 +472,6 @@ impl Classic {
                 Vec::new()
             }
             ("single_post_title", 0..=2) => self.single_post_title(scope, args).to_php_string(),
-            // The tags of the comment a list's callback is printing.
-            (name, _) if comment_list::prints(name) => {
-                let post = self.post(request).ok_or(Unserved)?;
-                comment_list::print(&self.renderer(scope, post).context, name, args)?
-            }
             ("single_term_title", 0..=2) => self.single_term_title(scope, args).to_php_string(),
             ("the_author_meta", 1 | 2) => {
                 let given = args.get(1).unwrap_or(&Value::Bool(false));
@@ -505,11 +506,12 @@ impl Classic {
     ) -> Result<Value, Unserved> {
         let (site, request) = (scope.site, scope.request);
         let string = Value::String;
+        if let Some(current) = comment_list::answering(name, args) {
+            let post = self.needs_post(request)?;
+            let context = &self.renderer(scope, post).context;
+            return comment_list::get(context, &current, (name, args));
+        }
         Ok(match (name, args) {
-            (name, _) if comment_list::gets(name, args) => {
-                let post = self.post(request).ok_or(Unserved)?;
-                comment_list::get(&self.renderer(scope, post).context, name, args)?
-            }
             ("get_bloginfo", [show]) => string(get_bloginfo(site, show, false)?),
             ("get_bloginfo", [show, filter]) => {
                 let display = filter.to_php_string() == b"display";
@@ -521,7 +523,9 @@ impl Classic {
                 .post(request)
                 .map_or(Value::Bool(false), |post| Value::Int(post.id as i64)),
             ("comments_template", []) => self.comments_template(scope)?,
-            ("get_avatar", [_, ..]) if args.len() <= 5 => self.avatar(scope, args)?,
+            ("get_avatar", [user, args @ ..]) if args.len() <= 4 => {
+                self.avatar(scope, user, args)?
+            }
             ("get_search_form", [] | [_]) => self.search_form(scope, args.first())?.0,
             ("get_edit_post_link", []) => self.edit_link(scope)?.map_or(Value::Null, string),
             ("get_post_type", []) => string(self.needs_post(request)?.post_type.clone().into()),
@@ -629,7 +633,7 @@ impl Classic {
             ("get_year_link" | "get_month_link" | "get_day_link", _) => {
                 self.date_link(scope, name, args)?
             }
-            ("get_pagenum_link", [_] | [_, _]) => self.pagenum_link(scope, args)?,
+            ("get_pagenum_link", [_] | [_, _]) => self.pagenum_link(scope, args),
             ("get_previous_posts_link", [] | [_]) => self
                 .posts_link(scope, args, false)
                 .map_or(Value::Null, string),

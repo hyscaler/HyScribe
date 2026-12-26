@@ -1228,7 +1228,7 @@ pub(crate) fn adjacent_post(
     let registered = context.site.registered_taxonomy(&taxonomy);
     let types = match core_object_types(&taxonomy) {
         Some(types) => types.iter().map(ToString::to_string).collect(),
-        None => registered?.object_types.clone(),
+        None => registered.map_or_else(Vec::new, |own| own.object_types.clone()),
     };
     if !types.contains(&post.post_type) {
         return None;

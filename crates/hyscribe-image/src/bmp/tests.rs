@@ -227,6 +227,11 @@ fn a_bmp_too_short_or_with_too_large_a_palette_is_none() {
     assert!(read(&[b"BM".as_slice(), &[0; 12]].concat()).is_none());
     assert!(palette(&[0; 64], 0, (1, 3), false).is_none());
     assert_eq!(palette(&[0; 64], 0, (1, 2), false).unwrap().len(), 2);
+    // An entry of OS/2's header has no fourth byte.
+    let entries = [1, 2, 3, 4, 5, 6, 7, 8];
+    let of = |os2| palette(&entries, 0, (1, 0), os2).unwrap();
+    assert_eq!(of(true), [[3, 2, 1], [6, 5, 4]]);
+    assert_eq!(of(false), [[3, 2, 1], [7, 6, 5]]);
 }
 
 /// `bytes` with `patches` written at their places.

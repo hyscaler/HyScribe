@@ -5,7 +5,7 @@
 //! actions of `reference/writes/actions-navigation.php`.
 
 use super::*;
-use crate::site::{Archive, Taxonomy};
+use crate::site::{Archive, PreviewedItem, Taxonomy};
 
 /// A page or post of the default install, as the oracle's setup left it.
 fn post(id: u64, (title, name, kind): (&str, &str, &str), status: &str, parent: u64) -> Post {
@@ -425,6 +425,28 @@ fn what_is_not_ported_is_not_written() {
     assert!(not_ported("post_type_archive", "revision"));
     assert!(not_ported("post_type", "revision"));
     assert!(!not_ported("taxonomy", "category"));
+    // Nor does one the Customizer previews.
+    let previewed = |object: &str| {
+        let mut site = site("Menu");
+        site.custom(None, TWITTER);
+        site.previewed.push(PreviewedItem {
+            menu: Some(site.terms[0].id),
+            post: hyscribe_model::Post {
+                id: 900,
+                post_type: "nav_menu_item".into(),
+                status: "publish".into(),
+                ..hyscribe_model::Post::default()
+            },
+            meta: vec![
+                ("_menu_item_type", b"taxonomy".to_vec()),
+                ("_menu_item_object", object.into()),
+                ("_menu_item_object_id", b"1".to_vec()),
+            ],
+        });
+        classic_menu(&site, &Request::default())
+    };
+    assert!(matches!(previewed("nav_menu"), Conversion::NotPorted));
+    assert!(matches!(previewed("category"), Conversion::Made(_)));
 }
 
 /// The two filters of `wp_get_nav_menus()` and `wp_get_nav_menu_items()`

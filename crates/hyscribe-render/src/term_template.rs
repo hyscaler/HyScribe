@@ -166,6 +166,11 @@ fn hierarchical(taxonomy: &str) -> bool {
 /// theme: `term_id`, `name`, `slug`, `taxonomy`, `description`, `parent` and
 /// `count`.
 pub fn wp_term(taxonomy: &str, term: &Term) -> Value {
+    Value::Array(term_fields(taxonomy, term))
+}
+
+/// The fields of [`wp_term`].
+pub(crate) fn term_fields(taxonomy: &str, term: &Term) -> Vec<(Key, Value)> {
     let int = |n: u64| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
     let text = |text: &[u8]| Value::String(text.to_vec());
     let fields = [
@@ -177,8 +182,9 @@ pub fn wp_term(taxonomy: &str, term: &Term) -> Value {
         ("parent", int(term.parent)),
         ("count", int(term.count)),
     ];
-    let fields = fields.map(|(key, value)| (Key::String(key.into()), value));
-    Value::Array(fields.into())
+    fields
+        .map(|(key, value)| (Key::String(key.into()), value))
+        .into()
 }
 
 /// `WP_Term_Query::parse_orderby()` without meta: none for `none`; `None`

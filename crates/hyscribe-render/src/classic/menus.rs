@@ -11,7 +11,7 @@ use super::terms::compat;
 use super::{Classic, Scope, Unserved};
 use crate::archives::{ArchiveArgs, Format};
 use crate::blocks::is_pcre_space;
-use crate::navigation::wp_term;
+use crate::navigation::term_properties;
 use crate::pages::{get, list_pages, named, parse_args, text_of, wp_page_menu};
 use crate::template::Renderer;
 use crate::term_template::{TermArgs, keyed_terms};
@@ -233,7 +233,10 @@ impl Classic {
             let entry = match fields {
                 1 => Value::Int(term.id.cast_signed()),
                 2 => text(&term.name),
-                _ => compat(wp_term(&taxonomy, term)),
+                _ => Value::Object {
+                    class: b"WP_Term".to_vec(),
+                    properties: compat(term_properties(&taxonomy, term)),
+                },
             };
             (Key::Int(at as i64), entry)
         });

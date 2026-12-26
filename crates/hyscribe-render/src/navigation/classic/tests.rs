@@ -39,6 +39,8 @@ struct Menus {
     post_categories: Vec<u64>,
     /// Whether the theme supports HTML5 navigation widgets.
     html5: std::cell::Cell<bool>,
+    /// The menu items the Customizer's preview changes.
+    previewed: Vec<PreviewedItem>,
 }
 
 /// A hook that declines to create a fallback.
@@ -82,6 +84,10 @@ impl Hooks for Marked {
 }
 
 impl Site for Menus {
+    fn previewed_items(&self) -> &[PreviewedItem] {
+        &self.previewed
+    }
+
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         let option = self.options.iter().find(|(key, _)| *key == name);
         option.map(|(_, value)| value.clone().into_bytes())

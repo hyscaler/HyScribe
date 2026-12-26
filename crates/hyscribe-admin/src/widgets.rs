@@ -9,7 +9,7 @@
 //! ported, nor a widget form that sniffs its text with `DOMDocument`.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url, strip_tags};
-use hyscribe_model::hooks::{self, apply_filters, do_action};
+use hyscribe_model::hooks::{self, ExtWidget, apply_filters, do_action};
 use hyscribe_phpser::{Key, Maybe, Value, absint, add_query_arg, maybe_unserialize, strnatcasecmp};
 use hyscribe_render::classic::Sidebar;
 use hyscribe_render::{core_widgets, media_schema, registered_widgets, widget_settings};
@@ -107,6 +107,7 @@ pub fn classic_screen(site: &dyn WidgetsSite) -> bool {
 }
 
 /// A widget class: name, description as printed and control size.
+#[derive(Clone)]
 struct Kind {
     name: String,
     description: String,
@@ -191,33 +192,34 @@ const KINDS: [(&str, &str, &str, bool); 18] = [
 ];
 
 impl Kind {
-    /// The class of `base`, core's or an extension's.
-    fn of(base: &str) -> Option<Kind> {
-        if let Some(&(base, name, description, wide)) = KINDS.iter().find(|kind| kind.0 == base) {
+    /// Core's class of `base`.
+    fn core(base: &str) -> Option<Kind> {
+        let found = KINDS.iter().find(|kind| kind.0 == base);
+        found.map(|&(base, name, description, wide)| Kind {
+            name: name.into(),
+            description: description.into(),
             // The RSS widget's control is less tall.
-            let size = match (wide, base) {
+            size: match (wide, base) {
                 (false, _) => ("250", "200"),
                 (true, "rss") => ("400", "200"),
                 (true, _) => ("400", "350"),
-            };
-            return Some(Kind {
-                name: name.into(),
-                description: description.into(),
-                size,
-            });
-        }
-        let own = hooks::widget_type(base)?;
+            },
+        })
+    }
+
+    /// The class an extension registered with a form.
+    fn own(own: ExtWidget) -> Kind {
         // `wp_widget_control()` prints the title for no description.
         let title = esc_html(&strip_tags(own.name.as_bytes()));
         let description = esc_html(own.description.as_bytes());
-        Some(Kind {
+        Kind {
             description: match description.is_empty() {
                 true => title,
                 false => description,
             },
             name: own.name,
             size: ("250", "200"),
-        })
+        }
     }
 }
 
@@ -227,6 +229,7 @@ struct Listed {
     /// `{id_base}-{number}`.
     id: Vec<u8>,
     base: String,
+    kind: Kind,
     number: Vec<u8>,
     /// None for a class's template.
     instance: Option<Value>,
@@ -238,15 +241,18 @@ fn all_widgets(site: &dyn WidgetsSite) -> Option<Vec<Listed>> {
     let option = |name: &str| site.option(name);
     let mut all = Vec::new();
     for widget in registered_widgets(&option)? {
-        all.push(Listed {
+        all.extend(Kind::core(widget.base).map(|kind| Listed {
             id: widget.id,
             base: widget.base.into(),
+            kind,
             number: widget.number,
             instance: widget.instance,
-        });
+        }));
     }
-    let forms = hooks::widget_forms().into_iter().map(|own| own.id_base);
-    for base in forms.filter(|base| core_widgets().all(|core| core != base)) {
+    let forms = hooks::widget_forms().into_iter();
+    for own in forms.filter(|own| core_widgets().all(|core| core != own.id_base)) {
+        let base = own.id_base.clone();
+        let kind = Kind::own(own);
         // A widget never saved has no option yet, which PHP would store.
         let stored = option(&format!("widget_{base}")).is_some();
         let settings = match stored {
@@ -266,6 +272,7 @@ fn all_widgets(site: &dyn WidgetsSite) -> Option<Vec<Listed>> {
         all.extend(numbered.into_iter().map(|(number, instance)| Listed {
             id: format!("{base}-{number}").into_bytes(),
             base: base.clone(),
+            kind: kind.clone(),
             number: number.to_string().into_bytes(),
             instance,
         }));
@@ -785,14 +792,11 @@ impl Controls<'_> {
     /// `wp_list_widgets()`: one widget of each class, by name; a class's
     /// template has no instance, so its form is always printed.
     fn available(&self, counter: &mut usize) -> String {
-        let name = |widget: &Listed| Kind::of(&widget.base).map(|kind| kind.name);
-        let named = self.widgets.registered.iter();
-        let named = named.map(|widget| (name(widget).unwrap_or_default(), widget));
-        let mut sorted: Vec<(String, &Listed)> = named.collect();
-        sorted.sort_by(|(a, _), (b, _)| strnatcasecmp(a.as_bytes(), b.as_bytes()));
+        let mut sorted: Vec<&Listed> = self.widgets.registered.iter().collect();
+        sorted.sort_by(|a, b| strnatcasecmp(a.kind.name.as_bytes(), b.kind.name.as_bytes()));
         let mut done: Vec<&str> = Vec::new();
         let mut out = String::new();
-        for (_, widget) in sorted {
+        for widget in sorted {
             if done.contains(&widget.base.as_str()) {
                 continue;
             }
@@ -846,7 +850,7 @@ impl Controls<'_> {
     /// `wp_widget_control()` of `widget`, the `counter`th.
     fn control(&self, widget: &Listed, shown: &Shown, counter: &mut usize) -> Option<String> {
         *counter += 1;
-        let kind = Kind::of(&widget.base)?;
+        let kind = &widget.kind;
         let (id, query, multi, add) = match shown {
             Shown::Template(next) => (
                 format!("{}-__i__", widget.base),
@@ -915,7 +919,7 @@ fn edit_form(
         }
     };
     let (number, instance) = form_of(widget, template);
-    let kind = Kind::of(&widget.base)?;
+    let kind = &widget.kind;
     let sidebar = match (addnew, widgets.areas.first()) {
         (true, Some(first)) => first.id.clone(),
         _ => Key::String(

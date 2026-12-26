@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
-use crate::codec::Limits;
+use crate::codec::{Kept, Limits, encode};
 use crate::hooks::NoHooks;
+use crate::pixels::Pixels;
 use crate::subsizes::Crop;
 use crate::tests::corpus;
 
@@ -123,4 +124,42 @@ fn the_sizes_are_named_after_the_file_saved() {
     assert_eq!(name, "thumbnail");
     assert_eq!(thumb.path, "2026/12/rgb-e1766000000123-150x150.png");
     assert_eq!(thumb.file, "rgb-e1766000000123-150x150.png");
+}
+
+/// An animated WebP whose canvas is wider than a WebP's own frame may be:
+/// one pixel of `width` by 1.
+fn wide_webp(width: u32) -> Vec<u8> {
+    let chunk = |name: &[u8], body: &[u8]| {
+        let pad = vec![0; body.len() % 2];
+        let len = (body.len() as u32).to_le_bytes();
+        [name, &len[..], body, &pad].concat()
+    };
+    let pixel = Pixels {
+        width: 1,
+        height: 1,
+        channels: 3,
+        data: vec![9, 8, 7],
+    };
+    let still = encode(&pixel, "image/webp", 82, &Kept::default()).unwrap();
+    let canvas = (width - 1).to_le_bytes();
+    let head = chunk(b"VP8X", &[&[2, 0, 0, 0], &canvas[..3], &[0; 3]].concat());
+    // The frame's place, size, duration and flags, all of a pixel at 0,0.
+    let frame = chunk(b"ANMF", &[&[0; 16][..], &still[12..]].concat());
+    let chunks = [b"WEBP", &head[..], &chunk(b"ANIM", &[0; 6]), &frame].concat();
+    chunk(b"RIFF", &chunks)
+}
+
+/// A picture its format cannot be written in is PHP's error, not a file.
+#[test]
+fn a_picture_that_cannot_be_written_is_not_saved() {
+    let none = names(&[]);
+    let edit = || Edit::History(vec![Change::Flip(1)]);
+    let mut job = job(&[], edit(), &none);
+    job.file = "2026/12/wide.webp";
+    let held = wide_webp(16_384);
+    job.bytes = &held;
+    assert!(run(&job).is_ok());
+    let wide = wide_webp(16_385);
+    job.bytes = &wide;
+    assert_eq!(run(&job), Err(Failure::Message(UNSAVED)));
 }

@@ -2319,6 +2319,7 @@ impl Shelf {
                 b"<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:gallery --><ul class=\"wp-block-gallery\"><li><img src=\"b.png\"/></li></ul><!-- /wp:gallery --></div><!-- /wp:group --><!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"
             }
             21 => b"[gallery",
+            27 => b"[caption width=\"9\"]x[/caption][gallery columns=\"2\"]",
             // 6 is a private post's image and 1 no attachment.
             25 => b"<!-- wp:gallery {\"ids\":[\"17\",6,1,-3,16,17]} --><ul></ul><!-- /wp:gallery -->",
             26 => b"<!-- wp:gallery --><img data-SRC='a' src=b src=\"\"'c\" src=\"d\" src='a' src=\"\"/><!-- /wp:gallery -->",
@@ -2326,7 +2327,7 @@ impl Shelf {
         }
     }
 
-    const POSTS: [(u64, &'static str, &'static str, &'static str, u64); 26] = [
+    const POSTS: [(u64, &'static str, &'static str, &'static str, u64); 27] = [
         (1, "post", "publish", "Hello", 0),
         (2, "post", "draft", "Two", 0),
         (3, "post", "private", "Three", 0),
@@ -2353,6 +2354,7 @@ impl Shelf {
         (24, "attachment", "inherit", "Lost", 9),
         (25, "post", "publish", "Ids", 0),
         (26, "post", "publish", "Sources", 0),
+        (27, "post", "publish", "Caption", 0),
     ];
 }
 
@@ -3667,6 +3669,8 @@ fn the_first_gallery_of_a_post() {
     // A shortcode's own attributes, without the ID it is given.
     let shortcode = map_of(&[("columns", text("2")), ("src", array_of(vec![]))]);
     assert_eq!(array(18), shortcode);
+    // Another shortcode of the content is none of them.
+    assert_eq!(array(27), shortcode);
     for hidden in [2, 99, 8, 1] {
         assert_eq!(array(hidden), Value::Bool(false), "{hidden}");
     }
@@ -3849,6 +3853,97 @@ fn get(site: &Fixture, request: &Request, name: &str, args: &[Value]) -> Result<
     classic().get(&scope, name, args)
 }
 
+/// The tags that take `echo` or `display` give their markup only where it is
+/// false, and print it only where it is true.
+#[test]
+fn a_tag_gives_its_markup_or_prints_it() {
+    let echo = |on: bool| vec![map_of(&[("echo", Value::Bool(on))])];
+    let cases: [(&str, [Vec<Value>; 2]); 5] = [
+        ("wp_list_pages", [echo(true), echo(false)]),
+        ("wp_get_archives", [echo(true), echo(false)]),
+        ("wp_page_menu", [echo(true), echo(false)]),
+        ("wp_loginout", [vec![], vec![text(""), Value::Bool(false)]]),
+        (
+            "wp_register",
+            [
+                vec![],
+                vec![text("<li>"), text("</li>"), Value::Bool(false)],
+            ],
+        ),
+    ];
+    for (name, [shown, given]) in &cases {
+        let get = |args: &[Value]| {
+            on_posts(&[9], &|_| {}, |page, scope| page.get(scope, name, args)).unwrap()
+        };
+        let print = |args: &[Value]| {
+            on_posts(&[9], &|_| {}, |page, scope| page.print(scope, (name, args))).unwrap()
+        };
+        assert_eq!(get(shown), Value::Null, "{name}");
+        let markup = get(given);
+        assert_eq!(markup, Value::String(print(shown)), "{name}");
+        assert_eq!(print(given), b"", "{name}");
+    }
+    // An address without a page to go to has no links in either.
+    let one = [map_of(&[("total", Value::Int(1))])];
+    let links = on_posts(&[9], &|_| {}, |page, scope| {
+        page.get(scope, "paginate_links", &one)
+    });
+    assert_eq!(links, Ok(Value::Null));
+}
+
+/// The policy's link is none without a policy page.
+#[test]
+fn no_policy_page_has_no_link() {
+    let link = on_posts(&[9], &|_| {}, |page, scope| {
+        page.get(scope, "get_the_privacy_policy_link", &[])
+    });
+    assert_eq!(link, Ok(text("")));
+}
+
+/// An argument of the request's query takes the place of one the theme
+/// gave of the same name.
+#[test]
+fn the_query_goes_over_the_arguments_given() {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let given = [(key("a"), text("1")), (key("b"), text("2"))];
+    let merged = navigation::merged_args(Some(b"b=3&c=4&page=5"), (b"/?%_%", b"page=%#%"), &given);
+    let expected = [
+        (key("a"), text("1")),
+        (key("b"), text("3")),
+        (key("c"), text("4")),
+    ];
+    assert_eq!(merged, expected);
+}
+
+/// `get_attachment_template()` looks for the files of the attachment's type,
+/// and of its subtype where it has one.
+#[test]
+fn the_template_of_an_attachment_follows_its_type() {
+    let asked = |id: u64| {
+        let names = std::cell::RefCell::new(Vec::new());
+        let attachment = &|request: &mut Request| {
+            request.attachment = true;
+            request.queried_object_id = id;
+        };
+        on_posts(&[id], attachment, |page, scope| {
+            let scope = Scope {
+                has_template: &|name| {
+                    names.borrow_mut().push(name.to_string());
+                    false
+                },
+                ..*scope
+            };
+            page.print(&scope, ("the_content", &[])).unwrap();
+        });
+        names.into_inner()
+    };
+    assert_eq!(
+        asked(16)[..4],
+        ["image-png.php", "png.php", "image.php", "attachment.php"]
+    );
+    assert_eq!(asked(23)[..2], [".php", "attachment.php"]);
+}
+
 /// `get_pagenum_link( $page, $escape )`: `esc_url()` of the filter's answer,
 /// or `sanitize_url()` of it for a false `$escape`; a page before the first
 /// is the first's link, with the page as the filter was given it.
@@ -3967,9 +4062,13 @@ fn get_categories_passes_its_search_and_exclusions() {
     assert_eq!(listed, Ok(Value::Array(Vec::new())));
     let with_include = args(&[("include", ids(&[5])), ("exclude", ids(&[1]))]);
     get(&site, &request, "get_categories", &[with_include]).unwrap();
+    let whole = args(&[("parent", text(""))]);
+    get(&site, &request, "get_categories", &[whole]).unwrap();
     let asked = site.asked.lock().unwrap();
     assert_eq!(asked[0].search.as_deref(), Some("blu"));
     assert_eq!(asked[0].exclude, [1, 2]);
+    // A `parent` that is empty is any.
+    assert_eq!(asked[2].parent, None);
     assert_eq!(asked[1].search, None);
     assert_eq!(
         (asked[1].include.clone(), asked[1].exclude.clone()),

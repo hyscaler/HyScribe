@@ -140,17 +140,20 @@ pub(crate) fn own_like(regex: &str) -> Option<(&'static str, &'static str)> {
 pub(crate) fn own_match(method: &str, path: &[u8]) -> Option<crate::routes::Matched> {
     let own = CURRENT.with_borrow(Clone::clone);
     let routes = own.iter().flat_map(|own| [&own.routes.0, &own.routes.1]);
-    let (regex, params) = routes.into_iter().find_map(|regex| {
+    // A base may be the start of another's, so a route that lacks the
+    // method leaves the path to those after it.
+    routes.into_iter().find_map(|regex| {
         let pattern = Pattern::caseless(&format!("^{regex}$"))?;
-        Some((regex, crate::routes::named(&pattern, path)?))
-    })?;
-    let methods = crate::routes::methods_of(like(regex)?)?;
-    let endpoint = crate::routes::serving(methods.iter(), method)?;
-    Some(crate::routes::Matched {
-        regex,
-        methods,
-        endpoint,
-        params,
+        let params = crate::routes::named(&pattern, path)?;
+        let methods = like(regex).and_then(crate::routes::methods_of);
+        let methods = methods.unwrap_or_default();
+        let endpoint = crate::routes::serving(methods.iter(), method)?;
+        Some(crate::routes::Matched {
+            regex,
+            methods,
+            endpoint,
+            params,
+        })
     })
 }
 

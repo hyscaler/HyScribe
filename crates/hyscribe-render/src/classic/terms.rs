@@ -20,7 +20,7 @@ use hyscribe_phpser::{Key, Value};
 use super::{Classic, Scope, Unserved};
 use crate::pages::{get, put};
 use crate::post::post_format_string;
-use crate::term_template::{parse_orderby, wp_term};
+use crate::term_template::{parse_orderby, term_fields, wp_term};
 
 /// The most posts, or taxonomies, one read of terms names.
 const MOST_OBJECTS: usize = 100;
@@ -114,8 +114,8 @@ fn listed(scope: &Scope<'_>, taxonomy: &str) -> bool {
     LISTED.contains(&taxonomy) || scope.site.registered_taxonomy(taxonomy).is_some()
 }
 
-/// `_make_cat_compat()`: the old names of a category's fields, as copies.
-pub(super) fn compat(mut term: Value) -> Value {
+/// `_make_cat_compat()`: a category's fields with their old names, as copies.
+pub(super) fn compat(mut fields: Vec<(Key, Value)>) -> Vec<(Key, Value)> {
     let aliases = [
         ("cat_ID", "term_id"),
         ("category_count", "count"),
@@ -124,17 +124,11 @@ pub(super) fn compat(mut term: Value) -> Value {
         ("category_nicename", "slug"),
         ("category_parent", "parent"),
     ];
-    if let Value::Array(fields)
-    | Value::Object {
-        properties: fields, ..
-    } = &mut term
-    {
-        for (alias, from) in aliases {
-            let value = get(fields, from).cloned().unwrap_or(Value::Null);
-            put(fields, alias, value);
-        }
+    for (alias, from) in aliases {
+        let value = get(&fields, from).cloned().unwrap_or(Value::Null);
+        put(&mut fields, alias, value);
     }
-    term
+    fields
 }
 
 /// A list as PHP's array.
@@ -152,24 +146,24 @@ impl Classic {
         args: &[Value],
     ) -> Result<Option<Value>, Unserved> {
         let one = |at: usize| args.get(at);
-        Ok(Some(match (name, args.len()) {
-            ("get_the_category", 0..=1) => self.category_list(scope, one(0))?,
-            ("wp_get_object_terms", 2..=3) => {
-                let args = Args::parse(one(2), Fields::All)?;
-                self.object_terms(scope, one(0), one(1), &args)?
+        Ok(Some(match (name, args) {
+            ("get_the_category", [] | [_]) => self.category_list(scope, one(0))?,
+            ("wp_get_object_terms", [objects, taxonomies, rest @ ..]) if rest.len() <= 1 => {
+                let args = Args::parse(rest.first(), Fields::All)?;
+                self.object_terms(scope, objects, taxonomies, &args)?
             }
-            ("wp_get_post_terms", 0..=3) => {
+            ("wp_get_post_terms", given) if given.len() <= 3 => {
                 let args = Args::parse(one(2), Fields::All)?;
                 let post = one(0).cloned().unwrap_or(Value::Int(0));
                 let taxonomy = one(1).cloned();
                 let taxonomy = taxonomy.unwrap_or(Value::String(b"post_tag".to_vec()));
-                self.object_terms(scope, Some(&post), Some(&taxonomy), &args)?
+                self.object_terms(scope, &post, &taxonomy, &args)?
             }
-            ("wp_get_post_categories", 0..=2) => {
+            ("wp_get_post_categories", [] | [_] | [_, _]) => {
                 let args = Args::parse(one(1), Fields::Ids)?;
                 let post = one(0).cloned().unwrap_or(Value::Int(0));
                 let category = Value::String(b"category".to_vec());
-                self.object_terms(scope, Some(&post), Some(&category), &args)?
+                self.object_terms(scope, &post, &category, &args)?
             }
             _ => return Ok(None),
         }))
@@ -180,7 +174,8 @@ impl Classic {
     fn category_list(&self, scope: &Scope<'_>, post_id: Option<&Value>) -> Result<Value, Unserved> {
         let post = self.named_post(scope, post_id)?;
         let terms = post.map_or_else(Vec::new, |post| scope.site.post_terms(post.id, "category"));
-        let categories = list(terms.iter().map(|term| compat(wp_term("category", term))));
+        let fields = terms.iter().map(|term| term_fields("category", term));
+        let categories = list(fields.map(|fields| Value::Array(compat(fields))));
         let given = post_id.cloned().unwrap_or(Value::Bool(false));
         Ok(apply_filters("get_the_categories", categories, &[&given]))
     }
@@ -190,26 +185,25 @@ impl Classic {
     fn object_terms(
         &self,
         scope: &Scope<'_>,
-        objects: Option<&Value>,
-        taxonomies: Option<&Value>,
+        objects: &Value,
+        taxonomies: &Value,
         args: &Args,
     ) -> Result<Value, Unserved> {
         if FILTERS.iter().any(|hook| has_filter(hook)) {
             return Err(Unserved);
         }
         let names: Vec<&Value> = match taxonomies {
-            Some(Value::Array(names)) => names.iter().map(|(_, name)| name).collect(),
-            Some(one) if !one.is_empty() => vec![one],
+            Value::Array(names) => names.iter().map(|(_, name)| name).collect(),
+            one if !one.is_empty() => vec![one],
             _ => Vec::new(),
         };
         let ids = match objects {
-            Some(Value::Array(ids)) if ids.len() <= MOST_OBJECTS => {
+            Value::Array(ids) if ids.len() <= MOST_OBJECTS => {
                 let ids = ids.iter().map(|(_, id)| id.to_int());
                 ids.collect::<Vec<i64>>()
             }
-            Some(Value::Array(_)) => return Err(Unserved),
-            Some(one) => vec![one.to_int()],
-            None => Vec::new(),
+            Value::Array(_) => return Err(Unserved),
+            one => vec![one.to_int()],
         };
         // `empty( $object_ids ) || empty( $taxonomies )`, whose answer
         // is a count of '0'.

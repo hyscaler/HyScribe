@@ -474,3 +474,16 @@ fn a_page_with_a_password_crosses_without_its_text() {
         }
     }
 }
+
+/// A page whose classes an extension took away has no `class` attribute.
+#[test]
+fn a_page_without_classes_has_no_class_attribute() {
+    let site = tree(vec![]);
+    let given = args(&[("title_li", text(""))]);
+    let answers = [("page_css_class", Value::Array(Vec::new()))];
+    let (html, _) = hyscribe_testkit::hooks::recorded(&answers, || {
+        with(&site, "", None, |context| list_pages(context, &given))
+    });
+    let html = String::from_utf8(html.unwrap()).unwrap();
+    assert!(html.starts_with("<li><a href="), "{html}");
+}

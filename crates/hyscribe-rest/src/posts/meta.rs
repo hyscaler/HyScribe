@@ -122,7 +122,8 @@ impl Errors {
 
     /// `rest_convert_error_to_response()`, where there is an error.
     fn into_response(self) -> Option<Response> {
-        let statuses = self.0.first()?.2.iter();
+        let first = self.0.first().map(|(.., data)| &data[..]);
+        let statuses = first.unwrap_or_default().iter();
         let status = statuses
             .filter_map(|data| data.get_str("status"))
             .next_back();
@@ -141,12 +142,13 @@ impl Errors {
                 error
             })
         });
-        let mut answer = errors.next()?;
-        let others: Vec<Value> = errors.map(Value::Array).collect();
-        if !others.is_empty() {
-            answer.push((key("additional_errors"), list(others)));
-        }
-        Some(Response::new(Value::Array(answer), status))
+        errors.next().map(|mut answer| {
+            let others: Vec<Value> = errors.map(Value::Array).collect();
+            if !others.is_empty() {
+                answer.push((key("additional_errors"), list(others)));
+            }
+            Response::new(Value::Array(answer), status)
+        })
     }
 }
 

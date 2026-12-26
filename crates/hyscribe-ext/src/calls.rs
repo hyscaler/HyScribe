@@ -1059,7 +1059,9 @@ fn get_meta(
     // A custom field of a post the person acting may edit, which their
     // own screen shows, needs no key in the manifest.
     if others::screen_meta(state, kind, id, &key) {
-        let values = state.site()?.get_meta(kind, id, &key).map_err(failed)?;
+        let values = state
+            .site()
+            .and_then(|site| site.get_meta(kind, id, &key).map_err(failed))?;
         return values.iter().map(crossed).collect();
     }
     meta_grant(state, kind, &key, false)?;
@@ -4370,10 +4372,10 @@ fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
             )));
         }
         return sited(state, || {
-            state
-                .site()?
-                .register_remote_asset(&state.slug, &asset, front, admin)
-                .map_err(failed)
+            state.site().and_then(|site| {
+                site.register_remote_asset(&state.slug, &asset, front, admin)
+                    .map_err(failed)
+            })
         });
     }
     if !asset.src.is_empty() && !relative(&asset.src) {

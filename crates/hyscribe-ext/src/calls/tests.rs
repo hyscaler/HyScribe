@@ -4652,13 +4652,63 @@ fn a_post_of_a_registered_type_is_written_for_the_person() {
         other_posts: strings(["post"]),
         ..crate::Grants::default()
     };
-    let (store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    let (store, request, _site) = live_over(grants, crate::tests::TestSite::new());
     let post = json(r#"{"post_type":"post"}"#).unwrap();
-    let in_action = others::insert(store.data(), post, "post");
+    let insert = |post_type| others::insert(store.data(), post.clone(), post_type);
+    let in_action = insert("post");
     assert!(
         matches!(&in_action, Err(SdkError::Denied(why)) if why.contains("not in an action")),
         "{in_action:?}"
     );
+    assert!(matches!(insert("product"), Err(SdkError::Denied(_))));
+    drop(request);
+    let ended = SdkError::Failed("the request ended".into());
+    assert_eq!(insert("post"), Err(ended));
+}
+
+/// A post of a type an active extension registered is written through that
+/// registration, and one of a type none registered is refused.
+#[test]
+fn a_post_is_written_by_the_registration_of_its_type() {
+    let grants = crate::Grants {
+        other_posts: strings(["product", "review"]),
+        post_writes: strings(["rest"]),
+        ..crate::Grants::default()
+    };
+    let mut loaded = crate::tests::load(&["other"], crate::Limits::default()).unwrap();
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    let other = Arc::get_mut(&mut extensions.list[0]).unwrap();
+    let product = ("product".into(), Value::Array(Vec::new()));
+    other.registered.post_types.push(product);
+    let test_site = crate::tests::TestSite::new();
+    test_site.set_option("ext_serving", "rest");
+    test_site.set_user(2);
+    test_site.set_caps(&["edit_posts"]);
+    let request = loaded.request(&test_site);
+    let (mut store, _request, site) = live_over(grants, test_site.clone());
+    store.data_mut().phase = Phase::Live {
+        site,
+        shared: Arc::downgrade(&request.0),
+        me: 0,
+    };
+    let insert = |post_type: &str| {
+        let postarr = format!(r#"{{"post_type":"{post_type}","post_title":"A"}}"#);
+        others::insert(store.data(), json(&postarr).unwrap(), post_type)
+    };
+    assert_eq!(insert("product"), Ok(7));
+    assert!(matches!(insert("review"), Err(SdkError::Invalid(_))));
+}
+
+/// A search that names no type fails with the reading of the types there are,
+/// rather than searching none.
+#[test]
+fn a_search_fails_with_the_types_it_asks_for() {
+    let test_site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(crate::Grants::default(), test_site.clone());
+    test_site.set_option("ext_types", "fail");
+    let searched = query(store.data(), r#"{"s":"a"}"#);
+    let failed = searched.map(|found| found.posts.len());
+    assert!(matches!(failed, Err(SdkError::Failed(_))), "{failed:?}");
 }
 
 /// The terms, authors and meta of a copy are bounded, and a source's reads

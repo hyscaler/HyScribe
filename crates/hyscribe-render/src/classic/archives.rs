@@ -161,21 +161,17 @@ impl Classic {
     /// `get_pagenum_link( $page, $escape )`: the link of a page of the
     /// request's own address, `esc_url()` of what the filter answers, or
     /// `sanitize_url()` of it for an `$escape` that is false.
-    pub(super) fn pagenum_link(
-        &self,
-        scope: &Scope<'_>,
-        args: &[Value],
-    ) -> Result<Value, Unserved> {
+    pub(super) fn pagenum_link(&self, scope: &Scope<'_>, args: &[Value]) -> Value {
         let page = args.first().map_or(0, Value::to_int);
         // `get_pagenum_link()` of a page before the first is the first's.
         let first = page.max(1).cast_unsigned();
         let escape = args.get(1).is_none_or(|escape| !escape.is_empty());
         let link = pagenum_raw(scope.site, scope.request, first);
         let link = apply_filters("get_pagenum_link", link, &[&page]);
-        Ok(Value::String(match escape {
+        Value::String(match escape {
             true => esc_url(&link),
             false => esc_url_raw(&link),
-        }))
+        })
     }
 
     /// `get_previous_posts_link()` or `get_next_posts_link()`: the link to

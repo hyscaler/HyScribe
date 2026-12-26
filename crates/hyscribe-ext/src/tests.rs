@@ -737,6 +737,11 @@ impl Site for TestSite {
                         .and_then(|asked| asked.get_str("exclude_from_search"))
                         == Some(&Value::Bool(false)) =>
             {
+                fails(if self.option("ext_types").is_some() {
+                    "fail"
+                } else {
+                    "types"
+                })?;
                 let kinds = ["post", "secret"].into_iter().filter(|kind| readable(kind));
                 Value::Array(kinds.map(|kind| (Key::Int(0), text(kind))).collect())
             }

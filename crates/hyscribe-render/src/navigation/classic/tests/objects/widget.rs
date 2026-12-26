@@ -96,6 +96,16 @@ impl Dispatch for Flagged {
                 put(&mut given, "fallback_cb", string("wp_page_menu"));
                 put(&mut given, "menu", string("Empty"));
             }
+            // Pages chosen by an author, and a callback of the plugin's own.
+            "args-pages" => {
+                put(&mut given, "fallback_cb", string("wp_page_menu"));
+                put(&mut given, "menu", string("Empty"));
+                put(&mut given, "authors", string("1"));
+            }
+            "args-callback" => {
+                put(&mut given, "fallback_cb", string("own_menu"));
+                put(&mut given, "menu", string("Empty"));
+            }
             "args-extra" => {
                 put(&mut given, "container", string("nav"));
                 put(&mut given, "container_class", string("extra"));
@@ -183,4 +193,25 @@ fn widget_prints_as_php_prints_it() {
         failures.join("\n")
     );
     assert_eq!((blocks, sidebars), (27, 4));
+}
+
+/// A fallback the host does not port keeps the sidebar from being served.
+#[test]
+fn a_fallback_not_ported_is_not_served() {
+    let theme = twentytwentyfive();
+    let mut site = golden_site_of(GOLDEN);
+    let stored = "a:2:{i:2;a:1:{s:8:\"nav_menu\";i:4;}s:12:\"_multiwidget\";i:1;}";
+    site.options.push(("widget_nav_menu", stored.into()));
+    let request = home();
+    for (flags, served) in [
+        ("args-pages", false),
+        ("args-callback", false),
+        ("args-fallback", true),
+    ] {
+        let placed = hooks::scoped(&dispatch(flags), || {
+            Renderer::new(&theme, &site, &request).sidebar_widget(b"nav_menu-2", &Args::default())
+        });
+        assert_eq!(matches!(placed, Placed::Shown(_)), served, "{flags}");
+        assert_eq!(matches!(placed, Placed::NotPorted), !served, "{flags}");
+    }
 }

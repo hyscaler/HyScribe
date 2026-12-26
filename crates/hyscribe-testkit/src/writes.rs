@@ -903,12 +903,12 @@ async fn check<T>(
     asked.execute(&mut conn).await.ok();
     let turn = TURN.lock().await;
     let ours = if kept {
-        changed_rows_after_kept(&mut conn, setup, action).await?
+        changed_rows_after_kept(&mut conn, setup, action).await
     } else {
-        changed_rows(&mut conn, setup, action).await?
+        changed_rows(&mut conn, setup, action).await
     };
     drop(turn);
-    let differences = differences(&php, &ours);
+    let differences = differences(&php, &ours?);
     if differences.is_empty() {
         Ok(())
     } else {

@@ -612,7 +612,9 @@ async fn database_errors_end_a_hierarchical_link_and_a_new_post() {
         async |_| (),
         async |w, ()| {
             let ctx = admin();
-            let prepared = wp_insert_post_data(w, &ctx, item("publish", b"A"), &post_type).await?;
+            let mut child = item("publish", b"A");
+            child.parent = 2;
+            let prepared = wp_insert_post_data(w, &ctx, child, &post_type).await?;
             wp_insert_registered_post(w, &ctx, prepared, &[]).await?;
             let edited = crate::posts::Edited::NewOf(&post_type);
             crate::posts::block_editor_view(w, &ctx, edited, None).await?;

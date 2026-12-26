@@ -77,6 +77,12 @@ pub(crate) fn visible(site: &dyn Site, post: &Post) -> bool {
     public && (post_status(site, post) == "publish" || site.can_read_post(post.id))
 }
 
+/// `pings_open()` of `post`.
+pub(super) fn pings_open(post: &Post) -> bool {
+    let open = post.ping_status == "open";
+    apply_filters("pings_open", open, &[&(post.id as i64)])
+}
+
 /// A list as PHP's array of its items.
 fn list(items: impl IntoIterator<Item = Vec<u8>>) -> Value {
     let items = items.into_iter().enumerate();
@@ -205,13 +211,13 @@ impl Classic {
             return Ok(None);
         }
         let site = scope.site;
+        let post = self.named_post(scope, args.first())?;
         if name == "wp_attachment_is_image" {
-            let post = self.named_post(scope, args.first())?;
             return Ok(Some(
                 post.is_some_and(|post| attachment_is_image(site, &post)),
             ));
         }
-        let Some(post) = self.named_post(scope, args.first())? else {
+        let Some(post) = post else {
             return Ok(Some(apply_filters(name, false, &[&0i64])));
         };
         let id = post.id as i64;
@@ -220,7 +226,7 @@ impl Classic {
                 let has = self.thumbnail_id(scope, &post) != 0;
                 apply_filters("has_post_thumbnail", has, &[&id])
             }
-            "pings_open" => apply_filters("pings_open", post.ping_status == "open", &[&id]),
+            "pings_open" => pings_open(&post),
             "has_excerpt" => !hyscribe_phpser::is_empty_string(&post.excerpt),
             _ => {
                 let stored = site.option("sticky_posts").and_then(|s| decode(&s).ok());
@@ -250,7 +256,7 @@ impl Classic {
                 _ => self.named_post(scope, args.get(1))?,
             };
             return match post {
-                Some(post) => self.stamp(scope, &post, stamp, args.first()),
+                Some(post) => Ok(self.stamp(scope, &post, stamp, args.first())),
                 None => Ok(Value::Bool(false)),
             };
         }
@@ -436,19 +442,18 @@ impl Classic {
     ) -> Result<Option<Vec<u8>>, Unserved> {
         let format = args.first().map(Value::to_php_string).unwrap_or_default();
         Ok(Some(match (name, args.len()) {
-            ("the_time" | "the_modified_time", 0..=1) => {
-                let tag = name.replace("the_", "get_the_");
-                let time = self.get(scope, &tag, args)?.to_php_string();
+            ("the_time", 0..=1) => {
+                let time = self.own_stamp(scope, Stamp::Time, args.first());
+                apply_filters(name, time, &[&format])
+            }
+            ("the_modified_time", 0..=1) => {
+                let time = self.own_stamp(scope, Stamp::ModifiedTime, args.first());
                 apply_filters(name, time, &[&format])
             }
             ("the_modified_date", 0..=3) => {
                 let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();
-                let date = self.get(
-                    scope,
-                    "get_the_modified_date",
-                    args.get(..1).unwrap_or_default(),
-                )?;
-                let date = [text(1), date.to_php_string(), text(2)].concat();
+                let date = self.own_stamp(scope, Stamp::ModifiedDate, args.first());
+                let date = [text(1), date, text(2)].concat();
                 apply_filters(name, date, &[&format, &text(1), &text(2)])
             }
             ("previous_post_link", 0..=5) => self.adjacent_link(scope, true, args)?,
@@ -577,16 +582,17 @@ impl Classic {
         adjacent_post_link(context, &format, &link, previous, excluded).ok_or(Unserved)
     }
 
+    /// [`stamp`](Self::stamp) of the global post, as text: no post has none.
+    fn own_stamp(&self, scope: &Scope<'_>, stamp: Stamp, format: Option<&Value>) -> Vec<u8> {
+        let post = self.post(scope.request);
+        let stamped = post.map(|post| self.stamp(scope, post, stamp, format));
+        stamped.map_or_else(Vec::new, |stamped| stamped.to_php_string())
+    }
+
     /// `get_the_date( $format, $post )` and its kin: `get_post_time()` in the
     /// site's zone, an `empty()` format the option's; a Unix time (`U` or
     /// `G`) is not ported.
-    fn stamp(
-        &self,
-        scope: &Scope<'_>,
-        post: &Post,
-        stamp: Stamp,
-        format: Option<&Value>,
-    ) -> Result<Value, Unserved> {
+    fn stamp(&self, scope: &Scope<'_>, post: &Post, stamp: Stamp, format: Option<&Value>) -> Value {
         let given = format.map(Value::to_php_string).unwrap_or_default();
         let format = match format.filter(|format| !format.is_empty()) {
             Some(_) => given.clone(),
@@ -598,7 +604,7 @@ impl Classic {
             &post.date
         };
         if stored.is_empty() || stored == "0000-00-00 00:00:00" {
-            return Ok(Value::Bool(false));
+            return Value::Bool(false);
         }
         let zone = self.renderer(scope, post).context.zone();
         let format = String::from_utf8_lossy(&format).into_owned();
@@ -618,7 +624,7 @@ impl Classic {
         let args: [&dyn std::any::Any; 2] = [&format, &false];
         let time = Value::String(apply_filters(hook, formatted, &args));
         let args: [&dyn std::any::Any; 2] = [&given, &(post.id as i64)];
-        Ok(apply_filters(stamp.hook(), time, &args))
+        apply_filters(stamp.hook(), time, &args)
     }
 
     /// `get_post_class( $class, $post )` joined by spaces, as the theme's

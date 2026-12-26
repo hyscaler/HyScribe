@@ -67,6 +67,40 @@ fn a_route_of_no_type_is_not_served_by_any_endpoint() {
         }
     }
     assert!(checked >= 8, "{checked}");
+    // The callbacks of the revisions find the parent again.
+    for route in [
+        "/wp/v2/posts/(?P<parent>[\\d]+)/revisions",
+        "/wp/v2/posts/(?P<parent>[\\d]+)/revisions/(?P<id>[\\d]+)",
+        history,
+        "/wp/v2/posts/(?P<parent>[\\d]+)/autosaves/(?P<id>[\\d]+)",
+    ] {
+        for endpoint in crate::revisions::endpoints(route).unwrap() {
+            if let Some(callback) = endpoint.callback {
+                let answer = callback(&context, &params);
+                assert_eq!(answer.unwrap_err().data, refused, "{route}");
+            }
+        }
+    }
+    // Neither is a delete planned, a template checked, nor a write answered.
+    let item = "/wp/v2/posts/(?P<id>[\\d]+)";
+    let deleting = crate::posts::write::writing(item, 2).unwrap();
+    let planned = (deleting.plan)(&context, &params);
+    assert_eq!(planned.unwrap_err().data, refused);
+    let mut templated = unknown();
+    templated.url.clear();
+    let template = Value::String(b"wide".to_vec());
+    let checked = crate::posts::write::check_template(&context, &templated, &template);
+    assert_eq!(checked.unwrap_err().data, refused);
+    for (writing, id) in [
+        (crate::posts::write::writing(item, 1), 1),
+        (crate::revisions::writing(history, 1), 1),
+    ] {
+        let write = crate::posts::write::Write::Trash(id);
+        let plan = crate::posts::write::Plan::new(&context, write, Value::Null);
+        let outcome = crate::posts::write::Outcome::Written(id);
+        let answer = (writing.unwrap().finish)(&context, &mut unknown(), plan, outcome);
+        assert_eq!(answer.unwrap_err().data, refused);
+    }
     // A save of such a route is planned for none, and its arguments' own
     // status is not exempted from validation by a post that is not found.
     let planned = crate::posts::write::planned_save(&context, &params, |save| {

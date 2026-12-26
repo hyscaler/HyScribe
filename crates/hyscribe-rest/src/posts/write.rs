@@ -1014,7 +1014,7 @@ fn after_save(
 /// `check_template()`: no template, the post's own, or one of
 /// `get_page_templates()` for the post's type; the theme's PHP templates
 /// are not ported, as the active theme is a block theme.
-pub(super) fn check_template(
+pub(crate) fn check_template(
     context: &Context,
     params: &Params,
     template: &Value,

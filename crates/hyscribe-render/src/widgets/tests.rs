@@ -1333,17 +1333,18 @@ fn the_tag_cloud_widget_takes_the_sizes_and_number_of_the_filters_answer() {
     let theme = twentytwentyfive();
     let request = Request::default();
     let markup = unhex(line[0]);
-    let render = |answer: Vec<(&str, Value)>| {
-        let answer = answer
-            .into_iter()
-            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value))
-            .collect();
+    let answered = |answer: Value| {
         let extension: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
-            std::sync::Arc::new(Sizing(Value::Array(answer)));
+            std::sync::Arc::new(Sizing(answer));
         let html = scoped(&extension, || {
             Renderer::new(&theme, &site, &request).render(&markup)
         });
         String::from_utf8(html).unwrap()
+    };
+    let render = |answer: Vec<(&str, Value)>| {
+        let answer = answer.into_iter();
+        let answer = answer.map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value));
+        answered(Value::Array(answer.collect()))
     };
     let text = |text: &str| Value::String(text.as_bytes().to_vec());
     let plain = render(vec![("taxonomy", text("post_tag"))]);
@@ -1359,4 +1360,77 @@ fn the_tag_cloud_widget_takes_the_sizes_and_number_of_the_filters_answer() {
     assert!(sized.matches("<a ").count() <= 1, "{sized}");
     let none = render(vec![("taxonomy", text("no_such_taxonomy"))]);
     assert!(!none.contains("tag-cloud-link"), "{none}");
+    // The widget's own taxonomy stays where the answer names none or is none.
+    assert_eq!(render(vec![]), plain);
+    assert_eq!(answered(Value::Bool(false)), plain);
+}
+
+/// An instance as a legacy widget block signs it, of the widget `base`.
+fn signed(base: &str, instance: &[u8]) -> String {
+    let encoded = hyscribe_phpser::base64_encode(instance);
+    let hash = hyscribe_phpser::hash_hmac_md5(instance, b"test-salt");
+    format!(
+        r#"<!-- wp:legacy-widget {{"idBase":"{base}","instance":{{"encoded":"{encoded}","hash":"{hash}"}}}} /-->"#
+    )
+}
+
+/// `widget_custom_html_content` is handed what else an instance holds.
+#[test]
+fn the_html_widgets_filter_is_handed_the_whole_instance() {
+    use hyscribe_phpser::Key;
+    let site = Widgets {
+        install: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: Vec::new(),
+    };
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let markup = signed(
+        "custom_html",
+        br#"a:2:{s:7:"content";s:1:"x";s:4:"kept";i:1;}"#,
+    );
+    let answers = [("widget_custom_html_content", Value::String(b"y".to_vec()))];
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+        Renderer::new(&theme, &site, &request).render(markup.as_bytes())
+    });
+    let (.., given) = fired
+        .iter()
+        .find(|fired| fired.0 == "widget_custom_html_content")
+        .unwrap();
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let whole = Value::Array(vec![
+        (key("title"), text("")),
+        (key("content"), text("x")),
+        (key("kept"), Value::Int(1)),
+    ]);
+    assert_eq!(given[0], whole);
+}
+
+/// The audio and video widgets print nothing where they stand alone and
+/// keep a sidebar from being served.
+#[test]
+fn the_player_widgets_are_not_ported() {
+    use crate::widgets::{Args, Placed};
+    let stored = b"a:2:{i:2;a:1:{s:3:\"url\";s:1:\"a\";}s:12:\"_multiwidget\";i:1;}";
+    let site = Widgets {
+        install: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: vec![
+            ("widget_media_audio".into(), stored.to_vec()),
+            ("widget_media_video".into(), stored.to_vec()),
+        ],
+    };
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    for base in ["media_audio", "media_video"] {
+        let id = format!("{base}-2");
+        let placed = renderer.sidebar_widget(id.as_bytes(), &Args::default());
+        assert!(matches!(placed, Placed::NotPorted), "{base}");
+        let markup = format!("<!-- wp:legacy-widget {{\"idBase\":\"{base}\"}} /-->");
+        assert_eq!(renderer.render(markup.as_bytes()), b"", "{base}");
+    }
 }

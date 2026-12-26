@@ -81,6 +81,16 @@ fn listing<R>(probe: impl FnOnce(&Context<'_>) -> R) -> R {
     probe(&context)
 }
 
+/// What the printing tag `name` shows for the current comment.
+fn shown_by(context: &Context<'_>, name: &str, args: &[Value]) -> Result<Vec<u8>, Unserved> {
+    print(context, &current().unwrap(), (name, args))
+}
+
+/// What the tag `name` answers for the current comment.
+fn answer_of(context: &Context<'_>, name: &str, args: &[Value]) -> Result<Value, Unserved> {
+    get(context, &current().unwrap(), (name, args))
+}
+
 fn array(pairs: &[(&str, i64)]) -> Value {
     Value::Array(
         pairs
@@ -95,7 +105,7 @@ fn array(pairs: &[(&str, i64)]) -> Value {
 #[test]
 fn the_edit_link_takes_the_text_before_and_after_the_theme_gave() {
     let shown = |args: &[Value]| {
-        let link = listing(|context| print(context, "edit_comment_link", args));
+        let link = listing(|context| shown_by(context, "edit_comment_link", args));
         String::from_utf8(link.unwrap()).unwrap()
     };
     let given = shown(&[text("Fix"), text("<p>"), text("</p>")]);
@@ -122,6 +132,8 @@ fn the_tags_name_the_current_comment_only() {
     assert!(!names(Some(&array(&[("comment_ID", 2)])), &current));
     assert!(!names(Some(&array(&[("other", 1)])), &current));
     assert!(names(Some(&array(&[("comment_ID", 1)])), &current));
+    assert!(names(Some(&Value::Int(0)), &current));
+    assert!(names(Some(&Value::Null), &current));
     // The first argument names the comment, or there is one argument at most.
     let (other, extra) = ([Value::Int(999)], [Value::Null, Value::Null]);
     let first = [
@@ -140,19 +152,19 @@ fn the_tags_name_the_current_comment_only() {
     ];
     listing(|context| {
         for name in first {
-            assert!(print(context, name, &other).is_err(), "{name}");
-            assert!(print(context, name, &extra).is_err(), "{name}");
+            assert!(shown_by(context, name, &other).is_err(), "{name}");
+            assert!(shown_by(context, name, &extra).is_err(), "{name}");
         }
         for name in gets {
-            assert!(get(context, name, &other).is_err(), "{name}");
-            assert!(get(context, name, &extra).is_err(), "{name}");
+            assert!(answer_of(context, name, &other).is_err(), "{name}");
+            assert!(answer_of(context, name, &extra).is_err(), "{name}");
         }
         // The date names the comment by its second argument.
         let second = [Value::Null, Value::Int(999)];
         let three = [Value::Null, Value::Null, Value::Null];
         for args in [&second[..], &three[..]] {
-            assert!(print(context, "comment_date", args).is_err());
-            assert!(get(context, "get_comment_date", args).is_err());
+            assert!(shown_by(context, "comment_date", args).is_err());
+            assert!(answer_of(context, "get_comment_date", args).is_err());
         }
     });
 }
@@ -164,7 +176,7 @@ fn the_end_of_an_item_has_its_own_depth() {
     let _list = open();
     start(&comment(), 1, 0);
     ending(4);
-    assert_eq!(current().map(|current| current.depth), Ok(4));
+    assert_eq!(current().map(|current| current.depth), Some(4));
 }
 
 fn args_of(pairs: &[(&str, i64)]) -> Value {
@@ -176,7 +188,7 @@ fn args_of(pairs: &[(&str, i64)]) -> Value {
 #[test]
 fn the_reply_link_follows_the_depths_and_arguments_given() {
     listing(|context| {
-        let reply = |args: &[Value]| get(context, "get_comment_reply_link", args);
+        let reply = |args: &[Value]| answer_of(context, "get_comment_reply_link", args);
         let at = |depth: i64, max: i64| args_of(&[("depth", depth), ("max_depth", max)]);
         let is_link = |answer: Result<Value, Unserved>| matches!(answer, Ok(Value::String(link)) if link.starts_with(b"<a "));
         assert!(is_link(reply(&[at(1, 5)])));
@@ -187,10 +199,11 @@ fn the_reply_link_follows_the_depths_and_arguments_given() {
         assert_eq!(reply(&[at(6, 5)]), Ok(Value::Null));
         let four = [at(1, 5), Value::Null, Value::Null, Value::Null];
         assert!(reply(&four).is_err());
+        assert!(shown_by(context, "comment_reply_link", &four).is_err());
         assert!(reply(&[at(1, 5), Value::Null, Value::Int(5)]).is_err());
         // The avatar of another comment is not the current one's.
         let other = args_of(&[("comment_ID", 2)]);
-        assert!(get(context, "get_avatar", &[other]).is_err());
+        assert!(answer_of(context, "get_avatar", &[other]).is_err());
     });
 }
 
@@ -214,13 +227,13 @@ fn an_extension_s_filters_apply_to_the_tags_of_a_callback() {
         scoped(&extension, || {
             let marked = |answer: Vec<u8>| answer.ends_with(b"~");
             assert!(marked(
-                print(context, "comment_date", &[text("Y")]).unwrap()
+                shown_by(context, "comment_date", &[text("Y")]).unwrap()
             ));
             assert!(marked(
-                print(context, "comment_time", &[text("H")]).unwrap()
+                shown_by(context, "comment_time", &[text("H")]).unwrap()
             ));
-            assert!(marked(print(context, "edit_comment_link", &[]).unwrap()));
-            let get_text = |name: &str, args: &[Value]| match get(context, name, args) {
+            assert!(marked(shown_by(context, "edit_comment_link", &[]).unwrap()));
+            let get_text = |name: &str, args: &[Value]| match answer_of(context, name, args) {
                 Ok(Value::String(bytes)) => bytes,
                 other => panic!("{name}: {other:?}"),
             };
@@ -260,7 +273,7 @@ fn the_reply_link_shows_its_text_and_escapes_its_element() {
         args.push((key_of("depth"), Value::Int(1)));
         args.push((key_of("max_depth"), Value::Int(5)));
         let ours = listing(|context| {
-            get(
+            answer_of(
                 context,
                 "get_comment_reply_link",
                 &[Value::Array(args.clone())],

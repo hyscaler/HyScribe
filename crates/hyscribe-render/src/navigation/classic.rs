@@ -19,10 +19,10 @@ mod item;
 mod menu_objects;
 mod nav_menu;
 
-pub(crate) use nav_menu::wp_term;
 pub use nav_menu::{
     NavMenu, NavMenuArgs, Printed, nav_menu_item_fields, privacy_policy_url, wp_nav_menu,
 };
+pub(crate) use nav_menu::{term_properties, wp_term};
 
 pub use item::{post_type_label, taxonomy_label};
 

@@ -15,6 +15,8 @@ use super::navigation::{
     Paging, arg, first_page, labelled, navigation_markup, own_paging, paginate_defaults,
     paginate_links, paginated, parsed,
 };
+use super::posts::pings_open;
+use super::tags::comments_open;
 use super::{Classic, Scope, Unserved};
 use crate::core_blocks::{number_format, previous_link, request_cpage};
 use crate::formatting::expand;
@@ -249,8 +251,7 @@ impl Classic {
         let more = text(2, more_default);
         let none = text(4, span(b"Comments Off"));
         let class = args.get(3).map(Value::to_php_string).unwrap_or_default();
-        let is = |name: &str| self.is_post(scope, name, &[]);
-        if number == 0 && !is("comments_open")? && !is("pings_open")? {
+        if number == 0 && !comments_open(site, request, post) && !pings_open(post) {
             let class = match class.is_empty() {
                 true => Vec::new(),
                 false => [&b" class=\""[..], esc_attr(&class).as_bytes(), b"\""].concat(),

@@ -381,7 +381,9 @@ fn edges_are_php_s() {
     ] {
         assert_eq!(is_index(at), index, "{at}");
     }
-    assert!(Kind::of("nope").is_none());
+    // Each class core registers has its name, and no other.
+    assert!(core_widgets().all(|base| Kind::core(base).is_some()));
+    assert!(Kind::core("nope").is_none());
     let five = Value::Array(vec![(Key::String(b"items".to_vec()), Value::Int(5))]);
     let (_, options) = rss(&five)
         .into_iter()
@@ -511,11 +513,6 @@ impl hooks::Dispatch for Own {
 fn an_extension_s_widgets_are_listed_after_core_s() {
     let own: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(Own);
     hooks::scoped(&own, || {
-        let kind = |base: &str| Kind::of(base).unwrap();
-        assert_eq!(kind("my-pages").description, "My &amp; pages");
-        assert_eq!(kind("told").description, "&lt;b&gt;");
-        assert_eq!(kind("told").name, "<i>My</i> & pages");
-        assert_eq!(kind("pages").name, "Pages");
         let listed = |role| all_widgets(&Role(role));
         let bare = listed("w84tt1:administrator").unwrap();
         let count = |base: &str| bare.iter().filter(|w| w.base == base).count();
@@ -523,6 +520,11 @@ fn an_extension_s_widgets_are_listed_after_core_s() {
             (count("pages"), count("my-pages"), count("told")),
             (1, 1, 1)
         );
+        let kind = |base: &str| &bare.iter().find(|w| w.base == base).unwrap().kind;
+        assert_eq!(kind("my-pages").description, "My &amp; pages");
+        assert_eq!(kind("told").description, "&lt;b&gt;");
+        assert_eq!(kind("told").name, "<i>My</i> & pages");
+        assert_eq!(kind("pages").name, "Pages");
         let first = bare.iter().find(|w| w.base == "my-pages").unwrap();
         assert_eq!(first.id, b"my-pages-1");
         assert!(first.instance.is_none());

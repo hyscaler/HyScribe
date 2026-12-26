@@ -223,20 +223,29 @@ async fn a_changeset_is_read_for_a_save() {
     assert_eq!(locks, [false, false, true]);
 }
 
-/// A title PHP cannot store is refused before the row is written.
+/// A title PHP cannot store is refused before the row is written, and a
+/// changeset that is gone is not read.
 #[tokio::test]
 async fn a_title_that_is_no_text_is_refused() {
     let _one = ONE_AT_A_TIME.lock().await;
-    let refused = rolled_back(async |w, ctx| {
+    let (inserted, updated, title, gone) = rolled_back(async |w, ctx| {
         let ctx = Context {
             unfiltered_html: true,
             ..ctx.clone()
         };
-        Ok(insert(w, &ctx, "draft", (UUID, b"\xff", b"{}")).await)
+        let inserted = insert(w, &ctx, "draft", (UUID, b"\xff", b"{}")).await;
+        let id = insert(w, &ctx, "draft", (UUID, b"Kept", b"{}")).await?;
+        let updated = update(w, &ctx, id, None, (b"\xff", b"{}")).await;
+        let title = row(w, id).await.title;
+        let gone = stored(w, crate::tests::MISSING).await;
+        Ok((inserted, updated, title, gone))
     })
     .await
     .unwrap();
-    assert!(matches!(refused, Err(Error::InvalidText(_))));
+    assert!(matches!(inserted, Err(Error::InvalidText(_))));
+    assert!(matches!(updated, Err(Error::InvalidText(_))));
+    assert_eq!(title, b"Kept");
+    assert!(matches!(gone, Err(Error::Refused("invalid_post"))));
 }
 
 /// The auto-drafts of the user that were not dismissed are, the newest
@@ -330,7 +339,9 @@ async fn database_errors_end_every_changeset_step() {
         async |w, id| {
             stored(w, id).await?;
             update(w, &admin(), id, Some("publish"), (b"Title", b"{}")).await?;
-            store_option(w, "blogname", Value::String(b"Name".to_vec())).await
+            store_option(w, "blogname", Value::String(b"Name".to_vec())).await?;
+            // One that is no address reads the stored one instead.
+            store_option(w, "admin_email", Value::String(b"none".to_vec())).await
         },
     )
     .await;

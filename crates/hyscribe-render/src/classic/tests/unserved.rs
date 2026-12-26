@@ -5,6 +5,7 @@
 //! on a page that has none.
 
 use super::*;
+use crate::core_blocks::comment_list;
 
 fn bad() -> Value {
     Value::Int(1)
@@ -21,6 +22,17 @@ fn many() -> Value {
             .map(|at| (Key::Int(at), Value::Int(at + 1)))
             .collect(),
     )
+}
+
+fn object() -> Value {
+    Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: Vec::new(),
+    }
+}
+
+fn excluding(terms: Value) -> Value {
+    map_of(&[("exclude", terms)])
 }
 
 /// The names and arguments `get` refuses, on a page with the post 9 and on
@@ -72,6 +84,12 @@ fn refused_values(on_post: bool) -> Vec<(&'static str, Vec<Value>)> {
         ),
         ("wp_attachment_is_image", vec![array()]),
         ("get_post_gallery", vec![array()]),
+        ("wp_get_post_terms", vec![Value::Int(9), text("nope")]),
+        (
+            "wp_get_post_categories",
+            vec![Value::Int(9), map_of(&[("orderby", text("term_order"))])],
+        ),
+        ("get_categories", vec![excluding(object())]),
     ];
     if on_post {
         cases.extend([
@@ -182,4 +200,70 @@ fn the_terms_of_no_post_are_none() {
     assert_eq!(terms("wp_get_post_categories", &[]), none);
     assert_eq!(terms("wp_get_post_terms", &[]), none);
     assert_ne!(terms("wp_get_post_categories", &[Value::Int(9)]), none);
+}
+
+/// The conditional tags refuse arguments they do not port, and a header
+/// where the theme's mods cannot be read.
+#[test]
+fn conditional_tags_refuse_what_they_do_not_port() {
+    let cases = [
+        ("wp_attachment_is_image", vec![array()]),
+        ("is_sticky", vec![array()]),
+        ("comments_open", vec![Value::Int(5)]),
+        ("has_header_image", vec![bad()]),
+        ("is_nav_menu", vec![]),
+    ];
+    for (name, args) in cases {
+        let got = on_posts(&[9], &|_| {}, |page, scope| page.is(scope, name, &args));
+        assert_eq!(got, Err(Unserved), "{name}");
+    }
+    let header = on_posts(&[9], &|_| {}, |page, scope| {
+        let scope = Scope {
+            mods: &|_, _| Err(Unserved),
+            ..*scope
+        };
+        page.is(&scope, "has_header_image", &[])
+    });
+    assert_eq!(header, Err(Unserved));
+}
+
+/// The tags of the global post, and of a comment being listed, are refused
+/// on a page without a post.
+#[test]
+fn tags_of_a_post_are_refused_without_one() {
+    let print = |name: &str| on_posts(&[], &|_| {}, |page, scope| page.print(scope, (name, &[])));
+    for name in ["the_post_thumbnail", "comments_number"] {
+        assert_eq!(print(name), Err(Unserved), "{name}");
+    }
+    let _list = comment_list::open();
+    comment_list::start(&hyscribe_model::Comment::default(), 1, 0);
+    assert_eq!(print("comment_ID"), Err(Unserved));
+    let got = on_posts(&[], &|_| {}, |page, scope| {
+        page.get(scope, "get_comment_ID", &[])
+    });
+    assert_eq!(got, Err(Unserved));
+}
+
+/// A theme's texts that repeat a comment count or a date past what a page
+/// may hold are refused where the link is made, the next post's too.
+#[test]
+fn texts_that_repeat_too_much_are_refused() {
+    let many = |place: &str, count: usize| text(&place.repeat(count));
+    let commented = &|request: &mut Request| request.posts[0].comment_count = 1_000_000;
+    let popup = on_posts(&[9], commented, |page, scope| {
+        let args = [Value::Null, Value::Null, many("%", 1 << 20)];
+        page.print(scope, ("comments_popup_link", &args))
+    });
+    assert_eq!(popup, Err(Unserved));
+    let navigation = |name: &str| {
+        let args = map_of(&[
+            (name, many("%date", 1_300_000)),
+            ("excluded_terms", text("1")),
+        ]);
+        on_posts(&[9], &|_| {}, |page, scope| {
+            page.get(scope, "get_the_post_navigation", &[args])
+        })
+    };
+    assert_eq!(navigation("prev_text"), Err(Unserved));
+    assert_eq!(navigation("next_text"), Err(Unserved));
 }

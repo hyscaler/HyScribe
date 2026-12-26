@@ -324,35 +324,34 @@ impl Kind {
             .find(|kind| kind.name() == name)
     }
 
-    fn field(self, path: &[&str]) -> Option<&'static Value> {
-        match self {
-            Kind::Own(own) => {
-                let (first, rest) = path.split_first()?;
-                lookup(&own.fields, first)?.get_path(rest)
-            }
-            _ => crate::types::post_type(self.name()).and_then(|fields| fields.get_path(path)),
-        }
+    /// The registration's field `name`, or the one at `path` in it.
+    fn field(self, name: &str, path: &[&str]) -> Option<&'static Value> {
+        let field = match self {
+            Kind::Own(own) => lookup(&own.fields, name),
+            _ => crate::types::post_type(self.name()).and_then(|fields| fields.get_str(name)),
+        };
+        field.and_then(|field| field.get_path(path))
     }
 
     /// `$post_type->cap->$cap`.
     pub(crate) fn cap(self, cap: &str) -> String {
-        let mapped = self.field(&["capabilities", cap]);
+        let mapped = self.field("capabilities", &[cap]);
         String::from_utf8_lossy(&mapped.map(Value::to_php_string).unwrap_or_default()).into_owned()
     }
 
     /// `post_type_supports()`.
     pub(crate) fn supports(self, feature: &str) -> bool {
-        self.field(&["supports", feature]) == Some(&Value::Bool(true))
+        self.field("supports", &[feature]) == Some(&Value::Bool(true))
     }
 
     /// `is_post_type_hierarchical()`.
     pub(crate) fn hierarchical(self) -> bool {
-        self.field(&["hierarchical"]) == Some(&Value::Bool(true))
+        self.field("hierarchical", &[]) == Some(&Value::Bool(true))
     }
 
     /// `is_post_type_viewable()`.
     pub(crate) fn viewable(self) -> bool {
-        self.field(&["viewable"]) == Some(&Value::Bool(true))
+        self.field("viewable", &[]) == Some(&Value::Bool(true))
     }
 
     /// Whether the type's creates, updates and deletes are ported: of an
@@ -425,7 +424,8 @@ pub(crate) fn own_match(
                 let pattern = hyscribe_phpser::Pattern::caseless(&format!("^{regex}$"))?;
                 Some((like, regex, crate::routes::named(&pattern, path)?))
             })?;
-        let methods = crate::routes::methods_of(like)?;
+        // Each is like a route of core's posts, whose methods the table holds.
+        let methods = crate::routes::methods_of(like).unwrap_or_default();
         let endpoint = crate::routes::serving(methods.iter(), method)?;
         Some(crate::routes::Matched {
             regex,

@@ -213,7 +213,7 @@ fn changed(options: Vec<(&'static str, &'static [u8])>, posts: Vec<Post>) -> Cha
 }
 
 /// A request of `user` for `target` with `body` of the content type `kind`.
-struct Asked {
+pub(super) struct Asked {
     method: &'static str,
     route: Vec<u8>,
     get: Vec<(Key, Value)>,
@@ -225,7 +225,7 @@ struct Asked {
 }
 
 impl Asked {
-    fn new(who: &str, method: &'static str, target: &str, body: &str) -> Asked {
+    pub(super) fn new(who: &str, method: &'static str, target: &str, body: &str) -> Asked {
         let (route, query) = target.split_once('&').unwrap_or((target, ""));
         let get = parse_str(query.as_bytes()).as_array().unwrap().to_vec();
         Asked {
@@ -266,7 +266,7 @@ impl Asked {
 
 /// What `asked` comes to on `site`: its answer, or its plan and the answer
 /// once written as `outcome` says.
-fn on(site: &dyn Site, asked: &Asked, outcome: Outcome) -> (Option<Plan>, Served) {
+pub(super) fn on(site: &dyn Site, asked: &Asked, outcome: Outcome) -> (Option<Plan>, Served) {
     let request = asked.request();
     match answer(site, &request) {
         Answer::Served(served) | Answer::Fatal(served) => (None, served),

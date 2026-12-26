@@ -37,7 +37,7 @@ pub use classic::{
     Classic, NavMenu, NavMenuArgs, Printed, nav_menu_item_fields, post_type_label,
     privacy_policy_url, taxonomy_label, wp_nav_menu,
 };
-pub(crate) use classic::{has_location, menu_object, wp_term};
+pub(crate) use classic::{has_location, menu_object, term_properties, wp_term};
 
 /// What `WP_Navigation_Fallback::get_fallback()` finds or makes, for a
 /// request.

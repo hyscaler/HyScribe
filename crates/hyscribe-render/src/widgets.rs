@@ -324,13 +324,12 @@ impl Renderer<'_> {
         let Some((widget, instance)) = found else {
             return self.extension_widget(id, args);
         };
-        let unported = ["media_audio", "media_video"];
         let id_attr = replace(id, b"\\", b"_");
         let wrapped = sprintf(
             &args.before_widget,
             &[&id_attr, widget.classname.as_bytes()],
         );
-        let Some(before_widget) = wrapped.filter(|_| !unported.contains(&widget.id_base)) else {
+        let Some(before_widget) = wrapped else {
             return Placed::NotPorted;
         };
         if matches!(instance, Value::Null | Value::Bool(false)) {
@@ -417,7 +416,8 @@ impl Renderer<'_> {
             "media_image" => Some(self.media_image_widget(args, instance)),
             "media_gallery" => Some(self.media_gallery_widget(args, instance)),
             "block" => Some(self.block_widget(args, instance)),
-            _ => Some(Vec::new()),
+            // The audio and video players of the media widgets.
+            _ => None,
         }
     }
 
@@ -893,12 +893,10 @@ impl Renderer<'_> {
             let text = |bytes: &[u8]| Value::String(bytes.to_vec());
             let key = |name: &str| Key::String(name.as_bytes().to_vec());
             let mut merged = vec![(key("title"), text(b"")), (key("content"), text(b""))];
-            if let Value::Array(entries) = instance {
-                for (name, value) in entries {
-                    match merged.iter_mut().find(|(have, _)| have == name) {
-                        Some(found) => found.1 = value.clone(),
-                        None => merged.push((name.clone(), value.clone())),
-                    }
+            for (name, value) in instance.as_array().unwrap_or_default() {
+                match merged.iter_mut().find(|(have, _)| have == name) {
+                    Some(found) => found.1 = value.clone(),
+                    None => merged.push((name.clone(), value.clone())),
                 }
             }
             // `$number`, an integer: -1 for a widget no instance is saved for.

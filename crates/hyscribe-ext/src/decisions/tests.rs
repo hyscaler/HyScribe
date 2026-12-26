@@ -1072,6 +1072,11 @@ fn hooks_not_approved_are_decided_with_what_an_update_adds() {
     assert_eq!(added_hooks(&approved, Some(&sensitive), &plain), head);
     let both = set(&["hooks", "hooks.sensitive:login_head"]);
     assert_eq!(added_hooks(&both, Some(&sensitive), &plain), none);
+    // A shortcode of that name is another thing, which was not approved.
+    let mut tagged = sensitive.clone();
+    tagged.grants.shortcodes.insert("login_head".into());
+    let tag = set(&["hooks.added-shortcode:login_head"]);
+    assert_eq!(added_hooks(&both, Some(&sensitive), &tagged), tag);
 }
 
 /// A whole approval counts every hook of the plugin's installed version as

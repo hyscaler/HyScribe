@@ -446,6 +446,13 @@ pub fn added_hook(item: &str) -> bool {
     key.is_some_and(|key| [ADDED_HOOK, ADDED_SHORTCODE].contains(&key))
 }
 
+/// The hook of the item of an action or a filter an update added, none for
+/// a shortcode's, whose name is no hook's.
+pub(crate) fn hook_of(item: &str) -> Option<&str> {
+    let (key, hook) = item.split_once(':')?;
+    (key == ADDED_HOOK).then_some(hook)
+}
+
 /// The plain hooks and the shortcodes of `grants`, each named as the item it
 /// is once an update adds it. An action and a filter of one name are one
 /// hook, as in WordPress.

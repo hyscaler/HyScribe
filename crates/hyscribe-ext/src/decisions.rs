@@ -548,8 +548,8 @@ pub fn renewed(old: Option<&Manifest>, new: &Manifest) -> BTreeSet<String> {
 /// The hooks and shortcodes an update from `old` to `new` adds, each as the
 /// item the owner is asked to decide, when `approved` held the items they
 /// had approved: none where [`items::HOOKS`] is not approved or is
-/// [`renewed`], as deciding it covers them, nor one approved already while
-/// it was a sensitive hook.
+/// [`renewed`], as deciding it covers them, nor a hook approved already
+/// while it was sensitive.
 pub fn added_hooks(
     approved: &BTreeSet<String>,
     old: Option<&Manifest>,
@@ -561,8 +561,8 @@ pub fn added_hooks(
     let had = old.map(|old| items::hooks(&old.grants)).unwrap_or_default();
     let mut added = &items::hooks(&new.grants) - &had;
     added.retain(|item| {
-        let hook = item.split_once(':').map_or("", |(_, hook)| hook);
-        !approved.contains(&format!("hooks.sensitive:{hook}"))
+        let sensitive = items::hook_of(item).map(|hook| format!("hooks.sensitive:{hook}"));
+        sensitive.is_none_or(|sensitive| !approved.contains(&sensitive))
     });
     added
 }

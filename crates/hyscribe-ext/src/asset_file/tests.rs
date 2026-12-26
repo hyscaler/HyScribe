@@ -98,6 +98,8 @@ fn a_file_with_more_than_data_is_not_read() {
         "<?php",
         "<?php array();",
         "<?php returned array();",
+        "<?php returnarray();",
+        "<?php return_array();",
         "<?php return 'a';",
         "<?php return ",
         "<?php return array()",
@@ -145,8 +147,16 @@ fn files_are_bounded() {
     let long = |n: usize| format!("<?php return [{}];", "0,".repeat(n));
     assert!(read(&long(MAX_ENTRIES)).is_some());
     assert_eq!(read(&long(MAX_ENTRIES + 1)), None);
+    // Nested under keys, the same depth counts.
+    let keyed = |n: usize| format!("<?php return {}1{};", "['a'=>".repeat(n), "]".repeat(n));
+    assert!(read(&keyed(MAX_DEPTH)).is_some());
+    assert_eq!(read(&keyed(MAX_DEPTH + 1)), None);
+    // The limit is 64 KiB, as the constant is not what is under test.
+    assert_eq!(MAX_BYTES, 65_536);
     let file = "<?php return [];";
     let padded = |n: usize| format!("{file}{}", " ".repeat(n - file.len()));
+    assert!(read(&padded(65_536)).is_some());
+    assert_eq!(read(&padded(65_537)), None);
     assert!(read(&padded(MAX_BYTES)).is_some());
     assert_eq!(read(&padded(MAX_BYTES + 1)), None);
 }

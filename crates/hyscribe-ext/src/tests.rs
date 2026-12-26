@@ -3232,6 +3232,67 @@ fn a_load_action_an_extension_fires_answers_nothing() -> Result<(), Fault> {
     Ok(())
 }
 
+/// The host takes the death of a load action (`wp_die()`) once, and leaves a
+/// redirect for the answer.
+#[test]
+fn the_host_takes_a_load_action_s_death_once() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let load = "load-toplevel_page_hyscribe-test-top";
+    for (hooks, died) in [
+        ("die", ("<p>Not <em>now</em>.</p>", "Stopped", 403)),
+        ("die-plain", ("Plain.", "", 500)),
+    ] {
+        site.set_option("ext_hooks", hooks);
+        request.action(load, &[]);
+        let died = (died.0.to_string(), died.1.to_string(), died.2);
+        assert_eq!(Dispatch::died(&request), Some(died), "{hooks}");
+        assert_eq!(Dispatch::died(&request), None, "{hooks}");
+        assert_eq!(request.answer(), None, "{hooks}");
+    }
+    site.set_option("ext_hooks", "away");
+    request.action(load, &[]);
+    assert_eq!(Dispatch::died(&request), None);
+    let away = Answer::Redirect("https://evil.test/x".into(), 301, "WordPress".into(), false);
+    assert_eq!(request.answer(), Some(away));
+    Ok(())
+}
+
+/// The request's taxonomies and post meta keys are those of the extensions
+/// that run, and a callback handed over by number answers for its extension.
+#[test]
+fn the_request_lists_what_the_running_extensions_registered() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let own = request.taxonomies();
+    assert!(!own.is_empty());
+    let named: Vec<_> = own
+        .iter()
+        .map(|t| (t.name.clone(), t.args.clone()))
+        .collect();
+    assert_eq!(Dispatch::taxonomies(&request), named);
+    assert_eq!(request.post_meta_keys().len(), 1);
+    assert_eq!(request.post_meta_keys(), extension.meta());
+    let upper = request.callback("ext", callback("Upper"), "sanitize", &[text("abc")]);
+    assert_eq!(upper, Some(text("ABC")));
+    let valid = request.callback("ext", callback("Valid"), "validate", &[text("ok")]);
+    assert_eq!(valid, Some(Value::Bool(true)));
+    assert_eq!(
+        request.callback("none", callback("Upper"), "s", &[text("a")]),
+        None
+    );
+    extension.disabled.store(true, Ordering::Relaxed);
+    assert!(request.taxonomies().is_empty());
+    assert!(Dispatch::taxonomies(&request).is_empty());
+    assert!(request.post_meta_keys().is_empty());
+    Ok(())
+}
+
 /// A form posted to a page (SDK 0.9) is read in its load action: its own
 /// nonce and the user's capability checked, a note saved with a settings
 /// error the page prints, and a redirect back unless the form stays.
@@ -5753,6 +5814,69 @@ fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
             .is_empty()
     );
     assert!(!Request::new(&host, &only, site).registers_parts_of(b"hyscribe-test/hyscribe-test"));
+    Ok(())
+}
+
+/// A meta box prints what its callback answers, and is left out when that is
+/// past the most a callback may print.
+#[test]
+fn a_meta_box_prints_up_to_the_most() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let test_site = TestSite::new();
+    test_site.set_option("ext_boxes", "on");
+    let site: Arc<dyn Site> = test_site.clone();
+    let prepared = host.prepare(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.10",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let one = Arc::new(prepared.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![one]));
+    let request = Request::new(&host, &extensions, site);
+    assert_eq!(request.meta_box("ext_box_normal", 5), None);
+    let post = Value::Array(Vec::new());
+    let ids: Vec<String> = request
+        .meta_boxes("post", &post)
+        .into_iter()
+        .map(|found| found.id)
+        .collect();
+    assert!(ids.contains(&"ext_box_normal".to_string()), "{ids:?}");
+    let printed = request.meta_box("ext_box_normal", 5).expect("a box");
+    let printed = String::from_utf8_lossy(&printed).into_owned();
+    assert!(
+        printed.starts_with("<p>Box ext_box_normal of post 5</p>"),
+        "{printed}"
+    );
+    assert_eq!(request.meta_box("ext_box_nobody", 5), None);
+    // The most a callback prints, as the host bounds it.
+    const MOST: usize = 256 << 10;
+    // The box's own markup is 150 bytes or so: the rest is a kept value.
+    let key = (ObjectKind::Post as u8, 6, "_ext_box_normal".to_string());
+    let kept = |size: usize| vec![Value::String(vec![b'a'; size])];
+    let at = |request: &Request| request.meta_box("ext_box_normal", 6).map(|out| out.len());
+    let mut size = MOST - printed.len() - 100;
+    test_site
+        .meta
+        .lock()
+        .unwrap()
+        .insert(key.clone(), kept(size));
+    let small = at(&request).expect("within the most");
+    assert!(small <= MOST, "{small}");
+    // Exactly the most is printed, one byte past it is left out.
+    size += MOST - small;
+    test_site
+        .meta
+        .lock()
+        .unwrap()
+        .insert(key.clone(), kept(size));
+    assert_eq!(at(&request), Some(MOST));
+    test_site.meta.lock().unwrap().insert(key, kept(size + 1));
+    assert_eq!(at(&request), None);
     Ok(())
 }
 

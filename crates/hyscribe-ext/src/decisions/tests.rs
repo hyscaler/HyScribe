@@ -584,6 +584,11 @@ fn a_swap_carries_what_an_update_keeps() {
     // The same limits and requirements keep every decision.
     assert!(carry(&staging, Some(&old), &old).is_ok());
     assert_eq!(read(&staging).unwrap(), Some(decisions.clone()));
+    // Nothing dropped, nothing copied: the files are not written again.
+    fs::write(staging.join(APPROVED), MANIFEST).unwrap();
+    assert!(carry(&staging, Some(&old), &old).is_ok());
+    assert!(staging.join(APPROVED).exists());
+    fs::remove_file(staging.join(APPROVED)).unwrap();
     let text = format!("{MANIFEST}\n[limits]\ncall_ms = 100\n");
     let text = text.replacen("sdk = \"0.10\"", "sdk = \"0.10\"\nrequires = ['hooks']", 1);
     let new = Manifest::parse(text.as_bytes()).unwrap();

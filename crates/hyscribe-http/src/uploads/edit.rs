@@ -234,6 +234,7 @@ impl Uploads {
             args,
             alt: alt.unwrap_or_default(),
             alt_text: None,
+            after_hooks: false,
         })
     }
 

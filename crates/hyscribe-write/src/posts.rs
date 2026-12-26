@@ -28,7 +28,7 @@ mod link;
 mod registered;
 mod site;
 mod slug;
-mod trash;
+pub(crate) mod trash;
 
 pub use autosave::{Revisioned, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
@@ -283,19 +283,40 @@ pub async fn wp_insert_post(write: &mut Write<'_>, ctx: &Context, args: PostArgs
     Ok(id)
 }
 
-/// `wp_after_insert_post( $post, true, $post_before )` of a post already
-/// updated: its action, then the revision `wp_save_post_revision_on_insert()`
-/// makes where the post differs from its last, footnotes included. The
-/// post's type is described by `registered` where an extension registered it.
+/// `wp_insert_post( $postarr, true, false )`: the new post's ID, its after
+/// hooks left to the caller, which fires them with [`wp_after_insert_post`].
+/// The post's type is described by `registered` where an extension
+/// registered it.
+pub async fn wp_insert_post_quietly(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    args: PostArgs,
+    registered: Option<&PostType>,
+) -> Result<u64> {
+    let mut prepared = prepare(write, ctx, args, None, registered).await?;
+    prepared.filter(write);
+    let (id, ..) = store(write, ctx, prepared, (&[], false)).await?;
+    Ok(id)
+}
+
+/// `wp_after_insert_post( $post, $update, $post_before )` of a post already
+/// stored, `before` its row before an update: its action, then the revision
+/// `wp_save_post_revision_on_insert()` makes of an update where the post
+/// differs from its last, footnotes included. The post's type is described
+/// by `registered` where an extension registered it.
 pub async fn wp_after_insert_post(
     write: &mut Write<'_>,
     ctx: &Context,
-    (id, before): (u64, &PostFields),
+    (id, before): (u64, Option<&PostFields>),
     registered: Option<&PostType>,
 ) -> Result<()> {
     let post = existing(write, id).await?;
     let value = fired::post_for(write, id, &["wp_after_insert_post"]).await?;
-    fired::after_insert(write, (id, &value), true, Some(before)).await?;
+    fired::after_insert(write, (id, &value), before.is_some(), before).await?;
+    // An attachment has no revisions.
+    if before.is_none() || post.post_type == "attachment" {
+        return Ok(());
+    }
     // The post was just written, so `insert()` took its type.
     let kind = Kind::of_registered(&post.post_type, registered).unwrap_or(Kind::Post);
     hooks::save_revision(write, ctx, kind, id).await
@@ -322,7 +343,8 @@ async fn update(
     registered: Option<&PostType>,
 ) -> Result<u64> {
     let args = update_args(write, ctx, id, change, registered).await?;
-    let prepared = prepare(write, ctx, args, None, registered).await?;
+    let mut prepared = prepare(write, ctx, args, None, registered).await?;
+    prepared.filter(write);
     let (id, kind, update) = store(write, ctx, prepared, (&[], true)).await?;
     if update && kind != Kind::Attachment {
         hooks::save_revision(write, ctx, kind, id).await?;
@@ -341,9 +363,15 @@ pub async fn wp_update_post_quietly(
     change: &dyn Fn(&mut PostArgs),
     registered: Option<&PostType>,
 ) -> Result<(u64, PostFields)> {
+    if let Some(own) = registered
+        && !own.owns(write, id).await?
+    {
+        return Err(Error::Refused("invalid_post"));
+    }
     let before = existing(write, id).await?;
     let args = update_args(write, ctx, id, change, registered).await?;
-    let prepared = prepare(write, ctx, args, None, registered).await?;
+    let mut prepared = prepare(write, ctx, args, None, registered).await?;
+    prepared.filter(write);
     let (id, ..) = store(write, ctx, prepared, (&[], false)).await?;
     Ok((id, before))
 }
@@ -470,7 +498,8 @@ async fn default_registered_post(
     post_type: &PostType,
 ) -> Result<u64> {
     let args = auto_draft(post_type.name());
-    let prepared = wp_insert_post_data(write, ctx, args, post_type).await?;
+    let mut prepared = wp_insert_post_data(write, ctx, args, post_type).await?;
+    prepared.filter(write);
     let (id, _) = wp_insert_registered_post(write, ctx, prepared, &[]).await?;
     schedule_auto_draft_delete(write, ctx).await?;
     Ok(id)
@@ -683,6 +712,11 @@ pub async fn wp_restore_post_revision(
     Ok(id)
 }
 
+/// Whether `name` is one of core's types that posts are written of.
+pub(crate) fn is_core_type(name: &str) -> bool {
+    Kind::of(name).is_ok()
+}
+
 /// `wp_publish_post( $post )`, which cron's `publish_future_post` runs, the
 /// post's type `registered` where an extension registered it.
 pub async fn wp_publish_post(
@@ -829,7 +863,8 @@ async fn insert(
     args: PostArgs,
     file: Option<&str>,
 ) -> Result<(u64, Kind, bool)> {
-    let prepared = prepare(write, ctx, args, file, None).await?;
+    let mut prepared = prepare(write, ctx, args, file, None).await?;
+    prepared.filter(write);
     store(write, ctx, prepared, (&[], true)).await
 }
 
@@ -842,7 +877,9 @@ async fn prepare(
     file: Option<&str>,
     registered: Option<&PostType>,
 ) -> Result<Prepared> {
+    let handed = crate::actions::fired(registered::INSERT_DATA).then(|| registered::postarr(&args));
     let mut args = sanitize(args, ctx);
+    let author = *args.author.get_or_insert(ctx.user);
     fired::load(write, args.id).await?;
     let before = match args.id {
         0 => None,
@@ -865,6 +902,9 @@ async fn prepare(
     if kind == Kind::Attachment && before.is_none() && file.is_none() {
         return Err(Error::Unported("a new attachment but by an upload"));
     }
+    let given = handed
+        .filter(|_| registered::filtered_kind(kind))
+        .map(|unsanitized| (registered::postarr(&args), unsanitized));
     if kind.refuses_empty()
         && !truthy(&args.content)
         && !truthy(&args.title)
@@ -965,7 +1005,7 @@ async fn prepare(
     }
     let name = slug::unique(write, name, post_id, (&status, kind, &post_type), parent).await?;
     let fields = PostFields {
-        author: args.author.unwrap_or(ctx.user),
+        author,
         date: post_date,
         date_gmt: post_date_gmt,
         content: std::mem::take(&mut args.content),
@@ -999,6 +1039,7 @@ async fn prepare(
         category,
         file: file.map(str::to_string),
         registered: registered.cloned(),
+        given,
     })
 }
 
@@ -1020,6 +1061,7 @@ async fn store(
         category,
         file,
         registered,
+        given: _,
     } = prepared;
     let (post_id, parent) = (args.id, fields.parent);
     valid_text(&fields)?;

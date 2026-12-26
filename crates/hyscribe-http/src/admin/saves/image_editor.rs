@@ -625,6 +625,7 @@ pub(super) fn crop_image<'a>(
             args,
             alt: Vec::new(),
             alt_text: None,
+            after_hooks: false,
         };
         let new_id = attach(write, &ctx, &prepared).await?;
         let mut sizes = crate::uploads::sized(&option, &site.added_image_sizes());

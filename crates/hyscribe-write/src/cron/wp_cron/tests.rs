@@ -281,17 +281,19 @@ async fn a_failing_job_keeps_its_event_and_its_hook_waits() {
             Err(crate::Error::Unported(_))
         )
     ));
-    // The second post's event waits with the hook; the others ran.
+    // The second post's event has its own try; the others ran.
     let hooks: Vec<_> = events.iter().map(|(hook, _)| hook.name()).collect();
     assert_eq!(
         hooks,
         [
             "publish_future_post",
+            "publish_future_post",
             "wp_privacy_delete_old_export_files",
             "wp_privacy_personal_data_cleanup_requests"
         ]
     );
-    assert_eq!(failed, [Hook::Core(Job::PublishFuturePost)]);
+    let kept: Vec<_> = failed.iter().map(|event| event.args.clone()).collect();
+    assert_eq!(kept, [args(Some(1)), args(Some(2))]);
     let mut write = writer.begin().await.unwrap();
     let left = crate::cron::wp_get_ready_cron_jobs(&mut write, now, (None, None))
         .await
@@ -299,7 +301,7 @@ async fn a_failing_job_keeps_its_event_and_its_hook_waits() {
     let posts: Vec<_> = left.iter().map(|e: &Event| e.args.clone()).collect();
     assert_eq!(posts, [args(Some(1)), args(Some(2))]);
     drop(write);
-    // A later run leaves the hook, so nothing is due for it.
+    // A later run leaves the events, so nothing is due.
     let ran = wp_cron(&|| begun(writer.begin()), settings, &clock, &mut failed)
         .await
         .unwrap();

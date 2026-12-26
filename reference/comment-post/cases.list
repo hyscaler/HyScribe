@@ -27,6 +27,7 @@ require-email	POST	0	-	-	-	-	comment_post_ID=1&author=Ann&email=&url=&comment=A+
 invalid-email	POST	0	-	-	-	-	comment_post_ID=1&author=Ann&email=ann&url=&comment=A+first+comment.
 array-author	POST	0	-	-	-	-	comment_post_ID=1&author[]=Ann&email=ann%40example.test&url=&comment=A+first+comment.
 no-require	POST	0	-	UPDATE wp_options SET option_value='0' WHERE option_name='require_name_email'	UPDATE wp_options SET option_value='1' WHERE option_name='require_name_email'	-	comment_post_ID=1&author=&email=&url=&comment=A+first+comment.
+invalid-text	POST	0	-	-	-	-	comment_post_ID=1&author=An%FFn&email=ann%40example.test&url=&comment=A+first%FF+comment.
 empty-comment	POST	0	-	-	-	-	comment_post_ID=1&author=Ann&email=ann%40example.test&url=&comment=
 blank-comment	POST	0	-	-	-	-	comment_post_ID=1&author=Ann&email=ann%40example.test&url=&comment=+%0A%09+
 array-comment	POST	0	-	-	-	-	comment_post_ID=1&author=Ann&email=ann%40example.test&url=&comment[]=A+first+comment.

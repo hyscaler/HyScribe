@@ -102,9 +102,9 @@ pub fn recorded_printing<R>(
 /// A name and its registration's arguments.
 pub type Named = (String, Value);
 
-/// The post types and taxonomies a request's extensions registered, with
-/// no callback on any hook.
-struct Registered(Vec<Named>, Vec<Named>);
+/// The post types and taxonomies a request's extensions registered and the
+/// feature its theme supports, with no callback on any hook.
+struct Registered(Vec<Named>, Vec<Named>, Option<&'static str>);
 
 impl Dispatch for Registered {
     fn attached(&self, _: &str) -> bool {
@@ -124,12 +124,21 @@ impl Dispatch for Registered {
     fn taxonomies(&self) -> Vec<Named> {
         self.1.clone()
     }
+
+    fn theme_supports(&self, feature: &str) -> bool {
+        self.2 == Some(feature)
+    }
 }
 
 /// The dispatcher of a request whose extensions registered `post_types` and
 /// `taxonomies`, which every capability check within it reads.
 pub fn registered(post_types: Vec<Named>, taxonomies: Vec<Named>) -> Arc<dyn Dispatch> {
-    Arc::new(Registered(post_types, taxonomies))
+    Arc::new(Registered(post_types, taxonomies, None))
+}
+
+/// The dispatcher of a request whose classic theme supports `feature` alone.
+pub fn theme(feature: Option<&'static str>) -> Arc<dyn Dispatch> {
+    Arc::new(Registered(Vec::new(), Vec::new(), feature))
 }
 
 #[cfg(test)]

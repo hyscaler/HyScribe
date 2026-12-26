@@ -1262,6 +1262,64 @@ async fn attachment_deletes_stop_as_php() {
     assert!(unported(absolute));
 }
 
+/// A theme with a custom logo, or one without.
+struct Theme(bool);
+
+impl hyscribe_model::hooks::Dispatch for Theme {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn theme_supports(&self, feature: &str) -> bool {
+        self.0 && feature == "custom-logo"
+    }
+}
+
+/// The Site Logo of another file goes with the last mod of a theme that
+/// supports a custom logo, and only then; the rows are PHP's by the goldens
+/// `rest-media-delete-header-last` and `-header-last-plain`.
+#[tokio::test]
+async fn the_last_mod_takes_the_site_logo_of_a_theme_with_a_logo() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let header = r#"s:12:"header_image";s:%n%:"%url%";"#;
+    let last = format!("a:1:{{{header}}}");
+    let more = format!(r#"a:2:{{{header}s:4:"more";i:1;}}"#);
+    for (supports, mods, kept) in [
+        (true, &*last, false),
+        (false, &last, true),
+        (true, &more, true),
+        (true, "a:0:{}", true),
+    ] {
+        let deleted = rolled_back(async |w, ctx| {
+            let args = PostArgs {
+                title: b"A file".to_vec(),
+                mime_type: "image/png".into(),
+                ..PostArgs::default()
+            };
+            let id = wp_insert_attachment(w, ctx, args, "2026/05/a.png").await?;
+            let siteurl = crate::options::get_option(w, "siteurl").await?;
+            let siteurl = siteurl.to_php_string();
+            let siteurl = String::from_utf8_lossy(&siteurl);
+            let url = format!("{siteurl}/wp-content/uploads/2026/05/a.png");
+            let mods = mods.replace("%n%", &url.len().to_string());
+            let mods = mods.replace("%url%", &url);
+            set(w, "theme_mods_twentytwentyfive", mods.as_bytes()).await?;
+            set(w, "site_logo", b"7").await?;
+            wp_delete_attachment(w, ctx, id, true).await?;
+            Ok(w.option_value("site_logo").await?.is_some())
+        });
+        let theme = std::sync::Arc::new(Theme(supports));
+        let left = hyscribe_model::hooks::within(Some(theme), deleted).await;
+        assert_eq!(left.unwrap(), kept, "{supports} {mods}");
+    }
+}
+
 /// The core insert up to its filter serves a post and a page, and no other
 /// type of WordPress's.
 #[tokio::test]

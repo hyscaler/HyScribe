@@ -813,7 +813,8 @@ async fn update(
                 change(args);
                 args.registered_terms.clone_from(&registered_terms);
             };
-            let prepared = wp_update_post_data(write, ctx, id, &change, kind).await?;
+            let mut prepared = wp_update_post_data(write, ctx, id, &change, kind).await?;
+            prepared.filter(write);
             wp_insert_registered_post(write, ctx, prepared, &[]).await?;
         }
         None => {

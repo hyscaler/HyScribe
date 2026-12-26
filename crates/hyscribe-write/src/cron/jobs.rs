@@ -12,24 +12,38 @@ use hyscribe_db::Write;
 use hyscribe_phpser::Value;
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 
-use super::{Files, Result, args, wp_clear_scheduled_hook, wp_schedule_single_event};
+use super::{Files, OwnTypes, Result, args, wp_clear_scheduled_hook, wp_schedule_single_event};
 use crate::comments::{self, delete_comment};
 use crate::options::{Meta, delete_metadata};
+use crate::posts::trash::delete;
 use crate::posts::{
-    AttachmentDeleted, Context, PostType, wp_delete_attachment, wp_delete_post, wp_publish_post,
+    AttachmentDeleted, Context, PostType, is_core_type, wp_delete_attachment, wp_publish_post,
     wp_update_post,
 };
 use crate::{Error, MYSQL, wp_timezone};
 
 const DAY: i64 = 86_400;
 
+/// The type `name` as an extension registers it in `own`, none for a core
+/// type; one nobody registers, or whose posts are not written, is refused.
+fn registered<'a>(own: &'a OwnTypes, name: &str) -> Result<Option<&'a PostType>> {
+    if is_core_type(name) {
+        return Ok(None);
+    }
+    match own.iter().find(|(own, _)| own == name) {
+        Some((_, Ok(own))) => Ok(Some(own)),
+        _ => Err(Error::Unported("a post type no active extension registers")),
+    }
+}
+
 /// `check_and_publish_future_post( $post )`: a scheduled post published
-/// once its time has come, or its event moved to its time if early.
+/// once its time has come, or its event moved to its time if early. A post
+/// of a type nobody registers keeps its event.
 pub async fn check_and_publish_future_post(
     write: &mut Write<'_>,
     ctx: &Context,
     id: u64,
-    registered: Vec<(String, Result<PostType>)>,
+    own: &OwnTypes,
 ) -> Result<()> {
     let Some(post) = write.post(id).await? else {
         return Ok(());
@@ -48,21 +62,22 @@ pub async fn check_and_publish_future_post(
         )
         .await;
     }
-    let mut registered = registered.into_iter();
-    let registered = registered.find(|(name, _)| *name == post.post_type);
-    let registered = registered.map(|(_, own)| own).transpose()?;
-    wp_publish_post(write, ctx, id, registered.as_ref()).await
+    let own = registered(own, &post.post_type)?;
+    wp_publish_post(write, ctx, id, own).await
 }
 
 /// `wp_scheduled_delete()`: the posts and comments in the trash for longer
 /// than `EMPTY_TRASH_DAYS` deleted, and the trash meta of those since taken
 /// out of it dropped. An attachment goes to `wp_delete_attachment()`, as
 /// `wp_delete_post()` hands it, and its files to `files` once the action
-/// commits; with no store of files such a job stops and the event stays.
+/// commits; with no store of files such a job stops and the event stays. A
+/// post of a type nobody registers is left in the trash, as what its
+/// extension keeps with it is not known.
 pub async fn wp_scheduled_delete(
     write: &mut Write<'_>,
     ctx: &Context,
     files: Option<&dyn Files>,
+    own: &OwnTypes,
 ) -> Result<()> {
     let before = ctx.now - DAY * i64::from(ctx.constants.empty_trash_days);
     let any = Value::String(Vec::new());
@@ -76,7 +91,9 @@ pub async fn wp_scheduled_delete(
                 store.keep(deleted.map(AttachmentDeleted::files).unwrap_or_default());
             }
             Some(post) if post.status == "trash" => {
-                wp_delete_post(write, ctx, id, false).await?;
+                if let Ok(own) = registered(own, &post.post_type) {
+                    delete(write, ctx, (id, false), own).await?;
+                }
             }
             _ => {
                 for key in ["_wp_trash_meta_status", "_wp_trash_meta_time"] {
@@ -105,10 +122,18 @@ pub async fn wp_scheduled_delete(
     Ok(())
 }
 
-/// `wp_delete_auto_drafts()`: auto-drafts older than seven days deleted.
-pub async fn wp_delete_auto_drafts(write: &mut Write<'_>, ctx: &Context) -> Result<()> {
+/// `wp_delete_auto_drafts()`: auto-drafts older than seven days deleted, but
+/// for those of a type nobody registers.
+pub async fn wp_delete_auto_drafts(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    own: &OwnTypes,
+) -> Result<()> {
     for id in write.old_auto_draft_ids(ctx.now).await? {
-        wp_delete_post(write, ctx, id, true).await?;
+        let post_type = write.post(id).await?.map(|post| post.post_type);
+        if let Ok(own) = registered(own, &post_type.unwrap_or_default()) {
+            delete(write, ctx, (id, true), own).await?;
+        }
     }
     Ok(())
 }

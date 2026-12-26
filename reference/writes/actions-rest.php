@@ -136,6 +136,27 @@ return array(
 			);
 		},
 	),
+	// A post created, then the post changed, with a `wp_insert_post_data` callback.
+	'rest-posts-create-data'    => array(
+		'action' => function () use ( $rest_send, $mark_insert_data ) {
+			$mark_insert_data();
+			$rest_send(
+				'POST',
+				'/wp/v2/posts',
+				array(
+					'title'   => '<b>"Bold"</b> <script>x()</script>',
+					'content' => 'Its text.',
+					'status'  => 'publish',
+				)
+			);
+		},
+	),
+	'rest-posts-update-data'    => array(
+		'action' => function () use ( $rest_send, $mark_insert_data ) {
+			$mark_insert_data();
+			$rest_send( 'POST', '/wp/v2/posts/1', array( 'title' => 'Hello again' ) );
+		},
+	),
 	'rest-posts-update-draft'   => array(
 		'action' => function () use ( $rest_send ) {
 			$rest_send(

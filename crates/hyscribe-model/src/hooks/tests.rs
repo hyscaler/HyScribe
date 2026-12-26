@@ -778,6 +778,7 @@ fn a_dispatcher_runs_no_blocks_by_default() {
             .is_none()
     );
     assert!(bare.post_types().is_empty() && bare.taxonomies().is_empty());
+    assert!(!bare.theme_supports("custom-logo"));
     assert!(
         bare.render_widget("ext_widget", [Value::Null, Value::Null])
             .is_none()
@@ -827,6 +828,10 @@ impl Dispatch for Blocks {
         vec![("ext_kind".into(), Value::Int(2))]
     }
 
+    fn theme_supports(&self, feature: &str) -> bool {
+        feature == "custom-logo"
+    }
+
     fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
         (id_base == "ext_widget").then(|| ExtWidget {
             id_base: id_base.into(),
@@ -867,6 +872,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
     assert!(widget_form("w", "2", &Value::Null).is_none());
     assert!(update_widget("w", [Value::Null, Value::Null]).is_none());
     assert!(post_types().is_empty() && taxonomies().is_empty());
+    assert!(!theme_supports("custom-logo"));
     assert!(render_widget("ext_widget", [Value::Null, Value::Null]).is_none());
     let dispatch: Arc<dyn Dispatch> = Arc::new(Blocks);
     scoped(&dispatch, || {
@@ -896,6 +902,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
         assert_eq!(block_names(), ["ext/card"]);
         assert_eq!(post_types(), [("ext_ticket".into(), Value::Int(1))]);
         assert_eq!(taxonomies(), [("ext_kind".into(), Value::Int(2))]);
+        assert!(theme_supports("custom-logo") && !theme_supports("custom-header"));
         let both = [Value::Null, Value::Null];
         assert_eq!(
             render_widget("ext_widget", both.clone()),

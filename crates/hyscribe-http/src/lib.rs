@@ -3973,11 +3973,17 @@ fn post_query(
     let mut posts = PostQuery {
         // _post_format_request() sets the post format's post types over any
         // other; `WP::parse_request()` keeps a publicly queryable one, which
-        // lists only its published posts; a search covers every type it can.
+        // lists only its published posts; a search covers every type not
+        // excluded from it.
         post_types: match queryable_post_type(query) {
             _ if query.contains_key("post_format") => vec!["post".into()],
             Some(post_type) => vec![post_type.into()],
-            None if search.is_some() => ["post", "page", "attachment"].map(String::from).to_vec(),
+            None if search.is_some() => {
+                let own = site.rewriter.post_types.iter();
+                let own = own.filter(|own| !own.exclude_from_search);
+                let core = ["post", "page", "attachment"].map(String::from).into_iter();
+                core.chain(own.map(|own| own.name.clone())).collect()
+            }
             None => vec!["post".into()],
         },
         // `sentence` makes the whole search one term.

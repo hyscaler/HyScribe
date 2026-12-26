@@ -720,6 +720,9 @@ impl Site for TestSite {
     ) -> Result<Value, String> {
         self.note(format!("context {call:?}"));
         Ok(match call {
+            ContextCall::Conditional(name, args) if name == "current_theme_supports" => {
+                Value::Bool(args == &[text("custom-logo")])
+            }
             ContextCall::Conditional(name, _) => {
                 fails(name)?;
                 Value::Bool(name == "is_home" && !readable("post"))
@@ -5398,6 +5401,17 @@ fn constants_cross_as_php_holds_them() -> Result<(), Fault> {
     assert_eq!(round(&request, "ext_constants"), expected.join(" "));
     let types = request.0.extensions.list[0].post_types().iter();
     assert!(!types.clone().any(|(name, _)| name == "ext_limited"));
+    Ok(())
+}
+
+/// The subsystems ask the request what its theme supports.
+#[test]
+fn the_dispatcher_answers_what_the_theme_supports() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load_on(Host::new()?, &["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    assert!(Dispatch::theme_supports(&request, "custom-logo"));
+    assert!(!Dispatch::theme_supports(&request, "custom-header"));
     Ok(())
 }
 

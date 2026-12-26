@@ -30,6 +30,39 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Embeds, `[embed]` and `[caption]` attributes, "Read more" blocks, images, iframes and bare `www.` addresses are found in a time that grows with the length of the post, with the same output as before. Adding many classes to one tag does too
 - Limits PHP does not have: a URL over 8,190 bytes is not matched with the oEmbed providers, `data-wp-each` templates run at most 64 deep, and the HTML processor stops a document of thousands of open elements with as many closing tags of none
 - A category named several times in one address is asked for once, and the calendar shows a month for any number given as a month or year
+## 2026-12-26: The REST API's saves end with their after hooks
+
+- A save through the REST API fires `wp_after_insert_post` once the terms, the featured image, the template and the meta are written, as WordPress's controllers do, so a callback finds the whole post. A create fired it too early, and so did an update without meta, whose revision was made then too. A media upload and a media update, which never fired it, now do
+
+## 2026-12-25: The cron reaches the posts of extensions' types
+
+- The old posts in the trash and the old auto-drafts of a type an active extension registers are deleted with their terms, checked against PHP's rows. Before, one such post stopped the job, so core's own trash waited with it
+- An event that fails no longer holds back the other events of its hook in the same run. A post of a type no active extension registers is left as it is, a deliberate difference from PHP, as what its extension keeps with it is not known
+- The scheduled posts of extensions' types are checked against PHP in the lists' Trash, restore, delete, bulk edit and Quick Edit
+
+## 2026-12-25: The Site Logo goes with a theme's last mod
+
+- Deleting the attachment behind a header or background image that is the last mod of a theme that supports a custom logo deletes the Site Logo option too, as PHP does
+
+## 2026-12-25: Paged lists redirect as PHP's
+
+- `/index.php?paged=1`, `/?paged=2` and the like go to the list's own address on a site whose address names no port. With a port PHP's guard against a chain of redirects turns them down, and so does HyScribe
+- Comment pages follow the same rules: `/a-post/comment-page-2/` goes to the post on a site that does not page its comments, and `?paged=2` on a comment page goes to the comment page
+
+## 2026-12-25: Comments the database refuses are stripped and tried again
+
+- A comment with invalid UTF-8 or a text longer than its column is stripped, filtered and allowed once more, with `pre_comment_approved` told again, then stored, as `wp_new_comment()` does. One that still does not fit is answered as not saved, and nothing is written
+
+## 2026-12-25: Private posts of extensions' types in the front end's lists
+
+- Searches cover the types not excluded from them, and a query block lists any viewable type. Before, a search held posts and pages only and such a block listed the site's posts
+- Archives, searches, feeds and query blocks show a type's private posts to the users who may read them, as PHP does
+
+## 2026-12-25: Extensions change the posts the site saves
+
+- `wp_insert_post_data`, a sensitive hook, runs for every save of a post, a page or a post of an extension's type, not only for the extension's own `posts::insert` and `posts::update`: Quick Edit, Bulk Edit, Quick Draft, the auto-draft of a new post, the REST API, the Trash and back, checked against PHP's rows
+- It stays off for the types core keeps for itself (menu items, privacy requests, revisions, templates, custom CSS), whose rows an extension would otherwise read and change without a permission that names them
+
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 
 - `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent

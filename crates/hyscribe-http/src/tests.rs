@@ -2367,7 +2367,7 @@ async fn pretty_canonical_redirects() {
         ("/?preview=0", None),
         ("/hello-world/?preview=0", None),
         ("/?m=20261", None),
-        ("/hello-world/comment-page-2", None),
+        ("/hello-world/comment-page-2", Some("/hello-world/")),
         ("/?m=2026-10", Some("/2026/10/")),
         (
             "/?category_name=uncategorized",
@@ -3765,6 +3765,60 @@ async fn xmlrpc_refuses_a_get_as_php_does() {
     let reply = request(&site, "POST", "/xmlrpc.php").await;
     assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(reply.body, "");
+}
+
+/// A paged list asked for in ways other than its link is answered and
+/// redirected as PHP does (`reference/rewrite/paged-golden.sh`), which
+/// redirects only on a site whose address names no port.
+#[tokio::test]
+async fn paged_lists_redirect_as_php_s() {
+    let golden = include_str!("../tests/golden/paged.tsv");
+    use std::collections::hash_map::Entry;
+    let mut failures = Vec::new();
+    let mut sites: HashMap<(&str, &str), Arc<Site>> = HashMap::new();
+    for line in golden.lines() {
+        let row: Vec<&str> = line.split('\t').collect();
+        let [home, structure, path, status, location] = row[..] else {
+            panic!("{line}");
+        };
+        if let Entry::Vacant(vacant) = sites.entry((home, structure)) {
+            let config = hyscribe_config::Database {
+                name: "wordpress_ttd".into(),
+                ..fixture_config()
+            };
+            let db = Db::connect(&config).await.unwrap();
+            let at = Some(home.to_string());
+            let site = Site::load(db, at.clone(), at).await.unwrap();
+            let mut site = site.with_author_archives(true);
+            let mut fields: Vec<&str> = structure.split('|').collect();
+            fields.resize(8, "");
+            let options = Arc::make_mut(&mut site.options);
+            let mut set = |name: &str, value: &str| {
+                options.insert(name.into(), value.as_bytes().to_vec());
+            };
+            set("permalink_structure", fields[0]);
+            if !fields[3].is_empty() {
+                set("show_on_front", "page");
+                set("page_on_front", fields[3]);
+                set("page_for_posts", fields[4]);
+            }
+            if !fields[7].is_empty() {
+                set("page_comments", "1");
+                set("default_comments_page", fields[7]);
+            }
+            site.build_rewriter();
+            vacant.insert(Arc::new(site));
+        }
+        let site = &sites[&(home, structure)];
+        let reply = request(site, "GET", path).await;
+        let to = reply.headers.get("location");
+        let to = to.map_or("", |to| to.to_str().unwrap());
+        if (reply.status.as_str(), to) != (status, location) {
+            failures.push(format!("{line}\n  ours {} {to}", reply.status));
+        }
+    }
+    assert_eq!(golden.lines().count(), 770);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// Every request of `reference/rewrite/pages-golden.sh`: pages and

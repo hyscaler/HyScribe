@@ -1214,6 +1214,12 @@ impl hyscribe_model::hooks::Dispatch for Request {
         own.map(|own| (own.name, own.args)).collect()
     }
 
+    fn theme_supports(&self, feature: &str) -> bool {
+        let feature = vec![Value::String(feature.into())];
+        let call = crate::ContextCall::Conditional("current_theme_supports".into(), feature);
+        self.0.site.context(&call, &|_| false) == Ok(Value::Bool(true))
+    }
+
     fn counted(&self, hook: &str, args: &[Value]) {
         self.0.count_action(hook, args);
     }

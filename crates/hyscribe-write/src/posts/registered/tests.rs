@@ -559,6 +559,100 @@ async fn a_publish_counts_the_terms_of_each_taxonomy_of_the_type() {
     );
 }
 
+/// Retitles each row it is handed and keeps what came with it.
+#[derive(Default)]
+struct Retitles(std::sync::Mutex<Vec<(Value, Vec<Value>)>>);
+
+impl hyscribe_model::hooks::Dispatch for Retitles {
+    fn attached(&self, hook: &str) -> bool {
+        hook == INSERT_DATA
+    }
+
+    fn filter(&self, _: &str, value: Value, given: &[Value]) -> Value {
+        let mut seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        seen.push((value.clone(), given.to_vec()));
+        let Value::Array(mut row) = value else {
+            return value;
+        };
+        for (key, value) in &mut row {
+            if *key == Key::String("post_title".into()) {
+                *value = Value::String(b"It\\'s changed".to_vec());
+            }
+        }
+        Value::Array(row)
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `wp_insert_post_data` is handed the rows of posts and pages, slashed, with
+/// `$postarr` before and after `sanitize_post()`, on inserts and updates; a
+/// menu item's and an attachment's row reach no callback.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_filter_runs_for_posts_and_pages_and_no_other_core_type() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let seen = std::sync::Arc::new(Retitles::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    let titles = hyscribe_model::hooks::within(Some(dispatch), async {
+        rolled_back(async |w, ctx| {
+            let of = |post_type: &str| PostArgs {
+                post_type: post_type.into(),
+                category: (post_type == "post").then(|| vec![1]),
+                page_template: match post_type {
+                    "page" => b"default".to_vec(),
+                    _ => Vec::new(),
+                },
+                name: Some(b"kept-name".to_vec()),
+                ..item("draft", b"It's <b onclick=\"x()\">here</b>")
+            };
+            let mut titles = Vec::new();
+            for post_type in ["post", "page", "nav_menu_item"] {
+                let id = crate::posts::wp_insert_post(w, ctx, of(post_type)).await?;
+                titles.push(w.post(id).await?.unwrap().title);
+            }
+            let id = crate::posts::wp_insert_post(w, ctx, of("post")).await?;
+            let change = |args: &mut PostArgs| args.content = b"B".to_vec();
+            crate::posts::wp_update_post(w, ctx, id, &change).await?;
+            Ok(titles)
+        })
+        .await
+        .unwrap()
+    })
+    .await;
+    assert_eq!(titles[..2], [b"It's changed", b"It's changed"]);
+    assert_ne!(titles[2], b"It's changed");
+    let seen = seen.0.lock().unwrap_or_else(|e| e.into_inner());
+    let types = seen.iter().map(|(row, given)| {
+        let update = given[2] == Value::Bool(true);
+        (row.get_str("post_type").unwrap().to_php_string(), update)
+    });
+    let expected = [
+        ("post", false),
+        ("page", false),
+        ("post", false),
+        ("post", true),
+    ];
+    let expected = expected.map(|(kind, update)| (kind.as_bytes().to_vec(), update));
+    assert_eq!(types.collect::<Vec<_>>(), expected);
+    let text = |value: &Value, key: &str| value.get_str(key).map(Value::to_php_string);
+    let (row, given) = &seen[0];
+    assert!(text(row, "post_title").unwrap().starts_with(b"It\\'s"));
+    assert!(
+        text(&given[0], "post_title")
+            .unwrap()
+            .starts_with(b"It\\'s")
+    );
+    assert_eq!(text(&given[0], "ID").unwrap(), b"0");
+    assert_eq!(text(&given[0], "post_name").unwrap(), b"kept-name");
+    assert_eq!(text(&given[0], "page_template"), None);
+    let category = given[0].get_str("post_category").unwrap();
+    assert_eq!(category.get_str("0"), Some(&Value::Int(1)));
+    assert_eq!(text(&seen[1].1[0], "page_template").unwrap(), b"default");
+    assert_eq!(seen[1].1[0].get_str("post_category"), None);
+    // An update names the post it writes.
+    assert_ne!(text(&seen[3].1[0], "ID").unwrap(), b"0");
+}
+
 /// Updating, autosaving or trashing a post of an extension's type with
 /// core's categories keeps the categories already set on it.
 #[tokio::test]
@@ -598,4 +692,21 @@ async fn a_categorised_registered_post_keeps_its_categories() {
     .await
     .unwrap();
     assert_eq!(kept, [vec![1], vec![1], vec![1], vec![1]]);
+}
+
+/// The block editor on a new post of an extension's type writes that type's
+/// auto-draft and hands back its ID.
+#[tokio::test]
+async fn a_new_post_of_the_type_is_its_auto_draft() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let post_type = PostType::registered("ext_item", &args("{}")).unwrap();
+    let post_type = post_type.with_core_statuses();
+    let made = rolled_back(async |w, ctx| {
+        let edited = crate::posts::Edited::NewOf(&post_type);
+        let (id, _) = crate::posts::block_editor_view(w, ctx, edited, None).await?;
+        let post = w.post(id).await?;
+        Ok(post.map(|post| (post.post_type, post.status)))
+    });
+    let expected = ("ext_item".to_string(), "auto-draft".to_string());
+    assert_eq!(made.await.unwrap(), Some(expected));
 }

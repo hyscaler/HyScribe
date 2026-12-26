@@ -2,10 +2,10 @@
 
 //! Who may see and change the posts of an extension's type with capabilities
 //! of its own, against PHP's answers (`reference/own-caps/golden.sh`): on
-//! the front end, and as the host answers the extension's `user_can()`,
+//! the front end and in its lists, and as the host answers the extension's `user_can()`,
 //! `get_post()` and `set_status()`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::duplicates::logged_in;
@@ -47,6 +47,15 @@ async fn a_type_s_own_capabilities_decide_as_in_php() {
                 let status = live(&site, fields[2], &jars[who]).await.status();
                 status.as_str().to_string()
             }
+            "list" => {
+                let answer = live(&site, fields[2], &jars[who]).await;
+                let status = answer.status();
+                let page = page_of(answer).await;
+                let shown = page.split("Kept ").skip(1).filter_map(|rest| rest.get(..4));
+                let shown: BTreeSet<&str> = shown.filter(|id| id.starts_with("98")).collect();
+                let shown: Vec<&str> = shown.into_iter().collect();
+                format!("{}\t{}", status.as_str(), shown.join(","))
+            }
             _ => {
                 let form = format!("action=ext_may&id={}", fields[2]);
                 let answer = posted(&site, "/hs-admin/admin-ajax", &jars[who], form).await;
@@ -64,5 +73,5 @@ async fn a_type_s_own_capabilities_decide_as_in_php() {
         seen += 1;
     }
     assert!(differ.is_empty(), "{}", differ.join("\n"));
-    assert_eq!(seen, 128);
+    assert_eq!(seen, 192);
 }

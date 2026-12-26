@@ -1,0 +1,770 @@
+http://wp.test	/%postname%/	/index.php?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/index.php?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/index.php/?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/index.php/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/index.php/page/2/	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/?paged=0	200	
+http://wp.test	/%postname%/	/?paged=999	404	
+http://wp.test	/%postname%/	/?paged=2&x=1	301	http://wp.test/page/2/?x=1
+http://wp.test	/%postname%/	/?x=1&paged=1	301	http://wp.test/?x=1
+http://wp.test	/%postname%/	/?paged=2&orderby=title	301	http://wp.test/page/2/?orderby=title
+http://wp.test	/%postname%/	/page/1/	301	http://wp.test/
+http://wp.test	/%postname%/	/page/1	301	http://wp.test/
+http://wp.test	/%postname%/	/page/2/	200	
+http://wp.test	/%postname%/	/page/2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/page/2/?x=1	200	
+http://wp.test	/%postname%/	/page/2/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/page/2/?paged=3	301	http://wp.test/page/3/
+http://wp.test	/%postname%/	/page/999/	404	
+http://wp.test	/%postname%/	/?s=test	200	
+http://wp.test	/%postname%/	/?s=test&paged=2	200	
+http://wp.test	/%postname%/	/?s=test&paged=1	200	
+http://wp.test	/%postname%/	/search/test/?paged=2	200	
+http://wp.test	/%postname%/	/search/test/page/2/	200	
+http://wp.test	/%postname%/	/?cat=1&paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/	/category/uncategorized/?paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/	/category/uncategorized/page/1/	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/	/?category_name=uncategorized&paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/	/?author=1&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/?author=1&paged=2	404	
+http://wp.test	/%postname%/	/?year=2010&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/?m=2010&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/	/page2/?paged=3	301	http://wp.test/page/3/
+http://wp.test	/%postname%/	/2010/08/?paged=2	404	
+http://wp.test	/%postname%/	/template-comments/?paged=1	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/	/template-comments/?paged=2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/	/?p=1148&paged=2	301	http://wp.test/
+http://wp.test	/%postname%/	/template-comments/comment-page-2/?paged=2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/	/template-comments/comment-page-1/?paged=2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/	/template-comments/comment-page-2/	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/	/template-comments/comment-page-2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/	/template-comments/comment-page-1/?paged=0	301	http://wp.test/template-comments/?paged=0
+http://wp.test	/%postname%/	/template-comments/comment-page-2/?x=a+b	301	http://wp.test/template-comments/?x=a%20b
+http://wp.test	/%postname%/	/?p=1148&cpage=2&paged=2	301	http://wp.test/?cpage=2
+http://wp.test	/%postname%/	/?p=1148&cpage=2	301	http://wp.test/?cpage=2
+http://wp.test	/%postname%/	/template-comments/?cpage=2	200	
+http://wp.test	/%postname%/	/template-comments/comment-page-1/	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/	/about/comment-page-2/	301	http://wp.test/about/
+http://wp.test	/%postname%/	/?cpage=2	200	
+http://wp.test	/%postname%/	/about/?paged=1	301	http://wp.test/about/
+http://wp.test	/%postname%/	/about/?paged=2	301	http://wp.test/about/page/2/
+http://wp.test	/%postname%/	/?page_id=2&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/about/page-markup-and-formatting/?paged=2	301	http://wp.test/about/page-markup-and-formatting/page/2/
+http://wp.test	/%postname%/	/?page_id=701&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%	/index.php?paged=1	200	
+http://wp.test	/%postname%	/index.php?paged=2	301	http://wp.test/page/2
+http://wp.test	/%postname%	/index.php/?paged=1	200	
+http://wp.test	/%postname%	/index.php/?paged=2	301	http://wp.test/page/2
+http://wp.test	/%postname%	/index.php/page/2/	301	http://wp.test/page/2
+http://wp.test	/%postname%	/?paged=1	200	
+http://wp.test	/%postname%	/?paged=2	301	http://wp.test/page/2
+http://wp.test	/%postname%	/?paged=0	200	
+http://wp.test	/%postname%	/?paged=999	404	
+http://wp.test	/%postname%	/?paged=2&x=1	301	http://wp.test/page/2?x=1
+http://wp.test	/%postname%	/?x=1&paged=1	200	
+http://wp.test	/%postname%	/?paged=2&orderby=title	301	http://wp.test/page/2?orderby=title
+http://wp.test	/%postname%	/page/1/	200	
+http://wp.test	/%postname%	/page/1	200	
+http://wp.test	/%postname%	/page/2/	301	http://wp.test/page/2
+http://wp.test	/%postname%	/page/2	200	
+http://wp.test	/%postname%	/page/2/?x=1	301	http://wp.test/page/2?x=1
+http://wp.test	/%postname%	/page/2/?paged=2	301	http://wp.test/page/2
+http://wp.test	/%postname%	/page/2/?paged=3	301	http://wp.test/page/3
+http://wp.test	/%postname%	/page/999/	404	
+http://wp.test	/%postname%	/?s=test	200	
+http://wp.test	/%postname%	/?s=test&paged=2	200	
+http://wp.test	/%postname%	/?s=test&paged=1	200	
+http://wp.test	/%postname%	/search/test/?paged=2	200	
+http://wp.test	/%postname%	/search/test/page/2/	200	
+http://wp.test	/%postname%	/?cat=1&paged=1	301	http://wp.test/category/uncategorized
+http://wp.test	/%postname%	/category/uncategorized/?paged=1	301	http://wp.test/category/uncategorized
+http://wp.test	/%postname%	/category/uncategorized/page/1/	301	http://wp.test/category/uncategorized
+http://wp.test	/%postname%	/?category_name=uncategorized&paged=1	301	http://wp.test/category/uncategorized
+http://wp.test	/%postname%	/?author=1&paged=1	200	
+http://wp.test	/%postname%	/?author=1&paged=2	404	
+http://wp.test	/%postname%	/?year=2010&paged=1	200	
+http://wp.test	/%postname%	/?m=2010&paged=1	200	
+http://wp.test	/%postname%	/page2/?paged=3	301	http://wp.test/page/3
+http://wp.test	/%postname%	/2010/08/?paged=2	404	
+http://wp.test	/%postname%	/template-comments/?paged=1	301	http://wp.test/template-comments
+http://wp.test	/%postname%	/template-comments/?paged=2	301	http://wp.test/template-comments
+http://wp.test	/%postname%	/?p=1148&paged=2	200	
+http://wp.test	/%postname%	/template-comments/comment-page-2/?paged=2	301	http://wp.test/template-comments
+http://wp.test	/%postname%	/template-comments/comment-page-1/?paged=2	301	http://wp.test/template-comments
+http://wp.test	/%postname%	/template-comments/comment-page-2/	301	http://wp.test/template-comments
+http://wp.test	/%postname%	/template-comments/comment-page-2	301	http://wp.test/template-comments
+http://wp.test	/%postname%	/template-comments/comment-page-1/?paged=0	301	http://wp.test/template-comments?paged=0
+http://wp.test	/%postname%	/template-comments/comment-page-2/?x=a+b	301	http://wp.test/template-comments?x=a%20b
+http://wp.test	/%postname%	/?p=1148&cpage=2&paged=2	200	
+http://wp.test	/%postname%	/?p=1148&cpage=2	200	
+http://wp.test	/%postname%	/template-comments/?cpage=2	301	http://wp.test/template-comments?cpage=2
+http://wp.test	/%postname%	/template-comments/comment-page-1/	301	http://wp.test/template-comments
+http://wp.test	/%postname%	/about/comment-page-2/	301	http://wp.test/about
+http://wp.test	/%postname%	/?cpage=2	200	
+http://wp.test	/%postname%	/about/?paged=1	301	http://wp.test/about
+http://wp.test	/%postname%	/about/?paged=2	301	http://wp.test/about/page/2
+http://wp.test	/%postname%	/?page_id=2&paged=2	301	http://wp.test/page/2
+http://wp.test	/%postname%	/about/page-markup-and-formatting/?paged=2	301	http://wp.test/about/page-markup-and-formatting/page/2
+http://wp.test	/%postname%	/?page_id=701&paged=2	301	http://wp.test/page/2
+http://wp.test	/index.php/%postname%/	/index.php?paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/index.php?paged=2	301	http://wp.test/index.php/page/2/
+http://wp.test	/index.php/%postname%/	/index.php/?paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/index.php/?paged=2	301	http://wp.test/index.php/page/2/
+http://wp.test	/index.php/%postname%/	/index.php/page/2/	200	
+http://wp.test	/index.php/%postname%/	/?paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/?paged=2	301	http://wp.test/index.php/page/2/
+http://wp.test	/index.php/%postname%/	/?paged=0	200	
+http://wp.test	/index.php/%postname%/	/?paged=999	404	
+http://wp.test	/index.php/%postname%/	/?paged=2&x=1	301	http://wp.test/index.php/page/2/?x=1
+http://wp.test	/index.php/%postname%/	/?x=1&paged=1	301	http://wp.test/?x=1
+http://wp.test	/index.php/%postname%/	/?paged=2&orderby=title	301	http://wp.test/index.php/page/2/?orderby=title
+http://wp.test	/index.php/%postname%/	/page/1/	404	
+http://wp.test	/index.php/%postname%/	/page/1	404	
+http://wp.test	/index.php/%postname%/	/page/2/	404	
+http://wp.test	/index.php/%postname%/	/page/2	404	
+http://wp.test	/index.php/%postname%/	/page/2/?x=1	404	
+http://wp.test	/index.php/%postname%/	/page/2/?paged=2	404	
+http://wp.test	/index.php/%postname%/	/page/2/?paged=3	404	
+http://wp.test	/index.php/%postname%/	/page/999/	404	
+http://wp.test	/index.php/%postname%/	/?s=test	200	
+http://wp.test	/index.php/%postname%/	/?s=test&paged=2	200	
+http://wp.test	/index.php/%postname%/	/?s=test&paged=1	200	
+http://wp.test	/index.php/%postname%/	/search/test/?paged=2	404	
+http://wp.test	/index.php/%postname%/	/search/test/page/2/	404	
+http://wp.test	/index.php/%postname%/	/?cat=1&paged=1	301	http://wp.test/index.php/category/uncategorized/
+http://wp.test	/index.php/%postname%/	/category/uncategorized/?paged=1	404	
+http://wp.test	/index.php/%postname%/	/category/uncategorized/page/1/	404	
+http://wp.test	/index.php/%postname%/	/?category_name=uncategorized&paged=1	301	http://wp.test/index.php/category/uncategorized/
+http://wp.test	/index.php/%postname%/	/?author=1&paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/?author=1&paged=2	404	
+http://wp.test	/index.php/%postname%/	/?year=2010&paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/?m=2010&paged=1	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/page2/?paged=3	404	
+http://wp.test	/index.php/%postname%/	/2010/08/?paged=2	404	
+http://wp.test	/index.php/%postname%/	/template-comments/?paged=1	404	
+http://wp.test	/index.php/%postname%/	/template-comments/?paged=2	404	
+http://wp.test	/index.php/%postname%/	/?p=1148&paged=2	301	http://wp.test/
+http://wp.test	/index.php/%postname%/	/template-comments/comment-page-2/?paged=2	404	
+http://wp.test	/index.php/%postname%/	/template-comments/comment-page-1/?paged=2	404	
+http://wp.test	/index.php/%postname%/	/template-comments/comment-page-2/	404	
+http://wp.test	/index.php/%postname%/	/template-comments/comment-page-2	404	
+http://wp.test	/index.php/%postname%/	/template-comments/comment-page-1/?paged=0	404	
+http://wp.test	/index.php/%postname%/	/template-comments/comment-page-2/?x=a+b	404	
+http://wp.test	/index.php/%postname%/	/?p=1148&cpage=2&paged=2	301	http://wp.test/?cpage=2
+http://wp.test	/index.php/%postname%/	/?p=1148&cpage=2	301	http://wp.test/?cpage=2
+http://wp.test	/index.php/%postname%/	/template-comments/?cpage=2	404	
+http://wp.test	/index.php/%postname%/	/template-comments/comment-page-1/	404	
+http://wp.test	/index.php/%postname%/	/about/comment-page-2/	404	
+http://wp.test	/index.php/%postname%/	/?cpage=2	200	
+http://wp.test	/index.php/%postname%/	/about/?paged=1	404	
+http://wp.test	/index.php/%postname%/	/about/?paged=2	404	
+http://wp.test	/index.php/%postname%/	/?page_id=2&paged=2	301	http://wp.test/index.php/page/2/
+http://wp.test	/index.php/%postname%/	/about/page-markup-and-formatting/?paged=2	404	
+http://wp.test	/index.php/%postname%/	/?page_id=701&paged=2	301	http://wp.test/index.php/page/2/
+http://wp.test		/index.php?paged=1	301	http://wp.test/?paged=1
+http://wp.test		/index.php?paged=2	301	http://wp.test/?paged=2
+http://wp.test		/index.php/?paged=1	301	http://wp.test/?paged=1
+http://wp.test		/index.php/?paged=2	301	http://wp.test/?paged=2
+http://wp.test		/index.php/page/2/	301	http://wp.test/page/2/
+http://wp.test		/?paged=1	200	
+http://wp.test		/?paged=2	200	
+http://wp.test		/?paged=0	200	
+http://wp.test		/?paged=999	404	
+http://wp.test		/?paged=2&x=1	200	
+http://wp.test		/?x=1&paged=1	200	
+http://wp.test		/?paged=2&orderby=title	200	
+http://wp.test		/page/1/	200	
+http://wp.test		/page/1	301	http://wp.test/page/1/
+http://wp.test		/page/2/	200	
+http://wp.test		/page/2	301	http://wp.test/page/2/
+http://wp.test		/page/2/?x=1	200	
+http://wp.test		/page/2/?paged=2	200	
+http://wp.test		/page/2/?paged=3	200	
+http://wp.test		/page/999/	200	
+http://wp.test		/?s=test	200	
+http://wp.test		/?s=test&paged=2	200	
+http://wp.test		/?s=test&paged=1	200	
+http://wp.test		/search/test/?paged=2	200	
+http://wp.test		/search/test/page/2/	200	
+http://wp.test		/?cat=1&paged=1	200	
+http://wp.test		/category/uncategorized/?paged=1	200	
+http://wp.test		/category/uncategorized/page/1/	200	
+http://wp.test		/?category_name=uncategorized&paged=1	200	
+http://wp.test		/?author=1&paged=1	200	
+http://wp.test		/?author=1&paged=2	404	
+http://wp.test		/?year=2010&paged=1	200	
+http://wp.test		/?m=2010&paged=1	200	
+http://wp.test		/page2/?paged=3	200	
+http://wp.test		/2010/08/?paged=2	200	
+http://wp.test		/template-comments/?paged=1	200	
+http://wp.test		/template-comments/?paged=2	200	
+http://wp.test		/?p=1148&paged=2	200	
+http://wp.test		/template-comments/comment-page-2/?paged=2	200	
+http://wp.test		/template-comments/comment-page-1/?paged=2	200	
+http://wp.test		/template-comments/comment-page-2/	200	
+http://wp.test		/template-comments/comment-page-2	301	http://wp.test/template-comments/comment-page-2/
+http://wp.test		/template-comments/comment-page-1/?paged=0	200	
+http://wp.test		/template-comments/comment-page-2/?x=a+b	200	
+http://wp.test		/?p=1148&cpage=2&paged=2	200	
+http://wp.test		/?p=1148&cpage=2	200	
+http://wp.test		/template-comments/?cpage=2	200	
+http://wp.test		/template-comments/comment-page-1/	200	
+http://wp.test		/about/comment-page-2/	200	
+http://wp.test		/?cpage=2	200	
+http://wp.test		/about/?paged=1	200	
+http://wp.test		/about/?paged=2	200	
+http://wp.test		/?page_id=2&paged=2	200	
+http://wp.test		/about/page-markup-and-formatting/?paged=2	200	
+http://wp.test		/?page_id=701&paged=2	200	
+http://wp.test	/%postname%/|||701|703	/index.php?paged=1	301	http://wp.test/?paged=1
+http://wp.test	/%postname%/|||701|703	/index.php?paged=2	301	http://wp.test/page/2/?paged=2
+http://wp.test	/%postname%/|||701|703	/index.php/?paged=1	301	http://wp.test/?paged=1
+http://wp.test	/%postname%/|||701|703	/index.php/?paged=2	301	http://wp.test/page/2/?paged=2
+http://wp.test	/%postname%/|||701|703	/index.php/page/2/	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||701|703	/?paged=1	200	
+http://wp.test	/%postname%/|||701|703	/?paged=2	301	http://wp.test/page/2/?paged=2
+http://wp.test	/%postname%/|||701|703	/?paged=0	200	
+http://wp.test	/%postname%/|||701|703	/?paged=999	301	http://wp.test/page/999/?paged=999
+http://wp.test	/%postname%/|||701|703	/?paged=2&x=1	301	http://wp.test/page/2/?paged=2&x=1
+http://wp.test	/%postname%/|||701|703	/?x=1&paged=1	200	
+http://wp.test	/%postname%/|||701|703	/?paged=2&orderby=title	301	http://wp.test/page/2/?orderby=title
+http://wp.test	/%postname%/|||701|703	/page/1/	301	http://wp.test/
+http://wp.test	/%postname%/|||701|703	/page/1	301	http://wp.test/
+http://wp.test	/%postname%/|||701|703	/page/2/	200	
+http://wp.test	/%postname%/|||701|703	/page/2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||701|703	/page/2/?x=1	200	
+http://wp.test	/%postname%/|||701|703	/page/2/?paged=2	200	
+http://wp.test	/%postname%/|||701|703	/page/2/?paged=3	301	http://wp.test/page/3/?paged=3
+http://wp.test	/%postname%/|||701|703	/page/999/	200	
+http://wp.test	/%postname%/|||701|703	/?s=test	200	
+http://wp.test	/%postname%/|||701|703	/?s=test&paged=2	200	
+http://wp.test	/%postname%/|||701|703	/?s=test&paged=1	200	
+http://wp.test	/%postname%/|||701|703	/search/test/?paged=2	200	
+http://wp.test	/%postname%/|||701|703	/search/test/page/2/	200	
+http://wp.test	/%postname%/|||701|703	/?cat=1&paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||701|703	/category/uncategorized/?paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||701|703	/category/uncategorized/page/1/	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||701|703	/?category_name=uncategorized&paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||701|703	/?author=1&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||701|703	/?author=1&paged=2	404	
+http://wp.test	/%postname%/|||701|703	/?year=2010&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||701|703	/?m=2010&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||701|703	/page2/?paged=3	301	http://wp.test/page/3/?paged=3
+http://wp.test	/%postname%/|||701|703	/2010/08/?paged=2	404	
+http://wp.test	/%postname%/|||701|703	/template-comments/?paged=1	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||701|703	/template-comments/?paged=2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||701|703	/?p=1148&paged=2	301	http://wp.test/
+http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-2/?paged=2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-1/?paged=2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-2/	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-1/?paged=0	301	http://wp.test/template-comments/?paged=0
+http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-2/?x=a+b	301	http://wp.test/template-comments/?x=a%20b
+http://wp.test	/%postname%/|||701|703	/?p=1148&cpage=2&paged=2	301	http://wp.test/?cpage=2
+http://wp.test	/%postname%/|||701|703	/?p=1148&cpage=2	301	http://wp.test/?cpage=2
+http://wp.test	/%postname%/|||701|703	/template-comments/?cpage=2	200	
+http://wp.test	/%postname%/|||701|703	/template-comments/comment-page-1/	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||701|703	/about/comment-page-2/	301	http://wp.test/about/
+http://wp.test	/%postname%/|||701|703	/?cpage=2	200	
+http://wp.test	/%postname%/|||701|703	/about/?paged=1	301	http://wp.test/about/
+http://wp.test	/%postname%/|||701|703	/about/?paged=2	301	http://wp.test/about/page/2/
+http://wp.test	/%postname%/|||701|703	/?page_id=2&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||701|703	/about/page-markup-and-formatting/?paged=2	301	http://wp.test/about/page-markup-and-formatting/page/2/
+http://wp.test	/%postname%/|||701|703	/?page_id=701&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||oldest	/index.php?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||oldest	/index.php?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||oldest	/index.php/?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||oldest	/index.php/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||oldest	/index.php/page/2/	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||oldest	/?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||oldest	/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||oldest	/?paged=0	200	
+http://wp.test	/%postname%/|||||||oldest	/?paged=999	404	
+http://wp.test	/%postname%/|||||||oldest	/?paged=2&x=1	301	http://wp.test/page/2/?x=1
+http://wp.test	/%postname%/|||||||oldest	/?x=1&paged=1	301	http://wp.test/?x=1
+http://wp.test	/%postname%/|||||||oldest	/?paged=2&orderby=title	301	http://wp.test/page/2/?orderby=title
+http://wp.test	/%postname%/|||||||oldest	/page/1/	301	http://wp.test/
+http://wp.test	/%postname%/|||||||oldest	/page/1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||oldest	/page/2/	200	
+http://wp.test	/%postname%/|||||||oldest	/page/2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||oldest	/page/2/?x=1	200	
+http://wp.test	/%postname%/|||||||oldest	/page/2/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||oldest	/page/2/?paged=3	301	http://wp.test/page/3/
+http://wp.test	/%postname%/|||||||oldest	/page/999/	404	
+http://wp.test	/%postname%/|||||||oldest	/?s=test	200	
+http://wp.test	/%postname%/|||||||oldest	/?s=test&paged=2	200	
+http://wp.test	/%postname%/|||||||oldest	/?s=test&paged=1	200	
+http://wp.test	/%postname%/|||||||oldest	/search/test/?paged=2	200	
+http://wp.test	/%postname%/|||||||oldest	/search/test/page/2/	200	
+http://wp.test	/%postname%/|||||||oldest	/?cat=1&paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||||||oldest	/category/uncategorized/?paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||||||oldest	/category/uncategorized/page/1/	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||||||oldest	/?category_name=uncategorized&paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||||||oldest	/?author=1&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||oldest	/?author=1&paged=2	404	
+http://wp.test	/%postname%/|||||||oldest	/?year=2010&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||oldest	/?m=2010&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||oldest	/page2/?paged=3	301	http://wp.test/page/3/
+http://wp.test	/%postname%/|||||||oldest	/2010/08/?paged=2	404	
+http://wp.test	/%postname%/|||||||oldest	/template-comments/?paged=1	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||||||oldest	/template-comments/?paged=2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||||||oldest	/?p=1148&paged=2	301	http://wp.test/
+http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-2/?paged=2	301	http://wp.test/template-comments/comment-page-2/
+http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-1/?paged=2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-2/	200	
+http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-2	301	http://wp.test/template-comments/comment-page-2/
+http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-1/?paged=0	301	http://wp.test/template-comments/?paged=0
+http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-2/?x=a+b	301	http://wp.test/template-comments/comment-page-2/?x=a%20b
+http://wp.test	/%postname%/|||||||oldest	/?p=1148&cpage=2&paged=2	301	http://wp.test/comment-page-2/
+http://wp.test	/%postname%/|||||||oldest	/?p=1148&cpage=2	301	http://wp.test/comment-page-2/
+http://wp.test	/%postname%/|||||||oldest	/template-comments/?cpage=2	301	http://wp.test/template-comments/comment-page-2/
+http://wp.test	/%postname%/|||||||oldest	/template-comments/comment-page-1/	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||||||oldest	/about/comment-page-2/	200	
+http://wp.test	/%postname%/|||||||oldest	/?cpage=2	301	http://wp.test/comment-page-2/
+http://wp.test	/%postname%/|||||||oldest	/about/?paged=1	301	http://wp.test/about/
+http://wp.test	/%postname%/|||||||oldest	/about/?paged=2	301	http://wp.test/about/page/2/
+http://wp.test	/%postname%/|||||||oldest	/?page_id=2&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||oldest	/about/page-markup-and-formatting/?paged=2	301	http://wp.test/about/page-markup-and-formatting/page/2/
+http://wp.test	/%postname%/|||||||oldest	/?page_id=701&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||newest	/index.php?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||newest	/index.php?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||newest	/index.php/?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||newest	/index.php/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||newest	/index.php/page/2/	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||newest	/?paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||newest	/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||newest	/?paged=0	200	
+http://wp.test	/%postname%/|||||||newest	/?paged=999	404	
+http://wp.test	/%postname%/|||||||newest	/?paged=2&x=1	301	http://wp.test/page/2/?x=1
+http://wp.test	/%postname%/|||||||newest	/?x=1&paged=1	301	http://wp.test/?x=1
+http://wp.test	/%postname%/|||||||newest	/?paged=2&orderby=title	301	http://wp.test/page/2/?orderby=title
+http://wp.test	/%postname%/|||||||newest	/page/1/	301	http://wp.test/
+http://wp.test	/%postname%/|||||||newest	/page/1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||newest	/page/2/	200	
+http://wp.test	/%postname%/|||||||newest	/page/2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||newest	/page/2/?x=1	200	
+http://wp.test	/%postname%/|||||||newest	/page/2/?paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||newest	/page/2/?paged=3	301	http://wp.test/page/3/
+http://wp.test	/%postname%/|||||||newest	/page/999/	404	
+http://wp.test	/%postname%/|||||||newest	/?s=test	200	
+http://wp.test	/%postname%/|||||||newest	/?s=test&paged=2	200	
+http://wp.test	/%postname%/|||||||newest	/?s=test&paged=1	200	
+http://wp.test	/%postname%/|||||||newest	/search/test/?paged=2	200	
+http://wp.test	/%postname%/|||||||newest	/search/test/page/2/	200	
+http://wp.test	/%postname%/|||||||newest	/?cat=1&paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||||||newest	/category/uncategorized/?paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||||||newest	/category/uncategorized/page/1/	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||||||newest	/?category_name=uncategorized&paged=1	301	http://wp.test/category/uncategorized/
+http://wp.test	/%postname%/|||||||newest	/?author=1&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||newest	/?author=1&paged=2	404	
+http://wp.test	/%postname%/|||||||newest	/?year=2010&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||newest	/?m=2010&paged=1	301	http://wp.test/
+http://wp.test	/%postname%/|||||||newest	/page2/?paged=3	301	http://wp.test/page/3/
+http://wp.test	/%postname%/|||||||newest	/2010/08/?paged=2	404	
+http://wp.test	/%postname%/|||||||newest	/template-comments/?paged=1	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||||||newest	/template-comments/?paged=2	301	http://wp.test/template-comments/
+http://wp.test	/%postname%/|||||||newest	/?p=1148&paged=2	301	http://wp.test/
+http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-2/?paged=2	301	http://wp.test/template-comments/comment-page-2/
+http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-1/?paged=2	301	http://wp.test/template-comments/comment-page-1/
+http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-2/	200	
+http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-2	301	http://wp.test/template-comments/comment-page-2/
+http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-1/?paged=0	200	
+http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-2/?x=a+b	301	http://wp.test/template-comments/comment-page-2/?x=a%20b
+http://wp.test	/%postname%/|||||||newest	/?p=1148&cpage=2&paged=2	301	http://wp.test/comment-page-2/
+http://wp.test	/%postname%/|||||||newest	/?p=1148&cpage=2	301	http://wp.test/comment-page-2/
+http://wp.test	/%postname%/|||||||newest	/template-comments/?cpage=2	301	http://wp.test/template-comments/comment-page-2/
+http://wp.test	/%postname%/|||||||newest	/template-comments/comment-page-1/	200	
+http://wp.test	/%postname%/|||||||newest	/about/comment-page-2/	200	
+http://wp.test	/%postname%/|||||||newest	/?cpage=2	301	http://wp.test/comment-page-2/
+http://wp.test	/%postname%/|||||||newest	/about/?paged=1	301	http://wp.test/about/
+http://wp.test	/%postname%/|||||||newest	/about/?paged=2	301	http://wp.test/about/page/2/
+http://wp.test	/%postname%/|||||||newest	/?page_id=2&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||newest	/about/page-markup-and-formatting/?paged=2	301	http://wp.test/about/page-markup-and-formatting/page/2/
+http://wp.test	/%postname%/|||||||newest	/?page_id=701&paged=2	301	http://wp.test/page/2/
+http://127.0.0.1:8081	/%postname%/	/index.php?paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/index.php?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/index.php/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/index.php/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/index.php/page/2/	200	
+http://127.0.0.1:8081	/%postname%/	/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/	/?paged=999	404	
+http://127.0.0.1:8081	/%postname%/	/?paged=2&x=1	200	
+http://127.0.0.1:8081	/%postname%/	/?x=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/?paged=2&orderby=title	200	
+http://127.0.0.1:8081	/%postname%/	/page/1/	200	
+http://127.0.0.1:8081	/%postname%/	/page/1	200	
+http://127.0.0.1:8081	/%postname%/	/page/2/	200	
+http://127.0.0.1:8081	/%postname%/	/page/2	200	
+http://127.0.0.1:8081	/%postname%/	/page/2/?x=1	200	
+http://127.0.0.1:8081	/%postname%/	/page/2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/page/2/?paged=3	200	
+http://127.0.0.1:8081	/%postname%/	/page/999/	404	
+http://127.0.0.1:8081	/%postname%/	/?s=test	200	
+http://127.0.0.1:8081	/%postname%/	/?s=test&paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/?s=test&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/search/test/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/search/test/page/2/	200	
+http://127.0.0.1:8081	/%postname%/	/?cat=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/category/uncategorized/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/category/uncategorized/page/1/	200	
+http://127.0.0.1:8081	/%postname%/	/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/?author=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/?author=1&paged=2	404	
+http://127.0.0.1:8081	/%postname%/	/?year=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/?m=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/page2/?paged=3	200	
+http://127.0.0.1:8081	/%postname%/	/2010/08/?paged=2	404	
+http://127.0.0.1:8081	/%postname%/	/template-comments/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/?p=1148&paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-1/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-2/	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-2	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-2/?x=a+b	200	
+http://127.0.0.1:8081	/%postname%/	/?p=1148&cpage=2&paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/?p=1148&cpage=2	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/?cpage=2	200	
+http://127.0.0.1:8081	/%postname%/	/template-comments/comment-page-1/	200	
+http://127.0.0.1:8081	/%postname%/	/about/comment-page-2/	200	
+http://127.0.0.1:8081	/%postname%/	/?cpage=2	200	
+http://127.0.0.1:8081	/%postname%/	/about/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/about/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/?page_id=2&paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/about/page-markup-and-formatting/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/%postname%	/index.php?paged=1	200	
+http://127.0.0.1:8081	/%postname%	/index.php?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/index.php/?paged=1	200	
+http://127.0.0.1:8081	/%postname%	/index.php/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/index.php/page/2/	200	
+http://127.0.0.1:8081	/%postname%	/?paged=1	200	
+http://127.0.0.1:8081	/%postname%	/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/?paged=0	200	
+http://127.0.0.1:8081	/%postname%	/?paged=999	404	
+http://127.0.0.1:8081	/%postname%	/?paged=2&x=1	200	
+http://127.0.0.1:8081	/%postname%	/?x=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/?paged=2&orderby=title	200	
+http://127.0.0.1:8081	/%postname%	/page/1/	200	
+http://127.0.0.1:8081	/%postname%	/page/1	200	
+http://127.0.0.1:8081	/%postname%	/page/2/	200	
+http://127.0.0.1:8081	/%postname%	/page/2	200	
+http://127.0.0.1:8081	/%postname%	/page/2/?x=1	200	
+http://127.0.0.1:8081	/%postname%	/page/2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/page/2/?paged=3	200	
+http://127.0.0.1:8081	/%postname%	/page/999/	404	
+http://127.0.0.1:8081	/%postname%	/?s=test	200	
+http://127.0.0.1:8081	/%postname%	/?s=test&paged=2	200	
+http://127.0.0.1:8081	/%postname%	/?s=test&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/search/test/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/search/test/page/2/	200	
+http://127.0.0.1:8081	/%postname%	/?cat=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/category/uncategorized/?paged=1	200	
+http://127.0.0.1:8081	/%postname%	/category/uncategorized/page/1/	200	
+http://127.0.0.1:8081	/%postname%	/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/?author=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/?author=1&paged=2	404	
+http://127.0.0.1:8081	/%postname%	/?year=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/?m=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/page2/?paged=3	200	
+http://127.0.0.1:8081	/%postname%	/2010/08/?paged=2	404	
+http://127.0.0.1:8081	/%postname%	/template-comments/?paged=1	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/?p=1148&paged=2	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-1/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-2/	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-2	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-2/?x=a+b	200	
+http://127.0.0.1:8081	/%postname%	/?p=1148&cpage=2&paged=2	200	
+http://127.0.0.1:8081	/%postname%	/?p=1148&cpage=2	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/?cpage=2	200	
+http://127.0.0.1:8081	/%postname%	/template-comments/comment-page-1/	200	
+http://127.0.0.1:8081	/%postname%	/about/comment-page-2/	200	
+http://127.0.0.1:8081	/%postname%	/?cpage=2	200	
+http://127.0.0.1:8081	/%postname%	/about/?paged=1	200	
+http://127.0.0.1:8081	/%postname%	/about/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/?page_id=2&paged=2	200	
+http://127.0.0.1:8081	/%postname%	/about/page-markup-and-formatting/?paged=2	200	
+http://127.0.0.1:8081	/%postname%	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/index.php?paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/index.php?paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/index.php/?paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/index.php/?paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/index.php/page/2/	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=0	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=999	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=2&x=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?x=1&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?paged=2&orderby=title	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/1/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/1	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/2/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/2/?x=1	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/2/?paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/2/?paged=3	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/page/999/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?s=test	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?s=test&paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?s=test&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/search/test/?paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/search/test/page/2/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?cat=1&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/category/uncategorized/?paged=1	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/category/uncategorized/page/1/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?author=1&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?author=1&paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?year=2010&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?m=2010&paged=1	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/page2/?paged=3	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/2010/08/?paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/?paged=1	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/?paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?p=1148&paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-2/?paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-1/?paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-2/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-1/?paged=0	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-2/?x=a+b	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?p=1148&cpage=2&paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/?p=1148&cpage=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/?cpage=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/template-comments/comment-page-1/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/about/comment-page-2/	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?cpage=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/about/?paged=1	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/about/?paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?page_id=2&paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/about/page-markup-and-formatting/?paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081		/index.php?paged=1	301	http://127.0.0.1:8081/?paged=1
+http://127.0.0.1:8081		/index.php?paged=2	301	http://127.0.0.1:8081/?paged=2
+http://127.0.0.1:8081		/index.php/?paged=1	301	http://127.0.0.1:8081/?paged=1
+http://127.0.0.1:8081		/index.php/?paged=2	301	http://127.0.0.1:8081/?paged=2
+http://127.0.0.1:8081		/index.php/page/2/	301	http://127.0.0.1:8081/page/2/
+http://127.0.0.1:8081		/?paged=1	200	
+http://127.0.0.1:8081		/?paged=2	200	
+http://127.0.0.1:8081		/?paged=0	200	
+http://127.0.0.1:8081		/?paged=999	404	
+http://127.0.0.1:8081		/?paged=2&x=1	200	
+http://127.0.0.1:8081		/?x=1&paged=1	200	
+http://127.0.0.1:8081		/?paged=2&orderby=title	200	
+http://127.0.0.1:8081		/page/1/	200	
+http://127.0.0.1:8081		/page/1	301	http://127.0.0.1:8081/page/1/
+http://127.0.0.1:8081		/page/2/	200	
+http://127.0.0.1:8081		/page/2	301	http://127.0.0.1:8081/page/2/
+http://127.0.0.1:8081		/page/2/?x=1	200	
+http://127.0.0.1:8081		/page/2/?paged=2	200	
+http://127.0.0.1:8081		/page/2/?paged=3	200	
+http://127.0.0.1:8081		/page/999/	200	
+http://127.0.0.1:8081		/?s=test	200	
+http://127.0.0.1:8081		/?s=test&paged=2	200	
+http://127.0.0.1:8081		/?s=test&paged=1	200	
+http://127.0.0.1:8081		/search/test/?paged=2	200	
+http://127.0.0.1:8081		/search/test/page/2/	200	
+http://127.0.0.1:8081		/?cat=1&paged=1	200	
+http://127.0.0.1:8081		/category/uncategorized/?paged=1	200	
+http://127.0.0.1:8081		/category/uncategorized/page/1/	200	
+http://127.0.0.1:8081		/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081		/?author=1&paged=1	200	
+http://127.0.0.1:8081		/?author=1&paged=2	404	
+http://127.0.0.1:8081		/?year=2010&paged=1	200	
+http://127.0.0.1:8081		/?m=2010&paged=1	200	
+http://127.0.0.1:8081		/page2/?paged=3	200	
+http://127.0.0.1:8081		/2010/08/?paged=2	200	
+http://127.0.0.1:8081		/template-comments/?paged=1	200	
+http://127.0.0.1:8081		/template-comments/?paged=2	200	
+http://127.0.0.1:8081		/?p=1148&paged=2	200	
+http://127.0.0.1:8081		/template-comments/comment-page-2/?paged=2	200	
+http://127.0.0.1:8081		/template-comments/comment-page-1/?paged=2	200	
+http://127.0.0.1:8081		/template-comments/comment-page-2/	200	
+http://127.0.0.1:8081		/template-comments/comment-page-2	301	http://127.0.0.1:8081/template-comments/comment-page-2/
+http://127.0.0.1:8081		/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081		/template-comments/comment-page-2/?x=a+b	200	
+http://127.0.0.1:8081		/?p=1148&cpage=2&paged=2	200	
+http://127.0.0.1:8081		/?p=1148&cpage=2	200	
+http://127.0.0.1:8081		/template-comments/?cpage=2	200	
+http://127.0.0.1:8081		/template-comments/comment-page-1/	200	
+http://127.0.0.1:8081		/about/comment-page-2/	200	
+http://127.0.0.1:8081		/?cpage=2	200	
+http://127.0.0.1:8081		/about/?paged=1	200	
+http://127.0.0.1:8081		/about/?paged=2	200	
+http://127.0.0.1:8081		/?page_id=2&paged=2	200	
+http://127.0.0.1:8081		/about/page-markup-and-formatting/?paged=2	200	
+http://127.0.0.1:8081		/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/index.php?paged=1	301	http://127.0.0.1:8081/?paged=1
+http://127.0.0.1:8081	/%postname%/|||701|703	/index.php?paged=2	301	http://127.0.0.1:8081/page/2/?paged=2
+http://127.0.0.1:8081	/%postname%/|||701|703	/index.php/?paged=1	301	http://127.0.0.1:8081/?paged=1
+http://127.0.0.1:8081	/%postname%/|||701|703	/index.php/?paged=2	301	http://127.0.0.1:8081/page/2/?paged=2
+http://127.0.0.1:8081	/%postname%/|||701|703	/index.php/page/2/	301	http://127.0.0.1:8081/page/2/
+http://127.0.0.1:8081	/%postname%/|||701|703	/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?paged=2	301	http://127.0.0.1:8081/page/2/?paged=2
+http://127.0.0.1:8081	/%postname%/|||701|703	/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?paged=999	301	http://127.0.0.1:8081/page/999/?paged=999
+http://127.0.0.1:8081	/%postname%/|||701|703	/?paged=2&x=1	301	http://127.0.0.1:8081/page/2/?paged=2&x=1
+http://127.0.0.1:8081	/%postname%/|||701|703	/?x=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?paged=2&orderby=title	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/page/1/	301	http://127.0.0.1:8081/
+http://127.0.0.1:8081	/%postname%/|||701|703	/page/1	301	http://127.0.0.1:8081/
+http://127.0.0.1:8081	/%postname%/|||701|703	/page/2/	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/page/2	301	http://127.0.0.1:8081/page/2/
+http://127.0.0.1:8081	/%postname%/|||701|703	/page/2/?x=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/page/2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/page/2/?paged=3	301	http://127.0.0.1:8081/page/3/?paged=3
+http://127.0.0.1:8081	/%postname%/|||701|703	/page/999/	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?s=test	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?s=test&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?s=test&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/search/test/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/search/test/page/2/	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?cat=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/category/uncategorized/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/category/uncategorized/page/1/	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?author=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?author=1&paged=2	404	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?year=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?m=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/page2/?paged=3	301	http://127.0.0.1:8081/page/3/?paged=3
+http://127.0.0.1:8081	/%postname%/|||701|703	/2010/08/?paged=2	404	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?p=1148&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-1/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-2/	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-2/?x=a+b	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?p=1148&cpage=2&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?p=1148&cpage=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/?cpage=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/template-comments/comment-page-1/	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/about/comment-page-2/	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?cpage=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/about/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/about/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?page_id=2&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/about/page-markup-and-formatting/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/index.php?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/index.php?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/index.php/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/index.php/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/index.php/page/2/	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?paged=999	404	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?paged=2&x=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?x=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?paged=2&orderby=title	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/page/1/	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/page/1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/page/2/	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/page/2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/page/2/?x=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/page/2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/page/2/?paged=3	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/page/999/	404	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?s=test	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?s=test&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?s=test&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/search/test/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/search/test/page/2/	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?cat=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/category/uncategorized/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/category/uncategorized/page/1/	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?author=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?author=1&paged=2	404	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?year=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?m=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/page2/?paged=3	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/2010/08/?paged=2	404	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?p=1148&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-1/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-2/	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-2/?x=a+b	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?p=1148&cpage=2&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?p=1148&cpage=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/?cpage=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/template-comments/comment-page-1/	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/about/comment-page-2/	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?cpage=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/about/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/about/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?page_id=2&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/about/page-markup-and-formatting/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/index.php?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/index.php?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/index.php/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/index.php/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/index.php/page/2/	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?paged=999	404	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?paged=2&x=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?x=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?paged=2&orderby=title	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/page/1/	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/page/1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/page/2/	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/page/2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/page/2/?x=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/page/2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/page/2/?paged=3	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/page/999/	404	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?s=test	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?s=test&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?s=test&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/search/test/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/search/test/page/2/	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?cat=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/category/uncategorized/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/category/uncategorized/page/1/	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?category_name=uncategorized&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?author=1&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?author=1&paged=2	404	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?year=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?m=2010&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/page2/?paged=3	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/2010/08/?paged=2	404	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?p=1148&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-2/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-1/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-2/	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-1/?paged=0	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-2/?x=a+b	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?p=1148&cpage=2&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?p=1148&cpage=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/?cpage=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/template-comments/comment-page-1/	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/about/comment-page-2/	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?cpage=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/about/?paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/about/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?page_id=2&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/about/page-markup-and-formatting/?paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?page_id=701&paged=2	200	

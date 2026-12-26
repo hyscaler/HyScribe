@@ -2575,7 +2575,8 @@ pub mod comments {
 
     /// `wp_new_comment( $commentdata, true )`, the same data but for
     /// `comment_approved`, which it decides: the comment's ID, or the code
-    /// of PHP's `WP_Error` (`comment_duplicate`, `comment_flood`).
+    /// of PHP's `WP_Error` (`comment_duplicate`, `comment_flood`), or
+    /// `comment_save_error` for its false.
     pub fn new(commentdata: &str) -> Result<Result<u64, String>, SdkError> {
         wit::new(commentdata)
     }

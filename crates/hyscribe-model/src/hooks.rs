@@ -141,6 +141,10 @@ pub trait Dispatch: Send + Sync {
     fn taxonomies(&self) -> Vec<(String, Value)> {
         Vec::new()
     }
+    /// `current_theme_supports( $feature )` of a classic theme.
+    fn theme_supports(&self, _feature: &str) -> bool {
+        false
+    }
     /// The widget an extension registered with `register_widget()` as
     /// `id_base`, the last registered of a base: none for any other.
     fn widget_type(&self, _id_base: &str) -> Option<ExtWidget> {
@@ -288,6 +292,12 @@ pub fn post_types() -> Vec<(String, Value)> {
 /// with its arguments.
 pub fn taxonomies() -> Vec<(String, Value)> {
     current().map_or_else(Vec::new, |dispatch| dispatch.taxonomies())
+}
+
+/// `current_theme_supports( $feature )` of this thread's request, where a
+/// classic theme's own setup answers it: false for a block theme.
+pub fn theme_supports(feature: &str) -> bool {
+    current().is_some_and(|dispatch| dispatch.theme_supports(feature))
 }
 
 /// Runs `run` with `dispatch`, or as plain calls without one.

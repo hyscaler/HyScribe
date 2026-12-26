@@ -34,7 +34,7 @@ use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
 use hyscribe_write::comments::{
-    Commenter, NewComment, Refused, insert_comment, new_comment, set_comment_status,
+    Commenter, NewComment, insert_comment, new_comment, set_comment_status,
 };
 use hyscribe_write::cron;
 use hyscribe_write::options::{
@@ -1052,15 +1052,6 @@ fn comment_of(data: &Value) -> NewComment {
         parent: number("comment_parent").cast_unsigned(),
         user_id: number("user_id").cast_unsigned(),
     }
-}
-
-/// The code of the `WP_Error` `wp_allow_comment()` answers.
-fn refusal_code(refused: Refused) -> String {
-    match refused {
-        Refused::Duplicate => "comment_duplicate",
-        Refused::Flood => "comment_flood",
-    }
-    .into()
 }
 
 /// Runs `call`, a term write of the extension's own taxonomy.
@@ -2525,7 +2516,7 @@ impl hyscribe_ext::Site for Live {
                     unfiltered_html: caps.can("unfiltered_html", &[]),
                 };
                 let saved = new_comment(write, context, comment, commenter).await?;
-                Ok(saved.map_err(refusal_code))
+                Ok(saved.map_err(|refused| refused.code().into()))
             })
         }))
     }
@@ -3597,6 +3588,11 @@ impl Cron {
     }
 }
 
+/// `init`, which `wp-cron.php` fires as it loads WordPress, before any event.
+fn init(request: &Request) {
+    request.action("init", &[]);
+}
+
 impl cron::Extensions for Cron {
     fn answers(&self, hook: &str) -> bool {
         self.hooks.answers(hook)
@@ -3615,11 +3611,11 @@ impl cron::Extensions for Cron {
                 return cron::Registrations::default();
             };
             // The types are those registered on `init`.
-            let init: Run = Box::new(|request| {
-                request.action("init", &[]);
+            let run: Run = Box::new(|request| {
+                init(request);
                 None
             });
-            acted.run(write, init).await;
+            acted.run(write, run).await;
             log(&acted.reports(), &mut std::io::stderr());
             cron::Registrations {
                 args: Dispatch::post_types(&*acted.request),
@@ -3654,10 +3650,8 @@ impl cron::Extensions for Cron {
             let outbox = self.mailer.as_ref().map(|_| Arc::new(Outbox::default()));
             if let Ok(mut acted) = self.acted(write, outbox.clone()).await {
                 let hook = hook.to_string();
-                // `wp-cron.php` loads WordPress, which fires `init`, before it runs
-                // an event; each event has an instance of its extensions.
                 let run: Run = Box::new(move |request| {
-                    request.action("init", &[]);
+                    init(request);
                     request.action(&hook, &args);
                     None
                 });

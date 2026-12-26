@@ -694,7 +694,11 @@ pub(super) fn reply<'a>(
         // `wp_die()` of the refusal's message, without its status.
         let id = new_comment(write, context, comment, commenter).await?;
         let id = id.map_err(|refused| {
-            let (_, message) = crate::comment_post::submit::refusal(refused);
+            // `get_comment( false )` finds none: `wp_die( 1 )`.
+            let message = match refused {
+                hyscribe_write::comments::Refused::Unsaved => "1",
+                refused => crate::comment_post::submit::refusal(refused).1,
+            };
             Stop::Died(Ajax::Text(message.into()))
         })?;
         let [approved, moderated, ..] = write.comment_counts(0).await?;

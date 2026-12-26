@@ -1749,9 +1749,8 @@ async fn an_item_that_needs_a_refused_setting_is_not_made() {
     assert_eq!(made, 0);
 }
 
-/// A new menu goes only to the locations that name it, and to none where the
-/// user may not save the location. Its updates are listed before an item's, as
-/// it was updated first.
+/// A new menu goes only to the locations that name it, where the user may
+/// save them, and its update is listed before a later item's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_menu_goes_where_the_user_may_put_it() {
     let _saves = SAVES.lock().await;

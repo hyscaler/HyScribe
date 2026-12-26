@@ -620,7 +620,8 @@ fn the_latest_posts_have_no_title_of_their_own() {
         queried_object_id,
         ..Request::default()
     };
-    let title = |id| got(&fixture, &home(id), "single_post_title", &[]);
+    let quiet = [text(""), Value::Bool(false)];
+    let title = |id| got(&fixture, &home(id), "single_post_title", &quiet);
     assert_eq!(title(0), None);
     assert_eq!(title(7), Some("Post 7".into()));
 }

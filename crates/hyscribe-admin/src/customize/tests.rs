@@ -43,6 +43,9 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     }
     let coloured = page(&Role("poptions:administrator"), &Browser::default(), &frame);
     assert!(coloured.contains("css/colors/ocean/colors.min.css"));
+    // The scheme WordPress builds into core has no stylesheet of its own.
+    let fresh = page(&Role("pfresh:administrator"), &Browser::default(), &frame);
+    assert!(!fresh.contains("css/colors/"), "{fresh}");
     assert_eq!(
         css_editor_settings("https://example.test"),
         CSS_EDITOR.replace("%site_url%", "https://example.test")

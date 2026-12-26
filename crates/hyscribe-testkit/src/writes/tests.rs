@@ -801,3 +801,77 @@ fn an_edit_suffix_is_thirteen_digits_before_a_quote() {
     assert_eq!(suffixed(b"1766000000123\""), None);
     assert_eq!(suffixed(b"-1766000000123x"), None);
 }
+
+/// A changeset's setting saved within the run is `%now%`; one saved before
+/// it, cut short or not closed after its time is left as it is.
+#[test]
+fn a_setting_saved_within_the_run_is_masked_in_a_changeset() {
+    let masks = Masks {
+        start: (1_793_999_995, b"2026-11-14 09:59:55".to_vec()),
+        end: (1_794_000_002, b"2026-11-14 10:00:02".to_vec()),
+        new: NewIds::default(),
+    };
+    let saved = |date: &str, close: &str| {
+        let json = format!("{{\"date_modified_gmt\": \"{date}{close}}}");
+        String::from_utf8(masks.dated(json.as_bytes())).unwrap()
+    };
+    assert_eq!(
+        saved("2026-11-14 10:00:01", "\""),
+        "{\"date_modified_gmt\": \"%now%\"}"
+    );
+    for (date, close) in [
+        ("2026-11-14 09:00:00", "\""),
+        ("2026-11-14 10:00:01", "x\""),
+        ("2026-11-14 10:00:0", ""),
+    ] {
+        let given = format!("{{\"date_modified_gmt\": \"{date}{close}}}");
+        assert_eq!(saved(date, close), given, "{date}{close}");
+    }
+}
+
+/// The ID of the custom CSS post in a theme's mods is a token for a post the
+/// action made, and is left as it is for any other or none.
+#[test]
+fn the_custom_css_post_is_masked_only_when_the_action_made_it() {
+    let mods = b"a:1:{s:18:\"custom_css_post_id\";i:7;}".as_slice();
+    let made = |id: &[u8]| (id == b"7").then(|| b"%wp_posts:1%".to_vec());
+    let masked = css_masked(mods, made);
+    assert_eq!(masked, b"a:1:{s:18:\"custom_css_post_id\";i:%wp_posts:1%;}");
+    assert_eq!(css_masked(mods, |_| None), mods);
+    assert_eq!(css_masked(b"a:0:{}", made), b"a:0:{}");
+    let unnumbered = b"a:1:{s:18:\"custom_css_post_id\";b:0;}".as_slice();
+    assert_eq!(css_masked(unnumbered, made), unnumbered);
+}
+
+/// A setup kept in the database fails with the database, and so does the
+/// action after it; neither leaves a transaction open.
+#[tokio::test]
+async fn a_kept_setup_reports_its_failures() {
+    let connect = async || {
+        MySqlConnection::connect_with(&options(&crate::fixture_database()))
+            .await
+            .unwrap()
+    };
+    let mut conn = connect().await;
+    let setup = changed_rows_after_kept(
+        &mut conn,
+        steps(&["SELECT * FROM wp_no_such_setup"]),
+        then(&[]),
+    )
+    .await;
+    assert!(setup.unwrap_err().contains("wp_no_such_setup"));
+    let action = then(&["UPDATE wp_no_such_table SET x = 1"]);
+    let failed = changed_rows_after_kept(&mut conn, steps(&[]), action).await;
+    assert!(failed.unwrap_err().contains("wp_no_such_table"));
+    // With the connection gone after the setup, no transaction can begin.
+    let kill = async |conn: &mut MySqlConnection| {
+        drop(run(conn, "KILL CONNECTION_ID()").await);
+        Ok(())
+    };
+    let mut conn = connect().await;
+    let gone = changed_rows_after_kept(&mut conn, kill, then(&[])).await;
+    assert!(gone.is_err(), "{gone:?}");
+    let mut conn = connect().await;
+    let kept = changed_rows_after_kept(&mut conn, steps(&[]), then(RENAME)).await;
+    assert!(kept.is_ok(), "{kept:?}");
+}

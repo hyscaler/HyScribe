@@ -4,7 +4,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-26: Comment lists by their arguments, and queries by a custom field, a slug or an author
 
-- `wp_list_comments()` of a classic theme is served with every argument but a walker of its own and other reply texts, with a callback or without: the style, type, format, short pings, avatar size, depth, page, comments a page and both reversals (`reference/comment-callback/golden.sh arguments`, 62 lists over 13 pages of comments)
+- `wp_list_comments()` of a classic theme is served with every argument but a walker of its own and other reply texts, with a callback or without: the style, type, format, short pings, avatar size, depth, page, comments a page and both reversals (`reference/comment-callback/golden.sh arguments`, 63 lists over 15 pages of comments)
 - Fixed: a classic theme that does not declare HTML5 comment lists gets WordPress's XHTML markup for them, where it got the HTML5 one
 - `body_class()` takes classes, a text or an array, and `is_author()` an ID, a nicename, a nickname or a list, only where author archives are on; PHP compares the nickname, not the display name
 - `WP_Query` of a theme or an extension takes `meta_key` with its value, comparison and type, every comparison, nested clauses and an order by a clause's value, `category_name`, `tag`, the lists of slugs, terms a post must all have, `author`, categories left out and `showposts`; the main query takes the same meta variables in `pre_get_posts`. Each meta key needs the grant that reading it needs

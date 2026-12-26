@@ -23,7 +23,7 @@ hash_schemes = ["ext_scheme"]
 image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
 block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_product_cat", "page-ext-cart", "404", "ext-landing"]
 block_template_parts = ["checkout-header", "mini-cart", "footer-note", "nested-part", "loop-part", "site-part"]
-post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc", "ext_coupon", "ext_ticket", "ext_lease", "ext_closed"]
+post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_limited", "ext_product", "ext_gadget", "ext_doc", "ext_coupon", "ext_ticket", "ext_lease", "ext_closed", "ext_record"]
 core_posts = ["page"]
 other_posts = ["post", "page"]
 change_posts = ["post", "page"]
@@ -184,7 +184,7 @@ display = true
 dashboard_widgets = ["ext_widget", "ext_widget_side", "ext_widget_late"]
 bar_nodes = ["ext-bar", "ext-bar-child", "ext-bar-late", "ext-bar-admin"]
 core_settings = ["permalink"]
-meta_boxes = ["post", "page"]
+meta_boxes = ["post", "page", "ext_record"]
 
 [users]
 profiles = true

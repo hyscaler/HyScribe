@@ -3,14 +3,16 @@
 //! Autosaves, as the REST API's `WP_REST_Autosaves_Controller::create_item()`
 //! makes them while `DOING_AUTOSAVE`: the author's own draft that no one
 //! else holds is updated without a revision, any other post gets the user's
-//! autosave revision, written only when it changes something.
+//! autosave revision, written only when it changes something. The classic
+//! editor's autosaves and previews make the same revision.
 
 use hyscribe_db::Write;
+use hyscribe_phpser::addslashes;
 use hyscribe_render::formatting::normalize_whitespace;
 
 use super::{
     Context, Error, PostArgs, PostType, Result, existing, hooks, insert, prepare, store,
-    update_args,
+    update_args, wp_delete_post,
 };
 use crate::options::{Meta, add_metadata, get_metadata};
 
@@ -36,6 +38,16 @@ impl Revisioned {
             (&self.content, |post| &post.content),
             (&self.excerpt, |post| &post.excerpt),
         ]
+    }
+
+    /// Whether a field given, as `read` gives it, is another than `post`'s,
+    /// their white space aside.
+    fn differ(&self, post: &hyscribe_db::PostFields, read: fn(&[u8]) -> Vec<u8>) -> bool {
+        self.fields().iter().any(|(value, of)| {
+            value.as_ref().is_some_and(|value| {
+                normalize_whitespace(&read(value)) != normalize_whitespace(of(post))
+            })
+        })
     }
 
     /// The fields given, on `args`.
@@ -112,53 +124,83 @@ pub async fn wp_create_post_autosave(
         let stored = store(write, ctx, prepared, (&[], true)).await;
         return stored.map(|(id, ..)| id);
     }
-    let different = fields.fields().iter().any(|(value, of)| {
-        value
-            .as_ref()
-            .is_some_and(|value| normalize_whitespace(value) != normalize_whitespace(of(&post)))
-    });
+    let old = old_autosave(write, ctx, id).await?;
+    match old {
+        Some(old) if !fields.differ(&post, <[u8]>::to_vec) => Ok(old),
+        old => put_autosave(write, ctx, (id, old), fields).await,
+    }
+}
+
+/// `wp_create_post_autosave( $data )` of the classic editor, whose data are
+/// already translated: the user's autosave of the post `id` with the
+/// `fields` given. None where an autosave there is would be no different
+/// from the post, which deletes it; PHP compares the fields slashed, so that
+/// one with a quote always differs.
+pub async fn wp_create_editor_autosave(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    fields: &Revisioned,
+) -> Result<Option<u64>> {
+    let post = existing(write, id).await?;
+    let old = old_autosave(write, ctx, id).await?;
+    if let Some(old) = old
+        && !fields.differ(&post, addslashes)
+    {
+        wp_delete_post(write, ctx, old, true).await?;
+        return Ok(None);
+    }
+    put_autosave(write, ctx, (id, old), fields).await.map(Some)
+}
+
+/// `wp_get_post_autosave( $id, $user )`.
+async fn old_autosave(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<Option<u64>> {
     let name = format!("{id}-autosave-v1").into_bytes();
-    let mut old = None;
     for revision in write.revision_ids(id).await? {
         let fields = existing(write, revision).await?;
         if fields.name == name && fields.author == ctx.user {
-            old = Some(revision);
-            break;
+            return Ok(Some(revision));
         }
     }
+    Ok(None)
+}
+
+/// The user's autosave of the post `id` with the `fields` given, over the
+/// `old` one if there is one.
+async fn put_autosave(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, old): (u64, Option<u64>),
+    fields: &Revisioned,
+) -> Result<u64> {
     let mut args = PostArgs {
         parent: id,
         status: "inherit".into(),
         post_type: "revision".into(),
-        name: Some(name),
+        name: Some(format!("{id}-autosave-v1").into_bytes()),
         ..PostArgs::default()
     };
-    match old {
-        Some(old) if !different => Ok(old),
-        Some(old) => {
-            let change = |kept: &mut PostArgs| {
-                fields.set(kept);
-                kept.parent = args.parent;
-                kept.status.clone_from(&args.status);
-                kept.name.clone_from(&args.name);
-                kept.author = Some(ctx.user);
-                kept.date = String::new();
-                kept.date_gmt = String::new();
-            };
-            let args = update_args(write, ctx, old, &change, None).await?;
-            insert(write, ctx, args, None).await.map(|(id, ..)| id)
-        }
-        None => {
-            fields.set(&mut args);
-            let (revision, ..) = insert(write, ctx, args, None).await?;
-            // `_wp_put_post_revision`: wp_save_revisioned_meta_fields().
-            for value in get_metadata(write, Meta::Post, id, "footnotes").await? {
-                let value = hooks::slash(value);
-                add_metadata(write, Meta::Post, revision, "footnotes", &value, false).await?;
-            }
-            Ok(revision)
-        }
+    if let Some(old) = old {
+        let change = |kept: &mut PostArgs| {
+            fields.set(kept);
+            kept.parent = args.parent;
+            kept.status.clone_from(&args.status);
+            kept.name.clone_from(&args.name);
+            kept.author = Some(ctx.user);
+            kept.date = String::new();
+            kept.date_gmt = String::new();
+        };
+        let args = update_args(write, ctx, old, &change, None).await?;
+        return insert(write, ctx, args, None).await.map(|(id, ..)| id);
     }
+    fields.set(&mut args);
+    let (revision, ..) = insert(write, ctx, args, None).await?;
+    // `_wp_put_post_revision`: wp_save_revisioned_meta_fields().
+    for value in get_metadata(write, Meta::Post, id, "footnotes").await? {
+        let value = hooks::slash(value);
+        add_metadata(write, Meta::Post, revision, "footnotes", &value, false).await?;
+    }
+    Ok(revision)
 }
 
 #[cfg(test)]

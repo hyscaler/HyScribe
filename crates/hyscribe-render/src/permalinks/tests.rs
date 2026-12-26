@@ -631,8 +631,9 @@ impl Site for Shop {
         HOME.as_bytes().to_vec()
     }
 
-    fn post(&self, _: u64) -> Option<Post> {
-        None
+    /// Post 5, a shown item.
+    fn post(&self, id: u64) -> Option<Post> {
+        (id == 5).then(|| post(5, "ext_item", "publish", "mine", ""))
     }
 
     fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
@@ -749,6 +750,34 @@ fn an_extension_s_private_posts_and_archives_without_links() {
         None
     );
     assert_eq!(post_type_archive_feed_link(&pretty, "other", "rss2"), None);
+}
+
+/// A file attached to a post of an extension's type is linked under it
+/// where the type can be viewed, as `reference/classic-editor` records.
+#[test]
+fn a_file_is_linked_under_an_extension_s_post() {
+    let link = |args: &str| {
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let site = Shop {
+            readable: true,
+            structure: "/%postname%/",
+            types: vec![PostType::registered("ext_item", &args)],
+            taxonomies: Vec::new(),
+        };
+        let file = Post {
+            parent: 5,
+            ..post(6, "attachment", "inherit", "cover", "")
+        };
+        String::from_utf8(permalink(&site, &file)).unwrap()
+    };
+    assert_eq!(
+        link(r#"{"public":true,"rewrite":{"slug":"items"}}"#),
+        format!("{HOME}/items/mine/cover/")
+    );
+    assert_eq!(
+        link(r#"{"public":false,"rewrite":{"slug":"items"}}"#),
+        format!("{HOME}/?attachment_id=6")
+    );
 }
 
 #[test]
@@ -921,4 +950,39 @@ fn a_sample_link_decodes_the_ancestors_path() {
         sample_page_link(&site, &sample, b"?page_id=20".to_vec()),
         b"?page_id=20"
     );
+}
+
+/// A sample link holds the token its slug is edited in; one of an extension's
+/// type that is no path, or of a trashed post, holds none.
+#[test]
+fn a_sample_link_holds_the_token_of_its_type() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |structure, args: &str| Shop {
+        readable: true,
+        structure,
+        types: vec![PostType::registered("ext_item", &json(args))],
+        taxonomies: vec![],
+    };
+    let items = r#"{"public":true,"query_var":"item","rewrite":{"slug":"items"}}"#;
+    let pretty = site("/%postname%/", items);
+    let plain = site("", items);
+    let unwritten = site(
+        "/%postname%/",
+        r#"{"public":true,"query_var":"item","rewrite":false}"#,
+    );
+    for (site, kind, status, link) in [
+        (&pretty, "ext_item", "draft", "/items/%pagename%/"),
+        (&pretty, "ext_item", "trash", "/?post_type=ext_item&p=5"),
+        (&plain, "ext_item", "publish", "/?item=one"),
+        (&unwritten, "ext_item", "publish", "/?item=one"),
+        (&pretty, "page", "draft", "/%pagename%/"),
+        (&pretty, "post", "draft", "/%postname%/"),
+    ] {
+        let sample = sample_link(site, &post(5, kind, status, "one", ""));
+        assert_eq!(
+            String::from_utf8(sample).unwrap(),
+            format!("{HOME}{link}"),
+            "{kind} {status}"
+        );
+    }
 }

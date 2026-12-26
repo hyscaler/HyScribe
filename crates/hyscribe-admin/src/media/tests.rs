@@ -360,7 +360,7 @@ fn shortcode_tags_stay_inside_the_media_script() {
         scoped(&dispatch, mce_view_data),
         r#"var mceViewL10n = {"shortcodes":["wp_caption","caption","gallery","playlist","audio","video","embed","a\"b","\u003C/script\u003E","x\\y",123,"0123",-5,"-0",0,"+1","9223372036854775808","a/b",""]};"#
     );
-    let counted = scoped(&dispatch, attachment::word_count);
+    let counted = scoped(&dispatch, super::word_count_data);
     let start = r#"var wordCountL10n = {"type":"words","shortcodes":["wp_caption","caption","#;
     assert!(counted.starts_with(start), "{counted}");
     assert!(counted.ends_with(r#","a/b",""]};"#), "{counted}");

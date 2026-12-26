@@ -332,7 +332,7 @@ fn preloads_are_kept_by_path() {
 #[test]
 fn editor_targets() {
     let site = Role("default:administrator");
-    let new = |kind: &str| Some(Target::New(kind.into()));
+    let new = |kind: &str| Some(Opens::Blocks(Target::New(kind.into())));
     assert_eq!(target(&site, "post-new.php", ""), new("post"));
     assert_eq!(target(&site, "post-new.php", "post_type=page"), new("page"));
     for refused in [
@@ -355,7 +355,7 @@ fn editor_targets() {
         );
     }
     let edit = target(&site, "post.php", "post=1&action=edit");
-    assert!(matches!(edit, Some(Target::Edit(post)) if post.id == 1));
+    assert!(matches!(edit, Some(Opens::Blocks(Target::Edit(post))) if post.id == 1));
     for refused in [
         "post=1&action=edit&message=1",
         "post=999&action=edit",
@@ -598,21 +598,28 @@ fn an_extension_s_types_are_refused_as_in_php() {
     assert_eq!(refused, 7);
     let site = Role("e5own:administrator");
     let new = target(&site, "post-new.php", "post_type=ext_lease");
-    assert_eq!(new, Some(Target::New("ext_lease".into())));
+    let blocks = |kind: &str| Some(Opens::Blocks(Target::New(kind.into())));
+    let classic = |kind: &str| Some(Opens::Classic(Target::New(kind.into())));
+    assert_eq!(new, blocks("ext_lease"));
     let edit = target(&site, "post.php", "post=9801&action=edit");
-    assert!(matches!(edit, Some(Target::Edit(post)) if post.id == 9801));
-    // Neither a type without a screen nor one with the classic editor.
-    for kind in ["ext_closed", "ext_off"] {
-        assert_eq!(
-            target(&site, "post-new.php", &format!("post_type={kind}")),
-            None
-        );
-    }
-    let classic = Role("own:administrator");
-    assert_eq!(target(&classic, "post-new.php", "post_type=ext_item"), None);
+    assert!(matches!(edit, Some(Opens::Blocks(Target::Edit(post))) if post.id == 9801));
+    // No editor for a type without a screen, the classic one for a type
+    // that turns the block editor off.
+    let closed = target(&site, "post-new.php", "post_type=ext_closed");
+    assert_eq!(closed, None);
+    let own = Role("own:administrator");
+    let item = target(&own, "post-new.php", "post_type=ext_item");
+    assert_eq!(item, classic("ext_item"));
     // A type's own registration counts, not another's.
     let mixed = Role("mixed:administrator");
-    assert_eq!(target(&mixed, "post-new.php", "post_type=ext_item"), None);
+    let item = target(&mixed, "post-new.php", "post_type=ext_item");
+    assert_eq!(item, classic("ext_item"));
     let sheet = target(&mixed, "post-new.php", "post_type=ext_sheet");
-    assert_eq!(sheet, Some(Target::New("ext_sheet".into())));
+    assert_eq!(sheet, blocks("ext_sheet"));
+    // A filter that asks for blocks where the type has none is not served.
+    let forced = editing_with(
+        vec![("use_block_editor_for_post", Value::Bool(true))],
+        || target(&mixed, "post-new.php", "post_type=ext_item"),
+    );
+    assert_eq!(forced, None);
 }

@@ -117,6 +117,12 @@ impl CapabilityData for Oracle {
             954 if self.types => Some(cap_post(954, 1, "publish", "ext_lease")),
             955 if self.types => Some(cap_post(955, 1, "publish", "ext_closed")),
             956 if self.types => Some(cap_post(956, 1, "publish", "ext_gone")),
+            // Revisions of a post of core's and of the tickets, which keep
+            // none, the last an autosave.
+            961..=963 if self.types => Some(CapPost {
+                parent: if id == 961 { 1 } else { 951 },
+                ..cap_post(id, 1, "inherit", "revision")
+            }),
             _ => None,
         }
     }
@@ -163,6 +169,9 @@ impl ActionSite for Oracle {
     }
     fn stylesheet(&self) -> String {
         "twentytwentyfive".into()
+    }
+    fn autosave(&self, id: u64) -> bool {
+        id == 963
     }
     fn changeset(&self, uuid: &str) -> Option<(u64, String)> {
         match uuid {
@@ -1855,6 +1864,170 @@ fn personal_data_requests_take_their_capabilities_and_nonce() {
         };
         assert_eq!(ask(role(keeper), action, &nonce(7)), by_keeper);
     }
+}
+
+/// The Ajax actions of the classic editor's boxes take the nonce of their
+/// box and the capability on the post or the taxonomy they name.
+#[test]
+fn the_classic_boxes_actions_take_their_nonce_and_capability() {
+    let refused = |status, text: &str| {
+        Err(Refusal {
+            status,
+            body: Body::Text(text.into()),
+        })
+    };
+    let ask = |role: Oracle, query: &str, body: &str| {
+        let target = format!("admin-ajax.php?{query}");
+        check(&role, &target, Some(body), None).unwrap()
+    };
+    // Each action's body, its nonce, and what a contributor is answered.
+    let no = || refused(200, "-1");
+    for (body, nonce, contributor) in [
+        (
+            "action=sample-permalink&post_id=1",
+            "samplepermalinknonce=%25nonce:samplepermalink%25",
+            no(),
+        ),
+        (
+            "action=sample-permalink&post_id=801",
+            "samplepermalinknonce=%25nonce:samplepermalink%25",
+            no(),
+        ),
+        (
+            "action=get-post-thumbnail-html&post_id=801",
+            "_ajax_nonce=%25nonce:update-post_801%25",
+            no(),
+        ),
+        (
+            "action=get-comments&p=801",
+            "_ajax_nonce=%25nonce:get-comments%25",
+            no(),
+        ),
+        (
+            "action=wp-link-ajax",
+            "_ajax_linking_nonce=%25nonce:internal-linking%25",
+            Ok(()),
+        ),
+        (
+            "action=add-meta&metakeyselect=a&post_id=801",
+            "_ajax_nonce-add-meta=%25nonce:add-meta%25",
+            no(),
+        ),
+        (
+            "action=add-meta&metakeyinput=a&post_id=801",
+            "_ajax_nonce-add-meta=%25nonce:add-meta%25",
+            no(),
+        ),
+        (
+            "action=add-meta&meta[1][key]=a",
+            "_ajax_nonce-add-meta=%25nonce:add-meta%25",
+            Ok(()),
+        ),
+        (
+            "action=delete-meta&id=7",
+            "_ajax_nonce=%25nonce:delete-meta_7%25",
+            Ok(()),
+        ),
+        (
+            "action=add-category",
+            "_ajax_nonce-add-category=%25nonce:add-category%25",
+            no(),
+        ),
+        (
+            "action=add-post_tag",
+            "_ajax_nonce-add-post_tag=%25nonce:add-post_tag%25",
+            no(),
+        ),
+    ] {
+        let given = format!("{body}&{nonce}");
+        let admin = role("administrator");
+        assert_eq!(ask(admin, "", &given), Ok(()), "{body}");
+        assert_eq!(ask(role("contributor"), "", &given), contributor, "{body}");
+        let bare = ask(role("administrator"), "", body);
+        assert_eq!(bare, refused(403, "-1"), "{body}");
+        let other = given.replace("%25nonce:", "%25nonce:x");
+        let other = ask(role("administrator"), "", &other);
+        assert_eq!(other, refused(403, "-1"), "{body}");
+    }
+    let sample = "action=sample-permalink&samplepermalinknonce=%25nonce:samplepermalink%25";
+    assert_eq!(ask(role("administrator"), "", sample), refused(200, ""));
+    for id in ["0", "x"] {
+        let none = format!("action=get-comments&p={id}&_ajax_nonce=%25nonce:get-comments%25");
+        assert_eq!(ask(role("administrator"), "", &none), no());
+    }
+    // The searches of terms need no nonce.
+    for (query, body) in [
+        ("action=ajax-tag-search&tax=post_tag&q=a", ""),
+        ("", "action=get-tagcloud&tax=post_tag"),
+    ] {
+        assert_eq!(ask(role("contributor"), query, body), Ok(()));
+        assert_eq!(ask(role("subscriber"), query, body), no());
+        let (query, body) = (
+            query.replace("post_tag", "x"),
+            body.replace("post_tag", "x"),
+        );
+        assert_eq!(ask(role("administrator"), &query, &body), refused(200, "0"));
+    }
+}
+
+/// The classic editor's Preview button is `post.php`'s own action, and the
+/// link that takes a lock over is past the lock's nonce on a post the user
+/// edits, in the trash or not.
+#[test]
+fn a_preview_and_a_lock_taken_over_are_checked() {
+    let site = || Oracle {
+        types: true,
+        ..role("administrator")
+    };
+    let preview = |nonce: &str| {
+        let body = format!("post_ID=951&action=editpost&wp-preview=dopreview&_wpnonce={nonce}");
+        check(&site(), "post.php", Some(&body), None).unwrap()
+    };
+    assert_eq!(preview("%25nonce:update-post_951%25"), Ok(()));
+    assert_eq!(preview("x").unwrap_err().status, 403);
+    let take = |site: Oracle, id: u64, nonce: &str| {
+        let target = format!("post.php?post={id}&action=edit&get-post-lock=1&_wpnonce={nonce}");
+        check(&site, &target, None, None)
+    };
+    for id in [1, 2, 804, 951, 954] {
+        let nonce = format!("%25nonce:lock-post_{id}%25");
+        assert_eq!(take(site(), id, &nonce), Some(Ok(())), "{id}");
+        assert_eq!(take(site(), id, "x").unwrap().unwrap_err().status, 403);
+    }
+    let trashed = take(site(), 953, "%25nonce:lock-post_953%25").unwrap();
+    assert_eq!(trashed.unwrap_err().status, 409);
+    let other = Oracle {
+        types: true,
+        ..role("subscriber")
+    };
+    let denied = take(other, 951, "%25nonce:lock-post_951%25").unwrap();
+    assert_eq!(
+        denied.unwrap_err(),
+        died(403, "Sorry, you are not allowed to edit this item.")
+    );
+    // No editor, and no lock, for these.
+    for id in [803, 955, 956, 9999] {
+        assert_eq!(take(site(), id, "x"), None, "{id}");
+    }
+    let edit = "post.php?post=951&action=edit&get-post-lock=";
+    assert_eq!(check(&site(), edit, None, None), None);
+}
+
+/// A revision of a type that keeps none is restored only as an autosave.
+#[test]
+fn a_revision_is_restored_where_its_type_keeps_them() {
+    let restore = |id: u64, nonce: &str| {
+        let site = Oracle {
+            types: true,
+            ..role("administrator")
+        };
+        let target = format!("revision.php?revision={id}&action=restore&_wpnonce={nonce}");
+        check(&site, &target, None, None)
+    };
+    assert_eq!(restore(961, "%25nonce:restore-post_961%25"), Some(Ok(())));
+    assert_eq!(restore(962, "%25nonce:restore-post_962%25"), None);
+    assert_eq!(restore(963, "%25nonce:restore-post_963%25"), Some(Ok(())));
+    assert_eq!(restore(963, "x").unwrap().unwrap_err().status, 403);
 }
 
 /// Every action `admin-ajax.php` and core's classes hook is core's, so no

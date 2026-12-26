@@ -174,8 +174,8 @@ async fn the_extension_s_lists_are_php_s() {
     );
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
     for (uri, status) in [
-        ("/hs-admin/post?post=970&action=edit", 501),
-        ("/hs-admin/post-new?post_type=ext_product", 501),
+        ("/hs-admin/post?post=970&action=edit", 200),
+        ("/hs-admin/post-new?post_type=ext_product", 200),
     ] {
         assert_eq!(live(&site, uri, &cookies).await.status(), status, "{uri}");
     }

@@ -1,0 +1,11 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- The rows a case of reference/classic-editor/cases.list leaves, a line
+-- each, read alike by golden.sh and by the test: dates of the last hour as
+-- `now`, a lock's time as `time`, a line break as `~`.
+SELECT CONCAT_WS('|', 'post', ID, post_author, IF(ABS(TIMESTAMPDIFF(MINUTE, post_date, UTC_TIMESTAMP())) < 60, 'now', post_date), IF(ABS(TIMESTAMPDIFF(MINUTE, post_date_gmt, UTC_TIMESTAMP())) < 60, 'now', post_date_gmt), REPLACE(REPLACE(post_content, '\r', '^'), '\n', '~'), IF(post_title LIKE 'Draft created on %', 'Draft created on', post_title), REPLACE(post_excerpt, '\n', '~'), post_status, comment_status, ping_status, post_password, post_name, REPLACE(to_ping, '\n', '~'), REPLACE(pinged, '\n', '~'), IF(ABS(TIMESTAMPDIFF(MINUTE, post_modified, UTC_TIMESTAMP())) < 60, 'now', post_modified), IF(ABS(TIMESTAMPDIFF(MINUTE, post_modified_gmt, UTC_TIMESTAMP())) < 60, 'now', post_modified_gmt), post_parent, guid, menu_order, post_type, post_mime_type, comment_count) FROM wp_posts WHERE ID > 1000 ORDER BY ID;
+SELECT CONCAT_WS('|', 'meta', meta_id, post_id, meta_key, IF(meta_key = '_edit_lock', CONCAT('time:', SUBSTRING_INDEX(meta_value, ':', -1)), IF(meta_key = '_wp_trash_meta_time' AND meta_id > 1011, 'time', REPLACE(meta_value, '\n', '~')))) FROM wp_postmeta WHERE post_id > 1000 ORDER BY meta_id;
+SELECT CONCAT_WS('|', 'term', r.object_id, t.name, x.taxonomy, r.term_order) FROM wp_term_relationships r JOIN wp_term_taxonomy x ON x.term_taxonomy_id = r.term_taxonomy_id JOIN wp_terms t ON t.term_id = x.term_id WHERE r.object_id > 1000 ORDER BY r.object_id, r.term_taxonomy_id;
+SELECT CONCAT_WS('|', 'taxonomy', x.term_taxonomy_id, t.name, t.slug, x.taxonomy, x.parent, x.count) FROM wp_term_taxonomy x JOIN wp_terms t ON t.term_id = x.term_id WHERE x.term_id > 969 ORDER BY x.term_taxonomy_id;
+SELECT CONCAT_WS('|', 'comment', comment_ID, comment_post_ID, comment_approved, comment_content) FROM wp_comments WHERE comment_ID > 1000 ORDER BY comment_ID;
+SELECT CONCAT_WS('|', 'option', option_name, IF(option_name = 'cron', CONCAT(option_value LIKE '%"do_pings"%', option_value LIKE '%"publish_future_post"%'), option_value)) FROM wp_options WHERE option_name IN ('cron', 'sticky_posts', 'category_children') ORDER BY option_name;

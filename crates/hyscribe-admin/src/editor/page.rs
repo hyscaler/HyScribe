@@ -252,18 +252,7 @@ pub fn editor_page(
         "var heartbeatSettings = {{\"nonce\":\"{}\",\"suspension\":\"disable\"}};",
         site.nonce("heartbeat-nonce")
     );
-    let mut script_data = media.to_vec();
-    // `wp_enqueue_media()` names the type's labels where a post's are.
-    if post.post_type != "post" {
-        let quoted = |label: &str| crate::page::json(&crate::page::text(label));
-        let insert = quoted(&labels.insert_into_item);
-        let uploaded = quoted(&labels.uploaded_to_this_item);
-        for (_, data) in &mut script_data {
-            *data = data
-                .replace("\"Insert into post\"", &insert)
-                .replace("\"Uploaded to this post\"", &uploaded);
-        }
-    }
+    let mut script_data = crate::media::labelled(media, &labels).to_vec();
     script_data.push(("heartbeat", heartbeat));
     let new = post.status == "auto-draft";
     let mut title = form::heading(&labels, post);

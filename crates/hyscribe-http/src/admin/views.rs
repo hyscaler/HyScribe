@@ -10,9 +10,11 @@
 
 use axum::http::StatusCode;
 use axum::response::Response;
+use hyscribe_admin::admin_bar::Browser;
+use hyscribe_admin::classic::spent_autosave;
 use hyscribe_admin::dashboard::DashboardSite;
 use hyscribe_admin::editor::page::preload_paths;
-use hyscribe_admin::editor::{Target, target};
+use hyscribe_admin::editor::{Opens, Target, target};
 use hyscribe_admin::media::AttachmentArgs;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::posts::{PostsSite, lock_holder};
@@ -24,7 +26,10 @@ use hyscribe_phpser::{Key, Value};
 use hyscribe_write::Error;
 use hyscribe_write::cron::{admin_events_scheduled, schedule_admin_events};
 use hyscribe_write::options::settings_errors_shown;
-use hyscribe_write::posts::{Context, Edited, PostType, block_editor_view, site_editor_view};
+use hyscribe_write::posts::{
+    Context, Edited, PostType, block_editor_view, default_registered_post, site_editor_view,
+    wp_delete_post,
+};
 use tokio::runtime::Handle;
 
 use super::saves::dashboard::{context, quick_press_draft, welcome};
@@ -54,8 +59,14 @@ pub(super) struct View {
     editor: Option<Target>,
     /// Whether the view is the site editor's page, its preloads answered.
     site_editor: bool,
-    /// The attachment whose edit screen takes the user's edit lock.
+    /// The type of the new post the classic editor opens on.
+    new_classic: Option<String>,
+    /// The attachment or the classic editor's post whose edit screen takes
+    /// the user's edit lock.
     lock: Option<u64>,
+    /// The autosave the classic editor deletes, as it is the same as its
+    /// post.
+    spent: Option<u64>,
     /// The changeset the Customizer opens, which takes the lock before the
     /// screen answers, whatever it answers.
     changeset: Option<u64>,
@@ -81,7 +92,7 @@ pub(super) fn plan(
     admin: &mut Admin,
     cookies: &[(Vec<u8>, Vec<u8>)],
     (path, query, host): (&str, &str, &str),
-    get: &Value,
+    (get, browser): (&Value, &Browser),
     now: i64,
 ) -> View {
     let id = admin.user.id;
@@ -138,7 +149,18 @@ pub(super) fn plan(
         "/hs-admin/post" => Some("post.php"),
         _ => None,
     };
-    let editor = screen.and_then(|screen| target(&*admin, screen, query));
+    let (mut editor, mut new_classic) = (None, None);
+    let (mut lock, mut spent) = (None, None);
+    match screen.and_then(|screen| target(&*admin, screen, query)) {
+        Some(Opens::Blocks(target)) => editor = Some(target),
+        Some(Opens::Classic(Target::New(kind))) => new_classic = Some(kind),
+        Some(Opens::Classic(Target::Edit(post))) => {
+            lock = lock_holder(admin, &post).is_none().then_some(post.id);
+            spent = spent_autosave(admin, &post, browser);
+            admin.classic = Some(*post);
+        }
+        None => {}
+    }
     let preloads = |paths: &[_]| crate::rest::preloads(admin.reads, (admin.user.id, host), paths);
     View {
         synced,
@@ -152,9 +174,12 @@ pub(super) fn plan(
         }),
         editor: editor.filter(|target| answered_before(admin, target, &preloads)),
         site_editor: path == "/hs-admin/site-editor" && site_editor_before(admin, query, &preloads),
-        lock: (path == "/hs-admin/post")
-            .then(|| free_attachment(admin, query))
-            .flatten(),
+        new_classic,
+        lock: lock.or_else(|| {
+            let edits = path == "/hs-admin/post";
+            edits.then(|| free_attachment(admin, query)).flatten()
+        }),
+        spent,
         changeset: (path == "/hs-admin/customize")
             .then(|| super::customize::lock_target(admin, get))
             .flatten(),
@@ -249,7 +274,9 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         plugins: None,
         editor: None,
         site_editor: false,
+        new_classic: None,
         lock: None,
+        spent: None,
         changeset: None,
         widgets: false,
     }
@@ -277,6 +304,9 @@ pub(super) async fn written<'w>(
     if let Some(id) = view.lock.filter(|_| page) {
         let lock = Value::String(format!("{}:{}", ctx.now, ctx.user).into_bytes());
         update_post_meta(&mut write, id, "_edit_lock", lock).await?;
+    }
+    if let Some(id) = view.spent.filter(|_| page) {
+        wp_delete_post(&mut write, ctx, id, true).await?;
     }
     // `customize.php` sets the lock as its manager establishes the changeset.
     if let Some(id) = view.changeset {
@@ -328,12 +358,8 @@ async fn schedule(write: Result<Write<'_>, DbError>, now: i64) -> Result<(), Err
     }
 }
 
-/// The type of the new post `target` asks for, where an extension registered
-/// it.
-fn new_type(site: &Site, target: &Target) -> Result<Option<PostType>, Error> {
-    let Target::New(kind) = target else {
-        return Ok(None);
-    };
+/// The type `kind` of a new post, where an extension registered it.
+fn new_type(site: &Site, kind: &str) -> Result<Option<PostType>, Error> {
     let own = crate::rest::writes::own_types(site).into_iter();
     let mut own = own.filter(|(name, _)| name == kind);
     own.next().map(|(_, own)| own).transpose()
@@ -356,6 +382,21 @@ async fn editor_written(
     };
     let ids = block_editor_view(&mut write, ctx, edited, theme).await?;
     write.commit().await.map(|()| ids).map_err(Error::from)
+}
+
+/// The auto-draft the classic editor opens for a new post of the type `own`,
+/// written from `write` and committed: its ID.
+async fn auto_draft_written(
+    write: Result<Write<'_>, DbError>,
+    ctx: &Context,
+    own: Result<Option<PostType>, Error>,
+) -> Result<Option<u64>, Error> {
+    let Some(own) = own? else {
+        return Ok(None);
+    };
+    let mut write = write?;
+    let id = default_registered_post(&mut write, ctx, &own).await?;
+    write.commit().await.map(|()| Some(id)).map_err(Error::from)
 }
 
 /// The site editor's view, written from `write` and committed: the theme's
@@ -413,7 +454,11 @@ pub(super) fn viewed(
     let fallback = admin.site.theme_fallback();
     if let Some(target) = &view.editor {
         let theme = (!fallback).then_some(theme);
-        let own = match new_type(admin.site, target) {
+        let own = match target {
+            Target::New(kind) => new_type(admin.site, kind),
+            Target::Edit(_) => Ok(None),
+        };
+        let own = match own {
             Ok(own) => own,
             Err(err) => return failed(admin, err),
         };
@@ -425,6 +470,15 @@ pub(super) fn viewed(
             Ok((id, styles)) => {
                 admin.edited = Some((id, styles, format!("{}:{}", ctx.now, ctx.user)));
             }
+            Err(err) => return failed(admin, err),
+        }
+    }
+    if let Some(kind) = &view.new_classic {
+        let own = new_type(admin.site, kind);
+        let viewed =
+            handle.block_on(async { auto_draft_written(writer.begin().await, &ctx, own).await });
+        match viewed {
+            Ok(id) => admin.classic = id.and_then(|id| admin.full_post(id)),
             Err(err) => return failed(admin, err),
         }
     }
@@ -466,6 +520,7 @@ pub(super) fn viewed(
         || view.rules
         || view.plugins.is_some()
         || view.lock.is_some()
+        || view.spent.is_some()
         || view.changeset.is_some();
     let saved = match drafted {
         // The Quick Draft form is shown to all who may write posts.

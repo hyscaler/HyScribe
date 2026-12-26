@@ -110,6 +110,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A list of pages, categories or menu items with none at the top starts from the first one whose parent is not listed, as WordPress 7.2 does, where it started from the first
 - `is_customize_preview()` is true in the Customizer's preview and nowhere else
 - The word counter of the media edit screen leaves out the extensions' shortcodes too, as the media library does
+## 2026-12-26: The classic editor for the post types of extensions
+
+- `post-new` and `post?action=edit` of a post type an extension registers without the block editor (not in REST, no `editor`, or turned off by `use_block_editor_for_post_type`), as a shop's products are, open in WordPress's classic editor: the title and permalink, TinyMCE and Quicktags, the publish box, taxonomies, featured image, author, slug, excerpt, trackbacks, discussion, comments, custom fields, page attributes and revisions as the type supports them, and the extension's meta boxes in core's order
+- Its form saves what PHP saves: the fields, dates, visibility, terms, featured image and custom fields, a revision, the edit lock and the redirect with its notice. Preview, the autosave by the heartbeat, taking over a lock, trash, restore and deletion, restoring a revision, Quick Edit and the Ajax actions of the boxes are served, each checked for its nonce and the type's own capability where it acts
+- Posts and pages keep the block editor alone (ADR 0008)
+- Recorded from PHP by `reference/classic-editor/golden.sh`: 98 screens and 169 saves with the rows each leaves
 
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 

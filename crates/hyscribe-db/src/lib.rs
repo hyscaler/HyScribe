@@ -1582,6 +1582,90 @@ impl Db {
         Ok(row.is_some())
     }
 
+    /// Whether a post other than `id` of `post_type` is named `name`, as
+    /// `wp_unique_post_slug()` checks its slug: among the children of
+    /// `parent`, attachments too, in a hierarchical type.
+    pub async fn post_slug_taken(
+        &self,
+        name: &str,
+        (id, post_type): (u64, &str),
+        parent: Option<u64>,
+    ) -> Result<bool, DbError> {
+        let mut sql =
+            Sql::new("SELECT ID FROM {prefix}posts WHERE post_name = ? AND ID != ? AND post_type ")
+                .and(name)
+                .and(id);
+        match parent {
+            Some(parent) => {
+                sql.push("IN (?, 'attachment') AND post_parent = ?");
+                sql.bind(Bind::Text(post_type.into()));
+                sql.bind(Bind::Int(parent));
+            }
+            None => {
+                sql.push("= ?");
+                sql.bind(Bind::Text(post_type.into()));
+            }
+        }
+        sql.push(" LIMIT 1");
+        Ok(sql.optional(self).await?.is_some())
+    }
+
+    /// `has_meta( $post_id )`: each entry's ID, key and value.
+    pub async fn post_meta_entries(
+        &self,
+        post_id: u64,
+    ) -> Result<Vec<(u64, Vec<u8>, Vec<u8>)>, DbError> {
+        let rows = Sql::new(
+            "SELECT meta_id, COALESCE(meta_key, '') AS name, COALESCE(meta_value, '') AS value \
+             FROM {prefix}postmeta WHERE post_id = ? ORDER BY meta_key, meta_id",
+        )
+        .and(post_id)
+        .all(self)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let entry = (
+                    c.integer::<u64>("meta_id"),
+                    c.bytes("name"),
+                    c.bytes("value"),
+                );
+                c.finish(entry)
+            })
+            .collect()
+    }
+
+    /// The keys `meta_form()` offers: the first 30 that start with no `_`.
+    pub async fn post_meta_keys(&self) -> Result<Vec<Vec<u8>>, DbError> {
+        let rows = Sql::new(
+            "SELECT DISTINCT meta_key FROM {prefix}postmeta WHERE meta_key NOT LIKE ? \
+             ORDER BY meta_key LIMIT 30",
+        )
+        .and("\\_%")
+        .all(self)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let key = c.bytes("meta_key");
+                c.finish(key)
+            })
+            .collect()
+    }
+
+    /// `to_ping` and `pinged` of the post `id`, none for one that is gone.
+    pub async fn post_pings(&self, id: u64) -> Result<Option<(Vec<u8>, Vec<u8>)>, DbError> {
+        let sql = Sql::new("SELECT to_ping, pinged FROM {prefix}posts WHERE ID = ?");
+        let row = sql.and(id).optional(self).await?;
+        row.as_ref()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let pings = (c.bytes("to_ping"), c.bytes("pinged"));
+                c.finish(pings)
+            })
+            .transpose()
+    }
+
     /// `get_pending_comments_num( $post_id )`.
     pub async fn pending_comments(&self, post_id: u64) -> Result<u64, DbError> {
         let sql = Sql::new(

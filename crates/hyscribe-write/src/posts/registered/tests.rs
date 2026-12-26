@@ -816,3 +816,29 @@ async fn a_new_post_of_an_extension_s_type_is_an_auto_draft() {
         ("ext_item", "auto-draft", &b"Auto Draft"[..])
     );
 }
+
+/// An autosave of a post in place is stored, and makes no revision.
+#[tokio::test]
+async fn an_autosaved_registered_post_makes_no_revision() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind =
+        PostType::registered("ext_kept", &args(r#"{"supports":["title","revisions"]}"#)).unwrap();
+    let (autosaved, updated) = rolled_back(async |w, ctx| {
+        let mut draft = item("draft", b"First");
+        draft.post_type = "ext_kept".into();
+        let prepared = wp_insert_post_data(w, ctx, draft, &kind).await?;
+        let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let title = |title: &'static [u8]| move |args: &mut PostArgs| args.title = title.to_vec();
+        let prepared = wp_update_post_data(w, ctx, id, &title(b"Second"), &kind).await?;
+        wp_autosave_registered_post(w, ctx, prepared).await?;
+        let stored = w.post(id).await?.unwrap().title;
+        let autosaved = (stored, w.revision_ids(id).await?.len());
+        let prepared = wp_update_post_data(w, ctx, id, &title(b"Third"), &kind).await?;
+        wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        Ok((autosaved, w.revision_ids(id).await?.len()))
+    })
+    .await
+    .unwrap();
+    assert_eq!(autosaved, (b"Second".to_vec(), 0));
+    assert_eq!(updated, 1);
+}

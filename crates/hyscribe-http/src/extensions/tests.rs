@@ -652,6 +652,13 @@ async fn a_request_writes_its_posts_as_its_user() {
     viewer.set(1, Arc::new(|_: &str, _: &[Value]| true));
     assert_eq!(asked(&page, |live| live.serving()).await, Some("rest"));
     let change = json(&format!(r#"{{"ID":{id},"post_title":"B"}}"#));
+    // The admin has two more filters of a GUID.
+    let (again, of) = (change.clone(), saved(&own));
+    let updated = asked(&screen, move |live| live.update_post(&again, &of)).await;
+    assert_eq!(updated, Ok(id));
+    let guid = site.db.post(id).await.unwrap().unwrap().guid;
+    let guid = String::from_utf8(guid).unwrap();
+    assert!(guid.contains("&#38;p="), "{guid}");
     let edits = asked(&page, {
         let own = own.clone();
         move |live| {

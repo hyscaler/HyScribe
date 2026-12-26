@@ -991,6 +991,24 @@ pub fn ajax_row(site: &dyn CommentsSite, row: &RecentComment, post: u64) -> Stri
     listing.row(row, &mut 0)
 }
 
+/// The rows of `WP_Post_Comments_List_Table` that Ajax answers: the author
+/// and the comment, no column hidden.
+pub fn ajax_rows(site: &dyn CommentsSite, rows: &[RecentComment]) -> String {
+    let mut columns = columns(false);
+    columns.retain(|column| ["author", "comment"].contains(&column.key.as_str()));
+    let listing = Listing {
+        site,
+        columns: &columns,
+        hidden: &[],
+        excerpt: false,
+        view: "",
+    };
+    let mut index = 0;
+    rows.iter()
+        .map(|row| listing.row(row, &mut index))
+        .collect()
+}
+
 /// One page of the comments a list found.
 struct Found<'a> {
     items: &'a [RecentComment],

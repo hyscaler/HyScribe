@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `post-new.php` and `post.php?action=edit` for posts, pages and the
-//! types extensions register: the refusals `admin.php` and the screens make, and the pieces of the block
-//! editor's page (`edit-form-blocks.php`) that need no REST response. The
-//! page itself waits on its preloads.
+//! types extensions register: the refusals `admin.php` and the screens
+//! make, the editor each opens, and the pieces of the block editor's page
+//! (`edit-form-blocks.php`) that need no REST response. The page itself
+//! waits on its preloads.
 
 pub(crate) mod assets;
 pub mod blocks;
-mod boxes;
+pub(crate) mod boxes;
 pub mod form;
 pub mod page;
 pub mod settings;
@@ -24,7 +25,7 @@ use crate::own_types::OwnType;
 use crate::page::query_strings;
 use crate::posts::{Answer, PostsSite, lock_holder};
 
-/// The post the block editor's page is of, once PHP's refusals pass.
+/// The post an editor's page is of, once PHP's refusals pass.
 #[derive(Debug, PartialEq)]
 pub enum Target {
     /// `post-new.php`'s new post of a type.
@@ -33,9 +34,18 @@ pub enum Target {
     Edit(Box<hyscribe_model::Post>),
 }
 
-/// The block editor's page `post-new.php` or `post.php` (`screen`) with
-/// `query` asks for: `None` for a refusal or what is not ported.
-pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Target> {
+/// The editor a post opens in.
+#[derive(Debug, PartialEq)]
+pub enum Opens {
+    /// The block editor, `edit-form-blocks.php`.
+    Blocks(Target),
+    /// The classic editor, `edit-form-advanced.php`.
+    Classic(Target),
+}
+
+/// The editor's page `post-new.php` or `post.php` (`screen`) with `query`
+/// asks for: `None` for a refusal or what is not ported.
+pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Opens> {
     if screen == "post-new.php" {
         if post_new(site, query).is_some() {
             return None;
@@ -48,48 +58,52 @@ pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Ta
             }
             kind = value;
         }
-        return (edited(site, &kind) && block_editor(&kind, 0)).then_some(Target::New(kind));
+        return Some(match block_editor(site, &kind, 0)? {
+            true => Opens::Blocks(Target::New(kind)),
+            false => Opens::Classic(Target::New(kind)),
+        });
     }
-    let args = AttachmentArgs::parse(query, None).filter(|args| args.message.is_none())?;
+    let args = AttachmentArgs::parse(query, None)?;
     let id = Value::String(args.post.into_bytes()).to_int();
     let post = u64::try_from(id).ok().and_then(|id| site.post(id))?;
-    // Another user's fresh lock shows PHP's locked dialog, not ported.
-    let editable = edited(site, &post.post_type)
-        && site.can_post("edit_post", &post)
-        && post.status != "trash"
-        && lock_holder(site, &post).is_none()
-        && block_editor(&post.post_type, post.id);
-    editable.then(|| Target::Edit(Box::new(post)))
-}
-
-/// Whether the block editor is ported for the posts of `kind`: posts, pages
-/// and an extension's type with a screen that supports it. One whose new
-/// posts start with a `template` is not, and one without REST items or
-/// `editor` has the classic editor, which HyScribe lacks.
-fn edited(site: &dyn PostsSite, kind: &str) -> bool {
-    let ported = |own: &OwnType| own.show_ui && own.block_editor() && !own.template;
-    ["post", "page"].contains(&kind)
-        || site
-            .own_types()
-            .iter()
-            .any(|own| own.name == kind && ported(own))
+    if !site.can_post("edit_post", &post) || post.status == "trash" {
+        return None;
+    }
+    if !block_editor(site, &post.post_type, post.id)? {
+        return Some(Opens::Classic(Target::Edit(Box::new(post))));
+    }
+    // Not ported: the notices the block editor takes no arguments for, and
+    // PHP's locked dialog while another user's lock is fresh.
+    let plain = args.message.is_none() && args.revision.is_none();
+    (plain && lock_holder(site, &post).is_none())
+        .then(|| Opens::Blocks(Target::Edit(Box::new(post))))
 }
 
 /// Whether `post.php` and `post-new.php` show the block editor for the post
-/// `id` (none yet for a new one) of `kind`, as an extension's filters leave
-/// it: `replace_editor` true leaves the screen to the extension, and a
-/// `use_block_editor_for_post_type` or `use_block_editor_for_post` answer
-/// that is empty sends it to the classic editor. HyScribe has no screen for
-/// either, so those answer as not ported.
-fn block_editor(kind: &str, id: u64) -> bool {
-    let post = Value::Int(i64::try_from(id).unwrap_or_default());
-    if replaced(id) {
-        return false;
+/// `id` (none yet for a new one) of `kind`, or the classic one, as the type
+/// and an extension's filters leave it. `None` for what is not ported: a
+/// `replace_editor` true, which leaves the screen to the extension, posts
+/// and pages in the classic editor, and the block editor of a type without
+/// REST items or `editor`, or whose new posts start with a `template`.
+fn block_editor(site: &dyn PostsSite, kind: &str, id: u64) -> Option<bool> {
+    let own = site.own_types();
+    let own: Option<&OwnType> = own.iter().find(|own| own.name == kind && own.show_ui);
+    if own.is_none() && !["post", "page"].contains(&kind) || replaced(id) {
+        return None;
     }
-    let by_type = by_post_type(kind);
+    let supported = own.is_none_or(OwnType::block_editor);
+    let by_type = if supported {
+        by_post_type(kind)
+    } else {
+        Value::Bool(false)
+    };
+    let post = Value::Int(i64::try_from(id).unwrap_or_default());
     let by_post =
         hooks::apply_filters_taking_any("use_block_editor_for_post", by_type, || vec![post]);
-    !by_post.is_empty()
+    if by_post.is_empty() {
+        return own.map(|_| false);
+    }
+    (supported && own.is_none_or(|own| !own.template)).then_some(true)
 }
 
 /// Whether an extension's `replace_editor` filter takes the editor of the

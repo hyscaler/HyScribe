@@ -3562,7 +3562,8 @@ pub async fn uninstall(
     let home = String::from_utf8_lossy(&home.unwrap_or_default()).into_owned();
     let posting = Posting {
         user: 0,
-        is_admin: false,
+        // PHP deletes a plugin from its Plugins screen.
+        is_admin: true,
         admin: format!("{home}/hs-admin/"),
         home,
         constants,

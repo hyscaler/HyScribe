@@ -779,7 +779,8 @@ async fn searches_find_protected_posts() {
 /// The attachment edit screen of `reference/attachment-edit/golden.sh`
 /// where the database holds no edit lock: a missing post is PHP's `404`;
 /// an attachment, whose view would write the user's lock, another post
-/// and any other argument answer 501, with a referer sent or not.
+/// and any other argument answer 501, with a referer sent or not, but for
+/// taking the lock over, which PHP refuses without its nonce.
 #[tokio::test(flavor = "multi_thread")]
 async fn attachment_edit_screen_is_php_s() {
     let dir = tempfile::tempdir().unwrap();
@@ -802,12 +803,14 @@ async fn attachment_edit_screen_is_php_s() {
         "/hs-admin/post?post=555&action=edit",
         "/hs-admin/post?post=0&action=edit",
         "/hs-admin/post?post=611",
-        "/hs-admin/post?post=611&action=edit&get-post-lock=1",
         "/hs-admin/post?post[]=611&action=edit",
     ] {
         let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
     }
+    let taking = "/hs-admin/post?post=611&action=edit&get-post-lock=1";
+    let response = get(&site, taking, "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let request = axum::http::Request::builder()
         .uri("/hs-admin/post?post=611&action=edit")
         .header(header::HOST, "127.0.0.1:8081")
@@ -1314,6 +1317,44 @@ async fn site_health_refuses_before_it_checks_the_theme() {
     .await
     .unwrap();
     assert_eq!(response.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
+}
+
+/// A post's custom field is its editor's to change, and no one else's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_custom_field_is_for_who_may_edit_its_post() {
+    let site = oracle_site().await;
+    let handle = Handle::current();
+    let may = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, now());
+        let owner = reads.reads.wait(site.db.user(1)).unwrap();
+        [owner, hyscribe_model::User::default()].map(|user| {
+            let admin = Admin::new(&reads, &site, user);
+            hyscribe_admin::classic::ClassicSite::can_meta(&admin, "edit_post_meta", 1, b"size")
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(may, [true, false]);
+}
+
+/// A type has a featured image where the active theme takes them, which one
+/// that is not there does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_featured_image_needs_the_theme_s_support() {
+    let ours = oracle_site().await;
+    let mut gone = (*ours).clone();
+    Arc::make_mut(&mut gone.options).insert("stylesheet".into(), b"gone".to_vec());
+    let handle = Handle::current();
+    let shown = tokio::task::spawn_blocking(move || {
+        [ours, Arc::new(gone)].map(|site| {
+            let reads = LoginReads::new(&site, handle.clone(), now());
+            let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+            hyscribe_admin::classic::ClassicSite::featured_images(&admin, "ext_record")
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(shown, [true, false]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5313,4 +5354,21 @@ async fn a_changeset_without_a_uuid_is_not_locked() {
     .await
     .unwrap();
     assert_eq!(locked, None);
+}
+
+/// The cookie that tells the editor's script the post was saved lives a day,
+/// and answers only the script's own for that post.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_saved_post_s_cookie_lives_a_day() {
+    let names = crate::login::Names::new(&*oracle_site().await);
+    let saved = |sent: &str| {
+        let sent = [(b"wp-saving-post".to_vec(), sent.as_bytes().to_vec())];
+        saved_cookie(&sent, 7, 1_000_000, (&names, false))
+    };
+    assert_eq!(
+        saved("7-check").unwrap(),
+        "wp-saving-post=7-saved; expires=Tue, 13 Jan 1970 13:46:40 GMT; Max-Age=86400; \
+         path=/hs-admin"
+    );
+    assert_eq!(saved("8-check"), None);
 }

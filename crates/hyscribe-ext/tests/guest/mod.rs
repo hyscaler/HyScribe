@@ -573,7 +573,7 @@ pub fn grants() -> Grants {
         meta: names("_ext _ext_* ext_priority ext_labels ext_count ext_unshown"),
         read_meta: names("_ext _thumbnail_id"),
         post_types: names(
-            "ext_item ext_note ext_item_named_too_long ext_stored ext_limited ext_product ext_gadget ext_doc ext_coupon ext_ticket ext_lease ext_closed",
+            "ext_item ext_note ext_item_named_too_long ext_stored ext_limited ext_product ext_gadget ext_doc ext_coupon ext_ticket ext_lease ext_closed ext_record",
         ),
         core_posts: names("page"),
         other_posts: names("post page"),
@@ -635,7 +635,7 @@ pub fn grants() -> Grants {
         guest_nonces: names("ext_guest"),
         salt_hmac: true,
         dashboard_widgets: names("ext_widget ext_widget_side ext_widget_late"),
-        meta_boxes: names("post page"),
+        meta_boxes: names("post page ext_record"),
         bar_nodes: names("ext-bar ext-bar-child ext-bar-late ext-bar-admin"),
         core_settings: names("permalink"),
         profiles: true,

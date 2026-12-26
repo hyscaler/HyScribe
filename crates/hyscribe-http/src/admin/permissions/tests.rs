@@ -394,6 +394,13 @@ async fn a_theme_s_permissions_are_decided_on_the_screen() {
     let hook = "hooks.added:wp_footer";
     assert_eq!(decisions::states(&theme()).0[hook], State::Pending);
     assert!(theme().approved);
+    // The Themes screen links to its permissions, undecided or decided.
+    let linked = async |label: &str| {
+        let page = page_of(send(&site, "GET", "/hs-admin/themes", &cookies, None).await).await;
+        let link = format!("/hs-admin/theme-permissions?theme=hyscribe-theme\">{label}</a>");
+        assert_eq!(page.matches(&link).count(), 1, "{link}\n{page}");
+    };
+    linked("Decide its permissions").await;
     let nonce = session_nonce(&site, &cookies, "switch-theme_hyscribe-theme").await;
     let activate =
         format!("/hs-admin/themes?action=activate&stylesheet=hyscribe-theme&_wpnonce={nonce}");
@@ -445,6 +452,7 @@ async fn a_theme_s_permissions_are_decided_on_the_screen() {
     );
     let decided = decisions::states(&theme()).0;
     assert!(decided.values().all(|state| *state == State::Approved));
+    linked("Permissions").await;
     // The activation goes through, its faults forgotten and the decisions
     // written anew, which makes a running site load it again.
     let folder = theme().folder;

@@ -457,8 +457,9 @@ fn new_items(old: &Installed, new: &Manifest) -> BTreeSet<String> {
     let before = &old.manifest;
     let settled = &items::of(before) - &decisions::renewed(Some(before), new);
     let approved = decisions::approved(old).ok().flatten().unwrap_or_default();
-    let added = decisions::added_hooks(&approved, Some(before), new);
-    &(&items::of(new) - &settled) | &added
+    let mut open = &items::of(new) - &settled;
+    open.extend(decisions::added_hooks(&approved, Some(before), new));
+    open
 }
 
 /// The items `listed` of `manifest`, a line each: its name, its heading and

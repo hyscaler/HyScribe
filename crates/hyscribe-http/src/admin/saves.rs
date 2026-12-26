@@ -146,18 +146,12 @@ pub(crate) trait Acting: ActionSite {
     /// `set_post_thumbnail()` of a post of `post_type` with `image`, or -1
     /// for none: the image to keep, 0 to remove the one it has, or `None`
     /// where neither changes.
-    fn thumbnail(&self, _post_type: &str, _image: i64) -> Option<u64> {
-        None
-    }
+    fn thumbnail(&self, post_type: &str, image: i64) -> Option<u64>;
     /// `get_preview_post_link( $id, $args )` of a post of a type visitors
     /// may view.
-    fn preview_url(&self, _id: u64, _args: &[(&str, String)]) -> Option<String> {
-        None
-    }
+    fn preview_url(&self, id: u64, args: &[(&str, String)]) -> Option<String>;
     /// `get_attachment_link( $id )`.
-    fn attachment_page(&self, _id: u64) -> Vec<u8> {
-        Vec::new()
-    }
+    fn attachment_page(&self, id: u64) -> Vec<u8>;
     /// The active theme's name.
     fn theme_name(&self) -> String;
     /// The menu locations the request's active theme registered, each with

@@ -51,7 +51,7 @@ pub fn permalink_html(
 pub fn thumbnail_html(site: &dyn ClassicSite, post: &Post, image: i64) -> Option<Vec<u8>> {
     let kind = PostType::named(post.post_type.as_bytes(), site.own_types())?;
     let labels = kind.labels();
-    let image = (image != -1 && image != 0).then(|| image.to_string().into_bytes());
+    let image = (image != 0).then(|| image.to_string().into_bytes());
     let names = (
         labels.set_featured_image.as_str(),
         labels.remove_featured_image.as_str(),

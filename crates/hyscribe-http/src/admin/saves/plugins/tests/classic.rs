@@ -294,7 +294,7 @@ async fn the_classic_screens_with_messages_are_php_s() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_screens_of_revised_posts_are_php_s() {
     let of = |case: &str, _: &str| !SAVED(case) && !case.starts_with("message") && REVISED(case);
-    assert_eq!(checked(of).await, 11);
+    assert_eq!(checked(of).await, 12);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -308,17 +308,17 @@ async fn the_classic_screens_are_php_s() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_editor_s_ajax_saves_as_php_s() {
     let of = |case: &str, target: &str| SAVED(case) && AJAX(target);
-    assert_eq!(checked(of).await, 63);
+    assert_eq!(checked(of).await, 66);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_autosaves_and_previews_are_php_s() {
     let of = |case: &str, target: &str| SAVED(case) && !AJAX(target) && REVISED(case);
-    assert_eq!(checked(of).await, 18);
+    assert_eq!(checked(of).await, 21);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_form_saves_as_php_s() {
     let of = |case: &str, target: &str| SAVED(case) && !AJAX(target) && !REVISED(case);
-    assert_eq!(checked(of).await, 76);
+    assert_eq!(checked(of).await, 82);
 }

@@ -31,6 +31,12 @@ fn an_attachment_s_link_is_read_whole() {
         linked(&format!("- {link}{empty}{link}d</a>")),
         Some(format!("- {fixed}{empty}{fixed}d</a>"))
     );
+    // The next link is looked for after the last one's end.
+    let within = "<a b</a> ";
+    assert_eq!(
+        linked(&format!("- {link}{within}{link}d</a>")),
+        Some(format!("- {fixed}{within}{fixed}d</a>"))
+    );
     assert_eq!(linked(&format!("- {link}</a>")), None);
 }
 
@@ -158,6 +164,12 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
         .execute(&mut *conn)
         .await
         .unwrap();
+    for loops in [
+        "INSERT INTO wp_terms (term_id, name, slug) VALUES (8971, 'A', 'a'), (8972, 'B', 'b')",
+        "INSERT INTO wp_term_taxonomy (term_id, taxonomy, description, parent) VALUES (8971, 'category', '', 8972), (8972, 'category', '', 8971)",
+    ] {
+        sqlx::query(loops).execute(&mut *conn).await.unwrap();
+    }
     let mut write = writer.begin_on(conn).await.unwrap();
     let mut rows = Vec::new();
     for (post, key) in [
@@ -317,6 +329,10 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
         (
             "admin-ajax",
             "action=add-category&newcategory=x&newcategory_parent=99999".into(),
+        ),
+        (
+            "admin-ajax",
+            "action=add-category&newcategory=x&newcategory_parent=8971".into(),
         ),
     ] {
         let answer = act(1, screen, "", &body).await;

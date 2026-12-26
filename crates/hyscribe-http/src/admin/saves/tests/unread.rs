@@ -116,6 +116,9 @@ impl Acting for Unread {
     fn create_nonce(&self, action: &str) -> String {
         format!("nonce-{action}")
     }
+    fn thumbnail(&self, _: &str, _: i64) -> Option<u64> {
+        None
+    }
     fn preview_url(&self, id: u64, args: &[(&str, String)]) -> Option<String> {
         let args = args.iter().map(|(name, value)| format!("&{name}={value}"));
         Some(format!("{SITE}/?p={id}{}", args.collect::<String>()))

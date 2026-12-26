@@ -467,8 +467,8 @@ pub(super) fn preview<'a>(
             }
         }
         let to = read(|| site.preview_url(id, &args));
-        let to = to.ok_or(Error::Unported("a preview of a type visitors do not view"))?;
-        Ok(Answer::Redirect(to))
+        // A type visitors do not view has no preview, and PHP sends an empty page.
+        Ok(to.map_or(Answer::Page(String::new()), Answer::Redirect))
     })
 }
 

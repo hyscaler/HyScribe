@@ -8189,7 +8189,10 @@ async fn a_theme_s_customizer_registrations_are_collected() {
         crate::extensions::customize_register();
     });
     fired.await;
-    let ids = |kind| lock(&running.theme.0).customizer.ids(kind);
+    let ids = |kind| -> Vec<String> {
+        let entries = running.theme.customize_entries(kind);
+        entries.into_iter().map(|entry| entry.id).collect()
+    };
     assert_eq!(ids(Panel), ["hyscribe_panel"]);
     assert_eq!(
         ids(Section),
@@ -8210,7 +8213,6 @@ async fn a_theme_s_customizer_registrations_are_collected() {
     );
     let text = running.theme.setting("hyscribe_text").unwrap();
     assert_eq!(text.kind(), "theme_mod");
-    assert_eq!(text.transport(), "postMessage");
     assert_eq!(text.default_value(), Value::String(b"hello".to_vec()));
     // `default_role` is WordPress's option, which the theme does not own.
     assert!(running.theme.setting("default_role").is_none());

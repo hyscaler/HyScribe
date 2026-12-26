@@ -1736,6 +1736,69 @@ fn the_registrations_kept_are_bounded() {
     assert!(zones(most).is_some());
 }
 
+/// A taxonomy's registration is kept once for the fields its terms are
+/// served by, whatever its labels, and within the bounds of a post type's.
+#[test]
+fn the_taxonomies_kept_are_bounded() {
+    use crate::terms::Own;
+    let of = |name: &str, base: &str, label: &str| {
+        let fields = Value::Array(vec![
+            (Key::String(b"rest_base".to_vec()), text(base.as_bytes())),
+            (Key::String(b"name".to_vec()), text(label.as_bytes())),
+        ]);
+        Own::of(name, &fields)
+    };
+    let first = of("ext_zone_kept", "zones-0", "1 left").unwrap();
+    let labelled = of("ext_zone_kept", "zones-0", "2 left").unwrap();
+    assert!(std::ptr::eq(first, labelled));
+    let other = of("ext_zone_other", "zones-0", "1 left").unwrap();
+    assert!(!std::ptr::eq(first, other));
+    for n in 1..32 {
+        let base = format!("zones-{n}");
+        assert!(of("ext_zone_kept", &base, "").is_some(), "{n}");
+    }
+    assert!(of("ext_zone_kept", "zones-32", "").is_none());
+    assert!(of("ext_zone_kept", "zones-31", "").is_some());
+    // Serialized: `a:1:{s:9:"rest_base";s:<5 digits>:"...";}`.
+    let only = Value::Array(vec![(
+        Key::String(b"rest_base".to_vec()),
+        text(b"b".repeat(10_000)),
+    )]);
+    let around = hyscribe_phpser::encode(&only).len() - 10_000;
+    let most = (16 << 10) - around;
+    assert!(of("ext_zone_big", &"b".repeat(most + 1), "").is_none());
+    assert!(of("ext_zone_big", &"b".repeat(most), "").is_some());
+}
+
+/// The bounds themselves: the last registration that fits and the first
+/// that does not, by name, in all and in bytes.
+#[test]
+fn a_registration_is_kept_while_there_is_room() {
+    use crate::posts::room;
+    assert!(room((31, 1023), 16 << 10));
+    assert!(!room((32, 1023), 16 << 10));
+    assert!(!room((31, 1024), 16 << 10));
+    assert!(!room((31, 1023), (16 << 10) + 1));
+}
+
+/// A taxonomy's terms are served under its own base, in the requests of the
+/// site that registered it.
+#[test]
+fn a_taxonomy_is_served_where_it_is_registered() {
+    let zone = |base: &str| {
+        let args = format!(r#"{{"public":true,"show_in_rest":true,"rest_base":"{base}"}}"#);
+        posts_site(vec![taxonomy("ext_zone", &["post"], &args)], &[], false)
+    };
+    let status =
+        |site: &Oracle, base: &str| get(site, "visitor", &format!("/?rest_route=/wp/v2/{base}")).0;
+    let zones = zone("zones");
+    assert_eq!(status(&zones, "zones"), 200);
+    assert_eq!(status(&zones, "areas"), 404);
+    assert_eq!(status(&zone("areas"), "zones"), 404);
+    let none = posts_site(Vec::new(), &[], false);
+    assert_eq!(status(&none, "zones"), 404);
+}
+
 /// A type under another namespace is not served on `wp/v2`.
 #[test]
 fn a_type_of_another_namespace_is_not_on_wp_v2() {

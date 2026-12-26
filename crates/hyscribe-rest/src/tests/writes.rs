@@ -597,6 +597,45 @@ fn sticky_posts_have_no_password() {
     );
 }
 
+/// The host calls no `auth_callback` by name: only one that answers yes to
+/// everyone, or none, leaves a registered meta writable.
+#[test]
+fn an_auth_callback_that_cannot_be_asked_refuses_the_meta() {
+    let written = |given: &str| {
+        let args = format!(r#"{{"type":"string","single":true,"show_in_rest":true{given}}}"#);
+        let site = super::Oracle {
+            metas: vec![RegisteredMeta {
+                subtype: String::new(),
+                key: "ext_note".into(),
+                args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
+            }],
+            ..super::Oracle::over(super::content::default_install(), false)
+        };
+        let body = r#"{"meta":{"ext_note":"x"}}"#;
+        let asked = Asked::new("administrator", "POST", "/wp/v2/posts/1", body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        let Some(Write::Save(save)) = plan.map(|plan| plan.write) else {
+            panic!("not planned: {given}");
+        };
+        (save.registered_meta.len(), served.status)
+    };
+    for open in [
+        "",
+        r#","auth_callback":null"#,
+        r#","auth_callback":"""#,
+        r#","auth_callback":"__return_true""#,
+    ] {
+        assert_eq!(written(open), (1, 200), "{open}");
+    }
+    for closed in [
+        r#","auth_callback":"__return_false""#,
+        r#","auth_callback":"ext_may_edit""#,
+        r#","auth_callback":["Ext","may_edit"]"#,
+    ] {
+        assert_eq!(written(closed), (0, 403), "{closed}");
+    }
+}
+
 /// The `footnotes` of a post's `meta` are kept as
 /// `_wp_filter_post_meta_footnotes()` leaves them, whole for a user who may
 /// post unfiltered HTML; `null` deletes them; a value PHP refuses once the

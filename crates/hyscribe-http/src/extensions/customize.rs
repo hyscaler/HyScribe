@@ -110,13 +110,6 @@ impl Registry {
         self.0.len() != before
     }
 
-    /// The ids of the entries of `kind`, in the order kept.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn ids(&self, kind: CustomizeKind) -> Vec<String> {
-        let of_kind = self.0.iter().filter(|held| held.kind == kind);
-        of_kind.map(|held| held.id.clone()).collect()
-    }
-
     /// The entries of `kind`, in the order they were added.
     pub(crate) fn of(&self, kind: CustomizeKind) -> Vec<Setting> {
         let entries = self.0.iter().filter(|held| held.kind == kind);
@@ -198,14 +191,7 @@ impl Setting {
         }
     }
 
-    /// `$setting->transport`: `refresh` or `postMessage`.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn transport(&self) -> String {
-        self.text("transport", "refresh")
-    }
-
     /// `$setting->default`: what its control shows where nothing is stored.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn default_value(&self) -> Value {
         let given = self.0.args.get_str("default");
         given

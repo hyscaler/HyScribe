@@ -1407,7 +1407,7 @@ impl Grants {
             .then(|| "its own transients and tables, as it loads".to_string());
         let api_keys = self.api_keys.then(|| API_KEYS_WORDS.to_string());
         let profiles = self.profiles.then(|| {
-            "display names, nicenames, URLs, biographies, contact methods and published posts"
+            "display names, nicenames, URLs, biographies, contact methods, registration dates and published posts"
                 .to_string()
         });
         let images = self.images.then(|| EDITS_IMAGES.to_string());

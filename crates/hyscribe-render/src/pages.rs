@@ -418,12 +418,16 @@ impl Walker<'_> {
         } else if i64::try_from(page.id) == Ok(self.page_for_posts) {
             classes.push("current_page_parent".into());
         }
-        let handed: [&dyn Any; 4] = [
-            &handed_page(page),
-            &(depth as i64),
-            &Value::Array(self.args.clone()),
-            &(self.current as i64),
-        ];
+        // Made for a callback alone: it copies the page and every argument.
+        let filtered = |hook: &str, value: Value| {
+            let handed: [&dyn Any; 4] = [
+                &handed_page(page),
+                &(depth as i64),
+                &Value::Array(self.args.clone()),
+                &(self.current as i64),
+            ];
+            apply_filters_among(hook, value, &handed, Vec::new())
+        };
         let classes = if has_filter("page_css_class") {
             let list = Value::Array(
                 classes
@@ -437,7 +441,7 @@ impl Walker<'_> {
                     })
                     .collect(),
             );
-            let filtered = apply_filters_among("page_css_class", list, &handed, Vec::new());
+            let filtered = filtered("page_css_class", list);
             let classes: Vec<Vec<u8>> = filtered
                 .as_array()
                 .unwrap_or_default()
@@ -464,12 +468,7 @@ impl Walker<'_> {
             ("aria-current", Value::String(aria.as_bytes().to_vec())),
         ]);
         if has_filter("page_menu_link_attributes") {
-            let filtered = apply_filters_among(
-                "page_menu_link_attributes",
-                Value::Array(atts),
-                &handed,
-                Vec::new(),
-            );
+            let filtered = filtered("page_menu_link_attributes", Value::Array(atts));
             atts = filtered.as_array().unwrap_or_default().to_vec();
         }
         let mut attributes = Vec::new();

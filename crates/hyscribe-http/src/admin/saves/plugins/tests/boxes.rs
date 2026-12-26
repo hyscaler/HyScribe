@@ -340,8 +340,8 @@ async fn the_extension_s_boxes_print_and_save_as_php_s() {
     assert_eq!(sticky[0][0].as_deref(), Some("a:0:{}"));
     kept(&config, 982).await;
 
-    // Checks come first, as PHP's: a bad loader nonce or post nonce, and a
-    // field of the classic form that is not ported, write nothing.
+    // Checks come first, as PHP's: a bad loader nonce or post nonce, and the
+    // fields of the classic form that are not ported, write nothing.
     crate::admin::media::tests::as_role(&config, "administrator").await;
     raw_sql(&config, "DELETE FROM wp_postmeta WHERE post_id = 1").await;
     let update = session_nonce(&site, &cookies, "update-post_1").await;
@@ -361,13 +361,15 @@ async fn the_extension_s_boxes_print_and_save_as_php_s() {
     for (uri, form) in [
         (bad, body.clone()),
         (good.as_str(), other),
+        (good.as_str(), format!("{body}&tags_input=ext")),
+        (good.as_str(), format!("{body}&_thumbnail_id=5")),
         (good.as_str(), stale),
         // Without the loader the request is the classic form's, which is not served.
         (classic, body.clone()),
     ] {
         statuses.push(posted(&site, uri, &cookies, form).await.status().as_u16());
     }
-    assert_eq!(statuses, [403, 501, 403, 501]);
+    assert_eq!(statuses, [403, 501, 501, 501, 403, 501]);
     assert!(kept(&config, 1).await.is_empty());
 }
 

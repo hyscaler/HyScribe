@@ -4848,7 +4848,8 @@ async fn page_site(state: &str, bound: Option<u64>) -> (Arc<Site>, tempfile::Tem
         UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
         WHERE option_name = 'active_plugins'; \
         INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
-        ('ext_catalog', '1', 'auto'), ('ext_template', 'templates/ext-archive.php', 'auto')";
+        ('ext_catalog', '1', 'auto'), ('ext_note', 'html5', 'auto'), \
+        ('ext_template', 'templates/ext-archive.php', 'auto')";
     let content = include_str!("../../../../../reference/plugins/templates.sql");
     let db = content_db(&format!("{content}\n{active};\n{state}")).await;
     let dir = tempfile::tempdir().unwrap();

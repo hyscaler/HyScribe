@@ -160,3 +160,22 @@ async fn the_widgets_ask_who_manages_options_and_what_html5_the_theme_has() {
     .await
     .unwrap();
 }
+
+/// The active theme's html5 kinds are supported, and no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_active_theme_s_html5_kinds_are_supported() {
+    let active = "active_plugins=a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}";
+    let site = crate::tests::classic::site_on(&fixture_config(), active).await;
+    let dir = tempfile::tempdir().unwrap();
+    crate::extensions::tests::install(dir.path());
+    let site = Arc::into_inner(site).unwrap();
+    let mut site = site.with_extensions(dir.path(), dir.path());
+    site.running = crate::extensions::request(&site, false);
+    assert!(site.running.is_some());
+    let handle = Handle::current();
+    let shown = tokio::task::spawn_blocking(move || {
+        let reads = Reads::new(&site, handle);
+        ["navigation-widgets", "script"].map(|kind| RenderSite::html5_supports(&reads, kind))
+    });
+    assert_eq!(shown.await.unwrap(), [false, true]);
+}

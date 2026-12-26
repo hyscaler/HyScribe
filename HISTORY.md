@@ -8,6 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `get_avatar()` takes a user ID, an address or a hashed address, with its default image, alternative text and list of arguments
 - `wp_get_archives()` takes `post_type`, on its links too; a type without public pages lists nothing, as in PHP
 - `is_customize_preview()` is true in the Customizer's preview and nowhere else
+- The word counter of the media edit screen leaves out the extensions' shortcodes too, as the media library does
 
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 

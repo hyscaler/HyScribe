@@ -4498,6 +4498,8 @@ fn a_post_of_another_type_is_written_for_the_person() {
     invalid(r#"{"post_type":"post","tax_input":"x"}"#);
     invalid(r#"{"post_type":"post","tax_input":{"post_tag":[1]}}"#);
     invalid(r#"{"post_type":"post","tax_input":{"category":5}}"#);
+    invalid(r#"{"post_type":"post","tax_input":{"category":"News"}}"#);
+    invalid(r#"{"post_type":"post","tax_input":{"post_tag":5}}"#);
     invalid(r#"{"post_type":"post","meta_input":{"_thumbnail_id":"x"}}"#);
     invalid(r#"{"post_type":"post","meta_input":{"_thumbnail_id":1}}"#);
     assert!(matches!(

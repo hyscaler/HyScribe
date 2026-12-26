@@ -261,7 +261,7 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
             change(size, "+", "1"),
             "Text(\"Please provide a custom field name.\")",
         ),
-        (change(1, "size", "1"), "Text(\"0\")"),
+        (change(999_999, "size", "1"), "Text(\"0\")"),
         (change(protected, "size", "1"), "Text(\"-1\")"),
         (change(size, "_size", "1"), "Text(\"-1\")"),
         (change(size, "size", "9"), "changed: true"),
@@ -307,6 +307,8 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
             "{body}: {answer:?}"
         );
     }
+    let plain = act(1, "post", "", &form(8961, "save=Update")).await;
+    assert!(plain.unwrap().contains("message=1"));
     // The heartbeat's autosave.
     let mut beat = async |user: u64, sent: &str| {
         let sent = parse(sent);

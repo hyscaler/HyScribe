@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -44,17 +44,21 @@ struct Limits {
     /// The most messages sent in a `window`; the rest wait in the queue.
     per_window: usize,
     window: Duration,
-    /// The most messages waiting; past it a message is refused.
+    /// The most messages waiting that a caller waits for, and the most that
+    /// none does; past it a message is refused.
     queue: usize,
+    /// The most bytes of the messages waiting that no caller waits for.
+    bytes: usize,
     /// The longest a caller waits for its message.
     wait: Duration,
 }
 
-/// ADR 0016's: 60 messages a minute, 1,000 waiting, 30 seconds a caller.
+/// ADR 0016's: 60 messages a minute, 1,000 waiting in 32 MiB, 30 seconds a caller.
 const LIMITS: Limits = Limits {
     per_window: 60,
     window: Duration::from_secs(60),
     queue: 1000,
+    bytes: 32 << 20,
     wait: LIMIT,
 };
 
@@ -113,6 +117,34 @@ struct Job {
     /// What a message nobody waits for tells the hooks.
     told: Option<Told>,
     queued: Instant,
+    _weight: Weight,
+}
+
+/// The bytes a waiting message takes of the queue's, given back when it leaves.
+struct Weight(Arc<AtomicUsize>, usize);
+
+impl Weight {
+    fn of(atts: &Mail, held: &Arc<AtomicUsize>) -> Weight {
+        let parts = [&atts.to, &atts.subject, &atts.message, &atts.headers];
+        let bytes = parts.iter().map(|part| part.len()).sum();
+        held.fetch_add(bytes, Ordering::Relaxed);
+        Weight(Arc::clone(held), bytes)
+    }
+}
+
+impl Drop for Weight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(self.1, Ordering::Relaxed);
+    }
+}
+
+/// The two queues to the relay: a message a caller waits for leaves before
+/// those none does, so a shop's notices never hold up a password reset.
+struct Queues {
+    waited: mpsc::Sender<Job>,
+    others: mpsc::Sender<Job>,
+    held: Arc<AtomicUsize>,
+    bytes: usize,
 }
 
 /// Which hooks a message fires.
@@ -126,8 +158,8 @@ struct Fire {
 
 /// The mail transport: `wp_mail()` and the password reset limits.
 pub struct Mailer {
-    /// The queue to the relay; none while mail is off.
-    jobs: Option<mpsc::Sender<Job>>,
+    /// The queues to the relay; none while mail is off.
+    jobs: Option<Queues>,
     /// The sender address of every message.
     from: String,
     /// How long a caller waits.
@@ -198,9 +230,15 @@ impl Mailer {
             Ok(relay) => relay,
             Err(err) => return (mailer, format!("mail off: the relay's TLS: {err}")),
         };
-        let (jobs, waiting) = mpsc::channel(limits.queue);
-        tokio::spawn(work(waiting, relay, limits));
-        mailer.jobs = Some(jobs);
+        let (waited, first) = mpsc::channel(limits.queue);
+        let (others, then) = mpsc::channel(limits.queue);
+        tokio::spawn(work((first, then), relay, limits));
+        mailer.jobs = Some(Queues {
+            waited,
+            others,
+            held: Arc::default(),
+            bytes: limits.bytes,
+        });
         (
             mailer,
             format!("mail on through {}:{}", smtp.host, smtp.port),
@@ -249,7 +287,7 @@ impl Mailer {
             blocking(|| self.hooks.wp_mail_succeeded(&atts));
             return true;
         }
-        let Some(jobs) = &self.jobs else {
+        let Some(queues) = &self.jobs else {
             return self.failed(&atts, fire, (kind, &domain), "mail is off", started);
         };
         let (done, result) = oneshot::channel();
@@ -261,8 +299,11 @@ impl Mailer {
             done: wait.then_some(done),
             told,
             queued: started,
+            _weight: Weight::of(&atts, &queues.held),
         };
-        if jobs.try_send(job).is_err() {
+        let full = !wait && queues.held.load(Ordering::Relaxed) > queues.bytes;
+        let queue = if wait { &queues.waited } else { &queues.others };
+        if full || queue.try_send(job).is_err() {
             return self.failed(&atts, fire, (kind, &domain), "the queue is full", started);
         }
         // The relay's task logs every message it takes.
@@ -451,12 +492,16 @@ fn domain(to: &[u8]) -> String {
     kept.map(|&b| char::from(b)).collect()
 }
 
-/// The relay's task: each message in turn, at most `limits.per_window` in
-/// a window; one whose waiting caller has given up is dropped. A waiting
+/// The relay's task: each message in turn, those waited for first, at most
+/// `limits.per_window` in a window; one whose waiting caller has given up is dropped. A waiting
 /// caller tells the hooks of the outcome itself; for any other the hooks
 /// of the request that mailed it are told by a task of their own, in order,
 /// so a slow callback, or one that mails, never holds the relay's queue.
-async fn work(mut jobs: mpsc::Receiver<Job>, relay: Relay, limits: Limits) {
+async fn work(
+    (mut waited, mut others): (mpsc::Receiver<Job>, mpsc::Receiver<Job>),
+    relay: Relay,
+    limits: Limits,
+) {
     let (outcomes, mut waiting) = mpsc::unbounded_channel::<(Told, Result<(), String>)>();
     tokio::spawn(async move {
         while let Some((told, outcome)) = waiting.recv().await {
@@ -464,12 +509,18 @@ async fn work(mut jobs: mpsc::Receiver<Job>, relay: Relay, limits: Limits) {
         }
     });
     let mut recent: VecDeque<Instant> = VecDeque::new();
-    while let Some(job) = jobs.recv().await {
+    loop {
         if recent.len() >= limits.per_window
             && let Some(first) = recent.pop_front()
         {
             tokio::time::sleep_until(first + limits.window).await;
         }
+        let job = tokio::select! {
+            biased;
+            Some(job) = waited.recv() => job,
+            Some(job) = others.recv() => job,
+            else => return,
+        };
         let outcome = if job.done.as_ref().is_some_and(oneshot::Sender::is_closed) {
             Err("not sent in time".to_string())
         } else {

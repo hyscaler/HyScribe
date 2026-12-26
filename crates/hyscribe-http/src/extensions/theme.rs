@@ -2199,9 +2199,13 @@ impl Theme {
                 (_, "wp_list_comments" | "comment_form", _) => {
                     classic.print(scope, (name, args)).map(Value::String)
                 }
-                (_, "get_the_password_form" | "paginate_comments_links", _) => {
-                    classic.get(scope, name, args)
-                }
+                (_, "get_the_password_form", _) => classic.get(scope, name, args),
+                // The links PHP would print are the answer, as an extension
+                // prints nothing itself.
+                (_, "paginate_comments_links", _) => match classic.get(scope, name, args)? {
+                    Value::Null => classic.print(scope, (name, args)).map(Value::String),
+                    links => Ok(links),
+                },
                 _ => Err(Unserved),
             }
         })

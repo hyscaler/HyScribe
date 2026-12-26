@@ -12,7 +12,7 @@ use futures_util::TryStreamExt;
 use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Kind, Unanswered};
 use sqlx::{Column as _, Either, Executor, Row as _, TypeInfo};
 
-use crate::cache::Table;
+use crate::cache::{Table, Tables};
 use crate::delta::ddl;
 use crate::record::Record;
 use crate::{
@@ -95,10 +95,14 @@ async fn run(
     };
     limit(conn, bounds.time.as_secs_f64()).await;
     let killer = (pool, id);
-    let answer = {
+    let started = Instant::now();
+    let mut answer = {
         let read = std::pin::pin!(read(conn, killer, statement, bounds));
         watched(read, bounds.time + GRACE, killer).await
     };
+    if let Ok(answer) = &mut answer {
+        answer.took = started.elapsed();
+    }
     limit(conn, 0.0).await;
     answer
 }
@@ -389,6 +393,9 @@ impl Write<'_> {
         }
         if statement.kind() != Kind::Select {
             self.changes.loud();
+            if statement.core() {
+                self.core = Tables::ALL;
+            }
         }
         if statement.kind() == Kind::Truncate {
             return self.writer.truncate(statement, bounds).await;
@@ -435,8 +442,15 @@ impl Writer {
 }
 
 impl Db {
-    /// The columns of `table`, on the read session.
+    /// The columns of `table`, on the read session, once a request.
     pub async fn columns(&self, table: &str) -> Result<Vec<Column>, DbError> {
+        match &self.kept {
+            Some(kept) => kept.columns(self, table).await,
+            None => self.read_columns(table).await,
+        }
+    }
+
+    pub(crate) async fn read_columns(&self, table: &str) -> Result<Vec<Column>, DbError> {
         columns(&self.pool, table).await
     }
 
@@ -613,7 +627,7 @@ impl Write<'_> {
 
     /// The rows `sql` selects in the time left to `deadline`. A statement
     /// cut there is the caller's error and fails nothing else of the action.
-    async fn timed_selection(
+    pub(crate) async fn timed_selection(
         &mut self,
         sql: Sql,
         deadline: Instant,

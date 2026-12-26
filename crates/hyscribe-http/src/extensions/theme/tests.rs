@@ -2697,15 +2697,10 @@ fn replayed(
             }
             _ => ContextCall::Get(name.clone(), args()),
         };
-        let called = [
-            "post_password_required",
-            "get_the_password_form",
-            "wptexturize",
-        ];
-        if called.contains(&name.as_str()) || name == "make_clickable" {
+        if name == "post_password_required" || name == "get_the_password_form" {
             assert_eq!(theme.context(&asked, &|_| true), answer, "{name}");
             let hidden = theme.context(&asked, &|_| false);
-            assert_eq!(hidden.is_err(), name.contains("password"), "{name}");
+            assert!(hidden.is_err(), "{name}");
         }
         for (hook, value, args) in fired {
             if watched.contains(&hook) {

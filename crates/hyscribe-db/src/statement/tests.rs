@@ -325,9 +325,14 @@ async fn a_truncate_runs_outside_the_action() {
     log_table(&writer, 3).await;
     let mut write = writer.begin().await.unwrap();
     let truncate = checked("TRUNCATE TABLE wp_hss_log", &[]);
+    let emptied = write.extension(&truncate, BOUNDS).await.unwrap();
+    let took = emptied.took;
     assert_eq!(
-        write.extension(&truncate, BOUNDS).await,
-        Ok(Answer::default())
+        emptied,
+        Answer {
+            took,
+            ..Answer::default()
+        }
     );
     drop(write);
     let mut write = writer.begin().await.unwrap();
@@ -374,8 +379,12 @@ async fn statements_are_cut_at_their_time() {
     );
     assert!(started.elapsed() < Duration::from_secs(2));
     let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
+    let started = std::time::Instant::now();
     let counted = write.extension(&count, BOUNDS).await.unwrap();
     assert_eq!(counted.rows, [[field("300")]]);
+    // Its own time, without the round trips round it.
+    let took = counted.took;
+    assert!(took > Duration::ZERO && took < started.elapsed());
     drop(write);
     // The watchdog kills what outlasts it.
     let mut conn = writer.pool.acquire().await.unwrap();

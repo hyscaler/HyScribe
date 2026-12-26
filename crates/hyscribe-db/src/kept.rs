@@ -3,9 +3,10 @@
 //! What a request keeps of the options, posts and metadata its extensions
 //! read, as PHP's object cache does within one request: the autoloaded
 //! options read once, an option, a post or an object's metadata once, the
-//! metadata of a query's posts together. An answer is kept under its table's generation
-//! (ADR 0026), so a write committed in this process, the request's own
-//! among them, is read again. Secrets and roles are never kept.
+//! metadata of a query's posts together. An answer is kept under its table's
+//! generation (ADR 0026), so a write committed in this process, the request's
+//! own among them, is read again. Secrets and roles are never kept. A table's
+//! columns are read once too, as `$wpdb` keeps them.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -14,6 +15,7 @@ use hyscribe_model::Post;
 
 use crate::cache::{Options, Table, Tables, lock, named};
 use crate::record::Record;
+use crate::statement::Column;
 use crate::write::{Meta, OptionPair};
 use crate::{Bind, Columns, Db, DbError, Metadata, Sql, list};
 
@@ -40,6 +42,9 @@ struct Held {
     posts: HashMap<u64, At<Option<Post>>>,
     /// Posts queried whose metadata was not read yet.
     queried: Vec<Vec<u64>>,
+    /// The columns of the tables an extension wrote to by array: only its
+    /// activation, upgrade and removal change them, never on a request's store.
+    columns: HashMap<String, Vec<Column>>,
     bytes: usize,
 }
 
@@ -141,6 +146,17 @@ impl Kept {
             held.pairs.insert(option.to_string(), (at, pair.clone()));
         }
         Ok(pair)
+    }
+
+    /// The columns of `table`, which must be there.
+    pub(crate) async fn columns(&self, db: &Db, table: &str) -> Result<Vec<Column>, DbError> {
+        if let Some(columns) = lock(&self.0).columns.get(table) {
+            return Ok(columns.clone());
+        }
+        let columns = db.read_columns(table).await?;
+        let listed = columns.clone();
+        lock(&self.0).columns.insert(table.to_string(), listed);
+        Ok(columns)
     }
 
     /// The post `id`, once a query or a read by ID has answered it.

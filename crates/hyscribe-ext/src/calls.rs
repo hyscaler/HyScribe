@@ -1058,11 +1058,11 @@ fn get_meta(
 ) -> Result<Vec<Lifted>, SdkError> {
     // A custom field of a post the person acting may edit, which their
     // own screen shows, needs no key in the manifest.
-    if others::screen_meta(state, kind, id, &key) {
-        let values = state.site()?.get_meta(kind, id, &key).map_err(failed)?;
-        return values.iter().map(crossed).collect();
+    if let Err(refused) = meta_grant(state, kind, &key, false)
+        && !others::screen_meta(state, kind, id, &key)
+    {
+        return Err(refused);
     }
-    meta_grant(state, kind, &key, false)?;
     let site = state.site()?;
     if kind == ObjectKind::User && !site.shows_user_meta(id).map_err(failed)? {
         return Ok(Vec::new());
@@ -3175,9 +3175,19 @@ fn end(state: &mut State, commit: bool) -> Result<(), SdkError> {
 /// `work`'s answer, its time counted as the call's, which ends here when that
 /// was the last of it: the epoch ticker may lag (on macOS it does).
 fn charged<T>(state: &mut State, work: impl FnOnce(&mut State) -> T) -> wasmtime::Result<T> {
+    charged_of(state, work, |_| None)
+}
+
+/// [`charged`], but for an answer `own` says took less than the whole.
+fn charged_of<T>(
+    state: &mut State,
+    work: impl FnOnce(&mut State) -> T,
+    own: impl FnOnce(&T) -> Option<Duration>,
+) -> wasmtime::Result<T> {
     let began = state.meter.wall();
     let answer = work(state);
     let took = state.meter.wall().saturating_sub(began);
+    let took = own(&answer).map_or(took, |own| own.min(took));
     state.meter.charge(Times {
         ran: took,
         wall: took,
@@ -3406,7 +3416,12 @@ fn query_db(
         let writes = InitRead::Writes(state.slug.to_string(), site.writes(&state.slug));
         state.init_reads.push(writes);
     }
-    let answer = charged(state, |state| site.statement(&state.slug, &checked, bounds))?;
+    // A distant or busy server's round trips are the host's, not the call's.
+    let answer = charged_of(
+        state,
+        |state| site.statement(&state.slug, &checked, bounds),
+        |answer| answer.as_ref().ok().map(|answer| answer.took),
+    )?;
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
     Ok(match answer {

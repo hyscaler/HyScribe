@@ -652,10 +652,61 @@ async fn a_request_writes_its_posts_as_its_user() {
     })
     .await;
     assert_eq!(edits, (Ok(id), Ok(true), Ok(true)));
+    // Its comments too: an order's note as it is given, a new one held as
+    // one of a person who never commented.
+    let comment = |data: Value, new| asked(&page, move |live| live.insert_comment(&data, new));
+    let note = |approved: u8| {
+        json(&format!(
+            r#"{{"comment_post_ID":{kept},"comment_type":"order_note","comment_author":"Shop","comment_content":"Paid {approved}","comment_approved":{approved}}}"#
+        ))
+    };
+    let approved = async |id| site.db.comment_approved(id).await.unwrap();
+    let given = comment(note(1), false).await.unwrap().unwrap();
+    assert_eq!(approved(given).await.as_deref(), Some("1"));
+    let held_back = comment(note(0), false).await.unwrap().unwrap();
+    assert_eq!(approved(held_back).await.as_deref(), Some("0"));
+    let checked = comment(note(2), true).await.unwrap().unwrap();
+    assert_eq!(approved(checked).await.as_deref(), Some("0"));
+    let again = comment(note(2), true).await.unwrap();
+    assert_eq!(again, Err("comment_duplicate".into()));
+    // Who may list users is told of one an open transaction changed.
+    let named = async |live: &Arc<Live>| {
+        let list = UserList {
+            query: hyscribe_model::UserQuery {
+                include: vec![1],
+                ..Default::default()
+            },
+            counted: true,
+            login: false,
+            email: false,
+            time: std::time::Duration::from_secs(5),
+        };
+        let users = asked(live, move |live| live.list_users(&list)).await;
+        let users = users.unwrap().unwrap();
+        let results = users.get_str("results").unwrap().as_array().unwrap();
+        let shown = results[0].1.get_str("display_name");
+        (shown.cloned(), users.get_str("total_users").cloned())
+    };
+    let begun = asked(&page, |live| {
+        let begun = live.begin("ext").unwrap();
+        let data = user_data(1, &[("display_name".into(), "In it".into())]).unwrap();
+        let changed = live.ask(Box::new(move |write| {
+            Box::pin(async move { wp_update_user(write, &data).await })
+        }));
+        changed.unwrap();
+        begun
+    })
+    .await;
+    let one = Some(Value::Int(1));
+    assert_eq!(named(&page).await, (Some(text("In it")), one.clone()));
+    asked(&page, move |live| live.rollback(begun)).await;
+    assert_eq!(named(&page).await, (Some(text("admin")), one));
     // A request writes a bounded number of times.
     held.2
         .store(MAX_POST_WRITES, std::sync::atomic::Ordering::Relaxed);
     let full = insert(&draft, &new).await.unwrap_err();
+    assert!(full.contains("at most 500"), "{full}");
+    let full = comment(note(1), false).await.unwrap_err();
     assert!(full.contains("at most 500"), "{full}");
     let kind = OwnTaxonomy {
         name: "ext_kind".into(),
@@ -1233,7 +1284,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         None,
     );
-    let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
+    let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
     assert!(answer.await.unwrap().is_err());
     let read_user = Database {
         user: "wordpress_read".into(),
@@ -1939,6 +1990,29 @@ async fn a_request_s_reads_start_no_action() {
         (option, transient),
         (Ok(Some(text("other"))), Ok(Some(text("own"))))
     );
+    // One that wrote no option leaves those to what the request reads, and
+    // reads the metadata it wrote itself.
+    let begun = asked(&live, |live| live.begin("ext")).await.unwrap();
+    let mut other = writer.begin().await.unwrap();
+    other.update_option("ext_option", b"later").await.unwrap();
+    other.commit().await.unwrap();
+    let inside = asked(&live, move |live| {
+        let own = Value::String(b"tx".to_vec());
+        live.add_meta(ObjectKind::Post, 1, "ext_key", own, false)
+            .unwrap();
+        let inside = (
+            live.get_option("ext_option"),
+            live.get_meta(ObjectKind::Post, 1, "ext_key"),
+        );
+        live.rollback(begun);
+        (inside, live.get_meta(ObjectKind::Post, 1, "ext_key"))
+    });
+    let (inside, after) = inside.await;
+    assert_eq!(
+        inside,
+        (Ok(Some(text("later"))), Ok(vec![text("own"), text("tx")]))
+    );
+    assert_eq!(after, Ok(vec![text("own")]));
     // One past its timeout is deleted by the getter, as PHP deletes it.
     let mut other = writer.begin().await.unwrap();
     other
@@ -1959,7 +2033,7 @@ async fn a_request_s_reads_start_no_action() {
     assert_eq!((read_only.0, read_only.1), (fresh.0, vec![text("own")]));
     assert_eq!(
         (&read_only.2[1], &read_only.3),
-        (&Some(text("other")), &None)
+        (&Some(text("later")), &None)
     );
     let failed = asked(&live, |live| {
         live.update_option("ext_option", Value::Int(1), None)
@@ -3492,6 +3566,59 @@ fn an_event_s_mail_outbox_holds_fifty_messages_and_two_mebibytes() {
         outbox.keep(mail(0)),
         Err("the event's mail has already been sent".into())
     );
+}
+
+/// A request's mail is queued: a relay that never answers keeps nobody
+/// waiting, and a message past what one request sends is PHP's false.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_s_mail_waits_for_no_relay() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mail = hyscribe_config::Mail {
+        smtp: Some(hyscribe_config::Smtp {
+            host: "127.0.0.1".into(),
+            port: silent.local_addr().unwrap().port(),
+            tls: hyscribe_config::SmtpTls::None,
+            login: None,
+        }),
+        from: None,
+    };
+    let (mailer, _) = Mailer::new(
+        &mail,
+        b"http://example.test",
+        Arc::new(hyscribe_mail::NoHooks),
+    );
+    let site = crate::tests::classic::site_on(&saves(), "").await;
+    let live = Arc::new(Live(
+        Through::Own(None, site.db.clone(), None, Handle::current()),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        Some(Mailing::Now(Arc::new(mailer), Handle::current())),
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+        None,
+    ));
+    let message = Message {
+        to: vec!["a@example.test".into()],
+        subject: "Order".into(),
+        body: "Placed".into(),
+        headers: Vec::new(),
+        attachments: Vec::new(),
+    };
+    let started = std::time::Instant::now();
+    let sent = asked(&live, move |live| {
+        (0..=OUTBOX_MESSAGES)
+            .map(|_| live.mail(&message))
+            .collect::<Vec<_>>()
+    });
+    let mut wanted = vec![Ok(true); OUTBOX_MESSAGES];
+    wanted.push(Ok(false));
+    assert_eq!(sent.await, wanted);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
 
 /// A cron event's messages are submitted one after another, in their queued

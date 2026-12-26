@@ -630,8 +630,8 @@ impl Classic {
                 let given = |name| request.vars.get_str(name).filter(|v| **v != Value::Null);
                 let random = given("orderby").is_some_and(|by| by.as_bytes() == Some(b"rand"));
                 let order: &[u8] = match given("order") {
+                    _ if random => b"",
                     Some(order) if order.to_php_string().eq_ignore_ascii_case(b"asc") => b"ASC",
-                    None if random => b"",
                     _ => b"DESC",
                 };
                 string(order.to_vec())

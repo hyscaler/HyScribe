@@ -109,6 +109,24 @@ async fn a_committed_write_is_read_at_once() {
     assert_eq!(values, [text("new")]);
 }
 
+/// As `$wpdb` keeps them: what a write by array checks its values against.
+#[tokio::test]
+async fn a_table_s_columns_are_read_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (db, _) = request().await;
+    let (columns, statements) = counted(&db, db.columns("wp_options")).await;
+    assert_eq!(statements, 1);
+    assert!(columns.iter().any(|(name, ..)| name == "option_name"));
+    assert_eq!(counted(&db, db.columns("wp_options")).await, (columns, 0));
+    assert_eq!(counted(&db, db.columns("wp_posts")).await.1, 1);
+    // A table that is not there is asked for again.
+    let before = ran(&db).await;
+    for _ in 0..2 {
+        assert!(db.columns("wp_none").await.is_err());
+    }
+    assert_eq!(ran(&db).await - before, 2);
+}
+
 #[tokio::test]
 async fn transients_are_read_once() {
     let _one = ONE_AT_A_TIME.lock().await;

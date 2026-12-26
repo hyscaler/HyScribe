@@ -155,7 +155,7 @@ impl Meta {
         }
     }
 
-    pub(crate) fn table(self) -> Table {
+    pub fn table(self) -> Table {
         self.statements().table
     }
 

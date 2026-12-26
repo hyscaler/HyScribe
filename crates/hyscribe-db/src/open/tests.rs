@@ -66,6 +66,40 @@ async fn a_transaction_is_held_between_calls() {
     drop_log_table(&writer).await;
 }
 
+/// A transaction knows the core tables it wrote: none by a statement on a
+/// table of the extension's own, any by one on a core table.
+#[tokio::test]
+async fn a_transaction_tells_what_core_tables_it_wrote() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = Arc::new(writer().await);
+    log_table(&writer, 1).await;
+    let wrote = |open: &Open| [Table::Options, Table::Posts].map(|table| open.wrote(table));
+    let open = Open::begin(writer.clone(), LONG).await.unwrap();
+    assert_eq!(wrote(&open), [false; 2]);
+    let open = open.run(async |write| {
+        ran(write, "UPDATE wp_hss_log SET n = 5 WHERE id = 1").await;
+        ran(write, "SELECT COUNT(*) FROM wp_hss_log").await;
+    });
+    let open = open.await.unwrap();
+    assert_eq!(wrote(&open), [false; 2]);
+    let open = open.run(async |write| {
+        write.update_option("ext_open", b"1").await.unwrap();
+    });
+    let open = open.await.unwrap();
+    assert_eq!(wrote(&open), [true, false]);
+    let open = open.run(async |write| {
+        ran(
+            write,
+            "UPDATE wp_postmeta SET meta_value = '1' WHERE meta_key = '_stock'",
+        )
+        .await;
+    });
+    let open = open.await.unwrap();
+    assert_eq!(wrote(&open), [true; 2]);
+    open.rollback().await;
+    drop_log_table(&writer).await;
+}
+
 /// A connection taken from the pool after a transaction's end has none
 /// open, and no locks: every one of the pool's is tried.
 #[tokio::test]

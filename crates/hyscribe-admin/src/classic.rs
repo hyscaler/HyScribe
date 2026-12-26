@@ -86,7 +86,9 @@ struct Editor<'a> {
     preview: String,
     /// The post as hooks get it.
     hook_post: Value,
-    /// `wp_get_post_revisions()`, autosaves too, the newest first.
+    /// Whether the post keeps revisions.
+    history: bool,
+    /// Its revisions, autosaves too, the newest first.
     revisions: Vec<Post>,
 }
 
@@ -172,7 +174,7 @@ pub fn classic_editor(
         }
     }
     let permalink = site.permalink(post);
-    let preview = text(&preview_link(site, &permalink, &[]));
+    let preview = text(&preview_link(site, post, &permalink, &[]));
     let editor = Editor {
         labels: kind.labels(),
         new: post.status == "auto-draft",
@@ -181,6 +183,9 @@ pub fn classic_editor(
         site,
         request,
         post,
+        history: hooks::revisions_enabled(&kind.name, kind.supports("revisions"), || {
+            hook_post(post)
+        }),
         kind,
         permalink,
         preview,
@@ -205,12 +210,33 @@ impl Editor<'_> {
         self.post.status != "pending" || self.publishes
     }
 
-    /// `get_sample_permalink_html()`, none for an auto-draft.
-    fn sample_permalink(&self) -> String {
-        if self.new {
+    /// The Get Shortlink button, for a link the `pre_get_shortlink` or
+    /// `get_shortlink` filters leave that is not the post's own.
+    fn shortlink(&self) -> String {
+        if !hooks::has_filter("pre_get_shortlink") && !hooks::has_filter("get_shortlink") {
             return String::new();
         }
-        sample_permalink(self.site, self.post, None)
+        let id = self.post.id;
+        let args = || {
+            let context = Value::String(b"post".to_vec());
+            vec![Value::Int(id.cast_signed()), context, Value::Bool(true)]
+        };
+        let mut link =
+            hooks::apply_filters_taking_any("pre_get_shortlink", Value::Bool(false), args);
+        let home = BarSite::home_url(self.site);
+        if link == Value::Bool(false) {
+            let own = Value::String(format!("{home}?p={id}").into_bytes());
+            link = hooks::apply_filters_taking_any("get_shortlink", own, args);
+        }
+        let by_id = format!("{home}?page_id={id}");
+        let text = link.to_php_string();
+        if link.is_empty() || text == self.permalink.as_bytes() || by_id == self.permalink {
+            return String::new();
+        }
+        format!(
+            "<input id=\"shortlink\" type=\"hidden\" value=\"{}\" /><button type=\"button\" class=\"button button-small\" onclick=\"prompt(&#39;URL:&#39;, jQuery('#shortlink').val());\">Get Shortlink</button>",
+            esc_attr(&text)
+        )
     }
 
     /// `$messages[ $post_type ][ $message ]`, as `post_updated_messages`
@@ -259,7 +285,7 @@ impl Editor<'_> {
         let blank = " target=\"_blank\"";
         let view = link(&self.permalink, "", "View");
         let preview = link(
-            &text(&preview_link(site, &self.permalink, &[])),
+            &text(&preview_link(site, post, &self.permalink, &[])),
             blank,
             "Preview",
         );
@@ -357,7 +383,9 @@ impl Editor<'_> {
         let referer = wp_get_referer(site, opened.referer, request.uri);
         let referer_url = referer.as_deref().unwrap_or_default();
         let comments = kind.supports("comments");
-        let reply = comment_reply(site, Some(2), (false, "single"), 1, content.is_none());
+        let media = content.as_ref().is_some_and(rich::Content::media);
+        let first = (content.is_none(), media);
+        let reply = comment_reply(site, Some(2), (false, "single"), 1, first);
         let (reply, trash_notice) = reply.split_once("\t</form>\n\t").unwrap_or_default();
         let columns = site.user_option(&format!("screen_layout_{}", kind.name));
         let one = columns.is_some_and(|c| Value::String(c).to_int() == 1);
@@ -432,8 +460,8 @@ impl Editor<'_> {
                 ),
                 (
                     "permalink",
-                    if slug_box {
-                        self.sample_permalink()
+                    if slug_box && !self.new {
+                        sample_permalink(site, post, None) + &self.shortlink()
                     } else {
                         String::new()
                     },
@@ -490,7 +518,9 @@ impl Editor<'_> {
                 expanded.is_none_or(|expanded| expanded == "on"),
             ),
         );
-        let assets = self.assets(content.as_ref(), opened.new, holder.is_none());
+        let editors = rich::footer(self, content.as_ref());
+        let shown = (content.as_ref(), editors.tags, editors.links);
+        let assets = self.assets(shown, opened.new, holder.is_none());
         let mut footer = if opened.new {
             String::new()
         } else {
@@ -516,17 +546,23 @@ impl Editor<'_> {
             &form,
             (heading, opened.new),
             (&screen_options, &footer),
-            (&assets, rich::footer(self, content.as_ref())),
+            (&assets, editors.html),
         )
     }
 
     /// The scripts, styles and script data the screen enqueues, `edits`
-    /// when no one else holds the post.
-    fn assets(&self, content: Option<&rich::Content>, new: bool, edits: bool) -> Assets {
+    /// when no one else holds the post and `links` when an editor adds links,
+    /// `tags` when one has Quicktags.
+    fn assets(
+        &self,
+        (content, tags, links): (Option<&rich::Content>, bool, bool),
+        new: bool,
+        edits: bool,
+    ) -> Assets {
         let (site, browser) = (self.site, self.request.browser);
         let comments = self.kind.supports("comments");
         let featured = self.featured();
-        let buttons = content.is_some_and(|content| content.media);
+        let buttons = content.is_some_and(rich::Content::media);
         let mut scripts = Vec::new();
         if edits {
             scripts.push("autosave");
@@ -557,11 +593,14 @@ impl Editor<'_> {
             late_scripts.extend(with_frame_upload(browser, &MEDIA_SCRIPTS));
             late_styles.extend(MEDIA_STYLES);
         }
-        if content.is_some_and(|content| content.rich) {
+        if content.is_some_and(rich::Content::rich) {
             late_scripts.push("editor");
         }
-        if content.is_some() || comments {
-            late_scripts.extend(["quicktags", "wplink", "jquery-ui-autocomplete"]);
+        if tags {
+            late_scripts.push("quicktags");
+        }
+        if links {
+            late_scripts.extend(["wplink", "jquery-ui-autocomplete"]);
         }
         if buttons {
             if !featured {
@@ -686,7 +725,7 @@ fn sample_permalink(site: &dyn ClassicSite, post: &Post, name: Option<Vec<u8>>) 
     let view = site.can_post("read_post", post).then(|| {
         if post.status == "draft" || is_empty_string(&post.name) {
             target = format!(" target='wp-preview-{}'", post.id);
-            text(&preview_link(site, &site.permalink(post), &[]))
+            text(&preview_link(site, post, &site.permalink(post), &[]))
         } else if post.status == "publish" {
             site.permalink(post)
         } else {

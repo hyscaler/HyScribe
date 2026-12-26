@@ -7,7 +7,8 @@
 // of the request as `%now%`: the lock, the clock of the heartbeat, how long
 // ago a revision was made, `cur_*` in the date's fields, and those fields
 // where the post is published immediately. The link to the comments of an
-// address, the container's, is left out.
+// address, the container's, is left out. Of a page the cases of $parts keep
+// those parts, and for mce-* the ids of the footer's scripts.
 
 $page = file_get_contents( $argv[1] );
 foreach ( file( $argv[3], FILE_IGNORE_NEW_LINES ) as $line ) {
@@ -16,7 +17,33 @@ foreach ( file( $argv[3], FILE_IGNORE_NEW_LINES ) as $line ) {
 }
 $from = strpos( $page, '<div id="screen-meta"' );
 $to   = strpos( $page, '<div class="clear"></div></div><!-- wpbody-content -->' );
-if ( ! str_starts_with( $argv[2], 'page-' ) && false !== $from && false !== $to ) {
+$parts = array(
+	'mce-'                  => array( '<div id="postdivrich"' => '<!-- /post-body-content -->', "</script>\n\n\t\t<script>\n\t\t" => '<div id="wp-link-backdrop"' ),
+	'editor-'               => array( '<div id="postdivrich"' => '<!-- /post-body-content -->' ),
+	'hooked-shortlink'      => array( '<div id="titlediv"' => '<div id="postdivrich"' ),
+	'hooked-pages'          => array( '<div id="pageparentdiv"' => '<div id="postimagediv"' ),
+	'hooked-template-title' => array( '<div id="pageparentdiv"' => '<div id="postimagediv"', '<select name="page_template">' => '</select>' ),
+);
+$kept  = '';
+foreach ( $parts as $prefix => $places ) {
+	if ( ! str_starts_with( $argv[2], $prefix ) ) {
+		continue;
+	}
+	foreach ( $places as $start => $end ) {
+		$at = strpos( $page, $start );
+		if ( false !== $at ) {
+			$until = strpos( $page, $end, $at );
+			$kept .= substr( $page, $at, false === $until ? null : $until - $at );
+		}
+	}
+	if ( 'mce-' === $prefix ) {
+		preg_match_all( '/<script[^>]* id="([^"]+)"/', substr( $page, (int) $to ), $ids );
+		$kept .= implode( "\n", $ids[1] );
+	}
+}
+if ( '' !== $kept ) {
+	$page = $kept;
+} elseif ( ! str_starts_with( $argv[2], 'page-' ) && false !== $from && false !== $to ) {
 	$page = substr( $page, $from, $to - $from );
 }
 $masks = array(

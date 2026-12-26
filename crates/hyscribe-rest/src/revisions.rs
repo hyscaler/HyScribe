@@ -6,6 +6,7 @@
 //! whose writes are ported. Deleting a revision answers 501, but its
 //! permission check gives `Allow`.
 
+use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter};
 use hyscribe_phpser::{Key, Value, add_query_arg, lookup};
 use hyscribe_render::order_by;
@@ -262,10 +263,13 @@ fn revisions(context: &Context, params: &Params) -> Result<Response, RestError> 
     // The permission check found the parent.
     let parent = get_parent(context, params, "parent").unwrap_or_default();
     posts::order_errors(params)?;
+    let kind = Kind::of(params.route)?;
     let query = query(params, &parent);
     let reads = context.site.reads();
-    let found = reads.query(&query);
-    let total = reads.count_posts(&query);
+    let (found, total) = match posts::keeps_revisions(&parent, kind.supports("revisions")) {
+        true => (reads.query(&query), reads.count_posts(&query)),
+        false => (Vec::new(), 0),
+    };
     let page = params.get("page").map_or(1, Value::to_int).unsigned_abs();
     let offset = params.get("offset").map_or(0, Value::to_int).unsigned_abs();
     let pages = match params.get("per_page") {
@@ -289,11 +293,7 @@ fn revisions(context: &Context, params: &Params) -> Result<Response, RestError> 
         ));
     }
     let mut response = list(context, params, &found, None)?;
-    let base = format!(
-        "/wp/v2/{}/{}/revisions",
-        Kind::of(params.route)?.base(),
-        parent.id
-    );
+    let base = format!("/wp/v2/{}/{}/revisions", kind.base(), parent.id);
     paginate(
         &mut response,
         (total, pages, page),
@@ -584,7 +584,12 @@ fn preview_link(context: &Context, kind: Kind, parent: &Post, autosave: bool) ->
             ],
         );
     }
-    add_query_arg(&args, &link)
+    let link = Value::String(add_query_arg(&args, &link));
+    let post = hyscribe_render::post::wp_post(&Post {
+        password: Vec::new(),
+        ..parent.clone()
+    });
+    apply_filters("preview_post_link", link, &[&post]).to_php_string()
 }
 
 /// The autosave of the route `regex`'s endpoint `index`, if it is the

@@ -734,6 +734,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mce_settings"
+path = "fuzz_targets/mce_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "admin_args"
 path = "fuzz_targets/admin_args.rs"
 test = false

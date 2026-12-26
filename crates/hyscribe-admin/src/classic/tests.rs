@@ -287,7 +287,7 @@ fn a_notice_is_said_only_where_core_has_one() {
 #[test]
 fn the_link_dialog_names_each_type() {
     let site = Role("administrator");
-    let json = links_json(&site, None, 1);
+    let json = links_json(&site, None, 1, &|_| None);
     let entries = json_decode(json.strip_suffix(b"\n").unwrap()).unwrap();
     let entries = entries.as_array().unwrap();
     assert!(!entries.is_empty());
@@ -297,12 +297,12 @@ fn the_link_dialog_names_each_type() {
         .collect();
     assert!(info.contains(&"Page".to_string()), "{info:?}");
     assert_eq!(
-        links_json(&site, Some(b"no such words here"), 1),
+        links_json(&site, Some(b"no such words here"), 1, &|_| None),
         b"false\n"
     );
-    assert_eq!(links_json(&site, None, 9), b"false\n");
-    assert_eq!(links_json(&site, None, u64::MAX), b"false\n");
-    links_json(&site, Some(b"open doors"), 1);
+    assert_eq!(links_json(&site, None, 9, &|_| None), b"false\n");
+    assert_eq!(links_json(&site, None, u64::MAX, &|_| None), b"false\n");
+    links_json(&site, Some(b"open doors"), 1, &|_| None);
     let query = crate::tests::POST_QUERIES.with_borrow(|queries| queries.last().cloned());
     let query = query.unwrap();
     assert_eq!((&*query.sentence, query.search_count), ("open doors", 2));
@@ -331,11 +331,12 @@ fn a_tree_holds_each_term_below_once() {
 #[test]
 fn tags_are_searched_by_the_last_name() {
     let site = Role("terms:administrator");
-    let all = tag_search(&site, "category", b"at", 0);
-    assert!(tag_search(&site, "category", b"at, x ", 0).is_empty());
+    let category = ("category", &Value::Null);
+    let all = tag_search(&site, category, b"at", 0);
+    assert!(tag_search(&site, category, b"at, x ", 0).is_empty());
     let asked = |number: i64| {
         crate::tests::TERM_QUERIES.with_borrow_mut(Vec::clear);
-        tag_search(&site, "category", b"one, at ", number);
+        tag_search(&site, category, b"one, at ", number);
         crate::tests::TERM_QUERIES.with_borrow(|queries| {
             let query = queries.last().unwrap();
             assert_eq!(query.name_like.as_deref(), Some("at"));

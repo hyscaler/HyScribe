@@ -44,6 +44,7 @@ pub mod tools;
 pub mod user_new;
 pub mod users;
 pub mod widgets;
+pub mod wp_editor;
 
 /// Bytes as text, invalid UTF-8 replaced.
 pub(crate) fn text(bytes: &[u8]) -> String {

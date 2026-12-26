@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-26: The hooks of the classic editor and of TinyMCE
+
+- The classic editor of an extension's post type runs the hooks of its boxes, dropdowns, redirect, preview, link dialog and tag search, and shows the post formats box, the shortlink button and the box a taxonomy's own callback prints. A custom field may be saved with an array as its value
+- `wp_revisions_to_keep` and `wp_{$post_type}_revisions_to_keep` turn revisions off or keep the latest few, in saves, on the screens and in the REST API
+- The filters of `wp_editor()`, TinyMCE and Quicktags run. A setting an extension gives them is read as data before it reaches the page's script: functions, and settings that load or let in a script, are not taken. A TinyMCE plugin comes from an extension's own files alone
+- `redirect_post_location`, `preview_post_link`, `page_attributes_dropdown_pages_args`, `wp_link_query_args` and the revisions filters are sensitive hooks, approved apart: a redirect stays on the site, and no answer lists a post the person could not already see there
+- A restored revision of an extension's post type runs `wp_insert_post_data`, with a test of it
+- Recorded from PHP: 110 more cases of `reference/classic-editor/golden.sh`
+
 ## 2026-12-26: Fewer database calls for extensions, and the tags a plugin's template uses
 
 - What an extension reads of options, transients, posts and metadata is read once a request, as PHP's object cache keeps it, and starts no action of its own ([ADR 0026](docs/adr/0026-object-cache.md), amendment, Proposed). Writes are seen at once
@@ -16,7 +25,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A classic theme may call `post_password_required`, `get_the_password_form`, `has_block`, `wp_get_attachment_caption`, `wp_get_post_parent_id`, `wp_get_attachment_metadata`, `get_query_var( 'order' )`, `get_the_archive_title`, `get_the_archive_description`, `wptexturize`, `make_clickable`, `wp_kses`, `wp_is_json_request` and `$is_IE`. A page asked for as JSON or by Internet Explorer is never a shared copy. `add_editor_style()` takes a file named from `./`
 - A plugin's page template runs the main query's loop and prints its paging, a password form, a post's comments and the comment form, and the theme's sidebar (SDK 0.10). Comments need the new permission `[comments] display`
 - The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
-## 2026-12-26: The order of a Customizer setting's own checks
 ## 2026-12-26: The order of a Customizer setting's own checks, and a query's time
 
 - Fixed: an extension's query is timed from its own statements, so a busy site no longer answers 500 for a query that had not run

@@ -591,7 +591,7 @@ fn page(
     );
     let rich = crate::editor::form::rich_editing(site, request.browser);
     let editor = crate::editor::page::default_editor(rich).replace("%site_url%", &site_url);
-    let footer = format!("{editor}{}{templates}", crate::comments::link_dialog(site));
+    let footer = format!("{editor}{}{templates}", crate::wp_editor::link_dialog(site));
     let mut scripts = Vec::new();
     if !accessible {
         scripts.push("admin-widgets");

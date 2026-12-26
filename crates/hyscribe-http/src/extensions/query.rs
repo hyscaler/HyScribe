@@ -267,6 +267,65 @@ pub(super) fn wp_query(
     })
 }
 
+/// What the filtered `args` of the link dialog's query ask for, of the user
+/// `user`, with the site's `category_children` and `start_of_week` options
+/// as stored and the taxonomies of the extensions; `None` when it is not
+/// served, a `tax_query` among it.
+pub(crate) fn link_query(
+    args: &Value,
+    user: u64,
+    (children, start_of_week): &(Vec<u8>, Vec<u8>),
+    own: &[(String, bool)],
+) -> Option<PostQuery> {
+    let mut entries = args.as_array()?.to_vec();
+    let named = |key: &Key, name: &str| *key == Key::String(name.into());
+    let unused = [
+        "suppress_filters",
+        "update_post_term_cache",
+        "update_post_meta_cache",
+    ];
+    entries.retain(|(key, _)| !unused.iter().any(|name| named(key, name)));
+    for (key, value) in &mut entries {
+        if named(key, "author") {
+            let id = value.to_int();
+            let list = if id < 0 {
+                "author__not_in"
+            } else {
+                "author__in"
+            };
+            *key = Key::String(list.into());
+            let ids = if id == 0 {
+                vec![]
+            } else {
+                vec![(Key::Int(0), Value::Int(id.saturating_abs()))]
+            };
+            *value = Value::Array(ids);
+        }
+    }
+    let asker = Asker {
+        admin: true,
+        user,
+        private_posts: false,
+        private_pages: false,
+    };
+    let children = match hyscribe_phpser::maybe_unserialize(children) {
+        hyscribe_phpser::Maybe::Value(children) => children,
+        _ => Value::Null,
+    };
+    let week = Value::String(start_of_week.clone()).to_int();
+    let registered = |name: &str| match name {
+        "category" => Some(true),
+        "post_tag" | "post_format" => Some(false),
+        name => own
+            .iter()
+            .find(|(own, _)| own == name)
+            .map(|(_, tree)| *tree),
+    };
+    let options = (&b"10"[..], &Value::Null, &children, week);
+    let asked = wp_query(&Value::Array(entries), &asker, options, &registered)?;
+    asked.tax.is_none().then_some(asked.query)
+}
+
 /// [`terms::Asked::archive`] of a clause at the top of a `tax_query`; a
 /// nested query makes no archive.
 fn archive_of(clause: &Clause<terms::Asked>) -> Option<bool> {

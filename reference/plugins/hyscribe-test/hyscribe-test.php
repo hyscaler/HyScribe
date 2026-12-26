@@ -32,6 +32,8 @@
  *   in the post's meta; in the `order` state the user's box order and closed
  *   boxes are set; while `ext_hooks` is `help`, its top page has help tabs
  *   and a help sidebar
+ * - while the option `ext_classic` is set, the hooks of the classic editor's
+ *   screen it names do what it says of each
  * - while `ext_hooks` is `posts`, activation inserts two `ext_item` posts,
  *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark;
  *   while it is `edits`, activation writes `ext_note` posts and updates,
@@ -589,18 +591,114 @@ if ( get_option( 'ext_admin' ) ) {
 	);
 }
 
+// What a meta box of the plugin prints: a field of the post's meta.
+function hyscribe_test_box( $post, $box ) {
+	$id    = $box['id'];
+	$kept  = get_post_meta( $post->ID, '_' . $id, true );
+	$nonce = wp_create_nonce( 'ext_box_' . $id );
+	echo '<p>Box ' . $id . ' of post ' . $post->ID . '</p><input type="hidden" name="' . $id . '_nonce" value="' . $nonce . '" /><input type="text" name="' . $id . '" value="' . esc_attr( $kept ) . '" />';
+}
+
+// While the option `ext_classic` is set (SDK 0.10), a JSON object: the hooks
+// of the classic editor's screen it names, each with what its callback does.
+// Of a filter, an object sets members of an array (null takes one out), a
+// list is added to a list, a text replaces the value, `%v` in it, and any
+// other value is the answer; `%1` to `%3` in a text are the other arguments,
+// an object's ID or name, an array's length. Of `media_buttons` the text is
+// printed; of `dbx_post_advanced` and `do_meta_boxes` each `<context>
+// <id> <where> <priority>` adds a meta box when `do_meta_boxes` is of the
+// context (`-` of any), and the priority `gone` takes it out. `@supports`
+// are features of the type `ext_record`, and `@taxonomy` the arguments of
+// its taxonomy `ext_label`, whose own meta box `ext_label_box` prints.
+function hyscribe_test_told( $arg ) {
+	if ( is_object( $arg ) ) {
+		return (string) ( $arg->ID ?? $arg->name );
+	}
+	if ( is_array( $arg ) ) {
+		return (string) count( $arg );
+	}
+	return is_bool( $arg ) ? ( $arg ? 'yes' : 'no' ) : (string) $arg;
+}
+function hyscribe_test_classic( $hook, $spec, $args ) {
+	$value = $args[0] ?? null;
+	$told  = array( '%v' => is_scalar( $value ) ? (string) $value : '' );
+	foreach ( array( 1, 2, 3 ) as $n ) {
+		$told[ "%$n" ] = isset( $args[ $n ] ) ? hyscribe_test_told( $args[ $n ] ) : '';
+	}
+	if ( 'media_buttons' === $hook ) {
+		echo str_replace( '%v', $value, $spec );
+		return null;
+	}
+	if ( 'dbx_post_advanced' === $hook || 'do_meta_boxes' === $hook ) {
+		$type = 'do_meta_boxes' === $hook ? $value : $value->post_type;
+		foreach ( $spec as $box ) {
+			list( $when, $id, $where, $priority ) = explode( ' ', $box );
+			if ( '-' !== $when && $when !== $args[1] ) {
+				continue;
+			}
+			if ( 'gone' === $priority ) {
+				remove_meta_box( $id, $type, $where );
+			} else {
+				add_meta_box( $id, 'Ext ' . $id, 'hyscribe_test_box', $type, $where, $priority );
+			}
+		}
+		return null;
+	}
+	if ( is_string( $spec ) ) {
+		return strtr( $spec, $told );
+	}
+	if ( ! is_array( $spec ) || ! is_array( $value ) ) {
+		return $spec;
+	}
+	if ( array_is_list( $spec ) ) {
+		foreach ( $spec as $more ) {
+			$value[] = is_string( $more ) ? strtr( $more, $told ) : $more;
+		}
+		return $value;
+	}
+	foreach ( $spec as $key => $more ) {
+		if ( null === $more ) {
+			unset( $value[ $key ] );
+		} else {
+			$value[ $key ] = is_string( $more ) ? strtr( $more, $told ) : $more;
+		}
+	}
+	return $value;
+}
+function ext_label_box( $post, $box ) {
+	echo '<p>' . esc_html( $box['title'] ) . ' of post ' . $post->ID . ': ' . $box['id'] . ' ' . $box['args']['taxonomy'] . '</p><input type="text" name="tax_input[ext_label]" value="" />';
+}
+foreach ( (array) json_decode( (string) get_option( 'ext_classic' ), true ) as $hyscribe_test_hook => $hyscribe_test_spec ) {
+	if ( '@supports' === $hyscribe_test_hook || '@taxonomy' === $hyscribe_test_hook ) {
+		add_action(
+			'init',
+			function () use ( $hyscribe_test_hook, $hyscribe_test_spec ) {
+				if ( '@supports' === $hyscribe_test_hook ) {
+					add_post_type_support( 'ext_record', $hyscribe_test_spec );
+				} else {
+					register_taxonomy( 'ext_label', 'ext_record', $hyscribe_test_spec );
+				}
+			},
+			11
+		);
+		continue;
+	}
+	add_filter(
+		$hyscribe_test_hook,
+		function ( ...$args ) use ( $hyscribe_test_hook, $hyscribe_test_spec ) {
+			return hyscribe_test_classic( $hyscribe_test_hook, $hyscribe_test_spec, $args );
+		},
+		10,
+		4
+	);
+}
+
 // While the option `ext_boxes` is set (SDK 0.10): the meta boxes of the
 // extension's `meta_boxes_init` and `add_meta_boxes` callbacks, in the post
 // and page editors, and the `save_post` that keeps each box's field in the
 // post's meta when its nonce and the user's capability check out. In the
 // `order` state the user's order and closed boxes are set by filter.
 if ( get_option( 'ext_boxes' ) ) {
-	function hyscribe_test_box( $post, $box ) {
-		$id    = $box['id'];
-		$kept  = get_post_meta( $post->ID, '_' . $id, true );
-		$nonce = wp_create_nonce( 'ext_box_' . $id );
-		echo '<p>Box ' . $id . ' of post ' . $post->ID . '</p><input type="hidden" name="' . $id . '_nonce" value="' . $nonce . '" /><input type="text" name="' . $id . '" value="' . esc_attr( $kept ) . '" />';
-	}
 	add_action(
 		'admin_init',
 		function () {

@@ -54,14 +54,60 @@ fn timed(php: &str, ours: &str) -> String {
     out
 }
 
-/// `page` as `mask.php` keeps it: the part from the screen options on, and
-/// no month chosen where the post is published immediately.
-fn kept(page: &str, whole: bool) -> String {
+/// The parts of a page `mask.php` keeps of the cases named so.
+const PARTS: [(&str, &[(&str, &str)]); 5] = [
+    ("mce-", &[EDITOR, FOOTER]),
+    ("editor-", &[EDITOR]),
+    (
+        "hooked-shortlink",
+        &[("<div id=\"titlediv\"", "<div id=\"postdivrich\"")],
+    ),
+    ("hooked-pages", &[ATTRIBUTES]),
+    (
+        "hooked-template-title",
+        &[ATTRIBUTES, ("<select name=\"page_template\">", "</select>")],
+    ),
+];
+const EDITOR: (&str, &str) = ("<div id=\"postdivrich\"", "<!-- /post-body-content -->");
+const FOOTER: (&str, &str) = (
+    "</script>\n\n\t\t<script>\n\t\t",
+    "<div id=\"wp-link-backdrop\"",
+);
+const ATTRIBUTES: (&str, &str) = ("<div id=\"pageparentdiv\"", "<div id=\"postimagediv\"");
+
+/// The parts of `page` kept of `case`, and the scripts of the footer.
+fn parts(case: &str, page: &str) -> String {
+    let named = PARTS.iter().filter(|(prefix, _)| case.starts_with(prefix));
+    let mut kept = String::new();
+    for (prefix, places) in named {
+        for (start, end) in *places {
+            if let Some(at) = page.find(start) {
+                let part = page.get(at..).unwrap();
+                kept.push_str(part.split(end).next().unwrap());
+            }
+        }
+        if *prefix == "mce-" {
+            let (_, footer) = page.split_once("<!-- wpbody-content -->").unwrap();
+            let tags = footer.split("<script").skip(1);
+            let tags = tags.filter_map(|tag| tag.split('>').next());
+            let ids = tags.filter_map(|tag| tag.split_once(" id=\"")?.1.split('"').next());
+            kept.push_str(&ids.collect::<Vec<_>>().join("\n"));
+        }
+    }
+    kept
+}
+
+/// `page` of `case` as `mask.php` keeps it: the part from the screen options
+/// on, and no month chosen where the post is published immediately.
+fn kept(page: &str, case: &str) -> String {
+    let whole = case.starts_with("page-");
     let (from, to) = (
         page.find("<div id=\"screen-meta\""),
         page.find("<div class=\"clear\"></div></div><!-- wpbody-content -->"),
     );
+    let parts = parts(case, page);
     let page = match (from, to) {
+        _ if !parts.is_empty() => &parts,
         (Some(from), Some(to)) if !whole => page.get(from..to).unwrap(),
         _ => page,
     };
@@ -93,10 +139,15 @@ fn difference(php: &str, ours: &str) -> Option<String> {
     (php != ours).then(|| format!("  php:  {:?}\n  ours: {:?}\n", near(php), near(ours)))
 }
 
-/// The cases of `cases.list` that `chosen` takes by name and address, each over
-/// the default install, `content.sql`, its options and its SQL. A few that
-/// differ end it.
+/// The cases of `cases.list` that `chosen` takes by name and address.
 async fn checked(chosen: impl Fn(&str, &str) -> bool) -> usize {
+    compared((CASES, ANSWERS), chosen).await
+}
+
+/// The `cases` that `chosen` takes against their `answers`, each over the
+/// default install, `content.sql`, its options and its SQL. A few that
+/// differ end it.
+async fn compared((cases, answers): (&str, &str), chosen: impl Fn(&str, &str) -> bool) -> usize {
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
@@ -114,7 +165,7 @@ async fn checked(chosen: impl Fn(&str, &str) -> bool) -> usize {
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, _plugins) =
         served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
-    let answers: BTreeMap<&str, Vec<&str>> = ANSWERS
+    let answers: BTreeMap<&str, Vec<&str>> = answers
         .lines()
         .map(|line| line.split_once('\t').unwrap())
         .map(|(case, rest)| (case, rest.split('\t').collect()))
@@ -123,7 +174,7 @@ async fn checked(chosen: impl Fn(&str, &str) -> bool) -> usize {
     let mut wrong = String::new();
     let mut seen = 0;
     let mut differing = 0;
-    for line in CASES.lines().filter(|line| !line.starts_with('#')) {
+    for line in cases.lines().filter(|line| !line.starts_with('#')) {
         let [case, rest @ ..] = &line.split('\t').collect::<Vec<_>>()[..] else {
             continue;
         };
@@ -220,6 +271,8 @@ async fn checked(chosen: impl Fn(&str, &str) -> bool) -> usize {
         let php = php
             .replace("/wp-admin/", "/hs-admin/")
             .replacen(".php", "", 1);
+        // The address of a callback; the site sends it on to hs-admin.
+        let ours = ours.replace("/wp-admin/edit.php", "/hs-admin/edit");
         note("location", &php, &ours);
         let sent = response.headers().get_all(header::SET_COOKIE).iter();
         let sent: Vec<&str> = sent
@@ -233,7 +286,7 @@ async fn checked(chosen: impl Fn(&str, &str) -> bool) -> usize {
             let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
             let php = nonced(&site, &cookies, &php).await;
             let settled = hyscribe_testkit::settled_page;
-            let ours = settled(&kept(&ours, case.starts_with("page-")));
+            let ours = settled(&kept(&ours, &case));
             let php = settled(&hyscribe_testkit::hs_admin_page(&php));
             let php = timed(&php, &ours);
             note("page", &php, &ours);
@@ -279,9 +332,28 @@ const REVISED: fn(&str) -> bool = |case| {
         .any(|part| case.contains(part))
 };
 
+/// The cases of the hooks of the screen, and of the editor among them.
+const HOOKED: fn(&str) -> bool = |case| {
+    let named = ["hooked-", "formats-", "label-"];
+    EDITORS(case) || named.iter().any(|part| case.starts_with(part))
+};
+const EDITORS: fn(&str) -> bool = |case| case.starts_with("mce-") || case.starts_with("editor-");
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hooked_classic_screens_are_php_s() {
+    let of = |case: &str, _: &str| HOOKED(case) && !EDITORS(case);
+    assert_eq!(checked(of).await, 40);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hooked_classic_editors_are_php_s() {
+    let of = |case: &str, _: &str| EDITORS(case);
+    assert_eq!(checked(of).await, 32);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_new_classic_screens_are_php_s() {
-    let of = |case: &str, target: &str| !SAVED(case) && NEW(target);
+    let of = |case: &str, target: &str| !SAVED(case) && !HOOKED(case) && NEW(target);
     assert_eq!(checked(of).await, 13);
 }
 
@@ -293,32 +365,106 @@ async fn the_classic_screens_with_messages_are_php_s() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_screens_of_revised_posts_are_php_s() {
-    let of = |case: &str, _: &str| !SAVED(case) && !case.starts_with("message") && REVISED(case);
+    let of = |case: &str, _: &str| {
+        !SAVED(case) && !HOOKED(case) && !case.starts_with("message") && REVISED(case)
+    };
     assert_eq!(checked(of).await, 12);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_screens_are_php_s() {
     let of = |case: &str, target: &str| {
-        !SAVED(case) && !NEW(target) && !case.starts_with("message") && !REVISED(case)
+        !SAVED(case)
+            && !HOOKED(case)
+            && !NEW(target)
+            && !case.starts_with("message")
+            && !REVISED(case)
     };
-    assert_eq!(checked(of).await, 57);
+    assert_eq!(checked(of).await, 61);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_editor_s_ajax_saves_as_php_s() {
     let of = |case: &str, target: &str| SAVED(case) && AJAX(target);
-    assert_eq!(checked(of).await, 66);
+    assert_eq!(checked(of).await, 77);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_autosaves_and_previews_are_php_s() {
     let of = |case: &str, target: &str| SAVED(case) && !AJAX(target) && REVISED(case);
-    assert_eq!(checked(of).await, 21);
+    assert_eq!(checked(of).await, 31);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_form_saves_as_php_s() {
     let of = |case: &str, target: &str| SAVED(case) && !AJAX(target) && !REVISED(case);
-    assert_eq!(checked(of).await, 82);
+    assert_eq!(checked(of).await, 95);
+}
+
+/// A case of the plugin's answers `classic`, asked with `body`.
+fn hooked(case: &str, classic: &str, target: &str, body: &str) -> String {
+    let words = CASES.lines().filter_map(|line| line.strip_prefix('@'));
+    let mut body = body.to_string();
+    for (word, text) in words.filter_map(|line| line.split_once('\t')) {
+        body = body.replace(&format!("{{{word}}}"), text);
+    }
+    format!(
+        "{case}\tadministrator\text_screens=classic\tINSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_classic', '{classic}', 'auto')\tPOST\t{target}\t{body}\n"
+    )
+}
+
+/// Where PHP does what a callback says and HyScribe does not: a redirect
+/// stays on the site, and the link dialog lists what it lists without one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_classic_editor_s_hooks_widen_nothing() {
+    let dialog = "action=wp-link-ajax&_ajax_linking_nonce=%nonce:internal-linking%";
+    let away = "https://evil.test/";
+    let cases = [
+        hooked(
+            "redirect-away",
+            &format!(r#"{{"redirect_post_location":"{away}"}}"#),
+            "post.php",
+            "{full}&save=Update",
+        ),
+        hooked(
+            "preview-away",
+            &format!(r#"{{"preview_post_link":"{away}"}}"#),
+            "post.php",
+            "{draft}&wp-preview=dopreview",
+        ),
+        hooked(
+            "links-revisions",
+            r#"{"wp_link_query_args":{"post_type":"revision","post_status":"any"}}"#,
+            "admin-ajax.php",
+            dialog,
+        ),
+        hooked(
+            "links-private",
+            r#"{"wp_link_query_args":{"post__in":[1003,1006],"post_status":"any"}}"#,
+            "admin-ajax.php",
+            dialog,
+        ),
+        hooked(
+            "links-script",
+            r#"{"wp_link_query_args":{"post__in":[1002]},"wp_link_query":[{"ID":"7x","title":"<b>","permalink":"javascript:x","info":"<i>"},"x"]}"#,
+            "admin-ajax.php",
+            dialog,
+        ),
+    ];
+    let none: String = b"false\n".iter().map(|b| format!("{b:02x}")).collect();
+    let plain = r#"[{"ID":1002,"title":"Parent record","permalink":"http:\/\/127.0.0.1:8081\/?ext_record=parent-record","info":"Record"},{"ID":7,"title":"&lt;b&gt;","permalink":"","info":"&lt;i&gt;"}]"#;
+    let plain: String = plain
+        .bytes()
+        .chain(*b"\n")
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let answers = [
+        "redirect-away\t302\thttp://127.0.0.1:8081/wp-admin/post.php?post=1001&action=edit&message=1\twp-saving-post=1001-saved\t".to_string(),
+        "preview-away\t302\thttp://127.0.0.1:8081/?post_type=ext_record&p=1003&preview=true\t\t".into(),
+        format!("links-revisions\t200\t\t\t{none}"),
+        format!("links-private\t200\t\t\t{none}"),
+        format!("links-script\t200\t\t\t{plain}"),
+    ];
+    let given = (&*cases.concat(), &*answers.join("\n"));
+    assert_eq!(compared(given, |_, _| true).await, 5);
 }

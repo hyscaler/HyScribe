@@ -150,6 +150,9 @@ pub(crate) trait Acting: ActionSite {
     /// `get_preview_post_link( $id, $args )` of a post of a type visitors
     /// may view.
     fn preview_url(&self, id: u64, args: &[(&str, String)]) -> Option<String>;
+    /// `wp_safe_redirect()`'s location: `location` if it stays on the
+    /// site's host, else `fallback`.
+    fn on_site(&self, location: &[u8], fallback: &str) -> String;
     /// `get_attachment_link( $id )`.
     fn attachment_page(&self, id: u64) -> Vec<u8>;
     /// The active theme's name.
@@ -275,8 +278,16 @@ impl Acting for Admin<'_> {
             .map(|(name, value)| (name.as_bytes(), Some(value.as_bytes())))
             .collect();
         let link = self.permalink(&post);
-        let link = hyscribe_admin::posts::preview_link(self, &link, &args);
-        Some(text(&link))
+        let unfiltered = hyscribe_admin::posts::preview_address(self, &link, &args);
+        let link = hyscribe_admin::posts::preview_link(self, &post, &link, &args);
+        let unfiltered = text(&unfiltered);
+        Some(match link == unfiltered.as_bytes() {
+            true => unfiltered,
+            false => self.on_site(&link, &unfiltered),
+        })
+    }
+    fn on_site(&self, location: &[u8], fallback: &str) -> String {
+        crate::redirect::wp_safe_redirect(self.site, location, fallback)
     }
     fn attachment_page(&self, id: u64) -> Vec<u8> {
         let can_read =

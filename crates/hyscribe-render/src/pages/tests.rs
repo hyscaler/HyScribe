@@ -756,3 +756,103 @@ fn the_pages_with_children_are_handed_to_the_filters() {
         assert_eq!(with.unwrap_or(&Value::Null), &php, "{listed:?}");
     }
 }
+
+/// The pages `dropdown_pages()` is asked for with `given`.
+fn dropdown(pages: &[Post], given: &[(&str, Value)]) -> Option<String> {
+    let given = given.iter().map(|(name, value)| (*name, value.clone()));
+    dropdown_pages(&|_| pages.to_vec(), "ext_doc", &named(given.collect()))
+}
+
+fn word(text: &str) -> Value {
+    Value::String(text.into())
+}
+
+/// A page of the dropdown `id` under `parent`.
+fn choice(id: u64, parent: u64) -> Post {
+    Post {
+        id,
+        parent,
+        title: format!("<{id}>").into(),
+        password: b"secret".to_vec(),
+        post_type: "ext_doc".into(),
+        status: "publish".into(),
+        ..Post::default()
+    }
+}
+
+/// The arguments a filter gives the dropdown neither widen what it lists nor
+/// print markup or a password.
+#[test]
+fn a_dropdown_takes_plain_arguments() {
+    let pages = [choice(1, 0), choice(2, 1)];
+    for (name, value, served) in [
+        ("post_type", "ext_doc", true),
+        ("post_type", "post", false),
+        ("post_status", "publish", true),
+        ("post_status", "private", false),
+        ("meta_key", "", true),
+        ("meta_key", "k", false),
+        ("meta_value", "v", false),
+        ("walker", "W", false),
+        ("authors", "admin", false),
+    ] {
+        let shown = dropdown(&pages, &[(name, word(value))]);
+        assert_eq!(shown.is_some(), served, "{name}={value}");
+    }
+    let types = Value::Array(vec![(Key::Int(0), word("ext_doc"))]);
+    assert_eq!(dropdown(&pages, &[("post_type", types)]), None);
+    assert_eq!(dropdown(&[], &[]).as_deref(), Some(""));
+    let shown = dropdown(
+        &pages,
+        &[
+            ("name", word("a'b")),
+            ("class", word("c'")),
+            ("value_field", word("post_password")),
+            ("show_option_none", word("<i>")),
+            ("option_none_value", word("\"")),
+            ("show_option_no_change", word("&&")),
+            ("selected", Value::Int(2)),
+        ],
+    );
+    assert_eq!(
+        shown.unwrap(),
+        "<select name='a&#039;b' class='c&#039;' id='a&#039;b'>\n\
+         \t<option value=\"-1\">&amp;&amp;</option>\n\
+         \t<option value=\"&quot;\">&lt;i&gt;</option>\n\
+         \t<option class=\"level-0\" value=\"1\">&lt;1&gt;</option>\n\
+         \t<option class=\"level-1\" value=\"2\" selected=\"selected\">&nbsp;&nbsp;&nbsp;&lt;2&gt;</option>\n\
+         </select>\n"
+    );
+}
+
+/// An option is indented by its depth, to a bound; the pages whose parent is
+/// not listed come last, and a page is listed once however they loop.
+#[test]
+fn a_dropdown_lists_each_page_once() {
+    let options = |pages: &[Post], depth: i64| {
+        let args = [("depth", Value::Int(depth)), ("id", word("x"))];
+        let shown = dropdown(pages, &args).unwrap();
+        assert!(
+            shown.starts_with("<select name='page_id' id='x'>"),
+            "{shown}"
+        );
+        let ids = shown.split(" value=\"").skip(1);
+        let ids = ids.map(|rest| rest.split('"').next().unwrap().parse().unwrap());
+        ids.collect::<Vec<u64>>()
+    };
+    let chain: Vec<Post> = (1..=70).map(|id| choice(id, id - 1)).collect();
+    let shown = dropdown(&chain, &[]).unwrap();
+    assert!(shown.contains(&format!("{}&lt;64&gt;", "&nbsp;".repeat(63 * 3))));
+    assert!(shown.contains(&format!("{}&lt;70&gt;", "&nbsp;".repeat(64 * 3))));
+    assert!(!shown.contains(&"&nbsp;".repeat(64 * 3 + 1)));
+    assert_eq!(options(&chain, 2), [1, 2]);
+    assert_eq!(options(&chain[..3], -1), [1, 2, 3]);
+    assert!(options(&chain[..3], -2).is_empty());
+    let orphans = [choice(1, 0), choice(5, 9), choice(2, 1)];
+    assert_eq!(options(&orphans, 0), [1, 2, 5]);
+    assert_eq!(options(&orphans, 3), [1, 2]);
+    let looped = [choice(6, 7), choice(7, 6)];
+    let mut found = options(&looped, 0);
+    found.sort_unstable();
+    assert_eq!(found, [6, 7]);
+}

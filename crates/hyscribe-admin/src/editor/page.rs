@@ -293,7 +293,7 @@ pub fn editor_page(
     let modules = ["@wordpress/latex-to-mathml/loader".to_string()];
     let rich = form::rich_editing(site, request.browser);
     let editor = default_editor(rich).replace("%site_url%", &site_url);
-    let footer = format!("{editor}{}", crate::comments::link_dialog(site));
+    let footer = format!("{editor}{}", crate::wp_editor::link_dialog(site));
     let scripts = crate::media::with_frame_upload(request.browser, &form::SCRIPTS);
     let extras = Extras {
         body_class: " is-fullscreen-mode",

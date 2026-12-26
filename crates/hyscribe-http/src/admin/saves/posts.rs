@@ -11,6 +11,7 @@ use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Meta, PostFields, UserFields, Write};
 use hyscribe_phpser::{Key, Value, absint, add_query_arg, addslashes, lookup, remove_query_arg};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
+use hyscribe_write::actions::{apply_filters, fired};
 use hyscribe_write::caps::Caps;
 use hyscribe_write::options::update_metadata;
 use hyscribe_write::posts::{
@@ -890,13 +891,16 @@ async fn update(
     Ok(())
 }
 
-/// `set_post_format( $id, $format )`: only a post left without one is ported.
+/// `set_post_format( $id, $format )`, an unknown format as none.
 async fn set_post_format(write: &mut Write<'_>, id: u64, format: &Value) -> Result<(), Error> {
     let slug = hyscribe_kses::sanitize_key(&format.to_php_string());
-    let chosen = !format.is_empty() && FORMATS.contains(&slug.as_str());
-    if chosen || !write.object_terms(id, "post_format").await?.is_empty() {
-        return Err(Error::Unported("a post format"));
-    }
+    let term = match FORMATS.contains(&slug.as_str()) {
+        true => format!("post-format-{slug}"),
+        false => String::new(),
+    };
+    let term = TermList::Text(term.as_bytes());
+    let set = wp_set_post_terms(write, id, term, Taxonomy::PostFormat, false).await;
+    set.map_err(Error::from)?;
     Ok(())
 }
 
@@ -1313,13 +1317,31 @@ pub(super) fn editpost<'a>(
     })
 }
 
-/// `redirect_post( $id )`: the edit screen with the notice of what the form
-/// did, by the status the post has.
+/// `redirect_post( $id )`: [`saved_location`], or where the
+/// `redirect_post_location` callbacks send the user within the site, which
+/// PHP lets lead anywhere.
 async fn redirect_post(
     write: &mut Write<'_>,
     (asked, site): (&Asked<'_>, &dyn Acting),
     (post, id): (&PostFields, u64),
 ) -> Result<Answer, Stop> {
+    let to = saved_location(write, (asked, site), (post, id)).await?;
+    if !fired("redirect_post_location") {
+        return Ok(Answer::Redirect(to));
+    }
+    let given = Value::String(to.clone().into_bytes());
+    let args = vec![Value::Int(id.cast_signed())];
+    let asked = apply_filters(write, "redirect_post_location", given, args);
+    Ok(Answer::Redirect(site.on_site(&asked.to_php_string(), &to)))
+}
+
+/// The edit screen with the notice of what the form did, by the status the
+/// post has.
+async fn saved_location(
+    write: &mut Write<'_>,
+    (asked, site): (&Asked<'_>, &dyn Acting),
+    (post, id): (&PostFields, u64),
+) -> Result<String, Stop> {
     let publish = asked.post("publish").is_some();
     let edit = site.admin_url(&format!("post.php?post={id}&action=edit"));
     let to = |message: &str, url: &[u8]| {
@@ -1339,17 +1361,17 @@ async fn redirect_post(
             _ if publish => "6",
             _ => "1",
         };
-        return Ok(Answer::Redirect(to(message, edit.as_bytes())));
+        return Ok(to(message, edit.as_bytes()));
     }
     let message = match (filled("addmeta"), filled("deletemeta")) {
         (true, _) => "2",
         (_, true) => "3",
-        _ => return Ok(Answer::Redirect(to("4", edit.as_bytes()))),
+        _ => return Ok(to("4", edit.as_bytes())),
     };
     // Without a referer the location is relative to the request, as PHP's.
     let url = to(message, &referer(asked).unwrap_or_default());
     let url = url.split('#').next().unwrap_or_default();
-    Ok(Answer::Redirect(format!("{url}#postcustom")))
+    Ok(format!("{url}#postcustom"))
 }
 
 /// `$_REQUEST`: `$_GET`'s fields, `$_POST`'s over them.

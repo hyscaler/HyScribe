@@ -11,7 +11,9 @@ use hyscribe_admin::posts::Answer;
 use hyscribe_auth::caps::is_protected_meta;
 use hyscribe_db::{Meta, PostFields, Write};
 use hyscribe_kses::str_replace;
-use hyscribe_phpser::{Key, Value, addslashes, lookup, php_trim, stripslashes};
+use hyscribe_phpser::{
+    Key, Maybe, Value, addslashes, lookup, maybe_unserialize, php_trim, stripslashes, wp_slash,
+};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
@@ -26,23 +28,16 @@ use super::posts::{
 use super::{Acting, Admin, Ajax, Saving, Stop, id_of, read, text};
 
 /// The fields read as text beside [`TEXTS`], where PHP fails on an array.
-const FORM_TEXTS: [&str; 6] = [
+const FORM_TEXTS: [&str; 5] = [
     "content",
     "excerpt",
     "trackback_url",
     "metakeyselect",
     "metakeyinput",
-    "metavalue",
 ];
 
 /// What `edit_post()` acts on that the form of such a type never sends.
-const UNSENT: [&str; 5] = [
-    "tags_input",
-    "context",
-    "file",
-    "attachments",
-    "post_format",
-];
+const UNSENT: [&str; 4] = ["tags_input", "context", "file", "attachments"];
 
 /// Refuses as not ported a field the classic form does not send that
 /// `edit_post()` or `wp_insert_post()` acts on, or an array for a text.
@@ -90,15 +85,15 @@ pub(super) async fn change_fields(
 ) -> Result<(), Error> {
     if let Some(Value::Array(rows)) = data.get("meta") {
         for (row, sent) in rows {
-            let field = |name| sent.get_str(name).and_then(Value::as_bytes);
-            let (Some(key), Some(value)) = (field("key"), field("value")) else {
+            let key = sent.get_str("key").and_then(Value::as_bytes);
+            let (Some(key), Some(value)) = (key, sent.get_str("value")) else {
                 return Err(Error::Unported("a custom field that is not text"));
             };
             if let Some(row) = entry(write, (caps, id), ("edit_post_meta", row)).await?
                 && may(caps, "edit_post_meta", id, key)
             {
-                let value = Value::String(value.to_vec());
-                update_metadata_by_mid(write, Meta::Post, (row, id), &text(key), value).await?;
+                let row = (row, id);
+                update_metadata_by_mid(write, Meta::Post, row, &text(key), value.clone()).await?;
             }
         }
     }
@@ -129,7 +124,10 @@ pub(super) async fn add_field(
     if !filled(&key) || key == b"#NONE#" || !may(caps, "add_post_meta", id, &key) {
         return Ok(None);
     }
-    let value = Value::String(field("metavalue"));
+    let value = match lookup(post, "metavalue") {
+        Some(sent @ Value::Array(_)) => wp_slash(sent.clone()),
+        _ => Value::String(field("metavalue")),
+    };
     let key = text(&slashed);
     Ok(add_metadata(write, Meta::Post, id, &key, &value, false).await?)
 }
@@ -171,14 +169,14 @@ pub(super) fn ajax_add_field<'a>(
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
         let said = |text: &str| Ajax::Text(text.into());
-        let sent = ["metakeyselect", "metakeyinput", "metavalue"].map(|name| asked.post(name));
+        let sent = ["metakeyselect", "metakeyinput"].map(|name| asked.post(name));
         if sent
             .iter()
             .any(|sent| matches!(sent, Some(Value::Array(_))))
         {
-            return Err(Error::Unported("an array as a custom field").into());
+            return Err(Error::Unported("an array as a custom field's name").into());
         }
-        let [selected, typed, _] = sent;
+        let [selected, typed] = sent;
         if selected.is_none() && typed.is_none() {
             return Ok(changed_field(write, (asked, site)).await?);
         }
@@ -208,12 +206,17 @@ pub(super) fn ajax_add_field<'a>(
         let Some(row) = add_field(write, (&caps, id), asked.post).await? else {
             return Ok(said("Please provide a custom field value."));
         };
-        let (post, key, value) = write.meta_row(Meta::Post, row).await?.unwrap_or_default();
+        let (post, key, stored) = write.meta_row(Meta::Post, row).await?.unwrap_or_default();
+        let value = match maybe_unserialize(&stored.unwrap_or_default()) {
+            Maybe::Plain(value) => value.to_vec(),
+            Maybe::Value(value) => value.to_php_string(),
+            Maybe::Invalid(_) => Vec::new(),
+        };
         Ok(Ajax::Field(Field {
             id: row,
             post,
             key,
-            value: value.unwrap_or_default(),
+            value,
             changed: false,
         }))
     })
@@ -227,9 +230,9 @@ async fn changed_field(
     let said = |text: &str| Ajax::Text(text.into());
     let first = asked.post("meta").and_then(Value::as_array);
     let first = first.and_then(|rows| rows.first());
-    let field = |name| first.and_then(|(_, sent)| sent.get_str(name)?.as_bytes());
-    let (Some((Key::Int(row), _)), Some(key), Some(value)) = (first, field("key"), field("value"))
-    else {
+    let field = |name| first.and_then(|(_, sent)| sent.get_str(name));
+    let key = field("key").and_then(Value::as_bytes);
+    let (Some((Key::Int(row), _)), Some(key), Some(value)) = (first, key, field("value")) else {
         return Err(Error::Unported("a custom field that is not text"));
     };
     if php_trim(key).is_empty() {
@@ -246,15 +249,15 @@ async fn changed_field(
     {
         return Ok(said("-1"));
     }
-    if old != key || stored.as_deref() != Some(value) {
-        let value = Value::String(value.to_vec());
-        update_metadata_by_mid(write, Meta::Post, (row, post), &text(key), value).await?;
+    if old != key || stored.as_deref() != value.as_bytes() {
+        let row = (row, post);
+        update_metadata_by_mid(write, Meta::Post, row, &text(key), value.clone()).await?;
     }
     Ok(Ajax::Field(Field {
         id: row,
         post,
         key: key.to_vec(),
-        value: value.to_vec(),
+        value: value.to_php_string(),
         changed: true,
     }))
 }
@@ -459,6 +462,13 @@ pub(super) fn preview<'a>(
                     let nonce = read(|| site.create_nonce(&format!("post_preview_{id}")));
                     args.push(("preview_id", id.to_string()));
                     args.push(("preview_nonce", nonce));
+                    if let Some(format) = data.get("post_format") {
+                        let format = match format.is_empty() {
+                            true => "standard".to_string(),
+                            false => hyscribe_kses::sanitize_key(&format.to_php_string()),
+                        };
+                        args.push(("post_format", format));
+                    }
                     if let Some(image) = data.get("_thumbnail_id").map(Value::to_int) {
                         let image = if image <= 0 { -1 } else { image };
                         args.push(("_thumbnail_id", image.to_string()));

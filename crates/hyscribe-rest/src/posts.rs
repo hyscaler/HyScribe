@@ -12,6 +12,7 @@ pub(crate) mod meta;
 pub(crate) mod prepare;
 pub(crate) mod write;
 
+use hyscribe_model::hooks::revisions_enabled;
 use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, StatusFilter, TermFilter};
 use hyscribe_phpser::{Key, Value, decode, encode, hash_equals};
 use hyscribe_render::formatting::sanitize_title_for_query;
@@ -1081,8 +1082,22 @@ pub(crate) fn render_request(context: &Context) -> Request {
     }
 }
 
+/// `wp_revisions_enabled( $post )`, of a type with revisions where
+/// `supported`.
+pub(crate) fn keeps_revisions(post: &Post, supported: bool) -> bool {
+    revisions_enabled(&post.post_type, supported, || {
+        hyscribe_render::post::wp_post(&Post {
+            password: Vec::new(),
+            ..post.clone()
+        })
+    })
+}
+
 /// The revisions of a post: how many, and the newest.
 pub(crate) fn revisions(context: &Context, post: &Post) -> (u64, Option<u64>) {
+    if !keeps_revisions(post, true) {
+        return (0, None);
+    }
     let revisions = context.site.revisions(post.id);
     (revisions.len() as u64, revisions.first().copied())
 }

@@ -7,10 +7,13 @@ use axum::response::Response;
 use hyscribe_admin::actions::Asked;
 use hyscribe_admin::classic::ajax;
 use hyscribe_admin::menu::{MenuUser as _, clean_links};
+use hyscribe_admin::page::PageSite as _;
 use hyscribe_admin::posts::PostsSite as _;
 use hyscribe_kses::sanitize_key;
 use hyscribe_phpser::{Value, absint};
 use hyscribe_render::tag_buttons;
+
+use crate::extensions::{link_query, taxonomy_object};
 
 use super::saves::id_of;
 use super::{Admin, HTML, JSON, XML, ajax_text, not_ported};
@@ -49,7 +52,12 @@ pub(super) fn read(admin: &Admin, asked: &Asked, action: &[u8]) -> Option<Respon
             let search = sent(asked.get("q")).unwrap_or_default();
             let number = asked.get("number").map_or(0, Value::to_int);
             let name = taxonomy(asked.get("tax"));
-            html(ajax::tag_search(admin, &name, &search, number))
+            html(ajax::tag_search(
+                admin,
+                (&name, &taxonomy_object(&admin.reads.reads, &name)),
+                &search,
+                number,
+            ))
         }
         b"get-tagcloud" => {
             let name = taxonomy(asked.post("tax"));
@@ -66,7 +74,20 @@ pub(super) fn read(admin: &Admin, asked: &Asked, action: &[u8]) -> Option<Respon
         b"wp-link-ajax" => {
             let search = asked.post("term").or(asked.post("search"));
             let page = asked.post("page").map_or(1, absint);
-            html(ajax::links_json(admin, sent(search).as_deref(), page))
+            let types = admin.own_types();
+            let own = types.iter().flat_map(|kind| &kind.taxonomies);
+            let own: Vec<(String, bool)> = own
+                .map(|taxonomy| (taxonomy.name.clone(), taxonomy.hierarchical))
+                .collect();
+            let option = |name: &str| admin.option(name).unwrap_or_default();
+            let options = (option("category_children"), option("start_of_week"));
+            let parse = |args: &Value| link_query(args, admin.user_id(), &options, &own);
+            html(ajax::links_json(
+                admin,
+                sent(search).as_deref(),
+                page,
+                &parse,
+            ))
         }
         _ => return None,
     })

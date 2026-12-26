@@ -842,3 +842,106 @@ async fn an_autosaved_registered_post_makes_no_revision() {
     assert_eq!(autosaved, (b"Second".to_vec(), 0));
     assert_eq!(updated, 1);
 }
+
+/// A revision restored to a post of an extension's type runs
+/// `wp_insert_post_data` as its saves do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restored_revision_of_the_type_runs_the_filter() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind = PostType::registered("ext_item", &args(REVISIONED)).unwrap();
+    let seen = std::sync::Arc::new(Retitles::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    let title = rolled_back(async |w, ctx| {
+        let prepared = wp_insert_post_data(w, ctx, item("publish", b"First"), &kind).await?;
+        let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let rename = |args: &mut PostArgs| args.title = b"Second".to_vec();
+        let prepared = wp_update_post_data(w, ctx, id, &rename, &kind).await?;
+        wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let revision = w.revision_ids(id).await?[0];
+        let restored = hyscribe_model::hooks::within(
+            Some(dispatch),
+            crate::posts::wp_restore_post_revision(w, ctx, revision, Some(&kind)),
+        );
+        assert_eq!(restored.await?, id);
+        Ok(w.post(id).await?.unwrap().title)
+    });
+    assert_eq!(title.await.unwrap(), b"It's changed");
+    let seen = seen.0.lock().unwrap_or_else(|e| e.into_inner());
+    let titles = seen.iter().map(|(row, _)| row.get_str("post_title"));
+    assert_eq!(
+        titles.collect::<Vec<_>>(),
+        [Some(&Value::String(b"Second".to_vec()))]
+    );
+}
+
+/// Keeps as many revisions as it says.
+struct Keeps(i64);
+
+impl hyscribe_model::hooks::Dispatch for Keeps {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_ext_item_revisions_to_keep"
+    }
+
+    fn filter(&self, _: &str, _: Value, given: &[Value]) -> Value {
+        assert_eq!(given.len(), 1);
+        assert!(given[0].get_str("ID").is_some());
+        Value::Int(self.0)
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `wp_revisions_to_keep()` of a save: none are made, or the oldest beyond
+/// it are deleted, never an autosave.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_type_keeps_the_revisions_its_filter_says() {
+    use crate::posts::{Revisioned, wp_create_post_autosave};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind = PostType::registered("ext_item", &args(REVISIONED)).unwrap();
+    for (keep, left) in [(-1, 4), (0, 0), (1, 1), (2, 2), (9, 4)] {
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+            std::sync::Arc::new(Keeps(keep));
+        let saves = rolled_back(async |w, ctx| {
+            let prepared = wp_insert_post_data(w, ctx, item("publish", b"0"), &kind).await?;
+            let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+            let mut names = Vec::new();
+            for title in [b"1", b"2", b"3", b"4"] {
+                let rename = |args: &mut PostArgs| args.title = title.to_vec();
+                let prepared = wp_update_post_data(w, ctx, id, &rename, &kind).await?;
+                wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+            }
+            let made = w.revision_ids(id).await?;
+            for made in &made {
+                names.push(w.post(*made).await?.unwrap().title);
+            }
+            if keep == 1 {
+                // The autosave counts and stays, as in PHP.
+                let given = Revisioned {
+                    title: Some(b"Autosaved".to_vec()),
+                    content: None,
+                    excerpt: None,
+                };
+                let same = |_: &mut PostArgs| {};
+                let ctx = &Context {
+                    user: 2,
+                    ..ctx.clone()
+                };
+                wp_create_post_autosave(w, ctx, id, &given, &same, Some(&kind)).await?;
+                let rename = |args: &mut PostArgs| args.title = b"5".to_vec();
+                let prepared = wp_update_post_data(w, ctx, id, &rename, &kind).await?;
+                wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+                let mut kept = Vec::new();
+                for made in w.revision_ids(id).await? {
+                    kept.push(w.post(made).await?.unwrap().title);
+                }
+                assert!(kept.contains(&b"Autosaved".to_vec()), "{kept:?}");
+                assert!(!kept.contains(&b"4".to_vec()), "{kept:?}");
+            }
+            Ok(names)
+        });
+        let titles = hyscribe_model::hooks::within(Some(dispatch), saves).await;
+        let titles = titles.unwrap();
+        let newest = ["4", "3", "2", "1"].map(|title| title.as_bytes().to_vec());
+        assert_eq!(titles, newest[..left], "{keep}");
+    }
+}

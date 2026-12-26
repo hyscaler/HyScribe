@@ -110,19 +110,16 @@ fn other_fields_than_the_form_s_are_refused() {
         sent_by_the_form(&data).is_ok()
     };
     let word = || Value::String(b"x".to_vec());
-    for name in [
-        "_format_link_url",
-        "id3_artist",
-        "tags_input",
-        "post_format",
-    ] {
+    for name in ["_format_link_url", "id3_artist", "tags_input"] {
         assert!(!sent(name, word()), "{name}");
     }
-    for name in ["content", "metavalue", "post_title"] {
+    for name in ["content", "metakeyinput", "post_title"] {
         assert!(sent(name, word()), "{name}");
         assert!(!sent(name, Value::Array(Vec::new())), "{name}");
     }
-    assert!(sent("meta", Value::Array(Vec::new())));
+    for name in ["meta", "metavalue"] {
+        assert!(sent(name, Value::Array(Vec::new())), "{name}");
+    }
 }
 
 /// The time of the actions, after every date of the fixture.
@@ -315,7 +312,6 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
     // What the forms do not send is not ported.
     for (screen, body) in [
         ("post", form(8961, "meta[1][key][]=x&meta[1][value]=1")),
-        ("post", form(8961, "post_format=aside")),
         ("post", preview(8961, "content[]=x")),
         ("post", preview(8964, "")),
         ("post", preview(1, "")),

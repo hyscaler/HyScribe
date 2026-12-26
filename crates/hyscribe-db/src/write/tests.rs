@@ -1958,15 +1958,26 @@ async fn a_deadlock_after_a_write_or_a_locked_read_fails_the_action() {
         name: "wordpress_saves".into(),
         ..fixture_config()
     };
-    for locked in [false, true] {
+    for before in ["write", "option", "post"] {
         fresh_saves(&db).await;
         let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
         let mut write = writer.begin().await.unwrap();
-        if locked {
-            let row = write.option_for_update("date_format").await.unwrap();
-            assert!(row.is_some());
-        } else {
-            write.update_option("date_format", b"kept").await.unwrap();
+        match before {
+            "write" => {
+                write.update_option("date_format", b"kept").await.unwrap();
+            }
+            "option" => {
+                let row = write.option_for_update("date_format").await.unwrap();
+                assert!(row.is_some());
+            }
+            _ => {
+                // The other client writes every post, so it would wait for this one.
+                write.post_for_update(9999).await.unwrap();
+                assert!(!write.held);
+                write.post_for_update(1).await.unwrap().unwrap();
+                assert!(write.held);
+                continue;
+            }
         }
         let err = deadlock(&writer, &mut write).await.unwrap_err();
         assert!(err.to_string().contains("Deadlock found"), "{err}");

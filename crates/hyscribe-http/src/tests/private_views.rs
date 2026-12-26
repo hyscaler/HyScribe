@@ -421,3 +421,50 @@ async fn a_pagename_finds_an_attachment_the_user_may_see() {
         }
     }
 }
+
+/// A plugin may store NULL in any meta table: the pages, feeds, REST
+/// answers and admin screens over such rows answer as over any other.
+#[tokio::test(flavor = "multi_thread")]
+async fn null_meta_fails_no_page() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut failed = Vec::new();
+    for rows in [
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, 'total_sales', NULL)",
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
+         (1, '_thumbnail_id', NULL), (1, 'enclosure', NULL), (1, '_wp_page_template', NULL), (1, NULL, NULL); \
+         INSERT INTO wp_termmeta (term_id, meta_key, meta_value) VALUES (1, 'order', NULL); \
+         INSERT INTO wp_commentmeta (comment_id, meta_key, meta_value) VALUES (1, 'rating', NULL); \
+         INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (1, 'k', NULL), (701, 'k', NULL); \
+         UPDATE wp_usermeta SET meta_value = NULL WHERE user_id = 1 AND meta_key IN ('locale', 'description', 'nickname'); \
+         UPDATE wp_usermeta SET meta_value = NULL WHERE user_id = 704 AND meta_key = 'wp_capabilities'",
+    ] {
+        execute(&db, rows).await;
+        let site = site(&db, dir.path(), "").await;
+        let admin = logged_in(&site, "admin").await;
+        for (path, cookie) in [
+            ("/", ""),
+            ("/?p=1", ""),
+            ("/?cat=1", ""),
+            ("/?s=hello", ""),
+            ("/?feed=rss2", ""),
+            ("/?feed=atom", ""),
+            ("/?rest_route=/wp/v2/posts", ""),
+            ("/?rest_route=/wp/v2/posts/1", ""),
+            ("/?p=1", &admin),
+            ("/hs-admin/", &admin),
+            ("/hs-admin/edit", &admin),
+            ("/hs-admin/users", &admin),
+            ("/hs-admin/profile", &admin),
+            ("/hs-admin/edit-comments", &admin),
+            ("/hs-admin/export?download=true&content=all", &admin),
+        ] {
+            let page = view(&site, path, cookie, crate::now()).await;
+            if page.status != StatusCode::OK {
+                failed.push(format!("{} {path} over {rows:.60}", page.status));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

@@ -520,7 +520,10 @@ fn term_block(
             reads
                 .wait(db.term_meta(term.id))
                 .into_iter()
-                .map(|(key, value)| export::Meta { key, value })
+                .map(|(key, value)| export::Meta {
+                    key,
+                    value: value.unwrap_or_default(),
+                })
                 .collect()
         } else {
             Vec::new()
@@ -583,7 +586,10 @@ fn post_item(
             let meta = reads
                 .wait(site.db.export_comment_meta(comment.id))
                 .into_iter()
-                .map(|(key, value)| export::Meta { key, value })
+                .map(|(key, value)| export::Meta {
+                    key,
+                    value: value.unwrap_or_default(),
+                })
                 .collect();
             export::Comment {
                 id: comment.id,
@@ -634,7 +640,10 @@ fn post_item(
         meta: reads
             .wait(site.db.posts_meta(&[post.id]))
             .into_iter()
-            .map(|(_, key, value)| export::Meta { key, value })
+            .map(|(_, key, value)| export::Meta {
+                key,
+                value: value.unwrap_or_default(),
+            })
             .collect(),
         comments,
     }

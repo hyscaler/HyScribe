@@ -196,8 +196,11 @@ async fn export_reads_thumbnails_and_meta() {
     assert_eq!(
         terms.export_comment_meta(3).await.unwrap(),
         [
-            (b"_wp_trash_meta_status".to_vec(), b"1".to_vec()),
-            (b"_wp_trash_meta_time".to_vec(), b"1793145600".to_vec()),
+            (b"_wp_trash_meta_status".to_vec(), Some(b"1".to_vec())),
+            (
+                b"_wp_trash_meta_time".to_vec(),
+                Some(b"1793145600".to_vec())
+            ),
         ]
     );
 }
@@ -1581,7 +1584,7 @@ async fn options_meta_and_terms() {
     assert_eq!(db.post_meta(1, "_thumbnail_id").await.unwrap(), None);
     assert_eq!(
         db.post_meta_all(2, "_wp_page_template").await.unwrap(),
-        [b"default".to_vec()]
+        [Some(b"default".to_vec())]
     );
     assert!(
         db.post_meta_all(1, "_thumbnail_id")
@@ -1606,8 +1609,8 @@ async fn options_meta_and_terms() {
     assert_eq!(
         db.posts_meta(&[1, 2, 3]).await.unwrap(),
         [
-            (2, b"_wp_page_template".to_vec(), b"default".to_vec()),
-            (3, b"_wp_page_template".to_vec(), b"default".to_vec()),
+            (2, b"_wp_page_template".to_vec(), Some(b"default".to_vec())),
+            (3, b"_wp_page_template".to_vec(), Some(b"default".to_vec())),
         ]
     );
     assert_eq!(
@@ -3628,6 +3631,57 @@ async fn object_meta_ends_with_the_databases_error() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("missing_"), "{err}");
+}
+
+/// Meta rows whose key or value is NULL, which the tables allow: read as
+/// `get_metadata()` reads them, a single value like one that is not set.
+#[tokio::test]
+async fn null_meta_is_read_as_php_reads_it() {
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    crate::cache::flush(&config);
+    let db = Db::connect(&config).await.unwrap();
+    let writer = crate::Writer::open(&config, hyscribe_config::Mode::Primary);
+    let writer = writer.await.unwrap().unwrap();
+    for sql in [
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, 'k', NULL), \
+         (1, 'k', 'v'), (1, NULL, 'x'), (1, NULL, NULL), (1, '_thumbnail_id', NULL), \
+         (1, '_thumbnail_id', '7')",
+        "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (1, 'k', NULL)",
+        "INSERT INTO wp_termmeta (term_id, meta_key, meta_value) VALUES (1, 'k', NULL), (1, NULL, 'x')",
+        "INSERT INTO wp_commentmeta (comment_id, meta_key, meta_value) VALUES (1, 'k', NULL), (1, NULL, 'x')",
+    ] {
+        sqlx::query(sql).execute(&writer.pool).await.unwrap();
+    }
+    let (key, value) = (b"k".to_vec(), Some(b"v".to_vec()));
+    assert_eq!(db.post_meta(1, "k").await.unwrap(), None);
+    assert_eq!(db.user_meta(1, "k").await.unwrap(), None);
+    assert_eq!(db.comment_meta(1, "k").await.unwrap(), None);
+    let all = db.post_meta_all(1, "k").await.unwrap();
+    assert_eq!(all, [None, value.clone()]);
+    let mut posts = db.posts_meta(&[1]).await.unwrap();
+    posts.truncate(2);
+    assert_eq!(posts, [(1, key.clone(), None), (1, key.clone(), value)]);
+    assert_eq!(db.export_thumbnail_ids(&[1]).await.unwrap(), [7]);
+    assert_eq!(db.users_meta("k").await.unwrap(), [(1, Vec::new())]);
+    let rows = [(key, None), (Vec::new(), Some(b"x".to_vec()))];
+    assert_eq!(db.term_meta(1).await.unwrap(), rows);
+    assert_eq!(db.export_comment_meta(1).await.unwrap(), rows);
+    let mut write = writer.begin().await.unwrap();
+    for meta in [
+        crate::Meta::Post,
+        crate::Meta::User,
+        crate::Meta::Term,
+        crate::Meta::Comment,
+    ] {
+        assert_eq!(write.meta_value(meta, 1, "k").await.unwrap(), None);
+    }
 }
 
 /// The autoload flag of an option that exists, and none for one that does not.

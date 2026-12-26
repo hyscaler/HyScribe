@@ -286,7 +286,7 @@ impl Write<'_> {
     }
 
     /// The first `key` value of `object`, as `get_metadata()` reads a
-    /// single one.
+    /// single one, `None` for a NULL as for no row.
     pub async fn meta_value(
         &mut self,
         meta: Meta,
@@ -295,7 +295,13 @@ impl Write<'_> {
     ) -> Result<Option<Vec<u8>>, DbError> {
         let query = self.sql(meta.statements().value).bind(object).bind(key);
         let row = self.optional(query).await?;
-        Ok(row.map(|row| super::bytes(&row, "meta_value")))
+        row.map(|row| {
+            let mut c = Columns::new(&row);
+            let value = c.nullable("meta_value");
+            c.finish(value)
+        })
+        .transpose()
+        .map(Option::flatten)
     }
 
     /// `get_metadata_by_mid()`'s row: its object, key and value, a NULL key
@@ -366,13 +372,12 @@ impl crate::Db {
 /// An object's metadata rows, keys and values.
 pub(crate) type Metadata = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 
-fn metadata(rows: &[crate::Record]) -> Result<Metadata, DbError> {
+pub(crate) fn metadata(rows: &[crate::Record]) -> Result<Metadata, DbError> {
     rows.iter()
         .map(|row| {
             let mut c = Columns::new(row);
-            let cell = |name| row.cell(name).map(|(_, value)| value.map(<[u8]>::to_vec));
-            let key = c.keep(cell("meta_key")).unwrap_or_default();
-            let value = c.keep(cell("meta_value"));
+            let key = c.nullable("meta_key").unwrap_or_default();
+            let value = c.nullable("meta_value");
             c.finish((key, value))
         })
         .collect()

@@ -83,6 +83,35 @@ fn attachment_links_take_the_permalink() {
     assert_eq!(fixed.matches("/file-7/").count(), 2);
 }
 
+/// A link is changed wherever it stands, inside one left open before it too,
+/// as `str_replace()` finds it.
+#[test]
+fn a_link_is_changed_inside_an_open_one() {
+    let link = |to: &str| format!("<a href=\"http://site.test/{to}\" rel=\"wp-att-7\">b</a>");
+    let (plain, fixed) = (link("?attachment_id=7"), link("file-7/"));
+    let content = |link: &str| format!("<a name=\"x\">{link} c {link}<a name=\"y\">d</a>e");
+    assert_eq!(linked(&content(&plain)), Some(content(&fixed)));
+}
+
+/// As many links as a post holds are changed in linear time, and as many
+/// addresses without a quote are passed over in it.
+#[test]
+fn many_attachment_links_are_changed_in_linear_time() {
+    let many = |to: &dyn Fn(usize) -> String| -> String {
+        let links = (1..=40_000).map(|n| {
+            let to = to(n);
+            format!("<a href=\"http://site.test/{to}\" rel=\"wp-att-{n}\">b</a>")
+        });
+        links.collect()
+    };
+    let started = std::time::Instant::now();
+    let fixed = linked(&many(&|n| format!("?attachment_id={n}")));
+    assert!(fixed == Some(many(&|n| format!("file-{n}/"))));
+    let bare = "href=".repeat(200_000);
+    assert_eq!(linked(&format!("<a {bare}\">b</a>")), None);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
 /// The first `rel` with a quote that names an attachment counts, and the
 /// last number in it.
 #[test]

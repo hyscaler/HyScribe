@@ -93,11 +93,17 @@ impl Renderer<'_> {
     /// The `the_content` filters on the content of `post`, the global post,
     /// `]]>` escaped first.
     fn content_filtered(&mut self, post: &Post, content: &[u8]) -> Vec<u8> {
+        self.with_global(post, |renderer| renderer.the_content_filters(content))
+    }
+
+    /// What `run` makes with `post` as the global post `prepend_attachment()`
+    /// reads.
+    pub(crate) fn with_global<T>(&mut self, post: &Post, run: impl FnOnce(&mut Self) -> T) -> T {
         let global = (post.post_type == "attachment").then(|| post.clone());
         let outer = std::mem::replace(&mut self.attachment, global);
-        let filtered = self.the_content_filters(content);
+        let made = run(self);
         self.attachment = outer;
-        filtered
+        made
     }
 
     /// The `the_content` filters on `content`, `]]>` escaped first.

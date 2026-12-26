@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use axum::http::Uri;
 use hyscribe_db::DbError;
 use hyscribe_model::Post;
 use hyscribe_phpser::{is_empty_string, parse_str};
@@ -16,7 +17,7 @@ use hyscribe_render::site::Site as RenderSite;
 
 use crate::{
     Outcome, Page, Paging, Site, lossy, not_found, php_set, preview_nonce, rewrite, single_page,
-    tack_with, viewer,
+    tack_with, trackback, viewer, with_query,
 };
 
 /// The post types `is_post_type_viewable()` accepts among the ones a
@@ -39,9 +40,8 @@ struct Facts {
 /// The request that found an attachment.
 pub(crate) struct Asked<'a> {
     pub query: &'a HashMap<String, String>,
-    pub raw_query: Option<&'a str>,
-    /// The URL asked for.
-    pub current: &'a str,
+    /// The request as made.
+    pub original: &'a Uri,
     /// The query var that found it: `name` finds a single post, an
     /// attachment only without a parent, and `pagename` one with a parent as
     /// a page.
@@ -50,17 +50,24 @@ pub(crate) struct Asked<'a> {
 
 impl Asked<'_> {
     /// Whether `redirect_canonical()` rewrites the request to the
-    /// attachment's link: no other query var is set.
+    /// attachment's link: no other query var is set, as `wp-trackback.php`
+    /// sets `tb`.
     fn alone(&self) -> bool {
         let own = |name: &str| matches!(name, "attachment" | "attachment_id");
-        self.query
-            .keys()
-            .all(|name| own(name) || !rewrite::is_query_var(name))
+        let mut names = self.query.keys();
+        !trackback::is_file(self.original.path())
+            && names.all(|name| own(name) || !rewrite::is_query_var(name))
     }
 
     /// Where `redirect_canonical()` sends the request, `pages` being
-    /// `wp_attachment_pages_enabled`.
-    fn location(&self, facts: &Facts, (pretty, pages): (bool, bool)) -> Option<String> {
+    /// `wp_attachment_pages_enabled` and `origin` the site's.
+    fn location(
+        &self,
+        facts: &Facts,
+        origin: &str,
+        (pretty, pages): (bool, bool),
+    ) -> Option<String> {
+        let asked = format!("{origin}{}", self.original.path());
         let canonical = pretty && self.alone();
         let id = self.query.get("attachment_id");
         let by_id = canonical && id.is_some_and(|id| !is_empty_string(id.as_bytes()));
@@ -69,17 +76,12 @@ impl Asked<'_> {
             canonical.then_some(facts.link.as_str())
         } else {
             // Without a file's address only the query's change is left.
-            facts.url.as_deref().or(by_id.then(|| self.path()))
+            facts.url.as_deref().or(by_id.then_some(&asked))
         };
-        let location = tack_with(to?, self.raw_query, drop, false);
-        (location != self.current.trim_end_matches('?')).then_some(location)
-    }
-
-    /// The URL asked for without its query.
-    fn path(&self) -> &str {
-        self.current
-            .split_once('?')
-            .map_or(self.current, |(path, _)| path)
+        let raw_query = self.original.query();
+        let location = tack_with(to?, raw_query, drop, false);
+        let current = with_query(&asked, raw_query.unwrap_or_default());
+        (location != current).then_some(location)
     }
 }
 
@@ -114,10 +116,10 @@ pub(crate) async fn outcome(
         return Ok(Outcome::Page(Box::new(not_found(site, false))));
     }
     let preview = php_set(
-        &parse_str(asked.raw_query.unwrap_or_default().as_bytes()),
+        &parse_str(asked.original.query().unwrap_or_default().as_bytes()),
         "preview",
     );
-    let nonce = (preview, preview_nonce::asked(asked.raw_query));
+    let nonce = (preview, preview_nonce::asked(asked.original.query()));
     post = viewer::previewed(site, viewer, (post, seen), nonce).await;
     post.status = own;
     let pages = site.option("wp_attachment_pages_enabled");
@@ -125,7 +127,7 @@ pub(crate) async fn outcome(
     let pretty = site.permalinks().pretty();
     let redirected = attachment && seen == viewer::Seen::Shown;
     if let Some(location) = redirected
-        .then(|| asked.location(&facts, (pretty, pages)))
+        .then(|| asked.location(&facts, &site.origin(), (pretty, pages)))
         .flatten()
     {
         // `redirect_canonical()` drops the redirect of a file whose parent

@@ -2124,7 +2124,7 @@ async fn outcome(
     };
     let outcome = match found {
         Some(outcome) => outcome,
-        None => route(site, uri.path(), uri.query(), query, viewer).await?,
+        None => route(site, (uri, original), query, viewer).await?,
     };
     let asked = Asked {
         uri: (uri, original),
@@ -3135,13 +3135,15 @@ fn is_static(path: &str) -> bool {
     path.starts_with("/wp-content/") || path.starts_with("/wp-includes/")
 }
 
+/// What `uri` finds; `original` is the request as made, a pretty path where
+/// `uri` holds the query it stands for.
 async fn route(
     site: &Arc<Site>,
-    path: &str,
-    raw_query: Option<&str>,
+    (uri, original): (&Uri, &Uri),
     query: &HashMap<String, String>,
     viewer: Option<&Arc<viewer::Viewer>>,
 ) -> Result<Outcome, DbError> {
+    let (path, raw_query) = (uri.path(), uri.query());
     if reserved(path) {
         return Ok(Outcome::Page(Box::new(not_found(site, false))));
     }
@@ -3261,8 +3263,7 @@ async fn route(
         if let Some(post) = post.filter(|p| p.post_type == "attachment") {
             let asked = attachment_page::Asked {
                 query,
-                raw_query,
-                current: &current,
+                original,
                 key: "attachment_id",
             };
             return attachment_page::outcome(site, post, viewer, asked).await;
@@ -3293,8 +3294,7 @@ async fn route(
             Some(Slug::Attachment(post, key)) => {
                 let asked = attachment_page::Asked {
                     query,
-                    raw_query,
-                    current: &current,
+                    original,
                     key,
                 };
                 return attachment_page::outcome(site, *post, viewer, asked).await;
@@ -3962,11 +3962,11 @@ fn post_query(
     let mut posts = PostQuery {
         // _post_format_request() sets the post format's post types over any
         // other; `WP::parse_request()` keeps a publicly queryable one, which
-        // lists only its published posts; a search covers posts and pages.
+        // lists only its published posts; a search covers every type it can.
         post_types: match queryable_post_type(query) {
             _ if query.contains_key("post_format") => vec!["post".into()],
             Some(post_type) => vec![post_type.into()],
-            None if search.is_some() => vec!["post".into(), "page".into()],
+            None if search.is_some() => ["post", "page", "attachment"].map(String::from).to_vec(),
             None => vec!["post".into()],
         },
         // `sentence` makes the whole search one term.

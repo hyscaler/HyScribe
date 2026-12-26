@@ -17,6 +17,7 @@ use hyscribe_render::formatting::sanitize_text_field;
 use crate::query::date_query;
 use crate::{
     Asked, Outcome, Site, bad_p, begun, database_error, html, request_uri, route, viewable,
+    with_query,
 };
 
 /// Whether the path is `wp-trackback.php`'s, path info included.
@@ -38,7 +39,9 @@ pub(crate) async fn outcome(
     headers: &HeaderMap,
 ) -> Result<(Outcome, bool), DbError> {
     let (uri, query) = (asked.uri.0, asked.query);
-    let found = route(site, "/", uri.query(), query, None).await?;
+    let front = with_query("/", uri.query().unwrap_or_default());
+    let front = front.parse().unwrap_or_default();
+    let found = route(site, (&front, asked.uri.1), query, None).await?;
     let (found, closed) = match begun(site, found, asked, headers) {
         ControlFlow::Break(ended) => return Ok(ended),
         ControlFlow::Continue(begun) => begun,

@@ -5748,6 +5748,15 @@ async fn attachment_pages_match_php() {
     assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, known).await;
     assert_eq!(golden.lines().count(), 139);
     assert_attachment_links(hyscribe_testkit::saves::name()).await;
+    // `wp-trackback.php` sets `tb`, with which the attachment is not
+    // redirected to its link: the trackback is its own.
+    let options = "permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1";
+    let site = Arc::new(site_with_options(hyscribe_testkit::saves::name(), options).await);
+    let trackback = request(&site, "GET", "/wp-trackback.php?attachment_id=801").await;
+    assert_eq!(
+        (trackback.status, &trackback.body[..]),
+        (StatusCode::OK, "")
+    );
     // Without the table of its meta the file of an attachment is unread.
     let tables = [
         "options",

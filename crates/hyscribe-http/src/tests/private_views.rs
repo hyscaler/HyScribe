@@ -187,7 +187,7 @@ async fn private_views_match_php() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(golden.lines().count(), 577);
+    assert_eq!(golden.lines().count(), 613);
 }
 
 /// A cookie that does not verify leaves the request a visitor's, byte for
@@ -374,9 +374,10 @@ async fn the_editor_s_preloads_name_the_theme_served() {
 
 /// A `pagename` also finds an attachment at the path, as PHP's
 /// `get_page_by_path()` does: a published one answers with its page. A private
-/// one, or one under a draft or a private page, is not found.
+/// one, or one under a draft or a private page, only for who may see that
+/// post, as `WP_Query::get_posts()` checks `get_post_status()`.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pagename_finds_a_published_attachment_only() {
+async fn a_pagename_finds_an_attachment_the_user_may_see() {
     let _saves = SAVES.lock().await;
     let db = database().await;
     let dir = tempfile::tempdir().unwrap();
@@ -404,7 +405,10 @@ async fn a_pagename_finds_a_published_attachment_only() {
     let site = site(&db, dir.path(), "").await;
     let admin = logged_in(&site, "admin").await;
     let now = crate::now();
-    for cookie in ["", admin.as_str()] {
+    for (cookie, kept) in [
+        ("", StatusCode::NOT_FOUND),
+        (admin.as_str(), StatusCode::OK),
+    ] {
         let published = view(&site, "/?pagename=stray-file", cookie, now).await;
         assert_eq!(published.status, StatusCode::OK, "{cookie}");
         for path in [
@@ -412,8 +416,8 @@ async fn a_pagename_finds_a_published_attachment_only() {
             "draft-page/on-draft",
             "private-page/on-private",
         ] {
-            let hidden = view(&site, &format!("/?pagename={path}"), cookie, now).await;
-            assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{path} {cookie}");
+            let page = view(&site, &format!("/?pagename={path}"), cookie, now).await;
+            assert_eq!(page.status, kept, "{path} {cookie}");
         }
     }
 }

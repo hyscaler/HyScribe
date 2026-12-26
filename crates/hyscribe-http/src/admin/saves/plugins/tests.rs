@@ -3841,16 +3841,14 @@ async fn singular_reads_without_hooks(site: &Arc<crate::Site>) {
     assert_eq!(site.db.cache_stats().hits, hits + 1);
 
     // Without filters the failed lookup already answered get_post() for the redirect.
-    let raw = "p=99999&feed=rss2&error=404";
+    let uri: axum::http::Uri = "/?p=99999&feed=rss2&error=404".parse().unwrap();
     let vars = HashMap::from([
         ("p".into(), "99999".into()),
         ("feed".into(), "rss2".into()),
         ("error".into(), "404".into()),
     ]);
     let hits = site.db.cache_stats().hits;
-    let outcome = crate::route(site, "/", Some(raw), &vars, None)
-        .await
-        .unwrap();
+    let outcome = crate::route(site, (&uri, &uri), &vars, None).await.unwrap();
     assert!(matches!(outcome, crate::Outcome::Feed(page, _) if page.request.posts.is_empty()));
     assert_eq!(site.db.cache_stats().hits, hits);
 }
@@ -4452,9 +4450,10 @@ async fn a_post_that_cannot_be_read_fails_the_request_that_reaches_it() {
             .filter_map(|pair| pair.split_once('='))
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect();
+        let uri: axum::http::Uri = format!("/?{query}").parse().unwrap();
         break_post(&config, broken).await;
         per_request.db.flush();
-        let routed = crate::route(&per_request, "/", Some(query), &asked, None).await;
+        let routed = crate::route(&per_request, (&uri, &uri), &asked, None).await;
         mend_posts(&config).await;
         answers.push((query, routed.err().map(|err| err.to_string())));
     }

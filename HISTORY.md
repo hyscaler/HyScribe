@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-25: The Site Logo goes with a theme's last mod
+
+- Deleting the attachment behind a header or background image that is the last mod of a theme that supports a custom logo deletes the Site Logo option too, as PHP does
+
 ## 2026-12-25: Paged lists redirect as PHP's
 
 - `/index.php?paged=1`, `/?paged=2` and the like go to the list's own address on a site whose address names no port. With a port PHP's guard against a chain of redirects turns them down, and so does HyScribe

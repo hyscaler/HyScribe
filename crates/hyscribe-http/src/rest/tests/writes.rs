@@ -396,6 +396,9 @@ enum Also {
     Header(bool),
     /// The attachment's URL as the background image, with a color.
     Background,
+    /// The attachment's URL as this mod, the only one, with the Site Logo of
+    /// another file, in a theme with a custom logo or without.
+    Last(&'static str, bool),
 }
 
 impl Also {
@@ -438,6 +441,13 @@ impl Also {
                     r#"a:2:{{s:16:"background_image";s:{len}:"{url}";s:16:"background_color";s:6:"ffffff";}}"#
                 ),
             )],
+            Also::Last(name, _) => vec![
+                ("site_logo".into(), "9302".into()),
+                (
+                    mods,
+                    format!(r#"a:1:{{s:{}:"{name}";s:{len}:"{url}";}}"#, name.len()),
+                ),
+            ],
             _ => Vec::new(),
         }
     }
@@ -771,6 +781,33 @@ async fn media_writes_are_php_s() {
             Also::Background,
         ),
         (
+            "rest-media-delete-header-last",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Last("header_image", true),
+        ),
+        (
+            "rest-media-delete-background-last",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Last("background_image", true),
+        ),
+        (
+            "rest-media-delete-header-last-plain",
+            "DELETE",
+            force(id, "true"),
+            "",
+            Extras::Used,
+            false,
+            Also::Last("header_image", false),
+        ),
+        (
             "rest-media-delete-edit-root",
             "DELETE",
             force(id, "true"),
@@ -849,7 +886,7 @@ async fn media_writes_are_php_s() {
                 added.map_err(|err| format!("{err:?}"))?;
             }
             // PHP's constant gives the site the address its URLs are made from.
-            if matches!(also, Also::Header(_) | Also::Background) {
+            if matches!(also, Also::Header(_) | Also::Background | Also::Last(..)) {
                 let sql = "UPDATE wp_options SET option_value = 'http://127.0.0.1:8081' WHERE option_name = 'siteurl'";
                 let moved = sqlx::query(sql).execute(&mut *conn).await;
                 moved.map_err(|err| format!("{err:?}"))?;
@@ -877,8 +914,10 @@ async fn media_writes_are_php_s() {
         };
         let action = async |conn: &mut hyscribe_db::Connection, ()| {
             let ctx = crate::rest::writes::context(&site, &pending.plan, now());
-            let outcome = acted(conn, &pending.plan, &ctx).await;
-            match outcome {
+            let logo = matches!(also, Also::Last(_, true)).then_some("custom-logo");
+            let theme = hyscribe_testkit::hooks::theme(logo);
+            let write = acted(conn, &pending.plan, &ctx);
+            match hyscribe_model::hooks::within(Some(theme), write).await {
                 Outcome::Written(_) => {}
                 Outcome::Deleted(deleted, files) => {
                     assert_eq!(deleted, id, "{golden}");

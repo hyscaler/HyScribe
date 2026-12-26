@@ -4,6 +4,8 @@ Last updated: 2026-12-25
 
 ## Current phase
 
+**Closer to PHP (2026-12-25).** Paged lists asked for by `paged` redirect as PHP's do, a comment the database refuses is stripped and tried again, and a theme's last mod takes the Site Logo along.
+
 **Save callbacks in the admin and the REST API (2026-12-25).** The `wp_insert_post_data` callbacks of an extension run where the site saves a post, a page or an extension's post itself, as PHP runs them: Quick Edit, Bulk Edit, Quick Draft, the forms, the REST API and the Trash.
 
 **Bounds and secrets of extension hooks (2026-12-25).** Extensions nest at most 8 deep on a thread, which has the stack for it; `do_shortcode()` is bounded in size and charged to its call; a post's password and the login screens' keys reach no extension that was not granted them; an extension that fires a load, Ajax or comment check hook itself cannot answer the request through it.

@@ -499,7 +499,8 @@ fn plain_url(url: &[u8]) -> bool {
 /// What `_delete_attachment_theme_mod( $id )` does on `delete_attachment`
 /// for the active theme: the logo, the header image and the background
 /// image that are the attachment's go from the theme's mods, and the Site
-/// Logo option goes with the logo. The attachment's URL is
+/// Logo option goes with the logo, or with the last mod of a theme that
+/// supports a custom logo (`_delete_site_logo_on_remove_theme_mods()`). The attachment's URL is
 /// `wp_get_attachment_url()`'s, from its `file` and `guid`.
 async fn delete_attachment_theme_mod(
     write: &mut Write<'_>,
@@ -569,7 +570,8 @@ async fn delete_attachment_theme_mod(
     if mods.len() != before {
         crate::themes::write_theme_mods(write, (&stylesheet, &stylesheet), &mods).await?;
     }
-    if logo {
+    let last = mods.is_empty() && before != 0;
+    if logo || last && hyscribe_model::hooks::theme_supports("custom-logo") {
         delete_option(write, "site_logo").await?;
     }
     Ok(())

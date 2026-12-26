@@ -5,6 +5,8 @@
 //! lock taken over, the autosave of the heartbeat and the links of its
 //! attachments.
 
+use std::collections::HashMap;
+
 use hyscribe_admin::actions::{Asked, ajax_response, wp_ajax};
 use hyscribe_admin::classic::meta_row;
 use hyscribe_admin::posts::Answer;
@@ -300,6 +302,10 @@ fn plain_href(attributes: &[u8]) -> Option<(&[u8], u8, u64)> {
     while let Some(start) = find(attributes, b"href=", at) {
         at = start + 5;
         let quote = *attributes.get(at)?;
+        // An address without one is passed over before its end is looked for.
+        if !b"\"'".contains(&quote) {
+            continue;
+        }
         let value = attributes.get(at + 1..)?;
         let end = value.iter().position(|b| b"\"'".contains(b))?;
         let url = value.get(..end)?;
@@ -307,7 +313,7 @@ fn plain_href(attributes: &[u8]) -> Option<(&[u8], u8, u64)> {
         let id = id.map_or(0, |id| {
             leading_id(url.get(id + QUERY.len()..).unwrap_or_default())
         });
-        if b"\"'".contains(&quote) && value.get(end) == Some(&quote) && id != 0 {
+        if value.get(end) == Some(&quote) && id != 0 {
             let href = attributes.get(start..at + end + 2)?;
             return Some((href, quote, id));
         }
@@ -349,7 +355,9 @@ pub fn attachment_links(
         .find("://")
         .and_then(|at| home.get(at..))
         .unwrap_or(home);
-    let mut fixed = None;
+    let mut addresses = HashMap::new();
+    let mut fixed = HashMap::new();
+    let mut anchors = Vec::new();
     let mut at = 0;
     while let Some(start) = find(content, b"<a ", at) {
         at = start + 3;
@@ -362,18 +370,40 @@ pub fn attachment_links(
         let attributes = content.get(at..open).unwrap_or_default();
         let anchor = content.get(start..end + 4).unwrap_or_default();
         at = end + 4;
+        anchors.push((start, at));
+        if fixed.contains_key(anchor) {
+            continue;
+        }
         let Some((href, quote, id)) = plain_href(attributes) else {
             continue;
         };
         if rel_id(attributes) != id || find(href, home.as_bytes(), 0).is_none() {
             continue;
         }
-        let new = [b"href=", &[quote][..], &link(id), &[quote]].concat();
-        let new = str_replace(anchor, href, &new);
-        let from = fixed.unwrap_or_else(|| content.to_vec());
-        fixed = Some(str_replace(&from, anchor, &new));
+        let address = addresses.entry(id).or_insert_with(|| link(id));
+        let new = [b"href=", &[quote][..], address, &[quote]].concat();
+        fixed.insert(anchor, str_replace(anchor, href, &new));
     }
-    fixed
+    if fixed.is_empty() {
+        return None;
+    }
+    // One pass over the content, whose links may be as many as it holds.
+    let mut changed = Vec::with_capacity(content.len());
+    let mut done = 0;
+    for (start, end) in anchors {
+        let anchor = content.get(start..end).unwrap_or_default();
+        // A link left open ends with the whole link inside it.
+        let inner = anchor.windows(3).rposition(|part| part == b"<a ");
+        let mut starts = [start, start + inner.unwrap_or_default()].into_iter();
+        let found = starts.find_map(|from| Some((from, fixed.get(content.get(from..end)?)?)));
+        if let Some((from, new)) = found {
+            changed.extend_from_slice(content.get(done..from).unwrap_or_default());
+            changed.extend_from_slice(new);
+            done = end;
+        }
+    }
+    changed.extend_from_slice(content.get(done..).unwrap_or_default());
+    Some(changed)
 }
 
 /// Whether the user is the author of the draft `post` and no one else holds

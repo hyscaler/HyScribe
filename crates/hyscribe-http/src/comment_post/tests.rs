@@ -755,6 +755,34 @@ async fn saved_comments_are_mailed() {
     tx.rollback().await.unwrap();
 }
 
+/// A comment that cannot be saved, its browser's name no UTF-8, is
+/// `wp_handle_comment_submission()`'s `comment_save_error`, and no row.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_that_is_not_saved_is_an_error_page() {
+    let _writes = crate::admin::tests::COMMENT_ROWS.lock().await;
+    let site = crate::tests::oracle_site().await;
+    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut conn = connect().await;
+    let mut tx = conn.begin().await.unwrap();
+    let before = comment_count(&mut tx).await;
+    let body = "comment_post_ID=1&author=Ann&email=ann%40example.test&comment=Text.";
+    let (mut asked, form) = asked_of(body, "");
+    let agent = HeaderValue::from_bytes(b"Agent \xff").unwrap();
+    asked.headers.insert(header::USER_AGENT, agent);
+    let begin: Begin<'_> = Box::pin(writer.begin_on(&mut tx));
+    let at = (now(), Handle::current());
+    let response = tokio::task::block_in_place(|| answer(&site, &asked, &form, at, begin));
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+    let page = String::from_utf8(page.unwrap().to_vec()).unwrap();
+    let message = "<strong>Error:</strong> The comment could not be saved. \
+                   Please try again later.";
+    assert!(page.contains(message), "{page}");
+    assert_eq!(comment_count(&mut tx).await, before);
+    tx.rollback().await.unwrap();
+}
+
 /// A posted comment commits as an action of its own, so the next read of
 /// the post's comments shows it.
 #[tokio::test(flavor = "multi_thread")]

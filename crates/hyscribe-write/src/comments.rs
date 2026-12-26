@@ -11,6 +11,7 @@
 mod allow;
 mod filter;
 mod fired;
+mod text;
 
 pub use fired::wp_comment;
 
@@ -237,8 +238,9 @@ async fn pre_approved(
 /// IP address and user agent are in `comment`: `preprocess_comment` run
 /// before any of its checks, the parent kept only if it
 /// is approved or held, the approval decided, the fields filtered, the
-/// approval decided again unless it is trash or spam, then inserted. A
-/// duplicate or a flood is refused and writes nothing.
+/// approval decided again unless it is trash or spam, then inserted. A text
+/// the database would not take is stripped, filtered and allowed once more.
+/// A duplicate or a flood is refused and writes nothing.
 pub async fn new_comment(
     write: &mut Write<'_>,
     context: Context<'_>,
@@ -267,7 +269,7 @@ pub async fn new_comment(
     comment.date_gmt = Some(date_gmt);
     // An empty `comment_type` is `comment` from here on in PHP, which only
     // trackbacks and pingbacks tell apart; `insert()` names it.
-    let approved = allow::allow_comment(&mut steps, context, &comment, commenter).await;
+    let approved = allow::allow_comment(&mut steps, context, &comment, commenter, None).await;
     let approved = match approved {
         Ok(approved) => approved,
         Err(refused) => return steps.finish(Ok(Err(refused))),
@@ -288,6 +290,25 @@ pub async fn new_comment(
         }
     };
     comment.approved = Some(approved);
+    if !text::stored_whole(&comment) {
+        text::strip(&mut comment);
+        filter::Fields {
+            author: &mut comment.author,
+            email: &mut comment.author_email,
+            url: &mut comment.author_url,
+            content: &mut comment.content,
+        }
+        .filter(!commenter.unfiltered_html, context.home, balance);
+        let first = comment.approved.take();
+        let first = first.as_deref();
+        match allow::allow_comment(&mut steps, context, &comment, commenter, first).await {
+            Ok(approved) => comment.approved = Some(approved),
+            Err(refused) => return steps.finish(Ok(Err(refused))),
+        }
+        if !text::stored_whole(&comment) {
+            return steps.finish(Ok(Err(Refused::Unsaved)));
+        }
+    }
     let id = insert(&mut steps, context, &comment).await;
     if fired("comment_post") {
         let args = fired::comment_post(id, &comment);
@@ -305,7 +326,7 @@ pub async fn allow_and_insert_comment(
     commenter: Commenter,
 ) -> Result<Result<u64, Refused>, DbError> {
     let mut steps = Steps::new(write);
-    let approved = allow::allow_comment(&mut steps, context, &comment, commenter).await;
+    let approved = allow::allow_comment(&mut steps, context, &comment, commenter, None).await;
     let approved = match approved {
         Ok(approved) => approved,
         Err(refused) => return steps.finish(Ok(Err(refused))),

@@ -436,6 +436,26 @@ async fn a_parent_on_another_post_is_reset() {
     }
 }
 
+/// A reply `wp_new_comment()` cannot save, its browser's name no UTF-8, dies
+/// with 1 as `wp_ajax_replyto_comment()` does when it finds no comment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_that_is_not_saved_dies() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let site = oracle_site().await;
+    let reads = LoginReads::new(&site, Handle::current(), 0);
+    let admin = admin(&site, &reads);
+    let mut write = writer.begin().await.unwrap();
+    let post = fields("comment_post_ID=1&comment_ID=1&content=Reply");
+    let asked = Asked {
+        agent: b"Agent \xff",
+        ..asked("/hs-admin/admin-ajax", &[], &post)
+    };
+    let replied = super::super::comments::reply(&mut write, &asked, &admin).await;
+    assert!(matches!(replied, Err(Stop::Died(Ajax::Text(one))) if one == "1"));
+    assert_eq!(write.post_comment_ids(1).await.unwrap(), [1]);
+}
+
 /// A reply that approves its held parent writes PHP's rows, each statement
 /// failing in turn first.
 #[tokio::test(flavor = "multi_thread")]

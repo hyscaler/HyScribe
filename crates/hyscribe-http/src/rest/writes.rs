@@ -19,8 +19,8 @@ use hyscribe_rest::{
 };
 use hyscribe_write::Error;
 use hyscribe_write::comments::{
-    CommentEdit, Commenter, NewComment, Refused, allow_and_insert_comment, delete_comment,
-    insert_note, restore_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
+    CommentEdit, Commenter, NewComment, allow_and_insert_comment, delete_comment, insert_note,
+    restore_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
     update_comment,
 };
 use hyscribe_write::options::{
@@ -468,8 +468,7 @@ async fn comment_saved(
         } else {
             match allow_and_insert_comment(write, context, comment, commenter).await? {
                 Ok(id) => id,
-                Err(Refused::Duplicate) => return Ok(Outcome::Refused("comment_duplicate")),
-                Err(Refused::Flood) => return Ok(Outcome::Refused("comment_flood")),
+                Err(refused) => return Ok(Outcome::Refused(refused.code())),
             }
         }
     } else {

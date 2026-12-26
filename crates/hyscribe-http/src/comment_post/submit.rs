@@ -219,6 +219,10 @@ pub(crate) fn refusal(refused: Refused) -> (u16, &'static str) {
             "Duplicate comment detected; it looks as though you&#8217;ve already said that!",
         ),
         Refused::Flood => (429, "You are posting comments too quickly. Slow down."),
+        Refused::Unsaved => (
+            500,
+            "<strong>Error:</strong> The comment could not be saved. Please try again later.",
+        ),
     }
 }
 

@@ -2262,7 +2262,8 @@ fn insert_comment(state: &State, data: &str) -> Result<u64, SdkError> {
 }
 
 /// `wp_new_comment( $commentdata, true )`: the comment's ID, or the code of
-/// PHP's `WP_Error` (`comment_duplicate`, `comment_flood`).
+/// PHP's `WP_Error` (`comment_duplicate`, `comment_flood`), or
+/// `comment_save_error` for its false.
 fn new_comment(state: &State, data: &str) -> Result<Result<u64, String>, SdkError> {
     let (site, data) = comment_data(state, data, true)?;
     wrote(state);

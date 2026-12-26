@@ -715,8 +715,6 @@ fn comment_data_is_taken_as_php_takes_it() {
     let status = data(r#"{"comment_approved":"spam"}"#);
     assert_eq!(comment_of(&status).approved.as_deref(), Some("spam"));
     assert_eq!(comment_of(&data("{}")).approved, None);
-    assert_eq!(refusal_code(Refused::Duplicate), "comment_duplicate");
-    assert_eq!(refusal_code(Refused::Flood), "comment_flood");
 }
 
 /// What a term write answers: PHP's `WP_Error` codes, or a failure for

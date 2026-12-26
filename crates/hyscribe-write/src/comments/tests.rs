@@ -1371,3 +1371,130 @@ async fn preprocess_comment_never_changes_the_stored_address() {
         assert_eq!(seen[0].get_str("comment_author_IP"), Some(&ip));
     }
 }
+
+/// `status:hex( content ):hex( author )` of what a comment hook was handed.
+fn told(status: &hyscribe_phpser::Value, data: &hyscribe_phpser::Value) -> String {
+    use hyscribe_phpser::{Value, bin2hex, stripslashes};
+    let text = |name: &str| {
+        let text = data.get_str(name).map(Value::to_php_string);
+        bin2hex(&stripslashes(&text.unwrap_or_default()))
+    };
+    let status = status.to_php_string();
+    let status = String::from_utf8_lossy(&status);
+    format!(
+        "{status}:{}:{}",
+        text("comment_content"),
+        text("comment_author")
+    )
+}
+
+/// Answers `pre_comment_approved` with a status, or what it was given, and
+/// keeps what it and `comment_post` were told.
+struct Telling(
+    Option<hyscribe_phpser::Value>,
+    std::sync::Mutex<[Vec<String>; 2]>,
+);
+
+impl hyscribe_model::hooks::Dispatch for Telling {
+    fn attached(&self, hook: &str) -> bool {
+        ["pre_comment_approved", "comment_post"].contains(&hook)
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        args: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        self.1.lock().unwrap()[0].push(told(&value, &args[0]));
+        self.0.clone().unwrap_or(value)
+    }
+
+    fn action(&self, _: &str, args: &[hyscribe_phpser::Value]) {
+        self.1.lock().unwrap()[1].push(told(&args[1], &args[2]));
+    }
+}
+
+/// A comment the database refuses, for invalid UTF-8 or a text longer than
+/// its column, is stripped, filtered and allowed once more, and what the
+/// hooks are told and the row stored are PHP's
+/// (`reference/pre-comment-approved/invalid.php`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_the_database_refuses_is_stripped_as_php_strips_it() {
+    use hyscribe_phpser::{Value, bin2hex};
+    let golden = include_str!("../../tests/golden/pre-comment-approved-invalid.tsv");
+    let mut checked = 0;
+    for line in golden.lines() {
+        let row: Vec<&str> = line.split('\t').collect();
+        let [case, fields, answer, outcome, stored, calls, said] = row[..] else {
+            panic!("{line}");
+        };
+        let fields = hyscribe_phpser::json_decode(fields.as_bytes()).unwrap();
+        let field = |name: &str, default: &str| match fields.get_str(name) {
+            Some(Value::String(hex)) => hyscribe_testkit::unhex(&String::from_utf8_lossy(hex)),
+            _ => default.into(),
+        };
+        let comment = NewComment {
+            author: field("comment_author", "Ann"),
+            author_email: field("comment_author_email", "ann@example.test"),
+            author_url: field("comment_author_url", ""),
+            content: field("comment_content", "A plain comment."),
+            author_ip: b"192.0.2.7".to_vec(),
+            agent: field("comment_agent", "Oracle"),
+            ..submitted()
+        };
+        let seen = std::sync::Arc::new(Telling(
+            match answer {
+                "none" => None,
+                "0" => Some(Value::Int(0)),
+                answer => Some(Value::String(answer.into())),
+            },
+            Default::default(),
+        ));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+        rolled_back(async |write| {
+            if case == "content-duplicate" {
+                let said = NewComment {
+                    author: b"Ann".to_vec(),
+                    author_email: b"ann@example.test".to_vec(),
+                    content: b"Said already".to_vec(),
+                    date: Some("2026-10-27 08:00:00".into()),
+                    date_gmt: Some("2026-10-27 08:00:00".into()),
+                    ..submitted()
+                };
+                insert(write, said).await;
+            }
+            if case == "content-disallowed" {
+                let words = write.update_option("disallowed_keys", b"badword").await;
+                words.unwrap();
+            }
+            let made = hyscribe_model::hooks::within(Some(dispatch), async {
+                submit(write, comment, Commenter::default()).await
+            })
+            .await;
+            let (ended, row) = match made {
+                Ok(id) => {
+                    let kept = write.comment(id).await.unwrap().unwrap();
+                    let row = [
+                        &kept.author[..],
+                        &kept.author_email,
+                        &kept.author_url,
+                        &kept.content,
+                        &kept.agent,
+                        kept.approved.as_bytes(),
+                    ];
+                    ("id".to_string(), row.map(bin2hex).join("|"))
+                }
+                Err(Refused::Unsaved) => ("false".into(), String::new()),
+                Err(refused) => (format!("error:{}", refused.code()), String::new()),
+            };
+            assert_eq!((&*ended, &*row), (outcome, stored), "{case} {answer}");
+        })
+        .await;
+        let seen = seen.1.lock().unwrap();
+        assert_eq!(seen[0].join(","), calls, "{case} {answer}");
+        assert_eq!(seen[1].join(","), said, "{case} {answer}");
+        checked += 1;
+    }
+    assert_eq!(checked, 60);
+}

@@ -332,16 +332,36 @@ fn a_page_template_that_refuses_answers_its_reason() -> Result<(), Fault> {
 /// the theme has none, a name that is not a file, and a theme not there.
 #[test]
 fn the_theme_s_parts_are_served_with_their_limits() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
-    let request = loaded.request(&TestSite::new());
+    let loaded = load_with(Grants {
+        comment_display: false,
+        ..grants()
+    })?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
     let answered = round(&request, "ext_part");
     let ok = "Ok([])".to_string();
     let bytes = r#"Err(SdkError::Failed("a file name"))"#;
     let no_theme = r#"Err(SdkError::Failed("Refused(\"no theme\")"))"#;
     let fail = format!("Err(SdkError::Failed(\"{FAIL}\"))");
     let long = r#"Err(SdkError::Invalid("a part's name is at most 255 bytes"))"#;
+    let display =
+        r#"Err(SdkError::Denied("a page's comments need [comments] display in the manifest"))"#;
     let steps = [ok.as_str(), bytes, no_theme, fail.as_str(), no_theme, long];
-    assert_eq!(answered, steps.join(" "));
+    let sidebar = [ok.as_str(), fail.as_str(), long, display];
+    let steps = [&steps[..], &sidebar].concat().join(" ");
+    let rest = answered.strip_prefix(&steps);
+    assert!(
+        rest.is_some_and(|rest| rest.contains("have_posts")),
+        "{answered}"
+    );
+    // With the permission the site is asked.
+    let loaded = load(&["ext"], Limits::default())?;
+    let answered = round(&loaded.request(&site), "ext_part");
+    assert!(
+        !answered.contains("a page's comments need [comments] display in the manifest"),
+        "{answered}"
+    );
+    assert!(answered.contains("comment_form"), "{answered}");
     Ok(())
 }
 

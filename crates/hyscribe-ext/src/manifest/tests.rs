@@ -999,6 +999,24 @@ fn remote_asset_hosts_need_sdk_0_10() {
     assert!(!refused(&unknown).is_empty());
 }
 
+/// `[comments] display` (SDK 0.10) lets its templates print a page's
+/// comments; an earlier SDK refuses it.
+#[test]
+fn comments_display_needs_sdk_0_10() {
+    let at = |sdk: &str, on: &str| {
+        let manifest = plugin(&format!("[comments]\ndisplay = {on}\n"));
+        manifest.replace("sdk = \"0.1\"", &format!("sdk = \"{sdk}\""))
+    };
+    let shows = |manifest: &str| {
+        let manifest = Manifest::parse(manifest.as_bytes()).unwrap();
+        manifest.grants.comment_display
+    };
+    assert!(shows(&at("0.10", "true")));
+    assert!(!shows(&at("0.9", "false")));
+    let early = refused(&at("0.9", "true"));
+    assert_eq!(early, "[comments] display needs SDK 0.10 or later");
+}
+
 /// `[comments] client` (SDK 0.10) asks for the commenter's IP address in the
 /// comment filters; an earlier SDK refuses it, and `pre_comment_approved`
 /// is a sensitive hook, named under `[hooks] sensitive` only.

@@ -103,6 +103,7 @@ const LISTS: &[(&str, List)] = &[
 const FLAGS: &[(&str, Flag)] = &[
     ("capabilities.mail", |g| &mut g.mail),
     ("comments.client", |g| &mut g.comment_client),
+    ("comments.display", |g| &mut g.comment_display),
     ("comments.status", |g| &mut g.comment_status),
     ("uploads.sideload", |g| &mut g.upload_sideload),
     ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
@@ -223,6 +224,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("capabilities.images", "Images"),
     ("comments.types", "Comment types it inserts"),
     ("comments.client", "Reads of comments"),
+    ("comments.display", "Comments it shows"),
     ("comments.status", "Comment statuses it changes"),
     ("uploads.sideload", "Files it writes from bytes"),
     ("uploads.files", "Files it places in the uploads folder"),
@@ -299,6 +301,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "hooks.background" => crate::grants::BACKGROUND_WORDS.into(),
         "request.client" => "the client's address, user agent and referer".into(),
         "comments.client" => crate::grants::COMMENT_CLIENT.into(),
+        "comments.display" => crate::grants::COMMENT_DISPLAY.into(),
         "comments.status" => crate::grants::COMMENT_STATUS.into(),
         "uploads.sideload" => crate::grants::SIDELOAD.into(),
         "init.reads" => "its own transients and tables, as it loads".into(),
@@ -312,7 +315,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.login_write" => crate::grants::LOGIN_WRITE.into(),
         "templates.pages" => format!("the page the option {name} holds, once you approve it"),
         "templates.theme_part" => {
-            "the theme's header.php and footer.php, so its page carries the theme's chrome".into()
+            "the theme's header.php, footer.php and sidebar.php, so its page carries the theme's chrome".into()
         }
         "users.create" => format!("creates accounts with the role {name}"),
         "users.own" => format!("{name} of the current user"),
@@ -409,8 +412,8 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
         "uploads.handle" => name == "visitors",
         "uploads.write" => name == "js",
-        "capabilities.mail" | "request.client" | "comments.client" | "comments.status"
-        | "uploads.sideload" | "users.logins" | "database.personal" => true,
+        "capabilities.mail" | "request.client" | "comments.client" | "comments.display"
+        | "comments.status" | "uploads.sideload" | "users.logins" | "database.personal" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
         "rest.api_keys" | "capabilities.other_posts" => true,
@@ -657,6 +660,7 @@ fn every_field(grants: Grants, tables: Tables) {
         serve_folders: _,
         comment_types: _,
         comment_client: _,
+        comment_display: _,
         comment_status: _,
         upload_sideload: _,
         upload_write: _,

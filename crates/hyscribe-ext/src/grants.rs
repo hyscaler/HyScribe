@@ -204,6 +204,9 @@ pub struct Grants {
     /// only under this grant, as the request's own client grant is (SDK
     /// 0.10, ADR 0034).
     pub comment_client: bool,
+    /// `[comments] display`: the comments and the comment form of the post
+    /// a page shows, which its templates print (SDK 0.10).
+    pub comment_display: bool,
     /// `[comments] status`: the status of a comment the acting user may
     /// moderate, `comments.set-status` (SDK 0.10, ADR 0034).
     pub comment_status: bool,
@@ -333,6 +336,9 @@ pub(crate) const DYNAMIC_HOSTS: &str =
 
 /// What the grant of `[comments] client` says in words.
 pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new comment's data for preprocess_comment and pre_comment_approved";
+
+/// What the grant of `[comments] display` says in words.
+pub(crate) const COMMENT_DISPLAY: &str = "prints a page's comments and its comment form, which holds the reader's own name, email address and website";
 
 /// The types of file `uploads.put-file` writes, each an item of its own:
 /// the extension of the name, never markup, a vector picture or code the
@@ -1416,7 +1422,7 @@ impl Grants {
         let queries = self.user_queries.then_some(queries);
         let login_write = self.login_write.then(|| LOGIN_WRITE.to_string());
         let theme_part = self.theme_part.then(|| {
-            "the theme's header.php and footer.php, so its page carries the theme's chrome"
+            "the theme's header.php, footer.php and sidebar.php, so its page carries the theme's chrome"
                 .to_string()
         });
         let salt_hmac = self.salt_hmac.then(|| SALT_HMAC.to_string());
@@ -1572,6 +1578,13 @@ impl Grants {
                 "Reads of comments",
                 self.comment_client
                     .then(|| COMMENT_CLIENT.to_string())
+                    .into_iter()
+                    .collect(),
+            ),
+            (
+                "Comments it shows",
+                self.comment_display
+                    .then(|| COMMENT_DISPLAY.to_string())
                     .into_iter()
                     .collect(),
             ),
@@ -2728,6 +2741,13 @@ impl Grants {
     pub(crate) fn comment_type(&self, kind: &str) -> Result<(), String> {
         allow(self.comment_types.contains(kind), || {
             format!("comment type {kind} is not in the manifest's [comments] types")
+        })
+    }
+
+    /// The comments and the comment form of a page: `[comments] display`.
+    pub(crate) fn comment_display(&self) -> Result<(), String> {
+        allow(self.comment_display, || {
+            "a page's comments need [comments] display in the manifest".into()
         })
     }
 

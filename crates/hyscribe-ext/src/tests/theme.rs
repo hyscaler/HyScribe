@@ -134,7 +134,7 @@ fn a_theme_calls_its_world_in_a_request() -> Result<(), Fault> {
         "NavMenus([(\"menu-1\", \"Header\"), (\"menu-2\", \"Footer\")])",
         "ImageSize(\"wide\", 1200, 0, Bool(true))",
         "ThumbnailSize(800, 600, Bool(true))",
-        "EditorStyle([\"editor.css\"])",
+        "EditorStyle([\"editor.css\", \"./more.css\"])",
         "ContentWidth(800)",
         "Customize(Section, \"links\", Array([]), [(\"active_callback\", 1)])",
         "Uncustomize(Panel, \"y\")",

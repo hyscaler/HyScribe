@@ -1941,6 +1941,7 @@ async fn page(
         Outcome::Feed(mut page, feed) => {
             (page.request.postpass, page.request.referer) =
                 login::postpass_request(&site, &headers);
+            page.request.agent = front::agent(&headers);
             let page = requested(*page, &original, &uri);
             feed::respond(site.clone(), page, feed, viewer.clone()).await
         }
@@ -1965,6 +1966,7 @@ async fn page(
             page.request.commenter = comment_post::commenter(&site, &headers);
             (page.request.postpass, page.request.referer) =
                 login::postpass_request(&site, &headers);
+            page.request.agent = front::agent(&headers);
             let mut rendered =
                 render(&site, requested(*page, &original, &uri), viewer.clone()).await;
             if previewed {
@@ -2778,6 +2780,93 @@ fn frontpage_template(candidates: Vec<String>, has: impl Fn(&[String]) -> bool) 
     candidates
 }
 
+/// The most names one `{$type}_template_hierarchy` answer is read for.
+const MOST_TEMPLATES: usize = 64;
+
+/// The template type `get_query_template()` names for candidate `name` of
+/// `request`: a single post's first names are its own template's, whatever
+/// they are called.
+fn template_type(request: &Request, name: &str) -> &'static str {
+    match name {
+        "front-page" => return "frontpage",
+        "privacy-policy" => return "privacypolicy",
+        "index" => return "index",
+        _ => {}
+    }
+    if request.singular {
+        let page = request.posts.first().is_some_and(|p| p.post_type == "page");
+        return match name {
+            "singular" => "singular",
+            _ if page => "page",
+            _ if request.attachment && !name.starts_with("single") => "attachment",
+            _ => "single",
+        };
+    }
+    let types = [
+        "404", "search", "home", "category", "tag", "taxonomy", "author", "date",
+    ];
+    let named = types.into_iter().find(|kind| name.starts_with(kind));
+    named.unwrap_or("archive")
+}
+
+/// `get_query_template()`'s `{$type}_template_hierarchy` filters over
+/// `candidates`, each type's names in turn as template files, until one the
+/// theme `has`, as the template loader asks them. A `block` theme's names
+/// may lack their `.php`.
+fn template_hierarchy(
+    request: &Request,
+    candidates: Vec<String>,
+    block: bool,
+    has: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    use hyscribe_phpser::{Key, Value};
+    let hook = |kind: &str| format!("{kind}_template_hierarchy");
+    let filtered = |kind: &str| hyscribe_model::hooks::has_filter(&hook(kind));
+    let types = candidates.iter().map(|name| template_type(request, name));
+    if !types.into_iter().any(filtered) {
+        return candidates;
+    }
+    let mut kept = Vec::new();
+    let mut rest = candidates.as_slice();
+    while let Some(first) = rest.first() {
+        let kind = template_type(request, first);
+        let same = |name: &&String| template_type(request, name) == kind;
+        let (names, after) = rest.split_at(rest.iter().take_while(same).count());
+        rest = after;
+        let mut names = names.to_vec();
+        if filtered(kind) {
+            // `get_home_template()` names the index template too.
+            names.extend((kind == "home").then(|| "index".to_string()));
+            let files = names.iter().enumerate().map(|(at, name)| {
+                let file = format!("{name}.php").into_bytes();
+                (Key::Int(at as i64), Value::String(file))
+            });
+            let files = Value::Array(files.collect());
+            let answer =
+                hyscribe_model::hooks::apply_filters_taking_any(&hook(kind), files, Vec::new);
+            let named = match answer {
+                Value::Array(named) => named.into_iter().map(|(_, name)| name).collect(),
+                name => vec![name],
+            };
+            let slug = |name: Value| {
+                let name = lossy(&name.to_php_string());
+                let slug = name.strip_suffix(".php").map(String::from);
+                slug.or_else(|| block.then(|| name.trim_end_matches(".html").to_string()))
+            };
+            let slugs = named.into_iter().take(MOST_TEMPLATES).filter_map(slug);
+            names = slugs.filter(|slug| !slug.is_empty()).collect();
+        }
+        let found = has(&names);
+        kept.extend(names);
+        // `frontpage_template` may still turn the front page's down.
+        if found && kind != "frontpage" {
+            break;
+        }
+    }
+    kept.extend_from_slice(rest);
+    kept
+}
+
 /// The document: the first template in `candidates` the theme has,
 /// rendered for `request` with the database read on this thread, and the
 /// head its blocks enqueued styles for; or for an embed, the embed page.
@@ -2815,14 +2904,16 @@ fn render_page(
         // A classic theme's page, as the template loader includes it; a
         // theme has `index.php`, the last of every request's candidates.
         let candidates = with_page_template(&reads, request, candidates);
-        let front = |candidates: &[String]| hyscribe_ext::locate(candidates, files).is_some();
-        let candidates = frontpage_template(candidates, front);
-        let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         let global = classic_global_styles(site, &reads, running);
         running.theme.view_as(viewer);
+        // Begun first, as the filters' callbacks ask the conditional tags.
         running
             .theme
             .begin((site, request), files, (title, Some(global)));
+        let has = |candidates: &[String]| hyscribe_ext::locate(candidates, files).is_some();
+        let candidates = template_hierarchy(request, candidates, false, has);
+        let candidates = frontpage_template(candidates, has);
+        let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         // `template_include`: an extension's own template for a request of
         // its own post type or taxonomy, or of the page the administrator
         // approved for one of its options, read as the request stands.
@@ -2840,20 +2931,20 @@ fn render_page(
         lossy(&running.theme.end(printed)?)
     } else {
         let candidates = with_page_template(&reads, request, candidates);
-        let front =
-            |candidates: &[String]| block_template(&site.theme, &reads, candidates).is_some();
-        let candidates = frontpage_template(candidates, front);
-        // Every block theme has an index template.
-        let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
-        if toolbar.is_some() {
-            reads.show_toolbar();
-        }
         // The extensions' `context` calls answer over the page (SDK 0.6).
         let theme = running.map(|running| &running.theme);
         let _ended = theme.map(|theme| theme.ended());
         if let Some(theme) = theme {
             theme.print_as(viewer.clone());
             theme.begin_blocks((site, request));
+        }
+        let has = |candidates: &[String]| block_template(&site.theme, &reads, candidates).is_some();
+        let candidates = template_hierarchy(request, candidates, true, has);
+        let candidates = frontpage_template(candidates, has);
+        // Every block theme has an index template.
+        let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
+        if toolbar.is_some() {
+            reads.show_toolbar();
         }
         let (html, assets) = render_template(&site.theme, &reads, request, &template);
         if let Some(theme) = theme {

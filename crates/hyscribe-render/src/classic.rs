@@ -273,6 +273,8 @@ impl Classic {
             },
             // The front end, in English.
             "is_rtl" => false,
+            "wp_is_json_request" if args.is_empty() => request.agent.json,
+            "$is_IE" if args.is_empty() => request.agent.ie,
             // The Customizer is not served: nothing is a preview of it.
             "is_customize_preview" => false,
             "has_nav_menu" => match args {

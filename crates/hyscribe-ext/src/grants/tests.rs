@@ -79,6 +79,7 @@ fn grants() -> Grants {
         serve_folders: set(&["wpcf7_downloads"]),
         comment_types: set(&[]),
         comment_client: true,
+        comment_display: true,
         comment_status: true,
         upload_sideload: true,
         upload_write: set(&["css"]),
@@ -986,6 +987,7 @@ fn lists_what_it_asks_for() {
             "Images",
             "Comment statuses it changes",
             "Reads of comments",
+            "Comments it shows",
             "Folders whose files it sends",
             "Files it writes from bytes",
             "Public files it writes",
@@ -1128,7 +1130,9 @@ fn lists_what_it_asks_for() {
     );
     assert_eq!(
         named(&listed, "Page templates with the theme's header and footer"),
-        ["the theme's header.php and footer.php, so its page carries the theme's chrome"]
+        [
+            "the theme's header.php, footer.php and sidebar.php, so its page carries the theme's chrome"
+        ]
     );
     assert_eq!(
         named(&listed, "Block templates it adds"),

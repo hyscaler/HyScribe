@@ -6595,6 +6595,137 @@ fn a_pretty_link_drops_the_argument_that_asked_by_id() {
     }
 }
 
+/// `{$type}_template_hierarchy` is handed each type's names as files, in the
+/// template loader's order until one is found; an answer takes their place.
+#[test]
+fn each_type_s_template_hierarchy_is_filtered_until_one_is_found() {
+    use hyscribe_model::Post;
+    use hyscribe_render::site::Request;
+    let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let files = |list: &[&str]| {
+        let files = list.iter().enumerate();
+        let files = files.map(|(at, f)| (Key::Int(at as i64), Value::String(f.as_bytes().into())));
+        Value::Array(files.collect())
+    };
+    let post = |post_type: &str| Request {
+        singular: true,
+        attachment: post_type == "attachment",
+        posts: vec![Post {
+            post_type: post_type.into(),
+            ..Post::default()
+        }],
+        ..Request::default()
+    };
+    let list = Request::default();
+    let run = |request: &Request, given: &[&str], answers: &[(&str, Value)], has: &str| {
+        let has = |names: &[String]| names.iter().any(|name| name == has);
+        let (kept, fired) = hyscribe_testkit::hooks::recorded(answers, || {
+            super::template_hierarchy(request, names(given), true, has)
+        });
+        let fired: Vec<(String, Value)> = fired.into_iter().map(|(h, v, _)| (h, v)).collect();
+        (kept, fired)
+    };
+    let search = "search_template_hierarchy";
+    let shop = files(&["product-search-results", "search.php", "x.html", ""]);
+    let (kept, fired) = run(
+        &list,
+        &["search", "index"],
+        &[(search, shop)],
+        "product-search-results",
+    );
+    let ours = names(&["product-search-results", "search", "x", "index"]);
+    assert_eq!(kept, ours);
+    assert_eq!(fired, [(search.to_string(), files(&["search.php"]))]);
+    // None is found but the last: every type is asked, home's with index.
+    let asked = |request: &Request, given: &[&str]| -> Vec<(String, Value)> {
+        run(request, given, &[], "index").1
+    };
+    let hook = |kind: &str, list: &[&str]| (format!("{kind}_template_hierarchy"), files(list));
+    assert_eq!(
+        asked(&list, &["front-page", "home", "index"]),
+        [
+            hook("frontpage", &["front-page.php"]),
+            hook("home", &["home.php", "index.php"]),
+        ]
+    );
+    for (first, kind) in [
+        ("404", "404"),
+        ("category-a", "category"),
+        ("tag-a", "tag"),
+        ("taxonomy-a-b", "taxonomy"),
+        ("author-a", "author"),
+        ("date", "date"),
+        ("archive-book", "archive"),
+    ] {
+        let first_file = format!("{first}.php");
+        assert_eq!(
+            asked(&list, &[first, "index"]),
+            [hook(kind, &[&first_file]), hook("index", &["index.php"])]
+        );
+    }
+    assert_eq!(
+        asked(
+            &post("page"),
+            &[
+                "front-page",
+                "privacy-policy",
+                "archive-x",
+                "page",
+                "singular",
+                "index"
+            ]
+        ),
+        [
+            hook("frontpage", &["front-page.php"]),
+            hook("privacypolicy", &["privacy-policy.php"]),
+            hook("page", &["archive-x.php", "page.php"]),
+            hook("singular", &["singular.php"]),
+            hook("index", &["index.php"]),
+        ]
+    );
+    assert_eq!(
+        asked(
+            &post("attachment"),
+            &[
+                "image",
+                "attachment",
+                "single-attachment",
+                "single",
+                "index"
+            ]
+        ),
+        [
+            hook("attachment", &["image.php", "attachment.php"]),
+            hook("single", &["single-attachment.php", "single.php"]),
+            hook("index", &["index.php"]),
+        ]
+    );
+    // The front page's is found, and `frontpage_template` may yet refuse it.
+    let (_, fired) = run(&list, &["front-page", "home", "index"], &[], "front-page");
+    assert_eq!(fired.len(), 2);
+    // One name, or none, as `locate_template()` takes them.
+    let one = Value::String(b"page-x.php".to_vec());
+    let (kept, _) = run(
+        &post("page"),
+        &["page"],
+        &[("page_template_hierarchy", one)],
+        "",
+    );
+    assert_eq!(kept, names(&["page-x"]));
+    let many = files(&["a.php"; 70]);
+    let many = [("page_template_hierarchy", many)];
+    let (kept, _) = run(&post("page"), &["page", "index"], &many, "");
+    assert_eq!(kept.len(), 65);
+    // A classic theme's are file names; nothing attached changes nothing.
+    let (kept, _) =
+        hyscribe_testkit::hooks::recorded(&[(search, files(&["results", "search.php"]))], || {
+            super::template_hierarchy(&list, names(&["search", "index"]), false, |_| true)
+        });
+    assert_eq!(kept, names(&["search", "index"]));
+    let as_is = super::template_hierarchy(&list, names(&["search", "index"]), true, |_| false);
+    assert_eq!(as_is, names(&["search", "index"]));
+}
+
 /// `frontpage_template` is handed the front page file the theme has, the
 /// type and the hierarchy; an empty answer drops `front-page` from the
 /// candidates, any other keeps it, and without it nothing is asked.

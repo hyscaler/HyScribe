@@ -282,6 +282,7 @@ fn marked() -> Grants {
         serve_folders: one(),
         comment_types: one(),
         comment_client: true,
+        comment_display: true,
         comment_status: true,
         upload_sideload: true,
         upload_write: one(),
@@ -741,6 +742,10 @@ fn every_item_is_described() {
     assert_eq!(
         said("comments.client"),
         ("Reads of comments", crate::grants::COMMENT_CLIENT.into())
+    );
+    assert_eq!(
+        said("comments.display"),
+        ("Comments it shows", crate::grants::COMMENT_DISPLAY.into())
     );
     assert_eq!(
         said("comments.status"),

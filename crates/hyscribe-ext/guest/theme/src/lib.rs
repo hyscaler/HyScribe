@@ -92,7 +92,7 @@ fn calls(_: Vec<Value>) -> Answer {
         &theme::add_image_size("wide", 1200, 0, &bad),
         &theme::set_post_thumbnail_size(800, 600, &crop),
         &theme::set_post_thumbnail_size(800, 600, &bad),
-        &theme::add_editor_style(&["editor.css"]),
+        &theme::add_editor_style(&["editor.css", "./more.css"]),
         &theme::add_editor_style(&["../x.css"]),
         &theme::set_content_width(800),
         &theme::register_block_style("core/button", "{\"name\":\"outline\"}"),
@@ -317,7 +317,9 @@ fn after(args: Vec<Value>) -> Answer {
 fn check(args: Vec<Value>) -> Answer {
     let value = args.get(1).and_then(Value::text);
     let bad = value == Some("bad");
-    Ok(Value::Json(if bad { r#"["Too bad."]"# } else { "[]" }.into()))
+    Ok(Value::Json(
+        if bad { r#"["Too bad."]"# } else { "[]" }.into(),
+    ))
 }
 
 /// A validate filter at priority 20: `worse` adds its own message to those
@@ -339,12 +341,18 @@ fn broken(_: Vec<Value>) -> Answer {
 /// `wp_head`, an action that prints what its callback answers.
 fn meta(_: Vec<Value>) -> Answer {
     let mut printed = String::from("<meta name=\"theme\">\n");
-    if let Some(Value::Text(text)) = theme::get_mod("hyscribe_text", None).map_err(|e| format!("{e:?}"))? {
-        printed.push_str(&format!("<meta name=\"hyscribe-text\" content=\"{text}\">\n"));
+    if let Some(Value::Text(text)) =
+        theme::get_mod("hyscribe_text", None).map_err(|e| format!("{e:?}"))?
+    {
+        printed.push_str(&format!(
+            "<meta name=\"hyscribe-text\" content=\"{text}\">\n"
+        ));
     }
     for (name, tag) in [("hyscribe_gated", "gated"), ("hyscribe_denied", "denied")] {
         if let Some(Value::Text(text)) = theme::get_mod(name, None).map_err(|e| format!("{e:?}"))? {
-            printed.push_str(&format!("<meta name=\"hyscribe-{tag}\" content=\"{text}\">\n"));
+            printed.push_str(&format!(
+                "<meta name=\"hyscribe-{tag}\" content=\"{text}\">\n"
+            ));
         }
     }
     if let Some(Value::Text(text)) = options::get("ext_note").map_err(|e| format!("{e:?}"))? {
@@ -486,7 +494,8 @@ impl Theme for TestTheme {
                 // the first, as `reference/customize-preview/menus.php` prints them.
                 if options::get("ext_note").map_err(why)? == Some(Value::Text("menus".into())) {
                     for location in ["primary", "footer", ""] {
-                        let args = format!(r#"{{"theme_location":"{location}","fallback_cb":false}}"#);
+                        let args =
+                            format!(r#"{{"theme_location":"{location}","fallback_cb":false}}"#);
                         page.extend_from_slice(b"<!--menu-->");
                         page.extend(
                             template::print("wp_nav_menu", &[Value::Json(args)]).map_err(why)?,

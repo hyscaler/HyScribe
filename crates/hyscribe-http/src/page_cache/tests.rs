@@ -103,6 +103,13 @@ fn only_visitors_plain_requests_are_keyed() {
         assert_eq!(keyed("/", &[("cookie", cookie)]), None, "{cookie}");
     }
     assert_eq!(
+        keyed("/", &[("accept", "application/json")]),
+        None,
+        "a theme may answer JSON requests otherwise"
+    );
+    let ie = "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1)";
+    assert_eq!(keyed("/", &[("user-agent", ie)]), None);
+    assert_eq!(
         keyed("/", &[("cookie", "_ga=1; theme=dark")]),
         keyed("/", &[])
     );

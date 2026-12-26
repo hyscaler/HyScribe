@@ -711,7 +711,8 @@ impl Site for TestSite {
         })
     }
 
-    /// A conditional tag answers whether it is `is_home`; a value its name
+    /// A conditional tag answers whether it is `is_home`, told which post
+    /// types the extension may read; a value its name
     /// and arguments, or for `get_the_excerpt` which post types it may read.
     fn context(
         &self,
@@ -722,7 +723,7 @@ impl Site for TestSite {
         Ok(match call {
             ContextCall::Conditional(name, _) => {
                 fails(name)?;
-                Value::Bool(name == "is_home" && !readable("post"))
+                Value::Bool(name == "is_home" && readable("post") && !readable("secret"))
             }
             ContextCall::Get(name, _) if name == "is_plugin_inactive" => Value::String(vec![0xff]),
             ContextCall::Get(name, _) if name == "get_post" => {

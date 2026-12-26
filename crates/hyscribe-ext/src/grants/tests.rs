@@ -2516,6 +2516,15 @@ fn admin_grants_are_ids_and_screens() {
             "p".repeat(21)
         ))
     );
+    for bad in ["", "a b", "a.b", "p/q"] {
+        assert_eq!(
+            boxes(bad).check(),
+            Err(format!("[admin] meta_boxes {bad} is not a post type")),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(boxes(&"p".repeat(20)).check(), Ok(()));
+    assert_eq!(boxes("a_b-1").check(), Ok(()));
     assert_eq!(boxes("post").meta_box("post"), Ok(()));
     let long = "x".repeat(65);
     for bad in ["", "A", "a b", "a.b", long.as_str()] {
@@ -2750,6 +2759,8 @@ fn other_posts_are_named_one_by_one() {
             .unwrap_err()
             .contains("a post type of its own")
     );
+    grants.other_posts = (0..16).map(|n| format!("type{n}")).collect();
+    assert_eq!(grants.check(), Ok(()));
     grants.other_posts = (0..17).map(|n| format!("type{n}")).collect();
     assert!(grants.check().unwrap_err().contains("at most 16"));
     grants.other_posts = set(&["post", "page", "product"]);

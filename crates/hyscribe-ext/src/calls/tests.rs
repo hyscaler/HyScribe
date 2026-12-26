@@ -3638,6 +3638,18 @@ fn a_setting_stored_as_an_option_is_the_extension_s_own() {
         assert!(matches!(refused, Err(SdkError::Denied(_))), "{id}");
     }
     assert!(customize(state, option("ext_note")).is_ok());
+    // Only a setting of type option names an option: a setting of another
+    // type, and a control with that type, are not checked against the options.
+    let other = |kind, args: &str| (kind, "other_note".to_string(), args.to_string(), Vec::new());
+    assert!(
+        customize(
+            state,
+            other(CustomizeKind::Setting, r#"{"type":"theme_mod"}"#)
+        )
+        .is_ok()
+    );
+    assert!(customize(state, other(CustomizeKind::Setting, "{}")).is_ok());
+    assert!(customize(state, other(CustomizeKind::Control, r#"{"type":"option"}"#)).is_ok());
 }
 
 #[test]
@@ -4459,6 +4471,10 @@ fn a_post_of_another_type_is_written_for_the_person() {
     invalid(r#"{"post_type":"post","tax_input":"x"}"#);
     invalid(r#"{"post_type":"post","tax_input":{"post_tag":[1]}}"#);
     invalid(r#"{"post_type":"post","tax_input":{"category":5}}"#);
+    // Only the tags take a text, and a whole number above zero is an ID.
+    invalid(r#"{"post_type":"post","tax_input":{"category":"5"}}"#);
+    invalid(r#"{"post_type":"post","tax_input":{"post_tag":5}}"#);
+    invalid(r#"{"post_type":"post","post_author":0}"#);
     invalid(r#"{"post_type":"post","meta_input":{"_thumbnail_id":"x"}}"#);
     invalid(r#"{"post_type":"post","meta_input":{"_thumbnail_id":1}}"#);
     assert!(matches!(
@@ -4993,6 +5009,54 @@ fn a_bad_meta_box_is_refused() {
     assert_eq!(refused, invalid(screens));
 }
 
+/// A box is on up to eight post types, and a post type's key is lower case
+/// letters, digits, `_` and `-`, up to 20.
+#[test]
+fn a_meta_box_takes_eight_post_types_and_their_plain_keys() {
+    let names = ["a_b", "c-d", "e1", "p", "q", "r", "s", "t", "u"];
+    let named = || crate::Grants {
+        meta_boxes: strings(names),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(named(), named());
+    let state = store.data_mut();
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    let screens = "a meta box is on one to eight post types";
+    assert_eq!(
+        add_meta_box(state, meta_box("a", &names[..8], "", "")),
+        Ok(())
+    );
+    assert_eq!(
+        add_meta_box(state, meta_box("b", &names, "", "")),
+        invalid(screens)
+    );
+    let long = "x".repeat(20);
+    let granted = crate::Grants {
+        meta_boxes: strings([long.as_str(), "_-"]),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(granted.clone(), granted);
+    let state = store.data_mut();
+    assert_eq!(
+        add_meta_box(state, meta_box("c", &[&long, "_-"], "", "")),
+        Ok(())
+    );
+    let mut store = box_store();
+    let state = store.data_mut();
+    let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let remove = |state: &mut State, names: &[&str]| {
+        remove_meta_box(state, ("a".into(), list(names), "side".into()))
+    };
+    assert_eq!(remove(state, &names[..8]), Ok(()));
+    assert_eq!(remove(state, &names), invalid(screens));
+    assert_eq!(remove(state, &["post", "Page"]), invalid(screens));
+    assert_eq!(remove(state, &[]), invalid(screens));
+    assert_eq!(remove(state, &[long.as_str(), "_-", "0"]), Ok(()));
+    assert_eq!(remove(state, &[&"x".repeat(21)]), invalid(screens));
+    assert_eq!(remove(state, &["a b"]), invalid(screens));
+    assert_eq!(remove(state, &[""]), invalid(screens));
+}
+
 /// An extension adds at most 16 boxes, counted by ID: the same ID on more
 /// post types or added again is one.
 #[test]
@@ -5104,6 +5168,45 @@ fn help_is_refused_outside_a_load_action() {
             "a help tab's title is at most 1024 bytes".into()
         ))
     );
+}
+
+/// A help tab and the sidebar take up to 64 KiB, a title up to 1024 bytes,
+/// and a tab with no id or title, or one PHP reads as none, is dropped.
+#[test]
+fn help_is_bounded_and_drops_a_tab_with_no_id_or_title() {
+    let (store, request, _site) =
+        live_over(crate::Grants::default(), crate::tests::TestSite::new());
+    let state = store.data();
+    request.0.entered("load-tools_page_ext", true);
+    request.loading_page(0);
+    let tab = |content: usize| HelpTab {
+        id: "a".into(),
+        title: "T".into(),
+        content: "x".repeat(content),
+        priority: 10,
+    };
+    let big = Err(SdkError::Invalid("help is at most 64 KiB of markup".into()));
+    assert_eq!(set_help(state, Some(tab(MAX_HELP)), None), Ok(()));
+    assert_eq!(set_help(state, Some(tab(MAX_HELP + 1)), None), big);
+    assert_eq!(set_help(state, None, Some("s".repeat(MAX_HELP))), Ok(()));
+    assert_eq!(set_help(state, None, Some("s".repeat(MAX_HELP + 1))), big);
+    let (tabs, sidebar) = request.help();
+    assert_eq!((tabs.len(), sidebar.len()), (1, MAX_HELP));
+    let add =
+        |id: &str, title: &str| add_help_tab(state, (id.into(), title.into(), "C".into(), 10));
+    assert_eq!(add("b", &"t".repeat(MAX_TITLE)), Ok(()));
+    assert_eq!(
+        add("b", &"t".repeat(MAX_TITLE + 1)),
+        Err(SdkError::Invalid(
+            "a help tab's title is at most 1024 bytes".into()
+        ))
+    );
+    for (id, title) in [("", "T"), ("0", "T"), ("c", ""), ("c", "0")] {
+        assert_eq!(add(id, title), Ok(()), "{id:?} {title:?}");
+    }
+    let (tabs, _) = request.help();
+    let ids: Vec<_> = tabs.iter().map(|tab| tab.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b"]);
 }
 
 /// The fields of a save of the editor's meta boxes reach an extension with

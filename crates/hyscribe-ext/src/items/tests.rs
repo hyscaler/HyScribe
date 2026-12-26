@@ -550,6 +550,13 @@ fn every_item_is_described() {
         )
     );
     assert_eq!(said("capabilities.mail"), ("Mail", "wp_mail()".into()));
+    assert_eq!(
+        said("admin.meta_boxes:post"),
+        (
+            "Meta boxes it adds to the editors of",
+            "boxes in the editor of post, and the fields they post back to its save".into()
+        )
+    );
     let edits = "edits copies of the media library's images, saved as new files and attachments";
     assert_eq!(said("capabilities.images"), ("Images", edits.into()));
     assert_eq!(

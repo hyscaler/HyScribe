@@ -821,7 +821,7 @@ async fn a_replacement_does_not_stop_what_runs() {
     assert_eq!(there.manifest.version, "0.2.0");
     assert!(there.approved);
     let (states, _) = decisions::states(&there);
-    let added = "hooks.added:wp_body_open";
+    let added = "hooks.added-action:wp_body_open";
     assert_eq!(states[added], decisions::State::Pending);
 }
 

@@ -2550,23 +2550,32 @@ fn an_update_s_hooks_are_listed_and_decided() {
         assert_ne!(more, manifest);
         let more = more.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
         let updated = put(&more);
-        let waiting = "Of these 2 permission(s) are not decided yet, and withheld until they are:\n  hooks.added:ext_new: Hooks an update added, ext_new\n  hooks.added:ext_newer: Hooks an update added, ext_newer\n";
+        let waiting = "Of these 2 permission(s) are not decided yet, and withheld until they are:\n  hooks.added-action:ext_new: Actions an update added, ext_new\n  hooks.added-action:ext_newer: Actions an update added, ext_newer\n";
         assert!(updated.contains(waiting), "{updated}");
         assert!(
             updated.contains(&format!("`hyscribe {kind} grants {id}`")),
             "{updated}"
         );
-        let refused = run(&[kind, "grants", id, "--refuse", "hooks.added:ext_new"]);
-        let line = "\nrefused  hooks.added:ext_new: Hooks an update added, ext_new\n";
+        let refused = run(&[kind, "grants", id, "--refuse", "hooks.added-action:ext_new"]);
+        let line = "\nrefused  hooks.added-action:ext_new: Actions an update added, ext_new\n";
         assert!(refused.contains(line), "{refused}");
-        let line = "\npending  hooks.added:ext_newer: Hooks an update added, ext_newer\n";
+        let line = "\npending  hooks.added-action:ext_newer: Actions an update added, ext_newer\n";
         assert!(refused.contains(line), "{refused}");
         // An approve-all decides the pending one alone.
         let all = run(&[kind, "grants", id, "--approve-all"]);
-        assert!(all.contains("\napproved hooks.added:ext_newer: "), "{all}");
-        assert!(all.contains("\nrefused  hooks.added:ext_new: "), "{all}");
-        let list = run(&[kind, "grants", id, "--approve", "hooks.added:*"]);
-        assert!(list.contains("\napproved hooks.added:ext_new: "), "{list}");
+        assert!(
+            all.contains("\napproved hooks.added-action:ext_newer: "),
+            "{all}"
+        );
+        assert!(
+            all.contains("\nrefused  hooks.added-action:ext_new: "),
+            "{all}"
+        );
+        let list = run(&[kind, "grants", id, "--approve", "hooks.added-action:*"]);
+        assert!(
+            list.contains("\napproved hooks.added-action:ext_new: "),
+            "{list}"
+        );
         // The same version again asks nothing more.
         let again = put(&more);
         assert!(!again.contains("not decided yet"), "{again}");

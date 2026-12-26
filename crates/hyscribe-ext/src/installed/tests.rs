@@ -1193,7 +1193,7 @@ fn installs_a_theme_like_a_plugin() {
     assert!(folder.join(decisions::FILE).is_file() && folder.join(faults::FILE).is_file());
     let (states, _) = decisions::states(updated);
     assert_eq!(states["hooks"], decisions::State::Approved);
-    let extra = "hooks.added:wp_footer_extra";
+    let extra = "hooks.added-action:wp_footer_extra";
     assert_eq!(states[extra], decisions::State::Pending);
     // `--unsigned` says so in the origin, and takes the kept signature off.
     install_theme((&themes, &packages), &bytes, Vouch::Unsigned, &built_in).unwrap();

@@ -17,11 +17,15 @@ use crate::{Grants, Limits, Manifest, Tables};
 /// item; sensitive hooks are an item each.
 pub const HOOKS: &str = "hooks";
 
-/// The key of an item for one action or filter an update added to an
-/// extension whose [`HOOKS`] were approved before (`hooks.added:wp_footer`):
-/// that approval does not cover it, so it waits for one of its own. It is
-/// no item of the manifest, only of the decisions, and needs `hooks` too.
-const ADDED_HOOK: &str = "hooks.added";
+/// The key of an item for one action an update added to an extension whose
+/// [`HOOKS`] were approved before (`hooks.added-action:wp_footer`): that
+/// approval does not cover it, so it waits for one of its own. It is no item
+/// of the manifest, only of the decisions, and needs `hooks` too.
+const ADDED_ACTION: &str = "hooks.added-action";
+
+/// The key of an item for a filter an update added, the same way: approving
+/// a hook's action does not let the extension change what the hook filters.
+const ADDED_FILTER: &str = "hooks.added-filter";
 
 /// The key of an item for a shortcode an update added, the same way.
 const ADDED_SHORTCODE: &str = "hooks.added-shortcode";
@@ -176,7 +180,8 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
 /// by the key before its `:`, in the order the screens show them.
 pub const HEADINGS: &[(&str, &str)] = &[
     (HOOKS, "Hooks"),
-    (ADDED_HOOK, "Hooks an update added"),
+    (ADDED_ACTION, "Actions an update added"),
+    (ADDED_FILTER, "Filters an update added"),
     (ADDED_SHORTCODE, "Shortcodes an update added"),
     ("hooks.sensitive", "Sensitive hooks"),
     ("capabilities.options", "Options"),
@@ -443,25 +448,27 @@ pub fn host_item(item: &str) -> Option<&str> {
 /// Whether `item` is of a hook or shortcode an update added.
 pub fn added_hook(item: &str) -> bool {
     let key = item.split_once(':').map(|(key, _)| key);
-    key.is_some_and(|key| [ADDED_HOOK, ADDED_SHORTCODE].contains(&key))
+    key.is_some_and(|key| [ADDED_ACTION, ADDED_FILTER, ADDED_SHORTCODE].contains(&key))
 }
 
 /// The hook of the item of an action or a filter an update added, none for
 /// a shortcode's, whose name is no hook's.
 pub(crate) fn hook_of(item: &str) -> Option<&str> {
     let (key, hook) = item.split_once(':')?;
-    (key == ADDED_HOOK).then_some(hook)
+    [ADDED_ACTION, ADDED_FILTER].contains(&key).then_some(hook)
 }
 
 /// The plain hooks and the shortcodes of `grants`, each named as the item it
-/// is once an update adds it. An action and a filter of one name are one
-/// hook, as in WordPress.
+/// is once an update adds it, an action and a filter of one name apart.
 pub fn hooks(grants: &Grants) -> BTreeSet<String> {
-    let hooks = grants.actions.union(&grants.filters);
-    let hooks = hooks.map(|hook| format!("{ADDED_HOOK}:{hook}"));
-    let tags = grants.shortcodes.iter();
-    hooks
-        .chain(tags.map(|tag| format!("{ADDED_SHORTCODE}:{tag}")))
+    let items = [
+        (ADDED_ACTION, &grants.actions),
+        (ADDED_FILTER, &grants.filters),
+        (ADDED_SHORTCODE, &grants.shortcodes),
+    ];
+    items
+        .into_iter()
+        .flat_map(|(key, names)| names.iter().map(move |name| format!("{key}:{name}")))
         .collect()
 }
 
@@ -470,8 +477,8 @@ pub(crate) fn without(manifest: &Manifest, withheld: &BTreeSet<String>) -> Manif
     let mut manifest = manifest.clone();
     let grants = &mut manifest.grants;
     let kept = |key: &str, name: &str| !withheld.contains(&format!("{key}:{name}"));
-    grants.actions.retain(|hook| kept(ADDED_HOOK, hook));
-    grants.filters.retain(|hook| kept(ADDED_HOOK, hook));
+    grants.actions.retain(|hook| kept(ADDED_ACTION, hook));
+    grants.filters.retain(|hook| kept(ADDED_FILTER, hook));
     grants.shortcodes.retain(|tag| kept(ADDED_SHORTCODE, tag));
     manifest
 }

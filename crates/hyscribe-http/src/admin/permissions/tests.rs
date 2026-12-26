@@ -342,11 +342,11 @@ async fn an_added_hook_is_decided_on_the_screen() {
     crate::extensions::tests::approve_every(&found(&plugins));
     let record = plugins.path().join("hyscribe-test").join(decisions::FILE);
     let decided = std::fs::read_to_string(&record).unwrap();
-    let hook = "hooks.added:ext_event";
+    let hook = "hooks.added-action:ext_event";
     std::fs::write(&record, format!("{decided}pending {hook}\n")).unwrap();
     let page = page_of(send(&site, "GET", SCREEN, &cookies, None).await).await;
     let row = format!(
-        "<th scope=\"row\">Hooks an update added</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>Hooks an update added</span></legend><label for=\"permission-1\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-1\" value=\"{hook}\" checked='checked' /> ext_event</label> <span class=\"description\">Not yet decided</span>"
+        "<th scope=\"row\">Actions an update added</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>Actions an update added</span></legend><label for=\"permission-1\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-1\" value=\"{hook}\" checked='checked' /> ext_event</label> <span class=\"description\">Not yet decided</span>"
     );
     assert!(page.contains(&row), "{page}");
     let sha = found(&plugins).sha256;
@@ -354,13 +354,13 @@ async fn an_added_hook_is_decided_on_the_screen() {
     let mut approve: Vec<&str> = all.iter().map(String::as_str).collect();
     // Left unchecked it is refused, without a password; one the update did
     // not add is not taken.
-    approve.push("hooks.added:wp_head");
+    approve.push("hooks.added-action:wp_head");
     let refusing = body(&site, &cookies, (&approve, &sha, "")).await;
     let response = send(&site, "POST", SCREEN, &cookies, Some((FORM, &refusing))).await;
     assert_eq!(response.status(), 302);
     let (states, _) = decisions::states(&found(&plugins));
     assert_eq!(states[hook], State::Refused);
-    assert!(!states.contains_key("hooks.added:wp_head"));
+    assert!(!states.contains_key("hooks.added-action:wp_head"));
     approve.push(hook);
     for (password, state) in [("wrong", State::Refused), (PASSWORD, State::Approved)] {
         let sent = body(&site, &cookies, (&approve, &sha, password)).await;
@@ -391,7 +391,7 @@ async fn a_theme_s_permissions_are_decided_on_the_screen() {
     let fewer = approved.replace("\"wp_footer\", ", "");
     assert_ne!(fewer, approved);
     std::fs::write(&approval, fewer).unwrap();
-    let hook = "hooks.added:wp_footer";
+    let hook = "hooks.added-action:wp_footer";
     assert_eq!(decisions::states(&theme()).0[hook], State::Pending);
     assert!(theme().approved);
     // The Themes screen links to its permissions, undecided or decided.

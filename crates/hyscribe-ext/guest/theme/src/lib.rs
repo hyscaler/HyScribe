@@ -101,7 +101,7 @@ fn calls(_: Vec<Value>) -> Answer {
         &theme::add_image_size("wide", 1200, 0, &bad),
         &theme::set_post_thumbnail_size(800, 600, &crop),
         &theme::set_post_thumbnail_size(800, 600, &bad),
-        &theme::add_editor_style(&["editor.css"]),
+        &theme::add_editor_style(&["editor.css", "./more.css"]),
         &theme::add_editor_style(&["../x.css"]),
         &theme::set_content_width(800),
         &theme::register_block_style("core/button", "{\"name\":\"outline\"}"),
@@ -305,6 +305,11 @@ fn register(_: Vec<Value>) -> Answer {
     )
     .map_err(why)?;
     customize::add(CustomizeKind::Setting, "hyscribe_plain", "{}", &[]).map_err(why)?;
+    if options::get("ext_note").map_err(why)? == Some(Value::Text("typed".into())) {
+        let typed = r#"{"type":"hyscribe","default":"typed"}"#;
+        let sanitize = [("sanitize_callback", number(Cb::Sanitize))];
+        customize::add(CustomizeKind::Setting, "hyscribe_typed", typed, &sanitize).map_err(why)?;
+    }
     // An option the manifest does not name is refused.
     let own = r#"{"type":"option","capability":"manage_options","default":null}"#;
     if customize::add(CustomizeKind::Setting, "default_role", own, &[]).is_ok() {
@@ -514,9 +519,14 @@ fn after(args: Vec<Value>) -> Answer {
 }
 
 /// The setting's `validate_callback`: `bad` is not valid. Also the
-/// section's `active_callback`, which answers the same.
+/// section's `active_callback`, which answers the same. `named` is refused
+/// by the setting's id.
 fn check(args: Vec<Value>) -> Answer {
     let value = args.get(1).and_then(Value::text);
+    if value == Some("named") {
+        let id = args.get(2).and_then(Value::text).unwrap_or_default();
+        return Ok(Value::Json(format!(r#"["Not {id}."]"#)));
+    }
     let bad = value == Some("bad");
     Ok(Value::Json(
         if bad { r#"["Too bad."]"# } else { "[]" }.into(),
@@ -559,6 +569,9 @@ fn meta(_: Vec<Value>) -> Answer {
     if let Some(Value::Text(text)) = options::get("ext_note").map_err(|e| format!("{e:?}"))? {
         printed.push_str(&format!("<meta name=\"ext-note\" content=\"{text}\">\n"));
     }
+    if matches!(template::is("is_customize_preview", &[]), Ok(true)) {
+        printed.push_str("<meta name=\"hyscribe-preview\">\n");
+    }
     Ok(Value::Text(printed))
 }
 
@@ -598,6 +611,7 @@ impl Plugin for TestTheme {
         hooks::on_action("customize_preview_init", Cb::Frame, 10, 0).map_err(why)?;
         hooks::on_filter("customize_sanitize_hyscribe_text", Cb::Before, 5, 2).map_err(why)?;
         hooks::on_filter("customize_sanitize_hyscribe_text", Cb::After, 20, 2).map_err(why)?;
+        hooks::on_filter("customize_sanitize_hyscribe_typed", Cb::Before, 10, 2).map_err(why)?;
         hooks::on_filter("customize_validate_hyscribe_text", Cb::Notes, 20, 3).map_err(why)?;
         hooks::on_filter("customize_dynamic_partial_args", Cb::Dynamic, 10, 2).map_err(why)?;
         hooks::on_filter("customize_partial_render", Cb::Filtered, 10, 3).map_err(why)?;

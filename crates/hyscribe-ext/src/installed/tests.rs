@@ -287,17 +287,12 @@ fn an_update_changing_only_what_it_requires_needs_approving() {
     let updated = find(&plugins, id).unwrap();
     assert_eq!(updated.manifest.version, "0.2.0");
     assert!(!updated.approved);
-    assert_eq!(approval(&updated), None);
     let (states, _) = decisions::states(&updated);
     assert_eq!(states["http.hosts:api.test"], decisions::State::Pending);
     assert_eq!(states["request.client"], decisions::State::Approved);
     approve_every(&updated);
     let approved = find(&plugins, id).unwrap();
     assert!(approved.approved);
-    // A plugin runs with its items, never with a copy of its manifest.
-    assert_eq!(approval(&approved), None);
-    fs::write(approved.folder.join(APPROVED), MANIFEST).unwrap();
-    assert_eq!(approval(&find(&plugins, id).unwrap()), None);
 }
 
 #[test]
@@ -1164,8 +1159,8 @@ fn installs_a_theme_like_a_plugin() {
     let installed = super::themes(&themes);
     assert_eq!(installed.len(), 1);
     approve(&installed[0]).unwrap();
-    // An update keeps the approval file and the fault record, and a theme
-    // asking for more than was approved is not approved.
+    // An update keeps the approval, written down as decisions, and the
+    // fault record; the hook it adds waits.
     faults::write(&folder, &crate::faults::Record::default()).unwrap();
     let more = THEME
         .replace("version = \"0.1.0\"", "version = \"0.2.0\"")
@@ -1182,8 +1177,13 @@ fn installs_a_theme_like_a_plugin() {
     .unwrap();
     let updated = &super::themes(&themes)[0];
     assert_eq!(updated.manifest.version, "0.2.0");
-    assert!(!updated.approved && updated.disabled);
-    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
+    assert!(updated.approved && updated.disabled);
+    assert!(!folder.join(APPROVED).exists());
+    assert!(folder.join(decisions::FILE).is_file() && folder.join(faults::FILE).is_file());
+    let (states, _) = decisions::states(updated);
+    assert_eq!(states["hooks"], decisions::State::Approved);
+    let extra = "hooks.added:wp_footer_extra";
+    assert_eq!(states[extra], decisions::State::Pending);
     // `--unsigned` says so in the origin, and takes the kept signature off.
     install_theme((&themes, &packages), &bytes, Vouch::Unsigned, &built_in).unwrap();
     assert_eq!(
@@ -1376,6 +1376,29 @@ fn a_delete_waits_for_the_install_lock() {
     assert!(plugins.join("hyscribe-test").is_dir());
 }
 
+/// The activation lock is held through the file it returns, none is taken
+/// where `plugins/` is not there, and a lock that cannot be taken is refused.
+#[test]
+fn the_activation_lock_is_held_while_the_file_lives() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, _) = folders(dir.path());
+    assert!(lock_activation(&plugins).unwrap().is_none());
+    fs::create_dir_all(&plugins).unwrap();
+    let held = lock_activation(&plugins).unwrap().expect("a lock");
+    let other = OpenOptions::new()
+        .write(true)
+        .open(plugins.join(ACTIVATION_LOCK))
+        .unwrap();
+    assert!(other.try_lock().is_err());
+    drop(held);
+    assert!(other.try_lock().is_ok());
+    drop(other);
+    fs::remove_file(plugins.join(ACTIVATION_LOCK)).unwrap();
+    fs::create_dir(plugins.join(ACTIVATION_LOCK)).unwrap();
+    let error = lock_activation(&plugins).unwrap_err();
+    assert!(error.starts_with("cannot lock"), "{error}");
+}
+
 /// What an interrupted install left, `.<id>.new` and `.<id>.old`, does not
 /// block the next one, and is removed by a delete.
 #[test]
@@ -1453,16 +1476,17 @@ fn an_interrupted_swap_keeps_the_approval() {
         fs::rename(folder.join(name), staging.join(name)).unwrap();
     }
     install("0.2.0").unwrap();
-    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
+    let kept = || folder.join(decisions::FILE).is_file() && folder.join(faults::FILE).is_file();
+    assert!(kept() && super::themes(&themes)[0].approved);
     assert!(!staging.exists() && !old.exists());
     // Stopped after the folder went aside, before the new one was in.
     fs::create_dir(&staging).unwrap();
-    for name in [APPROVED, faults::FILE] {
+    for name in [decisions::FILE, faults::FILE] {
         fs::rename(folder.join(name), staging.join(name)).unwrap();
     }
     fs::rename(&folder, &old).unwrap();
     install("0.3.0").unwrap();
-    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
+    assert!(kept() && super::themes(&themes)[0].approved);
     assert_eq!(super::themes(&themes)[0].manifest.version, "0.3.0");
     assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
 }
@@ -1758,38 +1782,6 @@ fn an_account_is_stale_where_its_tables_changed_or_it_stopped() {
         stale_accounts(&BTreeMap::new(), granted_tables(&plugins)),
         ["hyscribe-test"]
     );
-}
-
-/// A theme of SDK 0.8 approved while `login_head` was a plain hook stays
-/// approved without it. A version that names it as sensitive is approved
-/// again, and then has it.
-#[test]
-fn a_themes_hook_made_sensitive_is_withheld() {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("t");
-    fs::create_dir(&folder).unwrap();
-    let plain = "[extension]\nkind = 'theme'\nid = 't'\nversion = '1'\nsdk = '0.8'\nlicense = 'MIT'\n\
-        [hooks]\nactions = ['wp_head', 'login_head']\n";
-    fs::write(folder.join(manifest::FILE), plain).unwrap();
-    let theme = || read(dir.path(), "t", Kind::Theme).unwrap();
-    approve(&theme()).unwrap();
-    assert!(theme().approved);
-    let grants = approval(&theme()).unwrap().grants;
-    assert!(grants.hook("wp_head", true).is_ok());
-    assert!(grants.hook("login_head", true).is_err());
-    let named = plain.replace(
-        "'wp_head', 'login_head']",
-        "'wp_head']\nsensitive = ['login_head']",
-    );
-    fs::write(folder.join(manifest::FILE), named).unwrap();
-    assert!(!theme().approved);
-    approve(&theme()).unwrap();
-    let grants = approval(&theme()).unwrap().grants;
-    assert!(grants.hook("login_head", true).is_ok());
-    // An approval gone since the theme was read approves nothing.
-    let found = theme();
-    fs::remove_file(folder.join(APPROVED)).unwrap();
-    assert_eq!(approval(&found), None);
 }
 
 /// A package replaces only the installed extension of its id and kind, as

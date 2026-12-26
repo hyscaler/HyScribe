@@ -1813,6 +1813,7 @@ pub mod files {
             }
             let size = bytes.len() as u64;
             state.kept.insert(path.into(), bytes);
+            state.uploads.remove(tmp_name);
             Some(size)
         });
         let why = || SdkError::Failed(format!("{tmp_name} did not arrive or {path} is kept"));
@@ -2302,11 +2303,19 @@ pub mod plugin_templates {
             ThemePartKind::Header => "header",
             ThemePartKind::Footer => "footer",
         };
+        part("plugin-templates.theme-part", kind, name)
+    }
+
+    pub fn get_sidebar(name: Option<&str>) -> Result<Vec<u8>, SdkError> {
+        part("plugin-templates.get-sidebar", "sidebar", name)
+    }
+
+    fn part(call: &'static str, kind: &str, name: Option<&str>) -> Result<Vec<u8>, SdkError> {
         let key = match name {
             Some(name) => format!("theme-part[{kind}-{name}]"),
             None => format!("theme-part[{kind}]"),
         };
-        live("plugin-templates.theme-part", |state| {
+        live(call, |state| {
             state.printed.get(&key).cloned().unwrap_or_default()
         })
     }
@@ -2491,12 +2500,13 @@ pub mod uploads {
     /// PHP's answer for a name no file of the request has.
     const NOT_UPLOADED: &str = "Specified file failed upload test.";
 
-    /// The file `tmp_name` kept at `folder`, named as it arrived.
+    /// The file `tmp_name` kept at `folder`, named as it arrived, and moved:
+    /// a second call finds none.
     pub fn handle_upload(tmp_name: &str, folder: &str) -> Result<Result<String, String>, SdkError> {
         let call = format!("handle {tmp_name} {folder}");
         live("uploads.handle-upload", |state| {
             state.placed.push(call);
-            match state.uploads.contains_key(tmp_name) {
+            match state.uploads.remove(tmp_name).is_some() {
                 true => Ok(format!(
                     "{{\"file\":\"{folder}/{tmp_name}\",\"url\":\"/{folder}/{tmp_name}\",\"type\":\"text\\/plain\"}}"
                 )),
@@ -2528,6 +2538,13 @@ pub mod uploads {
         })
     }
 
+    pub fn read_handled(offset: u64, limit: u32) -> Result<Vec<u8>, SdkError> {
+        live("uploads.read-handled", |state| {
+            let rest = state.handled.iter().skip(offset as usize);
+            rest.take(limit as usize).copied().collect()
+        })
+    }
+
     pub fn delete_file(path: &str) -> Result<bool, SdkError> {
         let call = format!("delete {path}");
         live("uploads.delete-file", |state| {
@@ -2544,7 +2561,7 @@ pub mod uploads {
         let call = format!("media {tmp_name} {post_id}");
         live("uploads.media-handle-upload", |state| {
             state.placed.push(call);
-            match state.uploads.contains_key(tmp_name) {
+            match state.uploads.remove(tmp_name).is_some() {
                 true => Ok(state.placed.len() as u64),
                 false => Err(NOT_UPLOADED.into()),
             }

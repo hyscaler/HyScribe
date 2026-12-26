@@ -88,6 +88,79 @@ fn sticky_posts_are_selected_or_left_out() {
     );
 }
 
+/// A site with the post types of an extension, keeping the types it is asked for.
+struct Typed {
+    base: DefaultInstall,
+    types: Vec<crate::types::PostType>,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl crate::site::Site for Typed {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.base.option(name)
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        self.base.home_url()
+    }
+
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.base.post(id)
+    }
+
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.base.post_terms(post_id, taxonomy)
+    }
+
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.base.post_meta(post_id, key)
+    }
+
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        let mut asked = self.asked.lock().unwrap();
+        asked.push(query.post_types.join(","));
+        Vec::new()
+    }
+
+    fn post_types(&self) -> &[crate::types::PostType] {
+        &self.types
+    }
+}
+
+/// A query block lists the posts of a type that `is_post_type_viewable()`,
+/// and the site's posts for any other, as `build_query_vars_from_query_block()`.
+#[test]
+fn a_query_lists_an_extension_s_viewable_type() {
+    let theme = twentytwentyfive();
+    let kind = |name: &str, args: &[u8]| {
+        crate::types::PostType::registered(name, &hyscribe_phpser::json_decode(args).unwrap())
+    };
+    let site = Typed {
+        base: DefaultInstall {
+            home: b"http://example.test".to_vec(),
+        },
+        types: vec![
+            kind("ext_shown", br#"{"public":true}"#),
+            kind("ext_kept", br#"{"public":false}"#),
+        ],
+        asked: std::sync::Mutex::default(),
+    };
+    let request = Request::default();
+    for (asked, listed) in [
+        ("ext_shown", "ext_shown"),
+        ("ext_kept", "post"),
+        ("ext_none", "post"),
+        ("page", "page"),
+    ] {
+        let markup = format!(
+            r#"<!-- wp:query {{"query":{{"perPage":3,"postType":"{asked}","inherit":false}}}} --><div><!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --></div><!-- /wp:query -->"#
+        );
+        render_content(&theme, &site, &request, markup.as_bytes());
+        let asked_for = std::mem::take(&mut *site.asked.lock().unwrap());
+        assert_eq!(asked_for, [listed], "{asked}");
+    }
+}
+
 /// The default install with the posts and pages `reference/core-blocks/
 /// golden.sh` inserts for its `filter` cases, with their terms.
 struct Filtered {
@@ -409,4 +482,63 @@ fn own_queries_follow_the_user() {
         let readable = crate::site::Site::viewer(&site).statuses(&["post".to_string()]);
         assert_eq!(query.statuses, readable);
     }
+}
+
+/// A site of fifty posts whose request runs out of time after some blocks.
+struct Crowd {
+    install: DefaultInstall,
+    left: std::cell::Cell<u32>,
+}
+
+impl crate::site::Site for Crowd {
+    fn out_of_time(&self) -> bool {
+        let left = self.left.get();
+        self.left.set(left.saturating_sub(1));
+        left == 0
+    }
+
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.install.option(name)
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        self.install.home_url()
+    }
+
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.install.post(id)
+    }
+
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.install.post_terms(post_id, taxonomy)
+    }
+
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.install.post_meta(post_id, key)
+    }
+
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        vec![self.install.post(1).unwrap(); 50]
+    }
+}
+
+/// Loops in loops multiply: a few of an author's cost more than any request
+/// has, so rendering stops with the request.
+#[test]
+fn nested_loops_stop_with_the_request() {
+    let theme = twentytwentyfive();
+    let site = Crowd {
+        install: DefaultInstall {
+            home: b"http://example.test".to_vec(),
+        },
+        left: std::cell::Cell::new(1_000),
+    };
+    let nested = (0..12).fold("<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->".into(), |inner, _| {
+        format!(
+            r#"<!-- wp:query {{"query":{{"perPage":50}}}} --><!-- wp:post-template -->{inner}<!-- /wp:post-template --><!-- /wp:query -->"#
+        )
+    });
+    let html = render_content(&theme, &site, &Request::default(), nested.as_bytes());
+    let shown = html.windows(6).filter(|w| w == b">x</p>").count();
+    assert!((900..1_000).contains(&shown), "{shown}");
 }

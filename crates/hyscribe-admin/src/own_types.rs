@@ -7,6 +7,7 @@
 use hyscribe_auth::caps::TypeCaps;
 use hyscribe_phpser::{Key, Value, lookup};
 
+use crate::own_taxonomies::TaxLabels;
 use crate::text;
 
 /// `$args[ $key ]` when it is not `null`.
@@ -57,6 +58,14 @@ pub struct Labels {
     pub insert_into_item: String,
     /// `uploaded_to_this_item`.
     pub uploaded_to_this_item: String,
+    /// `attributes`.
+    pub attributes: String,
+    /// `featured_image`.
+    pub featured_image: String,
+    /// `set_featured_image`.
+    pub set_featured_image: String,
+    /// `remove_featured_image`.
+    pub remove_featured_image: String,
     /// `item_link`, where the extension gives one.
     pub item_link: Option<String>,
     /// `item_link_description`, where the extension gives one.
@@ -92,6 +101,10 @@ impl Labels {
             view_item: format!("View {one}"),
             insert_into_item: format!("Insert into {}", one.to_ascii_lowercase()),
             uploaded_to_this_item: format!("Uploaded to this {}", one.to_ascii_lowercase()),
+            attributes: format!("{one} Attributes"),
+            featured_image: "Featured image".into(),
+            set_featured_image: "Set featured image".into(),
+            remove_featured_image: "Remove featured image".into(),
             item_link: None,
             item_link_description: None,
         }
@@ -132,11 +145,25 @@ impl Labels {
             insert_into_item: label("insert_into_item").unwrap_or(defaults.insert_into_item),
             uploaded_to_this_item: label("uploaded_to_this_item")
                 .unwrap_or(defaults.uploaded_to_this_item),
+            attributes: label("attributes").unwrap_or(defaults.attributes),
+            featured_image: label("featured_image").unwrap_or(defaults.featured_image),
+            set_featured_image: label("set_featured_image").unwrap_or(defaults.set_featured_image),
+            remove_featured_image: label("remove_featured_image")
+                .unwrap_or(defaults.remove_featured_image),
             item_link: label("item_link"),
             item_link_description: label("item_link_description"),
             name: name.unwrap_or(defaults.name),
         }
     }
+}
+
+/// The meta box of a taxonomy in the classic editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TermsBox {
+    /// `post_categories_meta_box()`: checkboxes.
+    Categories,
+    /// `post_tags_meta_box()`: names with commas between.
+    Tags,
 }
 
 /// A taxonomy of an extension's post type, as its list and Quick Edit show it.
@@ -160,6 +187,13 @@ pub struct OwnTaxonomy {
     pub separate: String,
     /// `cap->assign_terms`.
     pub assign_terms: String,
+    /// `cap->edit_terms`.
+    pub edit_terms: String,
+    /// `meta_box_cb`, with `show_ui`: none for a taxonomy without a box, or
+    /// with a callback that is not one of core's two.
+    pub terms_box: Option<TermsBox>,
+    /// The labels its meta box prints.
+    pub labels: TaxLabels,
 }
 
 impl OwnTaxonomy {
@@ -197,6 +231,13 @@ impl OwnTaxonomy {
             no_terms: no_terms.into(),
             separate: separate.into(),
             assign_terms: assign_terms.into(),
+            edit_terms: if hierarchical {
+                "edit_categories".into()
+            } else {
+                "edit_post_tags".into()
+            },
+            terms_box: Some(default_box(hierarchical)),
+            labels: TaxLabels::registered(hierarchical, &[]),
         })
     }
 
@@ -236,7 +277,29 @@ impl OwnTaxonomy {
             separate: label("separate_items_with_commas").unwrap_or_else(|| separate.into()),
             assign_terms: given(caps, "assign_terms")
                 .map_or_else(|| "edit_posts".into(), |cap| text(&cap.to_php_string())),
+            edit_terms: given(caps, "edit_terms").map_or_else(
+                || "manage_categories".into(),
+                |cap| text(&cap.to_php_string()),
+            ),
+            terms_box: match given(args, "meta_box_cb").map(Value::to_php_string) {
+                _ if !show_ui => None,
+                None => Some(default_box(hierarchical)),
+                Some(name) if name == b"post_categories_meta_box" => Some(TermsBox::Categories),
+                Some(name) if name == b"post_tags_meta_box" => Some(TermsBox::Tags),
+                Some(_) => None,
+            },
+            labels: TaxLabels::registered(hierarchical, args),
         }
+    }
+}
+
+/// The meta box `register_taxonomy()` gives a taxonomy without a
+/// `meta_box_cb`.
+fn default_box(hierarchical: bool) -> TermsBox {
+    if hierarchical {
+        TermsBox::Categories
+    } else {
+        TermsBox::Tags
     }
 }
 

@@ -75,6 +75,12 @@ pub trait Site {
         Viewer::default()
     }
 
+    /// Whether the request's time is up, so that rendering stops: nobody
+    /// waits for its answer any more.
+    fn out_of_time(&self) -> bool {
+        false
+    }
+
     /// `is_admin()`: what the editor's screen preloads renders in the admin.
     fn is_admin(&self) -> bool {
         false
@@ -289,9 +295,9 @@ pub trait Site {
         false
     }
 
-    /// `wp_get_archives()`'s periods of published posts, newest first.
-    /// Sites without post data have none.
-    fn date_counts(&self, _period: Period) -> Vec<DateCount> {
+    /// `wp_get_archives()`'s periods of the published posts of `_post_type`,
+    /// newest first. Sites without post data have none.
+    fn date_counts(&self, _post_type: &str, _period: Period) -> Vec<DateCount> {
         vec![]
     }
 
@@ -582,6 +588,9 @@ pub struct Request {
     /// `is_attachment()`: an attachment asked for as one, or one without a
     /// parent; an attached one found by `name` is only a single post.
     pub attachment: bool,
+    /// Whether the attachment was found by a page's path under its parent:
+    /// `is_page()`, not `is_single()`.
+    pub attachment_page: bool,
     /// `is_404()`
     pub not_found: bool,
     /// `is_preview()`
@@ -607,6 +616,18 @@ pub struct Request {
     /// The query vars: `$_GET` with what the path gives under pretty
     /// permalinks.
     pub vars: Value,
+    /// What its headers say of the program that asks.
+    pub agent: Agent,
+}
+
+/// What a page may read of the program that asks for it. The page cache
+/// serves no request with either set, so an answer without them is shared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Agent {
+    /// `wp_is_json_request()`.
+    pub json: bool,
+    /// `$is_IE`.
+    pub ie: bool,
 }
 
 /// A logged in user as `comment_form()` shows them.

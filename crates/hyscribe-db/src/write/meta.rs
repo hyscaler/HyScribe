@@ -33,7 +33,11 @@ struct Statements {
     ids_of_key_valued: &'static str,
     object_ids: &'static str,
     object_meta: &'static str,
+    /// The rows of several objects, up to their list and after it.
+    of_objects: [&'static str; 2],
     value: &'static str,
+    row: &'static str,
+    set_row: &'static str,
 }
 
 /// The statements of the meta table `$table`, whose object column is
@@ -113,6 +117,18 @@ macro_rules! statements {
                 " = ? ORDER BY ",
                 $id
             ),
+            of_objects: [
+                concat!(
+                    "SELECT ",
+                    $object,
+                    " AS object_id, meta_key, meta_value FROM {prefix}",
+                    $name,
+                    " WHERE ",
+                    $object,
+                    " IN ("
+                ),
+                concat!(" ORDER BY ", $id),
+            ],
             value: concat!(
                 "SELECT meta_value FROM {prefix}",
                 $name,
@@ -121,6 +137,22 @@ macro_rules! statements {
                 " = ? AND meta_key = ? ORDER BY ",
                 $id,
                 " LIMIT 1"
+            ),
+            row: concat!(
+                "SELECT ",
+                $object,
+                " AS object_id, meta_key, meta_value FROM {prefix}",
+                $name,
+                " WHERE ",
+                $id,
+                " = ?"
+            ),
+            set_row: concat!(
+                "UPDATE {prefix}",
+                $name,
+                " SET meta_key = ?, meta_value = ? WHERE ",
+                $id,
+                " = ?"
             ),
         }
     };
@@ -139,6 +171,16 @@ impl Meta {
             Meta::Term => &TERM,
             Meta::User => &USER,
         }
+    }
+
+    /// The table its rows are in.
+    pub fn table(self) -> Table {
+        self.statements().table
+    }
+
+    /// The statement of several objects' rows, around the list of them.
+    pub(crate) fn of_objects(self) -> [&'static str; 2] {
+        self.statements().of_objects
     }
 }
 
@@ -256,6 +298,37 @@ impl Write<'_> {
         Ok(row.map(|row| super::bytes(&row, "meta_value")))
     }
 
+    /// `get_metadata_by_mid()`'s row: its object, key and value, a NULL key
+    /// empty and a NULL value `None`.
+    pub async fn meta_row(
+        &mut self,
+        meta: Meta,
+        id: u64,
+    ) -> Result<Option<(u64, Vec<u8>, Option<Vec<u8>>)>, DbError> {
+        let query = self.sql(meta.statements().row).bind(id);
+        let Some(row) = self.optional(query).await? else {
+            return Ok(None);
+        };
+        let mut c = Columns::new(&row);
+        let object = c.integer("object_id");
+        let object = c.finish(object)?;
+        let fields = metadata(std::slice::from_ref(&row))?.pop();
+        Ok(fields.map(|(key, value)| (object, key, value)))
+    }
+
+    /// `update_metadata_by_mid()`'s `UPDATE` of the row `id`.
+    pub async fn set_meta_row(
+        &mut self,
+        meta: Meta,
+        id: u64,
+        key: &str,
+        value: Option<&[u8]>,
+    ) -> Result<u64, DbError> {
+        let s = meta.statements();
+        let query = self.sql(s.set_row).bind(key).bind(value).bind(id);
+        self.change_named(Named::Meta(s.table, key), query).await
+    }
+
     /// Every meta row of `object`, as deleting the object finds them.
     pub async fn object_meta_ids(&mut self, meta: Meta, object: u64) -> Result<Vec<u64>, DbError> {
         let query = self.sql(meta.statements().object_ids).bind(object);
@@ -290,7 +363,8 @@ impl crate::Db {
     }
 }
 
-type Metadata = Vec<(Vec<u8>, Option<Vec<u8>>)>;
+/// An object's metadata rows, keys and values.
+pub(crate) type Metadata = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 
 fn metadata(rows: &[crate::Record]) -> Result<Metadata, DbError> {
     rows.iter()

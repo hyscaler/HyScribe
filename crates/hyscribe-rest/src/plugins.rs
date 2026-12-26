@@ -13,7 +13,8 @@ use std::sync::Arc;
 use hyscribe_phpser::JsonError;
 use hyscribe_phpser::{Key, Pattern, Value, json_encode};
 
-use crate::request::{Invalid, Params, missing, refused};
+use crate::is_json_media_type;
+use crate::request::{Invalid, Params, content_type, missing, refused};
 use crate::response::{Response, RestError, list, object, text};
 use crate::schema::{Refusal, sanitize_value_from_schema, validate_value_from_schema};
 use crate::{Context, Halt, Plugins, fields, index, invalid_json, routes};
@@ -195,6 +196,19 @@ pub(crate) fn own_nonce(plugins: &dyn Plugins, asked: (&str, &[u8])) -> Option<S
         (_, Handler::Endpoint(endpoint), _) => endpoint.nonce.clone(),
         (_, Handler::Index(_), _) => None,
     }
+}
+
+/// Whether `path` is under a namespace of `[rest] own_nonce`, in any case and
+/// whether or not a route answers it.
+pub(crate) fn under_own_nonce(plugins: &dyn Plugins, path: &[u8]) -> bool {
+    let routes = plugins.routes();
+    let mut kept = routes.iter().filter(|route| route.nonce.is_some());
+    kept.any(|route| {
+        let index = format!("/{}", route.namespace);
+        let start = path.get(..index.len());
+        start.is_some_and(|start| start.eq_ignore_ascii_case(index.as_bytes()))
+            && matches!(path.get(index.len()), None | Some(b'/'))
+    })
 }
 
 /// The route of the extensions' `method` on `path` reaches, as
@@ -631,9 +645,10 @@ fn header_name(name: &[u8]) -> String {
 /// response of its `status`, `headers`, `data` and `links` (SDK 0.9, as
 /// `add_links()` takes them), or else data sent 200. A status HTTP cannot
 /// send, headers not an object or links not of `add_links()`'s shape is a
-/// fatal error. A header neither [`settable`] nor one of `granted` is left
-/// out.
-fn response(context: &Context, answer: Value, granted: &[String]) -> Result<Response, Halt> {
+/// fatal error. A header neither [`settable`] nor one the endpoint's
+/// extension was granted is left out, but for the origin a route under its
+/// own nonce allows, which is never sent with credentials.
+fn response(context: &Context, answer: Value, endpoint: &PluginRoute) -> Result<Response, Halt> {
     if let Some(error) = wp_error(&answer) {
         return Ok(error_response(error));
     }
@@ -662,7 +677,11 @@ fn response(context: &Context, answer: Value, granted: &[String]) -> Result<Resp
             }
             _ => continue,
         };
-        let granted = || granted.iter().any(|own| own.eq_ignore_ascii_case(&name));
+        let granted = || {
+            let mut own = endpoint.headers.iter();
+            own.any(|own| own.eq_ignore_ascii_case(&name))
+                || (endpoint.nonce.is_some() && name == "Access-Control-Allow-Origin")
+        };
         if settable(&name) || granted() {
             response.header(&name, &value);
         }
@@ -850,7 +869,7 @@ fn respond(
             if permission == Value::Bool(true) {
                 let asked = std::slice::from_ref(&asked);
                 let answer = call(context, endpoint, endpoint.callback, asked)?;
-                response(context, answer, &endpoint.headers)?
+                response(context, answer, endpoint)?
             } else if let Some(error) = wp_error(&permission) {
                 error_response(error)
             } else {
@@ -968,10 +987,7 @@ pub(crate) fn batch_prepare(
             target,
         }));
     }
-    let outer_json = context
-        .given
-        .0
-        .is_some_and(|kind| kind.to_ascii_lowercase().starts_with(b"application/json"));
+    let outer_json = content_type(context.given.0).is_some_and(|kind| is_json_media_type(&kind));
     let headers = if outer_json {
         named_headers(sent)
     } else {

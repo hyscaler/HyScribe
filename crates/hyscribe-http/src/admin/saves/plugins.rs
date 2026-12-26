@@ -50,6 +50,7 @@ fn listed(asked: &Asked) -> String {
 fn posting(asked: &Asked, site: &dyn Acting) -> Posting {
     Posting {
         user: asked.user,
+        is_admin: true,
         home: asked.home.into(),
         admin: site.admin_url(""),
         constants: site.constants(),
@@ -198,11 +199,11 @@ fn error_url(site: &dyn Acting, file: &str, reason: Option<&str>) -> String {
 }
 
 /// `activate_plugin()` of `$_REQUEST['plugin']`, then the plugin taken off
-/// `recently_activated`. An extension with a permission undecided, or one
-/// that does not run with those decided, is sent to its permissions screen
-/// instead (ADR 0032). Activating again enables an extension its faults
-/// disabled. The redirects PHP sends to the importers and Press This are
-/// not ported.
+/// `recently_activated`. An extension with a permission undecided, whose
+/// decisions do not read, or that does not run with those decided, is sent
+/// to its permissions screen instead (ADR 0032). Activating again enables
+/// an extension its faults disabled. The redirects PHP sends to the
+/// importers and Press This are not ported.
 pub(super) fn activate<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -219,8 +220,8 @@ pub(super) fn activate<'a>(
         let given = asked.plugin();
         let file = text(php_trim(given.as_bytes()));
         let (runtime, extension) = validated(&file, site)?;
-        let (states, _) = hyscribe_ext::decisions::states(&extension);
-        let pending = states.values().any(|state| *state == State::Pending);
+        let (states, unread) = hyscribe_ext::decisions::states(&extension);
+        let pending = unread.is_some() || states.values().any(|state| *state == State::Pending);
         let granted = hyscribe_ext::decisions::effective(&extension);
         let Some((grants, _)) = granted.ok().flatten().filter(|_| !pending) else {
             let plugin = text(&urlencode(file.as_bytes()));

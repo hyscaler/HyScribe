@@ -22,11 +22,68 @@ fn view(settings: bool, rules: bool) -> View {
         rules,
         plugins: None,
         editor: None,
+        new_classic: None,
+        spent: None,
         site_editor: false,
         lock: None,
         changeset: None,
         widgets: false,
     }
+}
+
+/// The classic editor's views write whole or not at all: the auto-draft of
+/// a type, none for one that is not registered, and the deletion of an
+/// autosave that says nothing new.
+#[tokio::test]
+async fn a_classic_view_fails_with_its_statement() {
+    let writer = writer().await;
+    let fixture = fixture_database();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&fixture.host)
+        .port(fixture.port)
+        .database(&fixture.name)
+        .username(&fixture.user)
+        .password(fixture.password.expose());
+    let mut conn = Connection::connect_with(&options).await.unwrap();
+    let mut outer = conn.begin().await.unwrap();
+    let conn = sqlx::Acquire::acquire(&mut outer).await.unwrap();
+    let ctx = context(1, SITE, SITE, Default::default());
+    let own = crate::admin::saves::tests::types::registered();
+    let ticket = own.iter().find(|own| own.name == "ext_ticket").unwrap();
+    let drafted = settled(async |budget| {
+        let mut write = writer.begin_on(conn).await;
+        if let Ok(write) = &mut write {
+            write.fail_after(budget);
+        }
+        let own = crate::extensions::write_type(ticket).map(|own| Some(own.with_core_statuses()));
+        auto_draft_written(write, &ctx, own).await
+    });
+    let id = drafted.await.unwrap().unwrap();
+    let mut write = writer.begin_on(conn).await.unwrap();
+    assert_eq!(write.post(id).await.unwrap().unwrap().status, "auto-draft");
+    drop(write);
+    let autosave = "UPDATE wp_posts SET post_type = 'revision', post_status = 'inherit', \
+                    post_parent = 1, post_name = '1-autosave-v1' WHERE ID = ?";
+    let autosave = sqlx::query(autosave).bind(id).execute(&mut *conn).await;
+    assert_eq!(autosave.unwrap().rows_affected(), 1);
+    let spent = View {
+        spent: Some(id),
+        ..view(false, false)
+    };
+    let deleted = settled(async |budget| {
+        let mut write = writer.begin_on(conn).await?;
+        write.fail_after(budget);
+        let (write, _) = written(Ok(write), &ctx, &spent, true).await?;
+        write.commit().await.map_err(Error::from)
+    });
+    deleted.await.unwrap();
+    let mut write = writer.begin_on(conn).await.unwrap();
+    assert!(write.post(id).await.unwrap().is_none());
+    let none = auto_draft_written(Ok(write), &ctx, Ok(None)).await;
+    assert_eq!(none.unwrap(), None);
+    let begun = writer.begin_on(conn).await;
+    let failed = Err(Error::Unported("a type"));
+    assert!(auto_draft_written(begun, &ctx, failed).await.is_err());
 }
 
 /// The Widgets screen's view fails at the statement that fails.
@@ -1208,12 +1265,17 @@ async fn widgets_access_is_set_on_the_classic_screen_only() {
             ..hyscribe_model::User::default()
         };
         let get = hyscribe_phpser::parse_str(b"widgets-access=on");
+        let browser = Browser {
+            user_agent: b"",
+            mobile_hint: None,
+            isolated: false,
+        };
         let ask = |user: hyscribe_model::User, path: &str, classic: bool| {
             let mut admin = Admin::new(&reads, &site, user);
             let answers = [("use_widgets_block_editor", Value::Bool(!classic))];
             let target = (path, "widgets-access=on", "wp.test");
             let (view, _) = hyscribe_testkit::hooks::recorded(&answers, || {
-                plan(&mut admin, &[], target, &get, 100)
+                plan(&mut admin, &[], target, (&get, &browser), 100)
             });
             view.synced.set
         };
@@ -1224,6 +1286,80 @@ async fn widgets_access_is_set_on_the_classic_screen_only() {
         assert_eq!(ask(administrator.clone(), "/hs-admin/tools", true), None);
         assert_eq!(ask(administrator, "/hs-admin/widgets", false), None);
         assert_eq!(ask(plain, "/hs-admin/widgets", true), None);
+    })
+    .await
+    .unwrap();
+}
+
+/// The Customizer's view fails at the statement of its changeset's lock
+/// that fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customizer_s_view_fails_with_its_lock() {
+    let writer = writer().await;
+    let view = View {
+        changeset: Some(1),
+        ..view(false, false)
+    };
+    let ctx = context(1, SITE, SITE, Default::default());
+    let saved = settled(async |budget| {
+        let mut write = writer.begin().await;
+        if let Ok(write) = &mut write {
+            write.fail_after(budget);
+        }
+        written(write, &ctx, &view, true).await
+    });
+    let (mut write, _) = saved.await.unwrap();
+    write.fail_after(1);
+    let lock = write.meta_value(hyscribe_db::Meta::Post, 1, "_edit_lock");
+    let lock = lock.await.unwrap().unwrap();
+    assert!(lock.ends_with(b":1"), "{lock:?}");
+}
+
+/// The editor of a type whose terms the writes do not take is refused
+/// before its view writes a new post.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_of_a_type_the_writes_do_not_take_is_refused() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let active = "UPDATE wp_options SET option_value = \
+        'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'";
+    hyscribe_testkit::writes::run_sql(&db, active.into())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = crate::admin::tests::logged_in(&db.name, dir.path()).await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let site = std::sync::Arc::into_inner(site).unwrap();
+    let site = site.with_extensions(plugins.path(), plugins.path());
+    let running = crate::extensions::request(&site, true);
+    assert!(running.is_some());
+    let site = Site { running, ..site };
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+        reads.act_as(1, Vec::new());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let mut admin = Admin::new(&reads, &site, user);
+        let view = View {
+            editor: Some(Target::New("ext_item".into())),
+            ..view(false, false)
+        };
+        let response = viewed(&mut admin, &writer, view, &|_| {
+            panic!("a page of a refused view")
+        });
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        assert!(admin.full_post(4).is_none());
     })
     .await
     .unwrap();

@@ -44,9 +44,10 @@
 /// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`, and
 /// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
-/// `remove-post-type-support`, and `widgets.register-form`. Its
+/// `remove-post-type-support`, and `widgets.register-form`, and
+/// `plugin-templates.get-sidebar`. Its
 /// manifest also names host patterns in `[http] hosts`, `[http]
-/// redirect_hosts` and `[comments] client`. An addition to this version is a
+/// redirect_hosts`, `[comments] client` and `display`. An addition to this version is a
 /// function in an interface below and a line of the host's linker.
 package hyscribe:sdk@0.10.0;
 
@@ -842,13 +843,15 @@ interface superglobals {
     /// `HTTPS`, the site's own address: `denied` without `[request] client`.
     /// `REQUEST_URI` (0.8), the path and query asked, needs no grant.
     server: func(name: string) -> result<option<list<u8>>, sdk-error>;
-    /// `$_POST` as JSON.
+    /// `$_POST` as JSON. This, `files`, `get` and `request` answer `failed`
+    /// for text that is not UTF-8 or more than the limits leave room for.
     post: func() -> result<string, sdk-error>;
     /// `$_FILES` as JSON, each file's `name`, `full_path`, `type`,
     /// `tmp_name`, `error` and `size` under its field's name, as PHP's.
     files: func() -> result<string, sdk-error>;
     /// `file_get_contents( $tmp_name )` of a file of `files` that arrived;
-    /// none for any other name, as `is_uploaded_file()` refuses it.
+    /// none for any other name, as `is_uploaded_file()` refuses it, and for
+    /// a file larger than the limits leave room for.
     uploaded: func(tmp-name: string) -> option<list<u8>>;
 
     /// `$_GET` as JSON (0.8).
@@ -1179,6 +1182,10 @@ interface plugin-templates {
     /// the bytes, which include the theme's `wp_head()` and `wp_footer()`.
     /// A part of the theme cannot be asked for while one is printing.
     theme-part: func(kind: theme-part-kind, name: option<string>) -> result<list<u8>, sdk-error>;
+
+    /// `get_sidebar( $name )` as the theme prints it, asked for as
+    /// `theme-part` is (0.10).
+    get-sidebar: func(name: option<string>) -> result<list<u8>, sdk-error>;
 }
 
 /// Random values from the host's CSPRNG and the machine's clock, served in
@@ -1296,6 +1303,10 @@ interface uploads {
     /// The file `path` deleted (0.10), of a type `[uploads] write` names, in
     /// a folder the manifest grants: whether a plain file was there.
     delete-file: func(path: string) -> result<bool, sdk-error>;
+    /// At most `limit` bytes from `offset` of the file being uploaded, in a
+    /// callback of `wp_handle_upload` alone (0.10, `[uploads] contents`):
+    /// empty past the end. 1 MiB a call and 64 MiB of a request.
+    read-handled: func(offset: u64, limit: u32) -> result<list<u8>, sdk-error>;
 }
 
 /// The cookies and headers of the request and of its answer (0.9), behind

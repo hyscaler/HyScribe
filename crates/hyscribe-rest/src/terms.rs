@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 
 use hyscribe_model::{Post, Term, TermOrder, TermQuery};
-use hyscribe_phpser::{Maybe, Pattern, Value, add_query_arg, maybe_unserialize};
+use hyscribe_phpser::{Maybe, Pattern, Value, add_query_arg, encode, maybe_unserialize};
 use hyscribe_render::formatting::{sanitize_title, sanitize_title_for_query};
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
@@ -44,14 +44,25 @@ const TAXONOMIES: [(&str, &str); 4] = [
 
 /// A taxonomy an extension registered, as `/wp/v2/taxonomies` shows it. One
 /// is made for each distinct registration and kept for the process, as the
-/// routes of core's taxonomies are static.
+/// routes of core's taxonomies are static, within the bounds of the post
+/// types' ([`crate::posts::room`]).
 #[derive(Debug)]
 pub(crate) struct Own {
     name: String,
+    /// The [`READ`] fields of the registration.
     fields: Value,
     /// The route of its terms and of one term.
     routes: (String, String),
 }
+
+/// The registered fields this controller reads. The rest, such as labels,
+/// may differ from one request to the next.
+const READ: [&str; 4] = [
+    "capabilities",
+    "hierarchical",
+    "rest_base",
+    "rest_namespace",
+];
 
 /// Every registration made so far, so each is leaked once.
 static OWN: std::sync::Mutex<Vec<&'static Own>> = std::sync::Mutex::new(Vec::new());
@@ -62,24 +73,31 @@ thread_local! {
 }
 
 impl Own {
-    fn of(name: &str, fields: &Value) -> &'static Own {
+    /// The taxonomy `name` with the fields `/wp/v2/taxonomies` shows: none
+    /// past the bounds of what is kept.
+    pub(crate) fn of(name: &str, fields: &Value) -> Option<&'static Own> {
+        let read = crate::posts::read_fields(fields, &READ);
         let mut known = OWN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let found = known
             .iter()
-            .find(|own| own.name == name && own.fields == *fields);
+            .find(|own| own.name == name && own.fields == read);
         if let Some(own) = found {
-            return own;
+            return Some(own);
         }
-        let route = format!("/wp/v2/{}", field(fields, &["rest_base"]));
+        let of_name = known.iter().filter(|own| own.name == name).count();
+        if !crate::posts::room((of_name, known.len()), encode(&read).len()) {
+            return None;
+        }
+        let route = format!("/wp/v2/{}", field(&read, &["rest_base"]));
         let own: &'static Own = Box::leak(Box::new(Own {
             name: name.into(),
-            fields: fields.clone(),
+            fields: read,
             routes: (route.clone(), format!("{route}/(?P<id>[\\d]+)")),
         }));
         known.push(own);
-        own
+        Some(own)
     }
 }
 
@@ -93,7 +111,7 @@ pub(crate) fn read_own(context: &Context) {
         if crate::taxonomies::registered(&name) || field(fields, &["rest_namespace"]) != "wp/v2" {
             return None;
         }
-        let own = Own::of(&name, fields);
+        let own = Own::of(&name, fields)?;
         let taken = crate::routes::methods_of(&own.routes.0).is_some()
             || crate::posts::own_route(&own.routes.0).is_some();
         (!taken).then_some(own)

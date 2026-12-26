@@ -7,6 +7,7 @@
 # crates/hyscribe-http/tests/golden/extension-own-caps.tsv:
 #   view<TAB>jar<TAB>path<TAB>status           the post on the front end
 #   may<TAB>jar<TAB>post<TAB>status<TAB>answer  the Ajax action ext_may
+#   list<TAB>jar<TAB>path<TAB>status<TAB>posts  the posts a list shows
 # as a visitor (-), each role, the keeper of the tickets and their clerk.
 # Only the users' stored capabilities count: the must-use plugin
 # stored-caps.php, removed after, takes off what the plugin gives by filter.
@@ -43,9 +44,14 @@ done
 for who in "${jars[@]}"; do
   jar=()
   [ "$who" = - ] || jar=(-b "$TMP/$who.jar")
-  for id in $(seq 9801 9808); do
+  for path in '/?post_type=ext_ticket' '/?s=Kept' '/?s=Kept&post_type=ext_ticket' '/?feed=rss2&post_type=ext_ticket' '/?page_id=9810' '/'; do
+    status=$(curl -s -o "$TMP/body" -w '%{http_code}' ${jar[@]+"${jar[@]}"} "$BASE$path")
+    shown=$(grep -o 'Kept 98[0-9][0-9]' "$TMP/body" | cut -d' ' -f2 | sort -u | paste -sd, || true)
+    printf 'list\t%s\t%s\t%s\t%s\n' "$who" "$path" "$status" "$shown" >> "$OUT"
+  done
+  for id in $(seq 9801 9809); do
     path="/?post_type=ext_ticket&p=$id"
-    [ "$id" -lt 9807 ] || path="/?p=$id"
+    case $id in 9807 | 9808) path="/?p=$id" ;; esac
     status=$(curl -s -o /dev/null -w '%{http_code}' ${jar[@]+"${jar[@]}"} "$BASE$path")
     printf 'view\t%s\t%s\t%s\n' "$who" "$path" "$status" >> "$OUT"
     status=$(curl -s -o "$TMP/body" -w '%{http_code}' ${jar[@]+"${jar[@]}"} -d action=ext_may -d "id=$id" "$BASE/wp-admin/admin-ajax.php")

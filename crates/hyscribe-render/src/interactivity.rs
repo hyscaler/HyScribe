@@ -121,6 +121,7 @@ pub(crate) fn process_directives_with(html: &[u8], server: &[(Key, Value)]) -> D
         namespaces: Vec::new(),
         contexts: Vec::new(),
         copied: Cell::new(0),
+        nested: 0,
         router_region: false,
     };
     let processed = state.run(html);
@@ -129,6 +130,10 @@ pub(crate) fn process_directives_with(html: &[u8], server: &[(Key, Value)]) -> D
         router_region: state.router_region,
     }
 }
+
+/// The `data-wp-each` templates run inside one another, as each takes stack:
+/// deeper ones are left as they are.
+const MAX_NESTED: usize = 64;
 
 /// The bytes of context the processor may copy for one root interactive
 /// block, as the block parser bounds its own copying. PHP shares arrays and
@@ -144,6 +149,8 @@ struct Directives<'a> {
     contexts: Vec<Value>,
     /// The bytes of context copied so far.
     copied: Cell<usize>,
+    /// The `data-wp-each` templates this run is inside.
+    nested: usize,
     /// A `data-wp-router-region` directive was entered.
     router_region: bool,
 }
@@ -563,12 +570,22 @@ impl Directives<'_> {
             let context =
                 array_replace_recursive(parent.to_vec(), vec![(namespace.clone(), item_context)]);
             self.contexts.push(Value::Array(context));
-            let Some(processed) = self.run(&content) else {
+            self.nested += 1;
+            let processed = if self.nested > MAX_NESTED {
+                None
+            } else {
+                self.run(&content)
+            };
+            self.nested -= 1;
+            let Some(processed) = processed else {
                 // Unbalanced: the template stays on the tag stack, so the
                 // whole markup is left as rendered.
                 self.contexts.pop();
                 return Each::Left;
             };
+            // Lists inside lists multiply what is written, not only copied.
+            self.copied
+                .set(self.copied.get().saturating_add(processed.len()));
             // Each top-level tag says which `data-wp-each` made it.
             let mut tags = TagProcessor::new(&processed);
             while tags.next_tag(None, None) {

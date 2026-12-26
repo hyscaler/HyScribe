@@ -81,7 +81,6 @@ fn thumbnail_url(admin: &Admin, id: u64, meta: &Value) -> Option<(String, (i64, 
     if !hyscribe_model::hooks::apply_filters("image_edit_thumbnails_separately", false, &[]) {
         return None;
     }
-    meta.get_str("sizes")?.as_array()?;
     let thumb = meta
         .get_path(&["sizes", "thumbnail"])
         .filter(|thumb| !thumb.is_empty())?;

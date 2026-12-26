@@ -18,7 +18,8 @@ fn grants() -> Grants {
         read_meta: set(&["_form", "_thumbnail_id"]),
         post_types: set(&["wpcf7_contact_form"]),
         taxonomies: set(&["wpcf7_kind"]),
-        read_taxonomies: set(&["category"]),
+        read_taxonomies: set(&["category", "product_cat"]),
+        assign_taxonomies: set(&["product_cat"]),
         rest: set(&["contact-form-7/v1"]),
         mail: true,
         images: true,
@@ -32,6 +33,7 @@ fn grants() -> Grants {
         editable_roles: true,
         core_posts: set(&["page"]),
         other_posts: set(&["post", "page"]),
+        change_posts: set(&["post"]),
         post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
         dynamic_hosts: true,
@@ -79,8 +81,10 @@ fn grants() -> Grants {
         serve_folders: set(&["wpcf7_downloads"]),
         comment_types: set(&[]),
         comment_client: true,
+        comment_display: true,
         comment_status: true,
         upload_sideload: true,
+        upload_contents: true,
         upload_write: set(&["css"]),
         upload_handle: set(&[]),
         set_cookies: set(&["wpcf7_*"]),
@@ -957,6 +961,7 @@ fn lists_what_it_asks_for() {
             "Meta keys it only reads",
             "Taxonomies it registers",
             "Taxonomies it reads",
+            "Taxonomies of others whose terms it assigns",
             "REST namespaces",
             "Actions",
             "Filters",
@@ -973,6 +978,7 @@ fn lists_what_it_asks_for() {
             "Reads of roles",
             "WordPress posts it creates, or restores from the trash, on activation and upgrade",
             "Posts of other types it creates for the person using it",
+            "Posts of other types it changes and deletes for the person using it",
             "Requests it writes its posts in",
             "Sends requests to",
             "Sends visitors to",
@@ -986,8 +992,10 @@ fn lists_what_it_asks_for() {
             "Images",
             "Comment statuses it changes",
             "Reads of comments",
+            "Comments it shows",
             "Folders whose files it sends",
             "Files it writes from bytes",
+            "Files it reads as they are uploaded",
             "Public files it writes",
             "Cookies it sets",
             "Cookies it lets scripts read",
@@ -1063,6 +1071,25 @@ fn lists_what_it_asks_for() {
         named(&listed, "Folders whose files it sends"),
         ["wpcf7_downloads"]
     );
+    assert_eq!(
+        named(&listed, "Files it writes from bytes"),
+        [crate::grants::SIDELOAD]
+    );
+    assert_eq!(
+        named(&listed, "Files it reads as they are uploaded"),
+        [crate::grants::UPLOAD_CONTENTS]
+    );
+    assert_eq!(
+        named(&listed, "Taxonomies of others whose terms it assigns"),
+        ["product_cat"]
+    );
+    assert_eq!(
+        named(
+            &listed,
+            "Posts of other types it changes and deletes for the person using it"
+        ),
+        ["post"]
+    );
     assert_eq!(named(&listed, "Cookies it sets"), ["wpcf7_*"]);
     assert_eq!(
         named(&listed, "Cookies it lets scripts read"),
@@ -1076,7 +1103,7 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Reads of users"),
         [
-            "display names, nicenames, URLs, biographies, contact methods and published posts",
+            "display names, nicenames, URLs, biographies, contact methods, registration dates and published posts",
             "sign in names",
             "what any user may do"
         ]
@@ -1128,7 +1155,9 @@ fn lists_what_it_asks_for() {
     );
     assert_eq!(
         named(&listed, "Page templates with the theme's header and footer"),
-        ["the theme's header.php and footer.php, so its page carries the theme's chrome"]
+        [
+            "the theme's header.php, footer.php and sidebar.php, so its page carries the theme's chrome"
+        ]
     );
     assert_eq!(
         named(&listed, "Block templates it adds"),
@@ -2516,6 +2545,15 @@ fn admin_grants_are_ids_and_screens() {
             "p".repeat(21)
         ))
     );
+    for bad in ["", "a b", "a.b", "p/q"] {
+        assert_eq!(
+            boxes(bad).check(),
+            Err(format!("[admin] meta_boxes {bad} is not a post type")),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(boxes(&"p".repeat(20)).check(), Ok(()));
+    assert_eq!(boxes("a_b-1").check(), Ok(()));
     assert_eq!(boxes("post").meta_box("post"), Ok(()));
     let long = "x".repeat(65);
     for bad in ["", "A", "a b", "a.b", long.as_str()] {
@@ -2750,14 +2788,81 @@ fn other_posts_are_named_one_by_one() {
             .unwrap_err()
             .contains("a post type of its own")
     );
+    grants.change_posts.clear();
+    grants.other_posts = (0..16).map(|n| format!("type{n}")).collect();
+    assert_eq!(grants.check(), Ok(()));
     grants.other_posts = (0..17).map(|n| format!("type{n}")).collect();
     assert!(grants.check().unwrap_err().contains("at most 16"));
     grants.other_posts = set(&["post", "page", "product"]);
     assert_eq!(grants.check(), Ok(()));
     assert_eq!(grants.other_post("product"), Ok(()));
     assert!(grants.other_post("event").is_err());
+    grants.change_posts = set(&["post", "event"]);
+    assert_eq!(
+        grants.check().unwrap_err(),
+        "[capabilities] change_posts event is not named in [capabilities] other_posts"
+    );
+    grants.change_posts = set(&["post"]);
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(grants.change_post("post"), Ok(()));
+    assert!(
+        grants
+            .change_post("page")
+            .unwrap_err()
+            .contains("change_posts")
+    );
+    // The site withheld the type itself.
+    grants.other_posts = set(&["page"]);
+    assert!(
+        grants
+            .change_post("post")
+            .unwrap_err()
+            .contains("other_posts")
+    );
     assert!(grants.reads_others());
     assert!(!crate::Grants::default().reads_others());
+}
+
+/// `[taxonomies] assign` names taxonomies of other extensions that it reads,
+/// never WordPress's own or its own, at most 32.
+#[test]
+fn the_taxonomies_it_assigns_are_others_it_reads() {
+    let mut grants = grants();
+    let mut why = |name: &str, own: bool| {
+        grants.assign_taxonomies = set(&[name]);
+        grants.taxonomies = if own { set(&[name]) } else { set(&[]) };
+        grants.check().unwrap_err()
+    };
+    for name in ["category", "post_tag", "nav_menu", "wp_theme"] {
+        assert!(why(name, false).ends_with("is WordPress's own"), "{name}");
+    }
+    assert!(why("product_cat", true).contains("[taxonomies] write"));
+    assert!(why("product_tag", false).ends_with("is not named in [taxonomies] read"));
+    let named = |most: usize| {
+        (0..most)
+            .map(|n| format!("tax{n}"))
+            .collect::<BTreeSet<_>>()
+    };
+    grants.taxonomies = set(&[]);
+    grants.read_taxonomies = named(33);
+    grants.assign_taxonomies = named(33);
+    assert!(grants.check().unwrap_err().contains("at most 32"));
+    grants.assign_taxonomies = named(32);
+    assert_eq!(grants.check(), Ok(()));
+    assert_eq!(grants.assign_taxonomy("tax31"), Ok(()));
+    assert!(
+        grants
+            .assign_taxonomy("tax32")
+            .unwrap_err()
+            .contains("assign")
+    );
+    grants.read_taxonomies = set(&[]);
+    assert!(
+        grants
+            .assign_taxonomy("tax31")
+            .unwrap_err()
+            .contains("read")
+    );
 }
 
 /// A pattern covers exactly one label under its domain, whatever the case,

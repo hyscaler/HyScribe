@@ -303,6 +303,7 @@ fn context(admin: &Admin, unfiltered_html: bool) -> Context {
         home: admin.site.home.as_bytes().to_vec(),
         upload_host: hyscribe_render::link::host(admin.site.raw_option("siteurl")),
         unfiltered_html,
+        is_admin: true,
         constants: admin.site.constants,
         now: admin.reads.now,
     }

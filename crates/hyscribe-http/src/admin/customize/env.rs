@@ -23,7 +23,7 @@ use super::super::Admin;
 use super::menus::{Changes, previewing};
 use crate::customize::chain::{Lookup, Setting, Site};
 use crate::customize::menus::Menus;
-use crate::customize::settings::{Attachment, Kind as Storage, Reads, Sanitized};
+use crate::customize::settings::{Attachment, Reads, Sanitized};
 use crate::extensions::customize::Entry;
 
 /// The site as the screen sees it: the reads of core's settings and what
@@ -76,8 +76,10 @@ pub(crate) trait Env: Reads {
     /// What the setting `id` makes of a value a changeset holds for it.
     fn posted(&self, id: &str, value: &Value) -> Posted;
     /// Whether the changeset holds a value for the setting `id`, which the
-    /// pane shows as dirty.
-    fn dirty(&self, id: &str) -> bool;
+    /// pane shows as dirty; none for a site that holds no changeset.
+    fn dirty(&self, _id: &str) -> bool {
+        false
+    }
     /// `wp_get_custom_css_post( $stylesheet )`'s `post_content`, empty for
     /// none; none where the post is not ported.
     fn custom_css(&self, stylesheet: &str) -> Option<Vec<u8>>;
@@ -175,15 +177,11 @@ pub(crate) fn post_value(
         Lookup::Missing => return Posted::Missing,
         Lookup::Unported(_) => return Posted::Unported,
         Lookup::Known(found) => {
-            let store = match &found {
-                Setting::Core(core) => match core.kind {
-                    Storage::ThemeMod => Store::Mod,
-                    Storage::Option => Store::Option,
-                    Storage::CustomCss => Store::CustomCss,
-                },
-                Setting::Widget(_) => Store::Widget,
-                Setting::Menus(menus) => Store::Menus(*menus),
-                Setting::Theme(..) if found.kind() == "theme_mod" => Store::Mod,
+            let store = match (&found, found.kind().as_str()) {
+                (Setting::Widget(_), _) => Store::Widget,
+                (Setting::Menus(menus), _) => Store::Menus(*menus),
+                (_, "theme_mod") => Store::Mod,
+                (_, "custom_css") => Store::CustomCss,
                 _ => Store::Option,
             };
             (found, store)
@@ -228,16 +226,19 @@ pub(super) fn saved_values(content: &[u8], stylesheet: &str) -> Vec<(String, Val
         let kind = params.get_str("type").map(Value::to_php_string);
         let id = if kind.as_deref() == Some(b"theme_mod") {
             // `/^(?P<stylesheet>.+?)::(?P<setting_id>.+)$/`.
-            let Some((name, rest)) = id.char_indices().skip(1).find_map(|(at, _)| {
-                let rest = id.get(at..)?.strip_prefix("::")?;
-                Some((id.get(..at)?, rest))
-            }) else {
+            // The name has at least one character: the first "::" after it.
+            let mut chars = id.chars();
+            let split = chars.next().and_then(|first| {
+                let (middle, rest) = chars.as_str().split_once("::")?;
+                Some((format!("{first}{middle}"), rest.to_string()))
+            });
+            let Some((name, rest)) = split else {
                 continue;
             };
             if name != stylesheet || rest.is_empty() {
                 continue;
             }
-            rest.to_string()
+            rest
         } else {
             id
         };
@@ -451,7 +452,7 @@ impl Env for Admin<'_> {
         let reads = &self.reads.reads;
         let kept = self.theme_mod("custom_css_post_id");
         let by_id = match kept {
-            Some(Value::Int(id)) if id > 0 => reads.post(id.cast_unsigned()),
+            Some(Value::Int(id)) => u64::try_from(id).ok().and_then(|id| reads.post(id)),
             _ => None,
         };
         if let Some(post) = by_id {
@@ -479,10 +480,6 @@ impl Env for Admin<'_> {
             }
             None => value,
         }
-    }
-
-    fn dirty(&self, _id: &str) -> bool {
-        false
     }
 
     fn posted(&self, id: &str, value: &Value) -> Posted {
@@ -556,10 +553,11 @@ impl Env for Admin<'_> {
         let text = |bytes: Vec<u8>| Value::String(bytes);
         let key = |name: &str| Key::String(name.as_bytes().to_vec());
         let mut found = Vec::new();
-        for id in ids {
-            let Some(post) = reads.post(id) else {
-                continue;
-            };
+        // The query joins the posts, so each ID has its post.
+        let posts = ids
+            .into_iter()
+            .filter_map(|id| reads.post(id).map(|post| (id, post)));
+        for (id, post) in posts {
             let url = hyscribe_render::attachment::attachment_url(reads, id).unwrap_or_default();
             let url = text(hyscribe_kses::esc_url_raw(&url));
             let meta = hyscribe_render::attachment::metadata(reads, id);
@@ -683,7 +681,7 @@ impl Changesets for Admin<'_> {
             {
                 let option = |name: &str| PostsSite::option(self, name);
                 let url = hyscribe_render::user_avatar_url(&option, &holder, 128);
-                details.push((Key::String(b"avatar".to_vec()), Value::String(url)));
+                details.push((Key::String(b"avatar".to_vec()), url));
             }
             Value::Array(details)
         });

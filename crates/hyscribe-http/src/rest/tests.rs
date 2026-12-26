@@ -16,6 +16,7 @@ use super::*;
 
 mod golden;
 mod media_edit;
+mod save_hooks;
 mod uploads;
 pub(crate) mod url_details;
 mod writes;

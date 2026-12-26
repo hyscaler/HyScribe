@@ -51,6 +51,10 @@ pub(crate) const BACKGROUND_WALL: Duration = Duration::from_secs(60);
 /// machine keeps waiting ends too: a constant of the host, not a setting.
 pub(crate) const BACKSTOP: u32 = 10;
 
+/// What a guest takes in and parses in a default call's 50 ms, with half of
+/// them to spare on the machines measured.
+const READ: u64 = 8 << 20;
+
 /// A budget of `ran` with its wall time ceiling.
 pub(crate) fn bounded(ran: Duration) -> Times {
     Times {
@@ -112,6 +116,13 @@ impl Limits {
     /// The WebAssembly linear memory an instance may grow to (`memory_mib`), in bytes.
     pub fn memory(&self) -> usize {
         usize::try_from(self.memory_mib << 20).unwrap_or(usize::MAX)
+    }
+
+    /// What one value the host hands over may take of the guest: half its
+    /// memory, and no more than it reads in a call's time.
+    pub(crate) fn room(&self) -> usize {
+        let time = self.call_ms * READ / DEFAULT.call_ms;
+        usize::try_from(time).map_or(usize::MAX, |time| time.min(self.memory() / 2))
     }
 
     /// The rows a database statement may answer (`db_rows`).

@@ -1,6 +1,6 @@
 # 0032: Capability assignment for extensions
 
-- Status: Accepted (2026-12-15), amended 2026-12-17, 2026-12-20 and 2026-12-22 (`users.queries`)
+- Status: Accepted (2026-12-15), amended 2026-12-17, 2026-12-20, 2026-12-22 (`users.queries`) and 2026-12-25 (the hooks an update adds, decided by the owner; a theme's permissions, Proposed)
 - Date: 2026-12-15
 
 ## Context
@@ -68,6 +68,7 @@ Each item, refused:
 | `roles.copy_from` | `roles::add_from` and `roles::sync` from it answer false and change nothing (amendment 2026-12-17) |
 | `http.redirect_hosts` | `rewrite::redirect` of a location on the host goes through `wp_safe_redirect()`'s check of the site's host: hs-admin, as for any host not approved (ADR 0034) |
 | `comments.client` | `preprocess_comment` and `pre_comment_approved` are handed the comment's data without `comment_author_IP` (ADR 0034) |
+| `comments.display` | `comments_template`, `wp_list_comments`, `paginate_comments_links` and `comment_form` are refused |
 | `http.hosts` | the request answers PHP's `WP_Error` for a blocked host, `http_request_failed` with "User has blocked requests through HTTP.", as `WP_HTTP_BLOCK_EXTERNAL` answers |
 | `request.client` | the address, user agent and referer answer empty, as PHP answers when `$_SERVER` lacks them |
 | `init.reads` | `transients::get` and `db::query` in `init` answer `failed` as they always did there ("runs in a request, not in init") |
@@ -188,7 +189,7 @@ What may be assigned is the plugin's own primitive capabilities, those a role mu
 
 ### Themes
 
-A classic theme's grants (ADR 0023) keep whole approval at activation: a theme is all its templates, and the Themes screen has no row for per item decisions. The same file format serves them if that changes.
+A classic theme's grants (ADR 0023) keep whole approval at activation: a theme is all its templates, and the Themes screen has no row for per item decisions. The same file format serves them if that changes. (The last 2026-12-25 amendment proposes that it does.)
 
 ## Test plan
 
@@ -308,6 +309,29 @@ The Permissions form shows the named hosts beside the manifest's own under "Send
 ## Amendment 2026-12-25: what an update drops and what it says
 
 - **Dropped at the update.** The install that swaps a new version in drops the lines of `grants.txt` for items the new manifest lacks, before the new folder is in place, not at the next write of decisions. An item dropped by one version and asked for again by a later one is pending. A host the old manifest listed and the new one does not is dropped too, even where the owner may name hosts; a host the owner named stays while the manifest asks for `http.dynamic-hosts`
-- **An approval of an earlier version.** An update of a plugin that still has `approved.ext.toml` writes it down as `grants.txt` in the same step, with the copy's items that both the installed manifest and the new one ask for, and removes the copy. The `package` line names the copy's version and plugin file. A theme keeps its `approved.ext.toml`
+- **An approval of an earlier version.** An update of a plugin that still has `approved.ext.toml` writes it down as `grants.txt` in the same step, with the copy's items that both the installed manifest and the new one ask for, and removes the copy. The `package` line names the copy's version and plugin file. A hook made sensitive since the copy, which it showed as plain, is not among them and stays pending
 - **Another nonce action.** `rest.own_nonce:<namespace>` is approved with the `nonce_action` the screen names beside it. An update that changes the action makes those items pending again; other namespaces and the plugin's other permissions keep their decisions
-- **Hooks an update adds.** `hooks` stays one item, so an approved plugin's update that attaches to further plain hooks, or adds shortcodes, runs them at once. `hyscribe plugin update`, an install by name over an older version and the browser's update page now name each hook and shortcode added. Sensitive hooks are still an item each and wait for approval
+- **Hooks an update adds.** `hooks` stays one item, so an approved plugin's update that attaches to further plain hooks, or adds shortcodes, runs them at once, and the commands and the browser's update page name each. Replaced the same day by the next amendment: they wait for approval
+
+## Amendment 2026-12-25: the hooks an update adds wait for approval
+
+Decided 2026-12-25 by the owner: when an update of a plugin adds hooks the installed version did not have, an administrator approves them again. Until then the plugin runs without them.
+
+- **Items.** The plain hooks and shortcodes of a first install stay one item, `hooks`, asked as before. Each action or filter an update adds to a plugin whose `hooks` is approved is an item of its own, `hooks.added:<name>`, and each shortcode `hooks.added-shortcode:<tag>`. An action and a filter of one name are one item, as they are one hook in WordPress, so a callback that moves from one to the other is not asked again. A sensitive hook is `hooks.sensitive:<hook>` as before, and waits as before
+- **Kept.** These items are no part of the manifest, which cannot say what an earlier version had, so `grants.txt` holds them: `pending <item>` from the update on, then `approve` or `refuse` with the time and the user. A hook of the manifest with no line of its own is covered by `hooks`. An item both pending and decided, a pending item of another kind or one twice makes the file unreadable, which refuses everything
+- **Withheld.** While a hook is pending or refused, registering on it answers success and is dropped, as for `hooks`: the plugin keeps running and nothing is logged. Added hooks need `hooks` too: refusing that withholds all. They stop no plugin and are never required, so an update that only adds hooks needs no flag. `--allow-new-grants` installs a version that would stop for a required permission, and approves nothing; `--approve-all` approves the pending hooks with the other pending items, and `--approve 'hooks.added:*'` those alone
+- **Not asked again.** A hook once decided keeps its decision through later updates. One approved while it was sensitive and named as plain by the next version stays approved
+- **A downgrade, or a hook dropped.** The new version is compared with the installed one, whichever is later. The lines of hooks the new version lacks go, pending or decided, so a hook dropped and added again waits again. A downgrade that brings back a hook the installed version had dropped asks for it too
+- **`hooks` not approved.** Where `hooks` is pending, refused or renewed by the update, no item is added: approving `hooks` then approves what the installed manifest names, which is what the screen shows
+- **Existing sites.** A new HyScribe asks nothing by itself: the hooks of the installed version count as decided, for a plugin with `grants.txt` and for one with the older `approved.ext.toml`. The rule starts with each plugin's next update
+- **Shown.** The Permissions screen lists them under "Hooks an update added" and "Shortcodes an update added", checked and marked "Not yet decided"; approving takes the password. The Plugins screen counts them among the undecided permissions, activating a plugin with one undecided asks first, and `plugin update`, `plugin install` and the browser's update page list them as withheld until decided
+- **Size.** Decisions that would make `grants.txt` larger than the 64 KiB it is read to are refused, and the file stays as it was
+
+### Themes (Proposed)
+
+Proposed 2026-12-25: a theme's permissions are decided as a plugin's, in `themes/<id>/grants.txt`. Before, a theme's approval was a copy of its manifest with no items, so the hooks an SDK made sensitive could not be approved for it, and any difference from the copy stopped it.
+
+- **First activation.** Unchanged: the Themes screen lists what the theme asks for and activating it approves it, without the password, in `approved.ext.toml`. A hook the theme's older SDK names as plain and that became sensitive is left pending, for the administrator to approve apart
+- **After it.** `approved.ext.toml` is read as decisions: each item of the copy approved, the hooks the installed manifest has and the copy lacks pending. The first decision or update writes them to `grants.txt` and removes the copy
+- **Deciding.** `/hs-admin/theme-permissions?theme=<id>`, under Appearance, is the plugin's screen for a theme: `switch_themes`, a nonce of its own, the password to approve. `hyscribe theme grants <id>` takes the flags of `hyscribe plugin grants`. The Themes screen links it for the active theme, with how many permissions are undecided or refused, and for others with one undecided. Activating a theme with a permission undecided, or one that does not run, opens it first
+- **An update.** A theme runs on without a permission or hook its update adds. It stops, and the site is served with Twenty Twenty-Five, only for a required permission or limits not approved, as a plugin does; the browser refuses such an upload over a running theme and takes others

@@ -743,7 +743,7 @@ fn screen_options(site: &dyn MenusSite) -> String {
         inside: String::new(),
     });
     let boxes: Vec<Widget> = boxes.collect();
-    let labels = postbox_labels(boxes.iter(), &hidden(site));
+    let labels = postbox_labels(boxes.iter().map(Widget::label), &hidden(site));
     let hidden = match site.user_option("managenav-menuscolumnshidden") {
         Some(_) => hidden_columns(site, "nav-menus"),
         None => HIDDEN_COLUMNS.map(String::from).to_vec(),

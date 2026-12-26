@@ -790,3 +790,18 @@ async fn the_first_save_of_an_extension_s_widget_makes_its_option() {
         .await;
     }
 }
+
+/// Deleting the widget of an extension without its form is answered as any
+/// other's is: only a save needs the form.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_widget_without_its_form_is_deleted() {
+    let _saves = SAVES.lock().await;
+    let stage = Stage::new().await;
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Promo(None));
+    within(Some(dispatch), async {
+        let gone = "widget-id=promo-2&id_base=promo&sidebar=sidebar-1&delete_widget=1";
+        let answer = acted(&stage, ("-", gone), save).await;
+        assert!(!matches!(answer, Err(Error::Unported(_))));
+    })
+    .await;
+}

@@ -85,9 +85,21 @@ impl ActionSite for Unfiltered {
     fn registered_types(&self) -> Vec<hyscribe_admin::own_types::OwnType> {
         Vec::new()
     }
+    fn autosave(&self, _: u64) -> bool {
+        false
+    }
 }
 
 impl Acting for Unfiltered {
+    fn thumbnail(&self, _: &str, _: i64) -> Option<u64> {
+        unreachable!()
+    }
+    fn preview_url(&self, _: u64, _: &[(&str, String)]) -> Option<String> {
+        unreachable!()
+    }
+    fn attachment_page(&self, _: u64) -> Vec<u8> {
+        unreachable!()
+    }
     fn widget_form(&self, _: &str, _: Option<(&str, &Value)>, _: &[u8]) -> Option<String> {
         unreachable!()
     }
@@ -119,6 +131,9 @@ impl Acting for Unfiltered {
         Vec::new()
     }
     fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType> {
+        Vec::new()
+    }
+    fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
         Vec::new()
     }
     fn constants(&self) -> hyscribe_config::Constants {

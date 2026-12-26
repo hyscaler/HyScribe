@@ -109,6 +109,10 @@ impl Hook {
     }
 }
 
+/// The post types extensions registered, each as its posts are written, an
+/// error for one not ported.
+pub type OwnTypes = [(String, Result<PostType>)];
+
 /// The active extensions, as the cron runs their events.
 pub trait Extensions {
     /// Whether an active extension answers the events of `hook`.
@@ -145,7 +149,7 @@ pub trait Extensions {
 pub struct Registrations {
     /// Each type with its arguments, whose posts a term's count includes.
     pub args: Vec<(String, Value)>,
-    /// Each type as its posts are written, an error for one not ported.
+    /// Each type as its posts' writes take it.
     pub types: Vec<(String, Result<PostType>)>,
 }
 
@@ -700,6 +704,7 @@ pub async fn run(
         Some(extensions) if posts => extensions.registrations(write).await,
         _ => Registrations::default(),
     };
+    let own = &registered.types[..];
     let known: Option<Arc<dyn Dispatch>> = match registered.args {
         args if args.is_empty() => None,
         args => Some(Arc::new(Known(args))),
@@ -711,11 +716,11 @@ pub async fn run(
                 let first = event.args.as_array().and_then(<[_]>::first);
                 let post = first.map_or(0, |(_, post)| post.to_int());
                 let post = u64::try_from(post).unwrap_or(0);
-                check_and_publish_future_post(write, ctx, post, registered.types).await
+                check_and_publish_future_post(write, ctx, post, own).await
             }
-            Job::ScheduledDelete => wp_scheduled_delete(write, ctx, uploads.files).await,
+            Job::ScheduledDelete => wp_scheduled_delete(write, ctx, uploads.files, own).await,
             Job::DeleteExpiredTransients => Ok(write.delete_expired_transients(ctx.now).await?),
-            Job::AutoDraftDelete => wp_delete_auto_drafts(write, ctx).await,
+            Job::AutoDraftDelete => wp_delete_auto_drafts(write, ctx, own).await,
             Job::DeleteOldExportFiles => {
                 wp_privacy_delete_old_export_files(uploads.exports, ctx.now);
                 Ok(())

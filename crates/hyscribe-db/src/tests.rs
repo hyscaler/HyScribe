@@ -202,6 +202,56 @@ async fn export_reads_thumbnails_and_meta() {
     );
 }
 
+/// Over TCP, a statement never waits behind the closing of another: a
+/// connection prepares a busy page's without closing one, and closes them
+/// once it is back in its pool. Of every pool, encrypted or not.
+#[tokio::test]
+async fn no_statement_waits_behind_a_closed_one() {
+    use crate::dialect::{Access, Dialect, MySql};
+    let secure = Database {
+        ssl_mode: hyscribe_config::SslMode::Required,
+        ..fixture_config()
+    };
+    for (config, access) in [
+        (fixture_config(), Access::Account),
+        (fixture_config(), Access::Write),
+        (secure, Access::Read),
+    ] {
+        let pool = MySql::connect(&config, access).await.unwrap();
+        for uses in 0..3 {
+            let started = std::time::Instant::now();
+            for statement in 0..300 {
+                let sql = format!("SELECT {uses} + {statement}");
+                let query = sqlx::query(sqlx::AssertSqlSafe(sql));
+                query.execute(&pool).await.unwrap();
+            }
+            // Behind 300 closed ones it takes over 12 seconds.
+            let took = started.elapsed();
+            assert!(took < std::time::Duration::from_secs(6), "{took:?}");
+        }
+        let mut conn = pool.acquire().await.unwrap();
+        let kept = sqlx::Connection::cached_statements_size(&*conn);
+        assert!(kept <= 257, "{kept}");
+        for statement in 0..600 {
+            let sql = format!("SELECT {statement} + 0.5");
+            let query = sqlx::query(sqlx::AssertSqlSafe(sql));
+            query.execute(&mut *conn).await.unwrap();
+        }
+        assert!(sqlx::Connection::cached_statements_size(&*conn) >= 600);
+        drop(conn);
+        let waited = async {
+            loop {
+                let conn = pool.acquire().await.unwrap();
+                if sqlx::Connection::cached_statements_size(&*conn) <= 257 {
+                    break;
+                }
+            }
+        };
+        let waited = tokio::time::timeout(std::time::Duration::from_secs(5), waited).await;
+        assert!(waited.is_ok());
+    }
+}
+
 pub(crate) fn fixture_config() -> Database {
     hyscribe_testkit::fixture_database()
 }
@@ -235,6 +285,26 @@ async fn reads_the_default_install() {
     // Another post's slug, in any case, as `wp_unique_post_slug()` checks it.
     assert!(db.post_name_taken("Hello-World", 2).await.unwrap());
     assert!(!db.post_name_taken("hello-world", 1).await.unwrap());
+    // Its type's own, or its siblings' in a hierarchical type.
+    let taken = |name, post, parent| db.post_slug_taken(name, post, parent);
+    assert!(taken("hello-world", (2, "post"), None).await.unwrap());
+    assert!(!taken("hello-world", (1, "post"), None).await.unwrap());
+    assert!(!taken("hello-world", (2, "page"), None).await.unwrap());
+    assert!(taken("sample-page", (1, "page"), Some(0)).await.unwrap());
+    assert!(!taken("sample-page", (1, "page"), Some(1)).await.unwrap());
+    let entries = db.post_meta_entries(2).await.unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|(_, key, value)| { key == b"_wp_page_template" && value == b"default" })
+    );
+    // Every key of the fixture is a protected one.
+    assert_eq!(db.post_meta_keys().await.unwrap(), Vec::<Vec<u8>>::new());
+    assert_eq!(
+        db.post_pings(1).await.unwrap(),
+        Some((Vec::new(), Vec::new()))
+    );
+    assert_eq!(db.post_pings(99_999).await.unwrap(), None);
     let options = db.autoload_options().await.unwrap();
     assert!(
         options
@@ -856,11 +926,11 @@ async fn every_query() -> Vec<DbError> {
         db.old_date_post("x", "post", (Some(1), None, None))
             .await
             .unwrap_err(),
-        db.date_counts(Period::Month).await.unwrap_err(),
-        db.date_counts(Period::Day).await.unwrap_err(),
-        db.date_counts(Period::Week(0)).await.unwrap_err(),
-        db.date_counts(Period::Week(1)).await.unwrap_err(),
-        db.date_counts(Period::Week(3)).await.unwrap_err(),
+        db.date_counts("post", Period::Month).await.unwrap_err(),
+        db.date_counts("post", Period::Day).await.unwrap_err(),
+        db.date_counts("post", Period::Week(0)).await.unwrap_err(),
+        db.date_counts("post", Period::Week(1)).await.unwrap_err(),
+        db.date_counts("post", Period::Week(3)).await.unwrap_err(),
         db.term_query(&slugs).await.unwrap_err(),
         db.term_query_count(&slugs).await.unwrap_err(),
         db.term_query(&include).await.unwrap_err(),
@@ -982,7 +1052,7 @@ async fn every_query() -> Vec<DbError> {
         .await
         .unwrap_err(),
         db.last_post_modified(&[]).await.unwrap_err(),
-        db.date_counts(Period::Year).await.unwrap_err(),
+        db.date_counts("post", Period::Year).await.unwrap_err(),
         db.recent_comments(1).await.unwrap_err(),
         db.cloud_terms("post_tag", 1).await.unwrap_err(),
         db.taxonomy_terms("category").await.unwrap_err(),
@@ -1003,6 +1073,12 @@ async fn every_query() -> Vec<DbError> {
         .unwrap_err(),
         db.status_counts("post", None).await.unwrap_err(),
         db.post_name_taken("hello-world", 2).await.unwrap_err(),
+        db.post_slug_taken("hello-world", (2, "post"), None)
+            .await
+            .unwrap_err(),
+        db.post_meta_entries(1).await.unwrap_err(),
+        db.post_meta_keys().await.unwrap_err(),
+        db.post_pings(1).await.unwrap_err(),
         db.own_posts("post", 1).await.unwrap_err(),
         db.sticky_count("post", &[1]).await.unwrap_err(),
         db.post_months("post", true).await.unwrap_err(),
@@ -1669,7 +1745,7 @@ async fn date_counts_group_published_posts() {
     };
     let db = fixture().await;
     assert_eq!(
-        db.date_counts(Period::Month).await.unwrap(),
+        db.date_counts("post", Period::Month).await.unwrap(),
         [count(2026, 10, 0, 1)]
     );
     let db = Db::connect(&Database {
@@ -1679,7 +1755,7 @@ async fn date_counts_group_published_posts() {
     .await
     .unwrap();
     assert_eq!(
-        db.date_counts(Period::Year).await.unwrap(),
+        db.date_counts("post", Period::Year).await.unwrap(),
         [count(2026, 0, 0, 2)]
     );
     // October has the two posts; November follows it, before nothing.
@@ -1726,7 +1802,7 @@ async fn date_counts_group_published_posts() {
     );
     assert_eq!(db.term_posts("post_tag").await.unwrap(), [(2, 1)]);
     assert_eq!(
-        db.date_counts(Period::Day).await.unwrap(),
+        db.date_counts("post", Period::Day).await.unwrap(),
         [count(2026, 10, 28, 1), count(2026, 10, 27, 1)]
     );
     // Tuesday the 27th and Wednesday the 28th: weeks from Sunday (and
@@ -1734,16 +1810,16 @@ async fn date_counts_group_published_posts() {
     // Wednesday, which splits them.
     for start in [0, 7] {
         assert_eq!(
-            db.date_counts(Period::Week(start)).await.unwrap(),
+            db.date_counts("post", Period::Week(start)).await.unwrap(),
             [week(43, 28, 2)]
         );
     }
     assert_eq!(
-        db.date_counts(Period::Week(1)).await.unwrap(),
+        db.date_counts("post", Period::Week(1)).await.unwrap(),
         [week(44, 28, 2)]
     );
     assert_eq!(
-        db.date_counts(Period::Week(3)).await.unwrap(),
+        db.date_counts("post", Period::Week(3)).await.unwrap(),
         [week(43, 28, 1), week(42, 27, 1)]
     );
 }

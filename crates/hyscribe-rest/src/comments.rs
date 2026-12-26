@@ -7,7 +7,7 @@ use hyscribe_kses::sanitize_key;
 use hyscribe_model::{Comment, CommentOrder, CommentQuery, CommentRow, Post};
 use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
-use hyscribe_render::{front_comment_text, user_name};
+use hyscribe_render::{comment_avatar_url, front_comment_text};
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
 use crate::request::{Arg, Params, Sanitize, arg, collection_args, string_arg, typed};
@@ -764,18 +764,15 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     Ok(response)
 }
 
-/// `rest_get_avatar_urls( $comment )`: `false` for a comment type without
-/// avatars.
+/// `rest_get_avatar_urls( $comment )`.
 fn comment_avatars(context: &Context, comment: &Comment) -> Value {
-    let avatars = matches!(comment.comment_type.as_slice(), b"" | b"comment" | b"note");
     let user = (comment.user_id != 0)
         .then(|| context.site.user(comment.user_id))
         .flatten();
-    let (email, name) = match &user {
-        Some(user) => (user.email.clone(), user_name(user)),
-        None => (comment.author_email.clone(), comment.author.clone()),
-    };
-    avatar_urls(context, &email, &name, avatars)
+    avatar_urls(|size| {
+        let option = |name: &str| context.option(name);
+        comment_avatar_url(&option, (comment, user.as_ref()), size)
+    })
 }
 
 /// The hex keys of the emoji a note reaction accepts.

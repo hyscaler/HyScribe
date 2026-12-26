@@ -19,3 +19,5 @@ post-admin-unknown	administrator	POST	page_id=2&customize_changeset_uuid=1111111
 post-admin-nested	administrator	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_nested[a]":"z"}	valid
 post-subscriber	subscriber	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"hi"}	valid
 post-editor	editor	POST	page_id=2&customize_changeset_uuid=11111111-2222-4333-8444-555555555555	{"hyscribe_text":"hi"}	valid
+plain-visitor	visitor	GET	page_id=2	-	none
+plain-admin	administrator	GET	page_id=2	-	none

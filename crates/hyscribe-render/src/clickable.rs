@@ -247,12 +247,18 @@ impl Links {
             let prefix = text.get(at + 1..at + 5).unwrap_or_default();
             let starts = (is_pcre_space(lead) || lead == b'>')
                 && (prefix.eq_ignore_ascii_case(b"www.") || prefix.eq_ignore_ascii_case(b"ftp."));
-            let end = at + 5 + run(text, at + 5, is_char);
-            if !starts || end == at + 5 {
+            // Only an address is read to its end, as each byte comes by here.
+            let len = if starts {
+                run(text, at + 5, is_char)
+            } else {
+                0
+            };
+            if len == 0 {
                 out.push(lead);
                 at += 1;
                 continue;
             }
+            let end = at + 5 + len;
             let mut dest = [&b"http://"[..], text.get(at + 1..end).unwrap_or_default()].concat();
             let trailing = dest.pop_if(|b| matches!(b, b'.' | b',' | b';' | b':'));
             // esc_url() keeps the `http://`, so it is never empty here.

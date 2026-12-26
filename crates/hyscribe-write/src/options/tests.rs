@@ -387,6 +387,9 @@ async fn peeks_transients_as_the_getters_answer() {
         let by_write = peek_transient(&mut write, name, site).await.unwrap();
         assert_eq!(&by_write, want, "{name} {site}");
         let by_read = peek_transient_in(&reads, name, site).await.unwrap();
+        let unexpired = unexpired_transient_in(&reads, name, site).await.unwrap();
+        let kept = (name != "gone").then(|| want.clone());
+        assert_eq!(unexpired, kept, "{name} {site}");
         assert_eq!(&by_read, want, "{name} {site} by a read session");
     }
     // A read session answers an expired transient as none and removes nothing.
@@ -725,6 +728,8 @@ async fn peeking_a_transient_ends_with_the_databases_error() {
     config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
     let reads = hyscribe_db::Db::connect(&config).await.unwrap();
     assert!(peek_transient_in(&reads, "fresh", false).await.is_err());
+    let failed = unexpired_transient_in(&reads, "fresh", false).await;
+    assert!(failed.is_err());
 }
 
 /// Shadow mode reads the configured `home` and `siteurl` addresses instead

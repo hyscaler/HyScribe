@@ -157,7 +157,9 @@ impl Renderer<'_> {
         let content = excerpt_remove_footnotes(&content);
         // Without `do_blocks()` and `wp_filter_content_tags()`, which
         // `wp_trim_excerpt()` takes off.
-        let content = self.apply_the_content(&content, &[8, 10, 11, 20]);
+        let content = self.with_global(post, |renderer| {
+            renderer.apply_the_content(&content, &[8, 10, 11, 20])
+        });
         let content = replace(&content, b"]]>", b"]]&gt;");
         self.making_excerpt = false;
         let length = excerpt_length(EXCERPT_LENGTH, added.length);

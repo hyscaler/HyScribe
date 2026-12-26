@@ -8,7 +8,7 @@
 use hyscribe_model::{User, UserOrder, UserQuery};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::date::{Zone, format, format_unix, strtotime};
-use hyscribe_render::{avatar_url, user_name};
+use hyscribe_render::user_avatar_url;
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
 use crate::request::{Arg, Params, Sanitize, collection_args, typed};
@@ -64,15 +64,14 @@ pub(crate) fn rfc3339(date: &str) -> String {
     format("Y-m-d\\TH:i:s", date, Zone::Utc)
 }
 
-/// `rest_get_avatar_urls()`: each of `rest_get_avatar_sizes()` and the URL
-/// of the avatar of `email` and `name`, or `false` for each where not `shown`.
-pub(crate) fn avatar_urls(context: &Context, email: &[u8], name: &[u8], shown: bool) -> Value {
-    let url = |size| {
-        let option = |name: &str| context.option(name);
-        let url = shown.then(|| text(avatar_url(&option, email, name, size)));
-        (Key::Int(size), url.unwrap_or(Value::Bool(false)))
-    };
-    Value::Array([24, 48, 96].map(url).into())
+/// `rest_get_avatar_urls()`: `url` of each of `rest_get_avatar_sizes()`.
+pub(crate) fn avatar_urls(url: impl Fn(i64) -> Value) -> Value {
+    Value::Array([24, 48, 96].map(|size| (Key::Int(size), url(size))).into())
+}
+
+/// `rest_get_avatar_urls( $user )`.
+pub(crate) fn user_avatars(context: &Context, user: &User) -> Value {
+    avatar_urls(|size| user_avatar_url(&|name| context.option(name), user, size))
 }
 
 fn properties(context: &Context) -> Vec<(&'static str, &'static [&'static str])> {
@@ -608,7 +607,7 @@ fn prepare(context: &Context, params: &Params, user: &User) -> Response {
         let unix = strtotime(&date).unwrap_or_default();
         text(format_unix("c", unix, Zone::Utc))
     };
-    let avatars = || avatar_urls(context, &user.email, &user_name(user), true);
+    let avatars = || user_avatars(context, user);
     let may_see_roles = || context.can("list_users") || context.can_for("edit_user", user.id);
     let fields: [(&str, &dyn Fn() -> Value); 18] = [
         ("id", &|| int(user.id)),

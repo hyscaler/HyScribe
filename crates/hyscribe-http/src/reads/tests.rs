@@ -160,3 +160,90 @@ async fn the_widgets_ask_who_manages_options_and_what_html5_the_theme_has() {
     .await
     .unwrap();
 }
+
+/// The html5 kinds and the other sites of the scripts in the queue are those
+/// of the theme the page is read with.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_theme_s_kinds_and_hosts_are_read() {
+    use hyscribe_ext::{Asset, AssetKind, ThemeCall};
+    use hyscribe_phpser::Key;
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let site = Site::load(db, None, None).await.unwrap();
+    let theme = crate::extensions::Theme::new(false);
+    theme.classic();
+    let list = Value::Array(vec![(
+        Key::Int(0),
+        Value::String(b"navigation-widgets".to_vec()),
+    )]);
+    theme
+        .answer(&ThemeCall::AddSupport("html5".into(), vec![list]))
+        .unwrap();
+    let far = Asset {
+        kind: AssetKind::Script,
+        handle: "far".into(),
+        src: "https://cdn.example.com/a.js".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: "true".into(),
+    };
+    theme
+        .register_remote_asset("plug", &far, true, false)
+        .unwrap();
+    theme.enqueue(AssetKind::Script, "far").unwrap();
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = Reads::new(&site, handle);
+        assert!(RenderSite::extension_hosts(&reads).is_empty());
+        reads.with_theme(&theme);
+        assert!(RenderSite::html5_supports(&reads, "navigation-widgets"));
+        assert_eq!(RenderSite::extension_hosts(&reads), [b"cdn.example.com"]);
+    })
+    .await
+    .unwrap();
+}
+
+/// Past the request's time a read asks the database nothing, rendering
+/// stops and the page fails, so that nothing cut short is served or cached.
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_stop_with_the_request() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let site = Site::load(db, None, None).await.unwrap();
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = Reads::new(&site, handle);
+        assert!(RenderSite::post(&reads, 1).is_some());
+        reads.wait_until(site.deadline());
+        assert!(!RenderSite::out_of_time(&reads));
+        assert!(RenderSite::post(&reads, 2).is_some());
+        assert!(!reads.met_error());
+        let asked = site.waits.load(std::sync::atomic::Ordering::Relaxed);
+        reads.wait_until(Instant::now());
+        assert!(reads.met_error());
+        assert!(RenderSite::post(&reads, 3).is_none());
+        assert_eq!(site.waits.load(std::sync::atomic::Ordering::Relaxed), asked);
+        assert!(RenderSite::out_of_time(&reads));
+        let failed = reads.finish().unwrap_err();
+        assert_eq!(failed.to_string(), "the request ran out of time");
+    })
+    .await
+    .unwrap();
+}
+
+/// The active theme's html5 kinds are supported, and no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_active_theme_s_html5_kinds_are_supported() {
+    let active = "active_plugins=a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}";
+    let site = crate::tests::classic::site_on(&fixture_config(), active).await;
+    let dir = tempfile::tempdir().unwrap();
+    crate::extensions::tests::install(dir.path());
+    let site = Arc::into_inner(site).unwrap();
+    let mut site = site.with_extensions(dir.path(), dir.path());
+    site.running = crate::extensions::request(&site, false);
+    assert!(site.running.is_some());
+    let handle = Handle::current();
+    let shown = tokio::task::spawn_blocking(move || {
+        let reads = Reads::new(&site, handle);
+        ["navigation-widgets", "script"].map(|kind| RenderSite::html5_supports(&reads, kind))
+    });
+    assert_eq!(shown.await.unwrap(), [false, true]);
+}

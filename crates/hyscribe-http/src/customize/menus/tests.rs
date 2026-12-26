@@ -140,9 +140,22 @@ fn an_item_is_sanitized() {
         "attr_title":"t","description":"d","classes":"a b","xfn":"c d","status":"draft",
         "original_title":"o","nav_menu_term_id":-9,"_invalid":true}"#;
     assert_eq!(sanitized(item, given), json(kept));
+    // A status that is given as publish stays publish.
+    let published = sanitized(item, r#"{"status":"publish"}"#);
+    assert_eq!(published.get_str("status"), Some(&json("\"publish\"")));
     let refused = item.sanitize(&Stub(true), &json(r#"{"url":"javascript:x"}"#));
     let problem = ("invalid_url".into(), "Invalid URL.".into());
     assert_eq!(refused, Sanitized::Invalid(vec![problem]));
     assert_eq!(sanitized(item, "false"), Value::Bool(false));
     assert_eq!(item.sanitize(&Stub(true), &json("1")), Sanitized::Null);
+}
+
+#[test]
+fn a_published_item_stays_published() {
+    let status = |given: &str| {
+        let item = sanitized(Menus::Item(1), given);
+        item.get_str("status").cloned()
+    };
+    assert_eq!(status(r#"{"status":"publish"}"#), Some(json("\"publish\"")));
+    assert_eq!(status(r#"{"status":"draft"}"#), Some(json("\"draft\"")));
 }

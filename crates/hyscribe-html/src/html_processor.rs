@@ -16,6 +16,10 @@ use stacks::{ActiveFormatting, OpenElements};
 /// `WP_HTML_Processor::MAX_BOOKMARKS`.
 const MAX_BOOKMARKS: usize = 10_000;
 
+/// The open elements looked through for one document: deep nesting and many
+/// closers of nothing multiply.
+const MAX_VISITED: usize = 20_000_000;
+
 /// The bookmarks of tokens that died, waiting to be released.
 type Released = Rc<RefCell<Vec<Vec<u8>>>>;
 
@@ -305,6 +309,9 @@ impl HtmlProcessor {
     }
 
     fn step_once(&mut self, process: Process) -> Step {
+        if self.open.visited() >= MAX_VISITED {
+            return self.bail("Too many open elements.");
+        }
         if process != Process::Reprocess {
             // A void element, or another that cannot hold content, closes at
             // once.

@@ -14,7 +14,7 @@ use super::{data, field, field_text, object_of};
 use crate::Context;
 use crate::response::{RestError, int, list, object, text};
 use crate::schema::{sanitize_value_from_schema, validate_value_from_schema};
-use crate::users::{avatar_urls, meta_value, user_locale, user_roles};
+use crate::users::{meta_value, user_avatars, user_locale, user_roles};
 
 const VERSION: &str = include_str!("../../../../wordpress/VERSION");
 
@@ -376,13 +376,7 @@ fn format_user(context: &Context, user: &hyscribe_model::User, fields: &[Vec<u8>
         put("slug", text(user.nicename.clone()));
     }
     if wanted("avatar_urls") && crate::comments::shows_avatars(context) {
-        let urls = avatar_urls(
-            context,
-            &user.email,
-            &hyscribe_render::user_name(user),
-            true,
-        );
-        put("avatar_urls", urls);
+        put("avatar_urls", user_avatars(context, user));
     }
     if sensitive {
         if wanted("username") {

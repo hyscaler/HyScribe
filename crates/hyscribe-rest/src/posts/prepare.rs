@@ -6,7 +6,6 @@
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals, php_trim};
 use hyscribe_render::date::{format_unix, site_zone, stored_unix};
-use hyscribe_render::permalinks::permalink;
 use hyscribe_render::post::{admin_title, post_class};
 use hyscribe_render::rest::{Passwords, Rendering};
 use hyscribe_render::site::Request;
@@ -238,51 +237,16 @@ fn int(n: u64) -> Value {
 /// with the slug left as a token, and the slug made from the title.
 pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<u8>) {
     let kind = Kind::of_name(context, &post.post_type);
-    let own = matches!(kind, Some(Kind::Own(_)));
-    // The structure of an extension's type ends in `%pagename%` there.
-    let token: &[u8] = if post.post_type == "page" || own {
-        b"%pagename%"
+    let link = if post.post_type == "attachment" {
+        crate::media::attachment_link(context, post, true)
     } else {
-        b"%postname%"
-    };
-    // Drafts are faked as published and private posts are read in the edit
-    // context; a trashed post's link stays plain.
-    let status = match post.status.as_str() {
-        "trash" => "trash",
-        _ => "publish",
-    };
-    let sample = Post {
-        status: status.into(),
-        name: token.to_vec(),
-        ..post.clone()
-    };
-    let plain = context
-        .site
-        .option("permalink_structure")
-        .is_none_or(|structure| structure.is_empty());
-    let link = match post.post_type.as_str() {
-        "attachment" => crate::media::attachment_link(context, post, true),
-        // An extension's type on plain permalinks links as it is: its query
-        // var with the slug once published, else its ID.
-        _ if plain && own => {
-            let readable = post.status == "private";
-            let shown = Post {
-                status: if readable {
-                    "publish".into()
-                } else {
-                    post.status.clone()
-                },
-                ..post.clone()
-            };
-            permalink(context.site.reads(), &shown)
-        }
-        // Only a hierarchical type has ancestors in its path; for the rest
-        // the link holds no such path and stays as it is.
-        _ => hyscribe_render::permalinks::sample_page_link(
-            context.site.reads(),
-            &sample,
-            permalink(context.site.reads(), &sample),
-        ),
+        // The edit context, the only one with a sample, reads a private post.
+        let readable = (post.status == "private").then(|| Post {
+            status: "publish".into(),
+            ..post.clone()
+        });
+        let post = readable.as_ref().unwrap_or(post);
+        hyscribe_render::permalinks::sample_link(context.site.reads(), post)
     };
     let slug = hyscribe_render::formatting::sanitize_title(&post.title);
     let mut slug = if slug.is_empty() {
@@ -453,7 +417,13 @@ fn prepared(
         // for every post.
         rendering.ask(Passwords::Asked);
     }
-    let hooked = edit && has("content.raw") && !text(post.content.clone()).is_empty();
+    // `rest_block_hooks_post_types`: the types whose content is hooked.
+    let content_like = matches!(
+        kind,
+        Kind::Post | Kind::Page | Kind::Block | Kind::Navigation
+    );
+    let hooked =
+        content_like && edit && has("content.raw") && !text(post.content.clone()).is_empty();
     let blocks = post.content.windows(8).any(|w| w == b"<!-- wp:");
     let theme = context.site.theme().slug().as_bytes();
     // `insert_hooked_blocks_into_rest_response()`: the raw content goes
@@ -558,12 +528,7 @@ fn prepared(
             text(format.unwrap_or_else(|| b"standard".to_vec())),
         );
     }
-    let registered = registered_meta(context, kind.name(), post.id);
-    let bare = registered.is_empty()
-        && (kind == Kind::Attachment || matches!(kind, Kind::Own(_)) && !footnotes(kind));
-    if has("meta") && bare {
-        put("meta", Value::Array(Vec::new()));
-    } else if has("meta") {
+    if has("meta") {
         // The `footnotes` meta is a string, as registered.
         let footnote = text(
             context
@@ -571,7 +536,7 @@ fn prepared(
                 .post_meta(post.id, "footnotes")
                 .unwrap_or_default(),
         );
-        let mut meta = registered;
+        let mut meta = registered_meta(context, kind.name(), post.id);
         if kind != Kind::Attachment && (!matches!(kind, Kind::Own(_)) || footnotes(kind)) {
             meta.push(("footnotes".into(), footnote));
         }

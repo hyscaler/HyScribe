@@ -926,8 +926,8 @@ async fn widget_previews_are_php_s() {
 }
 
 /// What PHP answers each request of `reference/customize-preview/cases.list`
-/// with: the status, the preview's headers, the refusal and the value the
-/// page prints, `reference/customize-preview/golden.sh`.
+/// with: the status, the preview's headers, the refusal, the value the page
+/// prints and `is_customize_preview()`, `reference/customize-preview/golden.sh`.
 #[tokio::test(flavor = "multi_thread")]
 async fn previews_are_php_s() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -990,6 +990,8 @@ async fn previews_are_php_s() {
             text,
         ];
         assert_eq!(ours, seen[..7], "{}", seen[0]);
+        let previewed = page.contains("<meta name=\"hyscribe-preview\">");
+        assert_eq!(previewed, seen[8] == "yes", "{}", seen[0]);
         compared += 1;
     }
     assert_eq!(
@@ -1246,4 +1248,111 @@ async fn the_customizer_s_links_open_it() {
     }
     let page = page_of(world.get("/hs-admin/index", &editor).await).await;
     assert_eq!(links(&page), [""; 0]);
+}
+
+/// Posted values reach no setting the user may not change, that the theme
+/// leaves out, or that nobody registered: a title without `manage_options`,
+/// the header text of a theme with a custom header, and a menu location the
+/// theme does not have.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_reaches_only_a_setting_its_user_may_change() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let designer = "UPDATE wp_usermeta SET \
+        meta_value = 'a:2:{s:6:\"editor\";b:1;s:18:\"edit_theme_options\";b:1;}' \
+        WHERE user_id = 701 AND meta_key = 'wp_capabilities'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'supports', 'on');";
+    let world = world_over(designer, false).await;
+    let editor = world.login("editor").await;
+    let nonce = world.nonce(&editor, 701).await;
+    let customized = r#"{"blogname":"Mine","background_size":"cover","header_text":"1","nav_menu_locations[nowhere]":2}"#;
+    let page = page_of(world.preview(&editor, customized, &nonce).await).await;
+    assert!(
+        page.contains("v[\"background_size\"] = \"cover\";"),
+        "{page}"
+    );
+    assert!(!page.contains("Mine &raquo;"), "{page}");
+    for hidden in ["v[\"blogname\"]", "v[\"nav_menu_locations[nowhere]\"]"] {
+        assert!(!page.contains(hidden), "{hidden}: {page}");
+    }
+    // Named among the controls and not among the settings judged.
+    assert_eq!(page.matches("\"header_text\":true").count(), 1, "{page}");
+}
+
+/// A setting of a type of the theme's own is shown as its default, since
+/// nothing here stores it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_of_a_theme_s_own_type_is_shown_as_its_default() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let note = "INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'typed', 'on');";
+    let world = world_over(note, false).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let customized = r#"{"hyscribe_typed":"set"}"#;
+    let page = page_of(world.preview(&admin, customized, &nonce).await).await;
+    assert!(
+        page.contains("v[\"hyscribe_typed\"] = \"typed\";"),
+        "{page}"
+    );
+}
+
+/// The posted values, taken with the nonce under either of its names, win
+/// over the changeset's.
+#[tokio::test(flavor = "multi_thread")]
+async fn posted_values_win_over_the_changeset_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world(&changeset_of(1)).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let uri = format!("/?page_id=2&customize_changeset_uuid={UUID}");
+    let posted = encoded(br#"{"hyscribe_text":"hi"}"#);
+    for name in ["nonce", "customize_preview_nonce"] {
+        let body = format!("customized={posted}&{name}={nonce}");
+        let page = page_of(world.ask(Method::POST, &uri, &admin, body).await).await;
+        assert!(page.contains(&format!("{META}hi51020\">")), "{page}");
+        assert!(!page.contains("mine51020"), "{page}");
+        assert!(page.contains("\"_dirty\":[\"hyscribe_text\"]"), "{page}");
+    }
+}
+
+/// A draft changeset [`UUID`] of `author` that sets the theme's text.
+fn changeset_of(author: u32) -> String {
+    let mine = r#"{"hyscribe-theme::hyscribe_text":{"value":"mine","type":"theme_mod"}}"#;
+    format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, post_name, to_ping, pinged, post_modified, post_modified_gmt, \
+         post_content_filtered, post_type) VALUES (9801, {author}, '2026-11-01 10:00:00', \
+         '2026-11-01 10:00:00', '{mine}', '', '', 'draft', '{UUID}', '', '', \
+         '2026-11-01 10:00:00', '2026-11-01 10:00:00', '', 'customize_changeset');"
+    )
+}
+
+/// A preview whose changeset cannot be read answers the database error page,
+/// never the stored page as if it were the preview.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_that_cannot_be_read_is_an_error() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world(&changeset_of(1)).await;
+    let admin = world.login("admin").await;
+    let uri = format!("/?page_id=2&customize_changeset_uuid={UUID}");
+    for broken in [
+        // The changeset is found, but not read whole, then not found out.
+        "ALTER TABLE wp_posts MODIFY post_excerpt TEXT NULL; \
+         UPDATE wp_posts SET post_excerpt = NULL WHERE ID = 9801",
+        "ALTER TABLE wp_posts MODIFY post_status VARCHAR(20) NULL; \
+         UPDATE wp_posts SET post_status = NULL WHERE ID = 9801",
+    ] {
+        hyscribe_testkit::writes::run_sql(&world.db, broken.into())
+            .await
+            .unwrap();
+        let response = world.get(&uri, &admin).await;
+        assert_eq!(response.status(), 500, "{broken}");
+        let page = page_of(response).await;
+        assert!(
+            page.contains("Error establishing a database connection"),
+            "{page}"
+        );
+        assert!(!page.contains(META), "{page}");
+    }
 }

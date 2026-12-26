@@ -3,8 +3,11 @@
 //! The post types the test extension registers (`reference/plugins/
 //! hyscribe-test`), as the list screens' and the writes' tests read them.
 
+use std::sync::Arc;
+
 use hyscribe_ext::OwnType;
-use hyscribe_phpser::json_decode;
+use hyscribe_model::hooks::Dispatch;
+use hyscribe_phpser::{Value, json_decode};
 
 /// A post type of the test extension with the arguments it registers it
 /// with.
@@ -62,11 +65,82 @@ pub(crate) fn registered() -> Vec<OwnType> {
     ]
 }
 
+/// A type whose arguments the writes do not take.
+pub(in crate::admin) fn unwritable() -> OwnType {
+    own("ext_unwritable", r#"{"public":true,"query_var":"x"}"#)
+}
+
 /// The dispatcher of a request whose extension registered them, which the
 /// capability checks read.
-pub(in crate::admin) fn request() -> std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> {
+pub(in crate::admin) fn request() -> Arc<dyn Dispatch> {
     let own = registered().into_iter().map(|own| (own.name, own.args));
     hyscribe_testkit::hooks::registered(own.collect(), Vec::new())
+}
+
+/// The tickets' request with the write oracle's `wp_insert_post_data`
+/// callback, which keeps what it is handed in the excerpt (`$mark_insert_data`).
+struct Marks(Arc<dyn Dispatch>);
+
+impl Dispatch for Marks {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_insert_post_data"
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        assert_eq!(hook, "wp_insert_post_data");
+        let [postarr, unsanitized, update] = args else {
+            panic!("{args:?}");
+        };
+        let text = |from: &Value, name: &str| from.get_str(name).unwrap().to_php_string();
+        let id = match text(postarr, "ID") {
+            id if [&b"0"[..], b"1", b"2", b"970", b"971"].contains(&&id[..]) => id,
+            _ => b"other".to_vec(),
+        };
+        let optional = |name: &str| {
+            let given = postarr.get_str(name);
+            given.map(Value::to_php_string).unwrap_or_default()
+        };
+        let category = postarr.get_str("post_category");
+        let category = category.and_then(Value::as_array).unwrap_or_default();
+        let category: Vec<_> = category.iter().map(|(_, id)| id.to_php_string()).collect();
+        let update: &[u8] = match update {
+            Value::Bool(true) => b"update",
+            _ => b"new",
+        };
+        let excerpt = [
+            id,
+            text(postarr, "post_title"),
+            text(unsanitized, "post_title"),
+            text(postarr, "post_content"),
+            text(postarr, "post_status"),
+            text(postarr, "comment_status"),
+            text(postarr, "post_author"),
+            optional("post_name"),
+            text(postarr, "menu_order"),
+            category.join(&b","[..]),
+            optional("page_template"),
+            update.to_vec(),
+        ]
+        .join(&b"|"[..]);
+        let post_type = text(&value, "post_type");
+        if ![&b"post"[..], b"page", b"ext_ticket"].contains(&&post_type[..]) {
+            return value;
+        }
+        let mut row = value;
+        hyscribe_phpser::wp_array_set(&mut row, &["post_excerpt"], Value::String(excerpt));
+        row
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn post_types(&self) -> Vec<(String, Value)> {
+        self.0.post_types()
+    }
+}
+
+/// [`request`] with the callback of [`Marks`].
+pub(crate) fn marks() -> Arc<dyn Dispatch> {
+    Arc::new(Marks(request()))
 }
 
 /// The same as the admin shows them.

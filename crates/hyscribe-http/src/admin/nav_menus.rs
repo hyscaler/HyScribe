@@ -133,7 +133,13 @@ fn shown(admin: &Admin, site: &Site, request: &Request, done: Done) -> Response 
             }
             let asked = ("/hs-admin/nav-menus", request.query, request.host);
             let now = fresh.reads.now;
-            let plan = views::plan(&mut fresh, request.cookies, asked, request.get, now);
+            let plan = views::plan(
+                &mut fresh,
+                request.cookies,
+                asked,
+                (request.get, request.browser),
+                now,
+            );
             views::viewed(&mut fresh, writer, plan, &render)
         }
     };

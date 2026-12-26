@@ -2538,6 +2538,38 @@ async fn tags_with_their_arguments_answer_as_php() {
     replays((golden, cases), content, options).await;
 }
 
+/// The page lists, the archives of a post type and the avatars answer by
+/// their arguments as PHP does (`reference/theme-tags/golden.sh lists`).
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_and_avatars_follow_their_arguments_as_php_s() {
+    let golden = include_str!("../../../tests/golden/theme-tags-lists.tsv");
+    let cases = include_str!("../../../../../reference/theme-tags/lists.list");
+    let content = concat!(
+        include_str!("../../../../../reference/pages/authors.sql"),
+        include_str!("../../../../../reference/theme-tags/pages.sql")
+    );
+    // Recorded under a bare theme, whose supports these calls do not read.
+    let options = "template=hello-elementor&stylesheet=hello-elementor";
+    replays((golden, cases), content, options).await;
+}
+
+/// The tags the ports of themes and plugins call by name answer as PHP
+/// answered them (`reference/theme-tags/golden.sh ports`), a theme and,
+/// those an extension may call, an extension too; the template hierarchy
+/// filters are handed the names PHP hands them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ports_tags_answer_as_php() {
+    let golden = include_str!("../../../tests/golden/theme-tags-ports.tsv");
+    let cases = include_str!("../../../../../reference/theme-tags/ports.list");
+    let content = concat!(
+        include_str!("../../../../../reference/theme-tags/media.sql"),
+        include_str!("../../../../../reference/theme-tags/protected.sql"),
+        include_str!("../../../../../reference/theme-tags/ports.sql")
+    );
+    let options = "template=twentytwentyone&stylesheet=twentytwentyone";
+    replays((golden, cases), content, options).await;
+}
+
 /// `the_author_meta()` and `get_the_author_meta()` answer a theme as PHP
 /// answered it (`reference/theme-tags/golden.sh author`), through the
 /// filters of the field.
@@ -2561,9 +2593,10 @@ async fn replays((golden, cases): (&str, &str), content: &str, options: &str) {
     for case in cases.split("page\t").skip(1) {
         let (path, steps) = case.split_once('\n').unwrap();
         assert!(lines.next().unwrap().starts_with("page\t"));
-        let (request, _, _) = page_of(&site, path).await.unwrap();
+        let (request, candidates, _) = page_of(&site, path).await.unwrap();
         let (site, steps) = (site.clone(), steps.to_string());
-        let got = tokio::task::spawn_blocking(move || replayed(&site, &request, &steps));
+        let got =
+            tokio::task::spawn_blocking(move || replayed(&site, (request, candidates), &steps));
         for (name, ours) in got.await.unwrap() {
             let line = lines.next().unwrap();
             let (php, value) = line
@@ -2584,7 +2617,18 @@ async fn replays((golden, cases): (&str, &str), content: &str, options: &str) {
 }
 
 /// What the `steps` of a page of `more.list` record, by name.
-fn replayed(site: &Arc<Site>, request: &Request, steps: &str) -> Vec<(String, String)> {
+fn replayed(
+    site: &Arc<Site>,
+    (mut request, candidates): (Request, Vec<String>),
+    steps: &str,
+) -> Vec<(String, String)> {
+    // The cookie of the page, which its line sets first.
+    if let Some(password) = steps.strip_prefix("postpass\t") {
+        let password = password.split('\t').next().unwrap();
+        let hash = hyscribe_auth::postpass::hash_post_password(password.as_bytes());
+        request.postpass = Some(hash);
+    }
+    let request = &request;
     let theme = Theme::default();
     theme.classic();
     theme.begin((site, request), &hello_files(), (&untitled(), None));
@@ -2601,7 +2645,7 @@ fn replayed(site: &Arc<Site>, request: &Request, steps: &str) -> Vec<(String, St
         let given = fields
             .get(2)
             .map(|given| hyscribe_phpser::json_decode(given.as_bytes()).unwrap());
-        let name = fields[1].to_string();
+        let name = fields.get(1).copied().unwrap_or_default().to_string();
         let args = || match given.clone() {
             Some(Value::Array(args)) => args.into_iter().map(|(_, arg)| arg).collect(),
             other => panic!("{other:?}"),
@@ -2622,12 +2666,33 @@ fn replayed(site: &Arc<Site>, request: &Request, steps: &str) -> Vec<(String, St
                 watched.push(name);
                 continue;
             }
+            "postpass" => continue,
+            "hierarchy" => {
+                // Twenty Twenty-One's templates.
+                let files = [
+                    "404", "archive", "image", "index", "page", "search", "single",
+                ];
+                let has = |names: &[String]| names.iter().any(|n| files.contains(&n.as_str()));
+                let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+                    crate::template_hierarchy(request, candidates.clone(), false, has)
+                });
+                let hook = |(hook, files, _): (String, Value, Vec<Value>)| {
+                    let hook = Value::String(hook.into_bytes());
+                    Value::Array(vec![(Key::Int(0), hook), (Key::Int(1), files)])
+                };
+                let fired = fired.into_iter().map(hook).enumerate();
+                let fired = fired.map(|(at, fired)| (Key::Int(at as i64), fired));
+                got.push(("hierarchy".into(), json(&Value::Array(fired.collect()))));
+                continue;
+            }
             "scripts" => {
                 let printed = theme.print_scripts(true, &[]);
                 got.push(("scripts".into(), String::from_utf8(printed).unwrap()));
                 continue;
             }
             "print" => ThemeCall::Print(name.clone(), args()),
+            "echo" => ThemeCall::Print(name.clone(), args()),
+            "is" => ThemeCall::Conditional(name.clone(), args()),
             _ => ThemeCall::Get(name.clone(), args()),
         };
         let answers: Vec<(&str, Value)> = mods
@@ -2640,6 +2705,18 @@ fn replayed(site: &Arc<Site>, request: &Request, steps: &str) -> Vec<(String, St
         } else {
             hyscribe_testkit::hooks::recorded(&answers, || theme.answer(&call))
         };
+        // An extension's call answers the same.
+        let asked = match &call {
+            ThemeCall::Conditional(name, args) => {
+                ContextCall::Conditional(name.clone(), args.clone())
+            }
+            _ => ContextCall::Get(name.clone(), args()),
+        };
+        if name == "post_password_required" || name == "get_the_password_form" {
+            assert_eq!(theme.context(&asked, &|_| true), answer, "{name}");
+            let hidden = theme.context(&asked, &|_| false);
+            assert!(hidden.is_err(), "{name}");
+        }
         for (hook, value, args) in fired {
             if watched.contains(&hook) {
                 let values = std::iter::once(value).chain(args).enumerate();
@@ -4008,13 +4085,10 @@ async fn archive_and_category_tags_refuse_and_filter() {
         let get = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
         let unserved = Err(UNSERVED.to_string());
         let quiet = ("echo", Value::Bool(false));
-        assert_eq!(
-            get(
-                "wp_get_archives",
-                vec![array(&[("post_type", text("page")), quiet.clone()])]
-            ),
-            unserved
-        );
+        let of_pages = array(&[("post_type", text("page")), quiet.clone()]);
+        let pages = get("wp_get_archives", vec![of_pages]).unwrap();
+        let link = String::from_utf8(pages.to_php_string()).unwrap();
+        assert!(link.contains("&#038;post_type=page'>October 2026</a>"));
         assert_eq!(get("wp_get_archives", vec![Value::Int(1)]), unserved);
         for bad in [
             vec![("type", text("link"))],
@@ -4065,32 +4139,12 @@ async fn archive_and_category_tags_refuse_and_filter() {
         assert_eq!(link.2[2], text("html"));
         assert_eq!(link.2[5], Value::Bool(false));
         assert!(names.contains(&"get_categories_taxonomy"));
-        // An avatar by address, a default, another argument, a class list
-        // and attributes the avatar sets itself are not served.
+        // A comment or a user, and arguments in a string, are not taken.
         let at_user = |args: Vec<Value>| get("get_avatar", args);
-        assert_eq!(at_user(vec![text("a@b.c")]), unserved);
-        assert_eq!(at_user(vec![text("")]), unserved);
-        assert_eq!(at_user(vec![Value::Bool(true)]), unserved);
-        assert_eq!(
-            at_user(vec![Value::Int(1), Value::Null, text("blank")]),
-            unserved
-        );
-        assert_eq!(
-            at_user(vec![
-                Value::Int(1),
-                Value::Int(9),
-                text(""),
-                text(""),
-                Value::Int(1)
-            ]),
-            unserved
-        );
-        for bad in [
-            array(&[("rating", text("g"))]),
-            array(&[("extra_attr", text("LOADING='lazy'"))]),
-            array(&[("class", array(&[("0", text("a"))]))]),
-        ] {
-            let args = vec![Value::Int(1), Value::Null, text(""), text(""), bad];
+        let none = || text("");
+        assert_eq!(at_user(vec![array(&[("ID", Value::Int(1))])]), unserved);
+        for bad in [Value::Int(1), text("class=x")] {
+            let args = vec![Value::Int(1), Value::Int(9), none(), none(), bad];
             assert_eq!(at_user(args), unserved);
         }
         let plain = array(&[("size", Value::Int(1)), ("class", text("a"))]);
@@ -4496,17 +4550,21 @@ async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
     assert!(!wanted.is_empty());
     assert_eq!(from_reads, wanted);
     assert_eq!(from_admin, wanted);
-    let named = tokio::task::spawn_blocking({
+    let (named, saved) = tokio::task::spawn_blocking({
         let seen = Arc::clone(&site);
         move || {
             let login = crate::login::LoginReads::new(&seen, tokio::runtime::Handle::current(), 0);
             let admin = crate::admin::Admin::new(&login, &seen, hyscribe_model::User::default());
-            crate::admin::saves::Acting::added_image_names(&admin)
+            (
+                crate::admin::saves::Acting::added_image_names(&admin),
+                names(crate::admin::saves::Acting::added_image_sizes(&admin)),
+            )
         }
     })
     .await
     .unwrap();
     assert_eq!(named, wanted);
+    assert_eq!(saved, wanted);
     let none = Site {
         running: None,
         ..Arc::try_unwrap(site).ok().unwrap()
@@ -4621,6 +4679,7 @@ fn page_state(state: &str) -> String {
         "leading" => option("07502"),
         "padded" => option("7502 "),
         "other" => option("7503"),
+        "loop" => include_str!("../../../../../reference/plugins/templates-loop.sql").into(),
         "front" => format!(
             "{}; UPDATE wp_options SET option_value = 'page' WHERE option_name = 'show_on_front'; \
              UPDATE wp_options SET option_value = '7502' WHERE option_name = 'page_on_front'",
@@ -4640,7 +4699,8 @@ fn template_marks(page: &str) -> Vec<String> {
 /// template while the option holds exactly its ID, and the front page set
 /// to it does too, as `reference/plugins/templates-golden.sh` recorded PHP's
 /// page template for the option's value; an option holding anything else
-/// takes nothing.
+/// takes nothing. In the state `loop` the template prints the main query,
+/// its paging, a post's comments and their form, and a password form.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_s_template_takes_the_page_the_option_holds_as_php_does() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -4669,7 +4729,7 @@ async fn a_plugin_s_template_takes_the_page_the_option_holds_as_php_does() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 7);
+    assert_eq!(seen, 11);
 }
 
 /// A page's template is taken for the page the administrator approved and
@@ -5109,7 +5169,23 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
         assert!(printed(head(&tinted, core)));
         assert_eq!(head(&legacy, plain), Err(UNSERVED.into()));
         let pattern = vec![("default-color", text("%3$s"))];
-        assert_eq!(head(&bare, pattern), Err(UNSERVED.into()));
+        assert_eq!(head(&bare, pattern.clone()), Err(UNSERVED.into()));
+        // The footer has no background to work out.
+        let theme = Theme::default();
+        let support = ThemeCall::AddSupport("custom-background".into(), vec![array(&pattern)]);
+        assert_eq!(theme.answer(&support), Ok(Value::Null));
+        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
+            (None, None),
+            None,
+            &|_: &str| Value::Bool(false),
+        ));
+        theme.begin(
+            (&bare, &request),
+            &hello_files(),
+            (&untitled(), Some(global)),
+        );
+        let footer = ThemeCall::Print("wp_footer".into(), Vec::new());
+        assert!(theme.answer(&footer).is_ok());
     });
 }
 
@@ -6302,8 +6378,8 @@ async fn is_author_naming_an_author_is_refused() {
     );
 }
 
-/// The page list tags take an array or a query string and refuse what picks
-/// other pages; with `echo` off the printed tag has nothing to print.
+/// The page list tags take an array or a query string and refuse a page's
+/// meta; with `echo` off the printed tag has nothing to print.
 #[tokio::test(flavor = "multi_thread")]
 async fn page_list_tags_refuse_what_is_not_ported() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -6318,7 +6394,10 @@ async fn page_list_tags_refuse_what_is_not_ported() {
         (true, true),
         vec![
             raw("wp_list_pages", vec![Value::Int(3)]),
-            raw("wp_list_pages", vec![array(&[("child_of", Value::Int(3))])]),
+            raw(
+                "wp_list_pages",
+                vec![array(&[("meta_key", text("_secret"))])],
+            ),
             raw("wp_list_pages", vec![quiet.clone()]),
             raw("wp_page_menu", vec![Value::Bool(true)]),
             raw("wp_page_menu", vec![array(&[("walker", text("x"))])]),
@@ -7114,6 +7193,70 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
     assert_eq!(answers, expected);
 }
 
+/// The loop, the post tags and the comments of an extension's template: no
+/// page has none, a block template's loop stays its own, a post of a type
+/// the extension does not read is refused, and so are callbacks by number
+/// and forms of a call the host does not answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_template_s_loop_and_comments_are_bounded() {
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let (request, _, _) = page_of(&site, "/?p=1").await.unwrap();
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let post = |post_type: &str| post_type == "post";
+        let get = |name: &str, args: Vec<Value>| {
+            theme.context(&ContextCall::Get(name.into(), args), &post)
+        };
+        let is =
+            |name: &str| theme.context(&ContextCall::Conditional(name.into(), Vec::new()), &post);
+        assert_eq!(get("have_posts", Vec::new()), Err(NO_PAGE.into()));
+        theme.begin_blocks((&site, &request));
+        assert_eq!(get("have_posts", Vec::new()), Err(IN_BLOCKS.into()));
+        theme.rendered();
+        assert!(theme.finish().is_ok());
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        let unserved = || Err::<Value, String>(UNSERVED.into());
+        assert_eq!(get("have_posts", vec![Value::Int(1)]), unserved());
+        assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(true)));
+        assert!(get("the_post", Vec::new()).is_ok());
+        assert!(get("rewind_posts", Vec::new()).is_ok());
+        assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(true)));
+        assert!(get("the_post", Vec::new()).is_ok());
+        assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(false)));
+        assert!(get("rewind_posts", Vec::new()).is_ok());
+        assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(true)));
+        assert!(get("wp_reset_postdata", Vec::new()).is_ok());
+        assert_eq!(is("post_password_required"), Ok(Value::Bool(false)));
+        // A conditional is no value, and a value no conditional.
+        assert_eq!(get("post_password_required", Vec::new()), unserved());
+        assert_eq!(is("comment_form"), unserved());
+        assert_eq!(
+            get("get_the_password_form", vec![Value::Int(999)]),
+            unserved()
+        );
+        assert_eq!(
+            get("get_the_password_form", vec![Value::Int(2)]),
+            unserved()
+        );
+        assert_eq!(get("comments_template", vec![text("/a.php")]), unserved());
+        assert_eq!(get("comments_template", Vec::new()), Ok(Value::Bool(true)));
+        for own in ["callback", "end-callback", "walker"] {
+            let args = vec![array(&[(own, Value::Int(1))])];
+            assert_eq!(get("wp_list_comments", args), unserved(), "{own}");
+        }
+        let Ok(Value::String(list)) = get("wp_list_comments", Vec::new()) else {
+            panic!("no list");
+        };
+        assert!(String::from_utf8(list).unwrap().contains("comment-1"));
+        let none = |_: &str| false;
+        let form = ContextCall::Get("comment_form".into(), Vec::new());
+        assert_eq!(theme.context(&form, &none), unserved());
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+    })
+    .await
+    .unwrap();
+}
+
 /// The request's own page, before a page renders: its main query answers
 /// the conditionals and values, a rendering's global post and loop answer
 /// `in_the_loop()` and `get_the_ID()` over it and over a block template,
@@ -7872,7 +8015,7 @@ async fn editor_styles_are_the_theme_s_files_as_php_gives_them() {
         .await
         .unwrap();
     }
-    assert_eq!(cases, 8);
+    assert_eq!(cases, 10);
     assert!(Theme::default().editor_styles("%site%").is_empty());
 }
 
@@ -8189,7 +8332,10 @@ async fn a_theme_s_customizer_registrations_are_collected() {
         crate::extensions::customize_register();
     });
     fired.await;
-    let ids = |kind| lock(&running.theme.0).customizer.ids(kind);
+    let ids = |kind| -> Vec<String> {
+        let entries = running.theme.customize_entries(kind);
+        entries.into_iter().map(|entry| entry.id).collect()
+    };
     assert_eq!(ids(Panel), ["hyscribe_panel"]);
     assert_eq!(
         ids(Section),
@@ -8210,7 +8356,6 @@ async fn a_theme_s_customizer_registrations_are_collected() {
     );
     let text = running.theme.setting("hyscribe_text").unwrap();
     assert_eq!(text.kind(), "theme_mod");
-    assert_eq!(text.transport(), "postMessage");
     assert_eq!(text.default_value(), Value::String(b"hello".to_vec()));
     // `default_role` is WordPress's option, which the theme does not own.
     assert!(running.theme.setting("default_role").is_none());
@@ -8329,12 +8474,12 @@ async fn title_tags_print_or_answer_by_display() {
 #[test]
 fn html5_kinds_are_the_themes_own() {
     let theme = Theme::new(false);
-    assert!(!theme.html5_supports("navigation-widgets"));
+    assert!(!theme.supports_kind("html5", "navigation-widgets"));
     theme.classic();
-    assert!(!theme.html5_supports("navigation-widgets"));
+    assert!(!theme.supports_kind("html5", "navigation-widgets"));
     theme.answer(&html5(&["navigation-widgets"])).unwrap();
-    assert!(theme.html5_supports("navigation-widgets"));
-    assert!(!theme.html5_supports("script"));
+    assert!(theme.supports_kind("html5", "navigation-widgets"));
+    assert!(!theme.supports_kind("html5", "script"));
 }
 
 /// `is_admin_bar_showing()` answers for the page's viewer: shown to a user
@@ -8706,6 +8851,30 @@ async fn a_classic_theme_s_global_styles_are_cached_unless_the_hooks_are_attache
     }
 }
 
+/// A classic theme's tags stop with the request, which fails the page.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_past_the_request_s_time_fail_the_page() {
+    for (limit, ends) in [(Duration::from_secs(30), true), (Duration::ZERO, false)] {
+        let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+            .ok()
+            .unwrap();
+        let site = Arc::new(site.with_time_limit(limit));
+        let request = Request {
+            posts: site.db.post(1).await.unwrap().into_iter().collect(),
+            ..Request::default()
+        };
+        let ended = tokio::task::spawn_blocking(move || {
+            let theme = Theme::default();
+            theme.classic();
+            theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+            let _ = theme.answer(&ThemeCall::ThePost);
+            let _ = theme.answer(&print("the_content", &[]));
+            theme.end(Ok(Vec::new())).is_ok()
+        });
+        assert_eq!(ended.await.unwrap(), ends, "{limit:?}");
+    }
+}
+
 /// A panic between [`Theme::begin_request`] and its end still ends the
 /// page: the guard drops it as the task unwinds, so the page and the site
 /// it held go with the request instead of staying held by the cycle of
@@ -8727,4 +8896,201 @@ async fn a_panicking_request_frees_the_site_its_page_held() {
     })
     .await
     .unwrap();
+}
+
+/// The editor is given the stylesheets a theme's `add_editor_style()` named,
+/// each with its address on the site.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_is_given_the_theme_s_editor_styles() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, folder) = with_test_theme(&db, dir.path()).await;
+    std::fs::create_dir_all(folder.join("public")).unwrap();
+    std::fs::write(folder.join("public/own.css"), "p{color:red}").unwrap();
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, true).unwrap();
+    running.theme.support("editor-styles");
+    let named = ThemeCall::EditorStyle(vec!["own.css".into()]);
+    running.theme.answer(&named).unwrap();
+    let site = Site {
+        running: Some(running),
+        ..site
+    };
+    let styles = tokio::task::spawn_blocking(move || {
+        let login = crate::login::LoginReads::new(&site, tokio::runtime::Handle::current(), 0);
+        let admin = crate::admin::Admin::new(&login, &site, hyscribe_model::User::default());
+        hyscribe_admin::page::PageSite::extension_editor_styles(&admin)
+    });
+    let address = "http://127.0.0.1:8081/wp-content/themes/hyscribe-theme/own.css";
+    assert_eq!(
+        styles.await.unwrap(),
+        [(b"p{color:red}".to_vec(), address.to_string())]
+    );
+}
+
+/// A theme registers 100 default headers and no more.
+#[test]
+fn default_headers_are_bounded() {
+    let theme = Theme::default();
+    let register = |from: usize, to: usize| {
+        let names: Vec<String> = (from..to).map(|n| format!("h{n}")).collect();
+        let headers: Vec<(&str, Value)> = names.iter().map(|n| (n.as_str(), text("x"))).collect();
+        let call = ThemeCall::Get("register_default_headers".into(), vec![array(&headers)]);
+        theme.answer(&call)
+    };
+    assert_eq!(register(0, 100), Ok(Value::Null));
+    let refused = "a theme registers at most 100 default headers".to_string();
+    assert_eq!(register(100, 101), Err(refused));
+}
+
+/// The widgets of a page ask the running theme for its html5 kinds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_s_reads_ask_the_running_theme_for_html5() {
+    use hyscribe_render::site::Site as RenderSite;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet')";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let mut site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, false).unwrap();
+    running.theme.classic();
+    let added = html5(&["navigation-widgets"]);
+    running.theme.answer(&added).unwrap();
+    site.running = Some(running);
+    let site = Arc::new(site);
+    let reads = crate::reads::Reads::new(&site, tokio::runtime::Handle::current());
+    assert!(RenderSite::html5_supports(&reads, "navigation-widgets"));
+    assert!(!RenderSite::html5_supports(&reads, "script"));
+}
+
+/// The default headers are taken as one list, at most
+/// [`MOST_DEFAULT_HEADERS`] of them.
+#[test]
+fn default_headers_are_one_bounded_list() {
+    let theme = Theme::default();
+    let ask = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
+    for name in ["register_default_headers", "unregister_default_headers"] {
+        assert_eq!(ask(name, Vec::new()), Err(UNSERVED.into()), "{name}");
+    }
+    let number = ask("register_default_headers", vec![Value::Int(1)]);
+    assert_eq!(number, Err(UNSERVED.into()));
+    let headers = |count: usize| {
+        let name = |n: usize| Key::String(format!("h{n}").into_bytes());
+        Value::Array((0..count).map(|n| (name(n), text("x"))).collect())
+    };
+    let many = ask(
+        "register_default_headers",
+        vec![headers(MOST_DEFAULT_HEADERS + 1)],
+    );
+    assert_eq!(
+        many,
+        Err("a theme registers at most 100 default headers".into())
+    );
+    assert!(lock(&theme.0).default_headers.is_empty());
+    let most = ask(
+        "register_default_headers",
+        vec![headers(MOST_DEFAULT_HEADERS)],
+    );
+    assert!(most.is_ok());
+    assert_eq!(lock(&theme.0).default_headers.len(), MOST_DEFAULT_HEADERS);
+}
+
+/// A header's text color is not served where the theme's mods cannot be
+/// read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_header_s_mods_that_cannot_be_read_are_not_served() {
+    let fixture = hyscribe_testkit::fixture_database();
+    let legacy = "current_theme=Hello&mods_Hello=x&template=t&stylesheet=t";
+    let legacy = site_on(&fixture, legacy).await;
+    let plain = site_on(&fixture, "template=t&stylesheet=t").await;
+    let (request, _, _) = page_of(&plain, "/").await.unwrap();
+    tokio::task::block_in_place(|| {
+        let color = |site: &Arc<Site>| {
+            let theme = Theme::default();
+            let args = vec![array(&[("default-text-color", text("123456"))])];
+            let support = ThemeCall::AddSupport("custom-header".into(), args);
+            theme.answer(&support).unwrap();
+            theme.begin((site, &request), &hello_files(), (&untitled(), None));
+            theme.answer(&get("get_header_textcolor", &[]))
+        };
+        assert_eq!(color(&plain), Ok(text("123456")));
+        assert_eq!(color(&legacy), Err(UNSERVED.into()));
+    });
+}
+
+/// Styles that need each other print nothing, `wp_print_styles()` needs a
+/// page, and a `path` is not read on a site without packages' folders.
+#[tokio::test(flavor = "multi_thread")]
+async fn styles_without_a_page_or_an_order_print_nothing() {
+    let options = "template=hello-elementor&stylesheet=hello-child";
+    let site = site_on(&hyscribe_testkit::fixture_database(), options).await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    tokio::task::block_in_place(|| {
+        let theme = Theme::default();
+        let style = |handle: &str, needs: &[&str]| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: format!("{handle}.css"),
+            deps: needs.iter().map(|need| need.to_string()).collect(),
+            version: None,
+            placement: String::new(),
+        };
+        for (slug, asset) in [
+            ("a-plugin", style("one", &["two"])),
+            ("a-plugin", style("two", &["one"])),
+            ("a-plugin", style("plugin", &[])),
+            ("hello-child", style("theme", &[])),
+        ] {
+            theme.register_asset(slug, &asset).unwrap();
+        }
+        let printed = print("wp_print_styles", &["plugin"]);
+        assert_eq!(theme.answer(&printed), Err(NO_PAGE.into()));
+        assert!(theme.styles_of("plugin").is_empty());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        assert!(theme.enqueue(AssetKind::Style, "one").is_err());
+        assert!(theme.styles_of("one").is_empty());
+        for handle in ["plugin", "theme"] {
+            let data = theme.add_data(AssetKind::Style, handle, ("path", "a.css"));
+            assert_eq!(data, Ok(true), "{handle}");
+            let links = theme.styles_of(handle);
+            assert_eq!(links.len(), 1, "{handle}");
+            assert_eq!(links[0].css, None, "{handle}");
+        }
+    });
+}
+
+/// The canvas has what a screen registered, and neither what it enqueued
+/// nor what it took off the queue.
+#[test]
+fn a_canvas_leaves_out_what_the_screen_dequeued() {
+    let theme = Theme::new(true);
+    let asset = Asset {
+        kind: AssetKind::Style,
+        handle: "kept".into(),
+        src: "a.css".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    theme.register_asset("plug", &asset).unwrap();
+    theme.enqueue(AssetKind::Style, "kept").unwrap();
+    let dequeue = AssetCall::Dequeue(AssetKind::Style, "kept".into());
+    theme.asset_call(&dequeue).unwrap();
+    let enqueued = |theme: &Theme| {
+        let mut assets = Assets::new();
+        theme.admin_assets(&mut assets, true);
+        assert_eq!(assets.is(false, "kept", "registered"), Some(true));
+        assets.is(false, "kept", "enqueued")
+    };
+    assert_eq!(enqueued(&theme), Some(false));
+    let page = theme.open_canvas();
+    theme.enqueue(AssetKind::Style, "kept").unwrap();
+    assert_eq!(enqueued(&theme), Some(true));
+    theme.close_canvas(page);
+    assert_eq!(enqueued(&theme), Some(false));
 }

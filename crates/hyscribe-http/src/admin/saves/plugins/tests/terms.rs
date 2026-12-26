@@ -17,6 +17,7 @@ async fn term_site(
     // The extension owns `post` here, so it is no other type to copy.
     let manifest = MANIFEST.replacen("post_types = [", r#"post_types = ["post", "#, 1);
     let manifest = manifest.replacen(r#"other_posts = ["post", "#, "other_posts = [", 1);
+    let manifest = manifest.replacen(r#"change_posts = ["post", "#, "change_posts = [", 1);
     served_with(hyscribe_testkit::saves::name(), writer, dir, &manifest).await
 }
 

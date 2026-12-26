@@ -1749,3 +1749,192 @@ async fn a_theme_mod_with_no_name_is_left_out() {
         .await;
     assert!(sent.is_ok(), "{sent:?}");
 }
+
+/// A menu's item is stored as the user recorded as saving it, whose HTML is
+/// filtered though the publishing user may add any.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_menu_item_is_stored_as_the_user_who_saved_it() {
+    let _saves = SAVES.lock().await;
+    let item = r#"{"type":"custom","title":"Theirs","url":"http://example.test/","description":"<b>k</b><i onclick=x>i</i>","nav_menu_term_id":0,"position":1}"#;
+    let data = format!(r#"{{"nav_menu_item[-1]":{{"value":{item},"user_id":{AUTHOR}}}}}"#);
+    let held = format!(
+        "{}UPDATE wp_posts SET post_content = '{data}' WHERE post_name = '{}';",
+        changeset(107, "draft", 1),
+        uuid(107)
+    );
+    let rig = Rig::open(&held, true).await;
+    let mut conn = connect(&rig.db).await;
+    let publish = saving(107, Some("publish"), "", &[]);
+    let sent = rig.send(&mut conn, 1, &publish).await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let row = "SELECT post_author, post_content FROM wp_posts WHERE post_title = 'Theirs'";
+    let (author, content): (u64, String) = sqlx::query_as(row).fetch_one(&mut conn).await.unwrap();
+    assert_eq!(author, AUTHOR);
+    assert_eq!(content, "<b>k</b><i>i</i>");
+}
+
+/// What a menu's save may be refused with has the code of PHP's `WP_Error`;
+/// a write that failed stops the save.
+#[test]
+fn a_menu_s_error_has_php_s_code() {
+    use hyscribe_write::menus::MenuError;
+    use hyscribe_write::terms::TermError;
+    for (err, wanted) in [
+        (MenuError::NotAnItem, "update_nav_menu_item_failed"),
+        (MenuError::InvalidMenu, "invalid_menu_id"),
+        (MenuError::Exists(b"Side".to_vec()), "menu_exists"),
+        (MenuError::Term(TermError::MissingParent), "missing_parent"),
+    ] {
+        assert_eq!(menus::code(err).unwrap(), wanted);
+    }
+    let failed = MenuError::Term(TermError::Unported("a term"));
+    assert!(unported(menus::code(failed)));
+    assert!(unported(menus::code(MenuError::Write(Error::Unported(
+        "a write"
+    )))));
+}
+
+/// A setting whose params hold no value takes the one `customized` gives.
+#[tokio::test(flavor = "multi_thread")]
+async fn params_without_a_value_take_the_customized_one() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let given = [(
+        "customized",
+        r#"{"hyscribe_text":"given","blogname":"Kept"}"#,
+    )];
+    let data = r#"{"hyscribe_text":{"note":"n"},"blogname":null}"#;
+    let post = saving(110, Some("draft"), data, &given);
+    let sent = rig.send(&mut conn, 1, &post).await.unwrap();
+    assert!(masked(&sent).contains(r#""changeset_status":"draft""#));
+    let row = "SELECT post_content FROM wp_posts WHERE post_name = ?";
+    let content: String = sqlx::query_scalar(row)
+        .bind(uuid(110))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    let content = json_decode(content.as_bytes()).unwrap();
+    let value = |id: &str| {
+        let params = content.get_str(id)?;
+        Some(params.get_str("value")?.to_php_string())
+    };
+    assert_eq!(value("hyscribe-theme::hyscribe_text").unwrap(), b"given");
+    assert_eq!(value("blogname").unwrap(), b"Kept");
+}
+
+/// One's own changeset that another user is editing is left alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_another_user_edits_is_left_alone() {
+    let _saves = SAVES.lock().await;
+    let lock = format!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         SELECT ID, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':{DESIGNER}') FROM wp_posts \
+         WHERE post_name = '{}';",
+        uuid(111)
+    );
+    let rig = Rig::new(&format!("{}{lock}", changeset(111, "draft", 1))).await;
+    let mut conn = connect(&rig.db).await;
+    let post = saving(111, Some("draft"), r#"{"blogname":{"value":"x"}}"#, &[]);
+    let answer = rig.send(&mut conn, 1, &post).await;
+    let Err(Error::Unported(why)) = answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(why, "a changeset another user is editing");
+}
+
+/// An item under a menu or an item the changeset holds a bad value for is
+/// not made, and a location names no menu for one that was not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_that_needs_a_refused_setting_is_not_made() {
+    let _saves = SAVES.lock().await;
+    let kept = concat!(
+        r#"{"nav_menu_item[-1]":{"value":{"type":"custom","title":"In no menu","#,
+        r#""url":"http://example.test/a","nav_menu_term_id":-5,"position":1}},"#,
+        r#""nav_menu_item[-2]":{"value":{"type":"custom","title":"Under none","#,
+        r#""url":"http://example.test/b","nav_menu_term_id":801,"menu_item_parent":-3,"position":1}},"#,
+        r#""nav_menu[-5]":{"value":"text"},"nav_menu_item[-3]":{"value":"text"}}"#
+    );
+    let sql = changeset(112, "draft", 1).replacen("'{}'", &format!("'{kept}'"), 1);
+    let rig = Rig::new(&format!("{MENUS}{sql}")).await;
+    let mut conn = connect(&rig.db).await;
+    let post = publishing(112, r#"{"blogname":{"value":"Published"}}"#, &[]);
+    let sent = masked(&rig.send(&mut conn, 1, &post).await.unwrap());
+    for refused in [
+        r#"{"post_id":-1,"previous_post_id":null,"error":"nav_menu_setting_failure","status":"error"}"#,
+        r#"{"post_id":-2,"previous_post_id":null,"error":"nav_menu_item_setting_failure","status":"error"}"#,
+    ] {
+        assert!(sent.contains(refused), "{sent}");
+    }
+    let made = "SELECT COUNT(*) FROM wp_posts WHERE post_title IN ('In no menu', 'Under none')";
+    let made: i64 = sqlx::query_scalar(made).fetch_one(&mut conn).await.unwrap();
+    assert_eq!(made, 0);
+}
+
+/// A new menu goes only to the locations that name it, where the user may
+/// save them, and its update is listed before a later item's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_menu_goes_where_the_user_may_put_it() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new(LOCATIONS).await;
+    let running = rig.site.running.clone().unwrap();
+    running.theme.read_from(&Arc::new(rig.site.clone()));
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
+    within(Some(crate::extensions::dispatch(&running)), setup).await;
+    let reads = LoginReads::new(&rig.site, Handle::current(), 0);
+    let admin = read(|| {
+        let row = reads.reads.wait(rig.site.db.user(1)).unwrap();
+        Admin::new(&reads, &rig.site, row)
+    });
+    for (user, placed) in [(1, true), (0, false)] {
+        let ctx = context(user, "http://example.test", "", admin.constants());
+        let reading = Reading(&admin, &ctx);
+        let chain = Site {
+            reads: &reading,
+            running: rig.site.running.as_ref(),
+            stylesheet: "hyscribe-theme",
+        };
+        let mut write = rig.writer.begin().await.unwrap();
+        let settings = saved_settings(
+            br#"{"nav_menu_locations[primary]":{"value":-5},"nav_menu_locations[footer]":{"value":801}}"#,
+            "hyscribe-theme",
+        );
+        let theme = ("hyscribe-theme", "HyScribe Theme");
+        let publishing = Publishing::new(&mut write, (&admin, &chain), theme, settings);
+        let mut publishing = publishing.await.unwrap();
+        let menu = json_decode(br#"{"name":"Made"}"#).unwrap();
+        let saved = publishing.menu(&mut write, &ctx, (-5, &menu));
+        saved.await.unwrap();
+        let item = json_decode(br#"{"type":"custom","title":"In it","nav_menu_term_id":0}"#);
+        let saved = publishing.item(&mut write, &ctx, -6, item.unwrap());
+        saved.await.unwrap();
+        let mut response = Vec::new();
+        publishing.amend(&mut write, &mut response).await.unwrap();
+        let lists: Vec<_> = response
+            .iter()
+            .map(|(name, _)| name.to_php_string())
+            .collect();
+        let listed = [
+            "nav_menu_updates",
+            "widget_nav_menu_updates",
+            "nav_menu_item_updates",
+        ];
+        assert_eq!(lists, listed.map(|name| name.as_bytes().to_vec()));
+        let Some(Value::Array(menus)) = lookup(&response, "nav_menu_updates") else {
+            panic!("{response:?}");
+        };
+        let id = field_of(&menus[0].1, "term_id");
+        assert!(id > 0);
+        let mods = write.option_value("theme_mods_hyscribe-theme").await;
+        let mods = String::from_utf8(mods.unwrap().unwrap_or_default()).unwrap();
+        let primary = format!("s:7:\"primary\";i:{id};");
+        assert_eq!(mods.contains(&primary), placed, "{mods}");
+        assert!(!mods.contains("footer"), "{mods}");
+        drop(write);
+    }
+}
+
+/// The number `name` holds in the array `value`.
+fn field_of(value: &Value, name: &str) -> i64 {
+    value.get_str(name).map_or(0, Value::to_int)
+}

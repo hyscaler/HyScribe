@@ -3,6 +3,7 @@
 //! hs-admin's screens at `/hs-admin/` (ADR 0008): `auth_redirect()` before
 //! any of them; screens not ported yet answer `501`.
 
+use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use hyscribe_admin::admin_bar::{BarSite, Browser, ExtNode};
 use hyscribe_admin::appearance::{Notice as ThemesNotice, themes};
 use hyscribe_admin::assets::Urls;
 use hyscribe_admin::boot::Boot;
+use hyscribe_admin::classic::{ClassicSite, Opened, classic_editor};
 use hyscribe_admin::comments::{
     CommentArgs, CommentEditSite, CommentQuery, CommentsSite, MODERATED, comment_edit,
     comment_order, edit_comments,
@@ -59,6 +61,7 @@ use hyscribe_phpser::{
 };
 use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
+use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::permalinks::{self, home_path};
 use hyscribe_render::site::{Archive, Site as RenderSite, Taxonomy};
 use tokio::runtime::Handle;
@@ -69,6 +72,7 @@ use crate::login::{
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
+mod classic_ajax;
 pub(crate) mod customize;
 mod delete;
 pub(crate) mod export;
@@ -269,6 +273,8 @@ pub(crate) struct Admin<'a> {
     /// The block editor's post and global styles post this view wrote its
     /// edit lock and first view for, and the lock.
     edited: Option<(u64, u64, String)>,
+    /// The post the classic editor's view opens on.
+    classic: Option<hyscribe_model::Post>,
     /// The theme's global styles post the site editor's view wrote or found.
     styles: Option<u64>,
     /// The sidebars this view of the Widgets screen stored.
@@ -346,6 +352,7 @@ impl<'a> Admin<'a> {
             post_comments: RefCell::default(),
             draft: None,
             edited: None,
+            classic: None,
             styles: None,
             widgets: None,
             welcome: None,
@@ -424,6 +431,17 @@ impl<'a> Admin<'a> {
             comment,
             self.user.id,
         )
+    }
+
+    /// `post` as its link reads it: a private one the user may read links as
+    /// a published one does.
+    fn readable<'p>(&self, post: &'p hyscribe_model::Post) -> Cow<'p, hyscribe_model::Post> {
+        if post.status != "private" || !self.can_for("read_post", post.id) {
+            return Cow::Borrowed(post);
+        }
+        let mut post = post.clone();
+        post.status = "publish".into();
+        Cow::Owned(post)
     }
 
     /// `edit_comment` of a comment on `post`: `edit_posts` without one.
@@ -534,6 +552,9 @@ impl ActionSite for Admin<'_> {
     }
     fn registered_types(&self) -> Vec<OwnType> {
         MenuUser::own_types(self)
+    }
+    fn autosave(&self, id: u64) -> bool {
+        PostsSite::post(self, id).is_some_and(|post| hyscribe_admin::revisions::is_autosave(&post))
     }
     fn registered_settings(&self) -> Vec<(String, String)> {
         let running = self.site.running.as_ref();
@@ -1148,7 +1169,7 @@ impl PostsSite for Admin<'_> {
         self.caps.has_cap(self, cap, &[Value::Int(id)])
     }
     fn permalink(&self, post: &Post) -> String {
-        let link = permalinks::permalink(&self.reads.reads, post);
+        let link = permalinks::permalink(&self.reads.reads, &self.readable(post));
         String::from_utf8_lossy(&link).into_owned()
     }
     fn clock(&self) -> (Zone, i64) {
@@ -1453,6 +1474,64 @@ impl ToolsSite for Admin<'_> {
     fn named_status_counts(&self, post_type: &str, name: &str) -> Vec<(String, u64)> {
         let counts = self.site.db.named_status_counts(post_type, name);
         self.reads.reads.wait(counts)
+    }
+}
+
+impl ClassicSite for Admin<'_> {
+    fn meta_entries(&self, id: u64) -> Vec<(u64, Vec<u8>, Vec<u8>)> {
+        self.reads.reads.wait(self.site.db.post_meta_entries(id))
+    }
+    fn meta_keys(&self) -> Vec<Vec<u8>> {
+        self.reads.reads.wait(self.site.db.post_meta_keys())
+    }
+    fn can_meta(&self, cap: &str, id: u64, key: &[u8]) -> bool {
+        let id = Value::Int(i64::try_from(id).unwrap_or_default());
+        let key = Value::String(key.to_vec());
+        self.caps.has_cap(self, cap, &[id, key])
+    }
+    fn pings(&self, id: u64) -> (Vec<u8>, Vec<u8>) {
+        let pings = self.reads.reads.wait(self.site.db.post_pings(id));
+        pings.unwrap_or_default()
+    }
+    fn sample(&self, post: &Post) -> (String, Vec<u8>) {
+        let link = permalinks::sample_link(&self.reads.reads, &self.readable(post));
+        let unsent = ["auto-draft", "draft", "pending", "future"].contains(&post.status.as_str());
+        let name = if unsent {
+            let named = if post.name.is_empty() {
+                &post.title
+            } else {
+                &post.name
+            };
+            let name = sanitize_title(named);
+            if name.is_empty() {
+                post.id.to_string().into_bytes()
+            } else {
+                name
+            }
+        } else {
+            post.name.clone()
+        };
+        let own = MenuUser::own_types(self);
+        let nested = own
+            .iter()
+            .any(|own| own.name == post.post_type && own.hierarchical);
+        let parent = nested.then_some(post.parent);
+        let taken = |name: &[u8]| {
+            let name = String::from_utf8_lossy(name);
+            let taken = self
+                .site
+                .db
+                .post_slug_taken(&name, (post.id, &post.post_type), parent);
+            self.reads.reads.wait(taken)
+        };
+        let name = hyscribe_write::posts::unique_sample(name, nested, &taken);
+        (String::from_utf8_lossy(&link).into_owned(), name)
+    }
+    fn featured_images(&self, post_type: &str) -> bool {
+        match &self.site.running {
+            Some(running) => running.theme.supports_kind("post-thumbnails", post_type),
+            None => WidgetsSite::supports(self, "post-thumbnails"),
+        }
     }
 }
 
@@ -1837,14 +1916,11 @@ fn listed(
         (None, Some((_, version))) => Some(Update::Offer(version.clone())),
         (None, None) => None,
     };
-    // A theme is approved whole, with no permissions of its own to count.
-    let states = match installed.manifest.kind {
-        hyscribe_ext::manifest::Kind::Plugin => hyscribe_ext::decisions::states(&installed).0,
-        hyscribe_ext::manifest::Kind::Theme => Default::default(),
-    };
+    let states = hyscribe_ext::decisions::states(&installed).0;
     let count = |wanted| states.values().filter(|state| **state == wanted).count();
     let pending = count(hyscribe_ext::decisions::State::Pending);
     let refused = count(hyscribe_ext::decisions::State::Refused);
+    let decided = !matches!(hyscribe_ext::decisions::effective(&installed), Ok(None));
     let manifest = installed.manifest;
     let limits = manifest.limits;
     let asked = |time: std::time::Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
@@ -1864,6 +1940,7 @@ fn listed(
         author_uri: manifest.author_uri,
         plugin_uri: manifest.plugin_uri,
         approved: installed.approved,
+        decided,
         pending,
         refused,
         disabled: installed.disabled,
@@ -2243,6 +2320,12 @@ fn block_editor(admin: &Admin, request: &Request) -> Option<Answer> {
     block_editor_with(admin, request, &rest_preloads(admin, request))
 }
 
+/// The classic editor's page of the post the view opened, `None` before.
+fn classic_page(admin: &Admin, opened: &Opened, request: &Request) -> Option<Answer> {
+    let post = admin.classic.as_ref()?;
+    classic_editor(admin, post, opened, request).map(|page| Answer::from_page(Some(page)))
+}
+
 /// What answers the editors' preloads, `None` where one is not ported.
 pub(super) type Preloads<'a> = dyn Fn(&[(&'static str, String)]) -> Option<Value> + 'a;
 
@@ -2582,18 +2665,33 @@ fn screen(
             let args = NewArgs::parse(query, admin.settings.clone())?;
             media_new(admin, &args, &request)
         }
-        // An attachment's edit screen is ported, and of the block editor's
-        // only the refusals.
+        // An attachment's edit screen, or the editor of the post's type.
         "/hs-admin/post" => {
             let args = AttachmentArgs::parse(query, admin.referer.clone())?;
             // The view takes the user's edit lock, which shadow mode does not.
             if admin.site.writer.is_none() && views::free_attachment(admin, query).is_some() {
                 return None;
             }
-            attachment_edit(admin, &args, &request).or_else(|| block_editor(admin, &request))?
+            let opened = Opened {
+                new: false,
+                message: args.message.as_deref(),
+                revision: args.revision.as_deref(),
+                referer: args.referer.as_deref(),
+            };
+            attachment_edit(admin, &args, &request)
+                .or_else(|| classic_page(admin, &opened, &request))
+                .or_else(|| block_editor(admin, &request))?
         }
-        "/hs-admin/post-new" => hyscribe_admin::editor::post_new(admin, query)
-            .or_else(|| block_editor(admin, &request))?,
+        "/hs-admin/post-new" => {
+            let opened = Opened {
+                new: true,
+                referer: admin.referer.as_deref(),
+                ..Opened::default()
+            };
+            hyscribe_admin::editor::post_new(admin, query)
+                .or_else(|| classic_page(admin, &opened, &request))
+                .or_else(|| block_editor(admin, &request))?
+        }
         "/hs-admin/revision" => hyscribe_admin::revisions::revision(admin, query, &request)?,
         // Nobody may update here (the updates are HyScribe's releases;
         // `update_core` is never granted): refused as PHP refuses the menu.
@@ -2937,6 +3035,9 @@ fn generated_password() -> Response {
 /// The type of `admin-ajax.php`'s answers but for XML and JSON.
 const HTML: &str = "text/html; charset=UTF-8";
 
+/// The type of `WP_Ajax_Response::send()`'s answers.
+const XML: &str = "text/xml; charset=UTF-8";
+
 /// The type of `wp_send_json()`'s answers.
 const JSON: &str = "application/json; charset=UTF-8";
 
@@ -2994,6 +3095,23 @@ fn with_cookies(mut response: Response, cookies: Vec<String>) -> Response {
         }
     }
     response
+}
+
+/// The `wp-saving-post` cookie that tells the editor's script the post `id`
+/// was saved, where the script sent its own.
+fn saved_cookie(
+    cookies: &[(Vec<u8>, Vec<u8>)],
+    id: u64,
+    now: i64,
+    (names, https): (&Names, bool),
+) -> Option<String> {
+    let name = "wp-saving-post";
+    let asked = cookie(cookies, name)? == format!("{id}-check").as_bytes();
+    asked.then(|| {
+        let path = format!("{}hs-admin", names.site_path());
+        let value = format!("{id}-saved");
+        crate::login::php_cookie(name, value.as_bytes(), (now + 86_400, now), &path, https)
+    })
 }
 
 /// What an action reads of the request: `$_GET` and `$_POST`, unslashed.
@@ -3130,6 +3248,7 @@ fn ajax_answer(
                 Ok(()) => {
                     return media::read(&admin, &asked)
                         .or_else(|| nav_menus::read(&admin, &asked, &action))
+                        .or_else(|| classic_ajax::read(&admin, &asked, &action))
                         .unwrap_or_else(|| ajax_save(&admin, &asked));
                 }
                 Err(refusal) => refusal,
@@ -3159,20 +3278,23 @@ fn ajax_answer(
 }
 
 /// The type of the post whose meta box fields the request saves, as the
-/// editor's `meta-box-loader` form does: empty when there is no such post,
-/// so that no extension reads the form.
+/// block editor's `meta-box-loader` form does and the classic editor's own:
+/// empty when there is no such post, so that no extension reads the form.
 fn meta_box_save(reads: &LoginReads<'_>, asking: &Asking) -> Option<String> {
     let query = asking.uri.query().unwrap_or_default();
     let get = parse_str(query.as_bytes());
-    let saves = asking.post
-        && asking.uri.path() == "/hs-admin/post"
-        && get.get_str("meta-box-loader").is_some();
-    saves.then(|| {
-        let form = asking.form.and_then(Value::as_array).unwrap_or_default();
-        let id = saves::id_of(lookup(form, "post_ID"));
-        let post = reads.reads.wait(reads.site.db.post(id));
-        post.map(|post| post.post_type).unwrap_or_default()
-    })
+    if !asking.post || asking.uri.path() != "/hs-admin/post" {
+        return None;
+    }
+    let form = asking.form.and_then(Value::as_array).unwrap_or_default();
+    let id = saves::id_of(lookup(form, "post_ID"));
+    let post = reads.reads.wait(reads.site.db.post(id));
+    if get.get_str("meta-box-loader").is_some() {
+        return Some(post.map(|post| post.post_type).unwrap_or_default());
+    }
+    let core = ["post", "page", "attachment"];
+    let own = post.filter(|post| !core.contains(&post.post_type.as_str()));
+    own.map(|post| post.post_type)
 }
 
 fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Response {
@@ -3260,7 +3382,11 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     .browser_install
                     .as_deref()
                     .zip(delete::asked_for(&admin, name, &asked));
-                let decides = name == "plugin-permissions";
+                let decides = match name {
+                    "plugin-permissions" => Some(hyscribe_ext::manifest::Kind::Plugin),
+                    "theme-permissions" => Some(hyscribe_ext::manifest::Kind::Theme),
+                    _ => None,
+                };
                 let menus = name == "nav-menus";
                 if post && uploads::SCREENS.contains(&name) {
                     let answer = uploads::upload(&admin, name, &asked, asking.files);
@@ -3282,7 +3408,13 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                             && hyscribe_admin::actions::action(name, &asked) == b"delete" => {}
                     Some(Ok(())) => match save(&mut admin, name, &asked) {
                         Saved::Done(saved) => {
-                            let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                            let mut renewed = renewed_cookies(&reads, &names, logged_in, https);
+                            let edits = name == "post"
+                                && hyscribe_admin::actions::action(name, &asked) == b"editpost";
+                            if edits && saved.status() == StatusCode::FOUND {
+                                let id = saves::id_of(asked.post("post_ID"));
+                                renewed.extend(saved_cookie(&cookies, id, now, (&names, https)));
+                            }
                             return with_cookies(saved, renewed);
                         }
                         // The screen, with the errors, as a view of it.
@@ -3330,8 +3462,9 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }
-                if decides {
-                    let answer = permissions::permissions(&admin, &asked, post, &request, client);
+                if let Some(kind) = decides {
+                    let answer =
+                        permissions::permissions(&admin, (&asked, kind), post, &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }
@@ -3369,7 +3502,7 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                                 uri.query().unwrap_or_default(),
                                 &String::from_utf8_lossy(host),
                             ),
-                            &get,
+                            (&get, &browser),
                             now,
                         );
                         views::viewed(&mut admin, writer, view, &render)

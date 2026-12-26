@@ -203,7 +203,7 @@ fn render(site: &dyn Site, attributes: &str) -> String {
     String::from_utf8(html).unwrap()
 }
 
-/// `Walker::walk()` with no top level takes the first term's parent as
+/// `Walker::walk()` with no top level takes the first parent not listed as
 /// the root; terms under parents not listed come last, flat; a term with
 /// no name prints only its closing tag.
 #[test]
@@ -219,9 +219,9 @@ fn trees_with_missing_parents() {
     let tree = r#"{"showHierarchy":true}"#;
     let rooted = Inconsistent {
         terms: vec![
+            term(12, "c", 10),
             term(10, "a", 99),
             term(11, "b", 99),
-            term(12, "c", 10),
             term(16, "f", 10),
         ],
         posts: Vec::new(),

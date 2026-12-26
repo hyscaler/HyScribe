@@ -110,13 +110,6 @@ impl Registry {
         self.0.len() != before
     }
 
-    /// The ids of the entries of `kind`, in the order kept.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn ids(&self, kind: CustomizeKind) -> Vec<String> {
-        let of_kind = self.0.iter().filter(|held| held.kind == kind);
-        of_kind.map(|held| held.id.clone()).collect()
-    }
-
     /// The entries of `kind`, in the order they were added.
     pub(crate) fn of(&self, kind: CustomizeKind) -> Vec<Setting> {
         let entries = self.0.iter().filter(|held| held.kind == kind);
@@ -198,14 +191,7 @@ impl Setting {
         }
     }
 
-    /// `$setting->transport`: `refresh` or `postMessage`.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn transport(&self) -> String {
-        self.text("transport", "refresh")
-    }
-
     /// `$setting->default`: what its control shows where nothing is stored.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn default_value(&self) -> Value {
         let given = self.0.args.get_str("default");
         given
@@ -225,7 +211,8 @@ impl Setting {
 
     /// `apply_filters( $hook, $value, ...$args )` over the extensions'
     /// filters with the setting's own callback of `role` among them at the
-    /// priority the constructor adds it at. A callback that does not answer
+    /// priority the constructor adds it at, after those of the same priority,
+    /// which attached as they loaded. A callback that does not answer
     /// gives `fault`.
     fn through(
         &self,
@@ -236,7 +223,7 @@ impl Setting {
     ) -> Value {
         let mut pending = self.callback(role);
         request.filtering(hook, value, args, &mut |at, value| {
-            if at.is_some_and(|priority| priority < PRIORITY) {
+            if at.is_some_and(|priority| priority <= PRIORITY) {
                 return value;
             }
             let Some(number) = pending.take() else {

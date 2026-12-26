@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_admin::assets::Urls;
 use hyscribe_admin::login::Site as LoginSite;
-use hyscribe_auth::caps::{User as Capabilities, post_status_flags, post_type_cap};
+use hyscribe_auth::caps::{User as Capabilities, post_status_flags};
 use hyscribe_db::DbError;
 use hyscribe_model::{Post, PostQuery};
 use hyscribe_phpser::Value;
@@ -20,7 +20,8 @@ use tokio::runtime::Handle;
 use crate::login::{LoginReads, cookies};
 use crate::{Site, now};
 
-/// The post types the front end lists, whose private posts a user may read.
+/// Core's post types the front end lists, whose private posts a user may
+/// read; those of the request's extensions are listed as well.
 const LISTED: [&str; 3] = ["post", "page", "attachment"];
 
 /// The statuses registered `protected`: a user who may edit such a post
@@ -113,13 +114,15 @@ impl Viewer {
     /// toolbar, as the REST API and the admin render for them.
     pub(crate) fn read(reads: &LoginReads<'_>, id: u64, token: Vec<u8>) -> Viewer {
         let caps = Capabilities::load(reads, reads.site.db.prefix(), id);
+        let own = hyscribe_model::hooks::post_types().into_iter();
         let read_private = LISTED
-            .iter()
+            .map(String::from)
+            .into_iter()
+            .chain(own.map(|(name, _)| name))
             .filter(|kind| {
-                let cap = post_type_cap(kind, "read_private_posts").unwrap_or_default();
-                caps.has_cap(reads, &cap, &[])
+                let cap = caps.type_cap(kind, "read_private_posts");
+                caps.has_cap(reads, &cap.unwrap_or_default(), &[])
             })
-            .map(|kind| (*kind).to_string())
             .collect();
         Viewer {
             seen: hyscribe_model::Viewer {

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use hyscribe_admin::customize::Enqueue;
 use hyscribe_phpser::{Key, Value};
 
-use super::env::{Changeset, Env, Fetched, Posted, merged, post_value};
+use super::env::{Changeset, Env, Fetched, Posted, Store, merged, post_value};
 use super::menus::{Changes, Customized};
 use super::model::{Inputs, pane};
 use crate::customize::settings::{Attachment, Reads};
@@ -71,6 +71,8 @@ struct Fake {
     library: bool,
     /// Whether the media library cannot give their models.
     unported: bool,
+    /// The IDs of the attachments whose model the library cannot give.
+    unported_for: Vec<&'static str>,
     /// The Additional CSS post's content, none where its post is not ported.
     css: Option<&'static str>,
     /// Whether the extension owns no option.
@@ -97,6 +99,7 @@ impl Fake {
             plain_editor: false,
             library: false,
             unported: false,
+            unported_for: Vec::new(),
             css: Some(""),
             no_options: false,
         }
@@ -198,7 +201,7 @@ fn library() -> Vec<(String, Value)> {
 impl Env for Fake {
     fn attachment_js(&self, value: &Value) -> Fetched {
         let wanted = text_of(value);
-        if self.unported {
+        if self.unported || self.unported_for.contains(&wanted.as_str()) {
             return Fetched::Unported;
         }
         match library().into_iter().find(|(id, _)| *id == wanted) {
@@ -299,10 +302,6 @@ impl Env for Fake {
             }
             _ => value,
         }
-    }
-
-    fn dirty(&self, _id: &str) -> bool {
-        false
     }
 
     fn posted(&self, id: &str, value: &Value) -> Posted {
@@ -1173,6 +1172,13 @@ fn stored_media_and_other_unported_values_are_not_served() {
         script(&site).is_none(),
         "an unported attachment of a header"
     );
+    // So is one that a single control reads: the video, the background and
+    // the header image each leave the pane out.
+    for (id, control) in [("903", "video"), ("904", "background"), ("905", "header")] {
+        let mut site = variant("c48tt1med");
+        site.unported_for.push(id);
+        assert!(script(&site).is_none(), "an unported {control}");
+    }
     // A header image of a file whose attachment is gone has none.
     let mut site = variant("c48tt1med");
     site.mods.insert(
@@ -1243,7 +1249,7 @@ async fn the_admin_answers_the_pane_s_reads() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let mods = r#"INSERT INTO wp_options (option_name, option_value) VALUES ('theme_mods_hyscribe-theme', 'a:1:{s:4:"mine";s:1:"x";}'), ('theme_mods_other', 's:1:"x";');
-        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (905, '_wp_attachment_is_custom_header', 'hyscribe-theme');"#;
+        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (905, '_wp_attachment_is_custom_header', 'hyscribe-theme'), (903, '_wp_attached_file', '2026/05/Pair.png'), (904, '_wp_attached_file', '2026/05/pair.png');"#;
     let media = include_str!("../../../../../reference/customize/media.sql");
     let headers = include_str!("../../../../../reference/customize/uploads.sql")
         .split_once("-- cleanup")
@@ -1304,6 +1310,7 @@ async fn the_admin_answers_the_pane_s_reads() {
             panic!("the site icon is an attachment");
         };
         assert_eq!(found.get_str("id"), Some(&Value::Int(901)));
+        assert_eq!(env.attachment_js(&Value::Int(901)), Fetched::Found(found));
         let uploads = "wp-content/uploads/2026/05/icon.png";
         for url in [
             format!("http://127.0.0.1:8081/{uploads}"),
@@ -1313,6 +1320,10 @@ async fn the_admin_answers_the_pane_s_reads() {
             assert_eq!(env.attachment_id(&url), 901, "{url}");
         }
         assert_eq!(env.attachment_id("http://127.0.0.1:8081/elsewhere.jpg"), 0);
+        // Of files whose names differ in case alone, the one named.
+        assert_eq!(env.attachment_id("2026/05/Pair.png"), 903);
+        assert_eq!(env.attachment_id("2026/05/pair.png"), 904);
+        assert!(!env.dirty("blogname"));
         // What the theme registers once the manager's hook has run.
         assert!(env.registered(CustomizeKind::Section).is_empty());
         site.running
@@ -1330,6 +1341,14 @@ async fn the_admin_answers_the_pane_s_reads() {
         // without one keeps the value, and so does one that is not the theme's.
         let settings = env.registered(CustomizeKind::Setting);
         let setting = |id: &str| settings.iter().find(|entry| entry.id == id).unwrap();
+        assert!(env.owns_option(setting("ext_note")));
+        assert!(!env.owns_option(setting("hyscribe_plain")));
+        for (id, kept) in [("ext_note", Store::Option), ("hyscribe_text", Store::Mod)] {
+            let Posted::Known { store, .. } = env.posted(id, &text("a")) else {
+                panic!("{id}");
+            };
+            assert_eq!(store, kept, "{id}");
+        }
         assert_eq!(
             env.js_value(setting("hyscribe_text"), text("a")),
             text("a10")
@@ -1387,6 +1406,45 @@ async fn the_admin_answers_the_pane_s_reads() {
             .entries(Setting)
             .remove(0);
         assert_eq!(env.js_value(&own, text("a")), text("a"));
+    })
+    .await
+    .unwrap();
+}
+
+/// A changeset is found by its UUID, with who holds it and their avatar.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admin_finds_a_changeset_and_who_holds_it() {
+    use super::env::Changesets as _;
+    const UUID: &str = "11111111-2222-4333-8444-555555555555";
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let rows = format!(
+        "INSERT INTO wp_users (ID, user_login, user_email, display_name) \
+         VALUES (990, 'holder', 'holder@example.org', 'Holder'); \
+         INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+         post_title, post_excerpt, post_status, post_name, to_ping, pinged, \
+         post_content_filtered, post_type) VALUES (9801, 1, '2026-11-01 10:00:00', \
+         '2026-11-01 10:00:00', '{{}}', '', '', 'draft', '{UUID}', '', '', '', \
+         'customize_changeset'); \
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         VALUES (9801, '_edit_lock', '9999999999:990');"
+    );
+    let (site, _, _) = crate::admin::tests::themed_site(dir.path(), &rows).await;
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+        reads.act_as(1, Vec::new());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let admin = crate::admin::Admin::new(&reads, &site, user);
+        assert!(admin.changeset("none").is_none());
+        let found = admin.changeset(UUID).unwrap();
+        assert_eq!((found.id, found.status.as_str()), (9801, "draft"));
+        assert!(found.editable && !found.autosaved);
+        let holder = found.lock_user.unwrap();
+        assert_eq!(holder.get_str("id"), Some(&Value::Int(990)));
+        assert_eq!(holder.get_str("name"), Some(&text("Holder")));
+        let avatar = holder.get_str("avatar").unwrap().to_php_string();
+        assert!(String::from_utf8(avatar).unwrap().contains("?s=128&"));
     })
     .await
     .unwrap();
@@ -1547,8 +1605,18 @@ fn a_changeset_s_values_are_read_as_php_reads_them() {
             pair("blogname ", text("x")),
         ]
     );
-    let twice = r#"{"a":{"value":1,"type":"option"},"a":{"value":2,"type":"option"}}"#;
-    assert_eq!(read(twice), [pair("a", Value::Int(2))]);
+    // A theme mod's bare id can meet another setting's: the later value is
+    // kept where the id first stood.
+    let twice = r#"{
+        "a":{"value":1,"type":"option"},
+        "b":{"value":3,"type":"option"},
+        "twentytwentyfive::a":{"value":2,"type":"theme_mod"},
+        "":{"value":4,"type":"theme_mod"}
+    }"#;
+    assert_eq!(
+        read(twice),
+        [pair("a", Value::Int(2)), pair("b", Value::Int(3))]
+    );
     assert!(read("not json").is_empty() && read("[]").is_empty());
 }
 
@@ -1564,6 +1632,12 @@ fn the_previewed_site_answers_as_the_site_does() {
         preview: super::preview::Preview::default(),
     };
     assert!(!previewed.has_pages());
+    // What a changeset's value makes of a setting is the site's own answer.
+    let value = text("Posted");
+    let posted = previewed.posted("blogname", &value);
+    assert_eq!(posted, site.posted("blogname", &value));
+    assert!(matches!(posted, Posted::Known { .. }));
+    assert!(!site.dirty("blogname"));
     let found = previewed.attachment(905).unwrap();
     assert_eq!((found.mime.as_str(), found.size), ("image/jpeg", 21_000));
     assert!(previewed.attachment(1).is_none());
@@ -1607,4 +1681,148 @@ fn a_control_s_id_is_escaped_in_its_markup() {
         assert!(!markup.contains("x\"><b>"), "{markup}");
         assert!(markup.contains("x&quot;&gt;&lt;b&gt;"), "{markup}");
     }
+}
+
+/// The Additional CSS is the post the theme mod names, over the one named
+/// after the theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_additional_css_is_the_theme_mod_s_post() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let css = include_str!("../../../../../reference/customize/css.sql")
+        .split_once("-- cleanup")
+        .unwrap()
+        .0
+        .replace("'twentytwentyone'", "'hyscribe-theme'");
+    let named = b"body { margin: 0; }".to_vec();
+    let kept = b"a { color: red; }\n/* it's \"quoted\" & </style> */".to_vec();
+    for (id, content) in [
+        (911, kept),
+        (0, named.clone()),
+        (-5, named),
+        (-1, Vec::new()),
+    ] {
+        let sql = format!(
+            "{css} INSERT INTO wp_options (option_name, option_value) VALUES \
+            ('theme_mods_hyscribe-theme', 'a:1:{{s:18:\"custom_css_post_id\";i:{id};}}');"
+        );
+        let (site, _, _) = crate::admin::tests::themed_site(dir.path(), &sql).await;
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+            reads.act_as(1, Vec::new());
+            let user = reads.reads.wait(site.db.user(1)).unwrap();
+            let admin = crate::admin::Admin::new(&reads, &site, user);
+            let env: &dyn Env = &admin;
+            assert_eq!(env.custom_css("hyscribe-theme"), Some(content), "{id}");
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// A changeset is autosaved where its user has an autosave of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_is_autosaved_for_its_user_alone() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let add = include_str!("../../../../../reference/customize/changesets.sql")
+        .split_once("-- cleanup")
+        .unwrap()
+        .0;
+    for (change, autosaved) in [
+        ("ID = 931", true),
+        ("post_author = 2", false),
+        ("post_parent = 929", false),
+    ] {
+        let sql = format!("{add} UPDATE wp_posts SET {change} WHERE ID = 931;");
+        let (site, _, _) = crate::admin::tests::themed_site(dir.path(), &sql).await;
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+            reads.act_as(1, Vec::new());
+            let user = reads.reads.wait(site.db.user(1)).unwrap();
+            let admin = crate::admin::Admin::new(&reads, &site, user);
+            let changesets: &dyn super::env::Changesets = &admin;
+            let opened = changesets.changeset("aaaaaaaa-0000-4000-8000-000000000010");
+            assert_eq!(opened.unwrap().autosaved, autosaved, "{change}");
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// A stored address no attachment has shows none, not the default one, and
+/// only a background or a header is looked up by its address.
+#[test]
+fn an_address_s_attachment_is_looked_up_for_the_controls_that_do() {
+    let control = |site: &Fake, id: &str| {
+        let start = format!("c[\"{id}\"] = ");
+        let script = script(site).unwrap();
+        let line = script.lines().find(|line| line.starts_with(&start));
+        line.unwrap().to_string()
+    };
+    let mut site = variant("c48tt1bgdef");
+    let elsewhere = text("http://example.com/elsewhere.jpg");
+    site.mods.insert("background_image", elsewhere);
+    let background = control(&site, "background_image");
+    assert!(background.contains("\"attachment\":null"), "{background}");
+    let mut site = variant("c48icon");
+    let wall = "http://127.0.0.1:8081/wp-content/uploads/2026/05/wall.jpg";
+    site.options.insert("site_icon", wall);
+    let icon = control(&site, "site_icon");
+    assert!(icon.contains("\"attachment\":null"), "{icon}");
+}
+
+/// A control's input attributes may be named by a number, and a name that is
+/// not text leaves the pane out.
+#[test]
+fn input_attributes_are_named_by_numbers_or_by_text() {
+    let attrs = |name: Option<Key>| {
+        let mut registry = registry(&[SECTION, SETTING]);
+        let mut args = vec![("section", text("s1"))];
+        if let Some(name) = name {
+            args.push(("input_attrs", Value::Array(vec![(name, text("v"))])));
+        }
+        registry
+            .add("theme", (Control, "c1", &assoc(args), &[]))
+            .unwrap();
+        script(&with(registry))
+    };
+    let plain = attrs(None).unwrap();
+    let numbered = attrs(Some(Key::Int(5))).unwrap();
+    assert_ne!(numbered, plain);
+    assert!(attrs(Some(Key::String(b"a\xff".to_vec()))).is_none());
+}
+
+/// A setting inside a stored mod takes its default where the mod is not
+/// stored or is no array, and its value where the key is set.
+#[test]
+fn a_setting_inside_a_mod_reads_its_keys() {
+    let value = |site: &Fake, id: &str| {
+        let shown = script(site).unwrap();
+        let start = format!("s[\"{id}\"] = ");
+        let line = shown.lines().find(|line| line.starts_with(&start));
+        line.unwrap().to_string()
+    };
+    let mut site = variant("c48own2");
+    assert!(value(&site, "own_group[title]").contains("Stored"));
+    assert!(value(&site, "own_group[none]").contains("\"value\":\"dflt\""));
+    site.mods.insert("own_group", text("not an array"));
+    assert!(value(&site, "own_group[title]").contains("\"value\":\"Group\""));
+    site.mods.remove("own_group");
+    assert!(value(&site, "own_group[title]").contains("\"value\":\"Group\""));
+}
+
+/// What a changeset's value makes of a setting kept as a theme mod.
+#[test]
+fn a_posted_theme_mod_is_kept_as_one() {
+    let site = variant("c48tt1med");
+    let posted = site.posted("background_color", &text("ff0000"));
+    let known = Posted::Known {
+        store: Store::Mod,
+        name: "background_color".into(),
+        value: Some(text("ff0000")),
+    };
+    assert_eq!(posted, known);
 }

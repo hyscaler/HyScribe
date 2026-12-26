@@ -221,6 +221,7 @@ fn marked() -> Grants {
         post_types: one(),
         taxonomies: one(),
         read_taxonomies: one(),
+        assign_taxonomies: one(),
         rest: one(),
         mail: true,
         images: true,
@@ -234,6 +235,7 @@ fn marked() -> Grants {
         editable_roles: true,
         core_posts: one(),
         other_posts: one(),
+        change_posts: one(),
         post_writes: one(),
         hosts: one(),
         dynamic_hosts: true,
@@ -282,8 +284,10 @@ fn marked() -> Grants {
         serve_folders: one(),
         comment_types: one(),
         comment_client: true,
+        comment_display: true,
         comment_status: true,
         upload_sideload: true,
+        upload_contents: true,
         upload_write: one(),
         upload_handle: one(),
         set_cookies: one(),
@@ -499,6 +503,38 @@ fn no_withheld_item_leaves_grants_the_checks_refuse() {
     }
 }
 
+/// Changing posts goes with their type and assigning terms with reading
+/// them; an extension that requires either does not run without both.
+#[test]
+fn a_change_goes_with_what_it_changes() {
+    let mut manifest = full(false);
+    let grants = &mut manifest.grants;
+    grants.other_posts = set(&["post", "page"]);
+    grants.change_posts = set(&["post", "page"]);
+    grants.read_taxonomies = set(&["brand", "label"]);
+    grants.assign_taxonomies = set(&["brand", "label"]);
+    for (item, needed) in [
+        (
+            "capabilities.change_posts:post",
+            "capabilities.other_posts:post",
+        ),
+        ("taxonomies.assign:brand", "taxonomies.read:brand"),
+    ] {
+        manifest.requires = set(&[]);
+        let mut approved = of(&manifest);
+        approved.remove(needed);
+        let (left, _) = granted(&manifest, &approved).unwrap();
+        assert_eq!(left.check(), Ok(()), "{needed}");
+        let kept = left.change_posts.len() + left.assign_taxonomies.len();
+        assert_eq!(kept, 3, "{needed}");
+        manifest.requires = set(&[item]);
+        let why = format!("{item} is required but needs {needed}, which is not approved");
+        assert_eq!(granted(&manifest, &approved).map(drop), Err(why));
+        approved.insert(needed.into());
+        assert!(granted(&manifest, &approved).is_ok());
+    }
+}
+
 #[test]
 fn a_hook_exempt_by_a_refused_option_is_dropped() {
     let manifest = full(false);
@@ -550,6 +586,13 @@ fn every_item_is_described() {
         )
     );
     assert_eq!(said("capabilities.mail"), ("Mail", "wp_mail()".into()));
+    assert_eq!(
+        said("admin.meta_boxes:post"),
+        (
+            "Meta boxes it adds to the editors of",
+            "boxes in the editor of post, and the fields they post back to its save".into()
+        )
+    );
     let edits = "edits copies of the media library's images, saved as new files and attachments";
     assert_eq!(said("capabilities.images"), ("Images", edits.into()));
     assert_eq!(
@@ -736,6 +779,10 @@ fn every_item_is_described() {
         ("Reads of comments", crate::grants::COMMENT_CLIENT.into())
     );
     assert_eq!(
+        said("comments.display"),
+        ("Comments it shows", crate::grants::COMMENT_DISPLAY.into())
+    );
+    assert_eq!(
         said("comments.status"),
         (
             "Comment statuses it changes",
@@ -757,6 +804,13 @@ fn every_item_is_described() {
     assert_eq!(
         said("uploads.sideload"),
         ("Files it writes from bytes", crate::grants::SIDELOAD.into())
+    );
+    assert_eq!(
+        said("uploads.contents"),
+        (
+            "Files it reads as they are uploaded",
+            crate::grants::UPLOAD_CONTENTS.into()
+        )
     );
     let (heading, words) = said("http.redirect_hosts:*.auth.example.org");
     assert_eq!(heading, "Sends visitors to");
@@ -823,6 +877,8 @@ fn the_cautious_items() {
         "request.client",
         "rest.api_keys",
         "capabilities.other_posts:product",
+        "capabilities.change_posts:product",
+        "taxonomies.assign:product_cat",
         "users.logins",
         "users.queries",
         "users.write:nickname",
@@ -838,6 +894,7 @@ fn the_cautious_items() {
         "database.write:postmeta",
         "uploads.handle:visitors",
         "uploads.write:js",
+        "uploads.contents",
         "roles.copy_from:administrator",
         "roles.copy_from:shop_admin",
         "rest.own_nonce:ext/store",
@@ -977,4 +1034,13 @@ fn an_other_post_type_is_described() {
     );
     assert!(words.starts_with("product: reads the product posts the person using it may edit"));
     assert!(words.contains("never for a visitor or in the background"));
+    let (heading, words) = described(&full(false), "capabilities.change_posts:product").unwrap();
+    assert_eq!(
+        heading,
+        "Posts of other types it changes and deletes for the person using it"
+    );
+    assert!(words.starts_with("product: updates, trashes, restores and deletes for good"));
+    let (heading, words) = described(&full(false), "taxonomies.assign:product_cat").unwrap();
+    assert_eq!(heading, "Taxonomies of others whose terms it assigns");
+    assert!(words.starts_with("product_cat: gives its terms to the posts it writes"));
 }

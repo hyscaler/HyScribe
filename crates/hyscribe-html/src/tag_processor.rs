@@ -151,7 +151,7 @@ struct Replacement {
 }
 
 /// A PHP array key: a string of a canonical integer becomes the integer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Key {
     Int(i64),
     Str(Vec<u8>),
@@ -164,6 +164,26 @@ impl Key {
             .and_then(|text| text.parse::<i64>().ok())
             .filter(|n| n.to_string().as_bytes() == name)
             .map_or_else(|| Key::Str(name.to_vec()), Key::Int)
+    }
+}
+
+/// The classes to add (`true`) or remove, in the order first named, each
+/// name's place kept so that many stay linear.
+#[derive(Debug, Default)]
+struct ClassUpdates {
+    entries: Vec<(Key, bool)>,
+    at: HashMap<Key, usize>,
+}
+
+impl ClassUpdates {
+    fn set(&mut self, key: Key, add: bool) {
+        match self.at.get(&key).and_then(|&at| self.entries.get_mut(at)) {
+            Some(entry) => entry.1 = add,
+            None => {
+                self.at.insert(key.clone(), self.entries.len());
+                self.entries.push((key, add));
+            }
+        }
     }
 }
 
@@ -326,8 +346,9 @@ pub struct TagProcessor {
     /// The attribute names in the order they first appear.
     attribute_order: Vec<Vec<u8>>,
     duplicate_attributes: HashMap<Vec<u8>, Vec<Span>>,
-    /// Class name to add (`true`) or remove, in the order first named.
-    classname_updates: Vec<(Key, bool)>,
+    classname_updates: ClassUpdates,
+    /// Where the text after a shortened text node starts and ends.
+    text_rest: (usize, usize),
     lexical_updates: Updates,
     /// Named token spans to come back to.
     bookmarks: HashMap<Vec<u8>, Span>,
@@ -364,7 +385,8 @@ impl TagProcessor {
             attributes: HashMap::new(),
             attribute_order: Vec::new(),
             duplicate_attributes: HashMap::new(),
-            classname_updates: Vec::new(),
+            classname_updates: ClassUpdates::default(),
+            text_rest: (0, 0),
             lexical_updates: Updates::default(),
             bookmarks: HashMap::new(),
             seek_count: 0,
@@ -641,6 +663,7 @@ impl TagProcessor {
 
     /// The text node, ending at `end`.
     fn shorten_text(&mut self, end: usize) -> bool {
+        self.text_rest = (end, self.text_starts_at + self.text_length);
         self.text_length = end - self.text_starts_at;
         self.bytes_already_parsed = end;
         true
@@ -848,6 +871,12 @@ impl TagProcessor {
     fn parse_next_tag(&mut self) -> bool {
         let length = self.html.len();
         let was_at = self.bytes_already_parsed;
+        let (rest, end) = mem::take(&mut self.text_rest);
+        // The rest of a shortened text ends where the whole did, but a `<` at
+        // its start is looked at anew.
+        if rest == was_at && end > rest && self.byte(rest) != Some(b'<') {
+            return self.text_token(was_at, end);
+        }
         let mut at = was_at;
         // A search from the end finds nothing.
         while let Some(found) = find(&self.html, at, b"<") {
@@ -1319,7 +1348,7 @@ impl TagProcessor {
     }
 
     fn class_name_updates_to_attributes_updates(&mut self) {
-        if self.classname_updates.is_empty() {
+        if self.classname_updates.entries.is_empty() {
             return;
         }
         let existing = match self.enqueued_attribute_value(b"class") {
@@ -1331,7 +1360,7 @@ impl TagProcessor {
                 .map(|attribute| self.decoded_attribute_value(attribute))
                 .unwrap_or_default(),
         };
-        let updates = mem::take(&mut self.classname_updates);
+        let updates = mem::take(&mut self.classname_updates).entries;
         // PHP compares strictly, so an integer key never matches a class.
         let to_remove: HashSet<&[u8]> = updates
             .iter()
@@ -1468,7 +1497,7 @@ impl TagProcessor {
         self.lexical_updates
             .insert(Key::of(&comparable), replacement);
         if comparable == b"class" {
-            self.classname_updates.clear();
+            self.classname_updates = ClassUpdates::default();
         }
         true
     }
@@ -1481,7 +1510,7 @@ impl TagProcessor {
         }
         let name = name.to_ascii_lowercase();
         if name == b"class" {
-            self.classname_updates.clear();
+            self.classname_updates = ClassUpdates::default();
         }
         let key = Key::of(&name);
         let Some(attribute) = self.attributes.get(&name) else {
@@ -1505,11 +1534,7 @@ impl TagProcessor {
         if self.state != State::MatchedTag || self.is_closing_tag {
             return false;
         }
-        let key = Key::of(class_name);
-        match self.classname_updates.iter_mut().find(|(k, _)| *k == key) {
-            Some(entry) => entry.1 = add,
-            None => self.classname_updates.push((key, add)),
-        }
+        self.classname_updates.set(Key::of(class_name), add);
         true
     }
 
@@ -1548,7 +1573,7 @@ impl TagProcessor {
     /// The HTML with every edit so far applied. The processor stays on the
     /// current tag.
     pub fn get_updated_html(&mut self) -> &[u8] {
-        if self.classname_updates.is_empty() && self.lexical_updates.entries.is_empty() {
+        if self.classname_updates.entries.is_empty() && self.lexical_updates.entries.is_empty() {
             return &self.html;
         }
         let before_current_tag = self.token_starts_at.unwrap_or(0);
@@ -1591,6 +1616,7 @@ impl TagProcessor {
         }
         output.extend_from_slice(self.html.get(copied..).unwrap_or_default());
         self.html = output;
+        self.text_rest = (0, 0);
         // A bookmark inside an edit is released; others move with the edits
         // before their start and end.
         self.bookmarks.retain(|_, bookmark| {

@@ -21,15 +21,16 @@ use hyscribe_render::user_avatar;
 
 use super::image::{attachment_image, attachment_url, image_src, metadata};
 use super::{MEDIA_SCRIPTS, MEDIA_STYLES, MediaSite, enqueue_media, size_format};
-use crate::admin_bar::{BarSite, BarView, Browser};
+use crate::admin_bar::{BarSite, BarView};
 use crate::assets::cookie_path;
 use crate::comments::{CommentsSite, comment_reply, editor_css, editor_footer};
 use crate::dashboard::{Widget, listed, postbox, postbox_labels, sorted};
+use crate::editor::form::rich_editing;
 use crate::list_table::{fill, wp_referer_field};
 use crate::menu::Screen;
 use crate::page::query_strings;
 use crate::page::{HelpTab, Page, Request, admin_page, wp_admin_notice};
-use crate::posts::{Answer, lock_holder, preview_link};
+use crate::posts::{Answer, PostsSite, lock_holder, preview_link};
 use crate::profile::{ProfileSite, wp_get_referer};
 use crate::text;
 
@@ -44,8 +45,6 @@ const HELP: [HelpTab; 1] = [HelpTab {
 const SIDEBAR: &str = "<p><strong>For more information:</strong></p><p><a href=\"https://wordpress.org/documentation/article/edit-media/\">Documentation on Edit Media</a></p><p><a href=\"https://wordpress.org/support/forums/\">Support forums</a></p>";
 
 /// `wp_just_in_time_script_localization()`'s data of the word counter.
-const WORD_COUNT: &str = "var wordCountL10n = {\"type\":\"words\",\"shortcodes\":[\"wp_caption\",\"caption\",\"gallery\",\"playlist\",\"audio\",\"video\",\"embed\"]};";
-
 const ALT: &str = "\t\t\t<p class=\"attachment-alt-text\">\n\t\t\t<label for=\"attachment_alt\"><strong>Alternative Text</strong></label><br />\n\t\t\t<textarea class=\"widefat\" name=\"_wp_attachment_image_alt\" id=\"attachment_alt\" aria-describedby=\"alt-text-description\">%alt%</textarea>\n\t\t</p>\n\t\t<p class=\"attachment-alt-text-description\" id=\"alt-text-description\">\n\t\t<a href=\"https://www.w3.org/WAI/tutorials/images/decision-tree/\" target=\"_blank\">Learn how to describe the purpose of the image<span class=\"screen-reader-text\"> (opens in a new tab)</span><span aria-hidden=\"true\" class=\"dashicons dashicons-external\"></span></a>. Leave empty if the image is purely decorative.\t\t</p>\n\t\n";
 
 /// The image types the oracle's image editor, Imagick, edits.
@@ -115,6 +114,8 @@ pub struct AttachmentArgs {
     pub post: String,
     /// `$_GET['message']`, if given.
     pub message: Option<String>,
+    /// `$_GET['revision']`, if given.
+    pub revision: Option<String>,
     /// The `Referer` header, if sent.
     pub referer: Option<String>,
 }
@@ -123,11 +124,12 @@ impl AttachmentArgs {
     /// The arguments of the query string `query`, `None` unless it asks to
     /// edit a post and takes no argument that is not ported.
     pub fn parse(query: &str, referer: Option<String>) -> Option<AttachmentArgs> {
-        let (mut post, mut message, mut edit) = (None, None, false);
+        let (mut post, mut message, mut revision, mut edit) = (None, None, None, false);
         for (key, value) in query_strings(query)? {
             match key.as_str() {
                 "post" => post = Some(value),
                 "message" => message = Some(value),
+                "revision" => revision = Some(value),
                 "action" => edit = value == "edit",
                 _ => return None,
             }
@@ -136,6 +138,7 @@ impl AttachmentArgs {
         Some(AttachmentArgs {
             post,
             message,
+            revision,
             referer,
         })
     }
@@ -160,38 +163,6 @@ fn post_status(site: &dyn AttachmentSite, post: &Post) -> String {
     }
 }
 
-/// `user_can_richedit()`: the user's choice, in a browser the visual
-/// editor works in.
-fn rich_editing(site: &dyn AttachmentSite, browser: &Browser) -> bool {
-    let agent = String::from_utf8_lossy(browser.user_agent);
-    let lower = agent.to_ascii_lowercase();
-    let webkit = || {
-        let version = agent
-            .split_once("AppleWebKit/")
-            .map_or("", |(_, version)| version);
-        let digits: String = version.chars().take_while(char::is_ascii_digit).collect();
-        digits.parse::<u32>().is_ok_and(|version| version >= 534)
-    };
-    // `wp-includes/vars.php`'s browser, in its order; Chrome Frame is Chrome
-    // in the admin.
-    let capable = if agent.contains("Lynx") {
-        false
-    } else if agent.contains("Edg") {
-        true
-    } else if agent.contains("Opera") || agent.contains("OPR/") {
-        !browser.is_mobile()
-    } else if lower.contains("chrome") {
-        true
-    } else if lower.contains("safari") {
-        !browser.is_mobile() || webkit()
-    } else if (agent.contains("MSIE") || agent.contains("Trident")) && agent.contains("Win") {
-        agent.contains("Trident/7.0;")
-    } else {
-        !(agent.contains("MSIE") && agent.contains("Mac")) && agent.contains("Gecko")
-    };
-    capable && site.user_option("rich_editing").as_deref() == Some(b"true")
-}
-
 /// The attachment's preview: its image, with the image editor's button
 /// when the editor supports its type, its player, or its type's icon; and
 /// whether a player plays it.
@@ -206,7 +177,8 @@ fn preview(site: &dyn AttachmentSite, post: &Post, kind: Kind, meta: &Value) -> 
                     .filter(|value| !value.is_empty())
                     .map_or(0, Value::to_int)
             };
-            let poster = featured(site, post)
+            let poster = thumbnail_id(site, post)
+                .and_then(|id| featured(site, &id))
                 .and_then(|thumbnail| attachment_url(site, &thumbnail))
                 .unwrap_or_default();
             let size = (side("width"), side("height"));
@@ -242,19 +214,19 @@ fn preview(site: &dyn AttachmentSite, post: &Post, kind: Kind, meta: &Value) -> 
 }
 
 /// The stored `_thumbnail_id`, unless empty.
-fn thumbnail_id(site: &dyn AttachmentSite, post: &Post) -> Option<Vec<u8>> {
+pub(crate) fn thumbnail_id(site: &dyn AttachmentSite, post: &Post) -> Option<Vec<u8>> {
     let stored = site.meta(post, "_thumbnail_id")?;
     (!Value::String(stored.clone()).is_empty()).then_some(stored)
 }
 
-/// The post `get_post_thumbnail_id()` names, if there is one.
-fn featured(site: &dyn AttachmentSite, post: &Post) -> Option<Post> {
-    let thumbnail = Value::String(thumbnail_id(site, post)?).to_int();
+/// The post the stored `thumbnail` names, if there is one.
+fn featured(site: &dyn AttachmentSite, thumbnail: &[u8]) -> Option<Post> {
+    let thumbnail = Value::String(thumbnail.to_vec()).to_int();
     u64::try_from(thumbnail).ok().and_then(|id| site.post(id))
 }
 
 /// Whether `id` is the page on the front.
-fn on_front(site: &dyn AttachmentSite, id: u64) -> bool {
+fn on_front(site: &dyn PostsSite, id: u64) -> bool {
     let option = |name| site.option(name).unwrap_or_default();
     front_page(&option("show_on_front"), &option("page_on_front")) == Some(id)
 }
@@ -266,9 +238,15 @@ fn plays_by_type(post: &Post) -> bool {
         .any(|group| post.mime_type.starts_with(group))
 }
 
-/// `post_thumbnail_meta_box()`, `None` for a featured file that is not an
-/// image, whose image is not ported.
-fn featured_box(site: &dyn AttachmentSite, post: &Post) -> Option<String> {
+/// `_wp_post_thumbnail_html( $thumbnail, $post )` with the labels that set and remove the
+/// image, `None` for a featured file that is not an image, whose image is
+/// not ported.
+pub(crate) fn featured_box(
+    site: &dyn AttachmentSite,
+    post: &Post,
+    thumbnail: Option<Vec<u8>>,
+    (set, remove): (&str, &str),
+) -> Option<String> {
     let link = esc_url(
         BarSite::admin_url(
             site,
@@ -280,7 +258,7 @@ fn featured_box(site: &dyn AttachmentSite, post: &Post) -> Option<String> {
         .as_bytes(),
     );
     let link = String::from_utf8_lossy(&link);
-    let image = match featured(site, post) {
+    let image = match thumbnail.as_ref().and_then(|id| featured(site, id)) {
         Some(thumbnail) if thumbnail.post_type == "attachment" => {
             let file = site
                 .meta(&thumbnail, "_wp_attached_file")
@@ -299,12 +277,12 @@ fn featured_box(site: &dyn AttachmentSite, post: &Post) -> Option<String> {
     };
     let mut html = match image {
         Some(image) => format!(
-            "{}<p class=\"hide-if-no-js howto\" id=\"set-post-thumbnail-desc\">Click the image to edit or update</p><p class=\"hide-if-no-js\"><a href=\"#\" id=\"remove-post-thumbnail\" role=\"button\">Remove featured image</a></p>",
+            "{}<p class=\"hide-if-no-js howto\" id=\"set-post-thumbnail-desc\">Click the image to edit or update</p><p class=\"hide-if-no-js\"><a href=\"#\" id=\"remove-post-thumbnail\" role=\"button\">{remove}</a></p>",
             anchor(" aria-describedby=\"set-post-thumbnail-desc\"", &image)
         ),
-        None => anchor("", "Set featured image"),
+        None => anchor("", set),
     };
-    let value = thumbnail_id(site, post).unwrap_or(b"-1".to_vec());
+    let value = thumbnail.unwrap_or(b"-1".to_vec());
     html.push_str(&format!(
         "<input type=\"hidden\" id=\"_thumbnail_id\" name=\"_thumbnail_id\" value=\"{}\" />",
         esc_attr(&value)
@@ -508,49 +486,72 @@ fn sample_permalink(
         }
         true => (Some(view.to_string()), String::new()),
     };
-    let mut html = String::from("<strong>Permalink:</strong>\n");
     if !permalink.contains("%postname%") {
-        match view {
-            Some(link) => html.push_str(&format!(
-                "<a id=\"sample-permalink\" href=\"{}\"{target}>{}</a>\n",
-                text(&esc_url(link.as_bytes())),
-                esc_html(&urldecode(link.as_bytes()))
-            )),
-            None => html.push_str(&format!(
-                "<span id=\"sample-permalink\">{permalink}</span>\n"
-            )),
-        }
-        let plain = site.option("permalink_structure").unwrap_or_default();
-        if is_empty_string(&plain) && site.can("manage_options") && !on_front(site, post.id) {
-            html.push_str("<span id=\"change-permalinks\"><a href=\"options-permalink\" class=\"button button-small\">Change Permalink Structure</a></span>\n");
-        }
-        return Some(html);
+        return Some(plain_permalink(
+            site,
+            post.id,
+            view.as_deref(),
+            &target,
+            permalink,
+        ));
     }
     if is_empty_string(&post.name) {
         return None;
     }
     let name = text(&urldecode(&unique_slug(site, post)?));
+    let view = view.unwrap_or_default();
+    Some(editable_permalink(&view, &target, permalink, &name))
+}
+
+/// `get_sample_permalink_html()` of a link with no name to edit: `view` for
+/// a user who may read the post, else the link's text.
+pub(crate) fn plain_permalink(
+    site: &dyn PostsSite,
+    id: u64,
+    view: Option<&str>,
+    target: &str,
+    permalink: &str,
+) -> String {
+    let link = match view {
+        Some(link) => format!(
+            "<a id=\"sample-permalink\" href=\"{}\"{target}>{}</a>\n",
+            text(&esc_url(link.as_bytes())),
+            esc_html(&urldecode(link.as_bytes()))
+        ),
+        None => format!("<span id=\"sample-permalink\">{permalink}</span>\n"),
+    };
+    let plain = site.option("permalink_structure").unwrap_or_default();
+    let change = if is_empty_string(&plain) && site.can("manage_options") && !on_front(site, id) {
+        "<span id=\"change-permalinks\"><a href=\"options-permalink\" class=\"button button-small\">Change Permalink Structure</a></span>\n"
+    } else {
+        ""
+    };
+    format!("<strong>Permalink:</strong>\n{link}{change}")
+}
+
+/// `get_sample_permalink_html()` of a link whose `name`, abridged, takes the
+/// place of its tag, with the button that edits it.
+pub(crate) fn editable_permalink(view: &str, target: &str, permalink: &str, name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
     let abridged = if chars.len() > 34 {
         let start: String = chars.iter().take(16).collect();
         let end: String = chars.iter().skip(chars.len() - 16).collect();
         format!("{start}&hellip;{end}")
     } else {
-        name.clone()
+        name.to_string()
     };
-    let display = esc_html(&urldecode(permalink.as_bytes())).replace(
-        "%postname%",
-        &format!(
-            "<span id=\"editable-post-name\">{}</span>",
-            esc_html(abridged.as_bytes())
-        ),
+    let editable = format!(
+        "<span id=\"editable-post-name\">{}</span>",
+        esc_html(abridged.as_bytes())
     );
-    html.push_str(&format!(
-        "<span id=\"sample-permalink\"><a href=\"{}\"{target}>{display}</a></span>\n&lrm;<span id=\"edit-slug-buttons\"><button type=\"button\" class=\"edit-slug button button-small hide-if-no-js\" aria-label=\"Edit permalink\">Edit</button></span>\n<span id=\"editable-post-name-full\">{}</span>\n",
-        text(&esc_url(view.unwrap_or_default().as_bytes())),
+    let display = esc_html(&urldecode(permalink.as_bytes()))
+        .replace("%pagename%", &editable)
+        .replace("%postname%", &editable);
+    format!(
+        "<strong>Permalink:</strong>\n<span id=\"sample-permalink\"><a href=\"{}\"{target}>{display}</a></span>\n&lrm;<span id=\"edit-slug-buttons\"><button type=\"button\" class=\"edit-slug button button-small hide-if-no-js\" aria-label=\"Edit permalink\">Edit</button></span>\n<span id=\"editable-post-name-full\">{}</span>\n",
+        text(&esc_url(view.as_bytes())),
         esc_html(name.as_bytes())
-    ));
-    Some(html)
+    )
 }
 
 /// The extension `/^.*?\.(\w+)$/` finds in a file's name.
@@ -696,7 +697,7 @@ fn checked(value: &str) -> &'static str {
 }
 
 /// `post_comment_status_meta_box()`.
-fn discussion_box(post: &Post) -> String {
+pub(crate) fn discussion_box(post: &Post) -> String {
     format!(
         "<input name=\"advanced_view\" type=\"hidden\" value=\"1\" />\n<p class=\"meta-options\">\n\t<label for=\"comment_status\" class=\"selectit\"><input name=\"comment_status\" type=\"checkbox\" id=\"comment_status\" value=\"open\" {} /> Allow comments</label><br />\n\t<label for=\"ping_status\" class=\"selectit\"><input name=\"ping_status\" type=\"checkbox\" id=\"ping_status\" value=\"open\" {} />\n\t\tAllow <a href=\"https://wordpress.org/documentation/article/introduction-to-blogging/#managing-comments\">trackbacks and pingbacks</a>\t</label>\n\t</p>\n\t",
         checked(&post.comment_status),
@@ -704,9 +705,17 @@ fn discussion_box(post: &Post) -> String {
     )
 }
 
+/// `post_slug_meta_box()`.
+pub(crate) fn slug_box(post: &Post) -> String {
+    format!(
+        "<label class=\"screen-reader-text\" for=\"post_name\">\n\tSlug</label><input name=\"post_name\" type=\"text\" class=\"large-text\" id=\"post_name\" value=\"{}\" />\n\t",
+        esc_attr(&urldecode(&post.name))
+    )
+}
+
 /// `post_comment_meta_box()`, with the list its scripts load when `shown`;
 /// `trash_notice` is `wp_comment_trashnotice()`.
-fn comments_box(
+pub(crate) fn comments_box(
     site: &dyn AttachmentSite,
     post: &Post,
     request: &Request,
@@ -737,9 +746,10 @@ fn comments_box(
     )
 }
 
-/// `post_author_meta_box()`: the users who may edit posts, and the author.
-fn author_box(site: &dyn AttachmentSite, post: &Post) -> String {
-    let mut users = site.authors("edit_posts");
+/// `post_author_meta_box()`: the users with the type's `edit_posts`
+/// capability, `cap`, and the author.
+pub(crate) fn author_box(site: &dyn AttachmentSite, post: &Post, cap: &str) -> String {
+    let mut users = site.authors(cap);
     if !users.iter().any(|user| user.id == post.author) {
         users.extend(site.profile_user(post.author));
     }
@@ -765,12 +775,13 @@ fn author_box(site: &dyn AttachmentSite, post: &Post) -> String {
 }
 
 /// `_admin_notice_post_locked()` for a post no one else holds: the hidden
-/// dialog a user who loses the lock sees.
-fn taken_over_dialog(site: &dyn AttachmentSite) -> String {
-    let back = BarSite::admin_url(site, "edit.php?post_type=attachment");
+/// dialog a user who loses the lock sees, its button to the posts of
+/// `post_type`, named `label`.
+fn taken_over_dialog(site: &dyn AttachmentSite, (post_type, label): (&str, &str)) -> String {
+    let back = BarSite::admin_url(site, &format!("edit.php?post_type={post_type}"));
     let spinner = BarSite::admin_url(site, "images/spinner-2x.gif");
     format!(
-        "\t<div id=\"post-lock-dialog\" class=\"notification-dialog-wrap hidden\">\n\t<div class=\"notification-dialog-background\"></div>\n\t<div class=\"notification-dialog\">\n\t\t\t<div class=\"post-taken-over\">\n\t\t\t<div class=\"post-locked-avatar\"></div>\n\t\t\t<p class=\"wp-tab-first\" tabindex=\"0\">\n\t\t\t<span class=\"currently-editing\"></span><br />\n\t\t\t<span class=\"locked-saving hidden\"><img src=\"{}\" width=\"16\" height=\"16\" alt=\"\" /> Saving revision&hellip;</span>\n\t\t\t<span class=\"locked-saved hidden\">Your latest changes were saved as a revision.</span>\n\t\t\t</p>\n\t\t\t\t\t\t<p><a class=\"button button-primary wp-tab-last\" href=\"{}\">Media</a></p>\n\t\t</div>\n\t\t\t</div>\n\t</div>\n\t",
+        "\t<div id=\"post-lock-dialog\" class=\"notification-dialog-wrap hidden\">\n\t<div class=\"notification-dialog-background\"></div>\n\t<div class=\"notification-dialog\">\n\t\t\t<div class=\"post-taken-over\">\n\t\t\t<div class=\"post-locked-avatar\"></div>\n\t\t\t<p class=\"wp-tab-first\" tabindex=\"0\">\n\t\t\t<span class=\"currently-editing\"></span><br />\n\t\t\t<span class=\"locked-saving hidden\"><img src=\"{}\" width=\"16\" height=\"16\" alt=\"\" /> Saving revision&hellip;</span>\n\t\t\t<span class=\"locked-saved hidden\">Your latest changes were saved as a revision.</span>\n\t\t\t</p>\n\t\t\t\t\t\t<p><a class=\"button button-primary wp-tab-last\" href=\"{}\">{label}</a></p>\n\t\t</div>\n\t\t\t</div>\n\t</div>\n\t",
         String::from_utf8_lossy(&esc_url(spinner.as_bytes())),
         String::from_utf8_lossy(&esc_url(back.as_bytes())),
     )
@@ -780,7 +791,7 @@ fn taken_over_dialog(site: &dyn AttachmentSite) -> String {
 /// sent back to `referer` when they came from another screen.
 fn lock_dialog(
     site: &dyn AttachmentSite,
-    post: &Post,
+    (post, label): (&Post, &str),
     (holder, view): (&User, &str),
     referer: Option<&str>,
 ) -> String {
@@ -793,8 +804,8 @@ fn lock_dialog(
     let (back, text) = match referer.filter(|r| !editor(r)) {
         Some(referer) => (referer.to_string(), "Go back"),
         None => (
-            BarSite::admin_url(site, "edit.php?post_type=attachment"),
-            "Media",
+            BarSite::admin_url(site, &format!("edit.php?post_type={}", post.post_type)),
+            label,
         ),
     };
     let (id, nonce) = (
@@ -824,6 +835,33 @@ fn lock_dialog(
         String::from_utf8_lossy(&esc_url(&preview)),
         String::from_utf8_lossy(&esc_url(take_over.as_bytes())),
     )
+}
+
+/// `_admin_notice_post_locked()` as the editors' footers print it, on a site
+/// of more than one user: `label` names the posts of the type, `view` is the
+/// post's link.
+pub(crate) fn locked_notice(
+    site: &dyn AttachmentSite,
+    (post, label): (&Post, &str),
+    holder: Option<&User>,
+    view: &str,
+    referer: Option<&str>,
+) -> String {
+    let users = Value::String(site.option("user_count").unwrap_or(b"-1".to_vec())).to_int();
+    match holder {
+        _ if users <= 1 => String::new(),
+        Some(holder) => lock_dialog(site, (post, label), (holder, view), referer),
+        None => taken_over_dialog(site, (&post.post_type, label)),
+    }
+}
+
+/// `_local_storage_notice()`.
+pub(crate) const LOCAL_STORAGE: &str = "<div class=\"notice is-dismissible hidden\" id=\"local-storage-notice\"><p class=\"local-restore\">The backup of this post in your browser is different from the version below.<button class=\"button restore-backup\" type=\"button\">Restore the backup</button></p><p class=\"help\">This will replace the current editor content with the last backup version. You can use undo and redo in the editor to get the old content back or to return to the restored version.</p></div>";
+
+/// `_js_vars()` of the comments' list tables on the screen of `post_type`,
+/// `tables` of them.
+pub(crate) fn list_args(post_type: &str, tables: usize) -> String {
+    format!("<script>\nvar list_args = {{\"class\":\"WP_Post_Comments_List_Table\",\"screen\":{{\"id\":\"{post_type}\",\"base\":\"post\"}}}};\n</script>\n").repeat(tables)
 }
 
 /// The screen for the attachment `args` names, or PHP's refusals for a
@@ -955,7 +993,8 @@ fn page(
     let reply = comment_reply(site, Some(2), (false, "single"), 1, false);
     let (reply, trash_notice) = reply.split_once("\t</form>\n\t").unwrap_or_default();
     let boxes = form.meta_boxes(&hidden, trash_notice, slug_shown)?;
-    let labels = postbox_labels(boxes.iter().filter(|b| b.id != "submitdiv"), &hidden);
+    let labels = boxes.iter().filter(|b| b.id != "submitdiv");
+    let labels = postbox_labels(labels.map(Widget::label), &hidden);
     let boxes = sorted(site, "meta-box-order_attachment", boxes);
     // `edit-form-advanced.php` sets `$_GET['message']` to its `absint()`.
     let message = args.message.as_deref().map_or(0, |m| {
@@ -973,7 +1012,7 @@ fn page(
         &labels,
         columns,
         &site.nonce("screen-options-nonce"),
-        crate::page::meta_box_reordering(site),
+        (crate::page::meta_box_reordering(site), true),
     );
     let (footer, library) = form.footer(referer.as_deref());
     let assets = form.assets(library, played);
@@ -997,29 +1036,43 @@ struct Assets {
     late_scripts: Vec<&'static str>,
 }
 
-/// The Screen Options tab: the meta boxes' `labels` and the layout of
-/// `columns`.
-fn screen_options(labels: &str, columns: u8, nonce: &str, reordering: bool) -> String {
-    let page = format!(
-        "<div id=\"screen-options-wrap\" class=\"hidden\" tabindex=\"-1\" aria-label=\"Screen Options Tab\">\n<form id='adv-settings' method='post'>\n\t\t<fieldset class=\"metabox-prefs\">\n\t\t<legend>Screen elements</legend>\n\t\t<p>\n\t\t\tSome screen elements can be shown or hidden by using the checkboxes.\t\t\tExpand or collapse the elements by clicking on their headings, and arrange them by dragging their headings or by clicking on the up and down arrows.\t\t\t\t\t\t\tUse the setting below to control whether screen elements can be rearranged.\t\t\t\t\t</p>\n\t\t<div class=\"metabox-prefs-container\">\n\t\t{labels}\t\t</div>\n\t\t</fieldset>\n\t\t\t\t<fieldset class='columns-prefs'>\n\t\t<legend class=\"screen-layout\">Layout</legend>\n\t\t\t\t\t<label class=\"columns-prefs-1\">\n\t\t\t<input type='radio' name='screen_columns' value='1' {} />\n\t\t\t1 column\t\t\t</label>\n\t\t\t\t\t<label class=\"columns-prefs-2\">\n\t\t\t<input type='radio' name='screen_columns' value='2' {} />\n\t\t\t2 columns\t\t\t</label>\n\t\t\t\t</fieldset>\n\t\t<fieldset class=\"metabox-prefs additional-settings-prefs\"><legend>Additional settings</legend><input class=\"meta-box-reordering-toggle\" name=\"meta-box-reordering\" type=\"checkbox\" id=\"meta-box-reordering\" value=\"enabled\" checked='checked' /><label for=\"meta-box-reordering\">Allow screen elements to be rearranged</label><span class=\"editor-expand hidden\"><input type=\"checkbox\" id=\"editor-expand-toggle\" checked='checked' /><label for=\"editor-expand-toggle\">Enable full-height editor and distraction-free functionality.</label></span></fieldset>\n<input type=\"hidden\" id=\"screenoptionnonce\" name=\"screenoptionnonce\" value=\"{nonce}\" />\n</form>\n</div>",
-        if columns == 1 {
-            " checked='checked'"
-        } else {
-            ""
-        },
-        if columns == 2 {
-            " checked='checked'"
-        } else {
-            ""
-        },
-    );
-    if reordering {
-        return page;
+/// The Screen Options tab: the meta boxes' `labels`, the layout of
+/// `columns`, whether the boxes may be moved and the editor is as high as
+/// its text.
+pub(crate) fn screen_options(
+    labels: &str,
+    columns: u8,
+    nonce: &str,
+    (reordering, expand): (bool, bool),
+) -> String {
+    let toggle = |on: bool| if on { " checked='checked'" } else { "" };
+    format!(
+        "<div id=\"screen-options-wrap\" class=\"hidden\" tabindex=\"-1\" aria-label=\"Screen Options Tab\">\n<form id='adv-settings' method='post'>\n\t\t<fieldset class=\"metabox-prefs\">\n\t\t<legend>Screen elements</legend>\n\t\t<p>\n\t\t\tSome screen elements can be shown or hidden by using the checkboxes.\t\t\tExpand or collapse the elements by clicking on their headings, and arrange them by dragging their headings or by clicking on the up and down arrows.\t\t\t\t\t\t\tUse the setting below to control whether screen elements can be rearranged.\t\t\t\t\t</p>\n\t\t<div class=\"metabox-prefs-container\">\n\t\t{labels}\t\t</div>\n\t\t</fieldset>\n\t\t\t\t<fieldset class='columns-prefs'>\n\t\t<legend class=\"screen-layout\">Layout</legend>\n\t\t\t\t\t<label class=\"columns-prefs-1\">\n\t\t\t<input type='radio' name='screen_columns' value='1' {} />\n\t\t\t1 column\t\t\t</label>\n\t\t\t\t\t<label class=\"columns-prefs-2\">\n\t\t\t<input type='radio' name='screen_columns' value='2' {} />\n\t\t\t2 columns\t\t\t</label>\n\t\t\t\t</fieldset>\n\t\t<fieldset class=\"metabox-prefs additional-settings-prefs\"><legend>Additional settings</legend><input class=\"meta-box-reordering-toggle\" name=\"meta-box-reordering\" type=\"checkbox\" id=\"meta-box-reordering\" value=\"enabled\"{} /><label for=\"meta-box-reordering\">Allow screen elements to be rearranged</label><span class=\"editor-expand hidden\"><input type=\"checkbox\" id=\"editor-expand-toggle\"{} /><label for=\"editor-expand-toggle\">Enable full-height editor and distraction-free functionality.</label></span></fieldset>\n<input type=\"hidden\" id=\"screenoptionnonce\" name=\"screenoptionnonce\" value=\"{nonce}\" />\n</form>\n</div>",
+        toggle(columns == 1),
+        toggle(columns == 2),
+        toggle(reordering),
+        toggle(expand),
+    )
+}
+
+/// `wp_original_referer_field()`, which a draft's form goes without.
+pub(crate) fn original_referer(status: &str, referer: &str) -> String {
+    if status == "draft" {
+        return String::new();
     }
-    page.replacen(
-        " value=\"enabled\" checked='checked' />",
-        " value=\"enabled\" />",
-        1,
+    format!(
+        "<input type=\"hidden\" name=\"_wp_original_http_referer\" value=\"{}\" />",
+        esc_attr(&hyscribe_phpser::stripslashes(referer.as_bytes()))
+    )
+}
+
+/// `WP_Embed::maybe_run_ajax_cache()`, after a save of the post `id`.
+pub(crate) fn oembed_cache(site: &dyn PostsSite, id: u64) -> String {
+    let ajax = cookie_path(&BarSite::admin_url(site, "admin-ajax.php"));
+    let ajax = esc_url(ajax.strip_suffix('/').unwrap_or(&ajax).as_bytes());
+    format!(
+        "<script>\n\tjQuery( function($) {{\n\t\t$.get(\"{}?action=oembed-cache&post={id}\");\n\t}} );\n</script>\n\t\t",
+        text(&ajax)
     )
 }
 
@@ -1041,7 +1094,12 @@ impl Form<'_> {
         // Songs and videos have featured images, for a user who may upload.
         let featured = state.kind.plays() && site.can("upload_files");
         let featured = if featured {
-            Some(featured_box(site, post)?)
+            Some(featured_box(
+                site,
+                post,
+                thumbnail_id(site, post),
+                ("Set featured image", "Remove featured image"),
+            )?)
         } else {
             None
         };
@@ -1079,15 +1137,11 @@ impl Form<'_> {
                 comments_box(site, post, self.request, shown, trash_notice),
             );
         }
-        let slug = format!(
-            "<label class=\"screen-reader-text\" for=\"post_name\">\n\tSlug</label><input name=\"post_name\" type=\"text\" class=\"large-text\" id=\"post_name\" value=\"{}\" />\n\t",
-            esc_attr(&urldecode(&post.name))
-        );
         if slug_shown {
-            add("slugdiv", "Slug", slug);
+            add("slugdiv", "Slug", slug_box(post));
         }
         if site.can("edit_others_posts") {
-            add("authordiv", "Author", author_box(site, post));
+            add("authordiv", "Author", author_box(site, post, "edit_posts"));
         }
         Some(boxes)
     }
@@ -1119,14 +1173,8 @@ impl Form<'_> {
             }
             containers.push_str("</div>");
             if context == "normal" {
-                // `WP_Embed::maybe_run_ajax_cache()`, after a save.
                 if message != 0 {
-                    let ajax = cookie_path(&BarSite::admin_url(site, "admin-ajax.php"));
-                    containers.push_str(&format!(
-                        "<script>\n\tjQuery( function($) {{\n\t\t$.get(\"{}?action=oembed-cache&post={}\");\n\t}} );\n</script>\n\t\t",
-                        String::from_utf8_lossy(&esc_url(ajax.strip_suffix('/').unwrap_or(&ajax).as_bytes())),
-                        post.id
-                    ));
+                    containers.push_str(&oembed_cache(site, post.id));
                 }
                 containers
                     .push_str("<div id=\"advanced-sortables\" class=\"meta-box-sortables\"></div>");
@@ -1184,15 +1232,6 @@ impl Form<'_> {
             esc_textarea(&description)
         };
         let referer_url = referer.unwrap_or_default();
-        // `wp_original_referer_field()`, which a draft's form goes without.
-        let original = if state.status == "draft" {
-            String::new()
-        } else {
-            format!(
-                "<input type=\"hidden\" name=\"_wp_original_http_referer\" value=\"{}\" />",
-                esc_attr(&hyscribe_phpser::stripslashes(referer_url.as_bytes()))
-            )
-        };
         let alt = if post.mime_type.starts_with("image") {
             let alt = site
                 .meta(post, "_wp_attachment_image_alt")
@@ -1218,7 +1257,7 @@ impl Form<'_> {
                     String::from_utf8_lossy(&esc_url(referer_url.as_bytes())).into_owned(),
                 ),
                 ("lock", self.active_lock()),
-                ("original", original),
+                ("original", original_referer(&state.status, referer_url)),
                 ("id", id.to_string()),
                 ("order_nonce", site.nonce("meta-box-order")),
                 ("closed_nonce", site.nonce("closedpostboxes")),
@@ -1276,12 +1315,13 @@ impl Form<'_> {
     /// library's script data.
     fn footer(&self, referer: Option<&str>) -> (String, Option<[(&'static str, String); 3]>) {
         let (site, post, state) = (self.site, self.post, self.state);
-        let users = Value::String(site.option("user_count").unwrap_or(b"-1".to_vec())).to_int();
-        let mut footer = match (&state.holder, users > 1) {
-            (Some(holder), true) => lock_dialog(site, post, (holder, &state.view), referer),
-            (None, true) => taken_over_dialog(site),
-            (_, false) => String::new(),
-        };
+        let mut footer = locked_notice(
+            site,
+            (post, "Media"),
+            state.holder.as_ref(),
+            &state.view,
+            referer,
+        );
         // `wp_enqueue_media()` for songs and videos, with their featured image.
         let library = state.kind.plays().then(|| {
             let featured = thumbnail_id(site, post).map_or(Value::Int(-1), Value::String);
@@ -1291,9 +1331,9 @@ impl Form<'_> {
             footer.push_str(&templates);
             data
         });
-        footer.push_str("<div class=\"notice is-dismissible hidden\" id=\"local-storage-notice\"><p class=\"local-restore\">The backup of this post in your browser is different from the version below.<button class=\"button restore-backup\" type=\"button\">Restore the backup</button></p><p class=\"help\">This will replace the current editor content with the last backup version. You can use undo and redo in the editor to get the old content back or to return to the restored version.</p></div>");
+        footer.push_str(LOCAL_STORAGE);
         // `_js_vars()` of the comments box's list table and the reply form's.
-        footer.push_str(&"<script>\nvar list_args = {\"class\":\"WP_Post_Comments_List_Table\",\"screen\":{\"id\":\"attachment\",\"base\":\"post\"}};\n</script>\n".repeat(1 + usize::from(self.commented())));
+        footer.push_str(&list_args("attachment", 1 + usize::from(self.commented())));
         (footer, data)
     }
 
@@ -1306,7 +1346,7 @@ impl Form<'_> {
             scripts.push("jquery-touch-punch");
         }
         let mut styles = vec!["imgareaselect"];
-        let mut script_data = vec![("word-count", WORD_COUNT.to_string())];
+        let mut script_data = vec![("word-count", super::word_count_data())];
         // The media library's scripts end with the image editor's.
         match library {
             Some(data) => {

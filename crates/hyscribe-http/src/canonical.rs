@@ -55,6 +55,8 @@ pub(crate) async fn pretty(
         .filter(|name| get.get_str(name).is_none())
         .map(|name| name.as_bytes())
         .collect();
+    let number = |name: &str| vars.get(name).map_or(0, |v| absint(v));
+    let (paged, comments) = (number("paged"), number("cpage"));
     let page = match outcome {
         // Feeds are sent as asked.
         Outcome::Feed(page, mut feed) => {
@@ -65,12 +67,12 @@ pub(crate) async fn pretty(
             let location = lossy(&remove_query_arg(&parsed, location.as_bytes()));
             return redirect(site, original, location, None);
         }
-        // Searches go as asked, and so do comment pages, which PHP's guard
-        // against a chain of redirects turns down.
+        // Searches go as asked, and so do comment pages where the address has
+        // a port, as the guard below turns them down.
         Outcome::Page(page)
             if !page.hidden
                 && page.request.search.is_none()
-                && vars.get("cpage").is_none_or(|v| v.is_empty()) =>
+                && (comments == 0 || !has_port(origin)) =>
         {
             page
         }
@@ -186,11 +188,8 @@ pub(crate) async fn pretty(
         }
     } else if let Some(Archive::Author(_, Some(user))) = &request.archive
         && matches!(get.get_str("author"), Some(Value::String(id)) if id != b"0" && !id.is_empty() && id.iter().all(u8::is_ascii_digit))
-        && vars.get("paged").is_none_or(|paged| absint(paged) == 0)
     {
-        // `?author=N` of an author with a published post of any type; a
-        // page past the first stays, as PHP's guard against a chain of
-        // redirects turns it down.
+        // `?author=N` of an author with a published post of any type.
         let published = PostQuery {
             authors: vec![user.id],
             limit: 1,
@@ -238,6 +237,48 @@ pub(crate) async fn pretty(
         strip.extend(["term", "taxonomy"]);
         strip.extend(taxonomy.and_then(|t| t.query_var.as_deref()));
     }
+    // The front page's pages are its own, by `page`.
+    let front = post.is_some_and(|p| site.front_page() == Some(p.id)) && !given("page_id");
+    if found && (paged > 0 || comments > 0) && !front && !crate::sitemaps::asked(vars) {
+        // PHP rebuilds the address without its port, so its guard against a
+        // chain of redirects turns this one down where there is one.
+        if has_port(origin) {
+            return Outcome::Page(page);
+        }
+        // Only a term archive's link counts here: PHP goes by the path for
+        // the rest, `?m=2010&paged=1` to the home page.
+        let term = matches!(
+            request.archive,
+            Some(Archive::Term(..) | Archive::Custom(..))
+        );
+        let path = target.as_deref().filter(|_| term);
+        let path = path.map_or(original.path(), permalinks::home_path);
+        let path = links.trailing(&unpaged(path));
+        let path = match post.is_some_and(|p| p.post_type != "page") {
+            false if paged > 1 => {
+                let index = links.index() && !path.contains("/index.php/");
+                let root = if index { "index.php/" } else { "" };
+                links.under(&path, &format!("{root}page/{paged}"))
+            }
+            _ => path,
+        };
+        let first = u64::from(site.option("default_comments_page") != "newest");
+        let split = !hyscribe_phpser::is_empty_string(site.option("page_comments").as_bytes());
+        let path = if split && comments > first {
+            strip.push("cpage");
+            links.under(&path, &format!("comment-page-{comments}"))
+        } else {
+            path
+        };
+        // A bare origin gets a slash next time, which the guard refuses too.
+        if path.is_empty() {
+            return Outcome::Page(page);
+        }
+        target = Some(format!("{origin}{path}"));
+        if paged > 0 {
+            strip.push("paged");
+        }
+    }
     // `remove_query_arg()` rebuilds a query, so only when it removes.
     let query = if strip.is_empty() {
         raw.to_string()
@@ -279,6 +320,45 @@ pub(crate) async fn pretty(
         }
     };
     redirect(site, original, location, Some(page))
+}
+
+/// Whether the origin names a port.
+fn has_port(origin: &str) -> bool {
+    let host = origin.split_once("://").map_or(origin, |(_, host)| host);
+    let end = host.rsplit_once(':').map(|(_, port)| port);
+    end.is_some_and(|port| port.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `path` without the paging, feed and comment paging it ends in, nor a
+/// trailing `/index.php`, as `redirect_canonical()` takes them off a page
+/// of a list.
+fn unpaged(path: &str) -> String {
+    let mut path = path;
+    loop {
+        let trimmed = path.trim_end_matches('/');
+        let Some((head, last)) = trimmed.rsplit_once('/') else {
+            break;
+        };
+        let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        let numbered = ["page", "comment-page-"].iter();
+        let mut numbered = numbered.filter_map(|base| last.strip_prefix(base));
+        let head = if digits(last) {
+            head.strip_suffix("/page")
+        } else if numbered.any(digits) {
+            Some(head)
+        } else if ["feed", "rss", "rss2", "rdf", "atom"].contains(&last) {
+            Some(head.strip_suffix("/comments").unwrap_or(head))
+        } else {
+            None
+        };
+        match head {
+            Some(head) => path = head,
+            None => break,
+        }
+    }
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let path = path.strip_suffix("/index.php").unwrap_or(path);
+    format!("{path}/")
 }
 
 /// Whether `post_id` is in the category of `path`, slugs from the top as

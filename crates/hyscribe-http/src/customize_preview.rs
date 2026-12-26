@@ -136,10 +136,7 @@ impl Overlay {
             let path: Vec<&str> = path.iter().map(String::as_str).collect();
             wp_array_set(&mut mods, &path, value.clone());
         }
-        match mods {
-            Value::Array(entries) => Some(entries),
-            _ => None,
-        }
+        mods.as_array().map(<[_]>::to_vec)
     }
 
     /// The changes of a request that prints no page of the front end.
@@ -568,6 +565,7 @@ async fn prepare(
                 home: held.home.clone().into(),
                 upload_host: Vec::new(),
                 unfiltered_html: viewer.can_now(&held, handle.clone(), "unfiltered_html", 0),
+                is_admin: false,
                 constants: held.constants,
                 now: 0,
             },
@@ -782,11 +780,9 @@ fn settings(
         stylesheet,
     };
     let custom_css = settings::custom_css_id(stylesheet);
-    let ids = settings::CORE.iter().map(|core| core.id);
-    for id in ids.chain(std::iter::once(custom_css.as_str())) {
-        let Some(core) = settings::core(id, stylesheet) else {
-            continue;
-        };
+    let core = settings::CORE.iter().map(|core| (core.id, core));
+    let css = settings::core(&custom_css, stylesheet).map(|core| (custom_css.as_str(), core));
+    for (id, core) in core.chain(css) {
         let replaced = running.is_some_and(|running| running.theme.setting(id).is_some());
         if replaced || !core.registered(front) || !previewable(core) {
             continue;
@@ -797,10 +793,9 @@ fn settings(
         let given = values.iter().find(|(given, _)| given == id).map(|(_, v)| v);
         let problems = given.map_or_else(Vec::new, |value| setting.problems(&chain, id, value));
         let clean = given.filter(|_| problems.is_empty());
-        let value = clean.and_then(|value| match setting.sanitize(&chain, id, value) {
-            settings::Sanitized::Value(value) => Some(as_option(core, value)),
-            _ => None,
-        });
+        let value = clean
+            .and_then(|value| setting.sanitize(&chain, id, value).value())
+            .map(|value| as_option(core, value));
         prepared.push(Prepared {
             id: id.to_string(),
             kind: core.kind_name().to_string(),
@@ -822,7 +817,8 @@ fn settings(
     let changed = menus::Previewed::new(&chain, &values, viewer.seen.user);
     prepared.push(created_posts(&chain, &values, can));
     if let Some(running) = running {
-        let allowed = can && !running.theme.theme_support("menus").is_empty();
+        // A theme with a location supports menus, which it cannot take back.
+        let allowed = can;
         let locations = running.theme.menus();
         for (id, given) in &values {
             let location = crate::customize::menus::location(id);
@@ -1563,9 +1559,7 @@ pub(crate) fn wanted(
 /// The render begins: the previewed values apply from here on, to the mods
 /// the request has read too.
 pub(crate) fn go_live(site: &Site) {
-    if let Some(overlay) = site.overlay.get() {
-        overlay.go_live();
-    }
+    site.overlay.get().into_iter().for_each(Overlay::go_live);
     if let Some(running) = &site.running {
         running.theme.forget_mods();
         for script in preview_scripts(running.theme.is_classic()) {

@@ -1195,6 +1195,15 @@ const FILE: &str = "hyscribe-test/hyscribe-test.php";
 /// test extension installed and approved, inactive, and a writer so that
 /// its `uninstall` can run.
 async fn deleting(setup: Setup, writer: bool, active: bool) -> Test {
+    let option = format!(
+        "UPDATE wp_options SET option_value = 'a:1:{{i:0;s:{}:\"{FILE}\";}}' WHERE option_name = 'active_plugins'",
+        FILE.len()
+    );
+    deleting_with(setup, writer, if active { &option } else { "" }).await
+}
+
+/// [`deleting`] where `sql` is run over the default install first.
+async fn deleting_with(setup: Setup, writer: bool, sql: &str) -> Test {
     let db = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()
@@ -1202,14 +1211,9 @@ async fn deleting(setup: Setup, writer: bool, active: bool) -> Test {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    if active {
-        let option = format!(
-            "UPDATE wp_options SET option_value = 'a:1:{{i:0;s:{}:\"{FILE}\";}}' WHERE option_name = 'active_plugins'",
-            FILE.len()
-        );
-        hyscribe_testkit::writes::run_sql(&db, option)
-            .await
-            .unwrap();
+    if !sql.is_empty() {
+        let run = hyscribe_testkit::writes::run_sql(&db, sql.to_string());
+        run.await.unwrap();
     }
     let test = Test::over(&db.name, setup).await;
     if !writer {
@@ -1621,6 +1625,8 @@ async fn a_plugin_is_updated_once_confirmed() {
     let newer = Setup { newer: true, ..ON };
     let test = Test::new(newer).await;
     install_from_registry(&test);
+    let found = hyscribe_ext::installed::find(&test.home().join("plugins"), FILE).unwrap();
+    crate::extensions::tests::approve_every(&found);
     let (_, screen) = test.get("/hs-admin/plugins").await;
     let row = "There is a new version of HyScribe Test available. <a href=\"https://hyscribe.com/plugins/hyscribe-test/\"";
     assert!(screen.contains(row), "{screen}");
@@ -1676,8 +1682,8 @@ async fn a_plugin_is_updated_once_confirmed() {
     assert_eq!(status, StatusCode::OK);
     for part in [
         "<p>Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key ",
-        "<p>It asks for no new permission.</p>",
-        "<p>It adds the shortcodes ext_new.</p>",
+        "<p>It asks for 1 new permission(s), withheld until decided with `hyscribe plugin grants hyscribe-test` or on its Permissions screen:</p>",
+        "hooks.added-shortcode:ext_new: Shortcodes an update added, ext_new",
         "<p>Plugin updated successfully.</p>",
     ] {
         assert!(page.contains(part), "{part}\n{page}");
@@ -2144,6 +2150,10 @@ async fn an_update_settles_the_extension_s_account() {
             on("ext_lookup").await && on("ext_log").await,
             "made at start"
         );
+        let secret = format!(
+            "SELECT CAST(CRC32(authentication_string) AS SIGNED) FROM mysql.user WHERE User = '{name}'"
+        );
+        let password = granted_rows(&root, &secret).await;
         let (_, page) = test.upgrade(FILE, PASSWORD).await;
         assert!(
             page.contains("<p>Plugin updated successfully.</p>"),
@@ -2154,6 +2164,8 @@ async fn an_update_settles_the_extension_s_account() {
             "the account stays for what is approved"
         );
         assert_eq!(on("ext_lookup").await, !fewer, "fewer tables: {fewer}");
+        let kept = granted_rows(&root, &secret).await == password;
+        assert_eq!(kept, !fewer, "the account's password, fewer: {fewer}");
     }
 }
 
@@ -2558,4 +2570,402 @@ async fn a_replacement_is_refused_without_its_nonce_or_capability() {
         assert!(page.contains("<p>Theme update failed.</p>"), "{page}");
         assert!(!test.home().join("themes/hyscribe-theme").exists());
     }
+}
+
+/// An update the registry cannot make says why: no kept index to offer
+/// from, a package that cannot be fetched, and a registry that is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_that_cannot_be_made_says_why() {
+    let newer = Setup { newer: true, ..ON };
+    // Nothing kept: no update is offered.
+    let test = Test::new(Setup {
+        kept: false,
+        ..newer
+    })
+    .await;
+    install_from_registry(&test);
+    let (_, page) = test.get(&test.upgrade_link(FILE).await).await;
+    let said = "kept index cannot be used, so no update is offered";
+    assert!(page.contains(said), "{page}");
+    // A package that is not there stops the update, and the version stays.
+    let test = Test::new(newer).await;
+    install_from_registry(&test);
+    let package = "v1/packages/hyscribe-test/hyscribe-test-0.2.0.hyx";
+    test._served.remove(package);
+    let (_, page) = test.upgrade(FILE, PASSWORD).await;
+    assert!(page.contains("error: "), "{page}");
+    assert!(page.contains("<p>Plugin update failed.</p>"), "{page}");
+    assert_eq!(version_installed(&test), "0.1.0");
+    // A registry that no longer has its key list answers with that.
+    test._served.remove("v1/keys.json");
+    let (_, page) = test.upgrade(FILE, PASSWORD).await;
+    assert!(page.contains("v1/keys.json is not there"), "{page}");
+    assert!(page.contains("<p>Plugin update failed.</p>"), "{page}");
+    assert_eq!(version_installed(&test), "0.1.0");
+}
+
+/// An update whose database account cannot be settled, from the registry or
+/// from an upload, says which and leaves the rest to the command.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_says_when_its_account_cannot_be_settled() {
+    let _saves = SAVES.lock().await;
+    let root = hyscribe_config::Database {
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let unreachable = hyscribe_config::Database {
+        port: 1,
+        ..root.clone()
+    };
+    let setup = Setup {
+        newer: true,
+        fewer: true,
+        ..ON
+    };
+    for upload in [false, true] {
+        let test = deleting(setup, false, true).await;
+        if upload {
+            let old = package();
+            let signature = signed(&old, 7, "0.1.0");
+            let package = (old, signature);
+            install_trusted(&test, hyscribe_ext::manifest::Kind::Plugin, &package);
+        } else {
+            install_from_registry(&test);
+        }
+        let found = hyscribe_ext::installed::find(&test.home().join("plugins"), FILE).unwrap();
+        crate::extensions::tests::approve_every(&found);
+        let writer = hyscribe_db::Writer::open(&root, hyscribe_config::Mode::Primary).await;
+        let writer = writer.unwrap().unwrap();
+        // Accounts that cannot log in fail where an update makes one again.
+        let broken = writer.accounts(&unreachable).await.unwrap();
+        let site = Arc::try_unwrap(test.site).ok().unwrap();
+        let (site, _) = site
+            .with_writer(Some(writer))
+            .with_accounts(Some(broken))
+            .await;
+        let test = Test {
+            site: Arc::new(site),
+            ..test
+        };
+        let page = if upload {
+            let bytes = package_at("0.2.0", true);
+            let signature = signed(&bytes, 7, "0.2.0");
+            let (_, page) = test
+                .upload(("hyscribe-test.hyx", &bytes), Some(&signature))
+                .await;
+            let sha = package_of(&page);
+            test.overwrite("plugin", &sha, PASSWORD).await.1
+        } else {
+            test.upgrade(FILE, PASSWORD).await.1
+        };
+        let said = "its database account could not be settled";
+        assert!(page.contains(said), "{upload}: {page}");
+        let run = "Run hyscribe plugin update hyscribe-test on the server to settle them.";
+        assert!(page.contains(run), "{upload}: {page}");
+        assert_eq!(version_installed(&test), "0.2.0", "{upload}");
+    }
+}
+
+/// A site that runs no extensions deletes no plugin, and one whose
+/// `active_plugins` is missing or holds no file names none active.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deletion_reads_the_active_plugins_as_the_command_does() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let to = "http://127.0.0.1:8081/hs-admin/plugins?plugin_status=all&paged=1&s=";
+    // No extensions run: nothing is listed, so nothing is deleted.
+    let test = deleting_with(installed, true, "").await;
+    let site = Arc::try_unwrap(test.site).ok().unwrap();
+    let test = Test {
+        site: Arc::new(crate::Site {
+            extensions: None,
+            ..site
+        }),
+        ..test
+    };
+    assert_eq!(go(&test, one).await, to);
+    assert!(test.home().join("plugins/hyscribe-test").exists());
+    // No option, or a list of no file name, leaves no plugin active.
+    for sql in [
+        "DELETE FROM wp_options WHERE option_name = 'active_plugins'",
+        "UPDATE wp_options SET option_value = 'a:1:{i:0;i:5;}' WHERE option_name = 'active_plugins'",
+    ] {
+        let test = deleting_with(installed, true, sql).await;
+        let to = location(test.delete_form(one, PASSWORD).await).await;
+        assert!(to.contains("deleted=1"), "{sql}: {to}");
+        assert!(!test.home().join("plugins/hyscribe-test").exists(), "{sql}");
+    }
+}
+
+/// A deletion that cannot be made says why and leaves the plugin: an
+/// `active_plugins` that is no list, an `uninstall` that fails, a lock that
+/// cannot be taken and a table that cannot be read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deletion_that_cannot_be_made_says_why() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let refuse = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'refuse', 'off')";
+    let no_list =
+        "UPDATE wp_options SET option_value = 's:3:\"abc\";' WHERE option_name = 'active_plugins'";
+    for (sql, lock, said) in [
+        (refuse, "", "cannot run its uninstall: its uninstall failed"),
+        (
+            no_list,
+            "",
+            "active_plugins is not a list, so no plugin can be told inactive",
+        ),
+        ("", ".activation.lock", "cannot lock "),
+        ("", ".install.lock", "cannot lock "),
+    ] {
+        let test = deleting_with(installed, true, sql).await;
+        if !lock.is_empty() {
+            let link = test.home().join("plugins").join(lock);
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink("nowhere", link).unwrap();
+        }
+        let page = page_of(test.delete_form(one, PASSWORD).await).await;
+        let said = format!("Plugin could not be deleted due to an error: {said}");
+        assert!(page.contains(&said), "{said}\n{page}");
+        assert!(test.home().join("plugins/hyscribe-test").exists());
+    }
+    // Where its accounts are made, the extension's goes with it.
+    let root = hyscribe_config::Database {
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let test = deleting_with(installed, false, "").await;
+    let writer = hyscribe_db::Writer::open(&root, hyscribe_config::Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let accounts = writer.accounts(&root).await.unwrap();
+    let site = Arc::try_unwrap(test.site).ok().unwrap();
+    let (site, _) = site
+        .with_writer(Some(writer))
+        .with_accounts(Some(accounts))
+        .await;
+    let test = Test {
+        site: Arc::new(site),
+        ..test
+    };
+    let to = location(test.delete_form(one, PASSWORD).await).await;
+    assert!(to.contains("deleted=1"), "{to}");
+}
+
+/// A theme's deletion that cannot be made says why, and the Ajax answer
+/// names what the user may not do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_deletion_that_cannot_be_made_says_why() {
+    let _saves = SAVES.lock().await;
+    let themes = Setup { theme: true, ..ON };
+    let uri = |nonce: &str| {
+        format!("/hs-admin/themes?action=delete&stylesheet=hyscribe-theme&_wpnonce={nonce}")
+    };
+    let test = deleting_with(themes, false, "").await;
+    let _ = std::fs::remove_file(test.home().join("themes/.install.lock"));
+    std::os::unix::fs::symlink("nowhere", test.home().join("themes/.install.lock")).unwrap();
+    let nonce = test.nonce("delete-theme_hyscribe-theme").await;
+    let body = format!("_wpnonce={nonce}&pwd={PASSWORD}");
+    let page = page_of(test.post_raw(&uri(&nonce), body.clone()).await).await;
+    let said = "Theme could not be deleted due to an error: cannot lock ";
+    assert!(page.contains(said), "{page}");
+    assert!(test.home().join("themes/hyscribe-theme").exists());
+    // The Ajax answers for no slug, and a slug of other characters than a slug's.
+    let updates = test.nonce("updates").await;
+    let form = "application/x-www-form-urlencoded";
+    for (slug, said) in [
+        ("", "No theme specified."),
+        ("a%21b%3F", "stylesheet=ab&amp;_wpnonce="),
+        ("a_b-c", "stylesheet=a_b-c&amp;_wpnonce="),
+    ] {
+        let body = format!("action=delete-theme&slug={slug}&_ajax_nonce={updates}");
+        let (_, json) = test
+            .post_body("/hs-admin/admin-ajax", form, body.into_bytes())
+            .await;
+        assert!(json.contains(said), "{slug}: {json}");
+    }
+    // A user who may not delete themes is told so.
+    let users = include_str!("../../../../../reference/rest/users.sql");
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::run_sql(&db, users.to_string())
+        .await
+        .unwrap();
+    let mut test = Test::over(&db.name, themes).await;
+    test.cookies = signed_in(&test.site, "editor").await;
+    let updates = nonce_of(&test.site, &test.cookies, 701, "updates").await;
+    let body = format!("action=delete-theme&slug=hyscribe-theme&_ajax_nonce={updates}");
+    let (_, json) = test
+        .post_body("/hs-admin/admin-ajax", form, body.into_bytes())
+        .await;
+    let said = "Sorry, you are not allowed to delete themes on this site.";
+    assert!(json.contains(said), "{json}");
+}
+
+/// A plugin named twice is deleted once, and the second time is told to be
+/// gone, as a deletion that ran meanwhile leaves it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_named_twice_is_deleted_once() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let test = deleting(installed, true, false).await;
+    let twice = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php".repeat(2);
+    let page = page_of(test.delete_form(&twice, PASSWORD).await).await;
+    let said = "Plugin could not be deleted due to an error: it is not installed";
+    assert!(page.contains(said), "{page}");
+    assert!(!test.home().join("plugins/hyscribe-test").exists());
+}
+
+/// Where the active plugins or the active theme cannot be read when a
+/// deletion begins, it says so and leaves what it would delete.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deletion_that_cannot_read_what_is_active_deletes_nothing() {
+    use crate::admin::{Admin, delete};
+    let _saves = SAVES.lock().await;
+    let setup = Setup {
+        installed: true,
+        theme: true,
+        ..ON
+    };
+    let test = deleting(setup, false, false).await;
+    let other = deleting(setup, false, false).await;
+    // The same users in a database that has no options.
+    let saves = hyscribe_testkit::saves::name();
+    let root = hyscribe_config::Database {
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        name: saves.into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let partial = format!("{saves}_partial");
+    let made = format!(
+        "DROP DATABASE IF EXISTS {partial}; CREATE DATABASE {partial}; \
+         CREATE TABLE {partial}.wp_users LIKE {saves}.wp_users; \
+         INSERT INTO {partial}.wp_users SELECT * FROM {saves}.wp_users;"
+    );
+    hyscribe_testkit::writes::run_sql(&root, made)
+        .await
+        .unwrap();
+    let config = hyscribe_config::Database {
+        name: partial.clone(),
+        ..root.clone()
+    };
+    let home = other.home();
+    let site = Arc::try_unwrap(other.site).ok().unwrap();
+    let broken = Site {
+        db: hyscribe_db::Db::connect(&config).await.unwrap(),
+        ..site
+    };
+    let whole = Arc::clone(&test.site);
+    let handle = tokio::runtime::Handle::current();
+    let answers = tokio::task::spawn_blocking(move || {
+        let reads = crate::login::LoginReads::new(&whole, handle.clone(), crate::now());
+        let user = handle.block_on(whole.db.user(1)).unwrap().unwrap();
+        let admin = Admin::new(&reads, &broken, user);
+        let install = broken.browser_install.as_deref().unwrap();
+        let browser = hyscribe_admin::admin_bar::Browser {
+            user_agent: b"",
+            mobile_hint: None,
+            isolated: false,
+        };
+        let request = hyscribe_admin::page::Request {
+            canonical: "http://127.0.0.1:8081/hs-admin/plugins",
+            origin: "http://127.0.0.1:8081",
+            uri: "/hs-admin/plugins",
+            browser: &browser,
+        };
+        let ask = |get: &str, action: &str, theme: bool| {
+            let nonce = hyscribe_admin::page::PageSite::nonce(&admin, action);
+            let read = |text: String| hyscribe_phpser::parse_str(text.as_bytes());
+            let get = read(format!("{get}&_wpnonce={nonce}"));
+            let post = read(format!("verify-delete=1&pwd={PASSWORD}"));
+            let asked = hyscribe_admin::actions::Asked {
+                get: get.as_array().unwrap(),
+                post: post.as_array().unwrap(),
+                referer: None,
+                uri: b"/hs-admin/plugins",
+                home: "http://127.0.0.1:8081",
+                user: 1,
+                now: crate::now(),
+                ip: b"127.0.0.1",
+                agent: b"",
+                form: None,
+            };
+            let run = if theme {
+                delete::theme
+            } else {
+                delete::plugins
+            };
+            run(&admin, install, (&asked, true), &request, None)
+        };
+        let plugins = format!("action=delete-selected&checked[]={FILE}");
+        let theme = "action=delete&stylesheet=hyscribe-theme";
+        [
+            ask(&plugins, "bulk-plugins", false),
+            ask(theme, "delete-theme_hyscribe-theme", true),
+        ]
+    });
+    let [plugins, theme] = answers.await.unwrap();
+    let dropped = format!("DROP DATABASE {partial};");
+    hyscribe_testkit::writes::run_sql(&root, dropped)
+        .await
+        .unwrap();
+    assert_eq!(plugins.status(), StatusCode::OK);
+    let page = page_of(plugins).await;
+    let said = "Plugin could not be deleted due to an error: cannot read active_plugins: ";
+    assert!(page.contains(said), "{page}");
+    assert!(home.join("plugins/hyscribe-test").exists());
+    assert_eq!(theme.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = page_of(theme).await;
+    assert!(page.contains("cannot read stylesheet: "), "{page}");
+    assert!(home.join("themes/hyscribe-theme").exists());
+}
+
+/// A plugin made for an SDK without `uninstall` is deleted with nothing run:
+/// no writer is needed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_of_an_older_sdk_is_deleted_without_an_uninstall() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let one = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php";
+    let test = deleting(installed, false, false).await;
+    let folder = test.home().join("plugins/hyscribe-test");
+    let page = page_of(test.delete_form(one, PASSWORD).await).await;
+    assert!(page.contains("shadow mode writes nothing"), "{page}");
+    assert!(folder.exists());
+    let older = r#"[extension]
+kind = "plugin"
+id = "hyscribe-test"
+version = "0.1.0"
+sdk = "0.6"
+replaces = "hyscribe-test/hyscribe-test.php"
+replaces_versions = ">=0.1"
+compatibility = "full"
+license = "Apache-2.0 OR MIT"
+name = "HyScribe Test"
+description = "An older one."
+author = "HyScribe"
+"#;
+    std::fs::write(folder.join(hyscribe_ext::manifest::FILE), older).unwrap();
+    let to = location(test.delete_form(one, PASSWORD).await).await;
+    assert!(to.contains("deleted=1"), "{to}");
+    assert!(!folder.exists());
 }

@@ -45,9 +45,15 @@ struct Fixture {
     terms: Vec<(&'static str, Term)>,
     /// The approved comments `comments_template()` finds, of any post.
     comments: Vec<hyscribe_model::Comment>,
+    /// Whether the page answers a Customizer preview.
+    preview: bool,
 }
 
 impl Site for Fixture {
+    fn customize_preview(&self) -> bool {
+        self.preview
+    }
+
     fn enqueue_extension_assets(&self, styles: &[String], scripts: &[String], modules: &[String]) {
         let call = [styles.to_vec(), scripts.to_vec(), modules.to_vec()];
         self.enqueued.lock().unwrap().push(call);
@@ -59,7 +65,8 @@ impl Site for Fixture {
 
     fn term_query(&self, query: &hyscribe_model::TermQuery) -> Vec<Term> {
         self.asked.lock().unwrap().push(query.clone());
-        let by = |term: &Term| query.slugs.contains(&term.slug) || query.names.contains(&term.name);
+        let among = |given: &[Vec<u8>], own: &Vec<u8>| given.is_empty() || given.contains(own);
+        let by = |term: &Term| among(&query.slugs, &term.slug) && among(&query.names, &term.name);
         let own = self.terms.iter();
         own.filter(|(taxonomy, term)| *taxonomy == query.taxonomy && by(term))
             .map(|(_, term)| term.clone())
@@ -140,6 +147,7 @@ impl Site for Fixture {
 mod archive_tags;
 mod comment_tags;
 mod header_tags;
+mod plugin_tags;
 
 fn post(id: u64, post_type: &str) -> Post {
     Post {
@@ -261,6 +269,17 @@ fn conditionals_take_their_arguments() {
         ..Request::default()
     };
     assert!(is(&site, &front, "is_front_page", &[]));
+    for (name, json) in [("wp_is_json_request", true), ("$is_IE", false)] {
+        let agent = crate::site::Agent { json, ie: !json };
+        let asking = Request {
+            agent,
+            ..Request::default()
+        };
+        assert!(is(&site, &asking, name, &[]), "{name}");
+        assert!(!is(&site, &front, name, &[]), "{name}");
+        let given = conditional(&site, &asking, name, &[text("a")]);
+        assert_eq!(given, Err(Unserved), "{name}");
+    }
     assert!(!is(&site, &page, "is_front_page", &[]));
     assert!(is(&site, &page, "is_privacy_policy", &[]));
     assert!(!is(&site, &Request::default(), "is_privacy_policy", &[]));
@@ -2525,6 +2544,8 @@ impl Site for Shelf {
             (8, "_thumbnail_id") => Some(b"6".to_vec()),
             (9, "_wp_page_template") => Some(b"wide.php".to_vec()),
             (16 | 17, "_wp_attached_file") => Some(format!("2026/11/i{post}.png").into_bytes()),
+            (23, "_wp_attachment_metadata") => Some(b"a:0:{}".to_vec()),
+            (24, "_wp_attachment_metadata") => Some(b"a:1:{s:5:\"width\";i:5;}".to_vec()),
             _ => None,
         }
     }
@@ -3922,7 +3943,12 @@ fn multi_author_follows_the_transient_then_the_posts() {
 
 /// `name( ...$args )` of the tags that answer a value, as the twentytwentyfive
 /// theme asks it.
-fn get(site: &Fixture, request: &Request, name: &str, args: &[Value]) -> Result<Value, Unserved> {
+fn get(site: &dyn Site, request: &Request, name: &str, args: &[Value]) -> Result<Value, Unserved> {
+    asked(site, request, &|scope| classic().get(scope, name, args))
+}
+
+/// What `ask` answers over `site` and `request`, under a theme with nothing.
+fn asked<R>(site: &dyn Site, request: &Request, ask: &dyn Fn(&Scope<'_>) -> R) -> R {
     let theme = crate::theme::load("twentytwentyfive", None);
     let scope = Scope {
         theme: &theme,
@@ -3938,7 +3964,81 @@ fn get(site: &Fixture, request: &Request, name: &str, args: &[Value]) -> Result<
         default_headers: &[],
         mods: &|_, default| Ok(default),
     };
-    classic().get(&scope, name, args)
+    ask(&scope)
+}
+
+/// `is_customize_preview()` is the site's answer, and no page is written
+/// from right to left.
+#[test]
+fn a_preview_is_told_from_the_site() {
+    for preview in [false, true] {
+        let site = Fixture {
+            preview,
+            ..Fixture::default()
+        };
+        let is = |name: &str| {
+            asked(&site, &Request::default(), &|scope| {
+                classic().is(scope, name, &[])
+            })
+        };
+        assert_eq!(is("is_customize_preview"), Ok(preview));
+        assert_eq!(is("is_rtl"), Ok(false));
+    }
+}
+
+/// `wp_get_archives()` answers a type a visitor may view with its list, and
+/// any other with nothing at all.
+#[test]
+fn archives_are_listed_for_the_types_a_visitor_may_view() {
+    let site = Shelf::new();
+    let archives = |post_type: &str| {
+        let args = [("post_type", text(post_type)), ("echo", Value::Int(0))];
+        let args = args.map(|(key, value)| (Key::String(key.into()), value));
+        let args = [Value::Array(args.to_vec())];
+        get(&site, &Request::default(), "wp_get_archives", &args)
+    };
+    for listed in ["post", "page", "attachment", "book"] {
+        assert_eq!(archives(listed), Ok(text("")), "{listed}");
+    }
+    for hidden in ["secret", "nope"] {
+        assert_eq!(archives(hidden), Ok(Value::Null), "{hidden}");
+    }
+}
+
+/// `get_avatar()` finds a user's address by ID and takes a hash before
+/// Gravatar's own hosts as it is; `$args` is an array, whose size, default
+/// and alternative text give way to the parameters.
+#[test]
+fn avatars_are_found_by_user_address_and_hash() {
+    let site = Fixture {
+        options: HashMap::from([("show_avatars", b"1".as_slice())]),
+        users: vec![hyscribe_model::User {
+            id: 5,
+            email: b"a@b.test".to_vec(),
+            ..hyscribe_model::User::default()
+        }],
+        ..Fixture::default()
+    };
+    let avatar = |args: &[Value]| get(&site, &Request::default(), "get_avatar", args);
+    let image = |args: &[Value]| String::from_utf8(avatar(args).unwrap().to_php_string()).unwrap();
+    assert_eq!(image(&[Value::Int(5)]), image(&[text("a@b.test")]));
+    assert_ne!(image(&[Value::Int(5)]), image(&[Value::Int(6)]));
+    for host in ["sha256", "md5"] {
+        let hashed = image(&[text(&format!("0f1e@{host}.gravatar.com"))]);
+        assert!(hashed.contains("/avatar/0f1e?"), "{hashed}");
+    }
+    assert!(!image(&[text("0f1e@b.test")]).contains("/avatar/0f1e?"));
+    let with = |given: Value| {
+        let args = [Value::Int(5), Value::Int(64), text(""), text(""), given];
+        avatar(&args)
+    };
+    assert_eq!(with(text("class=x")), Err(Unserved));
+    let given = |key: &str, value: Value| Value::Array(vec![(Key::String(key.into()), value)]);
+    let plain = with(Value::Null).unwrap();
+    assert_eq!(with(given("size", Value::Int(10))), Ok(plain.clone()));
+    let round = with(given("class", text("round"))).unwrap();
+    let round = String::from_utf8(round.to_php_string()).unwrap();
+    assert!(round.contains("photo round'"), "{round}");
 }
 
 /// `get_pagenum_link( $page, $escape )`: `esc_url()` of the filter's answer,
@@ -4091,13 +4191,22 @@ fn header_urls_take_the_request_scheme_as_php_does() {
 /// for a display that is not empty.
 #[test]
 fn avatar_ids_and_title_displays_are_taken_as_php_does() {
-    let site = Fixture::default();
+    let site = Fixture {
+        options: HashMap::from([("show_avatars", b"1".as_slice())]),
+        ..Fixture::default()
+    };
     let request = Request::default();
     let avatar = |args: &[Value]| get(&site, &request, "get_avatar", args);
     assert!(avatar(&[Value::Int(5)]).is_ok());
     assert_eq!(avatar(&[text("5")]), avatar(&[Value::Int(5)]));
-    assert_eq!(avatar(&[text("")]), Err(Unserved));
-    assert_eq!(avatar(&[text("5x")]), Err(Unserved));
+    assert_ne!(avatar(&[text("5x")]), avatar(&[text("")]));
+    assert!(avatar(&[text("")]).is_ok());
+    assert_eq!(avatar(&[Value::Array(Vec::new())]), Err(Unserved));
+    let given = |more: &[Value]| avatar(&[&[Value::Int(5)], more].concat());
+    assert_eq!(given(&[Value::Null]), given(&[Value::Int(0)]));
+    let default = |default| given(&[Value::Int(64), default]);
+    assert_eq!(default(Value::Bool(true)), default(text("mm")));
+    assert_ne!(default(Value::Bool(true)), default(text("1")));
     let five = [
         Value::Int(5),
         Value::Int(96),

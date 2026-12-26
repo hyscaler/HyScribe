@@ -41,11 +41,11 @@ use crate::manifest::replaced_folder;
 use crate::random;
 use crate::request::{Answer as Reply, Cookie, Fired, Shared};
 use crate::supports::{self, Change};
-use crate::value::{Lifted, lift, lift_all, lower};
+use crate::value::{Lifted, TEXT, TOO_LARGE, Uncrossed, lift, lift_all, lower, lower_within};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Message,
-    NewPost, NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal,
+    NewPost, NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Part, Post, Removal, SavedPost,
     ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed, ThemeCall, Unkept,
     Unmade, Unread, UploadAsk,
 };
@@ -1058,11 +1058,11 @@ fn get_meta(
 ) -> Result<Vec<Lifted>, SdkError> {
     // A custom field of a post the person acting may edit, which their
     // own screen shows, needs no key in the manifest.
-    if others::screen_meta(state, kind, id, &key) {
-        let values = state.site()?.get_meta(kind, id, &key).map_err(failed)?;
-        return values.iter().map(crossed).collect();
+    if let Err(refused) = meta_grant(state, kind, &key, false)
+        && !others::screen_meta(state, kind, id, &key)
+    {
+        return Err(refused);
     }
-    meta_grant(state, kind, &key, false)?;
     let site = state.site()?;
     if kind == ObjectKind::User && !site.shows_user_meta(id).map_err(failed)? {
         return Ok(Vec::new());
@@ -1935,12 +1935,21 @@ fn theme_part(
     state: &State,
     (kind, name): (ThemePart, Option<String>),
 ) -> Result<Vec<u8>, SdkError> {
-    let (_, shared, _) = state.live()?;
-    state.grants.theme_part().map_err(denied)?;
-    let (kind, slug) = match kind {
+    let part = match kind {
         ThemePart::Header => (Part::Header, "header"),
         ThemePart::Footer => (Part::Footer, "footer"),
     };
+    printed_part(state, part, name)
+}
+
+/// A part of the active theme as its instance prints it.
+fn printed_part(
+    state: &State,
+    (kind, slug): (Part, &str),
+    name: Option<String>,
+) -> Result<Vec<u8>, SdkError> {
+    let (_, shared, _) = state.live()?;
+    state.grants.theme_part().map_err(denied)?;
     if name.as_ref().is_some_and(|name| name.len() > MAX_PART_NAME) {
         return Err(SdkError::Invalid(format!(
             "a part's name is at most {MAX_PART_NAME} bytes"
@@ -1955,6 +1964,12 @@ fn theme_part(
     shared
         .render(&file)
         .map_err(|fault| failed(format!("{fault:?}")))
+}
+
+/// `plugin-templates.get-sidebar`: `get_sidebar( $name )` as the active
+/// theme prints it.
+fn get_sidebar(state: &State, (name,): (Option<String>,)) -> Result<Vec<u8>, SdkError> {
+    printed_part(state, (Part::Sidebar, "sidebar"), name)
 }
 
 /// `widgets.registered-sidebars`, as JSON.
@@ -2165,6 +2180,22 @@ fn term_given(term: &Value) -> Result<Option<Value>, SdkError> {
     }
 }
 
+/// The terms `tax_input` gives a taxonomy, a text, an ID or a list of them,
+/// `array_filter()`ed when a list.
+fn terms_given(terms: &Value) -> Result<Value, SdkError> {
+    let Value::Array(list) = terms else {
+        return term_given(terms)?.ok_or(SdkError::Invalid(
+            "a term of tax_input is an ID or a text".into(),
+        ));
+    };
+    let mut filtered = Vec::new();
+    for (key, term) in list {
+        let term = term_given(term)?.filter(|term| !term.is_empty());
+        filtered.extend(term.map(|term| (key.clone(), term)));
+    }
+    Ok(Value::Array(filtered))
+}
+
 /// `$postarr`'s `tax_input`: each taxonomy the extension's, its terms a
 /// text, an ID or a list of them, kept where the user may assign them as
 /// PHP keeps them, `array_filter()`ed when a list.
@@ -2185,19 +2216,7 @@ fn tax_input(
         // does an entry the extension may not write or did not register.
         let found = left_out(own_taxonomy(state, (shared, me), &name))?;
         let Some((own, assign)) = found else { continue };
-        let terms = match terms {
-            Value::Array(list) => {
-                let mut filtered = Vec::new();
-                for (key, term) in list {
-                    let term = term_given(term)?.filter(|term| !term.is_empty());
-                    filtered.extend(term.map(|term| (key.clone(), term)));
-                }
-                Value::Array(filtered)
-            }
-            term => term_given(term)?.ok_or(SdkError::Invalid(
-                "a term of tax_input is an ID or a text".into(),
-            ))?,
-        };
+        let terms = terms_given(terms)?;
         if site.user_can(&assign, &[]) {
             kept.push((own, terms));
         }
@@ -2362,7 +2381,8 @@ fn insert_comment(state: &State, data: &str) -> Result<u64, SdkError> {
 }
 
 /// `wp_new_comment( $commentdata, true )`: the comment's ID, or the code of
-/// PHP's `WP_Error` (`comment_duplicate`, `comment_flood`).
+/// PHP's `WP_Error` (`comment_duplicate`, `comment_flood`), or
+/// `comment_save_error` for its false.
 fn new_comment(state: &State, data: &str) -> Result<Result<u64, String>, SdkError> {
     let (site, data) = comment_data(state, data, true)?;
     wrote(state);
@@ -2576,10 +2596,21 @@ fn set_count(state: &State, (taxonomy, tt_id, count): (String, u64, u64)) -> Res
     write_counts(state, (&taxonomy, &[tt_id]), set)
 }
 
+/// Refuses a `post_type` in `postarr` that differs from `post_type`.
+fn same_type(postarr: &Value, post_type: &str) -> Result<(), SdkError> {
+    let entries = postarr.as_array().unwrap_or_default();
+    let given = lookup(entries, "post_type").map(Value::to_php_string);
+    if given.is_some_and(|given| given != post_type.as_bytes()) {
+        return Err(SdkError::Invalid("post_type is the post's own".into()));
+    }
+    Ok(())
+}
+
 /// `wp_update_post( $postarr )` of a post of a type the extension registered
-/// and its manifest grants, never of another type: 0 for no such post.
+/// and its manifest grants, or of one it changes for the person acting: 0
+/// for no such post.
 fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
-    let postarr = self::postarr(json(postarr)?, &["ID"])?;
+    let postarr = self::postarr(json(postarr)?, &["ID", "post_author", "tax_input"])?;
     let (site, shared, me) = state.live()?;
     let entries = postarr.as_array().unwrap_or_default();
     let id = match lookup(entries, "ID") {
@@ -2589,31 +2620,45 @@ fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     let Some(post) = site.post(id).map_err(failed)? else {
         return Ok(0);
     };
-    let own = own_type(state, (&shared, me), &post.post_type)?;
-    let given = lookup(entries, "post_type").map(Value::to_php_string);
-    if given.is_some_and(|given| given != post.post_type.as_bytes()) {
-        return Err(SdkError::Invalid("post_type is the post's own".into()));
+    if others::changes(state, site.as_ref(), &post) {
+        return others::update(state, postarr, &post);
     }
+    let own = own_type(state, (&shared, me), &post.post_type)?;
+    same_type(&postarr, &post.post_type)?;
+    let postarr = self::postarr(postarr, &["ID"])?;
     served(state, site.as_ref())?;
-    meta_input(state, entries)?;
+    meta_input(state, postarr.as_array().unwrap_or_default())?;
     wrote(state);
-    site.update_post(&postarr, &own).map_err(failed)
+    let changed = SavedPost {
+        post_type: post.post_type,
+        registered: Some(own),
+        publish: false,
+        category: None,
+        tags: None,
+        terms: Vec::new(),
+    };
+    site.update_post(&postarr, &changed).map_err(failed)
 }
 
 /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of a post of
-/// a type the extension registered: false for no such post.
+/// a type the extension registered, or of one it changes for the person
+/// acting: false for no such post.
 fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkError> {
     let (site, shared, me) = state.live()?;
     let Some(post) = site.post(id).map_err(failed)? else {
         return Ok(false);
     };
+    if others::changes(state, site.as_ref(), &post) {
+        return others::remove(state, &post, removal);
+    }
     if post.post_type == "page" && removal == Removal::Untrash {
         return untrash_page(state, site.as_ref(), id);
     }
     let own = own_type(state, (&shared, me), &post.post_type)?;
     served(state, site.as_ref())?;
     wrote(state);
-    site.remove_post(id, &own, removal).map_err(failed)
+    site.remove_post(id, (&own.name, Some(&own)), removal)
+        .map_err(failed)
 }
 
 /// `wp_untrash_post()` of a page, which an activation or an upgrade of an
@@ -2926,6 +2971,30 @@ fn sideload(
     }
 }
 
+/// The most bytes one `uploads.read-handled` answers.
+const MAX_HANDLED_READ: u32 = 1 << 20;
+
+/// `uploads.read-handled`: at most `limit` bytes from `offset` of the file
+/// `wp_handle_upload` runs over.
+fn read_handled(state: &State, (offset, limit): (u64, u32)) -> Result<Vec<u8>, SdkError> {
+    state.grants.upload_contents().map_err(denied)?;
+    if limit > MAX_HANDLED_READ {
+        return Err(SdkError::Invalid("a read is at most 1 MiB".into()));
+    }
+    let (site, shared, _) = state.live()?;
+    let Some(bytes) = site.handled_contents(offset, limit as usize) else {
+        return Err(denied(
+            "a file being uploaded is read in a callback of wp_handle_upload".into(),
+        ));
+    };
+    if !shared.charge_handled(bytes.len() as u64) {
+        return Err(SdkError::Invalid(
+            "a request reads at most 64 MiB of files being uploaded".into(),
+        ));
+    }
+    Ok(bytes)
+}
+
 /// `files.put-file`: `bytes` written as `path`, a file of a type
 /// `[uploads] write` names right inside one of its folders, for the web to
 /// read, replacing the file there: whether it was written (a file already
@@ -3160,9 +3229,19 @@ fn end(state: &mut State, commit: bool) -> Result<(), SdkError> {
 /// `work`'s answer, its time counted as the call's, which ends here when that
 /// was the last of it: the epoch ticker may lag (on macOS it does).
 fn charged<T>(state: &mut State, work: impl FnOnce(&mut State) -> T) -> wasmtime::Result<T> {
+    charged_of(state, work, |_| None)
+}
+
+/// [`charged`], but for an answer `own` says took less than the whole.
+fn charged_of<T>(
+    state: &mut State,
+    work: impl FnOnce(&mut State) -> T,
+    own: impl FnOnce(&T) -> Option<Duration>,
+) -> wasmtime::Result<T> {
     let began = state.meter.wall();
     let answer = work(state);
     let took = state.meter.wall().saturating_sub(began);
+    let took = own(&answer).map_or(took, |own| own.min(took));
     state.meter.charge(Times {
         ran: took,
         wall: took,
@@ -3391,7 +3470,12 @@ fn query_db(
         let writes = InitRead::Writes(state.slug.to_string(), site.writes(&state.slug));
         state.init_reads.push(writes);
     }
-    let answer = charged(state, |state| site.statement(&state.slug, &checked, bounds))?;
+    // A distant or busy server's round trips are the host's, not the call's.
+    let answer = charged_of(
+        state,
+        |state| site.statement(&state.slug, &checked, bounds),
+        |answer| answer.as_ref().ok().map(|answer| answer.took),
+    )?;
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
     Ok(match answer {
@@ -4821,7 +4905,10 @@ fn editor_style(state: &State, files: Vec<String>) -> Result<(), SdkError> {
     let named: Vec<&str> = files.iter().map(String::as_str).collect();
     within(MAX_NAME, "an editor style's file", &named)?;
     listed(files.len(), "an editor style's files")?;
-    if let Some(file) = files.iter().find(|file| !relative(file)) {
+    if let Some(file) = files
+        .iter()
+        .find(|file| !relative(file.strip_prefix("./").unwrap_or(file)))
+    {
         return Err(SdkError::Invalid(format!(
             "{file} is not a file inside public/"
         )));
@@ -5108,7 +5195,14 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
             read_grants(state, &name, &args)?;
             let copying = matches!(name.as_str(), "get_post" | "get_post_custom_keys");
             let post = name == "get_post";
-            let readable = |post_type: &str| match copying {
+            let source = match (name.as_str(), args.first()) {
+                ("get_the_terms", Some(id)) => others::source(state, site, id)?,
+                _ => None,
+            };
+            if source == Some(false) {
+                return Ok(Value::Bool(false));
+            }
+            let readable = |post_type: &str| match copying || source.is_some() {
                 true => others::readable(state, post_type),
                 false => state.readable(site, post_type).is_ok(),
             };
@@ -5244,6 +5338,9 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
         // Each answer lists only the taxonomies it may read.
         "get_taxonomies" | "get_object_taxonomies" => Ok(()),
         "user_can" => state.grants.user_capabilities().map_err(denied),
+        "comments_template" | "wp_list_comments" | "paginate_comments_links" | "comment_form" => {
+            state.grants.comment_display().map_err(denied)
+        }
         // The post types are checked where the post is read, with the
         // person's own `edit_post`.
         "get_post" | "get_post_custom_keys" if state.grants.reads_others() => Ok(()),
@@ -5313,6 +5410,17 @@ const SIGNED: usize = 8 << 10;
 /// its escaping and text helpers, the page being rendered and the posts of
 /// types read by `readable`. Any other name is refused (deny by default).
 const UNGRANTED: &[&str] = &[
+    "have_posts",
+    "the_post",
+    "rewind_posts",
+    "wp_reset_postdata",
+    "paginate_links",
+    "get_pagenum_link",
+    "max_num_pages",
+    "found_posts",
+    "get_the_password_form",
+    "wptexturize",
+    "make_clickable",
     "content_width",
     "get_registered_nav_menus",
     "not_handled_page",
@@ -5374,7 +5482,9 @@ fn no_posts(_: &str) -> bool {
 /// `context.conditional` (SDK 0.6), answered by the site.
 fn context_is(state: &State, name: String, args: Vec<Lifted>) -> Result<bool, SdkError> {
     let call = ContextCall::Conditional(name, lifted_all(args)?);
-    let answer = state.site()?.context(&call, &no_posts).map_err(failed)?;
+    let site = state.site()?;
+    let readable = |post_type: &str| state.readable(site, post_type).is_ok();
+    let answer = site.context(&call, &readable).map_err(failed)?;
     Ok(answer == Value::Bool(true))
 }
 
@@ -6144,8 +6254,21 @@ fn superglobal(state: &State, global: Global) -> Result<String, SdkError> {
     };
     let withheld = saving.is_some_and(|kind| !reads(&kind));
     let value = if withheld { &empty } else { value };
-    let json = json_encode(value).map(|json| String::from_utf8_lossy(&json).into_owned());
-    json.ok_or(SdkError::Failed("not UTF-8, which cannot cross".into()))
+    let why = |why| match why {
+        Uncrossed::Unencodable => "not UTF-8, which cannot cross".into(),
+        Uncrossed::TooLarge => format!("the request's data is {TOO_LARGE}"),
+    };
+    let crossing = lower_within(value, state.room);
+    crossing
+        .map(|(crossing, _)| crossing.into_json())
+        .map_err(|e| SdkError::Failed(why(e)))
+}
+
+/// The bytes of the request's file `name`: none for a file it did not send,
+/// or one larger than the extension has room for.
+fn uploaded(state: &State, name: &str) -> Option<Vec<u8>> {
+    let bytes = state.site().ok()?.uploaded(name)?;
+    (bytes.len() <= state.room / TEXT).then_some(bytes)
 }
 
 /// `$_COOKIE[ $name ]` of a cookie the manifest names (SDK 0.8): none when
@@ -6649,6 +6772,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "plugin-templates", 8, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_page_template(cx.data_mut(), args)),
             func_wrap "theme-part" => |cx: Cx<'_>, args| answer(theme_part(cx.data(), args)),
+            func_wrap "get-sidebar" => |cx: Cx<'_>, args| answer(get_sidebar(cx.data(), args)),
         }),
         interface!(linker, "random", 7, {
             func_wrap "random-bytes" => |_: Cx<'_>, (length,): (u32,)| answer(random::random_bytes(length)),
@@ -6704,6 +6828,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "uploads", 9, {
             func_wrap "sideload" => |cx: Cx<'_>, args| answer(sideload(cx.data(), args)),
             func_wrap "put-file" => |cx: Cx<'_>, args| answer(put_file(cx.data(), args)),
+            func_wrap "read-handled" => |cx: Cx<'_>, args| answer(read_handled(cx.data(), args)),
             func_wrap "delete-file" => |cx: Cx<'_>, (path,): (String,)| answer(delete_file(cx.data(), &path)),
         }),
         interface!(linker, "content", 9, {
@@ -6762,7 +6887,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "post" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Post)),
             func_wrap "files" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Files)),
             func_wrap "uploaded" => |cx: Cx<'_>, (name,): (String,)| {
-                Ok((cx.data().site().ok().and_then(|site| site.uploaded(&name)),))
+                Ok((uploaded(cx.data(), &name),))
             },
         }),
     ];

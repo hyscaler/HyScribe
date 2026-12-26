@@ -331,3 +331,14 @@ fn negative_and_null_metadata() {
         r#"<img decoding="async" src="x.jpg" class="wp-image-61">"#
     );
 }
+
+/// Tags that never close, and `<` that opens none of them, are each looked
+/// at once.
+#[test]
+fn tags_are_found_in_linear_time() {
+    let site = ThemeTestData { home: Vec::new() };
+    for open in ["<", "<img ", "<iframe\t"] {
+        let content = open.repeat(400_000).into_bytes();
+        assert_eq!(filter(&site, &content, false), content);
+    }
+}

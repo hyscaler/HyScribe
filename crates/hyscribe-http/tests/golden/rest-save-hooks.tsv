@@ -1,0 +1,50 @@
+# case	action	detail
+post-create	set_object_terms	category
+post-create	added_post_meta	_pingme
+post-create	added_post_meta	_encloseme
+post-create	save_post	post false
+post-create	set_object_terms	post_format
+post-create	set_object_terms	category
+post-create	added_post_meta	footnotes
+post-create	wp_after_insert_post	false null
+post-create-title	set_object_terms	category
+post-create-title	save_post	post false
+post-create-title	wp_after_insert_post	false null
+page-create	save_post	page false
+page-create	added_post_meta	_wp_page_template
+page-create	wp_after_insert_post	false null
+post-update	set_object_terms	category
+post-update	added_post_meta	_pingme
+post-update	added_post_meta	_encloseme
+post-update	save_post	post true
+post-update	set_object_terms	post_format
+post-update	set_object_terms	category
+post-update	added_post_meta	footnotes
+post-update	wp_after_insert_post	true Hello world!
+post-update	save_post	revision false
+post-update	wp_after_insert_post	false null
+post-update	added_post_meta	footnotes
+post-update-terms	set_object_terms	category
+post-update-terms	added_post_meta	_pingme
+post-update-terms	added_post_meta	_encloseme
+post-update-terms	save_post	post true
+post-update-terms	set_object_terms	post_format
+post-update-terms	set_object_terms	category
+post-update-terms	wp_after_insert_post	true Hello world!
+post-update-terms	save_post	revision false
+post-update-terms	wp_after_insert_post	false null
+page-update-template	save_post	page true
+page-update-template	updated_post_meta	_wp_page_template
+page-update-template	wp_after_insert_post	true Sample Page
+page-update-template	save_post	revision false
+page-update-template	wp_after_insert_post	false null
+media-create	added_post_meta	_wp_attached_file
+media-create	added_post_meta	_wp_attachment_image_alt
+media-create	wp_after_insert_post	false null
+media-create	added_post_meta	_wp_attachment_metadata
+media-create-plain	added_post_meta	_wp_attached_file
+media-create-plain	wp_after_insert_post	false null
+media-create-plain	added_post_meta	_wp_attachment_metadata
+media-update	added_post_meta	_wp_attachment_image_alt
+media-update	wp_after_insert_post	true Before
+media-update-title	wp_after_insert_post	true Before

@@ -2112,3 +2112,26 @@ fn extension_styles_print_as_their_tags() {
     assert!(!printed.contains("a{}"), "{printed}");
     assert!(print_extension_styles(&[]).is_empty());
 }
+
+/// An extension's stylesheet without an address prints its added code alone,
+/// as PHP does (`reference/theme-tags/arguments-golden.php`).
+#[test]
+fn a_stylesheet_without_an_address_prints_its_code_alone() {
+    let golden = include_str!("../../tests/golden/tag-arguments.tsv").lines();
+    let lines: Vec<Vec<&str>> = golden
+        .map(|line| line.split('\t').collect())
+        .filter(|fields: &Vec<&str>| fields[0] == "style without address")
+        .collect();
+    assert_eq!(lines.len(), 2);
+    for fields in lines {
+        let decoded = |at: usize| json_decode(fields[at].as_bytes());
+        let link = classic::Link {
+            href: String::new(),
+            after: vec!["b{}".into()],
+            css: None,
+            ..small_link(&text(decoded(1).as_ref()), "")
+        };
+        let printed = String::from_utf8(print_extension_styles(&[link])).unwrap();
+        assert_eq!(printed, text(decoded(2).as_ref()));
+    }
+}

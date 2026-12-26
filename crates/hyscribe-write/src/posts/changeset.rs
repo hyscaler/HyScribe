@@ -132,7 +132,7 @@ pub async fn update(
     fields.content = content.to_vec();
     fields.modified = local;
     fields.modified_gmt = gmt;
-    fields.guid = hyscribe_kses::esc_url(&fields.guid);
+    fields.guid = super::kept_guid(ctx, &fields.guid);
     valid_text(&fields)?;
     write.update_post(id, &fields).await?;
     Ok(())

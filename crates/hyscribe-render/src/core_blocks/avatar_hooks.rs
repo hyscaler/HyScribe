@@ -16,6 +16,7 @@ use hyscribe_model::hooks::{apply_filters_among_with, apply_filters_taking_any, 
 use hyscribe_phpser::{Key, Value, absint, is_empty_string};
 
 use super::avatar::{email_hash, gravatar_url};
+use crate::media::{Filter, Given, Loading};
 
 type Args = Vec<(Key, Value)>;
 
@@ -52,8 +53,8 @@ pub(super) struct Spec<'a> {
     pub option: &'a dyn Fn(&str) -> Option<Vec<u8>>,
     /// `$id_or_email` as an extension is told it.
     pub who: Value,
-    /// The address, which stays in the host.
-    pub email: &'a [u8],
+    /// The hash of the address, which itself stays in the host.
+    pub hash: &'a str,
     /// The name the initials come from.
     pub name: &'a [u8],
     /// `false` for a comment type that has no avatars.
@@ -67,7 +68,6 @@ pub(super) struct Spec<'a> {
     /// `loading`, `fetchpriority` and `decoding`.
     pub loading: [Option<&'a str>; 3],
     pub force_default: bool,
-    pub force_display: bool,
 }
 
 fn key(name: &str) -> Key {
@@ -129,7 +129,7 @@ fn arguments(spec: &Spec<'_>) -> Args {
         (key("scheme"), Value::Null),
         (key("alt"), Value::String(spec.alt.to_vec())),
         (key("class"), class),
-        (key("force_display"), Value::Bool(spec.force_display)),
+        (key("force_display"), Value::Bool(false)),
         (key("loading"), optional(spec.loading[0])),
         (key("fetchpriority"), optional(spec.loading[1])),
         (key("decoding"), optional(spec.loading[2])),
@@ -185,7 +185,12 @@ fn data(spec: &Spec<'_>, given: Args) -> Args {
     if get(&args, "default").is_none_or(Value::is_empty) {
         put(&mut args, "default", site_default(spec));
     }
-    match field(&args, "default").to_php_string().as_slice() {
+    let default = match field(&args, "default") {
+        // A `switch` compares loosely, and true is as good as its first case.
+        Value::Bool(true) => b"mm".to_vec(),
+        default => default.to_php_string(),
+    };
+    match default.as_slice() {
         b"mm" | b"mystery" | b"mysteryman" => put(&mut args, "default", text("mm")),
         b"gravatar_default" => put(&mut args, "default", Value::Bool(false)),
         _ => {}
@@ -204,12 +209,15 @@ fn data(spec: &Spec<'_>, given: Args) -> Args {
         put(&mut args, "url", Value::Bool(false));
         return filter_args("get_avatar_data", args, &spec.who);
     }
-    let hash = email_hash(spec.email);
-    put(&mut args, "found_avatar", Value::Bool(!hash.is_empty()));
+    put(
+        &mut args,
+        "found_avatar",
+        Value::Bool(!is_empty_string(spec.hash.as_bytes())),
+    );
     let url = gravatar_url(
-        &hash,
+        spec.hash,
         spec.name,
-        field(&args, "size").to_int(),
+        &field(&args, "size").to_php_string(),
         &field(&args, "default").to_php_string(),
         !field(&args, "force_default").is_empty(),
         &field(&args, "rating").to_php_string(),
@@ -221,13 +229,13 @@ fn data(spec: &Spec<'_>, given: Args) -> Args {
 }
 
 /// `get_avatar_url( $id_or_email, array( 'size' => $size ) )`, with
-/// `force_default` where the spec has it.
-pub(super) fn get_avatar_url(spec: &Spec<'_>) -> Vec<u8> {
+/// `force_default` where the spec has it: `false` where there is none.
+pub(super) fn get_avatar_url(spec: &Spec<'_>) -> Value {
     let mut args = vec![(key("size"), Value::Int(spec.size))];
     if spec.force_default {
         args.push((key("force_default"), Value::Bool(true)));
     }
-    field(&data(spec, args), "url").to_php_string()
+    field(&data(spec, args), "url")
 }
 
 /// Whether `extra` already holds the attribute `name`, as
@@ -274,14 +282,64 @@ fn shown(html: Value, who: &Value, args: &Args) -> Vec<u8> {
 
 /// `get_avatar()`: empty where it returns `false`.
 pub(super) fn get_avatar(spec: &Spec<'_>) -> Vec<u8> {
-    let args = arguments(spec);
+    avatar_with(spec, arguments(spec))
+}
+
+/// `get_avatar( ..., $args )` with the arguments `given` over those of
+/// `spec`, whose size, default and alternative text are parameters of its
+/// own, and what `loading` makes of an image of that size.
+pub(super) fn get_avatar_given(
+    spec: &Spec<'_>,
+    given: Args,
+    default: Value,
+    loading: &Loading,
+) -> Vec<u8> {
+    let own = |(name, _): &(Key, Value)| !["size", "default", "alt"].map(key).contains(name);
+    let defaults = arguments(spec);
+    let mut args = parse_args(given.into_iter().filter(own).collect(), defaults);
+    put(&mut args, "default", default);
+    for side in ["height", "width"] {
+        if field(&args, side).is_empty() {
+            put(&mut args, side, Value::Int(spec.size));
+        }
+    }
+    let set = |name: &str| match field(&args, name) {
+        Value::Null => None,
+        value => Some(value.to_php_string()),
+    };
+    let (lazy, priority) = (set("loading"), set("fetchpriority"));
+    let made = loading.optimization(
+        true,
+        &Given {
+            width: Some(field(&args, "width").to_int()),
+            height: Some(field(&args, "height").to_int()),
+            loading: lazy.as_deref(),
+            fetchpriority: priority.as_deref(),
+        },
+        Filter::None,
+    );
+    let decoding = made.decoding.filter(|_| set("decoding").is_none());
+    for (name, value) in [
+        ("loading", made.loading),
+        ("fetchpriority", made.fetchpriority),
+        ("decoding", decoding),
+    ] {
+        if let Some(value) = value {
+            put(&mut args, name, text(value));
+        }
+    }
+    avatar_with(spec, args)
+}
+
+/// [`get_avatar`] with its arguments as they are after their defaults.
+fn avatar_with(spec: &Spec<'_>, args: Args) -> Vec<u8> {
     let given = || vec![spec.who.clone(), Value::Array(args.clone())];
     let pre = apply_filters_taking_any("pre_get_avatar", Value::Null, given);
     if !matches!(pre, Value::Null) {
         return shown(pre, &spec.who, &args);
     }
     let shows = (spec.option)("show_avatars").is_some_and(|v| !is_empty_string(&v));
-    if !spec.force_display && !shows {
+    if field(&args, "force_display").is_empty() && !shows {
         return Vec::new();
     }
     let mut doubled = args.clone();

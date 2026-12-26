@@ -192,3 +192,15 @@ fn a_removal_is_the_extensions_own() {
     ];
     assert_eq!(ids(events), ["a"]);
 }
+
+/// A removal marks the place of each priority it walks, where another
+/// extension's box added later takes that place in the order.
+#[test]
+fn a_removal_marks_every_priority() {
+    let events = vec![
+        remove_event(0, "a", "side"),
+        add_event(1, "b", "side", "default"),
+        add_event(1, "a", "side", "default"),
+    ];
+    assert_eq!(ids(events), ["a", "b"]);
+}

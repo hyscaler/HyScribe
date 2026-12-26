@@ -309,6 +309,7 @@ pub trait Reads {
             home: Vec::new(),
             upload_host: Vec::new(),
             unfiltered_html: false,
+            is_admin: false,
             constants: Constants::default(),
             now: 0,
         }
@@ -360,6 +361,16 @@ pub enum Sanitized {
     Null,
     /// A `WP_Error`.
     Invalid(Vec<Problem>),
+}
+
+impl Sanitized {
+    /// The value, none where it is invalid.
+    pub(crate) fn value(self) -> Option<Value> {
+        match self {
+            Sanitized::Value(value) => Some(value),
+            Sanitized::Null | Sanitized::Invalid(_) => None,
+        }
+    }
 }
 
 /// The core setting `id`, with the Additional CSS of the active

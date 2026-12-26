@@ -597,6 +597,125 @@ fn sticky_posts_have_no_password() {
     );
 }
 
+/// The host calls no `auth_callback` by name: only one that answers yes to
+/// everyone, or none, leaves a registered meta writable.
+#[test]
+fn an_auth_callback_that_cannot_be_asked_refuses_the_meta() {
+    let written = |given: &str| {
+        let args = format!(r#"{{"type":"string","single":true,"show_in_rest":true{given}}}"#);
+        let site = super::Oracle {
+            metas: vec![RegisteredMeta {
+                subtype: String::new(),
+                key: "ext_note".into(),
+                args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
+            }],
+            ..super::Oracle::over(super::content::default_install(), false)
+        };
+        let body = r#"{"meta":{"ext_note":"x"}}"#;
+        let asked = Asked::new("administrator", "POST", "/wp/v2/posts/1", body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        let Some(Write::Save(save)) = plan.map(|plan| plan.write) else {
+            panic!("not planned: {given}");
+        };
+        (save.registered_meta.len(), served.status)
+    };
+    for open in [
+        "",
+        r#","auth_callback":null"#,
+        r#","auth_callback":"""#,
+        r#","auth_callback":"__return_true""#,
+    ] {
+        assert_eq!(written(open), (1, 200), "{open}");
+    }
+    for closed in [
+        r#","auth_callback":"__return_false""#,
+        r#","auth_callback":"ext_may_edit""#,
+        r#","auth_callback":["Ext","may_edit"]"#,
+    ] {
+        assert_eq!(written(closed), (0, 403), "{closed}");
+    }
+}
+
+/// The meta of an extension's post is asked for once it is written, as
+/// `map_meta_cap()` maps `edit_post`: a published one takes the published
+/// capability, and only another's private one takes the private.
+#[test]
+fn a_meta_is_written_as_the_new_status_and_author_allow() {
+    let written = |caps: &[&str], body: &str| {
+        let ticket = super::own_types::post_type(
+            "ext_ticket",
+            r#"{"public":true,"show_in_rest":true,"rest_base":"tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","author","custom-fields"]}"#,
+        );
+        let caps = [&["edit_tickets", "publish_tickets"], caps].concat();
+        let site = super::own_types::posts_site(vec![ticket], &caps, false);
+        let asked = Asked::new("administrator", "POST", "/wp/v2/tickets", body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(9801));
+        let Some(Write::Save(save)) = plan.map(|plan| plan.write) else {
+            panic!("not planned: {body} {}", text_of(&served));
+        };
+        (save.registered_meta.len(), served.status)
+    };
+    let published = r#"{"title":"x","status":"publish","meta":{"ext_priority":"n"}}"#;
+    assert_eq!(written(&[], published), (0, 403));
+    assert_eq!(written(&["edit_published_tickets"], published), (1, 201));
+    let private = r#"{"title":"x","status":"private","meta":{"ext_priority":"n"}}"#;
+    assert_eq!(written(&[], private), (1, 201));
+    let other = r#"{"title":"x","status":"private","author":702,"meta":{"ext_priority":"n"}}"#;
+    let others = "edit_others_tickets";
+    assert_eq!(written(&[others], other), (0, 403));
+    assert_eq!(written(&[others, "edit_private_tickets"], other), (1, 201));
+}
+
+/// An autosave given a meta that revisions keep, which PHP compares with the
+/// post's, is not ported; one given any other meta is planned.
+#[test]
+fn an_autosave_of_a_revisioned_meta_is_not_ported() {
+    let status = |revisions: &str, given: &str| {
+        let ty = r#"{"public":true,"show_in_rest":true,"rest_base":"tickets","map_meta_cap":true,"supports":["title","editor","custom-fields"]}"#;
+        let args = format!(r#"{{"type":"string","single":true,"show_in_rest":true{revisions}}}"#);
+        let mut content = super::content::default_install_with("");
+        let ticket = content.posts.iter_mut().find(|post| post.id == 1).unwrap();
+        ticket.post_type = "ext_ticket".into();
+        let site = super::Oracle {
+            registered: vec![Registered::PostType {
+                name: "ext_ticket".into(),
+                args: hyscribe_phpser::json_decode(ty.as_bytes()).unwrap(),
+            }],
+            metas: vec![RegisteredMeta {
+                subtype: "ext_ticket".into(),
+                key: "ext_note".into(),
+                args: hyscribe_phpser::json_decode(args.as_bytes()).unwrap(),
+            }],
+            ..super::Oracle::over(Box::leak(Box::new(content)), false)
+        };
+        let route = "/wp/v2/tickets/1/autosaves";
+        let asked = Asked::new("administrator", "POST", route, given);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        (plan.is_some(), served.status)
+    };
+    let given = r#"{"title":"x","meta":{"ext_note":"n"}}"#;
+    let other = r#"{"title":"x","meta":{"ext_other":"n"}}"#;
+    let kept = r#","revisions_enabled":true"#;
+    assert_eq!(status(kept, given), (false, 501));
+    assert_eq!(status(kept, other), (true, 200));
+    assert_eq!(status(r#","revisions_enabled":false"#, given), (true, 200));
+    assert_eq!(status("", given), (true, 200));
+}
+
+/// An autosave of a core post given a template or any meta is not ported; an
+/// empty template, which PHP leaves as it is, is planned.
+#[test]
+fn an_autosave_of_a_template_or_a_core_meta_is_not_ported() {
+    let status = |given: &str| {
+        let route = "/wp/v2/posts/1/autosaves";
+        answered("administrator", "POST", route, given).status
+    };
+    assert_eq!(status(r#"{"title":"x"}"#), 200);
+    assert_eq!(status(r#"{"title":"x","template":""}"#), 200);
+    assert_eq!(status(r#"{"title":"x","template":"wide"}"#), 501);
+    assert_eq!(status(r#"{"title":"x","meta":{"ext_other":"n"}}"#), 501);
+}
+
 /// The `footnotes` of a post's `meta` are kept as
 /// `_wp_filter_post_meta_footnotes()` leaves them, whole for a user who may
 /// post unfiltered HTML; `null` deletes them; a value PHP refuses once the
@@ -1370,6 +1489,50 @@ fn raw_content_gets_its_block_hooks() {
         classic.contains(r#""raw":"<p>Classic<\/p>","block_version":0"#),
         "{classic}"
     );
+}
+
+/// Categories and tags are created and edited by their routes' second
+/// endpoint, and deleted by a single one's third, as WordPress registers them.
+#[test]
+fn the_writes_of_core_s_terms_are_planned() {
+    for base in ["categories", "tags"] {
+        let route = format!("/wp/v2/{base}");
+        let single = format!("{route}/(?P<id>[\\d]+)");
+        let planned = |regex: &str| {
+            [0, 1, 2].map(|index| crate::terms::write::writing(regex, index).is_some())
+        };
+        assert_eq!(planned(&route), [false, true, false], "{base}");
+        assert_eq!(planned(&single), [false, true, true], "{base}");
+    }
+}
+
+/// Only posts, pages, patterns and menus go through the block hooks in the
+/// `edit` context (`rest_block_hooks_post_types`): an extension's post keeps
+/// its raw content and its `meta`.
+#[test]
+fn the_raw_content_of_an_extension_s_post_is_left_alone() {
+    let raw = r#"<!-- wp:core/template-part {"slug":"footer"} /-->"#;
+    let mut content = super::content::default_install_with("");
+    let ticket = content.posts.iter_mut().find(|post| post.id == 1).unwrap();
+    ticket.post_type = "ext_ticket".into();
+    ticket.content = raw.into();
+    let ignored = b"[\"core/x\"]".to_vec();
+    let ignored = (1, "_wp_ignored_hooked_blocks".into(), ignored);
+    content.postmeta.push(ignored);
+    let ticket = super::own_types::post_type(
+        "ext_ticket",
+        r#"{"public":true,"show_in_rest":true,"rest_base":"tickets","map_meta_cap":true,"supports":["title","editor","custom-fields"]}"#,
+    );
+    let site = super::Oracle {
+        registered: vec![ticket],
+        ..super::Oracle::over(Box::leak(Box::new(content)), false)
+    };
+    let target = "/wp/v2/tickets/1&context=edit&_fields=content.raw,meta";
+    let asked = Asked::new("administrator", "GET", target, "");
+    let served = on(&site, &asked, Outcome::Written(1)).1;
+    let body = hyscribe_phpser::json_decode(&served.body).unwrap();
+    assert_eq!(body.get_path(&["content", "raw"]), Some(&text(raw)));
+    assert_eq!(body.get_str("meta"), Some(&Value::Array(Vec::new())));
 }
 
 /// The `edit` context renders the content again, as

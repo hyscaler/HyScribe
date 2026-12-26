@@ -69,3 +69,206 @@ fn what_an_update_stores_is_laid() {
     assert!(!previewable(core("active_theme")));
     assert!(previewable(settings::core("custom_css[t]", "t").unwrap()));
 }
+
+/// A previewed option is held as `update_option()` stores it: an array
+/// serialized, and a text that would read back as serialized data too.
+#[test]
+fn a_previewed_option_is_held_as_it_is_stored() {
+    let list = Value::Array(vec![(Key::Int(0), text("a"))]);
+    assert_eq!(kept(&list), b"a:1:{i:0;s:1:\"a\";}");
+    assert_eq!(kept(&text("a:0:{}")), b"s:6:\"a:0:{}\";");
+    assert_eq!(kept(&text("plain")), b"plain");
+    assert_eq!(kept(&Value::Int(3)), b"3");
+}
+
+/// The user `id` of `site`.
+fn viewer(site: &Site, id: u64) -> Viewer {
+    tokio::task::block_in_place(|| {
+        let reads = LoginReads::new(site, Handle::current(), now());
+        Viewer::read(&reads, id, Vec::new())
+    })
+}
+
+/// What `viewer`'s preview of `site` reads.
+fn front<'a>(site: &'a Arc<Site>, viewer: &'a Viewer) -> Front<'a> {
+    Front {
+        site,
+        running: site.running.as_ref(),
+        handle: Handle::current(),
+        viewer,
+        ctx: Context {
+            user: viewer.seen.user,
+            can_publish: false,
+            home: Vec::new(),
+            upload_host: Vec::new(),
+            unfiltered_html: false,
+            constants: site.constants,
+            now: 0,
+            is_admin: false,
+        },
+        salt: None,
+    }
+}
+
+/// The site answers what core's settings read of it: an option decoded, and
+/// the folders of the active theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_settings_read_the_site() {
+    let site = crate::tests::oracle_site().await;
+    let visitor = viewer(&site, 0);
+    let front = front(&site, &visitor);
+    use settings::Reads as _;
+    assert_eq!(front.option("active_plugins"), Value::Array(Vec::new()));
+    assert_eq!(front.option("show_on_front"), text("posts"));
+    let theme = "http://127.0.0.1:8081/wp-content/themes/twentytwentyfive".to_string();
+    assert_eq!(front.directory_uris(), (theme.clone(), theme));
+}
+
+/// A previewed item is the post its save would make, of the user previewing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_previewed_item_is_its_user_s_post() {
+    let site = crate::tests::oracle_site().await;
+    let visitor = viewer(&site, 0);
+    let front = front(&site, &visitor);
+    let chain = chain::Site {
+        reads: &front,
+        running: None,
+        stylesheet: "",
+    };
+    let given = r#"{"title":"T","attr_title":"A","description":"D","position":4}"#;
+    let given = json_decode(given.as_bytes()).unwrap();
+    let previewed = menus::Previewed::new(&chain, &[("nav_menu_item[-3]".into(), given)], 7);
+    let post = &previewed.items[0].post;
+    assert_eq!((post.author, post.menu_order), (7, 4));
+    let texts = [&post.title, &post.excerpt, &post.content];
+    assert_eq!(texts, [b"T", b"A", b"D"]);
+    let kind = (post.status.as_str(), post.post_type.as_str());
+    assert_eq!(kind, ("publish", "nav_menu_item"));
+}
+
+/// `noindex` joins the robots meta of a page, or adds one before the head
+/// ends; a meta left open is no meta, so one is added.
+#[test]
+fn noindex_joins_the_robots_meta_or_adds_one() {
+    let meta = "<meta name='robots' content='max-image-preview:large' />";
+    let joined = "<meta name='robots' content='max-image-preview:large, noindex, follow' />";
+    assert_eq!(
+        super::noindex(format!("<head>{meta}</head>")),
+        format!("<head>{joined}</head>")
+    );
+    let added = "<head><meta name='robots' content='noindex, follow' />\n</head>";
+    assert_eq!(super::noindex("<head></head>".into()), added);
+    let open = "<head><meta name='robots' content='max-image</head>";
+    let said = "<head><meta name='robots' content='max-image<meta name='robots' content='noindex, follow' />\n</head>";
+    assert_eq!(super::noindex(open.into()), said);
+}
+
+/// A page of a site that previews nothing is served as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_without_a_preview_is_not_dressed() {
+    let site = crate::tests::oracle_site().await;
+    let dressed = super::dress(&site, &viewer(&site, 1), "<html></html>".into());
+    assert_eq!(dressed.unwrap(), "<html></html>");
+}
+
+/// A request of the site with the test theme active, before its
+/// `customize_register`, and the user 1.
+async fn themed(sql: &str, dir: &std::path::Path) -> (Arc<Site>, Arc<Viewer>) {
+    use crate::extensions::theme::tests::{content_db, with_test_theme};
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(&format!("{active}{sql}")).await;
+    let (site, _) = with_test_theme(&db, dir).await;
+    let mut site = Arc::try_unwrap(site).ok().unwrap();
+    site.running = Some(crate::extensions::request(&site, false).unwrap());
+    let site = Arc::new(site);
+    let viewer = Arc::new(viewer(&site, 1));
+    (site, viewer)
+}
+
+/// The keys between a setting's brackets reach into the option it is stored
+/// in, and a setting of a type of the theme's own is shown its default and
+/// lays nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_reaches_into_its_option() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let stored = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('ext_note', 'a:1:{s:1:\"a\";a:2:{s:1:\"b\";s:3:\"old\";s:1:\"c\";s:4:\"kept\";}}', 'on');";
+    let dir = tempfile::tempdir().unwrap();
+    let (site, viewer) = themed(stored, dir.path()).await;
+    let running = site.running.as_ref().unwrap();
+    for (kind, id, json) in [
+        (
+            CustomizeKind::Setting,
+            "ext_note[a][b]",
+            r#"{"type":"option"}"#,
+        ),
+        (
+            CustomizeKind::Setting,
+            "ext_note[a][c]",
+            r#"{"type":"option"}"#,
+        ),
+        (
+            CustomizeKind::Setting,
+            "own",
+            r#"{"type":"own_kind","default":"d"}"#,
+        ),
+        (CustomizeKind::Panel, "nav_menus", "{}"),
+    ] {
+        let args = json_decode(json.as_bytes()).unwrap();
+        let entry = (kind, id, &args, [].as_slice());
+        running
+            .theme
+            .customize_add("hyscribe-theme", entry)
+            .unwrap();
+    }
+    let laid = |values: Vec<(String, Value)>| {
+        let (site, viewer, handle) = (site.clone(), viewer.clone(), Handle::current());
+        tokio::task::spawn_blocking(move || {
+            let front = front(&site, &viewer);
+            let own = ("hyscribe-theme", values);
+            let (prepared, _) = settings((&site, &front), &viewer, handle, own);
+            let mut chrome = Chrome::default();
+            let laid = lay((&site, &front), "hyscribe-theme", &prepared, &mut chrome);
+            (laid, chrome)
+        })
+    };
+    let shown = |laid: &Laid, id: &str| {
+        let found = laid.shown.iter().find(|(shown, _)| shown == id);
+        found.map(|(_, value)| value.clone())
+    };
+    let posted = vec![
+        ("ext_note[a][b]".to_string(), text("new")),
+        ("own".to_string(), text("posted")),
+    ];
+    let (changed, chrome) = laid(posted).await.unwrap();
+    assert_eq!(
+        changed.options.get("ext_note").map(Vec::as_slice),
+        Some(&br#"a:1:{s:1:"a";a:2:{s:1:"b";s:3:"new";s:1:"c";s:4:"kept";}}"#[..])
+    );
+    assert_eq!(changed.options.len(), 1);
+    assert_eq!(shown(&changed, "ext_note[a][b]"), Some(text("new")));
+    assert_eq!(shown(&changed, "ext_note[a][c]"), Some(text("kept")));
+    assert_eq!(shown(&changed, "own"), Some(text("d")));
+    let named = chrome
+        .told
+        .panels
+        .iter()
+        .filter(|(id, _)| id == "nav_menus");
+    assert_eq!(named.count(), 1);
+    // Nothing posted: what is stored is shown, and nothing is laid.
+    let (kept, _) = laid(Vec::new()).await.unwrap();
+    assert!(kept.options.is_empty());
+    assert_eq!(shown(&kept, "ext_note[a][b]"), Some(text("old")));
+}
+
+/// A post that is no attachment is none to the settings.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_is_no_attachment() {
+    use settings::Reads as _;
+    let site = crate::tests::oracle_site().await;
+    let visitor = viewer(&site, 0);
+    let front = front(&site, &visitor);
+    let none = tokio::task::block_in_place(|| front.attachment(1).is_none());
+    assert!(none);
+}

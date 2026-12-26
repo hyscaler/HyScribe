@@ -152,11 +152,43 @@ fn other_files_do_not_hide_the_public_ones() {
     }
     let full = Put::Full("the extension keeps as many public files as it may");
     assert_eq!(put(("assets", "over.css")), full);
-    // Past the entries the count looks through.
-    for n in 0..MAX_ENTRIES {
+    // As many entries as the count looks through, then one more.
+    let fill = |n: usize| {
         std::fs::write(dir.path().join(format!("assets/b{n:05}.png")), b"x").unwrap();
-    }
+    };
+    (2 * MAX_FILES + 50..MAX_ENTRIES).for_each(fill);
+    assert_eq!(
+        uploads
+            .put_public(("assets", "z0.css"), b"b", &granted())
+            .unwrap(),
+        Put::Written
+    );
+    fill(MAX_ENTRIES);
     let many = Put::Full("a folder holds too many files to count");
-    let changed = uploads.put_public(("assets", "z0.css"), b"b", &granted());
+    let changed = uploads.put_public(("assets", "z0.css"), b"c", &granted());
     assert_eq!(changed.unwrap(), many);
+}
+
+/// A link put in the folder's place once the file was found fails the
+/// deletion, and the file it leads to stays.
+#[cfg(unix)]
+#[test]
+fn a_folder_replaced_by_a_link_is_not_deleted_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let put = uploads.put_public(("assets", "a.css"), b"a", &granted());
+    assert_eq!(put.unwrap(), Put::Written);
+    let theirs = outside.path().join("a.css");
+    std::fs::write(&theirs, b"theirs").unwrap();
+    let (moved, to) = (dir.path().join("moved"), outside.path().to_path_buf());
+    super::super::tests::on_making(Some(Box::new(move |folder| {
+        std::fs::rename(folder, &moved).unwrap();
+        symlink(&to, folder).unwrap();
+    })));
+    let deleted = uploads.delete_public(("assets", "a.css"));
+    super::super::tests::on_making(None);
+    assert!(deleted.is_err());
+    assert_eq!(std::fs::read(theirs).unwrap(), b"theirs");
+    assert!(dir.path().join("moved/a.css").exists());
 }

@@ -14,6 +14,8 @@ ini_set( 'display_errors', '0' );
 $cases = array(
 	'plain'        => array( 'hs-editor', 'hs-editor', 1, 'editor-style.css' ),
 	'two'          => array( 'hs-editor', 'hs-editor', 1, 'editor-style.css,css/more.css' ),
+	'dotted'       => array( 'hs-editor', 'hs-editor', 1, './css/more.css' ),
+	'dotted-child' => array( 'hs-editor-child', 'hs-editor', 1, './css/more.css' ),
 	'missing'      => array( 'hs-editor', 'hs-editor', 1, 'nope.css,editor-style.css' ),
 	'no-support'   => array( 'hs-editor', 'hs-editor', 0, 'editor-style.css' ),
 	'child-own'    => array( 'hs-editor-child', 'hs-editor', 1, 'css/shared.css' ),

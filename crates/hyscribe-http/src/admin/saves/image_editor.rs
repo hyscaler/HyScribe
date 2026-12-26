@@ -625,6 +625,7 @@ pub(super) fn crop_image<'a>(
             args,
             alt: Vec::new(),
             alt_text: None,
+            after_hooks: false,
         };
         let new_id = attach(write, &ctx, &prepared).await?;
         let mut sizes = crate::uploads::sized(&option, &site.added_image_sizes());
@@ -635,20 +636,14 @@ pub(super) fn crop_image<'a>(
         let mut generated = read(|| uploads.generate_with(sizes, handled, new_id))
             .map_err(|_| unported("a cropped image whose sizes are not made"))?;
         // The sizes are written beside the cropped file, whose folder their paths lack.
-        let folder = handled
-            .file
-            .rsplit_once('/')
-            .map_or("", |(folder, _)| folder);
+        let folder = handled.file.trim_end_matches(|c: char| c != '/');
         site.written(
             generated
                 .files
                 .iter()
                 .map(|saved| {
                     let name = saved.path.rsplit('/').next().unwrap_or_default();
-                    match folder.is_empty() {
-                        true => name.to_string(),
-                        false => format!("{folder}/{name}"),
-                    }
+                    format!("{folder}{name}")
                 })
                 .collect(),
         );

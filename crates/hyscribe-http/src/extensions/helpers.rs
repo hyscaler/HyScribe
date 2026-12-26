@@ -21,6 +21,8 @@ pub(super) const NAMES: &[&str] = &[
     "wp_kses",
     "wp_trim_words",
     "wpautop",
+    "wptexturize",
+    "make_clickable",
     "is_email",
     "number_format_i18n",
     "wp_kses_allowed_html",
@@ -46,6 +48,10 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
         ("sanitize_email", [_]) => sanitize_email(text),
         ("esc_js", [_]) => {
             hyscribe_admin::page::esc_js(&String::from_utf8_lossy(text)).into_bytes()
+        }
+        ("make_clickable", [_]) => {
+            let home = site.option("home");
+            hyscribe_render::clickable::make_clickable(text, home.as_bytes(), false)
         }
         ("wp_kses_post", [_]) => wp_kses_post(text, &upload_host()),
         ("wp_kses", [_, Value::String(allowed)]) => wp_kses_json(text, allowed, &upload_host()),

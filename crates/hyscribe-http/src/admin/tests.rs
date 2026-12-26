@@ -779,7 +779,8 @@ async fn searches_find_protected_posts() {
 /// The attachment edit screen of `reference/attachment-edit/golden.sh`
 /// where the database holds no edit lock: a missing post is PHP's `404`;
 /// an attachment, whose view would write the user's lock, another post
-/// and any other argument answer 501, with a referer sent or not.
+/// and any other argument answer 501, with a referer sent or not, but for
+/// taking the lock over, which PHP refuses without its nonce.
 #[tokio::test(flavor = "multi_thread")]
 async fn attachment_edit_screen_is_php_s() {
     let dir = tempfile::tempdir().unwrap();
@@ -802,12 +803,14 @@ async fn attachment_edit_screen_is_php_s() {
         "/hs-admin/post?post=555&action=edit",
         "/hs-admin/post?post=0&action=edit",
         "/hs-admin/post?post=611",
-        "/hs-admin/post?post=611&action=edit&get-post-lock=1",
         "/hs-admin/post?post[]=611&action=edit",
     ] {
         let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
     }
+    let taking = "/hs-admin/post?post=611&action=edit&get-post-lock=1";
+    let response = get(&site, taking, "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let request = axum::http::Request::builder()
         .uri("/hs-admin/post?post=611&action=edit")
         .header(header::HOST, "127.0.0.1:8081")
@@ -1314,6 +1317,44 @@ async fn site_health_refuses_before_it_checks_the_theme() {
     .await
     .unwrap();
     assert_eq!(response.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
+}
+
+/// A post's custom field is its editor's to change, and no one else's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_custom_field_is_for_who_may_edit_its_post() {
+    let site = oracle_site().await;
+    let handle = Handle::current();
+    let may = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, now());
+        let owner = reads.reads.wait(site.db.user(1)).unwrap();
+        [owner, hyscribe_model::User::default()].map(|user| {
+            let admin = Admin::new(&reads, &site, user);
+            hyscribe_admin::classic::ClassicSite::can_meta(&admin, "edit_post_meta", 1, b"size")
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(may, [true, false]);
+}
+
+/// A type has a featured image where the active theme takes them, which one
+/// that is not there does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_featured_image_needs_the_theme_s_support() {
+    let ours = oracle_site().await;
+    let mut gone = (*ours).clone();
+    Arc::make_mut(&mut gone.options).insert("stylesheet".into(), b"gone".to_vec());
+    let handle = Handle::current();
+    let shown = tokio::task::spawn_blocking(move || {
+        [ours, Arc::new(gone)].map(|site| {
+            let reads = LoginReads::new(&site, handle.clone(), now());
+            let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+            hyscribe_admin::classic::ClassicSite::featured_images(&admin, "ext_record")
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(shown, [true, false]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5178,4 +5219,150 @@ async fn a_theme_s_registrations_reach_the_customizer() {
     assert!(has(
         "c[\"hyscribe_text\"] = {\"settings\":{\"default\":\"hyscribe_text\"},\"type\":\"text\""
     ));
+}
+
+/// The SQL of a changeset post of `author` that holds `data`.
+fn changeset_sql(id: u32, author: u32, status: &str, (date, data): (&str, &str)) -> String {
+    format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, {author}, '{date}', '{date}', '{}', '', '', '{status}', 'closed', 'closed', '', 'aaaaaaaa-0000-4000-8000-{id:012}', '', '', '{date}', '{date}', '', 0, 'http://example.com/?p={id}', 0, 'customize_changeset', '', 0);",
+        data.replace('\'', "''")
+    )
+}
+
+/// A changeset that holds a value for the site icon is not served: the head's
+/// icons would be made of the stored one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_that_previews_the_site_icon_is_not_served() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let data = r#"{"site_icon":{"value":905,"type":"option","user_id":1}}"#;
+    let sql = changeset_sql(951, 1, "draft", ("2026-05-06 07:08:09", data));
+    let (site, cookies, _) = themed_site(dir.path(), &sql).await;
+    let uri = "/hs-admin/customize?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000951";
+    let response = get(&site, uri, "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status().as_u16(), 501);
+}
+
+/// The newest unpublished changeset is adopted only by its author: another
+/// user's is not opened, and none of it is locked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_of_another_user_is_not_adopted() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let data = r#"{"blogname":{"value":"Theirs","type":"option","user_id":2}}"#;
+    let sql = changeset_sql(952, 2, "draft", ("2099-05-06 07:08:09", data));
+    let (site, cookies, _) = themed_site(dir.path(), &sql).await;
+    let response = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = page_of(response).await;
+    assert!(
+        !page.contains("aaaaaaaa-0000-4000-8000-000000000952"),
+        "{page}"
+    );
+    assert!(!page.contains("Theirs"));
+}
+
+/// Where the site shows no avatars, the user who holds a changeset's lock is
+/// named without one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lock_holder_has_no_avatar_where_avatars_are_off() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let data = r#"{"blogname":{"value":"Locked","type":"option","user_id":1}}"#;
+    let mut sql = changeset_sql(953, 1, "draft", ("2026-05-06 07:08:09", data));
+    sql.push_str(
+        "INSERT INTO wp_users (ID, user_login, user_pass, user_nicename, user_email, user_url, user_registered, user_activation_key, user_status, display_name) VALUES (2, 'second', '', 'second', 'second@example.com', '', '2026-05-06 07:08:09', '', 0, 'Second User');\
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (953, '_edit_lock', '4102444800:2');\
+         UPDATE wp_options SET option_value = '0' WHERE option_name = 'show_avatars';",
+    );
+    let (site, cookies, _) = themed_site(dir.path(), &sql).await;
+    let uri = "/hs-admin/customize?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000953";
+    let response = get(&site, uri, "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = page_of(response).await;
+    let (_, held) = page.split_once("\"lockUser\":").unwrap();
+    let (held, _) = held.split_once('}').unwrap();
+    assert!(
+        held.contains("\"id\":2") && held.contains("Second User"),
+        "{held}"
+    );
+    assert!(!held.contains("avatar"), "{held}");
+}
+
+/// A user who may not customize takes no lock on a changeset.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_who_may_not_customize_locks_no_changeset() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = logged_in("wordpress", dir.path()).await;
+    let handle = Handle::current();
+    let locked = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, now());
+        let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+        super::customize::lock_target(&admin, &hyscribe_phpser::Value::Array(Vec::new()))
+    })
+    .await
+    .unwrap();
+    assert_eq!(locked, None);
+}
+
+/// A type the extensions did not register has no editor of its own, and a
+/// box they did not add prints nothing, with or without extensions running.
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_types_and_boxes_have_no_editor_and_no_print() {
+    let _saves = SAVES.lock().await;
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (plain, _) = logged_in("wordpress", one.path()).await;
+    let (themed, _, _) = themed_site(two.path(), "").await;
+    let handle = Handle::current();
+    let seen = tokio::task::spawn_blocking(move || {
+        let ask = |site: &Arc<Site>| {
+            let reads = LoginReads::new(site, handle.clone(), now());
+            let admin = Admin::new(&reads, site, hyscribe_model::User::default());
+            let post = hyscribe_model::Post::default();
+            (
+                PageSite::own_editor(&admin, "ext_nothing"),
+                PostsSite::extension_box(&admin, &post, "ext_no_such_box"),
+            )
+        };
+        [ask(&plain), ask(&themed)]
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen, [(None, None), (None, None)]);
+}
+
+/// A changeset named by what is no UUID is not locked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_without_a_uuid_is_not_locked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = logged_in("wordpress", dir.path()).await;
+    let user = site.db.user(1).await.unwrap().unwrap();
+    let handle = Handle::current();
+    let locked = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, now());
+        let admin = Admin::new(&reads, &site, user);
+        assert!(hyscribe_admin::menu::MenuUser::can(&admin, "customize"));
+        let get = hyscribe_phpser::parse_str(b"changeset_uuid=none");
+        super::customize::lock_target(&admin, &get)
+    })
+    .await
+    .unwrap();
+    assert_eq!(locked, None);
+}
+
+/// The cookie that tells the editor's script the post was saved lives a day,
+/// and answers only the script's own for that post.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_saved_post_s_cookie_lives_a_day() {
+    let names = crate::login::Names::new(&*oracle_site().await);
+    let saved = |sent: &str| {
+        let sent = [(b"wp-saving-post".to_vec(), sent.as_bytes().to_vec())];
+        saved_cookie(&sent, 7, 1_000_000, (&names, false))
+    };
+    assert_eq!(
+        saved("7-check").unwrap(),
+        "wp-saving-post=7-saved; expires=Tue, 13 Jan 1970 13:46:40 GMT; Max-Age=86400; \
+         path=/hs-admin"
+    );
+    assert_eq!(saved("8-check"), None);
 }

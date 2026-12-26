@@ -196,7 +196,7 @@ fn lapsed(changeset: &Changeset, now: i64) -> bool {
 fn loaded(env: &dyn Changesets, given: Option<String>) -> (String, Option<Changeset>) {
     let adopted = || {
         let uuid = env.adoptable_changeset()?;
-        Some((uuid.clone(), env.changeset(&uuid)?))
+        env.changeset(&uuid).map(|found| (uuid, found))
     };
     match given {
         Some(uuid) => {

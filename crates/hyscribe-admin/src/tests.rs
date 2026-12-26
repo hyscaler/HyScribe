@@ -29,6 +29,9 @@ thread_local! {
     pub static TERM_READS: std::cell::Cell<usize> = std::cell::Cell::default();
     /// How many comments the test site was last asked for.
     pub static COMMENTS_ASKED: std::cell::Cell<u64> = std::cell::Cell::default();
+    /// The post queries the test site was asked, on this thread.
+    pub static POST_QUERIES: std::cell::RefCell<Vec<hyscribe_model::PostQuery>> =
+        std::cell::RefCell::default();
     /// The attachment queries the test site was asked, on this thread.
     pub static MEDIA_QUERIES: std::cell::RefCell<Vec<hyscribe_model::PostQuery>> =
         std::cell::RefCell::default();
@@ -523,10 +526,10 @@ impl Role {
             }
             ("kid5", "stylesheet") => self.theme_slug().as_bytes(),
             (variant, "stylesheet" | "template") if variant.starts_with("w84") => b"twentytwentyone",
-            ("x36active", "stylesheet" | "template") | ("x36child" | "x36wait", "template") => {
+            ("x36active", "stylesheet" | "template") | ("x36child" | "x36wait" | "x36decided", "template") => {
                 b"hyscribe-classic-fixture"
             }
-            ("x36child" | "x36wait", "stylesheet") => b"hyscribe-classic-fixture-child",
+            ("x36child" | "x36wait" | "x36decided", "stylesheet") => b"hyscribe-classic-fixture-child",
             ("a5auto", "auto_update_themes") => b"a:1:{i:0;s:16:\"twentytwentyfive\";}",
             ("j9parent", "template") => b"gone",
             ("g9gone" | "g9noswitch" | "g9nooptions", "stylesheet" | "template")
@@ -1148,7 +1151,14 @@ impl MenuUser for Role {
         if self.variant() == "mixed" {
             // One type with the block editor, one with the classic one.
             let sheet = r#"{"public":true,"show_in_rest":true,"supports":["title","editor"]}"#;
-            let types = [("ext_sheet", sheet), ("ext_item", r#"{"public":true}"#)];
+            let types = [
+                ("ext_sheet", sheet),
+                ("ext_item", r#"{"public":true}"#),
+                (
+                    "ext_door",
+                    r#"{"show_ui":true,"publicly_queryable":true,"supports":["title","comments"]}"#,
+                ),
+            ];
             return types
                 .map(|(name, args)| {
                     let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
@@ -1156,7 +1166,7 @@ impl MenuUser for Role {
                 })
                 .to_vec();
         }
-        if self.variant() == "e5own" {
+        if ["e5own", "e5boxesover"].contains(&self.variant()) {
             // As the plugin's `terms` state registers them.
             return [
                 ("ext_ticket", r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#),
@@ -1169,7 +1179,7 @@ impl MenuUser for Role {
             })
             .to_vec();
         }
-        if self.variant() != "own" {
+        if !["own", "e0own"].contains(&self.variant()) {
             return Vec::new();
         }
         [
@@ -1604,6 +1614,8 @@ impl PageSite for Role {
             package: crate::plugins::Plugin {
                 approved: !(self.variant() == "x36wait" && slug.ends_with("child"))
                     && self.variant() != "x36pending",
+                decided: self.variant() == "x36decided",
+                pending: usize::from(self.variant() == "x36decided"),
                 origin: if self.variant() == "x36pending" {
                     crate::plugins::Origin::Unsigned
                 } else {
@@ -2397,6 +2409,14 @@ impl crate::posts::PostsSite for Role {
             boxes.push(add("ext_box_side", "Ext <em>Side</em> Box", "side", "high"));
         }
         boxes.push(add("ext_box_normal", "Ext Normal Box", "normal", "default"));
+        if self.variant() == "e5boxesover" {
+            // Core's ids: kept, given another place and replaced in place.
+            boxes.push(add("postexcerpt", "Not This", "side", "core"));
+            boxes.push(add("ext_box_second", "Ext Second Box", "normal", "default"));
+            boxes.push(add("ext_box_first", "Ext First Box", "advanced", "high"));
+            boxes.push(add("commentstatusdiv", "Moved Box", "advanced", "high"));
+            boxes.push(add("ext_box_normal", "Ext New Box", "normal", "default"));
+        }
         if self.variant() == "e5boxesgone" {
             boxes.push(add("ext_box_gone", "Ext Gone Box", "side", "low"));
         }
@@ -2694,6 +2714,7 @@ impl crate::posts::PostsSite for Role {
         authors
     }
     fn list_posts(&self, query: &hyscribe_model::PostQuery) -> (Vec<hyscribe_model::Post>, u64) {
+        POST_QUERIES.with_borrow_mut(|queries| queries.push(query.clone()));
         if let Some(menus) = self.menus() {
             return menus.list_posts(query);
         }

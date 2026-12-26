@@ -15,6 +15,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Constants, Secret};
+use hyscribe_db::cache::Table;
 use hyscribe_db::{Accounts, Db, DbError, Open, Write, Writer};
 use hyscribe_ext::lists::{UNSERVED, UserList};
 use hyscribe_ext::sql::{
@@ -23,7 +24,7 @@ use hyscribe_ext::sql::{
 use hyscribe_ext::{
     Asset, AssetKind, Begun, Caps, DateCall, Found, Grants, Incoming, Kept, KeptCall, Message,
     NewPost, NotDone, ObjectKind, Outgoing, OwnTaxonomy, OwnType, Post, Removal, Report, Request,
-    SignedOn, Superglobals, TermCall, Termed, Unkept, Unmade, UploadAsk,
+    SavedPost, SignedOn, Superglobals, TermCall, Termed, Unkept, Unmade, UploadAsk,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -34,18 +35,20 @@ use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
 use hyscribe_write::comments::{
-    Commenter, NewComment, Refused, insert_comment, new_comment, set_comment_status,
+    Commenter, NewComment, insert_comment, new_comment, set_comment_status,
 };
 use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, peek_transient, peek_transient_in, sanitize_option,
-    set_site_transient, set_transient, update_metadata, update_option, update_user_option,
+    set_site_transient, set_transient, unexpired_transient_in, update_metadata, update_option,
+    update_user_option,
 };
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment,
     wp_insert_core_post_data, wp_insert_page_data, wp_insert_post_data, wp_insert_registered_post,
-    wp_remove_registered_post, wp_untrash_page, wp_update_post_data,
+    wp_remove_core_post, wp_remove_registered_post, wp_untrash_page, wp_update_core_post_data,
+    wp_update_post_data,
 };
 use hyscribe_write::roles::{
     add_role, add_role_from, editable_roles, remove_role, set_cap, sync_role,
@@ -169,6 +172,16 @@ enum Opened {
 impl Opened {
     fn closed(&self) -> bool {
         matches!(self, Opened::Closed)
+    }
+
+    /// Whether `table` is as it was before it: none is open, or it did not
+    /// write the table.
+    fn leaves(&self, table: Table) -> bool {
+        match self {
+            Opened::Closed => true,
+            Opened::Open(open, ..) => !open.wrote(table),
+            Opened::Lost => false,
+        }
     }
 
     /// Whether `slug`'s statements may run in it: one rolled back at its
@@ -392,6 +405,8 @@ pub(crate) fn user_can(
 #[derive(Clone)]
 pub(crate) struct Posting {
     pub(crate) user: u64,
+    /// `is_admin()` of the request.
+    pub(crate) is_admin: bool,
     pub(crate) home: String,
     pub(crate) admin: String,
     pub(crate) constants: Constants,
@@ -406,10 +421,12 @@ pub(crate) struct Posting {
 }
 
 impl Posting {
-    /// What `user` writes with on `site`, 0 for no user.
-    fn of(site: &Site, user: u64) -> Posting {
+    /// What `user` writes with on `site`, 0 for no user, in a request that
+    /// `is_admin()`.
+    fn of(site: &Site, user: u64, is_admin: bool) -> Posting {
         Posting {
             user,
+            is_admin,
             home: site.home.clone(),
             admin: format!("{}/hs-admin/", site.home),
             constants: site.constants,
@@ -432,6 +449,7 @@ impl Posting {
             home: self.home.as_bytes().to_vec(),
             upload_host: hyscribe_render::link::host(self.admin.as_bytes()),
             unfiltered_html: caps.can("unfiltered_html", &[]),
+            is_admin: self.is_admin,
             constants: self.constants,
             now: crate::now(),
         })
@@ -440,16 +458,15 @@ impl Posting {
 
 /// How an extension's `wp_mail()` leaves.
 enum Mailing {
-    /// In a request: through the site's transport, waiting for the relay as
-    /// PHP does, on the runtime.
+    /// In a request: queued for the site's transport, on the runtime.
     Now(Arc<Mailer>, Handle),
     /// In a cron event: kept in the event's outbox, which is sent once the
     /// event's callbacks have run.
     Later(Arc<Outbox>),
 }
 
-/// The most messages one cron event's callbacks may leave to send, within
-/// the relay's 60 a minute (ADR 0016).
+/// The most messages one cron event's callbacks may leave to send, or one
+/// request's extensions, within the relay's 60 a minute (ADR 0016).
 const OUTBOX_MESSAGES: usize = 50;
 
 /// The most bytes of subjects, bodies, recipients and headers one cron
@@ -498,21 +515,38 @@ impl Outbox {
     }
 }
 
-/// The `name` and `type` of the entry of `$_FILES` whose `tmp_name` is
-/// `tmp_name`, one of a field of a single file.
+/// The keys to the text `wanted` within `value`, an array of any depth.
+fn keys_to(value: &Value, wanted: &[u8]) -> Option<Vec<Key>> {
+    let Value::Array(entries) = value else {
+        return (value.to_php_string() == wanted).then(Vec::new);
+    };
+    entries.iter().find_map(|(key, value)| {
+        let mut keys = keys_to(value, wanted)?;
+        keys.insert(0, key.clone());
+        Some(keys)
+    })
+}
+
+/// The `name` and `type` of the file of `$_FILES` whose `tmp_name` is
+/// `tmp_name`, at the same keys as it: of `photos[]`, PHP keeps an array of
+/// each.
 fn sent_entry(files: &Value, tmp_name: &str) -> Option<(Vec<u8>, Vec<u8>)> {
-    let field =
-        |entry: &[(Key, Value)], name: &str| lookup(entry, name).map(|value| value.to_php_string());
     let fields = files.as_array()?;
     fields.iter().find_map(|(_, entry)| {
         let entry = entry.as_array()?;
-        let named = field(entry, "tmp_name")?;
-        (named == tmp_name.as_bytes()).then(|| {
-            (
-                field(entry, "name").unwrap_or_default(),
-                field(entry, "type").unwrap_or_default(),
-            )
-        })
+        let part = |name: &str| lookup(entry, name);
+        let keys = keys_to(part("tmp_name")?, tmp_name.as_bytes())?;
+        let at = |name: &str| {
+            let found = keys.iter().try_fold(part(name)?, |value, key| {
+                let entries = value.as_array()?;
+                entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+            });
+            found.map(Value::to_php_string)
+        };
+        Some((
+            at("name").unwrap_or_default(),
+            at("type").unwrap_or_default(),
+        ))
     })
 }
 
@@ -530,6 +564,8 @@ pub(crate) struct Held(
     /// The files of the request they asked to keep, and their bytes.
     std::sync::atomic::AtomicU32,
     std::sync::atomic::AtomicU64,
+    /// The messages they mailed.
+    std::sync::atomic::AtomicUsize,
 );
 
 /// The most post writes (inserts, updates, trashes, deletes and term writes)
@@ -555,6 +591,12 @@ const NOT_UPLOADED: &str = "Specified file failed upload test.";
 pub(crate) type Uploads = Vec<(String, Bytes)>;
 
 impl Held {
+    /// Takes the file `tmp_name` out of the request: one kept is moved, as
+    /// `move_uploaded_file()` moves it, and no later call finds it.
+    fn moved(&self, tmp_name: &str) {
+        lock(&self.0).1.retain(|(name, _)| name != tmp_name);
+    }
+
     /// The request's superglobals and files, once it is read.
     pub(crate) fn set(&self, (superglobals, uploads): (Superglobals, Uploads)) {
         *lock(&self.0) = (Arc::new(superglobals), uploads);
@@ -955,6 +997,23 @@ fn given(postarr: &Value, args: &mut PostArgs) {
     }
 }
 
+/// The terms `other` gives a post. `tax_input` replaces the default category
+/// the save gives, an empty list too, as PHP's `wp_set_post_terms()` does.
+fn assigned(other: &SavedPost, args: &mut PostArgs) {
+    if let Some(ids) = &other.category {
+        let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
+        let ids = ids.join(",").into_bytes();
+        args.tax_input.push((Taxonomy::Category, ids));
+    }
+    if let Some(tags) = &other.tags {
+        args.tax_input.push((Taxonomy::PostTag, tags.clone()));
+    }
+    let terms = other.terms.iter();
+    args.registered_terms = terms
+        .map(|(own, given)| (registered(own), given.clone()))
+        .collect();
+}
+
 /// A taxonomy of the extension's as the term writes take it.
 fn registered(own: &OwnTaxonomy) -> Registered {
     Registered {
@@ -1029,15 +1088,6 @@ fn comment_of(data: &Value) -> NewComment {
         parent: number("comment_parent").cast_unsigned(),
         user_id: number("user_id").cast_unsigned(),
     }
-}
-
-/// The code of the `WP_Error` `wp_allow_comment()` answers.
-fn refusal_code(refused: Refused) -> String {
-    match refused {
-        Refused::Duplicate => "comment_duplicate",
-        Refused::Flood => "comment_flood",
-    }
-    .into()
 }
 
 /// Runs `call`, a term write of the extension's own taxonomy.
@@ -1280,13 +1330,35 @@ fn wp_mail_args(message: &Message) -> Option<Mail> {
 }
 
 impl Live {
-    /// An action reads its own writes, even when it fires on a request's thread.
+    /// On a page view's read session, which keeps what the request read; in
+    /// a transaction or an action, which reads its own writes, on that.
     fn read<T: Send + 'static, E: std::fmt::Debug + 'static>(
         &self,
         work: ReadWork<T, E>,
     ) -> Result<T, String> {
-        if let Through::Own(None, db, _, handle) = &self.0
-            && !hyscribe_write::actions::firing()
+        let outside = lock(&self.9).closed();
+        self.read_in(outside, work)
+    }
+
+    /// [`Self::read`] of `table` alone: an open transaction that did not
+    /// write it leaves the answer with what the request read, as PHP's
+    /// object cache does.
+    fn read_of<T: Send + 'static, E: std::fmt::Debug + 'static>(
+        &self,
+        table: Table,
+        work: ReadWork<T, E>,
+    ) -> Result<T, String> {
+        let outside = lock(&self.9).leaves(table);
+        self.read_in(outside, work)
+    }
+
+    fn read_in<T: Send + 'static, E: std::fmt::Debug + 'static>(
+        &self,
+        outside: bool,
+        work: ReadWork<T, E>,
+    ) -> Result<T, String> {
+        if let Some((db, _, handle)) = self.read_session()
+            && outside
         {
             return tokio::task::block_in_place(|| handle.block_on(work(Read::Shadow(db))))
                 .map_err(failed);
@@ -1326,6 +1398,8 @@ impl Live {
         };
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
+            // An extension must not keep what it made of a page cut short.
+            Through::Own(..) if self.2.page_expired() => Err(DbError::out_of_time().to_string()),
             Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let held = lock(&self.9).take();
@@ -1523,10 +1597,9 @@ impl hyscribe_ext::Site for Live {
             return Ok(Some(previewed));
         }
         let name = name.to_string();
-        self.read(Box::new(move |mut read| {
-            Box::pin(async move { read.get_option(&name).await })
-        }))
-        .map(found)
+        let asked: ReadWork<_, _> =
+            Box::new(move |mut read| Box::pin(async move { read.get_option(&name).await }));
+        self.read_of(Table::Options, asked).map(found)
     }
 
     fn update_option(&self, name: &str, value: Value, on: Option<bool>) -> Result<bool, String> {
@@ -1557,9 +1630,22 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn get_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String> {
+        if let Some((db, _, handle)) = self.read_session()
+            && lock(&self.9).leaves(Table::Options)
+        {
+            let read = unexpired_transient_in(db, name, site);
+            let read = tokio::task::block_in_place(|| handle.block_on(read)).map_err(failed)?;
+            // One past its timeout is left to the writer below, which deletes it.
+            if let Some(value) = read {
+                return Ok(found(value));
+            }
+            if matches!(self.0, Through::Own(None, ..)) {
+                return Ok(None);
+            }
+        }
         let name = name.to_string();
-        self.read(Box::new(move |mut read| {
-            Box::pin(async move { read.transient(&name, site).await })
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { Read::Action(write).transient(&name, site).await })
         }))
         .map(found)
     }
@@ -1704,9 +1790,10 @@ impl hyscribe_ext::Site for Live {
 
     fn get_meta(&self, kind: ObjectKind, id: u64, key: &str) -> Result<Vec<Value>, String> {
         let key = key.to_string();
-        self.read(Box::new(move |mut read| {
+        let asked: ReadWork<_, _> = Box::new(move |mut read| {
             Box::pin(async move { read.get_metadata(meta(kind), id, &key).await })
-        }))
+        });
+        self.read_of(meta(kind).table(), asked)
     }
 
     fn add_meta(
@@ -1800,7 +1887,6 @@ impl hyscribe_ext::Site for Live {
         if args.is_empty() {
             return Ok(Found::default());
         }
-        let deadline = std::time::Instant::now() + time;
         let asker = query::Asker {
             admin: self.2.admin(),
             user: self.4.user(),
@@ -1815,6 +1901,8 @@ impl hyscribe_ext::Site for Live {
                 let sticky = read.get_option("sticky_posts").await?;
                 let tree = read.get_option("category_children").await?;
                 let week = read.get_option("start_of_week").await?.to_int();
+                // The site's own reads before are the host's time.
+                let deadline = std::time::Instant::now() + time;
                 let per_page = per_page.to_php_string();
                 let registered = |name: &str| match name {
                     "category" => Some(true),
@@ -1849,16 +1937,10 @@ impl hyscribe_ext::Site for Live {
         if id == 0 {
             return Err(UNSERVED.into());
         }
-        let query = PostQuery {
-            include: Some(vec![id]),
-            statuses_out: Some(Vec::new()),
-            limit: 1,
-            ..PostQuery::default()
-        };
-        self.read(Box::new(move |mut read| {
-            Box::pin(async move { read.posts(&query).await })
-        }))
-        .map(|posts| posts.into_iter().next().map(record))
+        let asked: ReadWork<_, _> =
+            Box::new(move |mut read| Box::pin(async move { read.post(id).await }));
+        self.read_of(Table::Posts, asked)
+            .map(|post| post.map(record))
     }
 
     /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a
@@ -1923,18 +2005,23 @@ impl hyscribe_ext::Site for Live {
         .flatten()
     }
 
-    /// `wp_mail()` through the site's transport, waiting for the relay as
-    /// PHP does. A cron event keeps its mail to send when its callbacks end,
-    /// as an action sends its mail once it commits, and answers it sent; the
-    /// other actions' mail is not served.
+    /// `wp_mail()` through the site's transport, which answers true once the
+    /// message is queued: neither the relay nor its limit keeps the visitor
+    /// waiting, and a message past what a request sends or the queue holds
+    /// is PHP's false. A cron event keeps its mail to send when its callbacks
+    /// end, and answers it sent; the other actions' mail is not served.
     fn mail(&self, message: &Message) -> Result<bool, String> {
         let (Some(mailing), Some(mail)) = (&self.5, wp_mail_args(message)) else {
             return Err(UNSERVED.into());
         };
         match mailing {
             Mailing::Now(mailer, handle) => {
-                let sent = mailer.wp_mail(mail, "extension", true);
-                Ok(tokio::task::block_in_place(|| handle.block_on(sent)))
+                let mailed = &self.7.6;
+                if mailed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= OUTBOX_MESSAGES {
+                    return Ok(false);
+                }
+                let queued = mailer.wp_mail(mail, "extension", false);
+                Ok(tokio::task::block_in_place(|| handle.block_on(queued)))
             }
             Mailing::Later(outbox) => outbox.keep(mail).map(|()| true),
         }
@@ -2179,15 +2266,12 @@ impl hyscribe_ext::Site for Live {
     fn list_users(&self, list: &UserList) -> Result<Option<Value>, String> {
         let reader = self.4.rest_reader();
         let (_, lists_users) = reader.unwrap_or_else(|| self.4.logged_in());
-        let Some(site) = self.2.site().filter(|_| lists_users) else {
+        if !lists_users || self.2.site().is_none() {
             return Ok(None);
-        };
-        let users = tokio::task::block_in_place(|| {
-            let reads = crate::reads::Reads::new(&site, Handle::current());
-            let users = reads::listed((&site, &reads), list);
-            reads.finish().map(|()| users)
-        });
-        users.map(Some).map_err(failed)
+        }
+        let list = list.clone();
+        self.read(Box::new(move |read| Box::pin(reads::listed(read, list))))
+            .map(Some)
     }
 
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String> {
@@ -2219,16 +2303,7 @@ impl hyscribe_ext::Site for Live {
             NewPost::Other(other) => {
                 publish = other.publish;
                 args.post_type.clone_from(&other.post_type);
-                // `tax_input` replaces the default category the save gives, an
-                // empty list too, as PHP's `wp_set_post_terms()` does.
-                if let Some(ids) = &other.category {
-                    let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
-                    let ids = ids.join(",").into_bytes();
-                    args.tax_input.push((Taxonomy::Category, ids));
-                }
-                if let Some(tags) = &other.tags {
-                    args.tax_input.push((Taxonomy::PostTag, tags.clone()));
-                }
+                assigned(other, &mut args);
                 other.registered.as_ref().map(own_type).transpose()?
             }
         };
@@ -2256,17 +2331,27 @@ impl hyscribe_ext::Site for Live {
     }
 
     /// Served where `insert_post` is; the save's actions are the write's own.
-    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
+    fn update_post(&self, postarr: &Value, post: &SavedPost) -> Result<u64, String> {
         let posting = self.posting()?;
-        let post_type = own_type(own)?;
+        let post_type = post.registered.as_ref().map(own_type).transpose()?;
+        let saved = post.clone();
         let id = lookup(postarr.as_array().unwrap_or_default(), "ID").map_or(0, Value::to_int);
         let (meta, changes) = (meta_input(postarr), postarr.clone());
         let (ctx, mut prepared) = self.ask(Box::new(move |write| {
             Box::pin(async move {
-                let ctx = posting.context(write, false).await?;
-                let change = |args: &mut PostArgs| given(&changes, args);
+                let ctx = posting.context(write, saved.publish).await?;
+                let change = |args: &mut PostArgs| {
+                    given(&changes, args);
+                    assigned(&saved, args);
+                };
                 let id = id.cast_unsigned();
-                let prepared = wp_update_post_data(write, &ctx, id, &change, &post_type).await?;
+                let prepared = match &post_type {
+                    Some(own) => wp_update_post_data(write, &ctx, id, &change, own).await?,
+                    None => {
+                        let post = (id, saved.post_type.as_str());
+                        wp_update_core_post_data(write, &ctx, post, &change).await?
+                    }
+                };
                 Ok::<_, hyscribe_write::Error>((ctx, prepared))
             })
         }))?;
@@ -2281,9 +2366,15 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String> {
+    fn remove_post(
+        &self,
+        id: u64,
+        (name, registered): (&str, Option<&OwnType>),
+        removal: Removal,
+    ) -> Result<bool, String> {
         let posting = self.posting()?;
-        let post_type = own_type(own)?;
+        let post_type = registered.map(own_type).transpose()?;
+        let name = name.to_string();
         let removal = match removal {
             Removal::Trash => Removed::Trash,
             Removal::Untrash => Removed::Untrash,
@@ -2292,7 +2383,10 @@ impl hyscribe_ext::Site for Live {
         self.ask(Box::new(move |write| {
             Box::pin(async move {
                 let ctx = posting.context(write, false).await?;
-                wp_remove_registered_post(write, &ctx, id, removal, &post_type).await
+                match &post_type {
+                    Some(own) => wp_remove_registered_post(write, &ctx, id, removal, own).await,
+                    None => wp_remove_core_post(write, &ctx, (id, &name), removal).await,
+                }
             })
         }))
     }
@@ -2476,11 +2570,11 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    /// Served in an action, as the post writes are, as the user acting: a
-    /// moderator's comment is approved, a new comment is checked as PHP
-    /// checks the current user's.
+    /// Served where the post writes are, as the user acting: a moderator's
+    /// comment is approved, a new comment is checked as PHP checks the
+    /// current user's.
     fn insert_comment(&self, data: &Value, new: bool) -> Result<Result<u64, String>, String> {
-        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let posting = self.posting()?;
         let comment = comment_of(data);
         self.ask(Box::new(move |write| {
             Box::pin(async move {
@@ -2499,7 +2593,7 @@ impl hyscribe_ext::Site for Live {
                     unfiltered_html: caps.can("unfiltered_html", &[]),
                 };
                 let saved = new_comment(write, context, comment, commenter).await?;
-                Ok(saved.map_err(refusal_code))
+                Ok(saved.map_err(|refused| refused.code().into()))
             })
         }))
     }
@@ -2813,8 +2907,9 @@ impl hyscribe_ext::Site for Live {
                 .map(|size| Kept { size, ..none() }),
             KeptCall::Take(folder, name, tmp_name) => {
                 let arrived = self.uploaded(tmp_name).ok_or("no such file arrived")?;
-                let size = uploads.kept_new((folder, name), &arrived);
-                size.map_err(shown).map(|size| Kept { size, ..none() })
+                let size = uploads.kept_new((folder, name), &arrived).map_err(shown)?;
+                self.7.moved(tmp_name);
+                Ok(Kept { size, ..none() })
             }
             KeptCall::Remove(folder, name) => uploads
                 .kept_remove((folder, name))
@@ -2838,7 +2933,14 @@ impl hyscribe_ext::Site for Live {
         let handled =
             kept.uploads
                 .handle_in(&kept.site, kept.sent, (&time, kept.who), (false, folder));
+        if handled.is_ok() {
+            self.7.moved(&ask.tmp_name);
+        }
         handled.map_or_else(refusal, |handled| Ok(Ok(stored(handled))))
+    }
+
+    fn handled_contents(&self, offset: u64, limit: usize) -> Option<Vec<u8>> {
+        crate::uploads::handled::contents(offset, limit)
     }
 
     /// A public file of an extension's own folders, written as the host
@@ -2934,12 +3036,14 @@ impl hyscribe_ext::Site for Live {
             Ok(prepared) => prepared,
             Err(refused) => return refusal(refused),
         };
+        self.7.moved(&ask.tmp_name);
         let ctx = Context {
             user,
             can_publish: false,
             home: kept.site.home.as_bytes().to_vec(),
             upload_host: hyscribe_render::link::host(kept.site.raw_option("siteurl")),
             unfiltered_html: kept.who.unfiltered_html,
+            is_admin: self.2.admin(),
             constants: kept.site.constants,
             now: crate::now(),
         };
@@ -3127,12 +3231,12 @@ impl Live {
         let written = self.7.2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if written >= MAX_POST_WRITES {
             return Err(format!(
-                "a request writes at most {MAX_POST_WRITES} posts and terms"
+                "a request writes at most {MAX_POST_WRITES} posts, terms and comments"
             ));
         }
         // What a page view wrote is not a page to keep.
         self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(Posting::of(&site, self.current()))
+        Ok(Posting::of(&site, self.current(), self.2.admin()))
     }
 
     /// The uploads folder of an action's extensions: `failed` elsewhere,
@@ -3282,7 +3386,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let live = Live(
             Through::Own(
                 site.writer.clone(),
-                site.db.clone(),
+                site.db.for_request(),
                 site.accounts.clone(),
                 Handle::current(),
             ),
@@ -3406,7 +3510,7 @@ async fn upgrading(
     upgrade: &hyscribe_ext::Upgrade,
 ) -> Result<(), String> {
     let mut write = writer.begin().await.map_err(failed)?;
-    let posting = Posting::of(site, 0);
+    let posting = Posting::of(site, 0, false);
     let made = Acted::new(
         &mut write,
         |live| {
@@ -3454,6 +3558,8 @@ pub async fn uninstall(
     let home = String::from_utf8_lossy(&home.unwrap_or_default()).into_owned();
     let posting = Posting {
         user: 0,
+        // PHP deletes a plugin from its Plugins screen.
+        is_admin: true,
         admin: format!("{home}/hs-admin/"),
         home,
         constants,
@@ -3519,6 +3625,7 @@ pub async fn cron_extensions(
     let home = String::from_utf8_lossy(&home).into_owned();
     let posting = Posting {
         user: 0,
+        is_admin: false,
         admin: format!("{home}/hs-admin/"),
         home,
         constants,
@@ -3566,6 +3673,11 @@ impl Cron {
     }
 }
 
+/// `init`, which `wp-cron.php` fires as it loads WordPress, before any event.
+fn init(request: &Request) {
+    request.action("init", &[]);
+}
+
 impl cron::Extensions for Cron {
     fn answers(&self, hook: &str) -> bool {
         self.hooks.answers(hook)
@@ -3584,13 +3696,11 @@ impl cron::Extensions for Cron {
                 return cron::Registrations::default();
             };
             // The types are those registered on `init`.
-            let init: Run = Box::new(|request| {
-                if request.attached("init") {
-                    request.action("init", &[]);
-                }
+            let run: Run = Box::new(|request| {
+                init(request);
                 None
             });
-            acted.run(write, init).await;
+            acted.run(write, run).await;
             log(&acted.reports(), &mut std::io::stderr());
             cron::Registrations {
                 args: Dispatch::post_types(&*acted.request),
@@ -3625,12 +3735,8 @@ impl cron::Extensions for Cron {
             let outbox = self.mailer.as_ref().map(|_| Arc::new(Outbox::default()));
             if let Ok(mut acted) = self.acted(write, outbox.clone()).await {
                 let hook = hook.to_string();
-                // `wp-cron.php` loads WordPress, which fires `init`, before it runs
-                // an event; each event has an instance of its extensions.
                 let run: Run = Box::new(move |request| {
-                    if request.attached("init") {
-                        request.action("init", &[]);
-                    }
+                    init(request);
                     request.action(&hook, &args);
                     None
                 });

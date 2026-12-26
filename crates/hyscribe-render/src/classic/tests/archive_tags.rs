@@ -604,3 +604,24 @@ fn the_author_comment_and_privacy_tags_answer_as_php_does() {
         Some(String::new())
     );
 }
+
+/// `single_post_title()` of the front page's latest posts is null: only a
+/// page for posts has a title, whatever the site answers for no ID.
+#[test]
+fn the_latest_posts_have_no_title_of_their_own() {
+    let titled = |id| Post {
+        title: format!("Post {id}").into(),
+        ..post(id, "page")
+    };
+    let mut fixture = site();
+    fixture.posts = vec![titled(0), titled(7)];
+    let home = |queried_object_id| Request {
+        home: true,
+        queried_object_id,
+        ..Request::default()
+    };
+    let quiet = [text(""), Value::Bool(false)];
+    let title = |id| got(&fixture, &home(id), "single_post_title", &quiet);
+    assert_eq!(title(0), None);
+    assert_eq!(title(7), Some("Post 7".into()));
+}

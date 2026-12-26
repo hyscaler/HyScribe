@@ -112,7 +112,8 @@ add_action(
 		$plain  = get_option( 'hyscribe_plain', false );
 		$nested = get_theme_mod( 'hyscribe_nested', false );
 		printf(
-			"<!--hs-probe text=%s plain=%s nested=%s-->\n",
+			"<!--hs-probe preview=%s text=%s plain=%s nested=%s-->\n",
+			is_customize_preview() ? 'yes' : 'no',
 			false === $text ? '-' : $text,
 			false === $plain ? '-' : $plain,
 			false === $nested ? '-' : wp_json_encode( $nested )

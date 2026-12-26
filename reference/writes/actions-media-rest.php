@@ -125,6 +125,17 @@ $media_kept = function ( callable $keep ) use ( $media_used ) {
 	};
 };
 
+// The attachment as the header or background image, the theme's only mod,
+// with the Site Logo of another file and `$logo` for a theme with a custom logo.
+$media_last_mod = function ( $name, $id, $logo ) {
+	remove_theme_mods();
+	update_option( 'site_logo', 9302 );
+	set_theme_mod( $name, wp_get_attachment_url( $id ) );
+	if ( $logo ) {
+		add_theme_support( 'custom-logo' );
+	}
+};
+
 $media_delete_forced = function ( $id ) use ( $media_send ) {
 	$media_send( 'DELETE', "/wp/v2/media/$id", array(), array( 'force' => 'true' ) );
 };
@@ -380,6 +391,20 @@ return array(
 				set_theme_mod( 'background_color', 'ffffff' );
 			}
 		),
+		'action' => $media_delete_forced,
+	),
+	// The last mod of a theme with a custom logo takes the Site Logo along,
+	// even one of another file; without the support it stays.
+	'rest-media-delete-header-last'       => array(
+		'setup'  => $media_kept( fn( $id ) => $media_last_mod( 'header_image', $id, true ) ),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-background-last'   => array(
+		'setup'  => $media_kept( fn( $id ) => $media_last_mod( 'background_image', $id, true ) ),
+		'action' => $media_delete_forced,
+	),
+	'rest-media-delete-header-last-plain' => array(
+		'setup'  => $media_kept( fn( $id ) => $media_last_mod( 'header_image', $id, false ) ),
 		'action' => $media_delete_forced,
 	),
 	'rest-media-delete-edit-root'         => array(

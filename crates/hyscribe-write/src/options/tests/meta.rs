@@ -221,7 +221,29 @@ async fn meta_functions_return_each_database_error() {
         delete_metadata(write, Meta::Post, 0, "oracle_new", &text("o"), true).await?;
         delete_metadata(write, Meta::Post, 0, "oracle_new", &none, true).await?;
         delete_metadata(write, Meta::Post, 1, "oracle_new", &none, false).await?;
+        let row = write.add_meta(Meta::Post, 1, "oracle_mid", None).await?;
+        update_metadata_by_mid(write, Meta::Post, (row, 1), "oracle_mid", none).await?;
+        delete_metadata_by_mid(write, Meta::Post, row).await?;
         Ok(())
+    })
+    .await;
+}
+
+/// A row changed by its own ID takes its key and value as given, slashes and
+/// all, and one that is not there is not deleted.
+#[tokio::test]
+async fn a_row_changes_by_its_own_id() {
+    rolled_back(async |write| {
+        let (meta, key) = (Meta::Post, "oracle_mid");
+        let row = write.add_meta(meta, 1, key, Some(b"x")).await.unwrap();
+        let value = text("a\\'b");
+        update_metadata_by_mid(write, meta, (row, 1), key, value.clone())
+            .await
+            .unwrap();
+        assert_eq!(get_metadata(write, meta, 1, key).await.unwrap(), [value]);
+        assert!(delete_metadata_by_mid(write, meta, row).await.unwrap());
+        assert!(!delete_metadata_by_mid(write, meta, row).await.unwrap());
+        assert!(get_metadata(write, meta, 1, key).await.unwrap().is_empty());
     })
     .await;
 }

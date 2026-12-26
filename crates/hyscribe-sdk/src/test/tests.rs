@@ -2569,15 +2569,18 @@ fn files_of_the_request_are_kept_by_the_host() {
             .uploads
             .insert("hyscribe-upload-1".into(), b"notes".to_vec());
     });
+    host.state(|state| state.uploads.insert("up-2".into(), b"more".to_vec()));
     let kept = uploads::handle_upload("hyscribe-upload-1", "logs").unwrap();
     let json =
         r#"{"file":"logs/hyscribe-upload-1","url":"/logs/hyscribe-upload-1","type":"text\/plain"}"#;
     assert_eq!(kept, Ok(json.to_string()));
-    assert_eq!(
-        uploads::media_handle_upload("hyscribe-upload-1", 4),
-        Ok(Ok(2))
-    );
+    assert_eq!(uploads::media_handle_upload("up-2", 4), Ok(Ok(2)));
     let gone = "Specified file failed upload test.".to_string();
+    // A file kept is moved.
+    assert_eq!(
+        uploads::handle_upload("up-2", "logs"),
+        Ok(Err(gone.clone()))
+    );
     assert_eq!(
         uploads::handle_upload("/etc/passwd", ""),
         Ok(Err(gone.clone()))
@@ -2594,7 +2597,8 @@ fn files_of_the_request_are_kept_by_the_host() {
     let calls = host.state(|state| state.placed.clone());
     let expected = [
         "handle hyscribe-upload-1 logs",
-        "media hyscribe-upload-1 4",
+        "media up-2 4",
+        "handle up-2 logs",
         "handle /etc/passwd ",
         "media /etc/passwd 0",
         "sideload logs a.css 3",
@@ -2618,6 +2622,12 @@ fn files_of_the_request_are_kept_by_the_host() {
         uploads::delete_file("logs/a.css"),
         Err(failed("uploads.delete-file"))
     );
+    host.state(|state| state.handled = b"notes".to_vec());
+    assert_eq!(uploads::read_handled(1, 2), Ok(b"ot".to_vec()));
+    assert_eq!(uploads::read_handled(9, 2), Ok(Vec::new()));
+    host.state(|state| state.fails.insert("uploads.read-handled"));
+    let refused = uploads::read_handled(0, 1);
+    assert_eq!(refused, Err(failed("uploads.read-handled")));
     host.state(|state| state.fails.insert("uploads.sideload"));
     let refused = uploads::sideload("logs", "a.css", b"a");
     assert_eq!(refused, Err(failed("uploads.sideload")));
@@ -2746,6 +2756,12 @@ fn widgets_and_page_templates_are_added_in_init() {
     assert_eq!(footer, Ok(b"<f>".to_vec()));
     let none = plugin_templates::theme_part(ThemePartKind::Footer, None);
     assert_eq!(none, Ok(Vec::new()));
+    host.state(|state| {
+        let printed = &mut state.printed;
+        printed.insert("theme-part[sidebar-shop]".into(), b"<s>".to_vec());
+    });
+    let sidebar = plugin_templates::get_sidebar(Some("shop"));
+    assert_eq!(sidebar, Ok(b"<s>".to_vec()));
     assert_eq!(
         format!("{:?}", ThemePartKind::Header),
         "ThemePartKind::Header"

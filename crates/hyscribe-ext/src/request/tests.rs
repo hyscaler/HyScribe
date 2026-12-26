@@ -734,6 +734,14 @@ fn live_meta_boxes_and_help_tabs_keep_their_limits() -> Result<(), Fault> {
     let full = Err("an extension adds at most 16 meta boxes".to_string());
     assert_eq!(request.0.add_box_events(0, events), full);
     assert!(lock(&request.0.box_events).is_empty());
+    // Exactly the most is allowed, and each extension counts its own.
+    let events = (0..MAX_META_BOXES).map(event).collect();
+    assert_eq!(request.0.add_box_events(0, events), Ok(()));
+    let events = (MAX_META_BOXES..2 * MAX_META_BOXES).map(event).collect();
+    assert_eq!(request.0.add_box_events(1, events), Ok(()));
+    assert_eq!(lock(&request.0.box_events).len(), 2 * MAX_META_BOXES);
+    assert_eq!(request.0.add_box_events(0, vec![event(99)]), full);
+    lock(&request.0.box_events).clear();
 
     lock(&request.0.help).page = Some(0);
     let tab = |n: usize| HelpTab {

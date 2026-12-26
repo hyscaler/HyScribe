@@ -49,8 +49,8 @@ exclude_re = [
     "hyscribe-admin/src/admin_bar\\.rs:.*replace BarSite::extension_nodes -> Vec<ExtNode> with vec!\\[\\]",
     # admin PageSite: a site without extensions has no styles of the editor alone, an empty list.
     "hyscribe-admin/src/page\\.rs:.*replace PageSite::canvas_assets -> Vec<String> with vec!\\[\\]",
-    # model Dispatch: a dispatcher whose extensions add no shortcode lists none.
-    "hyscribe-model/src/hooks\\.rs:.*replace Dispatch::shortcode_tags -> Vec<String> with vec!\\[\\]",
+    # model Dispatch: a dispatcher whose extensions add no shortcode, block, taxonomy or widget form lists none.
+    "hyscribe-model/src/hooks\\.rs:.*replace Dispatch::(shortcode_tags|block_names|taxonomies|widget_forms) -> Vec<.*> with vec!\\[\\]",
     # theme-json Memo: a copy starts empty, which is what Default gives.
     "hyscribe-theme-json/src/lib\\.rs:.*replace <impl Clone for Memo>::clone -> Memo with Default::default",
     # hyscribe-storage minio: the test harness that finds the MinIO and Azurite containers; only tests call it.
@@ -65,6 +65,10 @@ exclude_re = [
     "hyscribe-http/src/uploads/serve\\.rs:\\d+:41: replace > with >= in <impl hyper::body::Body for Streamed>::poll_frame",
     # render rewrite rules: an extension's post type archive rules are already in the top rules, where the extend of the bottom rules keeps the earlier ones.
     "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace match guard top with true in rules",
+    # render number_format_i18n: Rust reads no number without a digit or, with one, of other characters than those checked for.
+    "hyscribe-render/src/classic/text\\.rs:\\d+:\\d+: replace && with \\|\\| in numeric",
+    # render number_format_i18n: zero, the one value `<=` adds, fails the second half of the condition.
+    "hyscribe-render/src/classic/text\\.rs:\\d+:\\d+: replace < with <= in round_half_up",
     # render rewrite rules: the page and permalink endpoint masks name different bits, so `|` and `^` join them alike.
     "hyscribe-render/src/rewrite_rules\\.rs:\\d+:\\d+: replace \\| with \\^ in Rewrite<'_>::generate",
     # hyscribe-image run: the time an edit has is compared with a clock, which no input makes equal to the nanosecond.
@@ -74,6 +78,13 @@ exclude_re = [
     "hyscribe-http/src/uploads/store\\.rs:.*replace & with [|^] in Local::open",
     # hyscribe-ext items: the field check is a build-time check, its body only names fields.
     "hyscribe-ext/src/items\\.rs:.*replace every_field",
+    # hyscribe-ext asset_file Reader::number: what follows a whole number in a file that reads is a separator or a closing symbol, never a letter, digit, dot or underscore, so a file with one fails to read either way.
+    "hyscribe-ext/src/asset_file\\.rs:.*replace \\|\\| with && in Reader<'_>::number",
     # hyscribe-admin PageSite::extension_editor_styles: the default of no styles is what an empty answer is.
     "hyscribe-admin/src/page\\.rs:.*replace PageSite::extension_editor_styles -> Vec<\\(Vec<u8>, String\\)> with vec!\\[\\]",
+    # hyscribe-http Acting::added_image_sizes: the default of no sizes is what an empty answer is.
+    "hyscribe-http/src/admin/saves\\.rs:.*replace Acting::added_image_sizes -> Vec<.*> with vec!\\[\\]",
+    # hyscribe-http Publishing: a menu's or item's setting is never numbered 0 (`menus::find` leaves it out), so < and <= agree, as > and >= do.
+    "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace < with <= in Update::saved",
+    "hyscribe-http/src/admin/saves/customize/menus\\.rs:.*replace > with >= in Publishing<'a>::(menu|item)",
 ]

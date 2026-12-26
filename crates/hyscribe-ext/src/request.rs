@@ -31,7 +31,9 @@ use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
 use crate::told::{answered, told};
-use crate::value::{Crossing, Lowered, lift, lower_all};
+use crate::value::{
+    Crossing, Lowered, TOO_LARGE, Uncrossed, lift, lower_all, restored, stored_all,
+};
 use crate::{
     AdminPage, BarNode, DashboardWidget, Extension, Extensions, Fault, Grants, HelpTab, Hook, Host,
     MetaBox, Route, Setting, Site, Taxonomy, TemplateFile,
@@ -276,6 +278,8 @@ pub(crate) struct Shared {
     nonce_passed: AtomicBool,
     /// The bytes the extensions wrote to their kept files in this request.
     written: Mutex<u64>,
+    /// The bytes read of files being uploaded.
+    handled: Mutex<u64>,
     /// The account the request created and the place of the extension that
     /// did, which alone may start its session.
     account: Mutex<Option<(usize, u64)>>,
@@ -303,6 +307,10 @@ pub(crate) type SettingsError = (String, String, String, String);
 
 /// The most bytes one request may write to the files its extensions keep.
 const MAX_WRITTEN: u64 = 16 << 20;
+
+/// The most bytes the extensions of one request may read of the files being
+/// uploaded.
+pub(crate) const MAX_HANDLED: u64 = 64 << 20;
 
 /// The most entries of `$wp_settings_errors` one extension adds in a
 /// request, and the bytes of a message.
@@ -419,6 +427,7 @@ impl Request {
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
             written: Mutex::default(),
+            handled: Mutex::default(),
             account: Mutex::default(),
             tries: AtomicU32::new(0),
             background: AtomicBool::new(false),
@@ -1214,6 +1223,12 @@ impl hyscribe_model::hooks::Dispatch for Request {
         own.map(|own| (own.name, own.args)).collect()
     }
 
+    fn theme_supports(&self, feature: &str) -> bool {
+        let feature = vec![Value::String(feature.into())];
+        let call = crate::ContextCall::Conditional("current_theme_supports".into(), feature);
+        self.0.site.context(&call, &|_| false) == Ok(Value::Bool(true))
+    }
+
     fn counted(&self, hook: &str, args: &[Value]) {
         self.0.count_action(hook, args);
     }
@@ -1440,12 +1455,23 @@ impl Shared {
             };
             let accepted = told.len().min(registered.accepted_args as usize);
             let given = told.get(..accepted).unwrap_or_default();
+            // A byte that is not UTF-8 is no way around a check.
+            let sensitive = grants.is_sensitive(hook);
+            let clean = sensitive.then(|| stored_all(given)).flatten();
+            let before = given.first();
+            let given = clean.as_deref().unwrap_or(given);
             let call = (ext, registered.callback);
             let target = Registered::Hook(registered);
             let answer = if author_field_filter(hook) {
                 self.call_nested(call, hook, given, target)
             } else {
                 self.call(ext, registered.callback, hook, given, target)
+            };
+            let answer = match (answer, before, clean.as_deref()) {
+                (Some(answer), Some(before), Some([handed, ..])) => {
+                    Some(restored(before, handed, answer))
+                }
+                (answer, ..) => answer,
             };
             let replaces = match fired {
                 Fired::Filter if hook == MAP_META_CAP => core_caps(answer.as_ref()),
@@ -1804,13 +1830,12 @@ impl Shared {
     /// Counts `bytes` against the most the request may write to kept files:
     /// false, and nothing counted, past it.
     pub(crate) fn charge(&self, bytes: u64) -> bool {
-        let mut written = lock(&self.written);
-        let total = written.saturating_add(bytes);
-        let within = total <= MAX_WRITTEN;
-        if within {
-            *written = total;
-        }
-        within
+        counted(&self.written, bytes, MAX_WRITTEN)
+    }
+
+    /// [`Shared::charge`] of bytes read of files being uploaded.
+    pub(crate) fn charge_handled(&self, bytes: u64) -> bool {
+        counted(&self.handled, bytes, MAX_HANDLED)
     }
 
     /// `wp_unique_id( $prefix )`: the prefix and the request's next number.
@@ -1961,14 +1986,16 @@ impl Shared {
                 return None;
             }
         };
-        let Some(crossing) = lower_all(args) else {
-            self.report(
-                extension,
-                hook,
-                Some(callback),
-                Fault::Value("an argument does not cross".into()),
-            );
-            return None;
+        let crossing = match lower_all(args, extension.limits.room()) {
+            Ok(crossing) => crossing,
+            Err(why) => {
+                let why = match why {
+                    Uncrossed::Unencodable => "an argument does not cross".into(),
+                    Uncrossed::TooLarge => format!("its arguments are {TOO_LARGE}"),
+                };
+                self.report(extension, hook, Some(callback), Fault::Value(why));
+                return None;
+            }
         };
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
         let budget = self.budget(extension, &ledger);
@@ -2069,8 +2096,8 @@ impl Shared {
         }
         let _entered = depth::enter()?;
         let args = [Value::String(file.clone().into_bytes())];
-        // A text always crosses.
-        let crossing = lower_all(&args).unwrap_or_default();
+        // A file's name always crosses.
+        let crossing = lower_all(&args, extension.limits.room()).unwrap_or_default();
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
         let budget = self.budget(extension, &ledger);
         let export = extension.invoke();
@@ -2301,6 +2328,17 @@ fn removed(slot: &Instance, registered: Registered<'_>) -> bool {
         Registered::Shortcode(tag) => state.removed_shortcodes.contains(tag),
         Registered::Other => false,
     }
+}
+
+/// Adds `bytes` to `count` unless that passes `most`: whether it did.
+fn counted(count: &Mutex<u64>, bytes: u64, most: u64) -> bool {
+    let mut count = lock(count);
+    let total = count.saturating_add(bytes);
+    let within = total <= most;
+    if within {
+        *count = total;
+    }
+    within
 }
 
 /// `registered` with each post type and taxonomy name once: a later

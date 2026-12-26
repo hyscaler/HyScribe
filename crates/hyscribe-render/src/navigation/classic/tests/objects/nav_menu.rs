@@ -295,6 +295,23 @@ fn ids_count_on_up_to_the_largest_integer() {
     assert_eq!(once(), NavMenu::NotPorted);
 }
 
+/// A menu without an item at the top starts from the first one whose parent
+/// is not in it, not from the first.
+#[test]
+fn a_menu_without_a_top_starts_at_a_parent_not_listed() {
+    let mut site = Menus::default();
+    site.menu(2, "Menu", "menu");
+    site.link(2, 21, 22, ("Below", "/below"));
+    site.link(2, 22, 7, ("Above", "/above"));
+    let args = NavMenuArgs {
+        menu: Value::Int(2),
+        ..NavMenuArgs::default()
+    };
+    let menu = printed(wp_nav_menu(&site, &home(), &args, &mut Printed::default()));
+    assert!(menu.find("Above") < menu.find("Below"), "{menu}");
+    assert_eq!(menu.matches("sub-menu").count(), 1, "{menu}");
+}
+
 /// The hooks of one `wp_nav_menu()` of `args` over the golden's menus, with
 /// `answers`: the markup and what each hook was handed.
 fn hooked(

@@ -84,8 +84,12 @@ pub(crate) enum Write<'a> {
     CustomCss(&'a str, &'a str),
 }
 
-/// Makes `write` on `site`'s writer, if it has one.
+/// Makes `write` on `site`'s writer, if it has one, unless `reads` failed:
+/// an option or a menu it could not read would be written as if missing.
 pub(crate) fn write(site: &Site, reads: &Reads<'_>, write: Write<'_>) {
+    if reads.met_error() {
+        return;
+    }
     let Some(writer) = &site.writer else {
         return;
     };
@@ -132,6 +136,7 @@ fn visitor(site: &Site) -> Context {
         home: site.home.as_bytes().to_vec(),
         upload_host: hyscribe_render::link::host(site.raw_option("siteurl")),
         unfiltered_html: false,
+        is_admin: false,
         constants: site.constants,
         now: crate::now(),
     }

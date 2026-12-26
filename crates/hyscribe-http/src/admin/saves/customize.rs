@@ -30,7 +30,7 @@ use super::{Acting, Ajax, Saving, Stop, read, text};
 use crate::admin::customize::env::{support_in, supports_in};
 use crate::customize::chain::{Lookup, Setting, Site};
 use crate::customize::menus::{CREATED, Menus};
-use crate::customize::settings::{Attachment, Problem, Reads, Sanitized, Update};
+use crate::customize::settings::{Attachment, Problem, Reads, Update};
 
 mod menus;
 
@@ -268,12 +268,14 @@ fn status(asked: &Asked) -> Result<Option<&'static str>, Error> {
 fn already_published(write: &mut Write<'_>) -> Result<Ajax, Error> {
     let message = "The previous set of changes has already been published. \
         Please try saving your current set of changes again.";
-    let response = object(vec![
-        ("message", value_of(message)),
-        ("code", value_of("changeset_already_published")),
-        ("next_changeset_uuid", value_of(&uuid4()?)),
-    ]);
-    Ok(send(write, false, response))
+    uuid4().map(|next| {
+        let response = object(vec![
+            ("message", value_of(message)),
+            ("code", value_of("changeset_already_published")),
+            ("next_changeset_uuid", value_of(&next)),
+        ]);
+        send(write, false, response)
+    })
 }
 
 /// A setting a request names, with what the user may do with it.
@@ -442,7 +444,7 @@ fn changeset_data(
                 data.push((key.clone(), Value::Array(Vec::new())));
                 data.len() - 1
             });
-        let Some((_, Value::Array(kept))) = data.get(at) else {
+        let Some((_, Value::Array(kept))) = data.get_mut(at) else {
             return Err(Error::Unported(
                 "a setting of the changeset that is no array",
             ));
@@ -459,9 +461,7 @@ fn changeset_data(
             set(&mut merged, name, value);
         }
         merged.retain(|(name, _)| *name != key_of(b"starter_content"));
-        if let Some((_, slot)) = data.get_mut(at) {
-            *slot = Value::Array(merged);
-        }
+        *kept = merged;
     }
     Ok(data)
 }
@@ -485,7 +485,7 @@ async fn kept(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<Result<Ke
         return Err(Error::Unported("a changeset another user is editing"));
     }
     if ["publish", "trash"].contains(&status.as_str()) {
-        return Ok(Err(already_published(write)?));
+        return already_published(write).map(Err);
     }
     if !["draft", "pending", "auto-draft"].contains(&status.as_str()) {
         return Err(Error::Unported(
@@ -640,11 +640,12 @@ pub(super) fn save<'a>(
             ("setting_validities", for_js(&validities)),
             ("changeset_status", value_of(&current)),
         ]);
-        if status == Some("publish") {
-            response.push((key_of(b"next_changeset_uuid"), value_of(&uuid4()?)));
-        } else {
-            changeset::set_lock(write, &ctx, id).await?;
-        }
+        let next = match status {
+            Some("publish") => uuid4().map(Some),
+            _ => changeset::set_lock(write, &ctx, id).await.map(|()| None),
+        };
+        let next = next?.map(|uuid| (key_of(b"next_changeset_uuid"), value_of(&uuid)));
+        response.extend(next);
         if let Some(published) = published {
             published.amend(write, &mut response).await?;
         }
@@ -765,26 +766,33 @@ fn to_store(
         Lookup::Missing => return Ok(None),
         Lookup::Unported(why) => return Err(Error::Unported(why)),
     };
-    if !site.user_can(user, &setting.capability()) || !setting.supported(chain) {
-        return Ok(None);
-    }
-    // `post_value()` validates and sanitizes the value again.
-    if !setting.validate(chain, &saved.id, &saved.value).is_empty() {
-        return Ok(None);
-    }
     // What `update()` does with the value is decided here, where its kind is.
     let kind = match setting.update() {
         Update::Nothing => "nothing".to_string(),
         Update::RemoveMod => "remove_mod".to_string(),
         Update::Store | Update::HeaderImage => setting.kind(),
     };
-    Ok(match setting.sanitize(chain, &saved.id, &saved.value) {
-        Sanitized::Value(css) if kind == "custom_css" && !matches!(css, Value::String(_)) => {
-            return Err(Error::Unported("Additional CSS that is not text"));
+    match sanitized(site, chain, &setting, (saved, user)) {
+        Some(css) if kind == "custom_css" && !matches!(css, Value::String(_)) => {
+            Err(Error::Unported("Additional CSS that is not text"))
         }
-        Sanitized::Value(value) => Some((kind, value)),
-        _ => None,
-    })
+        value => Ok(value.map(|value| (kind, value))),
+    }
+}
+
+/// `post_value()` of `saved`, which validates and sanitizes the value
+/// again, none for a user who may not save the setting.
+fn sanitized(
+    site: &dyn Acting,
+    chain: &Site<'_>,
+    setting: &Setting<'_>,
+    (saved, user): (&Saved, u64),
+) -> Option<Value> {
+    let allowed = site.user_can(user, &setting.capability()) && setting.supported(chain);
+    if !allowed || !setting.validate(chain, &saved.id, &saved.value).is_empty() {
+        return None;
+    }
+    setting.sanitize(chain, &saved.id, &saved.value).value()
 }
 
 /// `_wp_customize_publish_changeset()` and `_publish_changeset_values()`
@@ -810,11 +818,11 @@ async fn publish<'a>(
         let id = saved.id.clone();
         let base = id.split_once('[').map_or(id.as_str(), |(base, _)| base);
         do_action(write, &format!("customize_save_{base}"), vec![Value::Null]);
-        if let Lookup::Known(Setting::Menus(menus)) = chain.find(&id) {
+        if let Some(Setting::Menus(menus)) = chain.find(&id).known() {
             let caps = Caps::load(write, user, None, site.constants()).await?;
+            // `can_publish` is asked of a pending post, which no item is.
             let ctx = Context {
                 user,
-                can_publish: caps.can_type("publish_posts", "nav_menu_item"),
                 unfiltered_html: caps.can("unfiltered_html", &[]),
                 ..ctx.clone()
             };

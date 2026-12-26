@@ -9,7 +9,9 @@ use hyscribe_admin::actions::Asked;
 use hyscribe_admin::appearance::{HEADER_BYTES, file_data};
 use hyscribe_admin::posts::Answer;
 use hyscribe_db::Write;
+use hyscribe_ext::decisions::{self, State};
 use hyscribe_ext::installed::{self, Installed};
+use hyscribe_ext::manifest::Kind;
 use hyscribe_phpser::{Key, Value, lookup};
 use hyscribe_render::classic::Sidebar;
 use hyscribe_render::kses::wp_kses_plugin_data;
@@ -93,8 +95,10 @@ fn registered_sidebars(sidebars: Vec<Sidebar>) -> Value {
 
 /// `switch_theme()` of the theme `stylesheet` names, for a user who may
 /// switch themes and passed the nonce, then the Themes screen. An installed
-/// theme's grants are approved, and its faults forgotten, once it is
-/// switched to.
+/// theme with nothing decided is approved whole once it is switched to, as
+/// the screen says; one with a permission undecided, whose decisions do
+/// not read, or that does not run with those decided, is sent to its
+/// permissions screen instead (ADR 0032). Its faults are forgotten.
 pub(super) fn activate<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -110,6 +114,20 @@ pub(super) fn activate<'a>(
         let Some(new) = known(themes, &wanted.unwrap_or_default()) else {
             return Err(Stop::Died(Answer::Denied(MISSING)));
         };
+        let decided = new
+            .installed
+            .as_ref()
+            .map(|theme| (theme, decisions::effective(theme)));
+        if let Some((theme, granted @ (Err(_) | Ok(Some(_))))) = &decided {
+            let (states, unread) = decisions::states(theme);
+            if unread.is_some()
+                || granted.is_err()
+                || states.values().any(|state| *state == State::Pending)
+            {
+                let to = format!("theme-permissions.php?theme={}&activate=1", new.slug);
+                return Ok(Answer::Redirect(site.admin_url(&to)));
+            }
+        }
         let old = get_option(write, "stylesheet").await?.to_php_string();
         let Some(old) = known(themes, &old) else {
             return Err(Error::Unported("a switch from a theme the site does not have").into());
@@ -124,10 +142,28 @@ pub(super) fn activate<'a>(
             (old.slug.as_str(), old.name.as_str()),
         );
         switch_theme(write, names.0, &new.template, names.1, classic).await?;
-        if let Some(installed) = &new.installed {
-            let approved = hyscribe_ext::faults::clear(&installed.folder)
-                .and_then(|()| hyscribe_ext::installed::approve(installed));
-            approved.map_err(|_| Error::Refused(UNAPPROVED))?;
+        if let Some(((theme, granted), themes)) = decided.zip(themes) {
+            let cleared = hyscribe_ext::faults::clear(&theme.folder).map_err(drop);
+            let approved = cleared.and_then(|()| match granted {
+                Ok(None) => installed::approve(theme).map_err(drop),
+                // Written again, unchanged, they make a running site load
+                // it anew.
+                _ => {
+                    let none = Default::default();
+                    let again = decisions::Asked {
+                        approve: &none,
+                        refuse: &none,
+                        seen: None,
+                        user: 0,
+                        at: decisions::now(),
+                    };
+                    let pages = Default::default();
+                    decisions::decide_pages((themes, Kind::Theme), &new.slug, again, &pages)
+                        .map(drop)
+                        .map_err(drop)
+                }
+            });
+            approved.map_err(|()| Error::Refused(UNAPPROVED))?;
         }
         let to = site.admin_url("themes.php?activated=true");
         Ok(Answer::Redirect(to))

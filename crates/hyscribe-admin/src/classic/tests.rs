@@ -105,6 +105,21 @@ fn the_publish_box_names_what_core_knows() {
     assert!(shown.contains(">Delete permanently</a>"));
 }
 
+/// A draft dated this very second is published, one of the next is scheduled.
+#[test]
+fn a_draft_is_scheduled_only_past_now() {
+    let button = |second: &str| {
+        let draft = Post {
+            date_gmt: format!("2026-11-12 16:13:{second}"),
+            ..ticket("draft")
+        };
+        let site = Role("e5own:administrator");
+        let shown = page(&site, &draft, &Opened::default());
+        part(&shown, "id=\"original_publish\" value=\"", "\"").to_string()
+    };
+    assert_eq!([button("20"), button("21")], ["Publish", "Schedule"]);
+}
+
 /// A post's address shows where its type is public, not where only its
 /// pages are.
 #[test]

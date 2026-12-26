@@ -1337,6 +1337,26 @@ async fn a_custom_field_is_for_who_may_edit_its_post() {
     assert_eq!(may, [true, false]);
 }
 
+/// A type has a featured image where the active theme takes them, which one
+/// that is not there does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_featured_image_needs_the_theme_s_support() {
+    let ours = oracle_site().await;
+    let mut gone = (*ours).clone();
+    Arc::make_mut(&mut gone.options).insert("stylesheet".into(), b"gone".to_vec());
+    let handle = Handle::current();
+    let shown = tokio::task::spawn_blocking(move || {
+        [ours, Arc::new(gone)].map(|site| {
+            let reads = LoginReads::new(&site, handle.clone(), now());
+            let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+            hyscribe_admin::classic::ClassicSite::featured_images(&admin, "ext_record")
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(shown, [true, false]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn refusals() {
     let site = oracle_site().await;

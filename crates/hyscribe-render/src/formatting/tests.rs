@@ -849,6 +849,10 @@ fn insert_errors_have_the_messages_of_wp_insert_user() {
             "user_url_too_long",
             "User URL may not be longer than 100 characters.",
         ),
+        (
+            "user_not_stored",
+            "The email address may not be longer than 100 characters, nor the display name than 250.",
+        ),
     ] {
         assert_eq!(insert_error_message(code), Some(message), "{code}");
     }

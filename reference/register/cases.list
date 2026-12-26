@@ -27,3 +27,5 @@ action=register	register	user_login=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 action=register	register	user_login%5B%5D=x&user_email%5B%5D=y
 action=register&interim-login=1	register	user_login=&user_email=
 action=register&redirect_to=%2Fq%22	register	user_login=&user_email=
+action=register	register	user_login=reg-address&user_email=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%40example.test
+action=register	register	user_login=reg-whole&user_email=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%40example.test

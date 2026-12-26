@@ -1253,6 +1253,10 @@ pub fn insert_error_message(code: &str) -> Option<&'static str> {
         "user_nicename_too_long" => "Nicename may not be longer than 50 characters.",
         "existing_user_email" => "Sorry, that email address is already used!",
         "user_url_too_long" => "User URL may not be longer than 100 characters.",
+        // HyScribe's own: PHP answers a user ID of 0 there.
+        "user_not_stored" => {
+            "The email address may not be longer than 100 characters, nor the display name than 250."
+        }
         _ => return None,
     })
 }

@@ -446,6 +446,7 @@ fn a_decision_is_refused_and_changes_nothing() {
             folder: dir.path().join("hyscribe-test"),
             approved: false,
             disabled: false,
+            visitors: None,
         })
         .map_err(|why| why.contains(manifest::FILE)),
         Err(true)

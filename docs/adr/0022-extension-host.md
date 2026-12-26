@@ -528,3 +528,45 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 ## Amendment: background time for cron events (2026-12-22)
 
 - `[hooks] background = true` (SDK 0.9, item `hooks.background`, decided like any item) lets the events the cron runs for the extension use a host-fixed envelope of 30 seconds a call and for the event, with a wall limit of 60 seconds, where a page request has at most the 500 ms and 2000 ms of `[limits]` at their ceiling. It is what a batch of queued actions, such as WooCommerce's Action Scheduler, runs in: its own time limit is 30 seconds. `[limits]` never raises it, the memory limit and the table, row and byte limits are the extension's own as before, and a page, a REST request or an action never has it: only the cron runner makes its request a background one. A timeout in it counts as a fault toward `faults.txt` as any other. With the item refused the extension runs its events in its page limits
+
+## Proposed amendment: a visitor's requests do not disable an extension (2026-12-26)
+
+Status: Proposed. It changes "When an extension traps or overruns" and "Where the fault state lives" above, and nothing else.
+
+### Context
+
+- Three counted faults in ten minutes disable an extension for everyone, whoever sent the requests they came in. The site's visitors so decide whether an extension runs, and an extension that guards a form or the sign in is one of them
+- The values a request hands to an extension are bounded by its own limits, so none of them exhausts its memory or time by itself. An extension's own code can still take longer or hold more than its author expected for some request, and the host cannot tell that from a defect
+
+### Decision
+
+- A trap, a timeout or a memory fault in a request of someone who may not manage plugins (`activate_plugins`, asked of the site for the request's user) ends the extension's part of that request, as before, and never disables it
+- Faults in the requests of people who may manage plugins, in the cron and in `activate`, `deactivate`, `upgrade` and `uninstall` count as before. A stall counts nothing, as before
+- An action's user is who the action runs for: an author's save is a visitor's request here, as an author may not manage plugins
+- The faults of the first kind are counted in `visitor-faults.txt` beside `faults.txt`, one line, `visitors <count> <unix seconds> <trap|timeout|memory> <hook>`, the last three fields being the last fault's. It is read as strictly as `faults.txt`, written whole with mode `0600` in the same way, kept by an update and deleted by an activation. A file that does not read counts as none, since it decides nothing
+- It is a file of its own because a version without it refuses any line of `faults.txt` it does not know and disables the extension. Such a version never opens the new file, so going back to it changes nothing: it counts every fault again
+- The file is written, and the fault logged, at most once in 60 seconds for each extension. Between two writes the count is kept in memory, so a restart loses a minute of it at most. A visitor can make the log and the disk grow by one line and one small write a minute for each extension
+- The Plugins screen says in the extension's row how many requests failed and when, where and how the last did; the Themes screen says it of the active theme
+
+### What bounds the cost
+
+- One request spends at most the extension's `request_ms`, 250 ms by default and 2 seconds at the ceiling, and one instance's memory, and its fault ends that extension's part of it. Before, the third fault also ended the cost of the requests after it; now each of them may spend that budget
+- The requests served at once are bounded for the whole site. No limit on the requests of one client exists but the login's, so a site that wants one sets it in the proxy before it
+
+### What a sensitive hook answers
+
+- Unchanged: after a fault the hook's value stays as core decided, so `authenticate` goes on without the extension's refusal. What changes is that the next request is checked again. Refusing instead would lock the administrator out with a broken extension, since nobody is signed in on the login screen
+
+### The cost of it
+
+- An extension that fails in every request is no longer turned off by its visitors: it spends its budget in each until an administrator's visit or the cron faults three times. For the active theme, visitors see its error page until then, where the third fault used to bring the default theme
+
+### Alternatives
+
+- Counting a visitor's faults by address, and disabling when enough addresses report one: addresses are cheap, so it only raises the price
+- Answering a client whose requests faulted three times in ten minutes with 429 for a while, before any extension runs. It bounds the cost of repeated requests and closes the way around a check for that client, and it can be added to this decision; it needs a table of addresses and a rule for the ones many people share
+- Disabling only the callback or the route that faulted: a check would still be turned off for everyone
+
+### Tests
+
+- `a_visitor_s_faults_never_disable` and `a_visitor_s_faults_that_cannot_be_written_are_reported` over the test extension, the parser's and the clock's in `faults/tests.rs`, the fuzz target `ext_faults`, the Plugins screen's row, and `the_extension_runs_as_its_hooks_say` over HTTP, as a visitor and as the administrator

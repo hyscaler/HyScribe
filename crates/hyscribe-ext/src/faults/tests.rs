@@ -187,3 +187,63 @@ fn fails_closed_on_what_it_cannot_read_or_write() -> std::io::Result<()> {
     assert_eq!(read(&plain), None);
     Ok(())
 }
+
+#[test]
+fn visitors_faults_read_as_they_were_written() {
+    let visitors = Visitors {
+        count: 12,
+        last: fault(1_795_161_600, Kind::Memory, "/ext/v1/items"),
+    };
+    let text = "visitors 12 1795161600 memory /ext/v1/items\n";
+    assert_eq!(visitors.text(), text);
+    assert_eq!(Visitors::parse(text.as_bytes()), Some(visitors));
+    let refused = [
+        "",
+        "visitors 1 2 trap a",
+        "visitors 0 2 trap a\n",
+        "visitors x 2 trap a\n",
+        "visitors 1 x trap a\n",
+        "visitors 1 2 crash a\n",
+        "visitors 1 2 trap\n",
+        "visitors 1 2 trap \n",
+        "visitors 1 2 trap a b\n",
+        "visitors 1 2 trap a\nvisitors 1 2 trap a\n",
+        "fault 2 trap a\n",
+    ];
+    for text in refused {
+        assert_eq!(Visitors::parse(text.as_bytes()), None, "{text:?}");
+    }
+    assert_eq!(Visitors::parse(b"visitors 1 2 trap \xff\n"), None);
+    // The record of faults that disable refuses it, and the other way round.
+    assert_eq!(Record::parse(text.as_bytes()), None);
+}
+
+/// Counted at once, written once a minute and from where the file left it,
+/// whichever way the clock goes.
+#[test]
+fn visitors_faults_are_written_once_a_minute() -> std::io::Result<()> {
+    let folder = tempfile::tempdir()?;
+    assert_eq!(visitors(folder.path()), None);
+    let mut tally = Tally::read(folder.path());
+    let count = |tally: &mut Tally, at| {
+        let due = tally.count(fault(at, Kind::Trap, "a"));
+        due.map(|visitors| (visitors.count, visitors.last.at))
+    };
+    assert_eq!(count(&mut tally, 100), Some((1, 100)));
+    assert_eq!(count(&mut tally, 159), None);
+    assert_eq!(count(&mut tally, 160), Some((3, 160)));
+    let kept = Visitors {
+        count: 3,
+        last: fault(160, Kind::Trap, "a"),
+    };
+    write_visitors(folder.path(), &kept)?;
+    assert_eq!(visitors(folder.path()), Some(kept));
+    let mut tally = Tally::read(folder.path());
+    assert_eq!(count(&mut tally, 219), None);
+    assert_eq!(count(&mut tally, 100), Some((5, 100)));
+    write(folder.path(), &Record::parse(ADR.as_bytes()).unwrap())?;
+    clear(folder.path())?;
+    assert_eq!(visitors(folder.path()), None);
+    assert_eq!(read(folder.path()), Some(Record::default()));
+    clear(folder.path())
+}

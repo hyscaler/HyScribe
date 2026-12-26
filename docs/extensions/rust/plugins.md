@@ -674,7 +674,7 @@ fault 1796963641 timeout /hello/v1/spin
 
 - The first is an SDK call that was `Denied` (here an option outside the grant), returned by the plugin as `Err`. The host logs it and keeps the value, the instance carries on, and it does not count as a fault. Over REST such a callback ends in the critical error page with a 500, as a PHP fatal error would
 - The second is a callback that ran past its budget. It is a counted fault: the instance is dropped, the extension runs nothing more in that request, and the line is kept in `plugins/<id>/faults.txt` (the last three, never in the database)
-- Three counted faults within ten minutes disable the extension until an administrator activates it again on the Plugins screen, which clears the file
+- Three counted faults within ten minutes disable the extension until an administrator activates it again on the Plugins screen, which clears the file. Only faults in the requests of people who may manage plugins, in the cron and in the lifecycle exports count: a visitor's are kept apart in `visitor-faults.txt` and logged once a minute, so open the page signed in as an administrator, or read the first line, when a fault seems missing from the log
 - A fault is a trap (`unreachable`, a panic, a bad memory access), a timeout or a memory limit
 
 `SdkError` has three cases, `Denied` (not granted), `Invalid` (bad arguments) and `Failed` (the operation failed). The example's `why` helper turns any of them into the string `Err` carries, so the log says what happened. Logging the SDK's own error text is the best debugging you have; add `format!` context to it.

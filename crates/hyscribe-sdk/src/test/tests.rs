@@ -2569,15 +2569,18 @@ fn files_of_the_request_are_kept_by_the_host() {
             .uploads
             .insert("hyscribe-upload-1".into(), b"notes".to_vec());
     });
+    host.state(|state| state.uploads.insert("up-2".into(), b"more".to_vec()));
     let kept = uploads::handle_upload("hyscribe-upload-1", "logs").unwrap();
     let json =
         r#"{"file":"logs/hyscribe-upload-1","url":"/logs/hyscribe-upload-1","type":"text\/plain"}"#;
     assert_eq!(kept, Ok(json.to_string()));
-    assert_eq!(
-        uploads::media_handle_upload("hyscribe-upload-1", 4),
-        Ok(Ok(2))
-    );
+    assert_eq!(uploads::media_handle_upload("up-2", 4), Ok(Ok(2)));
     let gone = "Specified file failed upload test.".to_string();
+    // A file kept is moved.
+    assert_eq!(
+        uploads::handle_upload("up-2", "logs"),
+        Ok(Err(gone.clone()))
+    );
     assert_eq!(
         uploads::handle_upload("/etc/passwd", ""),
         Ok(Err(gone.clone()))
@@ -2594,7 +2597,8 @@ fn files_of_the_request_are_kept_by_the_host() {
     let calls = host.state(|state| state.placed.clone());
     let expected = [
         "handle hyscribe-upload-1 logs",
-        "media hyscribe-upload-1 4",
+        "media up-2 4",
+        "handle up-2 logs",
         "handle /etc/passwd ",
         "media /etc/passwd 0",
         "sideload logs a.css 3",

@@ -15,6 +15,15 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: the update of a plugin approved whole by an earlier version wrote down the hooks made sensitive since as approved; they stay undecided
 - `grants.txt` is never written larger than it is read
 - Fixed: activating a plugin whose `grants.txt` does not read opens its Permissions screen and leaves the file as it is, as for a theme; it could run with everything refused, its earlier approvals written over
+## 2026-12-26: Attachment pages, searches and first writes as PHP has them
+
+- The page of a file follows the status of the post it is attached to: who may read that private post or edit that draft sees it, by `attachment_id`, by its path and by `pagename`, and everyone else gets the 404. Under pretty permalinks a request by ID goes to the file's own link, and with attachment pages off the redirect to the file goes only to a reader who may see its post
+- A search on the front end covers attachments beside posts and pages, as `post_type=any` does in PHP, so a private file is found by who may read private posts. Files with the status `inherit`, which are nearly all of them, stay out
+- An action whose first write the server ends with a deadlock runs that write again, at most five times. One that had written or locked a row before fails as a whole, as it did
+- `pre_get_avatar_data` and the avatar filters are given what PHP gives them, and a comment type without avatars has `false` for its URLs
+- `_delete_option_fresh_site()`, the pings and the scheduled publication run at WordPress's priorities among an extension's callbacks of `publish_post`, `publish_page` and `future_post`
+- A file an extension keeps is moved, so a second call finds none, and each file of a field such as `photos[]` can be kept. A batch sent to the REST API as any JSON media type is read as JSON
+
 ## 2026-12-25: More of the hooks, queries and widgets a plugin uses
 
 - `enqueue_block_assets` runs in a block editor for the screen and for the canvas, with the styles and scripts of the extensions' block types. The `.asset.php` beside a block's script is read as data by a strict reader of one array of literals: nothing in it runs, and a file with anything else in it counts as absent

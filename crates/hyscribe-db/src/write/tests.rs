@@ -1546,6 +1546,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         failed: None,
         changes: crate::cache::Changes::default(),
         posts: Default::default(),
+        held: false,
     };
     // Each statement runs: the error one leaves would stop the next.
     macro_rules! alone {
@@ -1880,6 +1881,164 @@ async fn a_deadlocked_action_runs_nothing_after() {
         .fetch_one(&mut *conn)
         .await;
     assert!(open.map_or(hyscribe_testkit::mysql(), |open: u64| open == 0));
+}
+
+/// Runs an update of two options in `write` that deadlocks with another
+/// client, who has written more, so the server rolls `write` back: the
+/// other client commits, and the update's answer is returned.
+async fn deadlock(writer: &Writer, write: &mut Write<'_>) -> Result<(), DbError> {
+    let mut other = writer.pool.begin().await.unwrap();
+    let set = "UPDATE wp_options SET option_value = 'other' WHERE option_name = ?";
+    sqlx::query("UPDATE wp_posts SET post_content = 'other'")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    // The update goes through the names in order, so it holds the first.
+    sqlx::query(set)
+        .bind("blogname")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let both = sqlx::query(
+        "UPDATE wp_options SET option_value = 'action' \
+         WHERE option_name IN ('blogdescription', 'blogname') ORDER BY option_name",
+    );
+    let (ran, ()) = tokio::join!(write.run(Table::Options, both), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sqlx::query(set)
+            .bind("blogdescription")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        other.commit().await.unwrap();
+    });
+    ran.map(drop)
+}
+
+/// A deadlock of an action's first write undid nothing: the write runs again
+/// in a new transaction, within the savepoints open, and commits.
+#[tokio::test]
+async fn a_first_write_that_deadlocks_runs_again() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&db).await;
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    // A row that is not there is not locked.
+    assert!(write.option_for_update("absent").await.unwrap().is_none());
+    write.savepoint().await.unwrap();
+    write.savepoint().await.unwrap();
+    deadlock(&writer, &mut write).await.unwrap();
+    write.update_option("date_format", b"later").await.unwrap();
+    write.release().await.unwrap();
+    write.release().await.unwrap();
+    // Nothing is committed before the action is.
+    assert_eq!(saved_option(&writer, "blogname").await, "other");
+    write.commit().await.unwrap();
+    assert_eq!(saved_option(&writer, "blogname").await, "action");
+    assert_eq!(saved_option(&writer, "date_format").await, "later");
+    fresh_saves(&db).await;
+    let mut write = writer.begin().await.unwrap();
+    write.savepoint().await.unwrap();
+    deadlock(&writer, &mut write).await.unwrap();
+    write.rollback_to().await.unwrap();
+    write.commit().await.unwrap();
+    assert_eq!(saved_option(&writer, "blogname").await, "other");
+}
+
+/// Any other error of a first write is answered as it is: a new transaction
+/// would commit the one that is open.
+#[tokio::test]
+async fn a_first_write_with_another_error_does_not_run_again() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&db).await;
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    let mut conn = writer.pool.acquire().await.unwrap();
+    for sql in [
+        "START TRANSACTION",
+        "UPDATE wp_options SET option_value = 'open' WHERE option_name = 'blogname'",
+    ] {
+        sqlx::raw_sql(sql).execute(&mut *conn).await.unwrap();
+    }
+    let twice = "INSERT INTO wp_options (option_name, option_value) VALUES ('siteurl', '')";
+    let err = super::first_write(&mut conn, sqlx::query(twice), 0).await;
+    assert!(err.unwrap_err().to_string().contains("Duplicate entry"));
+    sqlx::raw_sql("ROLLBACK").execute(&mut *conn).await.unwrap();
+    assert_ne!(saved_option(&writer, "blogname").await, "open");
+}
+
+/// An action that already wrote, or locked a row it read, lost that to the
+/// deadlock: it fails as a whole.
+#[tokio::test]
+async fn a_deadlock_after_a_write_or_a_locked_read_fails_the_action() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    for before in ["write", "option", "post"] {
+        fresh_saves(&db).await;
+        let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+        let mut write = writer.begin().await.unwrap();
+        match before {
+            "write" => {
+                write.update_option("date_format", b"kept").await.unwrap();
+            }
+            "option" => {
+                let row = write.option_for_update("date_format").await.unwrap();
+                assert!(row.is_some());
+            }
+            _ => {
+                // The other client writes every post, so it would wait for this one.
+                write.post_for_update(9999).await.unwrap();
+                assert!(!write.held);
+                write.post_for_update(1).await.unwrap().unwrap();
+                assert!(write.held);
+                continue;
+            }
+        }
+        let err = deadlock(&writer, &mut write).await.unwrap_err();
+        assert!(err.to_string().contains("Deadlock found"), "{err}");
+        assert!(write.commit().await.is_err());
+        assert_eq!(saved_option(&writer, "date_format").await, "F j, Y");
+        assert_eq!(saved_option(&writer, "blogname").await, "other");
+    }
+}
+
+/// Two actions adding one option while a third, which added it, is undone:
+/// both add it, though the server deadlocks them over the gap it leaves.
+#[tokio::test]
+async fn actions_adding_an_option_another_took_back_both_succeed() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    fresh_saves(&db).await;
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    for round in 0..5 {
+        let name = format!("deadlock_{round}");
+        let mut undone = writer.begin().await.unwrap();
+        undone.add_option(&name, b"undone", "auto").await.unwrap();
+        let add = async |value: &'static [u8]| {
+            let mut write = writer.begin().await.unwrap();
+            write.add_option(&name, value, "auto").await.unwrap();
+            write.commit().await.unwrap();
+        };
+        tokio::join!(add(b"one"), add(b"two"), async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            undone.rollback().await;
+        });
+        let saved = saved_option(&writer, &name).await;
+        assert!(["one", "two"].contains(&saved.as_str()), "{saved}");
+    }
 }
 
 /// An option another client (PHP WordPress) changes and commits

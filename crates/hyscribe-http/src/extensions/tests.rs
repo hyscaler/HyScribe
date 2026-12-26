@@ -3304,15 +3304,18 @@ async fn the_files_an_extension_keeps_are_its_site_s() {
     let (_, live) = scratch(Theme::new(true), Some(placing)).await;
     live.7.set((
         Default::default(),
-        vec![("tmp1".into(), Bytes::from("a,b\n"))],
+        vec![
+            ("tmp1".into(), Bytes::from("a,b\n")),
+            ("tmp2".into(), Bytes::from("c\n")),
+        ],
     ));
     let calls = vec![
         KeptCall::Append("logs".into(), "a.log".into(), b"one".to_vec(), false),
         KeptCall::Append("logs".into(), "a.log".into(), b"two".to_vec(), false),
         KeptCall::Read("logs".into(), "a.log".into(), 2, 3),
         KeptCall::Take("logs".into(), "in.csv".into(), "tmp1".into()),
-        KeptCall::Take("logs".into(), "in.csv".into(), "tmp1".into()),
-        KeptCall::Take("logs".into(), "x.csv".into(), "tmp9".into()),
+        KeptCall::Take("logs".into(), "in.csv".into(), "tmp2".into()),
+        KeptCall::Take("logs".into(), "x.csv".into(), "tmp1".into()),
         KeptCall::Read("logs".into(), "none".into(), 0, 1),
         KeptCall::Remove("logs".into(), "a.log".into()),
         KeptCall::Remove("logs".into(), "a.log".into()),
@@ -3498,6 +3501,19 @@ fn a_file_is_found_by_its_tmp_name() {
     assert_eq!(found("t2"), Some((b"b".to_vec(), Vec::new())));
     assert_eq!(found("t3"), None);
     assert_eq!(sent_entry(&Value::Null, "t1"), None);
+    // `h[]` and `i[a][b]`, each part an array of its own, and one whose
+    // `name` has another shape.
+    let nested = b"h[name][]=c&h[name][]=d&h[type][]=x&h[type][]=y&h[tmp_name][]=t4&h[tmp_name][]=t5&i[name][a][b]=e&i[type][a][b]=z&i[tmp_name][a][b]=t6&j[name]=f&j[tmp_name][a]=t7";
+    let files = hyscribe_phpser::parse_str(nested);
+    for (tmp, name, kind) in [
+        ("t4", "c", "x"),
+        ("t5", "d", "y"),
+        ("t6", "e", "z"),
+        ("t7", "", ""),
+    ] {
+        let expected = Some((name.as_bytes().to_vec(), kind.as_bytes().to_vec()));
+        assert_eq!(sent_entry(&files, tmp), expected, "{tmp}");
+    }
 }
 
 /// Without a request's site, a file of it is kept nowhere.
@@ -3622,6 +3638,42 @@ async fn bytes_are_sideloaded_as_an_upload_is_kept() {
     }
     let why = "a request keeps at most 10 files and 16 MiB of them";
     assert_eq!(denied, Some(Unkept::Denied(why.into())));
+}
+
+/// A request keeps exactly 16 MiB where the limit of a file is less than 8:
+/// eight files of 2 MiB, and the ninth is refused and leaves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_keeps_exactly_the_most_bytes() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let site = site
+        .with_uploads(crate::Uploads::new(dir.path().into(), 2 << 20, limits))
+        .with_writer(writer);
+    let site = Arc::new(site);
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let (_, live) = scratch(theme, None).await;
+    // A PDF is recognised at any size.
+    let mut whole = b"%PDF-1.4\n".to_vec();
+    whole.resize(2 << 20, b'a');
+    for n in 1..=9 {
+        let bytes = whole.clone();
+        let kept = asked(&live, move |live| {
+            live.sideload("ext_uploads", "whole.pdf", bytes)
+        });
+        let why = "a request keeps at most 10 files and 16 MiB of them";
+        match kept.await {
+            Ok(kept) => assert!(n < 9 && kept.is_ok(), "{n}: {kept:?}"),
+            Err(denied) => assert_eq!((n, denied), (9, Unkept::Denied(why.into()))),
+        }
+    }
+    let files = std::fs::read_dir(dir.path().join("ext_uploads")).unwrap();
+    assert_eq!(files.count(), 8);
 }
 
 /// A public file of an extension's own folder is written below the uploads

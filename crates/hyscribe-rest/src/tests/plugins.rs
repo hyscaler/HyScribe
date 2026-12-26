@@ -1044,7 +1044,7 @@ fn an_own_nonce_takes_the_place_of_core_s_check() {
 #[test]
 fn batches_of_the_extension_s_routes_answer_as_php() {
     let cases = rest_cases(include_str!("../../tests/golden/batch-extension.tsv"));
-    assert_eq!(cases.len(), 6 * 19);
+    assert_eq!(cases.len(), 6 * 20);
     let mut served_cases = 0;
     for case in &cases {
         if String::from_utf8_lossy(&case.sent).contains("/wp/v2/posts") {
@@ -1060,7 +1060,7 @@ fn batches_of_the_extension_s_routes_answer_as_php() {
         assert_eq!(body(&served), String::from_utf8_lossy(&case.body), "{what}");
         served_cases += 1;
     }
-    assert_eq!(served_cases, 6 * 17);
+    assert_eq!(served_cases, 6 * 18);
 }
 
 /// The URL's parameters and the batch request's body reach the callback.

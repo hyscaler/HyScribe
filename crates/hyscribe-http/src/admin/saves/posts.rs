@@ -125,13 +125,13 @@ pub(super) fn mentions(url: &[u8], file: &str) -> bool {
 }
 
 /// `wp_check_post_lock( $id )` for `user`: the other user whose lock is
-/// fresh, with their fields.
+/// fresh, with their ID and fields.
 pub(super) async fn locked(
     write: &mut Write<'_>,
     id: u64,
     user: u64,
     now: i64,
-) -> Result<Option<UserFields>, DbError> {
+) -> Result<Option<(u64, UserFields)>, DbError> {
     let lock = write.meta_value(Meta::Post, id, "_edit_lock").await?;
     let lock = lock.unwrap_or_default();
     let int = |text: &[u8]| Value::String(text.to_vec()).to_int();
@@ -148,7 +148,8 @@ pub(super) async fn locked(
     if time == 0 || time <= now - 150 || holder == user {
         return Ok(None);
     }
-    Ok(write.user(holder).await?.map(|(_, fields)| fields))
+    let fields = write.user(holder).await?;
+    Ok(fields.map(|(_, fields)| (holder, fields)))
 }
 
 /// `current_user_can( 'unfiltered_html' )` of `user` in the action, which

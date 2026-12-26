@@ -1853,7 +1853,8 @@ fn body_class(args: Vec<Value>) -> Answer {
                     | "keep-media"
                     | "keep-parent"
                     | "keep-forged"
-                    | "keep-repeat"
+                    | "keep-twice"
+                    | "keep-media-twice"
                     | "keep-sideload"
                     | "keep-sideload-filtered"
             ) {
@@ -4804,13 +4805,13 @@ fn keep(mode: &str) -> String {
     // Names no file of the request has, as a form could forge them.
     if mode == "keep-forged" {
         kept = vec!["/etc/passwd", "hyscribe-upload-9"];
-    } else if mode == "keep-repeat" {
-        kept = kept.repeat(9);
+    } else if mode.ends_with("-twice") {
+        kept = kept.into_iter().flat_map(|tmp| [tmp, tmp]).collect();
     }
     let shown: Vec<String> = kept
         .into_iter()
         .map(|tmp| match mode {
-            "keep-media" | "keep-parent" => {
+            "keep-media" | "keep-parent" | "keep-media-twice" => {
                 let parent = u64::from(mode == "keep-parent");
                 match uploads::media_handle_upload(tmp, parent) {
                     Ok(Ok(id)) => {

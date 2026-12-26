@@ -212,6 +212,14 @@ fn plain_comments_feed_link_of_an_attachment() {
     );
     let hello = post(1, "post", "publish", "hello-world", "2026-10-27 08:08:15");
     assert_eq!(link(&hello, "rss2").unwrap(), "/hello-world/feed/");
+    // One under a page is asked for below its own link.
+    let mut site = crate::fixture::site(vec![("permalink_structure", "/%postname%/")]);
+    site.posts = vec![post(2, "page", "publish", "sample-page", "")];
+    attachment.parent = 2;
+    assert_eq!(
+        String::from_utf8(post_comments_feed_link(&site, &attachment, "rss2")).unwrap(),
+        "/sample-page/loose/feed/"
+    );
 }
 
 #[test]

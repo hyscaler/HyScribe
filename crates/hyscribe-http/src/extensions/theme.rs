@@ -2204,7 +2204,7 @@ impl Theme {
                     };
                     let size = avatar_size(entries)?;
                     let option = |name: &str| reads.option(name);
-                    match who {
+                    let url = match who {
                         Value::Int(id) => {
                             let user = u64::try_from(*id).ok().and_then(|id| reads.user(id));
                             let user = user.ok_or(Unserved)?;
@@ -2212,7 +2212,8 @@ impl Theme {
                         }
                         Value::String(email) => avatar_url(&option, email, b"", size),
                         _ => return Err(Unserved),
-                    }
+                    };
+                    url.to_php_string()
                 }
                 _ => return Err(Unserved),
             };

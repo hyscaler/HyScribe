@@ -3331,6 +3331,82 @@ async fn publishing_ends_a_fresh_site_unless_its_callback_is_off() {
     }
 }
 
+/// Notes a callback of each publishing action between core's at 0 and 5,
+/// and the options and meta written.
+struct Between(std::sync::Mutex<Vec<String>>);
+
+impl Between {
+    fn note(&self, line: String) {
+        self.0.lock().unwrap().push(line);
+    }
+}
+
+impl hyscribe_model::hooks::Dispatch for Between {
+    fn attached(&self, hook: &str) -> bool {
+        ["publish_post", "publish_page", "future_post"].contains(&hook)
+            || ["updated_option", "added_post_meta"].contains(&hook)
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        let name = args.get(if hook == "updated_option" { 0 } else { 2 });
+        let name = name.map(Value::to_php_string).unwrap_or_default();
+        self.note(String::from_utf8(name).unwrap());
+    }
+
+    fn acting(&self, hook: &str, _: &[Value], core: &mut dyn FnMut(Option<i32>)) {
+        core(Some(1));
+        self.note(format!("{hook} at 1"));
+        core(None);
+    }
+}
+
+/// Core's callbacks of a publishing action stand at WordPress's priorities:
+/// the site is no longer fresh before an extension's at 1, and the pings
+/// and the scheduled publication come after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn core_s_publishing_callbacks_run_at_their_priorities() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (kind, status, expected) in [
+        (
+            "post",
+            "publish",
+            &[
+                "fresh_site",
+                "publish_post at 1",
+                "_pingme",
+                "_encloseme",
+                "cron",
+            ][..],
+        ),
+        ("page", "publish", &["fresh_site", "publish_page at 1"][..]),
+        ("post", "future", &["future_post at 1", "cron"][..]),
+    ] {
+        let noted = std::sync::Arc::new(Between(std::sync::Mutex::default()));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = noted.clone();
+        rolled_back(async |w, ctx| {
+            let post = PostArgs {
+                post_type: kind.into(),
+                date: match status {
+                    "future" => "2099-01-01 10:00:00".into(),
+                    _ => String::new(),
+                },
+                ..oracle_post(status)
+            };
+            hyscribe_model::hooks::within(Some(dispatch), wp_insert_post(w, ctx, post)).await
+        })
+        .await
+        .unwrap();
+        let seen = noted.0.lock().unwrap().clone();
+        let seen: Vec<&str> = seen.iter().map(String::as_str).collect();
+        let from = seen.len().saturating_sub(expected.len());
+        assert_eq!(&seen[from..], expected, "{kind} {status}: {seen:?}");
+    }
+}
+
 /// A page is untrashed to a draft, no page of the number is none, a post of
 /// another type is refused, and every database error ends the call.
 #[tokio::test]

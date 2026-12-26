@@ -1399,6 +1399,45 @@ async fn the_admin_answers_the_pane_s_reads() {
     .unwrap();
 }
 
+/// A changeset is found by its UUID, with who holds it and their avatar.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admin_finds_a_changeset_and_who_holds_it() {
+    use super::env::Changesets as _;
+    const UUID: &str = "11111111-2222-4333-8444-555555555555";
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let rows = format!(
+        "INSERT INTO wp_users (ID, user_login, user_email, display_name) \
+         VALUES (990, 'holder', 'holder@example.org', 'Holder'); \
+         INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+         post_title, post_excerpt, post_status, post_name, to_ping, pinged, \
+         post_content_filtered, post_type) VALUES (9801, 1, '2026-11-01 10:00:00', \
+         '2026-11-01 10:00:00', '{{}}', '', '', 'draft', '{UUID}', '', '', '', \
+         'customize_changeset'); \
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         VALUES (9801, '_edit_lock', '9999999999:990');"
+    );
+    let (site, _, _) = crate::admin::tests::themed_site(dir.path(), &rows).await;
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+        reads.act_as(1, Vec::new());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let admin = crate::admin::Admin::new(&reads, &site, user);
+        assert!(admin.changeset("none").is_none());
+        let found = admin.changeset(UUID).unwrap();
+        assert_eq!((found.id, found.status.as_str()), (9801, "draft"));
+        assert!(found.editable && !found.autosaved);
+        let holder = found.lock_user.unwrap();
+        assert_eq!(holder.get_str("id"), Some(&Value::Int(990)));
+        assert_eq!(holder.get_str("name"), Some(&text("Holder")));
+        let avatar = holder.get_str("avatar").unwrap().to_php_string();
+        assert!(String::from_utf8(avatar).unwrap().contains("?s=128&"));
+    })
+    .await
+    .unwrap();
+}
+
 /// The header video's controls are active unless the theme's own callback
 /// is the front page's, which the Customizer's screen never is.
 #[test]

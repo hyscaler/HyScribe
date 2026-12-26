@@ -246,7 +246,8 @@ type Cached = std::collections::BTreeMap<u64, (PostFields, u64)>;
 /// One action's writes: committed together by [`Write::commit`], rolled
 /// back when dropped. Once a statement fails, none runs after it and the
 /// commit fails: a deadlock has rolled the whole transaction back, and
-/// what ran next would commit on its own.
+/// what ran next would commit on its own. Only a deadlock of the first
+/// write, before anything is held, runs that write again.
 pub struct Write<'w> {
     pub(crate) writer: Held<'w>,
     pub(crate) tx: Tx<'w>,
@@ -254,6 +255,9 @@ pub struct Write<'w> {
     budget: Option<usize>,
     /// The first statement's error, which every later one returns.
     pub(crate) failed: Option<DbError>,
+    /// Whether the transaction holds a write or a locked row, which a
+    /// deadlock would undo.
+    pub(crate) held: bool,
     /// The posts PHP's object cache would hold in this action, each with
     /// its comment count, as `clean_post_cache` hands them to extensions.
     posts: Cached,
@@ -419,6 +423,39 @@ fn joined(task: Result<Result<(), DbError>, tokio::task::JoinError>) -> Result<(
     task.unwrap_or_else(|err| Err(DbError(err.to_string())))
 }
 
+/// How often an action's first write runs while each time deadlocks.
+const FIRST_WRITES: usize = 5;
+
+/// Runs an action's first write. The server rolls the transaction of a
+/// deadlock back, which then held nothing: a new one starts, with the
+/// `depth` savepoints open, and the write runs in it again.
+async fn first_write(
+    conn: &mut crate::Connection,
+    mut query: Query,
+    depth: usize,
+) -> Result<<Backend as sqlx::Database>::QueryResult, sqlx::Error> {
+    use sqlx::Execute as _;
+    let arguments = query.take_arguments().ok().flatten().unwrap_or_default();
+    let sql = query.sql();
+    for _ in 1..FIRST_WRITES {
+        let query = sqlx::query_with(sql.clone(), arguments.clone());
+        match query.execute(&mut *conn).await {
+            Err(err) if crate::statement::deadlocked(&err) => {}
+            done => return done,
+        }
+        sqlx::raw_sql("START TRANSACTION")
+            .execute(&mut *conn)
+            .await?;
+        for depth in 1..=depth {
+            let name = format!("SAVEPOINT hyscribe_{depth}");
+            sqlx::raw_sql(sqlx::AssertSqlSafe(name))
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    sqlx::query_with(sql, arguments).execute(conn).await
+}
+
 /// What a statement writes by name.
 #[derive(Clone, Copy)]
 enum Named<'a> {
@@ -448,6 +485,7 @@ impl<'w> Write<'w> {
                 tx,
                 budget: None,
                 failed: None,
+                held: false,
                 changes: Changes::default(),
                 posts: Cached::new(),
                 savepoints: Vec::new(),
@@ -650,8 +688,12 @@ impl<'w> Write<'w> {
         #[cfg(debug_assertions)]
         let query = marked(table, query, writer.prefix.as_str());
         let refused = writer.refused.iter().find(|(t, _)| *t == table);
+        let first = !self.held && matches!(self.tx, Tx::Own(_));
+        let depth = self.savepoints.len();
+        self.held = true;
         self.statement(async |conn| match refused {
             Some((_, engine)) => Err(DbError(writer.refusal(table, engine))),
+            None if first => first_write(conn, query, depth).await.map_err(db_error),
             None => query.execute(conn).await.map_err(db_error),
         })
         .await
@@ -1443,6 +1485,8 @@ impl<'w> Write<'w> {
              WHERE option_name = ? FOR UPDATE",
         );
         let row = self.optional(query.bind(name)).await?;
+        // Read committed locks no row that is not there.
+        self.held |= row.is_some();
         row.map(|row| {
             let mut c = Columns::new(&row);
             let name = c.text("option_name");

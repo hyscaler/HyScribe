@@ -205,23 +205,37 @@ pub(super) async fn transition(
     .await?;
     actions::do_action(write, &to, vec![value.clone()]);
     let id_value = Value::Int(id.cast_signed());
-    actions::do_action(write, &typed, vec![id_value, value.clone(), text(old)]);
-    match (new, kind) {
-        ("publish", Kind::Post) => {
-            fresh_site_is_used(write, "publish_post").await?;
-            publish_post(write, ctx, id, &post).await
-        }
-        ("publish", Kind::Page) => fresh_site_is_used(write, "publish_page").await,
-        // _future_post_hook().
-        ("future", _) => {
-            let future = cron::args(Some(id));
-            cron::wp_clear_scheduled_hook(write, "publish_future_post", &future).await?;
-            let at = date::Dates::read(write, ctx.now).await?.unix(&post.date);
-            cron::wp_schedule_single_event(write, (ctx.now, at), "publish_future_post", &future)
-                .await
-        }
-        _ => Ok(()),
-    }
+    // `_delete_option_fresh_site()` at 0, `_publish_post_hook()` or
+    // `_future_post_hook()` at 5.
+    let published = new == "publish" && matches!(kind, Kind::Post | Kind::Page);
+    actions::do_action_around(
+        write,
+        &typed,
+        || vec![id_value, value.clone(), text(old)],
+        (0, async |w| match published {
+            true => fresh_site_is_used(w, &typed).await,
+            false => Ok(()),
+        }),
+        (5, async |w| match (new, kind) {
+            ("publish", Kind::Post) => publish_post(w, ctx, id, &post).await,
+            ("future", _) => future_post(w, ctx, id, &post).await,
+            _ => Ok(()),
+        }),
+    )
+    .await
+}
+
+/// `_future_post_hook()`.
+async fn future_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    post: &PostFields,
+) -> Result<()> {
+    let future = cron::args(Some(id));
+    cron::wp_clear_scheduled_hook(write, "publish_future_post", &future).await?;
+    let at = date::Dates::read(write, ctx.now).await?.unix(&post.date);
+    cron::wp_schedule_single_event(write, (ctx.now, at), "publish_future_post", &future).await
 }
 
 /// The day `gmdate( 'Y-m-d', strtotime( $date ) )` gives of a stored date.

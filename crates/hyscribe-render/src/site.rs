@@ -555,6 +555,9 @@ pub struct Request {
     /// `is_attachment()`: an attachment asked for as one, or one without a
     /// parent; an attached one found by `name` is only a single post.
     pub attachment: bool,
+    /// Whether the attachment was found by a page's path under its parent:
+    /// `is_page()`, not `is_single()`.
+    pub attachment_page: bool,
     /// `is_404()`
     pub not_found: bool,
     /// `is_preview()`

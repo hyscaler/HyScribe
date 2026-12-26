@@ -498,21 +498,38 @@ impl Outbox {
     }
 }
 
-/// The `name` and `type` of the entry of `$_FILES` whose `tmp_name` is
-/// `tmp_name`, one of a field of a single file.
+/// The keys to the text `wanted` within `value`, an array of any depth.
+fn keys_to(value: &Value, wanted: &[u8]) -> Option<Vec<Key>> {
+    let Value::Array(entries) = value else {
+        return (value.to_php_string() == wanted).then(Vec::new);
+    };
+    entries.iter().find_map(|(key, value)| {
+        let mut keys = keys_to(value, wanted)?;
+        keys.insert(0, key.clone());
+        Some(keys)
+    })
+}
+
+/// The `name` and `type` of the file of `$_FILES` whose `tmp_name` is
+/// `tmp_name`, at the same keys as it: of `photos[]`, PHP keeps an array of
+/// each.
 fn sent_entry(files: &Value, tmp_name: &str) -> Option<(Vec<u8>, Vec<u8>)> {
-    let field =
-        |entry: &[(Key, Value)], name: &str| lookup(entry, name).map(|value| value.to_php_string());
     let fields = files.as_array()?;
     fields.iter().find_map(|(_, entry)| {
         let entry = entry.as_array()?;
-        let named = field(entry, "tmp_name")?;
-        (named == tmp_name.as_bytes()).then(|| {
-            (
-                field(entry, "name").unwrap_or_default(),
-                field(entry, "type").unwrap_or_default(),
-            )
-        })
+        let part = |name: &str| lookup(entry, name);
+        let keys = keys_to(part("tmp_name")?, tmp_name.as_bytes())?;
+        let at = |name: &str| {
+            let found = keys.iter().try_fold(part(name)?, |value, key| {
+                let entries = value.as_array()?;
+                entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+            });
+            found.map(Value::to_php_string)
+        };
+        Some((
+            at("name").unwrap_or_default(),
+            at("type").unwrap_or_default(),
+        ))
     })
 }
 
@@ -555,6 +572,12 @@ const NOT_UPLOADED: &str = "Specified file failed upload test.";
 pub(crate) type Uploads = Vec<(String, Bytes)>;
 
 impl Held {
+    /// Takes the file `tmp_name` out of the request: one kept is moved, as
+    /// `move_uploaded_file()` moves it, and no later call finds it.
+    fn moved(&self, tmp_name: &str) {
+        lock(&self.0).1.retain(|(name, _)| name != tmp_name);
+    }
+
     /// The request's superglobals and files, once it is read.
     pub(crate) fn set(&self, (superglobals, uploads): (Superglobals, Uploads)) {
         *lock(&self.0) = (Arc::new(superglobals), uploads);
@@ -2814,8 +2837,9 @@ impl hyscribe_ext::Site for Live {
                 .map(|size| Kept { size, ..none() }),
             KeptCall::Take(folder, name, tmp_name) => {
                 let arrived = self.uploaded(tmp_name).ok_or("no such file arrived")?;
-                let size = uploads.kept_new((folder, name), &arrived);
-                size.map_err(shown).map(|size| Kept { size, ..none() })
+                let size = uploads.kept_new((folder, name), &arrived).map_err(shown)?;
+                self.7.moved(tmp_name);
+                Ok(Kept { size, ..none() })
             }
             KeptCall::Remove(folder, name) => uploads
                 .kept_remove((folder, name))
@@ -2839,6 +2863,9 @@ impl hyscribe_ext::Site for Live {
         let handled =
             kept.uploads
                 .handle_in(&kept.site, kept.sent, (&time, kept.who), (false, folder));
+        if handled.is_ok() {
+            self.7.moved(&ask.tmp_name);
+        }
         handled.map_or_else(refusal, |handled| Ok(Ok(stored(handled))))
     }
 
@@ -2935,6 +2962,7 @@ impl hyscribe_ext::Site for Live {
             Ok(prepared) => prepared,
             Err(refused) => return refusal(refused),
         };
+        self.7.moved(&ask.tmp_name);
         let ctx = Context {
             user,
             can_publish: false,

@@ -1379,6 +1379,20 @@ async fn an_attachments_template_names_follow_its_mime_type() {
     let got = names(attachment.clone());
     assert_eq!(got[..2], ["image", "attachment"]);
     assert_eq!(got[2..4], tail);
+    // Found by the path of a page, a page's names follow its own.
+    let page = single_page(&site, attachment, Paging::default());
+    assert_eq!(
+        attachment_page::as_page_templates(&page),
+        [
+            "image",
+            "attachment",
+            "page-hello-world",
+            "page-1",
+            "page",
+            "singular",
+            "index"
+        ]
+    );
     assert!(!names(post).contains(&"attachment".to_string()));
 }
 
@@ -5689,18 +5703,10 @@ async fn assert_attachment_links(database: &str) {
             reply.body.contains("single-attachment") as u8,
             reply.body.contains("error404") as u8,
         );
-        // PHP serves an attachment under a page as a page (`is_page()`, the
-        // body class `page`), which is not ported.
-        let page_parent = [9016, 9017].contains(&id);
-        let wanted = if page_parent {
-            answered.2
-        } else {
-            attachment.parse::<u8>().unwrap().min(1)
-        };
         let expected = (
             status.to_string(),
             location.to_string(),
-            wanted,
+            attachment.parse::<u8>().unwrap().min(1),
             missing.parse::<u8>().unwrap().min(1),
         );
         if ours != link || answered != expected {
@@ -5754,8 +5760,17 @@ async fn attachment_pages_match_php() {
     // The audio player of this file needs MediaElement.js.
     let known = "wp_attachment_pages_enabled=1\t/?attachment_id=825\tmediaelement\n";
     assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, known).await;
-    assert_eq!(golden.lines().count(), 110);
+    assert_eq!(golden.lines().count(), 139);
     assert_attachment_links(hyscribe_testkit::saves::name()).await;
+    // `wp-trackback.php` sets `tb`, with which the attachment is not
+    // redirected to its link: the trackback is its own.
+    let options = "permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1";
+    let site = Arc::new(site_with_options(hyscribe_testkit::saves::name(), options).await);
+    let trackback = request(&site, "GET", "/wp-trackback.php?attachment_id=801").await;
+    assert_eq!(
+        (trackback.status, trackback.body.as_str()),
+        (StatusCode::OK, "")
+    );
     // Without the table of its meta the file of an attachment is unread.
     let tables = [
         "options",

@@ -1526,11 +1526,11 @@ fn content_cut(page: &str) -> String {
 }
 
 /// What `reference/plugins/values-golden.sh` deletes of `values.sql`.
-const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7306; \
+const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7307; \
     DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7301 AND 7335; \
     DELETE FROM wp_terms WHERE term_id = 7301; DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id = 7301; \
     DELETE FROM wp_term_relationships WHERE object_id BETWEEN 7301 AND 7306; \
-    DELETE FROM wp_comments WHERE comment_ID = 7301; \
+    DELETE FROM wp_comments WHERE comment_ID BETWEEN 7301 AND 7303; \
     UPDATE wp_term_taxonomy SET count = count - 1 WHERE term_taxonomy_id = 1";
 
 /// What `reference/plugins/trace-golden.sh` deletes of `trace.sql`.
@@ -1903,7 +1903,16 @@ async fn the_extension_runs_as_its_hooks_say() {
         assert_eq!(marks(&page), php, "{path}");
         marked += 1;
     }
-    assert_eq!(marked, 3);
+    assert_eq!(marked, 4);
+    // The avatar URLs of a user, of comments and of a pingback, which has none.
+    let mut routes = 0;
+    for (route, php) in php_rows("avatars") {
+        let uri = format!("/?rest_route={route}&_fields=avatar_urls,author_avatar_urls,code");
+        let ours = page_of(live(&site, &uri, "").await).await;
+        assert_eq!(ours, php, "{route}");
+        routes += 1;
+    }
+    assert_eq!(routes, 5);
     raw_sql(&config, VALUES_GONE).await;
     // The hooks of the templates' tags and of what a page prints around its
     // content, over a post with a "more" mark and a calendar.
@@ -3852,16 +3861,14 @@ async fn singular_reads_without_hooks(site: &Arc<crate::Site>) {
     assert_eq!(site.db.cache_stats().hits, hits + 1);
 
     // Without filters the failed lookup already answered get_post() for the redirect.
-    let raw = "p=99999&feed=rss2&error=404";
+    let uri: axum::http::Uri = "/?p=99999&feed=rss2&error=404".parse().unwrap();
     let vars = HashMap::from([
         ("p".into(), "99999".into()),
         ("feed".into(), "rss2".into()),
         ("error".into(), "404".into()),
     ]);
     let hits = site.db.cache_stats().hits;
-    let outcome = crate::route(site, "/", Some(raw), &vars, None)
-        .await
-        .unwrap();
+    let outcome = crate::route(site, (&uri, &uri), &vars, None).await.unwrap();
     assert!(matches!(outcome, crate::Outcome::Feed(page, _) if page.request.posts.is_empty()));
     assert_eq!(site.db.cache_stats().hits, hits);
 }
@@ -4463,9 +4470,10 @@ async fn a_post_that_cannot_be_read_fails_the_request_that_reaches_it() {
             .filter_map(|pair| pair.split_once('='))
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect();
+        let uri: axum::http::Uri = format!("/?{query}").parse().unwrap();
         break_post(&config, broken).await;
         per_request.db.flush();
-        let routed = crate::route(&per_request, "/", Some(query), &asked, None).await;
+        let routed = crate::route(&per_request, (&uri, &uri), &asked, None).await;
         mend_posts(&config).await;
         answers.push((query, routed.err().map(|err| err.to_string())));
     }
@@ -6894,11 +6902,15 @@ async fn batches_of_the_extension_s_routes_are_php_s() {
     for case in hyscribe_testkit::rest_cases(golden) {
         let visitor = case.who == "visitor";
         crate::admin::media::tests::as_role(&config, &case.who).await;
+        let kind = match case.flags.contains("jsonld") {
+            true => "application/ld+json; charset=UTF-8",
+            false => "application/json",
+        };
         let mut request = axum::http::Request::builder()
             .method(case.method.as_str())
             .uri(&case.target)
             .header(axum::http::header::HOST, "127.0.0.1:8081")
-            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .header(axum::http::header::CONTENT_TYPE, kind)
             .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
         if !visitor {
             request = request
@@ -6967,7 +6979,7 @@ async fn batches_of_the_extension_s_routes_are_php_s() {
         seen += 1;
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 6 * 19);
+    assert_eq!(seen, 6 * 20);
 }
 
 /// The tags of the script data core prints for `wp-api-fetch`,

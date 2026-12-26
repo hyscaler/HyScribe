@@ -7,8 +7,11 @@
 use hyscribe_kses::str_replace;
 use hyscribe_phpser::php_trim;
 
+use crate::unsubscribe::{self, Unsubscribe};
+
 /// What `wp_mail()` takes from the headers; the transport uses only the
-/// sender's name, `Reply-To` and the content type and charset.
+/// sender's name, `Reply-To`, the content type and charset, and an
+/// extension's `List-Unsubscribe` headers.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Headers {
     /// The `From` header's name, its double quotes removed.
@@ -21,6 +24,9 @@ pub struct Headers {
     pub charset: Option<Vec<u8>>,
     /// The `Reply-To` addresses, each as written.
     pub reply_to: Vec<Vec<u8>>,
+    /// `List-Unsubscribe` and `List-Unsubscribe-Post`, of an extension's
+    /// message only.
+    pub unsubscribe: Option<Unsubscribe>,
     /// The names of the headers dropped: `Cc`, `Bcc` and every other.
     pub dropped: Vec<Vec<u8>>,
 }
@@ -32,9 +38,12 @@ pub fn breaks_line(value: &[u8]) -> bool {
 }
 
 /// The headers of `wp_mail()`'s `$headers` string, split on line ends as
-/// it splits them; none when a line holds a stray CR or a NUL.
-pub fn parse(headers: &[u8]) -> Option<Headers> {
+/// it splits them; none when a line holds a stray CR or a NUL. An
+/// `extension`'s message may say how to unsubscribe from it: the last header
+/// of a name counts, as in PHP's array, here in any case.
+pub fn parse(headers: &[u8], extension: bool) -> Option<Headers> {
     let mut parsed = Headers::default();
+    let (mut list, mut post) = (None, None);
     let lines = str_replace(headers, b"\r\n", b"\n");
     for line in lines.split(|&b| b == b'\n') {
         if breaks_line(line) {
@@ -53,9 +62,15 @@ pub fn parse(headers: &[u8]) -> Option<Headers> {
             b"reply-to" => parsed
                 .reply_to
                 .extend(content.split(|&b| b == b',').map(<[u8]>::to_vec)),
+            b"list-unsubscribe" if extension => list = Some(content),
+            b"list-unsubscribe-post" if extension => post = Some(content),
             _ => parsed.dropped.push(name.to_vec()),
         }
     }
+    let (unsubscribe, dropped) = unsubscribe::read(list, post);
+    parsed.unsubscribe = unsubscribe;
+    let dropped = dropped.into_iter().map(|name| name.as_bytes().to_vec());
+    parsed.dropped.extend(dropped);
     Some(parsed)
 }
 

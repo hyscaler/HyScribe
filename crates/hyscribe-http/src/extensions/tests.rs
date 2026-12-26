@@ -2780,6 +2780,83 @@ async fn a_page_out_of_time_writes_nothing() {
     }
 }
 
+/// A connection of its own to `db`.
+async fn connected(db: &Database) -> sqlx::MySqlConnection {
+    use sqlx::Connection as _;
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    sqlx::MySqlConnection::connect_with(&options).await.unwrap()
+}
+
+/// The options and terms a query reads first end with the request's time, as
+/// its own statements do, though another connection holds them for longer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_s_first_reads_end_with_the_request() {
+    use sqlx::Executor as _;
+    use std::time::{Duration, Instant};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let limit = Duration::from_millis(300);
+    let request = hyscribe_render::site::Request::default();
+    for (held, args, paged) in [
+        ("wp_options", r#"{"posts_per_page":1}"#, true),
+        ("wp_options", r#"{"posts_per_page":1}"#, false),
+        (
+            "wp_terms",
+            r#"{"tax_query":[{"taxonomy":"category","field":"slug","terms":"a"}]}"#,
+            true,
+        ),
+    ] {
+        let site = crate::tests::oracle_site().await;
+        let site = Arc::try_unwrap(site).ok().unwrap();
+        let site = Arc::new(site.with_time_limit(limit));
+        let theme = Theme::new(false);
+        theme.read_from(&site);
+        let (writer, live) = scratch(theme, None).await;
+        let live = Arc::try_unwrap(live).ok().unwrap();
+        let reader = reader().await;
+        let live = Arc::new(Live(
+            Through::Own(None, reader, None, Handle::current()),
+            live.1,
+            live.2,
+            live.3,
+            live.4,
+            live.5,
+            live.6,
+            live.7,
+            live.8,
+            live.9,
+            live.10,
+            live.11,
+        ));
+        drop(writer);
+        let mut locker = connected(&saves()).await;
+        let lock = sqlx::AssertSqlSafe(format!("LOCK TABLES {held} WRITE"));
+        locker.execute(sqlx::raw_sql(lock)).await.unwrap();
+        // The page's own time where there is one, else the request's.
+        if paged {
+            live.2.begin_request((&site, &request), None);
+        }
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let started = Instant::now();
+        let query = asked(&live, move |live| {
+            live.query(&args, Duration::from_secs(60))
+        });
+        let answer = tokio::time::timeout(Duration::from_secs(5), query).await;
+        locker
+            .execute(sqlx::raw_sql("UNLOCK TABLES"))
+            .await
+            .unwrap();
+        let late = DbError::out_of_time();
+        assert_eq!(answer.unwrap(), Err(failed(late)), "{held} {paged}");
+        assert!(started.elapsed() >= limit);
+        live.2.end_request();
+    }
+}
+
 /// A statement that writes counts as a write of its extension, one that only
 /// reads does not, and a table change counts for every extension.
 #[tokio::test(flavor = "multi_thread")]

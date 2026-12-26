@@ -738,6 +738,15 @@ impl Theme {
         page.is_some_and(|page| !page.request_only && Instant::now() >= page.until)
     }
 
+    /// When the request is no longer waited for: the page's time, else the
+    /// site's limit from now.
+    pub(super) fn waited_until(&self) -> Instant {
+        let page = lock(&self.0).page.clone();
+        page.map(|page| page.until)
+            .or_else(|| self.site().map(|site| site.deadline()))
+            .unwrap_or_else(|| Instant::now() + crate::DEFAULT_TIME_LIMIT)
+    }
+
     /// The request's site, where one is read.
     pub(super) fn site_handle(&self) -> Result<(Arc<Site>, Handle), &'static str> {
         let site = lock(&self.0).site.clone();

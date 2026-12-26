@@ -5113,7 +5113,23 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
         assert!(printed(head(&tinted, core)));
         assert_eq!(head(&legacy, plain), Err(UNSERVED.into()));
         let pattern = vec![("default-color", text("%3$s"))];
-        assert_eq!(head(&bare, pattern), Err(UNSERVED.into()));
+        assert_eq!(head(&bare, pattern.clone()), Err(UNSERVED.into()));
+        // The footer has no background to work out.
+        let theme = Theme::default();
+        let support = ThemeCall::AddSupport("custom-background".into(), vec![array(&pattern)]);
+        assert_eq!(theme.answer(&support), Ok(Value::Null));
+        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
+            (None, None),
+            None,
+            &|_: &str| Value::Bool(false),
+        ));
+        theme.begin(
+            (&bare, &request),
+            &hello_files(),
+            (&untitled(), Some(global)),
+        );
+        let footer = ThemeCall::Print("wp_footer".into(), Vec::new());
+        assert!(theme.answer(&footer).is_ok());
     });
 }
 
@@ -8764,4 +8780,19 @@ async fn the_editor_is_given_the_theme_s_editor_styles() {
         styles.await.unwrap(),
         [(b"p{color:red}".to_vec(), address.to_string())]
     );
+}
+
+/// A theme registers 100 default headers and no more.
+#[test]
+fn default_headers_are_bounded() {
+    let theme = Theme::default();
+    let register = |from: usize, to: usize| {
+        let names: Vec<String> = (from..to).map(|n| format!("h{n}")).collect();
+        let headers: Vec<(&str, Value)> = names.iter().map(|n| (n.as_str(), text("x"))).collect();
+        let call = ThemeCall::Get("register_default_headers".into(), vec![array(&headers)]);
+        theme.answer(&call)
+    };
+    assert_eq!(register(0, 100), Ok(Value::Null));
+    let refused = "a theme registers at most 100 default headers".to_string();
+    assert_eq!(register(100, 101), Err(refused));
 }

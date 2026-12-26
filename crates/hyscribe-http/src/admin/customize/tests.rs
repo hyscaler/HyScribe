@@ -10,7 +10,7 @@ use std::sync::Arc;
 use hyscribe_admin::customize::Enqueue;
 use hyscribe_phpser::{Key, Value};
 
-use super::env::{Changeset, Env, Fetched, Posted, merged, post_value};
+use super::env::{Changeset, Env, Fetched, Posted, Store, merged, post_value};
 use super::model::{Inputs, pane};
 use crate::customize::settings::{Attachment, Reads};
 use crate::extensions::customize::{Entry, Registry};
@@ -1231,7 +1231,7 @@ async fn the_admin_answers_the_pane_s_reads() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let mods = r#"INSERT INTO wp_options (option_name, option_value) VALUES ('theme_mods_hyscribe-theme', 'a:1:{s:4:"mine";s:1:"x";}'), ('theme_mods_other', 's:1:"x";');
-        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (905, '_wp_attachment_is_custom_header', 'hyscribe-theme');"#;
+        INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (905, '_wp_attachment_is_custom_header', 'hyscribe-theme'), (903, '_wp_attached_file', '2026/05/Pair.png'), (904, '_wp_attached_file', '2026/05/pair.png');"#;
     let media = include_str!("../../../../../reference/customize/media.sql");
     let headers = include_str!("../../../../../reference/customize/uploads.sql")
         .split_once("-- cleanup")
@@ -1292,6 +1292,7 @@ async fn the_admin_answers_the_pane_s_reads() {
             panic!("the site icon is an attachment");
         };
         assert_eq!(found.get_str("id"), Some(&Value::Int(901)));
+        assert_eq!(env.attachment_js(&Value::Int(901)), Fetched::Found(found));
         let uploads = "wp-content/uploads/2026/05/icon.png";
         for url in [
             format!("http://127.0.0.1:8081/{uploads}"),
@@ -1301,6 +1302,10 @@ async fn the_admin_answers_the_pane_s_reads() {
             assert_eq!(env.attachment_id(&url), 901, "{url}");
         }
         assert_eq!(env.attachment_id("http://127.0.0.1:8081/elsewhere.jpg"), 0);
+        // Of files whose names differ in case alone, the one named.
+        assert_eq!(env.attachment_id("2026/05/Pair.png"), 903);
+        assert_eq!(env.attachment_id("2026/05/pair.png"), 904);
+        assert!(!env.dirty("blogname"));
         // What the theme registers once the manager's hook has run.
         assert!(env.registered(CustomizeKind::Section).is_empty());
         site.running
@@ -1318,6 +1323,14 @@ async fn the_admin_answers_the_pane_s_reads() {
         // without one keeps the value, and so does one that is not the theme's.
         let settings = env.registered(CustomizeKind::Setting);
         let setting = |id: &str| settings.iter().find(|entry| entry.id == id).unwrap();
+        assert!(env.owns_option(setting("ext_note")));
+        assert!(!env.owns_option(setting("hyscribe_plain")));
+        for (id, kept) in [("ext_note", Store::Option), ("hyscribe_text", Store::Mod)] {
+            let Posted::Known { store, .. } = env.posted(id, &text("a")) else {
+                panic!("{id}");
+            };
+            assert_eq!(store, kept, "{id}");
+        }
         assert_eq!(
             env.js_value(setting("hyscribe_text"), text("a")),
             text("a10")
@@ -1589,5 +1602,74 @@ fn a_control_s_id_is_escaped_in_its_markup() {
     ] {
         assert!(!markup.contains("x\"><b>"), "{markup}");
         assert!(markup.contains("x&quot;&gt;&lt;b&gt;"), "{markup}");
+    }
+}
+
+/// The Additional CSS is the post the theme mod names, over the one named
+/// after the theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_additional_css_is_the_theme_mod_s_post() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let css = include_str!("../../../../../reference/customize/css.sql")
+        .split_once("-- cleanup")
+        .unwrap()
+        .0
+        .replace("'twentytwentyone'", "'hyscribe-theme'");
+    let named = b"body { margin: 0; }".to_vec();
+    let kept = b"a { color: red; }\n/* it's \"quoted\" & </style> */".to_vec();
+    for (id, content) in [
+        (911, kept),
+        (0, named.clone()),
+        (-5, named),
+        (-1, Vec::new()),
+    ] {
+        let sql = format!(
+            "{css} INSERT INTO wp_options (option_name, option_value) VALUES \
+            ('theme_mods_hyscribe-theme', 'a:1:{{s:18:\"custom_css_post_id\";i:{id};}}');"
+        );
+        let (site, _, _) = crate::admin::tests::themed_site(dir.path(), &sql).await;
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+            reads.act_as(1, Vec::new());
+            let user = reads.reads.wait(site.db.user(1)).unwrap();
+            let admin = crate::admin::Admin::new(&reads, &site, user);
+            let env: &dyn Env = &admin;
+            assert_eq!(env.custom_css("hyscribe-theme"), Some(content), "{id}");
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// A changeset is autosaved where its user has an autosave of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_is_autosaved_for_its_user_alone() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let add = include_str!("../../../../../reference/customize/changesets.sql")
+        .split_once("-- cleanup")
+        .unwrap()
+        .0;
+    for (change, autosaved) in [
+        ("ID = 931", true),
+        ("post_author = 2", false),
+        ("post_parent = 929", false),
+    ] {
+        let sql = format!("{add} UPDATE wp_posts SET {change} WHERE ID = 931;");
+        let (site, _, _) = crate::admin::tests::themed_site(dir.path(), &sql).await;
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let mut reads = crate::login::LoginReads::new(&site, handle, crate::now());
+            reads.act_as(1, Vec::new());
+            let user = reads.reads.wait(site.db.user(1)).unwrap();
+            let admin = crate::admin::Admin::new(&reads, &site, user);
+            let changesets: &dyn super::env::Changesets = &admin;
+            let opened = changesets.changeset("aaaaaaaa-0000-4000-8000-000000000010");
+            assert_eq!(opened.unwrap().autosaved, autosaved, "{change}");
+        })
+        .await
+        .unwrap();
     }
 }

@@ -246,6 +246,8 @@ pub struct Site {
     /// request this site is made for, set once and never shared with another
     /// request (ADR 0037).
     overlay: Arc<std::sync::OnceLock<customize_preview::Overlay>>,
+    /// What the one request this site is made for fetched from other sites.
+    fetches: Arc<hyscribe_render::outbound::Fetches>,
     /// The queries the site's requests waited on, for the tests' budgets.
     #[cfg(test)]
     waits: Arc<std::sync::atomic::AtomicU32>,
@@ -377,6 +379,7 @@ impl Site {
             page_cache: None,
             cdn_ttl: None,
             overlay: Arc::default(),
+            fetches: Arc::default(),
             #[cfg(test)]
             waits: Arc::default(),
             #[cfg(test)]
@@ -446,6 +449,7 @@ impl Site {
             page_cache: self.page_cache.clone(),
             cdn_ttl: self.cdn_ttl,
             overlay: Arc::default(),
+            fetches: Arc::default(),
             #[cfg(test)]
             waits: Arc::clone(&self.waits),
             #[cfg(test)]

@@ -7,7 +7,7 @@ use hyscribe_phpser::{Key, Value, decode, encode};
 use hyscribe_testkit::unhex;
 
 use crate::fixture::DefaultInstall;
-use crate::outbound::{Get, Hooks, NOT_ALLOWED, Redirects, Response, testing};
+use crate::outbound::{Fetches, Get, Hooks, NOT_ALLOWED, Redirects, Response, testing};
 use crate::site::{Request, Site};
 use crate::template::Renderer;
 use crate::theme::twentytwentyfive;
@@ -32,6 +32,9 @@ pub(crate) struct Feeds {
     /// navigation widgets.
     pub(crate) manager: bool,
     pub(crate) html5: bool,
+    /// How many fetches it was asked for.
+    pub(crate) asked: std::cell::Cell<usize>,
+    pub(crate) fetched: Fetches,
 }
 
 impl Feeds {
@@ -48,6 +51,8 @@ impl Feeds {
             hooks: Box::new(()),
             manager: false,
             html5: false,
+            asked: std::cell::Cell::new(0),
+            fetched: Fetches::default(),
         }
     }
 
@@ -93,7 +98,12 @@ impl Site for Feeds {
         self.install.query(query)
     }
 
+    fn fetches(&self) -> Option<&Fetches> {
+        Some(&self.fetched)
+    }
+
     fn remote_get(&self, url: &[u8], args: &Get) -> Option<Result<Response, Vec<u8>>> {
+        self.asked.set(self.asked.get() + 1);
         assert_eq!(args.timeout, 10);
         assert_eq!(args.redirects, Redirects::Feeds);
         if let Some(error) = self.error {
@@ -446,6 +456,29 @@ fn unreachable_feeds_render_as_php_renders_them() {
     let latin = br#"<!-- wp:rss {"feedURL":"http://pages.test:8080/feed/latin.xml"} /-->"#;
     let html = Renderer::new(&theme, &Feeds::new(), &request).render(latin);
     assert!(String::from_utf8_lossy(&html).contains("Caf\u{e9}"));
+}
+
+/// A feed that failed, however it did, is asked for once in a page, and each
+/// of its blocks says the same.
+#[test]
+fn a_failed_feed_is_asked_for_once() {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let block = br#"<!-- wp:rss {"feedURL":"http://pages.test:8080/feed/"} /-->"#;
+    let other = br#"<!-- wp:rss {"feedURL":"http://pages.test:8080/other/"} /-->"#;
+    let mut slow = Feeds::new();
+    slow.error = Some(b"cURL error 28: Operation timed out");
+    let mut broken = Feeds::new();
+    broken.body = Some(b"<rss><channel>".to_vec());
+    for (site, says) in [(slow, "cURL error 28"), (broken, "is invalid XML")] {
+        let mut page = Renderer::new(&theme, &site, &request);
+        let first = page.render(block);
+        assert!(String::from_utf8_lossy(&first).contains(says));
+        assert_eq!(page.render(block), first);
+        assert_eq!(site.asked.get(), 1, "{says}");
+        page.render(other);
+        assert_eq!(site.asked.get(), 2, "{says}");
+    }
 }
 
 #[test]

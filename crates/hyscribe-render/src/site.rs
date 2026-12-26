@@ -12,7 +12,7 @@ use hyscribe_phpser::{Key, Value};
 
 pub use crate::embed::OembedCache;
 use crate::head::classic::Link;
-pub use crate::outbound::{EmbedHosts, Get, Hooks, NavMenuItem, PreviewedItem, Response};
+pub use crate::outbound::{EmbedHosts, Fetches, Get, Hooks, NavMenuItem, PreviewedItem, Response};
 
 /// What a classic theme decides of its toolbar: whether its template
 /// opened the body with `wp_body_open()` before the toolbar rendered. The
@@ -300,6 +300,11 @@ pub trait Site {
     /// (ADR 0019): the response, or `WP_Error`'s message. `None` while
     /// `HTTP_OUTBOUND` is off, as sites without a client fetch nothing.
     fn remote_get(&self, _url: &[u8], _args: &Get) -> Option<Result<Response, Vec<u8>>> {
+        None
+    }
+
+    /// What the page fetched so far, where the site keeps it.
+    fn fetches(&self) -> Option<&Fetches> {
         None
     }
 

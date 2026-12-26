@@ -323,6 +323,24 @@ async fn rendering_fetches_and_caches_through_the_site() {
         .unwrap();
         run("DELETE FROM wp_postmeta WHERE meta_key = '_oembed_x'").await;
     }
+    let site = previews(dir.path(), Arc::new(Pages::default()), false).await;
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        // One page makes so many fetches, over whatever reads it is made
+        // with, and then fetches as while they are off.
+        let page = b"http://pages.test:8080/page.html";
+        let again = site.clone();
+        for made in 0..51 {
+            let reads = crate::reads::Reads::new(&site, handle.clone());
+            let answer = reads.remote_get(page, &Get::new(&reads));
+            assert_eq!(answer.is_some(), made < 50, "{made}");
+        }
+        let next = handle.block_on(again.reloaded()).unwrap();
+        let reads = crate::reads::Reads::new(&next, handle);
+        assert!(reads.remote_get(page, &Get::new(&reads)).is_some());
+    })
+    .await
+    .unwrap();
     let off = Site::load(
         crate::Db::connect(&saves()).await.unwrap(),
         Some("http://127.0.0.1:8081".into()),

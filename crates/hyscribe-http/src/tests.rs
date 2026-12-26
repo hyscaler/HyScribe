@@ -374,6 +374,7 @@ async fn database_errors_show_no_details() {
         page_cache: None,
         cdn_ttl: None,
         overlay: Arc::default(),
+        fetches: Arc::default(),
         waits: Arc::default(),
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
@@ -1247,6 +1248,7 @@ async fn the_front_page_links_to_home() {
         page_cache: None,
         cdn_ttl: None,
         overlay: Arc::default(),
+        fetches: Arc::default(),
         waits: Arc::default(),
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
@@ -1467,6 +1469,7 @@ pub(crate) async fn site_over(rewriter: crate::rewrite::Rewriter, config: Databa
         page_cache: None,
         cdn_ttl: None,
         overlay: Arc::default(),
+        fetches: Arc::default(),
         waits: Arc::default(),
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     })
@@ -4526,7 +4529,12 @@ async fn assert_listed_pages(
             sites.insert(named.clone(), Arc::new(site));
         }
         let path = String::from_utf8(hyscribe_testkit::unhex(fields[1])).unwrap();
-        let app = router(sites[&named].clone());
+        // Each request is a page of its own, with its own count of fetches.
+        let site = Site {
+            fetches: Arc::default(),
+            ..(*sites[&named]).clone()
+        };
+        let app = router(Arc::new(site));
         // Hashes were recorded on one day: the calendar's today, among others.
         let request = answer_with(app, "GET", &path, &cookie);
         let reply = match hashed {

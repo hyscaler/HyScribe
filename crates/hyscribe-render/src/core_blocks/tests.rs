@@ -1498,7 +1498,7 @@ fn a_theme_s_avatar_is_an_image_of_the_id_it_names() {
     assert!(plain.contains(" face' height='48' width='48'"), "{plain}");
     let (hooked, fired) = hyscribe_testkit::hooks::recorded(&[], run);
     assert_eq!(hooked, plain);
-    assert_eq!(fired[0].2[0], Value::Int(99));
+    assert_eq!(without_theme_json(fired)[0].2[0], Value::Int(99));
 }
 
 /// The avatar block tells the callbacks the user ID it names as it is.

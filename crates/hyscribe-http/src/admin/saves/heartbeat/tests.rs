@@ -367,6 +367,44 @@ fn what_extensions_get_and_send_is_bounded() {
     assert_eq!(run(one(Value::Int(1)), nested), (response, 1));
 }
 
+/// The avatar callbacks of a post's holder are told the user's ID, and
+/// initials come from the name shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_holder_s_avatars_are_asked_for_by_id_and_name() {
+    let _saves = SAVES.lock().await;
+    let initials =
+        "UPDATE wp_options SET option_value = 'initials' WHERE option_name = 'avatar_default'";
+    let db = loaded(initials).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = logged_in(&db.name, dir.path()).await;
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = LoginReads::new(&site, handle, crate::now());
+        reads.act_as(1, Vec::new());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let admin = crate::admin::Admin::new(&reads, &site, user);
+        let holder = (
+            77,
+            hyscribe_db::UserFields {
+                display_name: b"Zoe Quill".to_vec(),
+                ..Default::default()
+            },
+        );
+        let made = || super::holder(&admin, &holder, "%s", [18, 36]);
+        let shown = made().get_str("avatar_src").unwrap().to_php_string();
+        let shown = String::from_utf8(shown).unwrap();
+        assert!(shown.contains("initials=ZQ"), "{shown}");
+        let (_, fired) = hyscribe_testkit::hooks::recorded(&[], made);
+        let asked = fired
+            .iter()
+            .filter(|(hook, ..)| hook == "pre_get_avatar_data");
+        let told: Vec<_> = asked.map(|(.., args)| args[0].clone()).collect();
+        assert_eq!(told, vec![hyscribe_phpser::Value::Int(77); 2]);
+    })
+    .await
+    .unwrap();
+}
+
 /// The session expiry dialog opens and closes: a heartbeat of a session
 /// past its cookie's expiry answers `wp-auth-check` false, which opens the
 /// dialog; the dialog's login gives the session's new cookies, and the next

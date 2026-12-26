@@ -156,7 +156,7 @@ pub(crate) async fn outcome(
 
 /// The templates of an attachment found by the path of a page: a page's
 /// after an attachment's own.
-fn as_page_templates(page: &Page) -> Vec<String> {
+pub(crate) fn as_page_templates(page: &Page) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for name in &page.candidates {
         if name.starts_with("single-") {

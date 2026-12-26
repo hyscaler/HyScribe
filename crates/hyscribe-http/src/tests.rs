@@ -1379,6 +1379,20 @@ async fn an_attachments_template_names_follow_its_mime_type() {
     let got = names(attachment.clone());
     assert_eq!(got[..2], ["image", "attachment"]);
     assert_eq!(got[2..4], tail);
+    // Found by the path of a page, a page's names follow its own.
+    let page = single_page(&site, attachment, Paging::default());
+    assert_eq!(
+        attachment_page::as_page_templates(&page),
+        [
+            "image",
+            "attachment",
+            "page-hello-world",
+            "page-1",
+            "page",
+            "singular",
+            "index"
+        ]
+    );
     assert!(!names(post).contains(&"attachment".to_string()));
 }
 

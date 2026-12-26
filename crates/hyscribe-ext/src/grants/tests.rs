@@ -1282,6 +1282,8 @@ fn term_and_user_reads_need_their_grants() {
         ..grants.clone()
     };
     assert_eq!(served.user_queries(), Ok(()));
+    let pairs: Vec<_> = served.served().collect();
+    assert_eq!(pairs, [("wpseo_manager", "wpseo_manage_options")]);
     let unlisted = Grants {
         user_queries: false,
         served_users: set(&[]),

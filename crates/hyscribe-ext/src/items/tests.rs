@@ -676,8 +676,19 @@ fn every_item_is_described() {
         said("database.personal").1,
         format!("{}, users' email addresses", crate::tables::PERSONAL)
     );
+    let served = |manifest: &Manifest| described(manifest, "users.served:shopper:shop_run");
+    let shown = "shows whoever holds shop_run the users whose only role is shopper, with their";
+    let without = "and the user meta it reads, without the right to list users";
+    assert_eq!(
+        served(manifest).unwrap().1,
+        format!("{shown} profiles, email addresses {without}")
+    );
     let mut alone = manifest.clone();
     alone.grants.database.personal = false;
+    assert_eq!(
+        served(&alone).unwrap().1,
+        format!("{shown} profiles {without}")
+    );
     assert_eq!(
         described(&alone, "users.queries").unwrap().1,
         format!("{lists} {while_acting}")
@@ -888,7 +899,10 @@ fn the_cautious_items() {
         "capabilities.other_posts:product",
         "capabilities.change_posts:product",
         "taxonomies.assign:product_cat",
+        "comments.delete",
         "users.logins",
+        "users.served:ext_customer:ext_cap",
+        "users.own_email",
         "users.queries",
         "users.write:nickname",
         "users.login_write",

@@ -77,10 +77,14 @@ pub(crate) fn install_undecided(plugins: &Path) -> std::path::PathBuf {
 /// that loads the extension and does not test the limits: a busy machine
 /// does not end its calls. The Plugins screen lists such a manifest's limits.
 pub(crate) fn install_wide(plugins: &Path) -> std::path::PathBuf {
-    let wide = format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n");
-    let folder = install_undecided_as(plugins, &wide);
+    let folder = install_undecided_as(plugins, &wide_manifest());
     approve_every(&hyscribe_ext::installed::find(plugins, FILE).unwrap());
     folder
+}
+
+/// The test extension's manifest with the limits of [`install_wide`].
+pub(crate) fn wide_manifest() -> String {
+    format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n")
 }
 
 fn install_undecided_as(plugins: &Path, manifest: &str) -> std::path::PathBuf {
@@ -4271,4 +4275,40 @@ fn the_secrets_of_the_login_screens_are_left_out() {
         let one = Value::Array(vec![(Key::String(name.to_vec()), Value::Int(1))]);
         assert_eq!(without(one, &SECRET_FIELDS), Value::Array(Vec::new()));
     }
+}
+
+/// A query's time begins at its own statements: one that waited longer than
+/// that for its turn, or for the site's options, is still answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_s_time_leaves_out_the_wait_for_its_turn() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let writer = Writer::open(&saves(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let (sender, mut jobs) = mpsc::channel(1);
+    let live = Live(
+        Through::Action(sender),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+        None,
+    );
+    let asked = hyscribe_phpser::json_decode(br#"{"posts_per_page":1}"#).unwrap();
+    let answer = tokio::task::spawn_blocking(move || live.query(&asked, QUERY_TIME));
+    let mut write = writer.begin().await.unwrap();
+    while let Some(Sent::Job(job)) = jobs.recv().await {
+        tokio::time::sleep(QUERY_TIME * 2).await;
+        job(&mut write).await;
+    }
+    let found = answer.await.unwrap().unwrap();
+    assert_eq!((found.posts.len(), found.total), (1, 1));
 }

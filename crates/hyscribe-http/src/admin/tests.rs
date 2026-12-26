@@ -5214,7 +5214,10 @@ async fn a_changeset_of_another_user_is_not_adopted() {
     let response = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
     assert_eq!(response.status(), StatusCode::OK);
     let page = page_of(response).await;
-    assert!(!page.contains("aaaaaaaa-0000-4000-8000-000000000952"), "{page}");
+    assert!(
+        !page.contains("aaaaaaaa-0000-4000-8000-000000000952"),
+        "{page}"
+    );
     assert!(!page.contains("Theirs"));
 }
 
@@ -5238,7 +5241,10 @@ async fn a_lock_holder_has_no_avatar_where_avatars_are_off() {
     let page = page_of(response).await;
     let (_, held) = page.split_once("\"lockUser\":").unwrap();
     let (held, _) = held.split_once('}').unwrap();
-    assert!(held.contains("\"id\":2") && held.contains("Second User"), "{held}");
+    assert!(
+        held.contains("\"id\":2") && held.contains("Second User"),
+        "{held}"
+    );
     assert!(!held.contains("avatar"), "{held}");
 }
 

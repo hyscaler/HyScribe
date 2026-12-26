@@ -140,7 +140,6 @@ pub(super) fn plugins(
     };
     let (listing, _) = admin.site.installed_plugins(admin.reads.now);
     let mut present: Vec<(&Plugin, bool)> = Vec::new();
-    let mut founds = Vec::new();
     for file in &files {
         let plugin = listing.iter().find(|plugin| &plugin.file == file);
         let found = hyscribe_ext::installed::find(runtime.plugins(), file);
@@ -149,7 +148,6 @@ pub(super) fn plugins(
             let sdk = &found.manifest.sdk;
             let data = hyscribe_ext::manifest::since(sdk, hyscribe_ext::manifest::DATABASE);
             present.push((plugin, data));
-            founds.push(found);
         }
     }
     if present.is_empty() {
@@ -172,8 +170,8 @@ pub(super) fn plugins(
     if !post || !password_matches(admin, &password.unwrap_or_default(), client) {
         return asking(Some(WRONG_PASSWORD));
     }
-    for found in &founds {
-        let gone = Handle::current().block_on(delete_one(admin, install, (runtime, found)));
+    for (plugin, _) in &present {
+        let gone = Handle::current().block_on(delete_one(admin, install, runtime, &plugin.file));
         if let Err(why) = gone {
             let why = esc_html(why.as_bytes());
             return asking(Some(&format!(
@@ -190,9 +188,13 @@ pub(super) fn plugins(
 async fn delete_one(
     admin: &Admin<'_>,
     install: &BrowserInstall,
-    (runtime, found): (&hyscribe_ext::Runtime, &hyscribe_ext::installed::Installed),
+    runtime: &hyscribe_ext::Runtime,
+    file: &str,
 ) -> Result<(), String> {
     let site = admin.site;
+    // Found again: a file named twice, or deleted since the listing, is gone.
+    let found =
+        hyscribe_ext::installed::find(runtime.plugins(), file).ok_or("it is not installed")?;
     let id = found.manifest.id.clone();
     let folders = (install.home.join("plugins"), install.home.join("packages"));
     // No activation comes between this look, the uninstall and the removal.
@@ -205,7 +207,7 @@ async fn delete_one(
     if hyscribe_ext::manifest::since(&found.manifest.sdk, hyscribe_ext::manifest::DATABASE) {
         let writer = site.writer.as_deref();
         let writer = writer.ok_or("shadow mode writes nothing, so its uninstall cannot run")?;
-        crate::uninstall(writer, runtime, found, &active, site.constants)
+        crate::uninstall(writer, runtime, &found, &active, site.constants)
             .await
             .map_err(|why| format!("cannot run its uninstall: {why}"))?;
         if let Some(accounts) = site.accounts.as_deref() {

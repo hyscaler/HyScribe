@@ -2633,7 +2633,10 @@ async fn an_update_says_when_its_account_cannot_be_settled() {
         // Accounts that cannot log in fail where an update makes one again.
         let broken = writer.accounts(&unreachable).await.unwrap();
         let site = Arc::try_unwrap(test.site).ok().unwrap();
-        let (site, _) = site.with_writer(Some(writer)).with_accounts(Some(broken)).await;
+        let (site, _) = site
+            .with_writer(Some(writer))
+            .with_accounts(Some(broken))
+            .await;
         let test = Test {
             site: Arc::new(site),
             ..test
@@ -2641,7 +2644,9 @@ async fn an_update_says_when_its_account_cannot_be_settled() {
         let page = if upload {
             let bytes = package_at("0.2.0", true);
             let signature = signed(&bytes, 7, "0.2.0");
-            let (_, page) = test.upload(("hyscribe-test.hyx", &bytes), Some(&signature)).await;
+            let (_, page) = test
+                .upload(("hyscribe-test.hyx", &bytes), Some(&signature))
+                .await;
             let sha = package_of(&page);
             test.overwrite("plugin", &sha, PASSWORD).await.1
         } else {
@@ -2800,4 +2805,126 @@ async fn a_theme_deletion_that_cannot_be_made_says_why() {
         .await;
     let said = "Sorry, you are not allowed to delete themes on this site.";
     assert!(json.contains(said), "{json}");
+}
+
+/// A plugin named twice is deleted once, and the second time is told to be
+/// gone, as a deletion that ran meanwhile leaves it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_named_twice_is_deleted_once() {
+    let _saves = SAVES.lock().await;
+    let installed = Setup {
+        installed: true,
+        ..ON
+    };
+    let test = deleting(installed, true, false).await;
+    let twice = "&checked%5B%5D=hyscribe-test%2Fhyscribe-test.php".repeat(2);
+    let page = page_of(test.delete_form(&twice, PASSWORD).await).await;
+    let said = "Plugin could not be deleted due to an error: it is not installed";
+    assert!(page.contains(said), "{page}");
+    assert!(!test.home().join("plugins/hyscribe-test").exists());
+}
+
+/// Where the active plugins or the active theme cannot be read when a
+/// deletion begins, it says so and leaves what it would delete.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deletion_that_cannot_read_what_is_active_deletes_nothing() {
+    use crate::admin::{Admin, delete};
+    let _saves = SAVES.lock().await;
+    let setup = Setup {
+        installed: true,
+        theme: true,
+        ..ON
+    };
+    let test = deleting(setup, false, false).await;
+    let other = deleting(setup, false, false).await;
+    // The same users in a database that has no options.
+    let saves = hyscribe_testkit::saves::name();
+    let root = hyscribe_config::Database {
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        name: saves.into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let partial = format!("{saves}_partial");
+    let made = format!(
+        "DROP DATABASE IF EXISTS {partial}; CREATE DATABASE {partial}; \
+         CREATE TABLE {partial}.wp_users LIKE {saves}.wp_users; \
+         INSERT INTO {partial}.wp_users SELECT * FROM {saves}.wp_users;"
+    );
+    hyscribe_testkit::writes::run_sql(&root, made)
+        .await
+        .unwrap();
+    let config = hyscribe_config::Database {
+        name: partial.clone(),
+        ..root.clone()
+    };
+    let home = other.home();
+    let site = Arc::try_unwrap(other.site).ok().unwrap();
+    let broken = Site {
+        db: hyscribe_db::Db::connect(&config).await.unwrap(),
+        ..site
+    };
+    let whole = Arc::clone(&test.site);
+    let handle = tokio::runtime::Handle::current();
+    let answers = tokio::task::spawn_blocking(move || {
+        let reads = crate::login::LoginReads::new(&whole, handle.clone(), crate::now());
+        let user = handle.block_on(whole.db.user(1)).unwrap().unwrap();
+        let admin = Admin::new(&reads, &broken, user);
+        let install = broken.browser_install.as_deref().unwrap();
+        let browser = hyscribe_admin::admin_bar::Browser {
+            user_agent: b"",
+            mobile_hint: None,
+            isolated: false,
+        };
+        let request = hyscribe_admin::page::Request {
+            canonical: "http://127.0.0.1:8081/hs-admin/plugins",
+            origin: "http://127.0.0.1:8081",
+            uri: "/hs-admin/plugins",
+            browser: &browser,
+        };
+        let ask = |get: &str, action: &str, theme: bool| {
+            let nonce = hyscribe_admin::page::PageSite::nonce(&admin, action);
+            let read = |text: String| hyscribe_phpser::parse_str(text.as_bytes());
+            let get = read(format!("{get}&_wpnonce={nonce}"));
+            let post = read(format!("verify-delete=1&pwd={PASSWORD}"));
+            let asked = hyscribe_admin::actions::Asked {
+                get: get.as_array().unwrap(),
+                post: post.as_array().unwrap(),
+                referer: None,
+                uri: b"/hs-admin/plugins",
+                home: "http://127.0.0.1:8081",
+                user: 1,
+                now: crate::now(),
+                ip: b"127.0.0.1",
+                agent: b"",
+                form: None,
+            };
+            let run = if theme {
+                delete::theme
+            } else {
+                delete::plugins
+            };
+            run(&admin, install, (&asked, true), &request, None)
+        };
+        let plugins = format!("action=delete-selected&checked[]={FILE}");
+        let theme = "action=delete&stylesheet=hyscribe-theme";
+        [
+            ask(&plugins, "bulk-plugins", false),
+            ask(theme, "delete-theme_hyscribe-theme", true),
+        ]
+    });
+    let [plugins, theme] = answers.await.unwrap();
+    let dropped = format!("DROP DATABASE {partial};");
+    hyscribe_testkit::writes::run_sql(&root, dropped)
+        .await
+        .unwrap();
+    assert_eq!(plugins.status(), StatusCode::OK);
+    let page = page_of(plugins).await;
+    let said = "Plugin could not be deleted due to an error: cannot read active_plugins: ";
+    assert!(page.contains(said), "{page}");
+    assert!(home.join("plugins/hyscribe-test").exists());
+    assert_eq!(theme.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = page_of(theme).await;
+    assert!(page.contains("cannot read stylesheet: "), "{page}");
+    assert!(home.join("themes/hyscribe-theme").exists());
 }

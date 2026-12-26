@@ -2870,8 +2870,10 @@ async fn the_extension_s_rest_routes_are_php_s() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) =
-        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    // The routes are compared here, not the limits: a busy machine ends no call.
+    let manifest = crate::extensions::tests::wide_manifest();
+    let name = hyscribe_testkit::saves::name();
+    let (site, cookies, plugins) = served_with(name, open().await, dir.path(), &manifest).await;
     let recorder = std::sync::Arc::new(crate::mail::tests::Recorder::default());
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     let (site, _) = site.with_mail(&Default::default(), recorder.clone());
@@ -6859,8 +6861,9 @@ async fn batches_of_the_extension_s_routes_are_php_s() {
             .unwrap()
     };
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) =
-        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let manifest = crate::extensions::tests::wide_manifest();
+    let name = hyscribe_testkit::saves::name();
+    let (site, cookies, _plugins) = served_with(name, open().await, dir.path(), &manifest).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"

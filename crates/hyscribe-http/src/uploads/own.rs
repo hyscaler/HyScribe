@@ -120,9 +120,10 @@ impl Uploads {
         if local.open(&format!("{folder}/{name}")).is_none() {
             return Ok(false);
         }
-        // The file was found, so its folder is there and named plainly.
-        let made = super::folder(local.dir(), folder);
-        Ok(made.map(|made| made.delete(name)).is_some())
+        // A link put in the folder's place since is an error, never followed.
+        let made = super::folder(local.dir(), folder).ok_or_else(not_a_folder)?;
+        made.delete(name);
+        Ok(true)
     }
 }
 

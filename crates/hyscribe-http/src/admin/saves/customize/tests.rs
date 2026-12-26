@@ -1650,3 +1650,101 @@ async fn a_theme_mod_with_no_name_is_left_out() {
         .await;
     assert!(sent.is_ok(), "{sent:?}");
 }
+
+/// What a menu's save may be refused with has the code of PHP's `WP_Error`;
+/// a write that failed stops the save.
+#[test]
+fn a_menu_s_error_has_php_s_code() {
+    use hyscribe_write::menus::MenuError;
+    use hyscribe_write::terms::TermError;
+    for (err, wanted) in [
+        (MenuError::NotAnItem, "update_nav_menu_item_failed"),
+        (MenuError::InvalidMenu, "invalid_menu_id"),
+        (MenuError::Exists(b"Side".to_vec()), "menu_exists"),
+        (MenuError::Term(TermError::MissingParent), "missing_parent"),
+    ] {
+        assert_eq!(menus::code(err).unwrap(), wanted);
+    }
+    let failed = MenuError::Term(TermError::Unported("a term"));
+    assert!(unported(menus::code(failed)));
+    assert!(unported(menus::code(MenuError::Write(Error::Unported(
+        "a write"
+    )))));
+}
+
+/// A setting whose params hold no value takes the one `customized` gives.
+#[tokio::test(flavor = "multi_thread")]
+async fn params_without_a_value_take_the_customized_one() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new("").await;
+    let mut conn = connect(&rig.db).await;
+    let given = [(
+        "customized",
+        r#"{"hyscribe_text":"given","blogname":"Kept"}"#,
+    )];
+    let data = r#"{"hyscribe_text":{"note":"n"},"blogname":null}"#;
+    let post = saving(110, Some("draft"), data, &given);
+    let sent = rig.send(&mut conn, 1, &post).await.unwrap();
+    assert!(masked(&sent).contains(r#""changeset_status":"draft""#));
+    let row = "SELECT post_content FROM wp_posts WHERE post_name = ?";
+    let content: String = sqlx::query_scalar(row)
+        .bind(uuid(110))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    let content = json_decode(content.as_bytes()).unwrap();
+    let value = |id: &str| {
+        let params = content.get_str(id)?;
+        Some(params.get_str("value")?.to_php_string())
+    };
+    assert_eq!(value("hyscribe-theme::hyscribe_text").unwrap(), b"given");
+    assert_eq!(value("blogname").unwrap(), b"Kept");
+}
+
+/// One's own changeset that another user is editing is left alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_another_user_edits_is_left_alone() {
+    let _saves = SAVES.lock().await;
+    let lock = format!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         SELECT ID, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':{DESIGNER}') FROM wp_posts \
+         WHERE post_name = '{}';",
+        uuid(111)
+    );
+    let rig = Rig::new(&format!("{}{lock}", changeset(111, "draft", 1))).await;
+    let mut conn = connect(&rig.db).await;
+    let post = saving(111, Some("draft"), r#"{"blogname":{"value":"x"}}"#, &[]);
+    let answer = rig.send(&mut conn, 1, &post).await;
+    let Err(Error::Unported(why)) = answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(why, "a changeset another user is editing");
+}
+
+/// An item under a menu or an item the changeset holds a bad value for is
+/// not made, and a location names no menu for one that was not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_that_needs_a_refused_setting_is_not_made() {
+    let _saves = SAVES.lock().await;
+    let kept = concat!(
+        r#"{"nav_menu_item[-1]":{"value":{"type":"custom","title":"In no menu","#,
+        r#""url":"http://example.test/a","nav_menu_term_id":-5,"position":1}},"#,
+        r#""nav_menu_item[-2]":{"value":{"type":"custom","title":"Under none","#,
+        r#""url":"http://example.test/b","nav_menu_term_id":801,"menu_item_parent":-3,"position":1}},"#,
+        r#""nav_menu[-5]":{"value":"text"},"nav_menu_item[-3]":{"value":"text"}}"#
+    );
+    let sql = changeset(112, "draft", 1).replacen("'{}'", &format!("'{kept}'"), 1);
+    let rig = Rig::new(&format!("{MENUS}{sql}")).await;
+    let mut conn = connect(&rig.db).await;
+    let post = publishing(112, r#"{"blogname":{"value":"Published"}}"#, &[]);
+    let sent = masked(&rig.send(&mut conn, 1, &post).await.unwrap());
+    for refused in [
+        r#"{"post_id":-1,"previous_post_id":null,"error":"nav_menu_setting_failure","status":"error"}"#,
+        r#"{"post_id":-2,"previous_post_id":null,"error":"nav_menu_item_setting_failure","status":"error"}"#,
+    ] {
+        assert!(sent.contains(refused), "{sent}");
+    }
+    let made = "SELECT COUNT(*) FROM wp_posts WHERE post_title IN ('In no menu', 'Under none')";
+    let made: i64 = sqlx::query_scalar(made).fetch_one(&mut conn).await.unwrap();
+    assert_eq!(made, 0);
+}

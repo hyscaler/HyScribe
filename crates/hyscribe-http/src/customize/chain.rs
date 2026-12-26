@@ -50,6 +50,16 @@ pub(crate) enum Lookup<'a> {
     Unported(&'static str),
 }
 
+impl<'a> Lookup<'a> {
+    /// The setting, when a save can say what PHP does with it.
+    pub(crate) fn known(self) -> Option<Setting<'a>> {
+        match self {
+            Lookup::Known(setting) => Some(setting),
+            Lookup::Missing | Lookup::Unported(_) => None,
+        }
+    }
+}
+
 /// The ids of settings PHP creates on demand that are not ported: those of
 /// the widgets, and the posts made for a menu.
 fn dynamic(id: &str) -> bool {

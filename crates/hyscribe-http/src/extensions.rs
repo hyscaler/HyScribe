@@ -3586,9 +3586,7 @@ impl cron::Extensions for Cron {
             };
             // The types are those registered on `init`.
             let init: Run = Box::new(|request| {
-                if request.attached("init") {
-                    request.action("init", &[]);
-                }
+                request.action("init", &[]);
                 None
             });
             acted.run(write, init).await;
@@ -3629,9 +3627,7 @@ impl cron::Extensions for Cron {
                 // `wp-cron.php` loads WordPress, which fires `init`, before it runs
                 // an event; each event has an instance of its extensions.
                 let run: Run = Box::new(move |request| {
-                    if request.attached("init") {
-                        request.action("init", &[]);
-                    }
+                    request.action("init", &[]);
                     request.action(&hook, &args);
                     None
                 });

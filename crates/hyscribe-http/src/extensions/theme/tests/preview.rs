@@ -1186,3 +1186,61 @@ async fn the_customizer_s_links_open_it() {
     let page = page_of(world.get("/hs-admin/index", &editor).await).await;
     assert_eq!(links(&page), [""; 0]);
 }
+
+/// The posted values, taken with the nonce under either of its names, win
+/// over the changeset's.
+#[tokio::test(flavor = "multi_thread")]
+async fn posted_values_win_over_the_changeset_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world(&changeset_of(1)).await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let uri = format!("/?page_id=2&customize_changeset_uuid={UUID}");
+    let posted = encoded(br#"{"hyscribe_text":"hi"}"#);
+    for name in ["nonce", "customize_preview_nonce"] {
+        let body = format!("customized={posted}&{name}={nonce}");
+        let page = page_of(world.ask(Method::POST, &uri, &admin, body).await).await;
+        assert!(page.contains(&format!("{META}hi51020\">")), "{page}");
+        assert!(!page.contains("mine51020"), "{page}");
+        assert!(page.contains("\"_dirty\":[\"hyscribe_text\"]"), "{page}");
+    }
+}
+
+/// A draft changeset [`UUID`] of `author` that sets the theme's text.
+fn changeset_of(author: u32) -> String {
+    let mine = r#"{"hyscribe-theme::hyscribe_text":{"value":"mine","type":"theme_mod"}}"#;
+    format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
+         post_excerpt, post_status, post_name, to_ping, pinged, post_modified, post_modified_gmt, \
+         post_content_filtered, post_type) VALUES (9801, {author}, '2026-11-01 10:00:00', \
+         '2026-11-01 10:00:00', '{mine}', '', '', 'draft', '{UUID}', '', '', \
+         '2026-11-01 10:00:00', '2026-11-01 10:00:00', '', 'customize_changeset');"
+    )
+}
+
+/// A preview whose changeset cannot be read answers the database error page,
+/// never the stored page as if it were the preview.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_that_cannot_be_read_is_an_error() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world(&changeset_of(1)).await;
+    let admin = world.login("admin").await;
+    let uri = format!("/?page_id=2&customize_changeset_uuid={UUID}");
+    for broken in [
+        // The changeset is found, but not read whole.
+        "ALTER TABLE wp_posts DROP COLUMN post_excerpt",
+        "RENAME TABLE wp_posts TO wp_posts_gone",
+    ] {
+        hyscribe_testkit::writes::run_sql(&world.db, broken.into())
+            .await
+            .unwrap();
+        let response = world.get(&uri, &admin).await;
+        assert_eq!(response.status(), 500, "{broken}");
+        let page = page_of(response).await;
+        assert!(
+            page.contains("Error establishing a database connection"),
+            "{page}"
+        );
+        assert!(!page.contains(META), "{page}");
+    }
+}

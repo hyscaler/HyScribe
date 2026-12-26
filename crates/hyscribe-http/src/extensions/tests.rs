@@ -4312,3 +4312,139 @@ async fn a_query_s_time_leaves_out_the_wait_for_its_turn() {
     let found = answer.await.unwrap().unwrap();
     assert_eq!((found.posts.len(), found.total), (1, 1));
 }
+
+/// A script of another site goes to the page's own queue, refused where its
+/// host is not approved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_script_is_registered_through_the_request() {
+    let live = Arc::new(reading(Viewer::default(), None, None).await);
+    let script = Asset {
+        kind: AssetKind::Script,
+        handle: "far".into(),
+        src: "https://cdn.example.com/a.js".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    let registered = asked(&live, move |live| {
+        let register = |front| live.register_remote_asset("plug", &script, front, false);
+        (register(false), register(true))
+    });
+    let refused = "its host is not approved for this kind of page".to_string();
+    assert_eq!(registered.await, (Err(refused), Ok(())));
+}
+
+/// A post of a type the writes do not take is not made, whoever registered
+/// the type.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_of_another_type_the_writes_do_not_take_is_not_made() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_writer, live) = scratch(Theme::new(false), Some(posting())).await;
+    let registered = OwnType {
+        name: "ext_item".into(),
+        args: hyscribe_phpser::json_decode(br#"{"query_var":"x"}"#).unwrap(),
+        taxonomies: Vec::new(),
+        statuses: Vec::new(),
+    };
+    for (registered, wanted) in [
+        (Some(registered), "query_var"),
+        (None, "a type other than post and page"),
+    ] {
+        let other = hyscribe_ext::OtherPost {
+            post_type: "ext_item".into(),
+            registered,
+            publish: true,
+            category: None,
+            tags: None,
+        };
+        let made = asked(&live, move |live| {
+            let title = hyscribe_phpser::json_decode(br#"{"post_title":"Made"}"#).unwrap();
+            live.insert_post(&title, &NewPost::Other(other))
+        });
+        let why = made.await.unwrap_err();
+        assert!(why.contains(wanted), "{why}");
+    }
+}
+
+/// A comment's status is not changed without a site to change it on, nor
+/// where the comment or what its user may do cannot be read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_s_status_fails_with_its_reads() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let nowhere = Arc::new(reading(Viewer::default(), None, None).await);
+    let changed = asked(&nowhere, |live| live.set_comment_status(1, "spam")).await;
+    assert_eq!(changed, Err(Unkept::Failed(UNSERVED.into())));
+    let (_writer, live) = scratch(Theme::new(false), Some(posting())).await;
+    for table in ["wp_comments", "wp_usermeta"] {
+        let renamed = async |from: String, to: String| {
+            let sql = format!("RENAME TABLE {from} TO {to}");
+            hyscribe_testkit::writes::run_sql(&saves(), sql).await
+        };
+        let away = format!("{table}_away");
+        renamed(table.into(), away.clone()).await.unwrap();
+        let changed = asked(&live, |live| live.set_comment_status(1, "spam")).await;
+        renamed(away, table.into()).await.unwrap();
+        let Err(Unkept::Failed(why)) = changed else {
+            panic!("{table}: {changed:?}");
+        };
+        assert!(why.contains(table), "{why}");
+    }
+    let changed = asked(&live, |live| live.set_comment_status(1, "spam")).await;
+    assert_eq!(changed, Ok(true));
+}
+
+/// A public file whose folder became a link is not deleted, and the
+/// extension is told so.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_file_behind_a_link_is_not_deleted() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = crate::Uploads::new(dir.path().into(), 1 << 20, limits);
+    let acting = Posting {
+        uploads: Some(Arc::new(uploads)),
+        ..posting()
+    };
+    let (_, live) = scratch(Theme::new(false), Some(acting)).await;
+    let theirs = outside.path().join("a.css");
+    std::fs::write(&theirs, b"theirs").unwrap();
+    let (moved, to) = (dir.path().join("moved"), outside.path().to_path_buf());
+    let deleted = asked(&live, move |live| {
+        let put = live.put_public(("assets", "a.css"), b"a", &["assets".to_string()]);
+        assert_eq!(put, Ok(true));
+        crate::uploads::tests::on_making(Some(Box::new(move |folder| {
+            std::fs::rename(folder, &moved).unwrap();
+            std::os::unix::fs::symlink(&to, folder).unwrap();
+        })));
+        let deleted = live.delete_public("assets", "a.css");
+        crate::uploads::tests::on_making(None);
+        deleted
+    });
+    let deleted = deleted.await;
+    assert!(matches!(deleted, Err(Unkept::Failed(_))), "{deleted:?}");
+    assert_eq!(std::fs::read(theirs).unwrap(), b"theirs");
+}
+
+/// A post to copy that cannot be read is an error, not a missing post.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_to_copy_that_cannot_be_read_is_an_error() {
+    let fixture = fixture_database();
+    let site = crate::tests::classic::site_on(&fixture, "").await;
+    let mut broken = Arc::try_unwrap(site).ok().unwrap();
+    let mut config = fixture;
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    let viewer = Viewer::default();
+    viewer.log_in(1, true);
+    let live = Arc::new(reading(viewer, None, None).await);
+    live.2.read_from(&broken);
+    let copied = tokio::spawn(async move {
+        let call = hyscribe_ext::ContextCall::Get("get_post".into(), vec![Value::Int(1)]);
+        live.context(&call, &|_| true)
+    });
+    let why = copied.await.unwrap().unwrap_err();
+    assert!(why.contains("missing_"), "{why}");
+    drop(broken);
+}

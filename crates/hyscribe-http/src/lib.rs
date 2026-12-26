@@ -2742,6 +2742,9 @@ fn database_error(site: &Site, err: &dyn std::fmt::Display) -> Rendered {
     }
 }
 
+/// The template of the front page, `get_front_page_template()`'s.
+const FRONT_PAGE: &str = "front-page";
+
 /// `get_front_page_template()`'s `frontpage_template` filter of the
 /// extensions, handed the file the theme has for the front page (`front-page.php`,
 /// or none), the type `frontpage` and the hierarchy. An empty answer leaves the
@@ -2749,14 +2752,12 @@ fn database_error(site: &Site, err: &dyn std::fmt::Display) -> Rendered {
 /// templates, as PHP's `template-loader.php` does for a filter that finds
 /// none; any other answer keeps the theme's own file (an extension names no
 /// file to run).
-fn frontpage_template(candidates: Vec<String>, has: impl Fn(&[String]) -> bool) -> Vec<String> {
-    const NAME: &str = "front-page";
-    if !candidates.iter().any(|name| name == NAME)
+fn frontpage_template(candidates: Vec<String>, found: bool) -> Vec<String> {
+    if !candidates.iter().any(|name| name == FRONT_PAGE)
         || !hyscribe_model::hooks::has_filter("frontpage_template")
     {
         return candidates;
     }
-    let found = has(&[NAME.to_string()]);
     let text = |bytes: &[u8]| hyscribe_phpser::Value::String(bytes.to_vec());
     let located = if found {
         b"front-page.php".to_vec()
@@ -2773,7 +2774,10 @@ fn frontpage_template(candidates: Vec<String>, has: impl Fn(&[String]) -> bool) 
         || vec![text(b"frontpage"), hierarchy],
     );
     if answer.is_empty() {
-        return candidates.into_iter().filter(|name| name != NAME).collect();
+        return candidates
+            .into_iter()
+            .filter(|name| name != FRONT_PAGE)
+            .collect();
     }
     candidates
 }
@@ -2815,7 +2819,7 @@ fn render_page(
         // A classic theme's page, as the template loader includes it; a
         // theme has `index.php`, the last of every request's candidates.
         let candidates = with_page_template(&reads, request, candidates);
-        let front = |candidates: &[String]| hyscribe_ext::locate(candidates, files).is_some();
+        let front = hyscribe_ext::locate(&[FRONT_PAGE.to_string()], files).is_some();
         let candidates = frontpage_template(candidates, front);
         let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         let global = classic_global_styles(site, &reads, running);
@@ -2840,8 +2844,9 @@ fn render_page(
         lossy(&running.theme.end(printed)?)
     } else {
         let candidates = with_page_template(&reads, request, candidates);
-        let front =
-            |candidates: &[String]| block_template(&site.theme, &reads, candidates).is_some();
+        // Only the filter asks, so a site without one reads no template here.
+        let front = hyscribe_model::hooks::has_filter("frontpage_template")
+            && block_template(&site.theme, &reads, &[FRONT_PAGE.to_string()]).is_some();
         let candidates = frontpage_template(candidates, front);
         // Every block theme has an index template.
         let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();

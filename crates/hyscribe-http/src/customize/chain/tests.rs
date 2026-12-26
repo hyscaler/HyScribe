@@ -280,3 +280,17 @@ async fn a_theme_setting_that_sanitizes_to_nothing_is_null() {
     assert!(matches!(chain.find("default_role"), Lookup::Missing));
     assert!(matches!(chain.find("mailserver_pass"), Lookup::Missing));
 }
+
+/// Only a setting that is found and saved as ported is known.
+#[test]
+fn a_setting_that_is_missing_or_not_ported_is_not_known() {
+    let reads = Stub(true);
+    let chain = Site {
+        reads: &reads,
+        running: None,
+        stylesheet: "hyscribe-theme",
+    };
+    assert!(chain.find("blogname").known().is_some());
+    assert!(chain.find("no_such_setting").known().is_none());
+    assert!(chain.find("widget_text[2]").known().is_none());
+}

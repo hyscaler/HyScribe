@@ -61,10 +61,18 @@ fn admin_inits(running: &crate::extensions::Running) -> u32 {
     count.trim_end_matches('}').parse().unwrap()
 }
 
-/// Each screen of `extension-lists.tsv` in its state, as the administrator.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_extension_s_lists_are_php_s() {
-    let _saves = SAVES.lock().await;
+/// The test extension's catalog over `reference/admin-lists/content.sql`: the
+/// database, its writer, the site and the administrator's cookies, and the
+/// plugins folder it runs from.
+async fn catalog(
+    dir: &std::path::Path,
+) -> (
+    hyscribe_config::Database,
+    Writer,
+    Arc<crate::Site>,
+    String,
+    tempfile::TempDir,
+) {
     let config = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
@@ -83,9 +91,7 @@ async fn the_extension_s_lists_are_php_s() {
             .unwrap()
     };
     let writer = open().await.unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) =
-        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let (site, cookies, plugins) = served(hyscribe_testkit::saves::name(), open().await, dir).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
@@ -103,6 +109,16 @@ async fn the_extension_s_lists_are_php_s() {
             .unwrap();
     }
     write.commit().await.unwrap();
+    (config, writer, site, cookies, plugins)
+}
+
+/// Each screen of `extension-lists.tsv` in its state, as the administrator.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_lists_are_php_s() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (config, writer, site, cookies, _plugins) = catalog(dir.path()).await;
+    let on = Value::String(b"1".to_vec());
     let golden = include_str!("../../../../../tests/golden/extension-lists.tsv");
     let mut seen = 0;
     for line in golden.lines() {
@@ -259,4 +275,64 @@ async fn the_extension_s_lists_are_php_s() {
             "{action}"
         );
     }
+}
+
+/// Quick Edit of a page answers the row of the pages' list, with the fields of
+/// a type whose posts have parents and no column of the posts' own; one of a
+/// product gives it the terms of its hierarchical taxonomy by ID.
+#[tokio::test(flavor = "multi_thread")]
+async fn quick_edit_answers_the_row_of_its_own_list() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (config, _writer, site, cookies, _plugins) = catalog(dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, "inlineeditnonce").await;
+    let quick = async |more: &str| {
+        let body = format!(
+            "action=inline-save&_inline_edit={nonce}&post_author=1&_status=publish&post_view=list\
+             &post_status=&comment_status=open&{more}"
+        );
+        let answer = posted(&site, "/hs-admin/admin-ajax", &cookies, body).await;
+        assert_eq!(answer.status(), 200, "{more}");
+        page_of(answer).await
+    };
+    let page = "screen=edit-page&post_type=page&post_ID=2&post_title=Sample+again\
+                &post_name=sample-again&post_parent=0&menu_order=3&page_template=default";
+    let row = quick(page).await;
+    assert!(row.contains("id=\"post-2\""), "{row}");
+    assert!(row.contains("<div class=\"menu_order\">3</div>"), "{row}");
+    assert!(!row.contains("column-categories"), "{row}");
+    let term = "SELECT CAST(t.term_id AS CHAR) FROM wp_terms AS t \
+                INNER JOIN wp_term_taxonomy AS tt ON tt.term_id = t.term_id \
+                WHERE tt.taxonomy = 'ext_product_cat' AND t.slug = 'shirts'";
+    let shirts = read(&config, term).await.remove(0);
+    let held = "SELECT t.slug FROM wp_terms AS t \
+                INNER JOIN wp_term_taxonomy AS tt ON tt.term_id = t.term_id \
+                INNER JOIN wp_term_relationships AS r ON r.term_taxonomy_id = tt.term_taxonomy_id \
+                WHERE tt.taxonomy = 'ext_product_cat' AND r.object_id = 970";
+    raw_sql(
+        &config,
+        "DELETE FROM wp_term_relationships WHERE object_id = 970",
+    )
+    .await;
+    assert!(read(&config, held).await.is_empty());
+    let product = format!(
+        "screen=edit-ext_product&post_type=ext_product&post_ID=970&post_title=Shirt&post_name=shirt\
+         &tax_input[ext_product_cat][]=0&tax_input[ext_product_cat][]={shirts}"
+    );
+    quick(&product).await;
+    assert_eq!(read(&config, held).await, ["shirts"]);
+}
+
+/// The one column `sql` selects.
+async fn read(config: &hyscribe_config::Database, sql: &'static str) -> Vec<String> {
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&config.host)
+        .port(config.port)
+        .database(&config.name)
+        .username(&config.user)
+        .password(config.password.expose());
+    let mut conn = <sqlx::MySqlConnection as sqlx::Connection>::connect_with(&options)
+        .await
+        .unwrap();
+    sqlx::query_scalar(sql).fetch_all(&mut conn).await.unwrap()
 }

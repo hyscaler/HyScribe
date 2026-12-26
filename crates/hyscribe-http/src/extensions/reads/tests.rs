@@ -926,3 +926,30 @@ async fn post_dates_are_field_reads() {
         Ok("\"2026-11-05 12:12:12\"".into())
     );
 }
+
+/// A search that is no text and an argument `get_terms()` is not served
+/// with are refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn terms_are_not_found_by_what_is_no_text() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading_taxonomies().await;
+    let asked = |name: &str, value: Value| {
+        let mut args = json_decode(br#"{"taxonomy":"category","number":10}"#).unwrap();
+        let Value::Array(entries) = &mut args else {
+            panic!("{args:?}");
+        };
+        entries.push((Key::String(name.as_bytes().to_vec()), value));
+        let call = ContextCall::Get("get_terms".into(), vec![args]);
+        theme.context(&call, &open)
+    };
+    assert!(asked("search", Value::String(b"a".to_vec())).is_ok());
+    let binary = Value::String(vec![0xff]);
+    for (name, value) in [
+        ("search", binary.clone()),
+        ("slug", binary.clone()),
+        ("name", binary),
+        ("meta_key", Value::String(b"a".to_vec())),
+    ] {
+        assert_eq!(asked(name, value), Err(UNSERVED.into()), "{name}");
+    }
+}

@@ -1430,3 +1430,104 @@ async fn post_saves_show_to_the_next_read() {
         ("publish", "trash")
     );
 }
+
+/// A post of a type whose arguments the writes do not take is refused by
+/// every action of the lists, and stays as it was.
+#[tokio::test]
+async fn posts_of_a_type_the_writes_do_not_take_are_refused() {
+    let _turn = turn().await;
+    let row = [post_row(
+        950,
+        (1, "publish", "ext_unwritable"),
+        ("Kept", "Text."),
+        0,
+    )];
+    let read = "SELECT CONCAT(post_status, ' ', post_title) FROM wp_posts WHERE ID = 950";
+    let quick = quick(950, "screen=edit-ext_unwritable&post_title=Changed");
+    let bulk = "action=edit&bulk_edit=Update&post_type=ext_unwritable&post_author=-1\
+                &comment_status=closed&ping_status=&_status=draft&sticky=-1&post_format=-1&post[]=950";
+    for asked in [
+        ("post", "post=950&action=trash", ""),
+        (
+            "edit",
+            "action=trash&post_type=ext_unwritable&post[]=950",
+            "",
+        ),
+        ("edit", bulk, ""),
+        ("admin-ajax", "", quick.as_str()),
+    ] {
+        let (answer, kept) = tried(1, &row, asked, read).await;
+        assert!(unported(&answer), "{asked:?}: {answer:?}");
+        assert_eq!(kept, ["publish Kept"], "{asked:?}");
+    }
+}
+
+/// Removing a post that is not there says so and writes nothing.
+#[tokio::test]
+async fn a_post_that_is_gone_is_not_removed() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let site = Unread::default();
+    for removal in [
+        Removal::Trash,
+        Removal::UntrashPrevious,
+        Removal::Delete(true),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        let removed = remove(&mut write, (&admin(), &site), (999_999, removal)).await;
+        assert!(!removed.unwrap());
+    }
+}
+
+/// The block editor's meta boxes save a page as its `post.php` form, the
+/// answer's message by the status the page has; who may not edit it is told so
+/// for a page and for a post.
+#[tokio::test]
+async fn the_meta_boxes_save_a_page_or_refuse_it() {
+    let _turn = turn().await;
+    let query = "meta-box-loader=1&action=editpost";
+    let body = |id: u64, kind: &str| {
+        format!("post_ID={id}&post_type={kind}&action=editpost&post_title=Boxed&save=Update")
+    };
+    let read = "SELECT CONCAT(ID, ' ', post_title) FROM wp_posts WHERE ID IN (1, 2, 3) ORDER BY ID";
+    for (id, message) in [(2, "1"), (3, "10")] {
+        let body = body(id, "page");
+        let (answer, titles) = tried(1, &[], ("post", query, &body), read).await;
+        let Ok(Answer::Redirect(to)) = answer else {
+            panic!("{answer:?}");
+        };
+        assert!(to.ends_with(&format!("&message={message}")), "{to}");
+        assert!(titles.contains(&format!("{id} Boxed")), "{titles:?}");
+    }
+    let [author, caps] = user(900, AUTHOR);
+    let sql = [author, caps];
+    for (id, kind) in [(1, "post"), (2, "page")] {
+        let (answer, titles) = tried(900, &sql, ("post", query, &body(id, kind)), read).await;
+        let message = match kind {
+            "page" => "Sorry, you are not allowed to edit this page.",
+            _ => "Sorry, you are not allowed to edit this post.",
+        };
+        assert_eq!(answer, died(message));
+        assert!(!titles.iter().any(|title| title.contains("Boxed")));
+    }
+}
+
+/// Quick Edit gives a ticket no kind for a user who may edit it but not
+/// assign the terms of its taxonomy.
+#[tokio::test]
+async fn quick_edit_assigns_no_term_the_user_may_not() {
+    let _turn = turn().await;
+    let caps = "a:3:{s:12:\"edit_tickets\";b:1;s:19:\"edit_others_tickets\";b:1;s:22:\"edit_published_tickets\";b:1;}";
+    let [ticketer, caps] = user(904, caps);
+    let row = post_row(950, (1, "publish", "ext_ticket"), ("A ticket", "Text."), 0);
+    let body = quick(
+        950,
+        "screen=edit-ext_ticket&post_title=Renamed&tax_input[ext_ticket_kind]=Bug",
+    );
+    let read = "SELECT CONCAT(p.post_title, ' ', (SELECT COUNT(*) FROM wp_terms WHERE name = 'Bug')) \
+                FROM wp_posts AS p WHERE p.ID = 950";
+    let sql = [ticketer, caps, row];
+    let (answer, rows) = tried(904, &sql, ("admin-ajax", "", &body), read).await;
+    assert_eq!(answer, Ok(Answer::Page(String::new())));
+    assert_eq!(rows, ["Renamed 0"]);
+}

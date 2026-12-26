@@ -726,3 +726,28 @@ async fn a_site_with_idle_extensions_follows_up_a_switch() {
     assert_eq!(response.status(), 200);
     assert_eq!(pending().await.unwrap_or_default(), b"");
 }
+
+/// The follow up of a switch to a theme that is neither built in nor
+/// installed writes nothing: the switch stays pending.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_to_a_theme_that_is_not_here_is_not_followed_up() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = site(dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let site = site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes"));
+    let mut write = site.writer.as_ref().unwrap().begin().await.unwrap();
+    for (name, value) in [
+        ("stylesheet", "no-such-theme"),
+        ("theme_switched", "twentytwentyfive"),
+    ] {
+        let value = Value::String(value.as_bytes().to_vec());
+        update_option(&mut write, name, &value, None).await.unwrap();
+    }
+    write.commit().await.unwrap();
+    let site = site.reloaded().await.unwrap();
+    let followed = super::set_up(&site, Registered::default()).await;
+    assert!(followed.is_none());
+    let pending = site.db.option("theme_switched").await.unwrap();
+    assert_eq!(pending.as_deref(), Some(&b"twentytwentyfive"[..]));
+}

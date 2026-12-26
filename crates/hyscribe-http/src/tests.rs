@@ -6604,7 +6604,7 @@ fn the_frontpage_template_filter_can_turn_the_template_off() {
     let all = names(&["front-page", "home", "index"]);
     let answer = |value: hyscribe_phpser::Value, has: bool| {
         hyscribe_testkit::hooks::recorded(&[("frontpage_template", value)], || {
-            super::frontpage_template(all.clone(), |_| has)
+            super::frontpage_template(all.clone(), has)
         })
     };
     let text = |t: &str| hyscribe_phpser::Value::String(t.as_bytes().to_vec());
@@ -6618,8 +6618,26 @@ fn the_frontpage_template_filter_can_turn_the_template_off() {
     assert_eq!(none, all);
     assert_eq!(fired[0].1, text(""));
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[("frontpage_template", text(""))], || {
-        super::frontpage_template(names(&["home", "index"]), |_| true)
+        super::frontpage_template(names(&["home", "index"]), true)
     });
     assert!(fired.is_empty());
-    assert_eq!(super::frontpage_template(all.clone(), |_| true), all);
+    assert_eq!(super::frontpage_template(all.clone(), true), all);
+}
+
+/// A visitor's `orderby=none` leaves the main query its default order, and an
+/// `order` beside it changes nothing.
+#[tokio::test]
+async fn an_order_of_none_is_the_default_one() {
+    let site = fixture_site(None).await;
+    for pairs in [
+        &[("orderby", "none")][..],
+        &[("orderby", "none"), ("order", "asc")],
+    ] {
+        let query = pairs
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        let order = post_query(&site, &query, false, vec![], false).order;
+        assert_eq!(order, PostQuery::default().order, "{pairs:?}");
+    }
 }

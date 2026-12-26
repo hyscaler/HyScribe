@@ -281,3 +281,14 @@ fn what_is_not_served() {
     )]);
     assert_eq!(date_query_of(&invalid), None);
 }
+
+/// A condition of `w`'s is one on the week, its first day kept.
+#[test]
+fn a_week_is_a_condition_on_the_week() {
+    let week = TimeCondition::Week {
+        week: 7,
+        start_of_week: 1,
+    };
+    let wanted = DateCheck::Part(DateUnit::Week(1), DateCompare::One(Comparison::Equal, 7));
+    assert_eq!(timed(week, Comparison::Equal), wanted);
+}

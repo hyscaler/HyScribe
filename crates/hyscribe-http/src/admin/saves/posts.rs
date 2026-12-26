@@ -855,15 +855,15 @@ pub(in crate::admin) async fn update_post_meta(
     Ok(())
 }
 
-/// `edit_post( $data )` of Quick Edit: its message when it dies.
+/// `edit_post( $data )` of Quick Edit, `own_type` the post's where an extension
+/// registered it: its message when it dies.
 async fn edit_post(
     write: &mut Write<'_>,
     (asked, site): (&Asked<'_>, &dyn Acting),
-    (post, id): (&PostFields, u64),
+    (post, id, own_type): (&PostFields, u64, Option<&PostType>),
     mut data: Data,
 ) -> Result<Option<&'static str>, Error> {
     let caps = load_caps(write, (asked, site), Some(id)).await?;
-    let own_type = registered(site, &post.post_type)?;
     data.unset("filter");
     data.set(
         "post_type",
@@ -911,7 +911,7 @@ async fn edit_post(
                 b"category" => Taxonomy::Category,
                 b"post_tag" => Taxonomy::PostTag,
                 _ => {
-                    let own = own_type.as_ref().and_then(|kind| kind.taxonomy(&name));
+                    let own = own_type.and_then(|kind| kind.taxonomy(&name));
                     let screen = own.and_then(|own| {
                         site.registered_taxonomies()
                             .into_iter()
@@ -940,8 +940,7 @@ async fn edit_post(
                                     })
                                     .collect(),
                             ),
-                            Value::String(names) => Value::String(addslashes(names)),
-                            _ => return Err(Error::Unported("terms PHP cannot read")),
+                            names => Value::String(addslashes(&names.to_php_string())),
                         };
                         own_terms.push((own.clone(), terms));
                     }
@@ -970,7 +969,7 @@ async fn edit_post(
     update_post_meta(write, id, "_edit_last", Value::Int(me)).await?;
     let ctx = context(asked, site, (&caps, &post.post_type));
     let listed = site.page_template_slugs(&post.post_type);
-    let own = own_type.as_ref().map(|kind| (kind, own_terms));
+    let own = own_type.map(|kind| (kind, own_terms));
     match update(write, (&ctx, id), &data, (&terms, own), listed).await {
         // What `wp_update_post()` refuses is left undone, and the rest goes on.
         Err(Error::Refused(_)) => {}
@@ -1067,7 +1066,7 @@ pub(super) fn inline_save<'a>(
             .await?;
             data.set("post_name", Value::String(name));
         }
-        match edit_post(write, (asked, site), (&post, id), data).await? {
+        match edit_post(write, (asked, site), (&post, id, kind.as_ref()), data).await? {
             Some(message) => Err(Stop::Died(Ajax::Text(message.into()))),
             None => Ok(Ajax::PostRow(id)),
         }
@@ -1228,7 +1227,7 @@ pub(super) fn editpost<'a>(
                 data.set(name, Value::String(b"closed".to_vec()));
             }
         }
-        if let Some(message) = edit_post(write, (asked, site), (&post, id), data).await? {
+        if let Some(message) = edit_post(write, (asked, site), (&post, id, None), data).await? {
             return Err(Stop::Died(Answer::Died(message)));
         }
         // `redirect_post()`: the Update button's message, by the status the post has.

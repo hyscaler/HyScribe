@@ -260,6 +260,12 @@ pub(crate) fn on_making(hook: Option<Hook>) {
     BEFORE_MAKING.set(hook);
 }
 
+/// Sets the hook of [`before_writing`], or takes it off.
+#[cfg(unix)]
+pub(crate) fn on_writing(hook: Option<Hook>) {
+    BEFORE_WRITING.set(hook);
+}
+
 /// Runs the hook a test set, if any, once `folder()` gave the folder at
 /// `path` and before an upload is written into it.
 #[cfg(unix)]

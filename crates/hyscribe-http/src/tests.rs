@@ -5754,7 +5754,7 @@ async fn attachment_pages_match_php() {
     let site = Arc::new(site_with_options(hyscribe_testkit::saves::name(), options).await);
     let trackback = request(&site, "GET", "/wp-trackback.php?attachment_id=801").await;
     assert_eq!(
-        (trackback.status, &trackback.body[..]),
+        (trackback.status, trackback.body.as_str()),
         (StatusCode::OK, "")
     );
     // Without the table of its meta the file of an attachment is unread.

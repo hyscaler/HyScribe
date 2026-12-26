@@ -127,7 +127,7 @@ pub(crate) async fn outcome(
     let pretty = site.permalinks().pretty();
     let redirected = attachment && seen == viewer::Seen::Shown;
     if let Some(location) = redirected
-        .then(|| asked.location(&facts, &site.origin(), (pretty, pages)))
+        .then(|| asked.location(&facts, site.origin(), (pretty, pages)))
         .flatten()
     {
         // `redirect_canonical()` drops the redirect of a file whose parent

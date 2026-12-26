@@ -176,3 +176,27 @@ fn image_sources_are_those_quoted() {
         assert_eq!(sources(none), [""; 0], "{none}");
     }
 }
+
+/// The sources PHP's `preg_match_all()` finds, one right after another too
+/// (`reference/theme-tags/arguments-golden.php`).
+#[test]
+fn image_sources_are_php_s() {
+    let mut count = 0;
+    for line in include_str!("../../tests/golden/tag-arguments.tsv").lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields[0] != "image sources" {
+            continue;
+        }
+        count += 1;
+        let decoded = |at: usize| hyscribe_phpser::json_decode(fields[at].as_bytes()).unwrap();
+        let php = decoded(2);
+        let php: Vec<Vec<u8>> = php
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, source)| source.to_php_string())
+            .collect();
+        assert_eq!(image_sources(&decoded(1).to_php_string()), php, "{line}");
+    }
+    assert_eq!(count, 3);
+}

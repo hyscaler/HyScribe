@@ -3,8 +3,10 @@
  * What template tags answer for arguments the pages of golden.sh do not
  * give: page links under each kind of permalinks, a comments pagination of
  * each type, a list of categories by its arguments, the features of core's
- * post types and numbers of every kind. A line is a kind, its input and the
- * answer, both as JSON:
+ * post types, numbers of every kind, archive links in each format, the pages
+ * a list leaves out, a page menu's markup, conditional tags, the classes of
+ * registered types' posts, the attributes a gallery is handed and a stylesheet
+ * without an address. A line is a kind, its input and the answer, both as JSON:
  *   docker exec -i hyscribe-default-install-php php /dev/stdin < reference/theme-tags/arguments-golden.php > crates/hyscribe-render/tests/golden/tag-arguments.tsv
  * Needs php.sh up over a fresh db.sh up; its inserts are rolled back.
  *
@@ -101,4 +103,100 @@ $numbers = array(
 );
 foreach ( $numbers as $number ) {
 	put( 'number', $number, number_format_i18n( ...$number ) );
+}
+
+$first = getdate( strtotime( get_post( 1 )->post_date_gmt . ' UTC' ) );
+foreach ( array( 'link', 'option', 'html', 'custom', 'Link', '' ) as $format ) {
+	$args = array( 'format' => $format, 'before' => '<i>', 'after' => '</i>' );
+	put( 'archives', array( $first['year'], $first['mon'], $args ), wp_get_archives( $args + array( 'echo' => 0 ) ) );
+}
+
+$excluded = null;
+add_filter( 'wp_list_pages_excludes', function ( $pages ) use ( &$excluded ) {
+	$excluded = $pages;
+	return $pages;
+} );
+foreach ( array( '', '0', 0, 3, '3', '3, 4x', '3 4', '-3,3', 'none', '00', ',', array(), array( 4, '3', 0, array( 5 ) ), null ) as $exclude ) {
+	wp_list_pages( array( 'exclude' => $exclude, 'echo' => 0 ) );
+	put( 'excluded pages', $exclude, $excluded );
+}
+add_filter( 'pre_option_show_on_front', fn() => 'page' );
+add_filter( 'pre_option_page_on_front', fn() => 13 );
+foreach ( array( '', '0', 3, '3 4', array( 4, '3' ), null ) as $exclude ) {
+	wp_page_menu( array( 'exclude' => $exclude, 'show_home' => 1, 'echo' => 0 ) );
+	put( 'excluded from the menu', $exclude, $excluded );
+}
+remove_all_filters( 'pre_option_show_on_front' );
+remove_all_filters( 'pre_option_page_on_front' );
+foreach ( array(
+	array(),
+	array( 'item_spacing' => 'preserve' ),
+	array( 'before' => '<ol>', 'after' => '</ol>' ),
+	array( 'before' => '<ol>', 'after' => '</ol>', 'fallback_cb' => 'wp_page_menu' ),
+	array( 'before' => '<ol>', 'after' => '</ol>', 'fallback_cb' => 'wp_page_menu', 'container' => 'ul' ),
+	array( 'before' => '<ol>', 'after' => '</ol>', 'fallback_cb' => 'other' ),
+	array( 'fallback_cb' => 'wp_page_menu', 'item_spacing' => 'preserve' ),
+) as $args ) {
+	put( 'page menu', $args, wp_page_menu( $args + array( 'echo' => 0 ) ) );
+}
+foreach ( array( '/?a=1&b=2', 'javascript:alert(1)', '/a b"c' ) as $href ) {
+	$own = fn( $attributes ) => array( 'href' => $href, 'title' => $href ) + $attributes;
+	add_filter( 'page_menu_link_attributes', $own );
+	put( 'page link', $href, wp_list_pages( array( 'title_li' => '', 'echo' => 0 ) ) );
+	remove_filter( 'page_menu_link_attributes', $own );
+}
+add_filter( 'pre_option_page_for_posts', fn() => 2 );
+foreach ( array( 'p=1', 'page_id=2', 'author=1' ) as $vars ) {
+	query_posts( $vars );
+	put( 'listed pages', $vars, wp_list_pages( array( 'title_li' => '', 'echo' => 0 ) ) );
+}
+
+$wpdb->query( 'START TRANSACTION' );
+$menu = wp_create_nav_menu( 'Header' );
+foreach ( array( 'Header', 'header', 'Footer', '' ) as $given ) {
+	put( 'is_nav_menu', $given, is_nav_menu( $given ) );
+}
+$wpdb->query( 'ROLLBACK' );
+wp_cache_flush();
+add_filter( 'sidebars_widgets', fn() => array( 'sidebar-1' => array( 'search-2' ), 'sidebar-2' => array() ) );
+foreach ( array( 1, 2, 3, 'sidebar-1', 'Sidebar 1', 'sidebar-2', 'nope' ) as $given ) {
+	put( 'is_active_sidebar', $given, is_active_sidebar( $given ) );
+}
+put( 'is_customize_preview', null, is_customize_preview() );
+ob_start();
+the_custom_logo();
+put( 'the_custom_logo', null, ob_get_clean() );
+foreach ( array( " <b>a</b>\n b ", 'a<script>b</script>c<style>d</style>', '1 < 2', null, 5 ) as $given ) {
+	put( 'wp_strip_all_tags', $given, wp_strip_all_tags( $given ) );
+}
+
+$wpdb->query( 'START TRANSACTION' );
+register_post_type( 'book', array( 'supports' => array( 'title', 'post-formats' ) ) );
+register_post_type( 'film', array( 'supports' => array( 'title' ) ) );
+foreach ( array( 31 => 'book', 32 => 'film' ) as $id => $type ) {
+	wp_insert_post( array( 'import_id' => $id, 'post_type' => $type, 'post_title' => 'T', 'post_status' => 'publish' ) );
+	put( 'post class', array( $id, $type ), get_post_class( '', $id ) );
+}
+$handed = array();
+add_filter( 'post_gallery', function ( $output, $attributes ) use ( &$handed ) {
+	$handed[] = $attributes;
+	return 'G';
+}, 10, 2 );
+$content = '[gallery columns="2"] [gallery id="5"]';
+wp_insert_post( array( 'import_id' => 18, 'post_title' => 'G', 'post_content' => $content, 'post_status' => 'publish' ) );
+get_post_galleries( 18 );
+put( 'gallery attributes', array( 18, $content ), $handed );
+$wpdb->query( 'ROLLBACK' );
+wp_cache_flush();
+foreach ( array( '<img src="12345"src="b">', 'src="long.png" src=\'c\'', 'src="a"src="b' ) as $html ) {
+	preg_match_all( '#src=([\'"])(.+?)\1#is', $html, $src, PREG_SET_ORDER );
+	put( 'image sources', $html, array_column( $src, 2 ) );
+}
+
+foreach ( array( 'none' => false, 'empty' => '' ) as $name => $src ) {
+	wp_register_style( "ext-$name", $src, array(), '1.0' );
+	wp_add_inline_style( "ext-$name", 'b{}' );
+	ob_start();
+	wp_print_styles( "ext-$name" );
+	put( 'style without address', "ext-$name", ob_get_clean() );
 }

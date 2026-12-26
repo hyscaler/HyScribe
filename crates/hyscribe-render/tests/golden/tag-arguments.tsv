@@ -139,3 +139,68 @@ number	[9223372036854775807]	"9,223,372,036,854,775,807"
 number	[1234,-2]	"1,234.00"
 number	[999.995,2]	"1,000.00"
 number	[0.5]	"1"
+archives	[2026,10,{"format":"link","before":"<i>","after":"</i>"}]	"\t<link rel='archives' title='October 2026' href='http://example.test/?m=202610' />\n"
+archives	[2026,10,{"format":"option","before":"<i>","after":"</i>"}]	"\t<option value='http://example.test/?m=202610'><i> October 2026 </i></option>\n"
+archives	[2026,10,{"format":"html","before":"<i>","after":"</i>"}]	"\t<li><i><a href='http://example.test/?m=202610'>October 2026</a></i></li>\n"
+archives	[2026,10,{"format":"custom","before":"<i>","after":"</i>"}]	"\t<i><a href='http://example.test/?m=202610'>October 2026</a></i>\n"
+archives	[2026,10,{"format":"Link","before":"<i>","after":"</i>"}]	"\t<i><a href='http://example.test/?m=202610'>October 2026</a></i>\n"
+archives	[2026,10,{"format":"","before":"<i>","after":"</i>"}]	"\t<i><a href='http://example.test/?m=202610'>October 2026</a></i>\n"
+excluded pages	""	[]
+excluded pages	"0"	[]
+excluded pages	0	[]
+excluded pages	3	["3"]
+excluded pages	"3"	["3"]
+excluded pages	"3, 4x"	["3","4"]
+excluded pages	"3 4"	["3","4"]
+excluded pages	"-3,3"	["3"]
+excluded pages	"none"	[]
+excluded pages	"00"	[]
+excluded pages	","	[]
+excluded pages	[]	[]
+excluded pages	[4,"3",0,[5]]	["4","3"]
+excluded pages	null	[]
+excluded from the menu	""	["13"]
+excluded from the menu	"0"	["13"]
+excluded from the menu	3	["3","13"]
+excluded from the menu	"3 4"	["3","4","13"]
+excluded from the menu	[4,"3"]	["4","3","13"]
+excluded from the menu	null	["13"]
+page menu	[]	"<div class=\"menu\"><ul><li class=\"page_item page-item-2\"><a href=\"http://example.test/?page_id=2\">Sample Page</a></li></ul></div>"
+page menu	{"item_spacing":"preserve"}	"<div class=\"menu\"><ul><li class=\"page_item page-item-2\"><a href=\"http://example.test/?page_id=2\">Sample Page</a></li>\n</ul></div>\n"
+page menu	{"before":"<ol>","after":"</ol>"}	"<div class=\"menu\"><ol><li class=\"page_item page-item-2\"><a href=\"http://example.test/?page_id=2\">Sample Page</a></li></ol></div>"
+page menu	{"before":"<ol>","after":"</ol>","fallback_cb":"wp_page_menu"}	"<div class=\"menu\"><ul><li class=\"page_item page-item-2\"><a href=\"http://example.test/?page_id=2\">Sample Page</a></li></ul></div>"
+page menu	{"before":"<ol>","after":"</ol>","fallback_cb":"wp_page_menu","container":"ul"}	"<ul class=\"menu\"><ol><li class=\"page_item page-item-2\"><a href=\"http://example.test/?page_id=2\">Sample Page</a></li></ol></ul>"
+page menu	{"before":"<ol>","after":"</ol>","fallback_cb":"other"}	"<div class=\"menu\"><ol><li class=\"page_item page-item-2\"><a href=\"http://example.test/?page_id=2\">Sample Page</a></li></ol></div>"
+page menu	{"fallback_cb":"wp_page_menu","item_spacing":"preserve"}	"<div class=\"menu\"><ul>\n<li class=\"page_item page-item-2\"><a href=\"http://example.test/?page_id=2\">Sample Page</a></li>\n</ul></div>\n"
+page link	"/?a=1&b=2"	"<li class=\"page_item page-item-2\"><a href=\"/?a=1&#038;b=2\" title=\"/?a=1&amp;b=2\">Sample Page</a></li>\n"
+page link	"javascript:alert(1)"	"<li class=\"page_item page-item-2\"><a href=\"\" title=\"javascript:alert(1)\">Sample Page</a></li>\n"
+page link	"/a b\"c"	"<li class=\"page_item page-item-2\"><a href=\"/a%20bc\" title=\"/a b&quot;c\">Sample Page</a></li>\n"
+listed pages	"p=1"	"<li class=\"page_item page-item-2 current_page_parent\"><a href=\"http://example.test/?page_id=2\">Sample Page</a></li>\n"
+listed pages	"page_id=2"	"<li class=\"page_item page-item-2 current_page_item\"><a href=\"http://example.test/?page_id=2\" aria-current=\"page\">Sample Page</a></li>\n"
+listed pages	"author=1"	"<li class=\"page_item page-item-2 current_page_parent\"><a href=\"http://example.test/?page_id=2\">Sample Page</a></li>\n"
+is_nav_menu	"Header"	true
+is_nav_menu	"header"	true
+is_nav_menu	"Footer"	false
+is_nav_menu	""	false
+is_active_sidebar	1	true
+is_active_sidebar	2	false
+is_active_sidebar	3	false
+is_active_sidebar	"sidebar-1"	true
+is_active_sidebar	"Sidebar 1"	true
+is_active_sidebar	"sidebar-2"	false
+is_active_sidebar	"nope"	false
+is_customize_preview	null	false
+the_custom_logo	null	""
+wp_strip_all_tags	" <b>a</b>\n b "	"a\n b"
+wp_strip_all_tags	"a<script>b</script>c<style>d</style>"	"ac"
+wp_strip_all_tags	"1 < 2"	"1 < 2"
+wp_strip_all_tags	null	""
+wp_strip_all_tags	5	"5"
+post class	[31,"book"]	["post-31","book","type-book","status-publish","format-standard","hentry"]
+post class	[32,"film"]	["post-32","film","type-film","status-publish","hentry"]
+gallery attributes	[18,"[gallery columns=\"2\"] [gallery id=\"5\"]"]	[{"columns":"2","id":"18"},{"id":"5"}]
+image sources	"<img src=\"12345\"src=\"b\">"	["12345","b"]
+image sources	"src=\"long.png\" src='c'"	["long.png","c"]
+image sources	"src=\"a\"src=\"b"	["a"]
+style without address	"ext-none"	"<style id=\"ext-none-inline-css\">\nb{}\n/*# sourceURL=ext-none-inline-css */\n</style>\n"
+style without address	"ext-empty"	"<style id=\"ext-empty-inline-css\">\nb{}\n/*# sourceURL=ext-empty-inline-css */\n</style>\n"

@@ -100,12 +100,21 @@ fn with<R>(
     dispatch: Option<Arc<dyn Dispatch>>,
     run: impl FnOnce(&Context<'_>) -> R,
 ) -> R {
+    asked(site, &site.base.request(query), dispatch, run)
+}
+
+/// [`with`] for a request of its own.
+fn asked<R>(
+    site: &Tree,
+    request: &Request,
+    dispatch: Option<Arc<dyn Dispatch>>,
+    run: impl FnOnce(&Context<'_>) -> R,
+) -> R {
     let theme = twentytwentyfive();
-    let request: Request = site.base.request(query);
     let context = Context {
         theme: &theme,
         site,
-        request: &request,
+        request,
         post_id: None,
         query: None,
         comment: None,
@@ -472,5 +481,107 @@ fn a_page_with_a_password_crosses_without_its_text() {
             };
             assert_eq!(texts, expected, "{hook}");
         }
+    }
+}
+
+/// The input and PHP's answer of each line of `kind`
+/// (`reference/theme-tags/arguments-golden.php`).
+fn golden(kind: &str) -> Vec<(Value, Value)> {
+    let decoded = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    include_str!("../../tests/golden/tag-arguments.tsv")
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|fields| fields[0] == kind)
+        .map(|fields| (decoded(fields[1]), decoded(fields[2])))
+        .collect()
+}
+
+/// `wp_list_pages_excludes` is handed the IDs of `exclude`, a text or an
+/// array, each once and none of them 0, a page menu's front page last.
+#[test]
+fn the_pages_left_out_are_read_as_php_reads_them() {
+    let site = tree(vec![("show_on_front", b"page"), ("page_on_front", b"13")]);
+    for (kind, count) in [("excluded pages", 14), ("excluded from the menu", 6)] {
+        let cases = golden(kind);
+        assert_eq!(cases.len(), count);
+        for (exclude, php) in cases {
+            let mut given = args(&[("exclude", exclude.clone())]);
+            if count == 6 {
+                given.extend(args(&[("show_home", Value::Int(1))]));
+            }
+            let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+                with(&site, "", None, |context| match count {
+                    6 => wp_page_menu(context, &given),
+                    _ => list_pages(context, &given),
+                })
+            });
+            let handed = fired
+                .into_iter()
+                .find(|(hook, ..)| hook == "wp_list_pages_excludes");
+            assert_eq!(handed.unwrap().1, php, "{kind} {exclude:?}");
+        }
+    }
+    let kept = listed(&[("title_li", text("")), ("exclude", text("10 14"))]);
+    assert!(!kept.contains("page-item-10") && !kept.contains("page-item-14"));
+    assert!(kept.contains("page-item-13"));
+}
+
+/// The default install's page, with `options`.
+fn sample(options: Vec<(&'static str, &'static [u8])>) -> Tree {
+    Tree {
+        base: DefaultInstall {
+            home: b"http://example.test".to_vec(),
+        },
+        pages: vec![page(2, 0, "Sample Page")],
+        options,
+    }
+}
+
+/// The page for posts is marked on a post and an archive, and any page on
+/// its own.
+#[test]
+fn the_page_for_posts_is_marked_where_no_page_is_shown() {
+    let site = sample(vec![("page_for_posts", b"2")]);
+    let given = args(&[("title_li", text(""))]);
+    let cases = golden("listed pages");
+    assert_eq!(cases.len(), 3);
+    for (vars, php) in cases {
+        let query = String::from_utf8(vars.to_php_string()).unwrap();
+        let mut request = site.base.request(&query);
+        request.queried_object_id = request.post.unwrap_or(1);
+        let html = asked(&site, &request, None, |context| list_pages(context, &given));
+        assert_eq!(html.map(Value::String), Some(php), "{query}");
+    }
+}
+
+/// A page menu takes its own `before` and `after` unless it stands in for a
+/// navigation menu whose container is no list.
+#[test]
+fn a_page_menu_is_wrapped_as_php_wraps_it() {
+    let site = sample(vec![]);
+    let cases = golden("page menu");
+    assert_eq!(cases.len(), 7);
+    for (given, php) in cases {
+        let given = given.as_array().unwrap();
+        let menu = with(&site, "p=1", None, |context| wp_page_menu(context, given));
+        assert_eq!(menu.map(Value::String), Some(php), "{given:?}");
+    }
+}
+
+/// An address an extension gives a page's link is escaped as an address,
+/// its other attributes as text.
+#[test]
+fn a_page_s_link_is_escaped_as_an_address() {
+    let site = sample(vec![]);
+    let given = args(&[("title_li", text(""))]);
+    let cases = golden("page link");
+    assert_eq!(cases.len(), 3);
+    for (href, php) in cases {
+        let own = Value::Array(args(&[("href", href.clone()), ("title", href.clone())]));
+        let answers = [("page_menu_link_attributes", own)];
+        let (html, _) = hyscribe_testkit::hooks::recorded(&answers, || {
+            with(&site, "p=1", None, |context| list_pages(context, &given))
+        });
+        assert_eq!(html.map(Value::String), Some(php), "{href:?}");
     }
 }

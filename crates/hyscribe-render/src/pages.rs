@@ -8,7 +8,7 @@ use std::any::Any;
 use hyscribe_kses::{esc_attr, esc_url};
 use hyscribe_model::hooks::{apply_filters, apply_filters_among, has_filter};
 use hyscribe_model::{Post, PostQuery};
-use hyscribe_phpser::{Key, Value, php_trim};
+use hyscribe_phpser::{Key, Value, php_trim, wp_parse_id_list};
 
 use crate::blocks::is_pcre_space;
 use crate::core_blocks::Context;
@@ -149,24 +149,18 @@ pub(crate) fn list_pages(context: &Context<'_>, given: &[(Key, Value)]) -> Optio
             Value::String(b"preserve".to_vec()),
         );
     }
-    // Sanitize, mostly to keep spaces out.
-    let exclude: Vec<u8> = text_of(&args, "exclude")
+    let excluded: Vec<Vec<u8>> = get(&args, "exclude")
+        .map(wp_parse_id_list)
+        .unwrap_or_default()
         .into_iter()
-        .filter(|b| b.is_ascii_digit() || *b == b',')
+        .filter(|&id| id != 0)
+        .map(|id| id.to_string().into_bytes())
         .collect();
-    let excluded: Vec<Vec<u8>> = if exclude.is_empty() || exclude == b"0" {
-        Vec::new()
-    } else {
-        exclude.split(|&b| b == b',').map(<[u8]>::to_vec).collect()
-    };
     let excluded = apply_filters("wp_list_pages_excludes", excluded, &[]);
     put(&mut args, "exclude", Value::String(excluded.join(&b',')));
     put(&mut args, "hierarchical", Value::Int(0));
-    let pages = get_pages(
-        context,
-        &text_of(&args, "sort_column"),
-        &text_of(&args, "exclude"),
-    );
+    let exclude = Value::String(text_of(&args, "exclude"));
+    let pages = get_pages(context, &text_of(&args, "sort_column"), &exclude);
     let around =
         ["link_before", "link_after", "date_format"].map(|name| text_of(&args, name).len());
     if !repeats(pages.len(), around.iter().sum()) {
@@ -267,19 +261,7 @@ fn walk_page_tree(context: &Context<'_>, pages: &[Post], args: &[(Key, Value)]) 
 
 /// `get_pages()` with the published pages, no tree, and `sort_column` and
 /// `exclude` as given.
-fn get_pages(context: &Context<'_>, sort_column: &[u8], exclude: &[u8]) -> Vec<Post> {
-    // wp_list_pages() keeps digits and commas; wp_parse_id_list() then
-    // takes each number through absint().
-    let exclude: Vec<u8> = exclude
-        .iter()
-        .copied()
-        .filter(|b| b.is_ascii_digit() || *b == b',')
-        .collect();
-    let exclude = exclude
-        .split(|&b| b == b',')
-        .filter(|id| !id.is_empty())
-        .map(|id| Value::String(id.to_vec()).to_int().unsigned_abs())
-        .collect();
+fn get_pages(context: &Context<'_>, sort_column: &[u8], exclude: &Value) -> Vec<Post> {
     // wp_parse_list(), all ascending (a repeated key orders nothing
     // more); none leaves the query's own `post_title`.
     let keys: Vec<(Key, Value)> = sort_column
@@ -302,7 +284,7 @@ fn get_pages(context: &Context<'_>, sort_column: &[u8], exclude: &[u8]) -> Vec<P
     };
     let mut query = PostQuery {
         post_types: vec!["page".into()],
-        exclude,
+        exclude: wp_parse_id_list(exclude),
         limit: u32::MAX,
         ..PostQuery::default()
     };
@@ -575,14 +557,12 @@ pub(crate) fn wp_page_menu(context: &Context<'_>, given: &[(Key, Value)]) -> Opt
         menu.extend(b"</a></li>");
         // If the front page is a page, add it to the exclude list.
         if context.site.option("show_on_front").as_deref() == Some(b"page".as_slice()) {
-            let mut exclude = text_of(&list_args, "exclude");
-            if get(&list_args, "exclude").is_some_and(|v| !v.is_empty()) {
-                exclude.push(b',');
-            } else {
-                exclude.clear();
-            }
-            exclude.extend(context.site.option("page_on_front").unwrap_or_default());
-            put(&mut list_args, "exclude", Value::String(exclude));
+            let front = Value::String(context.site.option("page_on_front").unwrap_or_default());
+            let given = get(&list_args, "exclude").map(wp_parse_id_list);
+            let exclude = given.unwrap_or_default().into_iter().map(u64::cast_signed);
+            let exclude = exclude.chain([front.to_int()]).enumerate();
+            let exclude = exclude.map(|(at, id)| (Key::Int(at as i64), Value::Int(id)));
+            put(&mut list_args, "exclude", Value::Array(exclude.collect()));
         }
     }
     put(&mut list_args, "echo", Value::Bool(false));

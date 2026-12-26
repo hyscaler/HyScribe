@@ -712,3 +712,6 @@ fn revision_title(revision: &Post) -> String {
     };
     date + kind
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! What the pages recorded from PHP leave out of the classic editor and of
+//! its Ajax answers.
+
+use hyscribe_phpser::json_decode;
+
+use super::ajax::{
+    added_terms, comments_xml, links_json, permalink_html, tag_search, taxonomy_labels,
+    thumbnail_html,
+};
+use super::*;
+use crate::tests::{Role, SITE};
+
+impl ClassicSite for Role {
+    fn meta_entries(&self, _: u64) -> Vec<(u64, Vec<u8>, Vec<u8>)> {
+        let entries: [(u64, &[u8], &[u8]); 5] = [
+            (1, b"size", b"L"),
+            (2, b"_hidden", b"x"),
+            (3, b"list", b"a:1:{i:0;i:1;}"),
+            (4, b"text", b"s:3:\"a&b\";"),
+            (5, b"broken", b"a:1:{"),
+        ];
+        entries
+            .map(|(id, key, value)| (id, key.to_vec(), value.to_vec()))
+            .to_vec()
+    }
+    fn meta_keys(&self) -> Vec<Vec<u8>> {
+        if self.variant() == "e0own" {
+            return Vec::new();
+        }
+        vec![b"size10".to_vec(), b"_hidden".to_vec(), b"size9".to_vec()]
+    }
+    fn can_meta(&self, _: &str, _: u64, key: &[u8]) -> bool {
+        key != b"broken"
+    }
+    fn pings(&self, _: u64) -> (Vec<u8>, Vec<u8>) {
+        (b"http://a.test\nhttp://b.test".to_vec(), Vec::new())
+    }
+    fn sample(&self, post: &Post) -> (String, Vec<u8>) {
+        (format!("{SITE}/%postname%/"), post.name.clone())
+    }
+    fn featured_images(&self, _: &str) -> bool {
+        true
+    }
+}
+
+fn ticket(status: &str) -> Post {
+    Post {
+        id: 9801,
+        author: 1,
+        date: "2026-11-02 10:00:00".into(),
+        date_gmt: "2026-11-02 10:00:00".into(),
+        modified: "2026-11-02 10:00:00".into(),
+        modified_gmt: "2026-11-02 10:00:00".into(),
+        title: b"A ticket".to_vec(),
+        name: b"a-ticket".to_vec(),
+        status: status.into(),
+        post_type: "ext_ticket".into(),
+        ..Post::default()
+    }
+}
+
+/// The page of `post` for `site`, opened by `query`.
+fn page(site: &Role, post: &Post, opened: &Opened) -> String {
+    let browser = Browser {
+        user_agent: b"curl",
+        mobile_hint: None,
+        isolated: false,
+    };
+    let uri = "/hs-admin/post?post=9801&action=edit";
+    let canonical = format!("{SITE}{uri}");
+    let request = Request {
+        canonical: &canonical,
+        origin: SITE,
+        uri,
+        browser: &browser,
+    };
+    classic_editor(site, post, opened, &request).unwrap()
+}
+
+/// The part of `page` from `start` to `end`.
+fn part<'a>(page: &'a str, start: &str, end: &str) -> &'a str {
+    let (_, rest) = page.split_once(start).unwrap_or_else(|| panic!("{page}"));
+    rest.split_once(end).unwrap().0
+}
+
+/// A status core does not know has no name, and with `EMPTY_TRASH_DAYS=0`
+/// the post is deleted.
+#[test]
+fn the_publish_box_names_what_core_knows() {
+    let shown = page(
+        &Role("e5own:administrator"),
+        &ticket("ext-paid"),
+        &Opened::default(),
+    );
+    let status = part(&shown, "id=\"post-status-display\">", "</span>");
+    assert_eq!(status.trim(), "");
+    assert!(shown.contains("action=trash&amp;_wpnonce="));
+    assert!(shown.contains(">Move to Trash</a>"));
+    let shown = page(
+        &Role("e0own:administrator"),
+        &ticket("draft"),
+        &Opened::default(),
+    );
+    assert!(shown.contains("action=delete&amp;_wpnonce="));
+    assert!(shown.contains(">Delete permanently</a>"));
+    // The site has no key to offer.
+    assert!(shown.contains("<input type=\"text\" id=\"metakeyinput\""));
+}
+
+/// `add_meta_box()` with the id of a box already there keeps core's in the
+/// `core` priority, moves it to another place or takes its own.
+#[test]
+fn an_extension_s_box_takes_the_place_of_core_s() {
+    let shown = page(
+        &Role("e5boxesover:administrator"),
+        &ticket("publish"),
+        &Opened::default(),
+    );
+    assert!(shown.contains(">Excerpt</h2>") && !shown.contains("Not This"));
+    let advanced = part(&shown, "id=\"advanced-sortables\"", "id=\"wpfooter\"");
+    assert!(advanced.contains("Moved Box"), "{advanced}");
+    assert!(advanced.contains("Box commentstatusdiv of post 9801"));
+    assert_eq!(shown.matches("id=\"commentstatusdiv\"").count(), 1);
+    assert_eq!(shown.matches("id=\"ext_box_normal\"").count(), 1);
+    assert!(shown.contains("Ext New Box") && !shown.contains("Ext Normal Box"));
+}
+
+/// The box lists the fields the user may edit: none under a protected key,
+/// nor an array or a value that does not unserialize to text.
+#[test]
+fn the_custom_fields_box_lists_texts() {
+    let site = Role("e5own:administrator");
+    let shown = page(&site, &ticket("draft"), &Opened::default());
+    let table = part(&shown, "id='the-list'", "</table>");
+    assert_eq!(table.matches("<tr id='meta-").count(), 2, "{table}");
+    assert!(table.contains("cols='30'>L</textarea>"));
+    assert!(table.contains("cols='30'>a&amp;b</textarea>"));
+    let keys = part(&shown, "id=\"metakeyselect\"", "</select>");
+    let nine = keys.find("size9").unwrap();
+    assert!(nine < keys.find("size10").unwrap() && !keys.contains("_hidden"));
+}
+
+/// A revision that is gone leaves its notice without a date, and an unknown
+/// number has none.
+#[test]
+fn a_notice_is_said_only_where_core_has_one() {
+    let site = Role("e5own:administrator");
+    for (message, revision, said) in [
+        ("5", Some("77"), Some("Post restored to revision from .")),
+        ("-4", None, Some("Post updated.")),
+        ("99", None, None),
+        ("x", None, None),
+    ] {
+        let opened = Opened {
+            message: Some(message),
+            revision,
+            ..Opened::default()
+        };
+        let shown = page(&site, &ticket("publish"), &opened);
+        let found = shown.contains("id=\"message\"");
+        assert_eq!(found, said.is_some(), "{message}");
+        assert!(said.is_none_or(|said| shown.contains(said)), "{message}");
+    }
+}
+
+/// The dialog of links takes what the site shows, a page at a time.
+#[test]
+fn the_link_dialog_names_each_type() {
+    let site = Role("administrator");
+    let json = links_json(&site, None, 1);
+    let entries = json_decode(json.strip_suffix(b"\n").unwrap()).unwrap();
+    let entries = entries.as_array().unwrap();
+    assert!(!entries.is_empty());
+    let info: Vec<_> = entries
+        .iter()
+        .map(|(_, entry)| text(entry.get_str("info").unwrap().as_bytes().unwrap()))
+        .collect();
+    assert!(info.contains(&"Page".to_string()), "{info:?}");
+    assert_eq!(
+        links_json(&site, Some(b"no such words here"), 1),
+        b"false\n"
+    );
+    assert_eq!(links_json(&site, None, 9), b"false\n");
+    assert_eq!(links_json(&site, None, u64::MAX), b"false\n");
+}
+
+/// The tags are searched by what follows the last comma, two bytes at the
+/// least.
+#[test]
+fn tags_are_searched_by_the_last_name() {
+    let site = Role("terms:administrator");
+    let all = tag_search(&site, "category", b"at", 0);
+    assert!(tag_search(&site, "category", b"at, x ", 0).is_empty());
+    let asked = |number: i64| {
+        crate::tests::TERM_QUERIES.with_borrow_mut(Vec::clear);
+        tag_search(&site, "category", b"one, at ", number);
+        crate::tests::TERM_QUERIES.with_borrow(|queries| {
+            let query = queries.last().unwrap();
+            assert_eq!(query.name_like.as_deref(), Some("at"));
+            query.limit
+        })
+    };
+    assert_eq!((asked(0), asked(3), asked(-3)), (None, Some(3), Some(3)));
+    drop(all);
+}
+
+#[test]
+fn a_taxonomy_has_its_own_labels() {
+    let own = crate::menu::MenuUser::own_taxonomies(&Role("e5own:administrator"));
+    let of = |name: &str| {
+        let found = taxonomy_labels(name, &own);
+        found.map(|(labels, hierarchical)| (labels.not_found, hierarchical))
+    };
+    assert_eq!(of("category"), Some(("No categories found.".into(), true)));
+    assert_eq!(of("post_tag"), Some(("No tags found.".into(), false)));
+    assert_eq!(of("ext_label").map(|(_, tree)| tree), Some(true));
+    assert_eq!(of("ext_other"), None);
+}
+
+/// The answer holds the tree of the term added under, or no term where none
+/// was added, and the parents in both.
+#[test]
+fn an_added_term_is_answered_with_its_tree() {
+    let site = Role("administrator");
+    let (labels, _) = taxonomy_labels("category", &[]).unwrap();
+    let of = |under| added_terms(&site, ("category", &labels, true), under, &[1]);
+    let added = of(Some(1));
+    assert!(added.contains("<category id='1' position='-1'>"), "{added}");
+    assert!(added.contains("name=\"post_category[]\""), "{added}");
+    assert!(added.contains("checked='checked'"), "{added}");
+    let none = of(None);
+    assert!(none.contains("<object id='0' position='1'>"), "{none}");
+    assert!(none.contains("<response_data><![CDATA[]]>"), "{none}");
+    for answer in [added, none] {
+        assert!(answer.contains("<newcat_parent><![CDATA[<select  name='newcategory_parent'"));
+    }
+}
+
+/// A name typed for the permalink is made a slug: of the title where it is
+/// empty, else the post's ID where nothing is left of it.
+#[test]
+fn the_sample_permalink_takes_the_name_asked() {
+    let site = Role("e5own:administrator");
+    let post = ticket("publish");
+    let name = |title: &str, slug: Option<&str>| {
+        let html = permalink_html(&site, &post, (title.as_bytes(), slug.map(str::as_bytes)));
+        part(&html, "id=\"editable-post-name-full\">", "<").to_string()
+    };
+    assert_eq!(name("New", None), "a-ticket");
+    assert_eq!(name("New", Some("My Name")), "my-name");
+    assert_eq!(name("New Title", Some("")), "new-title");
+    assert_eq!(name("???", Some("")), "9801");
+}
+
+/// The featured image's box of a post of no known type, or of a file whose
+/// image is not ported, has no answer.
+#[test]
+fn a_thumbnail_is_answered_for_a_known_type() {
+    let site = Role("e5own:administrator");
+    let html = |post: &Post, image| {
+        thumbnail_html(&site, post, image).map(|json| String::from_utf8(json).unwrap())
+    };
+    let none = html(&ticket("draft"), -1).unwrap();
+    assert!(none.starts_with("{\"success\":true,\"data\":\""), "{none}");
+    assert!(none.contains("Set featured image"), "{none}");
+    assert_eq!(html(&ticket("draft"), 0).unwrap(), none);
+    let other = Post {
+        post_type: "ext_gone".into(),
+        ..ticket("draft")
+    };
+    assert_eq!(html(&other, -1), None);
+}
+
+#[test]
+fn the_comments_box_asks_ten_at_a_time() {
+    let site = Role("administrator");
+    let first = comments_xml(&site, 1, 0).unwrap();
+    assert!(first.contains("<comments id='0' position='1'>"), "{first}");
+    assert_eq!(crate::tests::COMMENTS_ASKED.get(), 10);
+    assert_eq!(comments_xml(&site, 1, 10), None);
+}

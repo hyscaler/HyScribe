@@ -1156,7 +1156,7 @@ impl MenuUser for Role {
                 })
                 .to_vec();
         }
-        if self.variant() == "e5own" {
+        if ["e5own", "e5boxesover", "e0own"].contains(&self.variant()) {
             // As the plugin's `terms` state registers them.
             return [
                 ("ext_ticket", r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#),
@@ -2397,6 +2397,12 @@ impl crate::posts::PostsSite for Role {
             boxes.push(add("ext_box_side", "Ext <em>Side</em> Box", "side", "high"));
         }
         boxes.push(add("ext_box_normal", "Ext Normal Box", "normal", "default"));
+        if self.variant() == "e5boxesover" {
+            // Core's ids: kept, given another place and replaced in place.
+            boxes.push(add("postexcerpt", "Not This", "side", "core"));
+            boxes.push(add("commentstatusdiv", "Moved Box", "advanced", "high"));
+            boxes.push(add("ext_box_normal", "Ext New Box", "normal", "default"));
+        }
         if self.variant() == "e5boxesgone" {
             boxes.push(add("ext_box_gone", "Ext Gone Box", "side", "low"));
         }

@@ -680,7 +680,7 @@ fn every_item_is_described() {
     let shown = "shows whoever holds shop_run the users whose only role is shopper, with their";
     let without = "and the user meta it reads, without the right to list users";
     assert_eq!(
-        served(manifest).unwrap().1,
+        served(&manifest).unwrap().1,
         format!("{shown} profiles, email addresses {without}")
     );
     let mut alone = manifest.clone();

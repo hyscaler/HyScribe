@@ -6106,7 +6106,7 @@ async fn scripts_are_taken_as_wp_scripts_takes_them() {
     .unwrap();
 }
 
-/// Marks each script's tag with whether the script is still enqueued.
+/// Marks each script's tag with whether the script is registered.
 struct TagsAsk(Arc<Theme>);
 
 impl hyscribe_model::hooks::Dispatch for TagsAsk {

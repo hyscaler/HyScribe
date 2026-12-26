@@ -34,7 +34,7 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         "wp-embed-responsive",
         "Activate &amp; Publish",
         "accordion",
-        "var testSettings = {\"answer\":42};",
+        "var testSettings = {\"answer\":\"42\"};",
         "jQuery.extend( wp.codeEditor.defaultSettings",
         "id=\"tmpl-header-choice\"",
         "id=\"pane-settings\"",

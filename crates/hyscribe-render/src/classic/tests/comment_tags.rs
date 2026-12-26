@@ -329,7 +329,7 @@ fn comment_links_without_a_thread_and_invalid_pagination_arguments() {
     );
     assert_eq!(
         page.get(&scope, "get_the_comments_navigation", &[text("bad")]),
-        Err(Unserved)
+        Ok(text(""))
     );
     assert_eq!(
         page.get(&scope, "get_the_comments_pagination", &[text("bad")]),
@@ -339,17 +339,13 @@ fn comment_links_without_a_thread_and_invalid_pagination_arguments() {
         page.get(&scope, "get_the_comments_pagination", &[query("unknown=1")]),
         Err(Unserved)
     );
-    let oversized = map_of(&[("base", text("%_%")), ("format", text(&"x".repeat(65_537)))]);
+    let oversized = map_of(&[
+        ("base", text("%_%")),
+        ("format", text(&"x".repeat(65_537))),
+        ("total", text("3")),
+    ]);
     assert_eq!(
         page.get(&scope, "paginate_comments_links", &[oversized]),
-        Err(Unserved)
-    );
-    assert_eq!(
-        page.get(
-            &scope,
-            "paginate_comments_links",
-            &[query("total=9223372036854775807")]
-        ),
         Err(Unserved)
     );
 

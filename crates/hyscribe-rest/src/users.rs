@@ -550,10 +550,11 @@ fn meta(context: &Context, params: &Params, user: u64) -> Value {
         return Value::Array(Vec::new());
     }
     let key = format!("{}persisted_preferences", context.site.table_prefix());
-    let stored = context.site.user_meta(user, &key);
-    let value = stored
-        .as_deref()
-        .map_or_else(|| Value::Array(Vec::new()), crate::unserialized);
+    let stored = context.site.user_meta_all(user, &key);
+    let value = match stored.first() {
+        None => Value::Array(Vec::new()),
+        Some(stored) => stored.as_deref().map_or(Value::Null, crate::unserialized),
+    };
     let schema = hyscribe_phpser::json_decode(PREFERENCES.as_bytes()).unwrap_or_default();
     object([("persisted_preferences", prepare_value(&value, &schema, ""))])
 }

@@ -13,6 +13,7 @@ use hyscribe_model::Post;
 use hyscribe_model::block_templates::by_slug;
 use hyscribe_phpser::{Key, Value, is_empty_string};
 use hyscribe_render::date::{Zone, format};
+use hyscribe_render::link;
 use hyscribe_render::post::admin_title;
 
 use crate::fields::{fields_for_response, is_field_included, links_wanted};
@@ -499,7 +500,7 @@ fn links(
     let id = String::from_utf8_lossy(&template.id).into_owned();
     let route = format!("/wp/v2/{}/{id}", base(kind));
     crate::self_link(context, response, &route);
-    let collection = format!("/wp/v2/{}", base(kind));
+    let collection = link::items_route(false, kind.name(), format!("/wp/v2/{}", base(kind)));
     response.add_link("collection", context.rest_url(&collection));
     let about = format!("/wp/v2/types/{}", kind.name());
     response.add_link("about", context.rest_url(&about));

@@ -18,12 +18,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Theme mods are not kept from a failed read, and a query's first reads end with the request
 - A feed that failed is asked for once a page, and a page makes at most 50 outbound fetches
 
-## 2026-12-25: The Customizer's Menus panel and the refresh of menus and widgets
+## 2026-12-26: Post types registered again, and the filters of registrations
 
-- The Customizer offers the Menus panel of WordPress 7.2, with its search, its lists of items and its new pages and posts, which follow their changeset (ADR 0037's amendment)
-- The preview names what is active, refreshes a single menu or widget, and fires `customize_preview_init`; the screen fires `customize_controls_enqueue_scripts`
-- An extension's widget registered with its form has its control, its settings and its `update-widget` answer in the Widgets panel, as PHP gives the plugin the test extension stands in for
-- Not offered: the Widgets panel over the block widgets editor, and new posts of an extension's type (docs/operators/not-supported.md)
+- A post type an extension registers again keeps its features and taxonomies, as in PHP. A taxonomy registered again starts anew. An extension may register again and change features at most 256 times together
+- `register_post_type_args`, `register_{$post_type}_post_type_args`, `register_taxonomy_args` and `register_{$taxonomy}_taxonomy_args` are asked, of an extension only for the names it may register itself; core's types and those of others stay out of reach ([ADR 0022](docs/adr/0022-extension-host.md), amendment, Proposed). `rest_route_for_post_type_items` and `rest_route_for_taxonomy_items` change the links to a type's REST routes, never the routes
+- A query by a status an extension registered finds its posts, and a post in a registered public status has the GUID PHP gives it
+- `update_post_term_count_statuses`, `update_term_count`, `edit_term_taxonomy` and `edited_term_taxonomy` run where terms are counted, `pre_untrash_post` and `wp_untrash_post_status` where the Trash restores, and `wp_insert_attachment_data` where an attachment is saved. The last two filters are sensitive hooks: a plugin on SDK 0.10 that names them as plain filters names them as sensitive instead
+- `wp_after_insert_post` fires twice where the REST API saves a template or a template part, as in PHP
+- Fixed: an image whose sizes cannot be made keeps the metadata PHP saves before it makes them. The upload answers as before
 
 ## 2026-12-26: What a request may hand to an extension
 
@@ -36,6 +38,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a plugin's message lost its `List-Unsubscribe` and `List-Unsubscribe-Post` headers, so mail apps showed no unsubscribe button. Both now reach the relay, from `mail::send` and from a `wp_mail` filter on a plugin's message ([ADR 0016](docs/adr/0016-mail-transport.md), amendment, Proposed)
 - They are stricter than PHP's: https and mailto addresses only, at most 4, and `List-Unsubscribe=One-Click` only beside exactly one https address. Anything else is dropped and counted in the log, as every other custom header is
 - The relay must sign both headers with DKIM for one click unsubscribe to work; [the operators' guide](docs/operators/configuration.md#one-click-unsubscribe) says what to check
+## 2026-12-26: Metadata whose value is NULL
+
+- Fixed: one row of metadata with NULL for its value, which the database allows and plugins such as WooCommerce store, failed every page that read it with a 500. It reads as in PHP now: a single value is like one that is not set, a list of values keeps it
+- The REST API shows such a value as `null` and writes over it as WordPress does, down to the 500 PHP answers when a list's NULL is taken off before another of its values
+- An export holds the metadata rows without a key too, and a personal data export has the group of a location stored as NULL, as PHP writes them
+- The REST API answers the editor for an attachment without a file, with `null` for its size as PHP does; it answered 501
+- A revision and an autosave copy NULL `footnotes` as an empty text for a user who may not post unfiltered HTML
 
 ## 2026-12-26: Fewer database calls for extensions, and the tags a plugin's template uses
 
@@ -53,6 +62,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
 
 ## 2026-12-26: The order of a Customizer setting's own checks
+## 2026-12-26: Comment lists by their arguments, and queries by a custom field, a slug or an author
+
+- `wp_list_comments()` of a classic theme is served with every argument but a walker of its own and other reply texts, with a callback or without: the style, type, format, short pings, avatar size, depth, page, comments a page and both reversals (`reference/comment-callback/golden.sh arguments`, 63 lists over 15 pages of comments)
+- Fixed: a classic theme that does not declare HTML5 comment lists gets WordPress's XHTML markup for them, where it got the HTML5 one
+- `body_class()` takes classes, a text or an array, and `is_author()` an ID, a nicename, a nickname or a list, only where author archives are on; PHP compares the nickname, not the display name
+- `WP_Query` of a theme or an extension takes `meta_key` with its value, comparison and type, every comparison, nested clauses and an order by a clause's value, `category_name`, `tag`, the lists of slugs, terms a post must all have, `author`, categories left out and `showposts`; the main query takes the same meta variables in `pre_get_posts`. Each meta key needs the grant that reading it needs
 
 ## 2026-12-26: The order of a Customizer setting's own checks, and a query's time
 
@@ -60,6 +75,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a Customizer setting's own sanitize or validate callback runs after a plugin's filters of the same priority, as in PHP; it ran before them. A recording of PHP covers the order
 - Fixed: the REST API's `edit` context leaves the raw content of attachments and of an extension's own post types as it is stored. It ran the block hooks over it, which WordPress does for posts, pages, patterns and navigation menus only, so an editor could be given a changed text to save
 - Fixed: `get_avatar()` with `force_display` in a classic theme prints the avatar where the site shows none
+
+## 2026-12-25: The Customizer's Menus panel and the refresh of menus and widgets
+
+- The Customizer offers the Menus panel of WordPress 7.2, with its search, its lists of items and its new pages and posts, which follow their changeset (ADR 0037's amendment)
+- The preview names what is active, refreshes a single menu or widget, and fires `customize_preview_init`; the screen fires `customize_controls_enqueue_scripts`
+- An extension's widget registered with its form has its control, its settings and its `update-widget` answer in the Widgets panel, as PHP gives the plugin the test extension stands in for
+- Not offered: the Widgets panel over the block widgets editor, and new posts of an extension's type (docs/operators/not-supported.md)
 
 ## 2026-12-25: The hooks an update adds wait for approval, and a theme's permissions
 

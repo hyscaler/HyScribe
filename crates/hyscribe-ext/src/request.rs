@@ -7,9 +7,9 @@
 //! as a component cannot be entered twice and a template's host calls fire
 //! hooks the theme's callbacks answer; both share its budget.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
 use hyscribe_model::hooks::{BlockAssets, ExtBlock, ExtWidget};
@@ -30,6 +30,7 @@ use crate::limits::{BACKGROUND, BACKGROUND_WALL, bounded};
 use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
+use crate::resolved::{self, Filtered, Resolved};
 use crate::told::{answered, told};
 use crate::value::{
     Crossing, Lowered, TOO_LARGE, Uncrossed, lift, lower_all, restored, stored_all,
@@ -290,6 +291,10 @@ pub(crate) struct Shared {
     background: AtomicBool,
     /// Whether a call refused by [`depth::enter`] was reported already.
     too_deep: AtomicBool,
+    /// The registrations' arguments past their filters, once asked.
+    filtered: OnceLock<Filtered>,
+    /// [`Shared::resolved`] over the extensions at these places.
+    resolved: Mutex<Option<(Vec<usize>, Arc<Resolved>)>>,
 }
 
 /// The Help panel of the extension page being loaded: whose it is, its tabs
@@ -394,7 +399,7 @@ impl Request {
     /// A request on `site`; no instance is made until a hook reaches one.
     pub fn new(host: &Host, extensions: &Arc<Extensions>, site: Arc<dyn Site>) -> Request {
         let each = || extensions.list.iter().map(|_| Mutex::default()).collect();
-        Request(Arc::new_cyclic(|me| Shared {
+        let request = Request(Arc::new_cyclic(|me| Shared {
             engine: host.engine.clone(),
             extensions: extensions.clone(),
             site,
@@ -432,7 +437,11 @@ impl Request {
             tries: AtomicU32::new(0),
             background: AtomicBool::new(false),
             too_deep: AtomicBool::new(false),
-        }))
+            filtered: OnceLock::new(),
+            resolved: Mutex::default(),
+        }));
+        request.0.filter_registrations();
+        request
     }
 
     /// Makes this request a cron event's: an extension granted `[limits]
@@ -614,56 +623,49 @@ impl Request {
     }
 
     /// The rules, post types and taxonomies of the request's extensions,
-    /// but a disabled one's, in load order, then in the order registered.
+    /// but a disabled one's, in load order, then in the order registered, a
+    /// name of a type or taxonomy once.
     pub fn rewritten(&self) -> Vec<crate::Rewritten> {
-        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        merged(running.flat_map(|e| e.rewritten()).collect())
+        self.0.resolved().list.clone()
+    }
+
+    /// Core's taxonomies and the registered types linked to them, in the
+    /// order linked, which a type registered again leaves its place for.
+    pub fn core_links(&self) -> Vec<(String, String)> {
+        self.0.resolved().core_links.clone()
     }
 
     /// The post types the request's extensions registered, with their
     /// arguments, but a disabled one's.
     pub fn post_types(&self) -> Vec<(String, Value)> {
-        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        merged_types(
-            running
-                .flat_map(|e| e.post_types().iter().cloned())
-                .collect(),
-        )
+        let resolved = self.0.resolved();
+        let types = resolved.post_types();
+        types
+            .map(|(name, args)| (name.clone(), args.clone()))
+            .collect()
     }
 
     /// The post types the request's extensions registered, each with the
     /// taxonomies registered for it and the post statuses any registered,
     /// as their posts' writes read them; a disabled extension's left out.
     pub fn own_types(&self) -> Vec<crate::OwnType> {
-        let taxonomies = self.taxonomies();
-        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        let statuses: Vec<String> = running
-            .flat_map(|e| e.post_statuses().iter().map(|(status, _)| status.clone()))
-            .collect();
-        let own = |(name, args): (String, Value)| {
-            let linked = taxonomies.iter().filter(|t| t.object_types.contains(&name));
-            crate::OwnType {
-                taxonomies: linked.map(calls::own_taxonomy_of).collect(),
-                statuses: statuses.clone(),
-                name,
-                args,
-            }
-        };
-        self.post_types().into_iter().map(own).collect()
+        let resolved = self.0.resolved();
+        let statuses = self.0.statuses();
+        let types = resolved.post_types();
+        types
+            .filter_map(|(name, _)| resolved.own_type(name, statuses.clone()))
+            .collect()
     }
 
     /// Whether a running extension registered the post status `name`.
     pub fn post_status_registered(&self, name: &str) -> bool {
-        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        let mut statuses = running.flat_map(|e| e.post_statuses());
-        statuses.any(|(status, _)| status == name)
+        self.0.statuses().iter().any(|status| status.name == name)
     }
 
     /// The taxonomies the request's extensions registered, but a disabled
     /// one's.
     pub fn taxonomies(&self) -> Vec<Taxonomy> {
-        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        replacing(running.flat_map(|e| e.taxonomies().iter().cloned()))
+        self.0.resolved().taxonomies().cloned().collect()
     }
 
     /// The post meta keys the request's extensions registered, but a
@@ -1424,6 +1426,55 @@ impl hyscribe_model::hooks::Dispatch for Request {
 }
 
 impl Shared {
+    /// The post types and taxonomies registered, a disabled extension's left
+    /// out, without the filters' answers while they are asked for.
+    pub(crate) fn resolved(&self) -> Arc<Resolved> {
+        let running: Vec<_> = self.running().collect();
+        let places: Vec<usize> = running.iter().map(|(ext, _)| *ext).collect();
+        let mut kept = lock(&self.resolved);
+        if let Some((held, resolved)) = kept.as_ref()
+            && *held == places
+        {
+            return resolved.clone();
+        }
+        let none = Filtered::new();
+        let filtered = self.filtered.get().unwrap_or(&none);
+        let resolved = Arc::new(Resolved::over(&running, filtered));
+        *kept = Some((places, resolved.clone()));
+        resolved
+    }
+
+    /// The extensions not disabled, each with its place.
+    fn running(&self) -> impl Iterator<Item = (usize, Arc<Extension>)> {
+        let list = self.extensions.list.iter().enumerate();
+        list.filter(|(_, extension)| !extension.disabled())
+            .map(|(ext, extension)| (ext, extension.clone()))
+    }
+
+    /// Asks the filters of the registrations' arguments, once a request and
+    /// before anything reads a post type or taxonomy.
+    fn filter_registrations(&self) {
+        if !self.extensions.filters_types {
+            return;
+        }
+        let running: Vec<_> = self.running().collect();
+        let filtered = resolved::filter_all(&running, &|hook, value, more| {
+            let mut all = vec![value];
+            all.extend_from_slice(more);
+            self.fire(hook, self.chain(hook), &mut all, Fired::Filter);
+            all.swap_remove(0)
+        });
+        let _ = self.filtered.set(filtered);
+        *lock(&self.resolved) = None;
+    }
+
+    /// The post statuses the running extensions registered.
+    pub(crate) fn statuses(&self) -> Vec<crate::OwnStatus> {
+        let running = self.extensions.list.iter().filter(|e| !e.disabled());
+        let statuses = running.flat_map(|e| e.post_statuses());
+        statuses.map(crate::OwnStatus::registered).collect()
+    }
+
     /// `hook`'s callbacks across the extensions, in the order they run.
     pub(crate) fn chain(&self, hook: &str) -> &[(usize, usize)] {
         self.extensions.chains.get(hook).map_or(&[], Vec::as_slice)
@@ -2029,14 +2080,10 @@ impl Shared {
     /// call that counts, and only the one the taxonomy names as its
     /// `update_count_callback`. Whether it ran.
     pub(crate) fn count_terms(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
-        let owner = self.extensions.list.iter().enumerate().rev();
-        let owner = owner.filter(|(_, extension)| !extension.disabled());
-        let mut owner = owner.filter_map(|(ext, extension)| {
-            let registered = extension.registered.taxonomies.iter();
-            let found = registered.into_iter().find(|t| t.name == taxonomy);
-            found.map(|found| (ext, extension, found))
-        });
-        let hook = owner.next().and_then(|(ext, extension, registered)| {
+        let resolved = self.resolved();
+        let owner = resolved.owned_taxonomy(taxonomy);
+        let hook = owner.and_then(|(ext, registered)| {
+            let extension = self.extensions.list.get(ext)?;
             let named = registered.args.as_array().unwrap_or_default().iter();
             let counter = named
                 .into_iter()
@@ -2345,57 +2392,6 @@ fn counted(count: &Mutex<u64>, bytes: u64, most: u64) -> bool {
         *count = total;
     }
     within
-}
-
-/// `registered` with each post type and taxonomy name once: a later
-/// registration replaces the earlier in its place, as PHP keeps the last
-/// object of a name.
-fn merged(registered: Vec<crate::Rewritten>) -> Vec<crate::Rewritten> {
-    use crate::Rewritten;
-    let mut kept: Vec<Rewritten> = Vec::new();
-    let mut types = HashMap::new();
-    let mut taxonomies = HashMap::new();
-    for next in registered {
-        let (positions, name) = match &next {
-            Rewritten::PostType(name, _) => (&mut types, name),
-            Rewritten::Taxonomy(taxonomy) => (&mut taxonomies, &taxonomy.name),
-            Rewritten::Rule(_) | Rewritten::Endpoint(_) | Rewritten::Tag(_) => {
-                kept.push(next);
-                continue;
-            }
-        };
-        let at = *positions.entry(name.clone()).or_insert(kept.len());
-        match kept.get_mut(at) {
-            Some(old) => *old = next,
-            None => kept.push(next),
-        }
-    }
-    kept
-}
-
-/// `types` with each name once, the last arguments in the first's place.
-fn merged_types(types: Vec<(String, Value)>) -> Vec<(String, Value)> {
-    let mut kept: Vec<(String, Value)> = Vec::new();
-    for next in types {
-        match kept.iter_mut().find(|(name, _)| *name == next.0) {
-            Some(old) => *old = next,
-            None => kept.push(next),
-        }
-    }
-    kept
-}
-
-/// `taxonomies` with a later registration of a name replacing the earlier
-/// one in its place, as `$wp_taxonomies[ $taxonomy ] = ...` does.
-fn replacing(taxonomies: impl Iterator<Item = Taxonomy>) -> Vec<Taxonomy> {
-    let mut kept: Vec<Taxonomy> = Vec::new();
-    for taxonomy in taxonomies {
-        match kept.iter_mut().find(|k| k.name == taxonomy.name) {
-            Some(earlier) => *earlier = taxonomy,
-            None => kept.push(taxonomy),
-        }
-    }
-    kept
 }
 
 #[cfg(test)]

@@ -39,6 +39,9 @@
 # With `ports`, the calls of reference/theme-tags/ports.list, for Twenty
 # Twenty-One over media.sql, protected.sql and ports.sql, into
 # theme-tags-ports.tsv.
+# With `classes`, the calls of reference/theme-tags/classes.list (body_class()
+# with classes, is_author() naming an author), for the same bare theme over
+# reference/pages/authors.sql, into theme-tags-classes.tsv.
 # HYSCRIBE_PHP_HOST names the host the requests ask for (127.0.0.1:8081 on a
 # private port, where PHP answers as its home address says).
 # The theme is active through the options of each request
@@ -53,7 +56,7 @@ PLUGIN=tags.php
 if [ "$RECORD" = more ]; then
   SLUG=hello-elementor
   PLUGIN=more.php
-elif [ "$RECORD" = lists ]; then
+elif [ "$RECORD" = lists ] || [ "$RECORD" = classes ]; then
   SLUG=hyscribe-classic-fixture
   PLUGIN=more.php
 elif [ "$RECORD" = author ] || [ "$RECORD" = ports ]; then
@@ -90,7 +93,7 @@ cleanup() {
   rm -f "$HEADERS" "$BODY"
   remove
   "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-options.php" "$MU/hyscribe-tags.php" "$MU/hyscribe-own.php" "$MU/hyscribe-more.list"
-  [ "$RECORD" != lists ] || "$DOCKER" exec "$NAME" rm -rf "$THEME"
+  [ "$SLUG" != hyscribe-classic-fixture ] || "$DOCKER" exec "$NAME" rm -rf "$THEME"
 }
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$MU"
@@ -119,10 +122,10 @@ if [ "$PLUGIN" = more.php ]; then
   "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-more.list" < "$LIST"
   if [ "$RECORD" = author ]; then
     sql < "$ROOT/reference/pages/authors.sql"
-  elif [ "$RECORD" = lists ]; then
+  elif [ "$SLUG" = hyscribe-classic-fixture ]; then
     "$DOCKER" cp "$ROOT/reference/appearance/classic/$SLUG" "$NAME:$THEME" >/dev/null
     sql < "$ROOT/reference/pages/authors.sql"
-    sql < "$ROOT/reference/theme-tags/pages.sql"
+    [ "$RECORD" = classes ] || sql < "$ROOT/reference/theme-tags/pages.sql"
   else
     sql < "$ROOT/reference/theme-tags/media.sql"
     [ "$RECORD" = more ] || sql < "$ROOT/reference/theme-tags/protected.sql"

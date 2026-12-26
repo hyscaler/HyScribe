@@ -14,6 +14,7 @@ use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, is_empty_string, lookup};
 use hyscribe_render::attachment::{image_downsize, is_image, metadata};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
+use hyscribe_render::link::item_route;
 use hyscribe_render::rest::Rendering;
 
 use super::meta::MetaWrite;
@@ -1246,7 +1247,7 @@ fn finish(
         }
         action("rest_after_insert", &[&post, params, &created]);
     }
-    let location = context.rest_url(&format!("/wp/v2/{}/{id}", kind.base()));
+    let location = context.rest_url(&item_route(&kind.items_route(), id));
     // Its content was found ported before the write.
     let request = render_request(context);
     let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);

@@ -2616,3 +2616,16 @@ fn a_read_stays_below_the_uploads() {
     }
     assert!(read_plain(&dir.path().join("none.txt"), 3).is_none());
 }
+
+impl Uploads {
+    /// [`Uploads::generate_with`] with `site`'s own sizes.
+    pub(crate) fn generate(
+        &self,
+        site: &Site,
+        handled: &Handled,
+        id: u64,
+    ) -> Result<Generated, Refused> {
+        let option = |name: &str| site.raw_option(name).to_vec();
+        self.generate_with(sized(&option, &site.added_image_sizes()), handled, id)
+    }
+}

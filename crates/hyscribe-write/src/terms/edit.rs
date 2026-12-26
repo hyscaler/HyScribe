@@ -299,6 +299,14 @@ async fn update(
         )));
     }
     let tt_id = term.term_taxonomy_id;
+    let alias_of = args.alias_of.unwrap_or_default();
+    let fields = (
+        &name[..],
+        &description[..],
+        &sanitize_title(&merged(args.slug, &term.slug))[..],
+    );
+    let given = fired::updated_args(&term, taxonomy, fields, (alias_of, parent, term_group));
+    fired::row(steps, "edit_terms", term_id, taxonomy, &given).await;
     step!(steps, update_term(term_id, &name, &slug, term_group));
     if slug.is_empty() {
         step!(
@@ -306,23 +314,15 @@ async fn update(
             set_term_slug(term_id, term_id.to_string().as_bytes())
         );
     }
+    fired::row(steps, "edited_terms", term_id, taxonomy, &given).await;
     let row = (term_id, taxonomy.name());
+    fired::row(steps, "edit_term_taxonomy", tt_id, taxonomy, &given).await;
     step!(
         steps,
         update_term_taxonomy(tt_id, row, &description, new_parent)
     );
-    let alias_of = args.alias_of.unwrap_or_default();
-    let fields = (
-        &name[..],
-        &description[..],
-        &sanitize_title(&merged(args.slug, &term.slug))[..],
-    );
-    let given = [fired::updated_args(
-        &term,
-        taxonomy,
-        fields,
-        (alias_of, parent, term_group),
-    )];
+    fired::row(steps, "edited_term_taxonomy", tt_id, taxonomy, &given).await;
+    let given = [given];
     let ids = (
         Value::Int(term_id.cast_signed()),
         Value::Int(tt_id.cast_signed()),

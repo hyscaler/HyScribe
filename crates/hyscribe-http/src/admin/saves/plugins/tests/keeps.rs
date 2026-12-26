@@ -147,6 +147,10 @@ async fn files_of_a_request_are_kept_as_php_keeps_them() {
     let (site, _, _plugins, _, writer) = active(dir.path(), MANIFEST).await;
     let mut posted = 0;
     for [state, kind, body, tag] in php_keeps() {
+        // No extension stops a request: `uploads::attach` tests these.
+        if state == "keep-media-stopped" {
+            continue;
+        }
         hooks(&writer, &state).await;
         let body = hyscribe_testkit::unhex(&body);
         let kept = post(&site, "", (&kind, body)).await;

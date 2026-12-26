@@ -245,6 +245,11 @@ impl hyscribe_rest::Site for Rest<'_> {
             .collect()
     }
 
+    fn core_links(&self) -> Vec<(String, String)> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.request.core_links())
+    }
+
     /// The options as the API reads them; a site whose theme is not here is
     /// served with the default theme, which the editor then finds active.
     fn option(&self, name: &str) -> Option<Vec<u8>> {
@@ -362,6 +367,11 @@ impl hyscribe_rest::Site for Rest<'_> {
 
     fn user_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
         CapabilityData::user_meta(&self.reads, id, key)
+    }
+
+    fn user_meta_all(&self, id: u64, key: &str) -> Vec<Option<Vec<u8>>> {
+        let values = self.site.db.meta_values(hyscribe_db::Meta::User, id, key);
+        self.reads.reads.wait(values)
     }
 
     fn user_registered(&self, id: u64) -> String {

@@ -152,6 +152,56 @@ async fn stores_null_as_null() {
     .await;
 }
 
+/// What the meta functions answer over rows whose value is NULL, kept as PHP
+/// keeps it in a row of its own, and the rows they leave.
+#[tokio::test]
+async fn meta_functions_take_null_rows_as_php() {
+    let setup = async |write: &mut Write<'_>| {
+        let keys = ["to_x", "to_empty", "from", "gone", "kept", "every", "read"];
+        let nulls = keys.map(|key| (1, key, Value::Null));
+        let set = ["from", "read"].map(|key| (1, key, text("v")));
+        let other = [(2, "every", text("v"))];
+        for (post, key, value) in nulls.into_iter().chain(set).chain(other) {
+            let key = format!("oracle_{key}");
+            add_metadata(write, Meta::Post, post, &key, &value, false)
+                .await
+                .unwrap();
+        }
+    };
+    check("meta-null-rows", setup, async |write, ()| {
+        let (none, w, v) = (Value::Null, text("w"), text("v"));
+        let single = write.meta_value(Meta::Post, 1, "oracle_read").await;
+        let single = Value::String(single.unwrap().unwrap_or_default());
+        let all = get_metadata(write, Meta::Post, 1, "oracle_read").await;
+        let all = all.unwrap();
+        let mut said = vec![single, list(&all), Value::Bool(!all.is_empty())];
+        for (key, value, previous) in [
+            ("to_x", text("x"), &none),
+            ("to_empty", text(""), &none),
+            ("from", w.clone(), &v),
+            ("kept", w.clone(), &v),
+        ] {
+            let key = format!("oracle_{key}");
+            let done = update_metadata(write, Meta::Post, 1, &key, &value, previous).await;
+            said.push(Value::Bool(done.unwrap()));
+        }
+        let added = add_metadata(write, Meta::Post, 1, "oracle_kept", &w, true).await;
+        said.push(Value::Bool(added.unwrap().is_some()));
+        for (post, key, value, every) in [
+            (1, "oracle_kept", &w, false),
+            (1, "oracle_gone", &text(""), false),
+            (0, "oracle_every", &none, true),
+        ] {
+            let done = delete_metadata(write, Meta::Post, post, key, value, every).await;
+            said.push(Value::Bool(done.unwrap()));
+        }
+        add_metadata(write, Meta::Post, 1, "oracle_said", &list(&said), false)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn deletes_meta() {
     let setup = async |write: &mut Write<'_>| {

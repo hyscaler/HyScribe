@@ -452,7 +452,18 @@ pub(crate) fn query_limit(per_page: i64) -> u32 {
 /// space separated list in `ascending` order, or of an array in its own.
 /// `post__in` and `post_parent__in` count only when `query` has the list.
 pub fn order_by(by: &Value, ascending: bool, query: &PostQuery) -> Vec<(OrderBy, bool)> {
-    let column = |key: &[u8]| {
+    order_by_named(by, ascending, query, &|_| None)
+}
+
+/// [`order_by`], a key `named` answers standing for what it answers: a meta
+/// query's clauses.
+pub fn order_by_named(
+    by: &Value,
+    ascending: bool,
+    query: &PostQuery,
+    named: &dyn Fn(&[u8]) -> Option<OrderBy>,
+) -> Vec<(OrderBy, bool)> {
+    let core = |key: &[u8]| {
         order_column(key).filter(|c| match c {
             OrderBy::Included => query.include.is_some(),
             OrderBy::Parents => !query.parents.is_empty(),
@@ -460,6 +471,7 @@ pub fn order_by(by: &Value, ascending: bool, query: &PostQuery) -> Vec<(OrderBy,
             _ => true,
         })
     };
+    let column = |key: &[u8]| named(key).or_else(|| core(key));
     // `rand` and the `__in` keys alone take no order, which sorts ascending.
     let ascending = ascending
         || matches!(by, Value::String(key) if [&b"rand"[..], b"post__in", b"post_parent__in", b"post_name__in"].contains(&key.as_slice()));

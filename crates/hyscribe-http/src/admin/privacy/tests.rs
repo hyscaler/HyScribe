@@ -331,7 +331,7 @@ async fn requests_are_carried_out_as_php_does() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(golden.lines().count(), 54);
+    assert_eq!(golden.lines().count(), 55);
 }
 
 /// The pages of the export of the request `id`, and the last one's answer.

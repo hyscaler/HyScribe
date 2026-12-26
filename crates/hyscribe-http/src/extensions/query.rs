@@ -8,19 +8,21 @@
 //! query naming any other variable, or one these cannot answer as PHP does,
 //! is not served.
 
-use hyscribe_model::{
-    Clause, Group, MetaClause, MetaCompare, MetaQuery, OrderBy, PostQuery, StatusFilter, TermFilter,
-};
+use hyscribe_ext::OwnStatus;
+use hyscribe_model::{Clause, Group, OrderBy, PostQuery, StatusFilter, TermFilter};
 use hyscribe_phpser::{
     Key, Value, absint, is_empty_string, lookup, php_trim, stripslashes, urldecode,
 };
-use hyscribe_render::{order_by, search_count, search_terms};
+use hyscribe_render::{order_by, order_by_named, search_count, search_terms};
 
 mod dates;
+mod meta;
 pub(super) mod terms;
 
+pub(super) use meta::{Asked as Meta, asked as meta};
+
 /// The query variables served.
-const SERVED: [&str; 32] = [
+const SERVED: [&str; 50] = [
     "post_type",
     "post_status",
     "posts_per_page",
@@ -31,6 +33,10 @@ const SERVED: [&str; 32] = [
     "order",
     "title",
     "meta_query",
+    "meta_key",
+    "meta_value",
+    "meta_compare",
+    "meta_type",
     "no_found_rows",
     "ignore_sticky_posts",
     "has_password",
@@ -53,6 +59,21 @@ const SERVED: [&str; 32] = [
     "p",
     "s",
     "date_query",
+    "author",
+    "category_name",
+    "tag",
+    "tag_slug__in",
+    "tag_slug__and",
+    "category__and",
+    "tag__and",
+    "showposts",
+    // What `WP_Query` caches or filters, which changes no answer here.
+    "cache_results",
+    "update_post_meta_cache",
+    "update_post_term_cache",
+    "update_menu_item_cache",
+    "lazy_load_term_meta",
+    "suppress_filters",
 ];
 
 /// The most term clauses a query holds, `cat`, `tag_id`, the category and tag
@@ -83,38 +104,14 @@ const STATUSES: [&str; 12] = [
 /// The statuses `exclude_from_search`, which `any` leaves out.
 const UNSEARCHED: [&str; 2] = ["trash", "auto-draft"];
 
-/// `parse_orderby()`'s keys beside a meta query's own.
-const ORDER_KEYS: [&str; 21] = [
-    "post_name",
-    "post_author",
-    "post_date",
-    "post_title",
-    "post_modified",
-    "post_parent",
-    "post_type",
-    "name",
-    "author",
-    "date",
-    "title",
-    "modified",
-    "parent",
-    "type",
-    "ID",
-    "menu_order",
-    "comment_count",
-    "rand",
-    "post__in",
-    "post_parent__in",
-    "post_name__in",
-];
-
-/// Who asks: in the admin or not, the user, and whether they may read
-/// others' private posts and private pages.
+/// Who asks: in the admin or not, the user, whether they may read others'
+/// private posts and private pages, and the statuses extensions registered.
 pub(super) struct Asker {
     pub(super) admin: bool,
     pub(super) user: u64,
     pub(super) private_posts: bool,
     pub(super) private_pages: bool,
+    pub(super) statuses: Vec<OwnStatus>,
 }
 
 /// A query as asked: what it selects, its page size unless `nopaging`, and
@@ -165,14 +162,20 @@ pub(super) fn wp_query(
             if single.is_some() && asked.iter().any(|status| status == "any") {
                 return None;
             }
-            explicit_statuses(&mut query, &asked);
+            explicit_statuses(&mut query, &asked, &asker.statuses);
         }
         // A single post is read by the user's capability for it, a draft
         // by whoever may edit it, which a list does not do.
         None if single.is_some() && asker.user != 0 => return None,
         None => query.statuses = default_statuses(&post_types, asker)?,
     }
-    let per_page = hyscribe_admin::media::posts_per_page(get("posts_per_page"), per_page)?;
+    // `showposts`, the older name, goes first.
+    let shown = match get("showposts").filter(|shown| !shown.is_empty()) {
+        Some(Value::Array(_)) => return None,
+        shown => shown.map(|shown| Value::Int(shown.to_int())),
+    };
+    let asked_page = shown.as_ref().or(get("posts_per_page"));
+    let per_page = hyscribe_admin::media::posts_per_page(asked_page, per_page)?;
     // A single post is not paged.
     let nopaging = single.is_some()
         || match get("nopaging") {
@@ -202,9 +205,11 @@ pub(super) fn wp_query(
     // `isset()`: a null `has_password` asks for neither.
     let has_password = get("has_password").filter(|has| **has != Value::Null);
     query.has_password = has_password.map(|has| !has.is_empty());
-    query.meta = get("meta_query").map_or(Some(None), meta_query)?;
-    lists(&mut query, entries)?;
-    query.order = order(get("orderby"), get("order"), &query)?;
+    let meta = meta(|name| lookup(entries, name))?;
+    let authors = authors(get("author"));
+    lists(&mut query, entries, &authors)?;
+    query.order = order(get("orderby"), get("order"), &query, meta.as_ref())?;
+    query.meta = meta.map(|meta| meta.query);
     let searching = search(&mut query, entries, asker.user != 0)?;
     if searching {
         relevance(&mut query, get("orderby"))?;
@@ -223,6 +228,14 @@ pub(super) fn wp_query(
         let listed = listed.map(|filter| Clause::One(terms::Asked::listed(filter)));
         tax.clauses.extend(listed);
     }
+    let named = terms::named(entries)?;
+    if !named.is_empty() {
+        let tax = tax.get_or_insert_with(|| Group {
+            any: false,
+            clauses: Vec::new(),
+        });
+        tax.clauses.extend(named.into_iter().map(Clause::One));
+    }
     let held: usize = query.terms.iter().map(|filter| filter.terms.len()).sum();
     let clauses = query.terms.len() + tax.as_ref().map_or(0, terms::count);
     if clauses > MAX_TERM_CLAUSES || held > MAX_TERMS {
@@ -236,7 +249,7 @@ pub(super) fn wp_query(
     if archives.contains(&true) && get("post_type").is_none_or(Value::is_empty) {
         return None;
     }
-    // A category, a tag or another term of its own (`IN`) makes the query an
+    // An author, a category, a tag or another term of its own (`IN`) makes the query an
     // archive, never `is_home`; one that leaves terms out (`NOT IN`) does
     // not.
     let stuck = !asker.admin
@@ -245,6 +258,7 @@ pub(super) fn wp_query(
         && page <= 1
         && !truthy("ignore_sticky_posts")
         && archives.is_empty()
+        && authors.is_empty()
         && query.terms.iter().all(|filter| filter.exclude);
     let stickies = sticky.as_array().unwrap_or_default();
     if stuck && !stickies.is_empty() {
@@ -337,7 +351,7 @@ fn single_post(entries: &[(Key, Value)]) -> Option<Option<u64>> {
     let Some(id) = u64::try_from(id).ok().filter(|&id| id != 0) else {
         return Some(None);
     };
-    const ALONE: [&str; 13] = [
+    const ALONE: [&str; 20] = [
         "s",
         "date_query",
         "cat",
@@ -351,6 +365,13 @@ fn single_post(entries: &[(Key, Value)]) -> Option<Option<u64>> {
         "post__not_in",
         "offset",
         "paged",
+        "author",
+        "category_name",
+        "tag",
+        "tag_slug__in",
+        "tag_slug__and",
+        "category__and",
+        "tag__and",
     ];
     ALONE
         .iter()
@@ -436,7 +457,7 @@ fn id_list(value: Option<&Value>) -> Option<Vec<u64>> {
 /// `author__not_in` over `author__in`. Naming both `post__in` and
 /// `post__not_in` is not served, as PHP drops the second from the condition
 /// but not from the sticky posts.
-fn lists(query: &mut PostQuery, entries: &[(Key, Value)]) -> Option<()> {
+fn lists(query: &mut PostQuery, entries: &[(Key, Value)], authors: &[i64]) -> Option<()> {
     let get = |name| lookup(entries, name);
     let included = id_list(get("post__in"))?;
     let excluded = id_list(get("post__not_in"))?;
@@ -454,8 +475,15 @@ fn lists(query: &mut PostQuery, entries: &[(Key, Value)]) -> Option<()> {
         (None, false) => query.parents = parent_in,
         (None, true) => query.excluded_parents = parent_out,
     }
-    let author_out = id_list(get("author__not_in"))?;
-    let author_in = id_list(get("author__in"))?;
+    let mut author_out = id_list(get("author__not_in"))?;
+    let mut author_in = id_list(get("author__in"))?;
+    for author in authors {
+        let list = match author > &0 {
+            true => &mut author_in,
+            false => &mut author_out,
+        };
+        list.push(author.unsigned_abs());
+    }
     match author_out.is_empty() {
         false => query.excluded_authors = author_out,
         true => query.authors = author_in,
@@ -463,6 +491,29 @@ fn lists(query: &mut PostQuery, entries: &[(Key, Value)]) -> Option<()> {
     query.names = names(get("post_name__in"))?;
     query.mime_types = mime_types(get("post_mime_type"))?;
     Some(())
+}
+
+/// `author`: IDs between commas, one below 1 to leave out; none for `0`.
+fn authors(asked: Option<&Value>) -> Vec<i64> {
+    let Some(asked) = asked.filter(|asked| !matches!(asked, Value::Array(_))) else {
+        return Vec::new();
+    };
+    let kept = Value::String(id_text(asked));
+    if kept.is_empty() || kept.is_numeric() && kept.to_int() == 0 {
+        return Vec::new();
+    }
+    let kept = kept.to_php_string();
+    let parts = kept.split(|&b| b == b',');
+    parts
+        .map(|id| Value::String(id.to_vec()).to_int())
+        .collect()
+}
+
+/// `preg_replace( '|[^0-9,-]|', '', $ids )`.
+fn id_text(ids: &Value) -> Vec<u8> {
+    let mut text = ids.to_php_string();
+    text.retain(|b| b.is_ascii_digit() || matches!(b, b',' | b'-'));
+    text
 }
 
 /// `post_name__in`: each slug as `sanitize_title_for_query()` leaves it, in
@@ -552,46 +603,37 @@ fn term_lists(entries: &[(Key, Value)]) -> Option<Vec<TermFilter>> {
 }
 
 /// `parse_tax_query()`'s clauses of `cat`, its categories by ID with their
-/// children, and `tag_id`, `absint()`ed. A category left out (a negative
-/// ID), which leaves the query `is_home`, is not served, nor an array.
+/// children, those below 0 left out, and `tag_id`, `absint()`ed; an array of
+/// tags is not served.
 fn archive(cat: Option<&Value>, tag: Option<&Value>, hierarchy: &Value) -> Option<Vec<TermFilter>> {
-    let filter = |taxonomy: &str, terms| TermFilter {
+    let filter = |taxonomy: &str, terms, exclude| TermFilter {
         taxonomy: taxonomy.into(),
         terms,
-        exclude: false,
+        exclude,
     };
+    let cats = match cat {
+        Some(Value::Array(cats)) if cats.len() > hyscribe_ext::MAX_QUERY_LIST => return None,
+        Some(Value::Array(cats)) => cats.iter().map(|(_, cat)| id_text(cat)).collect(),
+        cat => vec![cat.map(id_text).unwrap_or_default()],
+    };
+    let ids = cats.iter().flat_map(|ids| ids.split(|&b| b == b','));
+    let ids = ids.map(|id| Value::String(id.to_vec()).to_int());
+    let (out, within): (Vec<i64>, Vec<i64>) =
+        ids.filter(|&id| id != 0).partition(|id| id.is_negative());
     let mut clauses = Vec::new();
-    if [cat, tag]
-        .iter()
-        .flatten()
-        .any(|v| matches!(v, Value::Array(_)))
-    {
-        return None;
-    }
-    if let Some(cat) = cat.filter(|cat| !cat.is_empty()) {
-        // `preg_replace( '|[^0-9,-]|', '', $cat )`, then `intval()` of each
-        // part between commas.
-        let kept: Vec<u8> = cat
-            .to_php_string()
-            .into_iter()
-            .filter(|b| b.is_ascii_digit() || matches!(b, b',' | b'-'))
-            .collect();
-        let mut ids = Vec::new();
-        for part in kept.split(|&b| b == b',') {
-            match Value::String(part.to_vec()).to_int() {
-                id if id < 0 => return None,
-                0 => {}
-                id => ids.push(id.unsigned_abs()),
-            }
-        }
+    for (ids, exclude) in [(within, false), (out, true)] {
         if !ids.is_empty() {
+            let ids = ids.into_iter().map(i64::unsigned_abs).collect();
             let ids = crate::query::with_children(hierarchy, ids);
-            clauses.push(filter("category", ids));
+            clauses.push(filter("category", ids, exclude));
         }
     }
-    match tag.map(absint) {
-        None | Some(0) => {}
-        Some(id) => clauses.push(filter("post_tag", vec![id])),
+    match tag {
+        Some(Value::Array(_)) => return None,
+        tag => match tag.map_or(0, absint) {
+            0 => {}
+            id => clauses.push(filter("post_tag", vec![id], false)),
+        },
     }
     Some(clauses)
 }
@@ -633,14 +675,19 @@ fn asked_statuses(status: &Value) -> Option<Vec<String>> {
 /// The statuses asked for: with `any`, every one but those left out of
 /// searches that are not asked for too; else those registered, or any
 /// status when none of them is.
-fn explicit_statuses(query: &mut PostQuery, asked: &[String]) {
+fn explicit_statuses(query: &mut PostQuery, asked: &[String], own: &[OwnStatus]) {
     let asked_for = |status: &&str| asked.iter().any(|a| a == status);
     if asked_for(&"any") {
-        let out = UNSEARCHED.into_iter().filter(|status| !asked_for(status));
+        let own = own.iter().filter(|status| !status.searched);
+        let out = UNSEARCHED
+            .into_iter()
+            .chain(own.map(|status| &*status.name));
+        let out = out.filter(|status| !asked_for(status));
         query.statuses_out = Some(out.map(String::from).collect());
         return;
     }
-    let registered = STATUSES.into_iter().filter(asked_for);
+    let own = own.iter().map(|status| &*status.name);
+    let registered = STATUSES.into_iter().chain(own).filter(asked_for);
     let registered: Vec<StatusFilter> = registered
         .map(|status| StatusFilter {
             status: status.into(),
@@ -691,113 +738,39 @@ pub(super) fn unordered(by: &Value) -> bool {
         || by.as_bytes() == Some(b"none")
 }
 
-/// Whether every key `by` names is one of core's, which a meta query
-/// leaves in place.
-pub(super) fn core_keys(by: &Value) -> bool {
-    let keys: Vec<Vec<u8>> = match by {
-        Value::Array(keys) => keys.iter().map(|(key, _)| key.to_php_string()).collect(),
-        by => by
-            .to_php_string()
-            .split(|&b| b == b' ')
-            .map(<[u8]>::to_vec)
-            .collect(),
-    };
-    let core = |key: &Vec<u8>| key.is_empty() || ORDER_KEYS.iter().any(|k| k.as_bytes() == key);
-    keys.iter().all(core)
-}
-
 /// The order: `none`, `false` or an empty list, which leave the database's,
-/// are not served, nor, with a meta query, a key outside core's.
+/// are not served, nor a key of a meta query that does not sort every post.
+/// A key no one knows is passed over, as in PHP.
 pub(super) fn order(
     by: Option<&Value>,
     order: Option<&Value>,
     query: &PostQuery,
-) -> Option<Vec<(hyscribe_model::OrderBy, bool)>> {
+    meta: Option<&meta::Asked>,
+) -> Option<Vec<(OrderBy, bool)>> {
     let ascending =
         matches!(order, Some(Value::String(order)) if order.eq_ignore_ascii_case(b"asc"));
     let by = by.cloned().unwrap_or(Value::Null);
-    if unordered(&by) || query.meta.is_some() && !core_keys(&by) {
+    if unordered(&by) {
         return None;
     }
-    Some(order_by(&by, ascending, query))
-}
-
-/// `meta_query` as `WP_Meta_Query` reads it, `None` inside for no clause:
-/// first order clauses only, served as far as [`clause`] serves them; two
-/// negative clauses on one key with `AND`, which share a join, are not.
-pub(super) fn meta_query(asked: &Value) -> Option<Option<MetaQuery>> {
-    let Value::Array(entries) = asked else {
-        return Some(None);
+    let Some(meta) = meta else {
+        return Some(order_by(&by, ascending, query));
     };
-    let mut clauses = Vec::new();
-    let mut negative = Vec::new();
-    // A list as `relation`, PHP's `TypeError` in `strtoupper()`, has no
-    // key: [`clause`] refuses it as it refuses a nested query.
-    for (_, entry) in entries {
-        if let Value::Array(fields) = entry {
-            let (clause, compare, raw) = clause(fields)?;
-            if ["!=", "NOT LIKE"].contains(&compare.as_str()) {
-                negative.push(raw);
-            }
-            clauses.push(clause);
+    let keys: Vec<Vec<u8>> = match &by {
+        Value::Array(keys) => {
+            let key = |(key, _): &(Key, Value)| urldecode(&key.to_php_string());
+            keys.iter().map(key).collect()
         }
-    }
-    let relation = lookup(entries, "relation").map(Value::to_php_string);
-    let any = relation.is_some_and(|relation| relation.eq_ignore_ascii_case(b"or"));
-    let mut seen = negative.iter().enumerate();
-    let shared = seen.any(|(i, key)| negative.iter().take(i).any(|k| k == key));
-    if !any && shared {
-        return None;
-    }
-    Some((!clauses.is_empty()).then_some(MetaQuery { any, clauses }))
-}
-
-/// A first order clause and its `compare` as `get_sql_for_clause()` reads
-/// it: a string `key`, `CHAR` values compared by `=`, `!=`, `LIKE`, `NOT
-/// LIKE`, `REGEXP`, `RLIKE`, `NOT REGEXP` or `EXISTS`, to a string or an
-/// integer.
-fn clause(fields: &[(Key, Value)]) -> Option<(MetaClause, String, Vec<u8>)> {
-    let get = |name| lookup(fields, name);
-    let Some(Value::String(key)) = get("key") else {
-        return None;
-    };
-    let cast = get("type").filter(|cast| !cast.is_empty());
-    if get("compare_key").is_some()
-        || get("type_key").is_some()
-        || cast.is_some_and(|cast| !cast.to_php_string().eq_ignore_ascii_case(b"char"))
-    {
-        return None;
-    }
-    let value =
-        get("value").filter(|value| !matches!(value, Value::Array(list) if list.is_empty()));
-    // Without `compare`, a list value is `IN`, which a list refuses below.
-    let compare = get("compare").filter(|compare| !matches!(compare, Value::Null));
-    let compare = compare.map_or(Vec::new(), Value::to_php_string);
-    let compare = String::from_utf8_lossy(&compare).to_ascii_uppercase();
-    // `=`, `EXISTS` with a value, and an unknown comparison or none.
-    let served = match compare.as_str() {
-        "!=" => Some(MetaCompare::NotEqual),
-        "LIKE" => Some(MetaCompare::Like),
-        "NOT LIKE" => Some(MetaCompare::NotLike),
-        "REGEXP" | "RLIKE" => Some(MetaCompare::Regexp),
-        "NOT REGEXP" => Some(MetaCompare::NotRegexp),
-        "IN" | "NOT IN" | "BETWEEN" | "NOT BETWEEN" | "NOT EXISTS" | ">" | ">=" | "<" | "<=" => {
-            None
+        by => {
+            let by = urldecode(&by.to_php_string());
+            by.split(|&b| b == b' ').map(<[u8]>::to_vec).collect()
         }
-        _ => Some(MetaCompare::Equal),
-    }?;
-    let value = match value {
-        None => None,
-        Some(Value::String(value)) => Some(php_trim(value).to_vec()),
-        Some(Value::Int(value)) => Some(value.to_string().into_bytes()),
-        Some(_) => return None,
     };
-    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-    let clause = MetaClause {
-        key: text(php_trim(key)),
-        value: value.map(|value| (served, text(&value))),
-    };
-    Some((clause, compare, key.clone()))
+    if keys.iter().any(|key| meta.order(key).is_none()) {
+        return None;
+    }
+    let named = |key: &[u8]| meta.order(key).flatten();
+    Some(order_by_named(&by, ascending, query, &named))
 }
 
 #[cfg(test)]

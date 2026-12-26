@@ -14,7 +14,7 @@ use crate::calls::SdkError;
 type Feature = (Vec<u8>, Value);
 
 /// What a call does to a feature.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Change {
     Add,
     Remove,
@@ -85,6 +85,28 @@ pub(crate) fn changed(args: &Value, feature: &str, change: Change) -> Result<Val
         }
         Change::Remove => kept.retain(|(held, _)| *held != name),
     }
+    written(&mut entries, kept);
+    Ok(Value::Array(entries))
+}
+
+/// `later` with the features `earlier` left the type with and its own: the
+/// features are the type's name's, which registering it again keeps.
+pub(crate) fn united(earlier: &Value, later: &Value) -> Value {
+    let mut kept = features(earlier.as_array().unwrap_or_default());
+    let mut entries = later.as_array().unwrap_or_default().to_vec();
+    let own = features(&entries);
+    for (name, given) in &own {
+        put(&mut kept, name.clone(), given.clone());
+    }
+    if kept == own {
+        return later.clone();
+    }
+    written(&mut entries, kept);
+    Value::Array(entries)
+}
+
+/// Sets the `supports` argument of `entries` to `kept`.
+fn written(entries: &mut Vec<(Key, Value)>, kept: Vec<Feature>) {
     let supports = if kept.is_empty() {
         Value::Bool(false)
     } else {
@@ -99,7 +121,6 @@ pub(crate) fn changed(args: &Value, feature: &str, change: Change) -> Result<Val
         Some(held) => held.1 = supports,
         None => entries.push((key, supports)),
     }
-    Ok(Value::Array(entries))
 }
 
 #[cfg(test)]

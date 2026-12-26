@@ -938,3 +938,43 @@ fn only_a_centred_crop_is_true() {
         assert_eq!(crop.as_array().map(<[_]>::len), Some(2), "{x} {y}");
     }
 }
+
+/// An image's metadata is told once before its sizes are made, a copy named
+/// in it as `_wp_image_meta_replace_original()` does; other files have none.
+#[test]
+fn an_image_s_first_metadata_is_told_before_its_sizes() {
+    let told = |name: &str, mime: &str| {
+        let bytes = corpus(name);
+        let upload = Upload {
+            bytes: &bytes,
+            file: name,
+            attachment: 7,
+        };
+        let first = std::cell::RefCell::new(Vec::new());
+        let tell = |told| first.borrow_mut().push(told);
+        let (limits, site) = (Limits::default(), (&NoHooks as &dyn Hooks, &b""[..]));
+        let made =
+            wp_generate_attachment_metadata_telling(upload, mime, sizes(), &limits, site, &tell);
+        (made.unwrap(), first.into_inner())
+    };
+    let field = |meta: &Value, name: &str| lookup(meta.as_array().unwrap(), name).cloned();
+    let none = Some(Value::Array(Vec::new()));
+    let (made, first) = told("photo.jpg", "image/jpeg");
+    assert_eq!((first.len(), &first[0].copy), (1, &None));
+    assert_eq!(field(&first[0].original, "sizes"), none);
+    assert_eq!(
+        field(&first[0].original, "file"),
+        Some(Value::String(b"photo.jpg".to_vec()))
+    );
+    assert_ne!(field(&made.meta, "sizes"), none);
+    let (made, first) = told("orient-6.jpg", "image/jpeg");
+    let [first] = first.try_into().unwrap();
+    let (meta, copy) = first.copy.unwrap();
+    assert_eq!(Some(&copy), made.files.first());
+    assert_eq!(made.attached_file, Some(copy.path));
+    assert_eq!(field(&meta, "sizes"), none);
+    assert_eq!(field(&meta, "file"), field(&made.meta, "file"));
+    assert_eq!(field(&first.original, "original_image"), None);
+    let (_, first) = told("tone.wav", "audio/wav");
+    assert!(first.is_empty());
+}

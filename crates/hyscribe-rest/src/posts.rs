@@ -389,6 +389,12 @@ impl Kind {
         }
     }
 
+    /// `rest_get_route_for_post_type_items()` of the type.
+    pub(crate) fn items_route(self) -> String {
+        let route = format!("/wp/v2/{}", self.base());
+        hyscribe_render::link::items_route(false, self.name(), route)
+    }
+
     /// The REST taxonomies of the type: their names and REST bases.
     pub(crate) fn taxonomies(self) -> &'static [(&'static str, &'static str)] {
         match self {
@@ -1061,7 +1067,7 @@ fn items(context: &Context, params: &Params, kind: Kind) -> Result<Response, Res
         shown.map(|post| Ok(prepared(post)?.into_data())).collect();
     let data = data?;
     let mut response = Response::new(crate::response::list(data), 200);
-    let collection = context.rest_url(&format!("/wp/v2/{}", kind.base()));
+    let collection = context.rest_url(&kind.items_route());
     paginate(
         &mut response,
         (total, pages, page),

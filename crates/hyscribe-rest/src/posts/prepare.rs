@@ -6,6 +6,7 @@
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals, php_trim};
 use hyscribe_render::date::{format_unix, site_zone, stored_unix};
+use hyscribe_render::link::{item_route, items_route};
 use hyscribe_render::post::{admin_title, post_class};
 use hyscribe_render::rest::{Passwords, Rendering};
 use hyscribe_render::site::Request;
@@ -529,13 +530,7 @@ fn prepared(
         );
     }
     if has("meta") {
-        // The `footnotes` meta is a string, as registered.
-        let footnote = text(
-            context
-                .site
-                .post_meta(post.id, "footnotes")
-                .unwrap_or_default(),
-        );
+        let footnote = shown_footnotes(context, post.id);
         let mut meta = registered_meta(context, kind.name(), post.id);
         if kind != Kind::Attachment && (!matches!(kind, Kind::Own(_)) || footnotes(kind)) {
             meta.push(("footnotes".into(), footnote));
@@ -708,6 +703,18 @@ pub(super) fn single(meta: &crate::RegisteredMeta) -> bool {
     meta.args.get_str("single") == Some(&Value::Bool(true))
 }
 
+/// A meta value as `get_metadata()` gives it before it is unserialized.
+fn stored(value: Option<Vec<u8>>) -> Value {
+    value.map_or(Value::Null, text)
+}
+
+/// The `footnotes` meta of the post `id`, a string as registered: null where
+/// the row holds a NULL, which is no string.
+pub(crate) fn shown_footnotes(context: &Context, id: u64) -> Value {
+    let rows = context.site.post_meta_all(id, "footnotes");
+    rows.into_iter().next().map_or_else(|| text(""), stored)
+}
+
 /// The registered meta of the post `id` as `WP_REST_Post_Meta_Fields` shows
 /// it: a single value cast to its type (the `default` where the key is not
 /// set, else the type's empty value) or a list of them.
@@ -717,7 +724,7 @@ fn registered_meta(context: &Context, post_type: &str, id: u64) -> Vec<(String, 
         .map(|(meta, kind)| {
             let schema = meta_schema(meta, kind);
             let rows = context.site.post_meta_all(id, &meta.key);
-            let rows = rows.into_iter().map(text);
+            let rows = rows.into_iter().map(stored);
             // `get_metadata()` gives a key with no row its default.
             let mut values: Vec<Value> = rows.collect();
             if values.is_empty() {
@@ -792,8 +799,9 @@ pub(super) fn links(context: &Context, kind: Kind, post: &Post, response: &mut R
     let embeddable = || vec![("embeddable", Value::Bool(true))];
     let base = format!("/wp/v2/{}", kind.base());
     let own = format!("{base}/{}", post.id);
-    crate::self_link(context, response, &own);
-    response.add_link("collection", rest(&base));
+    let items = kind.items_route();
+    crate::self_link(context, response, &item_route(&items, post.id));
+    response.add_link("collection", rest(&items));
     response.add_link("about", rest(&format!("/wp/v2/types/{}", kind.name())));
     if kind.supports("author") && post.author != 0 {
         let author = rest(&format!("/wp/v2/users/{}", post.author));
@@ -824,7 +832,7 @@ pub(super) fn links(context: &Context, kind: Kind, post: &Post, response: &mut R
         }
     }
     if kind.hierarchical() && post.parent != 0 {
-        response.add_link_with("up", rest(&format!("{base}/{}", post.parent)), embeddable());
+        response.add_link_with("up", rest(&item_route(&items, post.parent)), embeddable());
     }
     let featured =
         meta(context, post.id, "_thumbnail_id").map_or(0, |id| id.to_int().max(0).unsigned_abs());
@@ -836,7 +844,7 @@ pub(super) fn links(context: &Context, kind: Kind, post: &Post, response: &mut R
             || context.can_for("read_post", media.id)
     };
     if let Some(media) = media.filter(shown) {
-        let link = rest(&format!("/wp/v2/media/{}", media.id));
+        let link = rest(&item_route(&Kind::Attachment.items_route(), media.id));
         response.add_link_with("https://api.w.org/featuredmedia", link, embeddable());
     }
     match kind {
@@ -844,13 +852,17 @@ pub(super) fn links(context: &Context, kind: Kind, post: &Post, response: &mut R
         Kind::Attachment => crate::media::attached_to(context, post, response),
         _ => response.add_link(
             "https://api.w.org/attachment",
-            with_arg("/wp/v2/media", b"parent", post.id),
+            with_arg(&Kind::Attachment.items_route(), b"parent", post.id),
         ),
     }
     for (taxonomy, base) in kind.taxonomies() {
+        let route = items_route(true, taxonomy, format!("/wp/v2/{base}"));
+        if route.is_empty() {
+            continue;
+        }
         let mut attributes = vec![("taxonomy", text(*taxonomy))];
         attributes.extend(embeddable());
-        let link = with_arg(&format!("/wp/v2/{base}"), b"post", post.id);
+        let link = with_arg(&route, b"post", post.id);
         response.add_link_with("https://api.w.org/term", link, attributes);
     }
 }
@@ -866,7 +878,7 @@ pub(super) fn actions(
     if params.context() != b"edit" {
         return;
     }
-    let self_link = context.rest_url(&format!("/wp/v2/{}/{}", kind.base(), post.id));
+    let self_link = context.rest_url(&item_route(&kind.items_route(), post.id));
     let mut action = |rel: &str| {
         response.add_link(
             &format!("https://api.w.org/action-{rel}"),

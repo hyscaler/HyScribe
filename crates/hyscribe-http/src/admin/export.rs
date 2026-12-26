@@ -17,7 +17,7 @@ use tokio::runtime::Handle;
 
 use axum::body::Bytes;
 use hyper::body::Frame;
-use hyscribe_db::DbError;
+use hyscribe_db::{DbError, Meta};
 
 use crate::Site;
 use crate::reads::Reads;
@@ -501,6 +501,17 @@ impl hyper::body::Body for Streamed {
     }
 }
 
+/// Every meta row of an object, those without a key too: PHP writes a NULL
+/// as an empty text.
+fn meta_of(reads: &Reads<'_>, db: &hyscribe_db::Db, of: Meta, id: u64) -> Vec<export::Meta> {
+    let rows = reads.wait(db.object_meta(of, id)).into_iter();
+    rows.map(|(key, value)| export::Meta {
+        key,
+        value: value.unwrap_or_default(),
+    })
+    .collect()
+}
+
 /// A term's block, with its meta when `meta` asks for it.
 fn term_block(
     reads: &Reads<'_>,
@@ -517,11 +528,7 @@ fn term_block(
         description: term.description,
         parent: term.parent,
         meta: if meta {
-            reads
-                .wait(db.term_meta(term.id))
-                .into_iter()
-                .map(|(key, value)| export::Meta { key, value })
-                .collect()
+            meta_of(reads, db, Meta::Term, term.id)
         } else {
             Vec::new()
         },
@@ -580,11 +587,7 @@ fn post_item(
         .wait(site.db.export_comments(post.id))
         .into_iter()
         .map(|(comment, approved)| {
-            let meta = reads
-                .wait(site.db.export_comment_meta(comment.id))
-                .into_iter()
-                .map(|(key, value)| export::Meta { key, value })
-                .collect();
+            let meta = meta_of(reads, &site.db, Meta::Comment, comment.id);
             export::Comment {
                 id: comment.id,
                 author: comment.author,
@@ -631,11 +634,7 @@ fn post_item(
         sticky: posts.sticky.contains(&post.id),
         attachment_url,
         terms,
-        meta: reads
-            .wait(site.db.posts_meta(&[post.id]))
-            .into_iter()
-            .map(|(_, key, value)| export::Meta { key, value })
-            .collect(),
+        meta: meta_of(reads, &site.db, Meta::Post, post.id),
         comments,
     }
 }

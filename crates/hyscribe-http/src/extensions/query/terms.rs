@@ -8,8 +8,8 @@
 
 use hyscribe_db::DbError;
 use hyscribe_model::{Clause, Group, TermQuery, TermTest};
-use hyscribe_phpser::{Key, Value, absint, lookup};
-use hyscribe_render::formatting::sanitize_title;
+use hyscribe_phpser::{Key, Value, absint, lookup, php_trim, wp_basename};
+use hyscribe_render::formatting::{sanitize_title, sanitize_title_for_query};
 use hyscribe_write::Read;
 
 use super::{MAX_TERM_CLAUSES, MAX_TERMS};
@@ -84,6 +84,95 @@ impl Asked {
         let own = !["category", "post_tag"].contains(&self.taxonomy.as_str());
         (self.operator != Operator::NotIn).then_some(own)
     }
+}
+
+/// `category_name`, `tag` and the lists of slugs and of terms a post must all
+/// have, as `parse_tax_query()` makes clauses of them; `None` for a list where
+/// a text is asked, a text where a list is, and a term of 0.
+pub(super) fn named(entries: &[(Key, Value)]) -> Option<Vec<Asked>> {
+    let get = |name| lookup(entries, name).filter(|value| !value.is_empty());
+    let clause = |taxonomy: &str, operator, terms, children| Asked {
+        taxonomy: taxonomy.into(),
+        hierarchical: Some(taxonomy == "category"),
+        operator,
+        terms,
+        children,
+    };
+    let slugs = |parts: Vec<&[u8]>| {
+        let parts = parts.into_iter().map(sanitize_title_for_query);
+        Terms::Slugs(unique(parts))
+    };
+    let mut clauses = Vec::new();
+    if let Some(name) = get("category_name") {
+        let name = wp_basename(&text(name)?);
+        let parts = |by: u8| split(&name, move |b| b == by);
+        // Each of `a+b` is asked for, any of `a,b`.
+        let asked = match name.contains(&b'+') {
+            true => parts(b'+').into_iter().map(|part| vec![part]).collect(),
+            false => vec![parts(b',').into_iter().map(php_trim).collect()],
+        };
+        let of = |parts| clause("category", Operator::In, slugs(parts), true);
+        clauses.extend(asked.into_iter().map(of));
+    }
+    // `''` alone asks for no tag.
+    let tag = lookup(entries, "tag").filter(|tag| **tag != Value::Null);
+    let tag = tag.map_or(Some(Vec::new()), text)?;
+    if !tag.is_empty() {
+        let blank = |b: u8| matches!(b, b'\r' | b'\n' | b'\t' | b' ');
+        let each = |b: u8| b == b'+' || blank(b);
+        let (operator, parts) = if tag.contains(&b',') {
+            (Operator::In, split(&tag, |b| b == b',' || blank(b)))
+        } else if tag.iter().any(|&b| each(b)) || get("cat").is_some() {
+            (Operator::And, split(&tag, each))
+        } else {
+            (Operator::In, vec![tag.as_slice()])
+        };
+        clauses.push(clause("post_tag", operator, slugs(parts), false));
+    }
+    for (name, operator) in [
+        ("tag_slug__in", Operator::In),
+        ("tag_slug__and", Operator::And),
+    ] {
+        let Some(asked) = get(name) else { continue };
+        let asked = list(asked)?;
+        let asked: Vec<&[u8]> = asked.iter().map(Value::as_bytes).collect::<Option<_>>()?;
+        clauses.push(clause("post_tag", operator, slugs(asked), false));
+    }
+    for (name, taxonomy) in [("category__and", "category"), ("tag__and", "post_tag")] {
+        let Some(asked) = get(name) else { continue };
+        let ids = unique(list(asked)?.iter().map(absint));
+        if ids.contains(&0) {
+            return None;
+        }
+        clauses.push(clause(taxonomy, Operator::And, Terms::Ids(ids), false));
+    }
+    Some(clauses)
+}
+
+/// A text or an integer as text.
+fn text(value: &Value) -> Option<Vec<u8>> {
+    matches!(value, Value::String(_) | Value::Int(_)).then(|| value.to_php_string())
+}
+
+/// The entries of a list within the bound.
+fn list(value: &Value) -> Option<Vec<Value>> {
+    let entries = value.as_array()?;
+    let held = entries.len() <= hyscribe_ext::MAX_QUERY_LIST;
+    held.then(|| entries.iter().map(|(_, value)| value.clone()).collect())
+}
+
+/// `preg_split()` at each run of the bytes `at` takes.
+fn split(text: &[u8], at: impl Fn(u8) -> bool) -> Vec<&[u8]> {
+    let mut parts = Vec::new();
+    let mut rest = text;
+    while let Some(end) = rest.iter().position(|&b| at(b)) {
+        let (part, after) = rest.split_at(end);
+        parts.push(part);
+        let run = after.iter().take_while(|&&b| at(b)).count();
+        rest = after.get(run..).unwrap_or_default();
+    }
+    parts.push(rest);
+    parts
 }
 
 /// How many first order clauses `group` holds at any depth.

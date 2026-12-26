@@ -15,7 +15,7 @@ use hyscribe_render::rest::Rendering;
 
 use crate::fields::{Properties, fields_for_response, filter_by_context, is_field_included};
 use crate::posts::args::id;
-use crate::posts::prepare::{UNSET, embeds_own, footnotes, properties, rfc3339};
+use crate::posts::prepare::{UNSET, embeds_own, footnotes, properties, rfc3339, shown_footnotes};
 use crate::posts::write::{Outcome, Plan, Write, Writing, planned_save, status_args};
 use crate::posts::{self, Kind, ids, render_request};
 use crate::request::{Arg, Params, Sanitize, arg, typed};
@@ -557,10 +557,7 @@ fn meta(context: &Context, kind: Kind, id: u64) -> Value {
         _ => matches!(kind, Kind::Post | Kind::Page | Kind::Block),
     };
     match registered {
-        true => object([(
-            "footnotes",
-            text(context.site.post_meta(id, "footnotes").unwrap_or_default()),
-        )]),
+        true => object([("footnotes", shown_footnotes(context, id))]),
         false => Value::Array(Vec::new()),
     }
 }

@@ -58,7 +58,7 @@ async fn stored(sql: &'static str, id: u64) -> String {
 }
 
 /// [`fresh`] with a list's `state`, its statements before `-- cleanup`.
-async fn fresh_with(state: &str) {
+pub(super) async fn fresh_with(state: &str) {
     load_default_install(&saves()).await.unwrap();
     let mut conn = saves_conn().await;
     let users = include_str!("../../../../../reference/rest/users.sql");
@@ -67,6 +67,22 @@ async fn fresh_with(state: &str) {
         .execute(&mut conn)
         .await
         .unwrap();
+}
+
+/// The rows of the global styles post 4 and its term, of the site editor's
+/// saves.
+pub(super) fn styles_rows() -> Vec<&'static str> {
+    let edits = include_str!("../../../../../reference/site-edits/content.sql");
+    let rows = [
+        "`wp_posts` VALUES (4,",
+        "`wp_terms` VALUES (2,",
+        "`wp_term_taxonomy` VALUES (2,",
+        "`wp_term_relationships` VALUES (4,",
+    ];
+    let of_styles = |line: &&str| rows.iter().any(|start| line.contains(start));
+    let styles: Vec<_> = edits.lines().filter(of_styles).collect();
+    assert_eq!(styles.len(), 4);
+    styles
 }
 
 /// [`fresh_with`] over the Theme Test Data of `dump`.
@@ -1320,6 +1336,20 @@ async fn own_terms_are_php_s() {
     assert_eq!(answered, (6 * 96, 0));
 }
 
+/// Types and taxonomies the test extension registers twice, past the filters
+/// of their arguments and of the routes of their items, answer as PHP's
+/// (`reference/rest/own-again.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn own_types_registered_again_are_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-again.tsv");
+    let state = include_str!("../../../../../reference/rest/own-again.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 34, 0));
+}
+
 /// What the editor of an extension's types asks before it opens, as
 /// `reference/rest/own-editor.list` records it: the descriptions of their
 /// routes and taxonomies, their templates, views, actions and fields.
@@ -1335,8 +1365,8 @@ async fn own_routes_are_described_as_php_s() {
 }
 
 /// The meta the test extension registers for its tickets, written over REST
-/// (`reference/rest/own-meta.list`): what PHP takes, and what it refuses once
-/// the post is written.
+/// (`reference/rest/own-meta.list`): what PHP takes, what it refuses once the
+/// post is written, and what it makes of rows whose value is NULL.
 #[tokio::test(flavor = "multi_thread")]
 async fn own_meta_is_written_as_php_s() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-meta.tsv");
@@ -1345,7 +1375,17 @@ async fn own_meta_is_written_as_php_s() {
     let constants = hyscribe_config::Constants::default();
     let over = (None, constants, Some(plugins.path()));
     let answered = answers_from(golden, state, &[], over).await;
-    assert_eq!(answered, (6 * 45, 0));
+    assert_eq!(answered, (6 * 58, 0));
+}
+
+/// Core's meta whose value is NULL, read and written over
+/// (`reference/rest/null-meta.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn null_meta_is_shown_and_written_as_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/null-meta.tsv");
+    let state = include_str!("../../../../../reference/rest/null-meta.sql");
+    let answered = writes_match_php(golden, state, &[]).await;
+    assert_eq!(answered, (6 * 26, 0));
 }
 
 /// The scheduled tickets of the test extension, and its type with core's
@@ -1608,7 +1648,9 @@ pub(super) async fn planned(
     ) {
         hyscribe_rest::Answer::Write(pending) => *pending,
         hyscribe_rest::Answer::Served(served) | hyscribe_rest::Answer::Fatal(served) => {
-            panic!("{}", String::from_utf8_lossy(&served.body))
+            let body = String::from_utf8_lossy(&served.body);
+            let route = String::from_utf8_lossy(request.route);
+            panic!("{} {route}: {body}", served.status)
         }
     };
     as_admin(site, (method, target, body), (b"", None), then).await
@@ -3921,21 +3963,7 @@ async fn site_editor_saves_leave_php_s_rows() {
     let edits = include_str!("../../../../../reference/site-edits/content.sql");
     fresh_with(edits).await;
     let php = site_rows().await;
-    let styles: Vec<String> = edits
-        .lines()
-        .filter(|line| {
-            [
-                "`wp_posts` VALUES (4,",
-                "`wp_terms` VALUES (2,",
-                "`wp_term_taxonomy` VALUES (2,",
-                "`wp_term_relationships` VALUES (4,",
-            ]
-            .iter()
-            .any(|start| line.contains(start))
-        })
-        .map(String::from)
-        .collect();
-    assert_eq!(styles.len(), 4);
+    let styles = styles_rows();
     // The global styles post as the site editor's first view writes it.
     let first = r#"UPDATE wp_posts SET post_content = '{"version":3,"isGlobalStylesUserThemeJSON":true}' WHERE ID = 4;"#;
     fresh_with(&[styles.join("\n").as_str(), first].join("\n")).await;

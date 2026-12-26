@@ -1,0 +1,152 @@
+# The arguments of a WP_Query as JSON, one case a line.
+# meta_key and the variables beside it.
+{"meta_key":"price"}
+{"meta_key":" price "}
+{"meta_key":""}
+{"meta_key":"0"}
+{"meta_key":"PRICE"}
+{"meta_key":"none"}
+{"meta_key":"price","meta_value":"9"}
+{"meta_key":"price","meta_value":9}
+{"meta_key":"price","meta_value":" 9 "}
+{"meta_key":"color","meta_value":""}
+{"meta_key":"color","meta_value":"red"}
+{"meta_key":"color","meta_value":"red","meta_compare":"!="}
+{"meta_key":"color","meta_value":"","meta_compare":"!="}
+{"meta_key":"color","meta_value":"red","meta_compare":"like"}
+{"meta_key":"color","meta_value":"red","meta_compare":"NOT LIKE"}
+{"meta_key":"color","meta_value":"^r","meta_compare":"REGEXP"}
+{"meta_key":"color","meta_value":"^r","meta_compare":"NOT REGEXP"}
+{"meta_key":"color","meta_value":["red","green"]}
+{"meta_key":"color","meta_value":["red","green"],"meta_compare":"NOT IN"}
+{"meta_key":"color","meta_value":"red, green","meta_compare":"IN"}
+{"meta_key":"color","meta_value":",red","meta_compare":"IN"}
+{"meta_key":"color","meta_value":[]}
+{"meta_key":"color","meta_compare":"NOT EXISTS"}
+{"meta_key":"color","meta_compare":"NOT EXISTS","meta_value":"red"}
+{"meta_key":"color","meta_compare":"EXISTS"}
+{"meta_key":"color","meta_compare":"EXISTS","meta_value":"red"}
+{"meta_key":"price","meta_value":"10","meta_compare":">"}
+{"meta_key":"price","meta_value":"10","meta_compare":">="}
+{"meta_key":"price","meta_value":"10","meta_compare":"<"}
+{"meta_key":"price","meta_value":"10","meta_compare":"<="}
+{"meta_key":"price","meta_value":10,"meta_compare":">","meta_type":"NUMERIC"}
+{"meta_key":"price","meta_value":10,"meta_compare":">=","meta_type":"numeric"}
+{"meta_key":"price","meta_value":10,"meta_compare":"<","meta_type":"SIGNED"}
+{"meta_key":"price","meta_value":10,"meta_compare":"<=","meta_type":"UNSIGNED"}
+{"meta_key":"price","meta_value":"9.4","meta_compare":">","meta_type":"DECIMAL"}
+{"meta_key":"price","meta_value":"9.4","meta_compare":">","meta_type":"DECIMAL(10,2)"}
+{"meta_key":"price","meta_value":"9.4","meta_compare":">","meta_type":"DECIMAL(10, 2)"}
+{"meta_key":"price","meta_value":[9,50],"meta_compare":"BETWEEN","meta_type":"NUMERIC"}
+{"meta_key":"price","meta_value":"9,50","meta_compare":"BETWEEN","meta_type":"NUMERIC"}
+{"meta_key":"price","meta_value":[9,50],"meta_compare":"NOT BETWEEN","meta_type":"NUMERIC"}
+{"meta_key":"price","meta_value":[9,100],"meta_type":"NUMERIC"}
+{"meta_key":"price","meta_value":"1","meta_compare":"LIKE","meta_type":"NUMERIC"}
+{"meta_key":"price","meta_value":"9","meta_type":"money"}
+{"meta_key":"day","meta_value":"2026-02-01","meta_compare":">=","meta_type":"DATE"}
+{"meta_key":"day","meta_value":"2026-03-01 00:00:00","meta_compare":">","meta_type":"DATETIME"}
+{"meta_key":"clock","meta_value":"10:00:00","meta_compare":">","meta_type":"TIME"}
+{"meta_compare":"LIKE","meta_type":"NUMERIC"}
+# Sorted by a meta value.
+{"meta_key":"price","orderby":"meta_value"}
+{"meta_key":"price","orderby":"meta_value","order":"ASC"}
+{"meta_key":"price","orderby":"meta_value_num"}
+{"meta_key":"price","orderby":"meta_value_num","order":"ASC"}
+{"meta_key":"price","orderby":"price","order":"ASC"}
+{"meta_key":" price","orderby":"meta_value_num price","order":"ASC"}
+{"meta_key":"price","orderby":"meta_value","meta_type":"DECIMAL(10,2)","order":"ASC"}
+{"meta_key":"price","orderby":{"meta_value_num":"DESC","title":"ASC"}}
+{"meta_key":"price","orderby":{"title":"ASC","meta_value_num":"DESC"}}
+{"meta_key":"price","orderby":"title","order":"ASC"}
+{"meta_key":"price","orderby":"post__in","post__in":[904,901,903]}
+{"meta_key":"price","orderby":"menu_order"}
+{"meta_key":"price","orderby":"meta_value_num","posts_per_page":2,"paged":2,"order":"ASC"}
+{"meta_key":"price","meta_value":"5","meta_compare":">","meta_type":"NUMERIC","orderby":"meta_value_num","order":"ASC"}
+{"meta_key":"day","orderby":"meta_value title","meta_type":"DATETIME","order":"ASC"}
+{"meta_key":"clock","orderby":"meta_value","meta_type":"TIME","order":"ASC"}
+{"meta_key":"color","meta_value":"blue","orderby":"meta_value"}
+{"meta_key":"date","orderby":"date","order":"ASC"}
+{"meta_key":"date","orderby":"post_date","order":"ASC"}
+{"orderby":"meta_value","order":"ASC"}
+{"orderby":"meta_value_num"}
+# A meta_query beside it, nested and named.
+{"meta_key":"price","meta_query":[{"key":"color","value":"red"}],"orderby":"meta_value_num"}
+{"meta_key":"price","orderby":"meta_value_num","meta_query":{"relation":"OR","0":{"key":"color","value":"red"},"1":{"key":"day","value":"2025-12-31"}}}
+{"meta_query":[{"key":"price","value":[5,60],"compare":"BETWEEN","type":"NUMERIC"}],"orderby":"meta_value_num","order":"ASC"}
+{"meta_query":{"cost":{"key":"price","type":"NUMERIC"},"tint":{"key":"color"}},"orderby":{"tint":"ASC","cost":"DESC"}}
+{"meta_query":{"cost":{"key":"price","type":"NUMERIC"},"date":{"key":"date"}},"orderby":"date","order":"ASC"}
+{"meta_query":{"a":{"key":"price"},"b":{"in":{"key":"date"}}},"orderby":"in","order":"ASC"}
+{"meta_query":[{"relation":"OR","0":{"key":"color","value":"green"},"1":{"key":"color","compare":"NOT EXISTS"}},{"key":"price"}]}
+{"meta_query":{"relation":"OR","0":{"key":"date","compare":"NOT EXISTS"},"1":{"key":"date","value":"a"}}}
+{"meta_query":{"relation":"OR","0":[{"key":"price","value":"10"},{"key":"color","value":"blue"}],"1":{"key":"day","value":"2025","compare":"LIKE"}}}
+{"meta_query":[[],[[]],{"key":"date"}]}
+{"meta_query":[{"key":"color","compare":"NOT EXISTS"},{"key":"price","compare":"NOT EXISTS"}]}
+{"meta_query":[{"key":"price","value":"9","compare":"!="},{"key":"color","value":"red","compare":"!="}]}
+# category_name and tag.
+{"category_name":"news"}
+{"category_name":"local"}
+{"category_name":"News"}
+{"category_name":"news/local"}
+{"category_name":"news/local/"}
+{"category_name":"local,sport"}
+{"category_name":" sport , local "}
+{"category_name":"local+sport"}
+{"category_name":"local++sport"}
+{"category_name":"news+missing"}
+{"category_name":"missing"}
+{"category_name":""}
+{"category_name":"0"}
+{"category_name":"sport,"}
+{"category_name":"news","tag":"red"}
+{"category_name":"news","tag":"red","meta_key":"price","orderby":"meta_value_num"}
+{"category_name":"news","tax_query":[{"taxonomy":"post_tag","field":"slug","terms":"blue"}]}
+{"category_name":"sport","tax_query":{"relation":"OR","0":{"taxonomy":"post_tag","field":"slug","terms":"red"}}}
+{"category_name":"sport","cat":902}
+{"category_name":"sport","ignore_sticky_posts":true}
+{"tag":"red"}
+{"tag":"Red"}
+{"tag":"green tea"}
+{"tag":"green-tea"}
+{"tag":"red,blue"}
+{"tag":"red, blue"}
+{"tag":"red+blue"}
+{"tag":"red blue"}
+{"tag":"red,"}
+{"tag":"red+"}
+{"tag":"missing"}
+{"tag":"0"}
+{"tag":""}
+{"tag":"red","cat":901}
+{"tag":"0","cat":901}
+{"tag_slug__in":["red","green-tea"]}
+{"tag_slug__and":["red","blue"]}
+{"tag_slug__and":["red","missing"]}
+{"tag_slug__in":[]}
+{"tag__and":[911,912]}
+{"tag__and":[911]}
+{"category__and":[902,903]}
+{"category__and":[901]}
+{"category__and":[901,902]}
+# Categories left out, authors and showposts.
+{"cat":-901}
+{"cat":"901,-902"}
+{"cat":"-901,-903"}
+{"cat":[901,903]}
+{"cat":["-901"]}
+{"author":1}
+{"author":"1,2"}
+{"author":"-1"}
+{"author":"1,-2"}
+{"author":-3}
+{"author":"0"}
+{"author":""}
+{"author":","}
+{"author":[1]}
+{"author":1,"author__in":[2]}
+{"author":"-1","author__not_in":[2]}
+{"author":1,"post_type":["post","page"]}
+{"showposts":2}
+{"showposts":2,"posts_per_page":5}
+{"showposts":0,"posts_per_page":3}
+{"showposts":-1}
+{"showposts":"3","paged":2,"suppress_filters":true,"cache_results":false,"update_post_meta_cache":false,"update_post_term_cache":false}

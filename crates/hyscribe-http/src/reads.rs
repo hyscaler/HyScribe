@@ -214,7 +214,7 @@ impl<'a> Reads<'a> {
         let primed = self.primed.borrow();
         let meta = &primed.get(&post_id)?.meta;
         let first = meta.iter().find(|(k, _)| k == key.as_bytes());
-        Some(first.map(|(_, value)| value.clone()))
+        Some(first.and_then(|(_, value)| value.clone()))
     }
 
     /// `get_the_terms()` from primed terms, `None` when `post_id`'s terms
@@ -244,7 +244,7 @@ impl<'a> Reads<'a> {
 /// A post's meta rows in the order stored and its terms by name.
 #[derive(Default)]
 struct Primed {
-    meta: Vec<(Vec<u8>, Vec<u8>)>,
+    meta: Vec<(Vec<u8>, Option<Vec<u8>>)>,
     terms: HashMap<String, Vec<Term>>,
 }
 
@@ -608,7 +608,11 @@ impl RenderSite for Reads<'_> {
             .map(|post| post.id)
     }
 
-    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Vec<u8>> {
+    fn post_meta_all(&self, post_id: u64, key: &str) -> Vec<Option<Vec<u8>>> {
+        if let Some(primed) = self.primed.borrow().get(&post_id) {
+            let of_key = primed.meta.iter().filter(|(k, _)| k == key.as_bytes());
+            return of_key.map(|(_, value)| value.clone()).collect();
+        }
         self.wait(self.site.db.post_meta_all(post_id, key))
     }
 
@@ -716,6 +720,11 @@ impl RenderSite for Reads<'_> {
 
     fn user(&self, id: u64) -> Option<User> {
         self.memo(&self.users, id, || self.wait(self.site.db.user(id)))
+    }
+
+    fn nickname(&self, id: u64) -> Vec<u8> {
+        let nickname = self.wait(self.site.db.user_meta(id, "nickname"));
+        nickname.unwrap_or_default()
     }
 
     fn date_counts(&self, post_type: &str, period: Period) -> Vec<DateCount> {

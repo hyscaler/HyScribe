@@ -163,6 +163,12 @@ hyscribe_sdk::callbacks! {
         EditorEnqueue => editor_enqueue,
         Menu => menu,
         Reads => reads_round,
+        TypeArgs => type_args,
+        ClosedArgs => closed_args,
+        TaxonomyArgs => taxonomy_args,
+        HiddenArgs => hidden_args,
+        TypeItems => type_items,
+        TaxonomyItems => taxonomy_items,
         ReadsFront => reads_front,
         AuthorField => author_field,
         ContextRoute => context_route,
@@ -5399,7 +5405,7 @@ fn made(args: Vec<Value>) -> Answer {
 
 /// The queries of `/query/<case>`, as the plugin it stands in for runs
 /// them: the same query variables, as JSON.
-const QUERIES: [(&str, &str); 16] = [
+const QUERIES: [(&str, &str); 21] = [
     ("empty", "{}"),
     ("default", r#"{"post_type":"post"}"#),
     (
@@ -5449,6 +5455,17 @@ const QUERIES: [(&str, &str); 16] = [
         r#"{"cat":"1,x","post_status":"any","orderby":"ID","order":"ASC"}"#,
     ),
     ("tag", r#"{"tag_id":"7"}"#),
+    ("held", r#"{"post_type":"ext_item","post_status":"ext_hold"}"#),
+    ("closed", r#"{"post_type":"ext_item","post_status":["ext_closed"]}"#),
+    (
+        "held-or-published",
+        r#"{"post_type":"ext_item","post_status":"ext_hold,publish","orderby":"ID","order":"ASC"}"#,
+    ),
+    ("any-item", r#"{"post_type":"ext_item","post_status":"any"}"#),
+    (
+        "any-or-held",
+        r#"{"post_type":"ext_item","post_status":["any","ext_hold"],"orderby":"ID","order":"ASC"}"#,
+    ),
 ];
 
 /// A post as the plugin answers it: its fields in `WP_Post`'s order.
@@ -7564,6 +7581,101 @@ fn rest_terms() -> Result<(), SdkError> {
     Ok(())
 }
 
+/// Types and taxonomies registered twice, with features changed in between,
+/// and the filters of what they are registered with and of their routes.
+fn again_types() -> Result<(), SdkError> {
+    for (hook, callback, accepted) in [
+        ("register_post_type_args", Cb::TypeArgs, 2),
+        ("register_ext_closed_post_type_args", Cb::ClosedArgs, 2),
+        ("register_taxonomy_args", Cb::TaxonomyArgs, 3),
+        ("register_ext_hidden_taxonomy_args", Cb::HiddenArgs, 3),
+        ("rest_route_for_post_type_items", Cb::TypeItems, 2),
+        ("rest_route_for_taxonomy_items", Cb::TaxonomyItems, 2),
+    ] {
+        hooks::on_filter(hook, callback, 10, accepted)?;
+    }
+    let ticket = ["ext_ticket".to_string()];
+    let shown = r#"{"show_in_rest":true}"#;
+    content::register_taxonomy("ext_ticket_kind", &ticket, shown)?;
+    content::register_taxonomy("ext_label", &["ext_lease".to_string()], shown)?;
+    content::register_post_type(
+        "ext_ticket",
+        r#"{"public":true,"show_in_rest":true,"rest_base":"ext-tickets","supports":["title","excerpt","revisions"],"taxonomies":["post_tag","ext_ticket_kind","ext_hidden"]}"#,
+    )?;
+    content::remove_post_type_support("ext_ticket", "excerpt")?;
+    content::add_post_type_support("ext_ticket", "page-attributes")?;
+    content::register_post_type(
+        "ext_lease",
+        r#"{"public":true,"show_in_rest":true,"taxonomies":["ext_label","ext_ticket_kind"]}"#,
+    )?;
+    content::register_taxonomy("ext_hidden", &ticket, "{}")?;
+    content::register_post_type("ext_closed", r#"{"public":true,"supports":["title"]}"#)?;
+    // Again: a type keeps its features and links, a taxonomy nothing.
+    content::register_post_type(
+        "ext_ticket",
+        r#"{"public":true,"show_in_rest":true,"rest_base":"ext-tickets","supports":["author"],"taxonomies":["category"],"hierarchical":true}"#,
+    )?;
+    let none = r#"{"public":true,"show_in_rest":true,"supports":false}"#;
+    content::register_post_type("ext_lease", none)?;
+    content::register_taxonomy("ext_label", &ticket, shown)
+}
+
+/// `args` with `more` of its entries before the others.
+fn with_entries(args: Option<&Value>, more: &str) -> Answer {
+    let Some(Value::Json(args)) = args else {
+        return Ok(Value::Null);
+    };
+    Ok(Value::Json(match args.strip_prefix('{') {
+        Some(rest) => format!("{{{more},{rest}"),
+        None => format!("{{{more}}}"),
+    }))
+}
+
+fn type_args(args: Vec<Value>) -> Answer {
+    match args.get(1) {
+        Some(Value::Text(name)) if name == "ext_closed" => {
+            with_entries(args.first(), r#""show_in_rest":true,"rest_base":"ext-shut""#)
+        }
+        _ => Ok(args.into_iter().next().unwrap_or(Value::Null)),
+    }
+}
+
+fn closed_args(args: Vec<Value>) -> Answer {
+    with_entries(args.first(), r#""description":"Shut.","taxonomies":["category"]"#)
+}
+
+fn taxonomy_args(args: Vec<Value>) -> Answer {
+    let (Some(Value::Text(name)), Some(Value::Json(types))) = (args.get(1), args.get(2)) else {
+        return Ok(Value::Null);
+    };
+    let of = types.replace(['[', ']', '"'], "");
+    with_entries(args.first(), &format!(r#""description":"{name} of {of}""#))
+}
+
+fn hidden_args(args: Vec<Value>) -> Answer {
+    with_entries(args.first(), r#""show_in_rest":true"#)
+}
+
+/// The route of the items of the type or taxonomy the callback is handed.
+fn items_of(args: Vec<Value>, routes: &[(&str, &str)]) -> Answer {
+    if let Some(Value::Json(object)) = args.get(1) {
+        for (name, route) in routes {
+            if object.contains(&format!(r#""name":"{name}""#)) {
+                return Ok(Value::Text((*route).into()));
+            }
+        }
+    }
+    Ok(args.into_iter().next().unwrap_or(Value::Null))
+}
+
+fn type_items(args: Vec<Value>) -> Answer {
+    items_of(args, &[("ext_closed", "/ext/v1/shut"), ("attachment", "/ext/v1/files")])
+}
+
+fn taxonomy_items(args: Vec<Value>) -> Answer {
+    items_of(args, &[("ext_label", "/ext/v1/labels"), ("category", "")])
+}
+
 /// The tickets and the taxonomy of their kinds.
 fn ticket_type() -> Result<(), SdkError> {
     content::register_taxonomy(
@@ -9421,7 +9533,7 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts("5")),
         &ids(raw_query::posts("{")),
         &ids(raw_query::posts(
-            r#"{"meta_query":[{"key":"_ext_hash"},{"relation":"OR","x":{"key":["_ext","_ext_a"]}}],"meta_key":"_ext"}"#,
+            r#"{"meta_query":[{"key":"_ext_hash"},{"relation":"OR","x":{"key":["_ext","_ext_a"]}}],"meta_key":" _ext "}"#,
         )),
         &ids(raw_query::posts(
             r#"{"meta_query":{"a":{"b":{"key":"_secret"}}}}"#,
@@ -11483,6 +11595,7 @@ impl Plugin for Guest {
         match options::get("ext_screens") {
             Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,
             Ok(Some(Value::Text(state))) if state == "terms" => rest_terms().map_err(why)?,
+            Ok(Some(Value::Text(state))) if state == "again" => again_types().map_err(why)?,
             Ok(Some(Value::Text(state))) if state == "classic" => {
                 ticket_type().map_err(why)?;
                 record_type().map_err(why)?;

@@ -2410,6 +2410,7 @@ impl crate::posts::PostsSite for Role {
         if self.variant() == "e5boxesover" {
             // Core's ids: kept, given another place and replaced in place.
             boxes.push(add("postexcerpt", "Not This", "side", "core"));
+            boxes.push(add("ext_box_second", "Ext Second Box", "normal", "default"));
             boxes.push(add("ext_box_first", "Ext First Box", "advanced", "high"));
             boxes.push(add("commentstatusdiv", "Moved Box", "advanced", "high"));
             boxes.push(add("ext_box_normal", "Ext New Box", "normal", "default"));

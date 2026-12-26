@@ -92,6 +92,112 @@ save-changed	comment|1002|1001|0|Held.
 save-changed	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
 save-changed	option|cron|00
 save-changed	option|sticky_posts|a:0:{}
+save-template	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|now|now|1002|http://default-install.test/?post_type=ext_record&#38;p=1001|4|ext_record||1
+save-template	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-template	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-template	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-template	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-template	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-template	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-template	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-template	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-template	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-template	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-template	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-template	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-template	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-template	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-template	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-template	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-template	post|1031|1|2026-11-04 10:00:00|2026-11-04 10:00:00|<!-- wp:post-title /-->|Wide &amp; low||publish|closed|closed||wide-low|||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://127.0.0.1:8081/?p=1031|0|wp_template||0
+save-template	post|1032|1|2026-11-04 10:00:00|2026-11-04 10:00:00|<!-- wp:post-title /-->|My "Custom"||publish|closed|closed||my-custom|||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://127.0.0.1:8081/?p=1032|0|wp_template||0
+save-template	meta|1001|1001|_thumbnail_id|1010
+save-template	meta|1002|1001|size|L
+save-template	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-template	meta|1004|1001|_hidden|x
+save-template	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-template	meta|1006|1001|_edit_last|1
+save-template	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-template	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-template	meta|1009|1009|_wp_trash_meta_status|publish
+save-template	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-template	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-template	meta|1012|1001|_wp_page_template|my-custom
+save-template	meta|1013|1001|_edit_lock|time:1
+save-template	term|1001|News|category|0
+save-template	term|1001|Local|category|0
+save-template	term|1001|Tall|post_tag|0
+save-template	term|1001|Blue &amp; green|post_tag|0
+save-template	term|1011|Shirts|ext_product_cat|0
+save-template	term|1011|Summer|ext_product_tag|0
+save-template	term|1031|twentytwentyfive|wp_theme|0
+save-template	term|1032|twentytwentyfive|wp_theme|0
+save-template	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-template	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-template	taxonomy|972|News|news|category|0|1
+save-template	taxonomy|973|Local|local|category|972|1
+save-template	taxonomy|974|Tall|tall|post_tag|0|1
+save-template	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-template	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-template	taxonomy|991|twentytwentyfive|twentytwentyfive|wp_theme|0|2
+save-template	comment|1001|1001|1|A fine record.
+save-template	comment|1002|1001|0|Held.
+save-template	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-template	option|cron|00
+save-template	option|sticky_posts|a:0:{}
+save-template-unknown	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|now|now|1002|http://default-install.test/?post_type=ext_record&#38;p=1001|4|ext_record||1
+save-template-unknown	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
+save-template-unknown	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0
+save-template-unknown	post|1004|1|2099-11-05 10:11:12|2099-11-05 10:11:12|Later.|Scheduled record||future|open|open||scheduled-record|||2026-11-05 10:00:00|2026-11-05 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1004|0|ext_record||0
+save-template-unknown	post|1005|3|2026-11-06 10:00:00|0000-00-00 00:00:00|Wait.|Pending record||pending|open|closed|||||2026-11-06 10:00:00|2026-11-06 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1005|0|ext_record||0
+save-template-unknown	post|1006|1|2026-11-07 10:00:00|2026-11-07 10:00:00|Hidden.|Private record||private|closed|closed||private-record|||2026-11-07 10:00:00|2026-11-07 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1006|0|ext_record||0
+save-template-unknown	post|1007|1|2026-11-08 10:00:00|2026-11-08 10:00:00|Locked.|Protected record||publish|closed|closed|open "it"|protected-record|||2026-11-08 10:00:00|2026-11-08 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1007|0|ext_record||0
+save-template-unknown	post|1008|3|2026-11-09 10:00:00|2026-11-09 10:00:00|Theirs.|Their record||publish|open|closed||their-record|||2026-11-09 10:00:00|2026-11-09 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1008|0|ext_record||0
+save-template-unknown	post|1009|1|2026-11-10 10:00:00|2026-11-10 10:00:00|Gone.|Trashed record||trash|open|closed||trashed-record__trashed|||2026-11-10 10:00:00|2026-11-10 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1009|0|ext_record||0
+save-template-unknown	post|1010|1|2026-11-01 09:00:00|2026-11-01 09:00:00||Cover||inherit|open|closed||cover|||2026-11-01 09:00:00|2026-11-01 09:00:00|0|http://default-install.test/wp-content/uploads/2026/11/cover.jpg|0|attachment|image/jpeg|0
+save-template-unknown	post|1011|1|2026-11-02 10:00:00|2026-11-02 10:00:00|A blue shirt.|Blue Shirt||publish|open|closed||blue-shirt|||2026-11-02 10:00:00|2026-11-02 10:00:00|0|http://default-install.test/?post_type=ext_product&#038;p=1011|0|ext_product||0
+save-template-unknown	post|1012|1|2026-11-11 10:00:00|2026-11-11 10:00:00||Floor three||publish|closed|closed||floor-three|||2026-11-11 10:00:00|2026-11-11 10:00:00|0|http://default-install.test/?post_type=ext_lease&#038;p=1012|2|ext_lease||0
+save-template-unknown	post|1013|1|2026-11-12 10:00:00|2026-11-12 10:00:00|How to start.|Guide||publish|closed|closed||guide|||2026-11-12 10:00:00|2026-11-12 10:00:00|0|http://default-install.test/?post_type=ext_doc&#038;p=1013|0|ext_doc||0
+save-template-unknown	post|1014|1|2026-11-12 10:00:00|2026-11-12 10:00:00|First steps.|Intro||publish|closed|closed||intro|||2026-11-12 10:00:00|2026-11-12 10:00:00|1013|http://default-install.test/?post_type=ext_doc&#038;p=1014|0|ext_doc||0
+save-template-unknown	post|1015|1|2026-11-02 10:00:00|2026-11-02 10:00:00|The first paragraph.|First record||inherit|closed|closed||1001-revision-v1|||2026-11-02 10:00:00|2026-11-02 10:00:00|1001|http://default-install.test/?p=1015|0|revision||0
+save-template-unknown	post|1016|1|2026-11-03 11:12:13|2026-11-03 11:12:13|The first paragraph.~~A <strong>second</strong> &amp; last one, "quoted" <a href="http://example.com/?a=1&amp;b=2">there</a>.|First "record" &amp; more|Its <em>excerpt</em> &amp; end|inherit|closed|closed||1001-revision-v1|||2026-11-03 11:12:13|2026-11-03 11:12:13|1001|http://default-install.test/?p=1016|0|revision||0
+save-template-unknown	post|1017|1|2026-11-13 10:00:00|0000-00-00 00:00:00||Auto Draft||auto-draft|open|closed|||||2026-11-13 10:00:00|2026-11-13 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1017|0|ext_record||0
+save-template-unknown	post|1031|1|2026-11-04 10:00:00|2026-11-04 10:00:00|<!-- wp:post-title /-->|Wide &amp; low||publish|closed|closed||wide-low|||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://127.0.0.1:8081/?p=1031|0|wp_template||0
+save-template-unknown	post|1032|1|2026-11-04 10:00:00|2026-11-04 10:00:00|<!-- wp:post-title /-->|My "Custom"||publish|closed|closed||my-custom|||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://127.0.0.1:8081/?p=1032|0|wp_template||0
+save-template-unknown	meta|1001|1001|_thumbnail_id|1010
+save-template-unknown	meta|1002|1001|size|L
+save-template-unknown	meta|1003|1001|colour|Blue "sky" &amp; <b>sea</b>
+save-template-unknown	meta|1004|1001|_hidden|x
+save-template-unknown	meta|1005|1001|list|a:1:{i:0;s:1:"a";}
+save-template-unknown	meta|1006|1001|_edit_last|1
+save-template-unknown	meta|1007|1010|_wp_attached_file|2026/11/cover.jpg
+save-template-unknown	meta|1008|1010|_wp_attachment_metadata|a:4:{s:5:"width";i:640;s:6:"height";i:480;s:4:"file";s:17:"2026/11/cover.jpg";s:5:"sizes";a:1:{s:9:"thumbnail";a:4:{s:4:"file";s:17:"cover-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";}}}
+save-template-unknown	meta|1009|1009|_wp_trash_meta_status|publish
+save-template-unknown	meta|1010|1009|_wp_trash_meta_time|1762768800
+save-template-unknown	meta|1011|1009|_wp_desired_post_slug|trashed-record
+save-template-unknown	meta|1012|1001|_wp_page_template|default
+save-template-unknown	meta|1013|1001|_edit_lock|time:1
+save-template-unknown	term|1001|News|category|0
+save-template-unknown	term|1001|Local|category|0
+save-template-unknown	term|1001|Tall|post_tag|0
+save-template-unknown	term|1001|Blue &amp; green|post_tag|0
+save-template-unknown	term|1011|Shirts|ext_product_cat|0
+save-template-unknown	term|1011|Summer|ext_product_tag|0
+save-template-unknown	term|1031|twentytwentyfive|wp_theme|0
+save-template-unknown	term|1032|twentytwentyfive|wp_theme|0
+save-template-unknown	taxonomy|970|Shirts|shirts|ext_product_cat|0|1
+save-template-unknown	taxonomy|971|Summer|summer|ext_product_tag|0|1
+save-template-unknown	taxonomy|972|News|news|category|0|1
+save-template-unknown	taxonomy|973|Local|local|category|972|1
+save-template-unknown	taxonomy|974|Tall|tall|post_tag|0|1
+save-template-unknown	taxonomy|975|Blue &amp; green|blue-green|post_tag|0|1
+save-template-unknown	taxonomy|976|Long sleeves|long-sleeves|ext_product_cat|970|0
+save-template-unknown	taxonomy|991|twentytwentyfive|twentytwentyfive|wp_theme|0|2
+save-template-unknown	comment|1001|1001|1|A fine record.
+save-template-unknown	comment|1002|1001|0|Held.
+save-template-unknown	option|category_children|a:1:{i:972;a:1:{i:0;i:973;}}
+save-template-unknown	option|cron|00
+save-template-unknown	option|sticky_posts|a:0:{}
 save-changed-unfiltered-role	post|1001|1|2026-11-02 10:00:00|2026-11-02 10:00:00|Theirs |First "record" &amp; more|Its <em>excerpt</em> &amp; end|publish|open|closed||first-record||http://example.com/pinged|now|now|1002|http://default-install.test/?post_type=ext_record&#38;p=1001|4|ext_record||1
 save-changed-unfiltered-role	post|1002|1|2026-11-01 10:00:00|2026-11-01 10:00:00|The shelf.|Parent record||publish|closed|closed||parent-record|||2026-11-01 10:00:00|2026-11-01 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1002|0|ext_record||0
 save-changed-unfiltered-role	post|1003|1|2026-11-04 10:00:00|0000-00-00 00:00:00||||draft|open|closed|||||2026-11-04 10:00:00|2026-11-04 10:00:00|0|http://default-install.test/?post_type=ext_record&#038;p=1003|0|ext_record||0

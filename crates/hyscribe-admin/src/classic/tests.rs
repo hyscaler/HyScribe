@@ -224,7 +224,8 @@ fn an_extension_s_box_takes_the_place_of_core_s() {
     assert!(advanced.contains("Box commentstatusdiv of post 9801"));
     assert_eq!(shown.matches("id=\"commentstatusdiv\"").count(), 1);
     assert_eq!(shown.matches("id=\"ext_box_normal\"").count(), 1);
-    assert!(shown.contains("Ext New Box") && !shown.contains("Ext Normal Box"));
+    assert!(shown.find("Ext New Box").unwrap() < shown.find("Ext Second Box").unwrap());
+    assert!(!shown.contains("Ext Normal Box"));
     // The site has no key to offer for a custom field.
     assert!(shown.contains("id=\"metakeyinput\"") && !shown.contains("id=\"metakeyselect\""));
 }

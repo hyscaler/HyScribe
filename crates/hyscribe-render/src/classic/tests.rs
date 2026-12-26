@@ -1397,6 +1397,11 @@ fn text_helpers_answer_and_refuse() {
         Some(Ok(text("a@b.co")))
     );
     assert_eq!(call("is_email", &[text("a")]), Some(Ok(Value::Bool(false))));
+    // The second argument, `$deprecated`, changes nothing.
+    assert_eq!(
+        call("is_email", &[text("a@b.co"), Value::Bool(true)]),
+        Some(Ok(text("a@b.co")))
+    );
     assert_eq!(
         call("wp_kses_allowed_html", &[text("strip")]),
         Some(Ok(Value::Array(Vec::new())))
@@ -1456,6 +1461,7 @@ fn text_helpers_answer_and_refuse() {
         text("1-2"),
         text("abc"),
         text("inf"),
+        Value::String(vec![b'1', 0xff]),
         float(f64::INFINITY),
         float(f64::NAN),
         Value::Array(Vec::new()),

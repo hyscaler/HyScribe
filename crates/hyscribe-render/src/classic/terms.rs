@@ -292,11 +292,10 @@ fn shaped(rows: &[TermOfObject], args: &Args, formats: bool) -> Value {
         Fields::IdSlug => keyed(&|term| text(&term.slug)),
         Fields::IdParent => keyed(&|term| int(term.parent)),
         Fields::AllWithObject => list(rows.iter().map(|row| {
-            let mut fields = wp_term(&row.taxonomy, &row.term);
-            if let Value::Array(fields) = &mut fields {
-                fields.push((Key::String(b"object_id".to_vec()), int(row.object)));
-            }
-            fields
+            let term = wp_term(&row.taxonomy, &row.term);
+            let object = (Key::String(b"object_id".to_vec()), int(row.object));
+            let fields = term.as_array().unwrap_or_default().iter().cloned();
+            Value::Array(fields.chain([object]).collect())
         })),
         Fields::Count => Value::String(rows.len().to_string().into_bytes()),
         Fields::Unknown => list([]),

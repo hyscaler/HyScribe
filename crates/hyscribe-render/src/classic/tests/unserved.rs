@@ -45,6 +45,7 @@ fn refused_values(on_post: bool) -> Vec<(&'static str, Vec<Value>)> {
             vec![Value::Int(9), text("category"), bad()],
         ),
         ("get_the_category", vec![array()]),
+        ("wp_get_object_terms", vec![many(), text("category")]),
         ("get_the_date", vec![text(""), array()]),
         ("get_post_thumbnail_id", vec![array()]),
         (
@@ -168,4 +169,17 @@ fn links_past_the_bounds_of_a_page_are_not_served() {
         )
     });
     assert_eq!(printed, Err(Unserved));
+}
+
+/// The tags of a post's terms have no terms for a post none names, as
+/// PHP's post ID defaults to 0.
+#[test]
+fn the_terms_of_no_post_are_none() {
+    let terms = |name: &str, args: &[Value]| {
+        on_posts(&[9], &|_| {}, |page, scope| page.get(scope, name, args))
+    };
+    let none = Ok(Value::Array(Vec::new()));
+    assert_eq!(terms("wp_get_post_categories", &[]), none);
+    assert_eq!(terms("wp_get_post_terms", &[]), none);
+    assert_ne!(terms("wp_get_post_categories", &[Value::Int(9)]), none);
 }

@@ -251,7 +251,7 @@ fn arguments_pick_the_pages() {
         (vec![("child_of", int(-1))], vec![]),
         (vec![("child_of", int(0))], vec![10, 11, 12, 13, 14]),
         (vec![("authors", text("1"))], vec![]),
-        (vec![("authors", text("0"))], vec![]),
+        (vec![("authors", text("0"))], vec![10, 11, 12, 13, 14]),
         (vec![("include", text("12, 14"))], vec![12, 14]),
         (
             vec![
@@ -265,6 +265,7 @@ fn arguments_pick_the_pages() {
         (vec![("exclude_tree", int(11))], vec![10, 13, 14]),
         (vec![("exclude_tree", text("11 14"))], vec![10, 13]),
         (vec![("exclude", list(&[12, 14, 0]))], vec![10, 11, 13]),
+        (vec![("exclude", text("12 x14"))], vec![10, 11, 13, 14]),
         (vec![("parent", int(0))], vec![10, 14]),
         (vec![("parent", list(&[10, -99]))], vec![11, 13]),
         (vec![("parent", int(-1))], vec![10, 11, 12, 13, 14]),

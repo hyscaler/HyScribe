@@ -3941,7 +3941,10 @@ fn header_urls_take_the_request_scheme_as_php_does() {
 /// for a display that is not empty.
 #[test]
 fn avatar_ids_and_title_displays_are_taken_as_php_does() {
-    let site = Fixture::default();
+    let site = Fixture {
+        options: HashMap::from([("show_avatars", b"1".as_slice())]),
+        ..Fixture::default()
+    };
     let request = Request::default();
     let avatar = |args: &[Value]| get(&site, &request, "get_avatar", args);
     assert!(avatar(&[Value::Int(5)]).is_ok());

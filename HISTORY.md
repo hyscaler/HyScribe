@@ -5,6 +5,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-26: Page lists, avatars and archives by their arguments, and the preview flag, for classic themes
 
 - `wp_list_pages()` and `wp_page_menu()` take every argument that picks and sorts published pages: `child_of`, `parent`, `include`, `exclude` as a list or an array, `exclude_tree`, `authors` by ID, `number`, `offset`, `sort_column` and `sort_order`. A walker, meta keys, another post type or status and an author by login are not served
+- The pages widget reads its excluded pages as WordPress 7.2 does: `x10` in the list excludes nothing, where 7.1 left out page 10 (recorded again)
 - `get_avatar()` takes a user ID, an address or a hashed address, with its default image, alternative text and list of arguments
 - `wp_get_archives()` takes `post_type`, on its links too; a type without public pages lists nothing, as in PHP
 - `is_customize_preview()` is true in the Customizer's preview and nowhere else

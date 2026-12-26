@@ -189,6 +189,11 @@ fn setup(_: Vec<Value>) -> Answer {
     if note == Some(Value::Text("panels".into())) {
         theme::add_support("customize-selective-refresh-widgets", &[]).map_err(why)?;
     }
+    // One that asks for HTML5 gets the comment lists of Twenty Twenty-One.
+    if note == Some(Value::Text("html5".into())) {
+        let kinds = Value::Json(r#"["comment-form","comment-list"]"#.into());
+        theme::add_support("html5", &[kinds]).map_err(why)?;
+    }
     if note == Some(Value::Text("supports".into())) {
         theme::register_nav_menus(&[("hyscribe-menu", "Header")]).map_err(why)?;
         for feature in ["custom-background", "custom-header", "custom-logo"] {

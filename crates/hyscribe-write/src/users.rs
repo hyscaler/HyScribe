@@ -412,9 +412,12 @@ async fn insert(
             if old_email.as_deref() != Some(&email[..]) || fields.pass != old.pass {
                 fields.activation_key.clear();
             }
-            step!(steps, update_user(data.id, &fields));
+            if stored_whole(&fields) {
+                step!(steps, update_user(data.id, &fields));
+            }
             data.id
         }
+        None if !stored_whole(&fields) => return Err(Error::Refused("user_not_stored")),
         None => step!(steps, insert_user(&login, &fields)),
     };
     let meta = meta
@@ -449,6 +452,16 @@ async fn insert(
         fire(steps, PROFILE_UPDATE, saved_args(id, before, raw)).await;
     }
     Ok(id)
+}
+
+/// Whether `wpdb` takes the address and the display name of `fields` whole:
+/// it writes no row with a text that is not UTF-8 or that its column cuts.
+fn stored_whole(fields: &UserFields) -> bool {
+    let texts = [(&fields.email, 100), (&fields.display_name, 250)];
+    texts.into_iter().all(|(text, most)| {
+        let text = std::str::from_utf8(text);
+        text.is_ok_and(|text| text.chars().count() <= most)
+    })
 }
 
 /// `array_merge()` of string keys: a key `more` repeats takes its value in

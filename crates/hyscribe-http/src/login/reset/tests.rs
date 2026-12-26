@@ -429,7 +429,7 @@ async fn registrations_are_php_s() {
         // The test cookie is all a form sets.
         assert_eq!(f[5], "", "{line:.100}");
     }
-    assert_eq!(golden.lines().count(), 23);
+    assert_eq!(golden.lines().count(), 25);
 }
 
 /// A registration's mails go to the admin and to the new user, with the

@@ -338,6 +338,71 @@ async fn refuses_what_php_refuses() {
     .await;
 }
 
+/// `wpdb` writes no row with a text its column would cut: a new user is not
+/// made, and an update leaves the row and goes on.
+#[tokio::test]
+async fn a_user_whose_texts_do_not_fit_is_not_written() {
+    rolled_back(async |write| {
+        let address = |length: usize| format!("{}@example.test", "a".repeat(length - 13));
+        let mail = |length| some(&address(length));
+        let longer = UserData {
+            user_email: mail(101),
+            ..new_user("oracle-address")
+        };
+        let made = wp_insert_user(write, &longer).await;
+        assert!(refused(made, "user_not_stored"));
+        assert_eq!(
+            write.user_id_by_login(b"oracle-address").await.unwrap(),
+            None
+        );
+        let named = UserData {
+            display_name: some(&"n".repeat(251)),
+            ..new_user("oracle-named")
+        };
+        let made = wp_insert_user(write, &named).await;
+        assert!(refused(made, "user_not_stored"));
+        // Characters are counted, not bytes.
+        let whole = UserData {
+            user_email: mail(100),
+            display_name: some(&"\u{e9}".repeat(250)),
+            ..new_user("oracle-whole")
+        };
+        let id = insert_ok(write, whole).await;
+        let (_, before) = write.user(id).await.unwrap().unwrap();
+        assert_eq!(before.email, address(100).into_bytes());
+        let change = UserData {
+            id,
+            user_email: mail(101),
+            display_name: some("Short"),
+            first_name: some("Given"),
+            ..UserData::default()
+        };
+        assert_eq!(wp_update_user(write, &change).await.unwrap().id, id);
+        let (_, after) = write.user(id).await.unwrap().unwrap();
+        assert_eq!(after.email, before.email);
+        assert_eq!(after.display_name, before.display_name);
+        let first = get_metadata(write, Meta::User, id, "first_name").await;
+        assert_eq!(first.unwrap(), [Value::String(b"Given".to_vec())]);
+    })
+    .await;
+}
+
+/// A registration with an address its column would cut makes no account.
+#[tokio::test]
+async fn a_registration_whose_address_does_not_fit_fails() {
+    rolled_back(async |write| {
+        let address = format!("{}@example.test", "a".repeat(88));
+        let given = (&b"oracle-long"[..], address.as_bytes());
+        let answer = register_new_user(write, given, "").await.unwrap();
+        let codes = answer.map(|_| ()).unwrap_err();
+        let codes: Vec<&str> = codes.iter().map(|error| error.code).collect();
+        assert_eq!(codes, ["registerfail"]);
+        let made = write.user_id_by_login(b"oracle-long").await.unwrap();
+        assert_eq!(made, None);
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn an_update_through_insert_keeps_the_given_hash() {
     rolled_back(async |write| {

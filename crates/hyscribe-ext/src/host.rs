@@ -194,6 +194,8 @@ pub(crate) struct State {
     pub(crate) readers: Option<hyscribe_sqlcheck::Shown>,
     /// The rows and bytes a statement may answer (`[limits]`).
     pub(crate) answers: (usize, usize),
+    /// What one value of the request may take of it ([`Limits::room`]).
+    pub(crate) room: usize,
     /// Whether the extension ran a statement, after which `db.delta`
     /// would wait on the locks it holds (ADR 0025).
     pub(crate) queried: bool,
@@ -261,6 +263,7 @@ impl State {
             prefix: None,
             readers: None,
             answers: (DEFAULT.db_rows(), DEFAULT.db_bytes()),
+            room: DEFAULT.room(),
             queried: false,
             wrote: AtomicBool::new(false),
             transaction: None,

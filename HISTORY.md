@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-26: A request too large for a plugin no longer counts as the plugin's fault
+
+- Availability fix: what a request hands to an extension (its form, query, list of files, a file's bytes, and the arguments of a callback, a REST request's among them) is bounded by the extension's own memory and time limits. Past the bound a call answers an error the extension can handle and a callback is not called. Neither is a fault, so such requests no longer turn a plugin off. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file read whole to 4 MiB; `[limits] memory_mib` and `call_ms` raise them together (docs/EXTENSIONS.md)
+
 ## 2026-12-25: v0.2.10
 
 - Security release: v0.2.9 with the fix below and nothing else. Releases since v0.2.0 are affected where an active plugin registers REST routes, as HyScribe Contact Forms does

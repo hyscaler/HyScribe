@@ -436,7 +436,13 @@ fn spin(_: Vec<Value>) -> Answer {
     }
 }
 
+/// Holds as many MiB as it is asked for, or the request's file of the name
+/// it is given, and answers its length, -1 for none.
 fn grow(args: Vec<Value>) -> Answer {
+    if let Some(name) = args.first().and_then(Value::text) {
+        let len = superglobals::uploaded(name).map_or(-1, |bytes| bytes.len() as i64);
+        return Ok(Value::Int(len));
+    }
     let mib = args.first().and_then(Value::int).unwrap_or_default();
     let len = black_box(vec![1u8; (mib as usize) << 20]).len();
     Ok(Value::Int(len as i64))

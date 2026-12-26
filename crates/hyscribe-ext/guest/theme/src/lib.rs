@@ -177,6 +177,12 @@ fn setup(_: Vec<Value>) -> Answer {
     if note == Some(Value::Text("menus".into())) {
         theme::register_nav_menus(&[("primary", "Primary"), ("footer", "Footer")]).map_err(why)?;
     }
+    // One that asks for block styles gets those listed, a block and its properties a line.
+    let styles = note.as_ref().and_then(Value::text).unwrap_or_default();
+    for line in styles.strip_prefix("styles\n").unwrap_or_default().lines() {
+        let (block, properties) = line.split_once('\t').unwrap_or_default();
+        theme::register_block_style(block, properties).map_err(why)?;
+    }
     if note == Some(Value::Text("supports".into())) {
         theme::register_nav_menus(&[("hyscribe-menu", "Header")]).map_err(why)?;
         for feature in ["custom-background", "custom-header", "custom-logo"] {

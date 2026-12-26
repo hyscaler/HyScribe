@@ -20,7 +20,7 @@ use hyscribe_ext::{
 };
 use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::{Key, Value, wp_array_set};
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::classic::{Classic, Mods, Scope, Sidebar, Unserved};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
@@ -381,6 +381,12 @@ fn lossy(bytes: &[u8]) -> String {
 /// The most default headers a theme registers.
 const MOST_DEFAULT_HEADERS: usize = 100;
 
+/// The most block styles a request's extensions register.
+const MOST_BLOCK_STYLES: usize = 256;
+
+/// The properties of a block style that carry CSS, which is not served.
+const STYLED: [&str; 3] = ["inline_style", "style_handle", "style_data"];
+
 /// A classic theme's state in one request.
 #[derive(Default)]
 pub(crate) struct Theme(Mutex<State>);
@@ -393,6 +399,9 @@ struct State {
     supports: Vec<String>,
     /// `$editor_styles`: the files `add_editor_style()` named, in order.
     editor_styles: Vec<String>,
+    /// `WP_Block_Styles_Registry`: each style's block and properties, a
+    /// block's styles together.
+    block_styles: Vec<(String, Value)>,
     /// The active theme's stylesheet and template, whose packages are
     /// served under `themes/`.
     themes: [String; 2],
@@ -634,6 +643,54 @@ impl Theme {
             ))
         });
         found.collect()
+    }
+
+    /// `register_block_style( $block, $properties )`: a style of a name
+    /// registered before replaces it in its place, and one without a label
+    /// is labelled by its name. PHP prints the block's name as it is inside
+    /// a script, so only a block type's name is taken.
+    fn register_block_style(&self, block: &str, properties: &Value) -> Result<Value, String> {
+        let named = |b: u8| b.is_ascii_alphanumeric() || b"/-_".contains(&b);
+        if !block.bytes().all(named) {
+            return Err(format!("{block} is not a block type's name"));
+        }
+        let name = properties.get_str("name").and_then(Value::as_bytes);
+        let Some(name) = name.filter(|name| !name.contains(&b' ')) else {
+            return Err("a block style's name is a string without spaces".into());
+        };
+        if let Some(styled) = STYLED.iter().find(|key| properties.get_str(key).is_some()) {
+            return Err(format!(
+                "a block style's {styled} is not served by this host yet"
+            ));
+        }
+        let mut style = properties.clone();
+        if properties.get_str("label").is_none_or(Value::is_empty) {
+            wp_array_set(&mut style, &["label"], Value::String(name.to_vec()));
+        }
+        let styles = &mut lock(&self.0).block_styles;
+        let same = |(of, held): &(String, Value)| {
+            of == block && held.get_str("name").and_then(Value::as_bytes) == Some(name)
+        };
+        if let Some((_, held)) = styles.iter_mut().find(|held| same(held)) {
+            *held = style;
+            return Ok(Value::Null);
+        }
+        if styles.len() >= MOST_BLOCK_STYLES {
+            return Err("a request registers at most 256 block styles".into());
+        }
+        let last = styles.iter().rposition(|(of, _)| of == block);
+        styles.insert(
+            last.map_or(styles.len(), |at| at + 1),
+            (block.into(), style),
+        );
+        Ok(Value::Null)
+    }
+
+    /// The block styles the extensions registered, each block and style, and
+    /// whether they stand for the built in theme's, as an extension theme's do.
+    pub(crate) fn registered_block_styles(&self) -> (bool, Vec<(String, Value)>) {
+        let state = lock(&self.0);
+        (state.classic, state.block_styles.clone())
     }
 
     /// The `posts_per_page` option as the request's site stores it.
@@ -1063,6 +1120,9 @@ impl Theme {
                 lock(&self.0).editor_styles.extend(files.iter().cloned());
                 Ok(Value::Null)
             }
+            ThemeCall::BlockStyle(block, properties) => {
+                self.register_block_style(block, properties)
+            }
             ThemeCall::ContentWidth(width) => {
                 lock(&self.0).content_width = Some(*width);
                 Ok(Value::Null)
@@ -1360,6 +1420,7 @@ impl Theme {
                 menus: &menus,
                 sidebars: &sidebars,
                 theme_json: shared.head.as_ref().is_some_and(|(g, _)| !g.base_layout()),
+                global: shared.head.as_ref().map(|(global, _)| &**global),
                 has_template: &has_template,
                 custom_background: &background,
                 header: &|| header.clone(),

@@ -896,6 +896,12 @@ impl PageSite for Admin<'_> {
         let running = self.site.running.as_ref();
         running.map_or_else(Vec::new, |running| running.theme.editor_styles(&url))
     }
+    fn extension_block_styles(&self) -> (bool, Vec<(String, Value)>) {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Default::default, |running| {
+            running.theme.registered_block_styles()
+        })
+    }
     fn extension_assets(&self, assets: &mut hyscribe_admin::assets::Assets, styles: bool) {
         if let Some(running) = &self.site.running {
             running.theme.admin_assets(assets, styles);

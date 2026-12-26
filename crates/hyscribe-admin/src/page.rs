@@ -172,6 +172,12 @@ pub trait PageSite: BarSite + Urls {
     fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
         Vec::new()
     }
+    /// The block styles an extension's `register_block_style()` added, each
+    /// its block and its properties, and whether they stand for the built in
+    /// theme's.
+    fn extension_block_styles(&self) -> (bool, Vec<(String, Value)>) {
+        (false, Vec::new())
+    }
     /// What an extension's `wp_enqueue_media()` (SDK 0.9) adds: the data of
     /// the media scripts it enqueued, set on `assets`, and the media
     /// templates the footer prints; empty when none called it.

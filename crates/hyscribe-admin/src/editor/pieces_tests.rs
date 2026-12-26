@@ -610,3 +610,37 @@ fn an_extension_s_types_are_refused_as_in_php() {
     );
     assert_eq!(forced, None);
 }
+
+/// A block style an extension registers follows the built in theme's in the
+/// editor's script, its label closing no tag.
+#[test]
+fn an_extension_s_block_styles_follow_the_theme_s() {
+    let script = |role: &'static str| {
+        let post = Post {
+            id: 1,
+            post_type: "post".into(),
+            status: "draft".into(),
+            ..Post::default()
+        };
+        let uri = uri_of(&post);
+        let browser = &CHROME;
+        let editing = form::Editing {
+            post: &post,
+            lock: "%time%:1",
+            browser,
+            uri: &uri,
+        };
+        let canonical = format!("{}{uri}", crate::tests::SITE);
+        let request = crate::tests::request(&canonical, &uri, browser);
+        let site = crate::tests::Role(role);
+        let page = page::editor_page(&site, &editing, &Value::Null, &request).unwrap();
+        let (_, script) = page
+            .split_once("id=\"wp-block-styles-js-after\">\n")
+            .unwrap();
+        script.split_once("} )();").unwrap().0.to_string()
+    };
+    let plain = script("default:administrator");
+    let own = "\twp.blocks.registerBlockStyle( 'core/code', \
+        {\"name\":\"own\",\"label\":\"\\u003C/Own\\u003E\"} );\n";
+    assert_eq!(script("bstyle:administrator"), format!("{plain}{own}"));
+}

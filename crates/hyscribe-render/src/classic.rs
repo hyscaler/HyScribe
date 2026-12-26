@@ -11,6 +11,7 @@ use std::cell::OnceCell;
 use hyscribe_model::hooks::{Core, apply_filters, do_action_printing};
 use hyscribe_model::{Post, Term};
 use hyscribe_phpser::{Key, Value, is_empty_string, rawurlencode};
+use hyscribe_theme_json::GlobalStyles;
 
 use crate::attachment::ImageOptions;
 use crate::core_blocks::{custom_logo, logo};
@@ -69,6 +70,8 @@ pub struct Scope<'a> {
     pub sidebars: &'a [Sidebar],
     /// Whether the theme has a `theme.json`, `wp_theme_has_theme_json()`.
     pub theme_json: bool,
+    /// The classic theme's global styles, once the page has them.
+    pub global: Option<&'a GlobalStyles>,
     /// Whether `locate_template( $file )` finds the theme's file.
     pub has_template: &'a dyn Fn(&str) -> bool,
     /// Whether the theme supports a custom background that is not its

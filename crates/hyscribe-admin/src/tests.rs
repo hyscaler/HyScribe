@@ -1375,6 +1375,16 @@ impl PageSite for Role {
             _ => Vec::new(),
         }
     }
+    /// An extension of the variant `bstyle` registers a block style.
+    fn extension_block_styles(&self) -> (bool, Vec<(String, Value)>) {
+        let named = |field: &str, value: &str| {
+            let field = Key::String(field.as_bytes().to_vec());
+            (field, Value::String(value.as_bytes().to_vec()))
+        };
+        let style = Value::Array(vec![named("name", "own"), named("label", "</Own>")]);
+        let own = (self.variant() == "bstyle").then(|| ("core/code".to_string(), style));
+        (false, own.into_iter().collect())
+    }
     /// The variant `e5canvas` registers canvas assets and an editor style.
     fn canvas_assets(&self, assets: &mut crate::assets::Assets) -> Vec<String> {
         if self.variant() != "e5canvas" {

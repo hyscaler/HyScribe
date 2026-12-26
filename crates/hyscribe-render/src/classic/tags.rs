@@ -100,6 +100,7 @@ impl Classic {
         renderer.gallery_instances = self.gallery_instances;
         renderer.nav_printed = self.printed.clone();
         renderer.without_theme_json = !scope.theme_json;
+        renderer.classic_global = scope.global;
         renderer.attachment_template = has_attachment_template(scope);
         renderer
     }

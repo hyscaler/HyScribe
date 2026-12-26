@@ -105,6 +105,7 @@ fn answered(name: &str, args: &[Value], sidebar: &[(&str, Value)]) -> Result<usi
         menus: &[],
         sidebars: &sidebars,
         theme_json: false,
+        global: None,
         has_template: &|_| false,
         custom_background: &|| Ok(false),
         header: &|| None,

@@ -190,12 +190,15 @@ fn prepare(context: &Context, params: &Params, block: &Value, partials: bool) ->
                 return (key.clone(), value.clone());
             }
             let own = value.as_array().unwrap_or_default().iter();
-            let styles = own.map(|(_, style)| style.clone()).chain(registered_styles(
-                context.site.theme(),
-                name,
-                partials,
-            ));
-            (key.clone(), list(styles.collect()))
+            let own = own.map(|(_, style)| style.clone());
+            let (replaced, added) = context.site.extension_block_styles();
+            let themed = registered_styles(context.site.theme(), name, partials);
+            let themed = themed.filter(|_| !replaced);
+            let added = added.into_iter();
+            let added = added
+                .filter(|(block, _)| block.as_bytes() == name)
+                .map(|(_, style)| style);
+            (key.clone(), list(own.chain(themed).chain(added).collect()))
         })
         .collect();
     let reads = name == READS_THEME_DATA && included(b"variations");

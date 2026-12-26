@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Block styles and open image sizes of classic themes
+
+- Fixed: a theme that gives 9999 for the height of an image size, as WordPress does to leave a side open, was refused the size. Each side may now be up to 99999 pixels; a size is still never made larger than its image, and at most 32 are added
+- A theme's `register_block_style()` is served: `wp/v2/block-types` and the block editor's script list its styles as PHP does, in place of the built in theme's, at most 256 a request. The block editor itself still answers 501 while a theme package is active, as `wp/v2/themes` describes only the built in themes. The name of a block is held to letters, digits, `/`, `-` and `_`, since PHP prints it as it is inside a script. A style that carries CSS (`inline_style`, `style_handle`, `style_data`) is refused
+- Fixed: the layouts of blocks in a classic theme's posts followed the global styles of the built in block theme, so a constrained group got the class `has-global-padding` and the columns another gap. They follow the classic theme's own
+- The SDK's test host takes `theme::register_block_style()` as the running host does
+
 ## 2026-12-27: An extension ends with its page, and approvals with what was shown
 
 - An extension stops with the page it runs for: once the page's time is up it reads and writes nothing more, and its open transaction rolls back. No fault is counted

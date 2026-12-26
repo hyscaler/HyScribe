@@ -553,7 +553,8 @@ pub fn grants() -> Grants {
              manage_ext_product_posts_columns manage_ext_coupon_posts_columns \
              manage_edit-ext_product_sortable_columns list_table_primary_column post_row_actions \
              bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown \
-             excerpt_length excerpt_more the_content_more_link get_calendar get_the_archive_title get_the_archive_title_prefix",
+             excerpt_length excerpt_more the_content_more_link get_calendar get_the_archive_title get_the_archive_title_prefix \
+             default_page_template_title wp_link_query term_search_min_chars ajax_term_search_results pre_get_shortlink get_shortlink mce_buttons mce_buttons_2 mce_buttons_3 mce_buttons_4 mce_external_plugins mce_css tiny_mce_before_init teeny_mce_before_init tiny_mce_plugins teeny_mce_buttons teeny_mce_plugins quicktags_settings wp_editor_settings the_editor the_editor_content wp_default_editor user_can_richedit",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head rest_api_init save_post_ext_item save_post admin_init add_meta_boxes add_meta_boxes_page wp_enqueue_scripts enqueue_block_assets ext_tally_count ext_tally_set publish_post publish_page \
@@ -568,17 +569,18 @@ pub fn grants() -> Grants {
              comment_form_logged_in_after comment_post wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_duplicate wp_ajax_nopriv_ext_duplicate wp_ajax_ext_may wp_ajax_nopriv_ext_may wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts wp_footer wp_print_footer_scripts \
              manage_ext_product_posts_custom_column manage_ext_coupon_posts_custom_column \
              restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box init wp_body_open \
-             wp_ajax_ext_hooks wp_ajax_nopriv_ext_hooks",
+             wp_ajax_ext_hooks wp_ajax_nopriv_ext_hooks media_buttons dbx_post_advanced do_meta_boxes ext_label_box",
         ),
         sensitive: names(
             "login_head login_footer map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment \
              wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed script_loader_tag login_enqueue_scripts register_form login_form login_form_top login_form_middle \
              login_form_bottom lostpassword_form lostpassword_errors authenticate pre_comment_on_post \
-             wp_authenticate_user wp_login_failed login_errors resetpass_form wp_handle_upload",
+             wp_authenticate_user wp_login_failed login_errors resetpass_form wp_handle_upload \
+             page_attributes_dropdown_pages_args redirect_post_location preview_post_link wp_link_query_args wp_revisions_to_keep wp_ext_record_revisions_to_keep",
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log ext_boxes ext_loop",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log ext_boxes ext_classic ext_loop",
         ),
         meta: names("_ext _ext_* ext_priority ext_labels ext_count ext_unshown"),
         read_meta: names("_ext _thumbnail_id"),

@@ -1192,3 +1192,24 @@ fn a_block_s_assets_and_a_theme_s_callback_come_from_the_dispatcher() {
         assert_eq!(theme_callback(4, "wp_list_comments", &args), None);
     });
 }
+
+/// Every revision is kept of a type that has them and none of another, and
+/// the type's own filter is handed what the general one answers.
+#[test]
+fn the_revisions_filters_answer_how_many_are_kept() {
+    let none = || Value::Null;
+    assert_eq!(revisions_to_keep("post", true, |_, kept| kept), -1);
+    assert_eq!(revisions_to_keep("post", false, |_, kept| kept), 0);
+    assert!(revisions_enabled("post", true, none));
+    assert!(!revisions_enabled("post", false, none));
+    let (fixed, dispatch) = fixed(text("3"));
+    assert!(scoped(&dispatch, || revisions_enabled("post", false, none)));
+    let handed = |hook: &str, kept| (hook.to_string(), kept, vec![Value::Null]);
+    assert_eq!(
+        seen(&fixed),
+        [
+            handed("wp_revisions_to_keep", Value::Int(0)),
+            handed("wp_post_revisions_to_keep", text("3")),
+        ]
+    );
+}

@@ -20,6 +20,10 @@ use crate::navigation::post_ancestors;
 use crate::post::{title_filters, wp_post};
 use crate::query_loop::order_by;
 
+mod dropdown;
+
+pub use dropdown::dropdown_pages;
+
 /// `wp_list_pages( array( 'title_li' => '', 'echo' => 0, 'sort_column' =>
 /// $sort_column, 'exclude' => $exclude ) )`: the published pages as nested
 /// list items, sorted by the columns of `sort_column`; nothing without
@@ -153,7 +157,10 @@ pub(crate) fn list_pages(context: &Context<'_>, given: &[(Key, Value)]) -> Optio
     let excluded = apply_filters("wp_list_pages_excludes", excluded, &[]);
     put(&mut args, "exclude", Value::String(excluded.join(&b',')));
     put(&mut args, "hierarchical", Value::Int(0));
-    let (places, pages): (Vec<usize>, Vec<Post>) = get_pages(context, &args)?.into_iter().unzip();
+    let (places, pages): (Vec<usize>, Vec<Post>) =
+        get_pages(&|query| context.site.query(query), "page", &args)?
+            .into_iter()
+            .unzip();
     let around =
         ["link_before", "link_after", "date_format"].map(|name| text_of(&args, name).len());
     if !repeats(pages.len(), around.iter().sum()) {
@@ -256,20 +263,29 @@ fn ids(args: &[(Key, Value)], name: &str) -> Vec<u64> {
     get(args, name).map(wp_parse_id_list).unwrap_or_default()
 }
 
-/// `get_pages( $args )` of published pages with `hierarchical` off, each
-/// with its key in PHP's array, which `exclude_tree` leaves gaps in. `None`
-/// for an author named by login, which a theme may not look up.
-fn get_pages(context: &Context<'_>, args: &[(Key, Value)]) -> Option<Vec<(usize, Post)>> {
+/// `get_pages( $args )` of the published posts of `kind`, read by `site`,
+/// each with its key in PHP's array, which `exclude_tree` leaves gaps in.
+/// `None` for an author named by login, which a theme may not look up.
+fn get_pages(
+    site: &dyn Fn(&PostQuery) -> Vec<Post>,
+    kind: &str,
+    args: &[(Key, Value)],
+) -> Option<Vec<(usize, Post)>> {
     let int = |name: &str| get(args, name).map_or(0, Value::to_int);
     let mut query = PostQuery {
-        post_types: vec!["page".into()],
+        post_types: vec![kind.into()],
         limit: u32::MAX,
         ..PostQuery::default()
     };
     let mut child_of = int("child_of");
+    let mut tree = get(args, "hierarchical").is_none_or(|v| !v.is_empty());
+    if child_of == 0 && int("parent") > 0 {
+        tree = false;
+    }
     // `include` leaves `child_of`, `parent` and `exclude` out.
     if get(args, "include").is_some_and(|v| !v.is_empty()) {
         child_of = 0;
+        tree = false;
         query.include = Some(ids(args, "include"));
     } else {
         query.exclude = ids(args, "exclude");
@@ -295,9 +311,9 @@ fn get_pages(context: &Context<'_>, args: &[(Key, Value)]) -> Option<Vec<(usize,
         query.offset = u32::try_from(int("offset").unsigned_abs()).unwrap_or(u32::MAX);
     }
     query.order = page_order(args, &query);
-    let mut pages = context.site.query(&query);
+    let mut pages = site(&query);
     match u64::try_from(child_of) {
-        Ok(0) => {}
+        Ok(0) if !tree => {}
         Ok(id) => pages = page_children(id, &pages),
         // No page has a parent below 0.
         Err(_) => pages.clear(),

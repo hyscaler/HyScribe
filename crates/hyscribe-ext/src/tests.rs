@@ -1867,17 +1867,23 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "add_meta_boxes",
             "add_meta_boxes_page",
             "admin_init",
+            "ajax_term_search_results",
             "attachment_link",
             "authenticate",
             "block_type_metadata",
             "block_type_metadata_settings",
+            "dbx_post_advanced",
+            "default_page_template_title",
+            "do_meta_boxes",
             "embed_defaults",
             "emoji_svg_url",
             "ext_gone",
+            "ext_label_box",
             "frontpage_template",
             "get_archives_link",
             "get_comment_date",
             "get_comment_time",
+            "get_shortlink",
             "get_the_author_display_name",
             "get_the_author_user_description",
             "load-options-permalink.php",
@@ -1890,10 +1896,22 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "login_form_top",
             "lostpassword_errors",
             "lostpassword_form",
+            "mce_buttons",
+            "mce_buttons_2",
+            "mce_buttons_3",
+            "mce_buttons_4",
+            "mce_css",
+            "mce_external_plugins",
+            "media_buttons",
+            "page_attributes_dropdown_pages_args",
             "pre_comment_on_post",
+            "pre_get_shortlink",
             "pre_wp_mail",
+            "preview_post_link",
             "publish_page",
             "publish_post",
+            "quicktags_settings",
+            "redirect_post_location",
             "register_ext_closed_post_type_args",
             "register_ext_hidden_taxonomy_args",
             "register_form",
@@ -1905,11 +1923,25 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "sanitize_option_ext_title",
             "save_post",
             "script_loader_tag",
+            "teeny_mce_before_init",
+            "teeny_mce_buttons",
+            "teeny_mce_plugins",
+            "term_search_min_chars",
+            "the_editor",
+            "the_editor_content",
+            "tiny_mce_before_init",
+            "tiny_mce_plugins",
+            "user_can_richedit",
             "widget_custom_html_content",
             "widget_tag_cloud_args",
             "wp_authenticate_user",
+            "wp_default_editor",
+            "wp_editor_settings",
+            "wp_ext_record_revisions_to_keep",
             "wp_get_attachment_metadata",
             "wp_get_custom_css",
+            "wp_link_query",
+            "wp_link_query_args",
             "wp_list_categories",
             "wp_login_failed",
             "wp_mail",
@@ -1921,8 +1953,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "wp_mail_succeeded",
             "wp_print_footer_scripts",
             "wp_resource_hints",
+            "wp_revisions_to_keep",
             "wp_theme_json_data_theme",
-            "wp_theme_json_data_user"
+            "wp_theme_json_data_user",
         ]
     );
     let seen: Vec<&Hook> = extension
@@ -6032,6 +6065,40 @@ fn block_template_parts_are_registered_in_init() -> Result<(), Fault> {
             .is_empty()
     );
     assert!(!Request::new(&host, &only, site).registers_parts_of(b"hyscribe-test/hyscribe-test"));
+    Ok(())
+}
+
+/// The boxes the callbacks of `dbx_post_advanced` add are the early ones, and
+/// those of `do_meta_boxes` are not.
+#[test]
+fn the_classic_editor_s_actions_add_meta_boxes() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let site = TestSite::new();
+    site.set_option(
+        "ext_classic",
+        r#"{"dbx_post_advanced":["- ext_box_dbx normal core"],"do_meta_boxes":["side ext_box_do side low"]}"#,
+    );
+    let site: Arc<dyn Site> = site;
+    let prepared = host.prepare(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.10",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let one = Arc::new(prepared.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![one]));
+    let request = Request::new(&host, &extensions, site);
+    let post = Value::Object {
+        class: b"WP_Post".to_vec(),
+        properties: vec![(Key::String("post_type".into()), text("ext_record"))],
+    };
+    let boxes = request.meta_boxes("ext_record", &post);
+    let boxes: Vec<(&str, bool)> = boxes.iter().map(|b| (&*b.id, b.early)).collect();
+    assert_eq!(boxes, [("ext_box_dbx", true), ("ext_box_do", false)]);
     Ok(())
 }
 

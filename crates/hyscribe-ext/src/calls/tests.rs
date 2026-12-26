@@ -5496,7 +5496,7 @@ fn meta_boxes_are_refused_outside_their_hooks() {
     let (mut store, request, _site) = live_store(grants);
     let state = store.data_mut();
     let denied = Err(SdkError::Denied(
-        "added in init, or on add_meta_boxes or add_meta_boxes_{$post_type}".into(),
+        "added in init, or on add_meta_boxes, add_meta_boxes_{$post_type}, do_meta_boxes or dbx_post_advanced".into(),
     ));
     assert_eq!(
         add_meta_box(state, meta_box("a", &["post"], "", "")),

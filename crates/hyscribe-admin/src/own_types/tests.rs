@@ -233,9 +233,10 @@ fn the_block_editor_needs_rest_items_and_editor_support() {
 }
 
 /// `meta_box_cb`: core's two boxes by name, the one its hierarchy gives where
-/// none is named, and none for `false`, another function or a hidden taxonomy.
+/// none is named, the extension's own, and none for `false` or a hidden
+/// taxonomy.
 #[test]
-fn a_taxonomy_s_box_is_core_s_or_none() {
+fn a_taxonomy_s_box_is_core_s_its_own_or_none() {
     let shown = |json| OwnTaxonomy::registered("ext_kind", &args(json)).terms_box;
     for (json, expected) in [
         ("{}", Some(TermsBox::Tags)),
@@ -249,7 +250,10 @@ fn a_taxonomy_s_box_is_core_s_or_none() {
             Some(TermsBox::Tags),
         ),
         (r#"{"meta_box_cb":false}"#, None),
-        (r#"{"meta_box_cb":"ext_box"}"#, None),
+        (
+            r#"{"meta_box_cb":"ext_box"}"#,
+            Some(TermsBox::Own("ext_box".into())),
+        ),
         (r#"{"public":false}"#, None),
         (
             r#"{"show_ui":false,"meta_box_cb":"post_tags_meta_box"}"#,

@@ -537,6 +537,7 @@ async fn the_ajax_actions_are_written_as_php() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_negative_id_copies_no_term_s_description() {
     let _turn = turn().await;
+    let _alone = hyscribe_testkit::writes::turn().await;
     let writer = writer().await;
     let write = &mut writer.begin().await.unwrap();
     let state = site(write).await;
@@ -684,6 +685,7 @@ async fn pages_come_and_go_in_menus_as_php() {
 #[tokio::test(flavor = "multi_thread")]
 async fn what_an_action_refuses() {
     let _turn = turn().await;
+    let _alone = hyscribe_testkit::writes::turn().await;
     let writer = writer().await;
     let write = &mut writer.begin().await.unwrap();
     let state = site(write).await;
@@ -813,6 +815,7 @@ async fn what_an_action_refuses() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_request_is_not_the_expanded_form() {
     let _turn = turn().await;
+    let _alone = hyscribe_testkit::writes::turn().await;
     let writer = writer().await;
     let write = &mut writer.begin().await.unwrap();
     let state = site(write).await;

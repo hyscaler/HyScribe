@@ -2405,6 +2405,7 @@ impl crate::posts::PostsSite for Role {
             title: title.into(),
             context: context.into(),
             priority: priority.into(),
+            early: false,
         };
         let page = post.post_type == "page";
         let mut boxes = Vec::new();

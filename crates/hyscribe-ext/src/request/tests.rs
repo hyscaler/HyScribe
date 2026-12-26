@@ -692,6 +692,7 @@ fn live_meta_boxes_and_help_tabs_keep_their_limits() -> Result<(), Fault> {
             screen: "post".into(),
             context: "normal".into(),
             priority: "default".into(),
+            early: false,
         })
     };
     let events = (0..=MAX_META_BOXES).map(event).collect();

@@ -1069,6 +1069,7 @@ async fn tried(
         .database(&fixture.name)
         .username(&fixture.user)
         .password(fixture.password.expose());
+    let _alone = hyscribe_testkit::writes::turn().await;
     let mut conn = <Connection as sqlx::Connection>::connect_with(&options)
         .await
         .unwrap();
@@ -1346,7 +1347,6 @@ async fn quick_edit_edges() {
         "tax_input[post_format]=aside&tax_input[link_category]=x",
         "tax_input[category]=1",
         "tax_input[post_tag][]=a",
-        "post_format=aside",
         "post_title[]=x",
         "aa=x",
         "aa[]=1",
@@ -1373,7 +1373,7 @@ async fn quick_edit_edges() {
     );
     let (_, statuses) = quick_edit(1, &[], &draft).await;
     assert_eq!(statuses[1], "draft sample-page-2 ");
-    // Revisions from before 3.6, and a post format the post has.
+    // Revisions from before 3.6, and a post format taken off.
     let revision = [
         post_row(951, (1, "inherit", "revision"), ("A revision", ""), 1),
         "UPDATE wp_posts SET post_name = '1-autosave-v1' WHERE ID = 951".into(),
@@ -1395,7 +1395,7 @@ async fn quick_edit_edges() {
         "INSERT INTO wp_term_relationships (object_id, term_taxonomy_id) VALUES (1, 960)".into(),
     ];
     let (answer, _) = quick_edit(1, &formatted, &post("")).await;
-    assert!(unported(&answer));
+    assert_eq!(answer, Ok(Answer::Page(String::new())));
     // A post left with no title, content or excerpt keeps its title.
     let blank = [post_row(950, (1, "publish", "post"), ("Titled", ""), 0)];
     let body = quick(950, "screen=edit-post&post_type=post&post_title=");
@@ -1493,7 +1493,6 @@ async fn bulk_edit_edges() {
     for more in [
         "post[]=1&tax_input[category]=1",
         "post[]=1&tax_input[nav_menu]=x",
-        "post[]=1&post_format=aside",
         "post[]=1&aa=x&edit_date=1",
     ] {
         let (answer, _) = bulk_edit(1, &[], more).await;

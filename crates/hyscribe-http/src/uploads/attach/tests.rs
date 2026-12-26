@@ -530,6 +530,7 @@ async fn uploads_are_filed_by_their_post_s_date() {
 /// that refuses to begin, on the fixture inside a transaction rolled back.
 #[tokio::test(flavor = "multi_thread")]
 async fn actions_stop_whole() {
+    let _alone = hyscribe_testkit::writes::turn().await;
     use sqlx::Connection as _;
     let site = crate::tests::oracle_site().await;
     let dir = tempfile::tempdir().unwrap();
@@ -760,6 +761,7 @@ impl crate::uploads::UploadHooks for Covers {
 /// arguments `attachment_thumbnail_args` gives are the cover's.
 #[tokio::test(flavor = "multi_thread")]
 async fn covers_follow_their_hooks() {
+    let _alone = hyscribe_testkit::writes::turn().await;
     use sqlx::Connection as _;
     let site = crate::tests::oracle_site().await;
     let writer = hyscribe_db::Writer::open(&fixture_database(), Mode::Primary)
@@ -817,6 +819,7 @@ async fn covers_follow_their_hooks() {
 /// cover's insert, its metadata and the audio's.
 #[tokio::test(flavor = "multi_thread")]
 async fn cover_actions_stop_whole() {
+    let _alone = hyscribe_testkit::writes::turn().await;
     use sqlx::Connection as _;
     let site = crate::tests::oracle_site().await;
     let writer = hyscribe_db::Writer::open(&fixture_database(), Mode::Primary)
@@ -856,6 +859,7 @@ async fn cover_actions_stop_whole() {
 /// metadata did; a failed insert is an error.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_attachment_is_answered_where_its_metadata_fails() {
+    let _alone = hyscribe_testkit::writes::turn().await;
     use sqlx::Connection as _;
     let site = crate::tests::oracle_site().await;
     let writer = hyscribe_db::Writer::open(&fixture_database(), Mode::Primary)
@@ -998,6 +1002,7 @@ fn audio_text_names_what_the_tags_give() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_whose_sizes_cannot_be_written_stops_with_that_reason() {
+    let _alone = hyscribe_testkit::writes::turn().await;
     use sqlx::Connection as _;
     use std::os::unix::fs::PermissionsExt as _;
     let site = crate::tests::oracle_site().await;

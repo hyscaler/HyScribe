@@ -5,6 +5,7 @@
 //! `wp_save_post_revision()` makes, and the checks on the post's parent.
 
 use hyscribe_db::{PostFields, Write};
+use hyscribe_model::hooks::revisions_to_keep;
 use hyscribe_phpser::Value;
 
 use crate::options::{Autoload, Meta, add_metadata, delete_metadata, get_metadata, update_option};
@@ -297,6 +298,17 @@ pub(super) async fn save_revision(
     if unsupported || post.status == "auto-draft" {
         return Ok(());
     }
+    let own = format!("wp_{}_revisions_to_keep", post.post_type);
+    let object = fired::post_for(write, id, &["wp_revisions_to_keep", &own]).await?;
+    let keep = revisions_to_keep(&post.post_type, true, |hook, kept| {
+        match actions::fired(hook) {
+            true => actions::apply_filters(write, hook, kept, vec![object.clone()]),
+            false => kept,
+        }
+    });
+    if keep == 0 {
+        return Ok(());
+    }
     let footnotes = get_metadata(write, Meta::Post, id, "footnotes").await?;
     let marker = format!("{id}-revision").into_bytes();
     for revision in write.revision_ids(id).await? {
@@ -332,7 +344,19 @@ pub(super) async fn save_revision(
     };
     let (revision, ..) = super::insert(write, ctx, args, None).await?;
     // wp_save_revisioned_meta_fields().
-    copy_footnotes(write, ctx, footnotes, revision).await
+    copy_footnotes(write, ctx, footnotes, revision).await?;
+    let Ok(keep) = usize::try_from(keep) else {
+        return Ok(());
+    };
+    // The oldest go, but an autosave, which is counted.
+    let revisions = write.revision_ids(id).await?;
+    for &revision in revisions.iter().skip(keep).rev() {
+        let old = super::existing(write, revision).await?;
+        if !old.name.windows(8).any(|w| w == b"autosave") {
+            super::trash::delete_one(write, ctx, (revision, Kind::Revision), &[]).await?;
+        }
+    }
+    Ok(())
 }
 
 /// `_wp_copy_post_meta()` of a post's or a revision's `footnotes` to `post`,

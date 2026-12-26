@@ -7,6 +7,7 @@ use std::borrow::Cow;
 
 use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
+use hyscribe_model::hooks::{apply_filters, apply_filters_truthy};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::template_types::PART_AREAS;
 use hyscribe_render::theme::Theme;
@@ -80,7 +81,8 @@ fn user_can_richedit(rich_editing: Option<Vec<u8>>, browser: &Browser) -> bool {
 
 /// `user_can_richedit()` for the user of `site`.
 pub fn rich_editing(site: &dyn PostsSite, browser: &Browser) -> bool {
-    user_can_richedit(site.user_option("rich_editing"), browser)
+    let rich = user_can_richedit(site.user_option("rich_editing"), browser);
+    apply_filters_truthy("user_can_richedit", rich, &[])
 }
 
 /// The settings `edit-form-blocks.php` gives `get_block_editor_settings()`.
@@ -93,7 +95,12 @@ pub fn custom_settings(site: &dyn PostsSite, editing: &Editing) -> Settings {
         let named = templates
             .iter()
             .map(|(slug, title)| (slug.as_str(), text(title)));
-        let all = [("", text("Default template"))].into_iter().chain(named);
+        // PHP hands the script the title as it is, which escapes it.
+        let title = Value::String(b"Default template".to_vec());
+        let context = Value::String(b"rest-api".to_vec());
+        let title = apply_filters("default_page_template_title", title, &[&context]);
+        let default_title = String::from_utf8_lossy(&title.to_php_string()).into_owned();
+        let all = [("", text(&default_title))].into_iter().chain(named);
         object(all.collect())
     };
     let id = post.id;

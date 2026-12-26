@@ -385,6 +385,8 @@ pub struct MetaBox {
     pub context: String,
     /// `$priority`: `high`, `core`, `default` or `low`.
     pub priority: String,
+    /// Whether `dbx_post_advanced` added it, amid core's own boxes.
+    pub early: bool,
 }
 
 /// What an extension did to the meta boxes of an editor: `add_meta_box()` or

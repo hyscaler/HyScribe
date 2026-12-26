@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-26: The hooks of the classic editor and of TinyMCE
+
+- The classic editor of an extension's post type runs the hooks of its boxes, dropdowns, redirect, preview, link dialog and tag search, and shows the post formats box, the shortlink button and the box a taxonomy's own callback prints. A custom field may be saved with an array as its value
+- `wp_revisions_to_keep` and `wp_{$post_type}_revisions_to_keep` turn revisions off or keep the latest few, in saves, on the screens and in the REST API
+- The filters of `wp_editor()`, TinyMCE and Quicktags run. A setting an extension gives them is read as data before it reaches the page's script: functions, and settings that load or let in a script, are not taken. A TinyMCE plugin comes from an extension's own files alone
+- `redirect_post_location`, `preview_post_link`, `page_attributes_dropdown_pages_args`, `wp_link_query_args` and the revisions filters are sensitive hooks, approved apart: a redirect stays on the site, and no answer lists a post the person could not already see there
+- A restored revision of an extension's post type runs `wp_insert_post_data`, with a test of it
+- Recorded from PHP: 110 more cases of `reference/classic-editor/golden.sh`
 ## 2026-12-27: An extension ends with its page, and approvals with what was shown
 
 - An extension stops with the page it runs for: once the page's time is up it reads and writes nothing more, and its open transaction rolls back. No fault is counted

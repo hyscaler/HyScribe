@@ -10,6 +10,7 @@ fn make(id: &str, context: &str, priority: &str) -> MetaBox {
         screen: "post".into(),
         context: context.into(),
         priority: priority.into(),
+        early: false,
     }
 }
 

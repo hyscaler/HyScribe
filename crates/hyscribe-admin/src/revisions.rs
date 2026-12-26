@@ -4,6 +4,7 @@
 //! compared, with `wp_prepare_revisions_for_js()`'s data for its script.
 
 use hyscribe_kses::{esc_html, esc_url};
+use hyscribe_model::hooks::revisions_enabled;
 use hyscribe_model::{Post, PostQuery, StatusFilter};
 use hyscribe_phpser::{Key, Value, absint, is_empty_string, json_encode_localized, parse_str};
 use hyscribe_render::date::{self, Zone, human_time_diff, stored_unix};
@@ -15,7 +16,7 @@ use hyscribe_render::user_avatar;
 use crate::admin_bar::BarSite;
 use crate::menu::Screen;
 use crate::page::{HelpTab, Page, Request, admin_page};
-use crate::posts::{Answer, PostsSite, draft_or_post_title, edit_link, lock_holder};
+use crate::posts::{Answer, PostsSite, draft_or_post_title, edit_link, hook_post, lock_holder};
 
 const TEMPLATES: &str = include_str!("revisions.html");
 
@@ -102,7 +103,9 @@ pub fn revision(site: &dyn PostsSite, query: &str, request: &Request) -> Option<
     if own.is_none() && !["post", "page"].contains(&post.post_type.as_str()) {
         return None;
     }
-    if own.is_some_and(|own| !own.supports("revisions")) && !is_autosave(&revision) {
+    let supported = own.is_none_or(|own| own.supports("revisions"));
+    let enabled = revisions_enabled(&post.post_type, supported, || hook_post(&post));
+    if !enabled && !is_autosave(&revision) {
         let list = format!("edit?post_type={}", post.post_type);
         return Some(Answer::Redirect(list));
     }

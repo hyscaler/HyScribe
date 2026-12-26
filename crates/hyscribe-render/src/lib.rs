@@ -97,6 +97,7 @@ mod widgets;
 pub mod xml;
 
 pub use categories::{Walk, walk};
+pub use pages::dropdown_pages;
 pub use query_loop::{order_by, order_by_named, search_count, search_terms, sticky_posts};
 pub use rss::feed_link;
 pub use widgets::{

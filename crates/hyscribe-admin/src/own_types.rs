@@ -158,12 +158,14 @@ impl Labels {
 }
 
 /// The meta box of a taxonomy in the classic editor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TermsBox {
     /// `post_categories_meta_box()`: checkboxes.
     Categories,
     /// `post_tags_meta_box()`: names with commas between.
     Tags,
+    /// The extension's own: the action its callback is on.
+    Own(String),
 }
 
 /// A taxonomy of an extension's post type, as its list and Quick Edit show it.
@@ -286,7 +288,7 @@ impl OwnTaxonomy {
                 None => Some(default_box(hierarchical)),
                 Some(name) if name == b"post_categories_meta_box" => Some(TermsBox::Categories),
                 Some(name) if name == b"post_tags_meta_box" => Some(TermsBox::Tags),
-                Some(_) => None,
+                Some(name) => (!name.is_empty()).then(|| TermsBox::Own(text(&name))),
             },
             labels: TaxLabels::registered(hierarchical, args),
         }

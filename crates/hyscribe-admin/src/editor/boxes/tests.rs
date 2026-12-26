@@ -11,6 +11,7 @@ fn ext(id: &str, context: &str, priority: &str) -> ExtBox {
         title: id.into(),
         context: context.into(),
         priority: priority.into(),
+        early: false,
     }
 }
 

@@ -1891,6 +1891,8 @@ fn plugin_grants() {
         "{}",
         unread.out
     );
+    let all = "refused.\nApproving hooks approves every hook and shortcode of this version, those refused or left undecided before among them.\n";
+    assert!(unread.out.contains(all), "{}", unread.out);
     // Decided for the manifest listed alone: another came in since.
     let plugins = home.path().join("plugins");
     let folder = (plugins.as_path(), Kind::Plugin);

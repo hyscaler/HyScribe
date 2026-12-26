@@ -271,6 +271,24 @@ async fn the_screen_decides_and_activates() {
         page.contains("every permission counts as refused."),
         "{page}"
     );
+    assert!(page.contains("Approving its hooks approves every hook"));
+    // A form shown before the record was lost saves nothing over it; the
+    // one that says so decides anew.
+    let form = body(&site, &cookies, (&approve, &sha, PASSWORD)).await;
+    let page = page_of(send(&site, "POST", SCREEN, &cookies, Some((FORM, &form))).await).await;
+    assert!(
+        page.contains(&format!("Nothing was changed: {LOST}.")),
+        "{page}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "not decisions\n");
+    let form = format!("{form}&unread=1");
+    let response = send(&site, "POST", SCREEN, &cookies, Some((FORM, &form))).await;
+    assert_eq!(response.status(), 302);
+    assert_eq!(
+        decisions::states(&found(&plugins)).0["hooks"],
+        State::Approved
+    );
+    std::fs::write(&file, "not decisions\n").unwrap();
     // A permission it requires and lacks says why it does not run.
     let manifest = plugins
         .path()

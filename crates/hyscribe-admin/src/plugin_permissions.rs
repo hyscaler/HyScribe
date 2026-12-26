@@ -92,6 +92,9 @@ pub struct Permissions {
     /// Whether it lets the owner name hosts it sends requests to, which the
     /// form then takes (`[http] dynamic`).
     pub names_hosts: bool,
+    /// Whether the record of earlier decisions does not read, so a save
+    /// decides everything anew.
+    pub unread: bool,
 }
 
 /// What the screen says above the form.
@@ -185,6 +188,15 @@ pub fn plugin_permissions(
             "",
         ));
     }
+    if plugin.unread && plugin.items.iter().any(|item| item.item == "hooks") {
+        content.push_str(&wp_admin_notice(
+            "<p>The record of earlier decisions does not read, so each permission is decided anew. Approving its hooks approves every hook and shortcode of this version, those refused or left undecided before among them.</p>",
+            "",
+            "notice-warning inline",
+            false,
+            "",
+        ));
+    }
     content.push_str(&format!(
         "<p>{name} {} asks for the permissions below. Check the ones you allow.</p>\n",
         esc_html(plugin.version.as_bytes())
@@ -265,8 +277,13 @@ fn form(site: &dyn PostsSite, request: &Request, plugin: &Permissions) -> String
     } else {
         "Save Changes"
     };
+    let unread = if plugin.unread {
+        "<input type=\"hidden\" name=\"unread\" value=\"1\" />\n"
+    } else {
+        ""
+    };
     format!(
-        "<form method=\"post\" action=\"{}\">\n{}<input type=\"hidden\" name=\"package\" value=\"{}\" />\n<table class=\"form-table\" role=\"presentation\">\n{rows}<tr>\n<th scope=\"row\"><label for=\"pass\">Your password</label></th>\n<td><input type=\"password\" name=\"pwd\" id=\"pass\" class=\"regular-text\" autocomplete=\"current-password\" spellcheck=\"false\" aria-describedby=\"pass-description\" />\n<p class=\"description\" id=\"pass-description\">Needed when you approve a permission.</p></td>\n</tr>\n</table>\n<p class=\"submit\"><input type=\"submit\" name=\"submit\" id=\"submit\" class=\"button button-primary\" value=\"{button}\" /></p></form>\n",
+        "<form method=\"post\" action=\"{}\">\n{}<input type=\"hidden\" name=\"package\" value=\"{}\" />\n{unread}<table class=\"form-table\" role=\"presentation\">\n{rows}<tr>\n<th scope=\"row\"><label for=\"pass\">Your password</label></th>\n<td><input type=\"password\" name=\"pwd\" id=\"pass\" class=\"regular-text\" autocomplete=\"current-password\" spellcheck=\"false\" aria-describedby=\"pass-description\" />\n<p class=\"description\" id=\"pass-description\">Needed when you approve a permission.</p></td>\n</tr>\n</table>\n<p class=\"submit\"><input type=\"submit\" name=\"submit\" id=\"submit\" class=\"button button-primary\" value=\"{button}\" /></p></form>\n",
         text(&esc_url(action.as_bytes())),
         wp_nonce_field(site, &nonce_action(&plugin.whose), "_wpnonce", request.uri),
         esc_attr(plugin.sha256.as_bytes()),

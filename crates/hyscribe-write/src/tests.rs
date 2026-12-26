@@ -184,3 +184,28 @@ async fn a_read_session_over_missing_tables_fails() {
         .unwrap_err();
     assert!(err.to_string().contains("missing_"), "{err}");
 }
+
+/// An extension's query reads the default install's post and page within its
+/// time, in a request that writes too, and fails past it.
+#[tokio::test]
+async fn a_read_session_queries_posts_by_a_deadline() {
+    async fn check(mut read: crate::Read<'_, '_>) {
+        let query = PostQuery {
+            post_types: vec!["post".into(), "page".into()],
+            limit: 10,
+            ..PostQuery::default()
+        };
+        let now = std::time::Instant::now();
+        let later = now + std::time::Duration::from_secs(60);
+        let posts = read.posts_by(&query, later).await.unwrap();
+        let mut ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2]);
+        assert_eq!(read.count_posts_by(&query, later).await.unwrap(), 2);
+        assert!(read.posts_by(&query, now).await.is_err());
+        assert!(read.count_posts_by(&query, now).await.is_err());
+    }
+    let db = Db::connect(&fixture_database()).await.unwrap();
+    check(crate::Read::Shadow(&db)).await;
+    rolled_back(async |write| check(crate::Read::Action(write)).await).await;
+}

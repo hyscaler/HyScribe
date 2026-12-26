@@ -42,7 +42,7 @@ pub(crate) struct Reads<'a> {
     terms: ByPost<Vec<Term>>,
     term: ByPost<Option<Term>>,
     meta: ByPost<Option<Vec<u8>>>,
-    date_counts: RefCell<HashMap<Period, Vec<DateCount>>>,
+    date_counts: RefCell<HashMap<(String, Period), Vec<DateCount>>>,
     /// The extensions' registered block templates, built once and shared.
     registered_templates: RefCell<Option<Arc<Vec<RegisteredTemplate>>>>,
     /// The meta and terms of posts a list read, as `update_post_caches()`
@@ -669,9 +669,9 @@ impl RenderSite for Reads<'_> {
         self.memo(&self.users, id, || self.wait(self.site.db.user(id)))
     }
 
-    fn date_counts(&self, period: Period) -> Vec<DateCount> {
-        self.memo(&self.date_counts, period, || {
-            self.wait(self.site.db.date_counts(period))
+    fn date_counts(&self, post_type: &str, period: Period) -> Vec<DateCount> {
+        self.memo(&self.date_counts, (post_type.to_owned(), period), || {
+            self.wait(self.site.db.date_counts(post_type, period))
         })
     }
 

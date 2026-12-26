@@ -8,7 +8,7 @@ use std::any::Any;
 use hyscribe_kses::{esc_attr, esc_url, strip_tags};
 use hyscribe_model::hooks::{apply_filters_among, has_filter};
 use hyscribe_model::{DateCount, OrderBy, Period, PostQuery};
-use hyscribe_phpser::{Key, Value, is_empty_string};
+use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string};
 
 use crate::blocks::Block;
 use crate::core_blocks::prepared;
@@ -126,6 +126,7 @@ impl Renderer<'_> {
                 .into_bytes()
         };
         let args = ArchiveArgs {
+            post_type: "post".into(),
             kind: kind.to_vec(),
             format,
             format_name: format.name(b"").to_vec(),
@@ -144,7 +145,7 @@ impl Renderer<'_> {
         self.archive_links_with(&args).unwrap_or_default()
     }
 
-    /// `wp_get_archives( $args )` of posts, `echo` aside; `None` where what is
+    /// `wp_get_archives( $args )`, `echo` aside; `None` where what is
     /// before and after each link takes more than may be printed.
     pub(crate) fn archive_links_with(&self, args: &ArchiveArgs) -> Option<Vec<u8>> {
         let site = self.context.site;
@@ -167,7 +168,7 @@ impl Renderer<'_> {
         let home = site.home_url();
         let mut last_week = None;
         let mut out = Vec::new();
-        let mut counts = site.date_counts(period);
+        let mut counts = site.date_counts(&args.post_type, period);
         if args.ascending {
             counts.reverse();
         }
@@ -231,6 +232,11 @@ impl Renderer<'_> {
                 args.after.clone()
             };
             let selected = archive && selected;
+            // The link says which type, so that the archive lists it.
+            let link = match args.post_type.as_str() {
+                "post" => link,
+                kind => add_query_arg(&[(&b"post_type"[..], Some(kind.as_bytes()))], &link),
+            };
             out.extend(archives_link(
                 &link,
                 text.as_bytes(),
@@ -242,10 +248,12 @@ impl Renderer<'_> {
     }
 }
 
-/// `wp_get_archives()`'s arguments of posts, as `wp_parse_args()` leaves
+/// `wp_get_archives()`'s arguments, as `wp_parse_args()` leaves
 /// them: `limit` as the rows it keeps, and the `year`, `monthnum`, `day`
 /// and `w` that decide which link is the current one, as strings.
 pub(crate) struct ArchiveArgs {
+    /// A type a visitor may view.
+    pub(crate) post_type: String,
     pub(crate) kind: Vec<u8>,
     pub(crate) format: Format,
     /// `format` as it was given, which a filter is handed.
@@ -300,7 +308,7 @@ fn post_links(
         vec![(OrderBy::Date, false), (OrderBy::Id, false)]
     };
     let query = PostQuery {
-        post_types: vec!["post".into()],
+        post_types: vec![args.post_type.clone()],
         order,
         limit: args
             .limit

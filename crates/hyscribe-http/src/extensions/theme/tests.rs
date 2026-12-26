@@ -2538,6 +2538,21 @@ async fn tags_with_their_arguments_answer_as_php() {
     replays((golden, cases), content, options).await;
 }
 
+/// The page lists, the archives of a post type and the avatars answer by
+/// their arguments as PHP does (`reference/theme-tags/golden.sh lists`).
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_and_avatars_follow_their_arguments_as_php_s() {
+    let golden = include_str!("../../../tests/golden/theme-tags-lists.tsv");
+    let cases = include_str!("../../../../../reference/theme-tags/lists.list");
+    let content = concat!(
+        include_str!("../../../../../reference/pages/authors.sql"),
+        include_str!("../../../../../reference/theme-tags/pages.sql")
+    );
+    // Recorded under a bare theme, whose supports these calls do not read.
+    let options = "template=hello-elementor&stylesheet=hello-elementor";
+    replays((golden, cases), content, options).await;
+}
+
 /// `the_author_meta()` and `get_the_author_meta()` answer a theme as PHP
 /// answered it (`reference/theme-tags/golden.sh author`), through the
 /// filters of the field.
@@ -4065,32 +4080,12 @@ async fn archive_and_category_tags_refuse_and_filter() {
         assert_eq!(link.2[2], text("html"));
         assert_eq!(link.2[5], Value::Bool(false));
         assert!(names.contains(&"get_categories_taxonomy"));
-        // An avatar by address, a default, another argument, a class list
-        // and attributes the avatar sets itself are not served.
+        // A comment or a user, and arguments in a string, are not taken.
         let at_user = |args: Vec<Value>| get("get_avatar", args);
-        assert_eq!(at_user(vec![text("a@b.c")]), unserved);
-        assert_eq!(at_user(vec![text("")]), unserved);
-        assert_eq!(at_user(vec![Value::Bool(true)]), unserved);
-        assert_eq!(
-            at_user(vec![Value::Int(1), Value::Null, text("blank")]),
-            unserved
-        );
-        assert_eq!(
-            at_user(vec![
-                Value::Int(1),
-                Value::Int(9),
-                text(""),
-                text(""),
-                Value::Int(1)
-            ]),
-            unserved
-        );
-        for bad in [
-            array(&[("rating", text("g"))]),
-            array(&[("extra_attr", text("LOADING='lazy'"))]),
-            array(&[("class", array(&[("0", text("a"))]))]),
-        ] {
-            let args = vec![Value::Int(1), Value::Null, text(""), text(""), bad];
+        let none = || text("");
+        assert_eq!(at_user(vec![array(&[("ID", Value::Int(1))])]), unserved);
+        for bad in [Value::Int(1), text("class=x")] {
+            let args = vec![Value::Int(1), Value::Int(9), none(), none(), bad];
             assert_eq!(at_user(args), unserved);
         }
         let plain = array(&[("size", Value::Int(1)), ("class", text("a"))]);
@@ -6302,8 +6297,8 @@ async fn is_author_naming_an_author_is_refused() {
     );
 }
 
-/// The page list tags take an array or a query string and refuse what picks
-/// other pages; with `echo` off the printed tag has nothing to print.
+/// The page list tags take an array or a query string and refuse a page's
+/// meta; with `echo` off the printed tag has nothing to print.
 #[tokio::test(flavor = "multi_thread")]
 async fn page_list_tags_refuse_what_is_not_ported() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -6318,7 +6313,10 @@ async fn page_list_tags_refuse_what_is_not_ported() {
         (true, true),
         vec![
             raw("wp_list_pages", vec![Value::Int(3)]),
-            raw("wp_list_pages", vec![array(&[("child_of", Value::Int(3))])]),
+            raw(
+                "wp_list_pages",
+                vec![array(&[("meta_key", text("_secret"))])],
+            ),
             raw("wp_list_pages", vec![quiet.clone()]),
             raw("wp_page_menu", vec![Value::Bool(true)]),
             raw("wp_page_menu", vec![array(&[("walker", text("x"))])]),

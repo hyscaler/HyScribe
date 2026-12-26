@@ -16,6 +16,7 @@ use hyscribe_model::hooks::{apply_filters_among_with, apply_filters_taking_any, 
 use hyscribe_phpser::{Key, Value, absint, is_empty_string};
 
 use super::avatar::{email_hash, gravatar_url};
+use crate::media::{Filter, Given, Loading};
 
 type Args = Vec<(Key, Value)>;
 
@@ -52,8 +53,8 @@ pub(super) struct Spec<'a> {
     pub option: &'a dyn Fn(&str) -> Option<Vec<u8>>,
     /// `$id_or_email` as an extension is told it.
     pub who: Value,
-    /// The address, which stays in the host.
-    pub email: &'a [u8],
+    /// The hash of the address, which itself stays in the host.
+    pub hash: &'a str,
     /// The name the initials come from.
     pub name: &'a [u8],
     /// `false` for a comment type that has no avatars.
@@ -204,10 +205,13 @@ fn data(spec: &Spec<'_>, given: Args) -> Args {
         put(&mut args, "url", Value::Bool(false));
         return filter_args("get_avatar_data", args, &spec.who);
     }
-    let hash = email_hash(spec.email);
-    put(&mut args, "found_avatar", Value::Bool(!hash.is_empty()));
+    put(
+        &mut args,
+        "found_avatar",
+        Value::Bool(!is_empty_string(spec.hash.as_bytes())),
+    );
     let url = gravatar_url(
-        &hash,
+        spec.hash,
         spec.name,
         field(&args, "size").to_int(),
         &field(&args, "default").to_php_string(),
@@ -274,7 +278,57 @@ fn shown(html: Value, who: &Value, args: &Args) -> Vec<u8> {
 
 /// `get_avatar()`: empty where it returns `false`.
 pub(super) fn get_avatar(spec: &Spec<'_>) -> Vec<u8> {
-    let args = arguments(spec);
+    avatar_with(spec, arguments(spec))
+}
+
+/// `get_avatar( ..., $args )` with the arguments `given` over those of
+/// `spec`, whose size, default and alternative text are parameters of its
+/// own, and what `loading` makes of an image of that size.
+pub(super) fn get_avatar_given(
+    spec: &Spec<'_>,
+    given: Args,
+    default: Value,
+    loading: &Loading,
+) -> Vec<u8> {
+    let own = |(name, _): &(Key, Value)| !["size", "default", "alt"].map(key).contains(name);
+    let defaults = arguments(spec);
+    let mut args = parse_args(given.into_iter().filter(own).collect(), defaults);
+    put(&mut args, "default", default);
+    for side in ["height", "width"] {
+        if field(&args, side).is_empty() {
+            put(&mut args, side, Value::Int(spec.size));
+        }
+    }
+    let set = |name: &str| match field(&args, name) {
+        Value::Null => None,
+        value => Some(value.to_php_string()),
+    };
+    let (lazy, priority) = (set("loading"), set("fetchpriority"));
+    let made = loading.optimization(
+        true,
+        &Given {
+            width: Some(field(&args, "width").to_int()),
+            height: Some(field(&args, "height").to_int()),
+            loading: lazy.as_deref(),
+            fetchpriority: priority.as_deref(),
+        },
+        Filter::None,
+    );
+    let decoding = made.decoding.filter(|_| set("decoding").is_none());
+    for (name, value) in [
+        ("loading", made.loading),
+        ("fetchpriority", made.fetchpriority),
+        ("decoding", decoding),
+    ] {
+        if let Some(value) = value {
+            put(&mut args, name, text(value));
+        }
+    }
+    avatar_with(spec, args)
+}
+
+/// [`get_avatar`] with its arguments as they are after their defaults.
+fn avatar_with(spec: &Spec<'_>, args: Args) -> Vec<u8> {
     let given = || vec![spec.who.clone(), Value::Array(args.clone())];
     let pre = apply_filters_taking_any("pre_get_avatar", Value::Null, given);
     if !matches!(pre, Value::Null) {

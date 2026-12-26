@@ -3946,8 +3946,9 @@ fn avatar_ids_and_title_displays_are_taken_as_php_does() {
     let avatar = |args: &[Value]| get(&site, &request, "get_avatar", args);
     assert!(avatar(&[Value::Int(5)]).is_ok());
     assert_eq!(avatar(&[text("5")]), avatar(&[Value::Int(5)]));
-    assert_eq!(avatar(&[text("")]), Err(Unserved));
-    assert_eq!(avatar(&[text("5x")]), Err(Unserved));
+    assert_ne!(avatar(&[text("5x")]), avatar(&[text("")]));
+    assert!(avatar(&[text("")]).is_ok());
+    assert_eq!(avatar(&[Value::Array(Vec::new())]), Err(Unserved));
     let five = [
         Value::Int(5),
         Value::Int(96),

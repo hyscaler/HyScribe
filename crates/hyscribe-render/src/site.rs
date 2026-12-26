@@ -268,9 +268,9 @@ pub trait Site {
         false
     }
 
-    /// `wp_get_archives()`'s periods of published posts, newest first.
-    /// Sites without post data have none.
-    fn date_counts(&self, _period: Period) -> Vec<DateCount> {
+    /// `wp_get_archives()`'s periods of the published posts of `_post_type`,
+    /// newest first. Sites without post data have none.
+    fn date_counts(&self, _post_type: &str, _period: Period) -> Vec<DateCount> {
         vec![]
     }
 

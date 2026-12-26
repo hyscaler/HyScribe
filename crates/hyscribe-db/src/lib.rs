@@ -2220,8 +2220,13 @@ impl Db {
         integer(&row, "found").map_err(db_error)
     }
 
-    /// `wp_get_archives()`'s periods of published posts, newest first.
-    pub async fn date_counts(&self, period: Period) -> Result<Vec<DateCount>, DbError> {
+    /// `wp_get_archives()`'s periods of the published posts of `post_type`,
+    /// newest first.
+    pub async fn date_counts(
+        &self,
+        post_type: &str,
+        period: Period,
+    ) -> Result<Vec<DateCount>, DbError> {
         let mut sql = Sql::new("SELECT ");
         let number = |sql: &mut Sql, part, date| {
             Engine::integer(sql, |sql| Engine::date_part(sql, part, date));
@@ -2252,8 +2257,9 @@ impl Db {
         }
         sql.push(
             ", COUNT(ID) AS posts FROM {prefix}posts \
-             WHERE post_type = 'post' AND post_status = 'publish' GROUP BY ",
+             WHERE post_type = ? AND post_status = 'publish' GROUP BY ",
         );
+        let mut sql = sql.and(post_type);
         sql.push(match period {
             Period::Year => "y ORDER BY y DESC",
             Period::Month => "y, m ORDER BY y DESC, m DESC",

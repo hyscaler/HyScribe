@@ -915,3 +915,122 @@ async fn a_recurrence_an_extension_adds_is_scheduled_and_run() {
     .await;
     assert_eq!(recurring.0.0.into_inner().unwrap().len(), 1);
 }
+
+/// Extensions that registered types, counting how often a job asked.
+struct Registering {
+    args: Vec<(String, Value)>,
+    asked: std::sync::Mutex<usize>,
+}
+
+impl Extensions for Registering {
+    fn schedules(&self) -> Vec<Schedule> {
+        Vec::new()
+    }
+
+    fn answers(&self, _: &str) -> bool {
+        false
+    }
+
+    fn fire<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+        _: &'a str,
+        _: Vec<Value>,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn registrations<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+    ) -> Pin<Box<dyn Future<Output = Registrations> + 'a>> {
+        *self.asked.lock().unwrap() += 1;
+        let own = PostType::registered("ext_filed", &filed());
+        let page = PostType::registered("ext_other", &Value::Array(Vec::new()));
+        let types = vec![("ext_other".into(), page), ("ext_filed".into(), own)];
+        let args = self.args.clone();
+        Box::pin(async { Registrations { args, types } })
+    }
+
+    fn settle(&self, _: bool) -> Pin<Box<dyn Future<Output = ()> + '_>> {
+        Box::pin(async {})
+    }
+}
+
+/// The arguments of a type on core's categories.
+fn filed() -> Value {
+    let category = Value::Array(vec![(Key::Int(0), text("category"))]);
+    Value::Array(vec![(Key::String(b"taxonomies".to_vec()), category)])
+}
+
+/// A job that writes posts asks the extensions for their types: a scheduled
+/// post of one is published, filed under the default category and counted
+/// there. With no arguments given the thread's own types stay known.
+#[tokio::test]
+async fn a_job_that_writes_posts_knows_the_extensions_types() {
+    let known = || vec![("ext_filed".to_string(), filed())];
+    let published = async |given: Vec<(String, Value)>| {
+        let registering = Registering {
+            args: given,
+            asked: std::sync::Mutex::default(),
+        };
+        let mut count = None;
+        rolled_back(async |w| {
+            let (before, after) = (admin(), cron());
+            let before = Context {
+                now: before.now - 10 * 86_400,
+                ..before
+            };
+            let own = PostType::registered("ext_filed", &filed()).unwrap();
+            let post = crate::posts::PostArgs {
+                post_type: "ext_filed".into(),
+                status: "future".into(),
+                title: b"Filed".to_vec(),
+                date: hyscribe_render::date::format_unix(
+                    "Y-m-d H:i:s",
+                    before.now + 86_400,
+                    hyscribe_render::date::Zone::Utc,
+                ),
+                ..Default::default()
+            };
+            let post = crate::posts::wp_insert_post_data(w, &before, post, &own).await;
+            let post = crate::posts::wp_insert_registered_post(w, &before, post.unwrap(), &[]);
+            let (id, _) = post.await.unwrap();
+            assert_eq!(w.post(id).await.unwrap().unwrap().status, "future");
+            let uploads = no_uploads();
+            let on = (&after, uploads.as_path().into());
+            let due = |job, args| Event {
+                at: before.now + 86_400,
+                hook: Hook::Core(job),
+                args,
+                recurrence: None,
+            };
+            let with = (Some(&registering as &dyn Extensions), None);
+            let other = due(Job::DeleteExpiredTransients, args(None));
+            run(w, on, &other, with).await.unwrap();
+            assert_eq!(*registering.asked.lock().unwrap(), 0);
+            let publish = due(Job::PublishFuturePost, args(Some(id)));
+            run(w, on, &publish, with).await.unwrap();
+            assert_eq!(*registering.asked.lock().unwrap(), 1);
+            assert_eq!(w.post(id).await.unwrap().unwrap().status, "publish");
+            let category = w.term_in("category", 1).await.unwrap();
+            count = category.map(|term| term.count);
+        })
+        .await;
+        count
+    };
+    assert_eq!(published(known()).await, Some(2));
+    assert_eq!(published(Vec::new()).await, Some(1));
+    let thread: Arc<dyn Dispatch> = Arc::new(Known(known()));
+    let kept = within(Some(thread), published(Vec::new())).await;
+    assert_eq!(kept, Some(2));
+}
+
+/// The types a job knows come with no callback on any hook.
+#[test]
+fn the_types_a_job_knows_answer_no_hook() {
+    let known = Known(vec![("ext_filed".into(), filed())]);
+    assert!(!known.attached("save_post"));
+    assert_eq!(known.filter("the_title", text("x"), &[]), text("x"));
+    assert_eq!(known.post_types(), [("ext_filed".to_string(), filed())]);
+}

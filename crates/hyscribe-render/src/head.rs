@@ -293,7 +293,7 @@ fn title_tag(title: &DocumentTitle, function: &str) -> Vec<u8> {
 /// the theme `stylesheet`, looked up as `wp_get_custom_css_post()` looks it
 /// up, with its home URL made HTTPS where `wp_replace_insecure_home_url()`
 /// does, then through the extensions' `wp_get_custom_css` filter.
-pub(crate) fn wp_get_custom_css(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
+pub fn wp_get_custom_css(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
     site.custom_css_post_lookup(stylesheet);
     let css = site.custom_css_post(stylesheet);
     let mut css = crate::content::replace_insecure_home_url(site, &css);
@@ -362,7 +362,7 @@ impl Head<'_> {
     /// `wp_enqueue_global_styles()` asks for on `wp_enqueue_scripts`.
     fn additional_css(&self) -> &[u8] {
         self.additional
-            .get_or_init(|| wp_get_custom_css(self.site, self.theme.slug))
+            .get_or_init(|| wp_get_custom_css(self.site, &self.theme.slug))
     }
 
     fn option(&self, name: &str) -> Vec<u8> {

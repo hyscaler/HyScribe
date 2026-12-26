@@ -90,6 +90,16 @@ pub const DEFAULT_TYPES: [(&str, &str, &str); 16] = [
     ),
 ];
 
+/// The slugs of `get_default_block_template_types()`, in its order.
+pub(crate) fn default_slugs() -> impl Iterator<Item = String> {
+    let formats = POST_FORMATS.iter();
+    let formats = formats.map(|(slug, _)| format!("taxonomy-post_format-post-format-{slug}"));
+    DEFAULT_TYPES
+        .iter()
+        .map(|(slug, _, _)| slug.to_string())
+        .chain(formats)
+}
+
 /// `get_default_block_template_types()`'s title and description of `slug`.
 pub fn default_type(slug: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let found = DEFAULT_TYPES

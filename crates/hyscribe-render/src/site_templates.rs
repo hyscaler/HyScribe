@@ -288,13 +288,16 @@ pub(crate) fn plugin_part(
 /// left out), and the site's saved custom templates of no theme file, among
 /// them its copies of the extensions', which a template without post types,
 /// as a saved one is, lists for every type. Each as its slug and title, by
-/// title.
+/// title. None but `listed` for a theme without block templates.
 pub fn extension_page_templates(
     theme: &Theme,
     site: &dyn Site,
     listed: Vec<(String, String)>,
     post_type: &str,
 ) -> Vec<(String, String)> {
+    if !theme.has_block_templates() {
+        return listed;
+    }
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     let has_file = |slug: &str| theme.template(&[slug.to_string()]).is_some();
     let meta = |post: &Post, key: &str| site.post_meta(post.id, key);

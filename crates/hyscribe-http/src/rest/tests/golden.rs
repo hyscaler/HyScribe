@@ -142,6 +142,12 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn theme(&self) -> &hyscribe_render::theme::Theme {
         self.rest.theme()
     }
+    fn packaged_themes(&self) -> Vec<hyscribe_rest::PackagedTheme> {
+        self.rest.packaged_themes()
+    }
+    fn nav_menus(&self) -> Vec<(String, String)> {
+        self.rest.nav_menus()
+    }
 }
 
 /// The site of the fixture `database`, as the oracle sees it, under
@@ -163,7 +169,7 @@ async fn site(database: &str, pretty: bool) -> Site {
 }
 
 /// `case` served by HyScribe's API over `site`.
-fn serve_case(site: &Site, handle: &Handle, case: &RestCase) -> hyscribe_rest::Served {
+pub(super) fn serve_case(site: &Site, handle: &Handle, case: &RestCase) -> hyscribe_rest::Served {
     let (path, query) = case.target.split_once('?').unwrap_or((&case.target, ""));
     let get = parse_str(query.as_bytes())
         .as_array()

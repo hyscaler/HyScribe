@@ -1,0 +1,10 @@
+{
+	"version": 3,
+	"title": "Dark",
+	"styles": {
+		"color": {
+			"background": "#000000",
+			"text": "#ffffff"
+		}
+	}
+}

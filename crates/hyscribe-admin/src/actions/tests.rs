@@ -1129,6 +1129,8 @@ fn the_menus_panel_s_actions_are_checked() {
     };
     let field = "customize-menus-nonce=%nonce:customize-menus%";
     let on = format!("wp_customize=on&{field}");
+    // Who may not customize gets no further than the preview without a changeset.
+    let draft = "customize_changeset_uuid=22222222-2222-4222-8222-222222222222";
     for action in [
         "load-available-menu-items-customizer",
         "search-available-menu-items-customizer",
@@ -1136,8 +1138,10 @@ fn the_menus_panel_s_actions_are_checked() {
         let post = |who, body: &str| post(who, &format!("action={action}&{body}"));
         assert_eq!(post("administrator", &on), Some(0), "{action}");
         assert_eq!(post("administrator", "wp_customize=on"), Some(403));
-        assert_eq!(post("editor", &on), Some(400));
-        assert_eq!(post("subscriber", &on), Some(400));
+        for who in ["editor", "subscriber"] {
+            assert_eq!(post(who, &on), Some(200));
+            assert_eq!(post(who, &format!("{on}&{draft}")), Some(400));
+        }
         assert_eq!(post("administrator", field), Some(400));
         let elsewhere = format!("{on}&customize_theme=twentytwentyfour");
         assert_eq!(post("administrator", &elsewhere), Some(501));
@@ -1148,7 +1152,8 @@ fn the_menus_panel_s_actions_are_checked() {
     };
     let page = "&params[post_type]=page&params[post_title]=x";
     assert_eq!(insert("administrator", page), Some(0));
-    assert_eq!(insert("editor", page), Some(400));
+    assert_eq!(insert("editor", page), Some(200));
+    assert_eq!(insert("editor", &format!("{page}&{draft}")), Some(400));
     // Who may customize but not write gets no post.
     let designer = "subscriber+edit_theme_options";
     assert_eq!(insert(designer, page), Some(403));

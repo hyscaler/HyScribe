@@ -1043,11 +1043,16 @@ fn lay(
             .chain(keys.iter().map(String::as_str))
             .collect();
         let kept = original(site, setting, (&before, &path, &base, &keys));
+        // PHP registers the widgets before it previews by their default the
+        // instances nobody posted, so those are not laid.
+        let instance = matches!(setting.widget, Some(Widget::Instance(_)));
         let previewed = match (&setting.value, setting.applies, &kept) {
             (Some(value), true, _) => Some(value.clone()),
             // As `WP_Customize_Setting::preview()` does, a setting of a
             // theme with nothing stored is previewed as its default.
-            (None, true, None) if setting.allowed && setting.core.is_none() => {
+            (None, true, None)
+                if setting.allowed && setting.core.is_none() && (setting.posted || !instance) =>
+            {
                 Some(setting.default.clone())
             }
             _ => None,
@@ -1072,6 +1077,10 @@ fn lay(
                         false => {
                             let steps: Vec<&str> = keys.iter().map(String::as_str).collect();
                             wp_array_set(held, &steps, value.clone());
+                            // `wp_convert_widget_settings()` marks what lacks it.
+                            if instance {
+                                wp_array_set(held, &["_multiwidget"], Value::Int(1));
+                            }
                         }
                     }
                 }

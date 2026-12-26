@@ -3517,6 +3517,7 @@ pub const READ_WHEN_OFF: &[&str] = &[
     "date_format",
     "db_upgraded",
     "db_version",
+    "default_comments_page",
     "gmt_offset",
     "home",
     "html_type",

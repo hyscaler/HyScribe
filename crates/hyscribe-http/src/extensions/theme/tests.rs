@@ -2611,7 +2611,7 @@ fn replayed(
     if let Some(password) = steps.strip_prefix("postpass\t") {
         let password = password.split('\t').next().unwrap();
         let hash = hyscribe_auth::postpass::hash_post_password(password.as_bytes());
-        request.postpass = Some(hash.into());
+        request.postpass = Some(hash);
     }
     let request = &request;
     let theme = Theme::default();

@@ -416,8 +416,10 @@ async fn a_box_form_is_withheld_from_the_first_hook() {
         ("post=1&meta-box-loader=1", "post_ID=984&post_type=post&"),
         ("post=1&meta-box-loader=1", "post_ID=99999&"),
         ("post=1&meta-box-loader=1", ""),
-        // No meta box form: as any other form of hs-admin.
+        // The classic editor's own form, of a type the boxes are not for.
         ("post=984", "post_ID=984&"),
+        // No meta box form: as any other form of hs-admin.
+        ("post=1", "post_ID=1&"),
     ] {
         raw_sql(
             &config,
@@ -430,5 +432,5 @@ async fn a_box_form_is_withheld_from_the_first_hook() {
         let kept = "SELECT option_value FROM wp_options WHERE option_name = 'ext_probe'";
         read.push(!rows_of(&config, kept).await.is_empty());
     }
-    assert_eq!(read, [true, false, false, false, true]);
+    assert_eq!(read, [true, false, false, false, false, true]);
 }

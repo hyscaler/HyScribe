@@ -243,6 +243,6 @@ save-get-comments-bad-nonce	administrator	ext_screens=classic	-	POST	admin-ajax.
 save-comment-reply	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=replyto-comment&_ajax_nonce-replyto-comment=%nonce:replyto-comment%&comment_post_ID=1001&comment_ID=1001&content=Thank+you.&mode=single&position=-1&checkbox=0
 save-comment-edit	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=edit-comment&_ajax_nonce-replyto-comment=%nonce:replyto-comment%&comment_ID=1001&content=A+very+fine+record.&newcomment_author=Ann&newcomment_author_email=ann%40example.test&newcomment_author_url=&status=1&mode=single&position=-1&checkbox=0
 save-comment-reply-author	author	ext_screens=classic	-	POST	admin-ajax.php	action=replyto-comment&_ajax_nonce-replyto-comment=%nonce:replyto-comment%&comment_post_ID=1001&comment_ID=1001&content=Thank+you.&mode=single&position=-1&checkbox=0
-save-links	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=wp-link-ajax&_ajax_linking_nonce=%nonce:internal-linking%&page=1
+save-links	administrator	ext_screens=classic	UPDATE wp_posts SET post_date = '2026-10-26 10:00:00' WHERE ID = 2	POST	admin-ajax.php	action=wp-link-ajax&_ajax_linking_nonce=%nonce:internal-linking%&page=1
 save-links-search	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=wp-link-ajax&_ajax_linking_nonce=%nonce:internal-linking%&page=1&search=record
 save-links-bad-nonce	administrator	ext_screens=classic	-	POST	admin-ajax.php	action=wp-link-ajax&_ajax_linking_nonce=x&page=1

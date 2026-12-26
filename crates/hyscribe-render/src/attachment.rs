@@ -406,7 +406,10 @@ fn unfiltered_link(
     let shown = status == "publish" || status == "private" && can_read(post.id) || sample;
     let parent = (post.parent != 0).then(|| site.post(post.parent)).flatten();
     let viewable = |parent: &Post| {
-        parent.id != post.id && ["post", "page", "attachment"].contains(&parent.post_type.as_str())
+        let name = parent.post_type.as_str();
+        let own = site.post_types().iter().find(|kind| kind.name == name);
+        let core = ["post", "page", "attachment"].contains(&name);
+        parent.id != post.id && (core || own.is_some_and(|kind| kind.viewable()))
     };
     if !shown || post.parent != 0 && !parent.as_ref().is_some_and(viewable) {
         return plain();

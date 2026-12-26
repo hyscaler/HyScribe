@@ -31,6 +31,57 @@ fn view(settings: bool, rules: bool) -> View {
     }
 }
 
+/// The classic editor's views write whole or not at all: the auto-draft of
+/// a type, none for one that is not registered, and the deletion of an
+/// autosave that says nothing new.
+#[tokio::test]
+async fn a_classic_view_fails_with_its_statement() {
+    let writer = writer().await;
+    let fixture = fixture_database();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&fixture.host)
+        .port(fixture.port)
+        .database(&fixture.name)
+        .username(&fixture.user)
+        .password(fixture.password.expose());
+    let mut conn = Connection::connect_with(&options).await.unwrap();
+    let mut outer = conn.begin().await.unwrap();
+    let conn = sqlx::Acquire::acquire(&mut outer).await.unwrap();
+    let ctx = context(1, SITE, SITE, Default::default());
+    let own = crate::admin::saves::tests::types::registered();
+    let ticket = own.iter().find(|own| own.name == "ext_ticket").unwrap();
+    let drafted = settled(async |budget| {
+        let mut write = writer.begin_on(conn).await;
+        if let Ok(write) = &mut write {
+            write.fail_after(budget);
+        }
+        let own = crate::extensions::write_type(ticket).map(|own| Some(own.with_core_statuses()));
+        auto_draft_written(write, &ctx, own).await
+    });
+    let id = drafted.await.unwrap().unwrap();
+    let mut write = writer.begin_on(conn).await.unwrap();
+    assert_eq!(write.post(id).await.unwrap().unwrap().status, "auto-draft");
+    drop(write);
+    let spent = View {
+        spent: Some(id),
+        ..view(false, false)
+    };
+    let deleted = settled(async |budget| {
+        let mut write = writer.begin_on(conn).await?;
+        write.fail_after(budget);
+        let (write, _) = written(Ok(write), &ctx, &spent, true).await?;
+        write.commit().await.map_err(Error::from)
+    });
+    deleted.await.unwrap();
+    let mut write = writer.begin_on(conn).await.unwrap();
+    assert!(write.post(id).await.unwrap().is_none());
+    let none = auto_draft_written(Ok(write), &ctx, Ok(None)).await;
+    assert_eq!(none.unwrap(), None);
+    let begun = writer.begin_on(conn).await;
+    let failed = Err(Error::Unported("a type"));
+    assert!(auto_draft_written(begun, &ctx, failed).await.is_err());
+}
+
 /// The Widgets screen's view fails at the statement that fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_widgets_view_fails_with_its_statement() {

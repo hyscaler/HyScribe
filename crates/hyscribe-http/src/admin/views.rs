@@ -516,6 +516,7 @@ pub(super) fn viewed(
         || view.rules
         || view.plugins.is_some()
         || view.lock.is_some()
+        || view.spent.is_some()
         || view.changeset.is_some();
     let saved = match drafted {
         // The Quick Draft form is shown to all who may write posts.

@@ -105,7 +105,7 @@ fn revisions(site: &dyn ClassicSite, id: u64) -> Vec<Post> {
             post_type: None,
         }],
         parents: vec![id],
-        order: vec![(OrderBy::Date, true), (OrderBy::Id, true)],
+        order: vec![(OrderBy::Date, false), (OrderBy::Id, false)],
         limit: u32::MAX,
         ..PostQuery::default()
     };

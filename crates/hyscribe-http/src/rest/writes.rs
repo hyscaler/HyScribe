@@ -177,6 +177,7 @@ pub(super) fn context(site: &Site, plan: &Plan, now: i64) -> Context {
         unfiltered_html: plan.unfiltered_html,
         constants: site.constants,
         now,
+        is_admin: false,
     }
 }
 

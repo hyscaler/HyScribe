@@ -633,6 +633,7 @@ fn settings(
         unfiltered_html: viewer.can_now(site, handle.clone(), "unfiltered_html", 0),
         constants: site.constants,
         now: 0,
+        is_admin: false,
     };
     let front = Front { site, running, ctx };
     let chain = chain::Site {

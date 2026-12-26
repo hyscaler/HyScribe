@@ -1156,7 +1156,7 @@ impl MenuUser for Role {
                 })
                 .to_vec();
         }
-        if ["e5own", "e5boxesover", "e0own"].contains(&self.variant()) {
+        if ["e5own", "e5boxesover"].contains(&self.variant()) {
             // As the plugin's `terms` state registers them.
             return [
                 ("ext_ticket", r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#),
@@ -1169,7 +1169,7 @@ impl MenuUser for Role {
             })
             .to_vec();
         }
-        if self.variant() != "own" {
+        if !["own", "e0own"].contains(&self.variant()) {
             return Vec::new();
         }
         [

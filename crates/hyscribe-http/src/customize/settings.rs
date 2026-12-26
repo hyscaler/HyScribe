@@ -311,6 +311,7 @@ pub trait Reads {
             unfiltered_html: false,
             constants: Constants::default(),
             now: 0,
+            is_admin: false,
         }
     }
 }

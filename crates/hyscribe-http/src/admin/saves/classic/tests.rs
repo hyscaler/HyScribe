@@ -132,10 +132,14 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
     let tickets = [
         (8961, "ext_ticket", "publish"),
         (8962, "ext_ticket", "draft"),
-        (8963, "ext_ticket", "auto-draft"),
+        (8963, "ext_ticket", "draft"),
         (8964, "ext_closed", "publish"),
     ];
     own_posts(writer, conn, (&tickets, &[])).await.unwrap();
+    sqlx::query("UPDATE wp_posts SET post_status = 'auto-draft' WHERE ID = 8963")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
     let mut write = writer.begin_on(conn).await.unwrap();
     let mut rows = Vec::new();
     for (post, key) in [
@@ -222,13 +226,13 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
             1,
             8961,
             "edit_date=1&aa=2026&mm=02&jj=31&hh=1&mn=1&ss=1",
-            "The provided date is invalid.",
+            "Invalid date.",
         ),
         (
             1,
             8962,
             "edit_date=1&aa=2026&mm=02&jj=31&hh=1&mn=1&ss=1",
-            "The provided date is invalid.",
+            "Invalid date.",
         ),
     ] {
         let died = act(user, "post", "", &preview(id, more)).await.unwrap();
@@ -334,7 +338,7 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
     };
     let bad_date = "edit_date=1&aa=2026&mm=02&jj=31&hh=1&mn=1&ss=1";
     let failed = |message: &str| Ok((false, message.to_string()));
-    let invalid = "The provided date is invalid.";
+    let invalid = "Invalid date.";
     for (user, sent, said) in [
         (
             1,

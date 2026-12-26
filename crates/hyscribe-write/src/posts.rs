@@ -66,6 +66,18 @@ pub struct Context {
     pub constants: Constants,
     /// `time()`.
     pub now: i64,
+    /// `is_admin()`: a request of the admin, where the `post_guid` filters
+    /// have two more.
+    pub is_admin: bool,
+}
+
+/// `get_post_field( 'guid' )` of the stored `guid`, as an update writes it.
+fn shown_guid(ctx: &Context, guid: &[u8]) -> Vec<u8> {
+    use hyscribe_kses::{esc_url, wp_strip_all_tags};
+    if ctx.is_admin {
+        return hyscribe_render::kses::wp_kses_data(&esc_url(&wp_strip_all_tags(guid, false)));
+    }
+    esc_url(guid)
 }
 
 /// `wp_insert_post()`'s `$postarr`, unslashed.
@@ -1001,7 +1013,7 @@ async fn prepare(
         menu_order: args.menu_order,
         mime_type: std::mem::take(&mut args.mime_type),
         guid: match &before {
-            Some(post) => hyscribe_kses::esc_url(&post.guid),
+            Some(post) => shown_guid(ctx, &post.guid),
             None => std::mem::take(&mut args.guid),
         },
     };

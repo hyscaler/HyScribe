@@ -134,6 +134,7 @@ fn visitor(site: &Site) -> Context {
         unfiltered_html: false,
         constants: site.constants,
         now: crate::now(),
+        is_admin: false,
     }
 }
 

@@ -315,8 +315,13 @@ pub(super) fn checklist_field(taxonomy: &str) -> String {
 /// The list of parents for a term to add to `taxonomy`.
 pub(super) fn parents(taxonomy: &str, labels: &TaxLabels, terms: &[Term]) -> String {
     let tax = esc_attr(taxonomy.as_bytes());
+    let chosen = if terms.is_empty() {
+        " selected='selected'"
+    } else {
+        ""
+    };
     format!(
-        "<select  name='new{tax}_parent' id='new{tax}_parent' class='postform'>\n\t<option value='-1'>&mdash; {} &mdash;</option>\n{}</select>\n",
+        "<select  name='new{tax}_parent' id='new{tax}_parent' class='postform'>\n\t<option value='-1'{chosen}>&mdash; {} &mdash;</option>\n{}</select>\n",
         labels.parent_item,
         term_options(terms, "")
     )
@@ -341,7 +346,7 @@ fn categories_box(editor: &Editor, taxonomy: &OwnTaxonomy) -> String {
         .map(|term| {
             let id = term.id;
             let checked = if chosen.contains(&id) {
-                " checked='checked'"
+                "checked=\"checked\""
             } else {
                 ""
             };

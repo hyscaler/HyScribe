@@ -6806,9 +6806,8 @@ fn report_page() -> Result<(), SdkError> {
 }
 
 /// The post types the admin screens of an extension's own types are shown
-/// for: capabilities of its own, a page's, and a type without a screen.
+/// for, but the tickets: a page's capabilities, and a type without a screen.
 fn screen_types() -> Result<(), SdkError> {
-    ticket_type()?;
     // The tickets' meta in REST: a string, a list, an integer with a
     // default, a protected key, and one not shown.
     let shown = r#""show_in_rest":true"#;
@@ -10057,10 +10056,14 @@ impl Plugin for Guest {
             Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,
             Ok(Some(Value::Text(state))) if state == "terms" => rest_terms().map_err(why)?,
             Ok(Some(Value::Text(state))) if state == "classic" => {
+                ticket_type().map_err(why)?;
                 record_type().map_err(why)?;
                 screen_types().map_err(why)?;
             }
-            Ok(Some(_)) => screen_types().map_err(why)?,
+            Ok(Some(_)) => {
+                ticket_type().map_err(why)?;
+                screen_types().map_err(why)?;
+            }
             _ => {}
         }
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;

@@ -165,6 +165,8 @@ async fn checked(chosen: impl Fn(&str) -> bool) -> usize {
             .fold((*body).to_string(), |body, (word, text)| {
                 body.replace(word, text)
             });
+        // The form as hs-admin prints it sends its own address.
+        let body = body.replace("%2Fwp-admin%2Fpost.php", "%2Fhs-admin%2Fpost");
         let body = nonced(&site, &cookies, &body).await;
         let target = nonced(&site, &cookies, target)
             .await

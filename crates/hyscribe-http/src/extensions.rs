@@ -434,6 +434,7 @@ impl Posting {
             unfiltered_html: caps.can("unfiltered_html", &[]),
             constants: self.constants,
             now: crate::now(),
+            is_admin: false,
         })
     }
 }
@@ -2942,6 +2943,7 @@ impl hyscribe_ext::Site for Live {
             unfiltered_html: kept.who.unfiltered_html,
             constants: kept.site.constants,
             now: crate::now(),
+            is_admin: false,
         };
         let actions = crate::uploads::attach::Actions::Pool(&kept.writer);
         let made = tokio::task::block_in_place(|| {

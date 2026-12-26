@@ -362,6 +362,23 @@ async fn every_status(w: &mut Write<'_>, ctx: &Context) -> Result<()> {
     Ok(())
 }
 
+/// In the admin the display filters of `post_guid` are two more, the last
+/// writing each reference its own way
+/// (`crates/hyscribe-http/tests/golden/classic-editor-rows.tsv`).
+#[test]
+fn a_guid_is_filtered_again_in_the_admin() {
+    let guid = b"http://example.test/?post_type=a&#038;p=1";
+    let shown = |is_admin| {
+        let ctx = Context {
+            is_admin,
+            ..admin()
+        };
+        shown_guid(&ctx, guid)
+    };
+    assert_eq!(shown(false), b"http://example.test/?post_type=a&#038;p=1");
+    assert_eq!(shown(true), b"http://example.test/?post_type=a&#38;p=1");
+}
+
 /// An update writes the GUID as `get_post_field( 'guid' )` gives it, in
 /// the display context: `esc_url()`'s `&#038;` for an ampersand.
 #[tokio::test]

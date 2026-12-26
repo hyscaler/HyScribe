@@ -305,6 +305,7 @@ fn context(admin: &Admin, unfiltered_html: bool) -> Context {
         unfiltered_html,
         constants: admin.site.constants,
         now: admin.reads.now,
+        is_admin: true,
     }
 }
 

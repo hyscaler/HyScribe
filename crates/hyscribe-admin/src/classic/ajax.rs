@@ -5,7 +5,7 @@
 //! added and the posts to link to.
 
 use hyscribe_kses::{esc_html, strip_tags};
-use hyscribe_model::{OrderBy, Post, PostQuery, Term, TermOrder, TermQuery};
+use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter, Term, TermOrder, TermQuery};
 use hyscribe_phpser::{Value, is_empty_string, json_encode, php_trim};
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::sanitize_title;
@@ -178,6 +178,11 @@ pub fn links_json(site: &dyn ClassicSite, search: Option<&[u8]>, page: u64) -> V
     let searched = !terms.is_empty();
     let (found, _) = site.list_posts(&PostQuery {
         post_types,
+        statuses: vec![StatusFilter {
+            status: "publish".into(),
+            author: None,
+            post_type: None,
+        }],
         search: terms,
         search_count: search_count(&search),
         sentence: search,

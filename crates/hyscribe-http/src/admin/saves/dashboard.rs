@@ -38,6 +38,7 @@ pub(in crate::admin) fn context(
         unfiltered_html: false,
         constants,
         now: crate::now(),
+        is_admin: true,
     }
 }
 

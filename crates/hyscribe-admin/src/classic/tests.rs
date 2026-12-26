@@ -26,7 +26,7 @@ impl ClassicSite for Role {
             .to_vec()
     }
     fn meta_keys(&self) -> Vec<Vec<u8>> {
-        if self.variant() == "e0own" {
+        if self.variant() == "e5boxesover" {
             return Vec::new();
         }
         vec![b"size10".to_vec(), b"_hidden".to_vec(), b"size9".to_vec()]
@@ -89,24 +89,19 @@ fn part<'a>(page: &'a str, start: &str, end: &str) -> &'a str {
 /// the post is deleted.
 #[test]
 fn the_publish_box_names_what_core_knows() {
-    let shown = page(
-        &Role("e5own:administrator"),
-        &ticket("ext-paid"),
-        &Opened::default(),
-    );
+    let item = |status: &str| Post {
+        post_type: "ext_item".into(),
+        ..ticket(status)
+    };
+    let opened = Opened::default();
+    let shown = page(&Role("own:administrator"), &item("ext-paid"), &opened);
     let status = part(&shown, "id=\"post-status-display\">", "</span>");
     assert_eq!(status.trim(), "");
     assert!(shown.contains("action=trash&amp;_wpnonce="));
     assert!(shown.contains(">Move to Trash</a>"));
-    let shown = page(
-        &Role("e0own:administrator"),
-        &ticket("draft"),
-        &Opened::default(),
-    );
+    let shown = page(&Role("e0own:administrator"), &item("draft"), &opened);
     assert!(shown.contains("action=delete&amp;_wpnonce="));
     assert!(shown.contains(">Delete permanently</a>"));
-    // The site has no key to offer.
-    assert!(shown.contains("<input type=\"text\" id=\"metakeyinput\""));
 }
 
 /// `add_meta_box()` with the id of a box already there keeps core's in the
@@ -125,6 +120,8 @@ fn an_extension_s_box_takes_the_place_of_core_s() {
     assert_eq!(shown.matches("id=\"commentstatusdiv\"").count(), 1);
     assert_eq!(shown.matches("id=\"ext_box_normal\"").count(), 1);
     assert!(shown.contains("Ext New Box") && !shown.contains("Ext Normal Box"));
+    // The site has no key to offer for a custom field.
+    assert!(shown.contains("id=\"metakeyinput\"") && !shown.contains("id=\"metakeyselect\""));
 }
 
 /// The box lists the fields the user may edit: none under a protected key,

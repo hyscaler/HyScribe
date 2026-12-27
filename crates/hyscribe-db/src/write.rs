@@ -17,7 +17,9 @@ use std::time::Duration;
 use crate::cache::{Changes, Site, Table, Tables, lock};
 use crate::dialect::{Access, Dialect};
 use crate::record::Record;
-use crate::{Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, db_error, ids_or_none, list};
+use crate::{
+    Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, Wrote, db_error, ids_or_none, list,
+};
 
 mod api_keys;
 mod cron;
@@ -45,7 +47,8 @@ pub const DB_VERSION: u64 = 64486;
 /// and 7.1 (not yet upgraded) and 7.2.
 pub const DB_VERSIONS: [u64; 2] = [DB_VERSION_BEFORE, DB_VERSION];
 
-type Query = sqlx::query::Query<'static, Backend, <Backend as sqlx::Database>::Arguments>;
+pub(crate) type Query =
+    sqlx::query::Query<'static, Backend, <Backend as sqlx::Database>::Arguments>;
 
 /// The writable pool. Only [`Writer::open`] makes one, and only in primary
 /// mode, so shadow mode has no writer at all.
@@ -275,7 +278,7 @@ pub struct Write<'w> {
     pub(crate) changes: Changes,
     /// The core tables it wrote, without those an extension's statement on
     /// a table of its own leaves alone.
-    pub(crate) core: Tables,
+    pub(crate) core: Wrote,
 }
 
 /// An action's transaction: its own, from the pool, or a savepoint in the
@@ -497,7 +500,7 @@ impl<'w> Write<'w> {
                 failed: None,
                 held: false,
                 changes: Changes::default(),
-                core: Tables::NONE,
+                core: Wrote::default(),
                 posts: Cached::new(),
                 savepoints: Vec::new(),
             }),
@@ -509,6 +512,11 @@ impl<'w> Write<'w> {
                 DB_VERSION
             ))),
         }
+    }
+
+    /// The core tables the action wrote, for its callbacks' reads.
+    pub fn wrote(&self) -> Wrote {
+        self.core.clone()
     }
 
     /// Lets `statements` more statements run and fails each one after, so
@@ -695,7 +703,7 @@ impl<'w> Write<'w> {
         table: Table,
         query: Query,
     ) -> Result<<Backend as sqlx::Database>::QueryResult, DbError> {
-        self.core = self.core.with(table);
+        self.core.add(Tables::NONE.with(table));
         let writer = self.writer.clone();
         #[cfg(debug_assertions)]
         let query = marked(table, query, writer.prefix.as_str());

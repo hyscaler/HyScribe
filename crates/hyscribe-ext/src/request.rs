@@ -277,6 +277,8 @@ pub(crate) struct Shared {
     main_conditions: Arc<AtomicUsize>,
     /// Whether a nonce passed `wp_verify_nonce()` in this request.
     nonce_passed: AtomicBool,
+    /// Whether `current_user_can()` answered yes in this request.
+    capability_passed: AtomicBool,
     /// The bytes the extensions wrote to their kept files in this request.
     written: Mutex<u64>,
     /// The bytes read of files being uploaded.
@@ -431,6 +433,7 @@ impl Request {
             main_query: Mutex::default(),
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
+            capability_passed: AtomicBool::new(false),
             written: Mutex::default(),
             handled: Mutex::default(),
             account: Mutex::default(),
@@ -1869,6 +1872,16 @@ impl Shared {
     /// Whether a nonce passed its check in this request.
     pub(crate) fn nonce_checked(&self) -> bool {
         self.nonce_passed.load(Ordering::Relaxed)
+    }
+
+    /// Notes that `current_user_can()` answered yes in this request.
+    pub(crate) fn pass_capability(&self) {
+        self.capability_passed.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether `current_user_can()` answered yes in this request.
+    pub(crate) fn may(&self) -> bool {
+        self.capability_passed.load(Ordering::Relaxed)
     }
 
     /// Counts `bytes` against the most the request may write to kept files:

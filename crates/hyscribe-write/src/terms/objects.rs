@@ -8,7 +8,7 @@ use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
 use super::edit::insert;
-use super::fired::wp_taxonomy;
+use super::fired::{id_string, id_strings, related, wp_taxonomy};
 use super::{Registered, Taxonomy, TaxonomyRef, TermArgs, TermError, TermIds, existing};
 use crate::actions::{apply_filters, count_callback, do_action, fired};
 use crate::steps::{Steps, step};
@@ -215,14 +215,17 @@ pub(super) async fn set_object_terms(
         };
         let tt_id = ids.term_taxonomy_id;
         tt_ids.push(tt_id);
-        given.push(match found {
-            true => Value::String(tt_id.to_string().into_bytes()),
+        let told = match found {
+            true => id_string(tt_id),
             false => id_value(tt_id),
-        });
+        };
         if !step!(steps, has_relationship(object, tt_id)) {
+            related(steps, "add_term_relationship", object, &told, taxonomy).await;
             step!(steps, add_relationship(object, tt_id));
+            related(steps, "added_term_relationship", object, &told, taxonomy).await;
             added.push(tt_id);
         }
+        given.push(told);
     }
     steps.run(async |w| count(w, &added, taxonomy).await).await;
     let old_tt_ids: Vec<Value> = old.iter().map(|&(_, tt_id)| id_value(tt_id)).collect();
@@ -290,7 +293,10 @@ pub(super) async fn remove_object_terms(
     if tt_ids.is_empty() {
         return false;
     }
+    let told = id_strings(&tt_ids);
+    related(steps, "delete_term_relationships", object, &told, taxonomy).await;
     let deleted = step!(steps, remove_relationships(object, &tt_ids));
+    related(steps, "deleted_term_relationships", object, &told, taxonomy).await;
     steps.run(async |w| count(w, &tt_ids, taxonomy).await).await;
     deleted > 0
 }

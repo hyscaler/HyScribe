@@ -73,6 +73,8 @@ pub struct UserList {
     pub query: UserQuery,
     /// Whether the total is counted too: `WP_User_Query`'s own answer.
     pub counted: bool,
+    /// What the list answers of each user.
+    pub fields: UserFields,
     /// Whether each user's sign in name is told (`[users] logins`).
     pub login: bool,
     /// Whether each user's address is told (`[database] personal`).
@@ -82,6 +84,53 @@ pub struct UserList {
     /// `meta_query`, or the one clause `meta_key` makes: each key one the
     /// extension reads of a user.
     pub meta: Option<Value>,
+}
+
+/// `fields` of a list of users.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UserFields {
+    /// `all`: each user.
+    All,
+    /// `all_with_meta`: each user, by ID.
+    ById,
+    /// A column's name: its values.
+    Column(UserColumn),
+    /// An array: an object of these columns for each user.
+    Columns(Vec<UserColumn>),
+}
+
+/// A column of a user that a list may answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserColumn {
+    /// `ID`.
+    Id,
+    /// `user_login`.
+    Login,
+    /// `user_nicename`.
+    Nicename,
+    /// `user_email`.
+    Email,
+    /// `user_url`.
+    Url,
+    /// `user_registered`.
+    Registered,
+    /// `display_name`.
+    DisplayName,
+}
+
+impl UserColumn {
+    /// The column's name in `wp_users`.
+    pub fn name(self) -> &'static str {
+        match self {
+            UserColumn::Id => "ID",
+            UserColumn::Login => "user_login",
+            UserColumn::Nicename => "user_nicename",
+            UserColumn::Email => "user_email",
+            UserColumn::Url => "user_url",
+            UserColumn::Registered => "user_registered",
+            UserColumn::DisplayName => "display_name",
+        }
+    }
 }
 
 /// The arguments of `name( $args )` when it lists users beyond the authors
@@ -112,7 +161,7 @@ impl From<&'static str> for Unlisted {
 }
 
 /// The arguments of a list of users the host answers.
-const USER_ARGS: [&str; 15] = [
+const USER_ARGS: [&str; 16] = [
     "role",
     "role__in",
     "role__not_in",
@@ -128,6 +177,7 @@ const USER_ARGS: [&str; 15] = [
     "meta_value",
     "meta_compare",
     "meta_query",
+    "fields",
 ];
 
 /// The most clauses of a list's `meta_query`.
@@ -238,6 +288,7 @@ impl UserList {
             ..UserQuery::default()
         };
         Ok(UserList {
+            fields: fields(get("fields"), grants)?,
             meta: meta(asked, grants)?,
             query,
             counted,
@@ -248,8 +299,55 @@ impl UserList {
     }
 }
 
-/// Whether a list may search or sort by `column` of a user: what it finds
-/// tells of the column as reading it would.
+/// The column WordPress allows as `name` in `fields`; none for any other name.
+fn column(name: &[u8], grants: &Grants) -> Result<Option<UserColumn>, Unlisted> {
+    let column = match name {
+        b"id" => UserColumn::Id,
+        b"user_login" => UserColumn::Login,
+        b"user_nicename" => UserColumn::Nicename,
+        b"user_email" => UserColumn::Email,
+        b"user_url" => UserColumn::Url,
+        b"user_registered" => UserColumn::Registered,
+        b"display_name" => UserColumn::DisplayName,
+        b"user_pass" | b"user_activation_key" => {
+            let why = "a password hash and an activation key are never told";
+            return Err(Unlisted::Denied(why.into()));
+        }
+        b"user_status" => return Err(UNSERVED.into()),
+        _ => return Ok(None),
+    };
+    reads(grants, column.name())?;
+    Ok(Some(column))
+}
+
+/// `fields`: names in an array are read without case and once each, and a
+/// name WordPress does not allow, `ID` as a string among them, answers IDs.
+fn fields(asked: Option<&Value>, grants: &Grants) -> Result<UserFields, Unlisted> {
+    match asked {
+        None => Ok(UserFields::All),
+        Some(Value::String(name)) if name == b"all" => Ok(UserFields::All),
+        Some(Value::String(name)) if name == b"all_with_meta" => Ok(UserFields::ById),
+        Some(Value::String(name)) => {
+            let column = column(name, grants)?.unwrap_or(UserColumn::Id);
+            Ok(UserFields::Column(column))
+        }
+        Some(names @ Value::Array(_)) => {
+            let mut columns = Vec::new();
+            for name in array(Some(names)) {
+                let column = column(&name.to_ascii_lowercase(), grants)?;
+                columns.extend(column.filter(|column| !columns.contains(column)));
+            }
+            if columns.is_empty() {
+                columns.push(UserColumn::Id);
+            }
+            Ok(UserFields::Columns(columns))
+        }
+        Some(_) => Err(UNSERVED.into()),
+    }
+}
+
+/// Whether a list may search, sort by or answer `column` of a
+/// user: what it finds tells of the column as reading it would.
 fn reads(grants: &Grants, column: &str) -> Result<(), Unlisted> {
     match column {
         "user_login" => grants.users(true).map_err(Unlisted::Denied),

@@ -1,0 +1,20 @@
+# jar	path: the person whose login cookies the request sends (- for a visitor)
+# and the admin URL asked, `%nonce%` that person's nonce of the row link of
+# the post it names.
+administrator	edit.php?post_type=post&action=ext_copy&post=8001&_wpnonce=%nonce%
+administrator	admin.php?action=ext_copy&post=8004&_wpnonce=%nonce%
+administrator	edit.php?action=ext_copy&post=8001
+administrator	edit.php?action=ext_copy&post=8001&_wpnonce=0123456789
+administrator	admin.php?action=ext_copy&post=8001
+administrator	edit.php?action=ext_copy
+editor	edit.php?post_type=page&action=ext_copy&post=8004&_wpnonce=%nonce%
+author	edit.php?action=ext_copy&post=8001&_wpnonce=%nonce%
+author	edit.php?action=ext_copy&post=8002&_wpnonce=%nonce%
+author	admin.php?action=ext_copy&post=8002&_wpnonce=%nonce%
+author	edit.php?post_type=page&action=ext_copy&post=8001&_wpnonce=%nonce%
+contributor	edit.php?action=ext_copy&post=8006&_wpnonce=%nonce%
+subscriber	edit.php?action=ext_copy&post=8001&_wpnonce=%nonce%
+subscriber	admin.php?action=ext_copy&post=8001&_wpnonce=%nonce%
+administrator	edit.php?action=ext_quiet&post=8001
+administrator	admin.php?action=ext_quiet&post=8001
+-	edit.php?action=ext_copy&post=8001

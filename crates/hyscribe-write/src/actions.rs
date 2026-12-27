@@ -8,11 +8,9 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use hyscribe_db::{DbError, Write};
+use hyscribe_db::{DbError, Within, Write, Wrote};
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value};
 use tokio::runtime::Handle;
@@ -22,8 +20,7 @@ use crate::Error;
 use crate::steps::Steps;
 
 /// Database work of an extension's callback, run in the firing write.
-pub type Job =
-    Box<dyn for<'a, 'w> FnOnce(&'a mut Write<'w>) -> Pin<Box<dyn Future<Output = ()> + 'a>> + Send>;
+pub use hyscribe_db::Job;
 
 type CoreSlot = Arc<Mutex<Option<std::sync::mpsc::Sender<()>>>>;
 
@@ -35,14 +32,19 @@ thread_local! {
     static FIRING: RefCell<Option<mpsc::Sender<Job>>> = const { RefCell::new(None) };
 }
 
-/// The firing write's sender on this thread, taken off again when the
-/// callbacks are done, also by a panic.
-struct Firing;
+/// The firing write's sender on this thread, whose reads of the tables it
+/// `wrote` are made in the write; taken off again when the callbacks are
+/// done, also by a panic.
+struct Firing {
+    _reads: Within,
+}
 
 impl Firing {
-    fn on(sender: mpsc::Sender<Job>) -> Firing {
-        FIRING.with(|firing| firing.replace(Some(sender)));
-        Firing
+    fn on(sender: mpsc::Sender<Job>, wrote: Wrote) -> Firing {
+        FIRING.with(|firing| firing.replace(Some(sender.clone())));
+        Firing {
+            _reads: Within::action(sender, wrote),
+        }
     }
 }
 
@@ -252,13 +254,18 @@ struct Action {
 impl Action {
     /// Starts `hook`'s callbacks on a blocking thread with a core step at
     /// each of `priorities`.
-    fn start(hook: String, args: Vec<Value>, priorities: &[i32]) -> (Action, CoreSlot) {
+    fn start(
+        wrote: Wrote,
+        hook: String,
+        args: Vec<Value>,
+        priorities: &[i32],
+    ) -> (Action, CoreSlot) {
         let (sender, jobs) = mpsc::channel::<Job>(1);
         let run_core = Arc::new(Mutex::new(None));
         let ask_core = run_core.clone();
         let priorities = priorities.to_vec();
         let callbacks = hooks::carry(move || {
-            let _firing = Firing::on(sender);
+            let _firing = Firing::on(sender, wrote);
             let args: Vec<&dyn Any> = args.iter().map(|arg| arg as &dyn Any).collect();
             let steps: Vec<hooks::CoreAction<'_>> = priorities
                 .into_iter()
@@ -365,7 +372,8 @@ async fn do_action_in_steps<'w>(
         first(write).await?;
         return second(write).await;
     };
-    let (mut action, run_core) = Action::start(hook.to_string(), args, &[early, late]);
+    let (mut action, run_core) =
+        Action::start(write.wrote(), hook.to_string(), args, &[early, late]);
     let done = action.before_core(write, &run_core).await;
     let mut result = first(write).await;
     let _ = done.send(());
@@ -422,8 +430,9 @@ fn in_write<T: Send + 'static>(
     callbacks: impl FnOnce() -> T + Send + 'static,
 ) -> T {
     let (sender, mut jobs) = mpsc::channel::<Job>(1);
+    let wrote = write.wrote();
     let callbacks = hooks::carry(move || {
-        let _firing = Firing::on(sender);
+        let _firing = Firing::on(sender, wrote);
         callbacks()
     });
     tokio::task::block_in_place(|| {

@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: What a save's hooks read, a plugin's own admin actions, and lists of users by column
+
+- WordPress's functions answer an extension inside the hooks of a save as PHP does: from what the save has written so far. They answered from before it. Nothing read there is kept by a cache
+- `admin_action_{$action}` (SDK 0.10) serves an extension's own link in the admin, such as the Duplicate row action of a shop's products, which answered 403. It is a sensitive hook with its own line on the Permissions screen, asked for again where an earlier manifest named it. The host refuses its writes and redirects until the extension has checked a nonce and a capability
+- The actions of a term's life fire for the extensions that list them, in PHP's order and with its arguments: `create_term`, `create_{$taxonomy}`, `saved_term`, `saved_{$taxonomy}`, `pre_delete_term`, `delete_term_taxonomy`, `deleted_term_taxonomy`, and those of a term's relationships
+- `date_i18n()` and `wp_date()` answer on a site in another language, with English names, as WordPress does without that language's files. They were refused
+- A list of users takes `fields`: a column's name or a list of them, `ID` among them, each within what the grants already show. A password hash and an activation key are never told
+- Recorded from PHP: 22 lists of users, four cases of terms and their save actions, one write action, 17 row actions and three saves
+
 ## 2026-12-27: An upload's other fields
 
 - `POST /wp/v2/media` takes the fields WordPress takes besides the texts: `date`, `date_gmt`, `slug`, `status`, `author`, `comment_status`, `ping_status`, `featured_media` of an audio or video file, and the meta an extension registered for attachments, with the same checks. They were ignored under a 201. The terms of a taxonomy an extension registers for attachments are refused (501) before the file is stored

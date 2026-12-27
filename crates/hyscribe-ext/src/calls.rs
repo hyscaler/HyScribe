@@ -3805,6 +3805,11 @@ const AJAX: &str = "wp_ajax_";
 /// on which `wp_die()` and `wp_safe_redirect()` end the request (SDK 0.8).
 const LOAD: &str = "load-";
 
+/// The beginning of the action the admin fires for a request's `action`
+/// (SDK 0.10): `wp_die()` ends the request there, and `wp_safe_redirect()`
+/// once a nonce and a capability passed in it.
+pub(crate) const ADMIN_ACTION: &str = "admin_action_";
+
 /// The action a comment's form is checked on, where `wp_die()` refuses the
 /// comment with a status of 400 or more (SDK 0.10).
 pub(crate) const COMMENT_CHECK: &str = "pre_comment_on_post";
@@ -4096,7 +4101,7 @@ fn unregister_block_template(state: &mut State, name: &str) -> Result<(), SdkErr
 /// host fired one of them.
 fn answering<'a>(state: &'a State, hooks: &[&str]) -> Result<Live<'a>, SdkError> {
     let (site, shared, me) = state.live()?;
-    let prefix = |hook: &&str| [AJAX, LOAD].contains(hook);
+    let prefix = |hook: &&str| [AJAX, LOAD, ADMIN_ACTION].contains(hook);
     let named = |current: &str| {
         hooks
             .iter()
@@ -4155,8 +4160,17 @@ fn verified(state: &State, nonce: &str, action: &str) -> u8 {
     let tick = site.verify_nonce(nonce, action, guest(state, action));
     if tick != 0 {
         shared.pass_nonce();
+        writes_checked(site.as_ref(), &shared);
     }
     tick
+}
+
+/// Lets an `admin_action_` request write, once a nonce and a capability
+/// passed in it.
+fn writes_checked(site: &dyn Site, shared: &Shared) {
+    if shared.nonce_checked() && shared.may() {
+        site.checked();
+    }
 }
 
 /// The longest name or type a served file is given.
@@ -4295,20 +4309,27 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         REDIRECTED_ON[1],
         ANSWERED_ON[1],
         LOAD,
+        ADMIN_ACTION,
     ];
     let (_, shared, _) = answering(state, &hooks)?;
+    let action = shared.fired_by_host(|hook| hook.starts_with(ADMIN_ACTION));
+    if action && !(shared.nonce_checked() && shared.may()) {
+        let why = "an admin action redirects once a nonce and a capability passed in the request";
+        return Err(SdkError::Denied(why.into()));
+    }
     let approved = state.grants.redirects_to(&location);
     answer_request(&shared, Reply::Redirect(location, status, by, approved))
 }
 
 /// `wp_die( $message, $title, array( 'response' => $status ) )` in an
-/// admin page's `load-{$page_hook}` (SDK 0.8): its page, the message markup;
-/// and in `pre_comment_on_post` (SDK 0.10): the comment's refusal.
+/// admin page's `load-{$page_hook}` (SDK 0.8) or an `admin_action_{$action}`
+/// (SDK 0.10): its page, the message markup; and in `pre_comment_on_post`
+/// (SDK 0.10): the comment's refusal.
 fn wp_die(state: &State, (message, title, status): (String, String, u16)) -> Result<(), SdkError> {
     if !(100..600).contains(&status) {
         return Err(SdkError::Invalid("a status from 100 to 599".into()));
     }
-    let (_, shared, _) = answering(state, &[LOAD, COMMENT_CHECK])?;
+    let (_, shared, _) = answering(state, &[LOAD, ADMIN_ACTION, COMMENT_CHECK])?;
     if status < 400 && shared.fired_by_host(|hook| hook == COMMENT_CHECK) {
         return Err(SdkError::Invalid(
             "a comment is refused with a status from 400 to 599".into(),
@@ -4741,11 +4762,15 @@ fn map_meta_cap(state: &mut State, (cap, caps): (String, Vec<String>)) -> Result
 }
 
 fn user_can(state: &State, (capability, args): (String, Vec<Lifted>)) -> bool {
-    let site = state.site();
-    let args = lift_all(args);
-    site.ok()
-        .zip(args)
-        .is_some_and(|(site, args)| site.user_can(&capability, &args))
+    let (Ok((site, shared, _)), Some(args)) = (state.live(), lift_all(args)) else {
+        return false;
+    };
+    let can = site.user_can(&capability, &args);
+    if can {
+        shared.pass_capability();
+        writes_checked(site.as_ref(), &shared);
+    }
+    can
 }
 
 fn translate(state: &State, (text, context): (String, Option<String>)) -> String {

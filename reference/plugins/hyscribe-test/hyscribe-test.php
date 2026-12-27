@@ -6918,6 +6918,52 @@ $hyscribe_test_duplicate_ajax = function () {
 add_action( 'wp_ajax_ext_duplicate', $hyscribe_test_duplicate_ajax );
 add_action( 'wp_ajax_nopriv_ext_duplicate', $hyscribe_test_duplicate_ajax );
 
+// While `ext_inside` is set, the title or name the site answers inside the
+// hooks of a save, added to the option.
+if ( get_option( 'ext_inside' ) ) {
+	add_action(
+		'save_post',
+		function ( $id ) {
+			if ( 1 === $id ) {
+				update_option( 'ext_inside', get_option( 'ext_inside' ) . '|' . get_post_field( 'post_title', $id ) );
+			}
+		}
+	);
+	add_action(
+		'edited_term',
+		function ( $id, $tt_id, $taxonomy ) {
+			if ( 1 === $id ) {
+				update_option( 'ext_inside', get_option( 'ext_inside' ) . '|' . get_term( $id, $taxonomy )->name );
+			}
+		},
+		10,
+		3
+	);
+}
+
+// The admin action ext_copy: the copy a list's row link asks for, after the
+// link's own nonce and the right to edit the post; and ext_quiet, which does
+// nothing.
+add_action(
+	'admin_action_ext_copy',
+	function () {
+		$id = absint( $_REQUEST['post'] ?? 0 );
+		if ( 0 === $id ) {
+			wp_die( 'No post to copy has been supplied!' );
+		}
+		if ( ! wp_verify_nonce( $_REQUEST['_wpnonce'] ?? '', "ext-copy_$id" ) ) {
+			wp_die( 'The link you followed has expired.', '', 403 );
+		}
+		if ( ! current_user_can( 'edit_post', $id ) ) {
+			wp_die( 'Sorry, you are not allowed to copy this post.', '', 403 );
+		}
+		$answer = hyscribe_test_duplicate( $id, 'draft', null );
+		wp_safe_redirect( admin_url( "edit.php?ext_copied=$answer" ) );
+		exit;
+	}
+);
+add_action( 'admin_action_ext_quiet', '__return_null' );
+
 // The Ajax action ext_may: what the person may do with a post and with the
 // comment of the same ID, a post read only where they may edit it, as the
 // host reads it to the extension.
@@ -7109,8 +7155,20 @@ function hyscribe_test_save_actions() {
 			'wp_untrash_post_status',
 			'wp_insert_attachment_data',
 			'clean_post_cache',
+			'create_term',
 			'created_term',
+			'edit_term',
 			'edited_term',
+			'saved_term',
+			'pre_delete_term',
+			'edit_term_taxonomies',
+			'edited_term_taxonomies',
+			'delete_term_taxonomy',
+			'deleted_term_taxonomy',
+			'add_term_relationship',
+			'added_term_relationship',
+			'delete_term_relationships',
+			'deleted_term_relationships',
 			'delete_term',
 			'edit_terms',
 			'edited_terms',
@@ -7159,7 +7217,7 @@ function hyscribe_test_save_actions() {
 		}
 	}
 	foreach ( array( 'category', 'post_tag', 'post_format', 'nav_menu', 'link_category', 'wp_theme', 'wp_template_part_area', 'wp_pattern_category' ) as $taxonomy ) {
-		foreach ( array( 'create', 'edit', 'delete' ) as $done ) {
+		foreach ( array( 'create', 'created', 'edit', 'edited', 'saved', 'delete' ) as $done ) {
 			$names[ "{$done}_$taxonomy" ] = true;
 		}
 	}

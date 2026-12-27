@@ -443,7 +443,7 @@ impl Write<'_> {
         if statement.kind() != Kind::Select {
             self.changes.loud();
             if statement.core() {
-                self.core = Tables::ALL;
+                self.core.add(Tables::ALL);
             }
         }
         self.held = true;

@@ -140,7 +140,9 @@ pub fn count_user_posts(user: u64, post_types: &[&str]) -> Result<u64, SdkError>
 /// and `user_email` under `[database] personal`. A search in one of these
 /// two columns, which `search` reads unless `search_columns` names others,
 /// or an order by one, needs its permission; the order is by login unless
-/// `orderby` names another. A cron event, an activation, an upgrade and an
+/// `orderby` names another. `fields` answers a column (`"ID"`,
+/// `"display_name"`) as a list of strings, or a list of columns as an object
+/// of strings for each user. A cron event, an activation, an upgrade and an
 /// uninstall have no person acting and are denied.
 pub fn get_users(args: &str) -> Result<Value, SdkError> {
     context::get("get_users", &[Value::Json(args.into())])

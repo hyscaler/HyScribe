@@ -392,6 +392,16 @@ impl Write<'_> {
         self.ids(query.bind(id)).await
     }
 
+    /// `wp_delete_term()`: the term taxonomies, in any taxonomy, under the
+    /// term `parent`.
+    pub async fn child_term_taxonomy_ids(&mut self, parent: u64) -> Result<Vec<u64>, DbError> {
+        let query = self.sql(
+            "SELECT term_taxonomy_id FROM {prefix}term_taxonomy WHERE parent = ? \
+             ORDER BY term_taxonomy_id",
+        );
+        self.ids(query.bind(parent)).await
+    }
+
     /// `wp_insert_term()`'s new group for an alias: the highest
     /// `term_group`, 0 without terms.
     pub async fn max_term_group(&mut self) -> Result<i64, DbError> {

@@ -591,6 +591,16 @@ fn every_item_is_described() {
         )
     );
     assert_eq!(said("capabilities.mail"), ("Mail", "wp_mail()".into()));
+    let named = "hooks.sensitive:admin_action_copy";
+    let mut acting = manifest.clone();
+    acting.grants.sensitive.insert("admin_action_copy".into());
+    assert_eq!(
+        described(&acting, named).unwrap(),
+        (
+            "Sensitive hooks",
+            "admin_action_copy: does its action copy for a link or form of the admin, after its own check of who asks".into()
+        )
+    );
     assert_eq!(
         said("admin.meta_boxes:post"),
         (

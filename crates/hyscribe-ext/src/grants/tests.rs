@@ -184,7 +184,8 @@ fn hooks_made_sensitive_are_those_0_2_8_took_as_plain() {
     assert!(set(&MADE_SENSITIVE_9).is_disjoint(&set(&MADE_SENSITIVE_10)));
     let prefixes = set(&PREFIXED.map(|(prefix, _)| prefix));
     let made = &prefixes - &set(&PREFIXED_IN_0_2_8);
-    assert_eq!(set(&PREFIXES_MADE_SENSITIVE), made);
+    let since_10 = set(&[crate::calls::ADMIN_ACTION]);
+    assert_eq!(&set(&PREFIXES_MADE_SENSITIVE) | &since_10, made);
 }
 
 /// What changes what the Customizer stores needs the sensitive grant.

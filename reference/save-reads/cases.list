@@ -1,0 +1,5 @@
+# nonce	path	fields: a save the administrator posts, `%nonce%` the nonce of
+# the action the first column names.
+wp_rest	/?rest_route=/wp/v2/posts/1	title=Within&_wpnonce=%nonce%
+inlineeditnonce	/wp-admin/admin-ajax.php	action=inline-save&post_type=post&post_ID=1&post_view=list&screen=edit-post&post_title=Quick&post_name=hello-world&_status=publish&mm=12&jj=01&aa=2026&hh=00&mn=00&ss=00&post_author=1&_inline_edit=%nonce%
+update-tag_1	/wp-admin/edit-tags.php	action=editedtag&tag_ID=1&taxonomy=category&name=Named&slug=uncategorized&parent=-1&description=&_wpnonce=%nonce%

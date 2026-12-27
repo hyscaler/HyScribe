@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use hyscribe_db::DbError;
-use hyscribe_ext::lists::{MOST, UserList, ascending, only, page};
+use hyscribe_ext::lists::{MOST, UserColumn, UserFields, UserList, ascending, only, page};
 use hyscribe_kses::{esc_attr, strip_tags};
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{
@@ -845,18 +845,58 @@ fn user_query(asked: &[(Key, Value)], readable: Readable<'_>) -> Result<UserQuer
 pub(super) async fn listed(mut read: Read<'_, '_>, asked: UserList) -> Result<Value, DbError> {
     let (counted, time) = (asked.counted, asked.time);
     let (users, total) = found(&mut read, asked.query.clone(), counted, time).await?;
-    let roles = format!("{}user_roles", read.prefix());
-    let defined = match &mut read {
-        Read::Shadow(db) => db.option(&roles).await,
-        Read::Action(write) => write.option_value(&roles).await,
+    let users = match &asked.fields {
+        UserFields::Column(name) => list(users.iter().map(|user| column(user, *name))),
+        UserFields::Columns(names) => list(users.iter().map(|user| columns(user, names))),
+        fields @ (UserFields::All | UserFields::ById) => {
+            let roles = format!("{}user_roles", read.prefix());
+            let defined = match &mut read {
+                Read::Shadow(db) => db.option(&roles).await,
+                Read::Action(write) => write.option_value(&roles).await,
+            };
+            let defined = entries(defined?);
+            let shown = users
+                .iter()
+                .map(|user| (user.id, account(user, &defined, (asked.login, asked.email))));
+            match fields {
+                UserFields::ById => {
+                    let by_id = shown.map(|(id, user)| (Key::Int(id.cast_signed()), user));
+                    Value::Array(by_id.collect())
+                }
+                _ => list(shown.map(|(_, user)| user)),
+            }
+        }
     };
-    let defined = entries(defined?);
-    let shown = |user: &ListedUser| account(user, &defined, (asked.login, asked.email));
-    let users = list(users.iter().map(shown));
     Ok(match counted {
         true => object(vec![("results", users), ("total_users", int(total))]),
         false => users,
     })
+}
+
+/// A user's `column` as the database answers it, the ID a string too.
+fn column(user: &ListedUser, column: UserColumn) -> Value {
+    Value::String(match column {
+        UserColumn::Id => user.id.to_string().into_bytes(),
+        UserColumn::Login => user.login.clone(),
+        UserColumn::Nicename => user.nicename.clone(),
+        UserColumn::Email => user.email.clone(),
+        UserColumn::Url => user.url.clone(),
+        UserColumn::Registered => user.registered.clone().into_bytes(),
+        UserColumn::DisplayName => user.display_name.clone(),
+    })
+}
+
+/// The object `fields` as an array gives for a user: the columns in order,
+/// and the ID again as `id`.
+fn columns(user: &ListedUser, names: &[UserColumn]) -> Value {
+    let mut fields: Vec<_> = names
+        .iter()
+        .map(|name| (name.name(), column(user, *name)))
+        .collect();
+    if names.contains(&UserColumn::Id) {
+        fields.push(("id", column(user, UserColumn::Id)));
+    }
+    object(fields)
 }
 
 /// The users `query` lists, and with `counted` how many it has.

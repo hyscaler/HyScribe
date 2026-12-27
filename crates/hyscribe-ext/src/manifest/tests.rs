@@ -1176,6 +1176,18 @@ fn hooks_made_sensitive_move_for_earlier_sdks() {
         refused(&kept("0.10")),
         "wp_book_revisions_to_keep is a sensitive hook: name it under [hooks] sensitive"
     );
+    // An earlier SDK ran nothing for a link's own action, so none is approved.
+    let acts = |sdk: &str| {
+        let text = plugin("[hooks]\nactions = ['admin_action_copy', 'admin_actions']\n");
+        text.replace("sdk = \"0.1\"", &format!("sdk = \"{sdk}\""))
+    };
+    let read = Manifest::parse(acts("0.9").as_bytes()).unwrap();
+    assert_eq!(read.made_sensitive, set(&["admin_action_copy"]));
+    assert_eq!(read.grants.actions, set(&["admin_actions"]));
+    assert_eq!(
+        refused(&acts("0.10")),
+        "admin_action_copy is a sensitive hook: name it under [hooks] sensitive"
+    );
     // SDK 0.10 made more sensitive.
     let form = |sdk: &str| {
         let text = plugin("[hooks]\nactions = ['login_enqueue_scripts']\n");

@@ -418,4 +418,13 @@ A `db` statement was charged with everything between the call and its answer. Th
 
 ## Amendment: WordPress's reads inside an extension's transaction (2026-12-26, Proposed)
 
-While an extension's transaction is open, the reads the host makes for its calls go over the transaction's connection for each table it wrote, and to the read pool for the others. A transaction that ran out of time answers none, as its statements do. The reads of a save's hooks stay on the pool.
+While an extension's transaction is open, the reads the host makes for its calls go over the transaction's connection for each table it wrote, and to the read pool for the others. A transaction that ran out of time answers none, as its statements do.
+
+## Amendment: WordPress's reads inside the hooks of a write (2026-12-27, Proposed)
+
+The callbacks of an action a write fires run on another thread while the write waits for them and runs what they send it. The host's reads for their calls now go the same way for each table the write has changed, and to the read pool for the others:
+
+- The write's own task runs them on its one connection, between the callbacks' other database calls, so a read never waits for a lock the write holds
+- They are neither answered from the object cache nor kept in it or in the request, as the rows may still be rolled back. The theme's mods are read again in the same way
+- An action fired inside another reads in the innermost write, a savepoint of the outer one on the same connection
+- The options the site loads as it starts are not read again

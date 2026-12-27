@@ -80,6 +80,7 @@ fn a_list_is_what_wp_user_query_makes_of_its_arguments() {
     let expected = UserList {
         query: plain,
         counted: false,
+        fields: UserFields::All,
         login: true,
         email: true,
         time: TIME,
@@ -232,7 +233,7 @@ fn a_list_is_bounded() {
     let search = |count| format!(r#"{{"search":"{}"}}"#, "a".repeat(count));
     assert!(asked(&grants, &search(1000)).is_ok());
     assert_eq!(failed(&search(1001)), "a search is at most 1000 bytes");
-    for name in ["has_published_posts", "capability", "fields", "who"] {
+    for name in ["has_published_posts", "capability", "who"] {
         assert_eq!(failed(&format!(r#"{{"{name}":"x"}}"#)), UNSERVED, "{name}");
     }
 }
@@ -370,4 +371,69 @@ fn a_list_compares_the_meta_it_reads() {
     assert!(meta(&many(5)).is_ok());
     let why = "a list compares at most 5 meta keys";
     assert_eq!(meta(&many(6)), Err(Unlisted::Failed(why)));
+}
+
+/// `fields` as `WP_User_Query` reads it, within what the grants tell.
+#[test]
+fn fields_are_columns_the_grants_tell() {
+    use UserColumn::*;
+    let fields = |json: &str| {
+        let list = asked(&grants(), &format!(r#"{{"fields":{json}}}"#));
+        list.unwrap().fields
+    };
+    assert_eq!(fields(r#""all""#), UserFields::All);
+    assert_eq!(fields(r#""all_with_meta""#), UserFields::ById);
+    for (name, column) in [
+        ("id", Id),
+        ("ID", Id),
+        ("USER_URL", Id),
+        ("nickname", Id),
+        ("user_login", Login),
+        ("user_nicename", Nicename),
+        ("user_email", Email),
+        ("user_url", Url),
+        ("user_registered", Registered),
+        ("display_name", DisplayName),
+    ] {
+        let one = fields(&format!(r#""{name}""#));
+        assert_eq!(one, UserFields::Column(column), "{name}");
+    }
+    for (names, columns) in [
+        ("[]", vec![Id]),
+        (r#"["nickname"]"#, vec![Id]),
+        (
+            r#"["Display_Name","ID","id","nickname"]"#,
+            vec![DisplayName, Id],
+        ),
+        (r#"["user_email","user_login"]"#, vec![Email, Login]),
+    ] {
+        assert_eq!(fields(names), UserFields::Columns(columns), "{names}");
+    }
+    let never = "a password hash and an activation key are never told";
+    for secret in ["user_pass", "user_activation_key"] {
+        for asked in [
+            format!(r#""{secret}""#),
+            format!(r#"["ID","{}"]"#, secret.to_uppercase()),
+        ] {
+            let why = denied(&grants(), &format!(r#"{{"fields":{asked}}}"#));
+            assert_eq!(why, never, "{asked}");
+        }
+    }
+    for unserved in [r#""user_status""#, r#"["user_status"]"#, "7", "null"] {
+        assert_eq!(failed(&format!(r#"{{"fields":{unserved}}}"#)), UNSERVED);
+    }
+    let bare = Grants {
+        profiles: true,
+        user_queries: true,
+        ..Grants::default()
+    };
+    for (asked, why) in [
+        (r#""user_login""#, "[users] logins is not in the manifest"),
+        (r#"["user_login"]"#, "[users] logins is not in the manifest"),
+        (r#""user_email""#, "user_email needs [database] personal"),
+        (r#"["user_email"]"#, "user_email needs [database] personal"),
+    ] {
+        let told = denied(&bare, &format!(r#"{{"orderby":"ID","fields":{asked}}}"#));
+        assert_eq!(told, why, "{asked}");
+    }
 }

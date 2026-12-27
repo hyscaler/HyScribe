@@ -3,7 +3,7 @@
 //
 // What WP_User_Query answers for each case of cases.list over content.sql,
 // in a transaction it rolls back: the case, then as JSON its results, each
-// user's columns and roles, and its total.
+// user's columns and roles or what its `fields` answers, and its total.
 
 define( 'DISABLE_WP_CRON', true );
 require '/var/www/html/wp-load.php';
@@ -24,6 +24,8 @@ require '/var/www/html/wp-load.php';
 		if ( '#' === $case[0] ) {
 			continue;
 		}
+		// A list by `ID` and one by `array( 'ID' )` share a key in the cache.
+		wp_cache_flush();
 		$query = new WP_User_Query( json_decode( $case, true ) );
 		if ( $wpdb->last_error ) {
 			fwrite( STDERR, "$case: $wpdb->last_error\n" );
@@ -39,7 +41,8 @@ require '/var/www/html/wp-load.php';
 			'user_login'      => $user->user_login,
 			'user_email'      => $user->user_email,
 		);
-		$results = array_map( $user, $query->get_results() );
+		$shown   = fn( $result ) => $result instanceof WP_User ? $user( $result ) : $result;
+		$results = array_map( $shown, $query->get_results() );
 		echo $case, "\t", wp_json_encode(
 			array(
 				'results'     => $results,

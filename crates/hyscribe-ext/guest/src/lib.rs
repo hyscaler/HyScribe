@@ -300,6 +300,10 @@ hyscribe_sdk::callbacks! {
         Accounts => accounts_round,
         AjaxAccount => ajax_account,
         AjaxDuplicate => ajax_duplicate,
+        RowCopy => row_copy,
+        RowQuiet => row_quiet,
+        SaveReads => save_reads,
+        RowUnchecked => row_unchecked,
         Keep => keep_round,
         Nothing => nothing,
         Gone => gone,
@@ -5580,13 +5584,22 @@ const QUERIES: [(&str, &str); 21] = [
         r#"{"cat":"1,x","post_status":"any","orderby":"ID","order":"ASC"}"#,
     ),
     ("tag", r#"{"tag_id":"7"}"#),
-    ("held", r#"{"post_type":"ext_item","post_status":"ext_hold"}"#),
-    ("closed", r#"{"post_type":"ext_item","post_status":["ext_closed"]}"#),
+    (
+        "held",
+        r#"{"post_type":"ext_item","post_status":"ext_hold"}"#,
+    ),
+    (
+        "closed",
+        r#"{"post_type":"ext_item","post_status":["ext_closed"]}"#,
+    ),
     (
         "held-or-published",
         r#"{"post_type":"ext_item","post_status":"ext_hold,publish","orderby":"ID","order":"ASC"}"#,
     ),
-    ("any-item", r#"{"post_type":"ext_item","post_status":"any"}"#),
+    (
+        "any-item",
+        r#"{"post_type":"ext_item","post_status":"any"}"#,
+    ),
     (
         "any-or-held",
         r#"{"post_type":"ext_item","post_status":["any","ext_hold"],"orderby":"ID","order":"ASC"}"#,
@@ -7775,15 +7788,19 @@ fn with_entries(args: Option<&Value>, more: &str) -> Answer {
 
 fn type_args(args: Vec<Value>) -> Answer {
     match args.get(1) {
-        Some(Value::Text(name)) if name == "ext_closed" => {
-            with_entries(args.first(), r#""show_in_rest":true,"rest_base":"ext-shut""#)
-        }
+        Some(Value::Text(name)) if name == "ext_closed" => with_entries(
+            args.first(),
+            r#""show_in_rest":true,"rest_base":"ext-shut""#,
+        ),
         _ => Ok(args.into_iter().next().unwrap_or(Value::Null)),
     }
 }
 
 fn closed_args(args: Vec<Value>) -> Answer {
-    with_entries(args.first(), r#""description":"Shut.","taxonomies":["category"]"#)
+    with_entries(
+        args.first(),
+        r#""description":"Shut.","taxonomies":["category"]"#,
+    )
 }
 
 fn taxonomy_args(args: Vec<Value>) -> Answer {
@@ -7811,7 +7828,13 @@ fn items_of(args: Vec<Value>, routes: &[(&str, &str)]) -> Answer {
 }
 
 fn type_items(args: Vec<Value>) -> Answer {
-    items_of(args, &[("ext_closed", "/ext/v1/shut"), ("attachment", "/ext/v1/files")])
+    items_of(
+        args,
+        &[
+            ("ext_closed", "/ext/v1/shut"),
+            ("attachment", "/ext/v1/files"),
+        ],
+    )
 }
 
 fn taxonomy_items(args: Vec<Value>) -> Answer {
@@ -9401,6 +9424,84 @@ fn ajax_duplicate(_: Vec<Value>) -> Answer {
     let answer = answer.map_err(why)?;
     let data = json::object(&[("answer", &json::string(&answer))]);
     hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `admin_action_ext_copy` (SDK 0.10): the copy a list's row link asks for,
+/// after the link's own nonce and the right to edit the post.
+fn row_copy(_: Vec<Value>) -> Answer {
+    let request = superglobals::request().map_err(why)?;
+    let field = |name: &str| posted_in(&request, name).unwrap_or_default();
+    let id = int(&field("post"));
+    let refused = |message: &str, status| {
+        admin::wp_die(message, "", status).map_err(why)?;
+        Ok(Value::Null)
+    };
+    if id == 0 {
+        return refused("No post to copy has been supplied!", 500);
+    }
+    if auth::verify_nonce(&field("_wpnonce"), &format!("ext-copy_{id}")) == 0 {
+        return refused("The link you followed has expired.", 403);
+    }
+    if !auth::can("edit_post", &[Value::Int(id as i64)]) {
+        return refused("Sorry, you are not allowed to copy this post.", 403);
+    }
+    let answer = duplicate(id, "draft", None).map_err(why)?;
+    let back = urls::admin_url(&format!("edit.php?ext_copied={answer}"), None).map_err(why)?;
+    admin::wp_safe_redirect(&back, 302).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `save_post` and `edited_term` while `ext_inside` is set: the title or the
+/// name the site answers for what was saved, added to the option.
+fn save_reads(args: Vec<Value>) -> Answer {
+    let id = args.first().cloned().unwrap_or(Value::Null);
+    if id != Value::Int(1) {
+        return Ok(Value::Null);
+    }
+    let read = match args.get(2) {
+        Some(taxonomy) => match context::get("get_term", &[id, taxonomy.clone()]) {
+            Ok(Value::Json(term)) => posted_in(&term, "name").unwrap_or_default(),
+            other => format!("{other:?}"),
+        },
+        None => match context::get("get_post_field", &["post_title".into(), id]) {
+            Ok(Value::Text(title)) => title,
+            other => format!("{other:?}"),
+        },
+    };
+    let so_far = match options::get("ext_inside").map_err(why)? {
+        Some(Value::Text(so_far)) => so_far,
+        _ => String::new(),
+    };
+    let told = Value::Text(format!("{so_far}|{read}"));
+    options::set("ext_inside", &told, None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `admin_action_ext_quiet`: nothing, so the screen goes on.
+fn row_quiet(_: Vec<Value>) -> Answer {
+    Ok(Value::Null)
+}
+
+/// `admin_action_ext_unchecked`: a write and a redirect with neither a nonce
+/// nor a capability checked, or with one of them, as `only` says; the host
+/// refuses both.
+fn row_unchecked(_: Vec<Value>) -> Answer {
+    let request = superglobals::request().map_err(why)?;
+    match posted_in(&request, "only").as_deref() {
+        Some("nonce") => {
+            let nonce = posted_in(&request, "_wpnonce").unwrap_or_default();
+            auth::verify_nonce(&nonce, "ext-unchecked");
+        }
+        Some("capability") => {
+            auth::can("read", &[]);
+        }
+        _ => {}
+    }
+    let wrote = options::set("ext_unchecked", &Value::Int(1), None);
+    let sent = admin::wp_safe_redirect("/hs-admin/", 302);
+    let refusals = format!("{wrote:?} {sent:?}");
+    admin::wp_die(&refusals, "", 403).map_err(why)?;
     Ok(Value::Null)
 }
 
@@ -11675,6 +11776,10 @@ impl Plugin for Guest {
             ("wp_ajax_ext_account", Cb::AjaxAccount),
             ("wp_ajax_nopriv_ext_account", Cb::AjaxAccount),
             ("wp_ajax_ext_duplicate", Cb::AjaxDuplicate),
+            ("admin_action_ext_copy", Cb::RowCopy),
+            ("admin_action_ext_quiet", Cb::RowQuiet),
+            ("admin_action_ext_unchecked", Cb::RowUnchecked),
+            ("admin_action_trash", Cb::RowUnchecked),
             ("wp_ajax_nopriv_ext_duplicate", Cb::AjaxDuplicate),
             ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
@@ -11831,6 +11936,10 @@ impl Plugin for Guest {
         }
         if matches!(options::get("ext_boxes"), Ok(Some(_))) {
             meta_boxes_init().map_err(why)?;
+        }
+        if matches!(options::get("ext_inside"), Ok(Some(_))) {
+            hooks::on_action("save_post", Cb::SaveReads, 10, 1).map_err(why)?;
+            hooks::on_action("edited_term", Cb::SaveReads, 10, 3).map_err(why)?;
         }
         let answered = in_init();
         if answered == IN_INIT {

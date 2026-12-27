@@ -46,3 +46,19 @@ fn reads_feed_dates() {
 fn reads_no_date_from_other_bytes() {
     assert_eq!(parse(b"\xff"), None);
 }
+
+/// Numbers longer than SimplePie's patterns take, as PHP reads them
+/// (`reference/rss/dates-golden.php`).
+#[test]
+fn reads_overlong_numbers_as_php() {
+    let golden = include_str!("../../../tests/golden/rss-dates.tsv");
+    let found: String = golden
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(date, _)| {
+            let time = parse(date.as_bytes()).map_or("-".into(), |time| time.to_string());
+            format!("{date}\t{time}\n")
+        })
+        .collect();
+    assert_eq!(found, golden);
+}

@@ -27,6 +27,12 @@ fn number(digits: &[u8]) -> i64 {
     })
 }
 
+/// A field of nothing but digits, at most `max` of them.
+fn field(text: &str, max: usize) -> Option<i64> {
+    let (read, rest) = digits(text.as_bytes(), max);
+    (!read.is_empty() && rest.is_empty()).then(|| number(read))
+}
+
 /// `date_w3cdtf()`: `YYYY(-MM(-DD(Thh(:mm(:ss(.s)?)?)?(Z|±hh(:?mm)?)?)?)?)?`.
 fn w3cdtf(date: &[u8]) -> Option<i64> {
     let (year, rest) = digits(date, 4);
@@ -65,7 +71,8 @@ fn w3cdtf(date: &[u8]) -> Option<i64> {
             *field = number(two);
             rest = tail;
         }
-        if let Some(after) = rest.strip_prefix(b".").or_else(|| rest.strip_prefix(b",")) {
+        // The pattern takes any byte for the decimal point, a digit too.
+        if let Some((b'.' | b',' | b'0'..=b'9', after)) = rest.split_first() {
             let (decimals, tail) = digits(after, usize::MAX);
             if !decimals.is_empty() {
                 let length = u32::try_from(decimals.len().min(18)).unwrap_or(18);
@@ -126,14 +133,17 @@ fn rfc2822(date: &[u8]) -> Option<i64> {
     let [day, month, year, time, rest @ ..] = words.as_slice() else {
         return None;
     };
-    let day: i64 = day.parse().ok()?;
+    // The pattern is not anchored: a day's last two digits are the day.
+    let kept = day.bytes().rev().take(2);
+    let kept = kept.take_while(u8::is_ascii_digit).count();
+    let day = field(day.get(day.len() - kept..).unwrap_or_default(), 2)?;
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
     ];
     let month = MONTHS
         .iter()
         .position(|m| month.get(..3).is_some_and(|w| w.eq_ignore_ascii_case(m)))?;
-    let mut year: i64 = year.parse().ok()?;
+    let mut year = field(year, 4)?;
     if year < 50 {
         year += 2000;
     } else if year < 1000 {
@@ -141,9 +151,8 @@ fn rfc2822(date: &[u8]) -> Option<i64> {
     }
     let parts: Vec<i64> = time
         .split(':')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
+        .map(|part| field(part, 2))
+        .collect::<Option<_>>()?;
     let (hour, minute, second) = match parts.as_slice() {
         [h, m] => (*h, *m, 0),
         [h, m, s] => (*h, *m, *s),
@@ -151,10 +160,8 @@ fn rfc2822(date: &[u8]) -> Option<i64> {
     };
     let zone = match rest.first().map(|z| z.to_ascii_uppercase()) {
         None => 0,
-        Some(zone) if matches!(zone.as_bytes(), [b'+' | b'-', _, _, _, _]) => {
-            let digits = zone.get(1..).unwrap_or_default();
-            let all = digits.bytes().all(|b| b.is_ascii_digit());
-            let value: i64 = digits.parse().ok().filter(|_| all)?;
+        Some(zone) if matches!(zone.as_bytes(), [b'+' | b'-', _, _, _, _, ..]) => {
+            let value = field(zone.get(1..5).unwrap_or_default(), 4)?;
             let offset = value / 100 * 3600 + value % 100 * 60;
             if zone.starts_with('-') {
                 -offset

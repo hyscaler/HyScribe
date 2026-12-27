@@ -379,6 +379,24 @@ async fn an_activation_reads_the_locale_as_php() {
     }
 }
 
+/// An activation that asks for the site's addresses stores PHP's.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_reads_the_site_s_addresses_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let addresses = (&[][..], None, Some("addresses"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(
+        &writer,
+        "activate-addresses",
+        addresses,
+        activate,
+        Some(dir.path()),
+    )
+    .await;
+}
+
 /// An activation that signs with the plugin's own scheme stores the site's
 /// `secret_key` as PHP's `wp_salt()` does.
 #[tokio::test(flavor = "multi_thread")]

@@ -439,6 +439,16 @@ async fn selections_past_their_time_are_stopped() {
     assert!(wrong.unwrap_err().0.contains("Unknown column"));
 }
 
+/// The watchdog's connection id, and the digits only MariaDB fixes.
+#[tokio::test]
+async fn the_server_is_told_with_its_connection() {
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    let id = connection_id(&mut conn).await.unwrap();
+    let told = server(&mut conn).await.unwrap();
+    assert_eq!(told, (id, !hyscribe_testkit::mysql()));
+}
+
 /// Selections fail with the connection: one the server ended before they
 /// began, and a pool that is closed.
 #[tokio::test]

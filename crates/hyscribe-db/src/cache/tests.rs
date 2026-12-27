@@ -480,6 +480,9 @@ async fn another_process_s_write_is_counted_with_the_cache_off() {
     let mut writer = opened.unwrap().unwrap();
     writer.site = Arc::clone(&db.site);
     assert_eq!(writer.begin().await.unwrap().outside_writes(), 2);
+    // An action and a page view count the extensions' writes together.
+    writer.begin().await.unwrap().written().write("one");
+    assert_eq!(db.written().of("one"), 1);
     assert_eq!(db.outside_writes(), 2);
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -3818,7 +3818,8 @@ async fn a_write_s_mods_are_read_inside_it_and_not_kept() {
     let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
     let writer = writer.unwrap().unwrap();
     let theme = Theme::default();
-    theme.read_from(&site_on(&db, "").await);
+    let site = site_on(&db, "").await;
+    theme.read_from(&site);
     let mods = || serialized_answer(&theme, get("get_theme_mods", &[]));
     let before = mods();
     let mut write = writer.begin().await.unwrap();
@@ -3827,8 +3828,8 @@ async fn a_write_s_mods_are_read_inside_it_and_not_kept() {
     write_theme_mods(&mut write, named, &own).await.unwrap();
     let wrote = write.wrote();
     let (jobs, mut asked) = tokio::sync::mpsc::channel::<hyscribe_db::Job>(1);
+    let handle = Handle::current();
     let inside = std::thread::scope(|threads| {
-        let handle = Handle::current();
         let reader = threads.spawn(|| {
             let _runtime = handle.enter();
             let _within = hyscribe_db::Within::action(jobs, wrote);
@@ -3843,7 +3844,7 @@ async fn a_write_s_mods_are_read_inside_it_and_not_kept() {
         });
         reader.join().unwrap()
     });
-    write.rollback().await;
+    drop(write);
     assert_eq!(inside, hyscribe_phpser::encode(&Value::Array(own.to_vec())));
     assert_eq!(mods(), before);
     assert_ne!(inside, before);

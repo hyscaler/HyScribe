@@ -678,6 +678,11 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[capabilities]\nrender_blocks = true\n",
+            "[capabilities] render_blocks",
+            ("0.9", "0.10"),
+        ),
+        (
             "[capabilities]\nsalt_hmac = true\n",
             "[capabilities] salt_hmac",
             ("0.8", "0.9"),

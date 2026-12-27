@@ -520,13 +520,39 @@ pub mod shortcodes {
 pub mod blocks {
     //! `blocks`.
 
-    use super::registering;
-    use super::types::SdkError;
+    use alloc::string::String;
+
+    use super::types::{SdkError, Value as Wire};
+    use super::{live, registering, value};
+    use crate::blocks::Piece;
 
     pub fn register(path: &str, render: Option<u32>) -> Result<(), SdkError> {
         registering("blocks.register", |state| {
             state.blocks.push((path.into(), render));
         })
+    }
+
+    pub fn register_skipping_inner(path: &str, render: u32) -> Result<(), SdkError> {
+        registering("blocks.register-skipping-inner", |state| {
+            state.blocks.push((path.into(), Some(render)));
+        })
+    }
+
+    pub fn compose_html(html: &[u8]) -> Result<(), SdkError> {
+        composed(Piece::Html(html.into()))
+    }
+
+    pub fn compose_inner(context: &[(String, Wire)]) -> Result<(), SdkError> {
+        let entry = |(name, given): &(String, Wire)| (name.clone(), value(given));
+        composed(Piece::Inner(context.iter().map(entry).collect()))
+    }
+
+    pub fn compose_blocks(text: &str) -> Result<(), SdkError> {
+        composed(Piece::Blocks(text.into()))
+    }
+
+    fn composed(piece: Piece) -> Result<(), SdkError> {
+        live("blocks.compose", |state| state.composed.push(piece))
     }
 }
 

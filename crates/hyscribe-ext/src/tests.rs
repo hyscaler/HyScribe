@@ -2168,35 +2168,48 @@ fn registers_in_init_only() -> Result<(), Fault> {
         [
             Block {
                 path: "blocks/card".into(),
-                render: Some(callback("Render"))
+                render: Some(callback("Render")),
+                skips_inner: false
             },
             Block {
                 path: "blocks/static".into(),
-                render: None
+                render: None,
+                skips_inner: false
             },
             Block {
                 path: "blocks/ctx".into(),
-                render: Some(callback("CardRender"))
+                render: Some(callback("CardRender")),
+                skips_inner: false
             },
             Block {
                 path: "blocks/hooked".into(),
-                render: Some(callback("CardRender"))
+                render: Some(callback("CardRender")),
+                skips_inner: false
             },
             Block {
                 path: "blocks/single".into(),
-                render: Some(callback("CardRender"))
+                render: Some(callback("CardRender")),
+                skips_inner: false
+            },
+            Block {
+                path: "blocks/each".into(),
+                render: Some(callback("Each")),
+                skips_inner: true
             },
             Block {
                 path: "blocks/live".into(),
-                render: Some(callback("Live"))
+                render: Some(callback("Live")),
+                skips_inner: false
             },
             Block {
                 path: "blocks/assets".into(),
-                render: None
+                render: None,
+                skips_inner: false
             },
             Block {
                 path: "blocks/data".into(),
-                render: None
+                render: None,
+                skips_inner: false
             },
         ]
     );
@@ -2832,7 +2845,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         None
     );
     assert_eq!(
-        request.block(0, 6, [Value::Null, Value::Null, Value::Null]),
+        request.block(0, 7, [Value::Null, Value::Null, Value::Null]),
         None
     );
     assert_eq!(
@@ -6242,6 +6255,105 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     assert!(request.block_hooks().is_empty());
     let late = Request::new(&host, &extensions, TestSite::new());
     assert!(late.block_assets("hyscribe-test/card").is_none());
+    Ok(())
+}
+
+/// What a render callback composes is kept for the renderer, once, within
+/// its bounds; a callback that fails, a call outside one and an extension
+/// without the grant compose nothing.
+#[test]
+fn a_render_callback_composes_its_block() -> Result<(), Fault> {
+    use hyscribe_model::hooks::{BlockPiece, Dispatch};
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let each = folder.path().join("blocks/each");
+    std::fs::create_dir_all(&each).unwrap();
+    let named = r#"{"name":"hyscribe-test/each"}"#;
+    std::fs::write(each.join("block.json"), named).unwrap();
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let host = Host::new()?;
+    let prepared = |grants, folder: &std::path::Path| {
+        host.prepare(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "hyscribe-test",
+            wasm: guest::component(),
+            grants,
+            // Room for the pieces of 8 MiB.
+            limits: crate::limits::CEILING,
+            folder,
+        })
+    };
+    let test_site = TestSite::new();
+    test_site.set_option("ext_hooks", "compose");
+    let site: Arc<dyn Site> = test_site;
+    let extension = Arc::new(prepared(grants(), folder.path())?.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![extension.clone()]));
+    let request = Request::new(&host, &extensions, site.clone());
+    assert!(
+        request
+            .block_type("hyscribe-test/each")
+            .unwrap()
+            .skips_inner
+    );
+    let probe = |request: &Request, name: &str| {
+        let attributes = json(&format!(r#"{{"probe":"{name}"}}"#));
+        let args = [attributes, Value::Null, Value::Null];
+        let Some(said) = request.render_block("hyscribe-test/each", args) else {
+            return format!("{:?}", request.reports());
+        };
+        String::from_utf8(said.to_php_string()).unwrap()
+    };
+    let refused = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let many = refused("a block is composed of at most 1024 pieces");
+    let said = probe(&request, "pieces");
+    // The first of two pieces past the bound is kept.
+    assert_eq!(said, format!("[Ok(()), {many}, {many}]"));
+    assert_eq!(request.block_pieces().len(), 1024);
+    assert!(request.block_pieces().is_empty());
+    let heavy = refused("the pieces of a block hold at most 8 MiB");
+    let said = probe(&request, "bytes");
+    assert_eq!(said, format!("[Ok(()), {heavy}, Ok(()), {heavy}, Ok(())]"));
+    assert_eq!(request.block_pieces().len(), 4);
+    assert_eq!(probe(&request, "json"), "[Ok(())]");
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let context = vec![(key("postId"), Value::Int(7)), (key("n"), json("[1]"))];
+    assert_eq!(
+        request.block_pieces(),
+        [
+            BlockPiece::Inner(context),
+            BlockPiece::Blocks(b"t".to_vec()),
+            BlockPiece::Html(b"h".to_vec()),
+        ]
+    );
+    let said = probe(&request, "bad");
+    assert!(said.starts_with("[Err("), "{said}");
+    assert!(request.block_pieces().is_empty());
+    // The pieces of a callback that ends in an error are dropped.
+    let said = probe(&request, "fails");
+    assert!(said.contains("failed after it composed"), "{said}");
+    assert!(request.block_pieces().is_empty());
+    let outside = json(r#"{"attrs":{"label":"outside"}}"#);
+    let said = request.filter("render_block_data", outside, &[]);
+    let why = refused("only the render callback of a block of its own composes it");
+    assert_eq!(said, text(&why));
+    // The block of the second extension composes as the first's does.
+    let bare = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let first = Arc::new(prepared(grants(), bare.path())?.start(Some(&site))?);
+    let both = Arc::new(Extensions::new(vec![first, extension]));
+    let request = Request::new(&host, &both, site.clone());
+    assert_eq!(probe(&request, "json"), "[Ok(())]");
+    assert_eq!(request.block_pieces().len(), 3);
+    let without = Grants {
+        render_blocks: false,
+        ..grants()
+    };
+    let extension = Arc::new(prepared(without, folder.path())?.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![extension]));
+    let request = Request::new(&host, &extensions, site);
+    let said = probe(&request, "json");
+    assert!(said.contains("Denied"), "{said}");
+    assert!(said.contains("[capabilities] render_blocks"), "{said}");
+    assert!(request.block_pieces().is_empty());
     Ok(())
 }
 

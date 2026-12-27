@@ -42,3 +42,9 @@ terms	/?orderby=menu_order
 terms	/?orderby=menu_order&order=desc
 terms	/?s=Item&orderby=menu_order
 terms	/?orderby%5Bmenu_order%5D=desc&orderby%5Btitle%5D=asc
+any	/
+any	/?cat=1
+any	/?feed=rss2
+any-tag	/
+any-tag	/?cat=1
+any-tag	/?s=Item

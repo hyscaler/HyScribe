@@ -11,8 +11,9 @@ use hyscribe_admin::posts::{ListArgs, ScreenQuery};
 use hyscribe_db::DbError;
 use hyscribe_ext::sql::clauses::Clauses;
 use hyscribe_ext::{Changed, Request};
-use hyscribe_model::{Post, PostQuery, TermFilter};
+use hyscribe_model::{Clause, Post, PostQuery, TermFilter};
 use hyscribe_phpser::{Value, absint, lookup, php_trim};
+use hyscribe_write::Read;
 
 use crate::Site;
 
@@ -131,7 +132,16 @@ pub(super) fn served(
                 _ => Ok(()),
             }
         }
-        "tax_query" => tax_query(value).map(drop),
+        "tax_query" => match tax_query(value) {
+            Ok(_) => Ok(()),
+            // Whether a taxonomy is registered changes no clause's shape.
+            Err(_) => super::query::terms::tax_query(Some(value), &|_| None)
+                .map(drop)
+                .ok_or_else(|| {
+                    "a tax_query is clauses of a taxonomy and its terms, under AND or OR, at most 4 deep"
+                        .into()
+                }),
+        },
         "post__in" => ids(value).map(drop),
         name if UNSERVED.contains(&name) => Err(format!("{name} is not served on the main query")),
         _ => Ok(()),
@@ -547,13 +557,44 @@ async fn changed_query(
 }
 
 async fn apply_tax(site: &Site, changed: &Changed, query: &mut PostQuery) -> Result<(), DbError> {
-    for clause in changed
-        .vars
-        .get("tax_query")
-        .and_then(|value| tax_query(value).ok())
-        .unwrap_or_default()
-    {
-        terms(site, clause, query).await?;
+    let Some(value) = changed.vars.get("tax_query") else {
+        return Ok(());
+    };
+    match tax_query(value) {
+        Ok(clauses) => {
+            for clause in clauses {
+                terms(site, clause, query).await?;
+            }
+            Ok(())
+        }
+        Err(_) => grouped(site, value, query).await,
+    }
+}
+
+/// A `tax_query` past the plain clauses of [`tax_query`], read as the
+/// `query` call reads it. The clauses of the archive asked for stand beside
+/// its own under its `relation`, as `parse_tax_query()` adds them.
+async fn grouped(site: &Site, value: &Value, query: &mut PostQuery) -> Result<(), DbError> {
+    let registered = |name: &str| match name {
+        "category" => Some(true),
+        "post_tag" | "post_format" => Some(false),
+        name => site.rewriter.taxonomy(name).map(|known| known.hierarchical),
+    };
+    let asked = super::query::terms::tax_query(Some(value), &registered);
+    let Some(mut group) = asked.flatten() else {
+        return Ok(());
+    };
+    if group.any {
+        let archive = std::mem::take(&mut query.terms).into_iter();
+        let archive = archive.map(super::query::terms::Asked::listed);
+        group.clauses.extend(archive.map(Clause::One));
+    }
+    let mut left = super::query::MAX_TERMS;
+    let mut read = Read::Shadow(&site.db);
+    match super::query::terms::looked_up(&mut read, &group, &mut left).await? {
+        Some(tests) => query.tax = tests,
+        // More terms than a query takes: it finds nothing.
+        None => query.include = Some(Vec::new()),
     }
     Ok(())
 }

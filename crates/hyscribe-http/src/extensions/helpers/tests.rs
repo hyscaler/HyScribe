@@ -42,6 +42,27 @@ async fn helpers_run_the_host_s_ports() {
     assert_eq!(answer(&site, "esc_js", &[Value::Int(1)]), Err(UNSERVED));
 }
 
+/// `safecss_filter_attr()` answers as text, and the wrapper attributes
+/// outside a render callback are the extra ones alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn style_helpers_answer() {
+    let site = crate::tests::oracle_site().await;
+    let css = answer(
+        &site,
+        "safecss_filter_attr",
+        &[text("color:red;width:expression(1)")],
+    );
+    assert_eq!(css, Ok(text("color:red")));
+    let name = "get_block_wrapper_attributes";
+    let extra = Value::Array(vec![(
+        hyscribe_phpser::Key::String(b"class".to_vec()),
+        text("a"),
+    )]);
+    assert_eq!(answer(&site, name, &[extra]), Ok(text("class=\"a\"")));
+    assert_eq!(answer(&site, name, &[]), Ok(text("")));
+    assert_eq!(answer(&site, name, &[text("a")]), Err(UNSERVED));
+}
+
 /// The page of a request HyScribe does not handle is the one the `501`
 /// middleware draws, whole, for an extension to send as it is. PHP has no
 /// counterpart: its not handled page is HyScribe's own, so this is compared

@@ -102,6 +102,7 @@ fn card(name: &str, extra: &str) -> Option<ExtBlock> {
         name: name.into(),
         metadata: json_decode(metadata.as_bytes())?,
         dynamic: name != "ext/plain",
+        skips_inner: name == "ext/skips",
     })
 }
 
@@ -156,6 +157,7 @@ impl Dispatch for Ext {
                     name: name.into(),
                     metadata: json_decode(metadata.as_bytes())?,
                     dynamic: true,
+                    skips_inner: false,
                 })
             }
             _ => None,

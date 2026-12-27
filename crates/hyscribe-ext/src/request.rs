@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
-use hyscribe_model::hooks::{BlockAssets, ExtBlock, ExtWidget, Unrun};
+use hyscribe_model::hooks::{BlockAssets, BlockPiece, ExtBlock, ExtWidget, Unrun};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
@@ -210,6 +210,16 @@ pub(crate) enum Registered<'a> {
     Other,
 }
 
+/// What a block's render callback asked to have rendered.
+#[derive(Default)]
+pub(crate) struct Composed {
+    /// The extension's place.
+    pub(crate) ext: usize,
+    pub(crate) pieces: Vec<BlockPiece>,
+    /// The bytes the pieces crossed with.
+    pub(crate) weight: usize,
+}
+
 /// How a callback's call ended.
 pub(crate) enum Called {
     Answered(Value),
@@ -283,6 +293,11 @@ pub(crate) struct Shared {
     unique: Mutex<u64>,
     /// What each block type enqueues, registered when first asked.
     block_assets: Mutex<BTreeMap<String, BlockAssets>>,
+    /// The extensions whose blocks' render callbacks are running, the
+    /// innermost last, with what each asked to have rendered.
+    pub(crate) composing: Mutex<Vec<Composed>>,
+    /// What the last render callback that ended asked for.
+    pieces: Mutex<Vec<BlockPiece>>,
     /// The query vars `get_query_var()` answers.
     vars: Mutex<BTreeMap<String, String>>,
     /// What an extension answered the request with.
@@ -386,7 +401,7 @@ const MAP_META_CAP: &str = "map_meta_cap";
 const UPLOAD_DIR: &str = "upload_dir";
 const UNIQUE_FILENAME: &str = "wp_unique_filename";
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -457,6 +472,8 @@ impl Request {
             reports: Mutex::default(),
             unique: Mutex::default(),
             block_assets: Mutex::default(),
+            composing: Mutex::default(),
+            pieces: Mutex::default(),
             vars: Mutex::default(),
             answer: Mutex::default(),
             cookies: Mutex::default(),
@@ -656,8 +673,18 @@ impl Request {
         let extension = self.0.extensions.list.get(ext)?;
         let registered = extension.registered.blocks.get(block)?;
         let render = registered.render?;
-        self.0
-            .call(ext, render, &registered.path, &args, Registered::Other)
+        lock(&self.0.composing).push(Composed {
+            ext,
+            ..Composed::default()
+        });
+        let answer = self
+            .0
+            .call(ext, render, &registered.path, &args, Registered::Other);
+        let composed = lock(&self.0.composing).pop();
+        // A callback that failed prints nothing.
+        let composed = composed.filter(|_| answer.is_some());
+        *lock(&self.0.pieces) = composed.map(|c| c.pieces).unwrap_or_default();
+        answer
     }
 
     /// The REST routes of the request's extensions, but a disabled one's:
@@ -1361,6 +1388,7 @@ impl hyscribe_model::hooks::Dispatch for Request {
             name: block.name.clone(),
             metadata: block.metadata.clone(),
             dynamic: registered.render.is_some(),
+            skips_inner: registered.skips_inner,
         })
     }
 
@@ -1479,6 +1507,10 @@ impl hyscribe_model::hooks::Dispatch for Request {
     fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
         let (ext, _, block, _) = self.0.extensions.block(name)?;
         Request::block(self, ext, block.index, args)
+    }
+
+    fn block_pieces(&self) -> Vec<BlockPiece> {
+        std::mem::take(&mut lock(&self.0.pieces))
     }
 }
 

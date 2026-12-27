@@ -9,6 +9,7 @@ use std::rc::Rc;
 use hyscribe_model::hooks::{self, BlockAssets, ExtBlock};
 use hyscribe_phpser::{Key, Value};
 
+use crate::block_hooks::from_php;
 use crate::blocks::Block;
 use crate::registry::BlockType;
 use crate::template::Renderer;
@@ -22,6 +23,8 @@ pub(crate) struct ExtType {
     pub(crate) name: String,
     pub(crate) block: BlockType,
     pub(crate) dynamic: bool,
+    /// `skip_inner_blocks`: its callback is handed no rendered inner blocks.
+    pub(crate) skips_inner: bool,
     /// What it enqueues when it renders.
     pub(crate) assets: BlockAssets,
 }
@@ -166,6 +169,7 @@ impl Renderer<'_> {
                  name,
                  metadata,
                  dynamic,
+                 skips_inner,
              }| {
                 let block = BlockType::from_metadata(&filtered_metadata(metadata));
                 let assets = hooks::block_assets(&name).unwrap_or_default();
@@ -173,6 +177,7 @@ impl Renderer<'_> {
                     name,
                     block,
                     dynamic,
+                    skips_inner,
                     assets,
                 })
             },
@@ -359,8 +364,9 @@ impl Renderer<'_> {
             }
         }
         if let Some(Value::Int(id)) = context_value(&answered, "postId") {
-            let id = u64::try_from(*id).ok().and_then(std::num::NonZeroU64::new);
-            self.context.post_id = id.map(std::num::NonZeroU64::get).or(outer);
+            // Another post only as far as the visitor may read it.
+            let id = u64::try_from(*id).ok();
+            self.context.post_id = id.filter(|id| self.may_show(*id)).or(outer);
         }
         let mut context: Vec<(Key, Value)> = if root { Vec::new() } else { answered.clone() };
         // `refresh_context_dependents()`: what the block uses, of what its
@@ -410,7 +416,12 @@ impl Renderer<'_> {
                 self.provided.push((name.clone(), value.clone()));
             }
         }
-        let content = self.saved_markup(block);
+        let skipped = ty.dynamic && ty.skips_inner;
+        let content = if skipped {
+            Vec::new()
+        } else {
+            self.saved_markup(block)
+        };
         self.provided.truncate(before);
         if !ty.dynamic {
             return Some(content);
@@ -423,8 +434,51 @@ impl Renderer<'_> {
             (key("parsed_block"), given.to_php()),
             (key("inner_html"), Value::String(block.inner_html.clone())),
         ]);
-        let answer = hooks::render_block(&ty.name, [attributes, Value::String(content), arg]);
-        Some(answer.map(|html| html.to_php_string()).unwrap_or_default())
+        let args = [attributes, Value::String(content), arg];
+        let answer =
+            crate::supports::rendering((&ty.name, &ty.block), parsed, self.own_styles(), || {
+                hooks::render_block(&ty.name, args)
+            });
+        // What the callback asked to have rendered comes before its answer.
+        let mut html = self.composed(block, hooks::block_pieces());
+        html.extend(answer.map(|html| html.to_php_string()).unwrap_or_default());
+        Some(html)
+    }
+
+    /// `render_block_data` with an extension filtering it, core's callbacks
+    /// at priority 10: the block it leaves, none for the block as it was. An
+    /// inner block keeps its name, as its `WP_Block` keeps its type.
+    pub(crate) fn filter_data(&mut self, block: &Block) -> Option<Block> {
+        let given = crossing(block).to_php();
+        let parent = self.pre_parents.last();
+        let inner = parent.is_some();
+        let args = vec![given.clone(), parent_value(parent)];
+        let block_of = |value: &Value| {
+            from_php(value).map(|mut changed| {
+                if inner {
+                    changed.name.clone_from(&block.name);
+                }
+                // The callbacks were not handed the inner blocks of a heavy one.
+                if heavy(block) {
+                    changed.inner_blocks.clone_from(&block.inner_blocks);
+                }
+                changed
+            })
+        };
+        let core = |value: Value| {
+            let changed = (value != given).then(|| block_of(&value)).flatten();
+            match self.core_data(changed.as_ref().unwrap_or(block)) {
+                Some(changed) => crossing(&changed).to_php(),
+                None => value,
+            }
+        };
+        let answer = hooks::apply_filters_among_with(
+            "render_block_data",
+            given.clone(),
+            || args,
+            vec![(10, Box::new(core))],
+        );
+        (answer != given).then(|| block_of(&answer)).flatten()
     }
 }
 

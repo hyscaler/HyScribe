@@ -258,6 +258,7 @@ impl Manifest {
                 nonce_action: rest.optional("nonce_action", visible),
                 guest_nonces: capabilities.names("guest_nonces"),
                 salt_hmac: capabilities.flag("salt_hmac"),
+                render_blocks: capabilities.flag("render_blocks"),
                 transients: transients.names("names"),
                 site_transients: transients.names("site"),
                 roles: roles.names("names"),
@@ -565,6 +566,11 @@ impl Manifest {
         }
         if self.grants.comment_display && !since(&self.sdk, SDK_10) {
             return Err(format!("[comments] display needs SDK {SDK_10} or later"));
+        }
+        if self.grants.render_blocks && !since(&self.sdk, SDK_10) {
+            return Err(format!(
+                "[capabilities] render_blocks needs SDK {SDK_10} or later"
+            ));
         }
         if self.grants.upload_sideload && !since(&self.sdk, SDK_10) {
             return Err(format!("[uploads] sideload needs SDK {SDK_10} or later"));

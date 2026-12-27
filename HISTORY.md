@@ -29,6 +29,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `comments::spam`, `unspam`, `trash` and `untrash` (SDK 0.10) do of a comment of the plugin's own types what WordPress's functions do, with the status it had kept in `_wp_trash_meta_status` and put back. The person who acts must be signed in and may edit the comment
 - On a site without a trash, trashing deletes and needs the approval for deleting comments too
 - Recorded from PHP: 28 requests of `reference/shop-staff/golden.sh comments`
+## 2026-12-27: Blocks rendered for each item
+
+- An extension's block can have its inner blocks rendered once for each item it lists, each with a context of its own, and the blocks of a text it holds (`blocks::compose`, SDK 0.10, the new permission `[capabilities] render_blocks`), as WooCommerce's product template, cart and checkout blocks do. The host prints a post only to a reader who may see it and bounds what a page composes (ADR 0022's amendment, Proposed)
+- `render_block_data` reaches extensions, and `get_block_wrapper_attributes()`, `safecss_filter_attr()`, `wp_get_typography_font_size_value()` and `post_password_required()` answer in a render callback
+- `pre_get_posts` takes a `tax_query` with `OR` and nested clauses, as the `query` call does (ADR 0033's amendment, Proposed)
+- Fixed: the link, button and heading colours of an extension's block with `color.link` support are printed, as for core's blocks
+- Fixed: a `render_block_context` callback that answered the ID of a draft or private post had core's blocks show it to anyone. The reader must be allowed to read the post
+- Recorded from PHP: five answers of `reference/plugins/compose-golden.sh` and six of `reference/main-query/golden.sh`
 
 ## 2026-12-27: v0.2.11
 

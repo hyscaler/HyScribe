@@ -107,6 +107,7 @@ fn grants() -> Grants {
         nonce_action: None,
         guest_nonces: set(&[]),
         salt_hmac: false,
+        render_blocks: true,
         plugin_file: None,
     }
 }
@@ -1053,6 +1054,7 @@ fn lists_what_it_asks_for() {
             "Page templates with the theme's header and footer",
             "Block templates it adds",
             "Block template parts it adds",
+            "Blocks it has rendered",
             "Dashboard widgets it adds",
             "Meta boxes it adds to the editors of",
             "Admin bar items it adds",
@@ -2325,6 +2327,11 @@ fn widgets_and_page_templates_are_named() {
     );
     assert_eq!(grants.theme_part(), Ok(()));
     let without = Grants::default();
+    assert_eq!(grants.render_blocks(), Ok(()));
+    assert_eq!(
+        without.render_blocks(),
+        Err("blocks rendered for a block need [capabilities] render_blocks".into())
+    );
     assert_eq!(
         without.theme_part(),
         Err("the theme's header and footer need [templates] theme_part".into())

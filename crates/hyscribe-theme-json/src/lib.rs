@@ -343,7 +343,13 @@ impl GlobalStyles {
     /// made fluid when the global settings ask for it; `None` without a
     /// size.
     pub fn font_size_value(&self, preset: &Value) -> Option<Value> {
-        typography::font_size_value(preset, &php::array(), self.settings())
+        self.font_size_value_with(preset, &php::array())
+    }
+
+    /// `wp_get_typography_font_size_value( $preset, $settings )`: what
+    /// `settings` has at its top stands in for the global settings.
+    pub fn font_size_value_with(&self, preset: &Value, settings: &Value) -> Option<Value> {
+        typography::font_size_value(preset, settings, self.settings())
     }
 
     /// `wp_get_global_stylesheet()`: variables, styles (block styles

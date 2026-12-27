@@ -51,3 +51,9 @@ The test extension and the plugin it stands in for make WooCommerce's changes in
 - The type, the statuses and the authors a person may see are fields of the host's query, not vars, so a hook narrows the list and never widens it
 - The lists of core's own types run no hook, as an extension's guard may be missing there
 - The `request` filter is not served: it hands an extension the vars of every request before the host has checked them
+
+## Amendment: tax queries under OR (2026-12-27, Proposed)
+
+- `set` of `tax_query` takes what the `query` call takes: clauses under `AND` or `OR`, at most four deep, by `term_id`, `term_taxonomy_id`, `slug` or `name`, with `IN`, `NOT IN`, `AND`, `EXISTS` or `NOT EXISTS`. The host reads and builds it with the same code, under the same bounds, and every taxonomy named at any depth needs the extension's grant. `meta_query` already took `OR`
+- An archive's own term is one more clause of the list under its `relation`, as `parse_tax_query()` adds it. Under `OR` a category's archive so lists the posts of the other clauses too. The type, the statuses and who may read a post are no part of the list, so `OR` widens none of them
+- A subselect in `add_where` stays unserved. A condition joins one column to bound values; a subselect needs a statement of its own with its table, columns, conditions and limits checked by ADR 0025, and a bound on what it costs for each row, which is a new design. A join of a granted table or a `post__in` of IDs read first answers the cases seen so far

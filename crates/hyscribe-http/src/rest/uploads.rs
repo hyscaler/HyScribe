@@ -129,9 +129,9 @@ pub(super) fn answer(
             return Ok(refused.clone());
         }
         let ctx = context(site, &pending.plan, now);
-        if let Write::Upload(planned) = &mut pending.plan.write {
-            planned.save.meta_error.clone_from(&prepared.given.error);
-        }
+        let mut kept = upload.clone();
+        kept.save.meta_error.clone_from(&prepared.given.error);
+        pending.plan.write = Write::Upload(Box::new(kept));
         uploads
             .completed(site, writer, &ctx, &prepared)
             .map(Outcome::Written)

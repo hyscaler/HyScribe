@@ -692,7 +692,7 @@ fn footnotes_are_written_for_the_types_that_have_them() {
         panic!("{:?}", plan.write)
     };
     assert_eq!(save.meta, Vec::new());
-    // Nothing of an attachment's schema has a type for it.
+    // Whatever it is, as no schema has a type for it.
     let odd = r#"{"meta":{"footnotes":5}}"#;
     media_plan("administrator", "POST", "/wp/v2/media/9131", odd);
 }
@@ -1826,17 +1826,23 @@ fn an_upload_s_meta_follows_the_status_it_keeps() {
         let Some(Write::Upload(upload)) = plan.map(|plan| plan.write) else {
             panic!("not planned: {body} {}", text_of(&served));
         };
-        assert_eq!(upload.refused, None);
-        (upload.save.registered_meta.len(), served.status)
+        let refused = upload.refused.map(|refused| match refused {
+            Outcome::Failed(code, _, status) => (code, status),
+            other => panic!("{other:?}"),
+        });
+        (upload.save.registered_meta.len(), served.status, refused)
     };
     let editing = ["author", "edit_others_posts"];
     let private = r#"{"status":"private","author":702,"meta":{"ext_note":"n"}}"#;
-    assert_eq!(written(&editing, private), (0, 403));
+    assert_eq!(written(&editing, private), (0, 403, None));
     let inherits = r#"{"status":"publish","author":702,"meta":{"ext_note":"n"}}"#;
     assert_eq!(written(&editing, inherits).0, 1);
     let publishing = ["contributor", "upload_files", "publish_posts"];
     let own = r#"{"status":"publish","meta":{"ext_note":"n"}}"#;
     assert_eq!(written(&publishing, own).0, 1);
+    // A status the user may not give is PHP's refusal once the file is kept.
+    let refused = written(&["contributor", "upload_files"], own).2;
+    assert_eq!(refused, Some(("rest_cannot_publish", 403)));
 }
 
 /// The terms of a taxonomy an extension registers for attachments are refused

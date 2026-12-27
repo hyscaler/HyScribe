@@ -1339,16 +1339,16 @@ fn finish(
         Write::Upload(_) | Write::Edit(_) => true,
         _ => false,
     };
+    let saved = match &plan.write {
+        Write::Upload(upload) => Some(&upload.save),
+        Write::Save(save) => Some(&**save),
+        _ => None,
+    };
     // `rest_insert_attachment` fires at the upload's insert, in PHP before its sizes.
-    if let Write::Save(_) | Write::Upload(_) = plan.write {
+    if let Some(save) = saved {
         action("rest_insert", &[&post, params, &created]);
-        let save = match &plan.write {
-            Write::Upload(upload) => Some(&upload.save),
-            Write::Save(save) => Some(&**save),
-            _ => None,
-        };
-        if let Some(error) = save.and_then(|save| save.meta_error.clone()) {
-            return Ok(error);
+        if let Some(error) = &save.meta_error {
+            return Ok(error.clone());
         }
         action("rest_after_insert", &[&post, params, &created]);
     }

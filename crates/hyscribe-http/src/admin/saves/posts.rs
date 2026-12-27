@@ -1570,6 +1570,10 @@ async fn bulk_edit_posts(
             })
         };
         let (categorised, tagged) = (has(b"category"), has(b"post_tag"));
+        let foreign = [(categorised, &new_categories), (tagged, &new_tags)];
+        if foreign.iter().any(|(has, new)| !has && !new.is_empty()) {
+            return Err(Error::Unported("terms of another type's taxonomy"));
+        }
         if categorised || tagged {
             let assign = caps.can("edit_posts", &[]);
             let ids = |terms: Vec<(u64, u64)>| -> Vec<Value> {
@@ -1586,7 +1590,6 @@ async fn bulk_edit_posts(
             }
             tags.extend(new_tags.iter().filter(|_| assign).cloned());
             match &new_cats {
-                _ if !categorised => {}
                 Some(new_cats) => {
                     let indeterminate: Vec<i64> = match data.get("indeterminate_post_category") {
                         Some(Value::Array(ids)) => ids.iter().map(|(_, id)| id.to_int()).collect(),

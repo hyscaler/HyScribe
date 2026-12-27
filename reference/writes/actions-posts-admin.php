@@ -842,6 +842,29 @@ return array(
 			);
 		},
 	),
+	// A type with categories and no tags.
+	'admin-own-posts-bulk-edit-categories' => array(
+		'setup'  => function () use ( $posts_admin_own ) {
+			register_post_type( 'ext_doc', array( 'public' => true, 'hierarchical' => true ) );
+			$posts_admin_own( array( 970 => array( 'ext_doc', 'publish' ) ) )();
+			register_taxonomy_for_object_type( 'category', 'ext_doc' );
+		},
+		'action' => function () use ( $posts_admin_edit ) {
+			$posts_admin_edit(
+				array(
+					'post_type'      => 'ext_doc',
+					'action'         => 'edit',
+					'bulk_edit'      => 'Update',
+					'post'           => array( '970' ),
+					'post_author'    => '-1',
+					'comment_status' => '',
+					'ping_status'    => '',
+					'_status'        => '-1',
+					'post_category'  => array( '0', '1' ),
+				)
+			);
+		},
+	),
 	// A ticket with a term of the type's taxonomy, whose count follows its
 	// status and whose relationship goes with it.
 	'admin-own-post-trash-term'    => array(

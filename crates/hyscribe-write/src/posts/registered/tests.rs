@@ -1099,3 +1099,24 @@ async fn a_post_of_an_unknown_type_is_not_published() {
     assert!(refused.is_err());
     assert_eq!(status, "draft");
 }
+
+/// A post just inserted has no revision, and a post that is not there none
+/// to make.
+#[tokio::test]
+async fn only_an_update_makes_a_revision() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind = PostType::registered("ext_item", &args(REVISIONED)).unwrap();
+    let (kept, missing) = rolled_back(async |w, ctx| {
+        let prepared = wp_insert_post_data(w, ctx, item("publish", b"A"), &kind).await?;
+        let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let after = crate::posts::wp_after_insert_post;
+        after(w, ctx, (id, None), Some(&kind)).await?;
+        let kept = w.revision_ids(id).await?;
+        let missing = after(w, ctx, (crate::tests::MISSING, None), Some(&kind)).await;
+        Ok((kept, missing))
+    })
+    .await
+    .unwrap();
+    assert_eq!(kept, []);
+    assert!(missing.is_err());
+}

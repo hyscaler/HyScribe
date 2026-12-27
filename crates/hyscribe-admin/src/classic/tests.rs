@@ -565,3 +565,38 @@ fn the_publish_box_names_each_status() {
         assert_eq!(shown.trim(), named);
     }
 }
+
+/// Gives the content's editor a class for TinyMCE's body.
+struct Classed(&'static str);
+
+impl hooks::Dispatch for Classed {
+    fn attached(&self, hook: &str) -> bool {
+        ["wp_editor_settings", "user_can_richedit"].contains(&hook)
+    }
+    fn filter(&self, hook: &str, mut value: Value, _: &[Value]) -> Value {
+        if hook == "user_can_richedit" {
+            return Value::Bool(true);
+        }
+        let class = Value::String(self.0.into());
+        hyscribe_phpser::wp_array_set(&mut value, &["tinymce", "body_class"], class);
+        value
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The body class of an editor's settings ends TinyMCE's own.
+#[test]
+fn tinymce_s_body_takes_the_class_of_the_settings() {
+    let shown = |class| {
+        let classed: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(Classed(class));
+        hooks::scoped(&classed, || {
+            let site = Role("e5own:administrator");
+            page(&site, &ticket("draft"), &Opened::default())
+        })
+    };
+    let body = "page-template-default locale-en-us";
+    assert!(shown("ext-own").contains(&format!("{body} ext-own")));
+    let plain = shown("");
+    assert!(plain.contains(body), "{plain}");
+    assert!(!plain.contains(&format!("{body} ")));
+}

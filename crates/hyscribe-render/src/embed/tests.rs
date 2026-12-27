@@ -820,4 +820,6 @@ fn a_paragraph_holds_a_whole_url() {
     assert_eq!(found("<p>https://a.test</p>", 3), Some((17, 21)));
     assert_eq!(found("<p>https://</p>", 3), None);
     assert_eq!(found("https://a.test</p>", 0), None);
+    // The search goes on at the URL itself, past its paragraph's tag.
+    assert_eq!(super::paragraph(b"<p>https://a.test</p>", 3, 3), None);
 }

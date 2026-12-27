@@ -4714,3 +4714,85 @@ fn author_meta_follows_its_arguments_and_filters() {
     assert_eq!(fired[1].1, text("got-url"));
     assert_eq!(fired[1].2, [Value::Int(2)]);
 }
+
+/// The conditional tags of the page's kind follow its request alone.
+#[test]
+fn the_conditional_tags_of_a_page_s_kind_follow_the_request() {
+    let site = Fixture::default();
+    let dated = |vars: &[(&str, i64)]| Request {
+        date: true,
+        vars: map_of(
+            &vars
+                .iter()
+                .map(|(name, to)| (*name, Value::Int(*to)))
+                .collect::<Vec<_>>(),
+        ),
+        ..Request::default()
+    };
+    let with = |edit: fn(&mut Request)| {
+        let mut request = Request::default();
+        edit(&mut request);
+        request
+    };
+    for (request, tags) in [
+        (Request::default(), &[][..]),
+        (with(|r| r.attachment = true), &["is_attachment"]),
+        (dated(&[("year", 2024)]), &["is_date", "is_year"]),
+        (
+            dated(&[("year", 2024), ("monthnum", 5)]),
+            &["is_date", "is_month"],
+        ),
+        (
+            dated(&[("monthnum", 5), ("day", 6)]),
+            &["is_date", "is_day"],
+        ),
+        (dated(&[("day", 6), ("hour", 7)]), &["is_date", "is_time"]),
+        (with(|r| r.search = Some(b"a".to_vec())), &["is_search"]),
+        (with(|r| r.preview = true), &["is_preview"]),
+        (with(|r| r.feed = true), &["is_feed"]),
+        (with(|r| r.embed = true), &["is_embed"]),
+    ] {
+        for tag in [
+            "is_attachment",
+            "is_date",
+            "is_year",
+            "is_month",
+            "is_day",
+            "is_time",
+            "is_search",
+            "is_preview",
+            "is_feed",
+            "is_embed",
+            "in_the_loop",
+            "has_custom_logo",
+        ] {
+            let held = conditional(&site, &request, tag, &[]);
+            assert_eq!(held, Ok(tags.contains(&tag)), "{tag} of {tags:?}");
+        }
+    }
+}
+
+/// `has_nav_menu()`: a location the theme registers and a menu fills.
+#[test]
+fn a_location_has_a_menu_where_the_theme_registers_it() {
+    let mods = b"a:1:{s:18:\"nav_menu_locations\";a:2:{s:7:\"primary\";i:2;s:3:\"old\";i:3;}}";
+    let site = Fixture {
+        options: HashMap::from([("theme_mods_", &mods[..])]),
+        ..Fixture::default()
+    };
+    let has = |args: &[Value]| {
+        on_posts(&[], &|_| {}, |page, scope| {
+            let menus = ["primary".to_owned(), "footer".to_owned()];
+            let scope = Scope {
+                site: &site,
+                menus: &menus,
+                ..*scope
+            };
+            page.is(&scope, "has_nav_menu", args)
+        })
+    };
+    assert_eq!(has(&[text("primary")]), Ok(true));
+    assert_eq!(has(&[text("footer")]), Ok(false));
+    assert_eq!(has(&[text("old")]), Ok(false));
+    assert_eq!(has(&[]), Err(Unserved));
+}

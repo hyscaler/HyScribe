@@ -13,13 +13,11 @@ use hyscribe_admin::posts::Answer;
 use hyscribe_auth::caps::is_protected_meta;
 use hyscribe_db::{Meta, PostFields, Write};
 use hyscribe_kses::str_replace;
-use hyscribe_phpser::{
-    Key, Maybe, Value, addslashes, lookup, maybe_unserialize, php_trim, stripslashes, wp_slash,
-};
+use hyscribe_phpser::{Key, Value, addslashes, lookup, php_trim, stripslashes, wp_slash};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
-use hyscribe_write::options::{add_metadata, delete_metadata_by_mid, update_metadata_by_mid};
+use hyscribe_write::options::{self, add_metadata, delete_metadata_by_mid, update_metadata_by_mid};
 use hyscribe_write::posts::{PostArgs, PostType, Revisioned, wp_create_editor_autosave};
 use hyscribe_write::wp_timezone;
 
@@ -201,19 +199,16 @@ pub(super) fn ajax_add_field<'a>(
                 data,
                 autosave: false,
             };
-            if let Some(message) = edit_post(write, (asked, site), (&post, id), edit).await? {
-                return Ok(said(message));
-            }
+            let edited = edit_post(write, (asked, site), (&post, id), edit).await;
+            let died = |message: Option<_>| message.map(said).map(Stop::Died);
+            let stop = edited.map_or_else(|err| Some(Stop::from(err)), died);
+            stop.map_or(Ok(()), Err)?;
         }
         let Some(row) = add_field(write, (&caps, id), asked.post).await? else {
             return Ok(said("Please provide a custom field value."));
         };
         let (post, key, stored) = write.meta_row(Meta::Post, row).await?.unwrap_or_default();
-        let value = match maybe_unserialize(&stored.unwrap_or_default()) {
-            Maybe::Plain(value) => value.to_vec(),
-            Maybe::Value(value) => value.to_php_string(),
-            Maybe::Invalid(_) => Vec::new(),
-        };
+        let value = options::stored(&stored.unwrap_or_default()).to_php_string();
         Ok(Ajax::Field(Field {
             id: row,
             post,
@@ -304,21 +299,20 @@ fn plain_href(attributes: &[u8]) -> Option<(&[u8], u8, u64)> {
     let mut at = 0;
     while let Some(start) = find(attributes, b"href=", at) {
         at = start + 5;
-        let quote = *attributes.get(at)?;
+        let (&quote, value) = attributes.get(at..).and_then(<[u8]>::split_first)?;
         // An address without one is passed over before its end is looked for.
         if !b"\"'".contains(&quote) {
             continue;
         }
-        let value = attributes.get(at + 1..)?;
         let end = value.iter().position(|b| b"\"'".contains(b))?;
-        let url = value.get(..end)?;
+        let url = value.get(..end).unwrap_or_default();
         let id = url.windows(QUERY.len()).rposition(|part| part == QUERY);
         let id = id.map_or(0, |id| {
             leading_id(url.get(id + QUERY.len()..).unwrap_or_default())
         });
         if value.get(end) == Some(&quote) && id != 0 {
-            let href = attributes.get(start..at + end + 2)?;
-            return Some((href, quote, id));
+            let href = attributes.get(start..at + end + 2);
+            return href.map(|href| (href, quote, id));
         }
     }
     None
@@ -398,7 +392,10 @@ pub fn attachment_links(
         // A link left open ends with the whole link inside it.
         let inner = anchor.windows(3).rposition(|part| part == b"<a ");
         let mut starts = [start, start + inner.unwrap_or_default()].into_iter();
-        let found = starts.find_map(|from| Some((from, fixed.get(content.get(from..end)?)?)));
+        let found = starts.find_map(|from| {
+            let new = content.get(from..end).and_then(|link| fixed.get(link));
+            new.map(|new| (from, new))
+        });
         if let Some((from, new)) = found {
             changed.extend_from_slice(content.get(done..from).unwrap_or_default());
             changed.extend_from_slice(new);

@@ -636,10 +636,11 @@ fn nonces(
         ("customize-menus", "customize-menus".to_string()),
     ];
     let actions = actions.into_iter();
-    actions
+    let nonces = actions
         .filter(|(name, _)| classic || *name != "update-widget")
-        .map(|(name, action)| (name, reads.guest_nonce(&action, None)))
-        .collect()
+        .map(|(name, action)| (name, reads.guest_nonce(&action, None)));
+    // The salt may be one the database keeps.
+    tokio::task::block_in_place(|| nonces.collect())
 }
 
 /// What core's settings read of the site while a preview checks them.
@@ -895,17 +896,16 @@ fn widget_settings(
             ids.push(id);
         }
     }
-    for id in ids {
-        let Some(widget) = named(&id) else { continue };
+    for (id, widget) in ids
+        .into_iter()
+        .filter_map(|id| named(&id).map(|widget| (id, widget)))
+    {
         let setting = chain::Setting::Widget(widget.clone());
         let given = values.iter().find(|(known, _)| *known == id);
         let given = given.map(|(_, value)| value);
         let problems = given.map_or_else(Vec::new, |value| setting.problems(chain, &id, value));
         let clean = given.filter(|_| allowed && problems.is_empty());
-        let value = clean.and_then(|value| match setting.sanitize(chain, &id, value) {
-            settings::Sanitized::Value(value) => Some(value),
-            _ => None,
-        });
+        let value = clean.and_then(|value| setting.sanitize(chain, &id, value).value());
         prepared.push(Prepared {
             id,
             kind: setting.kind(),
@@ -1438,11 +1438,8 @@ fn scripts(site: &Site, document: &str, classic: bool) -> String {
         .split("<script")
         .skip(1)
         .filter_map(|tag| {
-            tag.split('>')
-                .next()?
-                .split_once("id=\"")?
-                .1
-                .split_once('"')
+            let tag = tag.split_once('>').map_or(tag, |(tag, _)| tag);
+            tag.split_once("id=\"")?.1.split_once('"')
         })
         .filter_map(|(id, _)| Some(id.strip_suffix("-js")?.to_string()))
         .collect();
@@ -1475,7 +1472,7 @@ pub(crate) fn dress(
     let head = format!(
         "{style}<link rel='stylesheet' id='customize-preview-css' href='{siteurl}/wp-includes/css/customize-preview.min.css?ver={version}' media='all' />\n{LOADING_STYLE}"
     );
-    let scripts = scripts(site, &document, chrome.classic);
+    let scripts = tokio::task::block_in_place(|| scripts(site, &document, chrome.classic));
     let foot = [
         scripts,
         page::menus_script(overlay),

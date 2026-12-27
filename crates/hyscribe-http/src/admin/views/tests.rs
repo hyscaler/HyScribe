@@ -483,6 +483,13 @@ async fn a_failed_begin_ends_the_editor_s_view() {
     let err = write.option_value("home").await.unwrap_err();
     let written = site_editor_written(Err(err), &ctx, ("twentytwentyfive", "")).await;
     assert!(matches!(written, Err(Error::Db(_))));
+    let mut write = writer.begin().await.unwrap();
+    write.fail_after(0);
+    let err = write.option_value("home").await.unwrap_err();
+    let own = crate::admin::saves::tests::types::registered();
+    let own = crate::extensions::write_type(&own[0]).map(Some);
+    let written = auto_draft_written(Err(err), &ctx, own).await;
+    assert!(matches!(written, Err(Error::Db(_))));
 }
 
 /// The paths of the page's preload memo, `OPTIONS` ones prefixed.
@@ -1351,15 +1358,21 @@ async fn the_editor_of_a_type_the_writes_do_not_take_is_refused() {
         reads.act_as(1, Vec::new());
         let user = reads.reads.wait(site.db.user(1)).unwrap();
         let mut admin = Admin::new(&reads, &site, user);
-        let view = View {
+        let block = View {
             editor: Some(Target::New("ext_item".into())),
             ..view(false, false)
         };
-        let response = viewed(&mut admin, &writer, view, &|_| {
-            panic!("a page of a refused view")
-        });
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
-        assert!(admin.full_post(4).is_none());
+        let classic = View {
+            new_classic: Some("ext_item".into()),
+            ..view(false, false)
+        };
+        for view in [block, classic] {
+            let response = viewed(&mut admin, &writer, view, &|_| {
+                panic!("a page of a refused view")
+            });
+            assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+            assert!(admin.full_post(4).is_none());
+        }
     })
     .await
     .unwrap();

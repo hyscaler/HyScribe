@@ -1853,3 +1853,77 @@ fn the_locations_are_counted() {
         assert!(described.contains(said), "{described}");
     }
 }
+
+/// A location registered without a name has no title over its menus.
+#[test]
+fn a_location_without_a_name_has_no_title() {
+    let site = variant("c48css");
+    for (label, titled) in [("Place", true), ("", false)] {
+        let shown = Customized {
+            registered: vec![("place".to_string(), label.to_string())],
+            ..Customized::default()
+        };
+        let panel = super::menus::panel(&site, &shown, &super::own::Last::default());
+        let id = "nav_menu_locations[place]";
+        let control = panel.controls.iter().find(|control| control.id == id);
+        let markup = text_of(control.unwrap().json.get_str("content").unwrap());
+        assert!(markup.contains("create-menu"), "{markup}");
+        assert_eq!(
+            markup.contains("customize-control-title"),
+            titled,
+            "{markup}"
+        );
+    }
+}
+
+/// Without `edit_theme_options` the pane has no widgets.
+#[test]
+fn the_widgets_are_for_who_may_edit_theme_options() {
+    let mut site = variant("c48css");
+    site.denied.push("edit_theme_options");
+    assert!(pane(&site, &inputs()).unwrap().widgets.is_none());
+}
+
+/// A previewed location is laid over the theme's mods, stored or not, and a
+/// read that fails while the preview is shown fails the request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_previewed_location_is_read_as_a_mod() {
+    use crate::admin::Admin;
+    use hyscribe_admin::posts::PostsSite;
+    const MODS: &str = "theme_mods_twentytwentyfive";
+    let writer = crate::admin::saves::tests::writer().await;
+    let mut write = writer.begin().await.unwrap();
+    write.fail_after(0);
+    let failed = write.option_value("home").await.unwrap_err();
+    let site = crate::tests::oracle_site().await;
+    let mut site = Arc::try_unwrap(site).ok().unwrap();
+    let changes = Changes {
+        locations: vec![("primary".to_string(), Value::Int(7))],
+        ..Changes::default()
+    };
+    let laid = |site: &crate::Site, failed: Option<hyscribe_db::DbError>| {
+        let handle = tokio::runtime::Handle::current();
+        let reads = crate::login::LoginReads::new(site, handle, crate::now());
+        let admin = Admin::new(&reads, site, hyscribe_model::User::default());
+        let options = HashMap::from([("blogname".to_string(), Value::Int(9))]);
+        let mods = super::menus::previewing(&admin, (&options, &changes), |admin| {
+            failed
+                .into_iter()
+                .for_each(|err| admin.reads.reads.fail(err));
+            assert_eq!(PostsSite::option(admin, "blogname"), Some(b"9".to_vec()));
+            PostsSite::option(admin, MODS)
+        });
+        let mods = hyscribe_phpser::unserialize(&mods.unwrap()).unwrap();
+        (mods, reads.reads.finish().is_err())
+    };
+    let location = |mods: &Value| mods.get_path(&["nav_menu_locations", "primary"]).cloned();
+    tokio::task::block_in_place(|| {
+        Arc::make_mut(&mut site.options).insert(MODS.into(), b"a:1:{s:1:\"k\";i:1;}".to_vec());
+        let (mods, ended) = laid(&site, None);
+        assert_eq!((location(&mods), ended), (Some(Value::Int(7)), false));
+        assert_eq!(mods.get_str("k"), Some(&Value::Int(1)));
+        Arc::make_mut(&mut site.options).remove(MODS);
+        let (mods, ended) = laid(&site, Some(failed));
+        assert_eq!((location(&mods), ended), (Some(Value::Int(7)), true));
+    });
+}

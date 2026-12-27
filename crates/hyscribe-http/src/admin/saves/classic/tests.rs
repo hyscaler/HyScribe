@@ -74,7 +74,14 @@ fn attachment_links_take_the_permalink() {
     ] {
         assert_eq!(linked(&anchor(href, rel)), None, "{href} {rel}");
     }
-    for cut in ["<a href=", "<a href=\"x", "<a href=\"x\"", "<a >x", "<a >"] {
+    for cut in [
+        "<a href=>b</a>",
+        "<a href=",
+        "<a href=\"x",
+        "<a href=\"x\"",
+        "<a >x",
+        "<a >",
+    ] {
         assert_eq!(linked(cut), None, "{cut}");
     }
     // The second of two links, and the same link twice.
@@ -184,13 +191,13 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
         (8962, "ext_ticket", "draft"),
         (8963, "ext_ticket", "draft"),
         (8964, "ext_closed", "publish"),
+        (8965, "ext_ticket", "publish"),
+        (8966, "ext_closed", "draft"),
     ];
     own_posts(writer, conn, (&tickets, &[])).await.unwrap();
-    sqlx::query("UPDATE wp_posts SET post_status = 'auto-draft' WHERE ID = 8963")
-        .execute(&mut *conn)
-        .await
-        .unwrap();
     for loops in [
+        "UPDATE wp_posts SET post_status = 'auto-draft' WHERE ID IN (8963, 8966)",
+        "UPDATE wp_posts SET post_type = 'ext_unwritable' WHERE ID = 8965",
         "INSERT INTO wp_terms (term_id, name, slug) VALUES (8971, 'A', 'a'), (8972, 'B', 'b')",
         "INSERT INTO wp_term_taxonomy (term_id, taxonomy, description, parent) VALUES (8971, 'category', '', 8972), (8972, 'category', '', 8971)",
     ] {
@@ -341,10 +348,15 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
     // What the forms do not send is not ported.
     for (screen, body) in [
         ("post", form(8961, "meta[1][key][]=x&meta[1][value]=1")),
+        ("post", form(8961, "tags_input=x")),
+        ("post", form(8965, "save=Update")),
         ("post", preview(8961, "content[]=x")),
+        ("post", preview(8961, "edit_date=1&aa=x")),
+        ("post", preview(8965, "")),
         ("post", preview(8964, "")),
         ("post", preview(1, "")),
         ("admin-ajax", add(8961, "metakeyinput[]=x")),
+        ("admin-ajax", add(8966, "metakeyinput=height&metavalue=1")),
         (
             "admin-ajax",
             change(size, "", "1").replace("[key]", "[key][]"),
@@ -368,6 +380,12 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
     }
     let plain = act(1, "post", "", &form(8961, "save=Update")).await;
     assert!(plain.unwrap().contains("message=1"));
+    // What the post holds already is no autosave, and the address names none.
+    let same = act(1, "post", "", &preview(8961, "_thumbnail_id=7")).await;
+    let same = same.unwrap();
+    assert!(same.ends_with("/?p=8961\")"), "{same}");
+    let again = act(1, "post", "", &preview(8961, "post_title=Newer")).await;
+    assert!(again.unwrap().contains("preview_id=8961"));
     // The heartbeat's autosave.
     let mut beat = async |user: u64, sent: &str| {
         let sent = parse(sent);

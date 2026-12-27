@@ -860,6 +860,17 @@ fn a_dropdown_takes_a_field_and_a_parent() {
     assert!(shown.contains(" value=\"its-name\">"), "{shown}");
 }
 
+/// A page without a title is named by its ID.
+#[test]
+fn a_dropdown_names_an_untitled_page() {
+    let page = Post {
+        title: Vec::new(),
+        ..choice(2, 0)
+    };
+    let shown = dropdown(&[page], &[]).unwrap();
+    assert!(shown.contains(">#2 (no title)</option>"), "{shown}");
+}
+
 /// An option is indented by its depth, to a bound. Without `hierarchical` the
 /// pages whose parent is not listed come last, and one is listed once however
 /// they loop.

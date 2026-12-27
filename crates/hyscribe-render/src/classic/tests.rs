@@ -50,9 +50,27 @@ struct Fixture {
     taxonomies: Vec<crate::types::Taxonomy>,
     /// Whether the page answers a Customizer preview.
     preview: bool,
+    /// Whether the preview refreshes parts of the page.
+    refreshes: bool,
+}
+
+impl crate::site::Previewing for Fixture {
+    fn menu(&self, _: &str, _: &Value) {}
+    fn sidebar(&self, _: &[u8]) {}
+    fn widget(&self, _: &[u8]) {}
+    fn begins(&self, _: &[u8]) -> (i64, bool) {
+        (2, true)
+    }
+    fn only(&self, _: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 impl Site for Fixture {
+    fn previewing(&self) -> Option<&dyn crate::site::Previewing> {
+        self.refreshes.then_some(self)
+    }
+
     fn taxonomies(&self) -> &[crate::types::Taxonomy] {
         &self.taxonomies
     }
@@ -387,6 +405,37 @@ fn conditional(
         mods: &|_, default| Ok(default),
     };
     classic().is(&scope, name, args)
+}
+
+/// What the client is, by the header WordPress reads and by PHP's global.
+#[test]
+fn the_client_is_told_by_its_request() {
+    let site = Fixture::default();
+    for (json, ie) in [(false, true), (true, false)] {
+        let mut request = Request::default();
+        (request.agent.json, request.agent.ie) = (json, ie);
+        let is = |name| conditional(&site, &request, name, &[]);
+        assert_eq!(is("wp_is_json_request"), Ok(json));
+        assert_eq!(is("$is_IE"), Ok(ie));
+    }
+}
+
+/// A preview marks the ends of a sidebar with no widgets, where the theme
+/// has them refreshed.
+#[test]
+fn a_preview_marks_the_ends_of_an_empty_sidebar() {
+    let site = Fixture {
+        refreshes: true,
+        ..Fixture::default()
+    };
+    let printed = |supported| {
+        on_page(&site, Vec::new(), (&|_| supported, false), |page, scope| {
+            page.dynamic_sidebar(scope, &text("side"))
+        })
+    };
+    let ends = "\n<!--dynamic_sidebar_before:side:2-->\n\n<!--dynamic_sidebar_after:side:2-->\n";
+    assert_eq!(printed(true), Ok(ends.into()));
+    assert_eq!(printed(false), Ok(Vec::new()));
 }
 
 /// `language_attributes()` for each document type and `html_type`.
@@ -4664,4 +4713,86 @@ fn author_meta_follows_its_arguments_and_filters() {
     assert_eq!(fired[1].0, "the_author_url");
     assert_eq!(fired[1].1, text("got-url"));
     assert_eq!(fired[1].2, [Value::Int(2)]);
+}
+
+/// The conditional tags of the page's kind follow its request alone.
+#[test]
+fn the_conditional_tags_of_a_page_s_kind_follow_the_request() {
+    let site = Fixture::default();
+    let dated = |vars: &[(&str, i64)]| Request {
+        date: true,
+        vars: map_of(
+            &vars
+                .iter()
+                .map(|(name, to)| (*name, Value::Int(*to)))
+                .collect::<Vec<_>>(),
+        ),
+        ..Request::default()
+    };
+    let with = |edit: fn(&mut Request)| {
+        let mut request = Request::default();
+        edit(&mut request);
+        request
+    };
+    for (request, tags) in [
+        (Request::default(), &[][..]),
+        (with(|r| r.attachment = true), &["is_attachment"]),
+        (dated(&[("year", 2024)]), &["is_date", "is_year"]),
+        (
+            dated(&[("year", 2024), ("monthnum", 5)]),
+            &["is_date", "is_month"],
+        ),
+        (
+            dated(&[("monthnum", 5), ("day", 6)]),
+            &["is_date", "is_day"],
+        ),
+        (dated(&[("day", 6), ("hour", 7)]), &["is_date", "is_time"]),
+        (with(|r| r.search = Some(b"a".to_vec())), &["is_search"]),
+        (with(|r| r.preview = true), &["is_preview"]),
+        (with(|r| r.feed = true), &["is_feed"]),
+        (with(|r| r.embed = true), &["is_embed"]),
+    ] {
+        for tag in [
+            "is_attachment",
+            "is_date",
+            "is_year",
+            "is_month",
+            "is_day",
+            "is_time",
+            "is_search",
+            "is_preview",
+            "is_feed",
+            "is_embed",
+            "in_the_loop",
+            "has_custom_logo",
+        ] {
+            let held = conditional(&site, &request, tag, &[]);
+            assert_eq!(held, Ok(tags.contains(&tag)), "{tag} of {tags:?}");
+        }
+    }
+}
+
+/// `has_nav_menu()`: a location the theme registers and a menu fills.
+#[test]
+fn a_location_has_a_menu_where_the_theme_registers_it() {
+    let mods = b"a:1:{s:18:\"nav_menu_locations\";a:2:{s:7:\"primary\";i:2;s:3:\"old\";i:3;}}";
+    let site = Fixture {
+        options: HashMap::from([("theme_mods_", &mods[..])]),
+        ..Fixture::default()
+    };
+    let has = |args: &[Value]| {
+        on_posts(&[], &|_| {}, |page, scope| {
+            let menus = ["primary".to_owned(), "footer".to_owned()];
+            let scope = Scope {
+                site: &site,
+                menus: &menus,
+                ..*scope
+            };
+            page.is(&scope, "has_nav_menu", args)
+        })
+    };
+    assert_eq!(has(&[text("primary")]), Ok(true));
+    assert_eq!(has(&[text("footer")]), Ok(false));
+    assert_eq!(has(&[text("old")]), Ok(false));
+    assert_eq!(has(&[]), Err(Unserved));
 }

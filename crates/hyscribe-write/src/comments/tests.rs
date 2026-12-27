@@ -1498,3 +1498,52 @@ async fn a_comment_the_database_refuses_is_stripped_as_php_strips_it() {
     }
     assert_eq!(checked, 63);
 }
+
+/// A comment `preprocess_comment` did not run to its end on is refused before
+/// anything is written, and one its approval did not is held, but for the
+/// spam and the trash another callback made it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_that_was_not_checked_is_refused_or_held() {
+    use hyscribe_model::hooks::within;
+    use hyscribe_testkit::hooks::unrun;
+
+    let submitted = async |write: &mut Write<'_>, hook: &str, answer: Option<Value>| {
+        let ann = NewComment {
+            author_ip: b"192.0.2.7".to_vec(),
+            ..known(b"A fair comment.")
+        };
+        let submitted = submit(write, ann, Commenter::default());
+        within(Some(unrun(&[hook], answer)), submitted).await
+    };
+    rolled_back(async |write| {
+        let before = write.comment_counts(1).await.unwrap();
+        let refused = submitted(write, "preprocess_comment", None).await;
+        assert_eq!(refused, Err(Refused::Unchecked));
+        assert_eq!(Refused::Unchecked.code(), "comment_not_checked");
+        assert_eq!(write.comment_counts(1).await.unwrap(), before);
+    })
+    .await;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    for (hook, answer, stored) in [
+        ("another_hook", None, "1"),
+        ("pre_comment_approved", None, "0"),
+        ("pre_comment_approved", Some(Value::Int(1)), "0"),
+        ("pre_comment_approved", Some(text("spam")), "spam"),
+        ("pre_comment_approved", Some(text("trash")), "trash"),
+    ] {
+        rolled_back(async |write| {
+            let id = submitted(write, hook, answer).await.unwrap();
+            let kept = write.comment(id).await.unwrap().unwrap();
+            assert_eq!(kept.approved, stored, "{hook}");
+        })
+        .await;
+    }
+}
+
+/// Each refusal's code is WordPress's.
+#[test]
+fn a_refusal_has_wordpress_s_code() {
+    assert_eq!(Refused::Duplicate.code(), "comment_duplicate");
+    assert_eq!(Refused::Flood.code(), "comment_flood");
+    assert_eq!(Refused::Unsaved.code(), "comment_save_error");
+}

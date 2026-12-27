@@ -152,9 +152,9 @@ pub(super) fn type_of(shared: &Shared, name: &str) -> Result<Found, SdkError> {
     ))?;
     let types: Vec<&str> = resolved.post_types().map(|(of, _)| of.as_str()).collect();
     let assigned = own.taxonomies.iter().filter_map(|taxonomy| {
-        let (ext, taxonomy) = resolved.owned_taxonomy(&taxonomy.name)?;
-        let by = registered(shared, ext)?;
-        by.post_types.iter().find(|(of, _)| of == name)?;
+        let owned = resolved.owned_taxonomy(&taxonomy.name);
+        let by = owned.and_then(|(ext, owned)| registered(shared, ext).map(|by| (by, owned)));
+        let (by, taxonomy) = by.filter(|(by, _)| by.post_types.iter().any(|(of, _)| of == name))?;
         let ported = ported(taxonomy, (&types, &by.hooks));
         Some((taxonomy.name.clone(), ported))
     });

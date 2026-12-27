@@ -291,7 +291,7 @@ Refused rather than added: output buffering of the whole page (it turns off Yoas
 
 - "A hook never skips a check" is enforced by the grants, not by which values happen to cross: a hook around a check is a sensitive hook beside `rest_authentication_errors` and the rest. These are the hooks that can answer a REST request before its permission check or replace what the checks let through (`rest_pre_dispatch`, `rest_request_before_callbacks`, `rest_dispatch_request`, `rest_request_after_callbacks`, `rest_post_dispatch`, `rest_pre_serve_request`, `rest_pre_echo_response`, and `rest_endpoints`, which holds the routes' permission callbacks), those that change a save or an upload after its checks (`rest_pre_insert_{$post_type}`, by prefix as the option filters are but with no name of the extension's own, and `wp_handle_upload`), and those whose answer decides a check (`rest_allow_anonymous_comments`, `post_password_required`, `registration_errors`, `lostpassword_errors`, `lostpassword_user_data`, `password_reset_expiration`, `user_request_key_expiration`)
 - Sensitive rather than refused: plugins use these hooks for real work (REST caches, spam checks on registration, longer reset links), as they use `map_meta_cap`, and the sensitive grant is this ADR's answer to a hook that changes who may do what: the administrator approves it apart, with the Plugins screen's warning, before activation and again when an update adds one. Refusal stays for what cannot be bounded (`phpmailer_init`'s transport)
-- Today no callback runs on the REST hooks among them, whose values (a response, a save, the request) do not cross yet; the grant does not depend on that, so porting a value's PHP shape opens nothing a plain filter grant could reach
+- Today no callback runs on the REST hooks among them, whose values (a response, a save, the request) do not cross yet (since the 2026-12-27 amendment below, those that decide refuse the request while an extension is on them); the grant does not depend on that, so porting a value's PHP shape opens nothing a plain filter grant could reach
 - A hook newly fired before a check, or whose answer decides one, joins the list in the same change; other hooks' answers go through the checks the value they replace goes through
 
 ## Amendment: SDK 0.5, extension REST routes served (2026-11-27)
@@ -575,6 +575,8 @@ Status: Accepted, 2026-12-27. It changes "When an extension traps or overruns" a
 
 ### What a sensitive hook answers
 
+Changed by the amendment "a check that did not run refuses" below, the sign in excepted.
+
 - Unchanged: after a fault the hook's value stays as core decided, so `authenticate` goes on without the extension's refusal. What changes is that the next request is checked again. Refusing instead would lock the administrator out with a broken extension, since nobody is signed in on the login screen
 
 ### The cost of it
@@ -590,3 +592,45 @@ Status: Accepted, 2026-12-27. It changes "When an extension traps or overruns" a
 ### Tests
 
 - `a_visitor_s_faults_never_disable` and `a_visitor_s_faults_that_cannot_be_written_are_reported` over the test extension, the parser's and the clock's in `faults/tests.rs`, the fuzz target `ext_faults`, the Plugins screen's row, and `the_extension_runs_as_its_hooks_say` over HTTP, as a visitor and as the administrator
+
+## Amendment: a check that did not run refuses (2026-12-27)
+
+Status: Accepted, 2026-12-27. It changes "What a sensitive hook answers" of the amendment above, and what the first decision says of a filter's value after a fault where that value decides a check.
+
+### Context
+
+- A callback that faulted left its hook's value as core had it. For a hook that decides, that is core's yes: a visitor who makes an extension's check trap, run out of its time or refuse to take what was sent got past the check
+- Since a visitor's faults no longer disable an extension, such a request can be sent again and again
+
+### Decision
+
+- The runtime tells three outcomes of a callback apart: it answered; it answered nothing, which holds an error of its own; it did not run to its end. The last is a trap, a timeout, a memory fault or a stall, arguments that do not cross or are larger than the extension's room, an answer that does not decode, a call nested too deep, and each callback due after one of these ended the extension's part of the request
+- The outcomes of the last kind are counted for each hook of a request. Whoever fires a hook that decides asks whether the count moved while it ran (`hooks::checked`), in place of a rule for each hook
+- Where it moved, the registration, the lost password request, the comment, the upload, the REST request or the REST save is refused as WordPress refuses one, before the first write; a post asks for its password; a new comment waits for moderation, unless it is spam or trash; an option keeps its value and a missing one is not added; a Customizer value is not valid
+- The refusal says that the check could not be made and nothing of the extension. The log names it, at most once in 60 seconds for each extension in visitors' requests, as their faults are
+- A hook that decides and that the host cannot give a callback is a check that cannot run: the REST API's `rest_authentication_errors`, `rest_endpoints`, `rest_pre_dispatch`, `rest_request_before_callbacks` and `rest_dispatch_request` refuse every request, `rest_pre_insert_{$name}` and `rest_preprocess_comment` their saves, `registration_errors` and `lostpassword_user_data` their forms, `pre_update_option` and `pre_update_option_{$option}` keep the options' values, for as long as the extension is active
+
+### What is no failure
+
+- An extension that is not active, was disabled before the request, or removed its callback; a hook that is not granted, or that an update added and nobody approved yet
+- A callback of an extension that is running already, which is never entered twice
+
+### What stays open
+
+- The sign in: `authenticate`, `wp_authenticate_user`, `wp_login_failed` and `login_errors` leave core's decision as it was. Nobody is signed in on the login screen, so refusing would lock the administrator out
+- The capabilities (`map_meta_cap`), which every hs-admin screen asks, for the same reason
+- hs-admin's screens and the deactivation of an extension ask none of the hooks above, so a failing extension can always be turned off there. The block editor needs the REST API and is closed with it
+
+### The cost of it
+
+- An extension that fails on every request closes what it checks until it is repaired or deactivated. In an administrator's requests its faults still count, and the third in ten minutes disables it, which opens the checks again
+- An extension on `pre_update_option` freezes the site's settings; one on the REST hooks above closes the REST API. Neither worked before: their callbacks were never called
+
+### Alternatives
+
+- Disabling the extension at its first failed check: a visitor would decide whether it runs
+- Refusing the sign in too, with a way around for administrators: the way around would be the one to attack
+
+### Tests
+
+- `admin/saves/plugins/tests/unrun.rs` over HTTP with the test extension, whose `ext_hooks` puts a callback that traps, spins or errs on any hook; `a_callback_that_did_not_run_is_counted` and `a_visitor_s_requests_do_not_flood_the_log` over the runtime; and one test beside each place that asks

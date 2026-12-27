@@ -224,6 +224,8 @@ pub(crate) struct Tally {
     visitors: Option<Visitors>,
     /// When they were last written.
     written: Option<u64>,
+    /// When the log was last told of a fault that does not count.
+    told: Option<u64>,
 }
 
 impl Tally {
@@ -231,7 +233,21 @@ impl Tally {
     pub(crate) fn read(folder: &Path) -> Tally {
         let visitors = visitors(folder);
         let written = visitors.as_ref().map(|visitors| visitors.last.at);
-        Tally { visitors, written }
+        Tally {
+            visitors,
+            written,
+            told: None,
+        }
+    }
+
+    /// Whether the log is told of a fault at `at` that does not count, once
+    /// in [`QUIET`] seconds.
+    pub(crate) fn tell(&mut self, at: u64) -> bool {
+        let due = self.told.is_none_or(|told| told.abs_diff(at) >= QUIET);
+        if due {
+            self.told = Some(at);
+        }
+        due
     }
 
     /// Counts `last`; what to write, once in [`QUIET`] seconds.

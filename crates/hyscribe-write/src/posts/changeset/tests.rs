@@ -358,3 +358,30 @@ async fn database_errors_end_every_changeset_step() {
     )
     .await;
 }
+
+/// An option setting an extension's check did not run to its end on keeps the
+/// value its option has.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_option_setting_that_was_not_checked_is_kept() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (before, after) = rolled_back(async |w, _| {
+        let before = crate::options::get_option(w, "blogdescription").await?;
+        let checks = hyscribe_testkit::hooks::unrun(&["pre_update_option"], None);
+        let new = Value::String(b"A tagline".to_vec());
+        let store = store_option(w, "blogdescription", new);
+        hyscribe_model::hooks::within(Some(checks), store).await?;
+        Ok((
+            before,
+            crate::options::get_option(w, "blogdescription").await?,
+        ))
+    })
+    .await
+    .unwrap();
+    assert_eq!(after, before);
+}
+
+/// Every database call after a publish can fail.
+#[tokio::test]
+async fn database_errors_end_what_follows_a_publish() {
+    crate::tests::fails_at_each_step(async |_| (), async |w, ()| saved_after(w).await).await;
+}

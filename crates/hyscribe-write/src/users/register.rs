@@ -6,11 +6,11 @@
 use hyscribe_auth::generate_password;
 use hyscribe_db::{Meta, Write};
 use hyscribe_kses::esc_attr;
-use hyscribe_model::hooks::{apply_filters, do_action};
+use hyscribe_model::hooks::{apply_filters, checked, do_action};
 use hyscribe_phpser::{Value, addslashes, is_empty_string, php_trim};
 use hyscribe_render::formatting::{is_email, sanitize_user, sanitize_user_strict};
 
-use super::{ResetKey, UserData, get_password_reset_key, illegal, wp_insert_user};
+use super::{NOT_CHECKED, ResetKey, UserData, get_password_reset_key, illegal, wp_insert_user};
 use crate::Error;
 use crate::options::{add_metadata, get_option, update_metadata};
 use crate::steps::{Steps, step};
@@ -54,7 +54,8 @@ pub(super) fn validate_username(login: &[u8]) -> bool {
 /// The checks of `register_new_user( $user_login, $user_email )` on the
 /// login and address as given, unslashed; `login_url` is `wp_login_url()`.
 /// The errors in the order they are added, none when the registration may
-/// go on, with the login as sanitized and the address.
+/// go on, with the login as sanitized and the address. A check of an
+/// extension that did not run to its end is an error after the others.
 async fn check(
     steps: &mut Steps<'_, '_, Error>,
     (login, email): (&[u8], &[u8]),
@@ -62,7 +63,8 @@ async fn check(
 ) -> (Vec<Rejected>, Vec<u8>, Vec<u8>) {
     let mut errors = Vec::new();
     let mut sanitized = sanitize_user(login);
-    let email = apply_filters("user_registration_email", email.to_vec(), &[]);
+    let hook = "user_registration_email";
+    let (email, filtered) = checked(hook, || apply_filters(hook, email.to_vec(), &[]));
     if sanitized.is_empty() {
         errors.push(rejected(
             "empty_username",
@@ -107,8 +109,14 @@ async fn check(
             ),
         });
     }
-    do_action("register_post", &[&sanitized, &email, &errors.len()]);
-    let errors = apply_filters("registration_errors", errors, &[&sanitized, &email]);
+    let hook = "register_post";
+    let (login, count) = (&sanitized, errors.len());
+    let ((), posted) = checked(hook, || do_action(hook, &[login, &email, &count]));
+    let hook = "registration_errors";
+    let (mut errors, ran) = checked(hook, || apply_filters(hook, errors, &[login, &email]));
+    if filtered.and(posted).and(ran).is_err() {
+        errors.push(rejected("extension_check", NOT_CHECKED));
+    }
     (errors, sanitized, email)
 }
 

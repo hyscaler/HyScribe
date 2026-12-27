@@ -5,7 +5,7 @@
 //! `prepare_attributes_for_render()` leaves them.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_protocols, url_host, url_scheme};
-use hyscribe_model::hooks::{apply_filters, apply_filters_among_untyped_with, has_filter};
+use hyscribe_model::hooks::{apply_filters, apply_filters_among_untyped_with, checked, has_filter};
 use hyscribe_model::{Comment, Post, StatusFilter, User};
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, isset, php_trim, urlencode};
 
@@ -264,7 +264,8 @@ impl Block<'_> {
 impl Context<'_> {
     /// `post_password_required( $post )`: a password, unless the request's
     /// cookie is the hash of it, the REST API's filter lets some go, and
-    /// then an extension's `post_password_required` filter decides.
+    /// then an extension's `post_password_required` filter decides: a post
+    /// it did not run to its end on asks for one.
     pub(crate) fn password_required(&self, post: &Post) -> bool {
         let wanted = !is_empty_string(&post.password) && self.cookie_required(&post.password);
         let wanted = wanted
@@ -273,13 +274,16 @@ impl Context<'_> {
                 Passwords::Given(id) if id == post.id => false,
                 _ => !self.site.can_edit_post(post.id),
             };
-        let filtered = apply_filters_among_untyped_with(
-            "post_password_required",
-            Value::Bool(wanted),
-            || vec![crate::post::wp_post(post)],
-            Vec::new(),
-        );
-        !filtered.is_empty()
+        let hook = "post_password_required";
+        let (filtered, ran) = checked(hook, || {
+            apply_filters_among_untyped_with(
+                hook,
+                Value::Bool(wanted),
+                || vec![crate::post::wp_post(post)],
+                Vec::new(),
+            )
+        });
+        ran.is_err() || !filtered.is_empty()
     }
 
     /// Whether the `wp-postpass_` cookie fails to open a post with

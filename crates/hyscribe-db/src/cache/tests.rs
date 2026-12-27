@@ -480,6 +480,9 @@ async fn another_process_s_write_is_counted_with_the_cache_off() {
     let mut writer = opened.unwrap().unwrap();
     writer.site = Arc::clone(&db.site);
     assert_eq!(writer.begin().await.unwrap().outside_writes(), 2);
+    // An action and a page view count the extensions' writes together.
+    writer.begin().await.unwrap().written().write("one");
+    assert_eq!(db.written().of("one"), 1);
     assert_eq!(db.outside_writes(), 2);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1286,4 +1289,17 @@ fn a_clear_over_a_damaged_stamp_leaves_it_idle() {
     site.flushed();
     assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
     assert!(!site.waiting(Tables::ALL));
+}
+
+/// An extension's writes count for it alone, a table change for each, and
+/// one site's for no other.
+#[test]
+fn the_extensions_writes_are_counted_for_their_site() {
+    let site = Site::new(settings(false));
+    site.written.write("one");
+    site.written.write("one");
+    site.written.change();
+    let of = |site: &Site| ["one", "two"].map(|slug| site.written.of(slug));
+    assert_eq!(of(&site), [3, 1]);
+    assert_eq!(of(&Site::new(settings(false))), [0, 0]);
 }

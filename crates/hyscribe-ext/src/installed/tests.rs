@@ -307,6 +307,12 @@ fn an_approval_needs_its_manifest() {
         visitors: None,
     };
     assert!(approve(&installed).is_err());
+    // Nor is there a folder to hold the lock in.
+    let nowhere = Installed {
+        folder: dir.path().join("none").join("gone"),
+        ..installed.clone()
+    };
+    assert!(approve(&nowhere).is_err());
     fs::create_dir(&installed.folder).unwrap();
     fs::create_dir(installed.folder.join(APPROVED)).unwrap();
     fs::write(installed.folder.join(manifest::FILE), MANIFEST).unwrap();

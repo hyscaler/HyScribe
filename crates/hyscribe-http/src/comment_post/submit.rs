@@ -5,7 +5,7 @@
 
 use hyscribe_db::{DbError, PostFields, Write};
 use hyscribe_kses::strip_tags;
-use hyscribe_model::hooks::{died, do_action};
+use hyscribe_model::hooks::{checked, died, do_action};
 use hyscribe_phpser::{Value, absint, is_empty_string, php_trim};
 use hyscribe_render::formatting::is_email;
 use hyscribe_render::kses::wp_kses_data;
@@ -153,10 +153,15 @@ pub(super) async fn submit(
     }
     // `do_action( 'pre_comment_on_post', $comment_post_id )`, where an
     // extension's check may refuse before the form's other fields are read.
-    do_action("pre_comment_on_post", &[&fields.post_id]);
+    let hook = "pre_comment_on_post";
+    let ((), ran) = checked(hook, || do_action(hook, &[&fields.post_id]));
     if let Some((message, _title, status)) = died() {
         let message = String::from_utf8_lossy(&wp_kses_data(message.as_bytes())).into_owned();
         return Ok(Err(Failure::Refused(status, message)));
+    }
+    if ran.is_err() {
+        let (status, message) = refusal(Refused::Unchecked);
+        return Ok(Err(Failure::Died(status, message)));
     }
     let set = async |write: &mut Write<'_>, name| {
         let value = write.option_value(name).await?;
@@ -233,6 +238,10 @@ pub(crate) fn refusal(refused: Refused) -> (u16, &'static str) {
         Refused::Unsaved => (
             500,
             "<strong>Error:</strong> The comment could not be saved. Please try again later.",
+        ),
+        Refused::Unchecked => (
+            403,
+            "<strong>Error:</strong> The comment could not be checked. Please try again later.",
         ),
     }
 }

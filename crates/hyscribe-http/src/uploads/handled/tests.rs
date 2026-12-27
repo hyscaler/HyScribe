@@ -97,3 +97,20 @@ fn the_contents_are_read_while_the_filter_runs() {
     assert_eq!(read.each_ref().map(Vec::as_slice), expected);
     assert_eq!(contents(0, 4), None);
 }
+
+/// A file a filter did not run to its end on is refused, with a filter's own
+/// error where one set it.
+#[test]
+fn an_upload_that_was_not_checked_is_refused() {
+    let refused = |answer: Option<Value>| {
+        let checks = hyscribe_testkit::hooks::unrun(&["wp_handle_upload"], answer);
+        let filter = || filtered(&upload(), b"/up", "upload");
+        hyscribe_model::hooks::scoped(&checks, filter).error
+    };
+    assert_eq!(refused(None).as_deref(), Some(NOT_CHECKED));
+    let own = Value::Array(vec![(
+        Key::String("error".into()),
+        Value::String("No.".into()),
+    )]);
+    assert_eq!(refused(Some(own)).as_deref(), Some("No."));
+}

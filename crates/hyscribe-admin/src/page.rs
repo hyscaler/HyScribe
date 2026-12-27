@@ -168,9 +168,7 @@ pub trait PageSite: BarSite + Urls {
         Vec::new()
     }
     /// `wp_get_custom_css()`: the active theme's Additional CSS.
-    fn additional_css(&self) -> Vec<u8> {
-        Vec::new()
-    }
+    fn additional_css(&self) -> Vec<u8>;
     /// The stylesheets an extension theme's `add_editor_style()` named that
     /// the block editor loads, each the CSS and the address it is served at.
     fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
@@ -571,13 +569,8 @@ pub(crate) fn page_with_menu(
     let mut assets = Assets::new();
     assets.filter_tags();
     // Only a theme without a `theme.json` gets the classic layout styles.
-    match look {
-        // One the site does not have is no theme to read them of.
-        Look::Classic(false) if site.active_theme().is_block_theme() => {
-            assets.style_needs("wp-edit-blocks", "wp-editor-classic-layout-styles");
-        }
-        _ => crate::editor::assets::editor_dependencies(&mut assets, site.active_theme()),
-    }
+    let theme_json = !matches!(look, Look::Classic(false));
+    crate::editor::assets::editor_dependencies(&mut assets, site.active_theme(), theme_json);
     enqueue(
         &mut assets,
         site,

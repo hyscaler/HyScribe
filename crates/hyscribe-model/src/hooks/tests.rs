@@ -1213,3 +1213,72 @@ fn the_revisions_filters_answer_how_many_are_kept() {
         ]
     );
 }
+
+/// Callbacks on every hook but `unattached`, none of which runs to its end.
+#[derive(Default)]
+struct Never(Mutex<Vec<String>>);
+
+impl Dispatch for Never {
+    fn attached(&self, hook: &str) -> bool {
+        hook != "unattached"
+    }
+
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        self.uncrossed(hook, false);
+        value
+    }
+
+    fn action(&self, hook: &str, _: &[Value]) {
+        self.uncrossed(hook, false);
+    }
+
+    fn unrun(&self, hook: &str) -> u64 {
+        let due = self.0.lock().unwrap();
+        due.iter().filter(|due| *due == hook).count() as u64
+    }
+
+    fn uncrossed(&self, hook: &str, _: bool) {
+        self.0.lock().unwrap().push(hook.into());
+    }
+}
+
+/// A check has run when nothing is on its hook or every callback ran to its
+/// end, also after one that did not; one the host does not fire never has.
+#[test]
+fn a_check_is_told_apart_from_one_that_did_not_run() {
+    let filter = |hook: &str| checked(hook, || apply_filters(hook, 5_i64, &[]));
+    assert_eq!(filter("hook"), (5, Ok(())));
+    assert_eq!(unserved("hook"), Ok(()));
+    let (_, ran) = fixed(Value::Int(9));
+    let never: Arc<dyn Dispatch> = Arc::new(Never::default());
+    scoped(&ran, || assert_eq!(filter("hook"), (9, Ok(()))));
+    scoped(&never, || {
+        assert_eq!(filter("hook"), (5, Err(Unrun)));
+        assert_eq!(filter("unattached"), (5, Ok(())));
+        assert_eq!(checked("hook", || 1), (1, Ok(())));
+        assert_eq!(checked("other", || do_action("hook", &[])), ((), Ok(())));
+        assert_eq!(checked("hook", || do_action("hook", &[])).1, Err(Unrun));
+        assert_eq!(unserved("hook"), Err(Unrun));
+        assert_eq!(unserved("unattached"), Ok(()));
+    });
+    assert_eq!(ran.unrun("hook"), 0);
+    ran.uncrossed("hook", true);
+}
+
+/// A value or an argument that does not cross keeps the callbacks from
+/// running, and leaves the value as it was.
+#[test]
+fn a_hook_that_does_not_cross_has_not_run() {
+    struct Own;
+    let never = Arc::new(Never::default());
+    let dispatch: Arc<dyn Dispatch> = never.clone();
+    scoped(&dispatch, || {
+        assert_eq!(apply_filters("argument", 1_i64, &[&Own]), 1);
+        apply_filters("value", Own, &[]);
+        do_action("action", &[&Own]);
+        do_action("unattached", &[&Own]);
+        assert!(apply_filters_truthy("flag", true, &[&Own]));
+    });
+    let due = never.0.lock().unwrap().clone();
+    assert_eq!(due, ["argument", "value", "action", "flag"]);
+}

@@ -19,7 +19,9 @@ fn pairs(pairs: &[(&str, &str)]) -> Value {
 }
 
 fn table_with(answer: Value) -> Mimes {
-    recorded(&[("upload_mimes", answer)], || allowed(false)).0
+    recorded(&[("upload_mimes", answer)], || allowed(false))
+        .0
+        .unwrap()
 }
 
 /// With no extension on the hook, or one that answers the table as it was,
@@ -27,12 +29,22 @@ fn table_with(answer: Value) -> Mimes {
 #[test]
 fn an_unfiltered_table_is_wordpress_s() {
     let plain = allowed_mimes(false);
-    assert_eq!(allowed(false), plain);
+    assert_eq!(allowed(false).unwrap(), plain);
     assert_eq!(table_with(pairs(&plain)), plain);
-    assert!(!allowed(false).iter().any(|(pattern, _)| *pattern == "js"));
-    assert!(allowed(true).iter().any(|(pattern, _)| *pattern == "js"));
+    assert!(
+        !allowed(false)
+            .unwrap()
+            .iter()
+            .any(|(pattern, _)| *pattern == "js")
+    );
+    assert!(
+        allowed(true)
+            .unwrap()
+            .iter()
+            .any(|(pattern, _)| *pattern == "js")
+    );
     let (table, fired) = recorded(&[], || allowed(false));
-    assert_eq!(table, plain);
+    assert_eq!(table.unwrap(), plain);
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].0, "upload_mimes");
     assert_eq!(fired[0].2, [Value::Null]);
@@ -315,4 +327,25 @@ fn php_s_table_is_narrowed_never_widened() {
         }
     }
     assert_eq!((same, narrowed), (54, 10));
+}
+
+/// A table or a file a filter did not run to its end on refuses the upload.
+#[test]
+fn a_type_that_was_not_checked_is_refused() {
+    let unrun = |hook: &str| hyscribe_testkit::hooks::unrun(&[hook], None);
+    let table = hyscribe_model::hooks::scoped(&unrun("upload_mimes"), || allowed(false));
+    assert_eq!(table, Err(Unrun));
+    let picture = corpus("small.jpg");
+    for hook in ["upload_mimes", "wp_check_filetype_and_ext"] {
+        let found =
+            hyscribe_model::hooks::scoped(&unrun(hook), || checked(&picture, "small.jpg", false));
+        assert!(
+            matches!(found, Err(Refused::Message(ref said)) if said == NOT_CHECKED),
+            "{hook}"
+        );
+    }
+    let found = hyscribe_model::hooks::scoped(&unrun("another_hook"), || {
+        checked(&picture, "small.jpg", false)
+    });
+    assert!(found.is_ok_and(|found| found.ext_type.is_some()));
 }

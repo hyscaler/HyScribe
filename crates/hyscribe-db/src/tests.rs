@@ -214,6 +214,7 @@ async fn export_reads_thumbnails_and_meta() {
 #[tokio::test]
 async fn no_statement_waits_behind_a_closed_one() {
     use crate::dialect::{Access, Dialect, MySql};
+    use sqlx::Connection;
     let secure = Database {
         ssl_mode: hyscribe_config::SslMode::Required,
         ..fixture_config()
@@ -235,27 +236,41 @@ async fn no_statement_waits_behind_a_closed_one() {
             let took = started.elapsed();
             assert!(took < std::time::Duration::from_secs(6), "{took:?}");
         }
-        let mut conn = pool.acquire().await.unwrap();
-        let kept = sqlx::Connection::cached_statements_size(&*conn);
+        let conn = pool.acquire().await.unwrap();
+        let kept = conn.cached_statements_size();
         assert!(kept <= 257, "{kept}");
-        for statement in 0..600 {
-            let sql = format!("SELECT {statement} + 0.5");
-            let query = sqlx::query(sqlx::AssertSqlSafe(sql));
-            query.execute(&mut *conn).await.unwrap();
-        }
-        assert!(sqlx::Connection::cached_statements_size(&*conn) >= 600);
         drop(conn);
-        let waited = async {
-            loop {
-                let conn = pool.acquire().await.unwrap();
-                if sqlx::Connection::cached_statements_size(&*conn) <= 257 {
-                    break;
-                }
+        // At the limit a connection keeps its statements, over it none.
+        let limit = 256;
+        for (more, left) in [(0, limit), (1, 0)] {
+            let mut conn = pool.acquire().await.unwrap();
+            let id = connection_id(&mut conn).await;
+            conn.clear_cached_statements().await.unwrap();
+            for statement in 0..limit + more {
+                let sql = format!("SELECT {statement} + 0.5");
+                let query = sqlx::query(sqlx::AssertSqlSafe(sql));
+                query.execute(&mut *conn).await.unwrap();
             }
-        };
-        let waited = tokio::time::timeout(std::time::Duration::from_secs(5), waited).await;
-        assert!(waited.is_ok());
+            assert_eq!(conn.cached_statements_size(), limit + more);
+            drop(conn);
+            let returned = async {
+                loop {
+                    let mut conn = pool.acquire().await.unwrap();
+                    if connection_id(&mut conn).await == id {
+                        break conn.cached_statements_size();
+                    }
+                }
+            };
+            let returned = tokio::time::timeout(std::time::Duration::from_secs(5), returned).await;
+            assert_eq!(returned.unwrap(), left);
+        }
     }
+}
+
+/// The server's ID of `conn`, asked without a prepared statement.
+async fn connection_id(conn: &mut sqlx::MySqlConnection) -> u64 {
+    let row = sqlx::Executor::fetch_one(conn, sqlx::raw_sql("SELECT CONNECTION_ID()"));
+    sqlx::Row::get(&row.await.unwrap(), 0)
 }
 
 pub(crate) fn fixture_config() -> Database {

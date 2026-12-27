@@ -1943,6 +1943,12 @@ impl hyscribe_ext::Site for Live {
                 let dir = self.read_options(|option| urls::upload_dir_in(&uploads, option, &time));
                 dir?.map_err(String::from)
             }
+            // `answer_at()` has no uploads folder: that one is above.
+            Get(name, args) if urls::NAMES.contains(&name.as_str()) && self.2.site().is_none() => {
+                let home = self.posting()?.home;
+                let url = self.read_options(|option| urls::answer_at(&home, option, name, args));
+                url?.map_err(String::from)
+            }
             Get(name, args) if name == "wp_rand" => {
                 let bound = |at: usize, default| match args.get(at) {
                     None | Some(Value::Null) => Ok(default),

@@ -651,9 +651,12 @@ impl CapabilityData for LoginReads<'_> {
 /// `is_ssl()`: HyScribe serves HTTP, so a site whose URL is https is reached
 /// over a TLS proxy and its cookies stay on HTTPS (ADMIN.md).
 pub(crate) fn is_ssl(site: &Site) -> bool {
-    site.option("siteurl")
-        .to_ascii_lowercase()
-        .starts_with("https:")
+    is_https(&site.option("siteurl"))
+}
+
+/// [`is_ssl`] of a site at `siteurl`.
+pub(crate) fn is_https(siteurl: &str) -> bool {
+    siteurl.to_ascii_lowercase().starts_with("https:")
 }
 
 /// The request as the login screen sees it.

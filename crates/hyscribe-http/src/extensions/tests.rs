@@ -3024,6 +3024,45 @@ async fn an_action_s_uploads_are_its_site_s() {
     }
 }
 
+/// In an action without a site, the site's addresses are under the ones the
+/// action has, pretty permalinks among them, and nothing without either.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_s_addresses_are_its_site_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let placed = Posting {
+        home: "https://a.test".into(),
+        admin: "https://a.test/wp/hs-admin/".into(),
+        ..posting()
+    };
+    let (_, live) = scratch(Theme::new(true), Some(placed)).await;
+    let found = asked(&live, |live| {
+        let structure = text("/%postname%/");
+        hyscribe_ext::Site::update_option(live, "permalink_structure", structure, None).unwrap();
+        let read = |name: &str, args: &[Value]| {
+            let url = context_get(live, name, args).unwrap();
+            String::from_utf8(url.to_php_string()).unwrap()
+        };
+        [
+            read("home_url", &[text("/b")]),
+            read("admin_url", &[text("edit.php?x")]),
+            read("wp_login_url", &[]),
+            read("rest_url", &[text("ext/v1/a")]),
+        ]
+    });
+    assert_eq!(
+        found.await,
+        [
+            "https://a.test/b",
+            "https://a.test/wp/hs-admin/edit?x",
+            "https://a.test/wp/hs-login",
+            "https://a.test/wp-json/ext/v1/a",
+        ]
+    );
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let found = asked(&live, |live| context_get(live, "home_url", &[]));
+    assert_eq!(found.await, Err(UNSERVED.into()));
+}
+
 /// The files an extension keeps are the site's uploads folder's, an
 /// upload that arrived is kept by its `tmp_name`, and a site without a
 /// folder keeps nothing.

@@ -141,7 +141,10 @@ pub(crate) fn registered_categories(context: &Context) -> Vec<(Vec<u8>, Option<V
     };
     merged(core("pattern_categories"), theme)
         .into_iter()
-        .filter_map(|category| Some((bytes(category, "name")?, bytes(category, "label"))))
+        .filter_map(|category| {
+            let label = bytes(category, "label");
+            bytes(category, "name").map(|name| (name, label))
+        })
         .collect()
 }
 

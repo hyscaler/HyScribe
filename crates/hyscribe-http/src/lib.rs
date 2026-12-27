@@ -3227,7 +3227,10 @@ fn part_files(themes: &std::path::Path, slug: &str) -> ThemeFiles {
     let files = theme_files(themes, slug, ("parts", ".html")).into_iter();
     files
         .filter(|(_, bytes)| bytes.len() as u64 <= THEME_FILE_BYTES)
-        .filter_map(|(path, bytes)| Some((path.strip_suffix(".html")?.to_string(), bytes)))
+        .filter_map(|(path, bytes)| {
+            let slug = path.strip_suffix(".html");
+            slug.map(|slug| (slug.to_string(), bytes))
+        })
         .collect()
 }
 

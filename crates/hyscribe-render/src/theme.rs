@@ -811,10 +811,12 @@ impl Theme {
         let parts: Vec<(Vec<u8>, &Area)> = slugs
             .filter(|_| served)
             .filter_map(|slug| {
-                let (_, area) = self.part(slug.as_bytes())?;
-                let mut known = PART_AREAS.iter();
-                let known = known.find(|known| known.area.as_bytes() == area);
-                Some((slug.into_bytes(), known.unwrap_or(&PART_AREAS[0])))
+                let part = self.part(slug.as_bytes());
+                part.map(|(_, area)| {
+                    let mut known = PART_AREAS.iter();
+                    let known = known.find(|known| known.area.as_bytes() == area);
+                    (slug.into_bytes(), known.unwrap_or(&PART_AREAS[0]))
+                })
             })
             .collect();
         let areas = core.as_array().unwrap_or_default().iter();

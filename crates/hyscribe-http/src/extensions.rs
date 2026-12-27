@@ -1632,13 +1632,15 @@ impl Live {
         })
     }
 
-    /// `determine_locale()`, its filters not fired: in an action, on hs-admin
-    /// and for a request asking so the user's `locale`, else the site's. Not
-    /// served before the request's user is known.
+    /// `determine_locale()`, its filters not fired: in an action, in Ajax, on
+    /// hs-admin and for a request asking so the user's `locale`, else the
+    /// site's. Not served before the user of hs-admin or such a request is
+    /// known.
     fn determine_locale(&self) -> Result<Vec<u8>, String> {
         use hyscribe_ext::Site as _;
         let user = match (&self.6, self.2.admin() || self.2.user_locale()) {
             (Some(posting), _) => Some(posting.user),
+            (None, _) if self.2.in_ajax() => Some(self.current()).filter(|user| *user != 0),
             (None, false) => None,
             (None, true) => Some(self.4.known().ok_or(UNSERVED)?),
         };

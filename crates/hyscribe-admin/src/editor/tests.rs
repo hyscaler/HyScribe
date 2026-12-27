@@ -99,3 +99,13 @@ fn a_missing_theme_refuses_alike() {
         assert_eq!(answer("g9gone", role, screen), refused, "{role} {screen}");
     }
 }
+
+/// The Classic Editor plugin's arguments change no refusal; others are not
+/// ported.
+#[test]
+fn the_classic_editor_s_arguments_change_no_refusal() {
+    let site = Role("subscriber");
+    let refused = |query: &str| post_new(&site, query).is_some();
+    assert!(refused("") && refused("classic-editor=1&classic-editor__forget"));
+    assert!(!refused("classic-editor=1&other=1") && !refused("other=1"));
+}

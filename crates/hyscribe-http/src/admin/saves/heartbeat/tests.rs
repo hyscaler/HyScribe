@@ -176,18 +176,19 @@ async fn heartbeat_edges() {
     let auth = format!("{}={expired}", Names::new(&site).auth(false));
     let answer = page_of(beat(&site, &auth, &body).await).await;
     assert!(answer.starts_with("{\"wp-auth-check\":false,"), "{answer}");
-    // An autosave is refused without its nonce, and not ported for a post
-    // nor for what is no array.
+    // An autosave is refused without its nonce, and not ported for what is
+    // no array.
     let autosave = format!("{body}&data[wp_autosave][post_id]=1");
     let answer = page_of(beat(&site, &cookies, &autosave).await).await;
     let refused = "{\"wp_autosave\":{\"success\":false,\"message\":\"Error while saving.\"}";
     assert!(answer.starts_with(refused), "{answer}");
     let nonce = crate::admin::tests::session_nonce(&site, &cookies, "update-post_1").await;
     let autosave = format!("{autosave}&data[wp_autosave][_wpnonce]={nonce}");
-    for autosave in [autosave, format!("{body}&data[wp_autosave]=1")] {
-        let response = beat(&site, &cookies, &autosave).await;
-        assert_eq!(response.status().as_u16(), 501);
-    }
+    let answer = page_of(beat(&site, &cookies, &autosave).await).await;
+    let saved = "{\"wp_autosave\":{\"success\":true,\"message\":\"Draft saved at ";
+    assert!(answer.starts_with(saved), "{answer}");
+    let response = beat(&site, &cookies, &format!("{body}&data[wp_autosave]=1")).await;
+    assert_eq!(response.status().as_u16(), 501);
     let unwritten = Arc::new(Arc::try_unwrap(site).ok().unwrap().with_writer(None));
     let response = beat(&unwritten, &cookies, &body).await;
     assert_eq!(response.status().as_u16(), 403);

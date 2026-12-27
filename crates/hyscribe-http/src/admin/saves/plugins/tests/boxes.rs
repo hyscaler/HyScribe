@@ -341,7 +341,7 @@ async fn the_extension_s_boxes_print_and_save_as_php_s() {
     kept(&config, 982).await;
 
     // Checks come first, as PHP's: a bad loader nonce or post nonce, and the
-    // fields of the classic form that are not ported, write nothing.
+    // fields the block editor's boxes never send, write nothing.
     crate::admin::media::tests::as_role(&config, "administrator").await;
     raw_sql(&config, "DELETE FROM wp_postmeta WHERE post_id = 1").await;
     let update = session_nonce(&site, &cookies, "update-post_1").await;
@@ -364,13 +364,30 @@ async fn the_extension_s_boxes_print_and_save_as_php_s() {
         (good.as_str(), format!("{body}&tags_input=ext")),
         (good.as_str(), format!("{body}&_thumbnail_id=5")),
         (good.as_str(), stale),
-        // Without the loader the request is the classic form's, which is not served.
-        (classic, body.clone()),
     ] {
         statuses.push(posted(&site, uri, &cookies, form).await.status().as_u16());
     }
-    assert_eq!(statuses, [403, 501, 501, 501, 403, 501]);
+    assert_eq!(statuses, [403, 501, 501, 501, 403]);
     assert!(kept(&config, 1).await.is_empty());
+    // Without the loader the request is the classic form's, whose box has no
+    // nonce here.
+    let response = posted(&site, classic, &cookies, body).await;
+    assert_eq!(response.status(), 302);
+    let left = kept(&config, 1).await;
+    let left: Vec<&str> = left.keys().map(String::as_str).collect();
+    assert_eq!(left, ["_edit_last", "_encloseme", "_pingme"]);
+    // A type of core's with no edit screen is not saved.
+    raw_sql(
+        &config,
+        "UPDATE wp_posts SET post_type = 'wp_block' WHERE ID = 981",
+    )
+    .await;
+    raw_sql(&config, "DELETE FROM wp_postmeta WHERE post_id = 981").await;
+    let update = session_nonce(&site, &cookies, "update-post_981").await;
+    let form = format!("_wpnonce={update}&action=editpost&post_ID=981&post_title=Other");
+    let response = posted(&site, "/hs-admin/post", &cookies, form).await;
+    assert_eq!(response.status(), 501);
+    assert!(kept(&config, 981).await.is_empty());
 }
 
 /// The first hook of a meta box save reads its form only where the stored

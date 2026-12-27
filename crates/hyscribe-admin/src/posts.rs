@@ -281,7 +281,7 @@ pub(crate) fn draft_or_post_title(post: &Post) -> String {
 }
 
 /// `is_sticky( $post->ID )`.
-fn is_sticky(site: &dyn PostsSite, post: &Post) -> bool {
+pub(crate) fn is_sticky(site: &dyn PostsSite, post: &Post) -> bool {
     sticky_posts(&site.option("sticky_posts").unwrap_or_default()).contains(&post.id)
 }
 

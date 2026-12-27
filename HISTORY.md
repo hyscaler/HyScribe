@@ -31,6 +31,18 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: on such a request `is_home()` and `is_front_page()` answered true and a missing post made `is_404()` true, and `template_redirect` callbacks after `redirect_canonical()` were told nothing of the request
 - `wp-trackback.php` fires `wp`, as in WordPress
 - Recorded from PHP: 31 requests of `reference/query-kinds/golden.sh`
+## 2026-12-27: Posts and pages in the classic editor
+
+- A plugin that turns the block editor off for posts and pages (`use_block_editor_for_post_type`, `use_block_editor_for_post`) gives them WordPress's classic editor: new and existing ones, with categories, tags, formats, the sticky checkbox, page templates, the notices of the posts page and the privacy policy page, a draft of the Customizer's, and the help tabs. v0.2.11 opened the block editor in spite of the filter
+- Its form, preview, autosave, lock, trash and Ajax actions check each field's capability as WordPress does, and content made of blocks is stored as PHP stores it
+- Fixed: a new post under a `default_post_format` opens, in either editor, with that format; it was answered 501
+- Fixed: a featured file that is not an image, a PDF for one, no longer keeps a post's or a song's edit screen from opening; its preview image is shown where it has one
+- Fixed: trashing a post without a title or any content says that it could not be trashed, no longer that the database failed
+- Fixed: saving a post whose revisions are from before WordPress 3.6 (the classic form, Quick Edit and the block editor's meta boxes) upgrades them as PHP does; it was answered 501
+- Fixed: leaving an editor lets go of its lock. The browser sends that request as `multipart/form-data`, which Ajax actions answered 501, so the next person was told for two and a half minutes that the post was being edited
+- `replace_editor` true is still answered 501
+- Recorded from PHP: 337 requests of `reference/classic-editor/golden.sh posts`
+
 ## 2026-12-27: Redirect hosts the site's owner names
 
 - `[http] redirect_dynamic` (SDK 0.10) lets the owner name hosts a plugin may send visitors to, such as the one a shop keeps its downloads on: on the Permissions screen with their password, or with `hyscribe plugin grants`. They are kept with the plugin's other decisions, apart from the hosts it sends requests to (ADR 0034's amendment, proposed)
@@ -74,6 +86,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut. A plugin's check of a registration, such as a captcha, could be skipped with a very long address
 - Fixed: a plugin that asks for the site's address while it is activated, such as HyScribe SEO Suite, can be activated from the Plugins screen
 - Fixed: markup that repeats an attribute hundreds of times in one tag no longer makes a page grow to gigabytes
+## 2026-12-27: A visitor's session in an extension's Ajax action
+
+- Fixed: `wp_hash()` failed in an extension's `admin-ajax.php` action, for a visitor and a user alike, though it answers on a page and in a REST route: a shop could not read or sign a visitor's session there. It answers with the same salt, bounds and permissions, and so do the conditional tags, the request's address, `get_the_excerpt()` and `get_avatar_url()`
+- An extension's Ajax action can redirect, as `wp_safe_redirect()` and `exit` do, to the site or a host the site's owner approved
+- Fixed: `wp_doing_ajax()` was false on `init` and `admin_init` of an Ajax request, and `determine_locale()` failed in one, where it is the user's own language, else the site's
+- Recorded from PHP: `reference/rest/ajax.list`, for a visitor and five roles
+
 ## 2026-12-27: Site Health with an installed theme
 
 - Fixed: Tools > Site Health answered 501 while a theme installed from a package was active. Its Status tab is served with any theme; the Info tab, which lists the active theme's features, with the built in ones

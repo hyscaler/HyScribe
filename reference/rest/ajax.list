@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The Ajax action `ext_context` of the test extension for
+# reference/rest/golden.sh (method, target, flags, body), as the plugin it
+# stands in for answers it to a visitor and each role: what it reads of its
+# request (the conditional tags, the request URI, the locale, a hash under
+# the `auth` salt and a plugin's own, dates, wp_doing_ajax() on `init`), a
+# visitor's nonces and a signed token, and redirects with `to`, on the site,
+# to its address and away from it.
+POST	/wp-admin/admin-ajax.php	form	action=ext_context
+GET	/wp-admin/admin-ajax.php?action=ext_context
+POST	/wp-admin/admin-ajax.php	form	action=ext_context&to=%2Fcart%2F%3Fadded%3D1
+POST	/wp-admin/admin-ajax.php	form	action=ext_context&status=303&to=http%3A%2F%2F127.0.0.1%3A8081%2Fcart%2F
+POST	/wp-admin/admin-ajax.php	form	action=ext_context&to=https%3A%2F%2Fevil.example%2Fx

@@ -6,6 +6,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Fixed: markup that repeats an attribute hundreds of times in one tag, where the attribute is removed more than once, could make the page grow to gigabytes. The text copied there, as WordPress copies it, now stops at 1 MiB a document
 
+## 2026-12-27: Overlong numbers in a feed's dates
+
+- Fixed: a feed whose date has a number of many digits was shown with a wrong date by the RSS block. Its numbers are read at the lengths WordPress's feed reader takes, so the day of `104 Nov 2026` is the 4th
+- Recorded from PHP: 18 dates of `reference/rss/dates-golden.php`
+
 ## 2026-12-27: The site's addresses in a plugin's activation
 
 - Fixed: a plugin that asks for the site's address while it is activated or deactivated could not be: `home_url()`, `site_url()`, `admin_url()`, `rest_url()` and the others were refused there. They are answered as on a page, as PHP does. HyScribe SEO Suite could not be activated from the Plugins screen for this reason

@@ -15,6 +15,9 @@ use crate::tests::{Role, SITE};
 
 impl ClassicSite for Role {
     fn meta_entries(&self, _: u64) -> Vec<(u64, Vec<u8>, Vec<u8>)> {
+        if self.variant() == "e5kept" {
+            return vec![(2, b"_hidden".to_vec(), b"x".to_vec())];
+        }
         let entries: [(u64, &[u8], &[u8]); 5] = [
             (1, b"size", b"L"),
             (2, b"_hidden", b"x"),
@@ -64,6 +67,11 @@ fn ticket(status: &str) -> Post {
 
 /// The page of `post` for `site`, opened by `query`.
 fn page(site: &Role, post: &Post, opened: &Opened) -> String {
+    opened_in(site, post, opened).unwrap()
+}
+
+/// [`page`], none where the editor has no page of `post`.
+fn opened_in(site: &Role, post: &Post, opened: &Opened) -> Option<String> {
     let browser = Browser {
         user_agent: b"curl",
         mobile_hint: None,
@@ -77,7 +85,7 @@ fn page(site: &Role, post: &Post, opened: &Opened) -> String {
         uri,
         browser: &browser,
     };
-    classic_editor(site, post, opened, &request).unwrap()
+    classic_editor(site, post, opened, &request)
 }
 
 /// The part of `page` from `start` to `end`.
@@ -423,4 +431,137 @@ fn the_comments_box_asks_ten_at_a_time() {
     assert!(first.contains("<comments id='0' position='1'>"), "{first}");
     assert_eq!(crate::tests::COMMENTS_ASKED.get(), 10);
     assert_eq!(comments_xml(&site, 1, 10), None);
+}
+
+/// An autosave made after the post is told of where it says something else,
+/// each field compared with the text the form is given.
+#[test]
+fn a_newer_autosave_is_compared_with_the_form() {
+    let post = Post {
+        title: b"A & b".to_vec(),
+        content: b"One  & <b>two</b>".to_vec(),
+        excerpt: b"In short".to_vec(),
+        ..ticket("draft")
+    };
+    let saved = Post {
+        id: 9802,
+        name: b"9801-autosave-v1".to_vec(),
+        title: b"A &amp; b".to_vec(),
+        content: b"One & <b>two</b>".to_vec(),
+        modified_gmt: "2026-11-02 10:00:01".into(),
+        ..post.clone()
+    };
+    let read = |saved: &Post, rich| newer_autosave(&post, std::slice::from_ref(saved), rich);
+    assert_eq!(read(&saved, true), Some((9802, false)));
+    // Without the visual editor the content is given escaped.
+    assert_eq!(read(&saved, false), Some((9802, true)));
+    let escaped = Post {
+        content: b"One &amp; &lt;b&gt;two&lt;/b&gt;".to_vec(),
+        ..saved.clone()
+    };
+    assert_eq!(read(&escaped, false), Some((9802, false)));
+    let other = b"other".to_vec();
+    for changed in [
+        Post {
+            title: other.clone(),
+            ..saved.clone()
+        },
+        Post {
+            content: other.clone(),
+            ..saved.clone()
+        },
+        Post {
+            excerpt: other,
+            ..saved.clone()
+        },
+    ] {
+        assert_eq!(read(&changed, true), Some((9802, true)));
+    }
+    // Saved in the post's second, or no autosave.
+    let same = Post {
+        modified_gmt: post.modified_gmt.clone(),
+        ..saved.clone()
+    };
+    assert_eq!(read(&same, true), None);
+    assert_eq!(newer_autosave(&post, &[ticket("inherit")], true), None);
+    assert_eq!(newer_autosave(&ticket("auto-draft"), &[saved], true), None);
+}
+
+/// The page tells of an autosave that says something else, lists one that
+/// says the same no more, and gives an auto draft no title. A type nobody
+/// registered has no page, nor a post whose featured file is no image.
+#[test]
+fn a_page_is_of_what_the_site_knows() {
+    let site = Role("e5kept:administrator");
+    let shown = |post: &Post| opened_in(&site, post, &Opened::default());
+    let notice = "There is an autosave of this post that is more recent";
+    let same = shown(&ticket("draft")).unwrap();
+    assert!(!same.contains(notice) && same.contains("value=\"A ticket\""));
+    let renamed = Post {
+        title: b"Renamed".to_vec(),
+        ..ticket("draft")
+    };
+    assert!(shown(&renamed).unwrap().contains(notice));
+    assert!(!shown(&ticket("auto-draft")).unwrap().contains("A ticket"));
+    let of = |kind: &str| Post {
+        post_type: kind.into(),
+        ..ticket("publish")
+    };
+    assert_eq!(shown(&of("ext_gone")), None);
+    assert_eq!(shown(&of("ext_lease")), None);
+}
+
+/// The boxes the user hid stay in the page, hidden, and the Custom Fields
+/// box lists no field where every one is protected.
+#[test]
+fn a_hidden_box_and_a_box_without_fields() {
+    let site = Role("e5kept:administrator");
+    let shown = page(&site, &ticket("publish"), &Opened::default());
+    let class = |id: &str| part(&shown, &format!("id=\"{id}\" class=\""), "\"").to_string();
+    assert!(class("postexcerpt").contains("hide-if-js"), "{shown}");
+    assert!(!class("slugdiv").contains("hide-if-js"));
+    assert!(shown.contains("<table id=\"list-table\" style=\"display: none;\">"));
+    assert_eq!(fields::meta_row(&site, (2, b"_hidden", b"x")), None);
+}
+
+/// `enter_title_here` is asked with the post, and callbacks of
+/// `page_attributes_dropdown_pages_args` that answer no array leave core's.
+#[test]
+fn the_title_s_text_and_the_parents_are_asked_for() {
+    let site = Role("e5own:administrator");
+    let lease = Post {
+        post_type: "ext_lease".into(),
+        ..ticket("publish")
+    };
+    let look = || page(&site, &lease, &Opened::default());
+    let answers = [
+        ("enter_title_here", crate::page::text("Name <it>")),
+        ("page_attributes_dropdown_pages_args", Value::Bool(false)),
+    ];
+    let (shown, fired) = hyscribe_testkit::hooks::recorded(&answers, look);
+    assert!(shown.contains(">Name <it></label>"), "{shown}");
+    let asked = |hook: &str| {
+        let found = fired.iter().find(|(name, ..)| name == hook).unwrap();
+        found.2.clone()
+    };
+    for (hook, _) in &answers {
+        assert_eq!(asked(hook), [hook_post(&lease)], "{hook}");
+    }
+    let parents = |page: &str| part(page, "id=\"pageparentdiv\"", "menu_order").to_string();
+    assert_eq!(parents(&shown), parents(&look()));
+}
+
+/// A post's status is named as the box does.
+#[test]
+fn the_publish_box_names_each_status() {
+    let site = Role("e5own:administrator");
+    for (status, named) in [
+        ("private", "Privately Published"),
+        ("future", "Scheduled"),
+        ("pending", "Pending Review"),
+    ] {
+        let shown = page(&site, &ticket(status), &Opened::default());
+        let shown = part(&shown, "id=\"post-status-display\">", "</span>");
+        assert_eq!(shown.trim(), named);
+    }
 }

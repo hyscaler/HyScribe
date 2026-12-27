@@ -135,3 +135,20 @@ fn the_users_order_and_closed_boxes_apply() {
         ]
     );
 }
+
+/// A box in a place or of a priority `do_meta_boxes()` does not know is not
+/// printed.
+#[test]
+fn a_box_in_no_known_place_is_dropped() {
+    let mut boxes = vec![
+        ext("a", "footer", "high"),
+        ext("b", "side", "urgent"),
+        ext("c", "normal", "low"),
+        ext("d", "side", "high"),
+    ];
+    arrange(&Role("administrator"), "post", &mut boxes);
+    assert_eq!(
+        places(&boxes),
+        [("d", "side", "high"), ("c", "normal", "low")]
+    );
+}

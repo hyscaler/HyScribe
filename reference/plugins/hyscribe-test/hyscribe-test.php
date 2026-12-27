@@ -6858,6 +6858,39 @@ $hyscribe_test_cookie_ajax = function () {
 add_action( 'wp_ajax_ext_cookie', $hyscribe_test_cookie_ajax );
 add_action( 'wp_ajax_nopriv_ext_cookie', $hyscribe_test_cookie_ajax );
 
+// What an Ajax action reads of its request and signs, or with `to` a
+// redirect with a cookie, as a form sent without scripts is answered.
+$hyscribe_test_context_ajax = function () use ( $hyscribe_test_context ) {
+	global $hyscribe_test_guest, $hyscribe_test_init_ajax;
+	if ( isset( $_POST['to'] ) ) {
+		hyscribe_test_cookie( 'ext_c_1', 'moved', 0, false );
+		wp_safe_redirect( wp_unslash( $_POST['to'] ), isset( $_POST['status'] ) ? (int) $_POST['status'] : 302, 'HyScribe Test' );
+		exit;
+	}
+	$before              = wp_create_nonce( 'ext_guest_cart' );
+	$hyscribe_test_guest = 't_ajax';
+	$after               = wp_create_nonce( 'ext_guest_cart' );
+	wp_send_json(
+		array(
+			'init'     => $hyscribe_test_init_ajax,
+			'date'     => date_i18n( 'l j F Y', 0 ),
+			'wp_date'  => wp_date( 'D, d M Y', 0 ),
+			'changed'  => $before !== $after,
+			'verified' => wp_verify_nonce( $after, 'ext_guest_cart' ),
+			'signed'   => bin2hex( hash_hmac( 'sha256', 'header.payload', '@' . wp_salt(), true ) ),
+			'context'  => $hyscribe_test_context(),
+		)
+	);
+};
+add_action( 'wp_ajax_ext_context', $hyscribe_test_context_ajax );
+add_action( 'wp_ajax_nopriv_ext_context', $hyscribe_test_context_ajax );
+add_action(
+	'init',
+	function () {
+		$GLOBALS['hyscribe_test_init_ajax'] = wp_doing_ajax();
+	}
+);
+
 // A new account from the form posted, as wc_create_new_customer() makes it:
 // without a password one is drawn, which the user is asked to change.
 function hyscribe_test_create_account() {

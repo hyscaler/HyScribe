@@ -197,6 +197,11 @@ fn refused(public: bool, refusal: Refusal) -> Response {
 
 /// An answer as `admin-ajax.php` sends it, of the type `kind`.
 fn ajax_text(status: StatusCode, kind: &str, body: Vec<u8>) -> Response {
+    response(status, ajax_headers(kind), body)
+}
+
+/// The headers `admin-ajax.php` sends before any action.
+fn ajax_headers(kind: &str) -> Vec<(header::HeaderName, String)> {
     let mut headers = nocache();
     headers.push((header::CONTENT_TYPE, kind.to_string()));
     headers.push((header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()));
@@ -204,7 +209,7 @@ fn ajax_text(status: StatusCode, kind: &str, body: Vec<u8>) -> Response {
         header::HeaderName::from_static("x-robots-tag"),
         "noindex".to_string(),
     ));
-    response(status, headers, body)
+    headers
 }
 
 /// `501`, for what is not ported.
@@ -3262,7 +3267,6 @@ fn extension_ajax(site: &Site, asked: &Asked, logged_in: bool) -> Option<Respons
     if hyscribe_admin::actions::core_ajax(&action) || !running.request.attached(&hook) {
         return None;
     }
-    running.theme.doing_ajax();
     let printed = tokio::task::block_in_place(|| {
         hyscribe_model::hooks::do_action_printing(&hook, &[], Vec::new())
     });
@@ -3276,20 +3280,36 @@ fn extension_ajax(site: &Site, asked: &Asked, logged_in: bool) -> Option<Respons
             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
             ajax_text(status, kind, [printed, body].concat())
         }
-        // An Ajax callback answers only with `respond`: the others are
-        // refused in its context.
+        // `wp_safe_redirect()` and `exit`, held to the site's host and the
+        // approved ones as on the front end; what was printed is dropped.
+        Some(moved @ hyscribe_ext::Answer::Redirect(..)) => {
+            return crate::front::response(site, moved, ajax_headers(HTML), &HeaderMap::new());
+        }
+        // The other answers are refused in an Ajax callback.
         _ => ajax_text(StatusCode::OK, HTML, [printed, b"0".to_vec()].concat()),
     })
 }
 
 /// `admin-ajax.php`, which sends no one to log in: the user of the auth
-/// cookie, else of the logged in cookie.
+/// cookie, else of the logged in cookie. The extensions' `context` calls
+/// answer over the request alone, as in a REST request: PHP runs no main
+/// query for either.
 fn ajax_answer(
-    site: &Site,
+    shared: &Arc<Site>,
     asking: &Asking,
     reads: &mut LoginReads,
     cookies: &[(Vec<u8>, Vec<u8>)],
 ) -> Response {
+    let site: &Site = shared;
+    let _ended = site.running.as_ref().map(|running| {
+        let request = hyscribe_render::site::Request {
+            uri: asking.request_uri.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let ended = running.theme.ended();
+        running.theme.begin_request((shared, &request), None);
+        ended
+    });
     let names = Names::new(site);
     // `wp_doing_ajax()` gives every cookie an hour's grace.
     let auth = cookie(cookies, &names.auth(is_ssl(site)));
@@ -3449,7 +3469,7 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
         return upgrading;
     }
     if uri.path() == "/hs-admin/admin-ajax" {
-        let answer = ajax_answer(site, asking, &mut reads, &cookies);
+        let answer = ajax_answer(shared, asking, &mut reads, &cookies);
         return match reads.reads.finish() {
             Ok(()) => answer,
             Err(err) => crate::html(crate::database_error(site, &err)),

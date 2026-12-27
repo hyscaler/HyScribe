@@ -1340,6 +1340,10 @@ async fn current(
                 running
                     .viewer
                     .visited(extensions::Visit::of(&now, &headers, peer));
+                // `DOING_AJAX`, which `admin-ajax.php` defines before the plugins load.
+                if path == "/hs-admin/admin-ajax" {
+                    running.theme.doing_ajax();
+                }
             }
             // `determine_locale()` reads the user's locale for such a query.
             let user_locale = query.get("_locale").is_some_and(|locale| locale == "user");

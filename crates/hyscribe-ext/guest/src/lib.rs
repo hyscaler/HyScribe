@@ -254,6 +254,7 @@ hyscribe_sdk::callbacks! {
         SendHeaders => send_headers,
         CorsHeaders => cors_headers,
         AjaxCookie => ajax_cookie,
+        AjaxContext => ajax_context,
         Front99 => front_99,
         Front100 => front_100,
         Front101 => front_101,
@@ -4300,9 +4301,16 @@ fn login_foot(_: Vec<Value>) -> Answer {
     template_mark("login-footer")
 }
 
-/// `init`: nothing to do, as a plugin that registers in it has done that
-/// before a request.
+/// Whether `wp_doing_ajax()` was true on `init`.
+static INIT_AJAX: AtomicBool = AtomicBool::new(false);
+
+/// `init`: whether the request is Ajax, as a plugin that registers in it
+/// has done that before a request.
 fn init_seen(_: Vec<Value>) -> Answer {
+    INIT_AJAX.store(
+        matches!(context::wp_doing_ajax(), Ok(true)),
+        Ordering::Relaxed,
+    );
     Ok(Value::Null)
 }
 
@@ -4719,6 +4727,41 @@ fn ajax_cookie(_: Vec<Value>) -> Answer {
     headers::set_cookie("ext_c_1", b"ajax", 0).map_err(why)?;
     headers::header("X-Ext-Sent", "ajax").map_err(why)?;
     hyscribe_sdk::ajax::wp_send_json("{\"ok\":1}", None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `wp_ajax_ext_context`: what an Ajax action reads of its request and
+/// signs, or with `to` a redirect with a cookie, as a form sent without
+/// scripts is answered.
+fn ajax_context(_: Vec<Value>) -> Answer {
+    if let Some(to) = posted("to") {
+        headers::set_cookie("ext_c_1", b"moved", 0).map_err(why)?;
+        let status = posted("status").and_then(|status| status.parse().ok());
+        rewrite::redirect(&to, status.unwrap_or(302), "HyScribe Test").map_err(why)?;
+        return Ok(Value::Null);
+    }
+    let before = auth::create_nonce("ext_guest_cart");
+    auth::set_guest_nonce_subject("t_ajax").map_err(why)?;
+    let after = auth::create_nonce("ext_guest_cart");
+    let signed = format::hmac_sha256_salt("header.payload").map_err(why)?;
+    let signed: String = signed.iter().map(|byte| format!("{byte:02x}")).collect();
+    // Empty in a language the host has no names of days for.
+    let date = dates::date_i18n("l j F Y", Some(0), false);
+    let date = date.ok().and_then(|date| date.text().map(String::from));
+    let wp_date = dates::wp_date("D, d M Y", Some(0)).unwrap_or_default();
+    let verified = auth::verify_nonce(&after, "ext_guest_cart").to_string();
+    let classes = context_classes();
+    let classes: Vec<String> = classes.iter().map(|class| json::string(class)).collect();
+    let answer = json::object(&[
+        ("init", &INIT_AJAX.load(Ordering::Relaxed).to_string()),
+        ("date", &json::string(&date.unwrap_or_default())),
+        ("wp_date", &json::string(&wp_date)),
+        ("changed", &(before != after).to_string()),
+        ("verified", &verified),
+        ("signed", &json::string(&signed)),
+        ("context", &format!("[{}]", classes.join(","))),
+    ]);
+    hyscribe_sdk::ajax::wp_send_json(&answer, None).map_err(why)?;
     Ok(Value::Null)
 }
 
@@ -12165,6 +12208,8 @@ impl Plugin for Guest {
             ("wp_ajax_ext_files", Cb::AjaxFiles),
             ("wp_ajax_ext_cookie", Cb::AjaxCookie),
             ("wp_ajax_nopriv_ext_cookie", Cb::AjaxCookie),
+            ("wp_ajax_ext_context", Cb::AjaxContext),
+            ("wp_ajax_nopriv_ext_context", Cb::AjaxContext),
             ("wp_ajax_ext_account", Cb::AjaxAccount),
             ("wp_ajax_nopriv_ext_account", Cb::AjaxAccount),
             ("wp_ajax_ext_duplicate", Cb::AjaxDuplicate),

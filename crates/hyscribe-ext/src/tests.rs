@@ -3136,7 +3136,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         init,
         &denied("parse_request or template_redirect or wp_ajax_* or load-*"),
         &denied(
-            "wp_loaded or parse_request or wp or template_redirect or load-* or admin_action_*",
+            "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_*",
         ),
         &denied("template_redirect"),
         &denied("load-* or admin_action_* or pre_comment_on_post"),
@@ -3345,8 +3345,9 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     // A body answers on neither, and a redirect on the first two only.
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let body = denied("parse_request or template_redirect or wp_ajax_* or load-*");
-    let moved =
-        denied("wp_loaded or parse_request or wp or template_redirect or load-* or admin_action_*");
+    let moved = denied(
+        "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_*",
+    );
     let expected = [
         ("wp_loaded", body.as_str(), "Ok(())"),
         ("wp", body.as_str(), "Ok(())"),

@@ -2112,6 +2112,33 @@ async fn database_errors_end_every_function() {
     )
     .await;
     every_cut(none, inserting(page("Sample Page", 0))).await;
+    // The site's format of a new post, and a post's revisions of before 3.6.
+    let formatted = async |w: &mut Write<'_>, _: &Context| {
+        set(w, "default_post_format", b"aside").await?;
+        Ok(0)
+    };
+    let drafting = async |w: &mut Write<'_>, ctx: &Context, _| {
+        get_default_post_to_edit(w, ctx, ("post", true))
+            .await
+            .map(drop)
+    };
+    every_cut(formatted, drafting).await;
+    let revised = async |w: &mut Write<'_>, ctx: &Context| {
+        let id = wp_insert_post(w, ctx, oracle_post("publish")).await?;
+        let old = PostFields {
+            name: format!("{id}-revision").into_bytes(),
+            status: "inherit".into(),
+            post_type: "revision".into(),
+            parent: id,
+            ..super::existing(w, id).await?
+        };
+        w.insert_post(&old).await?;
+        set(w, &format!("revision-upgrade-{id}"), b"1").await?;
+        Ok(id)
+    };
+    let upgrading =
+        async |w: &mut Write<'_>, ctx: &Context, id| upgrade_revisions(w, ctx, (id, None)).await;
+    every_cut(revised, upgrading).await;
     every_cut(
         none,
         inserting(PostArgs {
@@ -3260,7 +3287,7 @@ async fn database_errors_end_the_list_actions() {
 /// `get_default_post_to_edit( 'post', true )` and the user option the Quick
 /// Draft form keeps it in (`actions-dashboard.php`).
 async fn auto_draft(w: &mut Write<'_>, ctx: &Context) -> Result<u64> {
-    let id = get_default_post_to_edit(w, ctx, "post").await?;
+    let id = get_default_post_to_edit(w, ctx, ("post", true)).await?;
     let key = "wp_dashboard_quick_press_last_post_id";
     let option = Value::Int(id.cast_signed());
     crate::options::update_metadata(w, Meta::User, 1, key, &option, &Value::Null).await?;
@@ -3268,7 +3295,7 @@ async fn auto_draft(w: &mut Write<'_>, ctx: &Context) -> Result<u64> {
 }
 
 /// The Quick Draft form's auto-draft, the first with the daily deletion of
-/// old ones scheduled; a default post format is not ported.
+/// old ones scheduled.
 #[tokio::test]
 async fn auto_drafts_match_php() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -3285,12 +3312,6 @@ async fn auto_drafts_match_php() {
         .map(drop)
     };
     check("admin-quick-press-stale", stale, again).await;
-    let format = rolled_back(async |w, ctx| {
-        set(w, "default_post_format", b"aside").await?;
-        get_default_post_to_edit(w, ctx, "post").await
-    })
-    .await;
-    assert!(unported(format));
 }
 
 #[tokio::test]

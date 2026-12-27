@@ -1552,9 +1552,10 @@ impl ClassicSite for Admin<'_> {
             post.name.clone()
         };
         let own = MenuUser::own_types(self);
-        let nested = own
-            .iter()
-            .any(|own| own.name == post.post_type && own.hierarchical);
+        let nested = post.post_type == "page"
+            || own
+                .iter()
+                .any(|own| own.name == post.post_type && own.hierarchical);
         let parent = nested.then_some(post.parent);
         let taken = |name: &[u8]| {
             let name = String::from_utf8_lossy(name);
@@ -2390,10 +2391,13 @@ fn block_editor(admin: &Admin, request: &Request) -> Option<Answer> {
     block_editor_with(admin, request, &rest_preloads(admin, request))
 }
 
-/// The classic editor's page of the post the view opened, `None` before.
+/// The classic editor's page of the post the view opened, or the denial of a
+/// user the menu turns away; `None` before.
 fn classic_page(admin: &Admin, opened: &Opened, request: &Request) -> Option<Answer> {
     let post = admin.classic.as_ref()?;
-    classic_editor(admin, post, opened, request).map(|page| Answer::from_page(Some(page)))
+    Some(Answer::from_page(classic_editor(
+        admin, post, opened, request,
+    )))
 }
 
 /// What answers the editors' preloads, `None` where one is not ported.

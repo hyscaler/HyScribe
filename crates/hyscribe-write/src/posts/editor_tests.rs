@@ -53,19 +53,27 @@ async fn check<T>(
 async fn editor_views_match_php() {
     let _one = ONE_AT_A_TIME.lock().await;
     let nothing = async |_: &mut Connection| Ok(());
-    let new =
-        async |conn: &mut Connection, ()| view(conn, &admin(), Edited::New("post")).await.map(drop);
+    let new = async |conn: &mut Connection, ()| {
+        view(conn, &admin(), Edited::New("post", true))
+            .await
+            .map(drop)
+    };
     check("admin-editor-new", nothing, new).await;
     let unfiltered = Context {
         unfiltered_html: true,
         ..admin()
     };
     let new = async |conn: &mut Connection, ()| {
-        view(conn, &unfiltered, Edited::New("post")).await.map(drop)
+        view(conn, &unfiltered, Edited::New("post", true))
+            .await
+            .map(drop)
     };
     check("admin-editor-new-unfiltered-html", nothing, new).await;
-    let page =
-        async |conn: &mut Connection, ()| view(conn, &admin(), Edited::New("page")).await.map(drop);
+    let page = async |conn: &mut Connection, ()| {
+        view(conn, &admin(), Edited::New("page", true))
+            .await
+            .map(drop)
+    };
     check("admin-editor-new-page", viewed, page).await;
     let edit =
         async |conn: &mut Connection, ()| view(conn, &admin(), Edited::Existing(1)).await.map(drop);
@@ -319,19 +327,29 @@ async fn the_newest_global_styles_post_is_the_theme_s() {
     assert_ne!(created.0, created.1);
 }
 
-/// A page has no post format, which a default one is not ported for.
+/// A new post takes the default format where the theme has formats, a page
+/// none, nor a format there is no such.
 #[tokio::test]
-async fn a_page_takes_no_default_format() {
+async fn a_new_post_takes_the_default_format() {
     let drafted = rolled_back(async |w| {
         w.add_option("default_post_format", b"aside", "auto")
             .await?;
-        let page = get_default_post_to_edit(w, &admin(), "page").await;
-        let post = get_default_post_to_edit(w, &admin(), "post").await;
-        Ok((page.is_ok(), matches!(post, Err(Error::Unported(_)))))
+        let mut formats = Vec::new();
+        for (kind, themed) in [("page", true), ("post", true), ("post", false)] {
+            let id = get_default_post_to_edit(w, &admin(), (kind, themed)).await?;
+            formats.push(w.object_terms(id, "post_format").await?.len());
+        }
+        let id = get_default_post_to_edit(w, &admin(), ("post", true)).await?;
+        for format in ["quote", "standard", "nonsense"] {
+            crate::posts::set_post_format(w, id, format.as_bytes()).await?;
+            let slugs = w.object_terms(id, "post_format").await?;
+            formats.push(slugs.len());
+        }
+        Ok(formats)
     })
     .await
     .unwrap();
-    assert_eq!(drafted, (true, true));
+    assert_eq!(drafted, [0, 1, 0, 1, 0, 0]);
 }
 
 /// A database error at any statement of an editor's first view, or of a
@@ -339,7 +357,7 @@ async fn a_page_takes_no_default_format() {
 #[tokio::test]
 async fn database_errors_end_editor_views() {
     let new = async |w: &mut Write<'_>, ()| {
-        block_editor_view(w, &admin(), Edited::New("post"), Some(THEME))
+        block_editor_view(w, &admin(), Edited::New("post", true), Some(THEME))
             .await
             .map(drop)
     };
@@ -368,7 +386,7 @@ async fn a_view_without_a_theme_writes_no_styles_or_mods() {
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
-    let (id, styles) = block_editor_view(&mut write, &admin(), Edited::New("page"), None)
+    let (id, styles) = block_editor_view(&mut write, &admin(), Edited::New("page", true), None)
         .await
         .unwrap();
     assert_ne!(id, 0);

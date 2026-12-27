@@ -16,9 +16,10 @@ use hyscribe_write::actions::{apply_filters, fired};
 use hyscribe_write::caps::Caps;
 use hyscribe_write::options::update_metadata;
 use hyscribe_write::posts::{
-    Context, PostArgs, PostType, Removal, stick_post, unstick_post, wp_autosave_registered_post,
-    wp_checkdate, wp_delete_post, wp_insert_registered_post, wp_remove_registered_post,
-    wp_restore_post_revision, wp_trash_post, wp_unique_post_slug, wp_untrash_post, wp_update_post,
+    Context, PostArgs, PostType, Prepared, Removal, set_post_format, stick_post, unstick_post,
+    upgrade_revisions, wp_autosave_registered_post, wp_checkdate, wp_delete_post,
+    wp_insert_registered_post, wp_remove_registered_post, wp_restore_post_revision, wp_trash_post,
+    wp_unique_post_slug, wp_untrash_post, wp_update_core_post_data, wp_update_post,
     wp_update_post_data,
 };
 use hyscribe_write::terms::{Registered, Taxonomy, TermList, TermRef, wp_set_post_terms};
@@ -106,11 +107,6 @@ const STATUSES: [&str; 12] = [
     "request-confirmed",
     "request-failed",
     "request-completed",
-];
-
-/// `get_post_format_slugs()` but `standard`.
-const FORMATS: [&str; 9] = [
-    "aside", "chat", "gallery", "link", "image", "quote", "status", "video", "audio",
 ];
 
 /// `add_query_arg()`'s arguments.
@@ -210,7 +206,8 @@ pub(super) async fn load_caps(
 }
 
 /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post
-/// `id`, whichever type it is of: false for the post that is not there.
+/// `id`, whichever type it is of: false for the post that is not there, or
+/// that `wp_update_post()` refuses, as one with no title and no content.
 async fn remove(
     write: &mut Write<'_>,
     (ctx, site): (&Context, &dyn Acting),
@@ -219,14 +216,16 @@ async fn remove(
     let Some(post) = write.post(id).await? else {
         return Ok(false);
     };
-    if let Some(kind) = registered(site, &post.post_type)? {
-        return wp_remove_registered_post(write, ctx, id, removal, &kind).await;
-    }
-    match removal {
-        Removal::Trash => wp_trash_post(write, ctx, id).await,
-        Removal::Untrash => wp_untrash_post(write, ctx, id, false).await,
-        Removal::UntrashPrevious => wp_untrash_post(write, ctx, id, true).await,
-        Removal::Delete(force) => wp_delete_post(write, ctx, id, force).await,
+    let removed = match (registered(site, &post.post_type)?, removal) {
+        (Some(kind), removal) => wp_remove_registered_post(write, ctx, id, removal, &kind).await,
+        (None, Removal::Trash) => wp_trash_post(write, ctx, id).await,
+        (None, Removal::Untrash) => wp_untrash_post(write, ctx, id, false).await,
+        (None, Removal::UntrashPrevious) => wp_untrash_post(write, ctx, id, true).await,
+        (None, Removal::Delete(force)) => wp_delete_post(write, ctx, id, force).await,
+    };
+    match removed {
+        Err(Error::Refused(_)) => Ok(false),
+        removed => removed,
     }
 }
 
@@ -762,10 +761,37 @@ pub(super) fn translate(
     Ok(Ok(data))
 }
 
-/// A type an extension registered, and the terms of its taxonomies in
-/// `tax_input`: IDs of a hierarchical one, else the names as sent; then the
-/// featured image it is given.
-type Own<'a> = (&'a PostType, Vec<(Registered, Value)>, Option<u64>);
+/// A post's type as the writes take it.
+#[derive(Clone, Copy)]
+pub(super) enum Typed<'a> {
+    /// A post or a page, by its name.
+    Core(&'a str),
+    /// A type an extension registered.
+    Own(&'a PostType),
+}
+
+impl Typed<'_> {
+    /// `wp_update_post()` of the post `id` as `change` has it, past its
+    /// `wp_insert_post_data` filter and before it is stored.
+    pub(super) async fn updated(
+        self,
+        write: &mut Write<'_>,
+        (ctx, id): (&Context, u64),
+        change: &dyn Fn(&mut PostArgs),
+    ) -> Result<Prepared, Error> {
+        let mut prepared = match self {
+            Typed::Core(name) => wp_update_core_post_data(write, ctx, (id, name), change).await?,
+            Typed::Own(kind) => wp_update_post_data(write, ctx, id, change, kind).await?,
+        };
+        prepared.filter(write);
+        Ok(prepared)
+    }
+}
+
+/// What the classic editor's types are given beside an attachment: the terms
+/// in `tax_input` of an extension's taxonomies, IDs of a hierarchical one,
+/// else the names as sent, then the featured image.
+type Given<'a> = (Typed<'a>, Vec<(Registered, Value)>, Option<u64>);
 
 /// `wp_update_post( $data )` of the translated data, with its terms of
 /// `tax_input` (category IDs and tag IDs or names, slashed).
@@ -773,7 +799,7 @@ async fn update(
     write: &mut Write<'_>,
     (ctx, id): (&Context, u64),
     Edit { data, autosave }: &Edit,
-    (terms, own): (&[(Taxonomy, Vec<Value>)], Option<Own<'_>>),
+    (terms, given): (&[(Taxonomy, Vec<Value>)], Option<Given<'_>>),
     listed: Option<Vec<Vec<u8>>>,
 ) -> Result<(), Error> {
     let field = |name| data.text(name);
@@ -858,16 +884,14 @@ async fn update(
         }
         args.edit_date = edit_date;
     };
-    match own {
-        // A type an extension registered, with the terms of its taxonomies.
+    match given {
         Some((kind, registered_terms, thumbnail)) => {
             let change = |args: &mut PostArgs| {
                 change(args);
                 args.registered_terms.clone_from(&registered_terms);
                 args.thumbnail = thumbnail;
             };
-            let mut prepared = wp_update_post_data(write, ctx, id, &change, kind).await?;
-            prepared.filter(write);
+            let prepared = kind.updated(write, (ctx, id), &change).await?;
             if *autosave {
                 wp_autosave_registered_post(write, ctx, prepared).await?;
             } else {
@@ -889,19 +913,6 @@ async fn update(
         let set = wp_set_post_terms(write, id, TermList::List(&refs), *taxonomy, false).await;
         set.map_err(Error::from)?;
     }
-    Ok(())
-}
-
-/// `set_post_format( $id, $format )`, an unknown format as none.
-async fn set_post_format(write: &mut Write<'_>, id: u64, format: &Value) -> Result<(), Error> {
-    let slug = hyscribe_kses::sanitize_key(&format.to_php_string());
-    let term = match FORMATS.contains(&slug.as_str()) {
-        true => format!("post-format-{slug}"),
-        false => String::new(),
-    };
-    let term = TermList::Text(term.as_bytes());
-    let set = wp_set_post_terms(write, id, term, Taxonomy::PostFormat, false).await;
-    set.map_err(Error::from)?;
     Ok(())
 }
 
@@ -932,17 +943,9 @@ pub(super) async fn edit_post(
         Value::String(post.post_type.clone().into_bytes()),
     );
     inherited(&mut data);
-    // `_wp_upgrade_revisions_of_post()` for revisions older than version 1.
-    if let Some(&oldest) = write.revision_ids(id).await?.last() {
-        let name = existing(write, oldest).await?.name;
-        let name = text(&name);
-        let versioned = name
-            .split_once("-revision-v")
-            .or_else(|| name.split_once("-autosave-v"))
-            .is_some_and(|(_, version)| version.parse::<u64>().is_ok_and(|v| v > 0));
-        if !versioned {
-            return Err(Error::Unported("revisions from before WordPress 3.6"));
-        }
+    if post.post_type != "attachment" {
+        let ctx = context(asked, site, (&caps, &post.post_type));
+        upgrade_revisions(write, &ctx, (id, own_type.as_ref())).await?;
     }
     let visibility = data.text("visibility").unwrap_or_default();
     if visibility == b"private" {
@@ -967,7 +970,7 @@ pub(super) async fn edit_post(
         Err(message) => return Ok(Some(message)),
     };
     if let Some(format) = data.get("post_format") {
-        set_post_format(write, id, format).await?;
+        set_post_format(write, id, &format.to_php_string()).await?;
     }
     classic::change_fields(write, (&caps, id), &data).await?;
     let mut terms = Vec::new();
@@ -1037,21 +1040,24 @@ pub(super) async fn edit_post(
     let ctx = context(asked, site, (&caps, &post.post_type));
     let listed = site.page_template_slugs(&post.post_type);
     let image = data.get("_thumbnail_id").map(Value::to_int);
-    let image = image.filter(|_| own_type.is_some());
+    let attachment = post.post_type == "attachment";
+    let image = image.filter(|_| !attachment);
     let image = image.and_then(|image| read(|| site.thumbnail(&post.post_type, image)));
-    let own = own_type.as_ref().map(|kind| (kind, own_terms, image));
+    let kind = own_type
+        .as_ref()
+        .map_or(Typed::Core(&post.post_type), Typed::Own);
+    let given = (!attachment).then_some((kind, own_terms, image));
     let edit = Edit { data, autosave };
-    match update(write, (&ctx, id), &edit, (&terms, own), listed).await {
+    match update(write, (&ctx, id), &edit, (&terms, given), listed).await {
         // What `wp_update_post()` refuses is left undone, and the rest goes on.
         Err(Error::Refused(_)) => {}
         updated => updated?,
     }
     let data = edit.data;
-    if let Some(kind) = &own_type {
-        classic::fix_attachment_links(write, (asked, site), (&ctx, kind), id).await?;
-    }
-    if post.post_type == "attachment" {
+    if attachment {
         super::media::edit_done(write, id, &data).await?;
+    } else {
+        classic::fix_attachment_links(write, (asked, site), (&ctx, kind), id).await?;
     }
     let lock = format!("{}:{}", ctx.now, asked.user);
     update_post_meta(write, id, "_edit_lock", Value::String(lock.into_bytes())).await?;
@@ -1246,10 +1252,10 @@ const UNPORTED_FIELDS: [&str; 14] = [
     "_thumbnail_id",
 ];
 
-/// `post.php?action=editpost`: an attachment as its edit screen sends it, or
-/// a post or page as the block editor's meta boxes do (the request of
-/// `meta-box-loader`): `edit_post()`, then `redirect_post()` back to the
-/// screen.
+/// `post.php?action=editpost`: an attachment as its edit screen sends it, a
+/// post or page as the block editor's meta boxes do (the request of
+/// `meta-box-loader`), or a post as the classic editor does: `edit_post()`,
+/// then `redirect_post()` back to the screen.
 pub(super) fn editpost<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -1649,7 +1655,7 @@ async fn bulk_edit_posts(
             continue;
         };
         if let Some(format) = shared.get("post_format") {
-            set_post_format(write, id, format).await?;
+            set_post_format(write, id, &format.to_php_string()).await?;
         }
         let publishing = data.get("post_status").and_then(Value::as_bytes) == Some(b"publish");
         if ["future", "draft"].contains(&post.status.as_str()) && publishing {
@@ -1659,7 +1665,9 @@ async fn bulk_edit_posts(
         }
         let ctx = context(asked, site, (&caps, &post.post_type));
         let listed = site.page_template_slugs(&post.post_type);
-        let own = own_type.as_ref().map(|kind| (kind, own_terms, None));
+        let own = own_type
+            .as_ref()
+            .map(|kind| (Typed::Own(kind), own_terms, None));
         let edit = Edit {
             data,
             autosave: false,

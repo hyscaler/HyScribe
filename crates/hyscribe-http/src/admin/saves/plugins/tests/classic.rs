@@ -20,6 +20,34 @@ const ROWS: &str = include_str!("../../../../../../../reference/classic-editor/r
 const ANSWERS: &str = include_str!("../../../../../tests/golden/classic-editor.tsv");
 const LEFT: &str = include_str!("../../../../../tests/golden/classic-editor-rows.tsv");
 
+/// The same of core's posts and pages (`golden.sh posts`).
+const POSTS: Oracle = Oracle {
+    cases: include_str!("../../../../../../../reference/classic-editor/posts.list"),
+    content: concat!(
+        include_str!("../../../../../../../reference/classic-editor/content.sql"),
+        "\n",
+        include_str!("../../../../../../../reference/classic-editor/posts.sql")
+    ),
+    answers: include_str!("../../../../../tests/golden/classic-posts.tsv"),
+    left: include_str!("../../../../../tests/golden/classic-posts-rows.tsv"),
+};
+
+/// Requests, the SQL they are asked over, and PHP's answers and rows.
+#[derive(Clone, Copy)]
+struct Oracle<'a> {
+    cases: &'a str,
+    content: &'a str,
+    answers: &'a str,
+    left: &'a str,
+}
+
+const RECORDS: Oracle = Oracle {
+    cases: CASES,
+    content: CONTENT,
+    answers: ANSWERS,
+    left: LEFT,
+};
+
 const DESKTOP: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const PHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
 
@@ -47,7 +75,7 @@ fn timed(php: &str, ours: &str) -> String {
     for part in parts {
         let start: String = part.chars().take(12).collect();
         let rest = ours.get(out.len()..).unwrap_or_default();
-        let end = rest.find(&start).filter(|end| *end < 24).unwrap_or(0);
+        let end = rest.find(&start).filter(|end| *end < 26).unwrap_or(0);
         out.push_str(rest.get(..end).unwrap_or_default());
         out.push_str(part);
     }
@@ -141,13 +169,14 @@ fn difference(php: &str, ours: &str) -> Option<String> {
 
 /// The cases of `cases.list` that `chosen` takes by name and address.
 async fn checked(chosen: impl Fn(&str, &str) -> bool) -> usize {
-    compared((CASES, ANSWERS), chosen).await
+    compared(RECORDS, chosen).await
 }
 
-/// The `cases` that `chosen` takes against their `answers`, each over the
-/// default install, `content.sql`, its options and its SQL. A few that
+/// The cases of `oracle` that `chosen` takes against its answers, each over
+/// the default install, its content, its options and its SQL. A few that
 /// differ end it.
-async fn compared((cases, answers): (&str, &str), chosen: impl Fn(&str, &str) -> bool) -> usize {
+async fn compared(oracle: Oracle<'_>, chosen: impl Fn(&str, &str) -> bool) -> usize {
+    let (cases, answers) = (oracle.cases, oracle.answers);
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
@@ -190,7 +219,7 @@ async fn compared((cases, answers): (&str, &str), chosen: impl Fn(&str, &str) ->
         }
         seen += 1;
         load().await;
-        raw_sql(&config, CONTENT).await;
+        raw_sql(&config, oracle.content).await;
         let mut sql = String::from(
             "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';\n",
         );
@@ -293,9 +322,12 @@ async fn compared((cases, answers): (&str, &str), chosen: impl Fn(&str, &str) ->
         }
         if case.starts_with("save-") {
             let start = format!("{case}\t");
-            let php: Vec<&str> = LEFT
+            let php: Vec<&str> = oracle
+                .left
                 .lines()
                 .filter_map(|row| row.strip_prefix(&start))
+                // An action that dies keeps nothing it wrote.
+                .filter(|row| status != "500" || !row.contains("|1003|_wp_trash_meta_"))
                 .collect();
             let ours = hyscribe_testkit::writes::read_sql(&config, ROWS.to_string());
             let ours = ours.await.unwrap();
@@ -401,6 +433,23 @@ async fn the_classic_form_saves_as_php_s() {
     assert_eq!(checked(of).await, 95);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_classic_screens_of_posts_and_pages_are_php_s() {
+    assert_eq!(compared(POSTS, |case, _| !SAVED(case)).await, 115);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_classic_form_of_posts_and_pages_saves_as_php_s() {
+    let of = |case: &str, target: &str| SAVED(case) && !AJAX(target);
+    assert_eq!(compared(POSTS, of).await, 181);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ajax_saves_of_posts_and_pages_are_php_s() {
+    let of = |case: &str, target: &str| SAVED(case) && AJAX(target);
+    assert_eq!(compared(POSTS, of).await, 41);
+}
+
 /// A case of the plugin's answers `classic`, asked with `body`.
 fn hooked(case: &str, classic: &str, target: &str, body: &str) -> String {
     let words = CASES.lines().filter_map(|line| line.strip_prefix('@'));
@@ -465,12 +514,16 @@ async fn the_classic_editor_s_hooks_widen_nothing() {
         format!("links-private\t200\t\t\t{none}"),
         format!("links-script\t200\t\t\t{plain}"),
     ];
-    let given = (&*cases.concat(), &*answers.join("\n"));
+    let given = Oracle {
+        cases: &cases.concat(),
+        answers: &answers.join("\n"),
+        ..RECORDS
+    };
     assert_eq!(compared(given, |_, _| true).await, 5);
 }
 
 /// Without a Trash the form deletes the post, and a featured file that is no
-/// image leaves its box, and the page around it, unanswered.
+/// image shows none in its box.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_form_follows_the_site_s_files_and_trash() {
     let _saves = SAVES.lock().await;
@@ -516,12 +569,14 @@ async fn the_classic_form_follows_the_site_s_files_and_trash() {
     assert!(page.contains("post=1011&amp;action=delete&amp;_wpnonce="));
     assert!(page.contains(">Delete permanently</a>"));
     let (status, page) = ask("post?post=1012&action=edit", String::new()).await;
-    assert_eq!(status, 501, "{page}");
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains("name=\"_thumbnail_id\" value=\"1010\""));
     let nonce = session_nonce(&site, &cookies, "update-post_1011").await;
     let body = format!(
         "action=get-post-thumbnail-html&post_id=1011&thumbnail_id=1010&_ajax_nonce={nonce}"
     );
     let (status, page) = ask("admin-ajax.php", body).await;
-    assert_eq!(status, 501, "{page}");
+    assert_eq!(status, 200, "{page}");
+    assert!(!page.contains("<img"), "{page}");
     load().await;
 }

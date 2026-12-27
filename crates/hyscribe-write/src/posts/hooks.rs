@@ -9,9 +9,11 @@ use hyscribe_model::hooks::revisions_to_keep;
 use hyscribe_phpser::Value;
 use hyscribe_render::kses::wp_filter_post_meta_footnotes;
 
-use crate::options::{Autoload, Meta, add_metadata, delete_metadata, get_metadata, update_option};
+use crate::options::{
+    Autoload, Meta, add_metadata, delete_metadata, delete_option, get_metadata, update_option,
+};
 
-use super::{Context, Error, Kind, PostArgs, Result, date, fired, link, truthy};
+use super::{Context, Error, Kind, PostArgs, PostType, Result, date, fired, link, truthy};
 use crate::terms::{Registered, TaxonomyRef, count_on_transition};
 use crate::{actions, cron};
 
@@ -278,6 +280,84 @@ pub(super) async fn post_updated(
     let (old, new) = (day(&before.date), day(&after.date));
     if old != new {
         remember_old(write, id, "_wp_old_date", (old.as_bytes(), new.as_bytes())).await?;
+    }
+    Ok(())
+}
+
+/// `_wp_get_post_revision_version()` of the revision `name`.
+fn revision_version(name: &[u8]) -> u64 {
+    let name = String::from_utf8_lossy(name);
+    let (version, digits) = marked(&name, "-v").unwrap_or_default();
+    let version = version.parse().unwrap_or(u64::MAX);
+    if digits { version } else { 0 }
+}
+
+/// What follows `<post>-autosave` or `<post>-revision`, and `after` it, in
+/// the revision `name`, and whether that is digits only.
+fn marked<'a>(name: &'a str, after: &str) -> Option<(&'a str, bool)> {
+    let (post, rest) = name.split_once('-')?;
+    let kind = rest
+        .strip_prefix("autosave")
+        .or(rest.strip_prefix("revision"));
+    let rest = kind?.strip_prefix(after)?;
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    digits(post).then_some((rest, digits(rest)))
+}
+
+/// `edit_post()`'s `_wp_upgrade_revisions_of_post( $id )`, where the oldest
+/// revision is from before WordPress 3.6: each gets its version and the
+/// author of the one before it, and the post its own revision.
+pub async fn upgrade_revisions(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, own): (u64, Option<&PostType>),
+) -> Result<()> {
+    let kind = match own {
+        Some(own) => Kind::Registered(own.traits),
+        None => Kind::Post,
+    };
+    if matches!(kind, Kind::Registered(traits) if !traits.revisions) {
+        return Ok(());
+    }
+    let mut revisions = Vec::new();
+    for revision in write.revision_ids(id).await? {
+        revisions.push((revision, super::existing(write, revision).await?));
+    }
+    let old = |row: &PostFields| revision_version(&row.name) == 0;
+    if !revisions.last().is_some_and(|(_, row)| old(row)) {
+        return Ok(());
+    }
+    // A lock PHP left holds the upgrade back for an hour.
+    let lock = format!("revision-upgrade-{id}");
+    if let Some(held) = write.option_value(&lock).await? {
+        let since = Value::String(held).to_int();
+        if since == 0 || since > ctx.now - 3600 {
+            return Ok(());
+        }
+        delete_option(write, &lock).await?;
+    }
+    let before = revisions.iter().skip(1).map(Some).chain([None]);
+    for ((revision, row), before) in revisions.iter().zip(before) {
+        if !old(row) {
+            continue;
+        }
+        let mut row = row.clone();
+        let name = String::from_utf8_lossy(&row.name).into_owned();
+        let numbered = |c: char| c.is_ascii_digit() || c == '-';
+        if let Some((rest, _)) = marked(&name, "")
+            && rest.chars().all(numbered)
+        {
+            let kept = name.len() - rest.len();
+            row.name.truncate(kept);
+            row.name.extend_from_slice(b"-v1");
+        }
+        if let Some((_, before)) = before.filter(|(_, before)| old(before)) {
+            row.author = before.author;
+        }
+        write.update_post(*revision, &row).await?;
+    }
+    if revisions.iter().all(|(_, row)| old(row)) {
+        save_revision(write, ctx, kind, id).await?;
     }
     Ok(())
 }

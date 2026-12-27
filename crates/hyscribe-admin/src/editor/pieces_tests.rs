@@ -509,8 +509,8 @@ fn editing_with<R>(answers: Vec<(&'static str, Value)>, run: impl FnOnce() -> R)
 }
 
 /// `use_block_editor_for_post_type`, `use_block_editor_for_post` and
-/// `replace_editor` decide whether the block editor is the screen: a classic
-/// editor or an extension's own is not ported, and answers as not served.
+/// `replace_editor` decide whether the block or the classic editor is the
+/// screen: an extension's own is not ported, and answers as not served.
 #[test]
 fn the_filters_choose_the_editor() {
     let site = Role("default:administrator");
@@ -518,24 +518,41 @@ fn the_filters_choose_the_editor() {
         ("post-new.php", ""),
         ("post-new.php", "post_type=page"),
         ("post.php", "post=1&action=edit"),
+        ("post-new.php", "classic-editor"),
+        ("post-new.php", "post_type=page&classic-editor=1"),
+        ("post.php", "post=2&action=edit&classic-editor__forget"),
     ];
-    let served = |site: &Role| screens.map(|(file, query)| target(site, file, query).is_some());
-    assert_eq!(served(&site), [true; 3]);
+    let served = |site: &Role| {
+        screens.map(|(file, query)| match target(site, file, query) {
+            Some(Opens::Blocks(_)) => "blocks",
+            Some(Opens::Classic(_)) => "classic",
+            None => "none",
+        })
+    };
+    assert_eq!(served(&site), ["blocks"; 6]);
     for (hook, answer, shown) in [
-        ("use_block_editor_for_post_type", Value::Bool(false), false),
+        (
+            "use_block_editor_for_post_type",
+            Value::Bool(false),
+            "classic",
+        ),
         (
             "use_block_editor_for_post_type",
             Value::String(b"0".to_vec()),
-            false,
+            "classic",
         ),
-        ("use_block_editor_for_post_type", Value::Bool(true), true),
-        ("use_block_editor_for_post", Value::Bool(false), false),
-        ("use_block_editor_for_post", Value::Int(1), true),
-        ("replace_editor", Value::Bool(true), false),
-        ("replace_editor", Value::Int(1), true),
+        (
+            "use_block_editor_for_post_type",
+            Value::Bool(true),
+            "blocks",
+        ),
+        ("use_block_editor_for_post", Value::Bool(false), "classic"),
+        ("use_block_editor_for_post", Value::Int(1), "blocks"),
+        ("replace_editor", Value::Bool(true), "none"),
+        ("replace_editor", Value::Int(1), "blocks"),
     ] {
         let seen = editing_with(vec![(hook, answer.clone())], || served(&site));
-        assert_eq!(seen, [shown; 3], "{hook} {answer:?}");
+        assert_eq!(seen, [shown; 6], "{hook} {answer:?}");
     }
     // The post filter is handed the type filter's answer.
     let seen = editing_with(
@@ -545,7 +562,7 @@ fn the_filters_choose_the_editor() {
         ],
         || served(&site),
     );
-    assert_eq!(seen, [true; 3]);
+    assert_eq!(seen, ["blocks"; 6]);
     editing_with(
         vec![("use_block_editor_for_post_type", Value::Bool(false))],
         || {

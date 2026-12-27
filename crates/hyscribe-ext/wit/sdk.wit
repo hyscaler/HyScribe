@@ -43,6 +43,7 @@
 /// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status`,
 /// `delete`, `spam`, `unspam`, `trash` and `untrash`,
 /// `users.update-customer` and `delete-customer`, and
+/// `rewrite.redirect-approved`, and
 /// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`, and
 /// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
@@ -834,6 +835,14 @@ interface rewrite {
     /// `name=`. A tag shorter than 3 bytes or not between `%` changes
     /// nothing, as in PHP. In `init` only.
     add-tag: func(tag: string, regex: string, query: string) -> result<_, sdk-error>;
+
+    /// Whether `redirect` sends a visitor off the site to `url` (0.10): it
+    /// is `https://` with a host the manifest names under `[http]
+    /// redirect_hosts`, or one the site's owner approved for an extension
+    /// that sets `redirect_dynamic`. False for the site's own URLs, which
+    /// need no approval. The guest cannot approve a host: the owner does,
+    /// on the plugin's permissions screen or with `hyscribe plugin grants`.
+    redirect-approved: func(url: string) -> bool;
 }
 
 /// The request being served as PHP's superglobals hold it, read only; no

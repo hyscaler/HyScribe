@@ -279,6 +279,9 @@ pub struct State {
     /// Whether the manifest sets `[http] dynamic`, so the owner may approve
     /// more hosts.
     pub dynamic_hosts: bool,
+    /// The hosts it may send a visitor to: those the manifest names and
+    /// the site's owner approved.
+    pub redirect_hosts: BTreeSet<String>,
     /// The recurrences the manifest's `[hooks] schedules` adds, each with
     /// its interval in seconds.
     pub schedules: Vec<(String, u32)>,

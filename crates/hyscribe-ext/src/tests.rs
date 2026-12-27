@@ -4993,6 +4993,9 @@ fn requests_go_to_granted_hosts_only() -> Result<(), Fault> {
         "None".into(),
         r#"Some("hooks.example")"#.into(),
         "None".into(),
+        "true".into(),
+        "false".into(),
+        "false".into(),
     ];
     assert_eq!(round(&request, "ext_http"), expected.join(" "));
     let logged = site.logged();

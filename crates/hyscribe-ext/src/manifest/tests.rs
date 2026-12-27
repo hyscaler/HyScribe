@@ -975,6 +975,9 @@ fn redirect_hosts_need_sdk_0_10() {
         refused(&early),
         "[http] redirect_hosts needs SDK 0.10 or later"
     );
+    let named = plugin("[http]\nredirect_dynamic = true\n");
+    let why = refused(&named.replace("sdk = \"0.1\"", "sdk = \"0.9\""));
+    assert_eq!(why, "[http] redirect_dynamic needs SDK 0.10 or later");
     let bad = plugin("[http]\nredirect_hosts = ['localhost']\n")
         .replace("sdk = \"0.1\"", "sdk = \"0.10\"");
     assert!(refused(&bad).contains("redirect_hosts localhost"));

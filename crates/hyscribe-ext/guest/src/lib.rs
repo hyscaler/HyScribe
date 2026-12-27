@@ -9719,6 +9719,9 @@ fn http_round(_: Vec<Value>) -> Answer {
         &http::host_pending("https://api.test/x"),
         &http::host_pending("https://Hooks.example/x"),
         &http::host_pending("ftp://hooks.example/x"),
+        &rewrite::redirect_approved("https://Pay.example.com/x"),
+        &rewrite::redirect_approved("http://pay.example.com/x"),
+        &rewrite::redirect_approved("https://pay.example.com@evil.test/"),
     ])
 }
 

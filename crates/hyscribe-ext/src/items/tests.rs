@@ -240,6 +240,7 @@ fn marked() -> Grants {
         post_writes: one(),
         hosts: one(),
         dynamic_hosts: true,
+        dynamic_redirects: true,
         redirect_hosts: one(),
         remote_hosts: one(),
         remote_admin_hosts: one(),
@@ -1078,9 +1079,45 @@ fn hosts_the_owner_names_are_granted_with_the_flag_only() {
 }
 
 #[test]
+fn redirect_hosts_the_owner_names_need_their_own_flag() {
+    let manifest = full(false);
+    let named = "http.redirect_hosts:files.example";
+    assert_eq!(owner_host(&manifest, named), Some("files.example"));
+    assert_eq!(owner_heading(named), "Sends visitors to");
+    assert_eq!(
+        owner_heading("http.hosts:files.example"),
+        "Sends requests to"
+    );
+    for wrong in ["localhost", "10.0.0.1", "a.0x7f", "*.example.com", ""] {
+        assert!(!allows(&manifest, &format!("http.redirect_hosts:{wrong}")));
+    }
+    let to = "https://files.example/a";
+    let with = |items: &[&str]| granted(&manifest, &set(items)).unwrap().0.redirects_to(to);
+    assert!(with(&["http.dynamic-redirect-hosts", named]));
+    assert!(!with(&[named]));
+    assert!(!with(&["http.dynamic-hosts", named]));
+    assert!(!with(&[
+        "http.dynamic-redirect-hosts",
+        "http.hosts:files.example"
+    ]));
+    let text = GUEST.replacen("redirect_dynamic = true\n", "", 1);
+    let plain = Manifest::parse(text.as_bytes()).unwrap();
+    assert!(!allows(&plain, named) && allows(&plain, "http.hosts:files.example"));
+    assert!(cautious("http.dynamic-redirect-hosts", &|_, _| false));
+}
+
+#[test]
 fn the_new_items_are_described_and_cautious() {
     let manifest = full(false);
     let words = |item| described(&manifest, item).unwrap();
+    assert_eq!(
+        words("http.dynamic-redirect-hosts"),
+        (
+            "Sends visitors to hosts the site names",
+            "the hosts the site's owner names, such as the one a shop keeps its downloads on"
+                .to_owned()
+        )
+    );
     assert_eq!(
         words("http.dynamic-hosts"),
         (

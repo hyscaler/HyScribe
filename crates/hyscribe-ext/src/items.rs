@@ -39,8 +39,15 @@ pub const LIMITS: &str = "limits";
 /// of the decisions, shown beside the manifest's own.
 pub const DYNAMIC_HOSTS: &str = "http.dynamic-hosts";
 
+/// The same for the hosts it sends visitors to (`[http] redirect_dynamic`,
+/// SDK 0.10), each an item `http.redirect_hosts:<host>`.
+pub const DYNAMIC_REDIRECTS: &str = "http.dynamic-redirect-hosts";
+
 /// The key of the items that name a host.
 const HOSTS: &str = "http.hosts";
+
+/// The key of the items that name a host visitors are sent to.
+const REDIRECT_HOSTS: &str = "http.redirect_hosts";
 
 /// A grant's list of names, in the grants.
 type List = fn(&mut Grants) -> &mut BTreeSet<String>;
@@ -145,6 +152,7 @@ const FLAGS: &[(&str, Flag)] = &[
     ("database.personal", |g| &mut g.database.personal),
     ("templates.theme_part", |g| &mut g.theme_part),
     (DYNAMIC_HOSTS, |g| &mut g.dynamic_hosts),
+    (DYNAMIC_REDIRECTS, |g| &mut g.dynamic_redirects),
     ("hooks.background", |g| &mut g.background),
 ];
 
@@ -247,6 +255,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
         "Loads scripts and styles of other sites in hs-admin",
     ),
     (DYNAMIC_HOSTS, "Sends requests to hosts the site names"),
+    (DYNAMIC_REDIRECTS, "Sends visitors to hosts the site names"),
     ("hooks.schedules", "Cron recurrences it adds"),
     ("hooks.background", "Runs its cron events in the background"),
     ("request.client", "Reads of the request"),
@@ -341,6 +350,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "capabilities.mail" => "wp_mail()".into(),
         "capabilities.images" => crate::grants::EDITS_IMAGES.into(),
         DYNAMIC_HOSTS => crate::grants::DYNAMIC_HOSTS.into(),
+        DYNAMIC_REDIRECTS => crate::grants::DYNAMIC_REDIRECTS.into(),
         "hooks.background" => crate::grants::BACKGROUND_WORDS.into(),
         "request.client" => "the client's address, user agent and referer".into(),
         "comments.client" => crate::grants::COMMENT_CLIENT.into(),
@@ -468,6 +478,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         | "assets.remote_hosts"
         | "assets.remote_admin_hosts"
         | DYNAMIC_HOSTS
+        | DYNAMIC_REDIRECTS
         | "templates.pages"
         | "rest.own_nonce" => true,
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
@@ -494,9 +505,31 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
 
 /// The host of an item `http.hosts:<host>` that names a host a site's owner
 /// could approve ([`crate::grants::host_name`]).
-pub fn host_item(item: &str) -> Option<&str> {
+fn host_item(item: &str) -> Option<&str> {
     let host = item.strip_prefix("http.hosts:")?;
     crate::grants::host_name(host).then_some(host)
+}
+
+/// As [`host_item`], of an item `http.redirect_hosts:<host>`: a name of two
+/// labels or more, never an address or a pattern.
+fn redirect_item(item: &str) -> Option<&str> {
+    let host = item.strip_prefix(REDIRECT_HOSTS)?.strip_prefix(':')?;
+    crate::grants::redirect_name(host).then_some(host)
+}
+
+/// The host of an item the site's owner may name beside `manifest`'s own,
+/// as its flags let them.
+pub fn owner_host<'a>(manifest: &Manifest, item: &'a str) -> Option<&'a str> {
+    let requests = host_item(item).filter(|_| manifest.grants.dynamic_hosts);
+    requests.or_else(|| redirect_item(item).filter(|_| manifest.grants.dynamic_redirects))
+}
+
+/// The heading of the item `item` of a host the owner named.
+pub fn owner_heading(item: &str) -> &'static str {
+    match redirect_item(item) {
+        Some(_) => "Sends visitors to",
+        None => "Sends requests to",
+    }
 }
 
 /// Whether `item` is of a hook or shortcode an update added.
@@ -540,12 +573,12 @@ pub(crate) fn without(manifest: &Manifest, withheld: &BTreeSet<String>) -> Manif
 /// Whether the decisions on `manifest` may hold `item`: one it asks for, one
 /// of its hooks where an update added it, or
 /// a host of an extension that asks for the owner to name hosts
-/// (`[http] dynamic`), whose own item is the manifest's.
+/// ([`owner_host`]), whose own item is the manifest's.
 pub fn allows(manifest: &Manifest, item: &str) -> bool {
     if added_hook(item) {
         return hooks(&manifest.grants).contains(item);
     }
-    of(manifest).contains(item) || (manifest.grants.dynamic_hosts && host_item(item).is_some())
+    of(manifest).contains(item) || owner_host(manifest, item).is_some()
 }
 
 /// Whether `item` is named as [`of`] names items, of whatever manifest:
@@ -716,6 +749,10 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
         let named = approved.iter().filter_map(|item| host_item(item));
         grants.hosts.extend(named.map(str::to_owned));
     }
+    if grants.dynamic_redirects {
+        let named = approved.iter().filter_map(|item| redirect_item(item));
+        grants.redirect_hosts.extend(named.map(str::to_owned));
+    }
     if approved.contains(HOOKS) {
         for list in PLAIN {
             let all = list(&mut source).clone();
@@ -783,6 +820,7 @@ fn every_field(grants: Grants, tables: Tables) {
         post_writes: _,
         hosts: _,
         dynamic_hosts: _,
+        dynamic_redirects: _,
         redirect_hosts: _,
         remote_hosts: _,
         remote_admin_hosts: _,

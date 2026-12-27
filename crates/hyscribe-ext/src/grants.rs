@@ -98,6 +98,9 @@ pub struct Grants {
     /// manifest does, on the plugin's permissions screen or the command
     /// line, for an address the site's own users type (SDK 0.9).
     pub dynamic_hosts: bool,
+    /// `[http] redirect_dynamic`: the site's owner may name more hosts than
+    /// the manifest for the extension to send a visitor to (SDK 0.10).
+    pub dynamic_redirects: bool,
     /// `[http] redirect_hosts`: the hosts it may send a visitor to, exact
     /// names or `*.` patterns of [`host_pattern`], over HTTPS only (SDK
     /// 0.10, ADR 0034).
@@ -363,6 +366,10 @@ pub(crate) const CORE_SETTINGS_SCREENS: [&str; 1] = ["permalink"];
 pub(crate) const DYNAMIC_HOSTS: &str =
     "the hosts the site's owner names, such as an address a user types";
 
+/// What the grant of `[http] redirect_dynamic` says in words.
+pub(crate) const DYNAMIC_REDIRECTS: &str =
+    "the hosts the site's owner names, such as the one a shop keeps its downloads on";
+
 /// What the grant of `[comments] client` says in words.
 pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new comment's data for preprocess_comment and pre_comment_approved";
 
@@ -596,7 +603,7 @@ fn redirect_entry(entry: &str) -> bool {
 /// Whether `host` is a name of two labels or more that a browser does not
 /// read as an address: a name whose last label is all digits, or `0x` and
 /// hex digits, is one (`1.2.3.4`, `1.2.3.0x4`, `a.123`).
-fn redirect_name(host: &str) -> bool {
+pub(crate) fn redirect_name(host: &str) -> bool {
     let last = host.rsplit('.').next().unwrap_or_default();
     let number = !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit());
     let hex = last
@@ -1676,6 +1683,10 @@ impl Grants {
                     .then(|| DYNAMIC_HOSTS.to_string())
                     .into_iter()
                     .collect(),
+            ),
+            (
+                "Sends visitors to hosts the site names",
+                flag(self.dynamic_redirects, DYNAMIC_REDIRECTS),
             ),
             (
                 "Cron recurrences it adds",

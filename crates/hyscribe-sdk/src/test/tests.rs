@@ -19,9 +19,9 @@ use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
     SdkError, auth, blocks, clock, comments, constants, content, context, cron, dates, db, files,
-    format, hooks, http, i18n, meta, options, post_content, posts, random, reads, rest, roles,
-    shortcodes, site, superglobals, template, terms, transients, uploads, urls, user_options,
-    users, widgets,
+    format, hooks, http, i18n, meta, options, post_content, posts, random, reads, rest, rewrite,
+    roles, shortcodes, site, superglobals, template, terms, transients, uploads, urls,
+    user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -1053,6 +1053,10 @@ fn users_translations_roles_and_requests() {
     assert_eq!(http::host_pending("ftp://hooks.example/"), None);
     host.state(|state| state.dynamic_hosts = false);
     assert_eq!(http::host_pending("https://hooks.example/"), None);
+    host.state(|state| state.redirect_hosts.insert("files.example".into()));
+    assert!(rewrite::redirect_approved("https://Files.example/a?b#c"));
+    assert!(!rewrite::redirect_approved("http://files.example/a"));
+    assert!(!rewrite::redirect_approved("https://api.test/"));
 }
 
 #[test]

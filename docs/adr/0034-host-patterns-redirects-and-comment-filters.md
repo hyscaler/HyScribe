@@ -88,3 +88,12 @@ The call is `wp_delete_comment()` of a comment of a type the manifest names unde
 ### `comments.spam`, `unspam`, `trash` and `untrash` (SDK 0.10, `[comments] status`, 2026-12-27, Proposed)
 
 The calls are `wp_spam_comment()`, `wp_unspam_comment()`, `wp_trash_comment()` and `wp_untrash_comment()` of a comment of a type the manifest names under `[comments] types`, checked for the acting user as `comments.delete` is. They are no item of their own: `comments.set-status` under the same approval already gives a comment each of these statuses, and the calls add only WordPress's record of the status to go back to. Trashing deletes on a site without a trash, which `comments.status` never said, so there the call needs `[comments] delete` as well.
+
+### Redirect hosts the site's owner names: `[http] redirect_dynamic` (SDK 0.10, 2026-12-27, Proposed)
+
+A shop's owner decides after install which hosts its downloads are kept on, so no manifest can name them. In PHP a plugin adds them through `allowed_redirect_hosts` from an option of its own; here the option would let whatever writes it open a redirect, so the host keeps the list with the other permissions:
+
+- `redirect_dynamic = true` is an item of its own (`http.dynamic-redirect-hosts`), cautious and off until approved. Under it the owner names hosts on the Permissions screen, with their password, or with `hyscribe plugin grants <id> --approve http.redirect_hosts:<host>`; each is kept as a decision in `grants.txt`, as the hosts of `[http] dynamic` are (ADR 0019), and counted with them towards the 64 a plugin may have
+- A host is a plain name of two labels or more, never a pattern, an address or one with a port. What a location must look like is unchanged
+- Approving a host for requests sends no visitor there, and the other way round. Withholding the item withholds every host named under it, and a version that no longer asks for it drops them
+- `rewrite.redirect-approved` answers whether a URL is one `redirect` would follow off the site. No call approves a host

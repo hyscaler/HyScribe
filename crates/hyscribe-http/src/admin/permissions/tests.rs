@@ -764,11 +764,32 @@ async fn the_owner_names_hosts_for_a_plugin_that_asks_for_them() {
         page.contains("value=\"http.hosts:hooks.example\" /> hooks.example</label>"),
         "{page}"
     );
-    // The most hosts, counting those named already: two are, so sixty-two
+    // A host to send visitors to comes from its own field, by its own rule.
+    let (_, said) = with("&new_redirect_hosts=localhost", PASSWORD, &fewer).await;
+    assert!(
+        said.contains("localhost is not a host name") && said.contains("at least two"),
+        "{said}"
+    );
+    let (_, said) = with("&new_redirect_hosts=files.example", "wrong", &fewer).await;
+    assert!(said.contains("the password is not yours"), "{said}");
+    let (status, _) = with("&new_redirect_hosts=Files.example", PASSWORD, &fewer).await;
+    assert_eq!(status, 302);
+    let redirect = "http.redirect_hosts:files.example";
+    let hosts = decisions::named_hosts(&found(&plugins));
+    assert_eq!(hosts[redirect].decision, decisions::Decision::Approve);
+    let page = page_of(send(&site, "GET", &screen, &cookies, None).await).await;
+    assert!(page.contains(&format!(
+        "value=\"{redirect}\" checked='checked' /> files.example</label>"
+    )));
+    let (status, _) = with("", "", &fewer).await;
+    assert_eq!(status, 302);
+    let hosts = decisions::named_hosts(&found(&plugins));
+    assert_eq!(hosts[redirect].decision, decisions::Decision::Refuse);
+    // The most hosts, counting those named already: three are, so sixty-one
     // more make exactly the most, and one more past them is refused.
     let named_already = decisions::named_hosts(&found(&plugins)).len();
-    assert_eq!(named_already, 2);
-    let fits: Vec<String> = (0..62).map(|n| format!("g{n}.example")).collect();
+    assert_eq!(named_already, 3);
+    let fits: Vec<String> = (0..61).map(|n| format!("g{n}.example")).collect();
     let (status, to) = with(&fits.join("%0A"), PASSWORD, &approve).await;
     assert_eq!(status, 302, "{to}");
     assert_eq!(decisions::named_hosts(&found(&plugins)).len(), 64);
@@ -790,10 +811,15 @@ async fn the_owner_names_hosts_for_a_plugin_that_asks_for_them() {
         .join("hyscribe-test")
         .join(hyscribe_ext::manifest::FILE);
     let text = std::fs::read_to_string(&manifest).unwrap();
-    std::fs::write(&manifest, text.replacen("dynamic = true\n", "", 1)).unwrap();
+    std::fs::write(
+        &manifest,
+        text.replacen("\ndynamic = true\nredirect_dynamic = true\n", "\n", 1),
+    )
+    .unwrap();
     let site = Arc::new(site.reloaded().await.unwrap());
     let page = page_of(send(&site, "GET", &screen, &cookies, None).await).await;
     assert!(!page.contains("new_hosts"), "{page}");
+    assert!(!page.contains("new_redirect_hosts"), "{page}");
     let sha = found(&plugins).sha256;
     let form = body(&site, &cookies, (&approve, &sha, PASSWORD)).await;
     let form = format!("{form}&new_hosts=hooks.example");

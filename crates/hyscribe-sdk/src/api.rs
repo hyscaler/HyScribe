@@ -1782,6 +1782,15 @@ pub mod rewrite {
         wit::redirect(location, status, x_redirect_by)
     }
 
+    /// Whether [`redirect`] sends a visitor off the site to `url` (SDK
+    /// 0.10): `https://` with a host of the manifest's `[http]
+    /// redirect_hosts`, or one the site's owner approved for a manifest
+    /// that sets `redirect_dynamic`. False for the site's own URLs, which
+    /// need no approval.
+    pub fn redirect_approved(url: &str) -> bool {
+        wit::redirect_approved(url)
+    }
+
     /// `$wp_query->set_404()` and `status_header( 404 )`, on
     /// `template_redirect`: the 404 page is sent.
     pub fn set_404() -> Result<(), SdkError> {

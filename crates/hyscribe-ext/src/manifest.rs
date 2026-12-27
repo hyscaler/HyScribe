@@ -30,7 +30,7 @@ pub const SDK: [&str; 10] = [
 ];
 
 /// The first SDK with host patterns in `[http] hosts`, `[http]
-/// redirect_hosts`, `[comments] client`, `delete` and `display`, `[users]
+/// redirect_hosts` and `redirect_dynamic`, `[comments] client`, `delete` and `display`, `[users]
 /// served` and `own_email`, a wildcard of `[taxonomies] write`, `comments.set-status`,
 /// `uploads.sideload`, `uploads.put-file` and `uploads.delete-file` (ADR
 /// 0034). A manifest naming any of them under an earlier SDK is refused, so
@@ -271,6 +271,7 @@ impl Manifest {
                 post_writes: capabilities.names("post_writes"),
                 hosts: http.names("hosts"),
                 dynamic_hosts: http.flag("dynamic"),
+                dynamic_redirects: http.flag("redirect_dynamic"),
                 redirect_hosts: http.names("redirect_hosts"),
                 remote_hosts: assets.names("remote_hosts"),
                 remote_admin_hosts: assets.names("remote_admin_hosts"),
@@ -587,6 +588,11 @@ impl Manifest {
         }
         if !self.grants.served_users.is_empty() && !since(&self.sdk, SDK_10) {
             return Err(format!("[users] served needs SDK {SDK_10} or later"));
+        }
+        if self.grants.dynamic_redirects && !since(&self.sdk, SDK_10) {
+            return Err(format!(
+                "[http] redirect_dynamic needs SDK {SDK_10} or later"
+            ));
         }
         if self.grants.range && !since(&self.sdk, SDK_10) {
             return Err(format!("[headers] range needs SDK {SDK_10} or later"));

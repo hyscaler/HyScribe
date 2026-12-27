@@ -37,6 +37,7 @@ fn grants() -> Grants {
         post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
         dynamic_hosts: true,
+        dynamic_redirects: true,
         redirect_hosts: set(&["pay.example.com"]),
         remote_hosts: set(&["cdn.example.com", "*.assets.example.org"]),
         remote_admin_hosts: set(&["admin.example.com", "*.admin-assets.example.org"]),
@@ -1010,6 +1011,7 @@ fn lists_what_it_asks_for() {
             "Loads scripts and styles of other sites on its pages",
             "Loads scripts and styles of other sites in hs-admin",
             "Sends requests to hosts the site names",
+            "Sends visitors to hosts the site names",
             "Cron recurrences it adds",
             "Runs its cron events in the background",
             "Reads of the request",
@@ -1266,6 +1268,10 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Sends requests to hosts the site names"),
         [DYNAMIC_HOSTS]
+    );
+    assert_eq!(
+        named(&listed, "Sends visitors to hosts the site names"),
+        [DYNAMIC_REDIRECTS]
     );
     assert_eq!(
         named(&listed, "Cron recurrences it adds"),

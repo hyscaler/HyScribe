@@ -38,7 +38,7 @@ No key: `add_help_tab`, `set_help_sidebar`, `settings_fields`, `wp_die`, `get_se
 | `remove_meta_box` | none | `init` or `add_meta_boxes` |
 | `add_admin_bar_node` | `[admin] bar_nodes` | `init` |
 | `add_settings_error` | none for a group it registered, else `[capabilities] options` | |
-| `wp_safe_redirect` | `[http] redirect_hosts` for another host | |
+| `wp_safe_redirect` | `[http] redirect_hosts` for another host, or `redirect_dynamic` and the owner's approval | |
 
 ## `ajax`
 
@@ -379,7 +379,8 @@ No key: `query_var`, `respond`, `not_handled`, `set_404`.
 | `add_query_var` | none | `init` |
 | `add_endpoint` | none | `init` |
 | `add_tag` | none | `init` |
-| `redirect` | `[http] redirect_hosts` for another host | |
+| `redirect` | `[http] redirect_hosts` for another host, or `redirect_dynamic` and the owner's approval | |
+| `redirect_approved` | none: false for a host not approved | |
 
 ## `roles`
 

@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Redirect hosts the site's owner names
+
+- `[http] redirect_dynamic` (SDK 0.10) lets the owner name hosts a plugin may send visitors to, such as the one a shop keeps its downloads on: on the Permissions screen with their password, or with `hyscribe plugin grants`. They are kept with the plugin's other decisions, apart from the hosts it sends requests to (ADR 0034's amendment, proposed)
+- `rewrite::redirect_approved` tells a plugin whether a URL's host is approved
+
 ## 2026-12-27: The range of a download and a page's referrer policy
 
 - `headers::get_header( "Range" )` answers in any request under the new permission `[headers] range` (SDK 0.10), for a plugin that counts downloads by the part asked for

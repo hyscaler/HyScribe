@@ -1739,6 +1739,16 @@ pub mod rewrite {
         })
     }
 
+    pub fn redirect_approved(url: &str) -> bool {
+        let rest = url.strip_prefix("https://").unwrap_or_default();
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = host.to_ascii_lowercase();
+        let approved = live("rewrite.redirect-approved", |state| {
+            state.redirect_hosts.contains(&host)
+        });
+        approved.unwrap_or(false)
+    }
+
     pub fn set_not_found() -> Result<(), SdkError> {
         live("rewrite.set-not-found", |state| {
             state.answer = Some(Answer::NotFound)

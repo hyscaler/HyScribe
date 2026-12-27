@@ -657,6 +657,7 @@ pub fn grants() -> Grants {
         editable_roles: true,
         hosts: names("api.test redirect.test"),
         dynamic_hosts: true,
+        dynamic_redirects: true,
         redirect_hosts: names("pay.example.com *.auth.example.org"),
         remote_hosts: names(""),
         remote_admin_hosts: names(""),

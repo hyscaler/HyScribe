@@ -6687,6 +6687,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-endpoint" => |mut cx: Cx<'_>, args| answer(add_endpoint(cx.data_mut(), args)),
             func_wrap "add-tag" => |mut cx: Cx<'_>, args| answer(add_tag(cx.data_mut(), args)),
         }),
+        interface!(linker, "rewrite", 9, {
+            func_wrap "redirect-approved" => |cx: Cx<'_>, (url,): (String,)| {
+                Ok((cx.data().grants.redirects_to(&url),))
+            },
+        }),
         interface!(linker, "context", 5, {
             func_wrap "conditional" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| answer(context_is(cx.data(), name, args)),
             func_wrap "get" => |mut cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| context_value(cx.data_mut(), name, args),

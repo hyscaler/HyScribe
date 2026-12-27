@@ -273,6 +273,13 @@ fn composes_a_block_and_asks_for_its_attributes() {
     assert_eq!(wrapper, Ok("class=\"a\"".into()));
     let css = context::safecss_filter_attr("color:red;x");
     assert_eq!(css, Ok("color:red".into()));
+    let of = |id: &str, value| (format!("post_password_required{id}"), Value::Bool(value));
+    let all = [of("", true), of("[Int(7)]", false)];
+    let far = of("[Int(9223372036854775807)]", true);
+    host.state(|state| state.values.extend(all.into_iter().chain([far])));
+    assert_eq!(context::post_password_required(None), Ok(true));
+    assert_eq!(context::post_password_required(Some(7)), Ok(false));
+    assert_eq!(context::post_password_required(Some(u64::MAX)), Ok(true));
     let size = context::wp_get_typography_font_size_value;
     assert_eq!(size("{}", None), Ok(Value::Null));
     assert_eq!(size(r#"{"size":1}"#, Some("true")), Ok(text("1px")));

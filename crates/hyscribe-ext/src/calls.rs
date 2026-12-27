@@ -4434,40 +4434,12 @@ fn register_block(
     Ok(())
 }
 
-/// `blocks.piece`.
-#[derive(ComponentType, Lift)]
-#[component(variant)]
-enum BlockPart {
-    #[component(name = "html")]
-    Html(Vec<u8>),
-    #[component(name = "inner")]
-    Inner(Vec<(String, Lifted)>),
-    #[component(name = "blocks")]
-    Blocks(String),
-}
-
-impl BlockPart {
-    /// Its bytes as they count toward [`MAX_EXPANDED`].
-    fn weight(&self) -> usize {
-        match self {
-            BlockPart::Html(html) => html.len(),
-            BlockPart::Inner(context) => {
-                let entries = context.iter();
-                entries
-                    .map(|(name, value)| name.len() + value.3.len())
-                    .sum()
-            }
-            BlockPart::Blocks(text) => text.len(),
-        }
-    }
-}
-
 /// The most pieces one render callback asks for.
 const MAX_PIECES: usize = 1024;
 
-/// `blocks.compose`: what the renderer prints for the block whose render
-/// callback is running, once it is done.
-fn compose(state: &State, (parts,): (Vec<BlockPart>,)) -> Result<(), SdkError> {
+/// Adds `piece`, which crossed with `weight` bytes, to what the renderer
+/// prints for the block whose render callback is running, once it is done.
+fn compose(state: &State, piece: BlockPiece, weight: usize) -> Result<(), SdkError> {
     state.grants.render_blocks().map_err(denied)?;
     let (_, shared, me) = state.live()?;
     let mut composing = lock(&shared.composing);
@@ -4475,31 +4447,43 @@ fn compose(state: &State, (parts,): (Vec<BlockPart>,)) -> Result<(), SdkError> {
         let why = "only the render callback of a block of its own composes it";
         return Err(SdkError::Invalid(why.into()));
     };
-    if composed.pieces.len() + parts.len() > MAX_PIECES {
+    if composed.pieces.len() == MAX_PIECES {
         let why = format!("a block is composed of at most {MAX_PIECES} pieces");
         return Err(SdkError::Invalid(why));
     }
-    let weight = composed.weight + parts.iter().map(BlockPart::weight).sum::<usize>();
+    let weight = composed.weight + weight;
     if weight > MAX_EXPANDED {
         let why = "the pieces of a block hold at most 8 MiB";
         return Err(SdkError::Invalid(why.into()));
     }
-    let made = parts.into_iter().map(|part| {
-        Ok(match part {
-            BlockPart::Html(html) => BlockPiece::Html(html),
-            BlockPart::Blocks(text) => BlockPiece::Blocks(text.into_bytes()),
-            BlockPart::Inner(context) => {
-                let entry = |(name, value): (String, Lifted)| {
-                    Ok((Key::String(name.into_bytes()), lifted(value)?))
-                };
-                BlockPiece::Inner(context.into_iter().map(entry).collect::<Result<_, _>>()?)
-            }
-        })
-    });
-    let made = made.collect::<Result<Vec<_>, SdkError>>()?;
-    composed.pieces.extend(made);
+    composed.pieces.push(piece);
     composed.weight = weight;
     Ok(())
+}
+
+/// `blocks.compose-html`.
+fn compose_html(state: &State, (html,): (Vec<u8>,)) -> Result<(), SdkError> {
+    let weight = html.len();
+    compose(state, BlockPiece::Html(html), weight)
+}
+
+/// `blocks.compose-inner`.
+fn compose_inner(state: &State, (context,): (Vec<(String, Lifted)>,)) -> Result<(), SdkError> {
+    let entries = context.iter();
+    let weight = entries
+        .map(|(name, value)| name.len() + value.3.len())
+        .sum();
+    let entry = |(name, value): (String, Lifted)| {
+        Ok::<_, SdkError>((Key::String(name.into_bytes()), lifted(value)?))
+    };
+    let context = context.into_iter().map(entry).collect::<Result<_, _>>()?;
+    compose(state, BlockPiece::Inner(context), weight)
+}
+
+/// `blocks.compose-blocks`.
+fn compose_blocks(state: &State, (text,): (String,)) -> Result<(), SdkError> {
+    let weight = text.len();
+    compose(state, BlockPiece::Blocks(text.into_bytes()), weight)
 }
 
 fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
@@ -6534,7 +6518,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "register-skipping-inner" => |mut cx: Cx<'_>, (path, render): (String, u32)| {
                 answer(register_block(cx.data_mut(), (path, Some(render)), true))
             },
-            func_wrap "compose" => |cx: Cx<'_>, args| answer(compose(cx.data(), args)),
+            func_wrap "compose-html" => |cx: Cx<'_>, args| answer(compose_html(cx.data(), args)),
+            func_wrap "compose-inner" => |cx: Cx<'_>, args| answer(compose_inner(cx.data(), args)),
+            func_wrap "compose-blocks" => |cx: Cx<'_>, args| answer(compose_blocks(cx.data(), args)),
         }),
         interface!(linker, "assets", 0, {
             func_new "register" => dynamic(|state, params| {

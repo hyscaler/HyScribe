@@ -454,15 +454,16 @@ impl Renderer<'_> {
         let inner = parent.is_some();
         let args = vec![given.clone(), parent_value(parent)];
         let block_of = |value: &Value| {
-            let mut changed = from_php(value)?;
-            if inner {
-                changed.name.clone_from(&block.name);
-            }
-            // The callbacks were not handed the inner blocks of a heavy one.
-            if heavy(block) {
-                changed.inner_blocks.clone_from(&block.inner_blocks);
-            }
-            Some(changed)
+            from_php(value).map(|mut changed| {
+                if inner {
+                    changed.name.clone_from(&block.name);
+                }
+                // The callbacks were not handed the inner blocks of a heavy one.
+                if heavy(block) {
+                    changed.inner_blocks.clone_from(&block.inner_blocks);
+                }
+                changed
+            })
         };
         let core = |value: Value| {
             let changed = (value != given).then(|| block_of(&value)).flatten();

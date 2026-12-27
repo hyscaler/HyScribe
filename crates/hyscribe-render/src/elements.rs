@@ -64,12 +64,14 @@ impl Renderer<'_> {
     /// element it serializes has a color.
     pub(crate) fn elements(&mut self, block: &Block) -> Option<Block> {
         let name = block.name.as_deref()?;
-        let known = block_type(name);
-        let own = match known {
-            Some(_) => None,
-            None => Some(self.ext_type(name)?),
+        let own;
+        let block_type = match block_type(name) {
+            Some(known) => known,
+            None => {
+                own = self.ext_type(name)?;
+                &own.block
+            }
         };
-        let block_type = known.or(own.as_ref().map(|own| &own.block))?;
         let elements = block
             .attrs
             .as_deref()

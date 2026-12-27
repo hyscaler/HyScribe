@@ -4443,6 +4443,20 @@ async fn the_extension_s_main_query_changes_are_php_s() {
     )
     .await;
     assert!(listed.is_err());
+    // So does the read of a grouped one.
+    let mut write = writer.begin().await.unwrap();
+    let any = Value::String(b"any".to_vec());
+    update_option(&mut write, "ext_catalog", &any, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let grouped = change(&per_request, &asked, &flags, &mut query).await;
+    let mut write = writer.begin().await.unwrap();
+    update_option(&mut write, "ext_catalog", &terms, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    assert!(grouped.is_err());
     let feed = std::collections::HashMap::from([
         ("p".into(), "851".into()),
         ("feed".into(), "rss2".into()),

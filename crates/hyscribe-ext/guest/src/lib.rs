@@ -3592,7 +3592,6 @@ fn compose_probe(probe: &str) -> Answer {
             blocks::compose(&vec![empty(); 1023]),
             blocks::compose(&[empty(), empty()]),
             blocks::compose(&[empty()]),
-            blocks::compose(&[empty()]),
         ],
         "bytes" => vec![
             blocks::compose(&[of(half)]),
@@ -11327,6 +11326,7 @@ fn catalog_query(_: Vec<Value>) -> Answer {
         let long = "v".repeat(65);
         let secret = Value::Json(r#"[{"key":"_secret","value":"1"}]"#.into());
         let hidden = Value::Json(r#"[{"taxonomy":"ext_none","terms":[1]}]"#.into());
+        let nested = r#"{"relation":"OR","0":[{"taxonomy":"ext_none","terms":[1]}]}"#;
         let first = ran(&[
             &main_query::get("paged"),
             &main_query::get("posts_per_page"),
@@ -11337,6 +11337,7 @@ fn catalog_query(_: Vec<Value>) -> Answer {
             &main_query::set(&long, &Value::Int(1)),
             &main_query::set("meta_query", &secret),
             &main_query::set("tax_query", &hidden),
+            &main_query::set("tax_query", &Value::Json(nested.into())),
             &main_query::set("posts_per_page", &Value::Int(3)),
             &main_query::get("posts_per_page"),
             &main_query::set(&"v".repeat(64), &Value::Int(1)),

@@ -525,11 +525,22 @@ pub mod shortcodes {
 /// `register_block_type()` from the package's `block.json`.
 pub mod blocks {
     use alloc::string::String;
+    use alloc::vec::Vec;
 
     use super::SdkError;
     use crate::Value;
     use crate::sys::blocks as wit;
-    pub use crate::sys::blocks::Piece;
+
+    /// A piece of what a block prints ([`compose`]).
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Piece {
+        /// Markup as it is.
+        Html(Vec<u8>),
+        /// The block's inner blocks with this context alone ([`inner`]).
+        Inner(Vec<(String, Value)>),
+        /// `do_blocks()` of this text.
+        Blocks(String),
+    }
 
     /// `register_block_type( $path, array( 'render_callback' => ... ) )`, in `init`.
     pub fn register(path: &str, render: Option<u32>) -> Result<(), SdkError> {
@@ -544,10 +555,18 @@ pub mod blocks {
 
     /// Has `pieces` printed for the block whose render callback is running
     /// (SDK 0.10, `[capabilities] render_blocks`), once the callback is
-    /// done and before what it answers: markup, `do_blocks()` of a text
-    /// (`Piece::Blocks`) and the block's inner blocks ([`inner`]).
+    /// done and before what it answers. Calls add up, to 1024 pieces and
+    /// 8 MiB a callback; the pieces before one refused stay.
     pub fn compose(pieces: &[Piece]) -> Result<(), SdkError> {
-        wit::compose(pieces)
+        pieces.iter().try_for_each(|piece| match piece {
+            Piece::Html(html) => wit::compose_html(html),
+            Piece::Blocks(text) => wit::compose_blocks(text),
+            Piece::Inner(context) => {
+                let entry = |(name, value): &(String, Value)| (name.clone(), value.__to_wit());
+                let context: Vec<_> = context.iter().map(entry).collect();
+                wit::compose_inner(&context)
+            }
+        })
     }
 
     /// `( new WP_Block( $block->parsed_block, $context ) )->render( array(
@@ -555,7 +574,7 @@ pub mod blocks {
     /// their only context. The post of `postId` is the global one while they
     /// render; nothing is printed for one the reader may not see.
     pub fn inner(context: &[(&str, Value)]) -> Piece {
-        let entry = |(name, value): &(&str, Value)| (String::from(*name), value.__to_wit());
+        let entry = |(name, value): &(&str, Value)| (String::from(*name), value.clone());
         Piece::Inner(context.iter().map(entry).collect())
     }
 

@@ -4308,6 +4308,18 @@ fn lifted_context(state: &State, name: String, args: Vec<Lifted>) -> Result<Valu
     lifted_all(args).and_then(|args| context_get(state, name, args))
 }
 
+/// A block composes in its render callback alone, so never in `init`.
+#[test]
+fn a_block_is_composed_in_a_request_only() {
+    let mut store = in_init();
+    store.data_mut().grants = Arc::new(Grants {
+        render_blocks: true,
+        ..Grants::default()
+    });
+    let none = Err(SdkError::Failed(IN_REQUEST.into()));
+    assert_eq!(compose_html(store.data(), (Vec::new(),)), none);
+}
+
 /// A store's data is merged on the site of a request: in `init` a call that
 /// passed every check says it runs in a request.
 #[test]

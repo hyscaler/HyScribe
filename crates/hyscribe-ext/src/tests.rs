@@ -6089,7 +6089,8 @@ fn a_render_callback_composes_its_block() -> Result<(), Fault> {
     let refused = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
     let many = refused("a block is composed of at most 1024 pieces");
     let said = probe(&request, "pieces");
-    assert_eq!(said, format!("[Ok(()), {many}, Ok(()), {many}]"));
+    // The first of two pieces past the bound is kept.
+    assert_eq!(said, format!("[Ok(()), {many}, {many}]"));
     assert_eq!(request.block_pieces().len(), 1024);
     assert!(request.block_pieces().is_empty());
     let heavy = refused("the pieces of a block hold at most 8 MiB");

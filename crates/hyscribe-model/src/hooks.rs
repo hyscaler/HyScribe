@@ -129,6 +129,11 @@ pub trait Dispatch: Send + Sync {
     fn render_block(&self, _name: &str, _args: [Value; 3]) -> Option<Value> {
         None
     }
+    /// What the last [`Dispatch::render_block`] asked the renderer to print
+    /// before its answer, taken once.
+    fn block_pieces(&self) -> Vec<BlockPiece> {
+        Vec::new()
+    }
     /// The callback `number` of the active theme, which it handed the host by
     /// number (a `wp_list_comments()` callback), run with `args` as a call of
     /// `hook`: its answer, `None` when it was not run or did not answer.
@@ -202,6 +207,21 @@ pub struct ExtBlock {
     pub metadata: Value,
     /// Whether it has a render callback.
     pub dynamic: bool,
+    /// `skip_inner_blocks`: its inner blocks are not rendered for the
+    /// callback.
+    pub skips_inner: bool,
+}
+
+/// What an extension's render callback has the renderer print for it, once
+/// the callback is done.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BlockPiece {
+    /// Markup as it is.
+    Html(Vec<u8>),
+    /// The block's inner blocks, with these entries as their only context.
+    Inner(Vec<(Key, Value)>),
+    /// `do_blocks()` of a text.
+    Blocks(Vec<u8>),
 }
 
 /// The handles of a block type's assets, each list in order.
@@ -612,6 +632,14 @@ pub fn block_hooks() -> Vec<(String, String, String)> {
 /// What an extension's render callback of block `name` answers.
 pub fn render_block(name: &str, args: [Value; 3]) -> Option<Value> {
     current().and_then(|dispatch| dispatch.render_block(name, args))
+}
+
+/// What the last [`render_block`] asked the renderer to print before its
+/// answer, as [`Dispatch::block_pieces`] says.
+pub fn block_pieces() -> Vec<BlockPiece> {
+    current()
+        .map(|dispatch| dispatch.block_pieces())
+        .unwrap_or_default()
 }
 
 /// What the active theme's callback `number` answers, as

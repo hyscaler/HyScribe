@@ -198,6 +198,8 @@ pub struct State {
     pub shortcodes: Vec<(String, u32)>,
     /// `register_block_type()`: folder and render callback.
     pub blocks: Vec<(String, Option<u32>)>,
+    /// What the block callbacks had rendered (SDK 0.10).
+    pub composed: Vec<crate::blocks::Piece>,
     /// Registered scripts and styles.
     pub assets: Vec<Asset>,
     /// Enqueued handles.

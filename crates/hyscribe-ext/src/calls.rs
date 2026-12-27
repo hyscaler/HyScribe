@@ -14,6 +14,7 @@ use hyscribe_kses::{
     esc_attr, esc_url, esc_url_protocols, esc_url_raw, esc_url_raw_protocols, wp_strip_all_tags,
 };
 use hyscribe_model::block_templates::{self, RegisteredPart, RegisteredTemplate};
+use hyscribe_model::hooks::BlockPiece;
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, php_trim, remove_query_arg,
@@ -39,7 +40,7 @@ use crate::images;
 use crate::lists::{self, Unlisted, UserList};
 use crate::manifest::replaced_folder;
 use crate::random;
-use crate::request::{Answer as Reply, Cookie, Fired, Shared};
+use crate::request::{Answer as Reply, Cookie, Fired, Shared, lock};
 use crate::supports::{self, Change};
 use crate::value::{Lifted, TEXT, TOO_LARGE, Uncrossed, lift, lift_all, lower, lower_within};
 use crate::{
@@ -4505,6 +4506,7 @@ fn remove_shortcode(state: &mut State, tag: String) -> bool {
 fn register_block(
     state: &mut State,
     (path, render): (String, Option<u32>),
+    skips_inner: bool,
 ) -> Result<(), SdkError> {
     if !relative(&path) {
         return Err(SdkError::Invalid(format!(
@@ -4514,8 +4516,64 @@ fn register_block(
     within(MAX_NAME, "a block's folder", &[&path])?;
     room(state, &always, |r| r.blocks.len(), MAX_BLOCKS, "blocks")?
         .blocks
-        .push(Block { path, render });
+        .push(Block {
+            path,
+            render,
+            skips_inner,
+        });
     Ok(())
+}
+
+/// The most pieces one render callback asks for.
+const MAX_PIECES: usize = 1024;
+
+/// Adds `piece`, which crossed with `weight` bytes, to what the renderer
+/// prints for the block whose render callback is running, once it is done.
+fn compose(state: &State, piece: BlockPiece, weight: usize) -> Result<(), SdkError> {
+    state.grants.render_blocks().map_err(denied)?;
+    let (_, shared, me) = state.live()?;
+    let mut composing = lock(&shared.composing);
+    let Some(composed) = composing.last_mut().filter(|c| c.ext == me) else {
+        let why = "only the render callback of a block of its own composes it";
+        return Err(SdkError::Invalid(why.into()));
+    };
+    if composed.pieces.len() == MAX_PIECES {
+        let why = format!("a block is composed of at most {MAX_PIECES} pieces");
+        return Err(SdkError::Invalid(why));
+    }
+    let weight = composed.weight + weight;
+    if weight > MAX_EXPANDED {
+        let why = "the pieces of a block hold at most 8 MiB";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    composed.pieces.push(piece);
+    composed.weight = weight;
+    Ok(())
+}
+
+/// `blocks.compose-html`.
+fn compose_html(state: &State, (html,): (Vec<u8>,)) -> Result<(), SdkError> {
+    let weight = html.len();
+    compose(state, BlockPiece::Html(html), weight)
+}
+
+/// `blocks.compose-inner`.
+fn compose_inner(state: &State, (context,): (Vec<(String, Lifted)>,)) -> Result<(), SdkError> {
+    let entries = context.iter();
+    let weight = entries
+        .map(|(name, value)| name.len() + value.3.len())
+        .sum();
+    let entry = |(name, value): (String, Lifted)| {
+        Ok::<_, SdkError>((Key::String(name.into_bytes()), lifted(value)?))
+    };
+    let context = context.into_iter().map(entry).collect::<Result<_, _>>()?;
+    compose(state, BlockPiece::Inner(context), weight)
+}
+
+/// `blocks.compose-blocks`.
+fn compose_blocks(state: &State, (text,): (String,)) -> Result<(), SdkError> {
+    let weight = text.len();
+    compose(state, BlockPiece::Blocks(text.into_bytes()), weight)
 }
 
 fn register_asset(state: &State, asset: Asset) -> Result<(), SdkError> {
@@ -5557,6 +5615,9 @@ const UNGRANTED: &[&str] = &[
     "is_email",
     "number_format_i18n",
     "wp_kses_allowed_html",
+    "safecss_filter_attr",
+    "wp_get_typography_font_size_value",
+    "get_block_wrapper_attributes",
     "site_url",
     "network_site_url",
     "home_url",
@@ -6550,7 +6611,15 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "remove" => |mut cx: Cx<'_>, (tag,): (String,)| Ok((remove_shortcode(cx.data_mut(), tag),)),
         }),
         interface!(linker, "blocks", 0, {
-            func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_block(cx.data_mut(), args)),
+            func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_block(cx.data_mut(), args, false)),
+        }),
+        interface!(linker, "blocks", 9, {
+            func_wrap "register-skipping-inner" => |mut cx: Cx<'_>, (path, render): (String, u32)| {
+                answer(register_block(cx.data_mut(), (path, Some(render)), true))
+            },
+            func_wrap "compose-html" => |cx: Cx<'_>, args| answer(compose_html(cx.data(), args)),
+            func_wrap "compose-inner" => |cx: Cx<'_>, args| answer(compose_inner(cx.data(), args)),
+            func_wrap "compose-blocks" => |cx: Cx<'_>, args| answer(compose_blocks(cx.data(), args)),
         }),
         interface!(linker, "assets", 0, {
             func_new "register" => dynamic(|state, params| {

@@ -606,6 +606,38 @@ Changed by the amendment "a check that did not run refuses" below, the sign in e
 
 - `a_visitor_s_faults_never_disable` and `a_visitor_s_faults_that_cannot_be_written_are_reported` over the test extension, the parser's and the clock's in `faults/tests.rs`, the fuzz target `ext_faults`, the Plugins screen's row, and `the_extension_runs_as_its_hooks_say` over HTTP, as a visitor and as the administrator
 
+## Amendment: blocks that render their inner blocks for each item (2026-12-27)
+
+Status: Proposed.
+
+### Context
+
+- WooCommerce's product template renders its inner blocks once for each product with a new `WP_Block` and that product's context, and its cart and checkout blocks run `do_blocks()` over a text. In PHP the callback calls the renderer and holds the markup it answers
+- An extension is one instance that is never entered while it runs. The blocks inside may be the same extension's, so a callback that waits for their markup would need its own instance again
+
+### Decision
+
+- The render callback names what is to be rendered (`blocks::compose`: markup, the inner blocks with a context, the blocks of a text) and ends. The renderer then renders the pieces in order and puts the callback's own answer after them. Nothing of the extension waits meanwhile, so a block inside another of the same extension runs like any other
+- An inner piece is rendered as PHP renders `new WP_Block( $parsed, $context )` with `dynamic` false and the block name `core/null`, `render_block` and `render_block_core/null` included, with the item's post as the global post
+- The host, not the extension, checks that the reader may see the post of a context, for these pieces and for the answers of `render_block_context`. PHP leaves both to the plugin
+- `[capabilities] render_blocks` is a permission of its own, shown at approval. It is not marked as sensitive, as it shows nothing its reader may not see
+- `render_block_data` is served where `render_block_context` is
+
+### What it costs
+
+- A callback cannot read or change the markup of its pieces; `render_block`, `render_block_core/null` and the filters of the blocks inside can
+- Cookies, headers and assets of a composed block follow the order of rendering, as the callback has ended before its pieces begin
+
+### Alternatives
+
+- Suspending the callback in the runtime while the host renders: an instance could then be entered again halfway through a call, or a second one would be needed for each level
+- A second instance of the extension for each nested callback: its memory and its state would differ from the one PHP plugins share in a request
+- Marks in the answer that the host replaces: text of a visitor could hold a mark
+
+### Tests
+
+- `reference/plugins/compose-golden.sh` over a block that lists published, draft, private and protected posts, one inside another and the filters; `compose/tests.rs` for the bounds and the check of each post
+
 ## Amendment: a check that did not run refuses (2026-12-27)
 
 Status: Accepted, 2026-12-27. It changes "What a sensitive hook answers" of the amendment above, and what the first decision says of a filter's value after a fault where that value decides a check.

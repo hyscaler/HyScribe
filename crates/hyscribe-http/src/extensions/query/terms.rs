@@ -65,7 +65,7 @@ pub(in crate::extensions) struct Asked {
 impl Asked {
     /// `cat`, `tag_id` and the lists of terms as a clause beside those of a
     /// `tax_query`: their children are in the list already.
-    pub(super) fn listed(filter: hyscribe_model::TermFilter) -> Asked {
+    pub(in crate::extensions) fn listed(filter: hyscribe_model::TermFilter) -> Asked {
         Asked {
             hierarchical: Some(filter.taxonomy == "category"),
             taxonomy: filter.taxonomy,
@@ -185,7 +185,7 @@ pub(super) fn count<T>(group: &Group<T>) -> usize {
 }
 
 /// `asked`, none when it asks for nothing; `None` when it is not served.
-pub(super) fn tax_query(
+pub(in crate::extensions) fn tax_query(
     asked: Option<&Value>,
     registered: Registered<'_>,
 ) -> Option<Option<Group<Asked>>> {

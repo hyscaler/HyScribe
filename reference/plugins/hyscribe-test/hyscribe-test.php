@@ -7462,6 +7462,56 @@ add_action(
 				$query->set( 'orderby', 'title' );
 				$query->set( 'order', 'ASC' );
 				break;
+			case 'any':
+				$query->set(
+					'tax_query',
+					array(
+						'relation' => 'OR',
+						array(
+							'taxonomy' => 'post_tag',
+							'terms'    => array( 860 ),
+						),
+						array(
+							'relation' => 'AND',
+							array(
+								'taxonomy' => 'category',
+								'field'    => 'name',
+								'terms'    => 'Uncategorized',
+							),
+							array(
+								'taxonomy' => 'post_tag',
+								'operator' => 'NOT EXISTS',
+							),
+						),
+					)
+				);
+				$query->set(
+					'meta_query',
+					array(
+						'relation' => 'OR',
+						array(
+							'key'   => '_ext',
+							'value' => 'x',
+						),
+						array(
+							'key'     => '_ext',
+							'compare' => 'NOT EXISTS',
+						),
+					)
+				);
+				break;
+			case 'any-tag':
+				$query->set(
+					'tax_query',
+					array(
+						'relation' => 'OR',
+						array(
+							'taxonomy' => 'post_tag',
+							'terms'    => array( 860 ),
+						),
+					)
+				);
+				break;
 			case 'terms':
 				$terms = array(
 					array(
@@ -7685,6 +7735,111 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 		10,
 		5
 	);
+}
+
+// While `ext_hooks` is `compose`: a block that renders its inner blocks once
+// for each post it lists, as WooCommerce's product template does, then the
+// blocks of a text of its own, with what the block supports and the style
+// helpers answer it; the card, and the filters of a block's data and output.
+if ( 'compose' === get_option( 'ext_hooks' ) ) {
+	$hyscribe_test_shown = function ( $value ) {
+		return esc_html( null === $value ? 'null' : ( is_bool( $value ) ? var_export( $value, true ) : (string) $value ) );
+	};
+	$hyscribe_test_each  = function ( $attributes, $content, $block ) use ( $hyscribe_test_shown ) {
+		global $post;
+		$outer = $post;
+		$out   = '<!--each--><div ' . get_block_wrapper_attributes(
+			array(
+				'class'  => 'ext-each',
+				'style'  => 'margin:1px;',
+				'data-n' => (string) count( $attributes['ids'] ),
+			)
+		) . '>' . $content;
+		foreach ( $attributes['ids'] as $id ) {
+			$html = '';
+			// What the host checks for an extension.
+			if ( is_post_publicly_viewable( $id ) || current_user_can( 'read_post', $id ) ) {
+				$post = get_post( $id );
+				setup_postdata( $post );
+				$parsed              = $block->parsed_block;
+				$parsed['blockName'] = 'core/null';
+				$html                = ( new WP_Block(
+					$parsed,
+					array(
+						'postType' => get_post_type( $id ),
+						'postId'   => $id,
+					)
+				) )->render( array( 'dynamic' => false ) );
+			}
+			$out .= '<section>' . $html . '</section>';
+		}
+		$post = $outer;
+		setup_postdata( $post );
+		$out .= do_blocks( $attributes['text'] );
+		if ( $attributes['tools'] ) {
+			$fluid = array( 'typography' => array( 'fluid' => true ) );
+			$tools = array(
+				get_block_wrapper_attributes(),
+				safecss_filter_attr( 'color:red;position:fixed;width:expression(1);margin:2px' ),
+				wp_get_typography_font_size_value( array( 'size' => '2rem', 'fluid' => array( 'min' => '1rem', 'max' => '3rem' ) ) ),
+				wp_get_typography_font_size_value( array( 'size' => '20px' ) ),
+				wp_get_typography_font_size_value( array( 'name' => 'none' ) ),
+				wp_get_typography_font_size_value( array( 'size' => '20px' ), $fluid ),
+				wp_get_typography_font_size_value( array( 'size' => '20px', 'fluid' => false ), $fluid ),
+				post_password_required( 7714 ),
+				post_password_required( 1 ),
+			);
+			$out  .= '<pre>' . implode( "\n", array_map( $hyscribe_test_shown, $tools ) ) . '</pre>';
+		}
+		return $out . '</div><!--/each-->';
+	};
+	$hyscribe_test_cards = function ( $attributes, $content, $block ) {
+		$fields = array( $attributes['label'] );
+		foreach ( array( 'postId', 'postType', 'hyscribe-test/scope' ) as $name ) {
+			$fields[] = $block->context[ $name ] ?? 'null';
+		}
+		$fields[] = var_export( get_the_ID(), true );
+		return '<!--each--><i>' . implode( ';', $fields ) . '</i>' . $content . '<!--/each-->';
+	};
+	$hyscribe_test_register_each = function () use ( $hyscribe_test_each, $hyscribe_test_cards ) {
+		register_block_type(
+			__DIR__ . '/blocks/each',
+			array(
+				'render_callback'   => $hyscribe_test_each,
+				'skip_inner_blocks' => true,
+			)
+		);
+		register_block_type( __DIR__ . '/blocks/ctx', array( 'render_callback' => $hyscribe_test_cards ) );
+	};
+	if ( did_action( 'init' ) ) {
+		$hyscribe_test_register_each();
+	} else {
+		add_action( 'init', $hyscribe_test_register_each );
+	}
+	add_filter(
+		'render_block_data',
+		function ( $parsed, $source, $parent ) {
+			$attrs = $parsed['attrs'] ?? array();
+			if ( 'data' === ( $attrs['label'] ?? '' ) ) {
+				$parsed['attrs']['label'] = $source['attrs']['label'] . ' in ' . ( $parent ? $parent->name : 'none' );
+			} elseif ( 'swap' === ( $attrs['className'] ?? '' ) ) {
+				$parsed = parse_blocks( '<!-- wp:heading --><h2>Swapped</h2><!-- /wp:heading -->' )[0];
+			}
+			return $parsed;
+		},
+		10,
+		3
+	);
+	foreach ( array( 'hyscribe-test/each', 'core/null' ) as $name ) {
+		add_filter(
+			'render_block_' . $name,
+			function ( $html, $parsed ) {
+				return $html . '<!--rb:' . $parsed['blockName'] . '-->';
+			},
+			10,
+			2
+		);
+	}
 }
 
 // The recurrences the manifest's `[hooks] schedules` adds (SDK 0.9).

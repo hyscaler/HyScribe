@@ -201,6 +201,9 @@ pub struct Grants {
     /// `[templates] theme_part`: its templates include the theme's header
     /// and footer, so its page carries the theme's chrome (SDK 0.9).
     pub theme_part: bool,
+    /// `[capabilities] render_blocks`: its blocks have their inner blocks
+    /// and block markup of its own rendered for them (SDK 0.10).
+    pub render_blocks: bool,
     /// `[capabilities] block_templates`: the slugs of the block templates
     /// it registers with `register_block_template()` (SDK 0.9).
     pub block_templates: BTreeSet<String>,
@@ -372,6 +375,9 @@ pub(crate) const DYNAMIC_REDIRECTS: &str =
 
 /// What the grant of `[comments] client` says in words.
 pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new comment's data for preprocess_comment and pre_comment_approved";
+
+/// What the grant of `[capabilities] render_blocks` says in words.
+pub(crate) const RENDER_BLOCKS: &str = "its blocks have the blocks inside them rendered once for each item they list, and block markup of their own, showing only posts the reader may see";
 
 /// What the grant of `[comments] display` says in words.
 pub(crate) const COMMENT_DISPLAY: &str = "prints a page's comments and its comment form, which holds the reader's own name, email address and website";
@@ -1888,6 +1894,10 @@ impl Grants {
                 "Block template parts it adds",
                 self.block_template_parts.iter().cloned().collect(),
             ),
+            (
+                "Blocks it has rendered",
+                flag(self.render_blocks, RENDER_BLOCKS),
+            ),
             (OWN_NONCE, self.own_nonce.iter().cloned().collect()),
             (GUEST_NONCES, self.guest_nonces.iter().cloned().collect()),
             ("Signs tokens", salt_hmac.into_iter().collect()),
@@ -3369,6 +3379,13 @@ impl Grants {
     pub(crate) fn theme_part(&self) -> Result<(), String> {
         allow(self.theme_part, || {
             "the theme's header and footer need [templates] theme_part".into()
+        })
+    }
+
+    /// `blocks.compose`.
+    pub(crate) fn render_blocks(&self) -> Result<(), String> {
+        allow(self.render_blocks, || {
+            "blocks rendered for a block need [capabilities] render_blocks".into()
         })
     }
 

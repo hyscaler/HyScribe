@@ -1019,6 +1019,12 @@ async fn served_full(
                     "../../../../../../reference/plugins/hyscribe-test/blocks/live/block.json"
                 ),
             ),
+            (
+                "each",
+                include_str!(
+                    "../../../../../../reference/plugins/hyscribe-test/blocks/each/block.json"
+                ),
+            ),
         ];
         for (name, json) in types {
             let at = folder.join("blocks").join(name);
@@ -4391,7 +4397,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 42);
+    assert_eq!(seen, 48);
     let extra = include_str!("../../../../../../reference/main-query/singular.sql");
     raw_sql(&config, extra).await;
     hyscribe_db::cache::flush(&config);
@@ -4454,6 +4460,20 @@ async fn the_extension_s_main_query_changes_are_php_s() {
     )
     .await;
     assert!(listed.is_err());
+    // So does the read of a grouped one.
+    let mut write = writer.begin().await.unwrap();
+    let any = Value::String(b"any".to_vec());
+    update_option(&mut write, "ext_catalog", &any, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let grouped = change(&per_request, &asked, &flags, &mut query).await;
+    let mut write = writer.begin().await.unwrap();
+    update_option(&mut write, "ext_catalog", &terms, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    assert!(grouped.is_err());
     let feed = std::collections::HashMap::from([
         ("p".into(), "851".into()),
         ("feed".into(), "rss2".into()),
@@ -6641,6 +6661,21 @@ fn card_spans(page: &str) -> String {
     found.join("\n")
 }
 
+/// What `reference/plugins/compose-golden.sh` keeps of a page or of a REST
+/// answer's content.
+fn composed_blocks(page: &str) -> String {
+    let json = hyscribe_phpser::json_decode(page.as_bytes());
+    let rendered = json.and_then(|json| {
+        let rendered = json.get_path(&["content", "rendered"])?;
+        String::from_utf8(rendered.to_php_string()).ok()
+    });
+    let text = rendered.as_deref().unwrap_or(page);
+    let end = "<!--/each-->";
+    let (from, to) = (text.find("<!--each-->"), text.rfind(end));
+    let (from, to) = (from.unwrap_or_default(), to.map_or(0, |at| at + end.len()));
+    text.get(from..to).unwrap_or_default().to_string()
+}
+
 /// The test extension's blocks are handed the context, the attributes and
 /// the parsed inner blocks PHP hands the plugin's, inside a query loop, in
 /// post content and in the REST API; its hooked block is put after each post
@@ -6723,8 +6758,38 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
         assert_eq!(card_spans(&page), php, "{path}");
         seen += 1;
     }
+    // A block rendered for each post it lists, the blocks of a text and the
+    // filters of a block's data (`reference/plugins/compose-golden.sh`).
+    raw_sql(
+        &config,
+        include_str!("../../../../../../reference/plugins/compose.sql"),
+    )
+    .await;
+    hyscribe_db::cache::flush(&config);
+    hooks(Some("compose")).await;
+    let site = std::sync::Arc::new(site.reloaded().await.unwrap());
+    let golden = include_str!("../../../../tests/golden/extension-compose.tsv");
+    let mut composed = 0;
+    for row in golden.lines() {
+        let mut fields = row.split('\t');
+        let path = fields.next().unwrap();
+        let mut php = || {
+            let hex = fields.next().unwrap();
+            crate::tests::as_hyscribe(String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap())
+        };
+        let (blocks, style) = (php(), php());
+        let page = page_of(live(&site, path, "").await).await;
+        let ours = composed_blocks(&page);
+        assert!(
+            ours == blocks,
+            "{path}: {}",
+            crate::tests::first_difference(&blocks, &ours)
+        );
+        assert!(page.contains(&style), "{path}: {style}");
+        composed += 1;
+    }
     hooks(None).await;
-    assert_eq!(seen, 9);
+    assert_eq!((seen, composed), (9, 5));
 }
 
 /// Every fault is put in words for the Plugins screen, a long detail cut.

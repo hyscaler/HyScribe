@@ -759,12 +759,7 @@ fn enqueue(
         assets.enqueue_style(style);
     }
     let checked = auth_checked(page);
-    for style in [
-        "colors",
-        "wp-view-transitions-admin",
-        "wp-auth-check",
-        "wp-commands",
-    ] {
+    for style in ["colors", "wp-view-transitions-admin", "wp-auth-check"] {
         if checked || style != "wp-auth-check" {
             assets.enqueue_style(style);
         }
@@ -775,6 +770,9 @@ fn enqueue(
         do_action("enqueue_block_editor_assets", &[]);
         // `wp_common_block_scripts_and_styles()` on `admin_enqueue_scripts`.
         site.enqueue_block_types();
+        if site.active_theme().support("wp-block-styles").is_some() {
+            assets.enqueue_style("wp-block-library-theme");
+        }
         if !site.active_theme().has_theme_json() {
             assets.enqueue_style("classic-theme-styles");
         }
@@ -782,6 +780,7 @@ fn enqueue(
         do_action("enqueue_block_assets", &[]);
         site.block_assets_phase(false);
     }
+    assets.enqueue_style("wp-commands");
     // The extensions' callbacks run after those of `default-filters.php`
     // and before those of `admin-filters.php`, which load after them.
     do_action("admin_enqueue_scripts", &[&hook_suffix(page).to_string()]);

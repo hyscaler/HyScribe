@@ -864,7 +864,7 @@ impl Theme {
     }
 
     /// The text of the theme's `style.css`.
-    fn style_css(&self) -> &str {
+    pub fn style_css(&self) -> &str {
         let package = self.package.as_ref();
         package.map_or_else(|| self.data.style_css(), |package| &package.style)
     }

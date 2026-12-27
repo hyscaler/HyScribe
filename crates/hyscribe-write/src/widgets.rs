@@ -5,7 +5,7 @@
 //! of each sidebar in `sidebars_widgets`.
 
 use hyscribe_db::Write;
-use hyscribe_phpser::{Key, Value, array_merge};
+use hyscribe_phpser::{Key, Value, array_merge, is_empty_string};
 
 use crate::Error;
 use crate::options::{get_option, update_option};
@@ -51,6 +51,126 @@ pub async fn retrieve(
     registered.extend(orphans);
     registered.push(inactive);
     retrieve_widgets(write, (stylesheet, stylesheet), &registered, sidebars).await
+}
+
+/// `retrieve_widgets()` for the active `theme`, its stylesheet and name, with
+/// the sidebars `registered`: what it leaves in the sidebars, stored where it
+/// changes them.
+pub async fn retrieve_registered(
+    write: &mut Write<'_>,
+    theme: (&str, &str),
+    registered: &[Key],
+) -> Result<Entries, Error> {
+    let sidebars = sidebars_widgets(write).await?;
+    retrieve_widgets(write, theme, registered, sidebars).await
+}
+
+/// `next_widget_id_number()` of the class `base`: the number after its
+/// highest one.
+pub async fn next_number(write: &mut Write<'_>, base: &str) -> Result<i64, Error> {
+    let registered = registered_widgets(write).await?.into_iter();
+    let numbers = registered
+        .filter(|widget| widget.base == base)
+        .filter_map(|widget| widget.number);
+    // A class without an instance registers its template as number 1.
+    let last = numbers.max().unwrap_or(1).max(1);
+    last.checked_add(1)
+        .ok_or(Error::Unported("a widget number past the integers"))
+}
+
+/// The key PHP gives the next value appended to `list`.
+fn next_key(list: &[(Key, Value)]) -> Result<i64, Error> {
+    let keys = list.iter().filter_map(|(key, _)| match key {
+        Key::Int(key) => Some(*key),
+        Key::String(_) => None,
+    });
+    let next = keys.max().map_or(Some(0), |last| last.checked_add(1));
+    next.ok_or(Error::Unported("a sidebar's list past the integers"))
+}
+
+/// The widgets of each sidebar of `sidebars`, which PHP loops over.
+fn listed(sidebars: &Entries) -> Result<Vec<(Key, Entries)>, Error> {
+    let lists = sidebars.iter().map(|(sidebar, widgets)| match widgets {
+        Value::Array(widgets) => Ok((sidebar.clone(), widgets.clone())),
+        _ => Err(Error::Unported("a sidebar that is not a list of widgets")),
+    });
+    lists.collect()
+}
+
+/// `wp_set_sidebars_widgets()` of `lists`.
+async fn set_lists(write: &mut Write<'_>, lists: Vec<(Key, Entries)>) -> Result<(), Error> {
+    let sidebars = lists.into_iter();
+    let sidebars = sidebars.map(|(sidebar, widgets)| (sidebar, Value::Array(widgets)));
+    set_sidebars_widgets(write, sidebars.collect()).await
+}
+
+/// The list of `sidebar`, added empty where there is none.
+fn list_of<'a>(lists: &'a mut Vec<(Key, Entries)>, sidebar: &Key) -> Option<&'a mut Entries> {
+    if lists.iter().all(|(known, _)| known != sidebar) {
+        lists.push((sidebar.clone(), Vec::new()));
+    }
+    let mut lists = lists.iter_mut();
+    let found = lists.find(|(known, _)| known == sidebar);
+    found.map(|(_, widgets)| widgets)
+}
+
+/// `wp_assign_widget_to_sidebar()`: the widget `id` taken out of the other
+/// sidebars and added to the end of `sidebar`'s, or to none where it is empty.
+pub async fn assign(write: &mut Write<'_>, id: &[u8], sidebar: &[u8]) -> Result<(), Error> {
+    let mut lists = listed(&sidebars_widgets(write).await?)?;
+    // An integer key is never the string PHP compares it with.
+    let target = Key::String(sidebar.to_vec());
+    let id = Value::String(id.to_vec());
+    for (_, widgets) in lists.iter_mut().filter(|(known, _)| *known != target) {
+        if let Some(at) = widgets.iter().position(|(_, widget)| *widget == id) {
+            widgets.remove(at);
+        }
+    }
+    if !is_empty_string(sidebar)
+        && let Some(widgets) = list_of(&mut lists, &Key::from_php_string(sidebar.to_vec()))
+    {
+        let next = next_key(widgets)?;
+        widgets.push((Key::Int(next), id));
+    }
+    set_lists(write, lists).await
+}
+
+/// `WP_REST_Sidebars_Controller::update_item()`: `sidebar` lists `widgets`,
+/// which no other does, and those it listed before go to the inactive ones.
+pub async fn set_sidebar(
+    write: &mut Write<'_>,
+    sidebar: &[u8],
+    widgets: Vec<Value>,
+) -> Result<(), Error> {
+    let original = listed(&sidebars_widgets(write).await?)?;
+    let mut lists = original.clone();
+    let target = Key::String(sidebar.to_vec());
+    let inactive = key(INACTIVE);
+    let next = original.iter().find(|(known, _)| *known == inactive);
+    let mut next = next.map_or(Ok(0), |(_, widgets)| next_key(widgets))?;
+    for (known, listed) in &original {
+        for (at, widget) in listed {
+            let given = widgets.contains(widget);
+            if *known != target
+                && given
+                && let Some(kept) = list_of(&mut lists, known)
+            {
+                kept.retain(|(key, _)| key != at);
+            }
+            if *known == target
+                && !given
+                && let Some(kept) = list_of(&mut lists, &inactive)
+            {
+                kept.push((Key::Int(next), widget.clone()));
+                next += 1;
+            }
+        }
+    }
+    let stored = Key::from_php_string(sidebar.to_vec());
+    if let Some(list) = list_of(&mut lists, &stored) {
+        *list = (0..).map(Key::Int).zip(widgets).collect();
+    }
+    set_lists(write, lists).await
 }
 
 /// `WP_Widget::get_settings()` of the class `base`; the settings it would

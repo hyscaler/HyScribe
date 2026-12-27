@@ -92,10 +92,12 @@ fn the_page_is_not_a_redirect() {
     }
 }
 
-/// The page golden's cases, each with its parts.
-fn golden_cases() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
-    let golden = include_str!("../../tests/golden/site-editor.tsv");
-    let mut cases: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+/// A case's parts: each name and value.
+pub(crate) type Parts = Vec<(&'static str, &'static str)>;
+
+/// A page golden's cases, each with its parts.
+pub(crate) fn golden_cases(golden: &'static str) -> Vec<(&'static str, Parts)> {
+    let mut cases: Vec<(&str, Parts)> = Vec::new();
     for line in golden.lines() {
         let f: Vec<&str> = line.splitn(3, '\t').collect();
         match cases.last_mut() {
@@ -147,13 +149,97 @@ fn kept(value: &str) -> String {
     value.into()
 }
 
+/// What differs between a `case`'s parts `php` recorded and the `page` with
+/// its `settings`, which it prints after `marker`, and preload `paths`.
+pub(crate) fn differences(
+    (case, php): &(&'static str, Parts),
+    site: &crate::tests::Role,
+    page: &str,
+    (marker, settings): (&str, &Value),
+    paths: &[(&'static str, String)],
+) -> Vec<String> {
+    let mut failures = Vec::new();
+    let mut masked = page.replace(
+        "createPreloadingMiddleware( null )",
+        "createPreloadingMiddleware( %preloads% )",
+    );
+    // The values the page prints, each masked as `editor-parts.php` masks it.
+    let mut ours: Vec<(String, String)> = Vec::new();
+    for (key, value) in settings.as_array().unwrap() {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        ours.push((format!("settings.{key}"), kept(&crate::page::json(value))));
+    }
+    let json = crate::page::json(settings);
+    masked = masked.replace(&format!("{marker}{json}"), &format!("{marker}%settings%"));
+    let pieces = [
+        (
+            "categories",
+            "wp.blocks.setCategories( ",
+            block_categories(),
+        ),
+        (
+            "bindings",
+            "for ( const source of ",
+            bindings_sources(site.active_theme()),
+        ),
+        (
+            "blocks",
+            "wp.blocks.unstable__bootstrapServerSideBlockDefinitions(",
+            server_block_settings(site.active_theme(), None),
+        ),
+    ];
+    for (part, marker, value) in pieces {
+        let json = crate::page::json(&value);
+        ours.push((part.into(), kept(&json)));
+        masked = masked.replace(&format!("{marker}{json}"), &format!("{marker}%{part}%"));
+    }
+    let mut sorted: Vec<String> = paths.iter().map(|(m, p)| format!("{m} {p}")).collect();
+    // PHP's memo lists the `OPTIONS` paths first, at the first's place.
+    sorted.sort_by_key(|path| !path.starts_with("OPTIONS"));
+    ours.push(("preloads".into(), sorted.join(" ")));
+    ours.push(("html".into(), bin2hex(masked.as_bytes())));
+    for (part, value) in php {
+        let value = match *part {
+            "html" => {
+                let html = String::from_utf8(unhex(value)).unwrap();
+                bin2hex(hs_admin_page(&html).as_bytes())
+            }
+            _ => hs_admin_page(value),
+        };
+        match ours.iter().find(|(p, _)| p == part) {
+            Some((_, v)) if *v == value => {}
+            Some((_, v)) if *part == "html" => {
+                let (php, ours) = (unhex(&value), unhex(v));
+                let difference = first_difference(
+                    &String::from_utf8_lossy(&php),
+                    &String::from_utf8_lossy(&ours),
+                );
+                failures.push(format!("{case} html: {difference}"));
+            }
+            Some((_, v)) => failures.push(format!(
+                "{case} {part}:\n  PHP  {}\n  ours {}",
+                value.get(..300).unwrap_or(&value),
+                v.get(..300).unwrap_or(v)
+            )),
+            None => failures.push(format!("{case} {part}: missing")),
+        }
+    }
+    let php_parts: Vec<&str> = php.iter().map(|(part, _)| *part).collect();
+    let our_parts: Vec<&str> = ours.iter().map(|(part, _)| part.as_str()).collect();
+    if our_parts != php_parts {
+        failures.push(format!("{case}: parts {our_parts:?}, PHP {php_parts:?}"));
+    }
+    failures
+}
+
 /// Each case's page, settings, block scripts and preloaded paths are PHP's.
 #[test]
 fn the_pages_are_php_s() {
     let browser = &crate::tests::BROWSER;
     let mut failures = Vec::new();
-    let cases = golden_cases();
-    for (case, php) in &cases {
+    let cases = golden_cases(include_str!("../../tests/golden/site-editor.tsv"));
+    for each in &cases {
+        let (case, php) = each;
         let site = site_of(case);
         let query = query_of(case, site.theme_slug());
         let query = query.as_str();
@@ -166,47 +252,12 @@ fn the_pages_are_php_s() {
         let canonical = String::from_utf8(canonical).unwrap();
         let request = crate::tests::request(&canonical, uri, browser);
         let page = site_editor_page(&site, post.as_ref(), &Value::Null, &request).unwrap();
-        let mut masked = page.replace(
-            "createPreloadingMiddleware( null )",
-            "createPreloadingMiddleware( %preloads% )",
-        );
-        // The values the page prints, each masked as `parts.php` masks it.
         let mut custom = Settings::default();
         for (key, value) in custom_settings(crate::tests::SITE, b"10".to_vec(), site.active_theme())
         {
             custom.set(key, value);
         }
         let settings = get_block_editor_settings(&site, custom, Editor::Site(post.as_ref()));
-        let mut ours: Vec<(String, String)> = Vec::new();
-        for (key, value) in settings.as_array().unwrap() {
-            let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
-            ours.push((format!("settings.{key}"), kept(&crate::page::json(value))));
-        }
-        let marker = "initializeEditor( \"site-editor\", ";
-        let json = crate::page::json(&settings);
-        masked = masked.replace(&format!("{marker}{json}"), &format!("{marker}%settings%"));
-        let pieces = [
-            (
-                "categories",
-                "wp.blocks.setCategories( ",
-                block_categories(),
-            ),
-            (
-                "bindings",
-                "for ( const source of ",
-                bindings_sources(site.active_theme()),
-            ),
-            (
-                "blocks",
-                "wp.blocks.unstable__bootstrapServerSideBlockDefinitions(",
-                server_block_settings(site.active_theme(), None),
-            ),
-        ];
-        for (part, marker, value) in pieces {
-            let json = crate::page::json(&value);
-            ours.push((part.into(), kept(&json)));
-            masked = masked.replace(&format!("{marker}{json}"), &format!("{marker}%{part}%"));
-        }
         // The theme's global styles post, which PHP made on the first view.
         let preloaded = php.iter().find(|(part, _)| *part == "preloads").unwrap().1;
         let styles = preloaded
@@ -214,43 +265,8 @@ fn the_pages_are_php_s() {
             .nth(1)
             .and_then(|rest| rest.split(['?', ' ']).next()?.parse().ok());
         let paths = preload_paths(post.as_ref(), styles.unwrap(), site.theme_slug(), query);
-        let paths: Vec<String> = paths.iter().map(|(m, p)| format!("{m} {p}")).collect();
-        let mut sorted: Vec<String> = paths.clone();
-        // PHP's memo lists the `OPTIONS` paths first, at the first's place.
-        sorted.sort_by_key(|path| !path.starts_with("OPTIONS"));
-        ours.push(("preloads".into(), sorted.join(" ")));
-        ours.push(("html".into(), bin2hex(masked.as_bytes())));
-        for (part, value) in php {
-            let value = match *part {
-                "html" => {
-                    let html = String::from_utf8(unhex(value)).unwrap();
-                    bin2hex(hs_admin_page(&html).as_bytes())
-                }
-                _ => hs_admin_page(value),
-            };
-            match ours.iter().find(|(p, _)| p == part) {
-                Some((_, v)) if *v == value => {}
-                Some((_, v)) if *part == "html" => {
-                    let (php, ours) = (unhex(&value), unhex(v));
-                    let difference = first_difference(
-                        &String::from_utf8_lossy(&php),
-                        &String::from_utf8_lossy(&ours),
-                    );
-                    failures.push(format!("{case} html: {difference}"));
-                }
-                Some((_, v)) => failures.push(format!(
-                    "{case} {part}:\n  PHP  {}\n  ours {}",
-                    value.get(..300).unwrap_or(&value),
-                    v.get(..300).unwrap_or(v)
-                )),
-                None => failures.push(format!("{case} {part}: missing")),
-            }
-        }
-        let php_parts: Vec<&str> = php.iter().map(|(part, _)| *part).collect();
-        let our_parts: Vec<&str> = ours.iter().map(|(part, _)| part.as_str()).collect();
-        if our_parts != php_parts {
-            failures.push(format!("{case}: parts {our_parts:?}, PHP {php_parts:?}"));
-        }
+        let marker = "initializeEditor( \"site-editor\", ";
+        failures.extend(differences(each, &site, &page, (marker, &settings), &paths));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!(cases.len(), 18);

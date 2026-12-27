@@ -50,7 +50,7 @@ pub(crate) fn part_areas() -> Value {
 
 /// `user_can_richedit()` in `browser`, for a user whose `rich_editing` is
 /// as stored; the browser as `vars.php` tells it.
-fn user_can_richedit(rich_editing: Option<Vec<u8>>, browser: &Browser) -> bool {
+pub(crate) fn user_can_richedit(rich_editing: Option<Vec<u8>>, browser: &Browser) -> bool {
     if rich_editing.as_deref() != Some(b"true") {
         return false;
     }

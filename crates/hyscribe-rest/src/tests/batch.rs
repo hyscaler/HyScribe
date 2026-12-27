@@ -54,13 +54,9 @@ fn requests_not_ported_answer_the_batch_501() {
     let body = String::from_utf8_lossy(&refused.body).into_owned();
     assert!(body.contains("rest_cannot_manage_widgets") && body.contains("401"));
     assert_eq!(batch(default, "administrator", delete_widget).status, 501);
-    static RETRIEVED: std::sync::OnceLock<Content> = std::sync::OnceLock::new();
-    let retrieved = RETRIEVED.get_or_init(|| {
-        content::default_install_with(include_str!("../../../../reference/rest/widgets.sql"))
-    });
-    let delete = r#"{"path":"/wp/v2/posts","body":{"title":"x"}},{"method":"DELETE","path":"/wp/v2/widgets/block-2"}"#;
+    let unported = r#"{"path":"/wp/v2/posts","body":{"title":"x"}},{"path":"/wp/v2/plugins"}"#;
     // Answered before the post is planned, let alone written.
-    let body = format!(r#"{{"requests":[{delete}]}}"#);
+    let body = format!(r#"{{"requests":[{unported}]}}"#);
     let request = Request {
         method: "POST",
         route: b"/batch/v1",
@@ -81,7 +77,7 @@ fn requests_not_ported_answer_the_batch_501() {
         now: 0,
         client: None,
     };
-    let oracle = Oracle::over(retrieved, false);
+    let oracle = Oracle::over(default, false);
     let answered = answer(&oracle, &request)
         .served()
         .map(|served| served.status);

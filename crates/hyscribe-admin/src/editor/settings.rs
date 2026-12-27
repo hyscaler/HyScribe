@@ -432,6 +432,8 @@ pub enum Editor<'p> {
     Post(&'p Post),
     /// `core/edit-site`, of the post its arguments name, if any.
     Site(Option<&'p Post>),
+    /// `core/edit-widgets`.
+    Widgets,
 }
 
 /// `get_block_editor_settings( $custom, $context )` for `editor`: the
@@ -527,10 +529,11 @@ pub fn get_block_editor_settings(site: &dyn PostsSite, custom: Settings, editor:
             .for_each(|value| settings.set("postContentAttributes", value));
     }
     // `edit_block_binding` maps to `edit_post` of the context's post, else
-    // in the site editor to `edit_theme_options`.
+    // in the site editor to `edit_theme_options`, and in no other.
     let bindings = match editor {
         Editor::Post(post) | Editor::Site(Some(post)) => site.can_post("edit_post", post),
         Editor::Site(None) => site.can("edit_theme_options"),
+        Editor::Widgets => false,
     };
     settings.set("canUpdateBlockBindings", Value::Bool(bindings));
     // `edit_css` maps to `unfiltered_html` on a single site.

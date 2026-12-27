@@ -1,9 +1,10 @@
 <?php
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Run by reference/post-edit/editor-golden.sh and
-// reference/site-editor/page-golden.sh, with plain PHP: prints the golden
-// rows of one block editor or site editor page (its path, the nonces file
+// Run by reference/post-edit/editor-golden.sh,
+// reference/site-editor/page-golden.sh and
+// reference/package-themes/block-widgets.sh, with plain PHP: prints the golden
+// rows of one block editor, site editor or block widgets editor page (its path, the nonces file
 // of the request's user, the case's name, and a directory to keep the
 // masked page in, if any). The JSON values are kept as the page prints
 // them, never decoded and encoded again.
@@ -76,9 +77,13 @@ function row( $case, $part, $value ) {
 	echo "$case\t$part\t$value\n";
 }
 
-// The site editor's settings, else the block editor's post and settings.
+// The site or widgets editor's settings, else the block editor's post and
+// settings.
 $site_marker = 'wp.editSite.initializeEditor( "site-editor", ';
-$site        = false !== strpos( $page, $site_marker );
+if ( false !== strpos( $page, 'wp.editWidgets.initialize(' ) ) {
+	$site_marker = 'wp.editWidgets.initialize( "widgets-editor", ';
+}
+$site = false !== strpos( $page, $site_marker );
 if ( $site ) {
 	$settings = json_after( $page, $site_marker );
 } else {

@@ -390,8 +390,6 @@ async fn logged_in_users_are_let_in() {
     }
     for path in [
         "/hs-admin/plugins?s=x",
-        // An extension's page, with no extension active.
-        "/hs-admin/admin?page=hyscribe-test",
         "/hs-admin/site-health?tab=status",
         "/hs-admin/site-editor",
         "/hs-admin/site-editor?p=%2Fpage",
@@ -1296,6 +1294,34 @@ async fn the_about_and_boot_screens_are_php_s() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let page = page_of(response).await;
     assert!(page.contains("Sorry, you are not allowed to access this page."));
+}
+
+/// The files that only redirect or refuse, and a page nothing registered,
+/// answer as PHP's for every role (`reference/admin-page/plain.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn plain_screens_answer_as_php() {
+    let _saves = SAVES.lock().await;
+    let db = crate::tests::private_views::database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = crate::tests::private_views::site(&db, dir.path(), "").await;
+    let mut jars = std::collections::HashMap::new();
+    let golden = include_str!("../../tests/golden/plain-screens.tsv");
+    for row in golden.lines() {
+        let f: Vec<&str> = row.split('\t').collect();
+        if !jars.contains_key(f[1]) {
+            jars.insert(f[1], crate::tests::comment_form::cookies(&site, f[1]).await);
+        }
+        let path = format!("/hs-admin/{}", f[0].replacen(".php", "", 1));
+        let response = get(&site, &path, "127.0.0.1:8081", &jars[f[1]]).await;
+        assert_eq!(response.status().as_u16().to_string(), f[2], "{path}");
+        let location = response.headers().get(header::LOCATION);
+        let location = location.map_or("", |to| to.to_str().unwrap());
+        assert_eq!(location, hyscribe_testkit::hs_admin_page(f[3]), "{path}");
+        let page = page_of(response).await;
+        let php = String::from_utf8(hyscribe_testkit::unhex(f[4])).unwrap();
+        assert_eq!(page, hyscribe_testkit::hs_admin_page(&php), "{path}");
+    }
+    assert_eq!(golden.lines().count(), 27);
 }
 
 /// A user without the screen's capability gets `wp_die()`'s refusal.

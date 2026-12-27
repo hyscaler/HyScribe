@@ -15,6 +15,7 @@ use crate::autop::wpautop;
 use crate::balance::force_balance_tags;
 use crate::blocks::{Block, is_pcre_space, parse_blocks};
 use crate::categories::{dropdown_select, terms};
+use crate::classic::search_form;
 use crate::content::replace_insecure_home_url;
 use crate::content_tags::filter_content_tags;
 use crate::core_blocks::calendar::request_calendar;
@@ -149,12 +150,12 @@ pub fn core_widgets() -> impl Iterator<Item = &'static str> {
     WIDGETS.iter().map(|widget| widget.id_base)
 }
 
-/// A registered core widget: its ID, `id_base` and instance number.
+/// A registered widget: its ID, `id_base` and instance number.
 pub struct RegisteredWidget {
     /// `{id_base}-{number}`.
     pub id: Vec<u8>,
     /// Its class's `id_base`.
-    pub base: &'static str,
+    pub base: String,
     /// The instance number.
     pub number: Vec<u8>,
     /// The stored instance, none for a widget registered without one.
@@ -162,35 +163,48 @@ pub struct RegisteredWidget {
 }
 
 /// `$wp_registered_widgets` as `WP_Widget::_register()` registers the core
-/// widgets, from the options `option` reads: each stored instance, else
-/// instance 1; `None` where `get_settings()` would store the settings,
-/// missing or in the old form.
+/// widgets, then those the extensions registered with a form, from the
+/// options `option` reads: each stored instance, else instance 1; `None`
+/// where `get_settings()` would store the settings, missing or in the old
+/// form.
 pub fn registered_widgets(
     option: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Option<Vec<RegisteredWidget>> {
     let mut widgets = Vec::new();
     for base in core_widgets() {
-        let settings = widget_settings(option, base)?;
-        let numbered = settings
-            .into_iter()
-            .map(|(key, instance)| (key.to_php_string(), Some(instance)))
-            .filter(|(number, _)| Value::String(number.clone()).is_numeric());
-        let mut numbered: Vec<(Vec<u8>, Option<Value>)> = numbered.collect();
-        if numbered.is_empty() {
-            numbered.push((b"1".to_vec(), None));
-        }
-        widgets.extend(
-            numbered
-                .into_iter()
-                .map(|(number, instance)| RegisteredWidget {
-                    id: [base.as_bytes(), b"-", &number].concat(),
-                    base,
-                    number,
-                    instance,
-                }),
-        );
+        widgets.extend(instances(base, widget_settings(option, base)?));
+    }
+    let forms = hooks::widget_forms().into_iter().map(|own| own.id_base);
+    for base in forms.filter(|base| core_widgets().all(|core| core != base)) {
+        // A widget never saved has no option yet, which PHP would store.
+        let settings = match option(&format!("widget_{base}")) {
+            Some(_) => widget_settings(option, &base)?,
+            None => Vec::new(),
+        };
+        widgets.extend(instances(&base, settings));
     }
     Some(widgets)
+}
+
+/// The widgets of the class `base` its `settings` register.
+fn instances(base: &str, settings: Vec<(Key, Value)>) -> Vec<RegisteredWidget> {
+    let numbered = settings
+        .into_iter()
+        .map(|(key, instance)| (key.to_php_string(), Some(instance)))
+        .filter(|(number, _)| Value::String(number.clone()).is_numeric());
+    let mut numbered: Vec<(Vec<u8>, Option<Value>)> = numbered.collect();
+    if numbered.is_empty() {
+        numbered.push((b"1".to_vec(), None));
+    }
+    let widgets = numbered
+        .into_iter()
+        .map(|(number, instance)| RegisteredWidget {
+            id: [base.as_bytes(), b"-", &number].concat(),
+            base: base.into(),
+            number,
+            instance,
+        });
+    widgets.collect()
 }
 
 /// `get_settings()` of the widget `base`, whose numbered entries are its
@@ -769,18 +783,11 @@ impl Renderer<'_> {
     /// `WP_Widget_Search::widget()`.
     fn search_widget(&mut self, args: &Args, instance: &Value) -> Vec<u8> {
         let title = widget_title(instance, b"");
-        let home = esc_url(&[&self.context.site.home_url()[..], b"/"].concat());
-        let query = hyscribe_kses::esc_attr(&self.context.request.search_query);
-        let form = format!(
-            "<form role=\"search\" method=\"get\" class=\"search-form\" action=\"{}\">\n\
-             \t\t\t\t<label>\n\
-             \t\t\t\t\t<span class=\"screen-reader-text\">Search for:</span>\n\
-             \t\t\t\t\t<input type=\"search\" class=\"search-field\" placeholder=\"Search &hellip;\" value=\"{query}\" name=\"s\" />\n\
-             \t\t\t\t</label>\n\
-             \t\t\t\t<input type=\"submit\" class=\"search-submit\" value=\"Search\" />\n\
-             \t\t\t</form>",
-            String::from_utf8_lossy(&home)
-        );
+        let home = [&self.context.site.home_url()[..], b"/"].concat();
+        let mut own = self.context.theme.registered("html5").iter();
+        let html5 = self.context.site.html5_supports("search-form")
+            || own.any(|(_, kind)| kind.to_php_string() == b"search-form");
+        let form = search_form(html5, "", &home, &self.context.request.search_query);
         [
             &args.before_widget[..],
             &titled(args, &title),

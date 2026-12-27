@@ -7,19 +7,24 @@
 # Twenty-One (reference/themes/pin.sh twentytwentyone before php.sh up).
 #   crates/hyscribe-rest/tests/golden/package-<stylesheet>.tsv: the requests
 #     of reference/rest/package.list (reference/rest/golden.sh)
+#   crates/hyscribe-rest/tests/golden/block-widgets-hs-widgets.tsv: the
+#     sidebars' and widgets' reads and writes of
+#     reference/rest/block-widgets.list
+#   crates/hyscribe-admin/tests/golden/block-widgets.tsv: the block widgets
+#     editor's page and refusals (block-widgets.sh)
 #   crates/hyscribe-admin/tests/golden/post-editor-packages.tsv: the editor's
 #     pages (reference/post-edit/editor-golden.sh packages)
 #   crates/hyscribe-http/tests/golden/package-supports.tsv: Twenty
 #     Twenty-One's features and the header of its style.css, as
 #     feature<TAB>hex(serialized arguments)
-# Run it with `rest <stylesheet>`, `editor` or `supports`, each from a fresh
+# Run it with `rest <stylesheet>`, `editor`, `supports`, `widgets-rest` or `widgets`, each from a fresh
 # db.sh up and php.sh up, and reset the database after: views and logins write.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 THEMES=/var/www/html/wp-content/themes
-cleanup() { "$DOCKER" exec "$NAME" rm -rf "$THEMES/hs-plain" "$THEMES/hs-json" "$THEMES/hs-json-child"; }
+cleanup() { "$DOCKER" exec "$NAME" rm -rf "$THEMES/hs-plain" "$THEMES/hs-json" "$THEMES/hs-json-child" "$THEMES/hs-widgets"; }
 trap cleanup EXIT
 tar -C "$ROOT/reference/package-themes/themes" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$THEMES" --no-same-owner -xf -
 case "${1:-}" in
@@ -29,5 +34,7 @@ case "${1:-}" in
     "$DOCKER" exec -i "$NAME" php /dev/stdin < "$ROOT/reference/package-themes/supports.php" \
       > "$ROOT/crates/hyscribe-http/tests/golden/package-supports.tsv"
     ;;
-  *) echo "usage: $0 rest <stylesheet> | editor | supports" >&2; exit 2 ;;
+  widgets-rest) HYSCRIBE_THEME=hs-widgets "$ROOT/reference/rest/golden.sh" "$ROOT/reference/rest/block-widgets.list" ;;
+  widgets) "$ROOT/reference/package-themes/block-widgets.sh" ;;
+  *) echo "usage: $0 rest <stylesheet> | editor | supports | widgets-rest | widgets" >&2; exit 2 ;;
 esac

@@ -2474,10 +2474,10 @@ async fn the_extension_s_admin_pages_are_php_s() {
     let mut write = writer.begin().await.unwrap();
     delete_option(&mut write, "ext_hooks").await.unwrap();
     write.commit().await.unwrap();
-    // A page no active extension has is not served, and one asked with more
-    // arguments is, which its callbacks read.
+    // A page no active extension has does not exist, and one asked with more
+    // arguments does, which its callbacks read.
     let unknown = live(&site, "/hs-admin/admin?page=nope", &cookies).await;
-    assert_eq!(unknown.status(), 501);
+    assert_eq!(unknown.status(), 404);
     let more = "/hs-admin/admin?page=hyscribe-test-top&x=1";
     assert_eq!(live(&site, more, &cookies).await.status(), 200);
     let notpage = live(&site, "/hs-admin/admin?path=%2Fhome", &cookies).await;

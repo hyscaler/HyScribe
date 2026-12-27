@@ -246,10 +246,11 @@ if [[ "$REQUESTS" == *ownnonce* ]]; then
 fi
 
 # PHP caches a theme's patterns in site transients on the first request that reads them, which the
-# default install has for its own theme only: every request of a theme list is sent once first.
+# default install has for its own theme only: every request of a theme list that writes nothing is sent once first.
 if [ -n "${HYSCRIBE_THEME:-}" ]; then
   while IFS=$'\t' read -r method target flags sent; do
     [ "$method" != HEAD ] || continue
+    [[ ",$flags," != *,restore,* ]] || continue
     curl_args administrator "$flags" "${NONCE[administrator]}" "${sent:-}"
     curl -s -o /dev/null -X "$method" "${args[@]}" "$BASE${target//%nonce%/${NONCE[administrator]}}" || true
   done <<< "$REQUESTS"

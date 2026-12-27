@@ -44,6 +44,7 @@ mod text;
 pub use mods::Mods;
 pub use posts::split_term_ids;
 pub(crate) use posts::visible;
+pub(crate) use search_form::markup as search_form;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
 pub use text::{TEXT_TAGS, text_tag};

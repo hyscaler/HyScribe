@@ -173,6 +173,23 @@ impl Site for Oracle {
     fn plugins(&self) -> Option<&dyn Plugins> {
         self.plugins
     }
+    /// The block widget's form alone; `hyscribe-http` replays the others.
+    fn widget_form(
+        &self,
+        base: &str,
+        (number, instance): (&str, &Value),
+        _: &[u8],
+    ) -> Option<String> {
+        let content = instance.get_str("content").filter(|_| base == "block")?;
+        let Value::String(content) = content else {
+            return None;
+        };
+        let content = String::from_utf8(hyscribe_kses::esc_textarea(content)).unwrap();
+        let id = format!("widget-block-{number}-content");
+        Some(format!(
+            "<p>\n\t\t\t<label for=\"{id}\">\n\t\t\t\tBlock HTML:\t\t\t</label>\n\t\t\t<textarea id=\"{id}\" name=\"widget-block[{number}][content]\" rows=\"6\" cols=\"50\" class=\"widefat code\">{content}</textarea>\n\t\t</p>"
+        ))
+    }
     fn registered(&self) -> Vec<Registered> {
         self.registered_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);

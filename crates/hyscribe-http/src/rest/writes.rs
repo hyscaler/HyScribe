@@ -6,7 +6,6 @@
 //! `saves::act()` writes hs-admin's; the answer is then made from the site
 //! reloaded, as PHP prepares the post it has just written.
 
-use std::cell::OnceCell;
 use std::sync::Arc;
 
 use hyscribe_admin::own_taxonomies::TaxonomyScreen;
@@ -44,7 +43,7 @@ use tokio::runtime::Handle;
 
 use axum::response::Response;
 
-use super::{Rest, Routes, sent};
+use super::{Rest, Routes, sent, widgets};
 use crate::Site;
 use crate::login::LoginReads;
 use crate::mail::{Outbox, queue_changes};
@@ -86,6 +85,11 @@ fn made(
     now: i64,
     handle: &Handle,
 ) -> Result<Outcome, Error> {
+    if let hyscribe_rest::Write::Widget(Some(widget)) = &plan.write {
+        let allowed = widgets::allowed(site, plan.unfiltered_html, widget, (now, handle));
+        return handle
+            .block_on(async { widgets::act(writer.begin().await, widget, allowed).await });
+    }
     let ctx = context(site, plan, now);
     let outbox = Outbox::new(Arc::clone(&site.mailer));
     let deleting = matches!(plan.write, hyscribe_rest::Write::DeleteAttachment(_));
@@ -134,13 +138,7 @@ pub(super) fn finished(
                 reads.act_as(user, token.clone());
                 // A batch goes on to the extensions' routes it has left.
                 let plugins = Routes::of(site, &token, now, &handle);
-                let mut rest = Rest {
-                    reads,
-                    site: fresh,
-                    user,
-                    caps: OnceCell::new(),
-                    plugins,
-                };
+                let mut rest = Rest::new(reads, fresh, user, plugins);
                 let viewer = request.user(&rest);
                 rest.reads.render_as(viewer);
                 let answered = hyscribe_rest::written(&rest, request, pending, outcome);
@@ -337,8 +335,10 @@ async fn written(
                 _ => Outcome::Refused("rest_cannot_delete"),
             })
         }
-        // Its file is written first, by `rest::uploads`.
-        hyscribe_rest::Write::Upload(_) => Err(Error::Unported("an upload's file")),
+        // `rest::uploads` writes a file first, and `made()` a widget.
+        hyscribe_rest::Write::Upload(_) | hyscribe_rest::Write::Widget(_) => {
+            Err(Error::Unported("an upload's file"))
+        }
         // Its file is edited and written first, by `rest::uploads`.
         hyscribe_rest::Write::Edit(_) => Err(Error::Unported("an image edit's file")),
         hyscribe_rest::Write::Term(save) => term_saved(write, save, acting).await,

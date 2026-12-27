@@ -1119,6 +1119,16 @@ async fn batches_match_php() {
     );
 }
 
+/// The default install's sidebars and widgets, which PHP stores as it reads
+/// them for one who may, are read as PHP answers them where the site has a
+/// writer; without one they answer 501, as the golden's `refused` says.
+#[tokio::test(flavor = "multi_thread")]
+async fn default_widgets_match_php() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/widgets-default.tsv");
+    let golden = golden.replace("refused", "stored");
+    assert_eq!(writes_match_php(&golden, "", &[]).await, (6 * 6, 0));
+}
+
 /// The cases of `golden`, recorded over `state`, sent over HTTP as each
 /// identity: how many there are and how many answered 501, as those
 /// flagged `refused` and the bodies of `unported` must, to the identities
@@ -1597,13 +1607,7 @@ async fn as_user<T: Send + 'static>(
         let mut reads = LoginReads::new(&site, handle, now());
         reads.act_as(user, Vec::new());
         let nonce = reads.nonce("wp_rest");
-        let rest = Rest {
-            reads,
-            site: &site,
-            user,
-            caps: OnceCell::new(),
-            plugins: None,
-        };
+        let rest = Rest::new(reads, &site, user, None);
         let (path, query) = target.split_once('?').unwrap_or((&target, ""));
         let get = parse_str(query.as_bytes()).as_array().unwrap().to_vec();
         let route = hyscribe_phpser::lookup(&get, "rest_route")

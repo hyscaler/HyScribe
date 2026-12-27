@@ -244,3 +244,11 @@ For the Twenty Twenty-One port, with no change to the WIT:
 - `wp/v2/themes` lists the packages of `hyscribe/themes/` in the order of their folders, a child whose parent is missing left out. An inactive package is read from its files alone: its component does not run
 - An administrator's first view of the editor stores the theme's `wp_global_styles` post, as PHP 7.2 does for a classic theme too
 - Hybrid classic themes, with block template files of their own, are outside this decision
+
+## Amendment: the block widgets editor (2026-12-27, Proposed)
+
+- Appearance > Widgets is the block widgets editor for a theme that registers sidebars and keeps `widgets-block-editor`, as decided above. The REST API reads the sidebars the theme registered in the request, and a read of the sidebars or widgets stores what `retrieve_widgets()` changes, in an action of its own, as PHP stores it on the same read
+- A widget's save, move, deletion and a sidebar's new order are each one action, through the functions the classic screen saves with: the class's `update()`, the capability `edit_theme_options` and the `unfiltered_html` rule are the same
+- A template tag that needs no page (escaping, URLs, options and the like) answers outside a page view too, so a theme's `customize_register` callback may call it. A tag of the loop or of the main query still answers that no page is being rendered
+- One difference on purpose: right after a request makes a widget, PHP's `Allow` header reads the sidebars it had before and moves the new widget to the inactive ones (core's ticket 53657), until the editor's next request puts it back. HyScribe leaves it in its sidebar. A request that is refused stores nothing here either, where PHP may store what `retrieve_widgets()` changes
+- Left out: `wp/v2/widget-types/<id>/render`, which prints a whole page of the theme around one widget, and the Customizer's Widgets panel over the block widgets editor

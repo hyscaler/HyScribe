@@ -5,9 +5,10 @@
 //! in place of PHP's server, PHP and Imagick details; and its Status
 //! tab, [`status()`], with HyScribe's own checks.
 
-use hyscribe_kses::{esc_attr, esc_html, esc_url};
+use hyscribe_kses::{esc_attr, esc_html, esc_url, strip_tags};
 use hyscribe_phpser::{Value, is_empty_string};
 use hyscribe_render::theme::Theme;
+use hyscribe_render::theme::headers::Headers;
 
 use crate::admin_bar::BarSite;
 use crate::assets::Urls;
@@ -97,6 +98,8 @@ pub trait HealthSite: DashboardSite {
     fn page_cache(&self) -> Option<PageCache>;
     /// The object cache's settings and use.
     fn object_cache(&self) -> ObjectCache;
+    /// The folder of the theme package `slug`, none for an embedded theme.
+    fn theme_folder(&self, slug: &str) -> Option<String>;
 }
 
 /// The page cache's limits and what it holds.
@@ -276,26 +279,102 @@ fn core(site: &dyn HealthSite) -> Section {
     Section::new("wp-core", "HyScribe", fields)
 }
 
-/// `get_wp_active_theme()` for an embedded theme, which is built into the
-/// binary: no theme folder to name. Its fields are those the REST themes
-/// route and `$_wp_theme_features` give, as `reference/rest/registered.php`
-/// exports them.
-fn active_theme(theme: &Theme) -> Section {
-    let rest = theme.registered("rest");
-    let text = |value: Option<&Value>| {
-        String::from_utf8_lossy(&value.map(Value::to_php_string).unwrap_or_default()).into_owned()
+/// `get_wp_active_theme()`: an embedded theme's fields are those the REST
+/// themes route gives, a package's are its headers.
+fn active_theme(site: &dyn HealthSite) -> Section {
+    let theme = site.active_theme();
+    let (slug, template) = (theme.slug(), theme.template_slug());
+    let mut fields = if theme.is_block_theme() {
+        embedded(theme)
+    } else {
+        described(slug, &Headers::read(slug, theme.style_css().as_bytes()))
     };
+    let parent = (slug != template).then(|| parent_headers(site, template));
+    let parent = parent.map(|parent| Field::new("parent_theme", PARENT, title(&parent, template)));
+    let none = || Field::new("parent_theme", PARENT, "None").debug(Debug::Text("none".into()));
+    let features = theme.registered("theme_features").iter();
+    let features = features.map(|(_, feature)| lossy(&feature.to_php_string()));
+    let features = features.collect::<Vec<_>>().join(", ");
+    fields.push(parent.unwrap_or_else(none));
+    fields.push(Field::new("theme_features", "Theme features", features));
+    fields.extend(folder(site, slug));
+    Section::new("wp-active-theme", "Active Theme", fields)
+}
+
+const PARENT: &str = "Parent theme";
+
+/// `get_wp_parent_theme()`: no fields for a theme that is no child.
+fn parent_theme(site: &dyn HealthSite) -> Section {
+    let (slug, template) = (
+        site.active_theme().slug(),
+        site.active_theme().template_slug(),
+    );
+    let mut fields = Vec::new();
+    if slug != template {
+        fields = described(template, &parent_headers(site, template));
+        fields.extend(folder(site, template));
+    }
+    Section::new("wp-parent-theme", "Parent Theme", fields)
+}
+
+/// The headers of `template`, the active child theme's parent.
+fn parent_headers(site: &dyn HealthSite, template: &str) -> Headers {
+    let themes = site.installed_themes();
+    let style = themes.iter().find(|theme| theme.slug == template);
+    let packaged = style.map(|theme| Headers::read(template, &theme.style));
+    packaged.unwrap_or_else(|| {
+        let theme = hyscribe_render::theme::load(template, None);
+        Headers::read(template, theme.style_css().as_bytes())
+    })
+}
+
+/// A package's folder; an embedded theme is built into the binary and has
+/// none.
+fn folder(site: &dyn HealthSite, slug: &str) -> Option<Field> {
+    let path = site.theme_folder(slug)?;
+    Some(Field::new("theme_path", "Theme directory location", path))
+}
+
+fn lossy(text: &[u8]) -> String {
+    String::from_utf8_lossy(text).into_owned()
+}
+
+/// A theme's name and folder's name.
+fn title(headers: &Headers, slug: &str) -> String {
+    format!("{} ({slug})", lossy(&headers.name))
+}
+
+/// The fields of the theme `slug` its `headers` give.
+fn described(slug: &str, headers: &Headers) -> Vec<Field> {
+    let website = esc_url(&headers.author_uri);
+    let website = match website.as_slice() {
+        b"" => Field::new("author_website", "Author website", "Undefined")
+            .debug(Debug::Text("(undefined)".into())),
+        website => Field::new("author_website", "Author website", lossy(website)),
+    };
+    vec![
+        Field::new("name", "Name", title(headers, slug)),
+        Field::new("version", "Version", lossy(&headers.version)),
+        Field::new(
+            "author",
+            "Author",
+            lossy(&strip_tags(&headers.shown_author())),
+        ),
+        website,
+    ]
+}
+
+/// The same fields of an embedded theme, as `reference/rest/registered.php`
+/// exports them.
+fn embedded(theme: &Theme) -> Vec<Field> {
+    let rest = theme.registered("rest");
+    let text = |value: Option<&Value>| lossy(&value.map(Value::to_php_string).unwrap_or_default());
     let field = |name: &str| {
         rest.iter()
             .find(|(key, _)| key.to_php_string() == name.as_bytes())
     };
     let raw = |name: &str| text(field(name).and_then(|(_, value)| value.get_str("raw")));
-    let features: Vec<String> = theme
-        .registered("theme_features")
-        .iter()
-        .map(|(_, feature)| text(Some(feature)))
-        .collect();
-    let fields = vec![
+    vec![
         Field::new(
             "name",
             "Name",
@@ -308,10 +387,7 @@ fn active_theme(theme: &Theme) -> Section {
         ),
         Field::new("author", "Author", raw("author")),
         Field::new("author_website", "Author website", raw("author_uri")),
-        Field::new("parent_theme", "Parent theme", "None").debug(Debug::Text("none".into())),
-        Field::new("theme_features", "Theme features", features.join(", ")),
-    ];
-    Section::new("wp-active-theme", "Active Theme", fields)
+    ]
 }
 
 /// HyScribe's own section, in place of `get_wp_server()`.
@@ -463,8 +539,8 @@ fn debug_data(site: &dyn HealthSite) -> Vec<Section> {
     vec![
         core(site),
         Section::none("wp-dropins", "Drop-ins"),
-        active_theme(site.active_theme()),
-        Section::new("wp-parent-theme", "Parent Theme", Vec::new()),
+        active_theme(site),
+        parent_theme(site),
         Section::none("wp-themes-inactive", "Inactive Themes"),
         Section::none("wp-mu-plugins", "Must Use Plugins"),
         Section::none("wp-plugins-active", "Active Plugins"),

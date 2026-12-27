@@ -20,6 +20,7 @@ pub(crate) mod packages;
 mod save_hooks;
 mod uploads;
 pub(crate) mod url_details;
+mod widgets;
 mod writes;
 use crate::router;
 use crate::tests::oracle_site;
@@ -236,13 +237,7 @@ async fn the_api_signs_and_draws_as_the_site_does() {
     let site = site(false, dir.path()).await;
     let handle = Handle::current();
     tokio::task::spawn_blocking(move || {
-        let rest = Rest {
-            reads: LoginReads::new(&site, handle, now()),
-            site: &site,
-            user: 0,
-            caps: OnceCell::new(),
-            plugins: None,
-        };
+        let rest = Rest::new(LoginReads::new(&site, handle, now()), &site, 0, None);
         let signed = RenderSite::wp_hash(&rest.reads.reads, b"x");
         assert!(signed.is_some());
         assert_eq!(hyscribe_rest::Site::wp_hash(&rest, b"x"), signed);
@@ -261,13 +256,7 @@ async fn a_visitor_exists_and_can_do_nothing_else() {
     let site = site(false, dir.path()).await;
     let handle = Handle::current();
     tokio::task::spawn_blocking(move || {
-        let rest = Rest {
-            reads: LoginReads::new(&site, handle, now()),
-            site: &site,
-            user: 0,
-            caps: OnceCell::new(),
-            plugins: None,
-        };
+        let rest = Rest::new(LoginReads::new(&site, handle, now()), &site, 0, None);
         assert!(hyscribe_rest::Site::can(&rest, 0, "exist", &[]));
         for cap in ["read", "edit_posts", "do_not_allow", "Exist"] {
             assert!(!hyscribe_rest::Site::can(&rest, 0, cap, &[]), "{cap}");
@@ -635,13 +624,7 @@ async fn authors_posts_are_read() {
     let site = site(false, dir.path()).await;
     let handle = Handle::current();
     tokio::task::spawn_blocking(move || {
-        let rest = Rest {
-            reads: LoginReads::new(&site, handle, now()),
-            site: &site,
-            user: 0,
-            caps: OnceCell::new(),
-            plugins: None,
-        };
+        let rest = Rest::new(LoginReads::new(&site, handle, now()), &site, 0, None);
         let types = [("post".to_string(), false)];
         assert!(hyscribe_rest::Site::has_posts(&rest, 1, &types));
         assert!(!hyscribe_rest::Site::has_posts(&rest, 2, &types));
@@ -672,13 +655,7 @@ async fn posts_are_read_for_the_routes() {
     tokio::task::spawn_blocking(move || {
         let mut reads = LoginReads::new(&plain, handle, now());
         reads.act_as(1, Vec::new());
-        let rest = Rest {
-            reads,
-            site: &plain,
-            user: 1,
-            caps: OnceCell::new(),
-            plugins: None,
-        };
+        let rest = Rest::new(reads, &plain, 1, None);
         let site: &dyn hyscribe_rest::Site = &rest;
         assert_eq!(site.revisions(1), [105, 104]);
         assert_eq!(site.nonce("wp_rest"), site.create_nonce());
@@ -733,13 +710,7 @@ async fn the_editor_s_preloads_are_answered() {
     tokio::task::spawn_blocking(move || {
         let mut reads = LoginReads::new(&site, handle, now());
         reads.act_as(1, Vec::new());
-        let rest = Rest {
-            reads,
-            site: &site,
-            user: 1,
-            caps: OnceCell::new(),
-            plugins: None,
-        };
+        let rest = Rest::new(reads, &site, 1, None);
         for (id, kind) in [(1, "post"), (2, "page")] {
             let post = Post {
                 id,
@@ -754,7 +725,7 @@ async fn the_editor_s_preloads_are_answered() {
                 .filter(|(method, path)| {
                     preload(
                         &rest,
-                        (1, b"127.0.0.1:8081", now()),
+                        (1, b"127.0.0.1:8081", b"", now()),
                         method,
                         path.as_bytes(),
                     ) == Preloaded::NotPorted
@@ -771,10 +742,10 @@ async fn the_editor_s_preloads_are_answered() {
         ];
         let unported = [("GET", "/wp/v2/plugins".to_string())];
         assert_eq!(
-            preloads(&rest.reads, (1, "127.0.0.1:8081"), &unported),
+            preloads(&rest.reads, (1, "127.0.0.1:8081", b""), &unported),
             None
         );
-        let memo = preloads(&rest.reads, (1, "127.0.0.1:8081"), &paths).unwrap();
+        let memo = preloads(&rest.reads, (1, "127.0.0.1:8081", b""), &paths).unwrap();
         let keys: Vec<Vec<u8>> = memo
             .as_array()
             .unwrap()
@@ -785,7 +756,7 @@ async fn the_editor_s_preloads_are_answered() {
         assert_eq!(
             preload(
                 &rest,
-                (1, b"127.0.0.1:8081", now()),
+                (1, b"127.0.0.1:8081", b"", now()),
                 "GET",
                 b"/wp/v2/posts/999"
             ),
@@ -793,7 +764,7 @@ async fn the_editor_s_preloads_are_answered() {
         );
         let embedded = preload(
             &rest,
-            (1, b"127.0.0.1:8081", now()),
+            (1, b"127.0.0.1:8081", b"", now()),
             "GET",
             b"/wp/v2/posts/1?_embed=author",
         );
@@ -803,7 +774,7 @@ async fn the_editor_s_preloads_are_answered() {
         // The query reaches the request: `_fields` keeps the ID alone.
         let fields = preload(
             &rest,
-            (1, b"127.0.0.1:8081", now()),
+            (1, b"127.0.0.1:8081", b"", now()),
             "GET",
             b"/wp/v2/posts/1?_fields=id",
         );

@@ -219,6 +219,8 @@ Last updated: 2026-12-27
 
 **The block editor under a theme package (2026-12-26).** With a classic theme installed as a package active, the block editor opens, saves, autosaves and previews with the theme's own settings, styles and page templates, and `wp/v2/themes`, `wp/v2/global-styles`, `wp/v2/block-types`, `wp/v2/templates`, `wp/v2/entity-actions` and `wp/v2/menu-locations` answer as PHP 7.2 does over `reference/package-themes/golden.sh`. The Site Editor under a classic theme is not ported.
 
+**Admin screens under a theme package (2026-12-27).** With a classic theme installed as a package active, Appearance > Widgets is the block widgets editor, its page by parts and its reads and writes through `wp/v2/sidebars`, `wp/v2/widgets` and `wp/v2/widget-types/<id>/encode` as PHP 7.2's over `reference/package-themes/golden.sh`, and Site Health's Info tab lists the theme. The preview of a legacy widget there is not ported.
+
 **Classic Menus screen (2026-12-22).** hs-admin: Appearance > Menus (`/hs-admin/nav-menus`) with its saves, its links without JavaScript and its Ajax actions, byte for byte and row for row with PHP over `reference/menus/golden.sh` and `reference/writes/actions-menus.php`; pages published are added to menus, and the menu items of deleted posts and terms go with them.
 
 **Classic Widgets screen (2026-12-19).** hs-admin: classic Widgets screen (`/hs-admin/widgets`) byte for byte with PHP over `reference/widgets/golden.sh`. Since 2026-12-22 it saves, adds, deletes, moves and clears widgets, by drag and drop and by its forms without JavaScript, storing what PHP stores (`reference/widgets/saves-golden.sh`); accessibility mode is not ported.

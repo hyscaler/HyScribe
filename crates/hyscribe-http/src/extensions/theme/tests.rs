@@ -7639,6 +7639,17 @@ async fn a_template_s_loop_and_comments_are_bounded() {
             panic!("no list");
         };
         assert!(String::from_utf8(list).unwrap().contains("comment-1"));
+        // The links come back whether PHP would print or return them.
+        let pages = |given: &[(&str, Value)]| {
+            let numbers = [("total", Value::Int(4)), ("current", Value::Int(2))];
+            let args = [&numbers[..], given].concat();
+            get("paginate_comments_links", vec![array(&args)])
+        };
+        let printed = pages(&[]).unwrap();
+        assert!(lossy(printed.as_bytes().unwrap()).contains("page-numbers"));
+        assert_eq!(pages(&[("echo", Value::Bool(false))]), Ok(printed));
+        let number = vec![Value::Int(1)];
+        assert_eq!(get("paginate_comments_links", number), unserved());
         let none = |_: &str| false;
         let form = ContextCall::Get("comment_form".into(), Vec::new());
         assert_eq!(theme.context(&form, &none), unserved());
@@ -9634,4 +9645,37 @@ fn a_canvas_leaves_out_what_the_screen_dequeued() {
     assert_eq!(enqueued(&theme), Some(true));
     theme.close_canvas(page);
     assert_eq!(enqueued(&theme), Some(false));
+}
+
+/// The template filters of a classic theme's front page are handed the
+/// files the theme has.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_frontpage_filters_see_what_the_classic_theme_has() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet')";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let mut site = Arc::try_unwrap(site).ok().unwrap();
+    site.running = crate::extensions::request(&site, false);
+    let site = Arc::new(site);
+    let (request, candidates, title) = page_of(&site, "/").await.unwrap();
+    let (page, fired) = tokio::task::spawn_blocking(move || {
+        hyscribe_testkit::hooks::recorded(&[], || {
+            crate::render_page(&site, (&candidates, &request, &title), None)
+        })
+    })
+    .await
+    .unwrap();
+    assert!(page.unwrap().contains(">front"));
+    let given = |hook: &str| {
+        let mut given = fired.iter().filter(|(fired, _, _)| fired == hook);
+        given.next().map(|(_, value, _)| value.clone())
+    };
+    assert_eq!(given("frontpage_template"), Some(text("front-page.php")));
+    let hierarchy = Value::Array(vec![(Key::Int(0), text("front-page.php"))]);
+    assert_eq!(given("frontpage_template_hierarchy"), Some(hierarchy));
+    // The front page's was found, so no later type is asked for.
+    assert_eq!(given("page_template_hierarchy"), None);
 }

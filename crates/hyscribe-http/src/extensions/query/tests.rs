@@ -442,6 +442,22 @@ fn meta_values_are_compared_as_lists_and_ranges_by_type() {
         let test = MetaTest::Is(MetaCompare::AtLeast, "1".into());
         assert_eq!(one(&fields), Some((test, cast)), "{name}");
     }
+    // Digits that are no text are no size.
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let clause = |kind: &[u8]| {
+        let fields = [("key", &b"a"[..]), ("value", b"1"), ("type", kind)];
+        let fields = fields.map(|(name, value)| (key(name), Value::String(value.to_vec())));
+        let clauses = Value::Array(vec![(Key::Int(0), Value::Array(fields.to_vec()))]);
+        let args = Value::Array(vec![(key("meta_query"), clauses)]);
+        wp_query(
+            &args,
+            &VISITOR,
+            (b"10", &Value::Null, &Value::Null, 1),
+            &|_| None,
+        )
+    };
+    assert!(clause(b"DECIMAL(5)").is_some());
+    assert_eq!(clause(b"DECIMAL(\xff)"), None);
 }
 
 /// First order clauses, each compared as `get_sql_for_clause()` compares:
@@ -1157,6 +1173,14 @@ fn the_link_dialog_s_query_is_read() {
     assert_eq!(
         category.first().map(|filter| &*filter.terms),
         Some(&[2, 5, 7][..])
+    );
+    // A tree that does not unserialize gives no children.
+    let broken = (b"a:1:{".to_vec(), b"1".to_vec());
+    let args = hyscribe_phpser::json_decode(br#"{"cat":2}"#).unwrap();
+    let category = link_query(&args, 1, &broken).unwrap().terms;
+    assert_eq!(
+        category.first().map(|filter| &*filter.terms),
+        Some(&[2][..])
     );
     assert_eq!(linked(r#"{"tax_query":[]}"#), None);
     assert_eq!(linked(r#"{"wp_link":1}"#), None);

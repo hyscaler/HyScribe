@@ -5150,3 +5150,138 @@ async fn a_post_to_copy_that_cannot_be_read_is_an_error() {
     assert!(why.contains("missing_"), "{why}");
     drop(broken);
 }
+
+/// A transient that cannot be read is an error, not a missing one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transient_that_cannot_be_read_is_an_error() {
+    let missing = Database {
+        prefix: hyscribe_config::Prefix::new("missing_").unwrap(),
+        ..fixture_database()
+    };
+    let mut live = reading(Viewer::default(), None, None).await;
+    let broken = hyscribe_db::Db::connect(&missing).await.unwrap();
+    live.0 = Through::Own(None, broken, None, Handle::current());
+    let read = asked(&Arc::new(live), |live| live.get_transient("ext", false)).await;
+    let why = read.unwrap_err();
+    assert!(why.contains("missing_"), "{why}");
+}
+
+/// An update of a core post there is none of is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_of_no_core_post_is_refused() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_writer, live) = scratch(Theme::new(false), Some(posting())).await;
+    let saved = SavedPost {
+        post_type: "post".into(),
+        registered: None,
+        publish: true,
+        category: None,
+        tags: None,
+        terms: Vec::new(),
+    };
+    let update = async |id: u64| {
+        let post = format!(r#"{{"ID":{id},"post_title":"New"}}"#);
+        let post = hyscribe_phpser::json_decode(post.as_bytes()).unwrap();
+        let saved = saved.clone();
+        asked(&live, move |live| live.update_post(&post, &saved)).await
+    };
+    let why = update(999_999).await.unwrap_err();
+    assert!(why.contains("invalid_post"), "{why}");
+    assert_eq!(update(1).await, Ok(1));
+}
+
+/// Users that cannot be listed, or whose roles cannot be read, are an
+/// error, on the read session and in an action.
+#[tokio::test(flavor = "multi_thread")]
+async fn users_that_cannot_be_listed_are_an_error() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, _live) = scratch(Theme::new(false), None).await;
+    let db = reader().await;
+    let list = UserList {
+        query: hyscribe_model::UserQuery::default(),
+        counted: false,
+        login: false,
+        email: false,
+        time: std::time::Duration::from_secs(5),
+        meta: None,
+    };
+    let renamed = async |from: &str, to: &str| {
+        let sql = format!("RENAME TABLE {from} TO {to}");
+        let done = hyscribe_testkit::writes::run_sql(&saves(), sql).await;
+        done.unwrap();
+    };
+    for table in ["wp_users", "wp_options"] {
+        renamed(table, "wp_away").await;
+        let shadow = reads::listed(Read::Shadow(&db), list.clone()).await;
+        let action = match writer.begin().await {
+            Ok(mut write) => Some(reads::listed(Read::Action(&mut write), list.clone()).await),
+            Err(_) => None,
+        };
+        renamed("wp_away", table).await;
+        let why = format!("{:?}", shadow.unwrap_err());
+        assert!(why.contains(table), "{why}");
+        // No action starts without the options table.
+        assert_eq!(action.is_some(), table == "wp_users");
+        if let Some(action) = action {
+            let why = format!("{:?}", action.unwrap_err());
+            assert!(why.contains(table), "{why}");
+        }
+    }
+    let users = reads::listed(Read::Shadow(&db), list).await.unwrap();
+    assert_eq!(users.as_array().map(<[_]>::len), Some(1));
+}
+
+/// What stops the deletion of an extension before its files go: a database
+/// that takes no writes, a component that does not load, and a role that
+/// cannot be removed. The role goes once it can.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_uninstall_that_cannot_finish_is_an_error() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, _live) = scratch(Theme::new(false), None).await;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = install_wide(dir.path());
+    let runtime = hyscribe_ext::Runtime::new(dir.path(), dir.path());
+    let found = installed::find(dir.path(), FILE).unwrap();
+    let constants = hyscribe_config::Constants::default();
+    let ran = async || uninstall(&writer, &runtime, &found, &[], constants).await;
+    let sql = async |sql: &str| {
+        let done = hyscribe_testkit::writes::run_sql(&saves(), sql.into()).await;
+        done.unwrap();
+    };
+    let role = async || {
+        let mut write = writer.begin().await.unwrap();
+        Read::Action(&mut write).role("ext_base").await.unwrap()
+    };
+    let mut write = writer.begin().await.unwrap();
+    let added = hyscribe_write::roles::add_role(&mut write, "ext_base", "Base", &[]).await;
+    assert!(added.unwrap());
+    write.commit().await.unwrap();
+
+    sql("ALTER TABLE wp_options RENAME COLUMN autoload TO away").await;
+    let failed = ran().await;
+    sql("ALTER TABLE wp_options RENAME COLUMN away TO autoload").await;
+    let why = failed.unwrap_err();
+    assert!(why.contains("autoload"), "{why}");
+    assert!(role().await.is_some());
+
+    let component = folder.join("extension.wasm");
+    let whole = std::fs::read(&component).unwrap();
+    std::fs::write(&component, b"broken").unwrap();
+    let broken = hyscribe_ext::Runtime::new(dir.path(), dir.path());
+    let failed = uninstall(&writer, &broken, &found, &[], constants).await;
+    std::fs::write(&component, whole).unwrap();
+    let why = failed.unwrap_err();
+    assert!(why.starts_with("it does not load: "), "{why}");
+    assert!(role().await.is_some());
+
+    let version = "UPDATE wp_options SET option_value = option_value + 1 \
+        WHERE option_name = 'db_version'";
+    sql(version).await;
+    let failed = ran().await;
+    sql(&version.replace("+ 1", "- 1")).await;
+    assert!(failed.is_err());
+    assert!(role().await.is_some());
+
+    assert_eq!(ran().await, Ok(()));
+    assert_eq!(role().await, None);
+}

@@ -279,8 +279,9 @@ impl RenderSite for Reads<'_> {
 
     fn remote_get(&self, url: &[u8], get: &Get) -> Option<Result<Response, Vec<u8>>> {
         // A site without a client fetches nothing, which counts for nothing.
-        let allowed = self.site.fetch.is_some() && self.site.fetches.count();
-        allowed.then(|| remote_get(self.site, self, url, get))?
+        let client = self.site.fetch.as_deref()?;
+        let allowed = self.site.fetches.count();
+        allowed.then(|| remote_get((self.site, client), self, url, get))
     }
 
     fn fetches(&self) -> Option<&hyscribe_render::outbound::Fetches> {

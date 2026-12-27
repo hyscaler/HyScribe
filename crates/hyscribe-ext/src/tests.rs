@@ -1727,13 +1727,23 @@ fn round(request: &Request, hook: &str) -> String {
 /// What the callback `named` answers on the test extension's route `at`, a
 /// method and its path in `ext/v1`.
 fn route(request: &Request, at: &str, named: &str, args: &[Value]) -> Option<Value> {
-    let (method, path) = at.split_once(' ')?;
+    ran(request, at, named, args).unwrap()
+}
+
+/// [`route`], or that the callback did not run to its end.
+fn ran(
+    request: &Request,
+    at: &str,
+    named: &str,
+    args: &[Value],
+) -> Result<Option<Value>, hyscribe_model::hooks::Unrun> {
+    let (method, path) = at.split_once(' ').unwrap();
     let routes = request.routes();
     let found = routes.iter().find(|(_, route)| {
         route.full() == format!("/ext/v1{path}") && route.methods.iter().any(|m| m == method)
     });
     let (at, _) = found.unwrap_or_else(|| panic!("no route {at}"));
-    request.route(*at, callback(named), args).unwrap()
+    request.route(*at, callback(named), args)
 }
 
 /// A store is named for the extension or for the plugin it replaces; core's,
@@ -1931,6 +1941,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "register_post_type_args",
             "register_taxonomy_args",
             "resetpass_form",
+            "rest_pre_dispatch",
+            "rest_pre_insert_post",
             "rest_route_for_post_type_items",
             "rest_route_for_taxonomy_items",
             "sanitize_option_ext_title",
@@ -2848,9 +2860,9 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     assert_eq!(request.route((1, 0), callback("Route"), ask), Ok(None));
     assert_eq!(request.reports(), []);
     // A trap stops the extension for the request.
-    assert_eq!(route(&request, "GET /trap", "Trap", ask), None);
-    let stopped = request.route((0, 0), callback("Permission"), ask);
-    assert_eq!(stopped, Err(hyscribe_model::hooks::Unrun));
+    let unrun = Err(hyscribe_model::hooks::Unrun);
+    assert_eq!(ran(&request, "GET /trap", "Trap", ask), unrun);
+    assert_eq!(ran(&request, "GET /items", "Permission", ask), unrun);
     let reports = request.reports();
     assert!(
         matches!(reports.as_slice(), [Report { hook, callback: Some(trapped), fault: Fault::Trap(_), .. }] if hook == "/ext/v1/trap" && *trapped == callback("Trap")),

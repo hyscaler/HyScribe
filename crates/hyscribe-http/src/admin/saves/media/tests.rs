@@ -611,7 +611,6 @@ async fn edits_stop_as_php_stops() {
         "post_ID=801&post_status=draft",
         "post_ID=99999",
         "post_ID=",
-        "post_ID=1",
         "post_ID=801&_thumbnail_id=-1",
         "post_ID=817&_thumbnail_id=805",
         "post_ID=817&id3_artist[]=a",

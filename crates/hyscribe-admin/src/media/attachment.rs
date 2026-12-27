@@ -19,12 +19,13 @@ use hyscribe_render::post::admin_title;
 use hyscribe_render::template::replace;
 use hyscribe_render::user_avatar;
 
-use super::image::{attachment_image, attachment_url, image_src, metadata};
+use super::image::{attachment_url, image_src, metadata, stored_image};
 use super::{MEDIA_SCRIPTS, MEDIA_STYLES, MediaSite, enqueue_media, size_format};
 use crate::admin_bar::{BarSite, BarView};
 use crate::assets::cookie_path;
 use crate::comments::{CommentsSite, comment_reply};
 use crate::dashboard::{Widget, listed, postbox, postbox_labels, sorted};
+use crate::editor::CLASSIC_EDITOR;
 use crate::editor::form::rich_editing;
 use crate::list_table::{fill, wp_referer_field};
 use crate::menu::Screen;
@@ -61,8 +62,9 @@ pub const EDITABLE: [&str; 9] = [
     "image/x-icon",
 ];
 
-/// The meta boxes hidden until the user shows them: `get_hidden_meta_boxes()`'s.
-const HIDDEN: [&str; 8] = [
+/// The meta boxes of attachments, posts and pages hidden until the user
+/// shows them: `get_hidden_meta_boxes()`'s.
+pub(crate) const HIDDEN: [&str; 8] = [
     "slugdiv",
     "trackbacksdiv",
     "postcustom",
@@ -132,6 +134,7 @@ impl AttachmentArgs {
                 "message" => message = Some(value),
                 "revision" => revision = Some(value),
                 "action" => edit = value == "edit",
+                _ if CLASSIC_EDITOR.contains(&key.as_str()) => {}
                 _ => return None,
             }
         }
@@ -249,14 +252,13 @@ fn plays_by_type(post: &Post) -> bool {
 }
 
 /// `_wp_post_thumbnail_html( $thumbnail, $post )` with the labels that set and remove the
-/// image, `None` for a featured file that is not an image, whose image is
-/// not ported.
+/// image: none shown for a file that has none.
 pub(crate) fn featured_box(
     site: &dyn AttachmentSite,
     post: &Post,
     thumbnail: Option<Vec<u8>>,
     (set, remove): (&str, &str),
-) -> Option<String> {
+) -> String {
     let link = esc_url(
         BarSite::admin_url(
             site,
@@ -268,18 +270,8 @@ pub(crate) fn featured_box(
         .as_bytes(),
     );
     let link = String::from_utf8_lossy(&link);
-    let image = match thumbnail.as_ref().and_then(|id| featured(site, id)) {
-        Some(thumbnail) if thumbnail.post_type == "attachment" => {
-            let file = site
-                .meta(&thumbnail, "_wp_attached_file")
-                .unwrap_or_default();
-            if !is_image(&file, &thumbnail.mime_type) {
-                return None;
-            }
-            Some(attachment_image(site, &thumbnail, (266, 266)))
-        }
-        _ => None,
-    };
+    let image = thumbnail.as_ref().and_then(|id| featured(site, id));
+    let image = image.and_then(|image| stored_image(site, &image, (266, 266)));
     let anchor = |described: &str, text: &str| {
         format!(
             "<p class=\"hide-if-no-js\"><a href=\"{link}\" id=\"set-post-thumbnail\"{described} class=\"thickbox\" role=\"button\" aria-haspopup=\"dialog\" aria-controls=\"wp-media-modal\">{text}</a></p>"
@@ -297,7 +289,7 @@ pub(crate) fn featured_box(
         "<input type=\"hidden\" id=\"_thumbnail_id\" name=\"_thumbnail_id\" value=\"{}\" />",
         esc_attr(&value)
     ));
-    Some(html)
+    html
 }
 
 /// `attachment_id3_data_meta_box()`.
@@ -784,11 +776,20 @@ pub(crate) fn author_box(site: &dyn AttachmentSite, post: &Post, cap: &str) -> S
     )
 }
 
+/// The list of the posts of `post_type`, which names every type but posts.
+fn list_url(site: &dyn AttachmentSite, post_type: &str) -> String {
+    let list = match post_type {
+        "post" => "edit.php".to_string(),
+        _ => format!("edit.php?post_type={post_type}"),
+    };
+    BarSite::admin_url(site, &list)
+}
+
 /// `_admin_notice_post_locked()` for a post no one else holds: the hidden
 /// dialog a user who loses the lock sees, its button to the posts of
 /// `post_type`, named `label`.
 fn taken_over_dialog(site: &dyn AttachmentSite, (post_type, label): (&str, &str)) -> String {
-    let back = BarSite::admin_url(site, &format!("edit.php?post_type={post_type}"));
+    let back = list_url(site, post_type);
     let spinner = BarSite::admin_url(site, "images/spinner-2x.gif");
     format!(
         "\t<div id=\"post-lock-dialog\" class=\"notification-dialog-wrap hidden\">\n\t<div class=\"notification-dialog-background\"></div>\n\t<div class=\"notification-dialog\">\n\t\t\t<div class=\"post-taken-over\">\n\t\t\t<div class=\"post-locked-avatar\"></div>\n\t\t\t<p class=\"wp-tab-first\" tabindex=\"0\">\n\t\t\t<span class=\"currently-editing\"></span><br />\n\t\t\t<span class=\"locked-saving hidden\"><img src=\"{}\" width=\"16\" height=\"16\" alt=\"\" /> Saving revision&hellip;</span>\n\t\t\t<span class=\"locked-saved hidden\">Your latest changes were saved as a revision.</span>\n\t\t\t</p>\n\t\t\t\t\t\t<p><a class=\"button button-primary wp-tab-last\" href=\"{}\">{label}</a></p>\n\t\t</div>\n\t\t\t</div>\n\t</div>\n\t",
@@ -813,10 +814,7 @@ fn lock_dialog(
     };
     let (back, text) = match referer.filter(|r| !editor(r)) {
         Some(referer) => (referer.to_string(), "Go back"),
-        None => (
-            BarSite::admin_url(site, &format!("edit.php?post_type={}", post.post_type)),
-            label,
-        ),
+        None => (list_url(site, &post.post_type), label),
     };
     let (id, nonce) = (
         post.id.to_string(),
@@ -1002,7 +1000,7 @@ fn page(
     let closed = listed(site, "closedpostboxes_attachment");
     let reply = comment_reply(site, Some(2), (false, "single"), 1, (false, false));
     let (reply, trash_notice) = reply.split_once("\t</form>\n\t").unwrap_or_default();
-    let boxes = form.meta_boxes(&hidden, trash_notice, slug_shown)?;
+    let boxes = form.meta_boxes(&hidden, trash_notice, slug_shown);
     let labels = boxes.iter().filter(|b| b.id != "submitdiv");
     let labels = postbox_labels(labels.map(Widget::label), &hidden);
     let boxes = sorted(site, "meta-box-order_attachment", boxes);
@@ -1092,14 +1090,8 @@ impl Form<'_> {
         ["publish", "private"].contains(&self.state.status.as_str())
     }
 
-    /// The meta boxes in registration order; `None` where the featured
-    /// image's box is.
-    fn meta_boxes(
-        &self,
-        hidden: &[String],
-        trash_notice: &str,
-        slug_shown: bool,
-    ) -> Option<Vec<Widget>> {
+    /// The meta boxes in registration order.
+    fn meta_boxes(&self, hidden: &[String], trash_notice: &str, slug_shown: bool) -> Vec<Widget> {
         let (site, post, state) = (self.site, self.post, self.state);
         // Songs and videos have featured images, for a user who may upload.
         let featured = state.kind.plays() && site.can("upload_files");
@@ -1109,7 +1101,7 @@ impl Form<'_> {
                 post,
                 thumbnail_id(site, post),
                 ("Set featured image", "Remove featured image"),
-            )?)
+            ))
         } else {
             None
         };
@@ -1153,7 +1145,7 @@ impl Form<'_> {
         if site.can("edit_others_posts") {
             add("authordiv", "Author", author_box(site, post, "edit_posts"));
         }
-        Some(boxes)
+        boxes
     }
 
     /// The side and normal containers of `boxes`, `(closed, hidden)` as the

@@ -23,6 +23,7 @@ fn view(settings: bool, rules: bool) -> View {
         plugins: None,
         editor: None,
         new_classic: None,
+        formats: true,
         spent: None,
         site_editor: false,
         lock: None,
@@ -56,9 +57,9 @@ async fn a_classic_view_fails_with_its_statement() {
             write.fail_after(budget);
         }
         let own = crate::extensions::write_type(ticket).map(|own| Some(own.with_core_statuses()));
-        auto_draft_written(write, &ctx, own).await
+        auto_draft_written(write, &ctx, own, ("", true)).await
     });
-    let id = drafted.await.unwrap().unwrap();
+    let id = drafted.await.unwrap();
     let mut write = writer.begin_on(conn).await.unwrap();
     assert_eq!(write.post(id).await.unwrap().unwrap().status, "auto-draft");
     drop(write);
@@ -79,11 +80,25 @@ async fn a_classic_view_fails_with_its_statement() {
     deleted.await.unwrap();
     let mut write = writer.begin_on(conn).await.unwrap();
     assert!(write.post(id).await.unwrap().is_none());
-    let none = auto_draft_written(Ok(write), &ctx, Ok(None)).await;
-    assert_eq!(none.unwrap(), None);
+    drop(write);
+    let drafted = settled(async |budget| {
+        let mut write = writer.begin_on(conn).await;
+        if let Ok(write) = &mut write {
+            write.fail_after(budget);
+        }
+        auto_draft_written(write, &ctx, Ok(None), ("page", true)).await
+    });
+    let id = drafted.await.unwrap();
+    let mut write = writer.begin_on(conn).await.unwrap();
+    assert_eq!(write.post(id).await.unwrap().unwrap().post_type, "page");
+    drop(write);
     let begun = writer.begin_on(conn).await;
     let failed = Err(Error::Unported("a type"));
-    assert!(auto_draft_written(begun, &ctx, failed).await.is_err());
+    assert!(
+        auto_draft_written(begun, &ctx, failed, ("", true))
+            .await
+            .is_err()
+    );
 }
 
 /// The Widgets screen's view fails at the statement that fails.
@@ -474,7 +489,7 @@ async fn a_failed_begin_ends_the_editor_s_view() {
         &ctx,
         &target,
         Some(("twentytwentyfive", "")),
-        None,
+        (None, true),
     )
     .await;
     assert!(matches!(written, Err(Error::Db(_))));
@@ -488,7 +503,7 @@ async fn a_failed_begin_ends_the_editor_s_view() {
     let err = write.option_value("home").await.unwrap_err();
     let own = crate::admin::saves::tests::types::registered();
     let own = crate::extensions::write_type(&own[0]).map(Some);
-    let written = auto_draft_written(Err(err), &ctx, own).await;
+    let written = auto_draft_written(Err(err), &ctx, own, ("", true)).await;
     assert!(matches!(written, Err(Error::Db(_))));
 }
 
@@ -1052,6 +1067,14 @@ async fn the_block_editor_opens_and_saves_on_a_site_with_no_theme_here() {
     assert_eq!(count(&mut conn, own).await, 2);
     assert_eq!(count(&mut conn, styles).await, 0);
     assert_eq!(count(&mut conn, mods).await, mods_before);
+    // The theme has no post formats, so a new post takes no default one.
+    let format =
+        "UPDATE wp_options SET option_value = 'aside' WHERE option_name = 'default_post_format'";
+    sqlx::query(format).execute(&mut conn).await.unwrap();
+    let new = crate::admin::tests::send(&site, "GET", "/hs-admin/post-new", &cookies, None).await;
+    assert_eq!(new.status(), StatusCode::OK);
+    let formats = "SELECT COUNT(*) FROM wp_term_taxonomy WHERE taxonomy = 'post_format'";
+    assert_eq!(count(&mut conn, formats).await, 0);
     // The Site Editor would save to the wrong theme: refused, readably.
     let refused =
         crate::admin::tests::send(&site, "GET", "/hs-admin/site-editor", &cookies, None).await;

@@ -9,8 +9,10 @@
 
 use hyscribe_config::Constants;
 use hyscribe_db::{PostFields, Write};
+use hyscribe_kses::sanitize_key;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::formatting::sanitize_title;
+use hyscribe_render::post::POST_FORMATS;
 
 use crate::options::{Meta, add_metadata, delete_metadata, get_metadata, update_metadata};
 use crate::terms::{
@@ -33,6 +35,7 @@ pub(crate) mod trash;
 pub use autosave::{Revisioned, wp_create_editor_autosave, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
 pub use fired::wp_post;
+pub use hooks::upgrade_revisions;
 pub use registered::{
     PostType, Prepared, Removal, wp_autosave_registered_post, wp_insert_core_post_data,
     wp_insert_page_data, wp_insert_post_data, wp_insert_registered_post, wp_remove_core_post,
@@ -495,19 +498,37 @@ pub async fn wp_unique_post_slug(
 }
 
 /// `get_default_post_to_edit( $post_type, true )`: a new `auto-draft`, with
-/// the daily deletion of old ones scheduled. A default post format is not ported.
+/// the daily deletion of old ones scheduled; a post takes the default format
+/// where the theme `formats` posts.
 pub async fn get_default_post_to_edit(
     write: &mut Write<'_>,
     ctx: &Context,
-    post_type: &str,
+    (post_type, formats): (&str, bool),
 ) -> Result<u64> {
-    let id = wp_insert_post(write, ctx, auto_draft(post_type)).await?;
-    let format = write.option_value("default_post_format").await?;
-    if post_type == "post" && format.is_some_and(|format| truthy(&format)) {
-        return Err(Error::Unported("a default post format"));
+    let id = wp_insert_post_quietly(write, ctx, auto_draft(post_type), None).await?;
+    if formats && post_type == "post" {
+        let format = write.option_value("default_post_format").await?;
+        if let Some(format) = format.filter(|format| truthy(format)) {
+            set_post_format(write, id, &format).await?;
+        }
     }
+    wp_after_insert_post(write, ctx, (id, None), None).await?;
     schedule_auto_draft_delete(write, ctx).await?;
     Ok(id)
+}
+
+/// `set_post_format( $id, $format )`, an unknown format as none.
+pub async fn set_post_format(write: &mut Write<'_>, id: u64, format: &[u8]) -> Result<()> {
+    let slug = sanitize_key(format);
+    let known = POST_FORMATS.iter().skip(1).any(|(known, _)| *known == slug);
+    let term = if known {
+        format!("post-format-{slug}")
+    } else {
+        String::new()
+    };
+    let term = TermList::Text(term.as_bytes());
+    wp_set_post_terms(write, id, term, Taxonomy::PostFormat, false).await?;
+    Ok(())
 }
 
 /// [`get_default_post_to_edit`] of a type an extension registered.
@@ -645,8 +666,9 @@ pub async fn custom_css_post_lookup(
 /// The post a block editor's view is of.
 #[derive(Clone, Copy, Debug)]
 pub enum Edited<'a> {
-    /// `post-new.php` of a post type: a new auto-draft.
-    New(&'a str),
+    /// `post-new.php` of a post type, and whether the theme has post
+    /// formats: a new auto-draft.
+    New(&'a str, bool),
     /// `post-new.php` of a post type an extension registered.
     NewOf(&'a PostType),
     /// `post.php?action=edit` of a post.
@@ -667,7 +689,9 @@ pub async fn block_editor_view(
 ) -> Result<(u64, u64)> {
     // The theme pattern cache transient PHP also writes is skipped.
     let id = match edited {
-        Edited::New(post_type) => get_default_post_to_edit(write, ctx, post_type).await?,
+        Edited::New(post_type, formats) => {
+            get_default_post_to_edit(write, ctx, (post_type, formats)).await?
+        }
         Edited::NewOf(post_type) => default_registered_post(write, ctx, post_type).await?,
         Edited::Existing(id) => id,
     };

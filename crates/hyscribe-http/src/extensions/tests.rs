@@ -5328,6 +5328,7 @@ async fn a_list_tells_registration_dates_with_the_sign_in_names() {
         let list = UserList {
             query: hyscribe_model::UserQuery::default(),
             counted: false,
+            fields: hyscribe_ext::lists::UserFields::All,
             login,
             email: false,
             time: std::time::Duration::from_secs(5),

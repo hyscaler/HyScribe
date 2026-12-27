@@ -10,6 +10,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a plugin that asks for the site's address while it is activated, such as HyScribe SEO Suite, can be activated from the Plugins screen
 - Fixed: markup that repeats an attribute hundreds of times in one tag no longer makes a page grow to gigabytes
 
+## 2026-12-27: An image is kept without the sizes that fail
+
+- Fixed: an uploaded image one of whose smaller sizes could not be written was answered with an error, in REST, `async-upload` and Add New Media, though its attachment was stored. As in WordPress it is kept without that size and the upload is answered as any other, with `X-WP-Upload-Attachment-ID`. So is one whose `-scaled` copy fails, which keeps its original, and one where making the sizes stops, which has none (ADR 0015's amendment)
+- What refuses an upload before it is stored is unchanged
+- Recorded from PHP: 42 answers, seven uploads as a visitor and each role (`reference/upload-routes/cases-unwritten.list`)
+
 ## 2026-12-27: A warning for options that control the site
 
 - The Permissions screen, `hyscribe plugin grants` and the list an install or an update prints now warn of a permission to write a core option that gives control over the site, such as `default_role`, `active_plugins`, `siteurl` or the active theme, and say what writing it allows (ADR 0032's amendment)

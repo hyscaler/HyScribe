@@ -626,7 +626,7 @@ async fn an_edit_needs_a_writer_and_an_uploads_folder() {
         std::fs::rename(file.with_extension("kept"), file).unwrap();
     }
     // Sizes that cannot be written, the folder locked once the attachment
-    // is in, answer the error page.
+    // is in, are left out and the edit kept.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -644,7 +644,7 @@ async fn an_edit_needs_a_writer_and_an_uploads_folder() {
         let locked = Arc::into_inner(site_in(sessions.path(), uploads.path()).await).unwrap();
         let status = edit(Arc::new(locked.with_uploads(locking))).await;
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(status, StatusCode::CREATED);
     }
     emptied(uploads.path());
     reset().await;

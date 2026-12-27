@@ -462,7 +462,7 @@ async fn the_edit_s_actions_write_its_rows_and_stop_whole() {
         assert!(matches!(done, Err(Refused::Invalid(_))), "{done:?}");
         assert!(dir.path().join(&prepared.handled.file).exists());
     }
-    // The sizes of an attachment cannot be written where the folder locks.
+    // Where the folder locks, the attachment is kept without its sizes.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -477,7 +477,9 @@ async fn the_edit_s_actions_write_its_rows_and_stop_whole() {
             .complete_edit(&site, actions, &ctx, (&prepared, &edit()))
             .await;
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(matches!(done, Err(Refused::Failed(_))), "{done:?}");
+        let rows = rows(&mut outer, done.unwrap()).await;
+        let meta = unserialize_text(&rows[2].1);
+        assert!(meta.contains("s:5:\"sizes\";a:0:{}"), "{meta}");
     }
     // A site whose sizes cannot be written stops with that reason.
     let (dir, uploads) = kept("photo.jpg");

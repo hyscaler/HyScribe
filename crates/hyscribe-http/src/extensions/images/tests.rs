@@ -11,7 +11,7 @@ use std::time::Duration;
 use hyscribe_db::Writer;
 use hyscribe_model::image_steps::Step;
 use hyscribe_render::date::{Zone, format_unix};
-use hyscribe_storage::memory::{Call, Memory};
+use hyscribe_storage::memory::Memory;
 use hyscribe_write::options::update_metadata;
 use hyscribe_write::posts::{wp_insert_attachment, wp_insert_post};
 use tokio::runtime::Handle;
@@ -398,13 +398,16 @@ async fn a_statement_that_fails_fails_the_edit() {
     assert!(budget > 20, "{budget}");
 }
 
-/// A picture of a bucket is edited in the bucket; sizes it does not take
-/// fail the call with the attachment and its file there, as PHP leaves them.
+/// A picture of a bucket is edited in the bucket; where making the sizes
+/// stops, the call fails with the attachment and its file there, as PHP
+/// leaves them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bucket_s_attachments_are_edited_in_it() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let store = Arc::new(Memory::new());
-    let uploads = Arc::new(crate::uploads::tests::in_bucket(&store, None));
+    let uploads = crate::uploads::tests::in_bucket(&store, None);
+    let uploads = uploads.with_hooks(Arc::new(crate::uploads::attach::tests::Stopping));
+    let uploads = Arc::new(uploads);
     let (writer, live, _site) = requested(1, Some(uploads.clone()), "").await;
     let ids = attachments(&writer).await;
     let mut write = writer.begin().await.unwrap();
@@ -421,7 +424,6 @@ async fn a_bucket_s_attachments_are_edited_in_it() {
         .await
         .unwrap();
     write.commit().await.unwrap();
-    store.fail_when(|call, key| call == Call::Put && key.ends_with("-scaled.jpg"));
     let edit = ImageEdit {
         steps: Vec::new(),
         ..turn(
@@ -430,7 +432,7 @@ async fn a_bucket_s_attachments_are_edited_in_it() {
         )
     };
     let answer = asked(&live, move |live| live.edited_image(&edit)).await;
-    let why = r#"Failed("a size was not written")"#;
+    let why = r#"Failed("no metadata was made")"#;
     assert_eq!(answer, Err(Unedited::Failed(why.into())));
     let kept = store.objects();
     assert!(

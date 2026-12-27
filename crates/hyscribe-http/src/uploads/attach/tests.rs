@@ -1091,11 +1091,11 @@ fn audio_text_names_what_the_tags_give() {
     assert_eq!(text(&[], ""), untitled(""));
 }
 
-/// Sizes the month's folder cannot take stop the upload with the reason
-/// the generation gives.
+/// Sizes the month's folder cannot take are left out, and the attachment
+/// is kept with its metadata, as PHP keeps it.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn an_upload_whose_sizes_cannot_be_written_stops_with_that_reason() {
+async fn an_upload_whose_sizes_cannot_be_written_is_kept() {
     let _alone = hyscribe_testkit::writes::turn().await;
     use sqlx::Connection as _;
     use std::os::unix::fs::PermissionsExt as _;
@@ -1124,12 +1124,11 @@ async fn an_upload_whose_sizes_cannot_be_written_stops_with_that_reason() {
     let mut conn = Connection::connect_with(&options).await.unwrap();
     let mut outer = conn.begin().await.unwrap();
     let actions = Actions::On(&writer, &mut outer, None);
-    let refused = uploads
+    let kept = uploads
         .complete(&site, actions, &context(), &prepared)
-        .await
-        .unwrap_err();
+        .await;
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(refused, Refused::Failed("a size was not written".into()));
+    assert!(kept.is_ok(), "{kept:?}");
     let (_, meta) = attached(&mut outer).await;
     assert!(
         meta.contains(r#""sizes":[]"#) && meta.contains("photo.jpg"),
@@ -1155,7 +1154,7 @@ async fn attached(conn: &mut Connection) -> (String, String) {
 
 /// Hooks that stop the making of an image's sizes, as a filter that throws
 /// does in PHP.
-struct Stopping;
+pub(crate) struct Stopping;
 
 impl hyscribe_image::hooks::Hooks for Stopping {
     fn intermediate_image_sizes_advanced(
@@ -1179,8 +1178,8 @@ fn without_filesize(meta: &str) -> String {
 }
 
 /// Where making an image's sizes stops, the metadata PHP saves before it is
-/// kept, a `-scaled` copy in it; the answer is still the failure, also
-/// where that metadata cannot be saved.
+/// kept, a `-scaled` copy in it, and so is the attachment; a database that
+/// does not save it fails the upload.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_whose_sizes_stop_keeps_its_first_metadata_as_php() {
     use sqlx::Connection as _;
@@ -1229,7 +1228,7 @@ async fn an_image_whose_sizes_stop_keeps_its_first_metadata_as_php() {
             let ctx = context();
             let made = uploads.complete_kept(&site, actions, &ctx, &prepared);
             let (id, later) = made.await.unwrap();
-            assert_eq!(later, Some(Refused::Failed("no metadata was made".into())));
+            assert_eq!(later.is_some(), fail.is_some(), "{later:?}");
             if fail.is_some() {
                 let saved: (i64,) = sqlx::query_as(
                     "SELECT COUNT(*) FROM wp_postmeta WHERE post_id = ? \

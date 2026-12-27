@@ -481,7 +481,9 @@ async fn no_size_is_written_through_a_link_put_in_later() {
     let handled = handled.unwrap();
     let moved = dir.path().join("2026/checked");
     swap(&dir.path().join("2026/11"), &moved, outside.path());
-    assert!(uploads.generate(&site, &handled, 5).is_err());
+    let generated = uploads.generate(&site, &handled, 5).unwrap();
+    assert!(generated.files.is_empty());
+    assert!(sizes_of(&generated.meta).is_empty());
     assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
     assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 1);
 }
@@ -912,12 +914,8 @@ async fn metadata_not_ported_stops_an_upload() {
     let handled = uploads.handle(&site, sent("x.jpg", with_xmp()), time, false);
     let handled = handled.unwrap();
     assert!(uploads.generate(&site, &handled, 5).is_err());
-    // Nothing was made before it stopped, so no action starts to save it.
-    let primary = hyscribe_config::Mode::Primary;
-    let writer = hyscribe_db::Writer::open(&hyscribe_testkit::fixture_database(), primary).await;
-    let writer = writer.unwrap().unwrap();
-    let mut actions = attach::Actions::Pool(&writer);
-    let made = uploads.made(&site, &mut actions, &handled, 5).await;
+    // Nothing was made before it stopped, so there is nothing to save.
+    let made = uploads.made(&site, &handled, 5);
     let none = Refused::Failed("no metadata was made".into());
     assert_eq!(made.unwrap_err(), none);
     for err in [
@@ -947,10 +945,11 @@ async fn sizes_are_made_on_the_pool_and_written_beside_the_upload() {
     for size in ["photo-150x150.jpg", "photo-300x225.jpg"] {
         assert!(dir.path().join("2026/11").join(size).is_file(), "{size}");
     }
-    // A size that cannot be written stops the upload.
+    // A size that cannot be written is left out.
     let locked = std::fs::Permissions::from_mode(0o500);
     std::fs::set_permissions(dir.path().join("2026/11"), locked).unwrap();
-    assert!(uploads.generate(&site, &handled, 5).is_err());
+    let unwritten = uploads.generate(&site, &handled, 5).unwrap();
+    assert!(unwritten.files.is_empty() && sizes_of(&unwritten.meta).is_empty());
     // Without folders by month, beside the upload in the uploads folder.
     let flat = site_with(&[("uploads_use_yearmonth_folders", b"")]).await;
     let handled = uploads.handle(&flat, sent("flat.jpg", corpus("photo.jpg")), time, false);
@@ -1749,25 +1748,17 @@ async fn a_size_that_cannot_be_put_is_left_out_and_the_original_stays() {
             "site/uploads/2026/11/photo.jpg"
         ]
     );
-    let Value::Array(meta) = &kept.meta else {
-        panic!("an array");
-    };
-    let sizes = meta
-        .iter()
-        .find_map(|(key, value)| match (key, value) {
-            (hyscribe_phpser::Key::String(k), Value::Array(sizes)) if k == b"sizes" => Some(sizes),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(sizes.len(), 1);
-    assert_eq!(
-        sizes[0].0,
-        hyscribe_phpser::Key::String(b"thumbnail".to_vec())
-    );
+    assert_eq!(sizes_of(&kept.meta), [Key::String(b"thumbnail".to_vec())]);
+}
+
+/// The names of the sizes `meta` lists.
+fn sizes_of(meta: &Value) -> Vec<Key> {
+    let sizes = meta.get_str("sizes").unwrap().as_array().unwrap();
+    sizes.iter().map(|(name, _)| name.clone()).collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_scaled_original_that_cannot_be_put_stops_the_upload() {
+async fn a_scaled_original_that_cannot_be_put_leaves_the_original() {
     let store = Arc::new(hyscribe_storage::memory::Memory::new());
     let uploads = in_bucket(&store, None);
     let site = site_with(&[]).await;
@@ -1778,10 +1769,23 @@ async fn a_scaled_original_that_cannot_be_put_stops_the_upload() {
     store.fail_when(|call, key| {
         call == hyscribe_storage::memory::Call::Put && key.ends_with("-scaled.jpg")
     });
-    let failed = uploads.generate(&site, &handled, 5).unwrap_err();
-    assert_eq!(failed, Refused::Failed("a size was not written".into()));
-    // Nothing is taken back: the original is what the row names.
-    assert!(store.objects().contains_key("site/uploads/2026/11/big.jpg"));
+    let kept = uploads.generate(&site, &handled, 5).unwrap();
+    assert_eq!(kept.attached_file, None);
+    let text = |key: &str| kept.meta.get_str(key).map(Value::to_php_string);
+    assert_eq!(text("file"), Some(b"2026/11/big.jpg".to_vec()));
+    assert_eq!(text("width"), Some(b"2600".to_vec()));
+    assert_eq!(text("original_image"), None);
+    let size = corpus("big.jpg").len().to_string().into_bytes();
+    assert_eq!(text("filesize"), Some(size));
+    let sizes = sizes_of(&kept.meta);
+    assert_eq!(sizes.len(), kept.files.len());
+    assert!(
+        sizes.contains(&Key::String(b"medium".to_vec())),
+        "{sizes:?}"
+    );
+    let held = store.objects();
+    assert_eq!(held.len(), sizes.len() + 1);
+    assert!(held.contains_key("site/uploads/2026/11/big.jpg"));
 }
 
 /// A folder whose third write fails, as a disk that fills does.
@@ -1824,7 +1828,7 @@ impl Store for Filling {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_sizes_written_before_one_that_fails_are_taken_back() {
+async fn a_size_that_fails_leaves_the_others() {
     let dir = tempfile::tempdir().unwrap();
     let local = Arc::new(Local::new(dir.path().into()));
     let store = Arc::new(Filling {
@@ -1845,9 +1849,14 @@ async fn the_sizes_written_before_one_that_fails_are_taken_back() {
     store.puts.store(0, std::sync::atomic::Ordering::SeqCst);
     let month = dir.path().join("2026/11");
     let before = std::fs::read_dir(&month).unwrap().count();
-    let failed = uploads.generate(&site, &handled, 5).unwrap_err();
-    assert_eq!(failed, Refused::Failed("a size was not written".into()));
-    assert_eq!(std::fs::read_dir(&month).unwrap().count(), before);
+    let kept = uploads.generate(&site, &handled, 5).unwrap();
+    let scaled = kept.attached_file.unwrap();
+    assert_eq!(scaled, "2026/11/big-scaled.jpg");
+    assert!(dir.path().join(scaled).is_file());
+    let sizes = sizes_of(&kept.meta);
+    assert_eq!(sizes.len(), kept.files.len() - 1);
+    let now = std::fs::read_dir(&month).unwrap().count();
+    assert_eq!(now - before, kept.files.len());
 }
 
 /// A bucket that counts the bytes it hands out.

@@ -625,3 +625,64 @@ async fn a_custom_field_is_no_other_by_the_collation() {
         assert!(!page.contains("x()"), "{uri}");
     }
 }
+
+/// `sanitize_post_meta_footnotes`: the footnotes of a user without
+/// `unfiltered_html` are filtered in a custom field too, added or changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn footnotes_in_a_custom_field_are_filtered() {
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(&config, "INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES (900, 1, 'size', '1'), (901, 1, 'size', '1')").await;
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
+    as_role(&config, "author").await;
+    let raw = r#"[{"content":"A \"b\"<script>x()</script>","id":"AB 1"}]"#;
+    let sent = String::from_utf8(hyscribe_phpser::urlencode(raw.as_bytes())).unwrap();
+    let nonce = session_nonce(&site, &cookies, "add-meta").await;
+    let ajax = format!("action=add-meta&_ajax_nonce-add-meta={nonce}");
+    let update = session_nonce(&site, &cookies, "update-post_1").await;
+    let form = format!(
+        "_wpnonce={update}&action=editpost&post_type=post&post_ID=1&post_author=1&post_title=T&content=C"
+    );
+    for (uri, body) in [
+        (
+            "admin-ajax.php",
+            format!("{ajax}&post_id=1&metakeyinput=footnotes&metavalue={sent}"),
+        ),
+        (
+            "admin-ajax.php",
+            format!("{ajax}&meta[900][key]=footnotes&meta[900][value]={sent}"),
+        ),
+        (
+            "post.php",
+            format!("{form}&meta[901][key]=footnotes&meta[901][value]={sent}"),
+        ),
+        (
+            "post.php",
+            format!("{form}&metakeyinput=footnotes&metavalue={sent}"),
+        ),
+    ] {
+        let status = posted(&site, &format!("/hs-admin/{uri}"), &cookies, body)
+            .await
+            .status();
+        assert!([200, 302].contains(&status.as_u16()), "{uri}: {status}");
+    }
+    let kept = "SELECT meta_value FROM wp_postmeta WHERE post_id = 1 AND meta_key = 'footnotes'";
+    let kept: Vec<_> = rows_of(&config, kept).await.concat();
+    let filtered = r#"[{"id":"ab1","content":"A \"b\""}]"#;
+    assert_eq!(kept, vec![Some(filtered.to_string()); 4]);
+    // Footnotes that are no text are no field's value.
+    let array = format!("{ajax}&post_id=1&metakeyinput=footnotes&metavalue[]=1");
+    let refused = posted(&site, "/hs-admin/admin-ajax.php", &cookies, array).await;
+    assert_eq!(refused.status(), 501);
+}

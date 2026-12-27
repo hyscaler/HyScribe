@@ -37,6 +37,7 @@ fn grants() -> Grants {
         post_writes: set(&["rest", "page", "admin"]),
         hosts: set(&["www.google.com"]),
         dynamic_hosts: true,
+        dynamic_redirects: true,
         redirect_hosts: set(&["pay.example.com"]),
         remote_hosts: set(&["cdn.example.com", "*.assets.example.org"]),
         remote_admin_hosts: set(&["admin.example.com", "*.admin-assets.example.org"]),
@@ -55,10 +56,13 @@ fn grants() -> Grants {
         user_writes: set(&["nickname", "description"]),
         login_write: true,
         user_creates: set(&["wpseo_manager"]),
+        customers: set(&["wpseo_manager"]),
+        delete_customers: set(&["wpseo_manager"]),
         own_writes: set(&["user_email"]),
         sign_in: true,
         sessions: true,
         log_out: true,
+        range: true,
         hash_schemes: set(&["wpcf7_submission"]),
         image_sizes: set(&["wpcf7_thumb"]),
         widgets: set(&["wpcf7_widget"]),
@@ -877,6 +881,12 @@ fn core_capabilities_go_on_its_own_roles_up_to_the_ceiling() {
     );
     grants.core_capabilities = set(&[]);
     grants.user_creates = set(&[]);
+    let unowned = grants.check().unwrap_err();
+    assert!(unowned.starts_with("[users] customers"), "{unowned}");
+    grants.customers = set(&[]);
+    let unowned = grants.check().unwrap_err();
+    assert!(unowned.starts_with("[users] delete_customers"), "{unowned}");
+    grants.delete_customers = set(&[]);
     let unserved = grants.check().unwrap_err();
     assert!(unserved.starts_with("[users] served"), "{unserved}");
     grants.served_users = set(&[]);
@@ -1002,6 +1012,7 @@ fn lists_what_it_asks_for() {
             "Loads scripts and styles of other sites on its pages",
             "Loads scripts and styles of other sites in hs-admin",
             "Sends requests to hosts the site names",
+            "Sends visitors to hosts the site names",
             "Cron recurrences it adds",
             "Runs its cron events in the background",
             "Reads of the request",
@@ -1018,6 +1029,7 @@ fn lists_what_it_asks_for() {
             "Cookies it sets",
             "Cookies it lets scripts read",
             "Request headers it reads",
+            "Which part of a file is asked for",
             "Response headers it sends",
             "Reads of users",
             "Lists of all users",
@@ -1027,6 +1039,8 @@ fn lists_what_it_asks_for() {
             "User fields it writes",
             "Sign in names it changes",
             "Accounts it creates, by role",
+            "Accounts of others it changes, by role",
+            "Accounts of others it deletes, by role",
             "Fields of their own account a user changes with it",
             "Signs users in",
             "Starts sessions",
@@ -1162,6 +1176,12 @@ fn lists_what_it_asks_for() {
         named(&listed, "Accounts it creates, by role"),
         ["wpseo_manager"]
     );
+    for heading in [
+        "Accounts of others it changes, by role",
+        "Accounts of others it deletes, by role",
+    ] {
+        assert_eq!(named(&listed, heading), ["wpseo_manager"]);
+    }
     assert_eq!(
         named(
             &listed,
@@ -1249,6 +1269,10 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Sends requests to hosts the site names"),
         [DYNAMIC_HOSTS]
+    );
+    assert_eq!(
+        named(&listed, "Sends visitors to hosts the site names"),
+        [DYNAMIC_REDIRECTS]
     );
     assert_eq!(
         named(&listed, "Cron recurrences it adds"),
@@ -1533,6 +1557,37 @@ fn accounts_are_made_as_granted() {
         );
         assert_eq!(named.check(), Err(why), "{role}");
     }
+    let changed = |role: &str| Grants {
+        roles: set(&["customer"]),
+        customers: set(&[role]),
+        ..Grants::default()
+    };
+    for role in ["customer", "subscriber"] {
+        assert_eq!(changed(role).check(), Ok(()));
+        assert_eq!(changed(role).customers(), Ok(&set(&[role])));
+        assert!(changed(role).deleted_customers().is_err());
+    }
+    let deleting = Grants {
+        delete_customers: set(&["editor"]),
+        ..Grants::default()
+    };
+    assert_eq!(
+        deleting.check(),
+        Err("[users] delete_customers editor is not a role whose accounts it takes: it names one of [roles] names, or subscriber".into())
+    );
+    assert_eq!(deleting.deleted_customers(), Ok(&set(&["editor"])));
+    assert!(deleting.customers().is_err());
+    assert_eq!(
+        changed("editor").check(),
+        Err("[users] customers editor is not a role whose accounts it takes: it names one of [roles] names, or subscriber".into())
+    );
+    assert_eq!(
+        named(&["customer"]).customers(),
+        Err(
+            "changing another person's account is not under [users] customers in the manifest"
+                .into()
+        )
+    );
     let own = |field: &str| Grants {
         own_writes: set(&[field]),
         ..Grants::default()
@@ -2182,7 +2237,14 @@ fn headers_kept_from_extensions() {
         assert_eq!(read(name).check(), Err(why));
         assert!(!read(name).reads(name), "{name}");
     }
-    for name in ["Nonce", "User-ID", "Cache-Control", "Vary", "X-Robots-Tag"] {
+    for name in [
+        "Nonce",
+        "User-ID",
+        "Cache-Control",
+        "Vary",
+        "X-Robots-Tag",
+        "Referrer-Policy",
+    ] {
         assert_eq!(send(name).check(), Ok(()));
         assert!(send(name).sends(&name.to_lowercase()));
         assert!(!send(name).sends("X-Other"));

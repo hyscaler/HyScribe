@@ -97,3 +97,29 @@ fn an_own_answer_names_its_headers() {
     let own: Own = answered(response).extensions_mut().remove().unwrap();
     assert_eq!(own.0, ["x-robots-tag"]);
 }
+
+/// A referrer policy as strict as the host's stands, and any other gives way
+/// to the host's, as do two of which one is not.
+#[tokio::test]
+async fn a_strict_referrer_policy_stands() {
+    let own = "strict-origin-when-cross-origin";
+    for (sent, answered) in [
+        (&[][..], own),
+        (&["no-referrer"], "no-referrer"),
+        (&["same-origin"], "same-origin"),
+        (&["unsafe-url"], own),
+        (&["no-referrer", "unsafe-url"], own),
+        (&["\u{e9}"], own),
+    ] {
+        let mut response = Response::new(axum::body::Body::empty());
+        for value in sent {
+            let value = HeaderValue::from_bytes(value.as_bytes()).unwrap();
+            let headers = response.headers_mut();
+            headers.append(header::REFERRER_POLICY, value);
+        }
+        let response = crate::security_headers(response).await;
+        let policies = response.headers().get_all(header::REFERRER_POLICY);
+        let policies: Vec<_> = policies.iter().collect();
+        assert_eq!(policies, [answered], "{sent:?}");
+    }
+}

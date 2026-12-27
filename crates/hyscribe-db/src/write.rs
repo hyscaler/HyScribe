@@ -163,7 +163,7 @@ fn text(row: &Record, name: &str) -> String {
     String::from_utf8_lossy(&bytes(row, name)).into_owned()
 }
 
-/// An option's autoload and value, then its timeout option's value.
+/// An option's autoload, its timeout option's value, then its own value.
 pub type OptionPair = (Option<String>, Option<Vec<u8>>, Option<Vec<u8>>);
 
 /// The two options of a transient, whichever of them exist.

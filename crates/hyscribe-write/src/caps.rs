@@ -90,6 +90,14 @@ impl Caps {
         user.has_cap(self, "read_post", &[Value::Int(id.cast_signed())])
     }
 
+    /// Whether the user's roles or their own list give the primitive `cap`,
+    /// whatever `map_meta_cap()` or a filter of it makes of it.
+    pub fn holds(&self, cap: &str) -> bool {
+        let user = self.current();
+        let mut held = user.allcaps().iter();
+        held.any(|(name, on)| name.to_php_string() == cap.as_bytes() && !on.is_empty())
+    }
+
     /// The capability `name` (`edit_posts`, `publish_posts` and so on) of
     /// posts of `post_type`, as `$ptype->cap` names it.
     pub fn can_type(&self, name: &str, post_type: &str) -> bool {

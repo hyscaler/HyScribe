@@ -83,6 +83,7 @@ async fn a_row_action_acts_after_both_checks_only() {
         "admin?action=ext_unchecked".to_string(),
         format!("admin?action=ext_unchecked&only=nonce&_wpnonce={nonce}"),
         "admin?action=ext_unchecked&only=capability".to_string(),
+        "admin?action=ext_unchecked&only=own%20nonce".to_string(),
         "admin?action=ext_unchecked&only=nonce&_wpnonce=0123456789".to_string(),
     ] {
         let response = asked_live(&site, &format!("/hs-admin/{query}"), admin, None).await;

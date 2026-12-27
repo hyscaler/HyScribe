@@ -138,6 +138,22 @@ fn entries(value: &Value) -> impl Iterator<Item = (Option<Vec<u8>>, Vec<u8>)> {
     })
 }
 
+/// The referrer policies an extension sends: none tells another site more
+/// than the host's own, `strict-origin-when-cross-origin`.
+const REFERRER: [&str; 4] = [
+    "no-referrer",
+    "same-origin",
+    "strict-origin",
+    "strict-origin-when-cross-origin",
+];
+
+/// Whether `policy` is a referrer policy an extension may send.
+pub fn strict_referrer(policy: &str) -> bool {
+    REFERRER
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(policy))
+}
+
 /// What one extension may send with an answer: cookies, bytes of one as
 /// sent, bytes of them all, and headers.
 const MAX_COOKIES: usize = 16;
@@ -297,8 +313,11 @@ pub(crate) struct Shared {
     main_conditions: Arc<AtomicUsize>,
     /// Whether a nonce passed `wp_verify_nonce()` in this request.
     nonce_passed: AtomicBool,
-    /// Whether `current_user_can()` answered yes in this request.
-    capability_passed: AtomicBool,
+    /// The place of each extension `current_user_can()` answered yes.
+    allowed: Mutex<BTreeSet<usize>>,
+    /// The place of each extension that checked a nonce the request sent,
+    /// with the user whose it was.
+    vouched: Mutex<BTreeSet<(usize, u64)>>,
     /// The bytes the extensions wrote to their kept files in this request.
     written: Mutex<u64>,
     /// The bytes read of files being uploaded.
@@ -455,7 +474,8 @@ impl Request {
             main_query: Mutex::default(),
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
-            capability_passed: AtomicBool::new(false),
+            allowed: Mutex::default(),
+            vouched: Mutex::default(),
             written: Mutex::default(),
             handled: Mutex::default(),
             account: Mutex::default(),
@@ -1871,6 +1891,9 @@ impl Shared {
         if !printable || name.len() + value.len() > MAX_HEADER {
             return Err("a header is printable ASCII of at most 1024 bytes".into());
         }
+        if name.eq_ignore_ascii_case("referrer-policy") && !strict_referrer(value) {
+            return Err(format!("Referrer-Policy is one of {}", REFERRER.join(", ")));
+        }
         self.sent(ext, Header::Named(name.into(), value.into()))
     }
 
@@ -1963,14 +1986,27 @@ impl Shared {
         self.nonce_passed.load(Ordering::Relaxed)
     }
 
-    /// Notes that `current_user_can()` answered yes in this request.
-    pub(crate) fn pass_capability(&self) {
-        self.capability_passed.store(true, Ordering::Relaxed);
+    /// Notes that `current_user_can()` answered extension `ext` yes.
+    pub(crate) fn allow(&self, ext: usize) {
+        lock(&self.allowed).insert(ext);
     }
 
-    /// Whether `current_user_can()` answered yes in this request.
-    pub(crate) fn may(&self) -> bool {
-        self.capability_passed.load(Ordering::Relaxed)
+    /// Whether extension `ext` checked a nonce of `user`'s that the request
+    /// sent, and a capability they have.
+    pub(crate) fn checked(&self, ext: usize, user: u64) -> bool {
+        self.vouched(ext, user) && lock(&self.allowed).contains(&ext)
+    }
+
+    /// Notes that extension `ext` checked a nonce of `user`'s that the
+    /// request sent.
+    pub(crate) fn vouch(&self, ext: usize, user: u64) {
+        lock(&self.vouched).insert((ext, user));
+    }
+
+    /// Whether extension `ext` checked a nonce of `user`'s that the request
+    /// sent.
+    pub(crate) fn vouched(&self, ext: usize, user: u64) -> bool {
+        lock(&self.vouched).contains(&(ext, user))
     }
 
     /// Counts `bytes` against the most the request may write to kept files:

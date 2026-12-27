@@ -17,19 +17,19 @@ use crate::admin::tests::{SAVES, logged_in};
 use crate::login::limits::checks::Checks;
 use crate::mail::tests::Recorder;
 
-const PASSWORD: &str = "reference-only-password";
+pub(super) const PASSWORD: &str = "reference-only-password";
 
 /// A request of a visitor over the default install, its mail recorded.
-struct Shop {
-    site: Arc<Site>,
-    live: Arc<Live>,
-    viewer: Arc<Viewer>,
-    mails: Arc<Recorder>,
+pub(super) struct Shop {
+    pub(super) site: Arc<Site>,
+    pub(super) live: Arc<Live>,
+    pub(super) viewer: Arc<Viewer>,
+    pub(super) mails: Arc<Recorder>,
     _dir: tempfile::TempDir,
 }
 
 /// The shop, its site changed by `change`.
-async fn shop(change: impl FnOnce(Site) -> Site) -> Shop {
+pub(super) async fn shop(change: impl FnOnce(Site) -> Site) -> Shop {
     let config = saves();
     hyscribe_testkit::writes::load_default_install(&config)
         .await
@@ -96,7 +96,7 @@ fn grants() -> Arc<Grants> {
     })
 }
 
-fn fields(fields: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn fields(fields: &[(&str, &str)]) -> Vec<(String, String)> {
     let fields = fields.iter();
     fields
         .map(|(name, value)| (name.to_string(), value.to_string()))
@@ -105,7 +105,7 @@ fn fields(fields: &[(&str, &str)]) -> Vec<(String, String)> {
 
 impl Shop {
     /// The role `customer` with `caps`, over the one there was.
-    async fn role(&self, caps: &'static [(&'static str, bool)]) {
+    pub(super) async fn role(&self, caps: &'static [(&'static str, bool)]) {
         asked(&self.live, move |live| {
             let caps: Vec<_> = caps
                 .iter()
@@ -118,7 +118,7 @@ impl Shop {
     }
 
     /// A customer created with the login and password `login`.
-    async fn create(&self, login: &'static str) -> Result<Result<u64, String>, NotDone> {
+    pub(super) async fn create(&self, login: &'static str) -> Result<Result<u64, String>, NotDone> {
         asked(&self.live, move |live| {
             let email = format!("{login}@shop.test");
             let given = [
@@ -142,7 +142,11 @@ impl Shop {
         .await
     }
 
-    async fn sign(&self, login: &'static str, password: &'static str) -> Result<u64, String> {
+    pub(super) async fn sign(
+        &self,
+        login: &'static str,
+        password: &'static str,
+    ) -> Result<u64, String> {
         let signed = asked(&self.live, move |live| live.sign_on(login, password, false)).await;
         signed.unwrap().map_err(|errors| errors[0].0.clone())
     }
@@ -153,13 +157,13 @@ impl Shop {
         write.user_id_by_login(login.as_bytes()).await.unwrap()
     }
 
-    fn sessions(&self, user: u64) -> usize {
+    pub(super) fn sessions(&self, user: u64) -> usize {
         let sessions: &Sessions = self.site.sessions.as_ref().unwrap();
         sessions.count(user, crate::now())
     }
 }
 
-fn code(code: &str) -> Result<Result<u64, String>, NotDone> {
+pub(super) fn code(code: &str) -> Result<Result<u64, String>, NotDone> {
     Ok(Err(code.to_string()))
 }
 

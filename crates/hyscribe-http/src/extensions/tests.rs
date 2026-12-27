@@ -2491,6 +2491,70 @@ async fn a_comment_of_an_own_type_is_deleted_by_who_may_edit_it() {
     assert_eq!(stored(id).await.as_deref(), Some("1"));
 }
 
+/// A comment of a type the extension names is spammed and trashed by who may
+/// edit it, never one of another type; on a site without a trash, trashing
+/// is deleting and only for the types it may delete.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_of_a_named_type_is_marked_by_who_may_edit_it() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, mut live) = scratch(Theme::new(false), Some(posting())).await;
+    let users = include_str!("../../../../reference/rest/users.sql");
+    hyscribe_testkit::writes::run_sql(&saves(), users.to_string())
+        .await
+        .unwrap();
+    let data = r#"{"comment_post_ID":1,"comment_type":"review","comment_content":"x"}"#;
+    let data = hyscribe_phpser::json_decode(data.as_bytes()).unwrap();
+    let made = asked(&live, move |live| live.insert_comment(&data, false)).await;
+    let id = made.unwrap().unwrap();
+    let mark = async |live: &Arc<Live>, id: u64, mark: Mark, deletes: &'static [&str]| {
+        asked(live, move |live| {
+            let kinds = BTreeSet::from(["review".to_string()]);
+            let deletes = deletes.iter().map(|kind| kind.to_string()).collect();
+            live.mark_comment(id, mark, (&kinds, &deletes))
+        })
+        .await
+    };
+    let stored = async |id: u64| {
+        let mut write = writer.begin().await.unwrap();
+        let comment = write.comment(id).await.unwrap();
+        comment.map(|comment| comment.approved)
+    };
+    let denied = |why: &str| Err(Unkept::Denied(why.into()));
+    for (to, back, status) in [
+        (Mark::Spam, Mark::Unspam, "spam"),
+        (Mark::Trash, Mark::Untrash, "trash"),
+    ] {
+        assert_eq!(mark(&live, id, to, &[]).await, Ok(true));
+        assert_eq!(stored(id).await.as_deref(), Some(status));
+        assert_eq!(mark(&live, id, to, &[]).await, Ok(false));
+        assert_eq!(mark(&live, id, back, &[]).await, Ok(true));
+        assert_eq!(stored(id).await.as_deref(), Some("1"));
+        assert_eq!(
+            mark(&live, 1, to, &[]).await,
+            denied("a comment of type comment is not its to change")
+        );
+        assert_eq!(mark(&live, 999_999, to, &[]).await, Ok(false));
+    }
+    for (user, why) in [
+        (704, "the user may not moderate that comment"),
+        (0, "changing a comment needs a signed in user"),
+    ] {
+        let other = Posting { user, ..posting() };
+        Arc::get_mut(&mut live).unwrap().6 = Some(other);
+        assert_eq!(mark(&live, id, Mark::Trash, &[]).await, denied(why));
+    }
+    let mut trashless = posting();
+    trashless.constants.empty_trash_days = 0;
+    Arc::get_mut(&mut live).unwrap().6 = Some(trashless);
+    assert_eq!(
+        mark(&live, id, Mark::Trash, &[]).await,
+        denied("a comment of type review is not its to delete")
+    );
+    assert_eq!(mark(&live, id, Mark::Spam, &[]).await, Ok(true));
+    assert_eq!(mark(&live, id, Mark::Trash, &["review"]).await, Ok(true));
+    assert_eq!(stored(id).await, None);
+}
+
 /// A request makes 20 user writes at most, each kind counted, and is not a
 /// page to keep once it made one; an action's are not counted.
 #[tokio::test(flavor = "multi_thread")]

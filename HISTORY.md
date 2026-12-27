@@ -5,11 +5,38 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-27: What a save's hooks read, a plugin's own admin actions, and lists of users by column
 
 - WordPress's functions answer an extension inside the hooks of a save as PHP does: from what the save has written so far. They answered from before it. Nothing read there is kept by a cache
-- `admin_action_{$action}` (SDK 0.10) serves an extension's own link in the admin, such as the Duplicate row action of a shop's products, which answered 403. It is a sensitive hook with its own line on the Permissions screen, asked for again where an earlier manifest named it. The host refuses its writes and redirects until the extension has checked a nonce and a capability
+- `admin_action_{$action}` (SDK 0.10) serves an extension's own link in the admin, such as the Duplicate row action of a shop's products, which answered 403. It is a sensitive hook with its own line on the Permissions screen, asked for again where an earlier manifest named it. The host refuses its writes and redirects until the extension has checked a nonce the request sent and a capability
 - The actions of a term's life fire for the extensions that list them, in PHP's order and with its arguments: `create_term`, `create_{$taxonomy}`, `saved_term`, `saved_{$taxonomy}`, `pre_delete_term`, `delete_term_taxonomy`, `deleted_term_taxonomy`, and those of a term's relationships
 - `date_i18n()` and `wp_date()` answer on a site in another language, with English names, as WordPress does without that language's files. They were refused
 - A list of users takes `fields`: a column's name or a list of them, `ID` among them, each within what the grants already show. A password hash and an activation key are never told
 - Recorded from PHP: 22 lists of users, four cases of terms and their save actions, one write action, 17 row actions and three saves
+## 2026-12-27: Redirect hosts the site's owner names
+
+- `[http] redirect_dynamic` (SDK 0.10) lets the owner name hosts a plugin may send visitors to, such as the one a shop keeps its downloads on: on the Permissions screen with their password, or with `hyscribe plugin grants`. They are kept with the plugin's other decisions, apart from the hosts it sends requests to (ADR 0034's amendment, proposed)
+- `rewrite::redirect_approved` tells a plugin whether a URL's host is approved
+
+## 2026-12-27: The range of a download and a page's referrer policy
+
+- `headers::get_header( "Range" )` answers in any request under the new permission `[headers] range` (SDK 0.10), for a plugin that counts downloads by the part asked for
+- A plugin may send `Referrer-Policy` (SDK 0.10) under `[headers] send`, as one of the four policies no laxer than HyScribe's own, which it then replaces
+- Recorded from PHP: 7 more requests of `reference/headers/golden.sh`
+
+## 2026-12-27: A customer deleted by staff
+
+- `users::delete_customer` (SDK 0.10) is `wp_delete_user()` under its own permission, `[users] delete_customers`, with the checks of `users::update_customer` and `delete_users` for the person acting. What the customer wrote goes to another user who exists, or to the trash
+- Recorded from PHP: 26 requests of `reference/shop-staff/golden.sh deletes`
+
+## 2026-12-27: A customer's address and password changed by staff
+
+- `users::update_customer` (SDK 0.10) is `wp_update_user()` of another person's address and password, under the new permission `[users] customers`, a role at a time. The person acting must be signed in with `edit_users` and have sent a nonce of their own; the customer must hold that role and nothing else, a role that gives only `read` (ADR 0022's amendment, proposed)
+- WordPress's notices go to the address before the change, and a new password ends the customer's sessions
+- Recorded from PHP: 31 requests of `reference/shop-staff/golden.sh customers`
+
+## 2026-12-27: Reviews spammed, trashed and put back by a plugin
+
+- `comments::spam`, `unspam`, `trash` and `untrash` (SDK 0.10) do of a comment of the plugin's own types what WordPress's functions do, with the status it had kept in `_wp_trash_meta_status` and put back. The person who acts must be signed in and may edit the comment
+- On a site without a trash, trashing deletes and needs the approval for deleting comments too
+- Recorded from PHP: 28 requests of `reference/shop-staff/golden.sh comments`
 
 ## 2026-12-27: v0.2.11
 

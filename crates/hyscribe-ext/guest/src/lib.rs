@@ -305,6 +305,7 @@ hyscribe_sdk::callbacks! {
         RowQuiet => row_quiet,
         SaveReads => save_reads,
         RowUnchecked => row_unchecked,
+        AjaxStaff => ajax_staff,
         Keep => keep_round,
         Nothing => nothing,
         Gone => gone,
@@ -1259,6 +1260,14 @@ fn db_round(args: Vec<Value>) -> Answer {
                 &comments::delete(5, true),
             ]);
         }
+        Some(Value::Text(name)) if name == "comment_marks" => {
+            return rounds(&[
+                &comments::spam(3),
+                &comments::unspam(3),
+                &comments::trash(4),
+                &comments::untrash(5),
+            ]);
+        }
         Some(Value::Text(name)) if name == "public_files" => {
             return rounds(&[
                 &uploads::put_file("ext_uploads/a.css", b"a{}"),
@@ -1885,7 +1894,17 @@ fn attach_named() -> Result<(), SdkError> {
 fn unread() -> bool {
     matches!(
         switched().as_deref(),
-        Some("headers" | "nocache" | "public" | "vary" | "interactivity" | "interactivity-visitor")
+        Some(
+            "headers"
+                | "nocache"
+                | "public"
+                | "vary"
+                | "referrer"
+                | "lax"
+                | "range"
+                | "interactivity"
+                | "interactivity-visitor"
+        )
     )
 }
 
@@ -4471,6 +4490,15 @@ fn send_headers(_: Vec<Value>) -> Answer {
         Some("public-read") => superglobals::cookie("ext_pref")
             .and_then(|_| headers::header("Cache-Control", "public, s-maxage=600")),
         Some("vary") => headers::header("Vary", "Cookie"),
+        Some("referrer") => headers::header("Referrer-Policy", "no-referrer"),
+        Some("lax") => {
+            let refused = headers::header("Referrer-Policy", "unsafe-url").is_err();
+            headers::header("X-Ext-Sent", if refused { "refused" } else { "yes" })
+        }
+        Some("range") => match headers::get_header("Range").map_err(why)? {
+            Some(range) => headers::header("X-Ext-Range", &String::from_utf8_lossy(&range)),
+            None => Ok(()),
+        },
         // A visitor signed in as the page is made, which it would have kept.
         Some("signon") => users::wp_signon("ann", "secret", false)
             .and_then(|_| headers::header("Cache-Control", "public, max-age=600")),
@@ -5690,6 +5718,13 @@ fn queried(args: Vec<Value>) -> Answer {
     let case = param(request(&args), "case");
     if case == "scoped" {
         return scoped(args);
+    }
+    if case == "staff" {
+        let answer = staff_moves(8606, "eve.rest@shop.test")?;
+        return Ok(Value::Json(json::object(&[(
+            "answer",
+            &json::string(&answer),
+        )])));
     }
     let Some((_, vars)) = QUERIES.iter().find(|(name, _)| *name == case) else {
         return Ok(rest::error("ext_case", "No such case.", 404));
@@ -8374,8 +8409,9 @@ fn front_hooks() -> Result<(), SdkError> {
 /// `wp_loaded`, `rest_api_init`, `wp` and `shutdown` while the query var `ext_life` is set
 /// (`$_GET` in PHP): the hooks fired so far are counted into the option
 /// `ext_life`, a line for each hook it hears; `loaded` or `wp` as its value
-/// ends the request there with a redirect, and `answers` logs what an
-/// answer by body or redirect gets instead.
+/// ends the request there with a redirect, `answers` logs what an
+/// answer by body or redirect gets instead, and `staff` what a change of a
+/// customer's account does.
 fn life(hook: &str) -> Answer {
     let Some(mode) = rewrite::query_var("ext_life").filter(|mode| !mode.is_empty()) else {
         return Ok(Value::Null);
@@ -8396,6 +8432,16 @@ fn life(hook: &str) -> Answer {
         );
         let line = format!("{before}{hook} {body} {moved}\n");
         options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    // What a hook that runs before any check gets of a customer's account.
+    if mode == "staff" {
+        if hook == "shutdown" {
+            return Ok(Value::Null);
+        }
+        let answer = staff_moves(8606, "early@shop.test")?;
+        let line = Value::Text(format!("{before}{hook} {answer}\n"));
+        options::set("ext_life", &line, Some(false)).map_err(why)?;
         return Ok(Value::Null);
     }
     let names = [
@@ -9039,6 +9085,7 @@ fn accounts_round(args: Vec<Value>) -> Answer {
                 &users::wp_logout(),
             ]);
         }
+        staff if staff.starts_with("staff") => return staff_round(staff),
         _ => {}
     }
     rounds(&[
@@ -9059,6 +9106,20 @@ fn accounts_round(args: Vec<Value>) -> Answer {
         &users::wp_signon("ann", "secret", true),
         &users::wp_signon("ann", "wrong", false),
         &users::wp_logout(),
+    ])
+}
+
+/// The customer calls, a nonce checked before them as one of the action
+/// after `staff `.
+fn staff_round(asked: &str) -> Answer {
+    if let Some(action) = asked.strip_prefix("staff ") {
+        auth::verify_nonce(&auth::create_nonce("ext_staff"), action);
+    }
+    rounds(&[
+        &users::update_customer(8, &[("user_email", "a@b.test"), ("user_pass", "new")]),
+        &users::update_customer(8, &[("role", "administrator")]),
+        &users::delete_customer(8, None),
+        &users::delete_customer(9, Some(7)),
     ])
 }
 
@@ -9138,14 +9199,7 @@ fn ajax_account(_: Vec<Value>) -> Answer {
             users::wp_logout().map_err(why)?;
             format!("done {}", auth::current_user())
         }
-        _ => match users::wp_get_current_user().map_err(why)? {
-            Value::Json(user) if !user.contains("\"ID\":0,") => user
-                .split_once("\"user_login\":\"")
-                .map_or(String::new(), |(_, rest)| {
-                    rest.split('"').next().unwrap_or_default().into()
-                }),
-            _ => "nobody".into(),
-        },
+        _ => signed_in()?,
     };
     let data = json::object(&[("answer", &json::string(&answer))]);
     hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
@@ -9531,8 +9585,8 @@ fn row_quiet(_: Vec<Value>) -> Answer {
 }
 
 /// `admin_action_ext_unchecked`: a write and a redirect with neither a nonce
-/// nor a capability checked, or with one of them, as `only` says; the host
-/// refuses both.
+/// nor a capability checked, or with one of them or a nonce the request did
+/// not send, as `only` says; the host refuses both.
 fn row_unchecked(_: Vec<Value>) -> Answer {
     let request = superglobals::request().map_err(why)?;
     match posted_in(&request, "only").as_deref() {
@@ -9543,6 +9597,11 @@ fn row_unchecked(_: Vec<Value>) -> Answer {
         Some("capability") => {
             auth::can("read", &[]);
         }
+        Some("own nonce") => {
+            let nonce = auth::create_nonce("ext-unchecked");
+            auth::verify_nonce(&nonce, "ext-unchecked");
+            auth::can("read", &[]);
+        }
         _ => {}
     }
     let wrote = options::set("ext_unchecked", &Value::Int(1), None);
@@ -9550,6 +9609,85 @@ fn row_unchecked(_: Vec<Value>) -> Answer {
     let refusals = format!("{wrote:?} {sent:?}");
     admin::wp_die(&refusals, "", 403).map_err(why)?;
     Ok(Value::Null)
+}
+
+/// `wp_ajax_ext_staff`: what a shop's staff does of the review `id`, the `op`
+/// posted being spam, unspam, trash or untrash, or of the customer `id`.
+fn ajax_staff(_: Vec<Value>) -> Answer {
+    let id = int(&posted("id").unwrap_or_default());
+    let send = |answer: &str| {
+        let data = json::object(&[("answer", &json::string(answer))]);
+        hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
+        Ok(Value::Null)
+    };
+    match posted("op").unwrap_or_default().as_str() {
+        "who" => return send(&signed_in()?),
+        "nonce" => return send(&auth::create_nonce("ext_staff")),
+        "update" => return send(&staff_update(id)?),
+        "delete" => return send(&staff_delete(id)?),
+        _ => {}
+    }
+    let done = match posted("op").unwrap_or_default().as_str() {
+        "spam" => comments::spam(id),
+        "unspam" => comments::unspam(id),
+        "trash" => comments::trash(id),
+        _ => comments::untrash(id),
+    };
+    let answer = match done {
+        Ok(true) => "done",
+        Ok(false) => "none",
+        Err(SdkError::Denied(_)) => "denied",
+        Err(other) => return Err(why(other)),
+    };
+    send(answer)
+}
+
+/// The address and password posted, given to the customer `id`.
+fn staff_update(id: u64) -> Result<String, String> {
+    auth::verify_nonce(&posted("nonce").unwrap_or_default(), "ext_staff");
+    let given: Vec<_> = ["user_email", "user_pass"]
+        .into_iter()
+        .filter_map(|name| posted(name).map(|value| (name, value)))
+        .collect();
+    let fields: Vec<(&str, &str)> = given.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    staff_changes(id, &fields)
+}
+
+/// The customer `id` deleted, what they wrote left to the user `heir` posted.
+fn staff_delete(id: u64) -> Result<String, String> {
+    auth::verify_nonce(&posted("nonce").unwrap_or_default(), "ext_staff");
+    let heir = posted("heir").map(|heir| int(&heir));
+    match users::delete_customer(id, heir) {
+        Ok(true) => Ok("done".into()),
+        Ok(false) => Ok("none".into()),
+        Err(SdkError::Denied(_)) => Ok("denied".into()),
+        Err(other) => Err(why(other)),
+    }
+}
+
+fn staff_moves(id: u64, email: &str) -> Result<String, String> {
+    staff_changes(id, &[("user_email", email)])
+}
+
+fn staff_changes(id: u64, fields: &[(&str, &str)]) -> Result<String, String> {
+    match users::update_customer(id, fields) {
+        Ok(Ok(_)) => Ok("done".into()),
+        Ok(Err(code)) => Ok(code),
+        Err(SdkError::Denied(_)) => Ok("denied".into()),
+        Err(other) => Err(why(other)),
+    }
+}
+
+/// The current user's sign in name, or `nobody`.
+fn signed_in() -> Result<String, String> {
+    Ok(match users::wp_get_current_user().map_err(why)? {
+        Value::Json(user) if !user.contains("\"ID\":0,") => user
+            .split_once("\"user_login\":\"")
+            .map_or(String::new(), |(_, rest)| {
+                rest.split('"').next().unwrap_or_default().into()
+            }),
+        _ => "nobody".into(),
+    })
 }
 
 /// `wp_ajax_ext_may`: what the person may do with the post `id`, whether the
@@ -9734,6 +9872,9 @@ fn http_round(_: Vec<Value>) -> Answer {
         &http::host_pending("https://api.test/x"),
         &http::host_pending("https://Hooks.example/x"),
         &http::host_pending("ftp://hooks.example/x"),
+        &rewrite::redirect_approved("https://Pay.example.com/x"),
+        &rewrite::redirect_approved("http://pay.example.com/x"),
+        &rewrite::redirect_approved("https://pay.example.com@evil.test/"),
     ])
 }
 
@@ -11833,6 +11974,8 @@ impl Plugin for Guest {
             ("admin_action_ext_unchecked", Cb::RowUnchecked),
             ("admin_action_trash", Cb::RowUnchecked),
             ("wp_ajax_nopriv_ext_duplicate", Cb::AjaxDuplicate),
+            ("wp_ajax_ext_staff", Cb::AjaxStaff),
+            ("wp_ajax_nopriv_ext_staff", Cb::AjaxStaff),
             ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
             ("wp_ajax_heartbeat", Cb::AjaxDie),

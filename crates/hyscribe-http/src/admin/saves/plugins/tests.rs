@@ -6328,6 +6328,7 @@ mod lists;
 mod own_caps;
 mod row_actions;
 mod save_reads;
+mod staff;
 mod switched;
 mod terms;
 mod unrun;

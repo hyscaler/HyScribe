@@ -51,6 +51,7 @@ fn permissions(activate: bool) -> Permissions {
         ],
         stopped: None,
         names_hosts: false,
+        names_redirects: false,
         unread: false,
         activate,
     }
@@ -218,6 +219,7 @@ fn a_theme_has_the_same_screen() {
         whose: Whose::Theme("hyscribe-theme".into()),
         stopped: Some("hooks is required".into()),
         names_hosts: true,
+        names_redirects: true,
         unread: false,
         ..permissions(true)
     };
@@ -300,6 +302,7 @@ fn the_screen_takes_hosts_for_a_plugin_that_asks_for_them() {
     assert!(!plain.contains("new_hosts"), "{plain}");
     let plugin = Permissions {
         names_hosts: true,
+        names_redirects: true,
         unread: false,
         ..permissions(false)
     };
@@ -309,5 +312,7 @@ fn the_screen_takes_hosts_for_a_plugin_that_asks_for_them() {
         "{page}"
     );
     assert!(page.contains("<textarea name=\"new_hosts\" id=\"new-hosts\""));
+    assert!(page.contains("<textarea name=\"new_redirect_hosts\" id=\"new-redirect-hosts\""));
+    assert!(!plain.contains("new_redirect_hosts"), "{plain}");
     assert!(page.contains("leaves this site"), "{page}");
 }

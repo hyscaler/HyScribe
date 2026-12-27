@@ -1929,6 +1929,18 @@ fn plugin_grants() {
         "{}",
         hosts.out
     );
+    let visitors = grants(&[
+        "hyscribe-test",
+        "--approve",
+        "http.redirect_hosts:files.example",
+    ]);
+    assert!(
+        visitors.out.contains(
+            "\napproved http.redirect_hosts:files.example: Sends visitors to, files.example\n"
+        ),
+        "{}",
+        visitors.out
+    );
     let refused = grants(&["hyscribe-test", "--refuse", "http.hosts:hooks.example"]);
     assert!(
         refused

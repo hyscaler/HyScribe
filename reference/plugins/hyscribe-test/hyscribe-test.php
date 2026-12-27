@@ -2387,7 +2387,7 @@ add_filter(
 			$classes[] = 'ext-kept-' . hyscribe_test_keep( get_option( 'ext_hooks' ) );
 			return $classes;
 		}
-		if ( in_array( get_option( 'ext_hooks' ), array( 'headers', 'nocache', 'public', 'vary' ), true ) ) {
+		if ( in_array( get_option( 'ext_hooks' ), array( 'headers', 'nocache', 'public', 'vary', 'referrer', 'range' ), true ) ) {
 			return $classes;
 		}
 		if ( 'usermeta' === get_option( 'ext_hooks' ) ) {
@@ -6837,6 +6837,14 @@ add_action(
 			case 'vary':
 				header( 'Vary: Cookie' );
 				break;
+			case 'referrer':
+				header( 'Referrer-Policy: no-referrer' );
+				break;
+			case 'range':
+				if ( isset( $_SERVER['HTTP_RANGE'] ) ) {
+					header( 'X-Ext-Range: ' . wp_unslash( $_SERVER['HTTP_RANGE'] ) );
+				}
+				break;
 		}
 	}
 );
@@ -6999,6 +7007,97 @@ add_action(
 	}
 );
 add_action( 'admin_action_ext_quiet', '__return_null' );
+
+// The Ajax action ext_staff: what a shop's staff does of a review, with the
+// checks the host makes for the extension.
+$hyscribe_test_staff_ajax = function () {
+	$id = absint( $_POST['id'] ?? 0 );
+	switch ( $_POST['op'] ?? '' ) {
+		case 'who':
+			$answer = is_user_logged_in() ? wp_get_current_user()->user_login : 'nobody';
+			break;
+		case 'nonce':
+			$answer = wp_create_nonce( 'ext_staff' );
+			break;
+		case 'update':
+			$answer = hyscribe_test_update_customer( $id );
+			break;
+		case 'delete':
+			$answer = hyscribe_test_delete_customer( $id );
+			break;
+		default:
+			$answer = hyscribe_test_mark( $id, $_POST['op'] ?? '' );
+	}
+	wp_send_json( array( 'answer' => $answer ) );
+};
+add_action( 'wp_ajax_ext_staff', $hyscribe_test_staff_ajax );
+add_action( 'wp_ajax_nopriv_ext_staff', $hyscribe_test_staff_ajax );
+
+// Whether the person who sent the form may change the account of $id with
+// $cap: null for no such user, else whether their one role is a customer's,
+// which gives nothing but read.
+function hyscribe_test_staff_may( $id, $cap ) {
+	if ( ! is_user_logged_in() || ! wp_verify_nonce( $_POST['nonce'] ?? '', 'ext_staff' ) || get_current_user_id() === $id || ! current_user_can( $cap, $id ) ) {
+		return false;
+	}
+	$user = get_userdata( $id );
+	if ( ! $user ) {
+		return null;
+	}
+	return array( 'ext_customer' => true ) === $user->caps && array( 'read' => true ) === array_filter( get_role( 'ext_customer' )->capabilities );
+}
+
+function hyscribe_test_update_customer( $id ) {
+	$may = hyscribe_test_staff_may( $id, 'edit_user' );
+	if ( false === $may ) {
+		return 'denied';
+	}
+	$data = array( 'ID' => $id );
+	foreach ( array( 'user_email', 'user_pass' ) as $field ) {
+		if ( isset( $_POST[ $field ] ) ) {
+			$data[ $field ] = $_POST[ $field ];
+		}
+	}
+	$done = wp_update_user( $data );
+	return is_wp_error( $done ) ? $done->get_error_code() : 'done';
+}
+
+function hyscribe_test_delete_customer( $id ) {
+	require_once ABSPATH . 'wp-admin/includes/user.php';
+	$may = hyscribe_test_staff_may( $id, 'delete_user' );
+	$heir = isset( $_POST['heir'] ) ? absint( $_POST['heir'] ) : null;
+	if ( false === $may || ( $may && null !== $heir && ( $heir === $id || ! get_userdata( $heir ) ) ) ) {
+		return 'denied';
+	}
+	return wp_delete_user( $id, $heir ) ? 'done' : 'none';
+}
+
+function hyscribe_test_mark( $id, $op ) {
+	if ( ! is_user_logged_in() ) {
+		return 'denied';
+	}
+	$comment = get_comment( $id );
+	if ( ! $comment ) {
+		return 'none';
+	}
+	if ( ! in_array( $comment->comment_type, array( 'review', 'ext_review' ), true ) || ! current_user_can( 'edit_comment', $id ) ) {
+		return 'denied';
+	}
+	switch ( $op ) {
+		case 'spam':
+			$done = wp_spam_comment( $id );
+			break;
+		case 'unspam':
+			$done = wp_unspam_comment( $id );
+			break;
+		case 'trash':
+			$done = wp_trash_comment( $id );
+			break;
+		default:
+			$done = wp_untrash_comment( $id );
+	}
+	return $done ? 'done' : 'none';
+}
 
 // The Ajax action ext_may: what the person may do with a post and with the
 // comment of the same ID, a post read only where they may edit it, as the

@@ -44,10 +44,10 @@ use crate::supports::{self, Change};
 use crate::value::{Lifted, TEXT, TOO_LARGE, Uncrossed, lift, lift_all, lower, lower_within};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
-    CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Message,
-    NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Part, Post, Removal,
-    SavedPost, ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed, ThemeCall,
-    Unkept, Unmade, Unread, UploadAsk,
+    CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Mark,
+    Message, NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Part, Post,
+    Removal, SavedPost, ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed,
+    ThemeCall, Unkept, Unmade, Unread, UploadAsk,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -2401,6 +2401,18 @@ fn delete_comment(state: &State, (id, force): (u64, bool)) -> Result<bool, SdkEr
     site.delete_comment(id, force, &kinds).map_err(unkept)
 }
 
+/// `wp_spam_comment( $id )` and the three beside it, of a comment of a type
+/// the manifest names, for a signed in user who may edit it.
+fn mark_comment(state: &State, id: u64, mark: Mark) -> Result<bool, SdkError> {
+    let kinds = state.grants.comment_marks().map_err(denied)?;
+    let deletes = state.grants.comment_deletes().unwrap_or_default();
+    let (site, _, _) = state.live()?;
+    served(state, site.as_ref())?;
+    wrote(state);
+    site.mark_comment(id, mark, (kinds, &deletes))
+        .map_err(unkept)
+}
+
 /// A JSON object of the term arguments `keys` names: texts, and `parent`
 /// an ID.
 fn term_args(args: &str, keys: &[&str]) -> Result<Value, SdkError> {
@@ -2781,6 +2793,57 @@ fn update_own(
     wrote(state);
     site.update_own(&fields, password.as_deref(), &state.grants)
         .map_err(not_done)
+}
+
+/// The fields of another person's account a customer's change takes.
+const CUSTOMER: [&str; 2] = ["user_email", "user_pass"];
+
+/// The request a change of another person's account is made in, which the
+/// person acting sent themselves: a nonce of theirs came in it and the
+/// extension checked it, or the REST API let them in. Never an action's or
+/// the cron's.
+fn attended(state: &State) -> Result<Live<'_>, SdkError> {
+    let live = accounts(state)?;
+    let (site, shared, me) = &live;
+    let user = site.current_user();
+    let sent = match site.serving() {
+        Some("rest") => site.vouched(),
+        Some(_) => shared.vouched(*me, user),
+        None => false,
+    };
+    if user == 0 || !sent {
+        return Err(denied(
+            "another person's account changes for a signed in person, after their nonce passed"
+                .into(),
+        ));
+    }
+    Ok(live)
+}
+
+/// `wp_update_user()` of a customer's address and password (SDK 0.10),
+/// under `[users] customers`.
+fn update_customer(
+    state: &State,
+    (id, fields): (u64, Vec<(String, String)>),
+) -> Result<UserAnswer, SdkError> {
+    let roles = state.grants.customers().map_err(denied)?;
+    if let Some((field, _)) = fields.iter().find(|(f, _)| !CUSTOMER.contains(&f.as_str())) {
+        return Err(SdkError::Invalid(format!(
+            "{field} is not a field of a customer it changes"
+        )));
+    }
+    let (site, ..) = attended(state)?;
+    wrote(state);
+    site.update_customer(id, &fields, roles).map_err(not_done)
+}
+
+/// `wp_delete_user()` of a customer (SDK 0.10), under `[users]
+/// delete_customers`.
+fn delete_customer(state: &State, (id, reassign): (u64, Option<u64>)) -> Result<bool, SdkError> {
+    let roles = state.grants.deleted_customers().map_err(denied)?;
+    let (site, ..) = attended(state)?;
+    wrote(state);
+    site.delete_customer(id, reassign, roles).map_err(not_done)
 }
 
 /// `wp_signon()` (SDK 0.9), under `[users] sign_in`.
@@ -4154,21 +4217,27 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
 /// `wp_verify_nonce( $nonce, $action )`: 1, 2 or 0, a pass noted for the
 /// request, which a download from an admin page follows.
 fn verified(state: &State, nonce: &str, action: &str) -> u8 {
-    let Ok((site, shared, _)) = state.live() else {
+    let Ok((site, shared, me)) = state.live() else {
         return 0;
     };
     let tick = site.verify_nonce(nonce, action, guest(state, action));
     if tick != 0 {
         shared.pass_nonce();
-        writes_checked(site.as_ref(), &shared);
+        let sent = site.superglobals().request.clone();
+        let mut sent = sent.as_array().unwrap_or_default().iter();
+        // One the extension made itself says nothing of who sent the request.
+        if sent.any(|(_, value)| matches!(value, Value::String(sent) if sent == nonce.as_bytes())) {
+            shared.vouch(me, site.current_user());
+        }
+        writes_checked(site.as_ref(), &shared, me);
     }
     tick
 }
 
-/// Lets an `admin_action_` request write, once a nonce and a capability
-/// passed in it.
-fn writes_checked(site: &dyn Site, shared: &Shared) {
-    if shared.nonce_checked() && shared.may() {
+/// Lets an `admin_action_` request write, once extension `me` checked a nonce
+/// it sent and a capability.
+fn writes_checked(site: &dyn Site, shared: &Shared, me: usize) {
+    if shared.checked(me, site.current_user()) {
         site.checked();
     }
 }
@@ -4311,9 +4380,9 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         LOAD,
         ADMIN_ACTION,
     ];
-    let (_, shared, _) = answering(state, &hooks)?;
+    let (site, shared, me) = answering(state, &hooks)?;
     let action = shared.fired_by_host(|hook| hook.starts_with(ADMIN_ACTION));
-    if action && !(shared.nonce_checked() && shared.may()) {
+    if action && !shared.checked(me, site.current_user()) {
         let why = "an admin action redirects once a nonce and a capability passed in the request";
         return Err(SdkError::Denied(why.into()));
     }
@@ -4762,13 +4831,13 @@ fn map_meta_cap(state: &mut State, (cap, caps): (String, Vec<String>)) -> Result
 }
 
 fn user_can(state: &State, (capability, args): (String, Vec<Lifted>)) -> bool {
-    let (Ok((site, shared, _)), Some(args)) = (state.live(), lift_all(args)) else {
+    let (Ok((site, shared, me)), Some(args)) = (state.live(), lift_all(args)) else {
         return false;
     };
     let can = site.user_can(&capability, &args);
     if can {
-        shared.pass_capability();
-        writes_checked(site.as_ref(), &shared);
+        shared.allow(me);
+        writes_checked(site.as_ref(), &shared, me);
     }
     can
 }
@@ -6324,11 +6393,16 @@ fn cookie(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
 }
 
 /// `$_SERVER`'s `HTTP_*` of the request header `name` in a REST request
-/// (SDK 0.9), one the manifest names: none when it is not sent.
+/// (SDK 0.9), one the manifest names, or `Range` in any request under
+/// `[headers] range` (SDK 0.10): none when it is not sent.
 fn request_header(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
     let (site, shared, _) = state.live()?;
-    state.grants.read_header(name).map_err(denied)?;
     let superglobals = site.superglobals();
+    if state.grants.range && name.eq_ignore_ascii_case("range") {
+        shared.personal();
+        return Ok(superglobals.range.clone());
+    }
+    state.grants.read_header(name).map_err(denied)?;
     let why = "request headers are read in REST requests only";
     let headers = superglobals.headers.as_ref();
     let headers = headers.ok_or(SdkError::Denied(why.into()))?;
@@ -6638,6 +6712,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-endpoint" => |mut cx: Cx<'_>, args| answer(add_endpoint(cx.data_mut(), args)),
             func_wrap "add-tag" => |mut cx: Cx<'_>, args| answer(add_tag(cx.data_mut(), args)),
         }),
+        interface!(linker, "rewrite", 9, {
+            func_wrap "redirect-approved" => |cx: Cx<'_>, (url,): (String,)| {
+                Ok((cx.data().grants.redirects_to(&url),))
+            },
+        }),
         interface!(linker, "context", 5, {
             func_wrap "conditional" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| answer(context_is(cx.data(), name, args)),
             func_wrap "get" => |mut cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| context_value(cx.data_mut(), name, args),
@@ -6876,6 +6955,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "comments", 9, {
             func_wrap "set-status" => |cx: Cx<'_>, args| answer(set_comment_status(cx.data(), args)),
             func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_comment(cx.data(), args)),
+            func_wrap "spam" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Spam)),
+            func_wrap "unspam" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Unspam)),
+            func_wrap "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Trash)),
+            func_wrap "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Untrash)),
         }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),
@@ -6913,6 +6996,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "update-login" => |cx: Cx<'_>, args| answer(update_login(cx.data(), args)),
             func_wrap "insert-user" => |cx: Cx<'_>, args| answer(insert_user(cx.data(), args)),
             func_wrap "update-own" => |cx: Cx<'_>, args| answer(update_own(cx.data(), args)),
+            func_wrap "update-customer" => |cx: Cx<'_>, args| answer(update_customer(cx.data(), args)),
+            func_wrap "delete-customer" => |cx: Cx<'_>, args| answer(delete_customer(cx.data(), args)),
             func_wrap "sign-on" => |cx: Cx<'_>, args| answer(sign_on(cx.data(), args)),
             func_wrap "start-session" => |cx: Cx<'_>, args| answer(start_session(cx.data(), args)),
             func_wrap "log-out" => |cx: Cx<'_>, (): ()| answer(log_out(cx.data())),

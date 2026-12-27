@@ -174,14 +174,12 @@ pub(super) async fn related<E: From<DbError>>(
     tt_ids: &Value,
     taxonomy: TaxonomyRef<'_>,
 ) {
-    if fired(hook) {
-        let args = vec![
-            int(object),
-            tt_ids.clone(),
-            text(taxonomy.name().as_bytes()),
-        ];
-        fire(steps, hook, args).await;
-    }
+    let args = vec![
+        int(object),
+        tt_ids.clone(),
+        text(taxonomy.name().as_bytes()),
+    ];
+    fire(steps, hook, args).await;
 }
 
 /// IDs as the database gives them to PHP, a list of strings.
@@ -206,9 +204,6 @@ pub(super) async fn pair<E: From<DbError>>(
     more: &[Value],
 ) {
     let own = format!("{own}_{}", taxonomy.name());
-    if !fired(any) && !fired(&own) {
-        return;
-    }
     let mut args = vec![
         term_id.clone(),
         tt_id.clone(),

@@ -821,8 +821,9 @@ pub trait Site: Send + Sync {
         password: Option<&str>,
         grants: &Arc<Grants>,
     ) -> Result<Result<u64, String>, NotDone>;
-    /// Whether the user of the REST request being answered sent its nonce or
-    /// a key: true once one of its routes runs, false in its start's hooks.
+    /// Whether the current user sent the REST request being answered with
+    /// its nonce or a key: false in the hooks of its start, before a route
+    /// runs, and for a user the route signed in.
     fn vouched(&self) -> bool;
     /// `wp_update_user( $userdata )` of the user `id`, not the current one,
     /// with `fields`, a `user_email` and a `user_pass` as typed: `denied`

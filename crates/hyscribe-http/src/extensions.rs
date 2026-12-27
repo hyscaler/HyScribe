@@ -344,8 +344,8 @@ pub(crate) struct Viewer {
     /// The session cookies an account call sets on the answer, the last
     /// call's.
     cookies: std::sync::Mutex<Vec<String>>,
-    /// Whether the REST API let the request's user in by its nonce or a key.
-    vouched: std::sync::atomic::AtomicBool,
+    /// The user the REST API let in by its nonce or a key, 0 for none.
+    vouched: std::sync::atomic::AtomicU64,
     shown: Shown,
 }
 
@@ -363,10 +363,10 @@ impl Viewer {
         *lock(&self.rest) = Some((user, can));
     }
 
-    /// A route of the REST request runs as the user its nonce or key named.
-    pub(crate) fn vouch(&self) {
+    /// A route of the REST request runs as `user`, whom its nonce or key named.
+    pub(crate) fn vouch(&self, user: u64) {
         self.vouched
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+            .store(user, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The logged in user of an hs-admin screen or a front end page, and
@@ -2609,7 +2609,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn vouched(&self) -> bool {
-        self.4.vouched.load(std::sync::atomic::Ordering::Relaxed)
+        self.4.vouched.load(std::sync::atomic::Ordering::Relaxed) == self.current()
     }
 
     fn update_customer(

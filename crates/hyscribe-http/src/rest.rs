@@ -183,7 +183,7 @@ impl hyscribe_rest::Plugins for Routes<'_> {
         user: u64,
     ) -> Option<Value> {
         self.act_as(user);
-        self.running.viewer.vouch();
+        self.running.viewer.vouch(user);
         let grants = self.running.request.grants(route.place.0);
         let args = with_read_headers(args, &|name| {
             grants.is_some_and(|grants| grants.reads(name))

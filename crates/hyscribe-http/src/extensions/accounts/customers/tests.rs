@@ -276,3 +276,19 @@ async fn a_customer_s_failed_deletion_keeps_them() {
     assert_eq!(shop.sessions(ann), 1);
     assert_eq!(shop.sign("ann", "ann").await, Ok(ann));
 }
+
+/// A REST request is its user's own only for the user its nonce or key let
+/// in: not before a route runs, nor for one signed in during it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rest_request_speaks_for_the_user_it_let_in() {
+    let _saves = SAVES.lock().await;
+    let (shop, ann) = staffed().await;
+    let sent = async || asked(&shop.live, |live| live.vouched()).await;
+    assert!(!sent().await);
+    shop.viewer.vouch(1);
+    assert!(sent().await);
+    shop.viewer.vouch(ann);
+    assert!(!sent().await);
+    shop.viewer.vouch(0);
+    assert!(!sent().await);
+}

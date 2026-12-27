@@ -740,7 +740,7 @@ impl<'w> Write<'w> {
     }
 
     /// The rows `query` selects.
-    async fn rows(&mut self, query: Query) -> Result<Vec<Record>, DbError> {
+    pub(crate) async fn rows(&mut self, query: Query) -> Result<Vec<Record>, DbError> {
         let rows = self.statement(async |conn| query.fetch_all(conn).await.map_err(db_error));
         rows.await.map(|rows| Record::all(&rows))
     }

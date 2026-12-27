@@ -662,11 +662,13 @@ impl Registry {
             let url = format!("customize.php?return={back}{focus}");
             String::from_utf8_lossy(&esc_url(url.as_bytes())).into_owned()
         };
-        // `wp_widgets_add_menu()` sorts the menu of a theme with widgets, which
-        // puts Customize before Fonts.
+        // `wp_widgets_add_menu()` and `add_theme_page()`, which adds the custom
+        // header and background, sort the menu: Customize before Fonts.
         let customize =
             (!block || user.customizes()).then(|| customizer("Customize", "customize", &url("")));
-        let sorted = user.theme_supports("widgets");
+        let added = ["custom-header", "custom-background"];
+        let sorted = user.theme_supports("widgets")
+            || user.can("edit_theme_options") && added.iter().any(|name| user.theme_supports(name));
         if let Some(entry) = customize.clone().filter(|_| sorted) {
             self.submenu.add("themes.php", entry);
         }

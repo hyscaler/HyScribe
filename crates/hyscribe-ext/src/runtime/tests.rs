@@ -758,6 +758,29 @@ fn an_option_init_read_loads_it_again_when_it_changes() {
     assert!(runtime.request(&active, None, on).1.is_empty());
 }
 
+/// A taxonomy under the manifest's wildcard is registered once a stored
+/// name asks for it, any other name fails the load.
+#[test]
+fn a_wildcard_registers_the_taxonomies_under_it() {
+    let (_dir, _folder, runtime) = installed();
+    approve(&runtime);
+    let site = TestSite::new();
+    let on: Arc<dyn Site> = site.clone();
+    let active = files(&[FILE]);
+    let names = |request: &Request| -> Vec<String> {
+        let taxonomies = request.0.extensions.list[0].taxonomies().iter();
+        taxonomies.map(|taxonomy| taxonomy.name.clone()).collect()
+    };
+    site.update_option("ext_types", text("tax:ext_pa_color"), None)
+        .unwrap();
+    let loaded = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert!(names(&loaded).contains(&"ext_pa_color".to_string()));
+    site.update_option("ext_types", text("tax:ext_paint"), None)
+        .unwrap();
+    let (failed, reports) = runtime.request(&active, None, on);
+    assert_eq!((failed.is_none(), reports.len()), (true, 1), "{reports:?}");
+}
+
 /// The filters of an extension's registrations are asked before the
 /// request reads them, so the arguments they answer are the request's.
 #[test]

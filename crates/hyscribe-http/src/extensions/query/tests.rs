@@ -1081,6 +1081,58 @@ fn a_search_of_bytes_is_refused() {
     assert_eq!(search(b"a\xff"), (None, Vec::new()));
 }
 
+/// A user list takes first order clauses compared as text, whichever way
+/// they are joined; an order of values, a list, a cast, a key left out and a
+/// query in the query are refused.
+#[test]
+fn a_user_list_compares_meta_as_text() {
+    let of = |asked: &str| {
+        super::meta::of_users(&hyscribe_phpser::json_decode(asked.as_bytes()).unwrap())
+    };
+    let of_one = |fields: &str| of(&format!(r#"[{{"key":"tier"{fields}}}]"#));
+    let one = |test| {
+        Some(Some(MetaQuery {
+            any: false,
+            clauses: vec![Clause::One(MetaClause {
+                key: "tier".into(),
+                test,
+                cast: MetaCast::Char,
+            })],
+        }))
+    };
+    assert_eq!(of("[]"), Some(None));
+    assert_eq!(of_one(""), one(MetaTest::Exists));
+    for (compare, read) in [
+        ("=", MetaCompare::Equal),
+        ("!=", MetaCompare::NotEqual),
+        ("LIKE", MetaCompare::Like),
+        ("NOT LIKE", MetaCompare::NotLike),
+        ("REGEXP", MetaCompare::Regexp),
+        ("NOT REGEXP", MetaCompare::NotRegexp),
+    ] {
+        let fields = format!(r#","value":"a","compare":"{compare}""#);
+        assert_eq!(of_one(&fields), one(MetaTest::Is(read, "a".into())));
+    }
+    for refused in [
+        ">",
+        ">=",
+        "<",
+        "<=",
+        "IN",
+        "NOT IN",
+        "BETWEEN",
+        "NOT EXISTS",
+    ] {
+        let fields = format!(r#","value":"1,2","compare":"{refused}""#);
+        assert_eq!(of_one(&fields), None, "{refused}");
+    }
+    assert_eq!(of_one(r#","value":"1","type":"NUMERIC""#), None);
+    assert_eq!(of(r#"[{"key":"tier"},[{"key":"tier"}]]"#), None);
+    let either = of(r#"{"relation":"OR","0":{"key":"tier"},"1":{"key":"tier"}}"#);
+    let either = either.unwrap().unwrap();
+    assert_eq!((either.any, either.clauses.len()), (true, 2));
+}
+
 /// What a filter leaves of the link dialog's query: the flags of its caches
 /// say nothing, an author may be left out, and a `tax_query` is not served.
 #[test]

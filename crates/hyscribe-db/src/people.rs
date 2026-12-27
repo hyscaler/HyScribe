@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use hyscribe_model::{
-    CommentOrder, CommentQuery, CommentRow, ListedUser, USER_SEARCH_COLUMNS, User, UserOrder,
-    UserQuery,
+    CommentOrder, CommentQuery, CommentRow, Group, ListedUser, USER_SEARCH_COLUMNS, User,
+    UserOrder, UserQuery,
 };
 
 use crate::dialect::Dialect;
@@ -140,8 +140,22 @@ fn limit(sql: &mut Sql, limit: Option<u64>, offset: u64) {
     }
 }
 
-/// The `WHERE` of a user query.
+/// The joins and the `WHERE` of a user query.
 fn user_where(sql: &mut Sql, query: &UserQuery) {
+    // A user is listed once for each row a clause of `meta_query` meets, as
+    // `WP_User_Query` selects them, but `DISTINCT` with `relation` `OR`.
+    let joined = query.meta.as_ref().filter(|meta| !meta.any);
+    let clauses = joined.map(Group::first_order).unwrap_or_default();
+    for (i, clause) in clauses.into_iter().enumerate() {
+        sql.push(" INNER JOIN (SELECT mq.user_id AS holder");
+        let rows = " FROM {prefix}usermeta mq WHERE mq.meta_key = ?";
+        crate::meta_rows(sql, rows, clause);
+        sql.push(") m");
+        sql.number(i);
+        sql.push(" ON m");
+        sql.number(i);
+        sql.push(".holder = u.ID");
+    }
     sql.push(" WHERE 1=1");
     if let Some(types) = &query.published {
         sql.push(
@@ -199,6 +213,25 @@ fn user_where(sql: &mut Sql, query: &UserQuery) {
             sql.bind(role(name));
         }
         sql.push(")");
+    }
+    for (i, stored) in query.only.iter().enumerate() {
+        sql.push(if i == 0 { " AND (" } else { " OR " });
+        sql.push(
+            "EXISTS (SELECT 1 FROM {prefix}usermeta r WHERE r.user_id = u.ID \
+             AND r.meta_key = ? AND r.meta_value = ?)",
+        );
+        sql.bind(Bind::Text(query.caps_key.clone()));
+        sql.bind(Bind::Text(stored.clone()));
+    }
+    if !query.only.is_empty() {
+        sql.push(")");
+    }
+    if let Some(meta) = query.meta.as_ref().filter(|meta| meta.any) {
+        let rows = " FROM {prefix}usermeta mq WHERE mq.user_id = u.ID AND mq.meta_key = ?";
+        sql.push(" AND ");
+        crate::grouped(sql, meta, &|sql, clause| {
+            crate::meta_test(sql, rows, clause);
+        });
     }
     if let Some((columns, text)) = &query.search {
         let columns = columns

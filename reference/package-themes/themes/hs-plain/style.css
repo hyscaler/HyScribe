@@ -1,0 +1,15 @@
+/*
+Theme Name: HyScribe <em>Plain</em> & "simple"
+Theme URI: https://example.org/plain?a=1&b=2
+Author: Someone <b>Else</b>
+Author URI: https://example.org/author/
+Description: A classic theme with *stars*, "quotes" and <a href="https://example.org/">a link</a>.
+Version: 1.2.3
+Requires at least: 6.5
+Tested up to: 7.2
+Requires PHP: 7.4
+License: AGPL-3.0-or-later
+Text Domain: hs-plain
+Tags: accessibility-ready, blog, one-column, Custom Menu
+*/
+body { color: #111; }

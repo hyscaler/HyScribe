@@ -3,8 +3,8 @@
 //! `WP_Theme_JSON`'s CSS side: `get_stylesheet()` (variables, root layout
 //! rules, styles, preset classes, custom CSS) and `get_styles_for_block()`.
 //!
-//! Not ported, as nothing in a default install reaches them: the
-//! `root_selector` option and the `disable-layout-styles` theme support.
+//! Not ported, as nothing in a default install reaches it: the
+//! `root_selector` option.
 //! The `scope` option scopes style nodes only, as no caller asks it for
 //! variables or presets.
 
@@ -342,6 +342,8 @@ pub(crate) struct Tree<'a> {
     pub(crate) blocks: &'a Blocks,
     /// `wp_get_global_settings()`, which fluid font sizes fall back to.
     pub(crate) global: &'a Value,
+    /// The theme supports `disable-layout-styles`: no layout styles.
+    pub(crate) unlaid: bool,
 }
 
 /// Declarations grouped by selector, in first-seen order.
@@ -1178,6 +1180,9 @@ impl Tree<'_> {
     /// for the node at the metadata's path.
     fn layout_styles(&self, meta: &StyleNode, node: Option<&Value>, base_layout: bool) -> String {
         let mut rules = String::new();
+        if self.unlaid {
+            return rules;
+        }
         let block = meta.name.as_deref().map(|name| self.blocks.get(name));
         if let Some(block) = block {
             let supported = |feature: &str| {

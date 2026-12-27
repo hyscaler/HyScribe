@@ -79,7 +79,8 @@ pub enum Read<'a, 'w> {
 }
 
 impl Read<'_, '_> {
-    fn prefix(&self) -> &str {
+    /// `$wpdb->prefix`.
+    pub fn prefix(&self) -> &str {
         match self {
             Self::Shadow(db) => db.prefix(),
             Self::Action(write) => write.prefix(),

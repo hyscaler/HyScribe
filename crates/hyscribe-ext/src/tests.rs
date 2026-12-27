@@ -359,7 +359,7 @@ impl Site for TestSite {
     }
 
     /// User 2 is hidden; reading user 3 fails.
-    fn shows_user_meta(&self, id: u64) -> Result<bool, String> {
+    fn shows_user_meta(&self, id: u64, _: &Grants) -> Result<bool, String> {
         match id {
             3 => Err(FAIL.into()),
             id => Ok(id != 2),
@@ -917,7 +917,7 @@ impl Site for TestSite {
     }
 
     /// What was asked, or no one acting while `ext_list` is `none`.
-    fn list_users(&self, list: &lists::UserList) -> Result<Option<Value>, String> {
+    fn list_users(&self, list: &lists::UserList, _: &Grants) -> Result<Option<Value>, String> {
         let asked = self.option("ext_list").map(|asked| asked.to_php_string());
         let asked = asked.unwrap_or_default();
         fails(&String::from_utf8_lossy(&asked))?;
@@ -1185,6 +1185,15 @@ impl Site for TestSite {
             )),
             _ => Err(Unkept::Failed(FAIL.into())),
         }
+    }
+
+    fn delete_comment(
+        &self,
+        id: u64,
+        force: bool,
+        kinds: &BTreeSet<String>,
+    ) -> Result<bool, Unkept> {
+        self.set_comment_status(id, &format!("delete {force} {kinds:?}"))
     }
 
     /// Keeps the call in the log; a term `fail` fails, a term `taken`
@@ -2693,26 +2702,32 @@ fn basics_asked(grants: Grants, part: &str) -> Result<Vec<String>, Fault> {
 /// plugin's main file in its own folder with each plugin path.
 #[test]
 fn the_basics_route_asks_the_site_with_the_grants() -> Result<(), Fault> {
-    let user = |profile: bool, login: bool| {
-        let args = vec![Value::Bool(profile), Value::Bool(login)];
+    let user = |profile: bool, login: bool, email: bool| {
+        let args = [profile, login, email].map(Value::Bool).to_vec();
         format!(
             "context {:?}",
             ContextCall::Get("wp_get_current_user".into(), args)
         )
     };
     let users = |grants: Grants| basics_asked(grants, "users");
-    assert!(users(grants())?.contains(&user(true, true)));
+    assert!(users(grants())?.contains(&user(true, true, true)));
     let profiles_only = Grants {
         logins: false,
         ..grants()
     };
-    assert!(users(profiles_only)?.contains(&user(true, false)));
+    let no_address = Grants {
+        own_email: false,
+        ..grants()
+    };
+    assert!(users(no_address)?.contains(&user(true, true, false)));
+    assert!(users(profiles_only)?.contains(&user(true, false, true)));
     let mut logins_only = Grants {
         profiles: false,
+        own_email: false,
         ..grants()
     };
     logins_only.database.read.remove("users");
-    assert!(users(logins_only)?.contains(&user(false, false)));
+    assert!(users(logins_only)?.contains(&user(false, false, false)));
     // The package's own folder, `ext`, not the folder of its `replaces`.
     let file = Value::String(b"ext/hyscribe-test.php".to_vec());
     let plugin = |name: &str, path: &str| {
@@ -5502,6 +5517,7 @@ fn users_are_listed_for_a_person_only() -> Result<(), Fault> {
     // Without the permission the person is not even asked for.
     let without = Grants {
         user_queries: false,
+        served_users: BTreeSet::new(),
         ..grants()
     };
     let (listed, personal) = asked(&site, without)?;

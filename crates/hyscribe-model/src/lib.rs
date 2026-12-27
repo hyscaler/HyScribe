@@ -833,6 +833,11 @@ pub struct UserQuery {
     /// `role__not_in`: users whose capabilities meta names none of these; a
     /// user without that meta is not among them, as in PHP.
     pub excluded_roles: Vec<String>,
+    /// Users whose capabilities meta is exactly one of these, when not
+    /// empty: one role and nothing else, as WordPress stores it.
+    pub only: Vec<String>,
+    /// `meta_query` of first order clauses, on user meta.
+    pub meta: Option<MetaQuery>,
     /// `who=authors`: users whose `{prefix}user_level` is not `0`.
     pub level_key: Option<String>,
     /// `has_published_posts`: authors of published posts of these types.

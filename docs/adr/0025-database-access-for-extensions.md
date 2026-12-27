@@ -416,6 +416,10 @@ A `db` statement was charged with everything between the call and its answer. Th
 - The limit a statement runs under is unchanged: what is left of the call's time, at most 500 ms
 - The statements of one `query::Query` or one list of users share that limit in the same way (2026-12-27, Proposed): each takes off the time it ran. The site's options and the terms of a `tax_query` are the host's reads, which end with the request
 
+## Amendment: WordPress's reads inside an extension's transaction (2026-12-26, Proposed)
+
+While an extension's transaction is open, the reads the host makes for its calls go over the transaction's connection for each table it wrote, and to the read pool for the others. A transaction that ran out of time answers none, as its statements do. The reads of a save's hooks stay on the pool.
+
 ## Amendment (2026-12-27, Proposed): a bound literal keeps its type
 
 MySQL (since 8.0.22) gives a parameter its type as it prepares the statement, from what stands beside it: in `IF(x = '', '', 12)` the bound `''` became a number, and an `UPDATE` stored 0 where PHP, which sends the literal in the text, stores 12. `CASE`, `COALESCE`, `IFNULL`, `NULLIF`, `GREATEST`, `LEAST`, arithmetic, `CAST` and dates written as text had the same fault. MariaDB types the value it is given and was right, and so was MySQL wherever the literal is compared, matched or stored.

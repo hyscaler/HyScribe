@@ -1324,7 +1324,24 @@ async fn plain_screens_answer_as_php() {
     assert_eq!(golden.lines().count(), 27);
 }
 
-/// A user without the screen's capability gets `wp_die()`'s refusal.
+/// The old Header and Background screens of a theme that has them are not
+/// ported, which is said, and are pages of Appearance alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn plain_screens_name_what_is_not_ported() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let supports = "INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'supports', 'on');";
+    let (site, cookies, _) = themed_site(dir.path(), supports).await;
+    for slug in ["custom-background", "custom-header"] {
+        for (screen, status) in [("themes", 501), ("tools", 404)] {
+            let path = format!("/hs-admin/{screen}?page={slug}");
+            let response = get(&site, &path, "127.0.0.1:8081", &cookies).await;
+            assert_eq!(response.status().as_u16(), status, "{path}");
+        }
+    }
+}
+
 /// Who may not view Site Health is refused as PHP refuses, whatever the
 /// theme: the refusal comes before the theme the Info tab needs.
 #[tokio::test(flavor = "multi_thread")]
@@ -1384,6 +1401,7 @@ async fn a_featured_image_needs_the_theme_s_support() {
     assert_eq!(shown, [true, false]);
 }
 
+/// A user without the screen's capability gets `wp_die()`'s refusal.
 #[tokio::test(flavor = "multi_thread")]
 async fn refusals() {
     let site = oracle_site().await;

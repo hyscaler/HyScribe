@@ -5,6 +5,7 @@
 //! Quick Edit, `admin-ajax.php`'s `inline-save`.
 
 use hyscribe_admin::actions::{Asked, action};
+use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_admin::posts::Answer;
 use hyscribe_admin::revisions::RevisionArgs;
 use hyscribe_config::Constants;
@@ -1404,6 +1405,48 @@ fn tag_names(names: &[u8]) -> Vec<Value> {
         .collect()
 }
 
+/// `array_map( 'absint', $terms )` of a hierarchical taxonomy's.
+fn term_ids(terms: &Value) -> Vec<Value> {
+    let ids = terms.as_array().unwrap_or_default().iter();
+    ids.map(|(_, id)| Value::Int(id.to_int().abs())).collect()
+}
+
+/// The terms Bulk Edit saves on post `id` of each of its type's own
+/// taxonomies its form shows and the user may assign: those it has, then
+/// the ones added. Terms of a taxonomy its type does not have are not ported.
+async fn bulk_own_terms(
+    write: &mut Write<'_>,
+    (id, caps, kind): (u64, &Caps, Option<&PostType>),
+    (screens, added): (&[TaxonomyScreen], &[(&str, Vec<Value>)]),
+) -> Result<Vec<(Registered, Value)>, Error> {
+    let of = |name: &str| kind.and_then(|kind| kind.taxonomy(name.as_bytes()));
+    if added.iter().any(|(name, _)| of(name).is_none()) {
+        return Err(Error::Unported("terms of another type's taxonomy"));
+    }
+    let mut own_terms = Vec::new();
+    for screen in screens.iter().filter(|screen| screen.quick_edit) {
+        let Some(own) = of(&screen.name).filter(|_| caps.can(&screen.assign_terms, &[])) else {
+            continue;
+        };
+        let mut terms = Vec::new();
+        for (term, _) in write.object_terms(id, &screen.name).await? {
+            if screen.hierarchical {
+                terms.push(Value::Int(term.cast_signed()));
+            } else {
+                let row = write.term_in(&screen.name, term).await?;
+                terms.extend(row.map(|row| Value::String(row.name)));
+            }
+        }
+        let new = added.iter().filter(|(name, _)| *name == screen.name);
+        terms.extend(new.flat_map(|(_, new)| new.iter().cloned()));
+        // `array_filter()`: neither an empty name nor the form's 0.
+        let kept = terms.into_iter().filter(|term| !term.is_empty());
+        let list = (0..).zip(kept).map(|(at, term)| (Key::Int(at), term));
+        own_terms.push((own.clone(), Value::Array(list.collect())));
+    }
+    Ok(own_terms)
+}
+
 /// `bulk_edit_posts( $_REQUEST )`: how many posts were updated, skipped and
 /// locked.
 async fn bulk_edit_posts(
@@ -1456,18 +1499,25 @@ async fn bulk_edit_posts(
         None => None,
     };
     let (mut new_tags, mut new_categories) = (Vec::new(), Vec::new());
+    let (screens, types) = (site.registered_taxonomies(), site.registered_post_types());
+    let mut new_own: Vec<(&str, Vec<Value>)> = Vec::new();
     if let Some(Value::Array(taxonomies)) = shared.get("tax_input") {
         for (taxonomy, terms) in taxonomies.iter().filter(|(_, terms)| !terms.is_empty()) {
             match (&taxonomy.to_php_string()[..], terms) {
-                (b"category", Value::Array(ids)) => {
-                    new_categories = ids
-                        .iter()
-                        .map(|(_, id)| Value::Int(id.to_int().abs()))
-                        .collect();
-                }
+                (b"category", ids @ Value::Array(_)) => new_categories = term_ids(ids),
                 (b"post_tag", Value::String(names)) => new_tags = tag_names(names),
                 (b"post_format", Value::String(_)) => {}
-                _ => return Err(Error::Unported("terms PHP cannot read")),
+                (name, terms) => {
+                    let own = screens
+                        .iter()
+                        .find(|own| own.quick_edit && own.name.as_bytes() == name);
+                    let new = match (own, terms) {
+                        (Some(own), Value::Array(_)) if own.hierarchical => term_ids(terms),
+                        (Some(own), Value::String(names)) if !own.hierarchical => tag_names(names),
+                        _ => return Err(Error::Unported("terms PHP cannot read")),
+                    };
+                    new_own.extend(own.map(|own| (own.name.as_str(), new)));
+                }
             }
         }
     }
@@ -1509,9 +1559,22 @@ async fn bulk_edit_posts(
             locked_count += 1;
             continue;
         }
+        let own_terms =
+            bulk_own_terms(write, (id, &caps, own_type.as_ref()), (&screens, &new_own)).await?;
         let mut data = shared.clone();
         let mut terms = Vec::new();
-        if post.post_type == "post" {
+        let own_args = types.iter().find(|own| own.name == post.post_type);
+        let has = |taxonomy: &[u8]| {
+            own_args.map_or(post.post_type == "post", |own| {
+                hyscribe_render::types::names_taxonomy(&own.args, taxonomy)
+            })
+        };
+        let (categorised, tagged) = (has(b"category"), has(b"post_tag"));
+        let foreign = [(categorised, &new_categories), (tagged, &new_tags)];
+        if foreign.iter().any(|(has, new)| !has && !new.is_empty()) {
+            return Err(Error::Unported("terms of another type's taxonomy"));
+        }
+        if categorised || tagged {
             let assign = caps.can("edit_posts", &[]);
             let ids = |terms: Vec<(u64, u64)>| -> Vec<Value> {
                 let ids = terms.into_iter().map(|(term, _)| term);
@@ -1556,7 +1619,9 @@ async fn bulk_edit_posts(
                     terms.push((Taxonomy::Category, cats.into_iter().chain(added).collect()));
                 }
             }
-            terms.push((Taxonomy::PostTag, tags));
+            if tagged {
+                terms.push((Taxonomy::PostTag, tags));
+            }
         }
         data.set("post_ID", Value::Int(signed));
         for (name, kept) in [
@@ -1594,7 +1659,7 @@ async fn bulk_edit_posts(
         }
         let ctx = context(asked, site, (&caps, &post.post_type));
         let listed = site.page_template_slugs(&post.post_type);
-        let own = own_type.as_ref().map(|kind| (kind, Vec::new(), None));
+        let own = own_type.as_ref().map(|kind| (kind, own_terms, None));
         let edit = Edit {
             data,
             autosave: false,

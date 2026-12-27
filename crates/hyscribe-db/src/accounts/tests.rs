@@ -10,6 +10,7 @@ use hyscribe_config::Mode;
 use hyscribe_sqlcheck::{Answer, Bounds, Policy, Prepared, Scopes, Unanswered, check};
 
 use super::*;
+use crate::statement::Parts;
 use crate::tests::fixture_config;
 
 const BOUNDS: Bounds = Bounds {
@@ -65,7 +66,12 @@ fn granted<'a>(own: &'a [String], read: &'a [String], write: &'a [String]) -> Gr
 
 /// `sql` as the account answers it, the checker passed by.
 async fn unchecked(db: &Db, sql: &str) -> Result<Answer, Unanswered> {
-    db.unchecked((sql, &[]), BOUNDS).await
+    let sql = Parts {
+        sql,
+        typed: None,
+        params: &[],
+    };
+    db.unchecked(sql, BOUNDS).await
 }
 
 /// Whether the server refused `sql` to the account for want of a grant.
@@ -416,7 +422,12 @@ async fn a_full_pool_s_statements_are_killed_at_their_time() {
         time: Duration::from_millis(300),
         ..BOUNDS
     };
-    let slow = || db.unchecked(("SELECT SLEEP(20)", &[]), bounds);
+    let sleep = Parts {
+        sql: "SELECT SLEEP(20)",
+        typed: None,
+        params: &[],
+    };
+    let slow = || db.unchecked(sleep, bounds);
     let began = std::time::Instant::now();
     let (first, second) = tokio::join!(slow(), slow());
     assert_eq!(

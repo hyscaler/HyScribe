@@ -1561,6 +1561,21 @@ add_action(
 	1
 );
 
+// While `ext_hooks` is `commenter`: each comment hook, the user it runs for
+// and whether they may edit posts, appended to `ext_ran`.
+foreach ( array( 'pre_comment_on_post', 'preprocess_comment', 'wp_insert_comment', 'comment_post' ) as $hook ) {
+	add_filter(
+		$hook,
+		function ( $given ) use ( $hook ) {
+			if ( 'commenter' === get_option( 'ext_hooks' ) ) {
+				$ran = sprintf( '%s %d %d;', $hook, get_current_user_id(), current_user_can( 'edit_posts' ) );
+				update_option( 'ext_ran', get_option( 'ext_ran', '' ) . $ran );
+			}
+			return $given;
+		}
+	);
+}
+
 // What a count callback ran for, appended to `ext_ran`.
 function hyscribe_test_ran( $taxonomy, $terms ) {
 	update_option( 'ext_ran', get_option( 'ext_ran', '' ) . $taxonomy . ':' . count( $terms ) . ';' );

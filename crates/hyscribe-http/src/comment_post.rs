@@ -149,6 +149,10 @@ fn answer<'w>(
     let user = reads.logged_in_user(cookie(&jar, &names.logged_in()), true);
     let id = user.as_ref().map_or(0, |(id, _)| *id);
     if let Some((id, token)) = user {
+        if let Some(running) = &site.running {
+            running.viewer.log_in(id, false);
+            running.viewer.session(&token);
+        }
         reads.act_as(id, token);
     }
     let caps = Capabilities::load(&reads, site.db.prefix(), id);

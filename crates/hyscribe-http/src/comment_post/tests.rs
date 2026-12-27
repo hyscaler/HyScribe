@@ -825,6 +825,11 @@ async fn reviewing(dir: &std::path::Path) -> (Arc<Site>, Writer) {
 
 /// [`reviewing`] with `ext_hooks` set to `state`.
 async fn reviewing_in(dir: &std::path::Path, state: &str) -> (Arc<Site>, Writer) {
+    reviewing_as(dir, state, crate::extensions::tests::MANIFEST).await
+}
+
+/// [`reviewing_in`] with the test extension's manifest `manifest`.
+async fn reviewing_as(dir: &std::path::Path, state: &str, manifest: &str) -> (Arc<Site>, Writer) {
     let db = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
@@ -841,7 +846,7 @@ async fn reviewing_in(dir: &std::path::Path, state: &str) -> (Arc<Site>, Writer)
         file.len()
     );
     crate::tests::private_views::execute(&db, &sql).await;
-    crate::extensions::tests::install(dir);
+    crate::extensions::tests::install_as(dir, manifest);
     let open = async || Writer::open(&db, Mode::Primary).await.unwrap();
     let (site, _) = logged_in(hyscribe_testkit::saves::name(), dir).await;
     let site = Arc::into_inner(site).unwrap();
@@ -883,6 +888,87 @@ async fn a_posted_review_is_kept_as_php_s_plugin_keeps_it() {
     check_writes(&db, "comment-post-review", nothing, action)
         .await
         .unwrap();
+}
+
+/// The cookies `login` gets from the login form of `site`.
+async fn cookies_of(site: &Arc<Site>, login: &str) -> String {
+    let form = format!("log={login}&pwd=reference-only-password");
+    let asked = axum::http::Request::post("/hs-login")
+        .header(header::CONTENT_TYPE, FORM)
+        .body(Body::from(form))
+        .unwrap();
+    let reply = crate::live(Arc::clone(site)).oneshot(asked).await.unwrap();
+    let cookies = reply.headers().get_all(header::SET_COOKIE).iter();
+    let cookies = cookies.map(|cookie| cookie.to_str().unwrap().split(';').next().unwrap());
+    cookies.collect::<Vec<_>>().join("; ")
+}
+
+/// An extension's comment hooks run as the person who posts the comment, by
+/// the form or the REST API, with what that person may do, as in PHP. The
+/// extension has no hook of the REST API's start, which sets the user too.
+#[tokio::test(flavor = "multi_thread")]
+async fn comment_hooks_run_as_the_person_who_comments() {
+    let mut manifest = crate::extensions::tests::MANIFEST.to_string();
+    for hook in ["parse_request", "wp_loaded", "rest_api_init"] {
+        let listed = format!("\"{hook}\", ");
+        assert!(manifest.contains(&listed), "{hook}");
+        manifest = manifest.replace(&listed, "");
+    }
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    for line in include_str!("../../tests/golden/extension-commenter.tsv").lines() {
+        let [way, user, ran] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (site, writer) = reviewing_as(dir.path(), "commenter", &manifest).await;
+        let db = hyscribe_config::Database {
+            name: hyscribe_testkit::saves::name().into(),
+            ..fixture_database()
+        };
+        let users = include_str!("../../../../reference/rest/users.sql");
+        crate::tests::private_views::execute(&db, users).await;
+        let cookies = match user {
+            "1" => cookies_of(&site, "admin").await,
+            "704" => cookies_of(&site, "subscriber").await,
+            _ => String::new(),
+        };
+        let mut asked = axum::http::Request::builder()
+            .method("POST")
+            .header(header::CONTENT_TYPE, FORM)
+            .header(header::COOKIE, &cookies);
+        let body = if way == "form" {
+            asked = asked.uri(PATH);
+            format!("comment_post_ID=1&author=Ann&email=ann%40example.test&url=&comment=By+{user}.")
+        } else {
+            if user != "0" {
+                let id = user.parse().unwrap();
+                let nonce = crate::admin::tests::nonce_of(&site, &cookies, id, "wp_rest").await;
+                asked = asked.header("x-wp-nonce", nonce);
+            }
+            asked = asked.uri("/?rest_route=/wp/v2/comments");
+            format!("post=1&content=By+{user}.")
+        };
+        let mut asked = asked.body(Body::from(body)).unwrap();
+        let peer = Peer([192, 0, 2, 1].into());
+        asked.extensions_mut().insert(peer);
+        let reply = crate::live(site).oneshot(asked).await.unwrap();
+        let status = reply.status().as_u16();
+        let body = axum::body::to_bytes(reply.into_body(), usize::MAX).await;
+        let body = String::from_utf8_lossy(&body.unwrap()).into_owned();
+        let expected = match (way, user) {
+            ("form", _) => 302,
+            (_, "0") => 401,
+            _ => 201,
+        };
+        assert_eq!(status, expected, "{line}: {body}");
+        let mut write = writer.begin().await.unwrap();
+        let ours = write.option_value("ext_ran").await.unwrap();
+        assert_eq!(
+            String::from_utf8(ours.unwrap_or_default()).unwrap(),
+            ran,
+            "{line}"
+        );
+    }
 }
 
 /// A byte that is not UTF-8 in a comment's text, name or URL is no way

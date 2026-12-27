@@ -1949,6 +1949,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "wp_ext_record_revisions_to_keep",
             "wp_get_attachment_metadata",
             "wp_get_custom_css",
+            "wp_insert_comment",
             "wp_link_query",
             "wp_link_query_args",
             "wp_list_categories",

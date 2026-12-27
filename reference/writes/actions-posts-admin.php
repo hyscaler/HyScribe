@@ -771,6 +771,77 @@ return array(
 			);
 		},
 	),
+	// Their categories, tags and kinds, a hierarchical taxonomy of the
+	// type's own beside them and one the user may not assign: the terms the
+	// form sends are added to those each ticket has.
+	'admin-own-posts-bulk-edit-terms' => array(
+		'setup'  => function () use ( $posts_admin_own ) {
+			$posts_admin_own(
+				array(
+					970 => array( 'ext_ticket', 'draft' ),
+					971 => array( 'ext_ticket', 'publish' ),
+				),
+				array( 970 => 'Bug' )
+			)();
+			$hierarchical = array( 'hierarchical' => true );
+			$held         = array( 'capabilities' => array( 'assign_terms' => 'ext_nobody' ) );
+			register_taxonomy( 'ext_label', 'ext_ticket', $hierarchical );
+			register_taxonomy( 'ext_held', 'ext_ticket', $hierarchical + $held );
+			register_taxonomy_for_object_type( 'category', 'ext_ticket' );
+			register_taxonomy_for_object_type( 'post_tag', 'ext_ticket' );
+			$ids = array();
+			foreach ( array( 'ext_label' => 'Red', 'ext_held' => 'Kept' ) as $taxonomy => $name ) {
+				$ids[ $taxonomy ] = wp_insert_term( $name, $taxonomy )['term_id'];
+			}
+			$blue = wp_insert_term( 'Blue', 'ext_label' );
+			wp_set_object_terms( 970, array( $blue['term_id'] ), 'ext_label' );
+			return $ids;
+		},
+		'action' => function ( $ids ) use ( $posts_admin_edit ) {
+			$posts_admin_edit(
+				array(
+					'post_type'      => 'ext_ticket',
+					'action'         => 'edit',
+					'bulk_edit'      => 'Update',
+					'post'           => array( '970', '971' ),
+					'post_author'    => '-1',
+					'comment_status' => '',
+					'ping_status'    => '',
+					'_status'        => '-1',
+					'post_category'  => array( '0', '1' ),
+					'tax_input'      => array(
+						'ext_label'       => array( '0', (string) $ids['ext_label'] ),
+						'ext_held'        => array( '0', (string) $ids['ext_held'] ),
+						'ext_ticket_kind' => 'Crash, Bug',
+						'post_tag'        => 'Urgent',
+					),
+				)
+			);
+		},
+	),
+	// A type with tags and no categories: the category sent is left out.
+	'admin-own-posts-bulk-edit-tags' => array(
+		'setup'  => function () use ( $posts_admin_own ) {
+			$posts_admin_own( array( 970 => array( 'ext_lease', 'publish' ) ) )();
+			register_taxonomy_for_object_type( 'post_tag', 'ext_lease' );
+		},
+		'action' => function () use ( $posts_admin_edit ) {
+			$posts_admin_edit(
+				array(
+					'post_type'      => 'ext_lease',
+					'action'         => 'edit',
+					'bulk_edit'      => 'Update',
+					'post'           => array( '970' ),
+					'post_author'    => '-1',
+					'comment_status' => '',
+					'ping_status'    => '',
+					'_status'        => '-1',
+					'post_category'  => array( '0', '1' ),
+					'tax_input'      => array( 'post_tag' => 'Urgent' ),
+				)
+			);
+		},
+	),
 	// A ticket with a term of the type's taxonomy, whose count follows its
 	// status and whose relationship goes with it.
 	'admin-own-post-trash-term'    => array(

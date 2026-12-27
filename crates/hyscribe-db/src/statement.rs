@@ -53,9 +53,24 @@ fn unanswered(err: sqlx::Error) -> (Unanswered, u16) {
     }
 }
 
-/// A checked statement's text and values.
-fn parts(statement: &CheckedStatement) -> (&str, &[String]) {
-    (statement.sql(), statement.params())
+/// The server's refusals to compare or join texts of two collations, made
+/// before anything runs.
+const COLLATIONS: [u16; 3] = [1267, 1270, 1271];
+
+/// A statement's text and values, and its typed text, which runs instead.
+#[derive(Clone, Copy)]
+pub(crate) struct Parts<'a> {
+    pub(crate) sql: &'a str,
+    pub(crate) typed: Option<&'a str>,
+    pub(crate) params: &'a [String],
+}
+
+fn parts(statement: &CheckedStatement) -> Parts<'_> {
+    Parts {
+        sql: statement.sql(),
+        typed: statement.typed(),
+        params: statement.params(),
+    }
 }
 
 /// A failure without its server error number.
@@ -135,7 +150,7 @@ async fn selected(
 async fn run(
     conn: &mut Connection,
     pool: &sqlx::Pool<Backend>,
-    statement: (&str, &[String]),
+    statement: Parts<'_>,
     bounds: Bounds,
 ) -> Result<Answer, (Unanswered, u16)> {
     let id = match connection_id(conn).await {
@@ -146,7 +161,18 @@ async fn run(
     let killer = (pool, id);
     let started = Instant::now();
     let mut answer = {
-        let read = std::pin::pin!(read(conn, killer, statement, bounds));
+        let read = std::pin::pin!(async {
+            let Parts { sql, typed, params } = statement;
+            let Some(typed) = typed else {
+                return read(conn, killer, (sql, params), bounds).await;
+            };
+            match read(conn, killer, (typed, params), bounds).await {
+                Err((_, error)) if COLLATIONS.contains(&error) => {
+                    read(conn, killer, (sql, params), bounds).await
+                }
+                answer => answer,
+            }
+        });
         watched(read, bounds.time + GRACE, killer).await
     };
     if let Ok(answer) = &mut answer {
@@ -549,7 +575,7 @@ impl Db {
     /// tests also give it text the checker would refuse.
     pub(crate) async fn unchecked(
         &self,
-        statement: (&str, &[String]),
+        statement: Parts<'_>,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
         let ran = match self.pool.acquire().await {

@@ -675,7 +675,7 @@ pub(crate) fn shop(query: &Prepared) -> Result<CheckedStatement, hyscribe_sqlche
         .filter_map(|line| line.strip_prefix("CREATE TABLE wp_"))
         .filter_map(|rest| rest.split_once(' '))
         .map(|(name, _)| name.to_string())
-        .chain(["hss_log".to_string()])
+        .chain(["hss_log", "hsl_kinds"].map(String::from))
         .collect();
     let meta: BTreeSet<String> = names(&[
         "_stock",
@@ -699,15 +699,8 @@ pub(crate) fn shop(query: &Prepared) -> Result<CheckedStatement, hyscribe_sqlche
     check(policy, query)
 }
 
-/// A shop's statements, its upserts, stock reservations, counters and
-/// reports, run in turn in one action that is rolled back, write and read
-/// as they do through PHP's `$wpdb`.
-#[tokio::test]
-async fn the_commerce_corpus_gives_php_s_rows() {
-    let _one = ONE_AT_A_TIME.lock().await;
-    let writer = writer().await;
-    let golden = include_str!("../../tests/golden/commerce.tsv");
-    let state = include_str!("../../../../reference/db/commerce.sql");
+/// Drops the tables `state`, a corpus's SQL, creates.
+async fn drop_tables(writer: &Writer, state: &str) {
     let tables: Vec<&str> = state
         .lines()
         .filter_map(|line| line.strip_prefix("CREATE TABLE "))
@@ -715,8 +708,21 @@ async fn the_commerce_corpus_gives_php_s_rows() {
         .map(|(name, _)| name)
         .collect();
     let dropped = format!("DROP TABLE IF EXISTS {}", tables.join(", "));
-    let drop_tables = || sqlx::raw_sql(sqlx::AssertSqlSafe(dropped.clone())).execute(&writer.pool);
-    drop_tables().await.unwrap();
+    let dropped = sqlx::raw_sql(sqlx::AssertSqlSafe(dropped));
+    dropped.execute(&writer.pool).await.unwrap();
+}
+
+/// Runs the statements of `list` in turn in one action over the tables of
+/// `state`, and asserts that each answers as `golden` has it; a write's
+/// count of rows only when `counted`, as the driver asks for the rows
+/// matched, where PHP counts those changed.
+async fn corpus<'w>(
+    writer: &'w Writer,
+    state: &'static str,
+    (list, golden): (&str, &str),
+    counted: bool,
+) -> Write<'w> {
+    drop_tables(writer, state).await;
     for line in state.lines().filter(|l| l.starts_with("CREATE ")) {
         sqlx::raw_sql(line).execute(&writer.pool).await.unwrap();
     }
@@ -724,23 +730,57 @@ async fn the_commerce_corpus_gives_php_s_rows() {
     for line in state.lines().filter(|l| l.starts_with("INSERT ")) {
         sqlx::raw_sql(line).execute(write.tx.conn()).await.unwrap();
     }
-    let list = include_str!("../../../../reference/db/commerce.list");
     let mut ran = 0;
     for line in list.lines().filter(|l| !l.starts_with('#')) {
         let (name, prepared) = listed(line);
         let checked = shop(&prepared).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let answer = write.extension(&checked, CORPUS).await;
         let answer = answer.unwrap_or_else(|e| panic!("{name}: {e:?}: {}", checked.sql()));
-        as_php(golden, name, &checked, &answer);
+        if counted || checked.kind() == Kind::Select {
+            as_php(golden, name, &checked, &answer);
+        }
         ran += 1;
     }
     assert_eq!(ran, golden.lines().count());
+    write
+}
+
+/// A shop's statements, its upserts, stock reservations, counters and
+/// reports, run in turn in one action that is rolled back, write and read
+/// as they do through PHP's `$wpdb`.
+#[tokio::test]
+async fn the_commerce_corpus_gives_php_s_rows() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let state = include_str!("../../../../reference/db/commerce.sql");
+    let files = (
+        include_str!("../../../../reference/db/commerce.list"),
+        include_str!("../../tests/golden/commerce.tsv"),
+    );
+    let mut write = corpus(&writer, state, files, true).await;
     // The driver asks for the rows matched, where PHP counts those changed.
     let same = Prepared::raw("UPDATE wp_wc_orders SET id = id WHERE id = 70").unwrap();
     let same = write.extension(&shop(&same).unwrap(), CORPUS).await;
     assert_eq!(same.map(|answer| answer.rows_affected), Ok(1));
     drop(write);
-    drop_tables().await.unwrap();
+    drop_tables(&writer, state).await;
+}
+
+/// Text literals beside numbers, dates and columns of every kind, bound,
+/// answer and write what PHP's do in the statement's text, on MariaDB and on
+/// MySQL, which types a parameter by its neighbours.
+#[tokio::test]
+async fn a_bound_literal_has_the_type_php_s_has() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let state = include_str!("../../../../reference/db/literals.sql");
+    let golden = match hyscribe_testkit::mysql() {
+        true => include_str!("../../tests/golden/literals-mysql.tsv"),
+        false => include_str!("../../tests/golden/literals.tsv"),
+    };
+    let list = include_str!("../../../../reference/db/literals.list");
+    drop(corpus(&writer, state, (list, golden), false).await);
+    drop_tables(&writer, state).await;
 }
 
 /// Two orders reserving the last of a product's stock at once: the second

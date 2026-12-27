@@ -102,7 +102,19 @@ fn with_read_headers(args: &[Value], reads: &dyn Fn(&str) -> bool) -> Vec<Value>
     args
 }
 
-impl Routes<'_> {
+impl<'a> Routes<'a> {
+    /// Those of `site`'s extensions, if any are active.
+    fn of(site: &'a Arc<Site>, token: &[u8], now: i64, handle: &Handle) -> Option<Routes<'a>> {
+        let running = site.running.as_ref()?;
+        Some(Routes {
+            running,
+            site: Arc::clone(site),
+            handle: handle.clone(),
+            now,
+            token: token.to_vec(),
+        })
+    }
+
     /// The extensions' callbacks run as `user`, with their capabilities.
     fn act_as(&self, user: u64) {
         // The site holds the viewer, so what the viewer keeps must not hold the
@@ -508,13 +520,7 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
     let logged_in = cookie(&cookies, &Names::new(site).logged_in());
     let (user, token) = reads.logged_in_user(logged_in, post).unwrap_or_default();
     reads.act_as(user, token.clone());
-    let plugins = site.running.as_ref().map(|running| Routes {
-        running,
-        site: Arc::clone(shared),
-        handle: handle.clone(),
-        now,
-        token: token.clone(),
-    });
+    let plugins = Routes::of(shared, &token, now, &handle);
     let mut rest = Rest {
         reads,
         site,
@@ -603,6 +609,12 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
     let Rest { reads, .. } = rest;
     if let Err(err) = reads.reads.finish() {
         return crate::html(crate::database_error(site, &err));
+    }
+    if let Answer::Write(pending) = &answered {
+        // The write's hooks run as the user the API authenticated.
+        if let Some(routes) = Routes::of(shared, &token, now, &handle) {
+            routes.act_as(pending.plan.user);
+        }
     }
     match answered {
         Answer::Served(served) => sent(served),

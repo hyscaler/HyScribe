@@ -16,6 +16,8 @@ thread_local! {
     /// The files the test's actions wrote, apart from those of the tests
     /// beside it.
     static WRITTEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Whether the tickets have the terms of `types::with_labels`.
+    static LABELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A site any other read of fails the test: the write oracle's
@@ -29,6 +31,13 @@ pub(in crate::admin) struct Unread(
     pub Option<hyscribe_ext::Runtime>,
     pub Option<std::sync::Arc<crate::Uploads>>,
 );
+
+impl Unread {
+    /// The test's tickets have labels, categories and tags too, or not.
+    pub(in crate::admin) fn label(on: bool) {
+        LABELLED.set(on);
+    }
+}
 
 impl CapabilityData for Unread {
     fn option(&self, _: &str) -> Option<Vec<u8>> {
@@ -148,11 +157,18 @@ impl Acting for Unread {
     }
     fn registered_post_types(&self) -> Vec<hyscribe_ext::OwnType> {
         let mut types = super::types::registered();
+        if LABELLED.get() {
+            types = types.into_iter().map(super::types::with_labels).collect();
+        }
         types.push(super::types::unwritable());
         types
     }
     fn registered_taxonomies(&self) -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
-        vec![super::types::kind_screen()]
+        let mut screens = vec![super::types::kind_screen()];
+        if LABELLED.get() {
+            screens.extend(super::types::label_screens());
+        }
+        screens
     }
     fn theme_name(&self) -> String {
         "Twenty Twenty-Five".into()

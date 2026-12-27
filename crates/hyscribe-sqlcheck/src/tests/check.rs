@@ -4,8 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use super::common::{not_allowed, run};
-use crate::{Kind, Refused};
+use super::common::{not_allowed, run, run_checked, scopes};
+use crate::{Kind, Prepared, Refused};
 
 #[track_caller]
 fn accepts(sql: &str, kind: Kind, printed: &str, params: &[&str]) {
@@ -850,5 +850,88 @@ fn analytics_statements_keep_the_grants() {
     ] {
         let result = run(sql, false);
         assert!(result.is_err(), "{sql}: {result:?}");
+    }
+}
+
+/// A text literal that MySQL would type by its neighbours is text again, or
+/// a date where a function reads one, in the typed text; compared or stored,
+/// it is a plain parameter in both. An extension's own calls stay its own.
+#[test]
+fn a_literal_s_type_is_in_the_typed_text() {
+    let typed = |sql: &str| {
+        let query = Prepared::raw(sql).unwrap();
+        let checked = run_checked(&query, true, &scopes()).unwrap();
+        checked.typed().map(|typed| {
+            assert_eq!(typed.matches('?').count(), checked.params().len(), "{sql}");
+            typed.to_owned()
+        })
+    };
+    let same = [
+        "SELECT n FROM wp_log WHERE n = '1' AND n <> '2' AND n < '3' AND n <= '4'",
+        "SELECT n FROM wp_log WHERE n > '1' AND n >= '2' AND n <=> ('3')",
+        "SELECT n FROM wp_log WHERE n IN ('1', '2') AND (n, m) IN (('1', '2'))",
+        "SELECT n FROM wp_log WHERE n BETWEEN '1' AND '2' AND m LIKE 'a' ESCAPE '|'",
+        "SELECT n FROM wp_log WHERE m REGEXP 'a'",
+        "INSERT INTO wp_log (n) VALUES ('1'), (('2')) ON DUPLICATE KEY UPDATE n = '3'",
+        "UPDATE wp_log SET n = '1', m = ('2')",
+        "SELECT IF(n, 1, 2) FROM wp_log",
+    ];
+    for sql in same {
+        assert_eq!(typed(sql), None, "{sql}");
+    }
+    for (expr, printed) in [
+        ("IF(n, 'a', 5)", "IF(`n`, CONCAT(?), 5)"),
+        ("COALESCE(n, ('a'))", "COALESCE(`n`, CONCAT(?))"),
+        ("n + '1'", "(`n` + CONCAT(?))"),
+        ("n + '2020-01-01'", "(`n` + CONCAT(?))"),
+        ("CONCAT('a')", "CONCAT(CONCAT(?))"),
+        ("CONCAT(CONCAT('a'))", "CONCAT(CONCAT(CONCAT(?)))"),
+        ("CAST('2020-01-01' AS DATE)", "CAST(CONCAT(?) AS DATE)"),
+        ("IF(n = 'a', 1, 'b')", "IF((`n` = ?), 1, CONCAT(?))"),
+        (
+            "UNIX_TIMESTAMP('2020-02-29')",
+            "UNIX_TIMESTAMP(CAST(? AS DATE))",
+        ),
+        (
+            "DATE_ADD('2020-01-01 23:59:59', INTERVAL '1' DAY)",
+            "DATE_ADD(CAST(? AS DATETIME), INTERVAL CONCAT(?) DAY)",
+        ),
+        (
+            "'2020-01-01' + INTERVAL 1 DAY",
+            "(CAST(? AS DATE) + INTERVAL 1 DAY)",
+        ),
+        (
+            "INTERVAL 1 DAY + '2020-01-01'",
+            "(INTERVAL 1 DAY + CAST(? AS DATE))",
+        ),
+        (
+            "CONVERT_TZ('2020-01-01', '+00:00', '2020-01-01')",
+            "CONVERT_TZ(CAST(? AS DATE), CONCAT(?), CONCAT(?))",
+        ),
+        (
+            "DATE_SUB('soon', INTERVAL 1 DAY)",
+            "DATE_SUB(CONCAT(?), INTERVAL 1 DAY)",
+        ),
+        ("DATE('2020-01-01')", "DATE(CONCAT(?))"),
+        (
+            "STR_TO_DATE(m, '%Y')",
+            "CAST(STR_TO_DATE(`m`, CONCAT(?)) AS DATE)",
+        ),
+        (
+            "CAST(STR_TO_DATE('1', '%H') AS DATE)",
+            "CAST(CAST(STR_TO_DATE(CONCAT(?), CONCAT(?)) AS TIME) AS DATE)",
+        ),
+        (
+            "CAST(STR_TO_DATE('1', m) AS DATE)",
+            "CAST(STR_TO_DATE(CONCAT(?), `m`) AS DATE)",
+        ),
+        (
+            "CAST(CONCAT_WS('1', 'a') AS CHAR)",
+            "CAST(CONCAT_WS(CONCAT(?), CONCAT(?)) AS CHAR)",
+        ),
+    ] {
+        let sql = format!("SELECT {expr} FROM wp_log");
+        let expected = format!("SELECT {printed} FROM `wp_log`");
+        assert_eq!(typed(&sql), Some(expected), "{sql}");
     }
 }

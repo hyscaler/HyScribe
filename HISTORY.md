@@ -16,6 +16,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a plugin that asks for the site's address while it is activated or deactivated could not be: `home_url()`, `site_url()`, `admin_url()`, `rest_url()` and the others were refused there. They are answered as on a page, as PHP does. HyScribe SEO Suite could not be activated from the Plugins screen for this reason
 - Recorded from PHP: one write action
 
+## 2026-12-27: Literals on MySQL, who comments, and terms in Bulk Edit
+
+- Fixed: on MySQL a quoted literal of an extension's SQL took the type of what stood beside it, so `IF(x = '', '', 12)` stored 0. The literal is bound as before and keeps its type (ADR 0025's amendment, Proposed)
+- Fixed: an extension's hooks of a comment posted with the form ran as no one, and so did those of a write of WordPress's own REST routes where the extension hooks neither `wp_loaded`, `parse_request` nor `rest_api_init`. They run as the person who sent it, with that person's capabilities and no more
+- Fixed: Bulk Edit of an extension's post type that has taxonomies of its own answered 501. The terms chosen are added to those each post has, as in WordPress, and so are the categories and tags of such a type, which were left out
 ## 2026-12-27: An upload's other fields
 
 - `POST /wp/v2/media` takes the fields WordPress takes besides the texts: `date`, `date_gmt`, `slug`, `status`, `author`, `comment_status`, `ping_status`, `featured_media` of an audio or video file, and the meta an extension registered for attachments, with the same checks. They were ignored under a 201. The terms of a taxonomy an extension registers for attachments are refused (501) before the file is stored

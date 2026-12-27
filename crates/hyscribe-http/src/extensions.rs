@@ -438,9 +438,12 @@ pub(crate) fn user_can(
     user: u64,
     (cap, args): (&str, &[Value]),
 ) -> bool {
-    let reads = crate::login::LoginReads::new(site, handle, now);
-    let caps = hyscribe_auth::caps::User::load(&reads, site.db.prefix(), user);
-    user != 0 && caps.has_cap(&reads, cap, args)
+    // A hook may ask from within a write, whose thread runs its database work.
+    tokio::task::block_in_place(|| {
+        let reads = crate::login::LoginReads::new(site, handle, now);
+        let caps = hyscribe_auth::caps::User::load(&reads, site.db.prefix(), user);
+        user != 0 && caps.has_cap(&reads, cap, args)
+    })
 }
 
 /// Who an action's extensions write posts as (`wp_insert_post()`): the

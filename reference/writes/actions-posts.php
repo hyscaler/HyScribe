@@ -47,6 +47,58 @@ $posts_future = function () use ( $posts_insert ) {
 	);
 };
 
+// A published post with $value stored as its footnotes unfiltered, as one who
+// may post unfiltered HTML leaves them.
+$posts_noted = function ( $value ) use ( $posts_insert ) {
+	return function () use ( $posts_insert, $value ) {
+		global $wpdb;
+		$id = $posts_insert( array() );
+		$wpdb->insert(
+			$wpdb->postmeta,
+			array(
+				'post_id'    => $id,
+				'meta_key'   => 'footnotes',
+				'meta_value' => $value,
+			)
+		);
+		wp_cache_delete( $id, 'post_meta' );
+		return $id;
+	};
+};
+
+// Footnotes _wp_filter_post_meta_footnotes() changes: markup, an ID that is
+// no key, values that are no text, and those it leaves out.
+$posts_notes = '[{"id":"AB 12!","content":"Bad <script>x()</script><em>ok</em> caf\u00e9 / <a href=\"https://x.test/\" onclick=\"y()\">l</a> back\\\\slash"},{"id":"e","content":""},{"content":"no id"},{"id":7,"content":5},{"id":true,"content":1.5},{"id":["x"],"content":true},"text",{"id":"last","content":"Kept","more":1}]';
+
+$posts_rename = function ( $id ) use ( $posts_update ) {
+	$posts_update(
+		array(
+			'ID'         => $id,
+			'post_title' => 'A renamed post',
+		)
+	);
+};
+
+// A rename, then its revision restored over it.
+$posts_rename_restore = function ( $id ) use ( $posts_rename ) {
+	$posts_rename( $id );
+	wp_restore_post_revision( array_key_first( wp_get_post_revisions( $id ) ) );
+};
+
+// The user's first autosave of a published post.
+$posts_autosave = function ( $id ) {
+	require_once ABSPATH . 'wp-admin/includes/post.php';
+	wp_create_post_autosave(
+		array(
+			'post_ID'      => $id,
+			'post_type'    => 'post',
+			'post_title'   => 'Autosaved',
+			'post_content' => 'Its content.',
+			'post_excerpt' => '',
+		)
+	);
+};
+
 // A comment written raw, so the HyScribe side can write the same row.
 $posts_comment = function ( $post_id, $comment_id, $approved, $parent = 0 ) {
 	global $wpdb;
@@ -360,6 +412,28 @@ return array(
 			);
 			wp_restore_post_revision( array_key_first( wp_get_post_revisions( $id ) ) );
 		},
+	),
+	// Footnotes stored unfiltered, copied by one who may not post unfiltered
+	// HTML to a revision and back, and to an autosave, and by one who may.
+	'update-post-with-html-footnotes'        => array(
+		'setup'  => $posts_noted( $posts_notes ),
+		'action' => $posts_rename,
+	),
+	'update-post-with-html-footnotes-unfiltered-html' => array(
+		'setup'  => $posts_noted( $posts_notes ),
+		'action' => $posts_rename_restore,
+	),
+	'update-post-with-broken-footnotes'      => array(
+		'setup'  => $posts_noted( '[{"id":"n1","content":"<b>Cut' ),
+		'action' => $posts_rename,
+	),
+	'restore-post-with-html-footnotes'       => array(
+		'setup'  => $posts_noted( $posts_notes ),
+		'action' => $posts_rename_restore,
+	),
+	'autosave-post-with-html-footnotes'      => array(
+		'setup'  => $posts_noted( $posts_notes ),
+		'action' => $posts_autosave,
 	),
 	'trash-post-with-comments'               => array(
 		'setup'  => $posts_with_comments,

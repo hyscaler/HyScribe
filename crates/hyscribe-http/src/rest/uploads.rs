@@ -13,7 +13,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::Response;
 use hyscribe_phpser::is_empty_string;
-use hyscribe_rest::{Edit, Outcome, Pending, Request, Upload};
+use hyscribe_rest::{Edit, Outcome, Pending, Request, Upload, Write};
 use hyscribe_write::Error;
 use tokio::runtime::Handle;
 
@@ -93,7 +93,7 @@ pub(super) fn file(
 pub(super) fn answer(
     site: &Arc<Site>,
     request: &Request,
-    (pending, upload): (Pending, &Upload),
+    (mut pending, upload): (Pending, &Upload),
     asker: Asker,
     (headers, body, files): (&HeaderMap, &Bytes, &[(Vec<u8>, Sent)]),
     unfiltered_upload: bool,
@@ -124,7 +124,14 @@ pub(super) fn answer(
             Err(Refused::Message(message)) => return Ok(Outcome::Failed(code, message, 500)),
             prepared => prepared?,
         };
+        // The file stays, as PHP leaves it.
+        if let Some(refused) = &upload.refused {
+            return Ok(refused.clone());
+        }
         let ctx = context(site, &pending.plan, now);
+        let mut kept = upload.clone();
+        kept.save.meta_error.clone_from(&prepared.given.error);
+        pending.plan.write = Write::Upload(Box::new(kept));
         uploads
             .completed(site, writer, &ctx, &prepared)
             .map(Outcome::Written)

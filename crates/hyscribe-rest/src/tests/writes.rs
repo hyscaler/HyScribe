@@ -7,7 +7,7 @@
 //! where a case needs it.
 
 use hyscribe_model::{Comment, CommentQuery, CommentRow, Term, TermQuery, User, UserQuery};
-use hyscribe_phpser::{Value, parse_str};
+use hyscribe_phpser::{Key, Value, parse_str};
 use hyscribe_render::site::Site as Reads;
 use hyscribe_render::theme::Theme;
 
@@ -666,6 +666,37 @@ fn a_meta_is_written_as_the_new_status_and_author_allow() {
     assert_eq!(written(&[others, "edit_private_tickets"], other), (1, 201));
 }
 
+/// `footnotes` is written for a type with the editor, custom fields and
+/// revisions, and dropped for one without all three and for attachments.
+#[test]
+fn footnotes_are_written_for_the_types_that_have_them() {
+    let notes = r#"{"title":"x","meta":{"footnotes":"[]"}}"#;
+    let written = |supports: &str| {
+        let args = format!(
+            r#"{{"public":true,"show_in_rest":true,"rest_base":"tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":{supports}}}"#
+        );
+        let ticket = super::own_types::post_type("ext_ticket", &args);
+        let site = super::own_types::posts_site(vec![ticket], &["edit_tickets"], false);
+        let asked = Asked::new("administrator", "POST", "/wp/v2/tickets", notes);
+        let (plan, served) = on(&site, &asked, Outcome::Written(9801));
+        let Some(Write::Save(save)) = plan.map(|plan| plan.write) else {
+            panic!("not planned: {supports} {}", text_of(&served));
+        };
+        save.meta.len()
+    };
+    let all = r#"["title","editor","custom-fields","revisions"]"#;
+    assert_eq!(written(all), 1);
+    assert_eq!(written(r#"["title","editor","custom-fields"]"#), 0);
+    let plan = media_plan("administrator", "POST", "/wp/v2/media/9131", notes);
+    let Write::Save(save) = plan.write else {
+        panic!("{:?}", plan.write)
+    };
+    assert_eq!(save.meta, Vec::new());
+    // Whatever it is, as no schema has a type for it.
+    let odd = r#"{"meta":{"footnotes":5}}"#;
+    media_plan("administrator", "POST", "/wp/v2/media/9131", odd);
+}
+
 /// A list whose empty value is taken off before another one answers PHP's
 /// error, once what it could is written.
 #[test]
@@ -780,7 +811,6 @@ fn footnotes_are_planned() {
         "true",
         r#"["x"]"#,
         r#""[{\"content\":[\"x\"],\"id\":\"a\"}]""#,
-        r#""[{\"content\":\"x\",\"id\":[\"a\"]}]""#,
     ] {
         let served = answered("administrator", "POST", "/wp/v2/posts/1", &meta(refused));
         assert_eq!(served.status, 501, "{refused}");
@@ -1645,6 +1675,7 @@ fn uploads_plan_their_fields() {
         description: some("D"),
         alt_text: some("A"),
         post: 1,
+        ..Upload::default()
     };
     let plan = plan.unwrap();
     assert_eq!(plan.write, Write::Upload(Box::new(upload)));
@@ -1686,9 +1717,177 @@ fn uploads_plan_their_fields() {
         r#"{"title":{"raw":5}}"#,
         r#"{"caption":{"raw":5}}"#,
         r#"{"description":{"raw":5}}"#,
+        // An embed of a page of the site itself.
+        r#"{"description":"[embed]http://127.0.0.1:8081/?p=1[/embed]"}"#,
     ] {
         let served = answered("administrator", "POST", "/wp/v2/media", body);
         assert_eq!(served.status, 501, "{body}");
+    }
+}
+
+/// The plan of an upload of `body` by the administrator of the default install
+/// with `registered` and `metas`, and the answer's status.
+fn upload_plan(
+    (registered, metas): (Vec<Registered>, Vec<RegisteredMeta>),
+    body: &str,
+) -> (Option<Upload>, u16) {
+    let site = super::Oracle {
+        registered,
+        metas,
+        ..super::Oracle::over(super::content::default_install(), false)
+    };
+    let asked = Asked::new("administrator", "POST", "/wp/v2/media", body);
+    let (plan, served) = on(&site, &asked, Outcome::Failed("kept", String::new(), 418));
+    let upload = plan.map(|plan| match plan.write {
+        Write::Upload(upload) => *upload,
+        other => panic!("{other:?}"),
+    });
+    (upload, served.status)
+}
+
+/// An upload plans the fields `prepare_item_for_database()` takes and the
+/// meta registered for attachments, and what PHP refuses once the file is
+/// written is kept for then.
+#[test]
+fn an_upload_plans_its_fields() {
+    let meta = |key: &str| RegisteredMeta {
+        subtype: "attachment".into(),
+        key: key.into(),
+        args: hyscribe_phpser::json_decode(
+            br#"{"type":"string","single":true,"show_in_rest":true}"#,
+        )
+        .unwrap(),
+    };
+    let metas = || vec![meta("ext_priority"), meta("_ext_secret")];
+    let planned = |body: &str| upload_plan((Vec::new(), metas()), body);
+    let body = r#"{"date":"2026-01-02T03:04:05","slug":"A Slug","status":"private","author":1,"comment_status":"closed","ping_status":"open","featured_media":-5,"meta":{"ext_priority":"high","footnotes":"[]"},"password":"x","menu_order":4}"#;
+    let (upload, status) = planned(body);
+    assert_eq!(status, 418);
+    let date = "2026-01-02 03:04:05";
+    let expected = Upload {
+        save: Save {
+            status: Some("private".into()),
+            date: Some((date.into(), date.into())),
+            edit_date: true,
+            slug: Some(b"a-slug".to_vec()),
+            author: Some(1),
+            comment_status: Some("closed".into()),
+            ping_status: Some("open".into()),
+            registered_meta: vec![(
+                "ext_priority".into(),
+                MetaWrite::Set(Value::String(b"high".to_vec())),
+            )],
+            ..Save::default()
+        },
+        featured_media: Some((5, false)),
+        ..Upload::default()
+    };
+    assert_eq!(upload, Some(expected));
+    let upload = planned(r#"{"author":999}"#).0.unwrap();
+    let message = "Invalid author ID.".into();
+    let refused = Outcome::Failed("rest_invalid_author", message, 400);
+    assert_eq!(upload.refused, Some(refused));
+    // A meta key that is protected answers once the attachment is kept.
+    let upload = planned(r#"{"meta":{"_ext_secret":"s"}}"#).0.unwrap();
+    assert_eq!(upload.save.meta_error.map(|error| error.status), Some(403));
+}
+
+/// An upload's meta is asked for of the attachment as `wp_insert_post()` keeps
+/// it, private or else inheriting its status; a refused one is the answer once
+/// the attachment is written.
+#[test]
+fn an_upload_s_meta_follows_the_status_it_keeps() {
+    let written = |caps: &[&str], body: &str| {
+        let own = include_str!("../../../../reference/rest/own-posts.sql");
+        let mut content = super::content::default_install_with(own);
+        let caps = caps.iter().copied().map(|cap| (cap, Value::Bool(true)));
+        let caps = Value::Array(
+            caps.map(|(cap, on)| (Key::String(cap.into()), on))
+                .collect(),
+        );
+        let caps = hyscribe_phpser::encode(&caps);
+        let is_caps = |user: u64, name: &str| user == 1 && name == "wp_capabilities";
+        let rows = &mut content.usermeta;
+        rows.retain(|(user, name, _)| !is_caps(*user, name));
+        rows.push((1, "wp_capabilities".into(), caps));
+        let site = super::Oracle {
+            metas: vec![RegisteredMeta {
+                subtype: "attachment".into(),
+                key: "ext_note".into(),
+                args: hyscribe_phpser::json_decode(
+                    br#"{"type":"string","single":true,"show_in_rest":true}"#,
+                )
+                .unwrap(),
+            }],
+            ..super::Oracle::over(Box::leak(Box::new(content)), false)
+        };
+        let asked = Asked::new("administrator", "POST", "/wp/v2/media", body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        let Some(Write::Upload(upload)) = plan.map(|plan| plan.write) else {
+            panic!("not planned: {body} {}", text_of(&served));
+        };
+        let refused = upload.refused.map(|refused| match refused {
+            Outcome::Failed(code, _, status) => (code, status),
+            other => panic!("{other:?}"),
+        });
+        (upload.save.registered_meta.len(), served.status, refused)
+    };
+    let editing = ["author", "edit_others_posts"];
+    let private = r#"{"status":"private","author":702,"meta":{"ext_note":"n"}}"#;
+    assert_eq!(written(&editing, private), (0, 403, None));
+    let inherits = r#"{"status":"publish","author":702,"meta":{"ext_note":"n"}}"#;
+    assert_eq!(written(&editing, inherits).0, 1);
+    let publishing = ["contributor", "upload_files", "publish_posts"];
+    let own = r#"{"status":"publish","meta":{"ext_note":"n"}}"#;
+    assert_eq!(written(&publishing, own).0, 1);
+    // A status the user may not give is PHP's refusal once the file is kept.
+    let refused = written(&["contributor", "upload_files"], own).2;
+    assert_eq!(refused, Some(("rest_cannot_publish", 403)));
+}
+
+/// The terms of a taxonomy an extension registers for attachments are refused
+/// before the upload is stored, and only where given.
+#[test]
+fn an_upload_with_an_extension_s_terms_is_not_ported() {
+    let genre = || {
+        vec![Registered::Taxonomy {
+            name: "ext_genre".into(),
+            object_types: vec!["attachment".into()],
+            args: hyscribe_phpser::json_decode(
+                br#"{"public":true,"show_in_rest":true,"rest_base":"genres"}"#,
+            )
+            .unwrap(),
+        }]
+    };
+    let (upload, status) = upload_plan((genre(), Vec::new()), r#"{"genres":[1]}"#);
+    assert_eq!((upload, status), (None, 501));
+    let (upload, _) = upload_plan((genre(), Vec::new()), r#"{"title":"T"}"#);
+    assert!(upload.is_some());
+}
+
+/// `handle_featured_media()` of a new attachment: audio and video take an
+/// image that has a thumbnail, 0 takes none, and other files are refused.
+#[test]
+fn an_upload_s_featured_image_follows_its_type() {
+    let featured = |given, mime| {
+        let upload = Upload {
+            featured_media: given,
+            ..Upload::default()
+        };
+        let code = |refused: Response| refused.data.get_str("code").unwrap().to_php_string();
+        upload
+            .featured(mime)
+            .map_err(|refused| String::from_utf8(code(refused)).unwrap())
+    };
+    let no_support = Err("rest_no_featured_media".to_owned());
+    assert_eq!(featured(None, "image/jpeg"), Ok(None));
+    assert_eq!(featured(Some((0, false)), "image/jpeg"), no_support);
+    assert_eq!(featured(Some((5, true)), "image/jpeg"), no_support);
+    for mime in ["audio/wav", "video/mp4"] {
+        assert_eq!(featured(Some((0, false)), mime), Ok(None));
+        assert_eq!(featured(Some((5, true)), mime), Ok(Some(5)));
+        let invalid = Err("rest_invalid_featured_media".to_owned());
+        assert_eq!(featured(Some((5, false)), mime), invalid);
     }
 }
 

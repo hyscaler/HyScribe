@@ -7706,6 +7706,23 @@ fn rest_terms() -> Result<(), SdkError> {
     Ok(())
 }
 
+/// Attachments' meta in REST: a string, a list, an integer with a default and
+/// a protected key.
+fn media_meta() -> Result<(), SdkError> {
+    let shown = r#""show_in_rest":true"#;
+    let single = |of: &str| format!(r#"{{"type":{of},"single":true,{shown}}}"#);
+    let list = format!(r#"{{"type":"string","single":false,{shown}}}"#);
+    for (key, args) in [
+        ("ext_priority", single(r#""string""#)),
+        ("ext_labels", list),
+        ("ext_count", single(r#""integer","default":3"#)),
+        ("_ext_secret", single(r#""string""#)),
+    ] {
+        meta::register(ObjectKind::Post, "attachment", key, &args)?;
+    }
+    Ok(())
+}
+
 /// Types and taxonomies registered twice, with features changed in between,
 /// and the filters of what they are registered with and of their routes.
 fn again_types() -> Result<(), SdkError> {
@@ -11725,6 +11742,9 @@ impl Plugin for Guest {
         }
         if screens {
             term_screens().map_err(why)?;
+        }
+        if matches!(options::get("ext_media"), Ok(Some(_))) {
+            media_meta().map_err(why)?;
         }
         match options::get("ext_screens") {
             Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,

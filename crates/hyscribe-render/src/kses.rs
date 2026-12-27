@@ -18,11 +18,11 @@ use std::sync::LazyLock;
 
 use hyscribe_html::{Attribute, TagProcessor, decode_attribute, escape};
 use hyscribe_kses::{
-    ALLOWED_PROTOCOLS, esc_attr, esc_html, safecss_filter_attr, url_host, url_scheme,
+    ALLOWED_PROTOCOLS, esc_attr, esc_html, safecss_filter_attr, sanitize_key, url_host, url_scheme,
     wp_kses_bad_protocol, wp_kses_no_null_keep_slash_zero, wp_kses_normalize_entities,
 };
 use hyscribe_model::hooks::{CoreFilter, apply_filters, apply_filters_among_untyped, core_removed};
-use hyscribe_phpser::{Key, Value, is_empty_string, json_decode, php_trim};
+use hyscribe_phpser::{Key, Value, is_empty_string, json_decode, json_encode, php_trim};
 
 use crate::blocks::{Block, is_pcre_space, parse_blocks, serialize_blocks};
 use crate::formatting::{Next, find};
@@ -341,6 +341,40 @@ pub fn wp_kses_plugin_data(content: &[u8], links: bool) -> Vec<u8> {
 /// URL, with `:port` where it has one: embedded PDFs must come from there.
 pub fn wp_kses_post(content: &[u8], upload_host: &[u8]) -> Vec<u8> {
     wp_kses(content, &POST, upload_host)
+}
+
+/// `_wp_filter_post_meta_footnotes()`, which `sanitize_meta()` applies to the
+/// footnotes a user without `unfiltered_html` writes: each footnote with a
+/// content and an ID kept, its ID a key and its content as kses leaves it, as
+/// JSON. `None` for a content that is an array, which PHP stops at.
+pub fn wp_filter_post_meta_footnotes(footnotes: &[u8], upload_host: &[u8]) -> Option<Vec<u8>> {
+    let Some(Value::Array(decoded)) = json_decode(footnotes) else {
+        return Some(Vec::new());
+    };
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let mut kept = Vec::new();
+    for (_, footnote) in &decoded {
+        let given = |name| footnote.get_str(name).filter(|value| !value.is_empty());
+        let (Some(content), Some(id)) = (given("content"), given("id")) else {
+            continue;
+        };
+        if content.as_array().is_some() {
+            return None;
+        }
+        // `sanitize_key()` makes nothing of an array.
+        let id = match id {
+            Value::Array(_) => String::new(),
+            id => sanitize_key(&id.to_php_string()),
+        };
+        let content = wp_kses_post(&content.to_php_string(), upload_host);
+        let footnote = vec![
+            (key("id"), Value::String(id.into_bytes())),
+            (key("content"), Value::String(content)),
+        ];
+        kept.push((Key::Int(kept.len() as i64), Value::Array(footnote)));
+    }
+    // Valid UTF-8 all through, as the footnotes decoded.
+    Some(json_encode(&Value::Array(kept)).unwrap_or_default())
 }
 
 /// `wp_kses( $data, $allowed_html )` of a list given as a JSON object of

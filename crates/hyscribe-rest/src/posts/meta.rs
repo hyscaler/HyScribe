@@ -9,12 +9,11 @@
 //! an extension registers is written as PHP writes it: each key it takes,
 //! with the post, and the refusal of the others answered.
 
-use hyscribe_kses::sanitize_key;
 use hyscribe_model::Post;
-use hyscribe_phpser::{Key, Value, json_decode, json_encode, lookup};
+use hyscribe_phpser::{Key, Value, lookup};
+use hyscribe_render::kses::wp_filter_post_meta_footnotes;
 
 use super::prepare::{meta_schema, shown_meta, single};
-use super::write::as_stored;
 use super::{Kind, write::Save};
 use crate::request::Params;
 use crate::response::{Response, RestError, list, object, text};
@@ -48,7 +47,9 @@ pub(super) fn updates(
     let Some(meta) = params.get("meta").and_then(Value::as_array) else {
         return Ok(Vec::new());
     };
-    if matches!(kind, Kind::Own(_)) && !super::prepare::footnotes(kind) {
+    let own = matches!(kind, Kind::Own(_)) && !super::prepare::footnotes(kind);
+    // Core registers no meta for attachments, which have no editor.
+    if own || kind == Kind::Attachment {
         return Ok(Vec::new());
     }
     let mut updates = Vec::new();
@@ -72,36 +73,15 @@ pub(super) fn updates(
     Ok(updates)
 }
 
-/// `_wp_filter_post_meta_footnotes()`, which `sanitize_meta()` applies to
-/// the footnotes of a user without `unfiltered_html`: each footnote with a
-/// content and an ID kept, its ID a key and its content as kses leaves it,
-/// as JSON.
+/// The footnotes as `sanitize_meta()` leaves them of who may not post
+/// unfiltered HTML; 501 for what PHP does not take as text.
 fn filtered(context: &Context, footnotes: &[u8]) -> Result<Vec<u8>, RestError> {
     if context.can("unfiltered_html") {
         return Ok(footnotes.to_vec());
     }
-    let Some(Value::Array(decoded)) = json_decode(footnotes) else {
-        return Ok(Vec::new());
-    };
-    let mut kept = Vec::new();
-    for (_, footnote) in &decoded {
-        let Value::Array(parts) = footnote else {
-            continue;
-        };
-        let given = |name| lookup(parts, name).filter(|value| !value.is_empty());
-        let (Some(content), Some(id)) = (given("content"), given("id")) else {
-            continue;
-        };
-        // What PHP would not take as text is not ported.
-        let (Value::String(content), Value::String(_) | Value::Int(_)) = (content, id) else {
-            return Err(RestError::not_ported());
-        };
-        let (content, _) = as_stored(context, false, content.clone(), b"");
-        let id = sanitize_key(&id.to_php_string());
-        kept.push(object([("id", text(id)), ("content", text(content))]));
-    }
-    // Valid UTF-8 all through, as the footnotes decoded.
-    Ok(json_encode(&list(kept)).unwrap_or_default())
+    let site = context.option("siteurl").unwrap_or_default();
+    let host = hyscribe_render::link::host(&site);
+    wp_filter_post_meta_footnotes(footnotes, &host).ok_or_else(RestError::not_ported)
 }
 
 /// The errors `update_value()` gathers, by code as `WP_Error` keeps them:

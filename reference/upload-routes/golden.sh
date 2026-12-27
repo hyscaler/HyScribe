@@ -21,6 +21,11 @@
 # 0015).
 # Cron is off and no one may post unfiltered HTML (unless HYSCRIBE_UPLOAD_UNFILTERED=1), as in HyScribe; a PDF
 # gets no preview, as on a host without Imagick (no-pdf-preview.php).
+# HYSCRIBE_UPLOAD_CASES=fields records cases-fields.list into
+# uploads-fields.tsv, over state-fields.sql too, with the plugin the test
+# extension stands in for loaded; its rows also have the attachments' status,
+# slug, author, parent, comment and ping status, whether they have metadata,
+# and their other meta.
 # Needs a fresh db.sh up and php.sh up; take both down after.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
@@ -39,6 +44,12 @@ else
   DISALLOW=true; CASES="$HERE/cases.list"
   OUT="$ROOT/crates/hyscribe-http/tests/golden/uploads.tsv"
 fi
+MORE=""
+if [ "${HYSCRIBE_UPLOAD_CASES:-}" = fields ]; then
+  CASES="$HERE/cases-fields.list"
+  OUT="$ROOT/crates/hyscribe-http/tests/golden/uploads-fields.tsv"
+  MORE=", p.post_status, p.post_name, p.post_author, p.post_parent, p.comment_status, p.ping_status, EXISTS(SELECT 1 FROM wp_postmeta WHERE post_id = p.ID AND meta_key = '_wp_attachment_metadata'), IFNULL((SELECT GROUP_CONCAT(meta_key, '=', meta_value ORDER BY meta_id SEPARATOR ' ') FROM wp_postmeta WHERE post_id = p.ID AND meta_key NOT IN ('_wp_attached_file', '_wp_attachment_metadata')), '')"
+fi
 CORPUS="$ROOT/crates/hyscribe-image/tests/corpus"
 MU=/var/www/html/wp-content/mu-plugins
 UPLOADS=/var/www/html/wp-content/uploads
@@ -51,7 +62,7 @@ cleanup() {
   echo "DELETE FROM wp_users WHERE ID BETWEEN 701 AND 704; DELETE FROM wp_usermeta WHERE user_id BETWEEN 701 AND 704;" | sql
   "$DOCKER" exec "$DB" rm -f /tmp/upload-routes.sql
   "$DOCKER" exec "$NAME" rm -f /tmp/upload-routes.mark
-  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-no-cron.php" "$MU/hyscribe-no-pdf-preview.php"
+  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-no-cron.php" "$MU/hyscribe-no-pdf-preview.php" "$MU/hyscribe-test-plugin.php"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
@@ -60,6 +71,10 @@ echo "<?php define( \"DISABLE_WP_CRON\", true ); define( \"DISALLOW_UNFILTERED_H
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-no-pdf-preview.php" < "$ROOT/reference/uploads/no-pdf-preview.php"
 sql < "$ROOT/reference/rest/users.sql"
 sql < "$HERE/state.sql"
+if [ -n "$MORE" ]; then
+  sql < "$HERE/state-fields.sql"
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-test-plugin.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
+fi
 
 # The files that are not images, or not what their names say.
 mkdir -p "$TMP/files"
@@ -96,7 +111,7 @@ open(out, "wb").write(body)
 PY
 }
 # The attachments a request added: title, GUID and _wp_attached_file.
-rows() { sql --raw -N -e "SELECT CONCAT_WS(CHAR(9), p.post_title, p.guid, IFNULL(m.meta_value, '')) FROM wp_posts p LEFT JOIN wp_postmeta m ON m.post_id = p.ID AND m.meta_key = '_wp_attached_file' WHERE p.ID > 900 AND p.post_type = 'attachment' ORDER BY p.ID" < /dev/null; }
+rows() { sql --raw -N -e "SELECT CONCAT_WS(CHAR(9), p.post_title, p.guid, IFNULL(m.meta_value, '')$MORE) FROM wp_posts p LEFT JOIN wp_postmeta m ON m.post_id = p.ID AND m.meta_key = '_wp_attached_file' WHERE p.ID > 900 AND p.post_type = 'attachment' ORDER BY p.ID" < /dev/null; }
 source_of() { if [ -f "$TMP/files/$1" ]; then echo "$TMP/files/$1"; else echo "$CORPUS/$1"; fi; }
 
 declare -A NONCE FORM

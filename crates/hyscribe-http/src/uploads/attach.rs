@@ -17,13 +17,14 @@ use hyscribe_phpser::{Key, Value, is_empty_string, lookup, php_trim, stripslashe
 use hyscribe_render::date::format_unix;
 use hyscribe_render::formatting::{sanitize_text_field, sanitize_title};
 use hyscribe_render::number_format;
-use hyscribe_rest::Upload;
+use hyscribe_rest::{MetaWrite, Upload};
 use hyscribe_write::options::{add_metadata, update_metadata};
 use hyscribe_write::posts::{Context, PostArgs, wp_after_insert_post, wp_insert_attachment};
 use tokio::runtime::Handle;
 
 use super::{Handled, Refused, Sent, Uploads, Who};
 use crate::Site;
+use crate::rest::writes::{fields, registered_meta};
 
 /// An upload written to its folder, and the attachment to insert for it.
 #[derive(Debug)]
@@ -39,6 +40,21 @@ pub(crate) struct Prepared {
     /// Whether the REST create fires `wp_after_insert_post`, which
     /// `wp_insert_attachment()` itself never does.
     pub(crate) after_hooks: bool,
+    /// The REST create's other writes, once the attachment is inserted.
+    pub(crate) given: Given,
+}
+
+/// What the attachments controller writes of a new attachment after its alt
+/// text.
+#[derive(Debug, Default)]
+pub(crate) struct Given {
+    /// `_thumbnail_id`, of an audio or video file.
+    pub(crate) thumbnail: Option<u64>,
+    /// The meta an extension registered.
+    pub(crate) meta: Vec<(String, MetaWrite)>,
+    /// The error of those that ends the create, the attachment kept without
+    /// its sizes and metadata.
+    pub(crate) error: Option<hyscribe_rest::Response>,
 }
 
 /// `$time` of an upload attached to `parent`: its date, unless a page's
@@ -220,6 +236,7 @@ impl Uploads {
             alt: alt.unwrap_or_default(),
             alt_text: None,
             after_hooks: false,
+            given: Given::default(),
         })
     }
 
@@ -254,19 +271,34 @@ impl Uploads {
         let caption = given(&upload.caption)
             .or(meta_caption)
             .or(upload.caption.clone());
-        let args = PostArgs {
+        let mut args = PostArgs {
             title,
             excerpt: caption.unwrap_or_default(),
             content: upload.description.clone().unwrap_or_default(),
             parent: upload.post,
             ..PostArgs::default()
         };
+        let save = &upload.save;
+        fields(save, save.slug.as_ref(), &mut args);
+        // A featured image refused ends the create before its meta.
+        let given = match upload.featured(&handled.mime) {
+            Ok(thumbnail) => Given {
+                thumbnail,
+                meta: save.registered_meta.clone(),
+                error: save.meta_error.clone(),
+            },
+            Err(error) => Given {
+                error: Some(error),
+                ..Given::default()
+            },
+        };
         Ok(Prepared {
             handled,
             args,
             alt: alt.unwrap_or_default(),
             alt_text: upload.alt_text.clone(),
-            after_hooks: true,
+            after_hooks: given.error.is_none(),
+            given,
         })
     }
 
@@ -308,6 +340,9 @@ impl Uploads {
         prepared: &Prepared,
     ) -> Result<(u64, Option<Refused>), Refused> {
         let id = self.insert(&mut actions, ctx, prepared).await?;
+        if prepared.given.error.is_some() {
+            return Ok((id, None));
+        }
         let later = self
             .finish(site, &mut actions, ctx, &prepared.handled, id)
             .await;
@@ -557,6 +592,11 @@ pub(crate) async fn attach(
         let key = "_wp_attachment_image_alt";
         update_metadata(write, Meta::Post, id, key, &alt, &any).await?;
     }
+    if let Some(image) = prepared.given.thumbnail {
+        let image = Value::Int(image.cast_signed());
+        update_metadata(write, Meta::Post, id, "_thumbnail_id", &image, &any).await?;
+    }
+    registered_meta(write, id, &prepared.given.meta).await?;
     if prepared.after_hooks {
         wp_after_insert_post(write, ctx, (id, None), None).await?;
     }

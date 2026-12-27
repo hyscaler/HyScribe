@@ -7,6 +7,7 @@
 use hyscribe_db::{PostFields, Write};
 use hyscribe_model::hooks::revisions_to_keep;
 use hyscribe_phpser::Value;
+use hyscribe_render::kses::wp_filter_post_meta_footnotes;
 
 use crate::options::{Autoload, Meta, add_metadata, delete_metadata, get_metadata, update_option};
 
@@ -360,8 +361,9 @@ pub(super) async fn save_revision(
 }
 
 /// `_wp_copy_post_meta()` of a post's or a revision's `footnotes` to `post`,
-/// with its `wp_slash()`: a NULL is an empty text where
-/// `_wp_filter_post_meta_footnotes()` filters what the user writes.
+/// with its `wp_slash()`: `add_metadata()` sanitizes them again, so
+/// `_wp_filter_post_meta_footnotes()` filters each copy of a user without
+/// `unfiltered_html`. An array is no JSON text, which PHP stops at.
 pub(super) async fn copy_footnotes(
     write: &mut Write<'_>,
     ctx: &Context,
@@ -369,11 +371,16 @@ pub(super) async fn copy_footnotes(
     post: u64,
 ) -> Result<()> {
     for value in footnotes {
-        let value = match value {
-            Value::Null if !ctx.unfiltered_html => Value::String(Vec::new()),
-            value => slash(value),
+        let value = if ctx.unfiltered_html {
+            Some(value)
+        } else if value.as_array().is_some() {
+            None
+        } else {
+            let filtered = wp_filter_post_meta_footnotes(&value.to_php_string(), &ctx.upload_host);
+            filtered.map(Value::String)
         };
-        add_metadata(write, Meta::Post, post, "footnotes", &value, false).await?;
+        let value = value.ok_or(Error::Unported("footnotes that are no text"))?;
+        add_metadata(write, Meta::Post, post, "footnotes", &slash(value), false).await?;
     }
     Ok(())
 }

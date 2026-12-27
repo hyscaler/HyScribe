@@ -469,3 +469,21 @@ fn a_refusal_s_messages_are_cleaned_in_order() {
     assert!(refusal_messages(&Value::Null).is_empty());
     assert!(refusal_messages(&Value::String(b"No".to_vec())).is_empty());
 }
+
+/// The footnotes `reference/writes/actions-posts.php` stores unfiltered, as PHP
+/// filters them, and those it leaves nothing of or stops at.
+#[test]
+fn footnotes_are_filtered_as_php_filters_them() {
+    let filtered = |notes: &[u8]| {
+        let filtered = wp_filter_post_meta_footnotes(notes, b"127.0.0.1:8081");
+        filtered.map(|notes| String::from_utf8(notes).unwrap())
+    };
+    let notes = br#"[{"id":"AB 12!","content":"Bad <script>x()</script><em>ok</em> caf\u00e9 / <a href=\"https://x.test/\" onclick=\"y()\">l</a> back\\slash"},{"id":"e","content":""},{"content":"no id"},{"id":7,"content":5},{"id":true,"content":1.5},{"id":["x"],"content":true},"text",{"id":"last","content":"Kept","more":1}]"#;
+    let kept = r#"[{"id":"ab12","content":"Bad <em>ok<\/em> caf\u00e9 \/ <a href=\"https:\/\/x.test\/\">l<\/a> back\\slash"},{"id":"7","content":"5"},{"id":"1","content":"1.5"},{"id":"","content":"1"},{"id":"last","content":"Kept"}]"#;
+    assert_eq!(filtered(notes).as_deref(), Some(kept));
+    assert_eq!(filtered(b"[]").as_deref(), Some("[]"));
+    for none in [&b""[..], b"5", b"[{\"id\":\"a\",\"content\":\"<b>Cut"] {
+        assert_eq!(filtered(none).as_deref(), Some(""));
+    }
+    assert_eq!(filtered(br#"[{"id":"a","content":["b"]}]"#), None);
+}

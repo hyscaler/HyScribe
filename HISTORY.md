@@ -2,6 +2,17 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: An upload's other fields
+
+- `POST /wp/v2/media` takes the fields WordPress takes besides the texts: `date`, `date_gmt`, `slug`, `status`, `author`, `comment_status`, `ping_status`, `featured_media` of an audio or video file, and the meta an extension registered for attachments, with the same checks. They were ignored under a 201. The terms of a taxonomy an extension registers for attachments are refused (501) before the file is stored
+- As in WordPress, an author that does not exist leaves the file without an attachment, and a meta or featured image that is refused leaves the attachment without its sizes
+- Core registers no `footnotes` meta for attachments, so the media routes drop it as WordPress does
+- Recorded from PHP: 366 answers of `HYSCRIBE_UPLOAD_CASES=fields reference/upload-routes/golden.sh`, 12 of `reference/rest/media-writes.list` and five write actions
+
+## 2026-12-27: Footnotes copied for a restricted user
+
+- The footnotes copied to a revision, an autosave or a restored post are filtered as WordPress filters them when the user may not post unfiltered HTML. They were copied as stored
+- Recorded from PHP: five write actions
 ## 2026-12-27: An empty feed in an address that matches nothing
 
 - Fixed: an address that matches nothing answered with an ordinary page when its query named an empty `feed`. It answers the 404 page, as PHP does

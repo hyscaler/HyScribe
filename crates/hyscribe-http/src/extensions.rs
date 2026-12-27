@@ -766,15 +766,22 @@ const ADMIN_PASSWORDS: [&[u8]; 4] = [b"pwd", b"pass1", b"pass2", b"pass1-text"];
 /// the one it has too, and Quick Edit's.
 const POST_PASSWORDS: [&[u8]; 2] = [b"post_password", b"hidden_post_password"];
 
-/// The passwords no extension reads in the form or the query of the hs-admin
-/// request for `path` of the fields `request`: on `admin-ajax` a post's in
-/// core's own actions, as an extension's form posts its fields there too.
-pub(crate) fn admin_passwords(path: &str, request: &Value) -> Vec<&'static [u8]> {
+/// The post the classic editor autosaves in the heartbeat's data, whose form
+/// `[admin] meta_boxes` alone gives when it is saved.
+const AUTOSAVED: &[u8] = b"wp_autosave";
+
+/// The fields no extension reads in the form or the query of the hs-admin
+/// request for `path` of the fields `request`: the passwords, and on
+/// `admin-ajax` a post's and the autosaved post in core's own actions, as an
+/// extension's form posts its fields there too.
+pub(crate) fn admin_withheld(path: &str, request: &Value) -> Vec<&'static [u8]> {
     let action = || request.get_str("action").map(Value::to_php_string);
     let core =
         |action: Vec<u8>| hyscribe_admin::actions::core_ajax(&String::from_utf8_lossy(&action));
     match path {
-        "/hs-admin/admin-ajax" if action().is_some_and(core) => POST_PASSWORDS.to_vec(),
+        "/hs-admin/admin-ajax" if action().is_some_and(core) => {
+            [&POST_PASSWORDS[..], &[AUTOSAVED]].concat()
+        }
         "/hs-admin/admin-ajax" => Vec::new(),
         "/hs-admin/post" | "/hs-admin/edit" => [&ADMIN_PASSWORDS[..], &POST_PASSWORDS].concat(),
         _ => ADMIN_PASSWORDS.to_vec(),

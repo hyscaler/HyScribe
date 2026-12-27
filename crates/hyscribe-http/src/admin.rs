@@ -3394,8 +3394,8 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
             running.request.saving_meta_boxes(&post_type);
         }
         let mut globals = crate::extensions::globals(site, held, (uri, form), files);
-        let passwords = crate::extensions::admin_passwords(asking.uri.path(), &globals.request);
-        crate::extensions::withhold(&mut globals, &passwords);
+        let withheld = crate::extensions::admin_withheld(asking.uri.path(), &globals.request);
+        crate::extensions::withhold(&mut globals, &withheld);
         running.superglobals.set((globals, uploads));
     }
     if upgrade::is(uri.path()) {

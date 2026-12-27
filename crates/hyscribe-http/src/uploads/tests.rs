@@ -961,7 +961,7 @@ async fn sizes_are_made_on_the_pool_and_written_beside_the_upload() {
 /// superglobal, while its own Ajax action and route read their fields.
 #[tokio::test(flavor = "multi_thread")]
 async fn core_s_passwords_reach_no_extension() {
-    use crate::extensions::{admin_passwords, rest_passwords, superglobals, withhold};
+    use crate::extensions::{admin_withheld, rest_passwords, superglobals, withhold};
     use hyscribe_phpser::{Key, Value};
     let text = |text: &str| Value::String(text.as_bytes().to_vec());
     let site = site_with(&[]).await;
@@ -984,7 +984,7 @@ async fn core_s_passwords_reach_no_extension() {
         String::from_utf8(found.unwrap().1.clone()).unwrap()
     };
     let screen = read(
-        &admin_passwords("/hs-admin/plugin-permissions", &Value::Null),
+        &admin_withheld("/hs-admin/plugin-permissions", &Value::Null),
         "/hs-admin/x?pass1=s3cret&a=1",
     );
     for held in [&screen.post, &screen.request, &screen.get] {
@@ -1018,7 +1018,7 @@ async fn core_s_passwords_reach_no_extension() {
     // An extension's own Ajax action and route, whose address stays as sent.
     let own = Value::Array(vec![(Key::String(b"action".to_vec()), text("ext_login"))]);
     for names in [
-        admin_passwords("/hs-admin/admin-ajax", &own),
+        admin_withheld("/hs-admin/admin-ajax", &own),
         rest_passwords(b"/shop/v1/login").to_vec(),
     ] {
         let held = read(&names, "/x?a=b%20c");
@@ -1031,7 +1031,7 @@ async fn core_s_passwords_reach_no_extension() {
 /// Edit's, whatever extension reads the form, and stays in an extension's own.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_post_s_password_reaches_no_extension_from_core_s_forms() {
-    use crate::extensions::{admin_passwords, superglobals, withhold};
+    use crate::extensions::{admin_withheld, superglobals, withhold};
     let site = site_with(&[]).await;
     let mut headers = HeaderMap::new();
     let form = HeaderValue::from_static("application/x-www-form-urlencoded");
@@ -1046,13 +1046,37 @@ async fn a_post_s_password_reaches_no_extension_from_core_s_forms() {
     ] {
         let body = axum::body::Bytes::from(format!("action={action}&{fields}"));
         let mut held = superglobals(&site, (&headers, &body, None), (path, true)).0;
-        let names = admin_passwords(path, &held.request);
+        let names = admin_withheld(path, &held.request);
         withhold(&mut held, &names);
         for read in [&held.post, &held.request] {
             assert!(read.get_str("post_title").is_some());
             for name in ["post_password", "hidden_post_password"] {
                 assert_eq!(read.get_str(name).is_some(), kept, "{action} {name}");
             }
+        }
+    }
+}
+
+/// The post the classic editor autosaves is in no superglobal of the
+/// heartbeat, whose other data is, and stays in an extension's own action.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_autosaved_post_reaches_no_extension() {
+    use crate::extensions::{admin_withheld, superglobals, withhold};
+    let site = site_with(&[]).await;
+    let mut headers = HeaderMap::new();
+    let form = HeaderValue::from_static("application/x-www-form-urlencoded");
+    headers.insert(header::CONTENT_TYPE, form);
+    for (action, kept) in [("heartbeat", false), ("ext_form", true)] {
+        let body = format!("action={action}&data[wp_autosave][content]=draft&data[ext]=1");
+        let body = axum::body::Bytes::from(body);
+        let path = "/hs-admin/admin-ajax";
+        let mut held = superglobals(&site, (&headers, &body, None), (path, true)).0;
+        let names = admin_withheld(path, &held.request);
+        withhold(&mut held, &names);
+        for read in [&held.post, &held.request] {
+            assert!(read.get_path(&["data", "ext"]).is_some());
+            let autosave = read.get_path(&["data", "wp_autosave"]);
+            assert_eq!(autosave.is_some(), kept, "{action}");
         }
     }
 }

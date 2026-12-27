@@ -3250,6 +3250,9 @@ fn ajax_answer(
         Some(user) => (Some(user), auth),
         None => (reads.logged_in_user(logged_in, true), logged_in),
     };
+    if let Some(running) = site.running.as_ref().filter(|_| user.is_none()) {
+        running.viewer.log_in(0, false);
+    }
     let expiration = valid.and_then(hyscribe_auth::cookie::parse_auth_cookie);
     let expiration = expiration.map_or(0, |c| Value::String(c.expiration.to_vec()).to_int());
     let get = parse_str(asking.uri.query().unwrap_or_default().as_bytes());

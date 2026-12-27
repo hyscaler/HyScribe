@@ -1,0 +1,13 @@
+locale	-	-	admin	-	/wp-admin/admin.php?page=hyscribe-test-top	200	3c6920636c6173733d226578742d6c6f63616c65223e656e5f55533c2f693e0a
+locale	tlh	-	admin	-	/wp-admin/admin.php?page=hyscribe-test-top	200	3c6920636c6173733d226578742d6c6f63616c65223e746c683c2f693e0a
+locale	-	de_DE	admin	-	/wp-admin/admin.php?page=hyscribe-test-top	200	3c6920636c6173733d226578742d6c6f63616c65223e64655f44453c2f693e0a
+locale	tlh	de_DE	admin	-	/wp-admin/admin.php?page=hyscribe-test-top	200	3c6920636c6173733d226578742d6c6f63616c65223e746c683c2f693e0a
+locale	tlh	de_DE	admin	-	/wp-admin/admin-ajax.php?action=ext_locale	200	3c6920636c6173733d226578742d6c6f63616c65223e746c683c2f693e0a
+locale	-	de_DE	admin	-	/wp-admin/admin-ajax.php?action=ext_locale	200	3c6920636c6173733d226578742d6c6f63616c65223e64655f44453c2f693e0a
+locale	tlh	de_DE	visitor	-	/wp-admin/admin-ajax.php?action=ext_locale	200	3c6920636c6173733d226578742d6c6f63616c65223e64655f44453c2f693e0a
+locale	tlh	-	visitor	-	/wp-admin/admin-ajax.php?action=ext_locale	200	3c6920636c6173733d226578742d6c6f63616c65223e656e5f55533c2f693e0a
+locale	tlh	de_DE	admin	-	/	200	3c6920636c6173733d226578742d6c6f63616c65223e64655f44453c2f693e0a
+locale	tlh	de_DE	admin	-	/?_locale=user	200	3c6920636c6173733d226578742d6c6f63616c65223e64655f44453c2f693e0a
+locale	tlh	de_DE	admin	json	/?_locale=user	200	3c6920636c6173733d226578742d6c6f63616c65223e746c683c2f693e0a
+locale	-	de_DE	admin	json	/?_locale=user	200	3c6920636c6173733d226578742d6c6f63616c65223e64655f44453c2f693e0a
+locale	tlh	de_DE	visitor	json	/?_locale=user	200	3c6920636c6173733d226578742d6c6f63616c65223e64655f44453c2f693e0a

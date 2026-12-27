@@ -1,0 +1,14 @@
+# state<TAB>user's locale<TAB>site's<TAB>who<TAB>Accept<TAB>path
+locale	-	-	admin	-	/wp-admin/admin.php?page=hyscribe-test-top
+locale	tlh	-	admin	-	/wp-admin/admin.php?page=hyscribe-test-top
+locale	-	de_DE	admin	-	/wp-admin/admin.php?page=hyscribe-test-top
+locale	tlh	de_DE	admin	-	/wp-admin/admin.php?page=hyscribe-test-top
+locale	tlh	de_DE	admin	-	/wp-admin/admin-ajax.php?action=ext_locale
+locale	-	de_DE	admin	-	/wp-admin/admin-ajax.php?action=ext_locale
+locale	tlh	de_DE	visitor	-	/wp-admin/admin-ajax.php?action=ext_locale
+locale	tlh	-	visitor	-	/wp-admin/admin-ajax.php?action=ext_locale
+locale	tlh	de_DE	admin	-	/
+locale	tlh	de_DE	admin	-	/?_locale=user
+locale	tlh	de_DE	admin	json	/?_locale=user
+locale	-	de_DE	admin	json	/?_locale=user
+locale	tlh	de_DE	visitor	json	/?_locale=user

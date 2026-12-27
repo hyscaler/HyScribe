@@ -3085,20 +3085,20 @@ async fn the_extension_s_rest_routes_are_php_s() {
         headers: b"Cc: c@example.test\nReply-To: r@example.test\n".to_vec(),
     };
     assert_eq!(recorder.taken(), vec![mail; 6]);
-    // `_locale=user` asks for the user's own locale, which the calls do not
-    // serve: the route that reads the locale fails, where it answered above.
+    // `_locale=user` asks for the user's own locale, a visitor's the site's.
     let context = "/?rest_route=/ext/v1/context";
-    assert_eq!(live(&site, context, "").await.status(), 200);
-    let asked = live(&site, &format!("{context}&_locale=user"), "").await;
-    assert_eq!(asked.status(), 500);
-    assert_eq!(
-        live(&site, &format!("{context}&_locale=x"), "")
-            .await
-            .status(),
-        200
-    );
-    // That failure is an `Err` the callback returns, which answers as a trap
-    // does, in JSON and as a page.
+    for locale in ["", "&_locale=user", "&_locale=x"] {
+        let asked = live(&site, &format!("{context}{locale}"), "").await;
+        assert_eq!(asked.status(), 200, "{locale}");
+    }
+    // An `Err` the callback returns answers as a trap does, in JSON and as a
+    // page.
+    let mut write = writer.begin().await.unwrap();
+    let fails = Value::String(b"page-fails".to_vec());
+    update_option(&mut write, "ext_hooks", &fails, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
     let fatal = hyscribe_testkit::rest_cases(golden)
         .into_iter()
         .find(|case| {
@@ -3108,7 +3108,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         })
         .unwrap();
     let json = axum::http::Request::builder()
-        .uri(format!("{context}&_locale=user"))
+        .uri(context)
         .header(axum::http::header::HOST, "127.0.0.1:8081")
         .header(axum::http::header::ACCEPT, "application/json")
         .body(axum::body::Body::empty())
@@ -3128,7 +3128,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         format!("{error}}},\"additional_errors\":[]}}"),
         "an Err answered to a JSON request"
     );
-    let page = live(&site, &format!("{context}&_locale=user"), "").await;
+    let page = live(&site, context, "").await;
     assert_eq!(page.status(), 500);
     assert_eq!(
         page.headers()[axum::http::header::CONTENT_TYPE]

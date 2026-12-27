@@ -364,6 +364,12 @@ impl Viewer {
         lock(&self.logged_in).unwrap_or_default()
     }
 
+    /// The request's user, 0 for a visitor, once it is known.
+    fn known(&self) -> Option<u64> {
+        let rest = lock(&self.rest).as_ref().map(|(user, _)| *user);
+        rest.or_else(|| lock(&self.logged_in).map(|(user, _)| user))
+    }
+
     /// Whether the page's logged in user has `capability`, on a blocking
     /// thread where a download's response is settled.
     pub(crate) fn allows(&self, site: &Site, capability: &str) -> bool {
@@ -1608,14 +1614,15 @@ impl Live {
         })
     }
 
-    /// `determine_locale()`, its filters not fired: the acting user's `locale`
-    /// in an action, else the site's. Not served where the user is not known.
+    /// `determine_locale()`, its filters not fired: in an action, on hs-admin
+    /// and for a request asking so the user's `locale`, else the site's. Not
+    /// served before the request's user is known.
     fn determine_locale(&self) -> Result<Vec<u8>, String> {
         use hyscribe_ext::Site as _;
         let user = match (&self.6, self.2.admin() || self.2.user_locale()) {
             (Some(posting), _) => Some(posting.user),
             (None, false) => None,
-            (None, true) => return Err(UNSERVED.into()),
+            (None, true) => Some(self.4.known().ok_or(UNSERVED)?),
         };
         let own = match user {
             Some(user) => self.get_meta(ObjectKind::User, user, "locale")?,

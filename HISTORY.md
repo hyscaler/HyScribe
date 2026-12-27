@@ -10,6 +10,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A callback that fails leaves the site's own setting in force, as every filter does
 - Recorded from PHP: 42 answers of `reference/discussion/golden.sh`
 
+## 2026-12-27: Extensions in hs-admin
+
+- Fixed: `determine_locale()` was refused on hs-admin's screens, in its Ajax and for a request with `_locale=user`. It answers the user's own locale there, else the site's, and `_locale=user` counts only for a JSON request, as in WordPress
+- Recorded from PHP: 13 requests of `reference/admin-callbacks/golden.sh`
+
 ## 2026-12-27: Requests for robots.txt, the favicon and trackbacks
 
 - A plugin reads `is_robots()`, `is_favicon()` and `is_trackback()` (`context::is_robots` and the others), true where WordPress answers true. HyScribe Maintenance Mode asks them on every page and logged an error each time

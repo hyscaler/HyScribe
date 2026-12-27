@@ -6095,6 +6095,7 @@ mod pagination_links;
 pub(crate) mod postpass;
 mod private_comments;
 pub(crate) mod private_views;
+mod admin_callbacks;
 mod query_kinds;
 pub(crate) mod toolbar;
 mod user_actions;

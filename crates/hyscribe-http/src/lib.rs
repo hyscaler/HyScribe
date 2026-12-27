@@ -1342,7 +1342,8 @@ async fn current(
                     .visited(extensions::Visit::of(&now, &headers, peer));
             }
             // `determine_locale()` reads the user's locale for such a query.
-            let user_locale = query.get("_locale").is_some_and(|locale| locale == "user");
+            let user_locale = query.get("_locale").is_some_and(|locale| locale == "user")
+                && preview_nonce::json_request(&headers);
             if let Some(running) = running.as_ref().filter(|_| user_locale) {
                 running.theme.ask_user_locale();
             }
@@ -1851,9 +1852,12 @@ async fn page(
     // `wp-settings.php` sets the current user before `WP::parse_request()`
     // fires its hook. The front end lists no users to anyone, but a user
     // reads their own meta.
-    if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
-        running.viewer.log_in(viewer.seen.user, false);
-        running.viewer.session(&viewer.token);
+    if let Some(running) = &site.running {
+        let user = viewer.as_ref().map_or(0, |viewer| viewer.seen.user);
+        running.viewer.log_in(user, false);
+        if let Some(viewer) = &viewer {
+            running.viewer.session(&viewer.token);
+        }
     }
     // The Customizer's preview: the manager's setup, on `wp_loaded`'s heels
     // for it registers on that hook (ADR 0037).

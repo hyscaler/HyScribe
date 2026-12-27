@@ -6067,7 +6067,7 @@ fn a_render_callback_composes_its_block() -> Result<(), Fault> {
     std::fs::write(each.join("block.json"), named).unwrap();
     let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
     let host = Host::new()?;
-    let prepared = |grants| {
+    let prepared = |grants, folder: &std::path::Path| {
         host.prepare(Package {
             kind: manifest::Kind::Plugin,
             sdk: "0.10",
@@ -6076,14 +6076,14 @@ fn a_render_callback_composes_its_block() -> Result<(), Fault> {
             grants,
             // Room for the pieces of 8 MiB.
             limits: crate::limits::CEILING,
-            folder: folder.path(),
+            folder,
         })
     };
     let test_site = TestSite::new();
     test_site.set_option("ext_hooks", "compose");
     let site: Arc<dyn Site> = test_site;
-    let extension = Arc::new(prepared(grants())?.start(Some(&site))?);
-    let extensions = Arc::new(Extensions::new(vec![extension]));
+    let extension = Arc::new(prepared(grants(), folder.path())?.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![extension.clone()]));
     let request = Request::new(&host, &extensions, site.clone());
     assert!(
         request
@@ -6132,11 +6132,18 @@ fn a_render_callback_composes_its_block() -> Result<(), Fault> {
     let said = request.filter("render_block_data", outside, &[]);
     let why = refused("only the render callback of a block of its own composes it");
     assert_eq!(said, text(&why));
+    // The block of the second extension composes as the first's does.
+    let bare = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let first = Arc::new(prepared(grants(), bare.path())?.start(Some(&site))?);
+    let both = Arc::new(Extensions::new(vec![first, extension]));
+    let request = Request::new(&host, &both, site.clone());
+    assert_eq!(probe(&request, "json"), "[Ok(())]");
+    assert_eq!(request.block_pieces().len(), 3);
     let without = Grants {
         render_blocks: false,
         ..grants()
     };
-    let extension = Arc::new(prepared(without)?.start(Some(&site))?);
+    let extension = Arc::new(prepared(without, folder.path())?.start(Some(&site))?);
     let extensions = Arc::new(Extensions::new(vec![extension]));
     let request = Request::new(&host, &extensions, site);
     let said = probe(&request, "json");

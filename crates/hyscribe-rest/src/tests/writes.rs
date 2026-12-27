@@ -62,6 +62,12 @@ fn selects(query: &CommentQuery, row: &CommentRow) -> bool {
 }
 
 impl Site for Changed {
+    fn packaged_themes(&self) -> Vec<crate::PackagedTheme> {
+        self.oracle.packaged_themes()
+    }
+    fn nav_menus(&self) -> Vec<(String, String)> {
+        self.oracle.nav_menus()
+    }
     fn wp_hash(&self, data: &[u8]) -> Option<String> {
         self.oracle.wp_hash(data)
     }
@@ -3298,4 +3304,93 @@ fn an_invalid_username_is_refused() {
             "{name}"
         );
     }
+}
+
+/// A hook that answers or refuses a request in PHP refuses every one of them
+/// while an extension is on it, as the host gives it no request: reads,
+/// writes and batches, and nothing is planned.
+#[test]
+fn a_request_no_check_can_run_over_is_refused() {
+    let site = oracle("administrator", &[]);
+    let batch = r#"{"requests":[{"path":"/wp/v2/posts","body":{"title":"x"}}]}"#;
+    let requests = [
+        ("GET", "/wp/v2/posts", ""),
+        ("POST", "/wp/v2/posts", r#"{"title":"x"}"#),
+        ("POST", "/batch/v1", batch),
+    ];
+    for (method, target, body) in requests {
+        let asked = Asked::new("administrator", method, target, body);
+        let sent = |hook: &str| {
+            let checks = hyscribe_testkit::hooks::unrun(&[hook], None);
+            hyscribe_model::hooks::scoped(&checks, || on(&site, &asked, Outcome::Written(1)))
+        };
+        for hook in [
+            "rest_authentication_errors",
+            "rest_endpoints",
+            "rest_pre_dispatch",
+            "rest_request_before_callbacks",
+            "rest_dispatch_request",
+        ] {
+            let (plan, served) = sent(hook);
+            assert!(plan.is_none(), "{hook} {target}");
+            assert_eq!(served.status, 403, "{hook} {target}");
+            assert!(text_of(&served).contains(r#""code":"rest_forbidden""#));
+        }
+        assert_ne!(sent("rest_post_dispatch").1.status, 403, "{target}");
+    }
+}
+
+/// A save whose `rest_pre_insert_{$name}` cannot run is refused and plans
+/// nothing.
+#[test]
+fn a_save_that_was_not_checked_plans_nothing() {
+    let template = "/wp/v2/templates/twentytwentyfive//single";
+    let user = r#"{"username":"new","email":"new@example.test","password":"x"}"#;
+    let refused = |site: &dyn Site, hook: &str, target: &str, body: &str| {
+        let sent = |hook: &str| {
+            let asked = Asked::new("administrator", "POST", target, body);
+            let checks = hyscribe_testkit::hooks::unrun(&[hook], None);
+            hyscribe_model::hooks::scoped(&checks, || on(site, &asked, Outcome::Written(1)))
+        };
+        let (plan, served) = sent(hook);
+        assert!(plan.is_none(), "{hook} {target}");
+        assert_eq!(served.status, 403, "{hook} {target}: {}", text_of(&served));
+        assert!(text_of(&served).contains(r#""code":"rest_forbidden""#));
+        assert!(sent("rest_pre_insert_other").0.is_some(), "{hook} {target}");
+    };
+    let site = oracle("administrator", &[]);
+    for (name, target, body) in [
+        ("post", "/wp/v2/posts", r#"{"title":"x"}"#),
+        ("page", "/wp/v2/pages", r#"{"title":"x"}"#),
+        ("attachment", "/wp/v2/media", r#"{"title":"x"}"#),
+        ("category", "/wp/v2/categories", r#"{"name":"New"}"#),
+        ("post_tag", "/wp/v2/tags", r#"{"name":"New"}"#),
+        ("user", "/wp/v2/users", user),
+        ("wp_template", template, r#"{"content":"Plain"}"#),
+    ] {
+        refused(&site, &format!("rest_pre_insert_{name}"), target, body);
+    }
+    let me = format!("/wp/v2/users/{}", super::role("administrator").1);
+    refused(
+        &site,
+        "rest_pre_insert_user",
+        &me,
+        r#"{"first_name":"New"}"#,
+    );
+    let turn = r#"{"src":"http://127.0.0.1:8081/wp-content/uploads/2026/10/sunset.jpg","modifiers":[{"type":"rotate","args":{"angle":90}}]}"#;
+    let edited = "/wp/v2/media/9131/edit";
+    let media = media("administrator");
+    refused(&media, "rest_pre_insert_attachment", edited, turn);
+    let noted = noted();
+    let comment = r#"{"post":1,"content":"New"}"#;
+    for hook in ["rest_pre_insert_comment", "rest_preprocess_comment"] {
+        refused(&noted, hook, "/wp/v2/comments", comment);
+    }
+    let changed = "/wp/v2/comments/5001";
+    refused(
+        &noted,
+        "rest_preprocess_comment",
+        changed,
+        r#"{"content":"Changed"}"#,
+    );
 }

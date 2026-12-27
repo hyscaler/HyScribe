@@ -193,7 +193,7 @@ impl hyscribe_rest::Plugins for Routes<'_> {
         callback: u32,
         args: &[Value],
         user: u64,
-    ) -> Option<Value> {
+    ) -> Result<Option<Value>, hyscribe_model::hooks::Unrun> {
         self.act_as(user);
         let grants = self.running.request.grants(route.place.0);
         let args = with_read_headers(args, &|name| {

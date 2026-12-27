@@ -1056,6 +1056,13 @@ impl Extension {
             written.err().map(|e| Fault::Unrecorded(e.to_string())),
         )
     }
+
+    /// Whether the log is told of a fault at `at` in a visitor's request that
+    /// does not count.
+    pub(crate) fn tell_visitor(&self, at: u64) -> bool {
+        let mut tally = self.visitors.lock().unwrap_or_else(PoisonError::into_inner);
+        tally.tell(at)
+    }
 }
 
 /// The active extensions, in load order, and each hook's callbacks across

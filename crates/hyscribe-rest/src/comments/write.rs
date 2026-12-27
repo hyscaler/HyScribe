@@ -13,6 +13,7 @@ use hyscribe_phpser::{Key, Value, lookup, php_trim};
 
 use super::{ROUTE, find, get_comment, prepare};
 use crate::Context;
+use crate::hooks::{pre_insert, preprocess_comment};
 use crate::posts::write::{Outcome, Plan, Write, Writing, date_with_gmt, invalid};
 use crate::request::{Arg, Params, Sanitize, arg, force_arg, typed};
 use crate::response::{Response, RestError, text};
@@ -443,6 +444,8 @@ fn plan_create(context: &Context, params: &Params) -> Result<Plan, RestError> {
     save.skip_flood = context.can("manage_options") || context.can("moderate_comments");
     let post = save.post_id.unwrap_or_default();
     save.meta = meta_updates(context, params, (post, b""))?;
+    let save = pre_insert(context, "comment", save, params)?;
+    preprocess_comment(context)?;
     Ok(Plan::new(
         context,
         Write::Comment(Box::new(save)),
@@ -493,6 +496,7 @@ fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
     ];
     save.kses = unfiltered.contains(&false);
     save.meta = meta_updates(context, params, (comment.post_id, &row.note_status))?;
+    preprocess_comment(context)?;
     Ok(Plan::new(
         context,
         Write::Comment(Box::new(save)),

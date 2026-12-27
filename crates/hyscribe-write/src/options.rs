@@ -20,7 +20,7 @@ pub use meta::{
     add_metadata, delete_metadata, delete_metadata_by_mid, get_metadata, unslash, update_metadata,
     update_metadata_by_mid,
 };
-pub use sanitize::{INVALID_ZONE, Sanitized, is_zone, sanitize_option};
+pub use sanitize::{INVALID_ZONE, Sanitized, is_zone, sanitize_option, sanitize_update};
 
 /// An `$autoload` argument other than `null`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

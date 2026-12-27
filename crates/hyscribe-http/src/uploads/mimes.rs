@@ -11,10 +11,10 @@
 //! the host runs could make one safe to serve from the site's own origin.
 
 use hyscribe_image::upload::{Checked, Mimes, allowed_mimes, wp_check_filetype_and_ext_in};
-use hyscribe_model::hooks::{apply_filters_among_with, has_filter};
+use hyscribe_model::hooks::{Unrun, apply_filters_among_with, checked as ran, has_filter};
 use hyscribe_phpser::{Key, Value};
 
-use crate::uploads::Refused;
+use crate::uploads::{NOT_CHECKED, Refused};
 
 /// The types an `upload_mimes` filter may add to the table: those whose
 /// bytes `wp_check_filetype_and_ext()` can check against the type, which
@@ -36,17 +36,20 @@ fn table_value(table: &Mimes) -> Value {
 /// `get_allowed_mime_types()` after `upload_mimes`: the table WordPress
 /// gives a user with or without `unfiltered_html`, less what the extensions
 /// took out and plus what they added from [`ADDABLE`].
-pub(crate) fn allowed(unfiltered_html: bool) -> Mimes {
+///
+/// # Errors
+///
+/// A filter did not run to its end: what it takes out is not known.
+pub(crate) fn allowed(unfiltered_html: bool) -> Result<Mimes, Unrun> {
     let table = allowed_mimes(unfiltered_html);
-    if !has_filter("upload_mimes") {
-        return table;
+    let hook = "upload_mimes";
+    if !has_filter(hook) {
+        return Ok(table);
     }
-    let answered = apply_filters_among_with(
-        "upload_mimes",
-        table_value(&table),
-        || vec![Value::Null],
-        Vec::new(),
-    );
+    let (answered, ran) = ran(hook, || {
+        apply_filters_among_with(hook, table_value(&table), || vec![Value::Null], Vec::new())
+    });
+    ran?;
     // The hook keeps its value an array: an answer of another type is dropped.
     let entries = answered.as_array().unwrap_or_default();
     let mut kept: Mimes = Vec::new();
@@ -68,7 +71,7 @@ pub(crate) fn allowed(unfiltered_html: bool) -> Mimes {
             kept.push(*pair);
         }
     }
-    kept
+    Ok(kept)
 }
 
 /// `wp_check_filetype_and_ext( '', $filename )` of the upload `bytes` over
@@ -76,15 +79,17 @@ pub(crate) fn allowed(unfiltered_html: bool) -> Mimes {
 /// the extension and type it let through stand only if the filter answers
 /// them as they were (anything else it answers, `false` or an empty
 /// extension or type refusing the file, leaves nothing changed but the
-/// refusal).
+/// refusal). A file either filter did not run to its end on is refused.
 pub(crate) fn checked(bytes: &[u8], name: &str, unfiltered_html: bool) -> Result<Checked, Refused> {
-    let table = allowed(unfiltered_html);
+    let unchecked = |Unrun| Refused::Message(NOT_CHECKED.into());
+    let table = allowed(unfiltered_html).map_err(unchecked)?;
     let mut checked =
         wp_check_filetype_and_ext_in(bytes, name, &table).map_err(|_| Refused::Unported)?;
     let Some((ext, mime)) = checked.ext_type.clone() else {
         return Ok(checked);
     };
-    if !has_filter("wp_check_filetype_and_ext") {
+    let hook = "wp_check_filetype_and_ext";
+    if !has_filter(hook) {
         return Ok(checked);
     }
     let text = |value: &str| Value::String(value.as_bytes().to_vec());
@@ -108,7 +113,9 @@ pub(crate) fn checked(bytes: &[u8], name: &str, unfiltered_html: bool) -> Result
             Value::Bool(false),
         ]
     };
-    let answered = apply_filters_among_with("wp_check_filetype_and_ext", given, args, Vec::new());
+    let filter = || apply_filters_among_with(hook, given, args, Vec::new());
+    let (answered, ran) = ran(hook, filter);
+    ran.map_err(unchecked)?;
     let read = |key: &str| {
         let found = answered.as_array().and_then(|entries| {
             entries

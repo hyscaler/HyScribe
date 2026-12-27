@@ -1402,6 +1402,9 @@ impl Urls for Role {
 }
 
 impl PageSite for Role {
+    fn additional_css(&self) -> Vec<u8> {
+        Vec::new()
+    }
     /// The theme of the variant `estyle` names a stylesheet.
     fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
         match self.variant() {

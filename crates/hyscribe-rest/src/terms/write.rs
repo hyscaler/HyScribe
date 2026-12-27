@@ -13,6 +13,7 @@ use hyscribe_render::link::item_route;
 
 use super::{get_term, hierarchical, own_route, prepare, taxonomy, terms_route};
 use crate::Context;
+use crate::hooks::pre_insert;
 use crate::posts::write::{Outcome, Plan, Write, Writing, invalid};
 use crate::request::{Arg, Params, Sanitize, arg, force_arg, slug, typed};
 use crate::response::{Response, RestError, int, object, text};
@@ -133,6 +134,7 @@ fn plan_save(context: &Context, params: &Params) -> Result<Plan, RestError> {
         description: given("description"),
         parent: parent.map(|parent| u64::try_from(parent).unwrap_or_default()),
     };
+    let save = pre_insert(context, taxonomy, save, params)?;
     Ok(Plan::new(context, Write::Term(Box::new(save)), Value::Null))
 }
 

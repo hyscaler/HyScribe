@@ -1860,6 +1860,25 @@ fn switched() -> Option<String> {
     }
 }
 
+/// The callback and the hooks `ext_hooks` names as `on:<callback>:<hooks>`,
+/// the hooks apart by commas: for a check that does not run to its end.
+fn attach_named() -> Result<(), SdkError> {
+    let state = switched().unwrap_or_default();
+    let Some((callback, hooks)) = state.strip_prefix("on:").and_then(|on| on.split_once(':'))
+    else {
+        return Ok(());
+    };
+    let callback = match callback {
+        "trap" => Cb::Trap,
+        "spin" => Cb::Spin,
+        "error" => Cb::Refuse,
+        "answers" => Cb::Answers,
+        _ => Cb::Echo,
+    };
+    let mut hooks = hooks.split(',');
+    hooks.try_for_each(|hook| hooks::on_filter(hook, callback, 10, 99))
+}
+
 /// Whether `ext_hooks` asks for pages nothing of the request is read for,
 /// which only their headers or a visitor's cookie keep out of the page cache.
 fn unread() -> bool {
@@ -10424,8 +10443,6 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("ext_refire", Cb::Refire, 10, 1),
     ("ext_count", Cb::Count, 10, 2),
     ("map_meta_cap", Cb::MetaCap, 10, 2),
-    ("rest_pre_dispatch", Cb::Answers, 10, 3),
-    ("rest_pre_insert_post", Cb::Answers, 10, 2),
     ("ext_nest", Cb::Nest, 10, 1),
     ("body_class", Cb::BodyClass, 10, 1),
     ("admin_footer_text", Cb::Footer, 10, 1),
@@ -11779,6 +11796,7 @@ impl Plugin for Guest {
             hooks::on_action("login_enqueue_scripts", Cb::LoginScripts, 10, 0).map_err(why)?;
             hooks::on_action("register_form", Cb::RegisterForm, 10, 0).map_err(why)?;
         }
+        attach_named().map_err(why)?;
         if switched().as_deref() == Some("checks") {
             for hook in ["login_form", "lostpassword_form", "comment_form"] {
                 hooks::on_action(hook, Cb::CheckField, 10, 0).map_err(why)?;

@@ -12,6 +12,7 @@ use super::content::resolve_patterns;
 use super::query::{self, Kind, Query, Template, names_an_entity, stylesheet};
 use super::{base, prepare, template_id};
 use crate::Context;
+use crate::hooks::pre_insert;
 use crate::posts::write::{Outcome, Plan, Save, Write, Writing, as_stored};
 use crate::request::{Arg, Params, Sanitize, arg};
 use crate::response::{Response, RestError, text};
@@ -208,8 +209,7 @@ fn changes(
         let invalid = || RestError::status("rest_invalid_author", "Invalid author ID.", 400);
         save.author = Some(known.ok_or_else(invalid)?);
     }
-    let hook = format!("rest_pre_insert_{}", kind.name());
-    Ok(crate::hooks::apply_filters(&hook, save, &[params]))
+    pre_insert(context, kind.name(), save, params)
 }
 
 /// The answer after the save reads the template as stored, which must be

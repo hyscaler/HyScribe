@@ -6,10 +6,10 @@
 use std::cell::RefCell;
 
 use axum::body::Bytes;
-use hyscribe_model::hooks::{apply_filters_among_with, has_filter};
+use hyscribe_model::hooks::{apply_filters_among_with, checked, has_filter};
 use hyscribe_phpser::{Key, Value};
 
-use super::Handled;
+use super::{Handled, NOT_CHECKED};
 
 thread_local! {
     /// The bytes of the file `wp_handle_upload` runs over on this thread.
@@ -54,7 +54,8 @@ pub struct Answer {
 }
 
 /// `apply_filters( 'wp_handle_upload', array( 'file' => $new_file, 'url' =>
-/// $url, 'type' => $type ), $context )` of `upload`, kept below `basedir`.
+/// $url, 'type' => $type ), $context )` of `upload`, kept below `basedir`:
+/// refused where a filter did not run to its end.
 pub(super) fn filtered(upload: &Handled, basedir: &[u8], context: &str) -> Answer {
     let hook = "wp_handle_upload";
     if !has_filter(hook) {
@@ -68,9 +69,8 @@ pub(super) fn filtered(upload: &Handled, basedir: &[u8], context: &str) -> Answe
         field("type", upload.mime.as_bytes()),
     ]);
     let args = || vec![Value::String(context.into())];
-    let answered = over(&upload.bytes, || {
-        apply_filters_among_with(hook, given, args, Vec::new())
-    });
+    let filter = || apply_filters_among_with(hook, given, args, Vec::new());
+    let (answered, ran) = over(&upload.bytes, || checked(hook, filter));
     let text = |name: &str| answered.get_str(name).and_then(Value::as_bytes);
     let shown = |text: &[u8]| String::from_utf8_lossy(text).into_owned();
     let split = |path: &[u8]| {
@@ -79,8 +79,9 @@ pub(super) fn filtered(upload: &Handled, basedir: &[u8], context: &str) -> Answe
         (folder.to_vec(), shown(name))
     };
     let ((folder, old), new) = (split(&path), text("file").map(split));
+    let error = text("error").filter(|error| !error.is_empty()).map(shown);
     Answer {
-        error: text("error").filter(|error| !error.is_empty()).map(shown),
+        error: error.or_else(|| ran.err().map(|_| NOT_CHECKED.into())),
         name: new
             .filter(|(to, name)| *to == folder && *name != old)
             .map(|(_, name)| name),

@@ -1727,7 +1727,17 @@ fn round(request: &Request, hook: &str) -> String {
 /// What the callback `named` answers on the test extension's route `at`, a
 /// method and its path in `ext/v1`.
 fn route(request: &Request, at: &str, named: &str, args: &[Value]) -> Option<Value> {
-    let (method, path) = at.split_once(' ')?;
+    ran(request, at, named, args).unwrap()
+}
+
+/// [`route`], or that the callback did not run to its end.
+fn ran(
+    request: &Request,
+    at: &str,
+    named: &str,
+    args: &[Value],
+) -> Result<Option<Value>, hyscribe_model::hooks::Unrun> {
+    let (method, path) = at.split_once(' ').unwrap();
     let routes = request.routes();
     let found = routes.iter().find(|(_, route)| {
         route.full() == format!("/ext/v1{path}") && route.methods.iter().any(|m| m == method)
@@ -1931,6 +1941,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "register_post_type_args",
             "register_taxonomy_args",
             "resetpass_form",
+            "rest_pre_dispatch",
+            "rest_pre_insert_post",
             "rest_route_for_post_type_items",
             "rest_route_for_taxonomy_items",
             "sanitize_option_ext_title",
@@ -2711,7 +2723,7 @@ fn basics_asked(grants: Grants, part: &str) -> Result<Vec<String>, Fault> {
         .ok_or(Fault::Disabled)?;
     let params = Value::Array(vec![(Key::String("part".into()), text(part))]);
     let asking = Value::Array(vec![(Key::String("params".into()), params)]);
-    request.route(*at, route.callback, &[asking]);
+    let _ = request.route(*at, route.callback, &[asking]);
     Ok(site.logged())
 }
 
@@ -2857,12 +2869,13 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         None
     );
     let past = request.routes().len();
-    assert_eq!(request.route((0, past), callback("Route"), ask), None);
-    assert_eq!(request.route((1, 0), callback("Route"), ask), None);
+    assert_eq!(request.route((0, past), callback("Route"), ask), Ok(None));
+    assert_eq!(request.route((1, 0), callback("Route"), ask), Ok(None));
     assert_eq!(request.reports(), []);
     // A trap stops the extension for the request.
-    assert_eq!(route(&request, "GET /trap", "Trap", ask), None);
-    assert_eq!(request.route((0, 0), callback("Permission"), ask), None);
+    let unrun = Err(hyscribe_model::hooks::Unrun);
+    assert_eq!(ran(&request, "GET /trap", "Trap", ask), unrun);
+    assert_eq!(ran(&request, "GET /items", "Permission", ask), unrun);
     let reports = request.reports();
     assert!(
         matches!(reports.as_slice(), [Report { hook, callback: Some(trapped), fault: Fault::Trap(_), .. }] if hook == "/ext/v1/trap" && *trapped == callback("Trap")),
@@ -6381,26 +6394,26 @@ fn the_store_s_routes_sign_for_a_visitor_s_session() -> Result<(), Fault> {
     let (place, callback) = at("/ext/store/tokens");
     let tokens = request.route(place, callback, &asking("t_1"));
     let fields = r#"{"user":"7","changed":"true","verified":"1","kept":"true","signed":"32"}"#;
-    assert_eq!(tokens, json(fields));
+    assert_eq!(tokens, Ok(json(fields)));
     let (place, callback) = at("/ext/store/nonce");
     let nonce = request.route(place, callback, &asking(""));
-    assert_eq!(nonce, Some(text("nonce-ext_store")));
+    assert_eq!(nonce, Ok(Some(text("nonce-ext_store"))));
     let refused = loaded.request(&site);
     let (place, callback) = at("/ext/store/tokens");
-    assert_eq!(refused.route(place, callback, &asking("12")), None);
+    assert_eq!(refused.route(place, callback, &asking("12")), Ok(None));
     *held(&site.superglobals) = Arc::new(Superglobals {
         headers: Some(vec![("nonce".into(), b"nonce-ext_store".to_vec())]),
         ..Superglobals::default()
     });
     let (place, callback) = at("/ext/store/whoami");
     let whoami = loaded.request(&site).route(place, callback, &asking(""));
-    assert_eq!(whoami, json(r#"{"user":7,"nonce":1}"#));
+    assert_eq!(whoami, Ok(json(r#"{"user":7,"nonce":1}"#)));
     *held(&site.superglobals) = Arc::new(Superglobals {
         headers: Some(Vec::new()),
         ..Superglobals::default()
     });
     let whoami = loaded.request(&site).route(place, callback, &asking(""));
-    assert_eq!(whoami, json(r#"{"user":7,"nonce":false}"#));
+    assert_eq!(whoami, Ok(json(r#"{"user":7,"nonce":false}"#)));
     Ok(())
 }
 
@@ -6632,5 +6645,126 @@ fn author_field_filters_run_while_the_extension_runs() -> Result<(), Fault> {
         "{body}"
     );
     assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
+/// The callbacks due on a hook that did not run to their end are counted: one
+/// that trapped, and every one after it in the request, one its arguments do
+/// not reach and one whose answer does not decode, never one that answered,
+/// ended with its own error, took itself off or is of a disabled extension.
+#[test]
+fn a_callback_that_did_not_run_is_counted() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_visits", "1");
+    let request = loaded.request(&site);
+    for hook in ["ext_echo", "ext_error", "ext_none"] {
+        request.filter(hook, text("x"), &[]);
+        assert_eq!(request.unrun(hook), 0, "{hook}");
+    }
+    let large = Value::String(vec![b'x'; 20 << 20]);
+    request.filter("ext_echo", large, &[]);
+    assert_eq!(request.unrun("ext_echo"), 1);
+    request.filter("ext_bad_json", text("x"), &[]);
+    assert_eq!(request.unrun("ext_bad_json"), 1);
+    request.filter("ext_trap", text("x"), &[]);
+    request.filter("ext_echo", text("x"), &[]);
+    let counted = ["ext_trap", "ext_echo"].map(|hook| request.unrun(hook));
+    assert_eq!(counted, [1, 2]);
+
+    let request = loaded.request(&site);
+    request.filter("ext_remove", text("x"), &[]);
+    // One of the two callbacks of `ext_chain` is off for the request.
+    Dispatch::uncrossed(&request, "ext_chain", false);
+    assert_eq!(request.unrun("ext_chain"), 1);
+    request.filter("ext_trap", text("x"), &[]);
+    // What the trap ended is not known to have been off: both are due.
+    request.filter("ext_chain", text("x"), &[]);
+    assert_eq!(request.unrun("ext_chain"), 3);
+    for _ in 0..3 {
+        let cron = loaded.request(&site).in_background();
+        cron.filter("ext_trap", text("x"), &[]);
+    }
+    assert!(loaded.extensions.list()[0].disabled());
+    let request = loaded.request(&site);
+    request.filter("ext_echo", text("x"), &[]);
+    assert_eq!(request.unrun("ext_echo"), 0);
+    Ok(())
+}
+
+/// A fault that does not count is told once a minute in a visitor's request,
+/// and each time where the person may manage plugins.
+#[test]
+fn a_visitor_s_requests_do_not_flood_the_log() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let told = |hook: &str, value: Value, at: u64| {
+        site.now.store(at, Ordering::Relaxed);
+        let request = loaded.request(&site);
+        request.filter(hook, value, &[]);
+        request.reports().len()
+    };
+    let large = || Value::String(vec![b'x'; 20 << 20]);
+    assert_eq!(
+        [
+            told("ext_echo", large(), 900),
+            told("ext_echo", large(), 901)
+        ],
+        [1, 1]
+    );
+    site.set_option("ext_visits", "1");
+    let hooks = [
+        ("ext_echo", 1_000),
+        ("ext_echo", 1_059),
+        ("ext_bad_json", 1_059),
+    ];
+    let seen = hooks.map(|(hook, at)| {
+        let value = if hook == "ext_echo" {
+            large()
+        } else {
+            text("x")
+        };
+        told(hook, value, at)
+    });
+    assert_eq!(seen, [1, 0, 0]);
+    assert_eq!(told("ext_bad_json", text("x"), 1_060), 1);
+    Ok(())
+}
+
+/// What a hook is fired with that does not cross counts its callbacks as not
+/// run and tells the log where the hook decides: a sensitive one, or one the
+/// host does not fire. A disabled extension counts nothing.
+#[test]
+fn a_hook_that_does_not_cross_is_counted_and_told_where_it_decides() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let told = |hook: &str, decides: bool| {
+        let request = loaded.request(&site);
+        request.uncrossed(hook, decides);
+        let reports = request.reports();
+        let known = |report: &Report| {
+            report.hook == hook
+                && matches!(&report.fault, Fault::Value(why) if why == "what it is fired with does not cross")
+        };
+        assert!(reports.iter().all(known), "{reports:?}");
+        (Dispatch::unrun(&request, hook), reports.len())
+    };
+    assert_eq!(told("ext_echo", false), (1, 0));
+    assert_eq!(told("ext_echo", true), (1, 1));
+    assert_eq!(told("wp_insert_post_data", false), (1, 1));
+    assert_eq!(told("ext_order", true), (2, 2));
+    assert_eq!(told("ext_missing", true), (0, 0));
+    site.set_option("ext_visits", "1");
+    site.now.store(2_000, Ordering::Relaxed);
+    assert_eq!(told("ext_order", true), (2, 1));
+    assert_eq!(told("ext_echo", true), (1, 0));
+
+    for _ in 0..3 {
+        let cron = loaded.request(&site).in_background();
+        cron.filter("ext_trap", text("x"), &[]);
+    }
+    assert_eq!(told("ext_echo", true), (0, 0));
     Ok(())
 }

@@ -30,6 +30,8 @@ const BASICS: u32 = 97;
 const TRAP: u32 = 1;
 const NOTHING: u32 = 98;
 const GONE: u32 = 99;
+/// A callback that does not run to its end.
+const UNRUN: u32 = 96;
 const BATCH_ECHO: u32 = 120;
 const BATCH_COUNT: u32 = 121;
 
@@ -144,8 +146,17 @@ impl Plugins for Guest {
     fn routes(&self) -> Vec<PluginRoute> {
         self.0.clone()
     }
-    fn call(&self, _: &PluginRoute, callback: u32, args: &[Value], user: u64) -> Option<Value> {
-        (self.1)(callback, args, user)
+    fn call(
+        &self,
+        _: &PluginRoute,
+        callback: u32,
+        args: &[Value],
+        user: u64,
+    ) -> Result<Option<Value>, Unrun> {
+        if callback == UNRUN {
+            return Err(Unrun);
+        }
+        Ok((self.1)(callback, args, user))
     }
     fn cors(&self, _: &str, core: &[&str]) -> Vec<String> {
         core.iter().map(|name| (*name).to_string()).collect()
@@ -1508,4 +1519,43 @@ fn an_own_nonce_s_namespace_gives_no_other_origin_credentials() {
         );
     }
     assert_eq!(asked("GET", mine, None), (None, None, false));
+}
+
+/// A permission callback that does not run to its end refuses the request, in
+/// a batch too, and its method is left out of `Allow`; a route's callback that
+/// does not is a fatal error, as one that does not answer is.
+#[test]
+fn a_permission_callback_that_does_not_run_refuses() {
+    let callbacks = [(UNRUN, ECHO), (OPEN, UNRUN), (OPEN, NOTHING)];
+    let routes = callbacks.map(|both| route(("x/v1", "/x/v1/y"), &["GET", "POST"], both, "{}"));
+    let sites = routes.map(|route| {
+        let guest = Guest(vec![route], test_extension);
+        with(Box::leak(Box::new(guest)), false)
+    });
+    for (who, status) in [("visitor", 401), ("administrator", 403)] {
+        let refused = asked(&sites[0], (who, "POST"), "/?rest_route=/x/v1/y", "");
+        assert_eq!(refused.status, status, "{who}");
+        assert!(
+            body(&refused).contains("\"rest_forbidden\""),
+            "{}",
+            body(&refused)
+        );
+        assert_eq!(allow(&refused), None);
+    }
+    let statuses = [1, 2].map(|site| get(&sites[site], "/?rest_route=/x/v1/y").status);
+    assert_eq!(statuses, [500, 200]);
+    let route = batch_route("/items", &["POST"], (UNRUN, BATCH_COUNT), true);
+    let batched = Guest(vec![route], test_extension);
+    let site = with(Box::leak(Box::new(batched)), false);
+    let batch = r#"{"requests":[{"path":"/ext-batch/v1/items"}]}"#;
+    let before = COUNT.get();
+    let sent = asked(
+        &site,
+        ("administrator", "POST"),
+        "/?rest_route=/batch/v1",
+        batch,
+    );
+    assert_eq!(sent.status, 207);
+    assert!(body(&sent).contains("rest_forbidden"), "{}", body(&sent));
+    assert_eq!(COUNT.get(), before);
 }

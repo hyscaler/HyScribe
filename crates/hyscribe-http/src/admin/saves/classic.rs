@@ -13,9 +13,7 @@ use hyscribe_admin::posts::Answer;
 use hyscribe_auth::caps::is_protected_meta;
 use hyscribe_db::{Meta, PostFields, Write};
 use hyscribe_kses::str_replace;
-use hyscribe_phpser::{
-    Key, Maybe, Value, addslashes, lookup, maybe_unserialize, php_trim, stripslashes, wp_slash,
-};
+use hyscribe_phpser::{Key, Value, addslashes, lookup, php_trim, stripslashes, wp_slash};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
@@ -202,8 +200,9 @@ pub(super) fn ajax_add_field<'a>(
                 autosave: false,
             };
             let edited = edit_post(write, (asked, site), (&post, id), edit).await;
-            let died = |message: Option<_>| message.map(said).map(Stop::Died).map_or(Ok(()), Err);
-            edited.map_err(Stop::from).and_then(died)?;
+            let died = |message: Option<_>| message.map(said).map(Stop::Died);
+            let stop = edited.map_or_else(|err| Some(Stop::from(err)), died);
+            stop.map_or(Ok(()), Err)?;
         }
         let Some(row) = add_field(write, (&caps, id), asked.post).await? else {
             return Ok(said("Please provide a custom field value."));

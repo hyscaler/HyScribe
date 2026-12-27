@@ -862,6 +862,16 @@ pub trait Site: Send + Sync {
     /// `denied` for no signed in user, a comment of a type core keeps apart
     /// and one the user may not moderate.
     fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept>;
+    /// `wp_spam_comment( $id )` or another [`Mark`] of a comment of a type in
+    /// `kinds` that the signed in user may edit, one of `deletes` where the
+    /// site has no trash and [`Mark::Trash`] deletes: false for no such
+    /// comment.
+    fn mark_comment(
+        &self,
+        id: u64,
+        mark: Mark,
+        (kinds, deletes): (&BTreeSet<String>, &BTreeSet<String>),
+    ) -> Result<bool, Unkept>;
     /// `wp_delete_comment( $id, $force )` of a comment of a type in `kinds`
     /// that the signed in user may edit: false for no such comment.
     fn delete_comment(
@@ -1101,6 +1111,19 @@ pub struct Stored {
     pub url: String,
     /// `type`.
     pub mime: String,
+}
+
+/// A comment marked as spam or trashed, its status kept, or put back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// `wp_spam_comment()`.
+    Spam,
+    /// `wp_unspam_comment()`.
+    Unspam,
+    /// `wp_trash_comment()`.
+    Trash,
+    /// `wp_untrash_comment()`.
+    Untrash,
 }
 
 /// Why a file of the request was not kept, whatever PHP says of it.

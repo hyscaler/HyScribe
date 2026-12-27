@@ -2715,6 +2715,22 @@ pub mod comments {
     pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
         kept(format!("delete {id} {force}")).map(|_| true)
     }
+
+    pub fn spam(id: u64) -> Result<bool, SdkError> {
+        kept(format!("spam {id}")).map(|_| true)
+    }
+
+    pub fn unspam(id: u64) -> Result<bool, SdkError> {
+        kept(format!("unspam {id}")).map(|_| true)
+    }
+
+    pub fn trash(id: u64) -> Result<bool, SdkError> {
+        kept(format!("trash {id}")).map(|_| true)
+    }
+
+    pub fn untrash(id: u64) -> Result<bool, SdkError> {
+        kept(format!("untrash {id}")).map(|_| true)
+    }
 }
 
 pub mod users {

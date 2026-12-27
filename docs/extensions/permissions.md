@@ -94,6 +94,7 @@ No key: `time`, `current_time`.
 | `insert` | `[comments] types` | |
 | `new` | `[comments] types` | |
 | `set_status` | `[comments] status` | |
+| `spam`, `unspam`, `trash`, `untrash` | `[comments] status` and `types`; `[capabilities] post_writes`; `trash` on a site without a trash also `[comments] delete` | |
 | `delete` | `[comments] delete` and `types`; `[capabilities] post_writes` | |
 
 ## `constants`

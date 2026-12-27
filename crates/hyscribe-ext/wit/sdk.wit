@@ -40,8 +40,8 @@
 /// - `files`, a file of a granted folder sent as the answer
 /// - `images`, the image editor
 ///
-/// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status` and
-/// `comments.delete`, and
+/// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status`,
+/// `delete`, `spam`, `unspam`, `trash` and `untrash`, and
 /// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`, and
 /// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
@@ -1365,6 +1365,19 @@ interface comments {
     /// `wp_delete_comment( $id, $force )` (0.10, `[comments] delete`) of a
     /// comment of its own types the signed in user may edit; false for none.
     delete: func(id: u64, force: bool) -> result<bool, sdk-error>;
+    /// `wp_spam_comment( $id )` (0.10, `[comments] status`) of a comment of
+    /// a type `[comments] types` names: its status and the time are kept in
+    /// `_wp_trash_meta_status` and `_wp_trash_meta_time`. Whether it changed;
+    /// false for none. Only for a signed in user who may edit that comment.
+    spam: func(id: u64) -> result<bool, sdk-error>;
+    /// `wp_unspam_comment( $id )`, as `spam`: the status kept is put back,
+    /// held without one, and what was kept is removed.
+    unspam: func(id: u64) -> result<bool, sdk-error>;
+    /// `wp_trash_comment( $id )`, as `spam`. A site without a trash deletes
+    /// the comment, which also needs what `delete` needs.
+    trash: func(id: u64) -> result<bool, sdk-error>;
+    /// `wp_untrash_comment( $id )`, as `unspam`.
+    untrash: func(id: u64) -> result<bool, sdk-error>;
 }
 
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and

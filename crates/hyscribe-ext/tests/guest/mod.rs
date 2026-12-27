@@ -424,6 +424,17 @@ impl Site for Quiet {
     ) -> Result<bool, hyscribe_ext::Unkept> {
         Ok(false)
     }
+    fn mark_comment(
+        &self,
+        _: u64,
+        _: hyscribe_ext::Mark,
+        _: (
+            &std::collections::BTreeSet<String>,
+            &std::collections::BTreeSet<String>,
+        ),
+    ) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
     fn insert_comment(&self, _: &Value, _: bool) -> Result<Result<u64, String>, String> {
         Err(String::new())
     }

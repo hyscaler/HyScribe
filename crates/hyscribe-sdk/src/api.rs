@@ -2617,6 +2617,30 @@ pub mod comments {
     pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
         wit::delete(id, force)
     }
+
+    /// `wp_spam_comment( $id )` (SDK 0.10, `[comments] status`) of a comment
+    /// of a type `[comments] types` names that the signed in user may edit,
+    /// its status kept for [`unspam`]: whether it changed, false for none.
+    pub fn spam(id: u64) -> Result<bool, SdkError> {
+        wit::spam(id)
+    }
+
+    /// `wp_unspam_comment( $id )`, as [`spam`]: the status kept is put back,
+    /// held without one.
+    pub fn unspam(id: u64) -> Result<bool, SdkError> {
+        wit::unspam(id)
+    }
+
+    /// `wp_trash_comment( $id )`, as [`spam`]; on a site without a trash it
+    /// deletes, and needs what [`delete`] needs too.
+    pub fn trash(id: u64) -> Result<bool, SdkError> {
+        wit::trash(id)
+    }
+
+    /// `wp_untrash_comment( $id )`, as [`unspam`].
+    pub fn untrash(id: u64) -> Result<bool, SdkError> {
+        wit::untrash(id)
+    }
 }
 
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and

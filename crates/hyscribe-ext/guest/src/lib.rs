@@ -300,6 +300,7 @@ hyscribe_sdk::callbacks! {
         Accounts => accounts_round,
         AjaxAccount => ajax_account,
         AjaxDuplicate => ajax_duplicate,
+        AjaxStaff => ajax_staff,
         Keep => keep_round,
         Nothing => nothing,
         Gone => gone,
@@ -1252,6 +1253,14 @@ fn db_round(args: Vec<Value>) -> Answer {
                 &comments::delete(3, true),
                 &comments::delete(4, false),
                 &comments::delete(5, true),
+            ]);
+        }
+        Some(Value::Text(name)) if name == "comment_marks" => {
+            return rounds(&[
+                &comments::spam(3),
+                &comments::unspam(3),
+                &comments::trash(4),
+                &comments::untrash(5),
             ]);
         }
         Some(Value::Text(name)) if name == "public_files" => {
@@ -9404,6 +9413,27 @@ fn ajax_duplicate(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// `wp_ajax_ext_staff`: what a shop's staff does of the review `id`, the `op`
+/// posted being spam, unspam, trash or untrash.
+fn ajax_staff(_: Vec<Value>) -> Answer {
+    let id = int(&posted("id").unwrap_or_default());
+    let done = match posted("op").unwrap_or_default().as_str() {
+        "spam" => comments::spam(id),
+        "unspam" => comments::unspam(id),
+        "trash" => comments::trash(id),
+        _ => comments::untrash(id),
+    };
+    let answer = match done {
+        Ok(true) => "done",
+        Ok(false) => "none",
+        Err(SdkError::Denied(_)) => "denied",
+        Err(other) => return Err(why(other)),
+    };
+    let data = json::object(&[("answer", &json::string(answer))]);
+    hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
+    Ok(Value::Null)
+}
+
 /// `wp_ajax_ext_may`: what the person may do with the post `id`, whether the
 /// host reads it to them, and whether they may hold its comment of that ID.
 fn ajax_may(_: Vec<Value>) -> Answer {
@@ -11676,6 +11706,8 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_account", Cb::AjaxAccount),
             ("wp_ajax_ext_duplicate", Cb::AjaxDuplicate),
             ("wp_ajax_nopriv_ext_duplicate", Cb::AjaxDuplicate),
+            ("wp_ajax_ext_staff", Cb::AjaxStaff),
+            ("wp_ajax_nopriv_ext_staff", Cb::AjaxStaff),
             ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
             ("wp_ajax_heartbeat", Cb::AjaxDie),

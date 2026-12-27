@@ -49,17 +49,18 @@ pub(super) async fn logged_in(site: &Arc<Site>, login: &str) -> String {
     cookies.join("; ")
 }
 
-/// `form`, its fields ` & ` apart, posted with `cookie`.
-async fn post(site: &Arc<Site>, cookie: &str, form: &str) -> (StatusCode, String) {
+/// `form`, its fields ` & ` apart, posted to `action` with `cookie`.
+pub(super) async fn post(
+    site: &Arc<Site>,
+    cookie: &str,
+    (action, form): (&str, &str),
+) -> (StatusCode, String) {
     let fields = form.split(" & ").map(|field| {
         let (name, value) = field.split_once('=').unwrap();
         let value = String::from_utf8(rawurlencode(value.as_bytes())).unwrap();
         format!("{name}={value}")
     });
-    let body = format!(
-        "action=ext_duplicate&{}",
-        fields.collect::<Vec<_>>().join("&")
-    );
+    let body = format!("action={action}&{}", fields.collect::<Vec<_>>().join("&"));
     let request = axum::http::Request::builder()
         .method("POST")
         .uri(AJAX)
@@ -83,18 +84,25 @@ async fn rows(config: &hyscribe_config::Database, sql: &'static str) -> String {
 }
 
 /// The shop's site with the golden's people and posts, and each person's cookies.
-async fn open(
-    dir: &std::path::Path,
-) -> (
+async fn open(dir: &std::path::Path) -> Opened {
+    let content = include_str!("../../../../../../../reference/duplicate/content.sql");
+    with_people(dir, content).await
+}
+
+/// The site, its plugins folder, its database and the cookies of each jar.
+pub(super) type Opened = (
     Arc<Site>,
     tempfile::TempDir,
     hyscribe_config::Database,
     BTreeMap<&'static str, String>,
-) {
+);
+
+/// The test extension's site with a person of each role and `content`.
+pub(super) async fn with_people(dir: &std::path::Path, content: &'static str) -> Opened {
     let (site, _, plugins, config) = active(dir, false).await;
     for sql in [
         include_str!("../../../../../../../reference/rest/users.sql"),
-        include_str!("../../../../../../../reference/duplicate/content.sql"),
+        content,
     ] {
         raw_sql(&config, sql).await;
     }
@@ -122,22 +130,22 @@ async fn a_duplicate_is_php_s() {
     let dir = tempfile::tempdir().unwrap();
     let (site, _plugins, config, jars) = open(dir.path()).await;
     let golden = include_str!("../../../../../tests/golden/extension-duplicates.tsv");
-    let seen = played(&site, &config, &jars, (golden, COPIED)).await;
+    let seen = played(&site, &config, &jars, ("ext_duplicate", golden, COPIED)).await;
     assert_eq!(seen, 28);
 }
 
-/// Each line of `golden` asked, with PHP's status, answer and rows after it:
+/// Each line of `golden` asked of `action`, with PHP's status, answer and rows after it:
 /// how many there were.
-async fn played(
+pub(super) async fn played(
     site: &Arc<Site>,
     config: &hyscribe_config::Database,
     jars: &BTreeMap<&'static str, String>,
-    (golden, sql): (&str, &'static str),
+    (action, golden, sql): (&str, &str, &'static str),
 ) -> usize {
     for line in golden.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         let [jar, form, status, answer, stored] = fields.try_into().unwrap();
-        let (ours, body) = post(site, &jars[jar], form).await;
+        let (ours, body) = post(site, &jars[jar], (action, form)).await;
         assert_eq!(
             (ours.as_str(), body.as_str()),
             (status, answer),
@@ -156,7 +164,7 @@ async fn a_changed_post_is_php_s() {
     let dir = tempfile::tempdir().unwrap();
     let (site, _plugins, config, jars) = open(dir.path()).await;
     let golden = include_str!("../../../../../tests/golden/extension-changes.tsv");
-    let seen = played(&site, &config, &jars, (golden, CHANGED)).await;
+    let seen = played(&site, &config, &jars, ("ext_duplicate", golden, CHANGED)).await;
     assert_eq!(seen, 44);
 }
 
@@ -190,6 +198,6 @@ async fn a_product_of_another_extension_is_changed_as_php_changes_it() {
     second(plugins.path(), &config, (&duplicator, true)).await;
     hyscribe_db::cache::flush(&config);
     let golden = include_str!("../../../../../tests/golden/extension-product-changes.tsv");
-    let seen = played(&site, &config, &jars, (golden, CHANGED)).await;
+    let seen = played(&site, &config, &jars, ("ext_duplicate", golden, CHANGED)).await;
     assert_eq!(seen, 16);
 }

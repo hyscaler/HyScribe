@@ -22,9 +22,10 @@ use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, CoreIndex, Kind, Shown as Readers, Unanswered,
 };
 use hyscribe_ext::{
-    Asset, AssetKind, Begun, Caps, DateCall, Found, Grants, Incoming, Kept, KeptCall, Message,
-    NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Post, Removal, Report,
-    Request, SavedPost, SignedOn, Superglobals, TermCall, Termed, Unkept, Unmade, UploadAsk,
+    Asset, AssetKind, Begun, Caps, DateCall, Found, Grants, Incoming, Kept, KeptCall, Mark,
+    Message, NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Post,
+    Removal, Report, Request, SavedPost, SignedOn, Superglobals, TermCall, Termed, Unkept, Unmade,
+    UploadAsk,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -35,7 +36,8 @@ use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
 use hyscribe_write::comments::{
-    Commenter, NewComment, delete_comment, insert_comment, new_comment, set_comment_status,
+    Commenter, NewComment, delete_comment, insert_comment, new_comment, restore_comment,
+    set_comment_status, spam_comment, trash_comment, untrash_comment,
 };
 use hyscribe_write::cron;
 use hyscribe_write::options::{
@@ -220,6 +222,26 @@ enum CommentChange {
     Status(String),
     /// `$force`, and the comment types that may be deleted.
     Delete(bool, BTreeSet<String>),
+    /// The comment types that may be marked, and those that may be deleted.
+    Mark(Mark, BTreeSet<String>, BTreeSet<String>),
+}
+
+impl CommentChange {
+    /// What a comment of type `kind` is not the extension's to do, on a site
+    /// that keeps its trash for `days`.
+    fn withheld(&self, kind: &str, days: u32) -> Option<&'static str> {
+        match self {
+            CommentChange::Delete(_, kinds) if !kinds.contains(kind) => Some("delete"),
+            CommentChange::Mark(_, kinds, _) if !kinds.contains(kind) => Some("change"),
+            // Without a trash PHP deletes it.
+            CommentChange::Mark(Mark::Trash, _, deletes)
+                if days == 0 && !deletes.contains(kind) =>
+            {
+                Some("delete")
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The transaction a request's reads look into, with what is kept beside it
@@ -2725,6 +2747,16 @@ impl hyscribe_ext::Site for Live {
         Ok(deleted.unwrap_or(false))
     }
 
+    fn mark_comment(
+        &self,
+        id: u64,
+        mark: Mark,
+        (kinds, deletes): (&BTreeSet<String>, &BTreeSet<String>),
+    ) -> Result<bool, Unkept> {
+        let change = CommentChange::Mark(mark, kinds.clone(), deletes.clone());
+        Ok(self.change_comment(id, change)?.unwrap_or(false))
+    }
+
     /// Served where the post writes are.
     fn write_terms(&self, call: &TermCall) -> Result<Termed, String> {
         self.posting()?;
@@ -3379,12 +3411,12 @@ impl Live {
                 if matches!(kind, "note" | "reaction") {
                     return Ok(Err("a note or a reaction is not served".to_string()));
                 }
-                if matches!(&change, CommentChange::Delete(_, kinds) if !kinds.contains(kind)) {
+                let constants = posting.constants;
+                if let Some(what) = change.withheld(kind, constants.empty_trash_days) {
                     return Ok(Err(format!(
-                        "a comment of type {kind} is not its to delete"
+                        "a comment of type {kind} is not its to {what}"
                     )));
                 }
-                let constants = posting.constants;
                 let (user, post) = (posting.user, comment.post_id);
                 let caps = UserCaps::load(write, user, Some(post), constants).await?;
                 let post = [Value::Int(i64::try_from(post).unwrap_or(0))];
@@ -3392,16 +3424,22 @@ impl Live {
                     let why = "the user may not moderate that comment";
                     return Ok(Err(why.to_string()));
                 }
+                let context = hyscribe_write::comments::Context {
+                    now: crate::now(),
+                    home: posting.home.as_bytes(),
+                    empty_trash_days: constants.empty_trash_days,
+                };
                 let changed = match change {
                     CommentChange::Status(status) => set_comment_status(write, id, &status).await?,
                     CommentChange::Delete(force, _) => {
-                        let context = hyscribe_write::comments::Context {
-                            now: crate::now(),
-                            home: posting.home.as_bytes(),
-                            empty_trash_days: constants.empty_trash_days,
-                        };
                         delete_comment(write, context, id, force).await?
                     }
+                    CommentChange::Mark(mark, ..) => match mark {
+                        Mark::Spam => spam_comment(write, context, id).await?,
+                        Mark::Unspam => restore_comment(write, id).await?,
+                        Mark::Trash => trash_comment(write, context, id).await?,
+                        Mark::Untrash => untrash_comment(write, id).await?,
+                    },
                 };
                 Ok(Ok(Some(changed)))
             })

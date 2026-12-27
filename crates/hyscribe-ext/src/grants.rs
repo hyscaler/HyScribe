@@ -3007,6 +3007,13 @@ impl Grants {
         })
     }
 
+    /// `wp_spam_comment()`, `wp_trash_comment()` and their reverses: under
+    /// `[comments] status`, the comment types of its `types`.
+    pub(crate) fn comment_marks(&self) -> Result<&BTreeSet<String>, String> {
+        self.comment_status()?;
+        Ok(&self.comment_types)
+    }
+
     /// `wp_delete_comment()`: under `[comments] delete`, the comment types
     /// it may delete, those of its `types` WordPress has no use for itself.
     pub(crate) fn comment_deletes(&self) -> Result<BTreeSet<String>, String> {

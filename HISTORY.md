@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Reviews spammed, trashed and put back by a plugin
+
+- `comments::spam`, `unspam`, `trash` and `untrash` (SDK 0.10) do of a comment of the plugin's own types what WordPress's functions do, with the status it had kept in `_wp_trash_meta_status` and put back. The person who acts must be signed in and may edit the comment
+- On a site without a trash, trashing deletes and needs the approval for deleting comments too
+- Recorded from PHP: 28 requests of `reference/shop-staff/golden.sh comments`
+
 ## 2026-12-27: An upload's other fields
 
 - `POST /wp/v2/media` takes the fields WordPress takes besides the texts: `date`, `date_gmt`, `slug`, `status`, `author`, `comment_status`, `ping_status`, `featured_media` of an audio or video file, and the meta an extension registered for attachments, with the same checks. They were ignored under a 201. The terms of a taxonomy an extension registers for attachments are refused (501) before the file is stored

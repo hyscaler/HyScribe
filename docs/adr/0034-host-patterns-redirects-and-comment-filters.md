@@ -84,3 +84,7 @@ Both filters are applied on every upload path of the host (the media library, th
 ### `comments.delete` (SDK 0.10, `[comments] delete`, 2026-12-26, Proposed)
 
 The call is `wp_delete_comment()` of a comment of a type the manifest names under `[comments] types`, never `comment`, `pingback` or `trackback`. It is an item of its own, so an extension that keeps notes cannot delete them before the administrator approves it. The host checks the acting user as `comments.set-status` does and refuses a visitor and the cron, although PHP's function checks nothing: a plugin's background cleanup of its notes is not served.
+
+### `comments.spam`, `unspam`, `trash` and `untrash` (SDK 0.10, `[comments] status`, 2026-12-27, Proposed)
+
+The calls are `wp_spam_comment()`, `wp_unspam_comment()`, `wp_trash_comment()` and `wp_untrash_comment()` of a comment of a type the manifest names under `[comments] types`, checked for the acting user as `comments.delete` is. They are no item of their own: `comments.set-status` under the same approval already gives a comment each of these statuses, and the calls add only WordPress's record of the status to go back to. Trashing deletes on a site without a trash, which `comments.status` never said, so there the call needs `[comments] delete` as well.

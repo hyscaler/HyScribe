@@ -1196,6 +1196,15 @@ impl Site for TestSite {
         self.set_comment_status(id, &format!("delete {force} {kinds:?}"))
     }
 
+    fn mark_comment(
+        &self,
+        id: u64,
+        mark: Mark,
+        (kinds, deletes): (&BTreeSet<String>, &BTreeSet<String>),
+    ) -> Result<bool, Unkept> {
+        self.set_comment_status(id, &format!("{mark:?} {kinds:?} {deletes:?}"))
+    }
+
     /// Keeps the call in the log; a term `fail` fails, a term `taken`
     /// answers `term_exists`, appending to post 70 answers
     /// `invalid_taxonomy`, and each call answers what it would.

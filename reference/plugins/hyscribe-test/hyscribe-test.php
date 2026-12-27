@@ -6918,6 +6918,42 @@ $hyscribe_test_duplicate_ajax = function () {
 add_action( 'wp_ajax_ext_duplicate', $hyscribe_test_duplicate_ajax );
 add_action( 'wp_ajax_nopriv_ext_duplicate', $hyscribe_test_duplicate_ajax );
 
+// The Ajax action ext_staff: what a shop's staff does of a review, with the
+// checks the host makes for the extension.
+$hyscribe_test_staff_ajax = function () {
+	$id = absint( $_POST['id'] ?? 0 );
+	wp_send_json( array( 'answer' => hyscribe_test_mark( $id, $_POST['op'] ?? '' ) ) );
+};
+add_action( 'wp_ajax_ext_staff', $hyscribe_test_staff_ajax );
+add_action( 'wp_ajax_nopriv_ext_staff', $hyscribe_test_staff_ajax );
+
+function hyscribe_test_mark( $id, $op ) {
+	if ( ! is_user_logged_in() ) {
+		return 'denied';
+	}
+	$comment = get_comment( $id );
+	if ( ! $comment ) {
+		return 'none';
+	}
+	if ( ! in_array( $comment->comment_type, array( 'review', 'ext_review' ), true ) || ! current_user_can( 'edit_comment', $id ) ) {
+		return 'denied';
+	}
+	switch ( $op ) {
+		case 'spam':
+			$done = wp_spam_comment( $id );
+			break;
+		case 'unspam':
+			$done = wp_unspam_comment( $id );
+			break;
+		case 'trash':
+			$done = wp_trash_comment( $id );
+			break;
+		default:
+			$done = wp_untrash_comment( $id );
+	}
+	return $done ? 'done' : 'none';
+}
+
 // The Ajax action ext_may: what the person may do with a post and with the
 // comment of the same ID, a post read only where they may edit it, as the
 // host reads it to the extension.

@@ -605,6 +605,10 @@ fn comment_inserts_are_kept() {
     assert_eq!(comments::new(r#"{"a":1}"#), Ok(Ok(2)));
     assert_eq!(comments::set_status(5, "spam"), Ok(true));
     assert_eq!(comments::delete(5, true), Ok(true));
+    assert_eq!(comments::spam(6), Ok(true));
+    assert_eq!(comments::unspam(6), Ok(true));
+    assert_eq!(comments::trash(7), Ok(true));
+    assert_eq!(comments::untrash(7), Ok(true));
     host.state(|state| {
         assert_eq!(
             state.comments,
@@ -612,7 +616,11 @@ fn comment_inserts_are_kept() {
                 "insert {}",
                 r#"new {"a":1}"#,
                 "status 5 spam",
-                "delete 5 true"
+                "delete 5 true",
+                "spam 6",
+                "unspam 6",
+                "trash 7",
+                "untrash 7"
             ]
         );
         state.fails.insert("comments");

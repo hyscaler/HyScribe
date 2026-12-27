@@ -44,10 +44,10 @@ use crate::supports::{self, Change};
 use crate::value::{Lifted, TEXT, TOO_LARGE, Uncrossed, lift, lift_all, lower, lower_within};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
-    CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Message,
-    NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Part, Post, Removal,
-    SavedPost, ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed, ThemeCall,
-    Unkept, Unmade, Unread, UploadAsk,
+    CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Mark,
+    Message, NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Part, Post,
+    Removal, SavedPost, ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed,
+    ThemeCall, Unkept, Unmade, Unread, UploadAsk,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -2399,6 +2399,18 @@ fn delete_comment(state: &State, (id, force): (u64, bool)) -> Result<bool, SdkEr
     served(state, site.as_ref())?;
     wrote(state);
     site.delete_comment(id, force, &kinds).map_err(unkept)
+}
+
+/// `wp_spam_comment( $id )` and the three beside it, of a comment of a type
+/// the manifest names, for a signed in user who may edit it.
+fn mark_comment(state: &State, id: u64, mark: Mark) -> Result<bool, SdkError> {
+    let kinds = state.grants.comment_marks().map_err(denied)?;
+    let deletes = state.grants.comment_deletes().unwrap_or_default();
+    let (site, _, _) = state.live()?;
+    served(state, site.as_ref())?;
+    wrote(state);
+    site.mark_comment(id, mark, (kinds, &deletes))
+        .map_err(unkept)
 }
 
 /// A JSON object of the term arguments `keys` names: texts, and `parent`
@@ -6851,6 +6863,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "comments", 9, {
             func_wrap "set-status" => |cx: Cx<'_>, args| answer(set_comment_status(cx.data(), args)),
             func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_comment(cx.data(), args)),
+            func_wrap "spam" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Spam)),
+            func_wrap "unspam" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Unspam)),
+            func_wrap "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Trash)),
+            func_wrap "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Untrash)),
         }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),

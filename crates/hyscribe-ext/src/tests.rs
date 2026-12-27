@@ -1969,6 +1969,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "publish_page",
             "publish_post",
             "quicktags_settings",
+            "use_block_editor_for_post",
+            "use_block_editor_for_post_type",
             "redirect_post_location",
             "register_ext_closed_post_type_args",
             "register_ext_hidden_taxonomy_args",

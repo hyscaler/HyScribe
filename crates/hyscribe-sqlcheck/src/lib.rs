@@ -248,6 +248,7 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckedStatement {
     sql: String,
+    typed: Option<String>,
     params: Vec<String>,
     kind: Kind,
     scoped: bool,
@@ -259,6 +260,15 @@ impl CheckedStatement {
     /// The printed statement.
     pub fn sql(&self) -> &str {
         &self.sql
+    }
+
+    /// The printed statement with each `?` where the literal's type counts
+    /// made text or a date again: `CONCAT(?)`, `CAST(? AS DATE)`. The same
+    /// values are bound. None where it would be [`Self::sql`]. MySQL
+    /// refuses it over a column of a narrower character set, which `sql`
+    /// can still answer.
+    pub fn typed(&self) -> Option<&str> {
+        self.typed.as_deref()
     }
 
     /// The bound values, one per `?`.
@@ -394,14 +404,21 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
     }
     let mut statement = lex::parse(query, false)?;
     let mut values = Vec::new();
-    let walked = check::walked(policy, &mut statement, Some(&mut values))?;
-    let (sql, order) = unmark(&walked.sql);
+    let walked = check::walked(policy, &mut statement, Some(&mut values), false)?;
+    let (sql, order) = unmark(&walked.sql, false);
+    let typed = walked.sql.contains(check::TYPED);
+    let typed = typed.then(|| unmark(&walked.sql, true).0);
     let params = order
         .into_iter()
         .filter_map(|number| values.get(number).cloned())
         .collect();
-    round_trip(policy, &statement, &sql).map(|()| CheckedStatement {
+    round_trip(policy, &statement, &sql, false)?;
+    if let Some(typed) = &typed {
+        round_trip(policy, &statement, typed, true)?;
+    }
+    Ok(CheckedStatement {
         sql,
+        typed,
         params,
         kind: walked.kind,
         scoped: walked.scoped,
@@ -411,8 +428,13 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
 }
 
 /// The walk's text with each placeholder mark as `?`, and the numbers of
-/// the placeholders in text order.
-fn unmark(marked: &str) -> (String, Vec<usize>) {
+/// the placeholders in text order; with the typed parts, or without them.
+fn unmark(marked: &str, typed: bool) -> (String, Vec<usize>) {
+    let parts = marked.split(check::TYPED).enumerate();
+    let marked: String = parts
+        .filter(|(i, _)| typed || i % 2 == 0)
+        .map(|(_, part)| part)
+        .collect();
     let mut sql = String::with_capacity(marked.len());
     let mut order = Vec::new();
     for (i, piece) in marked.split(check::PARAM).enumerate() {
@@ -427,11 +449,16 @@ fn unmark(marked: &str) -> (String, Vec<usize>) {
 }
 
 /// Parses the printed text again and compares its normalized tree with the
-/// checked one.
-fn round_trip(policy: Policy<'_>, checked: &Statement, sql: &str) -> Result<(), Refused> {
+/// checked one; `typed` for the text with the typed parts.
+fn round_trip(
+    policy: Policy<'_>,
+    checked: &Statement,
+    sql: &str,
+    typed: bool,
+) -> Result<(), Refused> {
     let printed = Prepared::raw(sql).map_err(|_| Refused::RoundTrip)?;
     let mut again = lex::parse(&printed, true).map_err(|_| Refused::RoundTrip)?;
-    check::statement(policy, &mut again, None).map_err(|_| Refused::RoundTrip)?;
+    check::walked(policy, &mut again, None, typed).map_err(|_| Refused::RoundTrip)?;
     (again == *checked).then_some(()).ok_or(Refused::RoundTrip)
 }
 

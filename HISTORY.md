@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Literals on MySQL, who comments, and terms in Bulk Edit
+
+- Fixed: on MySQL a quoted literal of an extension's SQL took the type of what stood beside it, so `IF(x = '', '', 12)` stored 0. The literal is bound as before and keeps its type (ADR 0025's amendment, Proposed)
+
 ## 2026-12-27: Texts longer than a user's columns, and a post's attachment links
 
 - A new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut

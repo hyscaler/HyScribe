@@ -415,3 +415,14 @@ A `db` statement was charged with everything between the call and its answer. Th
 - A statement that fails or is cut is charged the whole, as before, and so are `BEGIN`, `COMMIT` and `ROLLBACK`
 - The limit a statement runs under is unchanged: what is left of the call's time, at most 500 ms
 - The statements of one `query::Query` or one list of users share that limit in the same way (2026-12-27, Proposed): each takes off the time it ran. The site's options and the terms of a `tax_query` are the host's reads, which end with the request
+
+## Amendment (2026-12-27, Proposed): a bound literal keeps its type
+
+MySQL (since 8.0.22) gives a parameter its type as it prepares the statement, from what stands beside it: in `IF(x = '', '', 12)` the bound `''` became a number, and an `UPDATE` stored 0 where PHP, which sends the literal in the text, stores 12. `CASE`, `COALESCE`, `IFNULL`, `NULLIF`, `GREATEST`, `LEAST`, arithmetic, `CAST` and dates written as text had the same fault. MariaDB types the value it is given and was right, and so was MySQL wherever the literal is compared, matched or stored.
+
+- **The value stays bound.** The printer writes a second text of the same statement, the typed text: a literal within an expression is `CONCAT(?)`, which both servers read as a string whose collation gives way as a literal's does. `CAST(? AS CHAR)` would not give way
+- The date of `UNIX_TIMESTAMP`, `CONVERT_TZ`, `DATE_ADD`, `DATE_SUB` and of an interval, where the literal writes one that can be, is `CAST(? AS DATE)` or `CAST(? AS DATETIME)`, and `STR_TO_DATE()` with a literal format is cast to the type MySQL takes from that format. The answers then have PHP's digits
+- The typed text has the same closed alphabet and the same parameters in the same order, and passes a round trip of its own: the host's additions are taken off the parsed tree, which must equal the checked one
+- The typed text runs first. Beside a `latin1` or `ascii` column MySQL refuses some of these forms as a mix of collations (errors 1267, 1270 and 1271) before anything runs, and only then the plain text runs
+- Known to differ on MySQL still, in digits and not in value: `GREATEST` and `LEAST` of a `DATETIME` column and a literal, and a quoted number as an interval's or as `ROUND()`'s second argument
+- PHP's answers to the statements of `reference/db/literals.list` are recorded on both servers (`reference/db/statements-golden.sh`) and compared in `a_bound_literal_has_the_type_php_s_has` (`hyscribe-db`)

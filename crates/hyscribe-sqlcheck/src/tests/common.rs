@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{Kind, Policy, Prepared, Refused, Scopes, Shown, check};
+use crate::{CheckedStatement, Kind, Policy, Prepared, Refused, Scopes, Shown, check};
 
 fn names(list: &[&str]) -> BTreeSet<String> {
     list.iter().map(|name| (*name).to_owned()).collect()
@@ -38,6 +38,18 @@ pub fn run_scoped(
     personal: bool,
     scopes: &Scopes,
 ) -> Result<(Kind, String, Vec<String>), Refused> {
+    run_checked(query, personal, scopes).map(|checked| {
+        let (sql, params) = (checked.sql().to_owned(), checked.params().to_vec());
+        (checked.kind(), sql, params)
+    })
+}
+
+/// The statement [`run_scoped`] tells of.
+pub fn run_checked(
+    query: &Prepared,
+    personal: bool,
+    scopes: &Scopes,
+) -> Result<CheckedStatement, Refused> {
     let own = names(&["log", "log_meta", "c d"]);
     let read = names(&[
         "posts", "comments", "terms", "other", "users", "usermeta", "2_posts", "a b",
@@ -63,13 +75,11 @@ pub fn run_scoped(
         scopes,
     };
     let checked = check(policy, query)?;
-    closed_alphabet(checked.sql());
-    assert_eq!(checked.sql().matches('?').count(), checked.params().len());
-    Ok((
-        checked.kind(),
-        checked.sql().to_owned(),
-        checked.params().to_vec(),
-    ))
+    for sql in std::iter::once(checked.sql()).chain(checked.typed()) {
+        closed_alphabet(sql);
+        assert_eq!(sql.matches('?').count(), checked.params().len());
+    }
+    Ok(checked)
 }
 
 pub fn run(sql: &str, personal: bool) -> Result<(Kind, String, Vec<String>), Refused> {

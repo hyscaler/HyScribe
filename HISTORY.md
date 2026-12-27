@@ -2,16 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-27: Block styles and open image sizes of classic themes
-
-- `register_block_style()` of a theme package reaches `wp/v2/block-types` and the block editor's script; a style that carries CSS is refused, as it is not served yet
-- A theme's image size may leave a side open with 9999, as WordPress's own themes do. A size is still never made larger than its image
-- The layouts and style variations of blocks in a classic theme's posts follow that theme's own global styles, compared with PHP
-
 ## 2026-12-27: Texts longer than a user's columns, and a post's attachment links
 
 - A new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut
 - The classic editor's save changes a post's attachment links in one pass
+
 ## 2026-12-27: Block styles and open image sizes of classic themes
 
 - Fixed: a theme that gives 9999 for the height of an image size, as WordPress does to leave a side open, was refused the size. Each side may now be up to 99999 pixels; a size is still never made larger than its image, and at most 32 are added
@@ -27,6 +22,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Theme mods are not kept from a failed read, and a query's first reads end with the request
 - A feed that failed is asked for once a page, and a page makes at most 50 outbound fetches
 - Fixed: `the_posts_pagination()` prints nothing where a theme's own `total` leaves one page, as WordPress does. It printed an empty `<nav>`
+- Fixed: an extension's post query is charged only the time its statements ran, as its other statements are. The wait for a database connection and the lookup of a query's terms counted too, so a busy site could answer 500 for a query that took a few milliseconds ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, Proposed)
 
 ## 2026-12-26: The hooks of the classic editor and of TinyMCE
 
@@ -80,8 +76,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A classic theme may call `post_password_required`, `get_the_password_form`, `has_block`, `wp_get_attachment_caption`, `wp_get_post_parent_id`, `wp_get_attachment_metadata`, `get_query_var( 'order' )`, `get_the_archive_title`, `get_the_archive_description`, `wptexturize`, `make_clickable`, `wp_kses`, `wp_is_json_request` and `$is_IE`. A page asked for as JSON or by Internet Explorer is never a shared copy. `add_editor_style()` takes a file named from `./`
 - A plugin's page template runs the main query's loop and prints its paging, a password form, a post's comments and the comment form, and the theme's sidebar (SDK 0.10). Comments need the new permission `[comments] display`
 - The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
-
-## 2026-12-26: The order of a Customizer setting's own checks
 
 ## 2026-12-26: Comment lists by their arguments, and queries by a custom field, a slug or an author
 

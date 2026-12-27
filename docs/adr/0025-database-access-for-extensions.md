@@ -414,3 +414,4 @@ A `db` statement was charged with everything between the call and its answer. Th
 - A statement that answers is charged the time it ran: sent, executed (lock waits too) and read. The rest is the host's time, which `REQUEST_TIME_LIMIT` bounds
 - A statement that fails or is cut is charged the whole, as before, and so are `BEGIN`, `COMMIT` and `ROLLBACK`
 - The limit a statement runs under is unchanged: what is left of the call's time, at most 500 ms
+- The statements of one `query::Query` or one list of users share that limit in the same way (2026-12-27, Proposed): each takes off the time it ran. The site's options and the terms of a `tax_query` are the host's reads, which end with the request

@@ -16,7 +16,7 @@ use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Constants, Secret};
 use hyscribe_db::cache::Table;
-use hyscribe_db::{Accounts, Db, DbError, Open, Write, Writer};
+use hyscribe_db::{Accounts, Allowance, Db, DbError, Open, Write, Writer};
 use hyscribe_ext::lists::{UNSERVED, UserList};
 use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, CoreIndex, Kind, Shown as Readers, Unanswered,
@@ -1306,7 +1306,7 @@ async fn posts_asked(
     args: &Value,
     asker: &query::Asker,
     registered: query::terms::Registered<'_>,
-    (until, time): (std::time::Instant, std::time::Duration),
+    (until, allowance): (std::time::Instant, Allowance),
 ) -> Result<Option<Found>, DbError> {
     // The site's own reads are the host's time, not the query's, and end with
     // the request's.
@@ -1318,7 +1318,6 @@ async fn posts_asked(
         Ok((per_page, sticky, tree, week))
     };
     let (per_page, sticky, tree, week) = within(until, options).await?;
-    let deadline = until.min(std::time::Instant::now() + time);
     let per_page = per_page.to_php_string();
     let options = (&per_page[..], &sticky, &tree, week);
     let Some(mut asked) = query::wp_query(args, asker, options, registered) else {
@@ -1333,7 +1332,7 @@ async fn posts_asked(
             None => return Ok(None),
         }
     }
-    found_posts(read, asked, deadline).await.map(Some)
+    found_posts(read, asked, allowance).await.map(Some)
 }
 
 /// `query`'s posts, `found_posts` and `max_num_pages` as `WP_Query` sets
@@ -1342,13 +1341,13 @@ async fn posts_asked(
 async fn found_posts(
     read: &mut Read<'_, '_>,
     asked: query::Asked,
-    deadline: std::time::Instant,
+    mut allowance: Allowance,
 ) -> Result<Found, DbError> {
-    let posts = read.posts_by(&asked.query, deadline).await?;
+    let posts = read.posts_by(&asked.query, &mut allowance).await?;
     let (total, max_pages) = match asked.per_page {
         _ if !asked.counted || posts.is_empty() => (0, 0),
         Some(per_page) => {
-            let total = read.count_posts_by(&asked.query, deadline).await?;
+            let total = read.count_posts_by(&asked.query, &mut allowance).await?;
             let pages = total.div_ceil(per_page.into());
             (total, u32::try_from(pages).unwrap_or(u32::MAX))
         }
@@ -1961,6 +1960,10 @@ impl hyscribe_ext::Site for Live {
         let args = args.clone();
         let own = self.2.site_handle().ok().map(|(site, _)| site);
         let until = self.2.waited_until();
+        let allowance = Allowance {
+            time,
+            until: Some(until),
+        };
         let asked: ReadWork<_, _> = Box::new(move |mut read| {
             Box::pin(async move {
                 let registered = |name: &str| match name {
@@ -1971,7 +1974,7 @@ impl hyscribe_ext::Site for Live {
                         .and_then(|site| site.rewriter.taxonomy(name))
                         .map(|known| known.hierarchical),
                 };
-                posts_asked(&mut read, &args, &asker, &registered, (until, time)).await
+                posts_asked(&mut read, &args, &asker, &registered, (until, allowance)).await
             })
         });
         self.read(asked)

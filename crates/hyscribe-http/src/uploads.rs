@@ -67,6 +67,10 @@ pub(crate) const EMPTY: &str = "File is empty. Please upload something more subs
 /// `_wp_handle_upload()`'s refusal of a type not allowed.
 pub(crate) const NOT_ALLOWED: &str = "Sorry, you are not allowed to upload this file type.";
 
+/// The refusal of a file an extension's check did not run on.
+pub(crate) const NOT_CHECKED: &str =
+    "Sorry, this file could not be checked. Please try again later.";
+
 /// WordPress's upload hook points under their names (docs/EXTENSIONS.md);
 /// each default changes nothing without an extension, and the prefilters and
 /// `add_attachment` reach the extensions (`hyscribe_model::hooks`).
@@ -972,7 +976,7 @@ impl Uploads {
             return handled;
         };
         let new = wp_unique_filename(name.as_bytes(), &files, who.unfiltered_html);
-        let table = mimes::allowed(who.unfiltered_html);
+        let table = mimes::allowed(who.unfiltered_html).unwrap_or_default();
         let checked = wp_check_filetype_and_ext_in(&handled.bytes, &new, &table).ok();
         let checked = checked.filter(|checked| checked.proper_filename.is_none());
         let Some((_, mime)) = checked.and_then(|checked| checked.ext_type) else {

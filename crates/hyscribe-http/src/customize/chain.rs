@@ -121,27 +121,28 @@ impl<'a> Site<'a> {
 
     /// `apply_filters( $hook, $value, ...$args )` over the extensions'
     /// filters with `core` among them at priority 10, after theirs of the same
-    /// priority: they attach as they load, before a setting is made.
+    /// priority: they attach as they load, before a setting is made. None
+    /// where one of them did not run to its end.
     fn filtered(
         &self,
         hook: &str,
         (value, args): (Value, &[Value]),
         core: &mut dyn FnMut(Value) -> Value,
-    ) -> Value {
-        let Some(request) = self.running.map(|running| &running.request) else {
-            return core(value);
+    ) -> Option<Value> {
+        let request = self.running.map(|running| &*running.request);
+        let Some(request) = request.filter(|request| request.attached(hook)) else {
+            return Some(core(value));
         };
-        if !request.attached(hook) {
-            return core(value);
-        }
+        let before = request.unrun(hook);
         let mut pending = true;
-        request.filtering(hook, value, args, &mut |at, value| {
+        let answered = request.filtering(hook, value, args, &mut |at, value| {
             if pending && at.is_none_or(|priority| priority > PRIORITY) {
                 pending = false;
                 return core(value);
             }
             value
-        })
+        });
+        (request.unrun(hook) == before).then_some(answered)
     }
 }
 
@@ -156,6 +157,11 @@ fn messages(validity: &Value) -> Vec<String> {
         Value::String(text) => vec![lossy(text)],
         _ => Vec::new(),
     }
+}
+
+/// A value that is not valid.
+fn invalid() -> Problem {
+    (INVALID.into(), "Invalid value.".into())
 }
 
 /// What a sanitize chain answered: null is a value that is never applied.
@@ -229,9 +235,9 @@ impl Setting<'_> {
                     done => return done,
                 };
                 let given = (value, args.as_slice());
-                return answer(
-                    site.filtered(&hook, given, &mut |value| menus.callback(site.reads, value)),
-                );
+                let filtered =
+                    site.filtered(&hook, given, &mut |value| menus.callback(site.reads, value));
+                return answer(filtered.unwrap_or_default());
             }
             Setting::Theme(setting, request) => {
                 return answer(setting.sanitize(request, value.clone()));
@@ -252,7 +258,7 @@ impl Setting<'_> {
         );
         match error.into_inner() {
             Some(problems) => Sanitized::Invalid(problems),
-            None => answer(answered),
+            None => answer(answered.unwrap_or_default()),
         }
     }
 
@@ -267,7 +273,7 @@ impl Setting<'_> {
         }
         match self.sanitize(site, id, value) {
             Sanitized::Value(_) => Vec::new(),
-            Sanitized::Null => vec![(INVALID.into(), "Invalid value.".into())],
+            Sanitized::Null => vec![invalid()],
             Sanitized::Invalid(problems) => problems,
         }
     }
@@ -310,6 +316,9 @@ impl Setting<'_> {
             texts.extend(own.iter().map(|(_, message)| message.clone()));
             list(texts)
         });
+        let Some(answered) = answered else {
+            return vec![invalid()];
+        };
         let found = messages(&answered);
         found
             .into_iter()

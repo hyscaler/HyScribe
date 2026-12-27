@@ -1685,6 +1685,12 @@ fn an_extension_s_password_answer_counts_by_php_truth() {
         );
         assert!(filter.ran.load(std::sync::atomic::Ordering::SeqCst));
     }
+    // One that did not run to its end lets nothing show, whatever was answered.
+    for answer in [None, Some(Value::Bool(false))] {
+        let checks = hyscribe_testkit::hooks::unrun(&["post_password_required"], answer);
+        let hidden = || [&post, &open].map(|post| context.password_required(post));
+        assert_eq!(hyscribe_model::hooks::scoped(&checks, hidden), [true, true]);
+    }
 }
 
 /// The cookie that is the hash of a post's password opens it, one that is

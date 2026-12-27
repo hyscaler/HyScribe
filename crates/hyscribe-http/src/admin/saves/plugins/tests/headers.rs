@@ -26,6 +26,15 @@ pub(super) async fn active(
     dir: &Path,
     cached: bool,
 ) -> (Arc<Site>, String, tempfile::TempDir, Database) {
+    active_with(dir, cached, MANIFEST).await
+}
+
+/// [`active`] with the extension's manifest replaced by `manifest`.
+pub(super) async fn active_with(
+    dir: &Path,
+    cached: bool,
+    manifest: &str,
+) -> (Arc<Site>, String, tempfile::TempDir, Database) {
     let config = Database {
         name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
@@ -40,7 +49,8 @@ pub(super) async fn active(
     .await;
     hyscribe_db::cache::flush(&config);
     let writer = Writer::open(&config, Mode::Primary).await.unwrap();
-    let (site, cookies, plugins) = served(hyscribe_testkit::saves::name(), writer, dir).await;
+    let name = hyscribe_testkit::saves::name();
+    let (site, cookies, plugins) = served_with(name, writer, dir, manifest).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"

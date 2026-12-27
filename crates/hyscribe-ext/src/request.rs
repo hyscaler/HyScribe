@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
-use hyscribe_model::hooks::{BlockAssets, ExtBlock, ExtWidget};
+use hyscribe_model::hooks::{BlockAssets, ExtBlock, ExtWidget, Unrun};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
@@ -194,6 +194,26 @@ pub(crate) enum Registered<'a> {
     Other,
 }
 
+/// How a callback's call ended.
+pub(crate) enum Called {
+    Answered(Value),
+    /// It was not due (removed, its extension disabled or running already) or
+    /// ended with an error of its own.
+    Nothing,
+    /// It was due and did not run to its end: its extension was stopped in
+    /// the request, or a trap, a limit or a value that does not cross.
+    Unrun,
+}
+
+impl Called {
+    pub(crate) fn answer(self) -> Option<Value> {
+        match self {
+            Called::Answered(answer) => Some(answer),
+            Called::Nothing | Called::Unrun => None,
+        }
+    }
+}
+
 /// How a chain's answers carry: `apply_filters()` takes each callback's
 /// answer, `do_action()` none, and an action that prints prints the
 /// strings answered. A step of a chain an extension fired takes the
@@ -291,6 +311,8 @@ pub(crate) struct Shared {
     background: AtomicBool,
     /// Whether a call refused by [`depth::enter`] was reported already.
     too_deep: AtomicBool,
+    /// The callbacks due on each hook that did not run to their end.
+    unrun: Mutex<BTreeMap<String, u64>>,
     /// The registrations' arguments past their filters, once asked.
     filtered: OnceLock<Filtered>,
     /// [`Shared::resolved`] over the extensions at these places.
@@ -437,6 +459,7 @@ impl Request {
             tries: AtomicU32::new(0),
             background: AtomicBool::new(false),
             too_deep: AtomicBool::new(false),
+            unrun: Mutex::default(),
             filtered: OnceLock::new(),
             resolved: Mutex::default(),
         }));
@@ -480,6 +503,12 @@ impl Request {
     /// lookup, no crossing.
     pub fn attached(&self, hook: &str) -> bool {
         hook == MAP_META_CAP && self.0.maps_caps() || self.0.extensions.chains.contains_key(hook)
+    }
+
+    /// How many callbacks on `hook` were due so far and did not run to their
+    /// end.
+    pub fn unrun(&self, hook: &str) -> u64 {
+        lock(&self.0.unrun).get(hook).copied().unwrap_or_default()
     }
 
     /// `apply_filters( $hook, $value, ...$args )` over the extensions'
@@ -580,7 +609,9 @@ impl Request {
         })?;
         let args = [atts, content, Value::String(tag.into())];
         let target = Registered::Shortcode(tag);
-        self.0.call_nested((ext, callback), tag, &args, target)
+        self.0
+            .call_nested((ext, callback), tag, &args, target)
+            .answer()
     }
 
     /// The shortcode tags of the extensions that are not disabled, in load
@@ -873,16 +904,27 @@ impl Request {
     /// The callback `callback` of the REST route `route` of extension
     /// `ext` over `args`, if the route has it: its permission callback,
     /// its callback or an argument's. None when it did not answer.
+    ///
+    /// # Errors
+    ///
+    /// The callback was due and did not run to its end.
     pub fn route(
         &self,
         (ext, route): (usize, usize),
         callback: u32,
         args: &[Value],
-    ) -> Option<Value> {
-        let extension = self.0.extensions.list.get(ext)?;
-        let route = extension.routes().get(route).filter(|r| r.owns(callback))?;
-        let name = route.full();
-        self.0.call(ext, callback, &name, args, Registered::Other)
+    ) -> Result<Option<Value>, Unrun> {
+        let extension = self.0.extensions.list.get(ext);
+        let route = extension.and_then(|extension| extension.routes().get(route));
+        let Some(route) = route.filter(|route| route.owns(callback)) else {
+            return Ok(None);
+        };
+        let (slots, name) = ([&self.0.slots[..]], route.full());
+        let call = (ext, callback);
+        match self.0.call_in(&slots, call, &name, args, Registered::Other) {
+            Called::Unrun => Err(Unrun),
+            called => Ok(called.answer()),
+        }
     }
 
     /// The active theme's template files, when a theme component is active.
@@ -1222,6 +1264,14 @@ impl hyscribe_model::hooks::Dispatch for Request {
         Request::action(self, hook, args);
     }
 
+    fn unrun(&self, hook: &str) -> u64 {
+        Request::unrun(self, hook)
+    }
+
+    fn uncrossed(&self, hook: &str, decides: bool) {
+        self.0.uncrossed(hook, decides);
+    }
+
     fn post_types(&self) -> Vec<(String, Value)> {
         Request::post_types(self)
     }
@@ -1506,11 +1556,15 @@ impl Shared {
             let given = clean.as_deref().unwrap_or(given);
             let call = (ext, registered.callback);
             let target = Registered::Hook(registered);
-            let answer = if author_field_filter(hook) {
+            let called = if author_field_filter(hook) {
                 self.call_nested(call, hook, given, target)
             } else {
-                self.call(ext, registered.callback, hook, given, target)
+                self.call_in(&[&self.slots], call, hook, given, target)
             };
+            if matches!(called, Called::Unrun) {
+                self.count_unrun(hook);
+            }
+            let answer = called.answer();
             let answer = match (answer, before, clean.as_deref()) {
                 (Some(answer), Some(before), Some([handed, ..])) => {
                     Some(restored(before, handed, answer))
@@ -1538,6 +1592,41 @@ impl Shared {
         }
         lock(&self.current).pop();
         printed
+    }
+
+    fn count_unrun(&self, hook: &str) {
+        *lock(&self.unrun).entry(hook.to_string()).or_default() += 1;
+    }
+
+    /// Counts the callbacks on `hook` that a value which does not cross keeps
+    /// from running, and reports those of a hook that decides.
+    fn uncrossed(&self, hook: &str, decides: bool) {
+        for &entry in self.chain(hook) {
+            let due = self.extensions.list.get(entry.0).filter(|e| !e.disabled());
+            let (Some(extension), Some(registered)) = (due, self.extensions.hook(entry)) else {
+                continue;
+            };
+            let slot = self
+                .slots
+                .get(entry.0)
+                .and_then(|slot| slot.try_lock().ok());
+            // The extension running is not entered twice.
+            if slot.is_none_or(|slot| removed(&slot, Registered::Hook(registered))) {
+                continue;
+            }
+            self.count_unrun(hook);
+            let decides = decides || extension.grants.is_sensitive(hook);
+            if decides && self.tells(extension) {
+                let fault = Fault::Value("what it is fired with does not cross".into());
+                self.report(extension, hook, Some(registered.callback), fault);
+            }
+        }
+    }
+
+    /// Whether the log is told of a fault that does not count: of a visitor's
+    /// request once a minute.
+    fn tells(&self, extension: &Extension) -> bool {
+        self.manages() || extension.tell_visitor(self.site.now())
     }
 
     /// Whether an answer of extension `ext` to `upload_dir` or
@@ -1973,6 +2062,7 @@ impl Shared {
         registered: Registered<'_>,
     ) -> Option<Value> {
         self.call_in(&[&self.slots], (ext, callback), hook, args, registered)
+            .answer()
     }
 
     /// The further instances made so far.
@@ -1993,7 +2083,7 @@ impl Shared {
         hook: &str,
         args: &[Value],
         registered: Registered<'_>,
-    ) -> Option<Value> {
+    ) -> Called {
         let nested = self.nested.iter().map(Vec::as_slice);
         let pools: Vec<&[Mutex<Instance>]> =
             std::iter::once(&self.slots[..]).chain(nested).collect();
@@ -2008,26 +2098,33 @@ impl Shared {
         hook: &str,
         args: &[Value],
         registered: Registered<'_>,
-    ) -> Option<Value> {
+    ) -> Called {
         // A slot held is the extension running: it is never entered twice.
         let slot = pools
             .iter()
             .filter_map(|slots| slots.get(ext))
             .find_map(|slot| slot.try_lock().ok());
         let (Some(extension), Some(mut slot)) = (self.extensions.list.get(ext), slot) else {
-            return None;
+            return Called::Nothing;
         };
         let ledger = self.ledger(ext);
-        if ledger.stopped || extension.disabled() || removed(&slot, registered) {
-            return None;
+        if removed(&slot, registered) {
+            return Called::Nothing;
+        }
+        // Stopped first: the fault that stopped it here may have disabled it.
+        if ledger.stopped {
+            return Called::Unrun;
+        }
+        if extension.disabled() {
+            return Called::Nothing;
         }
         let _entered = match depth::enter() {
             Ok(entered) => entered,
             Err(fault) => {
-                if !self.too_deep.swap(true, Ordering::Relaxed) {
+                if !self.too_deep.swap(true, Ordering::Relaxed) && self.tells(extension) {
                     self.report(extension, hook, Some(callback), fault);
                 }
-                return None;
+                return Called::Unrun;
             }
         };
         let crossing = match lower_all(args, extension.limits.room()) {
@@ -2037,8 +2134,10 @@ impl Shared {
                     Uncrossed::Unencodable => "an argument does not cross".into(),
                     Uncrossed::TooLarge => format!("its arguments are {TOO_LARGE}"),
                 };
-                self.report(extension, hook, Some(callback), Fault::Value(why));
-                return None;
+                if self.tells(extension) {
+                    self.report(extension, hook, Some(callback), Fault::Value(why));
+                }
+                return Called::Unrun;
             }
         };
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
@@ -2051,13 +2150,17 @@ impl Shared {
             (callback, &lowered),
         );
         let answer = self.settle((extension, ext), hook, Some(callback), ran.map(|(a,)| a));
-        let fault = match answer.map(lift) {
-            Ok(Some(value)) => return Some(value),
-            Ok(None) => Fault::Value("its answer does not decode".into()),
-            Err(_) => return None,
-        };
-        self.report(extension, hook, Some(callback), fault);
-        None
+        match answer.map(lift) {
+            Ok(Some(value)) => return Called::Answered(value),
+            Ok(None) => {}
+            Err(Fault::Guest(_)) => return Called::Nothing,
+            Err(_) => return Called::Unrun,
+        }
+        if self.tells(extension) {
+            let fault = Fault::Value("its answer does not decode".into());
+            self.report(extension, hook, Some(callback), fault);
+        }
+        Called::Unrun
     }
 
     /// `call_user_func( $taxonomy->update_count_callback, $terms, $taxonomy )`:
@@ -2099,7 +2202,7 @@ impl Shared {
             Registered::Other,
         );
         *lock(&self.counting) = outer;
-        answer.is_some()
+        matches!(answer, Called::Answered(_))
     }
 
     /// The `update_count_callback` running, if any.
@@ -2249,7 +2352,7 @@ impl Shared {
                     hook: hook.to_string(),
                 });
                 let (told, unrecorded) = match counted {
-                    None => (true, None),
+                    None => (self.tells(extension), None),
                     Some(counted) if self.manages() => (true, extension.count(counted)),
                     Some(counted) => extension.count_visitor(counted),
                 };

@@ -8,7 +8,7 @@ use hyscribe_auth::{generate_password, hash_password, wp_fast_hash};
 use hyscribe_db::{Meta, UserFields, Write};
 use hyscribe_kses::{esc_url_raw, wp_strip_all_tags};
 use hyscribe_model::form_errors::{wp_error, wp_user as checked_user};
-use hyscribe_model::hooks::{apply_filters, do_action};
+use hyscribe_model::hooks::{Unrun, apply_filters, checked, do_action};
 use hyscribe_phpser::{Key, Value, addslashes, is_empty_string, md5, php_trim, stripslashes};
 use hyscribe_render::date::{format_unix, site_zone};
 use hyscribe_render::formatting::{
@@ -736,6 +736,10 @@ pub struct Refusal {
     pub message: String,
 }
 
+/// The message of a form an extension's check did not run on.
+const NOT_CHECKED: &str =
+    "<strong>Error:</strong> Your request could not be checked. Please try again later.";
+
 /// The message of a login or address no user has.
 const NO_ACCOUNT: &str =
     "<strong>Error:</strong> There is no account with that username or email address.";
@@ -785,7 +789,8 @@ pub async fn get_password_reset_key(
 
 /// `retrieve_password( $user_login )` up to its mail, the login slashed as
 /// `$_POST` holds it: the user's new reset key, by their email when the
-/// login has an `@` past its first character, else the error PHP gives.
+/// login has an `@` past its first character, else the error PHP gives, or
+/// a refusal where an extension's check did not run to its end.
 pub async fn retrieve_password(
     write: &mut Write<'_>,
     login: &[u8],
@@ -818,12 +823,24 @@ pub async fn retrieve_password(
     } else {
         user = by_login(write).await?;
     }
-    let user = apply_filters("lostpassword_user_data", user, &[&errors]);
+    let hook = "lostpassword_user_data";
+    let (user, found) = checked(hook, || apply_filters(hook, user, &[&errors]));
     let (shown_errors, shown_user) = (shown_error(errors.as_ref()), shown_user(user));
-    do_action("lostpassword_post", &[&shown_errors, &shown_user]);
-    let answer = apply_filters("lostpassword_errors", shown_errors, &[&shown_user]);
+    let hook = "lostpassword_post";
+    let ((), posted) = checked(hook, || do_action(hook, &[&shown_errors, &shown_user]));
+    let hook = "lostpassword_errors";
+    let filter = || apply_filters(hook, shown_errors, &[&shown_user]);
+    let (answer, filtered) = checked(hook, filter);
+    let ran = found.and(posted).and(filtered);
     // An extension only adds a refusal: core's own stays as it is.
     let errors = errors.or_else(|| extension_refusal(&answer));
+    let errors = errors.or_else(|| {
+        let refusal = |Unrun| Refusal {
+            code: "extension_check",
+            message: NOT_CHECKED.into(),
+        };
+        ran.err().map(refusal)
+    });
     match (errors, user) {
         (Some(refusal), _) => Ok(Err(refusal)),
         (None, None) => Ok(Err(Refusal {

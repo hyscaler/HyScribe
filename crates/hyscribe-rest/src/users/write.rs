@@ -14,6 +14,7 @@ use hyscribe_render::formatting::{illegal_user_login, insert_error_message, sani
 
 use super::{ITEM, ME, PREFERENCES, ROUTE, as_me, get_user, prepare};
 use crate::Context;
+use crate::hooks::pre_insert;
 use crate::posts::write::{Outcome, Plan, Write, Writing, invalid};
 use crate::request::{Arg, Params, Sanitize, arg, force_arg, slug, typed};
 use crate::response::{Response, RestError, list, object, text};
@@ -326,6 +327,7 @@ fn plan_create(context: &Context, params: &Params) -> Result<Plan, RestError> {
     check_roles(context, None, &roles)?;
     let mut save = prepared(params, 0);
     (save.preferences, save.meta_error) = meta_update(context, params, None);
+    let save = pre_insert(context, "user", save, params)?;
     Ok(Plan::new(context, Write::User(Box::new(save)), Value::Null))
 }
 
@@ -392,6 +394,7 @@ fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
     }
     let mut save = prepared(params, user.id);
     (save.preferences, save.meta_error) = meta_update(context, params, Some(user.id));
+    let save = pre_insert(context, "user", save, params)?;
     Ok(Plan::new(context, Write::User(Box::new(save)), Value::Null))
 }
 

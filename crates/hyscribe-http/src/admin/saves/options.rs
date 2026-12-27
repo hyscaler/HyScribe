@@ -16,8 +16,8 @@ use hyscribe_phpser::{
 };
 use hyscribe_write::Error;
 use hyscribe_write::options::{
-    Autoload, INVALID_ZONE, delete_option, get_option, is_zone, sanitize_option, set_transient,
-    update_option,
+    Autoload, INVALID_ZONE, delete_option, get_option, is_zone, sanitize_option, sanitize_update,
+    set_transient, update_option,
 };
 use hyscribe_write::posts::{PostArgs, wp_insert_post};
 
@@ -250,7 +250,7 @@ async fn save(
     errors: &mut Errors,
 ) -> Result<(), Error> {
     let old = get_option(write, option).await?;
-    let sanitized = sanitize_option(write, option, value).await?;
+    let sanitized = sanitize_update(write, option, value).await?;
     if let Some(message) = sanitized.error {
         errors.add(option, &format!("invalid_{option}"), message, "error");
     }

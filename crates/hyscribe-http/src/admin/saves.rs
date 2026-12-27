@@ -223,7 +223,7 @@ impl Acting for Admin<'_> {
         self.site.added_image_sizes()
     }
     fn theme_name(&self) -> String {
-        self.site.theme.name()
+        hyscribe_admin::page::PageSite::active_theme(self).name()
     }
     fn registered_menus(&self) -> Vec<(String, String)> {
         hyscribe_admin::nav_menus::MenusSite::registered_menus(self)

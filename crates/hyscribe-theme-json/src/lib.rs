@@ -94,6 +94,8 @@ pub struct GlobalStyles {
     /// A classic theme without a `theme.json`, whose stylesheet has only the
     /// base layout styles.
     base_layout: bool,
+    /// The theme supports `disable-layout-styles`.
+    unlaid: bool,
     /// What the stylesheet needs of the data that does not change with the
     /// page, built on first use.
     memo: Memo,
@@ -173,6 +175,7 @@ impl GlobalStyles {
             data,
             blocks,
             base_layout: false,
+            unlaid: false,
             memo: Memo::default(),
         }
     }
@@ -185,6 +188,7 @@ impl GlobalStyles {
             data,
             blocks,
             base_layout: sources.theme.is_none(),
+            unlaid: support("disable-layout-styles") != Value::Bool(false),
             memo: Memo::default(),
         }
     }
@@ -200,6 +204,7 @@ impl GlobalStyles {
             data: &self.data,
             blocks: &self.blocks,
             global: self.settings(),
+            unlaid: self.unlaid,
         }
     }
 
@@ -358,6 +363,7 @@ impl GlobalStyles {
         };
         let options = Options {
             blocks: true,
+            base_layout: self.base_layout,
             ..Options::default()
         };
         self.tree().stylesheet(types, &STYLESHEET_ORIGINS, options)

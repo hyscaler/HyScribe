@@ -360,7 +360,7 @@ fn a_decision_is_recorded_and_kept() {
         assert_eq!(mode & 0o777, 0o600);
     }
     // An item the manifest no longer has goes at the next write.
-    let fewer = MANIFEST.replace("mail = true\n", "");
+    let fewer = MANIFEST.replace("\nmail = true\n", "\n");
     fs::write(folder.join(manifest::FILE), &fewer).unwrap();
     let written = decide(plugins, "hyscribe-test", asked(&none, &none)).unwrap();
     assert!(!written.items.contains_key("capabilities.mail"));
@@ -512,6 +512,7 @@ fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
             *item == "database.read:users"
                 || item.starts_with("roles.core_capabilities:")
                 || item.starts_with("users.create:")
+                || item.starts_with("users.served:")
                 || item.starts_with("request.script_cookies:")
                 || item.starts_with("templates.pages:")
                 || item.starts_with("rest.own_nonce:")

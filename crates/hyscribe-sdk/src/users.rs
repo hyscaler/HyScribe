@@ -15,7 +15,8 @@ use crate::{ObjectKind, SdkError, Value, auth, context, meta};
 
 /// `wp_get_current_user()`: its `ID` and `roles`, with `[users] profiles`
 /// its `display_name`, `user_nicename` and `user_url`, and with `[users]
-/// logins` its `user_login`, as JSON; `ID` 0 for a visitor.
+/// logins` its `user_login`, with `own_email` its `user_email` (SDK 0.10),
+/// as JSON; `ID` 0 for a visitor.
 pub fn wp_get_current_user() -> Result<Value, SdkError> {
     context::get("wp_get_current_user", &[])
 }

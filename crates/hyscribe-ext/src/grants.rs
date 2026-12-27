@@ -43,7 +43,8 @@ pub struct Grants {
     pub read_meta: BTreeSet<String>,
     /// Post types it registers or reads beyond the public ones.
     pub post_types: BTreeSet<String>,
-    /// `[taxonomies] write`: the taxonomies it registers.
+    /// `[taxonomies] write`: the taxonomies it registers, or `pa_*` for all
+    /// whose names start so.
     pub taxonomies: BTreeSet<String>,
     /// `[taxonomies] read`: the taxonomies whose terms it reads beyond its
     /// own (SDK 0.6).
@@ -133,6 +134,12 @@ pub struct Grants {
     /// `[users] queries`: any user listed and searched, beside `profiles`,
     /// while the person acting may list users (SDK 0.9).
     pub user_queries: bool,
+    /// `[users] served` (SDK 0.10): `role:capability` pairs, both its own.
+    /// Who holds the capability is shown the users whose one role that is.
+    pub served_users: BTreeSet<String>,
+    /// `[users] own_email`: the address of the user who is signed in, in
+    /// `wp_get_current_user()` (SDK 0.10).
+    pub own_email: bool,
     /// `[users] capabilities`: whether any user may do something, which is
     /// private to the user (SDK 0.9): `user_can()` for a user other than
     /// the current one.
@@ -216,6 +223,9 @@ pub struct Grants {
     /// `[comments] status`: the status of a comment the acting user may
     /// moderate, `comments.set-status` (SDK 0.10, ADR 0034).
     pub comment_status: bool,
+    /// `[comments] delete`: the comments of its `types` the acting user may
+    /// edit, `comments.delete` (SDK 0.10).
+    pub comment_delete: bool,
     /// `[uploads] files`: files it places in the uploads folder, as paths
     /// within it.
     pub upload_files: BTreeSet<String>,
@@ -383,6 +393,9 @@ pub(crate) const SIDELOAD: &str = "writes files of bytes it holds (a download, a
 /// What the grant of `[comments] status` says in words.
 pub(crate) const COMMENT_STATUS: &str =
     "approves, holds, spams or trashes comments the signed in user may moderate";
+
+/// What the grant of `[comments] delete` says in words.
+pub(crate) const COMMENT_DELETE: &str = "trashes and deletes comments of the types it inserts that the signed in user may edit, never the site's ordinary comments";
 
 /// What the grant of `[hooks] background` says in words.
 pub(crate) const BACKGROUND_WORDS: &str =
@@ -976,6 +989,19 @@ pub(crate) fn user_queries_words(personal: bool) -> String {
     )
 }
 
+/// What `[users] own_email` gives, as the screens say it.
+pub(crate) const OWN_EMAIL: &str =
+    "reads the email address of the person signed in, as they use the site, never another's";
+
+/// What the pair `pair` of `[users] served` gives, as the screens say it.
+pub(crate) fn served_words(pair: &str, personal: bool) -> String {
+    let (role, capability) = pair.split_once(':').unwrap_or((pair, ""));
+    let emails = if personal { ", email addresses" } else { "" };
+    format!(
+        "shows whoever holds {capability} the users whose only role is {role}, with their profiles{emails} and the user meta it reads, without the right to list users"
+    )
+}
+
 /// What `[users] sign_in`, `sessions` and `log_out` give, as the screens
 /// say it.
 pub(crate) const SIGN_IN: &str = "checks a user's password and signs them in";
@@ -1043,6 +1069,28 @@ const ASSIGN_REFUSED: [&str; 8] = [
     "wp_template_part_area",
     "wp_pattern_category",
 ];
+
+/// The most wildcards of `[taxonomies] write`, and the length of the name
+/// before each one's `*`.
+const MOST_TAXONOMY_WILDCARDS: usize = 4;
+const WILDCARD_PREFIX: std::ops::RangeInclusive<usize> = 3..=16;
+
+/// Whether `entry` is a wildcard of `[taxonomies] write`.
+pub(crate) fn taxonomy_wildcard(entry: &str) -> bool {
+    entry.contains('*')
+}
+
+/// Whether `entry` is a wildcard `name` is under.
+fn under_wildcard(entry: &str, name: &str) -> bool {
+    let prefix = entry.strip_suffix('*');
+    prefix.is_some_and(|prefix| name.len() > prefix.len() && name.starts_with(prefix))
+}
+
+/// What an approved wildcard of `[taxonomies] write` lets the extension do,
+/// in words for the Permissions screen.
+pub(crate) fn wildcard_words(entry: &str) -> String {
+    format!("{entry}: every taxonomy whose name starts so, made as the site needs them")
+}
 
 /// The most taxonomies `[taxonomies] assign` names.
 const MOST_ASSIGNED: usize = 32;
@@ -1648,6 +1696,13 @@ impl Grants {
                     .collect(),
             ),
             (
+                "Comments it deletes",
+                self.comment_delete
+                    .then(|| COMMENT_DELETE.to_string())
+                    .into_iter()
+                    .collect(),
+            ),
+            (
                 "Reads of comments",
                 self.comment_client
                     .then(|| COMMENT_CLIENT.to_string())
@@ -1716,6 +1771,17 @@ impl Grants {
                 profiles.into_iter().chain(logins).chain(can).collect(),
             ),
             ("Lists of all users", queries.into_iter().collect()),
+            (
+                "Users it shows its own staff",
+                self.served_users
+                    .iter()
+                    .map(|pair| served_words(pair, self.database.personal))
+                    .collect(),
+            ),
+            (
+                "The address of who is signed in",
+                flag(self.own_email, OWN_EMAIL),
+            ),
             (
                 "User meta it reads",
                 self.user_meta.iter().cloned().collect(),
@@ -2096,6 +2162,7 @@ impl Grants {
             ));
         }
         self.check_other_posts()?;
+        self.check_taxonomy_wildcards()?;
         self.check_assigned()?;
         if let Some(name) = self
             .post_writes
@@ -2245,6 +2312,34 @@ impl Grants {
         }
     }
 
+    /// The wildcards of `[taxonomies] write`: `pa_*`, a short name of its own
+    /// that ends in `_`, which no taxonomy of WordPress's starts with.
+    fn check_taxonomy_wildcards(&self) -> Result<(), String> {
+        let wildcards = self.taxonomies.iter().filter(|e| taxonomy_wildcard(e));
+        if wildcards.clone().count() > MOST_TAXONOMY_WILDCARDS {
+            return Err(format!(
+                "[taxonomies] write has at most {MOST_TAXONOMY_WILDCARDS} wildcards"
+            ));
+        }
+        for entry in wildcards {
+            let prefix = entry.strip_suffix('*').unwrap_or_default();
+            let plain = prefix.ends_with('_')
+                && prefix.starts_with(|c: char| c.is_ascii_lowercase())
+                && prefix
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+            let why = if !plain || !WILDCARD_PREFIX.contains(&prefix.len()) {
+                "is not a name of 2 to 15 lower case letters, digits and _, then _*"
+            } else if ASSIGN_REFUSED.iter().any(|core| core.starts_with(prefix)) {
+                "reaches a taxonomy of WordPress's"
+            } else {
+                continue;
+            };
+            return Err(format!("[taxonomies] write {entry} {why}"));
+        }
+        Ok(())
+    }
+
     /// `[taxonomies] assign`: taxonomies of other extensions, each also in
     /// `[taxonomies] read`, never its own or one of [`ASSIGN_REFUSED`].
     fn check_assigned(&self) -> Result<(), String> {
@@ -2256,7 +2351,7 @@ impl Grants {
         for name in &self.assign_taxonomies {
             let why = if ASSIGN_REFUSED.contains(&name.as_str()) {
                 "is WordPress's own"
-            } else if self.taxonomies.contains(name) {
+            } else if self.taxonomy(name).is_ok() {
                 "is a taxonomy of its own: it is named in [taxonomies] write"
             } else if !self.read_taxonomies.contains(name) {
                 "is not named in [taxonomies] read"
@@ -2274,6 +2369,11 @@ impl Grants {
         if let Some(role) = self.unowned_role() {
             return Err(format!(
                 "{role} is not a role [users] create gives: it names one of [roles] names, or subscriber"
+            ));
+        }
+        if let Some(pair) = self.unserved() {
+            return Err(format!(
+                "[users] served {pair} is not role:capability, a role of [roles] names and a capability of its own"
             ));
         }
         if let Some(field) = self
@@ -2304,6 +2404,24 @@ impl Grants {
         let mut roles = self.user_creates.iter();
         let owned = |role: &str| role == LEAST_ROLE || self.roles.contains(role);
         roles.find(|role| !owned(role)).cloned()
+    }
+
+    /// A pair of `[users] served` that does not name a role it adds and a
+    /// capability of its own.
+    pub(crate) fn unserved(&self) -> Option<String> {
+        let own = |pair: &str| {
+            pair.split_once(':')
+                .is_some_and(|(role, cap)| self.roles.contains(role) && self.own_capability(cap))
+        };
+        self.served_users.iter().find(|pair| !own(pair)).cloned()
+    }
+
+    /// The roles `[users] served` shows, each with the capability that a
+    /// person who is shown them holds.
+    pub fn served(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.served_users
+            .iter()
+            .filter_map(|pair| pair.split_once(':'))
     }
 
     /// The cookies it sets and the headers it names: none of WordPress's or
@@ -2607,14 +2725,17 @@ impl Grants {
 
     /// The taxonomy `name`, to register.
     pub(crate) fn taxonomy(&self, name: &str) -> Result<(), String> {
-        allow(self.taxonomies.contains(name), || {
+        let mut wildcards = self.taxonomies.iter();
+        let granted =
+            self.taxonomies.contains(name) || wildcards.any(|entry| under_wildcard(entry, name));
+        allow(granted, || {
             format!("taxonomy {name} is not in the manifest")
         })
     }
 
     /// The terms of the taxonomy `name`, to read: one it registers too.
     pub(crate) fn read_taxonomy(&self, name: &str) -> Result<(), String> {
-        let granted = self.read_taxonomies.contains(name) || self.taxonomies.contains(name);
+        let granted = self.read_taxonomies.contains(name) || self.taxonomy(name).is_ok();
         allow(granted, || {
             format!("taxonomy {name} is not in the manifest's [taxonomies] read")
         })
@@ -2637,10 +2758,11 @@ impl Grants {
         })
     }
 
-    /// Any user listed, not only those the site shows its visitors.
+    /// Any user listed, not only those the site shows its visitors,
+    /// or those of its `[users] served` roles.
     pub(crate) fn user_queries(&self) -> Result<(), String> {
         self.users(false)?;
-        allow(self.user_queries, || {
+        allow(self.user_queries || !self.served_users.is_empty(), || {
             "[users] queries is not in the manifest".into()
         })
     }
@@ -2883,6 +3005,20 @@ impl Grants {
         allow(self.comment_status, || {
             "changing a comment's status is not in the manifest's [comments] status".into()
         })
+    }
+
+    /// `wp_delete_comment()`: under `[comments] delete`, the comment types
+    /// it may delete, those of its `types` WordPress has no use for itself.
+    pub(crate) fn comment_deletes(&self) -> Result<BTreeSet<String>, String> {
+        allow(self.comment_delete, || {
+            "deleting a comment is not in the manifest's [comments] delete".into()
+        })?;
+        let core = ["comment", "pingback", "trackback"];
+        let own = self.comment_types.iter();
+        Ok(own
+            .filter(|kind| !core.contains(&kind.as_str()))
+            .cloned()
+            .collect())
     }
 
     /// A file `path` within the uploads folder it places: one `[uploads]

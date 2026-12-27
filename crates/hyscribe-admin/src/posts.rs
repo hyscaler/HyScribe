@@ -99,6 +99,12 @@ pub trait PostsSite: PageSite {
     fn post_formats(&self) -> &[&'static str];
     /// The posts `query` selects and how many it matches on every page.
     fn list_posts(&self, query: &PostQuery) -> (Vec<Post>, u64);
+    /// [`PostsSite::list_posts`] of the list screen for `args`, its query
+    /// `page` as the extensions' hooks change it.
+    fn screen_posts(&self, args: &ListArgs, page: ScreenQuery) -> (Vec<Post>, u64) {
+        let _ = args;
+        self.list_posts(&page.query)
+    }
     /// `wp_count_posts( $post_type, 'readable' )`: the posts of each status,
     /// private ones only by `private_author` when given.
     fn status_counts(&self, post_type: &str, private_author: Option<u64>) -> Vec<(String, u64)>;
@@ -187,6 +193,11 @@ impl PostType {
             name: Cow::Owned(own.name.clone()),
             own: Some(Arc::new(own)),
         })
+    }
+
+    /// The type an extension registered, none for posts and pages.
+    pub fn own(&self) -> Option<&OwnType> {
+        self.own.as_deref()
     }
 
     /// `is_post_type_hierarchical()`.
@@ -2685,6 +2696,8 @@ pub struct ListArgs {
     pub counts: [Option<String>; 5],
     /// `$_REQUEST['ids']`, the posts acted on, if given.
     pub ids: Option<String>,
+    /// The request's text arguments, for the hooks of the list's query.
+    pub asked: std::collections::HashMap<String, String>,
     /// `$_GET['_wp_http_referer']` is not empty: the list's own form sent
     /// back, which `edit.php` redirects to the list without it.
     pub sent_back: bool,
@@ -2896,6 +2909,30 @@ fn own_only(site: &dyn PostsSite, args: &ListArgs) -> bool {
         && !args.show_sticky
 }
 
+/// The query of a list screen's page, for the hooks of the main query.
+pub struct ScreenQuery {
+    /// The query as core makes it.
+    pub query: PostQuery,
+    /// The page asked for.
+    pub page: u64,
+    /// The rows a page shows.
+    pub per_page: u64,
+    /// The `orderby` and `order` query vars.
+    pub order: (String, String),
+}
+
+/// The `orderby` and `order` vars `wp_edit_posts_query()` gives the query.
+fn order_vars(kind: &PostType, args: &ListArgs) -> (String, String) {
+    let (orderby, tree) = list_orderby(kind, args);
+    let order = match &args.order {
+        _ if tree => "asc",
+        Some(order) => order,
+        None if args.status == "pending" => "ASC",
+        None => "",
+    };
+    (orderby, order.to_owned())
+}
+
 /// The query of the list's page `requested` and its order; a whole tree is
 /// read for a hierarchical type in menu order.
 fn list_query(
@@ -3027,9 +3064,15 @@ pub fn edit(
     let sticky_ids = sticky_posts(&site.option("sticky_posts").unwrap_or_default());
     let requested = crate::list_table::pagenum(args.paged.as_deref());
     let (query, orderby) = list_query(site, args, own_only, per_page, requested, &sticky_ids);
-    let (posts, found) = site.list_posts(&query);
-    // A tree's pages are counted as listed.
     let display = kind.hierarchical() && orderby == "menu_order title";
+    let page = ScreenQuery {
+        query,
+        page: requested,
+        per_page,
+        order: order_vars(kind, args),
+    };
+    let (posts, found) = site.screen_posts(args, page);
+    // A tree's pages are counted as listed.
     let total = if display { posts.len() as u64 } else { found };
     let pages = total.div_ceil(per_page);
     if pages > 0 && requested > pages {

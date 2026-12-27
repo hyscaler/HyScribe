@@ -260,7 +260,9 @@ pub fn editor_page(
     let edits = form::initial_edits(&kind, post);
     let placed = super::boxes::place(site, post);
     let after = form::scripts_after(site, (&settings, &edits), post, &placed);
-    let featured = kind.supports("thumbnail").then_some(Value::Int(-1));
+    let featured =
+        kind.supports("thumbnail") && site.active_theme().thumbnails_for(&post.post_type);
+    let featured = featured.then_some(Value::Int(-1));
     let (templates, media) =
         crate::media::enqueue_media(site, request.browser, Some((post.id, featured)));
     // `wp_heartbeat_set_suspension()`: the editors keep the heartbeat.

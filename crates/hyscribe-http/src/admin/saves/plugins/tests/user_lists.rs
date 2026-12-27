@@ -78,7 +78,7 @@ async fn users_are_listed_as_wp_user_query_lists_them() {
         assert_eq!(ours, php, "{args}");
         seen += 1;
     }
-    assert_eq!(seen, 103);
+    assert_eq!(seen, 118);
 }
 
 /// Who acts decides: only a user who may list users is answered, whatever
@@ -189,9 +189,66 @@ async fn a_list_tells_only_what_was_granted() {
     assert!(bodies[0].contains(r#""user_email":"zed@shop.test""#));
     assert!(!bodies[0].contains("user_login") && !bodies[0].contains("ann.smith"));
     assert_eq!(bodies[1..], vec![login; 3]);
-    let no_queries = personal().replacen("queries = true\n", "", 1);
+    let none = "queries = true\nserved = [\"ext_customer:ext_manage\"]\n";
+    let no_queries = personal().replacen(none, "", 1);
     let bodies = answers(&no_queries, &[by_id("")]).await;
     assert_eq!(bodies, [denied("[users] queries is not in the manifest")]);
+}
+
+/// `[users] served`: who holds the extension's capability lists the users
+/// whose only role is its own, and no one else.
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_list_the_customers_they_serve() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let served = personal()
+        .replacen(
+            "queries = true\nserved = [\"ext_customer:ext_manage\"]\n",
+            "served = [\"customer:ext_cap\"]\n",
+            1,
+        )
+        .replacen(
+            "names = [\"ext_base\"",
+            "names = [\"customer\", \"ext_base\"",
+            1,
+        );
+    let users = include_str!("../../../../../../../reference/rest/users.sql");
+    let staff = r#"UPDATE wp_usermeta SET meta_value = 'a:2:{s:6:"editor";b:1;s:7:"ext_cap";b:1;}' WHERE user_id = 701 AND meta_key = 'wp_capabilities';
+INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (901, '_ext_bio', 'known'), (902, '_ext_bio', 'known');"#;
+    let (site, _, _plugins, _) = shop(dir.path(), &served, &format!("{users}\n{staff}")).await;
+    // Author archives show every user's meta to anyone.
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let site = Arc::new(site.with_author_archives(false));
+    let staff = private_views::logged_in(&site, "editor").await;
+    let nonce = nonce_of(&site, &staff, 701, "wp_rest").await;
+    let every = target(r#"{"orderby":"ID","number":10}"#);
+    let body = rest_body(&site, &every, (&staff, &nonce)).await;
+    assert!(body.contains(r#""user_email":"zed@shop.test""#), "{body}");
+    assert!(body.contains(r#""total_users":1"#), "{body}");
+    let editors = target(r#"{"role":"editor","orderby":"ID","number":10}"#);
+    let body = rest_body(&site, &editors, (&staff, &nonce)).await;
+    assert!(body.contains(r#""total_users":0"#), "{body}");
+    let refused = r#""Err(SdkError::Denied(\"no person who may list users is acting\"))""#;
+    let author = private_views::logged_in(&site, "author").await;
+    let author = (&*author, &*nonce_of(&site, &author, 702, "wp_rest").await);
+    assert_eq!(rest_body(&site, &every, author).await, refused);
+    assert_eq!(rest_body(&site, &every, ("", "")).await, refused);
+    // A customer with a second role is not shown by ID either.
+    let one = target(r#"{"include":[902],"number":10}"#);
+    let body = rest_body(&site, &one, (&staff, &nonce)).await;
+    assert!(body.contains(r#""total_users":0"#), "{body}");
+    // The meta of those users reads as they are listed.
+    let bio = |id: u64| format!("/?rest_route=/ext/v1/user-meta/{id}");
+    let known = r#"{"values":["known"]}"#;
+    let cases = [
+        (901, (&*staff, &*nonce), known),
+        (902, (&*staff, &*nonce), NO_VALUES),
+        (901, author, NO_VALUES),
+        (901, ("", ""), NO_VALUES),
+    ];
+    for (id, who, told) in cases {
+        assert_eq!(rest_body(&site, &bio(id), who).await, told, "{id}");
+    }
 }
 
 /// Neither the page cache nor a shared cache in front keeps an answer made

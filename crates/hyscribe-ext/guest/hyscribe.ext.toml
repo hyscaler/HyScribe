@@ -132,7 +132,7 @@ read = ["_ext", "_thumbnail_id"]
 
 [taxonomies]
 read = ["category", "post_tag"]
-write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag", "ext_cat_plain", "ext_cat_off", "ext_flat_path", "ext_cat", "ext_odd", "ext_brand", "ext_label", "ext_private", "ext_hidden", "ext_tally", "ext_tally_set", "ext_ticket_kind"]
+write = ["ext_pa_*", "ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag", "ext_cat_plain", "ext_cat_off", "ext_flat_path", "ext_cat", "ext_odd", "ext_brand", "ext_label", "ext_private", "ext_hidden", "ext_tally", "ext_tally_set", "ext_ticket_kind"]
 
 [rest]
 namespaces = ["ext/v1", "ext/store", "ext-batch/v1"]
@@ -181,6 +181,7 @@ send = [
 private_types = ["ext_private"]
 types = ["review", "ext_review"]
 status = true
+delete = true
 display = true
 
 [admin]
@@ -193,6 +194,8 @@ meta_boxes = ["post", "page", "ext_record"]
 profiles = true
 logins = true
 queries = true
+served = ["ext_customer:ext_manage"]
+own_email = true
 capabilities = true
 meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
 write = ["user_nicename", "user_url", "first_name", "last_name", "nickname", "description"]

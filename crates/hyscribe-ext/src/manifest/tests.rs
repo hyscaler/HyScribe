@@ -1046,10 +1046,15 @@ fn comments_client_needs_sdk_0_10() {
 /// flags of their own, refused for an earlier SDK.
 #[test]
 fn comment_status_sideload_and_contents_need_sdk_0_10() {
-    let set =
-        |grants: &Grants| grants.comment_status || grants.upload_sideload || grants.upload_contents;
+    let set = |grants: &Grants| {
+        let users = grants.own_email;
+        let comments = grants.comment_status || grants.comment_delete || users;
+        comments || grants.upload_sideload || grants.upload_contents
+    };
     let flags = [
         ("[comments]\nstatus = true\n", "[comments] status"),
+        ("[comments]\ndelete = true\n", "[comments] delete"),
+        ("[users]\nown_email = true\n", "[users] own_email"),
         (
             "[uploads]\nsideload = true\nfolders = ['x']\n",
             "[uploads] sideload",
@@ -1081,12 +1086,23 @@ fn changes_of_other_posts_need_sdk_0_10() {
             "[taxonomies]\nread = ['brand']\nassign = ['brand']\n",
             "[taxonomies] assign",
         ),
+        (
+            "[taxonomies]\nwrite = ['pa_*']\n",
+            "a wildcard of [taxonomies] write",
+        ),
+        (
+            "[roles]\nnames = ['customer']\ncapabilities = ['shop_run']\n[users]\nprofiles = true\nserved = ['customer:shop_run']\n",
+            "[users] served",
+        ),
     ];
     for (text, key) in lists {
         let on = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.10\"");
         let grants = Manifest::parse(on.as_bytes()).unwrap().grants;
         assert_eq!(
-            grants.change_posts.len() + grants.assign_taxonomies.len(),
+            grants.change_posts.len()
+                + grants.assign_taxonomies.len()
+                + grants.taxonomies.len()
+                + grants.served_users.len(),
             1
         );
         let early = plugin(text).replace("sdk = \"0.1\"", "sdk = \"0.9\"");

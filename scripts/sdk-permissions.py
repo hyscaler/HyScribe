@@ -21,10 +21,13 @@ PAGE = ROOT / "docs/extensions/permissions.md"
 
 # What each check of `Grants` asks for, in the manifest's keys.
 KEYS = {
+    "assign_taxonomy": "`[taxonomies] assign`",
     "bar_node": "`[admin] bar_nodes`",
     "block_template": "`[capabilities] block_templates`",
     "block_template_part": "`[capabilities] block_template_parts`",
+    "change_post": "`[capabilities] change_posts` and `other_posts` for a type it did not register",
     "client": "`[request] client`",
+    "comment_deletes": "`[comments] delete` and `types`",
     "comment_display": "`[comments] display`",
     "comment_status": "`[comments] status`",
     "comment_type": "`[comments] types`",
@@ -83,6 +86,7 @@ KEYS = {
     "theme_part": "`[templates] theme_part`",
     "transient": "`[transients] names` or `site`",
     "upload": "`[uploads] files` or `folders`",
+    "upload_contents": "`[uploads] contents`",
     "upload_folder": "`[uploads] folders`",
     "upload_handlers": "`[uploads] handle`",
     "upload_public": "`[uploads] write` and `folders`",
@@ -106,7 +110,7 @@ POSTS = "none for a public post type, else `[capabilities] post_types`"
 TERMS = KEYS["read_taxonomy"]
 PROFILES = "`[users] profiles`"
 READS = {
-    "WP_User_Query": "`[users] queries` and `profiles`",
+    "WP_User_Query": "`[users] queries` or `served`, and `profiles`",
     "comment_form": KEYS["comment_display"],
     "comments_template": KEYS["comment_display"],
     "count_user_posts": PROFILES,
@@ -134,7 +138,7 @@ READS = {
     "get_the_terms": TERMS,
     "get_user_by": PROFILES + ", `logins` by sign in name, `[database] personal` by email address",
     "get_user_meta": "`[users] meta`, or `profiles` for a profile's key",
-    "get_users": PROFILES + ", and `queries` for users beyond the authors of published posts",
+    "get_users": PROFILES + ", and `queries` or `served` for users beyond the authors of published posts",
     "hmac_sha256_salt": KEYS["salt_hmac"],
     "is_taxonomy_hierarchical": TERMS,
     "paginate_comments_links": KEYS["comment_display"],
@@ -143,7 +147,7 @@ READS = {
     "the_title_attribute": POSTS,
     "user_can": KEYS["user_capabilities"],
     "wp_list_comments": KEYS["comment_display"],
-    "wp_get_current_user": "none for the ID and roles, `[users] profiles` and `logins` for the rest",
+    "wp_get_current_user": "none for the ID and roles, `[users] profiles` and `logins` for the rest, `own_email` for the address",
 }
 
 BOXES = "none, but `[admin] meta_boxes` while the editor saves meta boxes"
@@ -165,9 +169,9 @@ SAID = {
     "meta update": (WRITES, USER),
     "post_content the_content": ({"post_type"}, POSTS),
     "posts insert": (
-        {"core_post", "meta", "other_post", "post_type", "post_write", "taxonomy"},
+        {"assign_taxonomy", "core_post", "meta", "other_post", "post_type", "post_write", "taxonomy"},
         "`[capabilities] post_types`, `core_posts` for a page in `activate` and `upgrade`, or `other_posts` for a type it did not register; "
-        "`[meta] keys` and `[taxonomies] write` for what the post carries; " + KEYS["post_write"],
+        "`[meta] keys` and `[taxonomies] write` or `assign` for what the post carries; " + KEYS["post_write"],
     ),
     "query get_post": ({"post_type"}, POSTS),
     "query posts": (

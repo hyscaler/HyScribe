@@ -48,6 +48,8 @@ fn grants() -> Grants {
         profiles: true,
         logins: true,
         user_queries: true,
+        served_users: set(&["wpseo_manager:wpseo_manage_options"]),
+        own_email: true,
         capabilities_of_users: true,
         user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         user_writes: set(&["nickname", "description"]),
@@ -83,6 +85,7 @@ fn grants() -> Grants {
         comment_client: true,
         comment_display: true,
         comment_status: true,
+        comment_delete: true,
         upload_sideload: true,
         upload_contents: true,
         upload_write: set(&["css"]),
@@ -783,6 +786,12 @@ fn own_capabilities_and_the_role_allowlist() {
         refused("wpseo_manager", "read")
     );
     grants.capabilities = set(&["wpcf7_*"]);
+    // The capability of `[users] served` is its own no longer.
+    assert_eq!(
+        grants.check(),
+        Err("[users] served wpseo_manager:wpseo_manage_options is not role:capability, a role of [roles] names and a capability of its own".into())
+    );
+    grants.served_users = set(&["wpseo_manager:wpcf7_read"]);
     assert!(grants.own_capability("wpcf7_edit_contact_form"));
     assert!(!grants.own_capability("wpcf"));
     assert!(grants.own_capability("wpcf7_read"));
@@ -867,6 +876,9 @@ fn core_capabilities_go_on_its_own_roles_up_to_the_ceiling() {
     );
     grants.core_capabilities = set(&[]);
     grants.user_creates = set(&[]);
+    let unserved = grants.check().unwrap_err();
+    assert!(unserved.starts_with("[users] served"), "{unserved}");
+    grants.served_users = set(&[]);
     assert_eq!(grants.check(), Ok(()));
 }
 
@@ -995,6 +1007,7 @@ fn lists_what_it_asks_for() {
             "Constants it reads",
             "Images",
             "Comment statuses it changes",
+            "Comments it deletes",
             "Reads of comments",
             "Comments it shows",
             "Folders whose files it sends",
@@ -1007,6 +1020,8 @@ fn lists_what_it_asks_for() {
             "Response headers it sends",
             "Reads of users",
             "Lists of all users",
+            "Users it shows its own staff",
+            "The address of who is signed in",
             "User meta it reads",
             "User fields it writes",
             "Sign in names it changes",
@@ -1115,6 +1130,20 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Lists of all users"),
         [crate::grants::user_queries_words(true)]
+    );
+    assert_eq!(
+        named(&listed, "Comments it deletes"),
+        [crate::grants::COMMENT_DELETE]
+    );
+    assert_eq!(
+        named(&listed, "Users it shows its own staff"),
+        [
+            "shows whoever holds wpseo_manage_options the users whose only role is wpseo_manager, with their profiles, email addresses and the user meta it reads, without the right to list users"
+        ]
+    );
+    assert_eq!(
+        named(&listed, "The address of who is signed in"),
+        [crate::grants::OWN_EMAIL]
     );
     assert_eq!(
         named(&listed, "User meta it reads"),
@@ -1252,8 +1281,16 @@ fn term_and_user_reads_need_their_grants() {
     let no_logins = Err("[users] logins is not in the manifest".into());
     assert_eq!(profiles.users(true), no_logins);
     assert_eq!(profiles.user_queries(), Ok(()));
+    let served = Grants {
+        user_queries: false,
+        ..grants.clone()
+    };
+    assert_eq!(served.user_queries(), Ok(()));
+    let pairs: Vec<_> = served.served().collect();
+    assert_eq!(pairs, [("wpseo_manager", "wpseo_manage_options")]);
     let unlisted = Grants {
         user_queries: false,
+        served_users: set(&[]),
         ..grants.clone()
     };
     let no_queries = Err("[users] queries is not in the manifest".into());
@@ -2825,6 +2862,56 @@ fn other_posts_are_named_one_by_one() {
     );
     assert!(grants.reads_others());
     assert!(!crate::Grants::default().reads_others());
+}
+
+/// A wildcard of `[taxonomies] write` covers the names under it alone, and
+/// its prefix is a short name of its own that reaches none of WordPress's.
+#[test]
+fn a_wildcard_covers_the_taxonomies_of_its_prefix() {
+    let with = |entries: &[&str]| Grants {
+        taxonomies: set(entries),
+        ..Grants::default()
+    };
+    let shop = with(&["pa_*", "product_cat"]);
+    assert_eq!(shop.check(), Ok(()));
+    for name in ["pa_color", "pa_1", "product_cat"] {
+        assert_eq!(shop.taxonomy(name), Ok(()), "{name}");
+        assert_eq!(shop.read_taxonomy(name), Ok(()), "{name}");
+    }
+    for name in ["pa_", "pa", "paint", "xpa_color", "PA_color", "category"] {
+        assert!(shop.taxonomy(name).is_err(), "{name}");
+        assert!(shop.read_taxonomy(name).is_err(), "{name}");
+    }
+    assert_eq!(with(&["a1_*", "abcdefghijklmno_*"]).check(), Ok(()));
+    for entry in [
+        "*",
+        "_*",
+        "a_*",
+        "pa*",
+        "pa_*x",
+        "*pa_*",
+        "Pa_*",
+        "1a_*",
+        "p-a_*",
+        "pé_*",
+        "abcdefghijklmnop_*",
+    ] {
+        let why = with(&[entry]).check().unwrap_err();
+        assert!(why.contains("is not a name of 2 to 15"), "{why}");
+    }
+    for entry in ["wp_*", "post_*", "nav_*", "link_*", "wp_template_*"] {
+        let why = with(&[entry]).check().unwrap_err();
+        assert!(why.ends_with("reaches a taxonomy of WordPress's"), "{why}");
+    }
+    assert_eq!(with(&["aa_*", "ab_*", "ac_*", "ad_*"]).check(), Ok(()));
+    let five = with(&["aa_*", "ab_*", "ac_*", "ad_*", "ae_*"]);
+    assert!(five.check().unwrap_err().contains("at most 4 wildcards"));
+    let assigning = Grants {
+        read_taxonomies: set(&["pa_color"]),
+        assign_taxonomies: set(&["pa_color"]),
+        ..with(&["pa_*"])
+    };
+    assert!(assigning.check().unwrap_err().contains("of its own"));
 }
 
 /// `[taxonomies] assign` names taxonomies of other extensions that it reads,

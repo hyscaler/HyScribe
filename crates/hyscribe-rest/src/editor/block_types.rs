@@ -170,13 +170,9 @@ fn prepare(context: &Context, params: &Params, block: &Value, partials: bool) ->
         .iter()
         .filter(|(key, _)| included(&key.to_php_string()))
         .map(|(key, value)| {
-            // The variations the theme changes are its own.
             if key.to_php_string() == b"variations" {
-                let themed = context.site.theme().registered("block_variations");
-                let own = themed
-                    .iter()
-                    .find(|(block, _)| block.to_php_string() == name);
-                return (key.clone(), own.map_or(value, |(_, own)| own).clone());
+                let theme = context.site.theme();
+                return (key.clone(), theme.block_variations(name, value));
             }
             if matches!(key.to_php_string().as_slice(), b"attributes" | b"supports") {
                 let changed = context.site.theme().registered("block_types");
@@ -201,7 +197,8 @@ fn prepare(context: &Context, params: &Params, block: &Value, partials: bool) ->
             (key.clone(), list(own.chain(themed).chain(added).collect()))
         })
         .collect();
-    let reads = name == READS_THEME_DATA && included(b"variations");
+    let block_theme = context.site.theme().is_block_theme();
+    let reads = block_theme && name == READS_THEME_DATA && included(b"variations");
     let mut response = Response::new(Value::Array(data), 200);
     if links_wanted(&wanted) {
         let name = String::from_utf8_lossy(name);

@@ -80,6 +80,7 @@ fn block_css_with(block: &str, metadata: &str, theme_json: &str, variations: boo
         data: &data,
         blocks: &blocks,
         global: &Value::Null,
+        unlaid: false,
     };
     tree.block_nodes(variations)
         .iter()
@@ -216,6 +217,7 @@ fn matches_wp_theme_json() {
             data: &data,
             blocks: blocks(),
             global: resolved().settings(),
+            unlaid: false,
         })
     });
 }
@@ -225,6 +227,7 @@ fn plain_tree(data: &Value) -> Tree<'_> {
         data,
         blocks: blocks(),
         global: resolved().settings(),
+        unlaid: false,
     }
 }
 

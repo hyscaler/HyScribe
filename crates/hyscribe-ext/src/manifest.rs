@@ -30,7 +30,8 @@ pub const SDK: [&str; 10] = [
 ];
 
 /// The first SDK with host patterns in `[http] hosts`, `[http]
-/// redirect_hosts`, `[comments] client` and `display`, `comments.set-status`,
+/// redirect_hosts`, `[comments] client`, `delete` and `display`, `[users]
+/// served` and `own_email`, a wildcard of `[taxonomies] write`, `comments.set-status`,
 /// `uploads.sideload`, `uploads.put-file` and `uploads.delete-file` (ADR
 /// 0034). A manifest naming any of them under an earlier SDK is refused, so
 /// a HyScribe that predates them says which version the package needs
@@ -287,6 +288,7 @@ impl Manifest {
                 comment_client: comments.flag("client"),
                 comment_display: comments.flag("display"),
                 comment_status: comments.flag("status"),
+                comment_delete: comments.flag("delete"),
                 upload_handle: uploads.names("handle"),
                 upload_sideload: uploads.flag("sideload"),
                 upload_contents: uploads.flag("contents"),
@@ -303,6 +305,8 @@ impl Manifest {
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
                 user_queries: users.flag("queries"),
+                served_users: users.names("served"),
+                own_email: users.flag("own_email"),
                 capabilities_of_users: users.flag("capabilities"),
                 user_meta: users.names("meta"),
                 user_writes: users.names("write"),
@@ -560,6 +564,23 @@ impl Manifest {
         }
         if self.grants.comment_status && !since(&self.sdk, SDK_10) {
             return Err(format!("[comments] status needs SDK {SDK_10} or later"));
+        }
+        let mut taxonomies = self.grants.taxonomies.iter();
+        if taxonomies.any(|entry| crate::grants::taxonomy_wildcard(entry))
+            && !since(&self.sdk, SDK_10)
+        {
+            return Err(format!(
+                "a wildcard of [taxonomies] write needs SDK {SDK_10} or later"
+            ));
+        }
+        if self.grants.comment_delete && !since(&self.sdk, SDK_10) {
+            return Err(format!("[comments] delete needs SDK {SDK_10} or later"));
+        }
+        if !self.grants.served_users.is_empty() && !since(&self.sdk, SDK_10) {
+            return Err(format!("[users] served needs SDK {SDK_10} or later"));
+        }
+        if self.grants.own_email && !since(&self.sdk, SDK_10) {
+            return Err(format!("[users] own_email needs SDK {SDK_10} or later"));
         }
         if self.grants.user_queries && !since(&self.sdk, USER_QUERIES) {
             return Err(format!("[users] queries needs SDK {USER_QUERIES} or later"));

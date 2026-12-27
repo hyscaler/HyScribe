@@ -1,0 +1,52 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/theme.json",
+	"version": 3,
+	"settings": {
+		"appearanceTools": true,
+		"layout": {
+			"contentSize": "640px",
+			"wideSize": "1200px"
+		},
+		"color": {
+			"palette": [
+				{
+					"name": "Sea",
+					"slug": "sea",
+					"color": "#004455"
+				}
+			],
+			"duotone": [
+				{
+					"name": "Sea and sand",
+					"slug": "sea-sand",
+					"colors": [
+						"#004455",
+						"#eeddcc"
+					]
+				}
+			]
+		}
+	},
+	"styles": {
+		"color": {
+			"text": "#004455"
+		},
+		"elements": {
+			"link": {
+				"color": {
+					"text": "#0000ee"
+				}
+			}
+		},
+		"css": ".x{color:red}"
+	},
+	"customTemplates": [
+		{
+			"name": "landing",
+			"title": "Landing",
+			"postTypes": [
+				"page"
+			]
+		}
+	]
+}

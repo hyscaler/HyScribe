@@ -23,4 +23,11 @@ INSERT INTO wp_usermeta (umeta_id, user_id, meta_key, meta_value) VALUES
   (906, 906, 'wp_capabilities', 'a:1:{s:6:"editor";b:1;}'),
   (907, 901, 'session_tokens', 'a:1:{s:6:"secret";i:1;}'),
   (908, 901, '_application_passwords', 'a:1:{s:6:"secret";i:1;}'),
-  (909, 901, 'first_name', 'Annabel');
+  (909, 901, 'first_name', 'Annabel'),
+  (910, 901, 'ext_title', 'Gold'),
+  (911, 901, 'ext_title', 'Gold'),
+  (912, 902, 'ext_title', 'Golden'),
+  (913, 903, 'ext_title', '0'),
+  (914, 904, 'ext_title', ''),
+  (915, 902, 'ext_note_a', '7'),
+  (916, 906, 'ext_note_a', '7');

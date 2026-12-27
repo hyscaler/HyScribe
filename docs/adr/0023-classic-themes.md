@@ -237,3 +237,10 @@ For the Twenty Twenty-One port, with no change to the WIT:
 - Activating one runs `switch_theme()`, then approves its grants and clears its fault record. A block theme replacing a classic one keeps the classic theme's `$wp_registered_sidebars` in `wp_classic_sidebars`, as PHP does
 - The next request with the new theme active follows the switch up once the theme's `after_setup_theme` and `widgets_init` registered its menu locations and sidebars, as `check_theme_switched()` runs on `init`: `_wp_menus_changed()` with `wp_map_nav_menu_locations()` and `_wp_sidebars_changed()` with `wp_map_sidebars_widgets()`, ported for themes that register them. A built-in theme is followed up before the request, as it registers none
 - The oracle: `reference/writes/golden.sh admin-themes-*` with two classic themes of its own, `hyscribe-theme` registering the test theme package's sidebar and `hyscribe-theme-two` other menus and sidebars
+
+## Amendment: the block editor and the themes route under a package (2026-12-26, Proposed)
+
+- The REST API and hs-admin read the active package as they read a built-in theme: its headers from `public/style.css`, its features from the calls its setup made in the request, its page templates from the template files it lists, its style variations from `public/styles/` (at most 200 files of 1 MiB each, links not followed) and its global styles from its `theme.json` or its supports. It has no templates, parts, patterns or block styles
+- `wp/v2/themes` lists the packages of `hyscribe/themes/` in the order of their folders, a child whose parent is missing left out. An inactive package is read from its files alone: its component does not run
+- An administrator's first view of the editor stores the theme's `wp_global_styles` post, as PHP 7.2 does for a classic theme too
+- Hybrid classic themes, with block template files of their own, are outside this decision

@@ -5146,20 +5146,26 @@ pub(crate) async fn themed_site(
     };
     site.build_rewriter();
     let site = Arc::new(site);
+    let cookies = administrator_s(&site).await;
+    (site, cookies, db)
+}
+
+/// The cookies `site` gives its administrator at login.
+pub(crate) async fn administrator_s(site: &Arc<Site>) -> String {
     let login = axum::http::Request::builder()
         .method("POST")
         .uri("/hs-login")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from("log=admin&pwd=reference-only-password"))
         .unwrap();
-    let response = router(Arc::clone(&site)).oneshot(login).await.unwrap();
+    let response = router(Arc::clone(site)).oneshot(login).await.unwrap();
     let cookies: Vec<String> = response
         .headers()
         .get_all(header::SET_COOKIE)
         .iter()
         .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_string())
         .collect();
-    (site, cookies.join("; "), db)
+    cookies.join("; ")
 }
 
 /// A changeset's values for a theme's own settings are previewed where each

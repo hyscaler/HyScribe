@@ -121,7 +121,7 @@ fn style_variations_are_read() {
         .collect();
     assert_eq!(titles.len(), 23);
     assert_eq!(titles[0], b"Evening");
-    assert!(std::ptr::eq(theme.global_styles(), &theme.global));
+    assert!(std::ptr::eq(theme.global_styles(), &*theme.global));
     // Built once per theme: the same slice answers every call.
     assert!(std::ptr::eq(
         theme.style_variations(),
@@ -691,4 +691,159 @@ fn core_style_handles_follow_the_registry() {
     assert!(at("wp-block-paragraph") < at("wp-block-quote"));
     assert!(handles.iter().all(|handle| !handle.ends_with("-theme")));
     assert!(!handles.iter().any(|handle| handle == "wp-block-query"));
+}
+
+/// The theme of a package `kite`, a child of `string` when `child`, with
+/// `features` and `formats`.
+fn package(child: bool, features: &[(&str, &str)], formats: &[&'static str]) -> Theme {
+    let feature = |(name, value): &(&str, &str)| {
+        let value = json_decode(value.as_bytes()).unwrap();
+        (name.to_string(), value)
+    };
+    let own = |path: &str, json: &str| (path.to_string(), json.as_bytes().to_vec());
+    packaged(Package {
+        slug: "kite".into(),
+        template: if child { "string" } else { "kite" }.into(),
+        style: "Theme Name: Kite\nVersion: 3".into(),
+        global: Arc::new(classic_global_styles((None, None), None, &|_| {
+            Value::Bool(false)
+        })),
+        features: features.iter().map(feature).collect(),
+        formats: formats.to_vec(),
+        templates: vec![
+            (
+                "wide.php".into(),
+                "Wide".into(),
+                vec!["page".into(), "post".into()],
+            ),
+            ("bare.php".into(), "Bare".into(), vec!["page".into()]),
+        ],
+        variations: Box::new(move || {
+            let files = vec![
+                own("kite/styles/night.json", r#"{"title":"Night"}"#),
+                own(
+                    "kite/styles/blocks/card.json",
+                    r#"{"title":"Card","blockTypes":["core/group"]}"#,
+                ),
+                own("kite/styles/day.json", r#"{"title":"","version":3}"#),
+                own("kite/styles/broken.json", "{"),
+            ];
+            let parent = vec![
+                own("string/styles/day.json", r#"{"title":"Its parent's"}"#),
+                own("string/styles/dusk.json", r#"{"version":3}"#),
+            ];
+            (files, if child { parent } else { Vec::new() })
+        }),
+    })
+}
+
+#[test]
+fn a_package_is_a_classic_theme() {
+    let theme = package(false, &[("block-templates", "true")], &["aside"]);
+    assert_eq!((theme.slug(), theme.template_slug()), ("kite", "kite"));
+    assert_eq!(
+        (theme.name(), theme.header("Version")),
+        ("Kite".into(), "3".into())
+    );
+    assert!(!theme.is_block_theme());
+    assert!(!theme.has_theme_json());
+    assert!(theme.has_block_templates());
+    assert_eq!(theme.support("block-templates"), Some(&Value::Bool(true)));
+    assert_eq!(theme.support("align-wide"), None);
+    assert_eq!(theme.post_formats(), ["aside"]);
+    assert!(theme.template(&["index".to_string()]).is_none());
+    let types = theme.registered("rest");
+    let types = types[0].1.as_array().unwrap();
+    assert_eq!(types.len(), 26);
+    assert_eq!(
+        types[0].1.get_str("slug"),
+        Some(&Value::String(b"index".to_vec()))
+    );
+    assert!(format!("{theme:?}").contains("Packaged { templates: [(\"wide.php\""));
+    let block = twentytwentyfive();
+    assert!(block.is_block_theme() && block.has_block_templates() && block.has_theme_json());
+    assert_eq!(block.support("post-thumbnails"), None);
+    assert!(!package(true, &[], &[]).has_block_templates());
+}
+
+#[test]
+fn a_package_s_page_templates_are_its_files_by_title() {
+    let theme = package(false, &[], &[]);
+    let named = |post_type| theme.page_templates(post_type);
+    let (bare, wide) = (
+        ("bare.php".into(), "Bare".into()),
+        ("wide.php".into(), "Wide".into()),
+    );
+    assert_eq!(named("page"), [bare, wide.clone()]);
+    assert_eq!(named("post"), [wide]);
+    assert_eq!(named("attachment"), []);
+}
+
+#[test]
+fn a_package_s_variations_are_named_for_their_files() {
+    let titles = |theme: &Theme| -> Vec<Vec<u8>> {
+        let titles = theme.raw_variations().iter();
+        titles
+            .map(|one| one.get_str("title").unwrap().to_php_string())
+            .collect()
+    };
+    assert_eq!(titles(&package(false, &[], &[])), [&b"day"[..], b"Night"]);
+    let child = package(true, &[], &[]);
+    assert_eq!(titles(&child), [&b"day"[..], b"Night", b"dusk"]);
+    // The untitled one keeps its other fields, and one title.
+    let day = child.raw_variations()[0].as_array().unwrap();
+    assert_eq!(day.len(), 2);
+}
+
+#[test]
+fn thumbnails_are_for_the_post_types_a_package_names() {
+    let theme = |features: &[(&str, &str)]| package(false, features, &[]);
+    assert!(!theme(&[]).thumbnails_for("post"));
+    assert!(theme(&[("post-thumbnails", "true")]).thumbnails_for("post"));
+    let listed = theme(&[("post-thumbnails", r#"[["page"]]"#)]);
+    assert!(listed.thumbnails_for("page"));
+    assert!(!listed.thumbnails_for("post"));
+    assert!(twentytwentyfive().thumbnails_for("post"));
+}
+
+#[test]
+fn a_package_s_block_variations_are_core_s_for_a_classic_theme() {
+    let core = json_decode(
+        br#"[{"name":"area_header","scope":["block"],"title":"H"},{"name":"header"},{"name":"post_format"}]"#,
+    )
+    .unwrap();
+    let shown = |theme: &Theme, block: &[u8]| {
+        String::from_utf8(
+            hyscribe_phpser::json_encode(&theme.block_variations(block, &core)).unwrap(),
+        )
+        .unwrap()
+    };
+    let (plain, formats) = (package(false, &[], &[]), package(false, &[], &["aside"]));
+    assert_eq!(
+        shown(&plain, b"core/template-part"),
+        r#"[{"name":"area_header","scope":["inserter"],"title":"H"}]"#
+    );
+    assert_eq!(
+        shown(&plain, b"core/navigation-link"),
+        r#"[{"name":"area_header","scope":["block"],"title":"H"},{"name":"header"}]"#
+    );
+    assert_eq!(
+        formats.block_variations(b"core/navigation-link", &core),
+        core
+    );
+    assert_eq!(plain.block_variations(b"core/group", &core), core);
+    assert_eq!(
+        twentytwentyfive().block_variations(b"core/none", &core),
+        core
+    );
+}
+
+/// `wp-block-styles` gives core's blocks their `-theme` handles.
+#[test]
+fn a_package_s_blocks_have_their_theme_styles_when_supported() {
+    let handles = |theme: &Theme| theme.style_handles["core/quote"].clone();
+    let plain = handles(&package(false, &[], &[]));
+    let themed = handles(&package(false, &[("wp-block-styles", "true")], &[]));
+    assert_eq!(plain, ["wp-block-quote"]);
+    assert_eq!(themed, ["wp-block-quote", "wp-block-quote-theme"]);
 }

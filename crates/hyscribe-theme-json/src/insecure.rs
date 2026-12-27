@@ -255,6 +255,7 @@ pub(crate) fn remove_insecure_properties(
             data: &empty,
             blocks,
             global,
+            unlaid: false,
         },
         states: viewport::media_queries(php::get(&theme_json, &["settings", "viewport"]))
             .into_iter()
@@ -265,6 +266,7 @@ pub(crate) fn remove_insecure_properties(
         data: &theme_json,
         blocks,
         global,
+        unlaid: false,
     };
     let mut sanitized = php::array();
     for node in tree.style_nodes(true, true) {

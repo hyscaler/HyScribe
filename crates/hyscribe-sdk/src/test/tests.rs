@@ -604,10 +604,16 @@ fn comment_inserts_are_kept() {
     assert_eq!(comments::insert("{}"), Ok(1));
     assert_eq!(comments::new(r#"{"a":1}"#), Ok(Ok(2)));
     assert_eq!(comments::set_status(5, "spam"), Ok(true));
+    assert_eq!(comments::delete(5, true), Ok(true));
     host.state(|state| {
         assert_eq!(
             state.comments,
-            ["insert {}", r#"new {"a":1}"#, "status 5 spam"]
+            [
+                "insert {}",
+                r#"new {"a":1}"#,
+                "status 5 spam",
+                "delete 5 true"
+            ]
         );
         state.fails.insert("comments");
     });
@@ -1941,6 +1947,8 @@ fn a_plugin_reads_the_page_and_escapes() {
             "wp_strip_all_tags[Text(\"<b>a</b>\"), Bool(true)]",
             text("a"),
         ),
+        ("wptexturize[Text(\"a -- b\")]", text("a \u{2013} b")),
+        ("make_clickable[Text(\"a.test\")]", text("<a>a.test</a>")),
         ("strip_shortcodes[Text(\"[gallery]a\")]", text("a")),
         ("do_shortcode[Text(\"[ext]a[/ext]\")]", text("<b>a</b>")),
         ("get_the_excerpt[Int(5)]", text("Five")),
@@ -1982,6 +1990,9 @@ fn a_plugin_reads_the_page_and_escapes() {
     );
     let stripped = format::wp_strip_all_tags("<b>a</b>", true);
     assert_eq!(stripped, Ok("a".into()));
+    assert_eq!(format::wptexturize("a -- b"), Ok("a \u{2013} b".into()));
+    let linked = format::make_clickable("a.test");
+    assert_eq!(linked, Ok("<a>a.test</a>".into()));
     assert_eq!(format::strip_shortcodes("[gallery]a"), Ok("a".into()));
     let expanded = format::do_shortcode("[ext]a[/ext]");
     assert_eq!(expanded, Ok("<b>a</b>".into()));

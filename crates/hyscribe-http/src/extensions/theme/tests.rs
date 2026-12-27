@@ -4225,6 +4225,130 @@ async fn script_modules_are_registered_and_enqueued_per_page() {
     .unwrap();
 }
 
+/// `get_theme_support( $feature )` after `calls`, each the JSON arguments of
+/// an `add_theme_support( $feature, ...$args )`, as JSON.
+fn supported(feature: &str, calls: &[&str]) -> Option<String> {
+    let theme = Theme::default();
+    for call in calls {
+        let args = hyscribe_phpser::json_decode(call.as_bytes()).unwrap();
+        let args = args.as_array().unwrap().iter().map(|(_, arg)| arg.clone());
+        let call = ThemeCall::AddSupport(feature.into(), args.collect());
+        theme.answer(&call).unwrap();
+    }
+    let value = theme.feature(feature)?;
+    let json = hyscribe_phpser::json_encode_unescaped(&value).unwrap();
+    Some(String::from_utf8(json).unwrap())
+}
+
+/// Each feature's calls merged as `add_theme_support()` merges them.
+#[test]
+fn a_feature_s_calls_merge_as_core_merges_them() {
+    let is = |feature, calls: &[&str], expected: &str| {
+        let answer = supported(feature, calls);
+        assert_eq!(answer.as_deref(), Some(expected), "{feature} {calls:?}");
+    };
+    is("post-thumbnails", &["[]"], "true");
+    is(
+        "post-thumbnails",
+        &[r#"[["post","page"]]"#, r#"[["page","own"]]"#],
+        r#"[["post","page","own"]]"#,
+    );
+    is("post-thumbnails", &[r#"[["post"]]"#, "[]"], "true");
+    is(
+        "post-formats",
+        &[r#"[["aside"]]"#, r#"[["standard","link","none"]]"#, "[]"],
+        r#"[["link"]]"#,
+    );
+    assert_eq!(supported("post-formats", &["[]"]), None);
+    is(
+        "html5",
+        &[r#"[["script"]]"#, r#"[["style"]]"#],
+        r#"[["script","style"]]"#,
+    );
+    is(
+        "html5",
+        &["[]", r#"["script"]"#, r#"[["style"]]"#],
+        r#"[["comment-list","comment-form","search-form","style"]]"#,
+    );
+    is(
+        "html5",
+        &["[[]]"],
+        r#"[["comment-list","comment-form","search-form"]]"#,
+    );
+    assert_eq!(supported("html5", &[r#"["script"]"#]), None);
+    let logo = |width: &str, height: &str, flex: [bool; 2], text: &str, unlink: bool| {
+        format!(
+            r#"[{{"width":{width},"height":{height},"flex-width":{},"flex-height":{},"header-text":{text},"unlink-homepage-logo":{unlink}}}]"#,
+            flex[0], flex[1]
+        )
+    };
+    is(
+        "custom-logo",
+        &["[]"],
+        &logo("null", "null", [true; 2], r#""""#, false),
+    );
+    is(
+        "custom-logo",
+        &[
+            r#"[{"width":9,"height":8}]"#,
+            r#"[{"height":5,"flex-width":true,"header-text":["a"],"unlink-homepage-logo":true,"x":1}]"#,
+        ],
+        &logo("null", "5", [true, false], r#"["a"]"#, true),
+    );
+    is(
+        "custom-logo",
+        &[r#"[{"width":5}]"#],
+        &logo("5", "null", [false; 2], r#""""#, false),
+    );
+    is("custom-spacing", &["[]"], "true");
+    // The first value of a background's argument wins, in the defaults' place.
+    let background = supported(
+        "custom-background",
+        &[
+            r#"[{"default-color":"fff","own":1}]"#,
+            r#"[{"default-color":"000","default-size":"cover"}]"#,
+        ],
+    );
+    let expected = r#"[{"default-image":"","default-preset":"default","default-position-x":"left","default-position-y":"top","default-size":"cover","default-repeat":"repeat","default-attachment":"scroll","default-color":"fff","wp-head-callback":"_custom_background_cb","admin-head-callback":"","admin-preview-callback":"","own":1}]"#;
+    assert_eq!(background.as_deref(), Some(expected));
+    let header = supported("custom-header", &[r#"[{"height":3}]"#]).unwrap();
+    assert!(
+        header.starts_with(r#"[{"default-image":"","random-default":false,"width":0,"height":3,"#)
+    );
+}
+
+/// `$_wp_theme_features`: core's own unless taken off, what the theme adds
+/// once each, and `block-templates` for a `theme.json`.
+#[test]
+fn the_features_are_core_s_and_the_theme_s() {
+    let names = |theme: &Theme, json: bool| -> Vec<String> {
+        let features = theme.features(json).into_iter();
+        features.map(|(name, _)| name).collect()
+    };
+    let theme = Theme::default();
+    let core = names(&theme, false);
+    assert_eq!(core, CORE_SUPPORTS);
+    let calls = [
+        ThemeCall::AddSupport("align-wide".into(), Vec::new()),
+        html5(&["script"]),
+        ThemeCall::AddSupport("post-formats".into(), Vec::new()),
+        ThemeCall::RemoveSupport(CORE_SUPPORTS[0].into()),
+        ThemeCall::AddSupport(CORE_SUPPORTS[1].into(), Vec::new()),
+    ];
+    for call in &calls {
+        theme.answer(call).unwrap();
+    }
+    let mut expected: Vec<&str> = CORE_SUPPORTS[1..].to_vec();
+    expected.extend(["align-wide", "html5"]);
+    assert_eq!(names(&theme, false), expected);
+    expected.push("block-templates");
+    assert_eq!(names(&theme, true), expected);
+    theme
+        .answer(&ThemeCall::AddSupport("block-templates".into(), Vec::new()))
+        .unwrap();
+    assert_eq!(names(&theme, true), expected);
+}
+
 /// A theme's custom header support as `get_theme_support()` gives it once
 /// core's just in time pass has run: the first value of an argument wins,
 /// the defaults fill the rest, a default image turns off the random header
@@ -7515,6 +7639,17 @@ async fn a_template_s_loop_and_comments_are_bounded() {
             panic!("no list");
         };
         assert!(String::from_utf8(list).unwrap().contains("comment-1"));
+        // The links come back whether PHP would print or return them.
+        let pages = |given: &[(&str, Value)]| {
+            let numbers = [("total", Value::Int(4)), ("current", Value::Int(2))];
+            let args = [&numbers[..], given].concat();
+            get("paginate_comments_links", vec![array(&args)])
+        };
+        let printed = pages(&[]).unwrap();
+        assert!(lossy(printed.as_bytes().unwrap()).contains("page-numbers"));
+        assert_eq!(pages(&[("echo", Value::Bool(false))]), Ok(printed));
+        let number = vec![Value::Int(1)];
+        assert_eq!(get("paginate_comments_links", number), unserved());
         let none = |_: &str| false;
         let form = ContextCall::Get("comment_form".into(), Vec::new());
         assert_eq!(theme.context(&form, &none), unserved());
@@ -9510,4 +9645,37 @@ fn a_canvas_leaves_out_what_the_screen_dequeued() {
     assert_eq!(enqueued(&theme), Some(true));
     theme.close_canvas(page);
     assert_eq!(enqueued(&theme), Some(false));
+}
+
+/// The template filters of a classic theme's front page are handed the
+/// files the theme has.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_frontpage_filters_see_what_the_classic_theme_has() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet')";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let mut site = Arc::try_unwrap(site).ok().unwrap();
+    site.running = crate::extensions::request(&site, false);
+    let site = Arc::new(site);
+    let (request, candidates, title) = page_of(&site, "/").await.unwrap();
+    let (page, fired) = tokio::task::spawn_blocking(move || {
+        hyscribe_testkit::hooks::recorded(&[], || {
+            crate::render_page(&site, (&candidates, &request, &title), None)
+        })
+    })
+    .await
+    .unwrap();
+    assert!(page.unwrap().contains(">front"));
+    let given = |hook: &str| {
+        let mut given = fired.iter().filter(|(fired, _, _)| fired == hook);
+        given.next().map(|(_, value, _)| value.clone())
+    };
+    assert_eq!(given("frontpage_template"), Some(text("front-page.php")));
+    let hierarchy = Value::Array(vec![(Key::Int(0), text("front-page.php"))]);
+    assert_eq!(given("frontpage_template_hierarchy"), Some(hierarchy));
+    // The front page's was found, so no later type is asked for.
+    assert_eq!(given("page_template_hierarchy"), None);
 }

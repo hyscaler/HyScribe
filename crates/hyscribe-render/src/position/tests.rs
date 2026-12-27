@@ -9,7 +9,7 @@ use crate::registry::block_type;
 use crate::theme::twentytwentyfive_with;
 
 /// The theme with sticky positions allowed, as the oracle runs it.
-fn sticky() -> hyscribe_theme_json::GlobalStyles {
+fn sticky() -> std::sync::Arc<hyscribe_theme_json::GlobalStyles> {
     let user = br#"{"version":3,"isGlobalStylesUserThemeJSON":true,"settings":{"position":{"sticky":true,"fixed":false}}}"#;
     twentytwentyfive_with(user, &[]).global
 }

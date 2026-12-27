@@ -13,6 +13,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - The footnotes copied to a revision, an autosave or a restored post are filtered as WordPress filters them when the user may not post unfiltered HTML. They were copied as stored
 - Recorded from PHP: five write actions
+## 2026-12-27: An empty feed in an address that matches nothing
+
+- Fixed: an address that matches nothing answered with an ordinary page when its query named an empty `feed`. It answers the 404 page, as PHP does
 
 ## 2026-12-27: Texts longer than a user's columns, and a post's attachment links
 
@@ -54,6 +57,16 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `wp_after_insert_post` fires twice where the REST API saves a template or a template part, as in PHP
 - Fixed: an image whose sizes cannot be made keeps the metadata PHP saves before it makes them. The upload answers as before
 
+## 2026-12-26: The block editor under an installed classic theme
+
+- Fixed: with a theme package active, Add Post, Add Page and the block editor's edit screens answered 501, because the themes route they preload knew the built-in themes only. They open, save, autosave and preview now
+- `wp/v2/themes` lists the installed theme packages beside the built-in themes and answers each on its own, active or not: the headers of its `style.css`, its screenshot, its template and, for the active one, the features its setup registers, core's template types and part areas and its global styles post. An unknown theme is 404, as in PHP
+- The editor's settings, styles, page templates, post formats, featured image, block variations and global styles are the active theme's. Before, several routes answered with the default block theme's under a theme package
+- `wp/v2/menu-locations` answers the locations the theme registers, each with its menu; it was always empty
+- `disable-layout-styles` and `wp-block-styles` of a theme reach the editor and the admin's stylesheets
+- A post saved under a classic theme takes the page templates the theme's files name
+- PHP 7.2's answers are recorded with three small classic themes of our own (without a `theme.json`, with one, and a child of it) and with Twenty Twenty-One (`reference/package-themes/golden.sh`)
+- Not served: the Site Editor under a classic theme, and the patterns, pattern categories and block styles such a theme registers in PHP, which a theme package has no call for
 ## 2026-12-26: What a request may hand to an extension
 
 - The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file to 4 MiB (docs/EXTENSIONS.md)
@@ -88,6 +101,15 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A classic theme may call `post_password_required`, `get_the_password_form`, `has_block`, `wp_get_attachment_caption`, `wp_get_post_parent_id`, `wp_get_attachment_metadata`, `get_query_var( 'order' )`, `get_the_archive_title`, `get_the_archive_description`, `wptexturize`, `make_clickable`, `wp_kses`, `wp_is_json_request` and `$is_IE`. A page asked for as JSON or by Internet Explorer is never a shared copy. `add_editor_style()` takes a file named from `./`
 - A plugin's page template runs the main query's loop and prints its paging, a password form, a post's comments and the comment form, and the theme's sidebar (SDK 0.10). Comments need the new permission `[comments] display`
 - The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
+## 2026-12-26: What a shop's staff, notes, lists and attributes need of the host
+
+- An extension trashes and deletes comments of its own types, for a signed in user who may edit them, under the new permission `[comments] delete` ([ADR 0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md), Proposed)
+- A shop's staff see the customers they serve without the right to list the site's users: `[users] served` names a role and a capability of the extension's own, and no administrator, editor or member of staff is ever shown ([ADR 0022](docs/adr/0022-extension-host.md), amendment, Proposed). User lists compare the meta an extension is granted
+- `[users] own_email` gives an extension the address of the person signed in, and `get_user_by( 'id', 0 )` answers false
+- Inside an extension's open transaction WordPress's own functions see what it wrote ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, Proposed)
+- The filters an extension prints over the list of its own post type change the list ([ADR 0033](docs/adr/0033-main-query-hooks.md), amendment, Proposed). Before, a list asked with an argument of a plugin's own answered 501
+- `[taxonomies] write` takes a prefix such as `pa_*` for the taxonomies a shop makes for its attributes, never one that reaches a taxonomy of WordPress's
+- `format::wptexturize` and `format::make_clickable` are functions of the SDK
 
 ## 2026-12-26: Comment lists by their arguments, and queries by a custom field, a slug or an author
 

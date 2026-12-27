@@ -22,6 +22,66 @@ fn served_with(name: &str, value: &Value, vars: &BTreeMap<String, Value>) -> Res
     super::served(name, value, vars, b"10")
 }
 
+/// The vars and the conditional tags of a list screen's query, by what the
+/// list is asked for.
+#[test]
+fn a_list_screen_tells_its_query_as_the_main_one() {
+    let told = |archive: bool, page: u64, query: PostQuery| {
+        let args = ListArgs {
+            status: "draft".into(),
+            ..ListArgs::default()
+        };
+        let page = ScreenQuery {
+            query,
+            page,
+            per_page: 20,
+            order: ("title".into(), "asc".into()),
+        };
+        screen_vars("ext-coupon", archive, &args, &page)
+    };
+    let vars = |per_page: i64| {
+        [
+            ("post_type", text("ext-coupon")),
+            ("post_status", text("draft")),
+            ("orderby", text("title")),
+            ("order", text("asc")),
+            ("posts_per_page", Value::Int(per_page)),
+        ]
+        .map(|(name, value)| (name.to_owned(), value))
+        .to_vec()
+    };
+    let plain = told(false, 1, PostQuery::default());
+    assert_eq!(
+        plain,
+        (vars(20), BTreeSet::from(["is_main_query".to_owned()]))
+    );
+    let tree = PostQuery {
+        limit: u32::MAX,
+        ..PostQuery::default()
+    };
+    let archive = ["is_main_query", "is_post_type_archive", "is_archive"];
+    let archive = BTreeSet::from(archive.map(str::to_owned));
+    assert_eq!(told(true, 1, tree), (vars(-1), archive));
+    let filtered = PostQuery {
+        search: vec![Default::default()],
+        terms: vec![TermFilter {
+            taxonomy: "ext_kind".into(),
+            terms: vec![1],
+            exclude: false,
+        }],
+        ..PostQuery::default()
+    };
+    let flags = [
+        "is_main_query",
+        "is_search",
+        "is_paged",
+        "is_tax",
+        "is_archive",
+    ];
+    let flags = BTreeSet::from(flags.map(str::to_owned));
+    assert_eq!(told(false, 2, filtered), (vars(20), flags));
+}
+
 #[test]
 fn a_page_size_is_read_against_the_stored_option() {
     let size = |value: Value, stored: &[u8]| {

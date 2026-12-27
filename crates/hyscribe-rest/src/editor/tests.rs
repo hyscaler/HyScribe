@@ -31,21 +31,22 @@ fn as_who(case: &RestCase, who: &str) -> RestCase {
     }
 }
 
-/// The themes list, which PHP's answer to depends on the themes its site
-/// has: recorded as no identity that may read it, answered here from the
-/// embedded themes (`themes-<stylesheet>.tsv` holds PHP's).
-fn lists_themes(case: &RestCase) -> bool {
+/// The themes list and an inactive theme, PHP's answers to which depend on
+/// the themes its site has: recorded as no identity that may read them,
+/// answered here from the embedded themes (`themes-<stylesheet>.tsv` holds
+/// PHP's).
+fn reads_themes(case: &RestCase) -> bool {
     let route = "/?rest_route=/wp/v2/themes";
     let rest = case.target.strip_prefix(route);
-    rest.is_some_and(|rest| !rest.starts_with('/'))
+    rest.is_some_and(|rest| !rest.starts_with('/') || rest == "/twentytwentyfour")
 }
 
-/// `case`, skipped as `who`: the themes list is served, but for the one that
+/// `case`, skipped as `who`: the themes are served, but for the list that
 /// has the active theme's links, whose global styles post this site lacks, so
 /// that reading it writes (`theme-writes.list` has it); the rest is refused.
 fn skipped_as(case: &RestCase, who: &str) {
     let case = as_who(case, who);
-    if lists_themes(&case) && who == "administrator" {
+    if reads_themes(&case) && who == "administrator" {
         let writes = case.target.ends_with("/wp/v2/themes");
         let status = serve_case(&case).status;
         assert_eq!(status, if writes { 501 } else { 200 }, "{}", case.target);
@@ -65,8 +66,7 @@ fn not_ported(case: &RestCase) {
 }
 
 /// Every recorded answer is PHP's; a request PHP answers by writing, or
-/// was not sent as an identity because it would, is answered 501, as is
-/// an inactive theme's own route, which HyScribe does not serve.
+/// was not sent as an identity because it would, is answered 501.
 #[test]
 fn answers_match_php() {
     let cases = rest_cases(include_str!("../../tests/golden/editor.tsv"));
@@ -80,10 +80,6 @@ fn answers_match_php() {
         }
         if let Some((_, skipped)) = case.flags.split_once("skip=") {
             skipped.split('+').for_each(|who| skipped_as(case, who));
-        }
-        if case.who == "administrator" && case.target == "/?rest_route=/wp/v2/themes/nope" {
-            not_ported(case);
-            continue;
         }
         let served = serve_case(case);
         let what = format!(
@@ -256,8 +252,7 @@ const UNDESCRIBED: [&str; 2] = [
 ];
 
 /// Every ported route's description, the active theme and the site
-/// editor's preloads are PHP's, the larger bodies by hash; an inactive theme's
-/// own route is not ported.
+/// editor's preloads are PHP's, the larger bodies by hash.
 #[test]
 fn preloads_match_php() {
     let cases = rest_cases(include_str!("../../tests/golden/preloads.tsv"));
@@ -267,7 +262,7 @@ fn preloads_match_php() {
         if let Some((_, skipped)) = case.flags.split_once("skip=") {
             for who in skipped.split('+') {
                 let served = serve_over(preloads(), &as_who(case, who));
-                let status = if lists_themes(case) && who == "administrator" {
+                let status = if reads_themes(case) && who == "administrator" {
                     200
                 } else {
                     501

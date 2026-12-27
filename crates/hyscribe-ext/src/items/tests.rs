@@ -250,6 +250,8 @@ fn marked() -> Grants {
         profiles: true,
         logins: true,
         user_queries: true,
+        served_users: one(),
+        own_email: true,
         capabilities_of_users: true,
         user_meta: one(),
         user_writes: one(),
@@ -286,6 +288,7 @@ fn marked() -> Grants {
         comment_client: true,
         comment_display: true,
         comment_status: true,
+        comment_delete: true,
         upload_sideload: true,
         upload_contents: true,
         upload_write: one(),
@@ -338,6 +341,7 @@ fn each_field_is_reached_by_one_entry_of_the_tables() {
 fn everything_approved_gives_exactly_the_manifest() {
     let mut manifest = full(false);
     manifest.grants = marked();
+    manifest.grants.served_users = set(&["x:x"]);
     let own = &mut manifest.grants.database.own;
     own.insert(API_KEYS.to_owned());
     manifest.grants.plugin_file = Some("demo/demo.php".into());
@@ -345,6 +349,7 @@ fn everything_approved_gives_exactly_the_manifest() {
     for (key, _) in LISTS {
         items.insert(format!("{key}:x"));
     }
+    items.insert("users.served:x:x".into());
     items.extend(FLAGS.iter().map(|(key, _)| (*key).to_owned()));
     items.insert(HOOKS.to_owned());
     items.insert(format!("database.own:{API_KEYS}"));
@@ -671,8 +676,19 @@ fn every_item_is_described() {
         said("database.personal").1,
         format!("{}, users' email addresses", crate::tables::PERSONAL)
     );
+    let served = |manifest: &Manifest| described(manifest, "users.served:shopper:shop_run");
+    let shown = "shows whoever holds shop_run the users whose only role is shopper, with their";
+    let without = "and the user meta it reads, without the right to list users";
+    assert_eq!(
+        served(&manifest).unwrap().1,
+        format!("{shown} profiles, email addresses {without}")
+    );
     let mut alone = manifest.clone();
     alone.grants.database.personal = false;
+    assert_eq!(
+        served(&alone).unwrap().1,
+        format!("{shown} profiles {without}")
+    );
     assert_eq!(
         described(&alone, "users.queries").unwrap().1,
         format!("{lists} {while_acting}")
@@ -789,6 +805,10 @@ fn every_item_is_described() {
             crate::grants::COMMENT_STATUS.into()
         )
     );
+    assert_eq!(
+        said("comments.delete"),
+        ("Comments it deletes", crate::grants::COMMENT_DELETE.into())
+    );
     let words = crate::grants::public_words("js");
     assert!(words.contains("authority of the site"), "{words}");
     for (kind, ends) in [
@@ -879,7 +899,10 @@ fn the_cautious_items() {
         "capabilities.other_posts:product",
         "capabilities.change_posts:product",
         "taxonomies.assign:product_cat",
+        "comments.delete",
         "users.logins",
+        "users.served:ext_customer:ext_cap",
+        "users.own_email",
         "users.queries",
         "users.write:nickname",
         "users.login_write",
@@ -1043,4 +1066,12 @@ fn an_other_post_type_is_described() {
     let (heading, words) = described(&full(false), "taxonomies.assign:product_cat").unwrap();
     assert_eq!(heading, "Taxonomies of others whose terms it assigns");
     assert!(words.starts_with("product_cat: gives its terms to the posts it writes"));
+    let (heading, words) = described(&full(false), "taxonomies.write:pa_*").unwrap();
+    assert_eq!(heading, "Taxonomies it registers");
+    assert_eq!(
+        words,
+        "pa_*: every taxonomy whose name starts so, made as the site needs them"
+    );
+    let (_, words) = described(&full(false), "taxonomies.write:brand").unwrap();
+    assert_eq!(words, "brand");
 }

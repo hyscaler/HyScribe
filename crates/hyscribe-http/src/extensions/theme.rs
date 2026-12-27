@@ -293,6 +293,21 @@ impl State {
         }
     }
 
+    /// Sets in `args` what the theme's calls give `feature`: the first
+    /// value a theme gave an argument wins.
+    fn merged_support(&self, feature: &str, args: &mut Vec<(Key, Value)>) {
+        let added = self.support_args.iter();
+        let added = added.filter(|(known, _)| known == feature);
+        for (_, given) in added.rev() {
+            for (name, value) in given.first().and_then(Value::as_array).unwrap_or_default() {
+                match args.iter_mut().find(|(known, _)| known == name) {
+                    Some((_, kept)) => *kept = value.clone(),
+                    None => args.push((name.clone(), value.clone())),
+                }
+            }
+        }
+    }
+
     /// `get_theme_support( 'custom-header' )`'s first array, once core's
     /// `_custom_header_background_just_in_time()` has added the defaults:
     /// the first value a theme gave an argument wins. None for a theme
@@ -302,18 +317,6 @@ impl State {
             return None;
         }
         let key = |name: &str| Key::from_php_string(name.as_bytes().to_vec());
-        let mut args: Vec<(Key, Value)> = Vec::new();
-        let added = self
-            .support_args
-            .iter()
-            .filter(|(feature, _)| feature == "custom-header");
-        for (_, given) in added {
-            for (name, value) in given.first().and_then(Value::as_array).unwrap_or_default() {
-                if *name != key("__jit") && !args.iter().any(|(known, _)| known == name) {
-                    args.push((name.clone(), value.clone()));
-                }
-            }
-        }
         let text = |text: &str| Value::String(text.as_bytes().to_vec());
         let defaults = [
             ("default-image", text("")),
@@ -331,11 +334,11 @@ impl State {
             ("video", Value::Bool(false)),
             ("video-active-callback", text("is_front_page")),
         ];
-        for (name, value) in defaults {
-            if !args.iter().any(|(known, _)| *known == key(name)) {
-                args.push((key(name), value));
-            }
-        }
+        let defaults = defaults.into_iter();
+        let mut args: Vec<(Key, Value)> =
+            defaults.map(|(name, value)| (key(name), value)).collect();
+        self.merged_support("custom-header", &mut args);
+        args.retain(|(name, _)| *name != key("__jit"));
         let set = |args: &mut [(Key, Value)], name: &str, value: Value| {
             let known = args.iter_mut().filter(|(known, _)| *known == key(name));
             known.for_each(|(_, held)| *held = value.clone());
@@ -367,6 +370,20 @@ impl State {
         given.next().cloned().unwrap_or(Value::String(Vec::new()))
     }
 
+    /// `get_theme_support( 'custom-background' )`'s first array, once core's
+    /// `_custom_header_background_just_in_time()` has added the defaults:
+    /// the first value a theme gave an argument wins.
+    fn background_support(&self) -> Vec<(Key, Value)> {
+        let defaults = BACKGROUND_DEFAULTS.iter();
+        let defaults = defaults.map(|(name, value)| {
+            let value = Value::String(value.as_bytes().to_vec());
+            (Key::String(name.as_bytes().to_vec()), value)
+        });
+        let mut args: Vec<(Key, Value)> = defaults.collect();
+        self.merged_support("custom-background", &mut args);
+        args
+    }
+
     /// Whether core's own support of `feature` stands: not taken off
     /// since core added it.
     fn core_support(&self, feature: &str) -> bool {
@@ -377,6 +394,21 @@ impl State {
 fn lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
+
+/// The defaults `add_theme_support()` gives a custom background.
+const BACKGROUND_DEFAULTS: [(&str, &str); 11] = [
+    ("default-image", ""),
+    ("default-preset", "default"),
+    ("default-position-x", "left"),
+    ("default-position-y", "top"),
+    ("default-size", "auto"),
+    ("default-repeat", "repeat"),
+    ("default-attachment", "scroll"),
+    ("default-color", ""),
+    ("wp-head-callback", "_custom_background_cb"),
+    ("admin-head-callback", ""),
+    ("admin-preview-callback", ""),
+];
 
 /// The most default headers a theme registers.
 const MOST_DEFAULT_HEADERS: usize = 100;
@@ -1089,6 +1121,128 @@ impl Theme {
                 )
             }
             _ => Value::Bool(true),
+        }
+    }
+
+    /// `$_wp_theme_features` once the site is loaded: each feature the theme
+    /// and core support, with what `get_theme_support()` answers for it.
+    /// `theme_json` is whether the theme has one, for which core adds
+    /// `block-templates`.
+    pub(crate) fn features(&self, theme_json: bool) -> Vec<(String, Value)> {
+        let own = {
+            let state = lock(&self.0);
+            let core = CORE_SUPPORTS.into_iter();
+            let core = core.filter(|feature| state.core_support(feature));
+            let mut own: Vec<String> = core.map(String::from).collect();
+            // `feature/value` names what the arguments of a feature list.
+            let added = state.supports.iter().filter(|name| !name.contains('/'));
+            for name in added {
+                if !own.contains(name) {
+                    own.push(name.clone());
+                }
+            }
+            if theme_json && !own.iter().any(|name| name == "block-templates") {
+                own.push("block-templates".into());
+            }
+            own
+        };
+        let answered = own.into_iter().filter_map(|name| {
+            let value = self.feature(&name)?;
+            Some((name, value))
+        });
+        answered.collect()
+    }
+
+    /// `get_theme_support( $feature )` of a supported `feature`, its calls
+    /// merged and core's defaults added as `add_theme_support()` does; none
+    /// where it refuses the arguments.
+    fn feature(&self, feature: &str) -> Option<Value> {
+        let given = {
+            let state = lock(&self.0);
+            let of = |(known, args): &(String, Vec<Value>)| {
+                (known == feature).then(|| args.first().cloned())
+            };
+            state.support_args.iter().filter_map(of).collect::<Vec<_>>()
+        };
+        let listed = |value: &Option<Value>| {
+            let items = value.as_ref().and_then(Value::as_array);
+            items.map(|items| {
+                items
+                    .iter()
+                    .map(|(_, item)| item.clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let first = |entries: Vec<(Key, Value)>| {
+            Some(Value::Array(vec![(Key::Int(0), Value::Array(entries))]))
+        };
+        let list = |items: Vec<Value>| first((0..).map(Key::Int).zip(items).collect());
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        match feature {
+            "post-thumbnails" if given.iter().all(Option::is_some) && !given.is_empty() => {
+                let mut types: Vec<Value> = Vec::new();
+                for item in given.iter().filter_map(listed).flatten() {
+                    if !types.contains(&item) {
+                        types.push(item);
+                    }
+                }
+                list(types)
+            }
+            "post-thumbnails" => Some(Value::Bool(true)),
+            "post-formats" => {
+                let declared = given.iter().rev().find_map(listed)?.into_iter();
+                let known = |format: &Value| {
+                    let format = lossy(&format.to_php_string());
+                    format != "standard" && POST_FORMATS.contains(&format.as_str())
+                };
+                list(declared.filter(known).collect())
+            }
+            "html5" => {
+                let mut types = Vec::new();
+                for call in &given {
+                    match call {
+                        Some(value) if !value.is_empty() && value.as_array().is_none() => {}
+                        Some(value) if !value.is_empty() => {
+                            types.extend(listed(call).unwrap_or_default());
+                        }
+                        _ => {
+                            types.extend(["comment-list", "comment-form", "search-form"].map(text))
+                        }
+                    }
+                }
+                (!types.is_empty()).then(|| list(types))?
+            }
+            "custom-logo" => {
+                let args = given.last().cloned().flatten();
+                let args = args.unwrap_or_else(|| Value::Array(Vec::new()));
+                let own = |name: &str| args.get_str(name).cloned();
+                let sized = [own("width"), own("height")];
+                let flexible = sized
+                    .iter()
+                    .all(|size| size.as_ref().is_none_or(|size| *size == Value::Null));
+                let [width, height] = sized.map(Option::unwrap_or_default);
+                let flex = |name: &str| {
+                    let given = own(name).filter(|_| !flexible);
+                    given.unwrap_or(Value::Bool(flexible))
+                };
+                let unlink = own("unlink-homepage-logo").unwrap_or(Value::Bool(false));
+                let named = |(name, value): (&str, Value)| (Key::String(name.into()), value);
+                let args = [
+                    ("width", width),
+                    ("height", height),
+                    ("flex-width", flex("flex-width")),
+                    ("flex-height", flex("flex-height")),
+                    (
+                        "header-text",
+                        own("header-text").unwrap_or_else(|| text("")),
+                    ),
+                    ("unlink-homepage-logo", unlink),
+                ];
+                first(args.map(named).to_vec())
+            }
+            "custom-header" => first(lock(&self.0).header_support()?),
+            "custom-background" => first(lock(&self.0).background_support()),
+            _ => Some(self.theme_support(feature)),
         }
     }
 
@@ -2179,6 +2333,12 @@ impl Theme {
         if let Some(looped) = looped {
             return looped;
         }
+        if let ContextCall::Conditional(name, args) | ContextCall::Get(name, args) = call
+            && args.is_empty()
+            && LOOP.contains(&name.as_str())
+        {
+            return self.run_loop(name);
+        }
         match call {
             ContextCall::StripShortcodes(content, tags) => {
                 let own = tags.iter().map(String::as_bytes);
@@ -2235,11 +2395,6 @@ impl Theme {
                 if POST_TAGS.contains(&name.as_str()) =>
             {
                 self.post_tag(call, (name, args), readable)
-            }
-            ContextCall::Conditional(name, args) | ContextCall::Get(name, args)
-                if args.is_empty() && LOOP.contains(&name.as_str()) =>
-            {
-                self.run_loop(name)
             }
             ContextCall::Get(name, args) if VALUES.contains(&name.as_str()) => {
                 self.answer(&ThemeCall::Get(name.clone(), args.clone()))

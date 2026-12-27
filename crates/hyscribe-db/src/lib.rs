@@ -420,6 +420,12 @@ fn post(row: &Record) -> Result<Post, DbError> {
     c.finish(post)
 }
 
+/// `records` without those holding a secret when `unsecret`.
+fn shown(mut records: Vec<Record>, unsecret: bool) -> Arc<[Record]> {
+    records.retain(|record| !(unsecret && cache::secret_row(record)));
+    Arc::from(records)
+}
+
 /// A read only connection pool for one site.
 #[derive(Clone, Debug)]
 pub struct Db {
@@ -477,7 +483,7 @@ impl Db {
     /// `unsecret`, from the object cache when it holds them.
     async fn read(&self, mut sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
         self.site.expand(&mut sql);
-        if self.kept.is_some() {
+        if self.kept.is_some() || inside::reading(&sql).is_some() {
             return self.fetch(sql, unsecret).await;
         }
         let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
@@ -498,10 +504,13 @@ impl Db {
     /// The rows `sql` selects, from the database, without those holding a
     /// secret when `unsecret`.
     async fn fetch(&self, sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
+        if let Some(inside) = inside::reading(&sql) {
+            let rows = inside.rows(sql, &self.prefix).await;
+            return rows.map(|rows| shown(rows, unsecret));
+        }
         let rows = sql.query(&self.prefix).fetch_all(&self.pool).await;
-        let mut records = rows.map(|rows| Record::all(&rows)).map_err(db_error)?;
-        records.retain(|record| !(unsecret && cache::secret_row(record)));
-        Ok(Arc::from(records))
+        let rows = rows.map(|rows| Record::all(&rows)).map_err(db_error)?;
+        Ok(shown(rows, unsecret))
     }
 
     /// The first row `sql` selects, if any.
@@ -590,7 +599,7 @@ impl Db {
 
     /// One post by ID, whatever its type and status.
     pub async fn post(&self, id: u64) -> Result<Option<Post>, DbError> {
-        match &self.kept {
+        match self.kept_of(cache::Table::Posts) {
             Some(kept) => kept.post(self, id).await,
             None => self.post_by_id(id).await,
         }
@@ -810,7 +819,7 @@ impl Db {
 
     /// One option by name, autoloaded or not.
     pub async fn option(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
-        match &self.kept {
+        match self.kept_of(cache::Table::Options) {
             Some(kept) => kept.option(self, name).await,
             None => self.option_by_name(name).await,
         }
@@ -834,7 +843,7 @@ impl Db {
         option: &str,
         timeout: &str,
     ) -> Result<write::OptionPair, DbError> {
-        match &self.kept {
+        match self.kept_of(cache::Table::Options) {
             Some(kept) => kept.pair(self, option, timeout).await,
             None => self.read_pair(option, timeout).await,
         }
@@ -2667,20 +2676,24 @@ fn scalar(value: &Scalar) -> Bind {
     }
 }
 
-/// A meta query's clause: a meta row of the post, as the rows its joins
-/// take each clause from.
-fn meta_test(sql: &mut Sql, clause: &MetaClause) {
+/// The rest of a `SELECT` of a post's meta rows `mq` of a key.
+const POST_META: &str =
+    " FROM {prefix}postmeta mq WHERE mq.post_id = {prefix}posts.ID AND mq.meta_key = ?";
+
+/// A meta query's clause: a meta row of the object `from` selects those of,
+/// as the rows its joins take each clause from.
+fn meta_test(sql: &mut Sql, from: &'static str, clause: &MetaClause) {
     sql.push(match clause.test {
         MetaTest::Missing => "NOT EXISTS (SELECT 1",
         _ => "EXISTS (SELECT 1",
     });
-    meta_rows(sql, clause);
+    meta_rows(sql, from, clause);
     sql.push(")");
 }
 
-/// The rest of a `SELECT` of the post's meta rows `mq` that `clause` takes.
-fn meta_rows(sql: &mut Sql, clause: &MetaClause) {
-    sql.push(" FROM {prefix}postmeta mq WHERE mq.post_id = {prefix}posts.ID AND mq.meta_key = ?");
+/// `from`, of the meta rows `mq` that `clause` takes.
+fn meta_rows(sql: &mut Sql, from: &'static str, clause: &MetaClause) {
+    sql.push(from);
     sql.bind(Bind::Text(clause.key.clone()));
     match &clause.test {
         MetaTest::Exists | MetaTest::Missing => {}
@@ -2763,7 +2776,7 @@ fn cast(sql: &mut Sql, to: MetaCast, value: impl FnOnce(&mut Sql)) {
 fn meta_order(sql: &mut Sql, clause: &MetaClause, number: bool) {
     let value = |sql: &mut Sql| {
         sql.push("(SELECT mq.meta_value");
-        meta_rows(sql, clause);
+        meta_rows(sql, POST_META, clause);
         sql.push(" ORDER BY mq.meta_id LIMIT 1)");
     };
     if number {
@@ -3007,7 +3020,7 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
     }
     if let Some(meta) = &query.meta {
         sql.push(" AND ");
-        grouped(sql, meta, &meta_test);
+        grouped(sql, meta, &|sql, clause| meta_test(sql, POST_META, clause));
     }
     for filter in &query.terms {
         sql.push(if filter.exclude {
@@ -3852,6 +3865,7 @@ pub mod cache;
 mod core_index;
 pub mod delta;
 mod dialect;
+mod inside;
 mod install;
 mod kept;
 mod open;
@@ -3861,6 +3875,7 @@ mod statement;
 mod write;
 
 pub use accounts::{Accounts, Granted};
+pub use inside::{Holder, Within};
 pub use install::{Installer, Rows};
 pub use open::Open;
 pub use statement::{Allowance, Column};

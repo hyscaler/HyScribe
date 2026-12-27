@@ -15,7 +15,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Constants, Secret};
-use hyscribe_db::cache::Table;
+use hyscribe_db::cache::{Table, Tables};
 use hyscribe_db::{Accounts, Allowance, Db, DbError, Open, Write, Writer};
 use hyscribe_ext::lists::{UNSERVED, UserList};
 use hyscribe_ext::sql::{
@@ -35,7 +35,7 @@ use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
 use hyscribe_write::comments::{
-    Commenter, NewComment, insert_comment, new_comment, set_comment_status,
+    Commenter, NewComment, delete_comment, insert_comment, new_comment, set_comment_status,
 };
 use hyscribe_write::cron;
 use hyscribe_write::options::{
@@ -176,12 +176,12 @@ impl Opened {
         matches!(self, Opened::Closed)
     }
 
-    /// Whether `table` is as it was before it: none is open, or it did not
-    /// write the table.
-    fn leaves(&self, table: Table) -> bool {
+    /// Whether `tables` are as they were before it: none is open, or it did
+    /// not write any of them.
+    fn leaves(&self, tables: Tables) -> bool {
         match self {
             Opened::Closed => true,
-            Opened::Open(open, ..) => !open.wrote(table),
+            Opened::Open(open, ..) => !open.wrote(tables),
             Opened::Lost => false,
         }
     }
@@ -208,6 +208,44 @@ impl Opened {
         match self {
             Opened::Closed => Opened::Closed,
             _ => std::mem::replace(self, Opened::Lost),
+        }
+    }
+}
+
+/// The time the read of one user `[users] served` may show takes.
+const STAFF_READ: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// A change of a comment that is there, by the user who may edit it.
+enum CommentChange {
+    Status(String),
+    /// `$force`, and the comment types that may be deleted.
+    Delete(bool, BTreeSet<String>),
+}
+
+/// The transaction a request's reads look into, with what is kept beside it
+/// while one of them runs in it.
+struct Lent {
+    opened: Arc<std::sync::Mutex<Opened>>,
+    beside: std::sync::Mutex<Option<(Handle, Vec<String>)>>,
+}
+
+impl hyscribe_db::Holder for Lent {
+    fn wrote(&self, tables: Tables) -> bool {
+        // A save's hooks run while the write holds the connection.
+        !hyscribe_write::actions::firing() && !lock(&self.opened).leaves(tables)
+    }
+
+    fn take(&self) -> Option<Open> {
+        let Opened::Open(open, handle, slugs) = lock(&self.opened).take() else {
+            return None;
+        };
+        *lock(&self.beside) = Some((handle, slugs));
+        Some(*open)
+    }
+
+    fn give(&self, open: Option<Open>) {
+        if let (Some(open), Some((handle, slugs))) = (open, lock(&self.beside).take()) {
+            *lock(&self.opened) = Opened::Open(Box::new(open), handle, slugs);
         }
     }
 }
@@ -357,8 +395,8 @@ impl Viewer {
 const MAX_RAND: u64 = 4_294_967_295;
 
 /// `wp_get_current_user()` of user `id`: its ID and roles, its profile
-/// when `shown`, and its sign in name with it; ID 0 for no one.
-fn current_user(site: &Site, id: u64, (profile, login): (bool, bool)) -> Value {
+/// when `shown`, its sign in name with it and its address; ID 0 for no one.
+fn current_user(site: &Site, id: u64, (profile, login, email): (bool, bool, bool)) -> Value {
     use hyscribe_render::site::Site as _;
     let reads = crate::reads::Reads::new(site, Handle::current());
     let user = reads.user(id);
@@ -385,6 +423,9 @@ fn current_user(site: &Site, id: u64, (profile, login): (bool, bool)) -> Value {
         if login {
             fields.push(("user_login", Value::String(user.login.clone())));
         }
+    }
+    if let (Some(user), true) = (&user, email) {
+        fields.push(("user_email", Value::String(user.email.clone())));
     }
     // A failed read reads as no user, as the reads of `[users]` do.
     let _ = reads.finish();
@@ -1399,7 +1440,7 @@ impl Live {
         table: Table,
         work: ReadWork<T, E>,
     ) -> Result<T, String> {
-        let outside = lock(&self.9).leaves(table);
+        let outside = lock(&self.9).leaves(Tables::NONE.with(table));
         self.read_in(outside, work)
     }
 
@@ -1689,7 +1730,7 @@ impl hyscribe_ext::Site for Live {
 
     fn get_transient(&self, name: &str, site: bool) -> Result<Option<Value>, String> {
         if let Some((db, _, handle)) = self.read_session()
-            && lock(&self.9).leaves(Table::Options)
+            && lock(&self.9).leaves(Tables::NONE.with(Table::Options))
         {
             let read = unexpired_transient_in(db, name, site);
             let read = tokio::task::block_in_place(|| handle.block_on(read)).map_err(failed)?;
@@ -1905,14 +1946,18 @@ impl hyscribe_ext::Site for Live {
     /// A user's own meta reads; any user's for one who may list users, on an
     /// hs-admin screen or in a REST route; else only a user the site shows
     /// its visitors, as the `[users]` reads answer (ADR 0022).
-    fn shows_user_meta(&self, id: u64) -> Result<bool, String> {
-        let me = match self.shown_users()? {
+    /// A user `[users] served` shows is one more.
+    fn shows_user_meta(&self, id: u64, grants: &Grants) -> Result<bool, String> {
+        let (me, authors) = match self.shown_users()? {
             Readers::All => return Ok(true),
-            Readers::Me(me) => return Ok(me != 0 && me == id),
-            Readers::Authors(me) => me,
+            Readers::Me(me) => (me, false),
+            Readers::Authors(me) => (me, true),
         };
-        if me != 0 && me == id {
+        if me != 0 && me == id || self.serves(id, grants)? {
             return Ok(true);
+        }
+        if !authors {
+            return Ok(false);
         }
         let query = PostQuery {
             post_types: reads::LINKED.map(String::from).to_vec(),
@@ -2099,6 +2144,7 @@ impl hyscribe_ext::Site for Live {
 
     /// The current user's own capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool {
+        let _within = self.within();
         if self.4.rest_reader().is_some() {
             return self.4.can(capability, args);
         }
@@ -2232,6 +2278,7 @@ impl hyscribe_ext::Site for Live {
 
     fn theme(&self, slug: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
         use hyscribe_ext::ThemeCall::{Customize, RemoveMod, SetMod, Uncustomize};
+        let _within = self.within();
         match call {
             Customize(kind, id, args, callbacks) => {
                 self.2.customize_add(slug, (*kind, id, args, callbacks))
@@ -2255,6 +2302,7 @@ impl hyscribe_ext::Site for Live {
         readable: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Value, String> {
         use hyscribe_ext::ContextCall::{Conditional, Get, Hash};
+        let _within = self.within();
         match call {
             Hash(data, scheme) => self.wp_hash(data, scheme, &hyscribe_auth::generate_key),
             // Hex, as raw bytes do not cross; never the salt.
@@ -2270,6 +2318,7 @@ impl hyscribe_ext::Site for Live {
                 let shown = (
                     args.first() == Some(&Value::Bool(true)),
                     args.get(1) == Some(&Value::Bool(true)),
+                    args.get(2) == Some(&Value::Bool(true)),
                 );
                 let user = hyscribe_ext::Site::current_user(self);
                 Ok(tokio::task::block_in_place(|| {
@@ -2313,13 +2362,24 @@ impl hyscribe_ext::Site for Live {
     /// users; the front end lists no users to anyone. A cron event, an
     /// activation, an upgrade and an uninstall have no such person, whoever
     /// started them, and list none.
-    fn list_users(&self, list: &UserList) -> Result<Option<Value>, String> {
+    /// Any user for a person who may list users, under `[users] queries`;
+    /// else the users `[users] served` shows them.
+    fn list_users(&self, list: &UserList, grants: &Grants) -> Result<Option<Value>, String> {
         let reader = self.4.rest_reader();
         let (_, lists_users) = reader.unwrap_or_else(|| self.4.logged_in());
-        if !lists_users || self.2.site().is_none() {
+        if self.2.site().is_none() {
             return Ok(None);
         }
-        let list = list.clone();
+        let mut list = list.clone();
+        if !(lists_users && grants.user_queries) {
+            list.query.only = self.served(grants)?;
+            if list.query.only.is_empty() {
+                return Ok(None);
+            }
+        }
+        if let Some(meta) = &list.meta {
+            list.query.meta = query::user_meta(meta).ok_or(UNSERVED)?;
+        }
         self.read(Box::new(move |read| Box::pin(reads::listed(read, list))))
             .map(Some)
     }
@@ -2649,42 +2709,20 @@ impl hyscribe_ext::Site for Live {
     }
 
     /// `wp_set_comment_status()` as the signed in user, who must be able to
-    /// edit the comment (`edit_comment`: `edit_post` of its post), never
-    /// the visitor or the cron.
+    /// edit the comment, never the visitor or the cron.
     fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept> {
-        let posting = self.posting().map_err(Unkept::Failed)?;
-        if posting.user == 0 {
-            let why = "changing a comment's status needs a signed in user";
-            return Err(Unkept::Denied(why.into()));
-        }
-        let status = status.to_string();
-        let moderated = self
-            .ask(Box::new(move |write| {
-                Box::pin(async move {
-                    let Some(comment) = write.comment(id).await? else {
-                        return Ok(Err("there is no such comment".to_string()));
-                    };
-                    // Core keeps notes and reactions apart.
-                    if matches!(comment.comment_type.as_str(), "note" | "reaction") {
-                        return Ok(Err("a note or a reaction is not served".to_string()));
-                    }
-                    let caps = UserCaps::load(
-                        write,
-                        posting.user,
-                        Some(comment.post_id),
-                        posting.constants,
-                    )
-                    .await?;
-                    let post = [Value::Int(i64::try_from(comment.post_id).unwrap_or(0))];
-                    if !caps.can("edit_post", &post) {
-                        let why = "the user may not moderate that comment";
-                        return Ok(Err(why.to_string()));
-                    }
-                    set_comment_status(write, id, &status).await.map(Ok)
-                })
-            }))
-            .map_err(Unkept::Failed)?;
-        moderated.map_err(Unkept::Denied)
+        let changed = self.change_comment(id, CommentChange::Status(status.to_string()))?;
+        changed.ok_or_else(|| Unkept::Denied("there is no such comment".into()))
+    }
+
+    fn delete_comment(
+        &self,
+        id: u64,
+        force: bool,
+        kinds: &BTreeSet<String>,
+    ) -> Result<bool, Unkept> {
+        let deleted = self.change_comment(id, CommentChange::Delete(force, kinds.clone()))?;
+        Ok(deleted.unwrap_or(false))
     }
 
     /// Served where the post writes are.
@@ -3270,6 +3308,107 @@ impl Live {
         Ok(())
     }
 
+    /// The host's own reads for a call (links, users, terms) in the
+    /// extension's open transaction, where one is.
+    fn within(&self) -> Option<hyscribe_db::Within> {
+        let open = !lock(&self.9).closed();
+        open.then(|| {
+            hyscribe_db::Within::new(Arc::new(Lent {
+                opened: self.9.clone(),
+                beside: std::sync::Mutex::default(),
+            }))
+        })
+    }
+
+    /// The stored capabilities of the users `[users] served` shows the person
+    /// acting. A role with more than a customer's rights shows no one.
+    fn served(&self, grants: &Grants) -> Result<Vec<String>, String> {
+        use hyscribe_ext::Site as _;
+        let mut stored = Vec::new();
+        for (role, capability) in grants.served() {
+            if !self.user_can(capability, &[]) {
+                continue;
+            }
+            let held = self.role(role)?;
+            let plain = held.is_some_and(|held| {
+                let mut held = held.iter().filter(|(_, on)| *on);
+                held.all(|(cap, _)| grants.modest(cap) && cap != capability)
+            });
+            if plain {
+                let caps = vec![(Key::String(role.into()), Value::Bool(true))];
+                let caps = hyscribe_phpser::encode(&Value::Array(caps));
+                stored.push(String::from_utf8_lossy(&caps).into_owned());
+            }
+        }
+        Ok(stored)
+    }
+
+    /// Whether `[users] served` shows user `id` to the person acting.
+    fn serves(&self, id: u64, grants: &Grants) -> Result<bool, String> {
+        let query = hyscribe_model::UserQuery {
+            only: self.served(grants)?,
+            include: vec![id],
+            ..hyscribe_model::UserQuery::default()
+        };
+        if query.only.is_empty() {
+            return Ok(false);
+        }
+        self.read(Box::new(move |mut read| {
+            Box::pin(async move {
+                let found = reads::found(&mut read, query, false, STAFF_READ).await?;
+                Ok::<_, hyscribe_db::DbError>(!found.0.is_empty())
+            })
+        }))
+    }
+
+    /// `change` of comment `id` as the signed in user, who must be able to
+    /// edit its post, never a visitor or the cron: none for no such comment.
+    fn change_comment(&self, id: u64, change: CommentChange) -> Result<Option<bool>, Unkept> {
+        let posting = self.posting().map_err(Unkept::Failed)?;
+        if posting.user == 0 {
+            let why = "changing a comment needs a signed in user";
+            return Err(Unkept::Denied(why.into()));
+        }
+        let changed = self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let Some(comment) = write.comment(id).await? else {
+                    return Ok::<_, hyscribe_write::Error>(Ok(None));
+                };
+                let kind = comment.comment_type.as_str();
+                // Core keeps notes and reactions apart.
+                if matches!(kind, "note" | "reaction") {
+                    return Ok(Err("a note or a reaction is not served".to_string()));
+                }
+                if matches!(&change, CommentChange::Delete(_, kinds) if !kinds.contains(kind)) {
+                    return Ok(Err(format!(
+                        "a comment of type {kind} is not its to delete"
+                    )));
+                }
+                let constants = posting.constants;
+                let (user, post) = (posting.user, comment.post_id);
+                let caps = UserCaps::load(write, user, Some(post), constants).await?;
+                let post = [Value::Int(i64::try_from(post).unwrap_or(0))];
+                if !caps.can("edit_post", &post) {
+                    let why = "the user may not moderate that comment";
+                    return Ok(Err(why.to_string()));
+                }
+                let changed = match change {
+                    CommentChange::Status(status) => set_comment_status(write, id, &status).await?,
+                    CommentChange::Delete(force, _) => {
+                        let context = hyscribe_write::comments::Context {
+                            now: crate::now(),
+                            home: posting.home.as_bytes(),
+                            empty_trash_days: constants.empty_trash_days,
+                        };
+                        delete_comment(write, context, id, force).await?
+                    }
+                };
+                Ok(Ok(Some(changed)))
+            })
+        }));
+        changed.map_err(Unkept::Failed)?.map_err(Unkept::Denied)
+    }
+
     /// Who a post write is made as: an action's acting user, else the
     /// request's, which stays out of the page cache and may write
     /// [`MAX_POST_WRITES`] times at most.
@@ -3413,6 +3552,9 @@ pub(crate) struct Running {
     pub(crate) themes: std::path::PathBuf,
     /// The image sizes left out of the request's site, each logged once.
     pub(crate) left_out: Arc<std::sync::Mutex<BTreeSet<String>>>,
+    /// The active package's theme as the REST API and hs-admin read it,
+    /// built once one of them asks.
+    pub(crate) packaged: Arc<std::sync::OnceLock<hyscribe_render::theme::Theme>>,
 }
 
 impl std::fmt::Debug for Running {
@@ -3480,6 +3622,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             superglobals,
             themes: runtime.themes().to_path_buf(),
             left_out: Arc::default(),
+            packaged: Arc::default(),
         })
     })
 }

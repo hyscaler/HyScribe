@@ -79,6 +79,9 @@ pub struct UserList {
     pub email: bool,
     /// The time the list may take.
     pub time: Duration,
+    /// `meta_query`, or the one clause `meta_key` makes: each key one the
+    /// extension reads of a user.
+    pub meta: Option<Value>,
 }
 
 /// The arguments of `name( $args )` when it lists users beyond the authors
@@ -109,7 +112,7 @@ impl From<&'static str> for Unlisted {
 }
 
 /// The arguments of a list of users the host answers.
-const USER_ARGS: [&str; 11] = [
+const USER_ARGS: [&str; 15] = [
     "role",
     "role__in",
     "role__not_in",
@@ -121,7 +124,63 @@ const USER_ARGS: [&str; 11] = [
     "order",
     "number",
     "offset",
+    "meta_key",
+    "meta_value",
+    "meta_compare",
+    "meta_query",
 ];
+
+/// The most clauses of a list's `meta_query`.
+const MOST_CLAUSES: usize = 5;
+
+/// The meta query `asked` for: each clause names a key `grants` read of a
+/// user, as what it finds tells of the value.
+fn meta(asked: Args<'_>, grants: &Grants) -> Result<Option<Value>, Unlisted> {
+    let get = |name| lookup(asked, name).filter(|value| !value.is_empty());
+    let text = |name: &str| Key::String(name.as_bytes().to_vec());
+    // `parse_query_vars()` leaves out an empty value, keeps `0`.
+    let value = lookup(asked, "meta_value").filter(|value| match value {
+        Value::Null => false,
+        Value::String(value) => !value.is_empty(),
+        Value::Array(values) => !values.is_empty(),
+        _ => true,
+    });
+    let query = match (get("meta_key"), get("meta_query")) {
+        // PHP compares the value of any key.
+        (None, _) if value.is_some() || get("meta_compare").is_some() => {
+            return Err(UNSERVED.into());
+        }
+        (None, None) => return Ok(None),
+        (Some(_), Some(_)) => return Err(UNSERVED.into()),
+        (Some(key), None) => {
+            let fields = [
+                ("key", Some(key)),
+                ("value", value),
+                ("compare", get("meta_compare")),
+            ];
+            let fields = fields
+                .into_iter()
+                .filter_map(|(name, value)| Some((text(name), value?.clone())));
+            Value::Array(vec![(Key::Int(0), Value::Array(fields.collect()))])
+        }
+        (None, Some(query)) => query.clone(),
+    };
+    let clauses = query.as_array().ok_or(UNSERVED)?;
+    let clauses = clauses.iter().filter_map(|(_, clause)| clause.as_array());
+    let mut named = 0;
+    for clause in clauses {
+        let Some(Value::String(key)) = lookup(clause, "key") else {
+            return Err(UNSERVED.into());
+        };
+        let key = String::from_utf8_lossy(key);
+        grants.user_meta(&key).map_err(Unlisted::Denied)?;
+        named += 1;
+        if named > MOST_CLAUSES {
+            return Err("a list compares at most 5 meta keys".into());
+        }
+    }
+    Ok(Some(query))
+}
 
 impl UserList {
     /// The list `asked` for by an extension holding `grants`, in `time`.
@@ -179,6 +238,7 @@ impl UserList {
             ..UserQuery::default()
         };
         Ok(UserList {
+            meta: meta(asked, grants)?,
             query,
             counted,
             login: grants.logins,

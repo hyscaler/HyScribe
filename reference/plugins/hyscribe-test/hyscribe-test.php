@@ -1155,6 +1155,59 @@ add_action(
 	}
 );
 
+// Coupons by their kind, as WooCommerce's list filters them: the choice, and
+// the query it changes. Products under a tag, by a taxonomy clause.
+add_action(
+	'restrict_manage_posts',
+	function ( $post_type ) {
+		if ( hyscribe_test_lists() && 'ext_coupon' === $post_type ) {
+			$kind = $_GET['ext_kind'] ?? '';
+			echo '<select name="ext_kind" id="dropdown_ext_kind"><option value="">Show all kinds</option><option value="percent"' . ( 'percent' === $kind ? ' selected="selected"' : '' ) . '>Percent</option></select><i>' . esc_html( $GLOBALS['hyscribe_test_listed'] ?? '' ) . "</i>\n";
+		}
+	}
+);
+
+add_action(
+	'pre_get_posts',
+	function ( $query ) {
+		if ( ! hyscribe_test_lists() || ! is_admin() || ! $query->is_main_query() ) {
+			return;
+		}
+		$got = array();
+		foreach ( array( 'post_type', 'post_status', 'orderby', 'order', 'posts_per_page', 'paged', 's' ) as $name ) {
+			$got[] = $name . '=' . $query->get( $name );
+		}
+		foreach ( array( 'is_home', 'is_archive', 'is_post_type_archive', 'is_tax', 'is_search', 'is_paged' ) as $tag ) {
+			$got[] = $tag . '=' . ( $query->$tag() ? '1' : '0' );
+		}
+		$GLOBALS['hyscribe_test_listed'] = implode( ' ', $got );
+		if ( 'ext_coupon' === $query->get( 'post_type' ) && ! empty( $_GET['ext_kind'] ) ) {
+			$query->set(
+				'meta_query',
+				array(
+					array(
+						'key'   => '_ext_kind',
+						'value' => $_GET['ext_kind'],
+					),
+				)
+			);
+		}
+		if ( 'ext_product' === $query->get( 'post_type' ) && ! empty( $_GET['ext_under'] ) ) {
+			$query->set(
+				'tax_query',
+				array(
+					array(
+						'taxonomy'         => 'ext_product_tag',
+						'field'            => 'slug',
+						'terms'            => $_GET['ext_under'],
+						'include_children' => false,
+					),
+				)
+			);
+		}
+	}
+);
+
 add_filter(
 	'disable_months_dropdown',
 	function ( $disabled, $post_type ) {
@@ -6431,6 +6484,8 @@ function hyscribe_test_basics( $part ) {
 			return hyscribe_test_hooks_seen();
 		case 'write':
 			return hyscribe_test_write();
+		case 'more':
+			return hyscribe_test_more();
 	}
 	return new WP_Error( 'ext_part', 'No such part.', array( 'status' => 404 ) );
 }
@@ -6495,6 +6550,37 @@ function hyscribe_test_write() {
 	$out['deleted']         = $then( $b, wp_delete_post( $b, true ) );
 	$out['deleted_draft']   = $then( $a, wp_delete_post( $a, false ) );
 	return $out;
+}
+
+// The basics route's part `more`: a comment of its own type inserted in the
+// REST request and deleted where the user may edit it, the user's address,
+// no user for ID 0, and a text's quotes and dashes.
+function hyscribe_test_more() {
+	$id     = wp_insert_comment(
+		array(
+			'comment_post_ID'  => 1,
+			'comment_type'     => 'ext_review',
+			'comment_author'   => 'Shop',
+			'comment_content'  => 'Paid',
+			'comment_approved' => 1,
+		)
+	);
+	$may    = current_user_can( 'edit_comment', $id );
+	$delete = fn( $force ) => $may ? wp_delete_comment( $id, $force ) : 'denied';
+	$out    = array(
+		'inserted' => $id > 0,
+		'trashed'  => $delete( false ),
+		'deleted'  => $delete( false ),
+	);
+	if ( $may ) {
+		$out['missing'] = $delete( true );
+	}
+	$user = wp_get_current_user();
+	return $out + array(
+		'address'    => $user->ID ? $user->user_email : null,
+		'nobody'     => get_user_by( 'id', 0 ),
+		'texturized' => wptexturize( '"Paid" -- it\'s 2 x 4...' ),
+	);
 }
 
 // The image editor (the SDK's images): $steps as the test extension writes

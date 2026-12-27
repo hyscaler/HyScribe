@@ -83,6 +83,7 @@ fn a_list_is_what_wp_user_query_makes_of_its_arguments() {
         login: true,
         email: true,
         time: TIME,
+        meta: None,
     };
     assert_eq!(list, expected);
     let roles = query(
@@ -231,13 +232,7 @@ fn a_list_is_bounded() {
     let search = |count| format!(r#"{{"search":"{}"}}"#, "a".repeat(count));
     assert!(asked(&grants, &search(1000)).is_ok());
     assert_eq!(failed(&search(1001)), "a search is at most 1000 bytes");
-    for name in [
-        "meta_key",
-        "has_published_posts",
-        "capability",
-        "fields",
-        "who",
-    ] {
+    for name in ["has_published_posts", "capability", "fields", "who"] {
         assert_eq!(failed(&format!(r#"{{"{name}":"x"}}"#)), UNSERVED, "{name}");
     }
 }
@@ -300,4 +295,79 @@ fn a_hidden_column_is_neither_searched_nor_sorted_by() {
     };
     let profiles = "[users] profiles is not in the manifest";
     assert_eq!(denied(&unprofiled, &shown), profiles);
+}
+
+/// A list compares the user meta the extension reads and no other's, one
+/// key or a few clauses; a value of any key, and both forms, are not served.
+#[test]
+fn a_list_compares_the_meta_it_reads() {
+    let granted = Grants {
+        user_meta: ["ext_*".to_string()].into(),
+        ..grants()
+    };
+    let meta = |json: &str| asked(&granted, json).map(|list| list.meta);
+    let clauses = |json: &str| Ok(json_decode(json.as_bytes()));
+    assert_eq!(meta("{}"), Ok(None));
+    for none in [
+        r#"{"meta_key":"","meta_value":"","meta_query":[]}"#,
+        r#"{"meta_value":null}"#,
+        r#"{"meta_value":[]}"#,
+    ] {
+        assert_eq!(meta(none), Ok(None), "{none}");
+    }
+    assert_eq!(
+        meta(r#"{"meta_key":"ext_a","meta_value":0,"meta_compare":"!="}"#),
+        clauses(r#"[{"key":"ext_a","value":0,"compare":"!="}]"#)
+    );
+    assert_eq!(
+        meta(r#"{"meta_key":"ext_a","meta_value":""}"#),
+        clauses(r#"[{"key":"ext_a"}]"#)
+    );
+    let query = r#"{"relation":"OR","0":{"key":"ext_a"},"1":{"key":"description"}}"#;
+    assert_eq!(
+        meta(&format!(r#"{{"meta_query":{query}}}"#)),
+        clauses(query)
+    );
+    for unserved in [
+        r#"{"meta_value":"x"}"#,
+        r#"{"meta_compare":"!="}"#,
+        r#"{"meta_value":"x","meta_query":[{"key":"ext_a"}]}"#,
+        r#"{"meta_key":"ext_a","meta_query":[{"key":"ext_a"}]}"#,
+        r#"{"meta_query":"ext_a"}"#,
+        r#"{"meta_query":[{"value":"x"}]}"#,
+        r#"{"meta_query":[[{"key":"ext_a"}]]}"#,
+        r#"{"meta_key":["ext_a"]}"#,
+    ] {
+        assert_eq!(
+            meta(unserved),
+            Err(Unlisted::Failed(UNSERVED)),
+            "{unserved}"
+        );
+    }
+    for (key, why) in [
+        (
+            "other",
+            "user meta other is not in the manifest's [users] meta",
+        ),
+        (
+            "wp_capabilities",
+            "wp_capabilities is user meta no extension reads",
+        ),
+    ] {
+        for json in [
+            format!(r#"{{"meta_key":"{key}"}}"#),
+            format!(r#"{{"meta_query":[{{"key":"ext_a"}},{{"key":"{key}"}}]}}"#),
+        ] {
+            assert_eq!(meta(&json), Err(Unlisted::Denied(why.into())), "{json}");
+        }
+    }
+    let many = |n: usize| {
+        format!(
+            r#"{{"meta_query":[{}]}}"#,
+            vec![r#"{"key":"ext_a"}"#; n].join(",")
+        )
+    };
+    assert!(meta(&many(5)).is_ok());
+    let why = "a list compares at most 5 meta keys";
+    assert_eq!(meta(&many(6)), Err(Unlisted::Failed(why)));
 }

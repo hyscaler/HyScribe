@@ -146,8 +146,9 @@ pub fn server_block_settings(theme: &Theme, own: Option<&Variations>) -> Value {
             let value = match *field {
                 "attributes" | "supports" => themed_field(theme, block, field, value),
                 "variations" => {
-                    let variations = themed_variations(theme, block, value);
                     let block = block.get_str("name").map(Value::to_php_string);
+                    let named = block.as_deref().unwrap_or_default();
+                    let variations = theme.block_variations(named, value);
                     let own = own.into_iter().flatten();
                     let own = own.filter(|(name, _)| block.as_deref() == Some(name.as_bytes()));
                     let own = own.flat_map(|(_, added)| added.iter().cloned());
@@ -175,15 +176,6 @@ fn themed_field(theme: &Theme, block: &Value, field: &str, core: &Value) -> Valu
     let own = changed.find(|(key, _)| Some(key.to_php_string()) == name);
     own.and_then(|(_, fields)| fields.get_str(field))
         .map_or_else(|| core.clone(), Value::clone)
-}
-
-/// The variations of `block`, those the theme changes (its template parts,
-/// its post format link) as it registers them.
-fn themed_variations(theme: &Theme, block: &Value, core: &Value) -> Value {
-    let name = block.get_str("name").map(Value::to_php_string);
-    let mut themed = theme.registered("block_variations").iter();
-    let own = themed.find(|(key, _)| Some(key.to_php_string()) == name);
-    own.map_or_else(|| core.clone(), |(_, variations)| variations.clone())
 }
 
 /// `variations` as the block type has them: a template part instance's

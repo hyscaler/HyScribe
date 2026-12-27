@@ -2611,6 +2611,12 @@ pub mod comments {
     pub fn set_status(id: u64, status: &str) -> Result<bool, SdkError> {
         wit::set_status(id, status)
     }
+
+    /// `wp_delete_comment( $id, $force )` (SDK 0.10, `[comments] delete`) of a
+    /// comment of its own types the signed in user may edit; false for none.
+    pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
+        wit::delete(id, force)
+    }
 }
 
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and

@@ -1247,6 +1247,13 @@ fn db_round(args: Vec<Value>) -> Answer {
                 &comments::set_status(3, "later"),
             ]);
         }
+        Some(Value::Text(name)) if name == "comment_delete" => {
+            return rounds(&[
+                &comments::delete(3, true),
+                &comments::delete(4, false),
+                &comments::delete(5, true),
+            ]);
+        }
         Some(Value::Text(name)) if name == "public_files" => {
             return rounds(&[
                 &uploads::put_file("ext_uploads/a.css", b"a{}"),
@@ -2824,8 +2831,80 @@ fn restrict_posts(args: Vec<Value>) -> Answer {
         Some(Value::Text(post_type)) if lists_on() && post_type == "ext_product" => Ok(Value::Text(
             "<select name=\"ext_type\" id=\"dropdown_ext_type\"><option value=\"\">Filter by product type</option></select>\n".into(),
         )),
+        Some(Value::Text(post_type)) if lists_on() && post_type == "ext_coupon" => {
+            let selected = match asked("ext_kind")?.as_deref() {
+                Some("percent") => " selected=\"selected\"",
+                _ => "",
+            };
+            let listed = taken_notes();
+            Ok(Value::Text(format!(
+                "<select name=\"ext_kind\" id=\"dropdown_ext_kind\"><option value=\"\">Show all kinds</option><option value=\"percent\"{selected}>Percent</option></select><i>{listed}</i>\n"
+            )))
+        }
         _ => Ok(Value::Null),
     }
+}
+
+/// A text argument of the request's URL.
+fn asked(name: &str) -> Result<Option<String>, String> {
+    let get = superglobals::get().map_err(why)?;
+    let text = member(&get, name).trim_matches('"').to_string();
+    Ok((!text.is_empty()).then_some(text))
+}
+
+/// `pre_get_posts` of a list screen: coupons by their kind and products
+/// under a tag, as asked, after what the hook sees of the query.
+fn list_query() -> Answer {
+    let post_type = main_query::get("post_type").map_err(why)?;
+    let mut got = Vec::new();
+    for name in [
+        "post_type",
+        "post_status",
+        "orderby",
+        "order",
+        "posts_per_page",
+        "paged",
+        "s",
+    ] {
+        let value = match main_query::get(name).map_err(why)? {
+            Value::Text(text) => text,
+            Value::Int(n) => n.to_string(),
+            other => format!("{other:?}"),
+        };
+        got.push(format!("{name}={value}"));
+    }
+    for tag in [
+        "is_home",
+        "is_archive",
+        "is_post_type_archive",
+        "is_tax",
+        "is_search",
+        "is_paged",
+    ] {
+        let held = main_query::is(tag).map_err(why)?;
+        got.push(format!("{tag}={}", u8::from(held)));
+    }
+    keep_note(&got.join(" "));
+    let clause = match post_type.text() {
+        Some("ext_coupon") => asked("ext_kind")?.map(|kind| {
+            let clause = json::object(&[("key", "\"_ext_kind\""), ("value", &json::string(&kind))]);
+            ("meta_query", clause)
+        }),
+        Some("ext_product") => asked("ext_under")?.map(|tag| {
+            let clause = json::object(&[
+                ("taxonomy", "\"ext_product_tag\""),
+                ("field", "\"slug\""),
+                ("terms", &json::string(&tag)),
+                ("include_children", "false"),
+            ]);
+            ("tax_query", clause)
+        }),
+        _ => None,
+    };
+    if let Some((name, clause)) = clause {
+        main_query::set(name, &Value::Json(format!("[{clause}]"))).map_err(why)?;
+    }
+    Ok(Value::Null)
 }
 
 /// `disable_months_dropdown`: none over products.
@@ -4224,6 +4303,7 @@ fn basics_route(args: Vec<Value>) -> Answer {
         "headers" => return headers_route(),
         "hooks" => return Ok(Value::Json(hooks_seen())),
         "write" => basic_write(),
+        "more" => basic_more(),
         _ => return Ok(rest::error("ext_part", "No such part.", 404)),
     };
     let mut answered = Vec::new();
@@ -4568,6 +4648,13 @@ fn basic_site() -> Basics {
     ]
 }
 
+/// The profile `user` without its last field, the address the `more` part
+/// tells.
+fn without_address(user: &str) -> String {
+    let cut = user.split_once(",\"user_email\":");
+    cut.map_or(user.to_string(), |(rest, _)| format!("{rest}}}"))
+}
+
 fn basic_users() -> Basics {
     let json_of = |value: Result<Value, SdkError>| match value? {
         Value::Json(json) => Ok(json),
@@ -4578,7 +4665,7 @@ fn basic_users() -> Basics {
     vec![
         (
             "current",
-            json_of(hyscribe_sdk::users::wp_get_current_user()),
+            json_of(hyscribe_sdk::users::wp_get_current_user()).map(|user| without_address(&user)),
         ),
         (
             "id",
@@ -4674,6 +4761,44 @@ fn basic_write() -> Basics {
         "deleted_draft",
         posts::delete(a, false).and_then(|done| then(a, done)),
     );
+    steps
+}
+
+/// Part `more`: a comment of its own type inserted and deleted twice, the
+/// user's own address, no user for ID 0, and a text's quotes and dashes.
+fn basic_more() -> Basics {
+    let note = r#"{"comment_post_ID":1,"comment_type":"ext_review","comment_author":"Shop","comment_content":"Paid","comment_approved":1}"#;
+    let id = comments::insert(note);
+    let delete = |force: bool| match comments::delete(id.clone().unwrap_or_default(), force) {
+        Err(SdkError::Denied(_)) => Ok("\"denied\"".into()),
+        done => done.map(|done| done.to_string()),
+    };
+    let mut steps: Basics = vec![("inserted", id.clone().map(|id| (id > 0).to_string()))];
+    steps.push(("trashed", delete(false)));
+    steps.push(("deleted", delete(false)));
+    if auth::can("edit_post", &[Value::Int(1)]) {
+        steps.push(("missing", delete(true)));
+    }
+    steps.push((
+        "address",
+        users::wp_get_current_user().map(|user| {
+            let user = json_of(Some(&user));
+            match member(&user, "user_email") {
+                "" => "null".into(),
+                address => address.to_string(),
+            }
+        }),
+    ));
+    steps.push((
+        "nobody",
+        users::get_user_by_id(0).map(|user| json_of(Some(&user))),
+    ));
+    let quoted = "\"Paid\" -- it's 2 x 4...";
+    let texturized = format::wptexturize(quoted);
+    steps.push((
+        "texturized",
+        texturized.map(|text| json_of(Some(&Value::from(&*text)))),
+    ));
     steps
 }
 
@@ -10991,6 +11116,9 @@ fn ran(steps: &[&dyn Debug]) -> Answer {
 
 /// `pre_get_posts`: the catalogue's vars on the main query.
 fn catalog_query(_: Vec<Value>) -> Answer {
+    if lists_on() && context::is_admin().map_err(why)? {
+        return list_query();
+    }
     let state = catalog();
     if state == "probe" {
         let long = "v".repeat(65);
@@ -11578,7 +11706,13 @@ impl Plugin for Guest {
         }
         // The post type an option names, as CPT UI registers its stored types.
         if let Ok(Some(Value::Text(stored))) = options::get("ext_types") {
-            content::register_post_type(&stored, "{}").map_err(why)?;
+            // `tax:` before a name registers a taxonomy, as a shop does for
+            // each attribute it stores.
+            match stored.strip_prefix("tax:") {
+                Some(name) => content::register_taxonomy(name, &["ext_item".into()], "{}"),
+                None => content::register_post_type(&stored, "{}"),
+            }
+            .map_err(why)?;
         }
         // What its own stored data names, read as it loads (`[init] reads`).
         if let Ok(Some(Value::Text(from))) = options::get("ext_init") {

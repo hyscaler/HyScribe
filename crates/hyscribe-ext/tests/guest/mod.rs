@@ -195,7 +195,7 @@ impl Site for Quiet {
     ) -> Result<bool, String> {
         Ok(false)
     }
-    fn shows_user_meta(&self, _: u64) -> Result<bool, String> {
+    fn shows_user_meta(&self, _: u64, _: &hyscribe_ext::Grants) -> Result<bool, String> {
         Ok(false)
     }
     fn shown_users(&self) -> Result<hyscribe_ext::sql::Shown, String> {
@@ -308,7 +308,11 @@ impl Site for Quiet {
     fn context(&self, _: &ContextCall, _: &(dyn Fn(&str) -> bool + Sync)) -> Result<Value, String> {
         Ok(Value::Null)
     }
-    fn list_users(&self, _: &hyscribe_ext::lists::UserList) -> Result<Option<Value>, String> {
+    fn list_users(
+        &self,
+        _: &hyscribe_ext::lists::UserList,
+        _: &hyscribe_ext::Grants,
+    ) -> Result<Option<Value>, String> {
         Ok(None)
     }
     fn settings_fields(&self, _: &str) -> Result<Vec<u8>, String> {
@@ -410,6 +414,14 @@ impl Site for Quiet {
         0
     }
     fn set_comment_status(&self, _: u64, _: &str) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
+    fn delete_comment(
+        &self,
+        _: u64,
+        _: bool,
+        _: &std::collections::BTreeSet<String>,
+    ) -> Result<bool, hyscribe_ext::Unkept> {
         Ok(false)
     }
     fn insert_comment(&self, _: &Value, _: bool) -> Result<Result<u64, String>, String> {
@@ -592,7 +604,7 @@ pub fn grants() -> Grants {
         change_posts: names("post page"),
         post_writes: names("rest page admin"),
         taxonomies: names(
-            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd ext_brand ext_label ext_private ext_hidden ext_tally ext_tally_set ext_ticket_kind",
+            "ext_pa_* ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path ext_cat ext_odd ext_brand ext_label ext_private ext_hidden ext_tally ext_tally_set ext_ticket_kind",
         ),
         read_taxonomies: names("category post_tag"),
         assign_taxonomies: names(""),
@@ -631,6 +643,7 @@ pub fn grants() -> Grants {
         comment_client: false,
         comment_display: true,
         comment_status: true,
+        comment_delete: true,
         upload_sideload: true,
         upload_contents: true,
         upload_write: names("css js json txt csv map"),
@@ -653,6 +666,8 @@ pub fn grants() -> Grants {
         profiles: true,
         logins: true,
         user_queries: true,
+        served_users: names("ext_customer:ext_manage"),
+        own_email: true,
         capabilities_of_users: true,
         user_meta: names("ext_title ext_note_* _ext_note _ext_bio"),
         user_writes: names("user_nicename user_url first_name last_name nickname description"),

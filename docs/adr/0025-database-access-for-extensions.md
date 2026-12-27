@@ -415,3 +415,7 @@ A `db` statement was charged with everything between the call and its answer. Th
 - A statement that fails or is cut is charged the whole, as before, and so are `BEGIN`, `COMMIT` and `ROLLBACK`
 - The limit a statement runs under is unchanged: what is left of the call's time, at most 500 ms
 - The statements of one `query::Query` or one list of users share that limit in the same way (2026-12-27, Proposed): each takes off the time it ran. The site's options and the terms of a `tax_query` are the host's reads, which end with the request
+
+## Amendment: WordPress's reads inside an extension's transaction (2026-12-26, Proposed)
+
+While an extension's transaction is open, the reads the host makes for its calls go over the transaction's connection for each table it wrote, and to the read pool for the others. A transaction that ran out of time answers none, as its statements do. The reads of a save's hooks stay on the pool.

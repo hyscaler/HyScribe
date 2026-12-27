@@ -148,6 +148,11 @@ impl WidgetsSite for Role {
                 _ => false,
             };
         }
+        if self.variant().starts_with("e5pk") {
+            return crate::page::PageSite::active_theme(self)
+                .support(feature)
+                .is_some();
+        }
         // The variants of `reference/customize-links/golden.sh`.
         let headed = ["lnblockhead", "lnhead", "lnoptions"].contains(&self.variant());
         let classic = self.variant().starts_with("w84")

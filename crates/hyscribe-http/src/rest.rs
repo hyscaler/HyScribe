@@ -266,6 +266,21 @@ impl hyscribe_rest::Site for Rest<'_> {
         CapabilityData::option(&self.reads, name)
     }
 
+    fn packaged_themes(&self) -> Vec<hyscribe_rest::PackagedTheme> {
+        let installed = self.site.installed_themes().into_iter();
+        let themes = installed.map(|theme| hyscribe_rest::PackagedTheme {
+            slug: theme.slug,
+            style: theme.style,
+            screenshot: theme.screenshot,
+        });
+        themes.collect()
+    }
+
+    fn nav_menus(&self) -> Vec<(String, String)> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.theme.menus())
+    }
+
     fn theme_fallback(&self) -> bool {
         self.site.theme_fallback()
     }
@@ -319,7 +334,7 @@ impl hyscribe_rest::Site for Rest<'_> {
     }
 
     fn theme(&self) -> &hyscribe_render::theme::Theme {
-        &self.site.theme
+        crate::active_theme(self.site, &self.reads.reads)
     }
 
     fn terms(&self, query: &TermQuery) -> Vec<Term> {

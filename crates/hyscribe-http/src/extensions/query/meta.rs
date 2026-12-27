@@ -138,6 +138,29 @@ pub(in crate::extensions) fn asked<'a>(
     }))
 }
 
+/// A user list's `meta_query`, `None` inside for no clause: first order
+/// clauses of a key, or of its value compared as text for equality, a part
+/// or a pattern.
+pub(in crate::extensions) fn of_users(asked: &Value) -> Option<Option<MetaQuery>> {
+    let query = meta_query(asked)?.map(|asked| asked.query);
+    let served = |clause: &Clause<MetaClause>| {
+        let Clause::One(clause) = clause else {
+            return false;
+        };
+        let test = match clause.test {
+            MetaTest::Exists => true,
+            MetaTest::Is(compare, _) => !matches!(
+                compare,
+                MetaCompare::More | MetaCompare::AtLeast | MetaCompare::Less | MetaCompare::AtMost
+            ),
+            _ => false,
+        };
+        test && clause.cast == MetaCast::Char
+    };
+    let all = query.iter().flat_map(|query| &query.clauses).all(served);
+    all.then_some(query)
+}
+
 /// `meta_query`: `None` inside for no clause.
 fn meta_query(asked: &Value) -> Option<Option<Asked>> {
     let Value::Array(entries) = asked else {
@@ -235,8 +258,8 @@ fn first_order(name: Option<&Key>, fields: &[(Key, Value)]) -> Option<(MetaClaus
         (_, None) => MetaTest::Exists,
         (b"IN" | b"NOT IN", Some(value)) => MetaTest::In(within(b"IN"), values(value)?),
         (b"BETWEEN" | b"NOT BETWEEN", Some(value)) => {
-            let mut bounds = values(value)?.into_iter();
-            MetaTest::Between(within(b"BETWEEN"), [bounds.next()?, bounds.next()?])
+            let bounds = values(value)?.first_chunk().cloned()?;
+            MetaTest::Between(within(b"BETWEEN"), bounds)
         }
         (_, Some(_))
             if cast != MetaCast::Char

@@ -190,6 +190,7 @@ async fn a_transaction_is_undone_at_its_time() {
     write.commit().await.unwrap();
     asked(&live, |live| {
         assert_eq!(set(live, "three"), Err(EXPIRED.into()));
+        assert_eq!(live.get_transient("ext", false), Err(EXPIRED.into()));
         assert!(matches!(read(live, false), Err(Unanswered::Failed(why)) if why == EXPIRED));
         assert_eq!(live.begin("other"), Err(EXPIRED.into()));
         assert_eq!(live.commit(Begun::Transaction), Err(EXPIRED.into()));
@@ -388,4 +389,65 @@ async fn another_s_transaction_takes_no_statement_from_outside_it() {
     for slug in [SHOP, "other"] {
         accounts.remove(slug).await.unwrap();
     }
+}
+
+/// Reads look into a transaction only while one is open, or lost.
+#[test]
+fn no_open_transaction_holds_a_written_table() {
+    use hyscribe_db::Holder as _;
+    let lent = |opened: Opened| Lent {
+        opened: Arc::new(std::sync::Mutex::new(opened)),
+        beside: std::sync::Mutex::default(),
+    };
+    assert!(!lent(Opened::Closed).wrote(Tables::ALL));
+    assert!(lent(Opened::Lost).wrote(Tables::ALL));
+}
+
+/// WordPress's own functions tell an extension what it wrote in its open
+/// transaction; undone, they tell what the site has.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reads_of_wordpress_s_functions_see_the_open_transaction() {
+    let _saves = SAVES.lock().await;
+    let site = crate::tests::classic::site_on(&saves(), "").await;
+    let theme = Theme::new(false);
+    theme.read_from(&site);
+    let (_writer, live) = scratch(theme, Some(posting())).await;
+    let told = |live: &Live| {
+        let get = |name: &str, args: &[Value]| {
+            let call = hyscribe_ext::ContextCall::Get(name.into(), args.to_vec());
+            live.context(&call, &|kind| kind == "post")
+        };
+        let title = [text("post_title"), Value::Int(1)];
+        (
+            get("get_post_field", &title),
+            get(
+                "get_the_author_meta",
+                &[text("display_name"), Value::Int(1)],
+            ),
+        )
+    };
+    let before = asked(&live, told).await;
+    let seen = asked(&live, move |live| {
+        live.begin(SHOP).unwrap();
+        let untouched = told(live);
+        let title = hyscribe_phpser::json_decode(br#"{"ID":1,"post_title":"Within"}"#).unwrap();
+        let post = SavedPost {
+            post_type: "post".into(),
+            registered: None,
+            publish: true,
+            category: None,
+            tags: None,
+            terms: Vec::new(),
+        };
+        live.update_post(&title, &post).unwrap();
+        let fields = [("display_name".to_string(), "Within".to_string())];
+        assert_eq!(live.update_user(1, &fields), Ok(Ok(1)));
+        let within = told(live);
+        live.rollback(Begun::Transaction);
+        (untouched, within, told(live))
+    });
+    let (untouched, within, after) = seen.await;
+    assert_eq!(untouched, before);
+    assert_eq!(within, (Ok(text("Within")), Ok(text("Within"))));
+    assert_eq!(after, before);
 }

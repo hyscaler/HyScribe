@@ -37,10 +37,15 @@ fn kept(value: &[u8]) -> String {
 /// The site and browser of a case, named after its role or browser, and
 /// `-tt4` or `-tt3` for another embedded theme active, `-boxes` for the
 /// plugin's meta boxes, `-boxesorder` for those the user ordered and closed
-/// and `-own` for the plugin's post types.
+/// and `-own` for the plugin's post types, and `-pkplain`, `-pkjson` or
+/// `-pkchild` for a classic theme's package.
 fn site_of(case: &str) -> (Role, &'static Browser<'static>) {
     let (case, theme) = match case.rsplit_once('-') {
-        Some((case, theme @ ("tt4" | "tt3" | "boxes" | "boxesorder" | "own"))) => (case, theme),
+        Some((
+            case,
+            theme @ ("tt4" | "tt3" | "boxes" | "boxesorder" | "own" | "pkplain" | "pkjson"
+            | "pkchild"),
+        )) => (case, theme),
         _ => (case, ""),
     };
     let (role, browser) = match case.rsplit('-').next().unwrap_or_default() {
@@ -132,7 +137,15 @@ fn golden_cases() -> Vec<(String, Parts)> {
     let core = cases_of(include_str!("../../tests/golden/post-editor.tsv"));
     let core = core.into_iter().map(|(case, parts)| (case.into(), parts));
     let own = cases_of(OWN).into_iter();
+    // Twenty Twenty-One enqueues and registers block styles in PHP, which a
+    // package has no call for.
+    let packages = cases_of(include_str!("../../tests/golden/post-editor-packages.tsv"));
+    let packages = packages
+        .into_iter()
+        .map(|(case, parts)| (case.into(), parts));
+    let packages = packages.filter(|(case, _): &(String, _)| !case.ends_with("-pktt1"));
     core.chain(own.map(|(case, parts)| (format!("{case}-own"), parts)))
+        .chain(packages)
         .collect()
 }
 
@@ -218,7 +231,7 @@ fn editor_pieces_are_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(cases.len(), 16 + 7 + 8);
+    assert_eq!(cases.len(), 16 + 7 + 8 + 3 * 4);
 }
 
 /// The page of each case of `post-editor.tsv`, its preloads' data left

@@ -6,7 +6,7 @@
 use super::*;
 use hyscribe_config::{Mode, Secret, SslMode};
 use hyscribe_model::{
-    CommentQuery, FormatFilter, StatusFilter, Term, TermFilter, TermOrder, TermQuery,
+    CommentQuery, FormatFilter, MetaQuery, StatusFilter, Term, TermFilter, TermOrder, TermQuery,
     TimeCondition, User, UserQuery,
 };
 
@@ -2904,6 +2904,15 @@ async fn rest_queries_read_every_clause() {
         roles: vec!["administrator".into(), "editor".into()],
         every_role: vec!["administrator".into()],
         excluded_roles: vec!["editor".into(), "author".into()],
+        only: vec!["a:0:{}".into(), r#"a:1:{s:13:"administrator";b:1;}"#.into()],
+        meta: Some(MetaQuery {
+            any: false,
+            clauses: vec![Clause::One(MetaClause {
+                key: "nickname".into(),
+                test: MetaTest::Is(MetaCompare::Like, "dmi".into()),
+                cast: MetaCast::Char,
+            })],
+        }),
         level_key: Some("wp_user_level".into()),
         published: Some(vec!["post".into()]),
         nicenames: vec![b"admin".to_vec()],
@@ -3015,6 +3024,42 @@ async fn users_are_listed_in_time() {
     };
     assert_eq!(ids(without("administrator")).await, Vec::<u64>::new());
     assert_eq!(ids(without("editor")).await, [1]);
+    // One of the capabilities as stored, and a meta clause or any of some.
+    let only = |caps: &[&str]| UserQuery {
+        caps_key: caps_key(),
+        only: caps.iter().map(|caps| (*caps).to_string()).collect(),
+        ..UserQuery::default()
+    };
+    let administrator = r#"a:1:{s:13:"administrator";b:1;}"#;
+    assert_eq!(ids(only(&["a:0:{}", administrator])).await, [1]);
+    assert_eq!(ids(only(&["none", "other"])).await, Vec::<u64>::new());
+    let holding = |any: bool, keys: &[&str]| UserQuery {
+        caps_key: caps_key(),
+        include: vec![1],
+        meta: Some(MetaQuery {
+            any,
+            clauses: keys
+                .iter()
+                .map(|key| {
+                    Clause::One(MetaClause {
+                        key: (*key).to_string(),
+                        test: MetaTest::Exists,
+                        cast: MetaCast::Char,
+                    })
+                })
+                .collect(),
+        }),
+        ..UserQuery::default()
+    };
+    for (any, keys, found) in [
+        (false, ["nickname", "wp_capabilities"], true),
+        (false, ["nickname", "no_such_key"], false),
+        (true, ["nickname", "no_such_key"], true),
+        (true, ["no_such_key", "no_other_key"], false),
+    ] {
+        let expected: &[u64] = if found { &[1] } else { &[] };
+        assert_eq!(ids(holding(any, &keys)).await, expected, "{any} {keys:?}");
+    }
     for (text, anchored, found) in [
         ("dmi", (false, false), true),
         ("dmi", (true, false), false),

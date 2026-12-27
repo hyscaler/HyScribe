@@ -136,6 +136,11 @@ async fn cached(settings: Settings) -> crate::Db {
     }
 }
 
+/// A reader with an object cache of its own.
+pub(crate) async fn caching() -> crate::Db {
+    cached(settings(true)).await
+}
+
 fn sql(text: &'static str) -> crate::Sql {
     crate::Sql::new(text)
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::cache::Table;
+use crate::cache::Tables;
 use crate::statement::{connection_id, kill};
 use crate::{DbError, Write, Writer, db_error};
 
@@ -38,9 +38,9 @@ impl Open {
         self.until
     }
 
-    /// Whether it wrote `table`, whose rows are then read in it alone.
-    pub fn wrote(&self, table: Table) -> bool {
-        self.write.core.contains(table)
+    /// Whether it wrote one of `tables`, whose rows are then read in it alone.
+    pub fn wrote(&self, tables: Tables) -> bool {
+        tables.tables().any(|table| self.write.core.contains(table))
     }
 
     fn over(&self) -> bool {

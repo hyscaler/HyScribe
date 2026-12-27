@@ -40,7 +40,8 @@
 /// - `files`, a file of a granted folder sent as the answer
 /// - `images`, the image editor
 ///
-/// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status`, and
+/// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status` and
+/// `comments.delete`, and
 /// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`, and
 /// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
@@ -1361,6 +1362,9 @@ interface comments {
     /// reactions are not served. Fires `transition_comment_status` as every
     /// status change of the host does.
     set-status: func(id: u64, status: string) -> result<bool, sdk-error>;
+    /// `wp_delete_comment( $id, $force )` (0.10, `[comments] delete`) of a
+    /// comment of its own types the signed in user may edit; false for none.
+    delete: func(id: u64, force: bool) -> result<bool, sdk-error>;
 }
 
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and

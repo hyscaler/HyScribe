@@ -176,9 +176,9 @@ fn format_elements(context: &Context) -> Value {
     crate::response::list(formats.into_iter().map(element).collect())
 }
 
-/// `wp_is_block_theme()`, which only the embedded block themes answer.
+/// `wp_is_block_theme()`.
 fn block_theme(context: &Context) -> bool {
-    crate::editor::themes::bundled(context)
+    crate::editor::themes::served(context) && context.site.theme().is_block_theme()
 }
 
 /// An entity's name as the registries know it, for a post type shown in
@@ -242,7 +242,7 @@ fn with_origin(definition: &Value, origin: Value) -> Value {
 
 /// `get_items()` of the actions route.
 fn actions(context: &Context, params: &Params) -> Result<Response, RestError> {
-    if !block_theme(context) {
+    if !crate::editor::themes::served(context) {
         return Err(RestError::not_ported());
     }
     let (kind, name) = (params.text("kind"), params.text("name"));
@@ -381,7 +381,7 @@ fn default_fields(context: &Context, name: &str) -> Vec<String> {
         ("excerpt", has("excerpt")),
         (
             "featured_media",
-            has("thumbnail") && theme_supports(context, "post-thumbnails"),
+            has("thumbnail") && context.site.theme().thumbnails_for(name),
         ),
         ("format", has("post-formats") && formats),
         ("last_edited_date", true),

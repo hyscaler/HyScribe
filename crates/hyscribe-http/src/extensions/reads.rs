@@ -29,6 +29,7 @@ use hyscribe_render::site::Site as _;
 use hyscribe_render::term_template::{TermArgs, keyed_terms, wp_term};
 use hyscribe_render::types::Taxonomy;
 use hyscribe_write::Read;
+use std::time::Duration;
 use tokio::runtime::Handle;
 
 use super::UNSERVED;
@@ -194,6 +195,12 @@ pub(super) fn answer(
             };
             let count = reads.wait(site.db.count_posts(&query));
             Value::String(count.to_string().into_bytes())
+        }
+        // `WP_User::get_data_by()`: no user for an ID below 1.
+        ("get_user_by", [Value::String(field), Value::Int(..=0)])
+            if field.eq_ignore_ascii_case(b"id") =>
+        {
+            Value::Bool(false)
         }
         ("get_user_by", [Value::String(field), id]) if field.eq_ignore_ascii_case(b"id") => {
             match public_user((site, reads), positive(id)?) {
@@ -835,32 +842,47 @@ fn user_query(asked: &[(Key, Value)], readable: Readable<'_>) -> Result<UserQuer
 
 /// The users `asked` for, for a person who may list users: as `get_users()`
 /// answers them, or with the total as `WP_User_Query` holds them.
-pub(super) async fn listed(read: Read<'_, '_>, asked: UserList) -> Result<Value, DbError> {
-    let query = |prefix: &str| UserQuery {
-        caps_key: format!("{prefix}capabilities"),
-        ..asked.query.clone()
-    };
-    let roles = |prefix: &str| format!("{prefix}user_roles");
+pub(super) async fn listed(mut read: Read<'_, '_>, asked: UserList) -> Result<Value, DbError> {
     let (counted, time) = (asked.counted, asked.time);
-    let ((users, total), defined) = match read {
-        Read::Shadow(db) => {
-            let found = db.listed_users(&query(db.prefix()), counted, time).await?;
-            (found, db.option(&roles(db.prefix())).await?)
-        }
-        Read::Action(write) => {
-            let query = query(write.prefix());
-            let found = write.listed_users(&query, counted, time).await?;
-            let roles = roles(write.prefix());
-            (found, write.option_value(&roles).await?)
-        }
+    let (users, total) = found(&mut read, asked.query.clone(), counted, time).await?;
+    let roles = format!("{}user_roles", read.prefix());
+    let defined = match &mut read {
+        Read::Shadow(db) => db.option(&roles).await,
+        Read::Action(write) => write.option_value(&roles).await,
     };
-    let defined = entries(defined);
+    let defined = entries(defined?);
     let shown = |user: &ListedUser| account(user, &defined, (asked.login, asked.email));
     let users = list(users.iter().map(shown));
     Ok(match counted {
         true => object(vec![("results", users), ("total_users", int(total))]),
         false => users,
     })
+}
+
+/// The users `query` lists, and with `counted` how many it has.
+pub(super) async fn found(
+    read: &mut Read<'_, '_>,
+    query: UserQuery,
+    counted: bool,
+    time: Duration,
+) -> Result<(Vec<ListedUser>, u64), DbError> {
+    let query = UserQuery {
+        caps_key: format!("{}capabilities", read.prefix()),
+        ..query
+    };
+    let mut found = match read {
+        Read::Shadow(db) => db.listed_users(&query, counted, time).await?,
+        Read::Action(write) => write.listed_users(&query, counted, time).await?,
+    };
+    // The database compares without case; the role is the exact one.
+    let only = |user: &ListedUser| {
+        query
+            .only
+            .iter()
+            .any(|caps| caps.as_bytes() == user.capabilities)
+    };
+    found.0.retain(|user| query.only.is_empty() || only(user));
+    Ok(found)
 }
 
 /// A user as a list for who may list users tells of them: the profile, when

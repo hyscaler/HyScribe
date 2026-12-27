@@ -529,6 +529,17 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 
 - `[hooks] background = true` (SDK 0.9, item `hooks.background`, decided like any item) lets the events the cron runs for the extension use a host-fixed envelope of 30 seconds a call and for the event, with a wall limit of 60 seconds, where a page request has at most the 500 ms and 2000 ms of `[limits]` at their ceiling. It is what a batch of queued actions, such as WooCommerce's Action Scheduler, runs in: its own time limit is 30 seconds. `[limits]` never raises it, the memory limit and the table, row and byte limits are the extension's own as before, and a page, a REST request or an action never has it: only the cron runner makes its request a background one. A timeout in it counts as a fault toward `faults.txt` as any other. With the item refused the extension runs its events in its page limits
 
+## Amendment: the users an extension's staff serve (2026-12-26, Proposed)
+
+- `[users] served = ["role:capability"]` (SDK 0.10) shows the users of one of the extension's own roles to whoever holds one of its own capabilities. `[users] queries` keeps its rule: it answers a person who may `list_users`
+- The host decides who is such a user from the stored capabilities, byte for byte: exactly that role and nothing else. The role itself must hold only `read` and capabilities of the extension's own, so no one with power over the site is ever listed, found, counted or read
+- Statements on the `users` and `usermeta` tables are not widened by it
+- `[users] own_email` (SDK 0.10) is the address of the person signed in, apart from `[database] personal`, which is about everyone's
+
+## Amendment: taxonomies under a prefix (2026-12-26, Proposed)
+
+- `[taxonomies] write` takes a prefix ending in `_*`, for the taxonomies a site makes as it needs them. It is bounded in length, in number and by the 1024 taxonomies of an extension, and refused where a taxonomy of WordPress's starts with it. Reading or assigning another extension's terms still names each taxonomy
+
 ## Amendment: registrations made again and their filters (2026-12-26)
 
 Status: Proposed.

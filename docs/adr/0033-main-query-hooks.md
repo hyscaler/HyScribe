@@ -44,3 +44,10 @@ The test extension and the plugin it stands in for make WooCommerce's changes in
 - WooCommerce's catalogue orders, its price filter and its visibility and stock exclusions can be ported without SQL text
 - The interface does not serve `GROUP BY`, `DISTINCT`, `fields` or `LIMIT` clauses, `OR` between conditions, conditions across joins, joins on keys other than the post ID, `posts_search`, other query filters, `the_posts`, relevance ordering, nested or `OR` tax queries, or `posts_per_page` above 100 or equal to `-1`. Only category queries can include children.
 - The SDK's `main-query` interface is added at the end of the 0.9 world; earlier extensions are unchanged
+
+## Amendment: the list screens of an extension's own types (2026-12-26, Proposed)
+
+- In WordPress `edit.php` runs the main query, so a plugin filters its list with `pre_get_posts` or `request`. The hooks of this ADR now run for the list of a post type an extension registered, with the same typed calls and the same grants
+- The type, the statuses and the authors a person may see are fields of the host's query, not vars, so a hook narrows the list and never widens it
+- The lists of core's own types run no hook, as an extension's guard may be missing there
+- The `request` filter is not served: it hands an extension the vars of every request before the host has checked them

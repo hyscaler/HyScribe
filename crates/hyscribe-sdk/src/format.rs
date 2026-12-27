@@ -155,6 +155,17 @@ pub fn wp_strip_all_tags(text_in: &str, remove_breaks: bool) -> Result<String, S
     text(context::get("wp_strip_all_tags", &args))
 }
 
+/// `wptexturize( $text )`, the host's, in any request: typographic quotes
+/// and dashes (SDK 0.10).
+pub fn wptexturize(text_in: &str) -> Result<String, SdkError> {
+    text(context::get("wptexturize", &[Value::from(text_in)]))
+}
+
+/// `make_clickable( $text )`, the host's, in any request (SDK 0.10).
+pub fn make_clickable(text_in: &str) -> Result<String, SdkError> {
+    text(context::get("make_clickable", &[Value::from(text_in)]))
+}
+
 /// `strip_shortcodes( $content )`, the host's, in a request: core's
 /// shortcodes and every active extension's.
 pub fn strip_shortcodes(content: &str) -> Result<String, SdkError> {

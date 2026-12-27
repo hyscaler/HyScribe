@@ -16,7 +16,7 @@ use crate::types::can_edit_any;
 use crate::{Context, Endpoint};
 
 use super::core;
-use super::themes::bundled;
+use super::themes::served;
 
 /// A pattern's keys as registered, in the order `prepare_item_for_response()`
 /// adds them, and as the route names them below (every one in every context).
@@ -156,7 +156,7 @@ pub(super) fn migrated(categories: &Value) -> Value {
 
 /// `get_items()`: the patterns core and then the theme register.
 fn patterns(context: &Context, params: &Params) -> Result<Response, RestError> {
-    if !bundled(context) {
+    if !served(context) {
         return Err(RestError::not_ported());
     }
     if context.head {

@@ -623,7 +623,8 @@ pub trait Site: Send + Sync {
     ) -> Result<bool, String>;
     /// Whether the `meta` interface reads user `id`'s meta for who asks: a
     /// user hidden from them reads as one with no meta (ADR 0022).
-    fn shows_user_meta(&self, id: u64) -> Result<bool, String>;
+    /// `grants` add the users `[users] served` shows them.
+    fn shows_user_meta(&self, id: u64, grants: &Grants) -> Result<bool, String>;
     /// The users who asks may see (ADR 0022's visitor rule), which the
     /// `users` and `usermeta` tables' row scopes show (ADR 0025).
     fn shown_users(&self) -> Result<Shown, String>;
@@ -748,9 +749,9 @@ pub trait Site: Send + Sync {
         readable: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Value, String>;
     /// The users of `list`, or none when no person is acting or theirs may
-    /// not list users: an array of them, and with `counted` an array of
+    /// not list users nor is shown any under `grants`' `[users] served`: an array of them, and with `counted` an array of
     /// those `results` and the `total_users`.
-    fn list_users(&self, list: &UserList) -> Result<Option<Value>, String>;
+    fn list_users(&self, list: &UserList, grants: &Grants) -> Result<Option<Value>, String>;
     /// `settings_fields( $group )` on the admin page the request serves
     /// (SDK 0.4): its nonce is the current user's.
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String>;
@@ -861,6 +862,14 @@ pub trait Site: Send + Sync {
     /// `denied` for no signed in user, a comment of a type core keeps apart
     /// and one the user may not moderate.
     fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept>;
+    /// `wp_delete_comment( $id, $force )` of a comment of a type in `kinds`
+    /// that the signed in user may edit: false for no such comment.
+    fn delete_comment(
+        &self,
+        id: u64,
+        force: bool,
+        kinds: &BTreeSet<String>,
+    ) -> Result<bool, Unkept>;
     /// A term write of the extension's own taxonomy, in an action.
     fn write_terms(&self, call: &TermCall) -> Result<Termed, String>;
     /// The extension `slug`'s statement, checked against its grants, within

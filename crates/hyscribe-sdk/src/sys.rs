@@ -2711,6 +2711,10 @@ pub mod comments {
     pub fn set_status(id: u64, status: &str) -> Result<bool, SdkError> {
         kept(format!("status {id} {status}")).map(|_| true)
     }
+
+    pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
+        kept(format!("delete {id} {force}")).map(|_| true)
+    }
 }
 
 pub mod users {

@@ -2898,6 +2898,9 @@ impl crate::site_health::HealthSite for Role {
         }
         [5, 10, 900]
     }
+    fn registration_limit(&self) -> Option<u32> {
+        (!self.variant().starts_with("o35")).then_some(3)
+    }
     fn page_cache(&self) -> Option<crate::site_health::PageCache> {
         self.variant()
             .starts_with("o35")

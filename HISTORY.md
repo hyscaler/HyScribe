@@ -10,6 +10,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a plugin that asks for the site's address while it is activated, such as HyScribe SEO Suite, can be activated from the Plugins screen
 - Fixed: markup that repeats an attribute hundreds of times in one tag no longer makes a page grow to gigabytes
 
+## 2026-12-27: The limit of new accounts is shown and documented
+
+- Three new accounts an hour for each client address stays the default. `REGISTRATION_LIMIT_ADDRESS` in `.env` raises it, up to 1000, and `-1` turns it off, as since 0.1.0. The documentation now says that it also counts the accounts an extension's form makes, such as a shop's checkout, and when to raise it
+- Site Health's HyScribe section lists it with the login limits
+
 ## 2026-12-27: An image is kept without the sizes that fail
 
 - Fixed: an uploaded image one of whose smaller sizes could not be written was answered with an error, in REST, `async-upload` and Add New Media, though its attachment was stored. As in WordPress it is kept without that size and the upload is answered as any other, with `X-WP-Upload-Attachment-ID`. So is one whose `-scaled` copy fails, which keeps its original, and one where making the sizes stops, which has none (ADR 0015's amendment)

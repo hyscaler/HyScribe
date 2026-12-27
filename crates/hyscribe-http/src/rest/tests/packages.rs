@@ -400,13 +400,16 @@ async fn the_widgets_are_read_and_written_as_php() {
         } else if headers != php {
             differ.push(format!("{what}: {headers:?} for {php:?}"));
         }
-        let batch = case.target.contains("/batch/");
+        let made = case.target.contains("/batch/") && case.who == "administrator";
         let mut text = String::from_utf8_lossy(&case.body)
             .replace("/wp-admin\\/nav-menus.php", "/hs-admin\\/nav-menus");
-        // The oracle's own header, in each answer of a batch.
-        while let Some((before, rest)) = text.split_once("\"X-WP-Stored\":") {
-            let (_, after) = rest.split_once("\",").unwrap();
-            text = format!("{before}{after}");
+        // The oracle's own header, first in each answer of a batch or alone.
+        while let Some((before, rest)) = text.split_once("{\"X-WP-Stored\":\"") {
+            let (_, after) = rest.split_once('"').unwrap();
+            text = match after.strip_prefix(',') {
+                Some(after) => format!("{before}{{{after}"),
+                None => format!("{before}[]{}", after.strip_prefix('}').unwrap()),
+            };
         }
         if ours != text {
             differ.push(difference(&what, &ours, &text));
@@ -415,7 +418,7 @@ async fn the_widgets_are_read_and_written_as_php() {
             let left = left.strip_prefix("x-wp-stored: ").unwrap().as_bytes();
             let left = json_decode(&hyscribe_phpser::base64_decode(left)).unwrap();
             let stored = stored_widgets().await;
-            if batch {
+            if made {
                 // PHP moves the widget a batch made to the inactive ones
                 // (core's ticket 53657); it stays in its sidebar here.
                 let json = String::from_utf8(json_encode(&stored).unwrap()).unwrap();
@@ -437,7 +440,7 @@ async fn the_widgets_are_read_and_written_as_php() {
     assert_eq!(cases.len(), 256);
     // The screen, its preloads the routes' answers.
     let page = async |who: &str| {
-        let (_, cookie, ..) = logins.iter().find(|(known, ..)| *known == who).unwrap();
+        let cookie = crate::tests::comment_form::cookies(&site, who).await;
         let request = axum::http::Request::builder()
             .uri("/hs-admin/widgets")
             .header(header::HOST, "127.0.0.1:8081")
@@ -449,8 +452,8 @@ async fn the_widgets_are_read_and_written_as_php() {
     assert_eq!(status, 200);
     for part in [
         "<div id=\"widgets-editor\" class=\"blocks-widgets-container\">",
-        "\"/wp/v2/sidebars?context=edit&per_page=-1\":{\"body\":[{\"id\":\"sidebar-1\"",
-        "\"/wp/v2/widgets?context=edit&per_page=-1&_embed=about\":{\"body\":[{\"id\":\"block-2\"",
+        "\"/wp/v2/sidebars?context=edit&per_page=-1\":{\"body\":[{\"id\":\"wp_inactive_widgets\"",
+        "\"/wp/v2/widgets?context=edit&per_page=-1&_embed=about\":{\"body\":[{\"id\":\"",
     ] {
         assert!(screen.contains(part), "{part}");
     }

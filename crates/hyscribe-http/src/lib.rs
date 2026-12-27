@@ -2787,7 +2787,7 @@ const FRONT_PAGE: &str = "front-page";
 /// none; any other answer keeps the theme's own file (an extension names no
 /// file to run). Whether the theme has the file is `found` out for a filter
 /// alone.
-fn frontpage_template(candidates: Vec<String>, found: impl Fn() -> bool) -> Vec<String> {
+fn frontpage_template(candidates: Vec<String>, found: &dyn Fn() -> bool) -> Vec<String> {
     if !candidates.iter().any(|name| name == FRONT_PAGE)
         || !hyscribe_model::hooks::has_filter("frontpage_template")
     {
@@ -2854,7 +2854,7 @@ fn template_hierarchy(
     request: &Request,
     candidates: Vec<String>,
     block: bool,
-    has: impl Fn(&[String]) -> bool,
+    has: &dyn Fn(&[String]) -> bool,
 ) -> Vec<String> {
     use hyscribe_phpser::{Key, Value};
     let hook = |kind: &str| format!("{kind}_template_hierarchy");
@@ -2949,8 +2949,8 @@ fn render_page(
             .theme
             .begin((site, request), files, (title, Some(global)));
         let has = |candidates: &[String]| hyscribe_ext::locate(candidates, files).is_some();
-        let candidates = template_hierarchy(request, candidates, false, has);
-        let candidates = frontpage_template(candidates, || has(&[FRONT_PAGE.to_string()]));
+        let candidates = template_hierarchy(request, candidates, false, &has);
+        let candidates = frontpage_template(candidates, &|| has(&[FRONT_PAGE.to_string()]));
         let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         // `template_include`: an extension's own template for a request of
         // its own post type or taxonomy, or of the page the administrator
@@ -2977,8 +2977,8 @@ fn render_page(
             theme.begin_blocks((site, request));
         }
         let has = |candidates: &[String]| block_template(&site.theme, &reads, candidates).is_some();
-        let candidates = template_hierarchy(request, candidates, true, has);
-        let candidates = frontpage_template(candidates, || has(&[FRONT_PAGE.to_string()]));
+        let candidates = template_hierarchy(request, candidates, true, &has);
+        let candidates = frontpage_template(candidates, &|| has(&[FRONT_PAGE.to_string()]));
         // Every block theme has an index template.
         let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
         if toolbar.is_some() {
@@ -3131,7 +3131,8 @@ fn packaged_theme(
     let (slug, template) = (site.option("stylesheet"), site.option("template"));
     let features = running.theme.features(!global.base_layout());
     let formats = features.iter().find(|(name, _)| name == "post-formats");
-    let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0))?.as_array());
+    let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0)));
+    let formats = formats.and_then(Value::as_array);
     let formats: Vec<Vec<u8>> = formats
         .unwrap_or_default()
         .iter()
@@ -3146,13 +3147,7 @@ fn packaged_theme(
         .collect();
     let named = files.iter().filter_map(|file| {
         let name = file.name.clone()?;
-        // `Template Post Type`, pages without it.
-        let types = if file.post_types.is_empty() {
-            vec!["page".to_string()]
-        } else {
-            file.post_types.clone()
-        };
-        Some((file.file.clone(), name, types))
+        Some((file.file.clone(), name, template_types(file)))
     });
     let style = running.themes.join(&slug).join("public/style.css");
     let bytes = theme::headers::HEADER_BYTES as u64;
@@ -3172,6 +3167,14 @@ fn packaged_theme(
         slug,
         template,
     })
+}
+
+/// `Template Post Type` of a page template, pages where it names none.
+fn template_types(file: &hyscribe_ext::TemplateFile) -> Vec<String> {
+    match file.post_types.is_empty() {
+        true => vec!["page".into()],
+        false => file.post_types.clone(),
+    }
 }
 
 /// The most style variations read of a package, and the most bytes of each.

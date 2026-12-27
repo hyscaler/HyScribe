@@ -25,7 +25,7 @@ use hyscribe_write::comments::{
     update_comment,
 };
 use hyscribe_write::options::{
-    add_metadata, add_option, delete_metadata, delete_option, get_option, sanitize_option,
+    add_metadata, add_option, delete_metadata, delete_option, get_option, sanitize_update,
     update_metadata, update_option,
 };
 use hyscribe_write::posts::{
@@ -637,7 +637,11 @@ async fn settings_saved(write: &mut Write<'_>, save: &SettingsSave) -> Result<Ou
         };
         let missing = get_option(write, option).await? == Value::Bool(false);
         let given = value.clone();
-        let mut value = sanitize_option(write, option, value.clone()).await?.value;
+        let sanitized = sanitize_update(write, option, value.clone()).await?;
+        if sanitized.unchecked {
+            continue;
+        }
+        let mut value = sanitized.value;
         // `sanitize_option()` falls back on `get_option()`, which reads the
         // default for an option not stored.
         if let Some(default) = default.as_ref().filter(|_| missing)

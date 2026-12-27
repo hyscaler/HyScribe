@@ -6759,7 +6759,7 @@ fn a_template_type_without_a_filter_keeps_its_names() {
     let given = ["category-x", "category", "search", "index"].map(String::from);
     let kept = hyscribe_model::hooks::scoped(&dispatch, || {
         let request = hyscribe_render::site::Request::default();
-        super::template_hierarchy(&request, given.to_vec(), true, |names| {
+        super::template_hierarchy(&request, given.to_vec(), true, &|names| {
             names.iter().any(|name| name == "index")
         })
     });
@@ -6791,7 +6791,7 @@ fn each_type_s_template_hierarchy_is_filtered_until_one_is_found() {
     let run = |request: &Request, given: &[&str], answers: &[(&str, Value)], has: &str| {
         let has = |names: &[String]| names.iter().any(|name| name == has);
         let (kept, fired) = hyscribe_testkit::hooks::recorded(answers, || {
-            super::template_hierarchy(request, names(given), true, has)
+            super::template_hierarchy(request, names(given), true, &has)
         });
         let fired: Vec<(String, Value)> = fired.into_iter().map(|(h, v, _)| (h, v)).collect();
         (kept, fired)
@@ -6890,10 +6890,10 @@ fn each_type_s_template_hierarchy_is_filtered_until_one_is_found() {
     // A classic theme's are file names; nothing attached changes nothing.
     let (kept, _) =
         hyscribe_testkit::hooks::recorded(&[(search, files(&["results", "search.php"]))], || {
-            super::template_hierarchy(&list, names(&["search", "index"]), false, |_| true)
+            super::template_hierarchy(&list, names(&["search", "index"]), false, &|_| true)
         });
     assert_eq!(kept, names(&["search", "index"]));
-    let as_is = super::template_hierarchy(&list, names(&["search", "index"]), true, |_| false);
+    let as_is = super::template_hierarchy(&list, names(&["search", "index"]), true, &|_| false);
     assert_eq!(as_is, names(&["search", "index"]));
 }
 
@@ -6906,7 +6906,7 @@ fn the_frontpage_template_filter_can_turn_the_template_off() {
     let all = names(&["front-page", "home", "index"]);
     let answer = |value: hyscribe_phpser::Value, has: bool| {
         hyscribe_testkit::hooks::recorded(&[("frontpage_template", value)], || {
-            super::frontpage_template(all.clone(), || has)
+            super::frontpage_template(all.clone(), &|| has)
         })
     };
     let text = |t: &str| hyscribe_phpser::Value::String(t.as_bytes().to_vec());
@@ -6920,10 +6920,10 @@ fn the_frontpage_template_filter_can_turn_the_template_off() {
     assert_eq!(none, all);
     assert_eq!(fired[0].1, text(""));
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[("frontpage_template", text(""))], || {
-        super::frontpage_template(names(&["home", "index"]), || true)
+        super::frontpage_template(names(&["home", "index"]), &|| true)
     });
     assert!(fired.is_empty());
-    assert_eq!(super::frontpage_template(all.clone(), || true), all);
+    assert_eq!(super::frontpage_template(all.clone(), &|| true), all);
 }
 
 /// A visitor's `orderby=none` leaves the main query its default order, and an

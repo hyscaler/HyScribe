@@ -805,6 +805,28 @@ impl Role {
             })
             .to_vec();
         }
+        // A ticket with an autosave, and the file of a lease's image.
+        if self.variant() == "e5kept" {
+            let autosave = hyscribe_model::Post {
+                id: 9802,
+                parent: 9801,
+                title: b"A ticket".to_vec(),
+                name: b"9801-autosave-v1".to_vec(),
+                date: "2026-11-02 10:00:01".into(),
+                modified_gmt: "2026-11-02 10:00:01".into(),
+                post_type: "revision".into(),
+                status: "inherit".into(),
+                ..hyscribe_model::Post::default()
+            };
+            let file = hyscribe_model::Post {
+                id: 9803,
+                date: "2026-11-02 10:00:00".into(),
+                post_type: "attachment".into(),
+                mime_type: "application/pdf".into(),
+                ..hyscribe_model::Post::default()
+            };
+            return vec![autosave, file];
+        }
         if self.variant() == "records" {
             return [(901, 1, "My record"), (902, 2, "Their record")]
                 .map(|(id, author, title)| hyscribe_model::Post {
@@ -957,7 +979,9 @@ impl CapabilityData for Role {
             let caps = hyscribe_phpser::json_decode(grants.as_bytes()).unwrap();
             return Some(hyscribe_phpser::encode(&caps));
         }
-        if self.variant() == "e5own" && ["administrator", "editor"].contains(&role) {
+        if ["e5own", "e5kept"].contains(&self.variant())
+            && ["administrator", "editor"].contains(&role)
+        {
             let types = crate::menu::MenuUser::own_types(self);
             let caps = types.iter().flat_map(|own| {
                 let names = ["edit_post", "read_post", "delete_post", "edit_posts"];
@@ -1178,7 +1202,7 @@ impl MenuUser for Role {
                 })
                 .to_vec();
         }
-        if ["e5own", "e5boxesover"].contains(&self.variant()) {
+        if ["e5own", "e5kept", "e5boxesover"].contains(&self.variant()) {
             // As the plugin's `terms` state registers them.
             return [
                 ("ext_ticket", r#"{"labels":{"name":"Tickets","singular_name":"Ticket","add_new_item":"New ticket","edit_item":"Edit ticket"},"public":true,"show_in_rest":true,"rest_base":"ext-tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":["title","editor","excerpt","author","custom-fields","revisions","comments"],"menu_position":57,"taxonomies":["ext_ticket_kind"]}"#),
@@ -1380,6 +1404,9 @@ impl Urls for Role {
 }
 
 impl PageSite for Role {
+    fn additional_css(&self) -> Vec<u8> {
+        Vec::new()
+    }
     /// The theme of the variant `estyle` names a stylesheet.
     fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
         match self.variant() {
@@ -1518,6 +1545,9 @@ impl PageSite for Role {
             return Some(b"mfold=f&posts_list_mode=excerpt".to_vec());
         }
         match (self.variant(), name) {
+            ("e5kept", "metaboxhidden_ext_ticket") => {
+                return Some(b"a:1:{i:0;s:11:\"postexcerpt\";}".to_vec());
+            }
             ("g9keys", "comment_shortcuts") => return Some(b"true".to_vec()),
             ("f9folded", "user-settings") => return Some(b"mfold=f".to_vec()),
             ("f9unfold", "user-settings") => return Some(b"unfold=1&mfold=o".to_vec()),
@@ -2675,6 +2705,10 @@ impl crate::posts::PostsSite for Role {
         if self.j9_requests() {
             return crate::tools::content::meta(post.id, key);
         }
+        if self.variant() == "e5kept" {
+            let image = key == "_thumbnail_id" && post.post_type == "ext_lease";
+            return image.then(|| b"9803".to_vec());
+        }
         // The edit locks `reference/posts-list/golden.sh` adds.
         let lock: &[u8] = match (self.variant(), post.id, key) {
             ("h9locks", 301 | 307, "_edit_lock") => b"9999999999:2",
@@ -3007,7 +3041,8 @@ impl crate::nav_menus::MenusSite for Role {
     fn previewed_items(&self) -> &[hyscribe_render::site::PreviewedItem] {
         &[]
     }
-    fn previewed_setting(&self, _id: &str) -> Option<hyscribe_phpser::Value> {
-        None
+    fn previewed_setting(&self, id: &str) -> Option<hyscribe_phpser::Value> {
+        let menus = self.menus().filter(|menus| menus.previews());
+        menus.and_then(|_| crate::nav_menus::tests::previewed(id))
     }
 }

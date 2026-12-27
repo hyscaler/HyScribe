@@ -82,7 +82,8 @@ fn requests_not_ported_answer_the_batch_501() {
         .served()
         .map(|served| served.status);
     assert_eq!(answered, Some(501));
-    let refused = batch(retrieved, "visitor", delete);
+    let refusals = r#"{"path":"/wp/v2/posts","body":{"title":"x"}},{"method":"DELETE","path":"/wp/v2/widgets/block-2"}"#;
+    let refused = batch(default, "visitor", refusals);
     assert_eq!(refused.status, 207);
     let body = String::from_utf8_lossy(&refused.body).into_owned();
     assert!(body.contains("rest_cannot_create") && body.contains("rest_cannot_manage_widgets"));

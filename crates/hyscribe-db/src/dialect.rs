@@ -252,7 +252,7 @@ impl Dialect for MySql {
                 Box::pin(async move {
                     // The pool pings it next, which waits the delay out.
                     if conn.cached_statements_size() > IDLE_STATEMENTS {
-                        conn.clear_cached_statements().await?;
+                        return conn.clear_cached_statements().await.map(|()| true);
                     }
                     Ok(true)
                 })

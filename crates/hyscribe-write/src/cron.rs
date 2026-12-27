@@ -132,10 +132,8 @@ pub trait Extensions {
     /// writes posts knows as PHP does once `init` has run.
     fn registrations<'a>(
         &'a self,
-        _write: &'a mut Write<'_>,
-    ) -> Pin<Box<dyn Future<Output = Registrations> + 'a>> {
-        Box::pin(async { Registrations::default() })
-    }
+        write: &'a mut Write<'_>,
+    ) -> Pin<Box<dyn Future<Output = Registrations> + 'a>>;
 
     /// The event's action is over, `committed` or not: what the callbacks
     /// asked of the world outside the database (mail) goes out only when it

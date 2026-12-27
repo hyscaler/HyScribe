@@ -151,6 +151,9 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn nav_menus(&self) -> Vec<(String, String)> {
         self.rest.nav_menus()
     }
+    fn widget_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String> {
+        self.rest.widget_form(base, shown, agent)
+    }
     fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         self.rest.sidebars()
     }

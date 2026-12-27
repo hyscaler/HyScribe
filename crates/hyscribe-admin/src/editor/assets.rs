@@ -26,10 +26,10 @@ pub(crate) fn block_style_css(theme: &Theme) -> Vec<(Key, Value)> {
 }
 
 /// What `wp_default_styles()` adds to `wp-edit-blocks` for `theme`: the
-/// classic layout without a `theme.json`, and the block library's theme
+/// classic layout where the site's theme has no `theme_json`, and the block library's theme
 /// styles where the theme supports them and names no editor styles.
-pub(crate) fn editor_dependencies(assets: &mut Assets, theme: &Theme) {
-    if !theme.has_theme_json() {
+pub(crate) fn editor_dependencies(assets: &mut Assets, theme: &Theme, theme_json: bool) {
+    if !theme_json {
         assets.style_needs("wp-edit-blocks", "wp-editor-classic-layout-styles");
     }
     if theme.support("wp-block-styles").is_some() && theme.support("editor-style").is_none() {
@@ -47,7 +47,7 @@ pub(crate) fn resolved_assets(site: &dyn PostsSite) -> Value {
     if theme.has_theme_json() {
         assets.style_done("wp-reset-editor-styles");
     }
-    editor_dependencies(&mut assets, theme);
+    editor_dependencies(&mut assets, theme, theme.has_theme_json());
     assets.enqueue_script("wp-polyfill");
     assets.enqueue_style("wp-edit-blocks");
     if theme.support("wp-block-styles").is_some() {

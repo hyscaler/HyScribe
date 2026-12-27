@@ -262,21 +262,20 @@ pub fn customized(
     placed.sort_by_key(|(priority, at, _)| (*priority, *at));
     for (priority, at, widget) in placed {
         let markup = controls.control(widget, &Shown::Customized, &mut counter)?;
-        let (before, rest) = markup.split_once(WRAP[1])?;
-        let (content, after) = rest.rsplit_once(WRAP[2])?;
+        let (before, rest) = markup.split_once(WRAP[1]).unwrap_or_default();
+        let (content, after) = rest.rsplit_once(WRAP[2]).unwrap_or_default();
         let form = Form {
             id: text(&widget.id),
             base: widget.base.clone(),
             number: setting_number(widget),
-            name: Kind::of(&widget.base)?.name,
+            name: Kind::of(&widget.base).map_or_else(String::new, |kind| kind.name),
             priority,
             size: size_of(&widget.base),
             control: [before, WRAP[1], WRAP[2].trim_start(), after].concat(),
             content: content.trim().to_string(),
         };
-        if let Some(shelf) = sidebars.get_mut(at) {
-            shelf.forms.push(form);
-        }
+        let shelf = sidebars.get_mut(at).into_iter();
+        shelf.for_each(|shelf| shelf.forms.push(form.clone()));
     }
     let templates = available.iter().map(|(widget, control)| {
         let id = text(&esc_attr(&widget.id).into_bytes());

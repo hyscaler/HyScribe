@@ -25,6 +25,8 @@ pub enum Refused {
     /// `wp_new_comment()`'s false: a text the database would not take, even
     /// once stripped.
     Unsaved,
+    /// An extension's check of the comment did not run to its end.
+    Unchecked,
 }
 
 impl Refused {
@@ -35,6 +37,7 @@ impl Refused {
             Refused::Duplicate => "comment_duplicate",
             Refused::Flood => "comment_flood",
             Refused::Unsaved => "comment_save_error",
+            Refused::Unchecked => "comment_not_checked",
         }
     }
 }

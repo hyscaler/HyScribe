@@ -2348,6 +2348,30 @@ fn the_prefilters_run_over_the_file_array() {
     assert!(left.error.is_none());
 }
 
+/// A file a prefilter did not run to its end on is refused, whatever name it
+/// was left with; an error it has already is the one shown.
+#[test]
+fn a_file_its_prefilter_did_not_check_is_refused() {
+    let hook = "wp_handle_upload_prefilter";
+    let left = |answer: Option<Value>, error: Option<&str>| {
+        let file = Sent {
+            name: b"a.jpg".to_vec(),
+            kind: b"image/jpeg".to_vec(),
+            error: error.map(Into::into),
+            bytes: corpus("small.jpg"),
+        };
+        let checks = hyscribe_testkit::hooks::unrun(&[hook], answer);
+        let run = || NoHooks.wp_handle_upload_prefilter(file);
+        hyscribe_model::hooks::scoped(&checks, run).error
+    };
+    assert_eq!(left(None, None).as_deref(), Some(NOT_CHECKED));
+    assert_eq!(left(None, Some(TOO_LARGE)).as_deref(), Some(TOO_LARGE));
+    let ok = file_array(b"b.jpg", b"image/jpeg", Value::Int(0));
+    assert_eq!(left(Some(ok), None).as_deref(), Some(NOT_CHECKED));
+    let own = file_array(b"b.jpg", b"", Value::String(b"No.".to_vec()));
+    assert_eq!(left(Some(own), None).as_deref(), Some("No."));
+}
+
 /// A filter that stops the upload stops it through `handle()`.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]

@@ -651,6 +651,15 @@ fn an_extension_s_types_are_refused_as_in_php() {
         || target(&mixed, "post-new.php", "post_type=ext_item"),
     );
     assert_eq!(forced, None);
+    // One that asks for none has the classic editor, and an argument the
+    // editors do not read has neither.
+    let plain = editing_with(
+        vec![("use_block_editor_for_post", Value::Bool(false))],
+        || target(&site, "post.php", "post=9801&action=edit"),
+    );
+    assert!(matches!(plain, Some(Opens::Classic(Target::Edit(post))) if post.id == 9801));
+    let other = target(&site, "post.php", "post=9801&action=edit&x=1");
+    assert_eq!(other, None);
 }
 
 /// A block style an extension registers follows the built in theme's in the

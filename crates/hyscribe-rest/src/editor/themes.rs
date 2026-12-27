@@ -322,20 +322,22 @@ fn theme_supports(theme: &Theme) -> Value {
             String::from_utf8_lossy(&name.to_php_string()).into_owned()
         };
         let Some(support) = theme.support(&feature) else {
-            return Some((name.clone(), schema.get_str("default")?.clone()));
+            let default = schema.get_str("default");
+            return default.map(|default| (name.clone(), default.clone()));
         };
         let first = support.get(&Key::Int(0)).unwrap_or(support);
         let value = if formats {
             let declared = first.as_array().unwrap_or_default().iter();
             let declared = declared.map(|(_, format)| format.clone());
-            list(std::iter::once(text("standard")).chain(declared).collect())
+            let formats = std::iter::once(text("standard")).chain(declared);
+            Some(list(formats.collect()))
         } else if schema.get_str("type").and_then(Value::as_bytes) == Some(b"boolean") {
-            Value::Bool(true)
+            Some(Value::Bool(true))
         } else {
             // One the schema refuses is left out.
-            sanitize_value_from_schema(first, schema, &feature).ok()?
+            sanitize_value_from_schema(first, schema, &feature).ok()
         };
-        Some((name.clone(), value))
+        value.map(|value| (name.clone(), value))
     });
     Value::Array(prepared.collect())
 }

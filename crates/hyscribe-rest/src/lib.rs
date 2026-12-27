@@ -53,6 +53,7 @@ use std::sync::OnceLock;
 
 use hyscribe_fetch::{Args, Error as FetchError, Fetched};
 use hyscribe_kses::{esc_url_raw, url_host};
+use hyscribe_model::hooks::Unrun;
 use hyscribe_model::{Comment, CommentQuery, CommentRow, Post, Term, TermQuery, User, UserQuery};
 use hyscribe_phpser::{
     JsonError, Key, Value, is_empty_string, json_decode, json_encode, json_encode_pretty, lookup,
@@ -105,13 +106,9 @@ pub trait Site {
     }
 
     /// The classic themes installed as packages, beside the embedded themes.
-    fn packaged_themes(&self) -> Vec<PackagedTheme> {
-        Vec::new()
-    }
+    fn packaged_themes(&self) -> Vec<PackagedTheme>;
     /// `get_registered_nav_menus()`: each location with its description.
-    fn nav_menus(&self) -> Vec<(String, String)> {
-        Vec::new()
-    }
+    fn nav_menus(&self) -> Vec<(String, String)>;
     /// `$wp_registered_sidebars` of the active theme, in order.
     fn sidebars(&self) -> Vec<Sidebar> {
         Vec::new()
@@ -124,9 +121,7 @@ pub trait Site {
     /// The form of the widget of the class `base` with its number and
     /// instance, as `wp_render_widget_control()` prints it for the browser
     /// `agent`; `None` for one not ported.
-    fn widget_form(&self, _base: &str, _shown: (&str, &Value), _agent: &[u8]) -> Option<String> {
-        None
-    }
+    fn widget_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String>;
     /// `rest_url( $path )`, `path` starting with `/`.
     fn rest_url(&self, path: &str) -> String;
     /// `wp_verify_nonce( $nonce, $action )` for the logged in cookie's
@@ -301,7 +296,17 @@ pub trait Plugins {
     fn routes(&self) -> Vec<PluginRoute>;
     /// The answer of the extension's callback `callback` of `route` over
     /// `args`, run as `user`; none where it does not answer.
-    fn call(&self, route: &PluginRoute, callback: u32, args: &[Value], user: u64) -> Option<Value>;
+    ///
+    /// # Errors
+    ///
+    /// The callback did not run to its end.
+    fn call(
+        &self,
+        route: &PluginRoute,
+        callback: u32,
+        args: &[Value],
+        user: u64,
+    ) -> Result<Option<Value>, Unrun>;
     /// The names the filter `hook` answers over `core`'s, which a CORS
     /// header lists.
     fn cors(&self, hook: &str, core: &[&str]) -> Vec<String>;
@@ -1101,16 +1106,10 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
             if verified.is_some() {
                 served.send("X-WP-Nonce", site.create_nonce());
             }
-            // `rest_pre_dispatch`, given the request's method and route: a
-            // result it gives is the answer.
-            let route_bytes = route.to_vec();
-            let request_line: [&dyn std::any::Any; 2] = [&method, &route_bytes];
-            let early: Option<Response> =
-                hooks::apply_filters("rest_pre_dispatch", None, &request_line);
-            let dispatched = early.map_or_else(
-                || dispatch(&context, (&method, route), (params, json.err()), resumed),
-                Ok,
-            );
+            let dispatched = match hooks::admitted(&context) {
+                Ok(()) => dispatch(&context, (&method, route), (params, json.err()), resumed),
+                Err(refused) => Ok(refused.into_response()),
+            };
             match dispatched {
                 Ok(response) => response,
                 Err(Halt::NotPorted) => return Answer::Served(Served::not_ported()),

@@ -5,6 +5,8 @@
 //! menus' `/wp/v2/menus`, `/wp/v2/menu-items` and `/wp/v2/menu-locations`,
 //! read only.
 
+use std::num::NonZeroU64;
+
 use hyscribe_model::TermQuery;
 use hyscribe_phpser::{Key, Value};
 
@@ -108,8 +110,8 @@ fn prepared(context: &Context, params: &Params, name: &str, description: &str) -
         let route = "/wp/v2/menu-locations";
         crate::self_link(context, &mut response, &format!("{route}/{name}"));
         response.add_link("collection", context.rest_url(route));
-        let term = u64::try_from(menu).ok().filter(|menu| *menu > 0);
-        let term = term.filter(|menu| {
+        let assigned = u64::try_from(menu).ok().and_then(NonZeroU64::new);
+        let term = assigned.map(NonZeroU64::get).filter(|menu| {
             let query = TermQuery {
                 taxonomy: "nav_menu".into(),
                 include: vec![*menu],

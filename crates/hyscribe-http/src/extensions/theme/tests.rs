@@ -3809,6 +3809,46 @@ async fn hello_page(path: &str) -> (Arc<Site>, Request) {
     (site, request)
 }
 
+/// Inside a write that changed the options the theme's mods are the write's,
+/// and none of them is left once it is undone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_s_mods_are_read_inside_it_and_not_kept() {
+    let _turn = crate::admin::saves::tests::turn().await;
+    let db = hyscribe_testkit::fixture_database();
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let theme = Theme::default();
+    theme.read_from(&site_on(&db, "").await);
+    let mods = || serialized_answer(&theme, get("get_theme_mods", &[]));
+    let before = mods();
+    let mut write = writer.begin().await.unwrap();
+    let own = [(Key::String(b"oracle_color".to_vec()), text("red"))];
+    let named = ("twentytwentyfive", "Twenty Twenty-Five");
+    write_theme_mods(&mut write, named, &own).await.unwrap();
+    let wrote = write.wrote();
+    let (jobs, mut asked) = tokio::sync::mpsc::channel::<hyscribe_db::Job>(1);
+    let inside = std::thread::scope(|threads| {
+        let handle = Handle::current();
+        let reader = threads.spawn(|| {
+            let _runtime = handle.enter();
+            let _within = hyscribe_db::Within::action(jobs, wrote);
+            mods()
+        });
+        tokio::task::block_in_place(|| {
+            handle.block_on(async {
+                while let Some(job) = asked.recv().await {
+                    job(&mut write).await;
+                }
+            });
+        });
+        reader.join().unwrap()
+    });
+    write.rollback().await;
+    assert_eq!(inside, hyscribe_phpser::encode(&Value::Array(own.to_vec())));
+    assert_eq!(mods(), before);
+    assert_ne!(inside, before);
+}
+
 /// `set_theme_mod()` and `remove_theme_mod()` write PHP's rows (the
 /// `theme-mods-*` actions of `reference/writes/actions-sdk.php`), each
 /// answering as the SDK says, and a removal of the last mod deletes the

@@ -24,6 +24,7 @@ use libfuzzer_sys::fuzz_target;
 struct Empty;
 
 impl Site for Empty {
+    fn checked(&self) {}
     fn user_holds(&self, _: u64, _: &str) -> bool {
         false
     }

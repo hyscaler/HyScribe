@@ -2181,11 +2181,11 @@ impl hyscribe_ext::Site for Live {
         self.6.is_none() && site.is_some_and(holds)
     }
 
-    /// The current user's own capabilities, never more.
     fn checked(&self) {
         self.4.hold_writes(false);
     }
 
+    /// The current user's own capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool {
         let _within = self.within();
         if self.4.rest_reader().is_some() {

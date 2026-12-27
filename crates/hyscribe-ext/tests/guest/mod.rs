@@ -103,6 +103,7 @@ pub fn callback(name: &str) -> u32 {
 pub struct Quiet;
 
 impl Site for Quiet {
+    fn checked(&self) {}
     fn now(&self) -> u64 {
         0
     }

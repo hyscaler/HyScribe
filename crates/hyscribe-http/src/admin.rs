@@ -790,7 +790,7 @@ fn extension_action(admin: &Admin, screen: &str, asked: &Asked) -> Option<Respon
     use hyscribe_admin::menu::{Look, Screen, admin_menu};
     let running = admin.site.running.as_ref()?;
     let action = asked.request("action").and_then(Value::as_bytes)?;
-    let action = std::str::from_utf8(action).ok()?;
+    let action = &*String::from_utf8_lossy(action);
     let hook = format!("admin_action_{action}");
     let lists = screen == "edit";
     if !(lists || screen == "admin")

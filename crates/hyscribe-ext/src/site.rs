@@ -667,7 +667,7 @@ pub trait Site: Send + Sync {
     fn user_can(&self, capability: &str, args: &[Value]) -> bool;
     /// A nonce and a capability passed in this request: an admin action
     /// (`admin_action_{$action}`) may write from here on.
-    fn checked(&self) {}
+    fn checked(&self);
     /// `wp_create_nonce( $action )`, made for `guest` in place of a
     /// visitor's user 0 where the extension named one for the action, as a
     /// `nonce_user_logged_out` filter answers; a logged in user's own ID

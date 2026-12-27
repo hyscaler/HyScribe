@@ -1287,3 +1287,16 @@ fn a_clear_over_a_damaged_stamp_leaves_it_idle() {
     assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
     assert!(!site.waiting(Tables::ALL));
 }
+
+/// An extension's writes count for it alone, a table change for each, and
+/// one site's for no other.
+#[test]
+fn the_extensions_writes_are_counted_for_their_site() {
+    let site = Site::new(settings(false));
+    site.written.write("one");
+    site.written.write("one");
+    site.written.change();
+    let of = |site: &Site| ["one", "two"].map(|slug| site.written.of(slug));
+    assert_eq!(of(&site), [3, 1]);
+    assert_eq!(of(&Site::new(settings(false))), [0, 0]);
+}

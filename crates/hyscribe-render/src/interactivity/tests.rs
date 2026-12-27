@@ -6,7 +6,36 @@ use super::*;
 
 /// `process_directives()` over no state of extensions'.
 fn process_directives(html: &[u8]) -> Directed {
-    process_directives_with(html, &[])
+    process_directives_with(html, &Held::default())
+}
+
+/// Stores whose closures answer their path, the element's `id` and the
+/// contexts, `throws` alone nothing; `count` is raised at each answer.
+#[derive(Default)]
+struct Held(RefCell<Vec<(Key, Value)>>);
+
+impl Stores for Held {
+    fn state(&self) -> Vec<(Key, Value)> {
+        self.0.borrow().clone()
+    }
+
+    fn derived(&self, asked: &Derived<'_>) -> Option<Value> {
+        if asked.path == b"throws" {
+            return None;
+        }
+        let namespace = String::from_utf8(asked.namespace.to_vec()).unwrap();
+        let count = asked.path.len().to_string().into_bytes();
+        let count = vec![(Key::String(b"count".to_vec()), Value::String(count))];
+        let store = merge_store(self.0.take(), &namespace, count);
+        self.0.replace(store);
+        let id = asked.element.get_path(&["attributes", "id"]);
+        let name = |name: &str| Key::String(name.as_bytes().to_vec());
+        Some(Value::Array(vec![
+            (name("path"), Value::String(asked.path.to_vec())),
+            (name("id"), id.cloned().unwrap_or_default()),
+            (name("contexts"), asked.contexts.clone()),
+        ]))
+    }
 }
 
 /// Every case of `reference/interactivity/golden.sh`.
@@ -276,7 +305,8 @@ fn seeded_state_answers_the_directives() {
     let store = merge_store(store, "x/store", more);
     let store = merge_store(store, "y/other", vec![entry("label", text("Other"))]);
     let markup = br#"<div data-wp-interactive="x/store"><b data-wp-text="state.label">z</b><i data-wp-text="state.items.1">z</i><u data-wp-text="state.none">z</u></div><div data-wp-interactive="y/other"><b data-wp-text="state.label">z</b></div><div data-wp-interactive="n/none"><b data-wp-text="state.label">z</b></div>"#;
-    let html = String::from_utf8(process_directives_with(markup, &store).html).unwrap();
+    let html =
+        String::from_utf8(process_directives_with(markup, &Held(store.into())).html).unwrap();
     assert_eq!(
         html,
         r#"<div data-wp-interactive="x/store"><b data-wp-text="state.label">Cart</b><i data-wp-text="state.items.1">c</i><u data-wp-text="state.none"></u></div><div data-wp-interactive="y/other"><b data-wp-text="state.label">Other</b></div><div data-wp-interactive="n/none"><b data-wp-text="state.label"></b></div>"#
@@ -288,6 +318,77 @@ fn seeded_state_answers_the_directives() {
         vec![entry("isOpen", Value::Bool(false))],
     );
     let markup = br#"<div data-wp-interactive="core/accordion" data-wp-context='{"openByDefault":true}'><b data-wp-class--open="state.isOpen">z</b></div>"#;
-    let html = String::from_utf8(process_directives_with(markup, &seeded).html).unwrap();
+    let html =
+        String::from_utf8(process_directives_with(markup, &Held(seeded.into())).html).unwrap();
     assert!(html.contains("open"), "{html}");
+}
+
+/// A closure in a store is run for each element that names it, with the
+/// element and its contexts, and the paths that answered are listed once.
+#[test]
+fn derived_state_is_run_for_each_element() {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let deep = Value::Array(vec![(key("own"), closure())]);
+    let held = vec![
+        (key("own"), closure()),
+        (key("throws"), closure()),
+        (key("in"), deep),
+        (
+            key("object"),
+            Value::Object {
+                class: b"stdClass".to_vec(),
+                properties: Vec::new(),
+            },
+        ),
+    ];
+    let store = merge_store(Vec::new(), "x/store", held);
+    let run = |markup: &str| {
+        let page = format!(
+            r#"<div data-wp-interactive="x/store" data-wp-context='{{"n":"c"}}'>{markup}</div>"#
+        );
+        let directed = process_directives_with(page.as_bytes(), &Held(store.clone().into()));
+        let html = String::from_utf8(directed.html).unwrap();
+        let inner = html
+            .split_once('>')
+            .unwrap()
+            .1
+            .strip_suffix("</div>")
+            .unwrap();
+        let derived = directed.derived.into_iter();
+        let derived = derived.map(|(namespace, path)| {
+            assert_eq!(namespace, b"x/store");
+            String::from_utf8(path).unwrap()
+        });
+        (inner.to_string(), derived.collect::<Vec<_>>())
+    };
+    let (html, derived) = run(
+        r#"<b id="a" data-wp-text="state.own.id">z</b><b id="b" data-wp-text="state.own.id">z</b><i data-wp-text="state.in.own.path">z</i><u data-wp-text="state.count">z</u><s data-wp-text="state.own.contexts.x/store.n">z</s><p data-wp-text="state.own.path.length">z</p>"#,
+    );
+    assert_eq!(
+        html,
+        r#"<b id="a" data-wp-text="state.own.id">a</b><b id="b" data-wp-text="state.own.id">b</b><i data-wp-text="state.in.own.path">in.own</i><u data-wp-text="state.count">6</u><s data-wp-text="state.own.contexts.x/store.n">c</s><p data-wp-text="state.own.path.length">3</p>"#
+    );
+    assert_eq!(derived, ["state.own", "state.in.own"]);
+    // One that throws answers nothing, negated or not; an object is true.
+    let (html, derived) = run(
+        r#"<b data-wp-bind--hidden="!state.throws">z</b><i data-wp-bind--hidden="!state.object">z</i><u data-wp-class--on="state.object">z</u><s data-wp-text="state.object.length">z</s>"#,
+    );
+    assert_eq!(
+        html,
+        r#"<b data-wp-bind--hidden="!state.throws">z</b><i data-wp-bind--hidden="!state.object">z</i><u class="on" data-wp-class--on="state.object">z</u><s data-wp-text="state.object.length"></s>"#
+    );
+    assert_eq!(derived, [""; 0]);
+    // The accordion's, and what its state does not hold.
+    let markup = br#"<div data-wp-interactive="core/accordion" data-wp-context='{"openByDefault":true}'><b data-wp-class--open="state.isOpen" data-wp-class--no="state.none">z</b></div>"#;
+    let directed = process_directives(markup);
+    assert_eq!(
+        directed.derived,
+        [(b"core/accordion".to_vec(), b"state.isOpen".to_vec())]
+    );
+    assert!(
+        directed
+            .html
+            .windows(12)
+            .any(|part| part == br#"class="open""#)
+    );
 }

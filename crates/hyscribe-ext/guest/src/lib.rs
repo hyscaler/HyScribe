@@ -139,6 +139,9 @@ hyscribe_sdk::callbacks! {
         CardRender => card,
         BlockContext => block_context,
         Each => each,
+        QueryLoop => query_loop,
+        LoopVars => loop_vars,
+        Patterns => patterns,
         BlockData => block_data,
         BlockNamed => block_named,
         HookedTypes => hooked_types,
@@ -297,6 +300,13 @@ hyscribe_sdk::callbacks! {
         Interactivity => interactivity_round,
         ModuleData => module_data,
         Live => live,
+        DerivedTag => derived_tag,
+        DerivedIsCup => derived_is_cup,
+        DerivedHeading => derived_heading,
+        DerivedFails => derived_fails,
+        DerivedFar => derived_far,
+        DerivedNames => derived_names,
+        DerivedTotal => derived_total,
         ReviewType => review_type,
         ReviewRating => review_rating,
         Commenter => commenter,
@@ -2138,7 +2148,7 @@ fn module_data(args: Vec<Value>) -> Answer {
 
 /// The `hyscribe-test/live` block: state merged as PHP merges it, and the
 /// markup whose directives the host processes.
-fn live(_: Vec<Value>) -> Answer {
+fn live(args: Vec<Value>) -> Answer {
     let first =
         r#"{"count":2,"label":"Cart","items":[{"id":7,"name":"Hat"},{"id":8,"name":"Mug & Cup"}]}"#;
     let second = r#"{"count":3,"items":{"1":{"name":"Cup"}},"color":"red"}"#;
@@ -2148,6 +2158,9 @@ fn live(_: Vec<Value>) -> Answer {
         Ok(())
     };
     seed().map_err(why)?;
+    if json_of(args.first()).contains("\"derived\":true") {
+        return derived_live().map_err(why);
+    }
     let context = interactivity::data_wp_context(
         r#"{"open":false,"note":"a\"b'c<d&e"}"#,
         "hyscribe-test/cart",
@@ -2162,10 +2175,85 @@ fn live(_: Vec<Value>) -> Answer {
     ))
 }
 
+/// The block with `derived` set: state derived for each element.
+fn derived_live() -> Result<Value, SdkError> {
+    const CART: &str = "hyscribe-test/cart";
+    for (path, callback) in [
+        ("tag", Cb::DerivedTag),
+        ("isCup", Cb::DerivedIsCup),
+        ("heading", Cb::DerivedHeading),
+        ("fails", Cb::DerivedFails),
+        ("far", Cb::DerivedFar),
+        ("names", Cb::DerivedNames),
+        ("unread", Cb::DerivedNames),
+    ] {
+        interactivity::derive(CART, path, callback)?;
+    }
+    interactivity::state(CART, Some("{\"sum\":{\"kept\":\"k\"}}"))?;
+    interactivity::derive(CART, "sum.total", Cb::DerivedTotal)?;
+    interactivity::state(CART, Some("{\"box\":{},\"none\":[]}"))?;
+    let context = interactivity::data_wp_context("{\"open\":false}", CART);
+    Ok(Value::Text(format!(
+        "<section class=\"ext-live\" data-wp-interactive=\"hyscribe-test/cart\" {context} data-wp-context---other=\"hyscribe-test/other::{{&quot;n&quot;:&quot;far&quot;}}\">\
+         <p id=\"first\" data-wp-text=\"state.tag\">x</p>\
+         <p id=\"second\" data-wp-text=\"state.tag\" data-wp-class--cup=\"state.isCup\">x</p>\
+         <h2 data-wp-text=\"state.heading\">x</h2>\
+         <b data-wp-bind--hidden=\"!state.fails\" data-wp-bind--title=\"state.fails\">x</b>\
+         <b data-wp-bind--hidden=\"!state.box\" data-wp-bind--title=\"state.box\">x</b>\
+         <b data-wp-bind--hidden=\"!state.none\">x</b>\
+         <i data-wp-text=\"state.sum.total.value\">x</i><i data-wp-text=\"state.sum.total.list.length\">x</i><i data-wp-text=\"state.sum.kept\">x</i>\
+         <i data-wp-text=\"state.far\">x</i>\
+         <ul><template data-wp-each--item=\"state.items\"><li data-wp-text=\"context.item.name\" data-wp-class--cup=\"state.isCup\">n</li></template></ul>\
+         <ol><template data-wp-each=\"state.names\"><li data-wp-text=\"context.item\">n</li></template></ol>\
+         </section>"
+    )))
+}
+
+/// The text of the first `name` in the JSON a derived state is handed.
+fn json_text(value: Option<&Value>, name: &str) -> Option<String> {
+    let json = json_of(value);
+    let (_, rest) = json.split_once(&format!("\"{name}\":\""))?;
+    rest.split('"').next().map(String::from)
+}
+
+fn derived_tag(args: Vec<Value>) -> Answer {
+    text(json_text(args.get(1), "id").unwrap_or_default())
+}
+
+fn derived_is_cup(args: Vec<Value>) -> Answer {
+    Ok(Value::Bool(
+        json_text(args.first(), "name").as_deref() == Some("Cup"),
+    ))
+}
+
+fn derived_heading(_: Vec<Value>) -> Answer {
+    let state = interactivity::state("hyscribe-test/cart", None).map_err(why)?;
+    let label = json_text(Some(&Value::Json(state.clone())), "label").unwrap_or_default();
+    let count = if state.contains("\"count\":3") { 3 } else { 0 };
+    text(format!("{label} ({count})"))
+}
+
+fn derived_fails(_: Vec<Value>) -> Answer {
+    Err("No answer".into())
+}
+
+fn derived_far(args: Vec<Value>) -> Answer {
+    text(json_text(args.get(2), "n").unwrap_or_default())
+}
+
+fn derived_names(_: Vec<Value>) -> Answer {
+    Ok(Value::Json("[\"One\",\"Two\"]".into()))
+}
+
+fn derived_total(_: Vec<Value>) -> Answer {
+    Ok(Value::Json("{\"value\":5,\"list\":[1,2]}".into()))
+}
+
 /// `ext_interactivity`: the stores of the extension's own, those it may not
 /// reach, and the data it may not send.
 fn interactivity_round(_: Vec<Value>) -> Answer {
     let deep = |levels: usize| format!("{}1{}", "[".repeat(levels), "]".repeat(levels));
+    let deep_path = |keys: usize| vec!["a"; keys].join(".");
     let big = format!("[\"{}\"]", "a".repeat(256 << 10));
     let exact = format!("[\"{}\"]", "a".repeat((256 << 10) - 4));
     rounds(&[
@@ -2184,6 +2272,17 @@ fn interactivity_round(_: Vec<Value>) -> Answer {
         &interactivity::state("ext/a", Some(big.as_str())).is_err(),
         &interactivity::state("ext/a", Some(exact.as_str())).is_ok(),
         &interactivity::state("ext/fail", Some("[]")),
+        &interactivity::state("ext/a", Some(r#"{"a":{},"b":[],"7":[{},{"c":{}}]}"#)),
+        &interactivity::state("ext/a", Some("{}")),
+        &interactivity::derive("ext/a", "b.c", Cb::DerivedTag),
+        &interactivity::derive("other/a", "b", Cb::DerivedTag),
+        &interactivity::derive("ext/a", "", Cb::DerivedTag),
+        &interactivity::derive("ext/a", "a..b", Cb::DerivedTag).is_err(),
+        &interactivity::derive("ext/a", &deep_path(32), Cb::DerivedTag).is_ok(),
+        &interactivity::derive("ext/a", &deep_path(33), Cb::DerivedTag).is_err(),
+        &interactivity::derive("ext/a", &"a".repeat(256), Cb::DerivedTag).is_ok(),
+        &interactivity::derive("ext/a", &"a".repeat(257), Cb::DerivedTag).is_err(),
+        &interactivity::derive("ext/a", "fail", Cb::DerivedTag),
     ])
 }
 
@@ -3528,7 +3627,7 @@ fn block(args: Vec<Value>) -> Answer {
 /// The block `render_callback` of the `blocks` state: what the block was
 /// handed, as JSON, before its inner blocks' markup.
 fn card(args: Vec<Value>) -> Answer {
-    if switched().as_deref() == Some("compose") {
+    if composing() {
         return composed_card(&args);
     }
     let block = json_of(args.get(2));
@@ -3603,10 +3702,15 @@ fn each(args: Vec<Value>) -> Answer {
         let post = query::get_post(id).map_err(why)?;
         let post_type = post.map(|post| post.post_type).unwrap_or_default();
         pieces.push(html("<section>".into()));
-        pieces.push(blocks::inner(&[
+        let mut context = vec![
             ("postType", post_type.into()),
             ("postId", Value::Int(id as i64)),
-        ]));
+        ];
+        let query = member(member(&attributes, "give"), "query");
+        if !query.is_empty() {
+            context.push(("query", Value::Json(query.into())));
+        }
+        pieces.push(blocks::inner(&context));
         pieces.push(html("</section>".into()));
     }
     let text = member(&attributes, "text");
@@ -3621,6 +3725,125 @@ fn each(args: Vec<Value>) -> Answer {
         _ => String::new(),
     };
     self::text(format!("{tools}</div><!--/each-->"))
+}
+
+/// Whether `ext_hooks` is a state that composes blocks.
+fn composing() -> bool {
+    matches!(switched().as_deref(), Some("compose" | "loops"))
+}
+
+/// The `loops` state's block, which gives its inner blocks a query.
+fn query_loop(args: Vec<Value>) -> Answer {
+    let handed = taken_notes();
+    let wrapper = blocks::get_block_wrapper_attributes("[]").map_err(why)?;
+    let content = args.get(1).and_then(Value::text).unwrap_or_default();
+    text(format!(
+        "<!--each--><div {wrapper}>{content}</div><pre>{}</pre><!--/each-->",
+        format::esc_html(handed.trim_start())
+    ))
+}
+
+/// `query_loop_block_query_vars` of the `loops` state: the arguments changed
+/// as the query's `ext` says.
+fn loop_vars(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("loops") {
+        return unchanged(args);
+    }
+    let (vars, block) = (json_of(args.first()), json_of(args.get(1)));
+    let page = match args.get(2) {
+        Some(Value::Int(page)) => *page,
+        _ => 0,
+    };
+    let context = member(&block, "context");
+    let name = member(&block, "name").trim_matches('"').replace("\\/", "/");
+    keep_note(&format!("\n{name} {page} {context} {vars}"));
+    let value = vars;
+    let ext = member(member(context, "query"), "ext").trim_matches('"');
+    Ok(Value::Json(match ext {
+        "ids" => {
+            let value = set_member(value, "post__in", "[7723,1,7722,7724,7725]");
+            set_member(value, "orderby", "\"post__in\"")
+        }
+        "meta" => set_member(value, "meta_query", r#"[{"key":"_ext","value":"1"}]"#),
+        "tag" => {
+            let clause = r#"[{"taxonomy":"post_tag","field":"slug","terms":["ext-blue"]}]"#;
+            set_member(value, "tax_query", clause)
+        }
+        "all" => set_member(value, "posts_per_page", "-1"),
+        "uncounted" => set_member(value, "no_found_rows", "true"),
+        "product" => set_member(value, "post_type", "\"ext_product\""),
+        "empty" => "[]".into(),
+        "nothing" => return Ok(Value::Null),
+        // What the manifest does not let it read, and what a visitor may not.
+        "secret" => set_member(value, "meta_query", r#"[{"key":"_secret","value":"1"}]"#),
+        "hidden" => set_member(value, "post_status", "[\"draft\",\"private\"]"),
+        "any" => set_member(value, "post_status", "\"any\""),
+        "kinds" => set_member(value, "post_type", "[\"ext_note\",\"wp_block\"]"),
+        "odd" => set_member(value, "post_parent", "[1]"),
+        _ => value,
+    }))
+}
+
+/// The JSON object `json` with its member `name` the JSON `to`.
+fn set_member(json: String, name: &str, to: &str) -> String {
+    let rest = without(&json, name);
+    let open = rest.strip_suffix('}').unwrap_or("{");
+    let comma = if open.len() > 1 { "," } else { "" };
+    format!("{open}{comma}{}:{to}}}", json::string(name))
+}
+
+/// `init` of the `patterns` state: block patterns and categories registered
+/// and taken out, then one of what each call answered.
+fn patterns(_: Vec<Value>) -> Answer {
+    use hyscribe_sdk::block_patterns::{
+        register, register_category, unregister, unregister_category,
+    };
+    if switched().as_deref() != Some("patterns") {
+        return Ok(Value::Null);
+    }
+    let buy = "<!-- wp:paragraph -->\n<p>Buy now</p>\n<!-- /wp:paragraph -->";
+    let titled = |title: &str, content: &str| {
+        format!(
+            "{{\"title\":{},\"content\":{}}}",
+            json::string(title),
+            json::string(content)
+        )
+    };
+    let button = titled("Buy", buy).trim_end_matches('}').to_string()
+        + r#","categories":["ext-shop","buttons"],"keywords":["shop"],"blockTypes":["core/paragraph"],"postTypes":["page"],"templateTypes":["single"],"viewportWidth":700,"inserter":false,"description":"A <b>button</b>.","source":"plugin"}"#;
+    let page = r#"<!-- wp:group --><div class="wp-block-group"><!-- wp:pattern {"slug":"hyscribe-test/buy"} /--><!-- wp:pattern {"slug":"hyscribe-test/page"} /--></div><!-- /wp:group -->"#;
+    let shop = r#"{"label":"Shop & more","description":"Of the shop."}"#;
+    let answers = [
+        register_category("ext-shop", shop).is_ok(),
+        register_category("ext-gone", r#"{"label":"Gone"}"#).is_ok(),
+        register_category("featured", r#"{"label":"Ext featured"}"#).is_ok(),
+        register("hyscribe-test/buy", &button).is_ok(),
+        register("hyscribe-test/page", &titled("Page", page)).is_ok(),
+        register("hyscribe-test/gone", &titled("Gone", "x")).is_ok(),
+        register("hyscribe-test/twice", &titled("First", "x")).is_ok(),
+        register("hyscribe-test/twice", &titled("Second", buy)).is_ok(),
+        register("core/query-small-posts", &titled("Ext small", buy)).is_ok(),
+        register("hyscribe-test/bad", r#"{"title":"Bad"}"#).is_ok(),
+        matches!(unregister("hyscribe-test/gone"), Ok(true)),
+        matches!(unregister("core/query-grid-posts"), Ok(true)),
+        matches!(unregister("core/query-grid-posts"), Ok(true)),
+        matches!(unregister("hyscribe-test/none"), Ok(true)),
+        matches!(unregister_category("ext-gone"), Ok(true)),
+        matches!(unregister_category("gallery"), Ok(true)),
+        matches!(unregister_category("gallery"), Ok(true)),
+    ];
+    // The theme's are its own: PHP lets any plugin take them.
+    let theirs = [
+        register("twentytwentyfive/header", &titled("Mine", "x")).is_err(),
+        unregister("twentytwentyfive/header").is_err(),
+    ];
+    if theirs.contains(&false) {
+        return Err("the theme's pattern was taken".into());
+    }
+    let answers = answers.map(|answer| if answer { "true" } else { "false" });
+    let answers = format!("[{}]", answers.join(","));
+    register("hyscribe-test/answers", &titled("Answers", &answers)).map_err(why)?;
+    Ok(Value::Null)
 }
 
 /// The bounds of `compose`, for the host's tests.
@@ -3714,7 +3937,7 @@ fn composed_card(args: &[Value]) -> Answer {
 /// `render_block_data` of the `compose` state: a block labelled `data` is
 /// told its parent, one of the class `swap` is a heading instead.
 fn block_data(args: Vec<Value>) -> Answer {
-    if switched().as_deref() != Some("compose") {
+    if !composing() {
         return unchanged(args);
     }
     let block = json_of(args.first());
@@ -3744,7 +3967,7 @@ fn block_data(args: Vec<Value>) -> Answer {
 
 /// `render_block_{$name}` of the `compose` state: the block's name after it.
 fn block_named(args: Vec<Value>) -> Answer {
-    if switched().as_deref() != Some("compose") {
+    if !composing() {
         return unchanged(args);
     }
     let name = member(&json_of(args.get(1)), "blockName")
@@ -12266,6 +12489,9 @@ impl Plugin for Guest {
         blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/single", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register_skipping_inner("blocks/each", Cb::Each.into()).map_err(why)?;
+        blocks::register("blocks/loop", Some(Cb::QueryLoop.into())).map_err(why)?;
+        hooks::on_action("init", Cb::Patterns, 10, 0).map_err(why)?;
+        hooks::on_filter("query_loop_block_query_vars", Cb::LoopVars, 10, 3).map_err(why)?;
         hooks::on_filter("render_block_data", Cb::BlockData, 10, 3).map_err(why)?;
         for name in ["hyscribe-test/each", "core/null"] {
             let hook = format!("render_block_{name}");

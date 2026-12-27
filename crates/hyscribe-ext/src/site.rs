@@ -465,6 +465,9 @@ pub enum ThemeCall {
     BlockPattern(String, Value),
     /// `register_block_pattern_category( $category_name, $category_properties )`.
     PatternCategory(String, Value),
+    /// `unregister_block_pattern( $name )`, or a category's when true:
+    /// answers a boolean.
+    UnregisterPattern(String, bool),
     /// `get_theme_mod( $name, $default )`: answers the value, null for none.
     GetMod(String, Option<Value>),
     /// `set_theme_mod( $name, $value )`: answers a boolean.
@@ -731,6 +734,9 @@ pub trait Site: Send + Sync {
         namespace: &str,
         data: Option<Value>,
     ) -> Result<Value, String>;
+    /// Puts the callback `callback` of the extension `slug` at `path` of the
+    /// state of `namespace` (SDK 0.10), as PHP keeps a closure there.
+    fn derive(&self, slug: &str, namespace: &str, path: &str, callback: u32) -> Result<(), String>;
     /// An asset helper of SDK 0.8, answered as a PHP value.
     fn asset_call(&self, call: &AssetCall) -> Result<Value, String>;
     /// `wp_enqueue_media( array( 'post' => $post ) )` on an hs-admin screen

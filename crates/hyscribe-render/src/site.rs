@@ -12,6 +12,7 @@ use hyscribe_phpser::{Key, Value};
 
 pub use crate::embed::OembedCache;
 use crate::head::classic::Link;
+use crate::interactivity::Derived;
 pub use crate::outbound::{EmbedHosts, Fetches, Get, Hooks, NavMenuItem, PreviewedItem, Response};
 
 /// What a classic theme decides of its toolbar: whether its template
@@ -57,6 +58,26 @@ pub trait Previewing {
     /// The one widget to print of the sidebar `index`, where it alone is
     /// refreshed.
     fn only(&self, index: &[u8]) -> Option<Vec<u8>>;
+}
+
+/// What the `WP_Query` of a query loop's changed arguments finds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoopFound {
+    /// `posts`.
+    pub posts: Vec<Post>,
+    /// `found_posts`.
+    pub found: u64,
+    /// `posts_per_page`, -1 for every post.
+    pub per_page: i64,
+    /// `max_num_pages`.
+    pub pages: i64,
+}
+
+/// `is_taxonomy_viewable( $taxonomy )`.
+pub(crate) fn taxonomy_viewable(site: &dyn Site, taxonomy: &[u8]) -> bool {
+    let mut own = site.taxonomies().iter();
+    matches!(taxonomy, b"category" | b"post_tag" | b"post_format")
+        || own.any(|own| own.name.as_bytes() == taxonomy && own.queryable)
 }
 
 /// The site's data, as blocks read it while rendering.
@@ -158,6 +179,12 @@ pub trait Site {
 
     /// The published posts a `WP_Query` with `query`'s arguments finds.
     fn query(&self, query: &PostQuery) -> Vec<Post>;
+
+    /// `new WP_Query( $args )` of a query loop whose arguments an extension
+    /// changed, over what the visitor may see: nothing where it is not served.
+    fn loop_query(&self, _args: &Value) -> LoopFound {
+        LoopFound::default()
+    }
 
     /// `found_posts` of that query: its posts on every page.
     fn count_posts(&self, query: &PostQuery) -> u64 {
@@ -346,6 +373,10 @@ pub trait Site {
         0
     }
 
+    /// The block patterns the plugins add and take out.
+    fn plugin_patterns(&self) -> std::sync::Arc<crate::theme::PluginPatterns> {
+        std::sync::Arc::default()
+    }
     /// `wp_is_block_theme()`: whether the active theme has block templates.
     /// A classic theme, one of an extension, has none.
     fn block_theme(&self) -> bool {
@@ -470,6 +501,12 @@ pub trait Site {
     /// page, and the modules their scripts import; none by default.
     fn extension_modules(&self) -> ExtensionModules {
         Default::default()
+    }
+
+    /// The answer of a derived state closure an extension put in
+    /// [`Site::extension_interactivity`]; none where it did not answer.
+    fn extension_derived(&self, _asked: &Derived<'_>) -> Option<Value> {
+        None
     }
 
     /// The Interactivity API's state and configuration the extensions

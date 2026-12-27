@@ -25,7 +25,7 @@ use crate::permalinks::Permalinks;
 use crate::post::{the_title, title_filters};
 use crate::query_loop::{inherits, own_counts, own_page, query_posts};
 use crate::registry::block_type;
-use crate::site::{Request, Site};
+use crate::site::{Request, Site, taxonomy_viewable};
 use crate::supports::get_block_wrapper_attributes;
 use crate::template::{replace, smilies};
 use crate::theme::Theme;
@@ -97,6 +97,9 @@ pub(crate) struct QueryContext {
     pub(crate) query: Value,
     pub(crate) display_layout: Option<Value>,
     pub(crate) enhanced_pagination: bool,
+    /// The `$block` of the filter of the query's arguments, where an
+    /// extension has a callback on it.
+    pub(crate) block: Option<Value>,
 }
 
 /// One block being rendered: its name, parsed and prepared attributes, and
@@ -1284,7 +1287,7 @@ fn post_terms(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     };
     let taxonomy = String::from_utf8_lossy(&taxonomy.to_php_string()).into_owned();
     // is_taxonomy_viewable()
-    if !matches!(taxonomy.as_str(), "category" | "post_tag" | "post_format") {
+    if !taxonomy_viewable(context.site, taxonomy.as_bytes()) {
         return Vec::new();
     }
     let terms = context.site.post_terms(post_id, &taxonomy);
@@ -2025,8 +2028,8 @@ mod avatar;
 mod avatar_hooks;
 pub(crate) use avatar::tag_avatar;
 pub use avatar::{
-    avatar_url, comment_avatar, comment_avatar_url, default_avatar, forced_avatar_url, user_avatar,
-    user_avatar_url, user_name,
+    avatar_url, comment_avatar, comment_avatar_url, default_avatar, forced_avatar_url,
+    nobody_avatar_url, user_avatar, user_avatar_url, user_name,
 };
 mod breadcrumbs;
 mod button;

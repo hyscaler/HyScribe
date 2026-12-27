@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The block types whose variations follow the post types and taxonomies a
+# plugin registers, for reference/rest/golden.sh (method, target, flags),
+# over own-variations.sql.
+GET	/?rest_route=/wp/v2/block-types/core/post-terms&_fields=name,variations
+GET	/?rest_route=/wp/v2/block-types/core/navigation-link&_fields=name,variations
+GET	/?rest_route=/wp/v2/block-types/core&_fields=name,variations	hash
+GET	/?rest_route=/wp/v2/block-types/core/post-terms&_fields=name

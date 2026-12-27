@@ -3080,6 +3080,28 @@ fn help_is_kept_in_requests_only() {
     });
 }
 
+/// A plugin's patterns and categories are kept by the test host, the last of
+/// a name kept, until taken out.
+#[test]
+fn block_patterns_are_registered_and_taken_out() {
+    use crate::block_patterns as patterns;
+    let host = host();
+    for args in ["{}", "{\"title\":\"Hero\"}"] {
+        assert_eq!(patterns::register("demo/hero", args), Ok(()));
+        assert_eq!(patterns::register_category("demo", args), Ok(()));
+    }
+    host.state(|state| {
+        let hero = "{\"title\":\"Hero\"}".to_string();
+        assert_eq!(state.block_patterns, [("demo/hero".into(), hero.clone())]);
+        assert_eq!(state.pattern_categories, [("demo".into(), hero)]);
+    });
+    assert_eq!(patterns::unregister("demo/none"), Ok(false));
+    assert_eq!(patterns::unregister("demo/hero"), Ok(true));
+    assert_eq!(patterns::unregister("demo/hero"), Ok(false));
+    assert_eq!(patterns::unregister_category("demo"), Ok(true));
+    assert_eq!(patterns::unregister_category("demo"), Ok(false));
+}
+
 /// The Interactivity API's state and configuration are kept by the test
 /// host as sent, and a read answers an empty list.
 #[test]
@@ -3111,6 +3133,10 @@ fn interactivity_calls_reach_the_host() {
                 seen("config", Some("{}"))
             ]
         );
+    });
+    assert_eq!(interactivity::derive("demo/cart", "a.b", 4u32), Ok(()));
+    host.state(|state| {
+        assert_eq!(state.derived, [("demo/cart".into(), "a.b".into(), 4)]);
     });
     host.state(|state| state.fails.insert("interactivity.config"));
     assert_eq!(

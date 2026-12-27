@@ -8,6 +8,7 @@
 use std::sync::OnceLock;
 
 use hyscribe_phpser::{Key, Value};
+use hyscribe_render::theme::PluginPatterns;
 use hyscribe_testkit::{RestCase, rest_cases, rest_headers};
 
 use crate::templates::tests::CREDIT;
@@ -363,7 +364,12 @@ fn a_foreign_pattern_block_is_not_ported() {
     )]);
     let wanted = vec![b"content".to_vec()];
     let theme = hyscribe_render::theme::twentytwentyfive();
-    let served = super::patterns::prepared(&theme, &[&pattern], &wanted, b"http://example.test");
+    let served = super::patterns::prepared(
+        (&theme, &PluginPatterns::default()),
+        &[&pattern],
+        &wanted,
+        b"http://example.test",
+    );
     assert!(served.is_err());
 }
 

@@ -1014,6 +1014,12 @@ async fn served_full(
                     "../../../../../../reference/plugins/hyscribe-test/blocks/each/block.json"
                 ),
             ),
+            (
+                "loop",
+                include_str!(
+                    "../../../../../../reference/plugins/hyscribe-test/blocks/loop/block.json"
+                ),
+            ),
         ];
         for (name, json) in types {
             let at = folder.join("blocks").join(name);
@@ -6644,6 +6650,140 @@ fn composed_blocks(page: &str) -> String {
     text.get(from..to).unwrap_or_default().to_string()
 }
 
+/// A page's blocks and block supports' style against a row of
+/// `extension-compose.tsv` or `extension-loops.tsv`: where they part.
+async fn composed_differs(site: &std::sync::Arc<crate::Site>, row: &str) -> Option<String> {
+    let mut fields = row.split('\t');
+    let path = fields.next().unwrap();
+    let mut php = || {
+        let hex = fields.next().unwrap();
+        crate::tests::as_hyscribe(String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap())
+    };
+    let (blocks, style) = (php(), php());
+    let page = crate::admin::tests::page_of(live(site, path, "").await).await;
+    let ours = composed_blocks(&page);
+    let end = "</style>";
+    let start = "<style id=\"core-block-supports-inline-css\">";
+    let printed = page.find(start).map_or("", |at| {
+        let rest = page.get(at..).unwrap();
+        rest.get(..rest.find(end).unwrap() + end.len()).unwrap()
+    });
+    [(blocks.as_str(), ours.as_str()), (&style, printed)]
+        .iter()
+        .find(|(php, ours)| php != ours)
+        .map(|(php, ours)| format!("{path}: {}", crate::tests::first_difference(php, ours)))
+}
+
+/// The default install in the scratch database with the test extension
+/// active and `state` in, its folders kept by what comes with it.
+async fn plugin_site(
+    state: &str,
+) -> (
+    hyscribe_config::Database,
+    [tempfile::TempDir; 2],
+    std::sync::Arc<crate::Site>,
+) {
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(&config, state).await;
+    let active = "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'";
+    raw_sql(&config, active).await;
+    hyscribe_db::cache::flush(&config);
+    let dir = tempfile::tempdir().unwrap();
+    let opened = Writer::open(&config, hyscribe_config::Mode::Primary).await;
+    let (site, _, plugins) = served_full(
+        hyscribe_testkit::saves::name(),
+        Some(opened.unwrap().unwrap()),
+        dir.path(),
+        (MANIFEST, true),
+    )
+    .await;
+    let found = hyscribe_ext::installed::find(plugins.path(), FILE).unwrap();
+    hyscribe_ext::installed::approve(&found).unwrap();
+    let site = std::sync::Arc::new(site.reloaded().await.unwrap());
+    (config, [dir, plugins], site)
+}
+
+/// A block that gives its inner blocks a query gives core's blocks of the
+/// query loop theirs, `query_loop_block_query_vars` is handed PHP's
+/// arguments and its answers find what PHP finds, and the block supports
+/// style the block (`reference/plugins/loops-golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_block_gives_a_query() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let state = concat!(
+        include_str!("../../../../../../reference/plugins/loops.sql"),
+        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'loops', 'auto');",
+    );
+    let (config, _dirs, mut site) = plugin_site(state).await;
+    let golden = include_str!("../../../../tests/golden/extension-loops.tsv");
+    let (mut seen, mut differ) = (0, Vec::new());
+    for row in golden.lines() {
+        if row.starts_with("/?page_id=7736\t") {
+            // The shop's types, products and terms.
+            raw_sql(
+                &config,
+                include_str!("../../../../../../reference/catalog/content.sql"),
+            )
+            .await;
+            hyscribe_db::cache::flush(&config);
+            site = std::sync::Arc::new(site.reloaded().await.unwrap());
+        }
+        differ.extend(composed_differs(&site, row).await);
+        seen += 1;
+    }
+    assert!(differ.is_empty(), "{}", differ.join("\n\n"));
+    assert_eq!(seen, 12);
+}
+
+/// An answer to `query_loop_block_query_vars` finds a visitor no draft and no
+/// private post, whatever statuses or types it names; one that reads a meta
+/// key the manifest does not name is left out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_query_keeps_to_what_the_visitor_may_see() {
+    use crate::admin::tests::page_of;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let cases = ["none", "secret", "hidden", "any", "kinds", "odd", "ids"];
+    let blocks = cases.iter().map(|ext| {
+        format!(
+            r#"<!-- wp:hyscribe-test/loop {{"queryId":1,"query":{{"perPage":9,"offset":0,"postType":"post","order":"desc","orderBy":"date","sticky":"ignore","inherit":false,"ext":"{ext}"}}}} --><!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --><!-- wp:query-total /--><!-- /wp:hyscribe-test/loop -->"#
+        )
+    });
+    let state = format!(
+        "{}INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'loops', 'auto');
+        UPDATE wp_posts SET post_content = '{}' WHERE ID = 7731;",
+        include_str!("../../../../../../reference/plugins/loops.sql"),
+        blocks.collect::<String>()
+    );
+    let (_, _dirs, site) = plugin_site(&state).await;
+    let page = page_of(live(&site, "/?page_id=7731", "").await).await;
+    let loops: Vec<&str> = page.split("wp-block-query-total\">").collect();
+    assert_eq!(loops.len(), cases.len() + 1);
+    let titles = |at: usize| -> Vec<&str> {
+        let titled = loops[at].split("wp-block-post-title\">").skip(1);
+        titled.map(|rest| rest.split('<').next().unwrap()).collect()
+    };
+    let total = |at: usize| loops[at + 1].split('<').next().unwrap();
+    let public = ["Protected: Locked", "Three", "Two", "One", "Hello world!"];
+    for (at, ext) in cases.iter().enumerate() {
+        let shown: &[&str] = match *ext {
+            "none" | "secret" | "any" => &public,
+            "ids" => &["Three", "Hello world!", "Two"],
+            _ => &[],
+        };
+        let titles: Vec<&str> = titles(at).into_iter().collect();
+        assert_eq!(titles, shown, "{ext}");
+        let count = format!("{} results found", shown.len());
+        assert_eq!(total(at), count, "{ext}");
+    }
+}
+
 /// The test extension's blocks are handed the context, the attributes and
 /// the parsed inner blocks PHP hands the plugin's, inside a query loop, in
 /// post content and in the REST API; its hooked block is put after each post
@@ -6739,21 +6879,7 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
     let golden = include_str!("../../../../tests/golden/extension-compose.tsv");
     let mut composed = 0;
     for row in golden.lines() {
-        let mut fields = row.split('\t');
-        let path = fields.next().unwrap();
-        let mut php = || {
-            let hex = fields.next().unwrap();
-            crate::tests::as_hyscribe(String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap())
-        };
-        let (blocks, style) = (php(), php());
-        let page = page_of(live(&site, path, "").await).await;
-        let ours = composed_blocks(&page);
-        assert!(
-            ours == blocks,
-            "{path}: {}",
-            crate::tests::first_difference(&blocks, &ours)
-        );
-        assert!(page.contains(&style), "{path}: {style}");
+        assert_eq!(composed_differs(&site, row).await, None);
         composed += 1;
     }
     hooks(None).await;
@@ -7279,13 +7405,9 @@ fn interactive_parts(page: &str) -> String {
         rest = tail.get(end..).unwrap();
     }
     let tags = module_tags(page);
-    let mut all = found.join("\n");
     let kept = |line: &&str| !line.starts_with("<link") && *line != "</head>";
-    for line in tags.lines().filter(kept) {
-        all.push('\n');
-        all.push_str(line);
-    }
-    all
+    found.extend(tags.lines().filter(kept));
+    found.join("\n")
 }
 
 /// The extension's state and configuration of the Interactivity API, merged
@@ -7344,10 +7466,10 @@ async fn the_extension_s_interactivity_prints_as_php_s() {
     }
     raw_sql(
         &config,
-        "DELETE FROM wp_posts WHERE ID BETWEEN 7711 AND 7712",
+        "DELETE FROM wp_posts WHERE ID BETWEEN 7711 AND 7714",
     )
     .await;
-    assert_eq!(seen, 3);
+    assert_eq!(seen, 5);
 }
 
 /// An activation waits for its lock, and answers an error where there is

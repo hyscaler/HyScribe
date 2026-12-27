@@ -10,7 +10,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string, lookup, php_trim};
 use hyscribe_render::blocks::{Block, MAX_BLOCK_DEPTH, parse_blocks, serialize_blocks};
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_render::template::MOST_INSERTED;
-use hyscribe_render::theme::{Theme, under_site};
+use hyscribe_render::theme::{PluginPatterns, Theme, under_site};
 
 use super::query::{Kind, Template};
 use crate::response::{RestError, text};
@@ -166,9 +166,10 @@ fn pattern_slug(block: &Block) -> Option<Vec<u8>> {
     slug.filter(|_| block.name.as_deref() == Some("core/pattern"))
 }
 
-/// `resolve_pattern_blocks()` over the theme's patterns.
+/// `resolve_pattern_blocks()` over the theme's patterns and the plugins'.
 pub(crate) struct Resolver<'t> {
     theme: &'t Theme,
+    plugins: &'t PluginPatterns,
     siteurl: &'t [u8],
     /// `$seen_refs`: the patterns being resolved.
     seen: Vec<Vec<u8>>,
@@ -179,9 +180,13 @@ pub(crate) struct Resolver<'t> {
 }
 
 impl<'t> Resolver<'t> {
-    pub(crate) fn new(theme: &'t Theme, siteurl: &'t [u8]) -> Self {
+    pub(crate) fn new(
+        (theme, plugins): (&'t Theme, &'t PluginPatterns),
+        siteurl: &'t [u8],
+    ) -> Self {
         Resolver {
             theme,
+            plugins,
             siteurl,
             seen: Vec::new(),
             left: MOST_INSERTED,
@@ -189,14 +194,20 @@ impl<'t> Resolver<'t> {
         }
     }
 
+    /// The pattern `slug` is registered as, the theme's first.
+    fn entry(&self, slug: &[u8]) -> Option<&'t Value> {
+        let own = self.theme.pattern_entry(slug);
+        own.or_else(|| self.plugins.pattern(slug))
+    }
+
     /// Whether a pattern block names a pattern of core's or the pattern
     /// directory's (both `core/`), which are not ported. Any other slug is
-    /// the theme's or not registered, which PHP skips.
+    /// the theme's, a plugin's or not registered, which PHP skips.
     fn names_foreign(&self, blocks: &[Block]) -> bool {
         blocks.iter().any(|block| {
-            pattern_slug(block).is_some_and(|slug| {
-                slug.starts_with(b"core/") && self.theme.pattern_entry(&slug).is_none()
-            }) || self.names_foreign(&block.inner_blocks)
+            pattern_slug(block)
+                .is_some_and(|slug| slug.starts_with(b"core/") && self.entry(&slug).is_none())
+                || self.names_foreign(&block.inner_blocks)
         })
     }
 
@@ -218,7 +229,7 @@ impl<'t> Resolver<'t> {
             }
             let shallow = self.depth <= MAX_BLOCK_DEPTH;
             let found = slug.filter(|_| shallow).and_then(|slug| {
-                let pattern = self.theme.pattern_entry(&slug)?;
+                let pattern = self.entry(&slug)?;
                 let content = pattern.get_str("content").map(Value::to_php_string);
                 let content = under_site(&content.unwrap_or_default(), self.siteurl);
                 self.left = self.left.checked_sub(content.len())?;

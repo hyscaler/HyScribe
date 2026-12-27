@@ -638,6 +638,12 @@ impl Site for TestSite {
         Ok(data.unwrap_or(Value::Array(Vec::new())))
     }
 
+    fn derive(&self, slug: &str, namespace: &str, path: &str, callback: u32) -> Result<(), String> {
+        fails(path)?;
+        self.note(format!("derive {slug} {namespace} {path} {callback}"));
+        Ok(())
+    }
+
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         fails(handle)?;
         self.note(format!("enqueue {kind:?} {handle}"));
@@ -1809,6 +1815,18 @@ fn interactivity_stores_are_the_extension_s_own() -> Result<(), Fault> {
         "true".into(),
         "true".into(),
         r#"Err(SdkError::Failed("the database went away"))"#.into(),
+        r#"Ok("{\"a\":{},\"b\":[],\"7\":[{},{\"c\":{}}]}")"#.into(),
+        r#"Ok("[]")"#.into(),
+        "Ok(())".into(),
+        denied("other/a"),
+        "Err(SdkError::Invalid(\"a path is at most 32 keys joined by dots, 256 bytes in all\"))"
+            .into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        r#"Err(SdkError::Failed("the database went away"))"#.into(),
     ];
     assert_eq!(round(&request, "ext_interactivity"), wanted.join(" "));
     let logged = site.logged();
@@ -1818,6 +1836,8 @@ fn interactivity_stores_are_the_extension_s_own() -> Result<(), Fault> {
     ] {
         assert!(logged.contains(&line.to_string()), "{logged:?}");
     }
+    let derived = format!("derive ext ext/a b.c {}", callback("DerivedTag"));
+    assert!(logged.contains(&derived), "{logged:?}");
     Ok(())
 }
 
@@ -2197,6 +2217,11 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 path: "blocks/each".into(),
                 render: Some(callback("Each")),
                 skips_inner: true
+            },
+            Block {
+                path: "blocks/loop".into(),
+                render: Some(callback("QueryLoop")),
+                skips_inner: false
             },
             Block {
                 path: "blocks/live".into(),
@@ -2847,7 +2872,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         None
     );
     assert_eq!(
-        request.block(0, 7, [Value::Null, Value::Null, Value::Null]),
+        request.block(0, 8, [Value::Null, Value::Null, Value::Null]),
         None
     );
     assert_eq!(

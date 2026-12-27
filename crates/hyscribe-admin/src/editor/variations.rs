@@ -16,7 +16,11 @@ pub type Variations = [(&'static str, Vec<Value>); 2];
 /// The variations of the site's extensions, none where they register no
 /// post type or taxonomy the editors show.
 pub fn own_variations(site: &(impl MenuUser + ?Sized)) -> Option<Variations> {
-    let (types, taxonomies) = (site.own_types(), site.own_taxonomies());
+    variations_of(&site.own_types(), &site.own_taxonomies())
+}
+
+/// [`own_variations`] of the types and taxonomies registered.
+pub fn variations_of(types: &[OwnType], taxonomies: &[TaxonomyScreen]) -> Option<Variations> {
     let links = types.iter().filter(|own| own.in_nav_menus).map(post_type);
     let terms = taxonomies.iter().filter(|own| own.in_nav_menus);
     let links = links.chain(terms.map(taxonomy)).collect();

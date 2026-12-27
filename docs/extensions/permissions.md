@@ -69,6 +69,15 @@ No key: `current_user`, `can`, `create_nonce`, `verify_nonce`.
 | `set_guest_nonce_subject` | `[capabilities] guest_nonces` | |
 | `map_meta_cap` | `[roles] capabilities` | `init` |
 
+## `block_patterns`
+
+| Call | Manifest key | Only in |
+| --- | --- | --- |
+| `register` | none | `init` |
+| `unregister` | none | `init` |
+| `register_category` | none | `init` |
+| `unregister_category` | none | `init` |
+
 ## `block_templates`
 
 | Call | Manifest key | Only in |
@@ -249,7 +258,7 @@ No key: `Editor::of_attachment`, `Editor::of_file`, `Editor::resize`, `Editor::c
 
 ## `interactivity`
 
-No key: `state`, `config`, `data_wp_context`.
+No key: `state`, `config`, `derive`, `data_wp_context`.
 
 ## `json`
 

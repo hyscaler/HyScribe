@@ -716,7 +716,11 @@ fn script_module_data_matches_php() {
             imports: &[],
         };
         assert_eq!(
-            String::from_utf8_lossy(&modules.data(&renderer.assets.config, &renderer.assets.state)),
+            String::from_utf8_lossy(&modules.data(
+                &renderer.assets.config,
+                &renderer.assets.state,
+                &renderer.assets.derived
+            )),
             String::from_utf8_lossy(&unhex(fields[2])),
             "{}",
             String::from_utf8_lossy(&markup)
@@ -741,7 +745,7 @@ fn script_module_data_needs_the_interactivity_api() {
             queue: &queue,
             imports: &[],
         }
-        .data(&[], &state)
+        .data(&[], &state, &[])
     };
     assert_eq!(data(&["@wordpress/a11y"]), [] as [u8; 0]);
     assert_ne!(data(&["@wordpress/interactivity"]), [] as [u8; 0]);
@@ -764,7 +768,7 @@ fn core_module_data_follows_the_state_and_the_router() {
             queue: &queue,
             imports: &[],
         };
-        String::from_utf8(modules.data(&[], state)).unwrap()
+        String::from_utf8(modules.data(&[], state, &[])).unwrap()
     };
     let router = ["@wordpress/block-library/query/view"];
     assert_eq!(data(&router, &[]), "");
@@ -795,7 +799,7 @@ fn the_router_brings_its_messages_and_the_a11y_regions() {
         queue: &queue,
         imports: &[],
     }
-    .data(&[], &state);
+    .data(&[], &state, &[]);
     let data = String::from_utf8(data).unwrap();
     assert!(data.contains(r#"id="wp-script-module-data-@wordpress/interactivity""#));
     assert!(
@@ -809,7 +813,7 @@ fn the_router_brings_its_messages_and_the_a11y_regions() {
         queue: &plain,
         imports: &[],
     }
-    .data(&[], &state);
+    .data(&[], &state, &[]);
     assert!(!String::from_utf8(data).unwrap().contains("i18n"));
     let assets = |modules: Vec<String>| Assets {
         modules,

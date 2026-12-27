@@ -2,6 +2,17 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Query loops, patterns and live state of an extension's blocks
+
+- An extension's block gives core's query loop blocks their query (SDK 0.10): the post template, the pagination, the total and the text for no results read the context it provides, as in WordPress. `query_loop_block_query_vars` runs with WordPress's arguments; its answer is held to what the visitor may see
+- A plugin registers block patterns and their categories, and takes out its own and core's (`block_patterns`, SDK 0.10). The names of the theme and of other extensions are refused, where PHP lets the last one win
+- Block types of extensions have their layout, position, state styles, duotone, custom CSS and dimensions applied as core's have
+- State derived for each element (`interactivity::derive`, SDK 0.10), as a PHP plugin does with a closure, and `{}` in a store stays an object
+- The variations of `core/post-terms` and `core/navigation-link` for an extension's taxonomies and post types are on `wp/v2/block-types`
+- Fixed: a page with core's accordion lists its derived state for the browser (`derivedStateClosures`), as WordPress 7.2 does
+- Fixed: `render_block` filters see the items of core's post and term templates, and `get_avatar_url()` of a user who does not exist answers the default avatar
+- Recorded from PHP: 12 pages of `reference/plugins/loops-golden.sh`, 54 requests of `reference/rest/own-patterns.list` and `own-variations.list`, and 2 more pages of `reference/plugins/interactivity-golden.sh`
+
 ## 2026-12-27: Posts and pages in the classic editor
 
 - A plugin that turns the block editor off for posts and pages (`use_block_editor_for_post_type`, `use_block_editor_for_post`) gives them WordPress's classic editor: new and existing ones, with categories, tags, formats, the sticky checkbox, page templates, the notices of the posts page and the privacy policy page, a draft of the Customizer's, and the help tabs. v0.2.11 opened the block editor in spite of the filter

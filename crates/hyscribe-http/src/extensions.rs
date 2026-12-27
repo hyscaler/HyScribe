@@ -76,6 +76,7 @@ mod helpers;
 pub(crate) mod main_query;
 
 mod images;
+pub(crate) mod loops;
 mod query;
 mod reads;
 mod site_info;
@@ -2262,6 +2263,10 @@ impl hyscribe_ext::Site for Live {
         self.2.seed(store, namespace, data)
     }
 
+    fn derive(&self, slug: &str, namespace: &str, path: &str, callback: u32) -> Result<(), String> {
+        self.2.derive((slug, callback), namespace, path)
+    }
+
     /// `wp_add_inline_script()` or `wp_add_inline_style()`; a style has no
     /// position, so `before` is a script's only.
     fn add_inline(
@@ -2305,6 +2310,9 @@ impl hyscribe_ext::Site for Live {
     fn theme(&self, slug: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
         use hyscribe_ext::ThemeCall::{Customize, RemoveMod, SetMod, Uncustomize};
         let _within = self.within();
+        if let Some(answer) = self.2.pattern_call(slug, call) {
+            return answer;
+        }
         match call {
             Customize(kind, id, args, callbacks) => {
                 self.2.customize_add(slug, (*kind, id, args, callbacks))

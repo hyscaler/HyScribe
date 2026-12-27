@@ -8,6 +8,7 @@
 use std::sync::OnceLock;
 
 use hyscribe_phpser::{Value, json_encode};
+use hyscribe_render::theme::PluginPatterns;
 use hyscribe_testkit::{RestCase, rest_cases, rest_headers, unhex};
 
 use super::content::hooked;
@@ -185,8 +186,10 @@ fn what_is_not_ported_answers_501() {
 #[test]
 fn an_unregistered_pattern_is_left_as_it_is() {
     let theme = hyscribe_render::theme::load("twentytwentyfour", None);
-    let resolve =
-        |content: &[u8]| super::content::Resolver::new(&theme, b"http://x").resolved(content);
+    let resolve = |content: &[u8]| {
+        super::content::Resolver::new((&theme, &PluginPatterns::default()), b"http://x")
+            .resolved(content)
+    };
     for slug in ["clients-section", "other/x", "twentytwentyfive/header"] {
         let content = format!("<!-- wp:pattern {{\"slug\":\"{slug}\"}} /-->");
         assert_eq!(resolve(content.as_bytes()).unwrap(), content.as_bytes());
@@ -240,7 +243,8 @@ fn a_pattern_inside_itself_is_taken_out() {
         named("core/c", "c".into()),
     ]);
     let resolve = |content: &str| {
-        super::content::Resolver::new(&theme, b"http://x").resolved(content.as_bytes())
+        super::content::Resolver::new((&theme, &PluginPatterns::default()), b"http://x")
+            .resolved(content.as_bytes())
     };
     let both = [pattern_block("t/a"), pattern_block("t/a")].concat();
     assert_eq!(resolve(&both).unwrap(), b"x1c2yx1c2y");
@@ -259,7 +263,8 @@ fn resolved_patterns_are_bounded() {
     ]);
     let [most, one] = ["t/most", "t/one"].map(pattern_block);
     let content = format!("{most}{one}{one}");
-    let resolved = super::content::Resolver::new(&theme, b"http://x").resolved(content.as_bytes());
+    let resolved = super::content::Resolver::new((&theme, &PluginPatterns::default()), b"http://x")
+        .resolved(content.as_bytes());
     let resolved = String::from_utf8(resolved.unwrap()).unwrap();
     assert!(
         resolved.ends_with(&format!("ab{one}")),
@@ -276,7 +281,7 @@ fn resolved_patterns_are_bounded() {
         })
         .collect();
     let theme = patterned(&chain);
-    let resolved = super::content::Resolver::new(&theme, b"http://x")
+    let resolved = super::content::Resolver::new((&theme, &PluginPatterns::default()), b"http://x")
         .resolved(pattern_block("t/0").as_bytes())
         .unwrap();
     let last = MAX_BLOCK_DEPTH - 1;
@@ -292,7 +297,7 @@ fn a_pattern_resolves_its_theme_urls_under_the_site() {
     let theme = hyscribe_render::theme::load("twentytwentyfive", None);
     let content = b"<!-- wp:pattern {\"slug\":\"twentytwentyfive/hidden-404\"} /-->";
     let own = b"http://127.0.0.1:8180";
-    let resolved = super::content::Resolver::new(&theme, own)
+    let resolved = super::content::Resolver::new((&theme, &PluginPatterns::default()), own)
         .resolved(content)
         .unwrap();
     let resolved = String::from_utf8(resolved).unwrap();

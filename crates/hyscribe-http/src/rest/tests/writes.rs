@@ -1276,12 +1276,12 @@ pub(super) async fn answers_from(
         let ours = logout_masked(&preview_masked(&now_masked(&ours, (start, now()))));
         let ours = links_as_php(ours);
         let php = String::from_utf8_lossy(&case.body).replace(CREDIT[0], CREDIT[1]);
-        let ours = match ttd {
-            Some(_) => Sha256::digest(&ours)
+        let ours = match ttd.is_some() || case.flag("hash") {
+            true => Sha256::digest(ours.replace(CREDIT[1], CREDIT[0]))
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect(),
-            None => ours,
+            false => ours,
         };
         let at = ours
             .bytes()
@@ -1362,6 +1362,33 @@ async fn own_routes_are_described_as_php_s() {
     let over = (None, constants, Some(plugins.path()));
     let answered = answers_from(golden, state, &[], over).await;
     assert_eq!(answered, (6 * 27, 0));
+}
+
+/// The block patterns and categories the extension registers and takes out
+/// on `init`, on the REST API and where a page and a template part name them
+/// (`reference/rest/own-patterns.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn own_block_patterns_are_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-patterns.tsv");
+    let state = include_str!("../../../../../reference/rest/own-patterns.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 5, 0));
+}
+
+/// The variations of core's blocks for the extension's post types and
+/// taxonomies (`reference/rest/own-variations.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn own_types_have_variations_as_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-variations.tsv");
+    let state = include_str!("../../../../../reference/rest/own-variations.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 4, 0));
 }
 
 /// The meta the test extension registers for its tickets, written over REST

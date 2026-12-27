@@ -229,6 +229,30 @@ pub struct Registers {
     pub categories: Vec<(String, Value)>,
 }
 
+/// What the active plugins register beside the theme and core, and take out
+/// of the registries.
+#[derive(Clone, Debug, Default)]
+pub struct PluginPatterns {
+    /// Each pattern's name and properties, its name among them.
+    pub patterns: Vec<(String, Value)>,
+    /// Each category's, as `patterns`.
+    pub categories: Vec<(String, Value)>,
+    /// The names of core's patterns taken out.
+    pub removed: Vec<String>,
+    /// The names of core's categories taken out.
+    pub removed_categories: Vec<String>,
+}
+
+impl PluginPatterns {
+    /// A plugin's pattern, as [`Theme::pattern_entry`].
+    pub fn pattern(&self, slug: &[u8]) -> Option<&Value> {
+        let mut known = self.patterns.iter();
+        known
+            .find(|(name, _)| name.as_bytes() == slug)
+            .map(|(_, pattern)| pattern)
+    }
+}
+
 /// What a [`Theme`] keeps of its package.
 pub(crate) struct Packaged {
     style: String,

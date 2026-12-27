@@ -114,6 +114,8 @@ pub struct Assets {
     pub(crate) state: Vec<(Key, Value)>,
     /// The Interactivity API's configuration, by store namespace.
     pub(crate) config: Vec<(Key, Value)>,
+    /// `derivedStateClosures`: each store's closures that answered.
+    pub(crate) derived: Vec<(Key, Value)>,
     /// What the image block's lightbox prints in the footer, once: the
     /// overlay, put in the footer by the first lightbox of the request.
     pub(crate) overlay: Option<Vec<u8>>,
@@ -171,6 +173,26 @@ impl Assets {
             Value::Array(config),
         );
         self.config = array_replace_recursive(std::mem::take(&mut self.config), vec![entry]);
+    }
+
+    /// Lists the closure at `path` of the store `namespace` among those that
+    /// answered.
+    pub(crate) fn derived_state(&mut self, (namespace, path): (Vec<u8>, Vec<u8>)) {
+        let (key, path) = (Key::from_php_string(namespace), Value::String(path));
+        let held = self.derived.iter_mut().find(|(name, _)| *name == key);
+        match held {
+            Some((_, Value::Array(paths))) => {
+                if !paths.iter().any(|(_, known)| *known == path) {
+                    paths.push((
+                        Key::Int(i64::try_from(paths.len()).unwrap_or(i64::MAX)),
+                        path,
+                    ));
+                }
+            }
+            _ => self
+                .derived
+                .push((key, Value::Array(vec![(Key::Int(0), path)]))),
+        }
     }
 
     /// `add_action( 'wp_footer', 'block_core_image_print_lightbox_overlay' )`:
@@ -1768,7 +1790,12 @@ impl Modules<'_> {
     /// are left out. The router, which a query block with enhanced
     /// pagination loads on a client side navigation, brings its translated
     /// messages.
-    fn data(&self, config: &[(Key, Value)], state: &[(Key, Value)]) -> Vec<u8> {
+    fn data(
+        &self,
+        config: &[(Key, Value)],
+        state: &[(Key, Value)],
+        derived: &[(Key, Value)],
+    ) -> Vec<u8> {
         let id = "@wordpress/interactivity";
         let loaded_ids = self.dependencies(self.queue, false);
         let loaded = self.queue.iter().any(|q| q == id) || loaded_ids.iter().any(|d| d == id);
@@ -1783,13 +1810,17 @@ impl Modules<'_> {
         let mut core: Vec<(&str, Value)> = Vec::new();
         if loaded && !(state.is_empty() && config.is_empty()) {
             let data = Value::Array(
-                [("config", config), ("state", state)]
-                    .into_iter()
-                    .filter(|(_, entries)| !entries.is_empty())
-                    .map(|(name, entries)| {
-                        (Key::String(name.as_bytes().to_vec()), Value::Array(entries))
-                    })
-                    .collect(),
+                [
+                    ("config", config),
+                    ("state", state),
+                    ("derivedStateClosures", derived.to_vec()),
+                ]
+                .into_iter()
+                .filter(|(_, entries)| !entries.is_empty())
+                .map(|(name, entries)| {
+                    (Key::String(name.as_bytes().to_vec()), Value::Array(entries))
+                })
+                .collect(),
             );
             core.push((id, data));
             if loaded_ids.iter().any(|d| d == ROUTER_MODULE) {

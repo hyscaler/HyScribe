@@ -122,7 +122,7 @@ Ported writes: posts and pages (with the block editor's saves and autosaves), th
 - **Bodies:** `multipart/form-data`
 - **The index:** `/wp-json/` and the namespace indexes list only the routes HyScribe serves (and those an extension registers), so the routes of the list above are left out of them, and `authentication` stays empty on HTTPS, as the application passwords' authorization screen is not served
 - **Extensions' own types:** `/wp/v2/types` and `/wp/v2/taxonomies` list the post types and taxonomies active extensions register with `show_in_rest`, and the reads of their items (`GET wp/v2/<rest_base>` and `wp/v2/<rest_base>/<id>`) are served as PHP answers them, as are their writes (create, update, Trash, delete), scheduling, autosaves and revisions. The terms routes of their taxonomies, `OPTIONS` on these routes and `_embed` of those terms are served too. Meta an extension registers with `register_post_meta()` and `show_in_rest` is shown and written in `meta` (types string, integer and boolean, single or a list; other types are left out). A type that uses core's categories or tags is served, but the writes of a type that uses a taxonomy with a default term answer 501
-- **Other reads:** `author_ip` on comments, block patterns, global styles with background images, dynamic blocks in the block renderer not yet checked against PHP, `url-details` while `HTTP_OUTBOUND` is off, `_fields` on templates, some `_embed` answers
+- **Other reads:** `author_ip` on comments, global styles with background images, dynamic blocks in the block renderer not yet checked against PHP, `url-details` while `HTTP_OUTBOUND` is off, `_fields` on templates, some `_embed` answers
 
 Visitors cannot post comments through the REST API, as in a default WordPress install.
 

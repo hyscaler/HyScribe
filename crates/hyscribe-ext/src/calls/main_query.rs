@@ -90,7 +90,7 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
     }
     let value = lifted(value)?;
     let entry = [(Key::String(name.as_bytes().to_vec()), value.clone())];
-    meta_keys(state, &entry)?;
+    meta_keys(&state.grants, &entry)?;
     if name == "tax_query" {
         taxonomies(state, &value)?;
     }

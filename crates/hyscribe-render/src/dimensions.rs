@@ -7,7 +7,7 @@ use hyscribe_html::{Attribute, TagProcessor};
 use hyscribe_phpser::{Key, Value, php_trim};
 
 use crate::blocks::Block;
-use crate::registry::block_type;
+use crate::registry::BlockType;
 use crate::style::get_styles;
 use crate::supports::skips_serialization;
 
@@ -26,10 +26,7 @@ fn key(name: &str) -> Key {
 
 /// The dimensions styles on the block's first tag: an explicit aspect
 /// ratio unsets the heights, a minimum height unsets the aspect ratio.
-pub(crate) fn dimensions(html: Vec<u8>, block: &Block) -> Vec<u8> {
-    let Some(block_type) = block.name.as_deref().and_then(block_type) else {
-        return html;
-    };
+pub(crate) fn dimensions(html: Vec<u8>, block: &Block, block_type: &BlockType) -> Vec<u8> {
     let supported = block_type
         .supports
         .get_path(&["dimensions", "aspectRatio"])
@@ -88,7 +85,9 @@ mod tests {
 
     fn rendered(markup: &str, html: &str) -> String {
         let blocks = parse_blocks(markup.as_bytes());
-        String::from_utf8(dimensions(html.as_bytes().to_vec(), &blocks[0])).unwrap()
+        let block = &blocks[0];
+        let block_type = crate::registry::block_type(block.name.as_deref().unwrap()).unwrap();
+        String::from_utf8(dimensions(html.as_bytes().to_vec(), block, block_type)).unwrap()
     }
 
     /// As `wp_render_dimensions_support()` gives them.
@@ -118,7 +117,6 @@ mod tests {
             rendered("<!-- wp:paragraph {\"minHeight\":1} /-->", html),
             html
         );
-        assert_eq!(rendered("<p>x</p>", html), html);
         assert_eq!(rendered(&cover(r#"{"minHeight":1}"#), "text"), "text");
     }
 }

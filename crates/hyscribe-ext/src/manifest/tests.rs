@@ -593,6 +593,16 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[headers]\nrange = true\n",
+            "[headers] range",
+            ("0.9", "0.10"),
+        ),
+        (
+            "[headers]\nsend = ['Referrer-Policy']\n",
+            "Referrer-Policy under [headers] send",
+            ("0.9", "0.10"),
+        ),
+        (
             "[capabilities]\nblock_templates = ['single-product']\n",
             "[capabilities] block_templates",
             ("0.8", "0.9"),
@@ -668,6 +678,11 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[capabilities]\nrender_blocks = true\n",
+            "[capabilities] render_blocks",
+            ("0.9", "0.10"),
+        ),
+        (
             "[capabilities]\nsalt_hmac = true\n",
             "[capabilities] salt_hmac",
             ("0.8", "0.9"),
@@ -691,6 +706,16 @@ fn the_basics_and_headers_need_their_sdk() {
             "[users]\nown = ['first_name']\n",
             "[users] own",
             ("0.8", "0.9"),
+        ),
+        (
+            "[users]\ncustomers = ['subscriber']\n",
+            "[users] customers",
+            ("0.9", "0.10"),
+        ),
+        (
+            "[users]\ndelete_customers = ['subscriber']\n",
+            "[users] delete_customers",
+            ("0.9", "0.10"),
         ),
         (
             "[users]\nsign_in = true\n",
@@ -955,6 +980,9 @@ fn redirect_hosts_need_sdk_0_10() {
         refused(&early),
         "[http] redirect_hosts needs SDK 0.10 or later"
     );
+    let named = plugin("[http]\nredirect_dynamic = true\n");
+    let why = refused(&named.replace("sdk = \"0.1\"", "sdk = \"0.9\""));
+    assert_eq!(why, "[http] redirect_dynamic needs SDK 0.10 or later");
     let bad = plugin("[http]\nredirect_hosts = ['localhost']\n")
         .replace("sdk = \"0.1\"", "sdk = \"0.10\"");
     assert!(refused(&bad).contains("redirect_hosts localhost"));

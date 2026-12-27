@@ -251,6 +251,8 @@ pub struct Block {
     pub path: String,
     /// `render_callback`, for a dynamic block.
     pub render: Option<u32>,
+    /// `skip_inner_blocks` (SDK 0.10).
+    pub skips_inner: bool,
 }
 
 /// The most blocks of one extension whose `block.json` is read.

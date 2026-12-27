@@ -42,7 +42,7 @@ const LOGIN_FAILED: &str = "wp_login_failed";
 
 /// The fields of an author a page shows anyone, by any name PHP reads them
 /// under, and the two filters of a link that take the same prefix.
-const AUTHOR_SHOWN: [&str; 17] = [
+const AUTHOR_SHOWN: [&str; 15] = [
     "ID",
     "description",
     "display_name",
@@ -52,24 +52,25 @@ const AUTHOR_SHOWN: [&str; 17] = [
     "nicename",
     "nickname",
     "posts_link",
-    "registered",
     "url",
     "user_description",
     "user_firstname",
     "user_lastname",
     "user_nicename",
-    "user_registered",
     "user_url",
 ];
 
 /// Whether the filter `hook` of an author's field may be told its value:
-/// a sign in name under `[users] logins`, meta as `[users] meta` names it,
-/// an address, a password, its key and a status never.
+/// a sign in name and a registration date under `[users] logins`, meta as
+/// `[users] meta` names it, an address, a password, its key and a status
+/// never.
 fn tells_author(grants: &Grants, hook: &str) -> bool {
     let field = hook.strip_prefix("get_").unwrap_or(hook);
     match field.strip_prefix("the_author_") {
         None => true,
-        Some("login" | "user_login") => grants.users(true).is_ok(),
+        Some("login" | "registered" | "user_login" | "user_registered") => {
+            grants.users(true).is_ok()
+        }
         Some(
             "activation_key"
             | "email"
@@ -305,10 +306,8 @@ fn user(grants: &Grants, value: Value, meta: bool) -> Value {
     let reads = |name: &str| match name {
         name if meta => grants.user_meta(name).is_ok(),
         "ID" | "data" | "filter" | "meta_input" | "user_status" => true,
-        "user_login" => grants.users(true).is_ok(),
-        "display_name" | "user_nicename" | "user_url" | "user_registered" => {
-            grants.users(false).is_ok()
-        }
+        "user_login" | "user_registered" => grants.users(true).is_ok(),
+        "display_name" | "user_nicename" | "user_url" => grants.users(false).is_ok(),
         key => grants.user_meta(key).is_ok(),
     };
     let kept = |entries: Vec<(Key, Value)>| {

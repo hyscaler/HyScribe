@@ -39,6 +39,10 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
             "Denied",
             "taxonomy ext_none is not in the manifest's [taxonomies] read",
         ),
+        refused(
+            "Denied",
+            "taxonomy ext_none is not in the manifest's [taxonomies] read",
+        ),
         "Ok(()) Ok(Int(3)) Ok(()) Ok(())".to_owned(),
         invalid("a var's name is 1 to 64 bytes and its value at most 64 KiB"),
         "Ok(())".to_owned(),

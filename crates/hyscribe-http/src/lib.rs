@@ -1615,12 +1615,18 @@ async fn serve_connections(
 }
 
 /// Embed pages are made to be framed by other sites, so they go without
-/// `frame-ancestors`, as WordPress sends them.
+/// `frame-ancestors`, as WordPress sends them. An extension's referrer
+/// policy stands where it is as strict as the host's.
 async fn security_headers(mut response: Response) -> Response {
     let headers = response.headers_mut();
     let embed = headers.contains_key("x-wp-embed");
     for (name, value) in SECURITY_HEADERS {
-        if embed && name == "content-security-policy" {
+        let mut sent = headers.get_all(name).iter().peekable();
+        let stands = name == "referrer-policy" && sent.peek().is_some() && {
+            let strict = |value: &str| hyscribe_ext::strict_referrer(value);
+            sent.all(|value| value.to_str().is_ok_and(strict))
+        };
+        if stands || embed && name == "content-security-policy" {
             continue;
         }
         headers.insert(

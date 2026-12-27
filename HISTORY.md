@@ -31,6 +31,41 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: on such a request `is_home()` and `is_front_page()` answered true and a missing post made `is_404()` true, and `template_redirect` callbacks after `redirect_canonical()` were told nothing of the request
 - `wp-trackback.php` fires `wp`, as in WordPress
 - Recorded from PHP: 31 requests of `reference/query-kinds/golden.sh`
+## 2026-12-27: Redirect hosts the site's owner names
+
+- `[http] redirect_dynamic` (SDK 0.10) lets the owner name hosts a plugin may send visitors to, such as the one a shop keeps its downloads on: on the Permissions screen with their password, or with `hyscribe plugin grants`. They are kept with the plugin's other decisions, apart from the hosts it sends requests to (ADR 0034's amendment, proposed)
+- `rewrite::redirect_approved` tells a plugin whether a URL's host is approved
+
+## 2026-12-27: The range of a download and a page's referrer policy
+
+- `headers::get_header( "Range" )` answers in any request under the new permission `[headers] range` (SDK 0.10), for a plugin that counts downloads by the part asked for
+- A plugin may send `Referrer-Policy` (SDK 0.10) under `[headers] send`, as one of the four policies no laxer than HyScribe's own, which it then replaces
+- Recorded from PHP: 7 more requests of `reference/headers/golden.sh`
+
+## 2026-12-27: A customer deleted by staff
+
+- `users::delete_customer` (SDK 0.10) is `wp_delete_user()` under its own permission, `[users] delete_customers`, with the checks of `users::update_customer` and `delete_users` for the person acting. What the customer wrote goes to another user who exists, or to the trash
+- Recorded from PHP: 26 requests of `reference/shop-staff/golden.sh deletes`
+
+## 2026-12-27: A customer's address and password changed by staff
+
+- `users::update_customer` (SDK 0.10) is `wp_update_user()` of another person's address and password, under the new permission `[users] customers`, a role at a time. The person acting must be signed in with `edit_users` and have sent a nonce of their own; the customer must hold that role and nothing else, a role that gives only `read` (ADR 0022's amendment, proposed)
+- WordPress's notices go to the address before the change, and a new password ends the customer's sessions
+- Recorded from PHP: 31 requests of `reference/shop-staff/golden.sh customers`
+
+## 2026-12-27: Reviews spammed, trashed and put back by a plugin
+
+- `comments::spam`, `unspam`, `trash` and `untrash` (SDK 0.10) do of a comment of the plugin's own types what WordPress's functions do, with the status it had kept in `_wp_trash_meta_status` and put back. The person who acts must be signed in and may edit the comment
+- On a site without a trash, trashing deletes and needs the approval for deleting comments too
+- Recorded from PHP: 28 requests of `reference/shop-staff/golden.sh comments`
+## 2026-12-27: Blocks rendered for each item
+
+- An extension's block can have its inner blocks rendered once for each item it lists, each with a context of its own, and the blocks of a text it holds (`blocks::compose`, SDK 0.10, the new permission `[capabilities] render_blocks`), as WooCommerce's product template, cart and checkout blocks do. The host prints a post only to a reader who may see it and bounds what a page composes (ADR 0022's amendment, Proposed)
+- `render_block_data` reaches extensions, and `get_block_wrapper_attributes()`, `safecss_filter_attr()`, `wp_get_typography_font_size_value()` and `post_password_required()` answer in a render callback
+- `pre_get_posts` takes a `tax_query` with `OR` and nested clauses, as the `query` call does (ADR 0033's amendment, Proposed)
+- Fixed: the link, button and heading colours of an extension's block with `color.link` support are printed, as for core's blocks
+- Fixed: a `render_block_context` callback that answered the ID of a draft or private post had core's blocks show it to anyone. The reader must be allowed to read the post
+- Recorded from PHP: five answers of `reference/plugins/compose-golden.sh` and six of `reference/main-query/golden.sh`
 
 ## 2026-12-27: v0.2.11
 
@@ -71,6 +106,27 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The sign in is unchanged, so a broken plugin locks no administrator out of hs-admin or of deactivating it
 - A plugin on a REST hook or an option filter that HyScribe does not call (`rest_pre_dispatch` and four others, `rest_pre_insert_`, `registration_errors`, `lostpassword_user_data`, `pre_update_option`) closes what the hook decides while it is active
 - What a visitor's requests make a plugin fail at without a fault is logged once a minute for each plugin
+
+## 2026-12-27: The limit of new accounts is shown and documented
+
+- Three new accounts an hour for each client address stays the default. `REGISTRATION_LIMIT_ADDRESS` in `.env` raises it, up to 1000, and `-1` turns it off, as since 0.1.0. The documentation now says that it also counts the accounts an extension's form makes, such as a shop's checkout, and when to raise it
+- Site Health's HyScribe section lists it with the login limits
+
+## 2026-12-27: An image is kept without the sizes that fail
+
+- Fixed: an uploaded image one of whose smaller sizes could not be written was answered with an error, in REST, `async-upload` and Add New Media, though its attachment was stored. As in WordPress it is kept without that size and the upload is answered as any other, with `X-WP-Upload-Attachment-ID`. So is one whose `-scaled` copy fails, which keeps its original, and one where making the sizes stops, which has none (ADR 0015's amendment)
+- What refuses an upload before it is stored is unchanged
+- Recorded from PHP: 42 answers, seven uploads as a visitor and each role (`reference/upload-routes/cases-unwritten.list`)
+
+## 2026-12-27: A warning for options that control the site
+
+- The Permissions screen, `hyscribe plugin grants` and the list an install or an update prints now warn of a permission to write a core option that gives control over the site, such as `default_role`, `active_plugins`, `siteurl` or the active theme, and say what writing it allows (ADR 0032's amendment)
+- Decisions already made stand: no plugin is asked again because of the warning
+
+## 2026-12-27: Registration dates with the sign in names
+
+- When a user registered is told to an extension only with the user logins permission (`[users] logins`), in every call that can tell it: `get_the_author_meta()`, `get_users()` and `WP_User_Query`, also as their order, the hooks of users and logins, and SQL over the `users` table. The profiles permission no longer names it (ADR 0025's amendment)
+- An extension with the profiles permission alone, which read the date in a user list, a hook or its own SQL before, needs `logins = true` in its manifest and the owner's approval for it
 
 ## 2026-12-27: Repeated attributes in markup
 

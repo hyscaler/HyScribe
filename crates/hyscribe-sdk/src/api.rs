@@ -524,12 +524,67 @@ pub mod shortcodes {
 
 /// `register_block_type()` from the package's `block.json`.
 pub mod blocks {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
     use super::SdkError;
+    use crate::Value;
     use crate::sys::blocks as wit;
+
+    /// A piece of what a block prints ([`compose`]).
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Piece {
+        /// Markup as it is.
+        Html(Vec<u8>),
+        /// The block's inner blocks with this context alone ([`inner`]).
+        Inner(Vec<(String, Value)>),
+        /// `do_blocks()` of this text.
+        Blocks(String),
+    }
 
     /// `register_block_type( $path, array( 'render_callback' => ... ) )`, in `init`.
     pub fn register(path: &str, render: Option<u32>) -> Result<(), SdkError> {
         wit::register(path, render)
+    }
+
+    /// [`register`] with `skip_inner_blocks` (SDK 0.10): the callback's
+    /// `$content` is empty, for a block that composes its inner blocks.
+    pub fn register_skipping_inner(path: &str, render: u32) -> Result<(), SdkError> {
+        wit::register_skipping_inner(path, render)
+    }
+
+    /// Has `pieces` printed for the block whose render callback is running
+    /// (SDK 0.10, `[capabilities] render_blocks`), once the callback is
+    /// done and before what it answers. Calls add up, to 1024 pieces and
+    /// 8 MiB a callback; the pieces before one refused stay.
+    pub fn compose(pieces: &[Piece]) -> Result<(), SdkError> {
+        pieces.iter().try_for_each(|piece| match piece {
+            Piece::Html(html) => wit::compose_html(html),
+            Piece::Blocks(text) => wit::compose_blocks(text),
+            Piece::Inner(context) => {
+                let entry = |(name, value): &(String, Value)| (name.clone(), value.__to_wit());
+                let context: Vec<_> = context.iter().map(entry).collect();
+                wit::compose_inner(&context)
+            }
+        })
+    }
+
+    /// `( new WP_Block( $block->parsed_block, $context ) )->render( array(
+    /// 'dynamic' => false ) )`: the block's inner blocks with `context` as
+    /// their only context. The post of `postId` is the global one while they
+    /// render; nothing is printed for one the reader may not see.
+    pub fn inner(context: &[(&str, Value)]) -> Piece {
+        let entry = |(name, value): &(&str, Value)| (String::from(*name), value.clone());
+        Piece::Inner(context.iter().map(entry).collect())
+    }
+
+    /// `get_block_wrapper_attributes( $extra_attributes )` in a render
+    /// callback (SDK 0.10), `extra` a JSON object of attributes: those of the
+    /// block's supports, escaped. Outside one, `extra` alone.
+    pub fn get_block_wrapper_attributes(extra: &str) -> Result<String, SdkError> {
+        let extra = Value::Json(extra.into());
+        let given = crate::context::get("get_block_wrapper_attributes", &[extra]);
+        crate::format::text(given)
     }
 }
 
@@ -1068,12 +1123,15 @@ pub mod headers {
     }
 
     /// `$_SERVER['HTTP_*']` of a request header `[headers] read` names, in
-    /// a REST request: `WP_REST_Request::get_header( $name )`.
+    /// a REST request: `WP_REST_Request::get_header( $name )`. `Range` under
+    /// `[headers] range` (SDK 0.10) is read in any request.
     pub fn get_header(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
         wit::request(name)
     }
 
-    /// `header( "$name: $value" )` of a header `[headers] send` names.
+    /// `header( "$name: $value" )` of a header `[headers] send` names. A
+    /// `Referrer-Policy` (SDK 0.10) is `no-referrer`, `same-origin`,
+    /// `strict-origin` or `strict-origin-when-cross-origin`.
     pub fn header(name: &str, value: &str) -> Result<(), SdkError> {
         wit::send(name, value)
     }
@@ -1779,6 +1837,15 @@ pub mod rewrite {
         wit::redirect(location, status, x_redirect_by)
     }
 
+    /// Whether [`redirect`] sends a visitor off the site to `url` (SDK
+    /// 0.10): `https://` with a host of the manifest's `[http]
+    /// redirect_hosts`, or one the site's owner approved for a manifest
+    /// that sets `redirect_dynamic`. False for the site's own URLs, which
+    /// need no approval.
+    pub fn redirect_approved(url: &str) -> bool {
+        wit::redirect_approved(url)
+    }
+
     /// `$wp_query->set_404()` and `status_header( 404 )`, on
     /// `template_redirect`: the 404 page is sent.
     pub fn set_404() -> Result<(), SdkError> {
@@ -1910,6 +1977,33 @@ pub mod context {
     /// The text `name` answers.
     fn text(name: &str, args: &[Value]) -> Result<String, SdkError> {
         crate::format::text(get(name, args))
+    }
+
+    /// `post_password_required( $post )` (SDK 0.10): whether the visitor has
+    /// yet to enter the password of `post`, or of the global post.
+    pub fn post_password_required(post: Option<u64>) -> Result<bool, SdkError> {
+        let id = |id| Value::Int(i64::try_from(id).unwrap_or(i64::MAX));
+        let args: Vec<Value> = post.map(id).into_iter().collect();
+        is("post_password_required", &args)
+    }
+
+    /// `safecss_filter_attr( $css )` (SDK 0.10).
+    pub fn safecss_filter_attr(css: &str) -> Result<String, SdkError> {
+        text("safecss_filter_attr", &[Value::from(css)])
+    }
+
+    /// `wp_get_typography_font_size_value( $preset, $settings )` (SDK 0.10),
+    /// both JSON: `Value::Null` for a preset without a size.
+    pub fn wp_get_typography_font_size_value(
+        preset: &str,
+        settings: Option<&str>,
+    ) -> Result<Value, SdkError> {
+        let args: Vec<Value> = [Some(preset), settings]
+            .into_iter()
+            .flatten()
+            .map(|json| Value::Json(json.into()))
+            .collect();
+        get("wp_get_typography_font_size_value", &args)
     }
 
     /// `get_queried_object_id()`.
@@ -2617,6 +2711,30 @@ pub mod comments {
     /// comment of its own types the signed in user may edit; false for none.
     pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
         wit::delete(id, force)
+    }
+
+    /// `wp_spam_comment( $id )` (SDK 0.10, `[comments] status`) of a comment
+    /// of a type `[comments] types` names that the signed in user may edit,
+    /// its status kept for [`unspam`]: whether it changed, false for none.
+    pub fn spam(id: u64) -> Result<bool, SdkError> {
+        wit::spam(id)
+    }
+
+    /// `wp_unspam_comment( $id )`, as [`spam`]: the status kept is put back,
+    /// held without one.
+    pub fn unspam(id: u64) -> Result<bool, SdkError> {
+        wit::unspam(id)
+    }
+
+    /// `wp_trash_comment( $id )`, as [`spam`]; on a site without a trash it
+    /// deletes, and needs what [`delete`] needs too.
+    pub fn trash(id: u64) -> Result<bool, SdkError> {
+        wit::trash(id)
+    }
+
+    /// `wp_untrash_comment( $id )`, as [`unspam`].
+    pub fn untrash(id: u64) -> Result<bool, SdkError> {
+        wit::untrash(id)
     }
 }
 

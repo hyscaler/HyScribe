@@ -361,6 +361,25 @@ impl Site for Quiet {
     ) -> Result<Result<u64, String>, NotDone> {
         Ok(Ok(0))
     }
+    fn vouched(&self) -> bool {
+        false
+    }
+    fn update_customer(
+        &self,
+        _: u64,
+        _: &[(String, String)],
+        _: &std::collections::BTreeSet<String>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        Ok(Ok(0))
+    }
+    fn delete_customer(
+        &self,
+        _: u64,
+        _: Option<u64>,
+        _: &std::collections::BTreeSet<String>,
+    ) -> Result<bool, NotDone> {
+        Ok(false)
+    }
     fn sign_on(&self, _: &str, _: &str, _: bool) -> Result<SignedOn, NotDone> {
         Ok(Ok(0))
     }
@@ -421,6 +440,17 @@ impl Site for Quiet {
         _: u64,
         _: bool,
         _: &std::collections::BTreeSet<String>,
+    ) -> Result<bool, hyscribe_ext::Unkept> {
+        Ok(false)
+    }
+    fn mark_comment(
+        &self,
+        _: u64,
+        _: hyscribe_ext::Mark,
+        _: (
+            &std::collections::BTreeSet<String>,
+            &std::collections::BTreeSet<String>,
+        ),
     ) -> Result<bool, hyscribe_ext::Unkept> {
         Ok(false)
     }
@@ -550,6 +580,7 @@ pub fn grants() -> Grants {
              wp_sitemaps_enabled ext_rewrite ext_kept pre_get_document_title document_title_separator \
              document_title_parts document_title wp_robots ext_posts ext_users ext_accounts ext_superglobals ext_uploads ext_reads ext_db ext_sql ext_fields \
              render_block render_block_core/site-title the_password_form \
+             render_block_data render_block_hyscribe-test/each render_block_core/null \
              render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
@@ -578,7 +609,7 @@ pub fn grants() -> Grants {
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after comment_post wp_insert_comment wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_duplicate wp_ajax_nopriv_ext_duplicate wp_ajax_ext_may wp_ajax_nopriv_ext_may wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts wp_footer wp_print_footer_scripts \
+             comment_form_logged_in_after comment_post wp_insert_comment wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_duplicate wp_ajax_nopriv_ext_duplicate wp_ajax_ext_staff wp_ajax_nopriv_ext_staff wp_ajax_ext_may wp_ajax_nopriv_ext_may wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts wp_footer wp_print_footer_scripts \
              manage_ext_product_posts_custom_column manage_ext_coupon_posts_custom_column \
              restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box init wp_body_open \
              wp_ajax_ext_hooks wp_ajax_nopriv_ext_hooks media_buttons dbx_post_advanced do_meta_boxes ext_label_box \
@@ -628,6 +659,7 @@ pub fn grants() -> Grants {
         editable_roles: true,
         hosts: names("api.test redirect.test"),
         dynamic_hosts: true,
+        dynamic_redirects: true,
         redirect_hosts: names("pay.example.com *.auth.example.org"),
         remote_hosts: names(""),
         remote_admin_hosts: names(""),
@@ -652,14 +684,16 @@ pub fn grants() -> Grants {
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),
         read_headers: names("Nonce Cart-Token"),
+        range: true,
         send_headers: names(
-            "Cache-Control Cart-Token Nonce Vary X-Ext-Count X-Ext-Given X-Ext-Page X-Ext-Sent X-Ext-Visit X-Robots-Tag",
+            "Cache-Control Cart-Token Nonce Referrer-Policy Vary X-Ext-Count X-Ext-Given X-Ext-Page X-Ext-Range X-Ext-Sent X-Ext-Visit X-Robots-Tag",
         ),
         read_options: names("users_can_register"),
         own_nonce: names("ext/store"),
         nonce_action: Some("ext_store".into()),
         guest_nonces: names("ext_guest"),
         salt_hmac: true,
+        render_blocks: true,
         dashboard_widgets: names("ext_widget ext_widget_side ext_widget_late"),
         meta_boxes: names("post page ext_record"),
         bar_nodes: names("ext-bar ext-bar-child ext-bar-late ext-bar-admin"),
@@ -674,6 +708,8 @@ pub fn grants() -> Grants {
         user_writes: names("user_nicename user_url first_name last_name nickname description"),
         login_write: true,
         user_creates: names("ext_customer ext_shop subscriber"),
+        customers: names("ext_customer"),
+        delete_customers: names("ext_customer"),
         own_writes: names("first_name last_name display_name user_email user_pass"),
         sign_in: true,
         sessions: true,

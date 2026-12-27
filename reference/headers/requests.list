@@ -64,6 +64,13 @@ visit	GET	/	Cookie: ext_pref=ann
 visit	GET	/	Cookie: ext_pref=bob
 public	GET	/	
 vary	GET	/	
+referrer	GET	/	
+referrer	GET	/?p=999999	
+referrer	GET	/?feed=rss2	
+range	GET	/	
+range	GET	/	Range: bytes=5-9
+range	GET	/?p=1	Range: bytes=-20, 3-4
+range	GET	/?p=999999	Range: bytes=0-
 -	GET	/?rest_route=/ext/v1/basics/headers	
 -	GET	/?rest_route=/ext/v1/basics/headers	Nonce: n1|Cart-Token: t1
 -	POST	/?rest_route=/ext/v1/basics/headers	Nonce: n1|Cart-Token: t2

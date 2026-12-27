@@ -6,6 +6,8 @@
 //! filters (layout, position, duotone, background, block style variations,
 //! custom CSS and elements) are not part of the wrapper attributes.
 
+use std::cell::RefCell;
+
 use crate::blocks::is_pcre_space;
 use hyscribe_kses::{esc_attr, safecss_filter_attr};
 use hyscribe_phpser::{Key, Value, is_empty_string, isset, php_trim};
@@ -103,6 +105,48 @@ fn wrapper_attributes(
     let new = block_type
         .map(|block_type| apply_block_supports(name, block_type, attributes, global))
         .unwrap_or_default();
+    merged_attributes(&new, extra)
+}
+
+/// What the block supports give the block whose callback runs.
+type Supported = Vec<(&'static str, Vec<u8>)>;
+
+thread_local! {
+    /// `WP_Block_Supports::$block_to_render` of an extension's callback.
+    static TO_RENDER: RefCell<Supported> = const { RefCell::new(Vec::new()) };
+}
+
+/// Puts the outer block back, also when the callback panics.
+struct Outer(Supported);
+
+impl Drop for Outer {
+    fn drop(&mut self) {
+        TO_RENDER.replace(std::mem::take(&mut self.0));
+    }
+}
+
+/// Runs the render callback `run` of the block `name` of `block_type`, whose
+/// `get_block_wrapper_attributes()` is [`rendering_wrapper_attributes`].
+pub(crate) fn rendering<R>(
+    (name, block_type): (&str, &BlockType),
+    attributes: &[(Key, Value)],
+    global: &GlobalStyles,
+    run: impl FnOnce() -> R,
+) -> R {
+    let given = apply_block_supports(name, block_type, attributes, global);
+    let _outer = Outer(TO_RENDER.replace(given));
+    run()
+}
+
+/// `get_block_wrapper_attributes( $extra_attributes )` in an extension's
+/// render callback; anywhere else the extra attributes alone, as PHP has no
+/// block to render there.
+pub fn rendering_wrapper_attributes(extra: &[(&str, Value)]) -> String {
+    TO_RENDER.with_borrow(|given| merged_attributes(given, extra))
+}
+
+/// The attributes the block supports give, merged with `extra`.
+fn merged_attributes(new: &[(&'static str, Vec<u8>)], extra: &[(&str, Value)]) -> String {
     let extra_value = |name: &str| {
         extra
             .iter()

@@ -144,7 +144,7 @@ HyScribe's own; PHP WordPress has none. Details in [security.md](security.md).
 | `LOGIN_LIMIT_ADDRESS` | `5` | Wrong passwords from one client address within the window before that address is refused. 1 to 1000 |
 | `LOGIN_LIMIT_ACCOUNT` | `10` | Wrong passwords at one account within the window before it is refused, except from its recent login addresses. 1 to 1000 |
 | `LOGIN_LIMIT_WINDOW` | `900` | The window, in seconds. 1 to 86400 |
-| `REGISTRATION_LIMIT_ADDRESS` | `3` | Accounts one client address may create by registration in an hour, 0 to 1000. Past it, registration answers WordPress's own registration error and writes nothing. `-1` turns the cap off. Only accounts really created count |
+| `REGISTRATION_LIMIT_ADDRESS` | `3` | Accounts one client address may create in an hour, by registration and in a form of an extension such as a shop's checkout, 0 to 1000. Past it, registration answers WordPress's own registration error and writes nothing. Raise it where many people share one address, such as an office or a school. Site Health shows it. `-1` turns the cap off. Only accounts really created count |
 
 ### Mail
 

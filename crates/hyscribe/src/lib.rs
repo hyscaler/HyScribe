@@ -804,6 +804,9 @@ fn granted(
         text.push_str(&format!(
             "{state:<8} {item}{required}: {heading}, {words}\n"
         ));
+        for warning in hyscribe_ext::items::warnings(item) {
+            text.push_str(&format!("         Warning: {warning}\n"));
+        }
     }
     // The hosts the operator named, which the manifest does not list.
     for (item, decided) in decisions::named_hosts(found) {
@@ -812,8 +815,9 @@ fn granted(
             decisions::Decision::Refuse => "refused",
         };
         text.push_str(&format!(
-            "{state:<8} {item}: Sends requests to, {}\n",
-            item.trim_start_matches("http.hosts:")
+            "{state:<8} {item}: {}, {}\n",
+            hyscribe_ext::items::owner_heading(&item),
+            hyscribe_ext::items::owner_host(&found.manifest, &item).unwrap_or_default()
         ));
     }
     match hyscribe_ext::decisions::effective(found) {

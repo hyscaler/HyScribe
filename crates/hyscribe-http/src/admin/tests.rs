@@ -3691,7 +3691,7 @@ async fn the_site_health_info_tab() {
         "<tr><th scope=\"row\">Database username</th><td>wordpress</td></tr>".into(),
         "<tr><th scope=\"row\">Binary location</th><td>/srv/hyscribe/hyscribe</td></tr>".into(),
         "<tr><th scope=\"row\">Mode</th><td>Shadow (read only)</td></tr>".into(),
-        "(LOGIN_LIMIT_ADDRESS)</th><td>5</td></tr><tr><th scope=\"row\">Failed logins allowed per account (LOGIN_LIMIT_ACCOUNT)</th><td>10</td></tr><tr><th scope=\"row\">Login limit window (LOGIN_LIMIT_WINDOW)</th><td>900 seconds</td></tr>".into(),
+        "(LOGIN_LIMIT_ADDRESS)</th><td>5</td></tr><tr><th scope=\"row\">Failed logins allowed per account (LOGIN_LIMIT_ACCOUNT)</th><td>10</td></tr><tr><th scope=\"row\">Login limit window (LOGIN_LIMIT_WINDOW)</th><td>900 seconds</td></tr><tr><th scope=\"row\">New accounts allowed per address in an hour (REGISTRATION_LIMIT_ADDRESS)</th><td>3</td></tr>".into(),
         "<tr><th scope=\"row\">Max effective file size</th><td>2 MB</td></tr>".into(),
     ];
     for row in rows {

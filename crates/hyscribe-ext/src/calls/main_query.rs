@@ -110,15 +110,15 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
     })
 }
 
-/// The taxonomies a `tax_query` names, each granted for reading.
+/// The taxonomies a `tax_query` names at any depth, each granted for
+/// reading.
 fn taxonomies(state: &State, query: &Value) -> Result<(), SdkError> {
-    let clauses = query.as_array().unwrap_or_default();
-    let named = clauses
-        .iter()
-        .filter_map(|(_, clause)| clause.get_str("taxonomy"));
-    for taxonomy in named {
-        let taxonomy = String::from_utf8_lossy(&taxonomy.to_php_string()).into_owned();
-        state.grants.read_taxonomy(&taxonomy).map_err(denied)?;
+    for (_, clause) in query.as_array().unwrap_or_default() {
+        if let Some(taxonomy) = clause.get_str("taxonomy") {
+            let taxonomy = String::from_utf8_lossy(&taxonomy.to_php_string()).into_owned();
+            state.grants.read_taxonomy(&taxonomy).map_err(denied)?;
+        }
+        taxonomies(state, clause)?;
     }
     Ok(())
 }

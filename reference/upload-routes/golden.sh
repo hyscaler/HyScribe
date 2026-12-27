@@ -26,6 +26,9 @@
 # extension stands in for loaded; its rows also have the attachments' status,
 # slug, author, parent, comment and ping status, whether they have metadata,
 # and their other meta.
+# HYSCRIBE_UPLOAD_CASES=unwritten records cases-unwritten.list into
+# uploads-unwritten.tsv, where two of an image's files cannot be written
+# (unwritten-sizes.php).
 # Needs a fresh db.sh up and php.sh up; take both down after.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
@@ -50,6 +53,10 @@ if [ "${HYSCRIBE_UPLOAD_CASES:-}" = fields ]; then
   OUT="$ROOT/crates/hyscribe-http/tests/golden/uploads-fields.tsv"
   MORE=", p.post_status, p.post_name, p.post_author, p.post_parent, p.comment_status, p.ping_status, EXISTS(SELECT 1 FROM wp_postmeta WHERE post_id = p.ID AND meta_key = '_wp_attachment_metadata'), IFNULL((SELECT GROUP_CONCAT(meta_key, '=', meta_value ORDER BY meta_id SEPARATOR ' ') FROM wp_postmeta WHERE post_id = p.ID AND meta_key NOT IN ('_wp_attached_file', '_wp_attachment_metadata')), '')"
 fi
+if [ "${HYSCRIBE_UPLOAD_CASES:-}" = unwritten ]; then
+  CASES="$HERE/cases-unwritten.list"
+  OUT="$ROOT/crates/hyscribe-http/tests/golden/uploads-unwritten.tsv"
+fi
 CORPUS="$ROOT/crates/hyscribe-image/tests/corpus"
 MU=/var/www/html/wp-content/mu-plugins
 UPLOADS=/var/www/html/wp-content/uploads
@@ -62,7 +69,7 @@ cleanup() {
   echo "DELETE FROM wp_users WHERE ID BETWEEN 701 AND 704; DELETE FROM wp_usermeta WHERE user_id BETWEEN 701 AND 704;" | sql
   "$DOCKER" exec "$DB" rm -f /tmp/upload-routes.sql
   "$DOCKER" exec "$NAME" rm -f /tmp/upload-routes.mark
-  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-no-cron.php" "$MU/hyscribe-no-pdf-preview.php" "$MU/hyscribe-test-plugin.php"
+  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-no-cron.php" "$MU/hyscribe-no-pdf-preview.php" "$MU/hyscribe-test-plugin.php" "$MU/hyscribe-unwritten-sizes.php"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
@@ -74,6 +81,9 @@ sql < "$HERE/state.sql"
 if [ -n "$MORE" ]; then
   sql < "$HERE/state-fields.sql"
   "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-test-plugin.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
+fi
+if [ "${HYSCRIBE_UPLOAD_CASES:-}" = unwritten ]; then
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-unwritten-sizes.php" < "$HERE/unwritten-sizes.php"
 fi
 
 # The files that are not images, or not what their names say.

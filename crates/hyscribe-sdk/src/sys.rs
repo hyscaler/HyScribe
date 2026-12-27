@@ -520,13 +520,39 @@ pub mod shortcodes {
 pub mod blocks {
     //! `blocks`.
 
-    use super::registering;
-    use super::types::SdkError;
+    use alloc::string::String;
+
+    use super::types::{SdkError, Value as Wire};
+    use super::{live, registering, value};
+    use crate::blocks::Piece;
 
     pub fn register(path: &str, render: Option<u32>) -> Result<(), SdkError> {
         registering("blocks.register", |state| {
             state.blocks.push((path.into(), render));
         })
+    }
+
+    pub fn register_skipping_inner(path: &str, render: u32) -> Result<(), SdkError> {
+        registering("blocks.register-skipping-inner", |state| {
+            state.blocks.push((path.into(), Some(render)));
+        })
+    }
+
+    pub fn compose_html(html: &[u8]) -> Result<(), SdkError> {
+        composed(Piece::Html(html.into()))
+    }
+
+    pub fn compose_inner(context: &[(String, Wire)]) -> Result<(), SdkError> {
+        let entry = |(name, given): &(String, Wire)| (name.clone(), value(given));
+        composed(Piece::Inner(context.iter().map(entry).collect()))
+    }
+
+    pub fn compose_blocks(text: &str) -> Result<(), SdkError> {
+        composed(Piece::Blocks(text.into()))
+    }
+
+    fn composed(piece: Piece) -> Result<(), SdkError> {
+        live("blocks.compose", |state| state.composed.push(piece))
     }
 }
 
@@ -1739,6 +1765,16 @@ pub mod rewrite {
         })
     }
 
+    pub fn redirect_approved(url: &str) -> bool {
+        let rest = url.strip_prefix("https://").unwrap_or_default();
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = host.to_ascii_lowercase();
+        let approved = live("rewrite.redirect-approved", |state| {
+            state.redirect_hosts.contains(&host)
+        });
+        approved.unwrap_or(false)
+    }
+
     pub fn set_not_found() -> Result<(), SdkError> {
         live("rewrite.set-not-found", |state| {
             state.answer = Some(Answer::NotFound)
@@ -2715,6 +2751,22 @@ pub mod comments {
     pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
         kept(format!("delete {id} {force}")).map(|_| true)
     }
+
+    pub fn spam(id: u64) -> Result<bool, SdkError> {
+        kept(format!("spam {id}")).map(|_| true)
+    }
+
+    pub fn unspam(id: u64) -> Result<bool, SdkError> {
+        kept(format!("unspam {id}")).map(|_| true)
+    }
+
+    pub fn trash(id: u64) -> Result<bool, SdkError> {
+        kept(format!("trash {id}")).map(|_| true)
+    }
+
+    pub fn untrash(id: u64) -> Result<bool, SdkError> {
+        kept(format!("untrash {id}")).map(|_| true)
+    }
 }
 
 pub mod users {
@@ -2761,6 +2813,22 @@ pub mod users {
     ) -> Result<Result<u64, String>, SdkError> {
         let done = format!("own {fields:?} {password:?}");
         kept("users.update-own", 1, done)
+    }
+
+    pub fn update_customer(
+        id: u64,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, SdkError> {
+        kept(
+            "users.update-customer",
+            id,
+            format!("customer {id} {fields:?}"),
+        )
+    }
+
+    pub fn delete_customer(id: u64, reassign: Option<u64>) -> Result<bool, SdkError> {
+        let done = format!("delete customer {id} {reassign:?}");
+        kept("users.delete-customer", id, done).map(|done| done.is_ok())
     }
 
     pub fn sign_on(

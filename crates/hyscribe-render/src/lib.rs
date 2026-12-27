@@ -16,6 +16,7 @@ pub mod classic;
 pub mod clickable;
 mod comment_pages;
 mod comments;
+mod compose;
 mod content;
 pub mod content_tags;
 mod core_blocks;

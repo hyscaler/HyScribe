@@ -116,7 +116,7 @@ fn ignored(block: &Block) -> Option<Vec<Vec<u8>>> {
 
 /// A parsed block as PHP's array holds it, back as a block; none for a
 /// value that is not one.
-fn from_php(value: &Value) -> Option<Block> {
+pub(crate) fn from_php(value: &Value) -> Option<Block> {
     let fields = value.as_array()?;
     let name = match lookup(fields, "blockName") {
         Some(Value::String(name)) => Some(String::from_utf8_lossy(name).into_owned()),

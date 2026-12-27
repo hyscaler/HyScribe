@@ -75,12 +75,14 @@ pub use hyscribe_sqlcheck as sql;
 pub use limits::{DEFAULT, Limits};
 pub use main_query::Changed;
 pub use manifest::Manifest;
-pub use request::{Answer, Cookie, Credited, Header, Included, Queried, Report, Request, Sending};
+pub use request::{
+    Answer, Cookie, Credited, Header, Included, Queried, Report, Request, Sending, strict_referrer,
+};
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,
     DateCall, Found, ImageEdit, ImageSource, ImageTarget, Incoming, Index, Kept, KeptCall,
-    MAX_EXPANDED, MAX_QUERY_LIST, Message, NewPost, NotDone, ObjectKind, Opened, Outgoing,
+    MAX_EXPANDED, MAX_QUERY_LIST, Mark, Message, NewPost, NotDone, ObjectKind, Opened, Outgoing,
     OwnStatus, OwnTaxonomy, OwnType, Part, Post, Removal, SavedPost, ScriptModule, SignedOn, Site,
     Store, Stored, Superglobals, TermCall, Termed, ThemeCall, Unedited, Unkept, Unmade, Unread,
     UploadAsk, Uploaders,

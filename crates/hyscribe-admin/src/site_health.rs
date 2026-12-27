@@ -87,6 +87,8 @@ pub trait HealthSite: DashboardSite {
     fn primary(&self) -> bool;
     /// `LOGIN_LIMIT_ADDRESS`, `LOGIN_LIMIT_ACCOUNT` and `LOGIN_LIMIT_WINDOW`.
     fn login_limits(&self) -> [u32; 3];
+    /// `REGISTRATION_LIMIT_ADDRESS`, none for no cap.
+    fn registration_limit(&self) -> Option<u32>;
     /// `$wpdb->prefix`.
     fn table_prefix(&self) -> String;
     /// The database server's `VERSION()` and the connection's collation.
@@ -322,6 +324,7 @@ fn hyscribe(site: &dyn HealthSite, install: &Install) -> Section {
         ("Shadow (read only)", "shadow")
     };
     let [address, account, window] = site.login_limits();
+    let registrations = site.registration_limit();
     let size = max_upload(site);
     let mut fields = vec![
         Field::new("version", "HyScribe version", env!("CARGO_PKG_VERSION")),
@@ -354,6 +357,14 @@ fn hyscribe(site: &dyn HealthSite, install: &Install) -> Section {
             format!("{window} seconds"),
         )
         .debug(Debug::Text(window.to_string())),
+        Field::new(
+            "registration_limit_address",
+            "New accounts allowed per address in an hour (REGISTRATION_LIMIT_ADDRESS)",
+            registrations.map_or("No limit".into(), |cap| cap.to_string()),
+        )
+        .debug(Debug::Text(
+            registrations.map_or("-1".into(), |cap| cap.to_string()),
+        )),
     ];
     fields.extend(page_cache(site.page_cache()));
     fields.extend(object_cache(site.object_cache()));

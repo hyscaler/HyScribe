@@ -463,7 +463,7 @@ fn new_items(old: &Installed, new: &Manifest) -> BTreeSet<String> {
 }
 
 /// The items `listed` of `manifest`, a line each: its name, its heading and
-/// words, and whether the plugin requires it.
+/// words, and whether the plugin requires it; under it what it is warned of.
 pub fn item_lines(manifest: &Manifest, listed: &BTreeSet<String>) -> String {
     let mandatory = items::mandatory(manifest);
     let mut text = String::new();
@@ -475,6 +475,9 @@ pub fn item_lines(manifest: &Manifest, listed: &BTreeSet<String>) -> String {
             ""
         };
         text.push_str(&format!("  {item}: {heading}, {words}{required}\n"));
+        for warning in items::warnings(item) {
+            text.push_str(&format!("    Warning: {warning}\n"));
+        }
     }
     text
 }

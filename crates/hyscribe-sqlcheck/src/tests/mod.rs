@@ -5,7 +5,7 @@
 
 mod attacks;
 mod check;
-mod common;
+pub(crate) mod common;
 mod locks;
 mod prepare;
 mod scopes;
@@ -48,7 +48,10 @@ fn only_the_same_tree_passes_the_round_trip() {
         ("SELECT CONCAT(?)", true),
         ("SELECT CAST(? AS DATE)", true),
         ("SELECT CONCAT(CONCAT(?))", false),
-        ("SELECT CONCAT(?, ?)", false),
+        ("SELECT CONCAT(?, ?)", true),
+        ("SELECT CONCAT(?, 1)", false),
+        ("SELECT CONCAT()", false),
+        ("SELECT CONCAT(CONCAT(?), CONCAT(?))", false),
         ("SELECT CONCAT(1)", false),
         ("SELECT LOWER(?)", false),
         ("SELECT CAST(CONCAT(?) AS DATE)", false),

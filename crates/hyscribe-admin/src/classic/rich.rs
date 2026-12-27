@@ -143,7 +143,7 @@ fn external_plugins(site_url: &str, given: &Value, own: &[String]) -> Vec<(Key, 
         .filter_map(|(name, url)| {
             let url = text(&url.to_php_string());
             let path = own_path(site_url, &url)?;
-            let file = path.split('?').next()?;
+            let file = path.split_once('?').map_or(path, |(file, _)| file);
             let served = ["/wp-content/plugins/", "/wp-content/themes/"]
                 .iter()
                 .any(|at| file.strip_prefix(at).is_some_and(|file| file.contains('/')));
@@ -300,8 +300,8 @@ impl Content {
 
     /// The setting `name` of `$set['tinymce']`, if it is not empty.
     fn tinymce(&self, name: &str) -> Option<&Value> {
-        let set = self.editor.setting("tinymce")?.get_str(name);
-        set.filter(|value| !value.is_empty())
+        let set = self.editor.setting("tinymce");
+        set.and_then(|set| set.get_str(name).filter(|value| !value.is_empty()))
     }
 
     /// The rows of buttons.

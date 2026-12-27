@@ -41,6 +41,8 @@ fn external_plugins_are_the_extensions_own() {
     }
     let given = Value::Array(vec![entry("hr", string(format!("https{at}")))]);
     assert!(external_plugins(home, &given, &["hr".into()]).is_empty());
+    // A site whose own address has no scheme serves none.
+    assert!(external_plugins("wp.test/blog", &given, &[]).is_empty());
 }
 
 /// The stylesheets are this site's, or those core named.

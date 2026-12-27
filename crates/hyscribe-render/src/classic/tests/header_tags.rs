@@ -702,6 +702,35 @@ fn header_tags_propagate_mod_and_callback_errors() {
         |page, scope| page.print(scope, ("the_custom_header_markup", &[])),
     );
     assert_eq!(answer, Err(Unserved));
+    // With no image the markup asks for the video, and whether it is shown.
+    for (callback, video) in [("", None), ("is_none", Some(text("https://a.test/v")))] {
+        let mut support = inactive.clone();
+        crate::shortcodes::set_att(&mut support, "video-active-callback", text(callback));
+        let answer = with_header(
+            Some(support),
+            |name, default| match name {
+                "header_image" => Ok(text("")),
+                "external_header_video" => video.clone().ok_or(Unserved),
+                _ => Ok(default),
+            },
+            &[],
+            |page, scope| page.print(scope, ("the_custom_header_markup", &[])),
+        );
+        assert_eq!(answer, Err(Unserved), "{callback}");
+    }
+    // With one, the video is asked for once the page may show it.
+    let mut shown = inactive.clone();
+    crate::shortcodes::set_att(&mut shown, "video-active-callback", text(""));
+    let answer = with_header(
+        Some(shown),
+        |name, default| match name {
+            "header_video" => Err(Unserved),
+            _ => Ok(default),
+        },
+        &[],
+        |page, scope| page.print(scope, ("the_custom_header_markup", &[])),
+    );
+    assert_eq!(answer, Err(Unserved));
     // With no image, `has_custom_header()` asks for the video's.
     let answer = with_header(
         support.clone(),

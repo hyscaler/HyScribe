@@ -27,7 +27,7 @@ use hyscribe_kses::{esc_attr, esc_html, esc_url_raw, strip_tags};
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter, Term, TermFilter, TimeCondition};
 use hyscribe_phpser::{
     Key, Value, add_query_values, is_empty_string, parse_str, php_trim, rawurlencode,
-    rawurlencode_deep, remove_query_arg, urlencode,
+    rawurlencode_deep, remove_query_arg, urldecode, urlencode,
 };
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::{
@@ -2783,7 +2783,7 @@ const FRONT_PAGE: &str = "front-page";
 /// none; any other answer keeps the theme's own file (an extension names no
 /// file to run). Whether the theme has the file is `found` out for a filter
 /// alone.
-fn frontpage_template(candidates: Vec<String>, found: impl Fn() -> bool) -> Vec<String> {
+fn frontpage_template(candidates: Vec<String>, found: &dyn Fn() -> bool) -> Vec<String> {
     if !candidates.iter().any(|name| name == FRONT_PAGE)
         || !hyscribe_model::hooks::has_filter("frontpage_template")
     {
@@ -2850,7 +2850,7 @@ fn template_hierarchy(
     request: &Request,
     candidates: Vec<String>,
     block: bool,
-    has: impl Fn(&[String]) -> bool,
+    has: &dyn Fn(&[String]) -> bool,
 ) -> Vec<String> {
     use hyscribe_phpser::{Key, Value};
     let hook = |kind: &str| format!("{kind}_template_hierarchy");
@@ -2945,8 +2945,8 @@ fn render_page(
             .theme
             .begin((site, request), files, (title, Some(global)));
         let has = |candidates: &[String]| hyscribe_ext::locate(candidates, files).is_some();
-        let candidates = template_hierarchy(request, candidates, false, has);
-        let candidates = frontpage_template(candidates, || has(&[FRONT_PAGE.to_string()]));
+        let candidates = template_hierarchy(request, candidates, false, &has);
+        let candidates = frontpage_template(candidates, &|| has(&[FRONT_PAGE.to_string()]));
         let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         // `template_include`: an extension's own template for a request of
         // its own post type or taxonomy, or of the page the administrator
@@ -2973,8 +2973,8 @@ fn render_page(
             theme.begin_blocks((site, request));
         }
         let has = |candidates: &[String]| block_template(&site.theme, &reads, candidates).is_some();
-        let candidates = template_hierarchy(request, candidates, true, has);
-        let candidates = frontpage_template(candidates, || has(&[FRONT_PAGE.to_string()]));
+        let candidates = template_hierarchy(request, candidates, true, &has);
+        let candidates = frontpage_template(candidates, &|| has(&[FRONT_PAGE.to_string()]));
         // Every block theme has an index template.
         let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
         if toolbar.is_some() {
@@ -3127,7 +3127,8 @@ fn packaged_theme(
     let (slug, template) = (site.option("stylesheet"), site.option("template"));
     let features = running.theme.features(!global.base_layout());
     let formats = features.iter().find(|(name, _)| name == "post-formats");
-    let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0))?.as_array());
+    let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0)));
+    let formats = formats.and_then(Value::as_array);
     let formats: Vec<Vec<u8>> = formats
         .unwrap_or_default()
         .iter()
@@ -3142,13 +3143,7 @@ fn packaged_theme(
         .collect();
     let named = files.iter().filter_map(|file| {
         let name = file.name.clone()?;
-        // `Template Post Type`, pages without it.
-        let types = if file.post_types.is_empty() {
-            vec!["page".to_string()]
-        } else {
-            file.post_types.clone()
-        };
-        Some((file.file.clone(), name, types))
+        Some((file.file.clone(), name, template_types(file)))
     });
     let style = running.themes.join(&slug).join("public/style.css");
     let bytes = theme::headers::HEADER_BYTES as u64;
@@ -3168,6 +3163,14 @@ fn packaged_theme(
         slug,
         template,
     })
+}
+
+/// `Template Post Type` of a page template, pages where it names none.
+fn template_types(file: &hyscribe_ext::TemplateFile) -> Vec<String> {
+    match file.post_types.is_empty() {
+        true => vec!["page".into()],
+        false => file.post_types.clone(),
+    }
 }
 
 /// The most style variations read of a package, and the most bytes of each.
@@ -4175,6 +4178,9 @@ fn post_query(
     term_archive: bool,
 ) -> PostQuery {
     let search = shown_search(query);
+    let ranked = search
+        .as_ref()
+        .is_some_and(|s| !is_empty_string(s.as_bytes()));
     let flag = |name| {
         query
             .get(name)
@@ -4217,10 +4223,9 @@ fn post_query(
             None => vec!["post".into()],
         },
         // `sentence` makes the whole search one term.
-        // `parse_search()` runs for a search not `empty()`.
+        // `parse_search()` runs for a search of any length, `0` too.
         search: match &search {
-            Some(s) if is_empty_string(s.as_bytes()) => Vec::new(),
-            Some(s) if flag("sentence") => vec![s.clone()],
+            Some(s) if flag("sentence") && !s.is_empty() => vec![s.clone()],
             Some(s) => search_terms(s),
             None => Vec::new(),
         },
@@ -4231,9 +4236,9 @@ fn post_query(
             Some(s) => search_count(s),
             None => 1,
         },
-        // WordPress sorts a search by relevance, then date, except in feeds
-        // and exact searches.
-        order: if search.is_some() && !feed && !exact {
+        // WordPress sorts a search not `empty()` by relevance, then date,
+        // except in feeds and exact searches.
+        order: if ranked && !feed && !exact {
             vec![(OrderBy::Relevance, false), (OrderBy::Date, false)]
         } else {
             vec![]
@@ -4259,6 +4264,17 @@ fn post_query(
     };
     if let Some(order) = visitor_order(query, &posts) {
         posts.order = order;
+    }
+    let asked = query.get("orderby").map(|by| urldecode(by.as_bytes()));
+    if ranked && asked.as_deref() == Some(b"relevance") {
+        let titled = posts.search.iter().any(|term| !term.starts_with('-'));
+        if titled && !exact {
+            posts.order.insert(0, (OrderBy::Relevance, false));
+        } else {
+            // `WP_Query` has no term to rank by then, and writes an order
+            // that is not SQL.
+            posts.include = Some(Vec::new());
+        }
     }
     posts
 }

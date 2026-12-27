@@ -2686,7 +2686,7 @@ fn replayed(
                 ];
                 let has = |names: &[String]| names.iter().any(|n| files.contains(&n.as_str()));
                 let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
-                    crate::template_hierarchy(request, candidates.clone(), false, has)
+                    crate::template_hierarchy(request, candidates.clone(), false, &has)
                 });
                 let hook = |(hook, files, _): (String, Value, Vec<Value>)| {
                     let hook = Value::String(hook.into_bytes());

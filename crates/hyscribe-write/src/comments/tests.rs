@@ -1539,3 +1539,11 @@ async fn a_comment_that_was_not_checked_is_refused_or_held() {
         .await;
     }
 }
+
+/// Each refusal's code is WordPress's.
+#[test]
+fn a_refusal_has_wordpress_s_code() {
+    assert_eq!(Refused::Duplicate.code(), "comment_duplicate");
+    assert_eq!(Refused::Flood.code(), "comment_flood");
+    assert_eq!(Refused::Unsaved.code(), "comment_save_error");
+}

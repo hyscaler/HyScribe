@@ -61,6 +61,10 @@ fn a_previewed_item_is_labelled_by_what_it_links_to() {
     let archive = of("Post Archives", "Post Type Archive");
     assert_eq!(added("post_type_archive", "post", -9), archive);
     assert_eq!(added("custom", "", 0), of("", "Custom Link"));
+    // A type or taxonomy nobody registered goes by its own name.
+    for kind in ["post_type", "taxonomy"] {
+        assert_eq!(added(kind, "ghost", 0), of("", "ghost"), "{kind}");
+    }
     // A deleted item is false.
     assert_eq!(
         previewed_value(&ADMIN, Value::Bool(false)),
@@ -91,6 +95,88 @@ fn a_section_offers_a_new_item_to_who_may_publish_it() {
         );
         assert!(kept.contains(&list), "{name}: {kept}");
     }
+}
+
+/// A section without a label of its type names the kind.
+#[test]
+fn a_section_without_a_label_names_its_kind() {
+    let bare = object(vec![
+        ("title", value("Things")),
+        ("type", value("ext_kind")),
+        ("object", value("ext_thing")),
+    ]);
+    let shown = sections_of(&ADMIN, &[bare]);
+    assert!(shown.contains("data-type_label=\"ext_kind\""), "{shown}");
+}
+
+/// The settings of a changeset have the values it previews, and those it
+/// holds no valid value of what is stored.
+#[test]
+fn a_changed_setting_without_a_value_keeps_what_is_stored() {
+    let site = Role("m48two+content+previewed:administrator");
+    let ids = [
+        ("nav_menu[-1]", -1, true),
+        ("nav_menu[901]", 901, true),
+        ("nav_menu[-3]", -3, true),
+        ("nav_menu_item[-2]", -2, false),
+        ("nav_menu_item[921]", 921, false),
+    ];
+    let ids = ids.map(|(name, id, menu)| (name.to_string(), id, menu));
+    let shown = customized(&site, &ids);
+    let names: Vec<&str> = shown.changed.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names, ids.each_ref().map(|(name, ..)| &**name));
+    let menu = term(&site, 901, MENU).unwrap();
+    let values: Vec<Value> = shown.changed.into_iter().map(|(_, value)| value).collect();
+    assert_eq!(php(&values[0], "name"), "Drafted");
+    assert_eq!(values[1], menu_value(&site, Some(&menu)));
+    assert_eq!(values[2], menu_value(&site, None));
+    assert_eq!(php(&values[3], "original_title"), "Sample Page");
+    assert_eq!(values[4], stored_item(&site, 921));
+}
+
+/// The lists asked for together are given by type and object, one asked for
+/// twice once; without a type and object there is nothing to list.
+#[test]
+fn the_lists_asked_for_together_are_named() {
+    let asked = |json: &str| {
+        let post = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        let asked = Asked {
+            get: &[],
+            post: post.as_array().unwrap(),
+            referer: None,
+            uri: b"/hs-admin/admin-ajax",
+            home: "http://wp.test",
+            user: 1,
+            now: 0,
+            ip: b"",
+            agent: b"",
+            form: None,
+        };
+        let items = available(&ADMIN, &asked, &[])?;
+        let lists = items.get_str("items").unwrap().as_array().unwrap().to_vec();
+        let lists = lists.into_iter();
+        Ok(lists
+            .map(|(name, list)| (text(&name.to_php_string()), list))
+            .collect::<Vec<_>>())
+    };
+    let missing = Err(value("nav_menus_missing_type_or_object_parameter"));
+    assert_eq!(asked("[]"), missing);
+    assert_eq!(asked(r#"{"type":"post_type"}"#), missing);
+    assert_eq!(asked(r#"{"item_types":[{"type":"taxonomy"}]}"#), missing);
+    let ghost = asked(r#"{"type":"post_type","object":"ghost"}"#);
+    assert_eq!(ghost, Err(value("nav_menus_invalid_post_type")));
+    let pages = |page| load(&ADMIN, ("post_type", "page"), page, &[]).unwrap();
+    let one = asked(r#"{"type":"post_type","object":"page"}"#);
+    assert_eq!(one, Ok(vec![("post_type:page".to_string(), pages(0))]));
+    let both = asked(
+        r#"{"item_types":[{"type":"post_type","object":"page"},{"type":"taxonomy","object":"category","page":"0"},{"type":"post_type","object":"page","page":"1"}]}"#,
+    );
+    let terms = load(&ADMIN, ("taxonomy", "category"), 0, &[]).unwrap();
+    let expected = vec![
+        ("post_type:page".to_string(), pages(1)),
+        ("taxonomy:category".to_string(), terms),
+    ];
+    assert_eq!(both, Ok(expected));
 }
 
 /// To create an item's page or post takes both of its type's capabilities.
@@ -217,6 +303,16 @@ fn a_search_reads_twenty_at_a_time() {
     assert_eq!(made.statuses, status("auto-draft"));
     assert_eq!(made.include, Some(vec![931]));
     assert_eq!((made.limit, made.offset), (u32::MAX, 0));
+}
+
+/// A search without a word lists the newest.
+#[test]
+fn a_search_without_a_word_lists_the_newest() {
+    let (_, posts, _) = asking(|| search_items(&ADMIN, b"", 1, &[]));
+    let [query] = &posts[..] else {
+        panic!("{posts:?}");
+    };
+    assert!(matches!(query.order[..], [(OrderBy::Date, false)]));
 }
 
 /// A term found by name is read with the taxonomy it is of.

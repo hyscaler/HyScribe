@@ -33,7 +33,9 @@ use sqlparser::ast::{
     Update, Value, ValueWithSpan, Values, WildcardAdditionalOptions, With,
 };
 
-use crate::{Kind, NETWORK_CORE, PERSONAL, Policy, Refused, SCOPED_CORE, WHOLE_CORE, scope};
+use crate::{
+    Kind, NETWORK_CORE, PERSONAL, Policy, Refused, SCOPED_CORE, WHOLE_CORE, scope, whole_parts,
+};
 
 /// Marks a placeholder's number in the walk's text, around it.
 pub(crate) const PARAM: char = '\u{E001}';
@@ -609,13 +611,8 @@ fn moment(text: &str) -> Option<&'static str> {
         "0000-00-00 00:00:00" => "DATETIME",
         _ => return None,
     };
-    let numbers: Vec<u32> = text
-        .split(['-', ' ', ':'])
-        .filter_map(|number| number.parse().ok())
-        .collect();
-    let [year, month, day, clock @ ..] = numbers.as_slice() else {
-        return None;
-    };
+    let mut numbers = text.split(['-', ' ', ':']).flat_map(str::parse::<u32>);
+    let [year, month, day] = std::array::from_fn(|_| numbers.next().unwrap_or_default());
     let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     let days = match month {
         2 if leap => 29,
@@ -624,11 +621,8 @@ fn moment(text: &str) -> Option<&'static str> {
         1..=12 => 31,
         _ => return None,
     };
-    let timed = clock
-        .iter()
-        .zip([24, 60, 60])
-        .all(|(part, end)| *part < end);
-    ((1..=days).contains(day) && timed).then_some(kind)
+    let timed = numbers.zip([24, 60, 60]).all(|(part, end)| part < end);
+    ((1..=days).contains(&day) && timed).then_some(kind)
 }
 
 /// The type MySQL gives `STR_TO_DATE()` for a constant format, by the parts
@@ -663,12 +657,14 @@ fn call<'e>(expr: &'e mut Expr, name: &str) -> Option<&'e mut Vec<FunctionArg>> 
     }
 }
 
-/// The placeholder of `CONCAT(?)`.
+/// The first placeholder of `CONCAT(?)` or, for a long text, `CONCAT(?, ?)`.
 fn concatenated(expr: &mut Expr) -> Option<&mut Expr> {
-    match call(expr, "CONCAT")?.as_mut_slice() {
-        [FunctionArg::Unnamed(FunctionArgExpr::Expr(inner))] if placeholder(inner) => Some(inner),
+    let args = call(expr, "CONCAT")?.iter_mut();
+    let bound = args.map(|arg| match arg {
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(inner)) if placeholder(inner) => Some(inner),
         _ => None,
-    }
+    });
+    bound.collect::<Option<Vec<_>>>()?.into_iter().next()
 }
 
 fn placeholder(expr: &Expr) -> bool {
@@ -1496,11 +1492,17 @@ impl Walk<'_> {
                 _ => return Err(not_allowed("a name of more than two parts")),
             },
             // `CONCAT()` of one text is that text, as a string to both
-            // engines, its collation as weak as a literal's.
+            // engines, its collation as weak as a literal's; of the parts of
+            // a long one, that text whole.
             Expr::Value(ValueWithSpan {
                 value: Value::SingleQuotedString(_) | Value::DoubleQuotedString(_),
                 ..
-            }) => typed("CONCAT(", &self.compared(expr)?, ")"),
+            }) => {
+                let parts = literal(expr).map_or(1, |text| whole_parts(text).count());
+                let mark = self.compared(expr)?;
+                let more = format!(", {mark}").repeat(parts - 1);
+                typed("CONCAT(", &mark, &format!("{more})"))
+            }
             Expr::Value(value) => self.value(value)?,
             Expr::BinaryOp { left, op, right } => {
                 let interval = |side: &Expr| matches!(side, Expr::Interval(_));
@@ -1743,11 +1745,10 @@ impl Walk<'_> {
     /// writes one is of its type, so the answer has no fraction digits.
     fn dated(&mut self, expr: &mut Expr) -> R {
         match literal(expr).and_then(moment) {
-            Some(kind) => Ok(typed(
-                "CAST(",
-                &self.compared(expr)?,
-                &format!(" AS {kind})"),
-            )),
+            Some(kind) => {
+                let sql = self.compared(expr);
+                sql.map(|sql| typed("CAST(", &sql, &format!(" AS {kind})")))
+            }
             None => self.expr(expr),
         }
     }

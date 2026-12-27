@@ -379,3 +379,9 @@ async fn an_option_setting_that_was_not_checked_is_kept() {
     .unwrap();
     assert_eq!(after, before);
 }
+
+/// Every database call after a publish can fail.
+#[tokio::test]
+async fn database_errors_end_what_follows_a_publish() {
+    crate::tests::fails_at_each_step(async |_| (), async |w, ()| saved_after(w).await).await;
+}

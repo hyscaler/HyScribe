@@ -33,9 +33,8 @@ async fn a_failed_read_fails_the_request() {
     }
 }
 
-/// A list has posts, a search every type not `exclude_from_search`, in the
-/// order registered, and `post_type` a queryable one, over which
-/// `_post_format_request()` sets the post formats' own.
+/// A list has posts or the queryable type asked, a search every type not
+/// `exclude_from_search`; `_post_format_request()` sets its own over both.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_main_query_lists_the_types_asked() {
     let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();

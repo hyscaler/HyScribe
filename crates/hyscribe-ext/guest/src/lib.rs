@@ -150,6 +150,9 @@ hyscribe_sdk::callbacks! {
         KindsHead => kinds_head,
         Locale => locale,
         OpenLate => open_late,
+        PassLate => pass_late,
+        PassEarly => pass_early,
+        Refused => refused,
         OpenEarly => open_early,
         CommentsNumber => comments_number,
         CformFilter => cform_filter,
@@ -3832,7 +3835,8 @@ fn kinds_head(_: Vec<Value>) -> Answer {
 }
 
 /// `comments_open` and `pings_open` at 20 while `ext_hooks` is an `open-`
-/// state, as the PHP plugin answers them; `open-fails` answers an error.
+/// state, as the PHP plugin answers them; `open-fails` answers an error and
+/// `open-traps` does not run to its end.
 fn open_late(args: Vec<Value>) -> Answer {
     let given = args.first().cloned().unwrap_or(Value::Null);
     let kept = args.get(1).and_then(Value::int) == Some(2);
@@ -3840,8 +3844,48 @@ fn open_late(args: Vec<Value>) -> Answer {
         Some("open-closed" | "open-kept") if !kept => Ok(Value::Bool(false)),
         Some("open-opened") => text("yes".into()),
         Some("open-fails") => Err("no answer".into()),
+        Some("open-traps") => core::arch::wasm32::unreachable(),
         _ => Ok(given),
     }
+}
+
+/// `post_password_required` at 20 while `ext_hooks` is a `pass-` state, as
+/// the PHP plugin answers it; `pass-fails` answers an error and `pass-traps`
+/// does not run to its end.
+fn pass_late(args: Vec<Value>) -> Answer {
+    pass("pass-asks", args)
+}
+
+/// The same hook at 10, where the REST API's own callback is.
+fn pass_early(args: Vec<Value>) -> Answer {
+    pass("pass-early", args)
+}
+
+fn pass(asks: &str, args: Vec<Value>) -> Answer {
+    let page = member(&json_of(args.get(1)), "ID") == "2";
+    match switched().as_deref() {
+        Some("pass-lifts") => text(String::new()),
+        Some("pass-fails") => Err("no answer".into()),
+        Some("pass-traps") => core::arch::wasm32::unreachable(),
+        Some(state) if state == asks && !page => text("yes".into()),
+        _ => Ok(args.first().cloned().unwrap_or(Value::Null)),
+    }
+}
+
+/// The actions of a refused comment, kept in `ext_ran` with its post in the
+/// same states.
+fn refused(args: Vec<Value>) -> Answer {
+    if switched().is_some_and(|state| state.starts_with("pass-")) {
+        let ran = match options::get("ext_ran").map_err(why)? {
+            Some(Value::Text(ran)) => ran,
+            _ => String::new(),
+        };
+        let hook = hooks::current().unwrap_or_default();
+        let post = args.first().and_then(Value::int).unwrap_or_default();
+        let ran = Value::Text(format!("{ran}{hook}:{post};"));
+        options::set("ext_ran", &ran, None).map_err(why)?;
+    }
+    Ok(Value::Null)
 }
 
 /// The same hooks at 5, before core closes old posts.
@@ -11832,6 +11876,16 @@ impl Plugin for Guest {
             hooks::on_filter(hook, Cb::OpenEarly, 5, 1).map_err(why)?;
         }
         hooks::on_filter("get_comments_number", Cb::CommentsNumber, 20, 2).map_err(why)?;
+        hooks::on_filter("post_password_required", Cb::PassLate, 20, 2).map_err(why)?;
+        hooks::on_filter("post_password_required", Cb::PassEarly, 10, 2).map_err(why)?;
+        for hook in [
+            "comment_closed",
+            "comment_on_trash",
+            "comment_on_draft",
+            "comment_on_password_protected",
+        ] {
+            hooks::on_action(hook, Cb::Refused, 10, 1).map_err(why)?;
+        }
         hooks::on_action("save_post_ext_item", Cb::Saved, 10, 3).map_err(why)?;
         hooks::on_action("comment_post", Cb::ReviewRating, 1, 1).map_err(why)?;
         hooks::on_action("wp_enqueue_scripts", Cb::Scripts, 10, 0).map_err(why)?;

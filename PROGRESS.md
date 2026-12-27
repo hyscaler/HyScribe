@@ -19,6 +19,8 @@ Last updated: 2026-12-27
 
 **Save callbacks in the admin and the REST API (2026-12-25).** The `wp_insert_post_data` callbacks of an extension run where the site saves a post, a page or an extension's post itself, as PHP runs them: Quick Edit, Bulk Edit, Quick Draft, the forms, the REST API and the Trash.
 **The classic editor for the post types of extensions (2026-12-26).** A post type an extension registers without the block editor, such as a shop's products, opens in the classic editor with its boxes, custom fields and the extension's meta boxes, and its form, preview, autosave, lock, trash, revisions, Quick Edit and Ajax actions write what PHP writes; compared with PHP over 174 screens and 203 saves as five roles. The hooks of the screen and of TinyMCE and Quicktags run there, a setting of theirs being data and never script. Posts and pages keep the block editor.
+**Plugins that decide who needs a post's password (2026-12-27).** `post_password_required` decides wherever WordPress asks it: the comment form's post, the REST API's posts and comments, the content abilities, the embed and hs-admin, beside the pages and feeds that asked it before.
+
 **Plugins that close comments (2026-12-27).** `comments_open`, `pings_open` and `get_comments_number` reach a plugin wherever WordPress asks: the comment blocks, head, embed, feeds, the comment form's post, the REST API and hs-admin.
 
 **What a plugin reads of its request (2026-12-27).** `is_robots()`, `is_favicon()` and `is_trackback()` answer, `determine_locale()` answers on hs-admin, content rendered by the REST API reads its request as in WordPress, and a plugin's admin page that fails shows the critical error message.

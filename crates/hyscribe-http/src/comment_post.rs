@@ -249,10 +249,8 @@ fn save<'w>(
     reads.action_post = Some(found.clone());
     let status = post_status(reads, &found);
     let read_post = caps.has_cap(reads, "read_post", &[Value::Int(saving.fields.post_id)]);
-    let permalink = reads
-        .reads
-        .post(id)
-        .map(|post| hyscribe_render::permalinks::permalink(&reads.reads, &post));
+    let shown = reads.reads.post(id).unwrap_or_default();
+    let permalink = hyscribe_render::permalinks::permalink(&reads.reads, &shown);
     let hash = &saving.names.hash;
     let home = reads.site.home.as_bytes();
     let agent = saving.asked.headers.get(header::USER_AGENT);
@@ -261,6 +259,7 @@ fn save<'w>(
         commenter: saving.commenter,
         read_post,
         status: &status,
+        post: &shown,
         postpass: cookie(saving.jar, &format!("wp-postpass_{hash}")),
         ip: &remote_addr(reads.site, saving.asked),
         agent: agent.map_or(&b""[..], HeaderValue::as_bytes),
@@ -283,7 +282,6 @@ fn save<'w>(
             (0, false) => Some(Unapproved::Email(email)),
             (user, _) => Some(Unapproved::User(user)),
         };
-        let permalink = permalink.unwrap_or_default();
         let link = comment_link(&mut write, &permalink, id, who).await?;
         let mail_site = MailSite::read(&mut write, &reads.site.home).await?;
         let commented = Commented {

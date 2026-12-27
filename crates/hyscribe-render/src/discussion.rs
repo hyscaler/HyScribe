@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `comments_open()`, `pings_open()` and `get_comments_number()` with the
-//! filters of their names. A callback that fails leaves the answer it was
-//! handed, so the site's own setting decides, and one that closed the post
-//! before it stands.
+//! filters of their names. A callback's own error leaves the answer it was
+//! handed, and a filter that did not run to its end closes the post.
 
 use hyscribe_model::Post;
 use hyscribe_model::hooks::{
-    CoreFilter, apply_filters_among_untyped_with, apply_filters_taking_any,
+    CoreFilter, apply_filters_among_untyped_with, apply_filters_taking_any, checked,
 };
 use hyscribe_phpser::{Value, is_empty_string};
 
@@ -76,7 +75,10 @@ impl Closing<'_> {
         );
         let args = || vec![Value::Int(post.id.cast_signed())];
         let open = Value::Bool(status == "open");
-        !apply_filters_among_untyped_with(hook, open, args, vec![old]).is_empty()
+        let (open, ran) = checked(hook, || {
+            apply_filters_among_untyped_with(hook, open, args, vec![old])
+        });
+        ran.is_ok() && !open.is_empty()
     }
 }
 

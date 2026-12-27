@@ -119,6 +119,9 @@
  * - while `ext_hooks` is `open-closed`, `open-kept`, `open-opened`,
  *   `open-early`, `open-one` or `open-many`, `comments_open`, `pings_open` and
  *   `get_comments_number` close or open posts (reference/discussion)
+ * - while `ext_hooks` is `pass-asks`, `pass-early` or `pass-lifts`,
+ *   `post_password_required` asks for a password or lifts it, and the actions
+ *   of a refused comment append to `ext_ran` (reference/password-required)
  * - while `ext_hooks` is `kinds`, the hooks of a front end request append
  *   the conditional tags that are true to `ext_ran` (reference/query-kinds)
  * - while `ext_hooks` is `locale`, its top page, `wp_head` and the Ajax action
@@ -6191,6 +6194,34 @@ add_filter(
 	20,
 	2
 );
+
+// Whether posts ask for their password, while `ext_hooks` is a `pass-` state:
+// `asks` at 20 and `early` at 10 have every post but page 2 ask, and `lifts`
+// lets each go without. A refused comment's action is kept with its post.
+foreach ( array( 10 => 'pass-early', 20 => 'pass-asks' ) as $hyscribe_test_at => $hyscribe_test_state ) {
+	add_filter(
+		'post_password_required',
+		function ( $required, $post ) use ( $hyscribe_test_state ) {
+			$state = get_option( 'ext_hooks' );
+			if ( $state === $hyscribe_test_state && 2 !== $post->ID ) {
+				return 'yes';
+			}
+			return 'pass-lifts' === $state ? '' : $required;
+		},
+		$hyscribe_test_at,
+		2
+	);
+}
+foreach ( array( 'comment_closed', 'comment_on_trash', 'comment_on_draft', 'comment_on_password_protected' ) as $hyscribe_test_hook ) {
+	add_action(
+		$hyscribe_test_hook,
+		function ( $post_id ) {
+			if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'pass-' ) ) {
+				update_option( 'ext_ran', get_option( 'ext_ran' ) . current_action() . ':' . $post_id . ';' );
+			}
+		}
+	);
+}
 
 // The admin hooks while `ext_hooks` is `admin` (SDK 0.8): its own stylesheet
 // and footer script, marks in the head, the notices and the footer, a

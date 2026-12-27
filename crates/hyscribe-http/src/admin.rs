@@ -63,6 +63,7 @@ use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::permalinks::{self, home_path};
+use hyscribe_render::post::password_required_in_admin;
 use hyscribe_render::site::{Archive, Site as RenderSite, Taxonomy};
 use tokio::runtime::Handle;
 
@@ -1114,7 +1115,7 @@ impl DashboardSite for Admin<'_> {
                     id => self.full_post(id),
                 };
                 let id = post.as_ref().map_or(0, |post| post.id);
-                let protected = post.as_ref().is_some_and(|post| !post.password.is_empty());
+                let protected = post.as_ref().is_some_and(password_required_in_admin);
                 if !self.can_for("edit_post", id) && (protected || !self.can_for("read_post", id)) {
                     continue;
                 }

@@ -4,7 +4,7 @@
 //! points every subsystem shares.
 
 use hyscribe_model::hooks::{Unrun, checked, unserved};
-pub(crate) use hyscribe_model::hooks::{apply_filters, apply_filters_truthy, do_action};
+pub(crate) use hyscribe_model::hooks::{apply_filters, do_action};
 
 use crate::taxonomies::forbidden;
 use crate::{Context, RestError};

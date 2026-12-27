@@ -9,6 +9,7 @@ use hyscribe_model::hooks::{checked, died, do_action};
 use hyscribe_phpser::{Value, absint, is_empty_string, php_trim};
 use hyscribe_render::formatting::is_email;
 use hyscribe_render::kses::wp_kses_data;
+use hyscribe_render::post::password_required;
 use hyscribe_render::{Closing, Discussed};
 use hyscribe_write::comments::{Commenter, Context, NewComment, Refused, new_comment};
 
@@ -86,6 +87,8 @@ pub(super) struct Poster<'a> {
     pub(super) read_post: bool,
     /// `get_post_status()` of the post.
     pub(super) status: &'a str,
+    /// The post as the `post_password_required` filter is handed it.
+    pub(super) post: &'a hyscribe_model::Post,
     /// The `wp-postpass_` cookie, if sent.
     pub(super) postpass: Option<&'a [u8]>,
     /// `$_SERVER['REMOTE_ADDR']`.
@@ -132,23 +135,29 @@ pub(super) async fn submit(
         post_type: &post.post_type,
         date_gmt: &post.date_gmt,
     };
+    let fire = |hook| do_action(hook, &[&fields.post_id]);
     if !closing.comments_open(discussed) {
+        fire("comment_closed");
         return Ok(Err(Failure::Died(
             403,
             "Sorry, comments are closed for this item.",
         )));
     }
     if status == "trash" {
+        fire("comment_on_trash");
         return Ok(Err(Failure::Silent));
     }
     if status != "publish" && status != "private" {
+        fire("comment_on_draft");
         return Ok(Err(if poster.read_post {
             Failure::Died(403, "Sorry, comments are not allowed for this item.")
         } else {
             Failure::Silent
         }));
     }
-    if hyscribe_auth::postpass::post_password_required(&post.password, poster.postpass) {
+    let required = hyscribe_auth::postpass::post_password_required(&post.password, poster.postpass);
+    if password_required(poster.post, required, None) {
+        fire("comment_on_password_protected");
         return Ok(Err(Failure::Silent));
     }
     // `do_action( 'pre_comment_on_post', $comment_post_id )`, where an

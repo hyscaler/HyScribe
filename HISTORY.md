@@ -2,12 +2,20 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Plugins that decide who needs a post's password
+
+- Fixed: a plugin's `post_password_required` was asked where a page shows a post, but not where a comment is posted, so a post it had ask for a password still took comments, nor where the REST API gives a post's content and excerpt, its classes and its comments. It is asked in each, in the content abilities, in the embed's classes, before a post is made sticky, and in hs-admin's comment counts, comments list, dashboard and excerpts, as in WordPress
+- The answer counts both ways, as in WordPress: a plugin may ask for a password where the post has none, and may let one go without. The REST API's own exception, for the password sent with the request or the `edit` context, comes after a plugin's callback at 10 and before one at 11 or later. A filter that does not run to its end has the post ask for its password everywhere
+- A refused comment fires `comment_closed`, `comment_on_trash`, `comment_on_draft` or `comment_on_password_protected`
+- Fixed: the content abilities said `protected` is false of a post whose password the visitor had given
+- Recorded from PHP: 104 answers of `reference/password-required/golden.sh`
+
 ## 2026-12-27: Plugins that close comments
 
 - Fixed: `comments_open`, `pings_open` and `get_comments_number` reached a plugin only from a classic theme's template tags, so with HyScribe Comment Control set to close comments everywhere a block theme showed the form and took the comment. They fire wherever WordPress asks: the comment blocks, the head, the embed, the feeds, a comment posted with the form or through the REST API, and hs-admin
 - Fixed: with "Automatically close comments on old posts" on, a comment through the REST API answered 501. It is refused once the post is that old and taken before, as in WordPress, and old posts close to pings as well
 - Fixed: a count a plugin answers as a number shows as WordPress shows it, `1 response` rather than `One response`
-- A callback that fails leaves the site's own setting in force, as every filter does
+- A callback that does not run to its end closes the post to comments and pings; one that ends with an error of its own leaves the site's own setting in force
 - Recorded from PHP: 42 answers of `reference/discussion/golden.sh`
 
 ## 2026-12-27: Extensions in hs-admin and the REST API
@@ -23,6 +31,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: on such a request `is_home()` and `is_front_page()` answered true and a missing post made `is_404()` true, and `template_redirect` callbacks after `redirect_canonical()` were told nothing of the request
 - `wp-trackback.php` fires `wp`, as in WordPress
 - Recorded from PHP: 31 requests of `reference/query-kinds/golden.sh`
+
 ## 2026-12-27: v0.2.11
 
 - Security release: v0.2.10 with the fixes below and nothing else. The faults were confirmed on v0.2.10, and the code of earlier releases has the first two as well: metadata whose value is NULL, and a visitor's request that turned a plugin off

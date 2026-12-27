@@ -5,11 +5,11 @@
 //! `format_post()`'s fields.
 
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter, User, UserQuery};
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::{Key, Value, is_empty_string};
 use hyscribe_render::date::{Zone, format_unix, site_zone, stored_unix};
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::post::admin_title;
-use hyscribe_render::rest::Rendering;
+use hyscribe_render::rest::{Passwords, Rendering};
 
 use super::core::{entries, included, invalid_filter_of, key, member, strings};
 use crate::Context;
@@ -258,7 +258,8 @@ fn output(items: Vec<Value>, total: u64, pages: u64) -> Value {
     ])
 }
 
-/// `format_post()` and `build_post_fields()`.
+/// `format_post()`: a post that asks for its password shows where the user
+/// may edit it, as do those its content renders.
 fn format_post(
     context: &Context,
     post: &Post,
@@ -266,8 +267,24 @@ fn format_post(
     rendering: &mut Rendering,
 ) -> Result<Value, RestError> {
     let can_edit = context.can_for("edit_post", post.id);
-    let required = context.post_password_required(&post.password);
+    let required = context.post_password_required(post, false);
     let withheld = required && !can_edit;
+    if required && can_edit {
+        rendering.ask(Passwords::Given(post.id));
+    }
+    let formatted = post_fields(context, post, fields, rendering, (can_edit, withheld));
+    rendering.ask(Passwords::Asked);
+    formatted
+}
+
+/// `build_post_fields()`.
+fn post_fields(
+    context: &Context,
+    post: &Post,
+    fields: &[Vec<u8>],
+    rendering: &mut Rendering,
+    (can_edit, withheld): (bool, bool),
+) -> Result<Value, RestError> {
     let wanted = |path: &str| included(path, fields);
     let kind = post.post_type.as_str();
     let mut data: Vec<(Key, Value)> = vec![(key("id"), int(post.id))];
@@ -314,10 +331,6 @@ fn format_post(
             data.push((key("title"), Value::Array(value)));
         }
     }
-    let open = Post {
-        password: Vec::new(),
-        ..post.clone()
-    };
     let rendered = [("excerpt", "excerpt"), ("content", "editor")];
     for (field, feature) in rendered {
         if !wanted(field) || !supports(kind, feature) {
@@ -349,15 +362,18 @@ fn format_post(
                     return Err(RestError::not_ported());
                 }
                 if field == "excerpt" {
-                    rendering.the_excerpt(&open, None)
+                    rendering.the_excerpt(post, None)
                 } else {
-                    rendering.the_content(&open)
+                    rendering.the_content(post)
                 }
             };
             value.push((key("rendered"), text(html)));
         }
         if wanted(&format!("{field}.protected")) {
-            value.push((key("protected"), Value::Bool(required)));
+            value.push((
+                key("protected"),
+                Value::Bool(!is_empty_string(&post.password)),
+            ));
         }
         if !value.is_empty() {
             data.push((key(field), Value::Array(value)));

@@ -18,6 +18,16 @@ use crate::admin::tests::{SAVES, nonce_of};
 /// The scratch database over the golden's content, the extension active in
 /// `state` and `options` (`name=value`, or `-`) stored.
 pub(super) async fn stored(state: &str, options: &str) -> hyscribe_config::Database {
+    let content = include_str!("../../../../reference/discussion/content.sql");
+    stored_with(content, state, options).await
+}
+
+/// [`stored`] over another golden's `content`.
+pub(super) async fn stored_with(
+    content: &str,
+    state: &str,
+    options: &str,
+) -> hyscribe_config::Database {
     let db = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..super::fixture_config()
@@ -25,7 +35,6 @@ pub(super) async fn stored(state: &str, options: &str) -> hyscribe_config::Datab
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    let content = include_str!("../../../../reference/discussion/content.sql");
     execute(&db, content).await;
     let mut sql = format!(
         "UPDATE wp_options SET option_value = 'a:1:{{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}}' \
@@ -80,7 +89,7 @@ pub(super) async fn page_accepting(
 }
 
 /// A visitor's comment on `post`, sent with the form.
-async fn commented(site: &Arc<Site>, post: &str) -> (StatusCode, String) {
+pub(super) async fn commented(site: &Arc<Site>, post: &str) -> (StatusCode, String) {
     let form =
         format!("comment_post_ID={post}&author=Ann&email=ann%40example.test&url=&comment=Hello.");
     let asked = Request::post("/wp-comments-post.php")
@@ -102,7 +111,12 @@ async fn commented_by_rest(site: &Arc<Site>, post: &str) -> (StatusCode, String)
 
 /// The parts of `text` from `start` whose first tag holds one of `naming`,
 /// to `end`, which is kept where `through`.
-fn cuts(text: &str, start: &str, naming: &[&str], (end, through): (&str, bool)) -> Vec<String> {
+pub(super) fn cuts(
+    text: &str,
+    start: &str,
+    naming: &[&str],
+    (end, through): (&str, bool),
+) -> Vec<String> {
     let mut found = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find(start) {
@@ -205,8 +219,22 @@ async fn the_extension_opens_and_closes_posts_as_php_s_plugin_does() {
     assert_eq!(golden.lines().count(), 42);
 }
 
-/// A callback that fails leaves the site's own setting: post 1 takes a
-/// comment, page 2 takes none.
+/// A callback that does not run to its end closes every post.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_callback_that_did_not_run_to_its_end_closes_the_post() {
+    let _saves = SAVES.lock().await;
+    let db = stored("open-traps", "-").await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = async || Arc::new(extended(&db, dir.path()).await);
+    let (_, shown) = page(&site().await, "/?p=1", "").await;
+    assert!(!shown.contains("id=\"commentform\""));
+    assert_eq!(commented(&site().await, "1").await.0, StatusCode::FORBIDDEN);
+    let (status, _) = commented_by_rest(&site().await, "1").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// A callback that ends with an error leaves the site's own setting: post 1
+/// takes a comment, page 2 takes none.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_callback_leaves_the_site_s_setting() {
     let _saves = SAVES.lock().await;

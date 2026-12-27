@@ -2799,7 +2799,9 @@ async fn the_locale_is_the_user_s_in_an_action() {
     let gone = Arc::new(gone);
     let answer = asked(&gone, |live| context_get(live, "determine_locale", &[]));
     assert_eq!(answer.await, Err(GONE.into()));
-    for theme in [Theme::new(true), Theme::new(false)] {
+    // An Ajax request's user is not known yet on `init`.
+    let ajax = Theme::at("/hs-admin/admin-ajax");
+    for theme in [Theme::new(true), Theme::new(false), ajax] {
         let admin = theme.admin();
         if !admin {
             theme.ask_user_locale();
@@ -5335,6 +5337,8 @@ async fn users_that_cannot_be_listed_are_an_error() {
 /// `[users] logins`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_list_tells_registration_dates_with_the_sign_in_names() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let _loaded = scratch(Theme::new(false), None).await;
     let db = reader().await;
     for login in [true, false] {
         let list = UserList {

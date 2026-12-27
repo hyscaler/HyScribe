@@ -1468,17 +1468,12 @@ async fn no_statement_reaches_past_its_scope() {
         names.rows,
         [[field("blogdescription")], [field("blogname")]]
     );
-    // `users` without `user_login`, its secrets refused before they run.
+    // `users` without `user_login` and `user_registered`, its secrets
+    // refused before they run.
     let users = ask("SELECT * FROM wp_users WHERE ID = 1").await;
     assert_eq!(
         users.columns,
-        [
-            "ID",
-            "user_nicename",
-            "user_url",
-            "user_registered",
-            "display_name"
-        ]
+        ["ID", "user_nicename", "user_url", "display_name"]
     );
     for sql in [
         "SELECT user_pass FROM wp_users",

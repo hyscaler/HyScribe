@@ -4137,7 +4137,11 @@ fn visitor_order(
     if by.as_bytes() == Some(b"none") {
         return None;
     }
-    let mut order = hyscribe_render::order_by(&by, ascending, posts);
+    Some(distinct(hyscribe_render::order_by(&by, ascending, posts)))
+}
+
+/// Each column of `order` once, at most [`MAX_ORDER_KEYS`] of them.
+fn distinct(mut order: Vec<(OrderBy, bool)>) -> Vec<(OrderBy, bool)> {
     let mut seen = Vec::new();
     order.retain(|(column, _)| {
         let fresh = !seen.contains(column);

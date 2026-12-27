@@ -37,6 +37,14 @@ impl Shop {
         .await
     }
 
+    async fn delete(&self, id: u64, heir: Option<u64>) -> Result<bool, NotDone> {
+        asked(&self.live, move |live| {
+            let roles = BTreeSet::from(["customer".to_string()]);
+            live.delete_customer(id, heir, &roles)
+        })
+        .await
+    }
+
     async fn sql(&self, sql: String) {
         let ran = hyscribe_testkit::writes::run_sql(&saves(), sql).await;
         ran.unwrap();
@@ -126,6 +134,9 @@ async fn a_customer_is_changed_by_who_may_edit_users() {
     assert_eq!(shop.change(bob, MOVED).await, denied(needs));
     // Nor is a stranger told who is there.
     assert_eq!(shop.change(999, MOVED).await, denied(needs));
+    let deletes = "the person acting needs delete_users";
+    assert_eq!(shop.delete(bob, None).await, denied(deletes));
+    assert_eq!(shop.delete(ann, None).await, denied(OTHERS));
     shop.viewer.log_in(1, true);
     assert_eq!(shop.change(1, MOVED).await, denied(OTHERS));
     assert_eq!(shop.change(u64::MAX, MOVED).await, denied(needs));
@@ -136,6 +147,8 @@ async fn a_customer_is_changed_by_who_may_edit_users() {
     shop.viewer.log_in(bob, true);
     assert_eq!(shop.change(ann, MOVED).await, Ok(Ok(ann)));
     assert_eq!(shop.change(1, MOVED).await, denied(&not_one(1)));
+    // Editing users is not deleting them.
+    assert_eq!(shop.delete(ann, None).await, denied(deletes));
     // The capability of a role that turns it off is not held.
     let off = r#"a:2:{s:8:"customer";b:1;s:10:"edit_users";b:0;}"#;
     shop.caps(bob, off).await;
@@ -163,8 +176,18 @@ async fn staff_are_never_changed_as_customers() {
         shop.caps(ann, stored).await;
         let refused = shop.change(ann, MOVED).await;
         assert_eq!(refused, denied(&not_one(ann)), "{stored}");
+        let refused = shop.delete(ann, None).await;
+        assert_eq!(refused, denied(&not_one(ann)), "{stored}");
     }
-    shop.caps(ann, r#"a:1:{s:8:"customer";b:1;}"#).await;
+    assert!(shop.mails.taken().is_empty());
+}
+
+/// Nor is one whose only role is a customer's by name but gives more, or is
+/// gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_s_role_gives_nothing_but_reading() {
+    let _saves = SAVES.lock().await;
+    let (shop, ann) = staffed().await;
     for caps in [
         &[("read", true), ("edit_posts", true)][..],
         &[("read", true), ("shop_buy", true)],
@@ -172,6 +195,7 @@ async fn staff_are_never_changed_as_customers() {
     ] {
         shop.role(caps).await;
         assert_eq!(shop.change(ann, MOVED).await, denied(&not_one(ann)));
+        assert_eq!(shop.delete(ann, None).await, denied(&not_one(ann)));
     }
     asked(&shop.live, |live| live.remove_role("customer").unwrap()).await;
     assert_eq!(shop.change(ann, MOVED).await, denied(&not_one(ann)));
@@ -217,4 +241,38 @@ async fn a_customer_s_change_is_bounded_and_fails_whole() {
     assert_eq!(past, Err(NotDone::Failed(full.into())));
     *lock(&shop.viewer.visit) = None;
     assert_eq!(shop.change(ann, MOVED).await, denied(NO_ANSWER));
+}
+
+/// A deleted customer's sessions end, and what they wrote goes to no one who
+/// is not there; a customer who is not is no refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_is_deleted_with_their_sessions() {
+    let _saves = SAVES.lock().await;
+    let (shop, ann) = staffed().await;
+    assert_eq!(shop.sign("ann", "ann").await, Ok(ann));
+    for heir in [ann, 999, 0] {
+        let why = format!("what user {ann} wrote cannot go to user {heir}");
+        assert_eq!(shop.delete(ann, Some(heir)).await, denied(&why));
+    }
+    assert_eq!(shop.sessions(ann), 1);
+    assert_eq!(shop.delete(ann, Some(1)).await, Ok(true));
+    assert_eq!(shop.sessions(ann), 0);
+    assert_eq!(shop.delete(ann, None).await, Ok(false));
+    assert!(shop.mails.taken().is_empty());
+}
+
+/// A deletion that cannot be stored whole leaves the customer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_s_failed_deletion_keeps_them() {
+    let _saves = SAVES.lock().await;
+    let (shop, ann) = staffed().await;
+    assert_eq!(shop.sign("ann", "ann").await, Ok(ann));
+    shop.sql("RENAME TABLE wp_links TO wp_links_away".into())
+        .await;
+    let deleted = shop.delete(ann, None).await;
+    shop.sql("RENAME TABLE wp_links_away TO wp_links".into())
+        .await;
+    assert!(matches!(deleted, Err(NotDone::Failed(_))), "{deleted:?}");
+    assert_eq!(shop.sessions(ann), 1);
+    assert_eq!(shop.sign("ann", "ann").await, Ok(ann));
 }

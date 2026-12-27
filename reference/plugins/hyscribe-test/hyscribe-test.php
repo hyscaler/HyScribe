@@ -6932,6 +6932,9 @@ $hyscribe_test_staff_ajax = function () {
 		case 'update':
 			$answer = hyscribe_test_update_customer( $id );
 			break;
+		case 'delete':
+			$answer = hyscribe_test_delete_customer( $id );
+			break;
 		default:
 			$answer = hyscribe_test_mark( $id, $_POST['op'] ?? '' );
 	}
@@ -6967,6 +6970,16 @@ function hyscribe_test_update_customer( $id ) {
 	}
 	$done = wp_update_user( $data );
 	return is_wp_error( $done ) ? $done->get_error_code() : 'done';
+}
+
+function hyscribe_test_delete_customer( $id ) {
+	require_once ABSPATH . 'wp-admin/includes/user.php';
+	$may = hyscribe_test_staff_may( $id, 'delete_user' );
+	$heir = isset( $_POST['heir'] ) ? absint( $_POST['heir'] ) : null;
+	if ( false === $may || ( $may && null !== $heir && ( $heir === $id || ! get_userdata( $heir ) ) ) ) {
+		return 'denied';
+	}
+	return wp_delete_user( $id, $heir ) ? 'done' : 'none';
 }
 
 function hyscribe_test_mark( $id, $op ) {

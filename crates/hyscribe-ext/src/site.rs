@@ -833,6 +833,15 @@ pub trait Site: Send + Sync {
         fields: &[(String, String)],
         roles: &BTreeSet<String>,
     ) -> Result<Result<u64, String>, NotDone>;
+    /// `wp_delete_user( $id, $reassign )`: `denied` as
+    /// [`Site::update_customer`] is, for who may delete users, or where
+    /// `reassign` is no other user. False for no such user.
+    fn delete_customer(
+        &self,
+        id: u64,
+        reassign: Option<u64>,
+        roles: &BTreeSet<String>,
+    ) -> Result<bool, NotDone>;
     /// `wp_signon()` with a name and password as typed through the login
     /// screen's checks and limits, the
     /// cookies set on the request's answer.

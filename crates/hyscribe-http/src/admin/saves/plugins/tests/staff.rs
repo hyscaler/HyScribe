@@ -2,10 +2,15 @@
 
 //! What a shop's staff asks of the test extension, against PHP's
 //! (`reference/shop-staff/golden.sh`): reviews marked as spam, trashed and
-//! put back by who may edit them, and customers' accounts changed.
+//! put back by who may edit them, and customers' accounts
+//! changed and deleted.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::duplicates::{Opened, logged_in, played, post, with_people};
 use super::{raw_sql, rest_body};
+use crate::Site;
 use crate::admin::tests::{SAVES, nonce_of, page_of, session_nonce};
 
 const COMMENT_ROWS: &str =
@@ -13,6 +18,15 @@ const COMMENT_ROWS: &str =
 
 const CUSTOMER_ROWS: &str =
     include_str!("../../../../../../../reference/shop-staff/customer-rows.sql");
+
+const DELETE_ROWS: &str = include_str!("../../../../../../../reference/shop-staff/delete-rows.sql");
+
+/// The site, its database and the cookies of each jar.
+type Asked<'a> = (
+    &'a Arc<Site>,
+    &'a hyscribe_config::Database,
+    &'a BTreeMap<&'static str, String>,
+);
 
 /// Every line of `reference/shop-staff/comments.list`: PHP's answer, and the
 /// statuses, `_wp_trash_meta_*` and counts it leaves.
@@ -38,6 +52,29 @@ async fn with_customers(dir: &std::path::Path) -> Opened {
     opened
 }
 
+/// Each line of `golden` asked by the people of `customers.sql`, `sql` its
+/// rows: how many there were. `nonce=own` is a nonce of the line's person.
+async fn staffed((site, config, jars): Asked<'_>, golden: &str, sql: &'static str) -> usize {
+    let mut jars = jars.clone();
+    for who in ["ann", "bob", "dan", "lead"] {
+        jars.insert(who, logged_in(site, who).await);
+    }
+    let mut seen = 0;
+    for line in golden.lines() {
+        let jar = line.split('\t').next().unwrap();
+        let line = if line.contains("nonce=own") {
+            let (_, said) = post(site, &jars[jar], ("ext_staff", "op=nonce")).await;
+            let nonce = said.split('"').nth(3).unwrap();
+            line.replacen("nonce=own", &format!("nonce={nonce}"), 1)
+        } else {
+            line.to_string()
+        };
+        let one = ("ext_staff", line.as_str(), sql);
+        seen += played(site, config, &jars, one).await;
+    }
+    seen
+}
+
 /// Every line of `reference/shop-staff/customers.list`: who gives a customer
 /// a new address or password, whom they may not, and what the customer signs
 /// in with after.
@@ -45,25 +82,24 @@ async fn with_customers(dir: &std::path::Path) -> Opened {
 async fn a_customer_is_changed_as_php_changes_them() {
     let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
-    let (site, _plugins, config, mut jars) = with_customers(dir.path()).await;
-    for who in ["ann", "bob", "dan", "lead"] {
-        jars.insert(who, logged_in(&site, who).await);
-    }
+    let (site, _plugins, config, jars) = with_customers(dir.path()).await;
     let golden = include_str!("../../../../../tests/golden/extension-staff-customers.tsv");
-    let mut seen = 0;
-    for line in golden.lines() {
-        let jar = line.split('\t').next().unwrap();
-        let line = if line.contains("nonce=own") {
-            let (_, said) = post(&site, &jars[jar], ("ext_staff", "op=nonce")).await;
-            let nonce = said.split('"').nth(3).unwrap();
-            line.replacen("nonce=own", &format!("nonce={nonce}"), 1)
-        } else {
-            line.to_string()
-        };
-        let one = ("ext_staff", line.as_str(), CUSTOMER_ROWS);
-        seen += played(&site, &config, &jars, one).await;
-    }
+    let seen = staffed((&site, &config, &jars), golden, CUSTOMER_ROWS).await;
     assert_eq!(seen, 31);
+}
+
+/// Every line of `reference/shop-staff/deletes.list`: a customer deleted, with
+/// what they wrote trashed or left to someone, and whom no one deletes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_is_deleted_as_php_deletes_them() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins, config, jars) = with_customers(dir.path()).await;
+    let wrote = include_str!("../../../../../../../reference/shop-staff/deletes.sql");
+    raw_sql(&config, wrote).await;
+    let golden = include_str!("../../../../../tests/golden/extension-staff-deletes.tsv");
+    let seen = staffed((&site, &config, &jars), golden, DELETE_ROWS).await;
+    assert_eq!(seen, 26);
 }
 
 /// Over REST a customer changes in a route the nonce let its user into,

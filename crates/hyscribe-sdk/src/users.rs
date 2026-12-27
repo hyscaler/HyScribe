@@ -129,6 +129,14 @@ pub fn update_customer(id: u64, fields: &[(&str, &str)]) -> Result<Result<u64, S
     crate::sys::users::update_customer(id, &owned(fields))
 }
 
+/// `wp_delete_user( $id, $reassign )` of a customer (SDK 0.10), denied as
+/// [`update_customer`] is, for a person with `delete_users` and the roles of
+/// `[users] delete_customers`. What the customer wrote goes to the user
+/// `reassign`, or to the trash with the account. False for no such user.
+pub fn delete_customer(id: u64, reassign: Option<u64>) -> Result<bool, SdkError> {
+    crate::sys::users::delete_customer(id, reassign)
+}
+
 /// `wp_signon( $credentials )` as typed, under `[users] sign_in`: the cookies go with
 /// the answer, and the current user stays who they were until the next
 /// request. Check the form's nonce first. The user's ID, or each error's

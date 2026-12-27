@@ -258,6 +258,7 @@ fn marked() -> Grants {
         login_write: true,
         user_creates: one(),
         customers: one(),
+        delete_customers: one(),
         own_writes: one(),
         sign_in: true,
         sessions: true,
@@ -344,6 +345,7 @@ fn everything_approved_gives_exactly_the_manifest() {
     manifest.grants = marked();
     manifest.grants.served_users = set(&["x:x"]);
     manifest.grants.customers = set(&["x"]);
+    manifest.grants.delete_customers = set(&["x"]);
     let own = &mut manifest.grants.database.own;
     own.insert(API_KEYS.to_owned());
     manifest.grants.plugin_file = Some("demo/demo.php".into());
@@ -406,35 +408,49 @@ fn a_required_read_of_users_needs_the_profiles() {
     );
 }
 
-/// The accounts of a role it may not add are not its to change.
+/// The accounts of a role it may not add are not its to change or delete.
 #[test]
 fn a_customer_s_role_goes_with_the_role() {
     let manifest = full(false);
-    let mut items = of(&manifest);
-    let customers = "users.customers:ext_customer";
-    assert!(items.contains(customers));
-    assert!(cautious(customers, &|_, _| false));
-    let (heading, words) = described(&manifest, customers).unwrap();
-    assert_eq!(heading, "Accounts of others it changes, by role");
-    assert_eq!(
-        words,
-        "gives an account whose only role is ext_customer a new email address or password, which whoever has them signs in with, for a signed in person who may edit users"
-    );
-    let (grants, _) = granted(&manifest, &items).unwrap();
-    assert_eq!(grants.customers, set(&["ext_customer"]));
-    items.remove("roles.names:ext_customer");
-    let (grants, _) = granted(&manifest, &items).unwrap();
-    assert!(grants.customers.is_empty());
-    assert_eq!(grants.check(), Ok(()));
-    let requires = format!("sdk = \"0.10\"\nrequires = ['{customers}']");
-    let text = GUEST.replacen("sdk = \"0.10\"", &requires, 1);
-    let manifest = Manifest::parse(text.as_bytes()).unwrap();
-    assert_eq!(
-        granted(&manifest, &items),
-        Err(format!(
-            "{customers} is required but needs roles.names:ext_customer, which is not approved"
-        ))
-    );
+    let role = "roles.names:ext_customer".to_string();
+    for (customers, heading, words) in [
+        (
+            "users.customers:ext_customer",
+            "Accounts of others it changes, by role",
+            "gives an account whose only role is ext_customer a new email address or password, which whoever has them signs in with, for a signed in person who may edit users",
+        ),
+        (
+            "users.delete_customers:ext_customer",
+            "Accounts of others it deletes, by role",
+            "deletes an account whose only role is ext_customer, with what the person wrote unless it goes to someone else, for a signed in person who may delete users",
+        ),
+    ] {
+        assert!(cautious(customers, &|_, _| false));
+        assert_eq!(
+            described(&manifest, customers),
+            Some((heading, words.to_string()))
+        );
+        // Each is approved by itself, and neither comes with the other.
+        let mut items = BTreeSet::from([role.clone(), customers.to_string()]);
+        let (grants, _) = granted(&manifest, &items).unwrap();
+        let given = [&grants.customers, &grants.delete_customers];
+        let given = given.map(|roles| roles.contains("ext_customer"));
+        let changes = customers.starts_with("users.customers");
+        assert_eq!(given, [changes, !changes]);
+        items.remove(&role);
+        let (grants, _) = granted(&manifest, &items).unwrap();
+        assert!(grants.customers.is_empty() && grants.delete_customers.is_empty());
+        assert_eq!(grants.check(), Ok(()));
+        let requires = format!("sdk = \"0.10\"\nrequires = ['{customers}']");
+        let text = GUEST.replacen("sdk = \"0.10\"", &requires, 1);
+        let manifest = Manifest::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            granted(&manifest, &items),
+            Err(format!(
+                "{customers} is required but needs roles.names:ext_customer, which is not approved"
+            ))
+        );
+    }
 }
 
 /// A role it may not add is one it creates no account with; a subscriber's

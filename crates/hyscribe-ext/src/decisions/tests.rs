@@ -513,6 +513,7 @@ fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
                 || item.starts_with("roles.core_capabilities:")
                 || item.starts_with("users.create:")
                 || item.starts_with("users.customers:")
+                || item.starts_with("users.delete_customers:")
                 || item.starts_with("users.served:")
                 || item.starts_with("request.script_cookies:")
                 || item.starts_with("templates.pages:")

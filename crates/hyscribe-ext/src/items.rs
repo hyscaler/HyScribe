@@ -98,6 +98,7 @@ const LISTS: &[(&str, List)] = &[
     ("users.write", |g| &mut g.user_writes),
     ("users.create", |g| &mut g.user_creates),
     ("users.customers", |g| &mut g.customers),
+    ("users.delete_customers", |g| &mut g.delete_customers),
     ("users.served", |g| &mut g.served_users),
     ("users.own", |g| &mut g.own_writes),
     ("constants.read", |g| &mut g.constants),
@@ -280,6 +281,10 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("users.create", "Accounts it creates, by role"),
     ("users.customers", "Accounts of others it changes, by role"),
     (
+        "users.delete_customers",
+        "Accounts of others it deletes, by role",
+    ),
+    (
         "users.own",
         "Fields of their own account a user changes with it",
     ),
@@ -358,6 +363,9 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.create" => format!("creates accounts with the role {name}"),
         "users.customers" => format!(
             "gives an account whose only role is {name} a new email address or password, which whoever has them signs in with, for a signed in person who may edit users"
+        ),
+        "users.delete_customers" => format!(
+            "deletes an account whose only role is {name}, with what the person wrote unless it goes to someone else, for a signed in person who may delete users"
         ),
         "users.own" => format!("{name} of the current user"),
         "users.sign_in" => crate::grants::SIGN_IN.into(),
@@ -467,7 +475,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         | "users.logins" | "database.personal" => true,
         "users.served" | "users.own_email" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
-        "users.customers" => true,
+        "users.customers" | "users.delete_customers" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
         "rest.api_keys"
         | "capabilities.other_posts"
@@ -641,6 +649,7 @@ pub fn granted(
             ));
         }
         grants.customers.remove(&role);
+        grants.delete_customers.remove(&role);
     }
     // Its users are shown for a role and a capability it may add alone.
     while let Some(pair) = grants.unserved() {
@@ -796,6 +805,7 @@ fn every_field(grants: Grants, tables: Tables) {
         login_write: _,
         user_creates: _,
         customers: _,
+        delete_customers: _,
         own_writes: _,
         sign_in: _,
         sessions: _,

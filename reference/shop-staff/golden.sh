@@ -10,6 +10,8 @@
 #              comments.sql), into extension-staff-comments.tsv
 #   customers  a customer's email address and password changed (customers.list
 #              over customers.sql), into extension-staff-customers.tsv
+#   deletes    a customer deleted (deletes.list over customers.sql and
+#              deletes.sql), into extension-staff-deletes.tsv
 # each line of crates/hyscribe-http/tests/golden/ being
 #   jar<TAB>form<TAB>status<TAB>answer<TAB>rows
 # with the rows its row file reads after the request. Start from a fresh
@@ -26,7 +28,8 @@ JARS=""
 case "$LIST" in
   comments) ROWS="$HERE/comment-rows.sql" ;;
   customers) ROWS="$HERE/customer-rows.sql" JARS="ann bob dan lead" ;;
-  *) echo "usage: $0 comments|customers" >&2; exit 2 ;;
+  deletes) ROWS="$HERE/delete-rows.sql" JARS="ann bob dan lead" ;;
+  *) echo "usage: $0 comments|customers|deletes" >&2; exit 2 ;;
 esac
 OUT="$ROOT/crates/hyscribe-http/tests/golden/extension-staff-$LIST.tsv"
 PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
@@ -48,6 +51,7 @@ login() {
 AJAX="$BASE/wp-admin/admin-ajax.php"
 login administrator admin
 [ "$LIST" = comments ] || curl -s -o /dev/null -b "$TMP/administrator.jar" -d 'action=ext_account&op=role' "$AJAX"
+[ "$LIST" != deletes ] || sql < "$HERE/customers.sql"
 sql < "$HERE/$LIST.sql"
 for who in editor author contributor subscriber $JARS; do login "$who" "$who"; done
 : > "$OUT"

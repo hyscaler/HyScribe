@@ -1056,6 +1056,17 @@ impl Site for TestSite {
         Ok(Ok(id))
     }
 
+    fn delete_customer(
+        &self,
+        id: u64,
+        reassign: Option<u64>,
+        roles: &BTreeSet<String>,
+    ) -> Result<bool, NotDone> {
+        self.failing()?;
+        self.note(format!("delete {id} {reassign:?} {roles:?}"));
+        Ok(id == 8)
+    }
+
     fn sign_on(&self, login: &str, password: &str, remember: bool) -> Result<SignedOn, NotDone> {
         self.failing()?;
         self.note(format!("sign on {login} {remember}"));
@@ -4414,9 +4425,14 @@ fn a_customer_is_changed_by_who_sent_the_request() -> Result<(), Fault> {
     };
     let field = "Err(SdkError::Invalid(\"role is not a field of a customer it changes\"))";
     let unsent = "Err(SdkError::Denied(\"another person's account changes for a signed in person, after their nonce passed\"))";
-    let refused = format!("{unsent} {field}");
-    let done = format!("Ok(Ok(8)) {field}");
+    let refused = format!("{unsent} {field} {unsent} {unsent}");
+    let done = format!("Ok(Ok(8)) {field} Ok(true) Ok(false)");
     let wrote = r#"customer 8 [("user_email", "a@b.test"), ("user_pass", "new")] {"ext_customer"}"#;
+    let wrote = [
+        wrote,
+        r#"delete 8 None {"ext_customer"}"#,
+        r#"delete 9 Some(7) {"ext_customer"}"#,
+    ];
     for (serving, how, answer) in [
         (None, "staff ext_staff", &refused),
         (Some("page"), "staff", &refused),
@@ -4429,14 +4445,15 @@ fn a_customer_is_changed_by_who_sent_the_request() -> Result<(), Fault> {
         let (said, personal) = asked(&site, how);
         assert_eq!(&said, answer, "{serving:?} {how}");
         assert!(personal, "{serving:?} {how}");
-        let expected = if answer == &done { &[wrote][..] } else { &[] };
+        let expected = if answer == &done { &wrote[..] } else { &[] };
         assert_eq!(site.logged(), expected, "{serving:?} {how}");
     }
     let site = on(Some("rest"));
     site.set_option("ext_vouched", "1");
     assert_eq!(asked(&site, "staff").0, done);
     site.failing.store(true, Ordering::Relaxed);
-    let failed = format!("Err(SdkError::Failed({FAIL:?})) {field}");
+    let failed = format!("Err(SdkError::Failed({FAIL:?}))");
+    let failed = format!("{failed} {field} {failed} {failed}");
     assert_eq!(asked(&site, "staff").0, failed);
     // A nonce the request did not send is the extension's own.
     let site = on(Some("page"));
@@ -4468,6 +4485,7 @@ fn account_calls_need_their_grants_and_an_answer() -> Result<(), Fault> {
             user_creates: Default::default(),
             own_writes: Default::default(),
             customers: Default::default(),
+            delete_customers: Default::default(),
             sign_in: false,
             sessions: false,
             log_out: false,
@@ -4489,7 +4507,10 @@ fn account_calls_need_their_grants_and_an_answer() -> Result<(), Fault> {
     let said = said.filter("ext_accounts", text("staff ext_staff"), &[]);
     let why = "changing another person's account is not under [users] customers in the manifest";
     let why = format!("Err(SdkError::Denied({why:?}))");
-    assert_eq!(said, text(&format!("{why} {why}")));
+    let deleting =
+        "deleting another person's account is not under [users] delete_customers in the manifest";
+    let deleting = format!("Err(SdkError::Denied({deleting:?}))");
+    assert_eq!(said, text(&format!("{why} {why} {deleting} {deleting}")));
     assert!(site.logged().is_empty());
     let loaded = load(&["ext"], Limits::default())?;
     site.unanswered.store(true, Ordering::Relaxed);

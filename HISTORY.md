@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: A customer deleted by staff
+
+- `users::delete_customer` (SDK 0.10) is `wp_delete_user()` under its own permission, `[users] delete_customers`, with the checks of `users::update_customer` and `delete_users` for the person acting. What the customer wrote goes to another user who exists, or to the trash
+- Recorded from PHP: 26 requests of `reference/shop-staff/golden.sh deletes`
+
 ## 2026-12-27: A customer's address and password changed by staff
 
 - `users::update_customer` (SDK 0.10) is `wp_update_user()` of another person's address and password, under the new permission `[users] customers`, a role at a time. The person acting must be signed in with `edit_users` and have sent a nonce of their own; the customer must hold that role and nothing else, a role that gives only `read` (ADR 0022's amendment, proposed)

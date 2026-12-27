@@ -159,6 +159,9 @@ pub struct Grants {
     /// gives a new email address or password through it, each one of `[roles]
     /// names` or `subscriber` and held alone (SDK 0.10).
     pub customers: BTreeSet<String>,
+    /// `[users] delete_customers`: the roles whose users a person who may
+    /// delete users deletes through it, named and held as in `customers`.
+    pub delete_customers: BTreeSet<String>,
     /// `[users] own`: the fields the logged in user changes of their own
     /// account through it, each one of [`OWN_FIELDS`].
     pub own_writes: BTreeSet<String>,
@@ -1807,6 +1810,10 @@ impl Grants {
                 self.customers.iter().cloned().collect(),
             ),
             (
+                "Accounts of others it deletes, by role",
+                self.delete_customers.iter().cloned().collect(),
+            ),
+            (
                 "Fields of their own account a user changes with it",
                 self.own_writes.iter().cloned().collect(),
             ),
@@ -2381,7 +2388,7 @@ impl Grants {
         }
         if let Some((key, role)) = self.unowned_customer() {
             return Err(format!(
-                "[users] {key} {role} is not a role it changes accounts of: it names one of [roles] names, or subscriber"
+                "[users] {key} {role} is not a role whose accounts it takes: it names one of [roles] names, or subscriber"
             ));
         }
         if let Some(pair) = self.unserved() {
@@ -2425,7 +2432,10 @@ impl Grants {
     /// As [`Grants::unowned_role`], a role of `[users] customers`, with the
     /// key that names it.
     pub(crate) fn unowned_customer(&self) -> Option<(&'static str, String)> {
-        let mut named = self.customers.iter().map(|role| ("customers", role));
+        let deleted = self.delete_customers.iter();
+        let deleted = deleted.map(|role| ("delete_customers", role));
+        let changed = self.customers.iter().map(|role| ("customers", role));
+        let mut named = changed.chain(deleted);
         let found = named.find(|(_, role)| !self.owns_role(role));
         found.map(|(key, role)| (key, role.clone()))
     }
@@ -2819,6 +2829,15 @@ impl Grants {
                 .into()
         })?;
         Ok(&self.customers)
+    }
+
+    /// The roles whose users are deleted.
+    pub(crate) fn deleted_customers(&self) -> Result<&BTreeSet<String>, String> {
+        allow(!self.delete_customers.is_empty(), || {
+            "deleting another person's account is not under [users] delete_customers in the manifest"
+                .into()
+        })?;
+        Ok(&self.delete_customers)
     }
 
     /// The logged in user's own `field` changed.

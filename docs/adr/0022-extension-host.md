@@ -542,6 +542,7 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - Either field takes the account over, so the target is the narrowest one can be: their stored capabilities are exactly the one role, on, and the role gives nothing but `read` and `level_0`. An extension's own capability in the role is refused too, unlike in `[users] create`, as the host cannot tell what it opens
 - The person acting needs `edit_users` as a primitive and `edit_user` of the target, never themselves. A capability of the extension's own does not stand in for it, as an extension gives its own capabilities to whom it likes
 - A signed in person's browser can be made to send a request, so the host asks for a nonce it knows of: one of the acting user's that arrived in the request and that the same extension checked, or the REST API's own check. A nonce the extension made while it answers does not count, nor one checked for another user or by another extension
+- `[users] delete_customers = ["role"]` deletes such a user, an item apart: a shop that corrects addresses need not be able to delete people. The checks are the same with `delete_users`, and what the person wrote goes only to another user who exists
 
 ## Amendment: taxonomies under a prefix (2026-12-26, Proposed)
 

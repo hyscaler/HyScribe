@@ -102,6 +102,8 @@ Last updated: 2026-12-27
 
 **Posts of other types for extensions (2026-12-24).** An extension that names post types in `[capabilities] other_posts` (ADR 0036, proposed) inserts posts, pages and another extension's types for the person using it, with the checks of that person's own screens (create, publish, author, parent, terms, kses, meta), and reads the source of a copy only where the person may edit it; a duplicator's flow is checked against PHP for each role. No WIT change.
 
+**A customer deleted by an extension (2026-12-27).** `users::delete_customer`, under `[users] delete_customers`, deletes such a user for a signed in person with `delete_users`, what they wrote left to another user or trashed; 26 requests recorded from PHP.
+
 **A customer's address and password changed by an extension (2026-12-27).** `users::update_customer` gives a user whose one role is approved under `[users] customers`, and gives only `read`, a new address or password, for a signed in person with `edit_users` whose nonce came with the request; 31 requests recorded from PHP, each refusal tested.
 
 **Reviews spammed, trashed and put back by an extension (2026-12-27).** `comments::spam`, `unspam`, `trash` and `untrash` do what WordPress's functions do of a comment of the extension's own types, for a signed in person who may edit it, with the earlier status kept and restored; 28 requests recorded from PHP.

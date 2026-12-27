@@ -56,6 +56,7 @@ fn grants() -> Grants {
         login_write: true,
         user_creates: set(&["wpseo_manager"]),
         customers: set(&["wpseo_manager"]),
+        delete_customers: set(&["wpseo_manager"]),
         own_writes: set(&["user_email"]),
         sign_in: true,
         sessions: true,
@@ -880,6 +881,9 @@ fn core_capabilities_go_on_its_own_roles_up_to_the_ceiling() {
     let unowned = grants.check().unwrap_err();
     assert!(unowned.starts_with("[users] customers"), "{unowned}");
     grants.customers = set(&[]);
+    let unowned = grants.check().unwrap_err();
+    assert!(unowned.starts_with("[users] delete_customers"), "{unowned}");
+    grants.delete_customers = set(&[]);
     let unserved = grants.check().unwrap_err();
     assert!(unserved.starts_with("[users] served"), "{unserved}");
     grants.served_users = set(&[]);
@@ -1031,6 +1035,7 @@ fn lists_what_it_asks_for() {
             "Sign in names it changes",
             "Accounts it creates, by role",
             "Accounts of others it changes, by role",
+            "Accounts of others it deletes, by role",
             "Fields of their own account a user changes with it",
             "Signs users in",
             "Starts sessions",
@@ -1166,10 +1171,12 @@ fn lists_what_it_asks_for() {
         named(&listed, "Accounts it creates, by role"),
         ["wpseo_manager"]
     );
-    assert_eq!(
-        named(&listed, "Accounts of others it changes, by role"),
-        ["wpseo_manager"]
-    );
+    for heading in [
+        "Accounts of others it changes, by role",
+        "Accounts of others it deletes, by role",
+    ] {
+        assert_eq!(named(&listed, heading), ["wpseo_manager"]);
+    }
     assert_eq!(
         named(
             &listed,
@@ -1549,10 +1556,21 @@ fn accounts_are_made_as_granted() {
     for role in ["customer", "subscriber"] {
         assert_eq!(changed(role).check(), Ok(()));
         assert_eq!(changed(role).customers(), Ok(&set(&[role])));
+        assert!(changed(role).deleted_customers().is_err());
     }
+    let deleting = Grants {
+        delete_customers: set(&["editor"]),
+        ..Grants::default()
+    };
+    assert_eq!(
+        deleting.check(),
+        Err("[users] delete_customers editor is not a role whose accounts it takes: it names one of [roles] names, or subscriber".into())
+    );
+    assert_eq!(deleting.deleted_customers(), Ok(&set(&["editor"])));
+    assert!(deleting.customers().is_err());
     assert_eq!(
         changed("editor").check(),
-        Err("[users] customers editor is not a role it changes accounts of: it names one of [roles] names, or subscriber".into())
+        Err("[users] customers editor is not a role whose accounts it takes: it names one of [roles] names, or subscriber".into())
     );
     assert_eq!(
         named(&["customer"]).customers(),

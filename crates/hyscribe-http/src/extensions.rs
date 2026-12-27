@@ -2620,6 +2620,15 @@ impl hyscribe_ext::Site for Live {
         self.change_customer(id, fields, roles)
     }
 
+    fn delete_customer(
+        &self,
+        id: u64,
+        reassign: Option<u64>,
+        roles: &BTreeSet<String>,
+    ) -> Result<bool, NotDone> {
+        self.remove_customer(id, reassign, roles)
+    }
+
     fn sign_on(&self, login: &str, password: &str, remember: bool) -> Result<SignedOn, NotDone> {
         self.sign_in(login, password, remember)
     }

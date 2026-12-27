@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Another person's account changed by a shop's staff (SDK 0.10): never one
+//! Another person's account changed or deleted by a shop's staff (SDK 0.10): never one
 //! that may do anything but read, whatever the person acting may do.
 
 use std::collections::BTreeSet;
@@ -11,7 +11,7 @@ use hyscribe_ext::NotDone;
 use hyscribe_phpser::Value;
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps;
-use hyscribe_write::users::wp_update_user;
+use hyscribe_write::users::{wp_delete_user, wp_update_user};
 
 use super::{Live, finished, user_fields};
 use crate::extensions::{Posting, Work, refused};
@@ -54,6 +54,20 @@ async fn customer(
         on.all(|(cap, _)| LEAST.contains(&cap.as_str()))
     });
     Ok(least.then_some(true).ok_or_else(why))
+}
+
+/// Why the user `heir` takes nothing of user `id`'s: they are the same, or
+/// there is no such user.
+async fn no_heir(
+    write: &mut Write<'_>,
+    id: u64,
+    heir: Option<u64>,
+) -> Result<Option<String>, DbError> {
+    let Some(heir) = heir else {
+        return Ok(None);
+    };
+    let there = heir != id && write.user(heir).await?.is_some();
+    Ok((!there).then(|| format!("what user {id} wrote cannot go to user {heir}")))
 }
 
 /// The one entry of the user's stored capabilities, if it is on: with a
@@ -127,6 +141,37 @@ impl Live {
             finished(reads)?;
         }
         Ok(updated.map(|_| id))
+    }
+
+    /// `wp_delete_user()` of user `id`.
+    pub(in crate::extensions) fn remove_customer(
+        &self,
+        id: u64,
+        reassign: Option<u64>,
+        roles: &BTreeSet<String>,
+    ) -> Result<bool, NotDone> {
+        let posting = self.staff(id)?;
+        let roles = roles.clone();
+        let delete: Work<Refused<bool>, hyscribe_write::Error> = Box::new(move |write| {
+            Box::pin(async move {
+                let may = ("delete_user", "delete_users");
+                match customer(write, &posting, may, (id, &roles)).await? {
+                    Ok(true) => {}
+                    other => return Ok(other),
+                }
+                if let Some(why) = no_heir(write, id, reassign).await? {
+                    return Ok(Err(why));
+                }
+                let ctx = posting.context(write, false).await?;
+                Ok(Ok(wp_delete_user(write, id, reassign, &ctx).await?))
+            })
+        });
+        let deleted = self.ask(delete).map_err(NotDone::Failed)?;
+        let deleted = deleted.map_err(NotDone::Denied)?;
+        if deleted {
+            self.end_sessions(id);
+        }
+        Ok(deleted)
     }
 
     /// The sessions of user `id` ended; one that cannot be removed names a

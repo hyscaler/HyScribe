@@ -2837,6 +2837,15 @@ fn update_customer(
     site.update_customer(id, &fields, roles).map_err(not_done)
 }
 
+/// `wp_delete_user()` of a customer (SDK 0.10), under `[users]
+/// delete_customers`.
+fn delete_customer(state: &State, (id, reassign): (u64, Option<u64>)) -> Result<bool, SdkError> {
+    let roles = state.grants.deleted_customers().map_err(denied)?;
+    let (site, ..) = attended(state)?;
+    wrote(state);
+    site.delete_customer(id, reassign, roles).map_err(not_done)
+}
+
 /// `wp_signon()` (SDK 0.9), under `[users] sign_in`.
 fn sign_on(
     state: &State,
@@ -6953,6 +6962,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "insert-user" => |cx: Cx<'_>, args| answer(insert_user(cx.data(), args)),
             func_wrap "update-own" => |cx: Cx<'_>, args| answer(update_own(cx.data(), args)),
             func_wrap "update-customer" => |cx: Cx<'_>, args| answer(update_customer(cx.data(), args)),
+            func_wrap "delete-customer" => |cx: Cx<'_>, args| answer(delete_customer(cx.data(), args)),
             func_wrap "sign-on" => |cx: Cx<'_>, args| answer(sign_on(cx.data(), args)),
             func_wrap "start-session" => |cx: Cx<'_>, args| answer(start_session(cx.data(), args)),
             func_wrap "log-out" => |cx: Cx<'_>, (): ()| answer(log_out(cx.data())),

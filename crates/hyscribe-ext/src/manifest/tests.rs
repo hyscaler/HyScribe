@@ -698,6 +698,11 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.9", "0.10"),
         ),
         (
+            "[users]\ndelete_customers = ['subscriber']\n",
+            "[users] delete_customers",
+            ("0.9", "0.10"),
+        ),
+        (
             "[users]\nsign_in = true\n",
             "[users] sign_in",
             ("0.8", "0.9"),

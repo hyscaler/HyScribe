@@ -9029,6 +9029,8 @@ fn staff_round(asked: &str) -> Answer {
     rounds(&[
         &users::update_customer(8, &[("user_email", "a@b.test"), ("user_pass", "new")]),
         &users::update_customer(8, &[("role", "administrator")]),
+        &users::delete_customer(8, None),
+        &users::delete_customer(9, Some(7)),
     ])
 }
 
@@ -9450,6 +9452,7 @@ fn ajax_staff(_: Vec<Value>) -> Answer {
         "who" => return send(&signed_in()?),
         "nonce" => return send(&auth::create_nonce("ext_staff")),
         "update" => return send(&staff_update(id)?),
+        "delete" => return send(&staff_delete(id)?),
         _ => {}
     }
     let done = match posted("op").unwrap_or_default().as_str() {
@@ -9476,6 +9479,18 @@ fn staff_update(id: u64) -> Result<String, String> {
         .collect();
     let fields: Vec<(&str, &str)> = given.iter().map(|(n, v)| (*n, v.as_str())).collect();
     staff_changes(id, &fields)
+}
+
+/// The customer `id` deleted, what they wrote left to the user `heir` posted.
+fn staff_delete(id: u64) -> Result<String, String> {
+    auth::verify_nonce(&posted("nonce").unwrap_or_default(), "ext_staff");
+    let heir = posted("heir").map(|heir| int(&heir));
+    match users::delete_customer(id, heir) {
+        Ok(true) => Ok("done".into()),
+        Ok(false) => Ok("none".into()),
+        Err(SdkError::Denied(_)) => Ok("denied".into()),
+        Err(other) => Err(why(other)),
+    }
 }
 
 fn staff_moves(id: u64, email: &str) -> Result<String, String> {

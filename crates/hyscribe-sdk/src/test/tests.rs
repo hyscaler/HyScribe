@@ -690,6 +690,7 @@ fn account_calls_are_kept() {
     assert_eq!(users::wp_logout(), Ok(true));
     let email = [("user_email", "b@a.test")];
     assert_eq!(users::update_customer(8, &email), Ok(Ok(8)));
+    assert_eq!(users::delete_customer(8, Some(1)), Ok(true));
     host.state(|state| {
         let writes = [
             r#"insert customer [("user_login", "ann"), ("user_email", "ann@a.test")]"#,
@@ -698,6 +699,7 @@ fn account_calls_are_kept() {
             "sign on ann secret false",
             "log out",
             r#"customer 8 [("user_email", "b@a.test")]"#,
+            "delete customer 8 Some(1)",
         ];
         assert_eq!(state.user_writes, writes);
         state.user_refused = Some("incorrect_password".into());

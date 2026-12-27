@@ -372,6 +372,14 @@ impl Site for Quiet {
     ) -> Result<Result<u64, String>, NotDone> {
         Ok(Ok(0))
     }
+    fn delete_customer(
+        &self,
+        _: u64,
+        _: Option<u64>,
+        _: &std::collections::BTreeSet<String>,
+    ) -> Result<bool, NotDone> {
+        Ok(false)
+    }
     fn sign_on(&self, _: &str, _: &str, _: bool) -> Result<SignedOn, NotDone> {
         Ok(Ok(0))
     }
@@ -696,6 +704,7 @@ pub fn grants() -> Grants {
         login_write: true,
         user_creates: names("ext_customer ext_shop subscriber"),
         customers: names("ext_customer"),
+        delete_customers: names("ext_customer"),
         own_writes: names("first_name last_name display_name user_email user_pass"),
         sign_in: true,
         sessions: true,

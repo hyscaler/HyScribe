@@ -2790,6 +2790,11 @@ pub mod users {
         )
     }
 
+    pub fn delete_customer(id: u64, reassign: Option<u64>) -> Result<bool, SdkError> {
+        let done = format!("delete customer {id} {reassign:?}");
+        kept("users.delete-customer", id, done).map(|done| done.is_ok())
+    }
+
     pub fn sign_on(
         login: &str,
         password: &str,

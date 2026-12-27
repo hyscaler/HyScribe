@@ -416,7 +416,7 @@ const SEARCH_BYTES: usize = 1600;
 /// term is not left out, or is `relevance`, which with every term left out
 /// makes `WP_Query` write an order that is not SQL. A search that is empty
 /// or `0` is not ranked.
-fn relevance(query: &mut PostQuery, by: Option<&Value>) -> Option<()> {
+pub(super) fn relevance(query: &mut PostQuery, by: Option<&Value>) -> Option<()> {
     if is_empty_string(query.sentence.as_bytes()) {
         return Some(());
     }

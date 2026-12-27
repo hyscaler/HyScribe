@@ -9215,11 +9215,10 @@ async fn the_style_queue_answers_before_a_page_as_on_it() {
     .unwrap();
 }
 
-/// Counts the theme JSON filters asked of an extension's dispatch, which
-/// answers them.
+/// Tells `asked` of each filter before an extension's dispatch answers it.
 struct JsonAsked {
     inner: Arc<dyn hyscribe_model::hooks::Dispatch>,
-    asked: std::sync::Mutex<Vec<String>>,
+    asked: Box<dyn Fn(&str) + Send + Sync>,
 }
 
 impl hyscribe_model::hooks::Dispatch for JsonAsked {
@@ -9228,7 +9227,7 @@ impl hyscribe_model::hooks::Dispatch for JsonAsked {
     }
 
     fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
-        self.asked.lock().unwrap().push(hook.to_string());
+        (self.asked)(hook);
         self.inner.filter(hook, value, args)
     }
 
@@ -9276,16 +9275,16 @@ async fn a_classic_theme_asks_the_theme_json_hooks_as_php_does() {
         let (site, running) = (site.clone(), running.clone());
         let handle = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
-            let dispatch = Arc::new(JsonAsked {
+            let (told, asked) = std::sync::mpsc::channel();
+            let seen: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(JsonAsked {
                 inner: crate::extensions::dispatch(&running),
-                asked: std::sync::Mutex::new(Vec::new()),
+                asked: Box::new(move |hook| told.send(hook.to_string()).unwrap()),
             });
-            let seen: Arc<dyn hyscribe_model::hooks::Dispatch> = dispatch.clone();
             let reads = crate::reads::Reads::new(&site, handle);
             hyscribe_model::hooks::scoped(&seen, || {
                 crate::classic_global_styles(&site, &reads, &running)
             });
-            dispatch.asked.lock().unwrap().clone()
+            asked.try_iter().collect::<Vec<_>>()
         })
         .await
         .unwrap()
@@ -9375,6 +9374,47 @@ async fn a_classic_theme_s_global_styles_are_cached_unless_the_hooks_are_attache
         let stored = site.classic_styled.lock().unwrap().is_some();
         assert_eq!(stored, cached, "{state}");
     }
+}
+
+/// A callback on the theme JSON hooks runs while no other request waits for
+/// the site's cache of the styles, and one that leads back to the active
+/// theme does not wait for itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_json_callback_keeps_no_one_waiting() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, running) = site_running(("hyscribe-theme", "traced-more"), dir.path()).await;
+    let site = Arc::new(Site {
+        running: Some(running.clone()),
+        ..site.reloaded().await.unwrap()
+    });
+    let (sent, done) = std::sync::mpsc::channel();
+    let (told, free) = std::sync::mpsc::channel();
+    let handle = tokio::runtime::Handle::current();
+    // A thread of its own: the runtime would wait for a task that hangs.
+    std::thread::spawn(move || {
+        let active = move |site: &Site| {
+            let reads = crate::reads::Reads::new(site, handle.clone());
+            crate::active_theme(site, &reads).slug().to_string()
+        };
+        let (within, again) = (site.clone(), active.clone());
+        let led_back = std::sync::atomic::AtomicBool::new(false);
+        let calls: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(JsonAsked {
+            inner: crate::extensions::dispatch(&running),
+            asked: Box::new(move |_| {
+                told.send(within.classic_styled.try_lock().is_ok()).unwrap();
+                if !led_back.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    assert_eq!(again(&within), "hyscribe-theme");
+                }
+            }),
+        });
+        let slug = hyscribe_model::hooks::scoped(&calls, || active(&site));
+        sent.send(slug).unwrap();
+    });
+    let slug = done.recv_timeout(Duration::from_secs(60));
+    assert_eq!(slug.as_deref(), Ok("hyscribe-theme"));
+    let free: Vec<bool> = free.try_iter().collect();
+    assert!(free.len() >= 2 && free.iter().all(|free| *free), "{free:?}");
 }
 
 /// A classic theme's tags stop with the request, which fails the page.

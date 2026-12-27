@@ -23,3 +23,6 @@ screens edit.php?post_type=ext_closed
 screens edit.php?post_type=ext_ticket&page=hyscribe-test-reports
 screens edit.php?post_type=ext_lease&page=hyscribe-test-reports
 screens edit.php?page=hyscribe-test-reports
+screens edit.php?post_type=ext_ticket&s=te
+screens edit.php?post_type=ext_ticket&s=te&order=asc
+screens edit.php?post_type=ext_ticket&s=te&orderby=date&order=desc

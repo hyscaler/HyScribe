@@ -1,0 +1,36 @@
+# The rows PHP WordPress writes for the action autosave-post-with-html-footnotes (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-26 23:42:01 to 2026-12-26 23:42:01 UTC.
+# %wp_posts:1% is 13.
+# %wp_posts:2% is 14.
+# %wp_postmeta:1% is 24.
+# %wp_postmeta:2% is 25.
+# %wp_postmeta:3% is 26.
+# %wp_postmeta:4% is 27.
+# %wp_options:1% is 135.
+wp_postmeta	%wp_postmeta:4%	+	meta_id	%wp_postmeta:4%
+wp_postmeta	%wp_postmeta:4%	+	meta_key	footnotes
+wp_postmeta	%wp_postmeta:4%	+	meta_value	[{"id":"ab12","content":"Bad <em>ok<\\/em> caf\\u00e9 \\/ <a href=\\"https:\\/\\/x.test\\/\\">l<\\/a> back\\\\slash"},{"id":"7","content":"5"},{"id":"1","content":"1.5"},{"id":"","content":"1"},{"id":"last","content":"Kept"}]
+wp_postmeta	%wp_postmeta:4%	+	post_id	%wp_posts:2%
+wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%
+wp_posts	%wp_posts:2%	+	comment_count	0
+wp_posts	%wp_posts:2%	+	comment_status	closed
+wp_posts	%wp_posts:2%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:2%
+wp_posts	%wp_posts:2%	+	menu_order	0
+wp_posts	%wp_posts:2%	+	ping_status	closed
+wp_posts	%wp_posts:2%	+	pinged	
+wp_posts	%wp_posts:2%	+	post_author	1
+wp_posts	%wp_posts:2%	+	post_content	Its content.
+wp_posts	%wp_posts:2%	+	post_content_filtered	
+wp_posts	%wp_posts:2%	+	post_date	%now%
+wp_posts	%wp_posts:2%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:2%	+	post_excerpt	
+wp_posts	%wp_posts:2%	+	post_mime_type	
+wp_posts	%wp_posts:2%	+	post_modified	%now%
+wp_posts	%wp_posts:2%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:2%	+	post_name	%wp_posts:1%-autosave-v1
+wp_posts	%wp_posts:2%	+	post_parent	%wp_posts:1%
+wp_posts	%wp_posts:2%	+	post_password	
+wp_posts	%wp_posts:2%	+	post_status	inherit
+wp_posts	%wp_posts:2%	+	post_title	Autosaved
+wp_posts	%wp_posts:2%	+	post_type	revision
+wp_posts	%wp_posts:2%	+	to_ping	

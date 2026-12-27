@@ -2576,6 +2576,10 @@ fn term_errors_are_post_errors() {
 async fn revisions_copy_footnotes_as_stored() {
     let _one = ONE_AT_A_TIME.lock().await;
     let copied = rolled_back(async |w, ctx| {
+        let ctx = &Context {
+            unfiltered_html: true,
+            ..ctx.clone()
+        };
         let id = wp_insert_post(w, ctx, oracle_post("publish")).await?;
         let meta = hyscribe_db::Meta::Post;
         let values: [&[u8]; 3] = [b"a:1:{i:0;s:3:\"a\\b\";}", b"i:5;", b"x\\y"];
@@ -2596,11 +2600,89 @@ async fn revisions_copy_footnotes_as_stored() {
     assert_eq!(copied.unwrap(), expected);
 }
 
+/// Footnotes PHP stops at, an array or one whose content is an array, stop
+/// the copy of a user whose footnotes are filtered.
+#[tokio::test]
+async fn footnotes_that_are_no_text_are_not_copied() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let values: [&[u8]; 2] = [b"a:1:{i:0;s:1:\"a\";}", br#"[{"id":"a","content":["b"]}]"#];
+    for value in values {
+        let copied = rolled_back(async |w, ctx| {
+            let id = wp_insert_post(w, ctx, oracle_post("publish")).await?;
+            w.add_meta(Meta::Post, id, "footnotes", Some(value)).await?;
+            wp_update_post(w, ctx, id, &|args| args.title = b"Renamed".to_vec()).await
+        })
+        .await;
+        assert!(unported(copied));
+    }
+}
+
+/// Footnotes stored unfiltered are filtered again in each copy of a user who
+/// may not post unfiltered HTML: a revision's, a restored post's and a first
+/// autosave's; and copied as stored for one who may.
+#[tokio::test]
+async fn copied_footnotes_are_filtered_as_php_filters_them() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = &writer().await;
+    // `$posts_notes` of actions-posts.php.
+    let notes: &[u8] = br#"[{"id":"AB 12!","content":"Bad <script>x()</script><em>ok</em> caf\u00e9 / <a href=\"https://x.test/\" onclick=\"y()\">l</a> back\\slash"},{"id":"e","content":""},{"content":"no id"},{"id":7,"content":5},{"id":true,"content":1.5},{"id":["x"],"content":true},"text",{"id":"last","content":"Kept","more":1}]"#;
+    let cut: &[u8] = br#"[{"id":"n1","content":"<b>Cut"#;
+    for (golden, value, restores) in [
+        ("update-post-with-html-footnotes", notes, false),
+        (
+            "update-post-with-html-footnotes-unfiltered-html",
+            notes,
+            true,
+        ),
+        ("update-post-with-broken-footnotes", cut, false),
+        ("restore-post-with-html-footnotes", notes, true),
+        ("autosave-post-with-html-footnotes", notes, false),
+    ] {
+        let ctx = &Context {
+            unfiltered_html: golden.ends_with("-unfiltered-html"),
+            ..admin()
+        };
+        let setup = async |conn: &mut Connection| {
+            let id = insert_post(writer, conn, oracle_post("publish")).await?;
+            act(writer, conn, ctx, async |w, _| {
+                Ok(w.add_meta(Meta::Post, id, "footnotes", Some(value)).await?)
+            })
+            .await?;
+            Ok(id)
+        };
+        let action = async |conn: &mut Connection, id| {
+            act(writer, conn, ctx, async |w, ctx| {
+                if golden.starts_with("autosave") {
+                    let fields = Revisioned {
+                        title: Some(b"Autosaved".to_vec()),
+                        content: Some(b"Its content.".to_vec()),
+                        excerpt: Some(Vec::new()),
+                    };
+                    return wp_create_editor_autosave(w, ctx, id, &fields)
+                        .await
+                        .map(drop);
+                }
+                wp_update_post(w, ctx, id, &|args| args.title = b"A renamed post".to_vec()).await?;
+                if restores {
+                    let revision = w.revision_ids(id).await?[0];
+                    wp_restore_post_revision(w, ctx, revision, None).await?;
+                }
+                Ok(())
+            })
+            .await
+        };
+        check(golden, setup, action).await;
+    }
+}
+
 /// Restoring a revision gives its post the revision's text and footnotes,
 /// and a database error at any step comes back as one.
 #[tokio::test]
 async fn a_restored_revision_gives_back_its_footnotes() {
-    let ctx = admin();
+    let ctx = Context {
+        unfiltered_html: true,
+        ..admin()
+    };
     let setup = async |w: &mut Write<'_>| {
         let id = wp_insert_post(w, &ctx, oracle_post("publish"))
             .await

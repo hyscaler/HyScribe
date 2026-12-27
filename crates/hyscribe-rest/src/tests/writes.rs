@@ -780,7 +780,6 @@ fn footnotes_are_planned() {
         "true",
         r#"["x"]"#,
         r#""[{\"content\":[\"x\"],\"id\":\"a\"}]""#,
-        r#""[{\"content\":\"x\",\"id\":[\"a\"]}]""#,
     ] {
         let served = answered("administrator", "POST", "/wp/v2/posts/1", &meta(refused));
         assert_eq!(served.status, 501, "{refused}");

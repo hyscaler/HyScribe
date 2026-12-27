@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Footnotes copied for a restricted user
+
+- The footnotes copied to a revision, an autosave or a restored post are filtered as WordPress filters them when the user may not post unfiltered HTML. They were copied as stored
+- Recorded from PHP: five write actions
+
 ## 2026-12-27: Texts longer than a user's columns, and a post's attachment links
 
 - A new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut

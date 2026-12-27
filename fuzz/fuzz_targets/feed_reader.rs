@@ -79,7 +79,10 @@ fuzz_target!(|data: &[u8]| {
             .get_attribute_names_with_prefix(b"on")
             .unwrap_or_default();
         assert!(handlers.is_empty(), "{:?}", String::from_utf8_lossy(&html));
-        if let Some(Attribute::Value(href)) = page.get_attribute(b"href") {
+        // `esc_url()` leaves a path as it is, colons and all.
+        if let Some(Attribute::Value(href)) = page.get_attribute(b"href")
+            && href.first() != Some(&b'/')
+        {
             let clean = wp_kses_bad_protocol(&href, &ALLOWED_PROTOCOLS);
             assert_eq!(clean, href, "{:?}", String::from_utf8_lossy(&html));
         }

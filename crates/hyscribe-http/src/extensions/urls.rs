@@ -9,6 +9,7 @@ use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, php_trim, urle
 use hyscribe_render::attachment::upload_baseurl;
 use hyscribe_render::date::{format_unix, site_zone};
 use hyscribe_render::link::rest_url;
+use hyscribe_render::permalinks::Permalinks;
 
 use super::UNSERVED;
 use crate::Site;
@@ -97,13 +98,13 @@ fn filtered(hook: &str, url: Vec<u8>, args: &[Value]) -> Value {
     Value::String(apply_filters(hook, url, &args))
 }
 
-/// `site_url( $path, $scheme )` of HyScribe's `path`, its filter given
-/// PHP's `shown` path and the blog id as null.
-fn site_url(site: &Site, (path, shown): (&[u8], &[u8]), scheme: Value) -> Vec<u8> {
+/// `site_url( $path, $scheme )` of HyScribe's `path` under `base`, its
+/// filter given PHP's `shown` path and the blog id as null.
+fn site_url(base: &str, (path, shown): (&[u8], &[u8]), scheme: Value) -> Vec<u8> {
     let url = under(
-        &site.option("siteurl"),
+        base,
         &[Value::String(path.to_vec()), scheme.clone()],
-        crate::login::is_ssl(site),
+        crate::login::is_https(base),
     );
     let args = [Value::String(shown.to_vec()), scheme, Value::Null];
     filtered("site_url", url, &args).to_php_string()
@@ -111,11 +112,11 @@ fn site_url(site: &Site, (path, shown): (&[u8], &[u8]), scheme: Value) -> Vec<u8
 
 /// `site_url( 'wp-login.php' . $query, 'login' )`, under the login
 /// screen's path.
-fn login(site: &Site, query: &str) -> Vec<u8> {
+fn login(base: &str, query: &str) -> Vec<u8> {
     let path = format!("{}{query}", crate::login::PATH);
     let shown = format!("wp-login.php{query}");
     let scheme = Value::String(b"login".to_vec());
-    site_url(site, (path.as_bytes(), shown.as_bytes()), scheme)
+    site_url(base, (path.as_bytes(), shown.as_bytes()), scheme)
 }
 
 /// `$redirect` as `redirect_to`, when it is not `empty()`.
@@ -128,14 +129,35 @@ fn redirect_to(url: Vec<u8>, redirect: &[u8]) -> Vec<u8> {
 
 /// `name( ...$args )` of [`NAMES`] on `site`.
 pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &'static str> {
-    let ssl = crate::login::is_ssl(site);
+    match name {
+        "wp_upload_dir" => upload_dir(site, &given(args, 0)),
+        _ => answer_at(
+            &site.home,
+            &|name| site.raw_option(name).to_vec(),
+            name,
+            args,
+        ),
+    }
+}
+
+/// [`answer`] of a site at `home` with the options `option` reads, as an
+/// action answers it without a site; `wp_upload_dir()` is [`upload_dir_in`].
+pub(super) fn answer_at(
+    home: &str,
+    option: &dyn Fn(&str) -> Vec<u8>,
+    name: &str,
+    args: &[Value],
+) -> Result<Value, &'static str> {
+    let option = |name: &str| String::from_utf8_lossy(&option(name)).into_owned();
+    let base = option("siteurl");
+    let ssl = crate::login::is_https(&base);
     Ok(match name {
         "site_url" | "network_site_url" => {
             let path = path(args.first()).unwrap_or_default();
-            Value::String(site_url(site, (path, path), given(args, 1)))
+            Value::String(site_url(&base, (path, path), given(args, 1)))
         }
         "home_url" | "network_home_url" => {
-            let url = under(&site.home, args, ssl);
+            let url = under(home, args, ssl);
             filtered(
                 "home_url",
                 url,
@@ -143,7 +165,7 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
             )
         }
         "admin_url" | "network_admin_url" | "self_admin_url" => {
-            let mut url = site_url(site, (b"hs-admin/", b"wp-admin/"), given(args, 1));
+            let mut url = site_url(&base, (b"hs-admin/", b"wp-admin/"), given(args, 1));
             if let Some(path) = path(args.first()) {
                 let file = hyscribe_admin::menu::link(&String::from_utf8_lossy(ltrim(path)));
                 url.extend_from_slice(file.as_bytes());
@@ -156,14 +178,14 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
         }
         "includes_url" => {
             let shown = b"/wp-includes/";
-            let mut url = site_url(site, (shown, shown), given(args, 1));
+            let mut url = site_url(&base, (shown, shown), given(args, 1));
             if let Some(path) = path(args.first()) {
                 url.extend_from_slice(ltrim(path));
             }
             filtered("includes_url", url, &[given(args, 0), given(args, 1)])
         }
         "content_url" => {
-            let base = format!("{}/wp-content", site.option("siteurl"));
+            let base = format!("{base}/wp-content");
             let url = under(&base, &[given(args, 0)], ssl);
             filtered("content_url", url, &[given(args, 0)])
         }
@@ -173,13 +195,15 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
                 _ => given(args, 1),
             };
             let route = [&b"/"[..], ltrim(&path.to_php_string())].concat();
-            let links = site.permalinks();
+            let [structure, category, tag] =
+                ["permalink_structure", "category_base", "tag_base"].map(&option);
+            let links = Permalinks::new(&structure, &category, &tag);
             let route = String::from_utf8_lossy(&route);
-            Value::String(rest_url(site.home.as_bytes(), &links, &route))
+            Value::String(rest_url(home.as_bytes(), &links, &route))
         }
         "wp_login_url" => {
             let redirect = given(args, 0).to_php_string();
-            let mut url = redirect_to(login(site, ""), &redirect);
+            let mut url = redirect_to(login(&base, ""), &redirect);
             let reauth = given(args, 1);
             if !reauth.is_empty() {
                 url = add_query_arg(&[(b"reauth", Some(b"1"))], &url);
@@ -191,17 +215,17 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
                 &[redirect, Value::Bool(!reauth.is_empty())],
             )
         }
-        "wp_registration_url" => filtered("register_url", login(site, "?action=register"), &[]),
+        "wp_registration_url" => filtered("register_url", login(&base, "?action=register"), &[]),
         "wp_lostpassword_url" => {
             let redirect = given(args, 0).to_php_string();
-            let url = redirect_to(login(site, "?action=lostpassword"), &redirect);
+            let url = redirect_to(login(&base, "?action=lostpassword"), &redirect);
             filtered("lostpassword_url", url, &[Value::String(redirect)])
         }
         // The host names the plugin's own file, `<slug>/<file>.php`.
         "plugins_url" | "plugin_dir_url" => {
             let file = given(args, 1).to_php_string();
             let folder = file.split(|&b| b == b'/').next().unwrap_or_default();
-            let base = format!("{}/wp-content/plugins", site.option("siteurl"));
+            let base = format!("{base}/wp-content/plugins");
             let mut url = set_url_scheme(base.as_bytes(), None, ssl);
             url.push(b'/');
             url.extend_from_slice(folder);
@@ -223,7 +247,6 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
                 _ => url,
             }
         }
-        "wp_upload_dir" => upload_dir(site, &given(args, 0))?,
         _ => return Err(UNSERVED),
     })
 }

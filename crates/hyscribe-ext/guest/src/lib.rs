@@ -4250,6 +4250,21 @@ fn server(name: &str) -> Result<String, SdkError> {
     }))
 }
 
+/// The site's addresses, as the PHP plugin keeps them.
+fn addresses() -> Result<String, SdkError> {
+    Ok([
+        context::home_url("")?,
+        urls::home_url("/shop/", Some("relative"))?,
+        urls::site_url("x", Some("https"))?,
+        urls::includes_url("js/a.js", None)?,
+        urls::content_url("a")?,
+        urls::plugins_url("a.js")?,
+        urls::plugin_dir_url()?,
+        urls::rest_url("ext/v1/a")?,
+    ]
+    .join(" "))
+}
+
 /// `determine_locale()`, then what switching to it, to a language that is
 /// not installed and back twice answer.
 fn locales() -> Result<String, SdkError> {
@@ -11891,6 +11906,12 @@ impl Plugin for Guest {
                     // What the locale calls answer where an action asks.
                     Some("locale") => {
                         let answered = Value::Text(locales().map_err(why)?);
+                        options::add("ext_locale", &answered, None)
+                            .map(drop)
+                            .map_err(why)
+                    }
+                    Some("addresses") => {
+                        let answered = Value::Text(addresses().map_err(why)?);
                         options::add("ext_locale", &answered, None)
                             .map(drop)
                             .map_err(why)

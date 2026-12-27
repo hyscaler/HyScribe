@@ -13,7 +13,7 @@ use crate::template::Renderer;
 use crate::theme::twentytwentyfive;
 
 /// Posts 1 and 11 are published, 2 is a draft, 3 published of a type with
-/// no pages; the visitor may read the post `reads`.
+/// no pages, 4 and 5 of a public type, 5 a draft; the visitor may read the post `reads`.
 struct Posts {
     reads: u64,
     /// The request's time has run out once the block renders.
@@ -34,6 +34,8 @@ impl Site for Posts {
             1 | 11 => ("post", "publish"),
             2 => ("post", "draft"),
             3 => ("ext_note", "publish"),
+            4 => ("ext_book", "publish"),
+            5 => ("ext_book", "draft"),
             _ => return None,
         };
         Some(Post {
@@ -55,6 +57,19 @@ impl Site for Posts {
 
     fn query(&self, _: &PostQuery) -> Vec<Post> {
         self.post(11).into_iter().collect()
+    }
+
+    fn post_types(&self) -> &[crate::types::PostType] {
+        static TYPES: std::sync::OnceLock<Vec<crate::types::PostType>> = std::sync::OnceLock::new();
+        TYPES.get_or_init(|| {
+            let kind = |name, args: &[u8]| {
+                crate::types::PostType::registered(name, &json_decode(args).unwrap())
+            };
+            vec![
+                kind("ext_note", br#"{"public":false}"#),
+                kind("ext_book", br#"{"public":true}"#),
+            ]
+        })
     }
 
     fn out_of_time(&self) -> bool {
@@ -100,7 +115,7 @@ const AGAIN: &str = r#"<!-- wp:ext/each {"do":"again"} /-->"#;
 fn pieces(asked: &str) -> Vec<BlockPiece> {
     match asked {
         "items" => vec![html("<ul>"), item(11), item(1), html("</ul>")],
-        "guarded" => vec![item(2), html("|"), item(3), html("|"), item(4)],
+        "guarded" => vec![item(2), html("|"), item(3), html("|"), item(404)],
         "again" => vec![html("("), BlockPiece::Blocks(AGAIN.into()), html(")")],
         "alone" => vec![BlockPiece::Inner(vec![
             (Key::Int(7), text("n")),
@@ -294,6 +309,8 @@ fn a_post_the_visitor_may_not_read_prints_nothing() {
         (2, 2, true),
         (0, 3, false),
         (3, 3, true),
+        (0, 4, true),
+        (0, 5, false),
         (9, 9, false),
     ] {
         let late = Arc::default();

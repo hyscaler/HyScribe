@@ -425,3 +425,46 @@ fn an_archive_holds_the_tags_of_its_kind() {
     assert_eq!(kinds(None, Some(Archive::Date)), Vec::<&str>::new());
     assert_eq!(kinds(None, None), Vec::<&str>::new());
 }
+
+/// A `tax_query` of groups is the query's own condition; under `OR` the
+/// archive's term is one more of its clauses, a taxonomy no one registered
+/// matches nothing, and past the terms a query takes it finds nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grouped_tax_query_stands_beside_the_archive_s() {
+    use hyscribe_model::{Group, TermTest};
+    let site = crate::tests::oracle_site().await;
+    let asked = async |vars: &str| {
+        let archive = TermFilter {
+            taxonomy: "category".into(),
+            terms: vec![1],
+            exclude: false,
+        };
+        let mut query = PostQuery {
+            terms: vec![archive],
+            ..PostQuery::default()
+        };
+        grouped(&site, &json(vars), &mut query).await.unwrap();
+        query
+    };
+    let or = |clauses: Vec<TermTest>, any| {
+        let clauses = clauses.into_iter().map(Clause::One).collect();
+        Some(Group { any, clauses })
+    };
+    let one = || TermTest::In(vec![1]);
+    let query = asked(r#"{"relation":"OR","0":{"taxonomy":"ext_none","terms":[1]}}"#).await;
+    assert_eq!(query.tax, or(vec![TermTest::In(Vec::new()), one()], true));
+    assert!(query.terms.is_empty() && query.include.is_none());
+    let formats = r#"[{"taxonomy":"post_format","operator":"EXISTS"}]"#;
+    let query = asked(formats).await;
+    let exists = TermTest::Exists("post_format".into(), true);
+    assert_eq!(query.tax, or(vec![exists], false));
+    assert_eq!(query.terms.len(), 1);
+    let empty = asked(r#"{"relation":"OR"}"#).await;
+    assert_eq!((empty.tax, empty.terms.len()), (None, 1));
+    let ids = |from: usize| {
+        let ids: Vec<String> = (from..from + 200).map(|id| id.to_string()).collect();
+        format!(r#"{{"taxonomy":"post_tag","terms":[{}]}}"#, ids.join(","))
+    };
+    let many = format!(r#"[{{"relation":"OR","0":{},"1":{}}}]"#, ids(1), ids(300));
+    assert_eq!(asked(&many).await.include, Some(Vec::new()));
+}

@@ -219,6 +219,13 @@ impl hyscribe_rest::Site for Rest<'_> {
             .collect()
     }
 
+    fn extension_block_styles(&self) -> (bool, Vec<(String, Value)>) {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Default::default, |running| {
+            running.theme.registered_block_styles()
+        })
+    }
+
     fn registered(&self) -> Vec<hyscribe_rest::Registered> {
         let Some(running) = &self.site.running else {
             return Vec::new();

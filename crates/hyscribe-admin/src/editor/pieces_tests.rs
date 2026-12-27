@@ -610,3 +610,66 @@ fn an_extension_s_types_are_refused_as_in_php() {
     );
     assert_eq!(forced, None);
 }
+
+/// A block style an extension registers follows the built in theme's in the
+/// editor's script, its label closing no tag.
+#[test]
+fn an_extension_s_block_styles_follow_the_theme_s() {
+    let script = |role: &'static str| {
+        let post = Post {
+            id: 1,
+            post_type: "post".into(),
+            status: "draft".into(),
+            ..Post::default()
+        };
+        let uri = uri_of(&post);
+        let browser = &CHROME;
+        let editing = form::Editing {
+            post: &post,
+            lock: "%time%:1",
+            browser,
+            uri: &uri,
+        };
+        let canonical = format!("{}{uri}", crate::tests::SITE);
+        let request = crate::tests::request(&canonical, &uri, browser);
+        let site = crate::tests::Role(role);
+        let page = page::editor_page(&site, &editing, &Value::Null, &request).unwrap();
+        let (_, script) = page
+            .split_once("id=\"wp-block-styles-js-after\">\n")
+            .unwrap();
+        script.split_once("} )();").unwrap().0.to_string()
+    };
+    let plain = script("default:administrator");
+    let own = "\twp.blocks.registerBlockStyle( 'core/code', \
+        {\"name\":\"own\",\"label\":\"\\u003C/Own\\u003E\"} );\n";
+    assert_eq!(script("bstyle:administrator"), format!("{plain}{own}"));
+}
+
+/// `isDefault` is printed when a style sets it, and a theme's own styles
+/// give way to those of an extension theme.
+#[test]
+fn a_block_style_says_whether_it_is_the_default() {
+    let script = |set: &str| {
+        let style = format!(r#"{{"name":"a","label":"A"{set}}}"#);
+        let style = hyscribe_phpser::json_decode(style.as_bytes()).unwrap();
+        let site = crate::tests::Role("default:administrator");
+        let added = vec![("core/code".to_string(), style)];
+        page::block_styles_script(site.active_theme(), (true, added))
+    };
+    for (set, shown) in [
+        ("", ""),
+        (r#","is_default":null"#, ""),
+        (r#","is_default":false"#, r#","isDefault":false"#),
+        (r#","is_default":true"#, r#","isDefault":true"#),
+    ] {
+        let made = script(set);
+        let lines = made.lines().map(str::trim);
+        let lines: Vec<&str> = lines
+            .filter(|line| line.contains("registerBlockStyle"))
+            .collect();
+        let shown = format!(
+            "wp.blocks.registerBlockStyle( 'core/code', {{\"name\":\"a\",\"label\":\"A\"{shown}}} );"
+        );
+        assert_eq!(lines, [shown.as_str()], "{set}");
+    }
+}

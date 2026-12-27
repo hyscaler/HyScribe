@@ -175,6 +175,47 @@ fn group_inner_containers_are_restored() {
     );
 }
 
+/// Layouts under a theme without a `theme.json` render as PHP's under
+/// Twenty Twenty-One (`reference/block-styles/golden.sh`): no root padding,
+/// the gap of a theme that sets none, and no instance of a block style.
+#[test]
+fn layouts_follow_the_classic_theme_s_own_global_styles() {
+    let golden = include_str!("../../../hyscribe-http/tests/golden/block-styles.tsv");
+    let site = crate::fixture::Fake {
+        options: Vec::new(),
+        posts: Vec::new(),
+        meta: Vec::new(),
+        sizes: Vec::new(),
+        content_width: 0,
+    };
+    let (theme, request) = (twentytwentyfive(), crate::site::Request::default());
+    let none = |_: &str| Value::Bool(false);
+    let classic = crate::theme::classic_global_styles((None, None), None, &none);
+    let decoded = |json: &str| json_decode(json.as_bytes()).unwrap().to_php_string();
+    let mut layouts = 0;
+    for line in golden
+        .lines()
+        .filter_map(|line| line.strip_prefix("layout\t"))
+    {
+        let (markup, php) = line.split_once('\t').unwrap();
+        let mut renderer = crate::template::Renderer::new(&theme, &site, &request);
+        renderer.without_theme_json = true;
+        renderer.classic_global = Some(&classic);
+        let rendered = renderer.render(&decoded(markup));
+        assert_eq!(
+            String::from_utf8_lossy(&rendered),
+            String::from_utf8_lossy(&decoded(php)),
+            "{markup}"
+        );
+        // The block theme's own global styles give another layout.
+        let mut renderer = crate::template::Renderer::new(&theme, &site, &request);
+        renderer.without_theme_json = true;
+        assert_ne!(renderer.render(&decoded(markup)), rendered, "{markup}");
+        layouts += 1;
+    }
+    assert_eq!(layouts, 5);
+}
+
 /// `wp_sanitize_block_gap_value()`: a float zero is `'0'` as an integer one
 /// is, any other number is rejected.
 #[test]

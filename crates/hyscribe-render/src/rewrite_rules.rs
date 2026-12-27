@@ -974,6 +974,9 @@ mod tests {
         for (regex, want) in expected {
             assert_eq!(query(&made, regex), Some(want), "{regex}");
         }
+        // `generate_rewrite_rules()` is told to add no paging, feed or embed.
+        let random = made.iter().filter(|(seen, _)| seen.starts_with("random/"));
+        assert_eq!(random.count(), 1 + expected.len());
         // They come before the rules of the root, which would take them.
         let at = |regex: &str| made.iter().position(|(seen, _)| seen == regex);
         assert!(at("random/?$") < at("(.?.+?)/embed/?$"));
@@ -1014,6 +1017,14 @@ mod tests {
         });
         assert!(query(&made, "random/topics/(.+?)/?$").is_some());
         assert!(query(&made, "random/labels/([^/]+)/?$").is_some());
+        // Nor to walk the folders, which an encoded base has after its `%`.
+        let made = rules(&Settings {
+            category_base: "%e3%82%ab",
+            ..settings(Some("random"))
+        });
+        let encoded = made.iter().filter(|(r, _)| r.starts_with("random/%e3"));
+        let encoded: Vec<&str> = encoded.map(|(regex, _)| regex.as_str()).collect();
+        assert_eq!(encoded, ["random/%e3%82%ab/(.+?)/?$"]);
         // Slashes alone are no base.
         let made = rules(&Settings {
             structure: "/%postname%/",

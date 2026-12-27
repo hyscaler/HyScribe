@@ -49,13 +49,14 @@ pub(super) fn panel(env: &dyn Env, shown: &Customized, posted: &Posted) -> Panel
     });
     let mut controls = 0;
     for (at, shelf) in (0..).zip(&shown.sidebars) {
+        let instance = at + 1;
         let section = format!("sidebar-widgets-{}", shelf.id);
         panel.sections.push(Placed {
             panel: "widgets".into(),
             item: Item {
                 priority: at,
-                instance: at + 1,
-                json: section_json(&section, shelf, at),
+                instance,
+                json: section_json(&section, shelf, (at, instance)),
                 id: section.clone(),
             },
         });
@@ -119,7 +120,7 @@ fn settings(env: &dyn Env, shown: &Customized, posted: &Posted) -> Vec<(String, 
     ids.into_iter().map(setting).collect()
 }
 
-fn section_json(id: &str, shelf: &Shelf, priority: i64) -> Value {
+fn section_json(id: &str, shelf: &Shelf, (priority, instance): (i64, i64)) -> Value {
     object(vec![
         ("id", s(id)),
         ("description", s(&shelf.description)),
@@ -131,7 +132,7 @@ fn section_json(id: &str, shelf: &Shelf, priority: i64) -> Value {
         ("content", s("")),
         // The preview tells which sidebars its page shows.
         ("active", Value::Bool(false)),
-        ("instanceNumber", int(priority + 1)),
+        ("instanceNumber", int(instance)),
         ("customizeAction", s("Customizing &#9656; Widgets")),
         ("sidebarId", s(&shelf.id)),
     ])

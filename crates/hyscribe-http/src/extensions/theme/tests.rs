@@ -6440,10 +6440,12 @@ fn image_sizes_are_kept_by_name_in_order() {
             ("thumbnail".into(), 1, 1)
         ]
     );
-    let huge = theme.answer(&size("huge", 4097, 1));
+    let unbound = theme.answer(&ThemeCall::ThumbnailSize(1568, 9999, crop.clone()));
+    assert_eq!(unbound, Ok(Value::Null));
+    let huge = theme.answer(&size("huge", 100_000, 1));
     assert_eq!(
         huge,
-        Err("an image size's width and height are at most 4096".into())
+        Err("an image size's width and height are at most 99999".into())
     );
 }
 
@@ -8282,6 +8284,126 @@ async fn editor_styles_are_the_theme_s_files_as_php_gives_them() {
     }
     assert_eq!(cases, 10);
     assert!(Theme::default().editor_styles("%site%").is_empty());
+}
+
+/// `reference/block-styles/golden.sh`.
+const BLOCK_STYLES: &str = include_str!("../../../tests/golden/block-styles.tsv");
+
+/// The answer to a GET of `uri` with `headers`.
+async fn asked(site: &Arc<Site>, uri: &str, headers: &[(&str, &str)]) -> String {
+    let mut request = axum::http::Request::builder()
+        .uri(uri)
+        .header(axum::http::header::HOST, "127.0.0.1:8081");
+    for &(name, value) in headers {
+        request = request.header(name, value);
+    }
+    let request = request.body(axum::body::Body::empty()).unwrap();
+    let answer = tower::ServiceExt::oneshot(crate::live(site.clone()), request);
+    crate::admin::tests::page_of(answer.await.unwrap()).await
+}
+
+/// The block styles a classic theme registers are in the REST API's block
+/// types and in the block editor's script, as PHP gives Twenty Twenty-One's
+/// and a few more, without the built in theme's.
+#[tokio::test(flavor = "multi_thread")]
+async fn block_styles_reach_the_editor_and_the_rest_api_as_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let calls = BLOCK_STYLES
+        .lines()
+        .filter_map(|line| line.strip_prefix("call\t"));
+    let note = format!("styles\n{}", calls.collect::<Vec<_>>().join("\n"));
+    let note = note.replace('\\', "\\\\").replace('\'', "\\'");
+    let active = format!(
+        "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', '{note}', 'auto')"
+    );
+    let db = content_db(&active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = Arc::new(crate::admin::tests::salted(site).with_sessions(sessions));
+    let cookie = crate::tests::private_views::logged_in(&site, "admin").await;
+    let nonce = crate::admin::tests::session_nonce(&site, &cookie, "wp_rest").await;
+    let headers = [("cookie", cookie.as_str()), ("x-wp-nonce", nonce.as_str())];
+    let mut blocks = 0;
+    for line in BLOCK_STYLES
+        .lines()
+        .filter_map(|line| line.strip_prefix("styles\t"))
+    {
+        let (block, php) = line.split_once('\t').unwrap();
+        let uri = format!("/?rest_route=/wp/v2/block-types/{block}&_fields=styles");
+        let answer = asked(&site, &uri, &headers).await;
+        assert_eq!(answer, format!("{{\"styles\":{php}}}"), "{block}");
+        blocks += 1;
+    }
+    assert_eq!(blocks, 4);
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, true).unwrap();
+    let site = Arc::new(Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
+    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    let ours = tokio::task::spawn_blocking(move || {
+        let login = crate::login::LoginReads::new(&site, tokio::runtime::Handle::current(), 0);
+        let admin = crate::admin::Admin::new(&login, &site, hyscribe_model::User::default());
+        let styles = hyscribe_admin::page::PageSite::extension_block_styles(&admin);
+        hyscribe_admin::editor::page::block_styles_script(&site.theme, styles)
+    });
+    let script = BLOCK_STYLES
+        .lines()
+        .find_map(|line| line.strip_prefix("script\t"));
+    let script = hyscribe_phpser::json_decode(script.unwrap().as_bytes()).unwrap();
+    let script = String::from_utf8(script.to_php_string()).unwrap();
+    let (script, _) = script.split_once("\n//# sourceURL").unwrap();
+    assert_eq!(ours.await.unwrap(), script);
+}
+
+/// A block style the registry of PHP refuses, one that carries CSS, a name
+/// that is no block type's and one past the bound are errors.
+#[test]
+fn block_styles_are_held_to_their_bounds() {
+    let theme = Theme::default();
+    let register = |block: &str, properties: &str| {
+        let properties = hyscribe_phpser::json_decode(properties.as_bytes()).unwrap();
+        theme.answer(&ThemeCall::BlockStyle(block.into(), properties))
+    };
+    let refused = |why: &str| Err(why.to_string());
+    let name = "a block style's name is a string without spaces";
+    for properties in ["{}", "{\"name\":3}", "{\"name\":\"a b\"}"] {
+        assert_eq!(register("core/a", properties), refused(name));
+    }
+    for block in ["a' b", "a\\b", "<b>"] {
+        let why = format!("{block} is not a block type's name");
+        assert_eq!(register(block, "{\"name\":\"a\"}"), Err(why));
+    }
+    for key in ["inline_style", "style_handle", "style_data"] {
+        let properties = format!("{{\"name\":\"a\",\"{key}\":\"x\"}}");
+        let why = format!("a block style's {key} is not served by this host yet");
+        assert_eq!(register("core/a", &properties), Err(why));
+    }
+    assert_eq!(theme.registered_block_styles(), (false, Vec::new()));
+    let numbered = |n: usize| format!("{{\"name\":\"s{n}\"}}");
+    for n in 0..256 {
+        assert_eq!(register("core/a_1-b", &numbered(n)), Ok(Value::Null));
+    }
+    assert_eq!(
+        register("core/b", &numbered(0)),
+        refused("a request registers at most 256 block styles")
+    );
+    // One of a name registered before takes no more room.
+    let again = "{\"name\":\"s255\",\"label\":\"Again\"}";
+    assert_eq!(register("core/a_1-b", again), Ok(Value::Null));
+    let (_, held) = theme.registered_block_styles();
+    assert_eq!(held.len(), 256);
+    let label = |at: usize| held[at].1.get_str("label").map(Value::to_php_string);
+    assert_eq!(label(0), Some(b"s0".to_vec()));
+    assert_eq!(label(255), Some(b"Again".to_vec()));
 }
 
 /// A page's style helpers answer as PHP does: a style of an extension is

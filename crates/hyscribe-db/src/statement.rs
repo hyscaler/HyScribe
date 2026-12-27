@@ -63,16 +63,57 @@ fn alone((unanswered, _): (Unanswered, u16)) -> Unanswered {
     unanswered
 }
 
+/// What an extension's query may still take: the time its statements run,
+/// and when its request is no longer waited for. The host's own work round
+/// them, as the wait for a connection, is not the query's.
+#[derive(Clone, Copy, Debug)]
+pub struct Allowance {
+    /// The run time left to its statements.
+    pub time: Duration,
+    /// The end of its request, where one is known.
+    pub until: Option<Instant>,
+}
+
+impl Allowance {
+    /// The limit the next statement runs under. No statement is run once
+    /// nothing is left, as a limit of 0 lifts it.
+    fn next(&self) -> Result<Duration, DbError> {
+        let waited = |until: Instant| until.saturating_duration_since(Instant::now());
+        let time = self
+            .until
+            .map_or(self.time, |until| self.time.min(waited(until)));
+        match time.is_zero() {
+            true => Err(DbError("the query ran past its time".into())),
+            false => Ok(time),
+        }
+    }
+
+    /// The rows `query` answers on `conn`, its run time taken off.
+    async fn select(
+        &mut self,
+        conn: &mut Connection,
+        pool: &sqlx::Pool<Backend>,
+        query: Query,
+    ) -> Result<Vec<Record>, DbError> {
+        let ran = selected(conn, pool, vec![query], self.next()?).await;
+        let (answers, took) = ran.map_err(failed)?;
+        self.time = self.time.saturating_sub(took);
+        Ok(answers.into_iter().flatten().collect())
+    }
+}
+
 /// The rows each of `selections`, HyScribe's own, answers on `conn`, all of
-/// them in `time`, through whose `pool` they are killed past it.
+/// them in `time`, through whose `pool` they are killed past it, and how long
+/// they ran.
 async fn selected(
     conn: &mut Connection,
     pool: &sqlx::Pool<Backend>,
     selections: Vec<Query>,
     time: Duration,
-) -> Result<Vec<Vec<Record>>, (Unanswered, u16)> {
+) -> Result<(Vec<Vec<Record>>, Duration), (Unanswered, u16)> {
     let id = connection_id(conn).await.map_err(unanswered)?;
     limit(conn, time.as_secs_f64()).await;
+    let started = Instant::now();
     let answer = {
         let read = std::pin::pin!(async {
             let mut answers = Vec::new();
@@ -84,8 +125,9 @@ async fn selected(
         });
         watched(read, time + GRACE, (pool, id)).await
     };
+    let took = started.elapsed();
     limit(conn, 0.0).await;
-    answer
+    answer.map(|answers| (answers, took))
 }
 
 /// Runs `statement` on `conn`, through which `pool` reaches the server to
@@ -500,7 +542,7 @@ impl Db {
             Ok(mut conn) => selected(&mut conn, &self.killer, selections, time).await,
             Err(err) => Err(unanswered(err)),
         };
-        ran.map_err(failed)
+        ran.map(|(answers, _)| answers).map_err(failed)
     }
 
     /// `sql` with its values, as [`Db::extension`] runs a checked one; the
@@ -515,17 +557,6 @@ impl Db {
             Err(err) => Err(unanswered(err)),
         };
         ran.map_err(alone)
-    }
-}
-
-/// What is left of an extension's query call at `deadline`, the limit its
-/// next statement runs under; none is left once it has passed, which no
-/// statement is run for, as a limit of 0 lifts it.
-fn left(deadline: Instant) -> Result<Duration, DbError> {
-    let time = deadline.saturating_duration_since(Instant::now());
-    match time.is_zero() {
-        true => Err(DbError("the query ran past its time".into())),
-        false => Ok(time),
     }
 }
 
@@ -546,22 +577,22 @@ fn count(row: Option<&Record>) -> Result<u64, DbError> {
 }
 
 impl Db {
-    /// [`Db::posts`] for an extension's query, which stops past `deadline`
+    /// [`Db::posts`] for an extension's query, which stops past `allowance`
     /// with an error: the server's time limit and a watchdog end it, and its
     /// connection goes back to the pool as any other.
     pub async fn posts_by(
         &self,
         query: &PostQuery,
-        deadline: Instant,
+        allowance: &mut Allowance,
     ) -> Result<Vec<Post>, DbError> {
         let at = self.generation(Table::Posts);
         let found = self
-            .posts_selected(posts_sql(query, None), deadline)
+            .posts_selected(posts_sql(query, None), allowance)
             .await?;
         let (posts, missing, rest) = sticky(query, found);
         let stickies = match missing {
             Some(missing) => {
-                self.posts_selected(posts_sql(&missing, None), deadline)
+                self.posts_selected(posts_sql(&missing, None), allowance)
                     .await
             }
             None => Ok(Vec::new()),
@@ -575,41 +606,50 @@ impl Db {
         })
     }
 
-    /// [`Db::count_posts`] for an extension's query, under `deadline` as
+    /// [`Db::count_posts`] for an extension's query, under `allowance` as
     /// [`Db::posts_by`] is.
     pub async fn count_posts_by(
         &self,
         query: &PostQuery,
-        deadline: Instant,
+        allowance: &mut Allowance,
     ) -> Result<u64, DbError> {
-        let answers = self
-            .timed(vec![count_sql(query, None)], left(deadline)?)
-            .await?;
-        let row = answers.into_iter().flatten().next();
-        count(row.as_ref())
+        let answers = self.allowed(count_sql(query, None), allowance).await?;
+        count(answers.first())
     }
 
-    async fn posts_selected(&self, sql: Sql, deadline: Instant) -> Result<Vec<Post>, DbError> {
-        let answers = self.timed(vec![sql], left(deadline)?).await?;
-        answers.iter().flatten().map(crate::post).collect()
+    async fn posts_selected(
+        &self,
+        sql: Sql,
+        allowance: &mut Allowance,
+    ) -> Result<Vec<Post>, DbError> {
+        let answers = self.allowed(sql, allowance).await?;
+        answers.iter().map(crate::post).collect()
+    }
+
+    /// The rows `sql` selects under `allowance`.
+    async fn allowed(&self, sql: Sql, allowance: &mut Allowance) -> Result<Vec<Record>, DbError> {
+        let conn = self.pool.acquire().await;
+        let mut conn = conn.map_err(|err| failed(unanswered(err)))?;
+        let query = sql.query(&self.prefix);
+        allowance.select(&mut conn, &self.killer, query).await
     }
 }
 
 impl Write<'_> {
     /// [`Write::query_posts`] for an extension's query, which stops past
-    /// `deadline` with an error, the action going on.
+    /// `allowance` with an error, the action going on.
     pub async fn query_posts_by(
         &mut self,
         query: &PostQuery,
-        deadline: Instant,
+        allowance: &mut Allowance,
     ) -> Result<Vec<Post>, DbError> {
         let found = self
-            .posts_selected(posts_sql(query, None), deadline)
+            .posts_selected(posts_sql(query, None), allowance)
             .await?;
         let (posts, missing, rest) = sticky(query, found);
         let stickies = match missing {
             Some(missing) => {
-                self.posts_selected(posts_sql(&missing, None), deadline)
+                self.posts_selected(posts_sql(&missing, None), allowance)
                     .await
             }
             None => Ok(Vec::new()),
@@ -617,41 +657,42 @@ impl Write<'_> {
         stickies.map(|stickies| posts.into_iter().chain(stickies).chain(rest).collect())
     }
 
-    /// [`Write::count_query_posts`] under `deadline` as
+    /// [`Write::count_query_posts`] under `allowance` as
     /// [`Write::query_posts_by`] is.
     pub async fn count_query_posts_by(
         &mut self,
         query: &PostQuery,
-        deadline: Instant,
+        allowance: &mut Allowance,
     ) -> Result<u64, DbError> {
         let answers = self
-            .timed_selection(count_sql(query, None), deadline)
+            .timed_selection(count_sql(query, None), allowance)
             .await?;
         count(answers.first())
     }
 
-    async fn posts_selected(&mut self, sql: Sql, deadline: Instant) -> Result<Vec<Post>, DbError> {
-        let rows = self.timed_selection(sql, deadline).await?;
+    async fn posts_selected(
+        &mut self,
+        sql: Sql,
+        allowance: &mut Allowance,
+    ) -> Result<Vec<Post>, DbError> {
+        let rows = self.timed_selection(sql, allowance).await?;
         rows.iter().map(crate::post).collect()
     }
 
-    /// The rows `sql` selects in the time left to `deadline`. A statement
-    /// cut there is the caller's error and fails nothing else of the action.
+    /// The rows `sql` selects under `allowance`. A statement cut there is the
+    /// caller's error and fails nothing else of the action.
     pub(crate) async fn timed_selection(
         &mut self,
         sql: Sql,
-        deadline: Instant,
+        allowance: &mut Allowance,
     ) -> Result<Vec<Record>, DbError> {
         if let Some(err) = &self.failed {
             return Err(err.clone());
         }
         self.spend()?;
-        let time = left(deadline)?;
         let query = sql.query(&self.writer.prefix);
         let pool = &self.writer.pool;
-        let answers = selected(self.tx.conn(), pool, vec![query], time).await;
-        let answers = answers.map_err(failed)?;
-        Ok(answers.into_iter().flatten().collect())
+        allowance.select(self.tx.conn(), pool, query).await
     }
 }
 

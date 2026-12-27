@@ -85,6 +85,12 @@ pub trait Site {
     fn theme_fallback(&self) -> bool {
         false
     }
+    /// The block styles an extension's `register_block_style()` added, each
+    /// its block and its properties, and whether they stand for the built in
+    /// theme's.
+    fn extension_block_styles(&self) -> (bool, Vec<(String, Value)>) {
+        (false, Vec::new())
+    }
     /// `rest_url( $path )`, `path` starting with `/`.
     fn rest_url(&self, path: &str) -> String;
     /// `wp_verify_nonce( $nonce, $action )` for the logged in cookie's

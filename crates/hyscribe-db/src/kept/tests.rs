@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hyscribe_model::PostQuery;
 use sqlx::{Executor, Row};
@@ -199,8 +199,11 @@ async fn the_metadata_of_a_query_is_read_together() {
         limit: 10,
         ..PostQuery::default()
     };
-    let later = Instant::now() + Duration::from_secs(30);
-    let posts = db.posts_by(&query, later).await.unwrap();
+    let mut allowance = crate::Allowance {
+        time: Duration::from_secs(30),
+        until: None,
+    };
+    let posts = db.posts_by(&query, &mut allowance).await.unwrap();
     let ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
     assert_eq!(counted(&db, db.post(1)).await.1, 0);
     let absent = counted(&db, db.post(999)).await;

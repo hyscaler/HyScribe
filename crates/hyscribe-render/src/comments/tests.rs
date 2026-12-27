@@ -591,6 +591,33 @@ fn an_empty_cpage_names_no_page() {
     }
 }
 
+/// The legacy block's template runs with its own post as the global one,
+/// also on another post's page: `get_comments_pagenum_link()` links the
+/// pages of the post whose comments it lists.
+#[test]
+fn the_legacy_block_s_page_links_are_its_own_post_s() {
+    let comment = |id| Comment {
+        id,
+        post_id: 1,
+        date_gmt: format!("2026-10-27 09:0{id}:00"),
+        ..Comment::default()
+    };
+    let options = b"page_comments=1&comments_per_page=1&default_comments_page=oldest";
+    let site = linked_site(options, vec![comment(1), comment(2)]);
+    let theme = twentytwentyfive();
+    let request = Request {
+        singular: true,
+        post: Some(2),
+        ..Request::default()
+    };
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    renderer.context.post_id = Some(1);
+    let block = &crate::blocks::parse_blocks(b"<!-- wp:comments {\"legacy\":true} /-->")[0];
+    let html = String::from_utf8(renderer.block(block)).unwrap();
+    let next = "<div class=\"alignright\"><a href=\"http://127.0.0.1:8081/?p=1&#038;cpage=2#comments\" >Newer Comments &raquo;</a></div>";
+    assert_eq!(html.matches(next).count(), 2, "{html}");
+}
+
 /// Only a singular request with no `cpage` of its own gets the one the
 /// legacy template sets.
 #[test]

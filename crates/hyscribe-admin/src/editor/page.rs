@@ -5,7 +5,7 @@
 
 use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
-use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, json_encode};
+use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string};
 use hyscribe_render::head::json_hex_tag;
 use hyscribe_render::link::item_route;
 use hyscribe_render::post::admin_title;
@@ -146,10 +146,15 @@ pub fn preloaded(
 }
 
 /// `enqueue_editor_block_styles_assets()`'s script: the block styles the
-/// theme registers, its own and its style partials'.
-fn block_styles_script(theme: &Theme) -> String {
-    let lines: String = ["block_styles", "partial_styles"]
+/// theme registers, its own and its style partials', unless an extension is
+/// the theme (`replaced`), then `added`, those of the extensions.
+pub fn block_styles_script(
+    theme: &Theme,
+    (replaced, added): (bool, Vec<(String, Value)>),
+) -> String {
+    let own = ["block_styles", "partial_styles"]
         .into_iter()
+        .filter(|_| !replaced)
         .flat_map(|name| theme.registered(name))
         .map(|(_, entry)| {
             let block = entry
@@ -157,12 +162,24 @@ fn block_styles_script(theme: &Theme) -> String {
                 .map(Value::to_php_string)
                 .unwrap_or_default();
             let style = entry.get(&Key::Int(1)).cloned().unwrap_or_default();
+            (block, style)
+        });
+    let added = added
+        .into_iter()
+        .map(|(block, style)| (block.into_bytes(), style));
+    let lines: String = own
+        .chain(added)
+        .map(|(block, style)| {
             let field = |name: &str| style.get_str(name).cloned().unwrap_or_default();
-            let style = Value::Array(vec![
+            let mut shown = vec![
                 (Key::String(b"name".to_vec()), field("name")),
                 (Key::String(b"label".to_vec()), field("label")),
-            ]);
-            let json = json_encode(&style).unwrap_or_default();
+            ];
+            let default = style
+                .get_str("is_default")
+                .filter(|set| **set != Value::Null);
+            shown.extend(default.map(|set| (Key::String(b"isDefault".to_vec()), set.clone())));
+            let json = json_hex_tag(&Value::Array(shown));
             format!(
                 "\twp.blocks.registerBlockStyle( '{}', {} );\n",
                 String::from_utf8_lossy(&block),
@@ -208,7 +225,7 @@ pub(crate) fn editor_assets(site: &dyn PostsSite, assets: &mut Assets, preloads:
         String::from_utf8_lossy(&json_hex_tag(preloads))
     );
     assets.add_inline_script("wp-api-fetch", "after", &preload);
-    let script = block_styles_script(site.active_theme());
+    let script = block_styles_script(site.active_theme(), site.extension_block_styles());
     assets.add_inline_script("wp-block-styles", "after", &script);
 }
 

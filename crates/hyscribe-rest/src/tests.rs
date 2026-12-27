@@ -54,6 +54,8 @@ pub(crate) struct Oracle {
     registered: Vec<Registered>,
     /// The post meta keys they registered.
     metas: Vec<crate::RegisteredMeta>,
+    /// Their block styles, and whether those replace the theme's.
+    block_styles: (bool, Vec<(String, Value)>),
     /// How many times the registrations were read.
     registered_reads: std::sync::atomic::AtomicUsize,
 }
@@ -77,6 +79,7 @@ impl Oracle {
             plugins: None,
             registered: Vec::new(),
             metas: Vec::new(),
+            block_styles: Default::default(),
             registered_reads: Default::default(),
         }
     }
@@ -173,6 +176,9 @@ impl Site for Oracle {
     }
     fn registered_meta(&self) -> Vec<crate::RegisteredMeta> {
         self.metas.clone()
+    }
+    fn extension_block_styles(&self) -> (bool, Vec<(String, Value)>) {
+        self.block_styles.clone()
     }
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         if self.fixture.pretty && name == "permalink_structure" {

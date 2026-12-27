@@ -167,6 +167,10 @@ pub trait PageSite: BarSite + Urls {
     fn canvas_assets(&self, _assets: &mut Assets) -> Vec<String> {
         Vec::new()
     }
+    /// `wp_get_custom_css()`: the active theme's Additional CSS.
+    fn additional_css(&self) -> Vec<u8> {
+        Vec::new()
+    }
     /// The stylesheets an extension theme's `add_editor_style()` named that
     /// the block editor loads, each the CSS and the address it is served at.
     fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
@@ -205,9 +209,10 @@ pub(crate) fn meta_box_reordering(site: &dyn PageSite) -> bool {
 }
 
 /// Whether the site's active theme is one of the embedded block themes, and
-/// not one it does not have, which is classic.
+/// not a package or one it does not have, which are classic.
 pub fn has_block_theme(site: &dyn PageSite) -> bool {
-    site.stylesheet() == site.active_theme().slug()
+    let theme = site.active_theme();
+    theme.is_block_theme() && site.stylesheet() == theme.slug()
 }
 
 /// A help tab: ID, title and content.
@@ -532,12 +537,17 @@ pub(crate) fn live_preview(site: &dyn PageSite, request: &Request, focus: &str) 
 }
 
 pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen, back: String) -> Option<PageMenu> {
+    let theme = site.active_theme();
     // A missing child of an embedded theme has its parent's `theme.json`.
-    let parent = site.template() == site.active_theme().slug();
+    let theme_json = if theme.is_block_theme() {
+        site.template() == theme.slug()
+    } else {
+        theme.has_theme_json()
+    };
     let look = if has_block_theme(site) {
         Look::Block
     } else {
-        Look::Classic(parent)
+        Look::Classic(theme_json)
     };
     let html = admin_menu(site, screen, look, &back)?;
     Some(PageMenu { look, back, html })
@@ -559,8 +569,12 @@ pub(crate) fn page_with_menu(
     let mut assets = Assets::new();
     assets.filter_tags();
     // Only a theme without a `theme.json` gets the classic layout styles.
-    if matches!(look, Look::Classic(false)) {
-        assets.style_needs("wp-edit-blocks", "wp-editor-classic-layout-styles");
+    match look {
+        // One the site does not have is no theme to read them of.
+        Look::Classic(false) if site.active_theme().is_block_theme() => {
+            assets.style_needs("wp-edit-blocks", "wp-editor-classic-layout-styles");
+        }
+        _ => crate::editor::assets::editor_dependencies(&mut assets, site.active_theme()),
     }
     enqueue(
         &mut assets,
@@ -761,6 +775,9 @@ fn enqueue(
         do_action("enqueue_block_editor_assets", &[]);
         // `wp_common_block_scripts_and_styles()` on `admin_enqueue_scripts`.
         site.enqueue_block_types();
+        if !site.active_theme().has_theme_json() {
+            assets.enqueue_style("classic-theme-styles");
+        }
         site.block_assets_phase(true);
         do_action("enqueue_block_assets", &[]);
         site.block_assets_phase(false);

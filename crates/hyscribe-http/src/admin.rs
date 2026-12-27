@@ -901,6 +901,9 @@ impl PageSite for Admin<'_> {
     fn entity_modules(&self) -> Vec<String> {
         crate::rest::entity_modules(self.reads, self.user.id)
     }
+    fn additional_css(&self) -> Vec<u8> {
+        hyscribe_render::head::wp_get_custom_css(&self.reads.reads, &self.site.option("stylesheet"))
+    }
     fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
         let url = self.reads.site_url();
         let running = self.site.running.as_ref();
@@ -1015,14 +1018,14 @@ impl PageSite for Admin<'_> {
         self.site.option("stylesheet")
     }
     fn active_theme(&self) -> &hyscribe_render::theme::Theme {
-        &self.site.theme
+        crate::active_theme(self.site, &self.reads.reads)
     }
     fn installed_themes(&self) -> Vec<hyscribe_admin::appearance::InstalledTheme> {
         self.site.installed_themes()
     }
     fn font_faces(&self, with_theme: bool) -> Vec<u8> {
         let url = self.reads.site_url();
-        self.site.theme.admin_font_faces(&url, with_theme)
+        self.active_theme().admin_font_faces(&url, with_theme)
     }
 }
 
@@ -1254,7 +1257,7 @@ impl PostsSite for Admin<'_> {
             .wait(self.site.db.pending_comments(post.id))
     }
     fn excerpt(&self, post: &Post) -> Vec<u8> {
-        hyscribe_render::the_excerpt(&self.site.theme, &self.reads.reads, post)
+        hyscribe_render::the_excerpt(self.active_theme(), &self.reads.reads, post)
     }
     fn terms(&self, taxonomy: &str) -> Vec<Term> {
         RenderSite::taxonomy_terms(&self.reads.reads, taxonomy)
@@ -1280,7 +1283,7 @@ impl PostsSite for Admin<'_> {
         self.reads.reads.wait(self.site.db.users_with(&key, &names))
     }
     fn post_formats(&self) -> &[&'static str] {
-        self.site.theme.post_formats()
+        self.active_theme().post_formats()
     }
     fn list_posts(&self, query: &PostQuery) -> (Vec<Post>, u64) {
         self.selected(query, None)
@@ -1312,9 +1315,10 @@ impl PostsSite for Admin<'_> {
         self.full_post(id)
     }
     fn page_templates(&self, post_type: &str) -> Vec<(String, String)> {
-        let listed = self.site.theme.page_templates(post_type);
+        let theme = self.active_theme();
+        let listed = theme.page_templates(post_type);
         hyscribe_render::site_templates::extension_page_templates(
-            &self.site.theme,
+            theme,
             &self.reads.reads,
             listed,
             post_type,
@@ -2561,6 +2565,10 @@ fn site_editor_with(
     preloads: &Preloads,
 ) -> Option<Answer> {
     use hyscribe_admin::site_editor::{context_post, preload_paths, site_editor_page};
+    // PHP serves a classic theme the editor's patterns and styles, not ported.
+    if !hyscribe_admin::page::PageSite::active_theme(admin).is_block_theme() {
+        return None;
+    }
     let styles = admin.styles?;
     let post = context_post(admin, query)?;
     let stylesheet = admin.site.option("stylesheet");

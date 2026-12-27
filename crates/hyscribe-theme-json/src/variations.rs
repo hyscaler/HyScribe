@@ -63,6 +63,7 @@ impl GlobalStyles {
             data: &data,
             blocks: &registry,
             global: self.settings(),
+            unlaid: self.unlaid,
         };
         let styles = Types {
             variables: false,

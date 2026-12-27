@@ -25,6 +25,9 @@
 # same plugin registers, over reference/rest/own-terms.sql, which it adds and
 # deletes, with their capabilities given to holders of edit_others_posts, as
 # post-editor-own.tsv; a refusal is one row, `refused`, its status and page.
+# With the argument `packages` it records the editor with each classic theme of
+# reference/package-themes active, which that folder's golden.sh puts in the
+# container first and runs it for, as post-editor-packages.tsv.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
@@ -39,7 +42,7 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
 TMP=$(mktemp -d)
 cleanup() {
   rm -rf "$TMP"
-  [ -z "$OWN" ] || sed -n '/^-- cleanup$/,$p' "$CONTENT" | sql
+  [ "$OWN" != own ] || sed -n '/^-- cleanup$/,$p' "$CONTENT" | sql
   "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-boxes.php" "$MU/hyscribe-own.php" "$MU/hyscribe-test"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
@@ -69,6 +72,16 @@ record() {
     ext_box_ext_box_normal_core ext_box_ext_box_page_side > "$TMP/nonces"
   php "$ROOT/reference/post-edit/editor-parts.php" "$TMP/page" "$TMP/nonces" "$case" ${RAW:+"$RAW"} >> "$OUT"
 }
+if [ "$OWN" = packages ]; then
+  for variant in pkplain pkjson pkchild pktt1; do
+    record "new-post-administrator-$variant" post-new.php administrator "$DESKTOP" "$variant"
+    record "edit-post-administrator-$variant" 'post.php?post=1&action=edit' administrator "$DESKTOP" "$variant"
+    record "edit-post-author-$variant" 'post.php?post=1&action=edit' author "$DESKTOP" "$variant"
+    record "edit-page-editor-$variant" 'post.php?post=2&action=edit' editor "$DESKTOP" "$variant"
+  done
+  wc -l "$OUT"
+  exit 0
+fi
 if [ -n "$OWN" ]; then
   "$DOCKER" exec "$NAME" mkdir -p "$MU/hyscribe-test"
   "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-test/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"

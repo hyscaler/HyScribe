@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# What the block editor asks for with a classic theme active, one HyScribe
+# serves from a theme package: recorded by reference/package-themes/golden.sh,
+# as theme.list is for the embedded themes, over package-<stylesheet>.sql.
+GET	/?rest_route=/wp/v2/themes&context=edit&status=active
+GET	/?rest_route=/wp/v2/themes&status=active&_fields=stylesheet,_links
+GET	/?rest_route=/wp/v2/themes&_fields=stylesheet,template,name,status,is_block_theme,theme_supports.formats
+GET	/?rest_route=/wp/v2/themes&status=inactive
+GET	/?rest_route=/wp/v2/themes/%theme%
+GET	/?rest_route=/wp/v2/themes/%theme%&context=embed&_fields=stylesheet,name.raw,tags,theme_supports.formats,theme_supports.html5
+GET	/?rest_route=/wp/v2/themes/twentytwentyfive
+GET	/?rest_route=/wp/v2/themes/hs-plain
+GET	/?rest_route=/wp/v2/themes/hs-json-child&_fields=stylesheet,template,description,author,screenshot,_links
+GET	/?rest_route=/wp/v2/themes/nope
+GET	/?rest_route=/wp/v2/global-styles/themes/%theme%&context=view	hash
+GET	/?rest_route=/wp/v2/global-styles/themes/%theme%&_fields=settings.color.palette,styles,_links
+GET	/?rest_route=/wp/v2/global-styles/themes/%theme%/variations&context=view
+GET	/?rest_route=/wp/v2/global-styles/901&context=edit
+GET	/?rest_route=/wp/v2/global-styles/901&context=view
+OPTIONS	/?rest_route=/wp/v2/global-styles/901
+GET	/?rest_route=/wp/v2/block-types&context=edit&_fields=name,styles	hash
+GET	/?rest_route=/wp/v2/block-types/core/button&context=edit&_fields=name,styles
+GET	/?rest_route=/wp/v2/block-types/core/template-part&_fields=name,variations
+GET	/?rest_route=/wp/v2/block-types/core/navigation-link&_fields=name,variations
+GET	/?rest_route=/wp/v2/block-types/core/search&context=edit&_fields=name,supports,attributes
+GET	/?rest_route=/wp/v2/block-patterns/categories
+GET	/?rest_route=/wp/v2/block-patterns/patterns&_fields=name,title,categories,source
+GET	/?rest_route=/wp/v2/block-patterns/patterns	hash
+GET	/?rest_route=/wp/v2/templates&context=edit&per_page=-1
+GET	/?rest_route=/wp/v2/templates/%theme%//index&context=edit
+GET	/?rest_route=/wp/v2/templates/lookup&slug=single-post-hello-world
+GET	/?rest_route=/wp/v2/templates/lookup&slug=front-page
+GET	/?rest_route=/wp/v2/template-parts&context=edit&per_page=-1
+OPTIONS	/?rest_route=/wp/v2/templates
+GET	/?rest_route=/wp/v2/types&context=view
+GET	/?rest_route=/wp/v2/types/post&context=edit
+GET	/?rest_route=/wp/v2/types/wp_template&context=edit
+GET	/?rest_route=/wp/v2/taxonomies&context=edit&_fields=name,slug
+GET	/?rest_route=/wp/v2/view-config&kind=postType&name=post&_fields=form
+GET	/?rest_route=/wp/v2/view-config&kind=postType&name=page
+GET	/?rest_route=/wp/v2/entity-actions&kind=postType&name=post
+GET	/?rest_route=/wp/v2/entity-actions&kind=postType&name=page
+GET	/?rest_route=/wp/v2/entity-fields&kind=postType&name=post
+GET	/?rest_route=/wp/v2/entity-fields&kind=postType&name=page
+GET	/?rest_route=/wp/v2/posts/1&context=edit
+GET	/?rest_route=/wp/v2/pages/2&context=edit
+GET	/?rest_route=/wp/v2/posts/1/autosaves&context=edit
+OPTIONS	/?rest_route=/wp/v2/posts/1
+GET	/?rest_route=/wp/v2/settings
+GET	/?rest_route=/wp/v2/navigation&context=edit&per_page=-1
+GET	/?rest_route=/wp/v2/menu-locations&context=edit
+GET	/?rest_route=/wp/v2/block-renderer/core/archives&context=edit&attributes[showPostCounts]=true

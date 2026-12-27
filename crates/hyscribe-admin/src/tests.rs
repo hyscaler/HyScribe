@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 mod notices;
+mod packages;
 
 use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities};
 use hyscribe_phpser::{Key, Value};
@@ -331,6 +332,9 @@ impl Role {
             "tt4" | "e5tt4" => "twentytwentyfour",
             "tt3" | "e5tt3" => "twentytwentythree",
             "ip7" => "ipsum",
+            "e5pkplain" => "hs-plain",
+            "e5pkjson" => "hs-json",
+            "e5pkchild" => "hs-json-child",
             _ => "twentytwentyfive",
         }
     }
@@ -523,6 +527,10 @@ impl Role {
             ("o36escape", "active_plugins") => b"a:1:{i:0;s:12:\"a b/<i>&.php\";}",
             ("o36dup", "active_plugins") => b"a:2:{i:0;s:7:\"x/x.php\";i:1;s:7:\"x/x.php\";}",
             ("tt4" | "tt3" | "ip7" | "e5tt4" | "e5tt3", "stylesheet" | "template") => {
+                self.theme_slug().as_bytes()
+            }
+            ("e5pkchild", "template") => b"hs-json",
+            ("e5pkplain" | "e5pkjson" | "e5pkchild", "stylesheet" | "template") => {
                 self.theme_slug().as_bytes()
             }
             ("kid5", "stylesheet") => self.theme_slug().as_bytes(),
@@ -1373,6 +1381,7 @@ impl PageSite for Role {
     /// The theme of the variant `estyle` names a stylesheet.
     fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
         match self.variant() {
+            "e5pkplain" => vec![packages::editor_style()],
             "estyle" => vec![(b".x{}".to_vec(), "http://wp.test/e.css".into())],
             _ => Vec::new(),
         }
@@ -1420,7 +1429,10 @@ impl PageSite for Role {
             ("post_type_supports", true),
             ("page", admin),
             ("wp_block", true),
-            ("wp_template_part", admin),
+            (
+                "wp_template_part",
+                admin && self.active_theme().is_block_theme(),
+            ),
         ];
         let fields = [
             "post_type_supports",
@@ -1667,6 +1679,9 @@ impl PageSite for Role {
             OnceLock::new(),
         ];
         let slug = self.theme_slug();
+        if slug.starts_with("hs-") {
+            return packages::theme(slug);
+        }
         let at = [
             "twentytwentyfive",
             "twentytwentyfour",

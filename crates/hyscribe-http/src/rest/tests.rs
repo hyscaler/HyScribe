@@ -16,6 +16,7 @@ use super::*;
 
 mod golden;
 mod media_edit;
+pub(crate) mod packages;
 mod save_hooks;
 mod uploads;
 pub(crate) mod url_details;
@@ -768,7 +769,7 @@ async fn the_editor_s_preloads_are_answered() {
             ("GET", "/wp/v2/posts/999".to_string()),
             ("GET", "/wp/v2/types".to_string()),
         ];
-        let unported = [("GET", "/wp/v2/themes/twentytwentyfour".to_string())];
+        let unported = [("GET", "/wp/v2/plugins".to_string())];
         assert_eq!(
             preloads(&rest.reads, (1, "127.0.0.1:8081"), &unported),
             None

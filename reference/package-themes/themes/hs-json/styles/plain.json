@@ -1,0 +1,14 @@
+{
+	"version": 3,
+	"settings": {
+		"color": {
+			"palette": [
+				{
+					"name": "Ash",
+					"slug": "ash",
+					"color": "#777777"
+				}
+			]
+		}
+	}
+}

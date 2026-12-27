@@ -893,7 +893,7 @@ impl UploadHooks for Moves {
 }
 
 /// An image with XMP PHP would read in a way not ported.
-fn with_xmp() -> Bytes {
+pub(super) fn with_xmp() -> Bytes {
     let mut bytes = corpus("small.jpg").to_vec();
     bytes.extend(b"<x:xmpmeta><Iptc4xmpCore:AltTextAccessibility/></x:xmpmeta>");
     bytes.into()
@@ -2098,6 +2098,7 @@ fn a_size_leaves_the_metadata_only_by_its_file_name() {
     // What is not the shape of metadata stays as it is.
     let mut other = Value::Int(3);
     leave_out(&mut other, "a.jpg");
+    without_copy(&mut other, &meta);
     assert_eq!(other, Value::Int(3));
 }
 

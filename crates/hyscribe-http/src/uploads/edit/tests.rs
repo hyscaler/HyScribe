@@ -481,6 +481,20 @@ async fn the_edit_s_actions_write_its_rows_and_stop_whole() {
         let meta = unserialize_text(&rows[2].1);
         assert!(meta.contains("s:5:\"sizes\";a:0:{}"), "{meta}");
     }
+    // An edited image without even its first metadata stops the edit.
+    {
+        let (_dir, uploads) = kept("photo.jpg");
+        let mut prepared = uploads.edited(&site, &edit(), (&time, WHO)).unwrap();
+        prepared.handled.bytes = crate::uploads::tests::with_xmp();
+        let mut conn = Connection::connect_with(&options).await.unwrap();
+        let mut outer = conn.begin().await.unwrap();
+        let actions = Actions::On(&writer, &mut outer, None);
+        let done = uploads
+            .complete_edit(&site, actions, &ctx, (&prepared, &edit()))
+            .await;
+        let none = Refused::Failed("no metadata was made".into());
+        assert_eq!(done, Err(none));
+    }
     // A site whose sizes cannot be written stops with that reason.
     let (dir, uploads) = kept("photo.jpg");
     let prepared = uploads.edited(&site, &edit(), (&time, WHO)).unwrap();

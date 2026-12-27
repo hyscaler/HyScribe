@@ -1114,7 +1114,7 @@ async fn an_upload_whose_sizes_cannot_be_written_is_kept() {
     let time = upload_time(&site, None, now());
     let dir = tempfile::tempdir().unwrap();
     let uploads = Uploads::new(dir.path().into(), 64 << 20, ImageLimits::default());
-    let prepared = uploads
+    let mut prepared = uploads
         .media_handle_upload(&site, sent("photo.jpg", "photo.jpg"), 0, (&time, WHO))
         .unwrap();
     let folder = dir
@@ -1134,6 +1134,14 @@ async fn an_upload_whose_sizes_cannot_be_written_is_kept() {
         meta.contains(r#""sizes":[]"#) && meta.contains("photo.jpg"),
         "{meta}"
     );
+    // An image without even its first metadata is no upload to answer.
+    prepared.handled.bytes = crate::uploads::tests::with_xmp();
+    let actions = Actions::On(&writer, &mut outer, None);
+    let refused = uploads
+        .complete(&site, actions, &context(), &prepared)
+        .await
+        .unwrap_err();
+    assert_eq!(refused, Refused::Failed("no metadata was made".into()));
 }
 
 /// The newest attachment's `_wp_attached_file` and its metadata as JSON.

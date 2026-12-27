@@ -33,6 +33,7 @@ images = true
 filesystem = ["uploads/ext"]
 guest_nonces = ["ext_guest"]
 salt_hmac = true
+render_blocks = true
 
 serve_folders = ["ext_downloads", "ext_uploads"]
 
@@ -47,7 +48,7 @@ actions = [
   "admin_head-toplevel_page_hyscribe-test-top", "admin_print_footer_scripts-toplevel_page_hyscribe-test-top",
   "admin_footer-toplevel_page_hyscribe-test-top", "admin_head-plugins.php", "admin_footer-plugins.php",
   "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
-  "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account", "wp_ajax_ext_duplicate", "wp_ajax_nopriv_ext_duplicate", "wp_ajax_ext_may", "wp_ajax_nopriv_ext_may",
+  "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account", "wp_ajax_ext_duplicate", "wp_ajax_nopriv_ext_duplicate", "wp_ajax_ext_staff", "wp_ajax_nopriv_ext_staff", "wp_ajax_ext_may", "wp_ajax_nopriv_ext_may",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
   "comment_form_logged_in_after", "comment_post", "wp_insert_comment", "ext_tally_count", "ext_tally_set", "publish_post", "publish_page",
@@ -74,6 +75,7 @@ filters = [
   "document_title", "wp_robots",
   "ext_posts", "ext_users", "ext_accounts", "ext_superglobals", "ext_uploads", "ext_reads", "ext_db", "ext_sql", "ext_fields",
   "render_block", "render_block_core/site-title", "the_password_form",
+  "render_block_data", "render_block_hyscribe-test/each", "render_block_core/null",
   "render_block_context", "block_type_metadata", "block_type_metadata_settings", "hooked_block_types", "hooked_block_hyscribe-test/hooked",
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
   "nav_menu_item_id", "nav_menu_item_title", "nav_menu_link_attributes",
@@ -163,6 +165,7 @@ editable = true
 hosts = ["api.test", "redirect.test"]
 redirect_hosts = ["pay.example.com", "*.auth.example.org"]
 dynamic = true
+redirect_dynamic = true
 
 [request]
 client = true
@@ -172,8 +175,10 @@ script_cookies = ["ext_c_*"]
 
 [headers]
 read = ["Nonce", "Cart-Token"]
+range = true
 send = [
-  "Cache-Control", "Cart-Token", "Nonce", "Vary", "X-Ext-Count", "X-Ext-Given", "X-Ext-Page", "X-Ext-Sent", "X-Ext-Visit",
+  "Cache-Control", "Cart-Token", "Nonce", "Referrer-Policy", "Vary", "X-Ext-Count", "X-Ext-Given",
+  "X-Ext-Page", "X-Ext-Range", "X-Ext-Sent", "X-Ext-Visit",
   "X-Robots-Tag",
 ]
 
@@ -201,6 +206,8 @@ meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
 write = ["user_nicename", "user_url", "first_name", "last_name", "nickname", "description"]
 login_write = true
 create = ["ext_customer", "ext_shop", "subscriber"]
+customers = ["ext_customer"]
+delete_customers = ["ext_customer"]
 own = ["first_name", "last_name", "display_name", "user_email", "user_pass"]
 sign_in = true
 sessions = true

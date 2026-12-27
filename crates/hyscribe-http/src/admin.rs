@@ -1629,6 +1629,9 @@ impl HealthSite for Admin<'_> {
         let limits = self.site.limiter.limits();
         [limits.address, limits.account, limits.window]
     }
+    fn registration_limit(&self) -> Option<u32> {
+        self.site.limiter.limits().registrations
+    }
     fn table_prefix(&self) -> String {
         self.site.db.prefix().into()
     }

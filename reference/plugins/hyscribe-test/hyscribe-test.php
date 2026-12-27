@@ -2387,7 +2387,7 @@ add_filter(
 			$classes[] = 'ext-kept-' . hyscribe_test_keep( get_option( 'ext_hooks' ) );
 			return $classes;
 		}
-		if ( in_array( get_option( 'ext_hooks' ), array( 'headers', 'nocache', 'public', 'vary' ), true ) ) {
+		if ( in_array( get_option( 'ext_hooks' ), array( 'headers', 'nocache', 'public', 'vary', 'referrer', 'range' ), true ) ) {
 			return $classes;
 		}
 		if ( 'usermeta' === get_option( 'ext_hooks' ) ) {
@@ -6837,6 +6837,14 @@ add_action(
 			case 'vary':
 				header( 'Vary: Cookie' );
 				break;
+			case 'referrer':
+				header( 'Referrer-Policy: no-referrer' );
+				break;
+			case 'range':
+				if ( isset( $_SERVER['HTTP_RANGE'] ) ) {
+					header( 'X-Ext-Range: ' . wp_unslash( $_SERVER['HTTP_RANGE'] ) );
+				}
+				break;
 		}
 	}
 );
@@ -6953,6 +6961,97 @@ $hyscribe_test_duplicate_ajax = function () {
 };
 add_action( 'wp_ajax_ext_duplicate', $hyscribe_test_duplicate_ajax );
 add_action( 'wp_ajax_nopriv_ext_duplicate', $hyscribe_test_duplicate_ajax );
+
+// The Ajax action ext_staff: what a shop's staff does of a review, with the
+// checks the host makes for the extension.
+$hyscribe_test_staff_ajax = function () {
+	$id = absint( $_POST['id'] ?? 0 );
+	switch ( $_POST['op'] ?? '' ) {
+		case 'who':
+			$answer = is_user_logged_in() ? wp_get_current_user()->user_login : 'nobody';
+			break;
+		case 'nonce':
+			$answer = wp_create_nonce( 'ext_staff' );
+			break;
+		case 'update':
+			$answer = hyscribe_test_update_customer( $id );
+			break;
+		case 'delete':
+			$answer = hyscribe_test_delete_customer( $id );
+			break;
+		default:
+			$answer = hyscribe_test_mark( $id, $_POST['op'] ?? '' );
+	}
+	wp_send_json( array( 'answer' => $answer ) );
+};
+add_action( 'wp_ajax_ext_staff', $hyscribe_test_staff_ajax );
+add_action( 'wp_ajax_nopriv_ext_staff', $hyscribe_test_staff_ajax );
+
+// Whether the person who sent the form may change the account of $id with
+// $cap: null for no such user, else whether their one role is a customer's,
+// which gives nothing but read.
+function hyscribe_test_staff_may( $id, $cap ) {
+	if ( ! is_user_logged_in() || ! wp_verify_nonce( $_POST['nonce'] ?? '', 'ext_staff' ) || get_current_user_id() === $id || ! current_user_can( $cap, $id ) ) {
+		return false;
+	}
+	$user = get_userdata( $id );
+	if ( ! $user ) {
+		return null;
+	}
+	return array( 'ext_customer' => true ) === $user->caps && array( 'read' => true ) === array_filter( get_role( 'ext_customer' )->capabilities );
+}
+
+function hyscribe_test_update_customer( $id ) {
+	$may = hyscribe_test_staff_may( $id, 'edit_user' );
+	if ( false === $may ) {
+		return 'denied';
+	}
+	$data = array( 'ID' => $id );
+	foreach ( array( 'user_email', 'user_pass' ) as $field ) {
+		if ( isset( $_POST[ $field ] ) ) {
+			$data[ $field ] = $_POST[ $field ];
+		}
+	}
+	$done = wp_update_user( $data );
+	return is_wp_error( $done ) ? $done->get_error_code() : 'done';
+}
+
+function hyscribe_test_delete_customer( $id ) {
+	require_once ABSPATH . 'wp-admin/includes/user.php';
+	$may = hyscribe_test_staff_may( $id, 'delete_user' );
+	$heir = isset( $_POST['heir'] ) ? absint( $_POST['heir'] ) : null;
+	if ( false === $may || ( $may && null !== $heir && ( $heir === $id || ! get_userdata( $heir ) ) ) ) {
+		return 'denied';
+	}
+	return wp_delete_user( $id, $heir ) ? 'done' : 'none';
+}
+
+function hyscribe_test_mark( $id, $op ) {
+	if ( ! is_user_logged_in() ) {
+		return 'denied';
+	}
+	$comment = get_comment( $id );
+	if ( ! $comment ) {
+		return 'none';
+	}
+	if ( ! in_array( $comment->comment_type, array( 'review', 'ext_review' ), true ) || ! current_user_can( 'edit_comment', $id ) ) {
+		return 'denied';
+	}
+	switch ( $op ) {
+		case 'spam':
+			$done = wp_spam_comment( $id );
+			break;
+		case 'unspam':
+			$done = wp_unspam_comment( $id );
+			break;
+		case 'trash':
+			$done = wp_trash_comment( $id );
+			break;
+		default:
+			$done = wp_untrash_comment( $id );
+	}
+	return $done ? 'done' : 'none';
+}
 
 // The Ajax action ext_may: what the person may do with a post and with the
 // comment of the same ID, a post read only where they may edit it, as the
@@ -7305,6 +7404,56 @@ add_action(
 				$query->set( 'orderby', 'title' );
 				$query->set( 'order', 'ASC' );
 				break;
+			case 'any':
+				$query->set(
+					'tax_query',
+					array(
+						'relation' => 'OR',
+						array(
+							'taxonomy' => 'post_tag',
+							'terms'    => array( 860 ),
+						),
+						array(
+							'relation' => 'AND',
+							array(
+								'taxonomy' => 'category',
+								'field'    => 'name',
+								'terms'    => 'Uncategorized',
+							),
+							array(
+								'taxonomy' => 'post_tag',
+								'operator' => 'NOT EXISTS',
+							),
+						),
+					)
+				);
+				$query->set(
+					'meta_query',
+					array(
+						'relation' => 'OR',
+						array(
+							'key'   => '_ext',
+							'value' => 'x',
+						),
+						array(
+							'key'     => '_ext',
+							'compare' => 'NOT EXISTS',
+						),
+					)
+				);
+				break;
+			case 'any-tag':
+				$query->set(
+					'tax_query',
+					array(
+						'relation' => 'OR',
+						array(
+							'taxonomy' => 'post_tag',
+							'terms'    => array( 860 ),
+						),
+					)
+				);
+				break;
 			case 'terms':
 				$terms = array(
 					array(
@@ -7528,6 +7677,111 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 		10,
 		5
 	);
+}
+
+// While `ext_hooks` is `compose`: a block that renders its inner blocks once
+// for each post it lists, as WooCommerce's product template does, then the
+// blocks of a text of its own, with what the block supports and the style
+// helpers answer it; the card, and the filters of a block's data and output.
+if ( 'compose' === get_option( 'ext_hooks' ) ) {
+	$hyscribe_test_shown = function ( $value ) {
+		return esc_html( null === $value ? 'null' : ( is_bool( $value ) ? var_export( $value, true ) : (string) $value ) );
+	};
+	$hyscribe_test_each  = function ( $attributes, $content, $block ) use ( $hyscribe_test_shown ) {
+		global $post;
+		$outer = $post;
+		$out   = '<!--each--><div ' . get_block_wrapper_attributes(
+			array(
+				'class'  => 'ext-each',
+				'style'  => 'margin:1px;',
+				'data-n' => (string) count( $attributes['ids'] ),
+			)
+		) . '>' . $content;
+		foreach ( $attributes['ids'] as $id ) {
+			$html = '';
+			// What the host checks for an extension.
+			if ( is_post_publicly_viewable( $id ) || current_user_can( 'read_post', $id ) ) {
+				$post = get_post( $id );
+				setup_postdata( $post );
+				$parsed              = $block->parsed_block;
+				$parsed['blockName'] = 'core/null';
+				$html                = ( new WP_Block(
+					$parsed,
+					array(
+						'postType' => get_post_type( $id ),
+						'postId'   => $id,
+					)
+				) )->render( array( 'dynamic' => false ) );
+			}
+			$out .= '<section>' . $html . '</section>';
+		}
+		$post = $outer;
+		setup_postdata( $post );
+		$out .= do_blocks( $attributes['text'] );
+		if ( $attributes['tools'] ) {
+			$fluid = array( 'typography' => array( 'fluid' => true ) );
+			$tools = array(
+				get_block_wrapper_attributes(),
+				safecss_filter_attr( 'color:red;position:fixed;width:expression(1);margin:2px' ),
+				wp_get_typography_font_size_value( array( 'size' => '2rem', 'fluid' => array( 'min' => '1rem', 'max' => '3rem' ) ) ),
+				wp_get_typography_font_size_value( array( 'size' => '20px' ) ),
+				wp_get_typography_font_size_value( array( 'name' => 'none' ) ),
+				wp_get_typography_font_size_value( array( 'size' => '20px' ), $fluid ),
+				wp_get_typography_font_size_value( array( 'size' => '20px', 'fluid' => false ), $fluid ),
+				post_password_required( 7714 ),
+				post_password_required( 1 ),
+			);
+			$out  .= '<pre>' . implode( "\n", array_map( $hyscribe_test_shown, $tools ) ) . '</pre>';
+		}
+		return $out . '</div><!--/each-->';
+	};
+	$hyscribe_test_cards = function ( $attributes, $content, $block ) {
+		$fields = array( $attributes['label'] );
+		foreach ( array( 'postId', 'postType', 'hyscribe-test/scope' ) as $name ) {
+			$fields[] = $block->context[ $name ] ?? 'null';
+		}
+		$fields[] = var_export( get_the_ID(), true );
+		return '<!--each--><i>' . implode( ';', $fields ) . '</i>' . $content . '<!--/each-->';
+	};
+	$hyscribe_test_register_each = function () use ( $hyscribe_test_each, $hyscribe_test_cards ) {
+		register_block_type(
+			__DIR__ . '/blocks/each',
+			array(
+				'render_callback'   => $hyscribe_test_each,
+				'skip_inner_blocks' => true,
+			)
+		);
+		register_block_type( __DIR__ . '/blocks/ctx', array( 'render_callback' => $hyscribe_test_cards ) );
+	};
+	if ( did_action( 'init' ) ) {
+		$hyscribe_test_register_each();
+	} else {
+		add_action( 'init', $hyscribe_test_register_each );
+	}
+	add_filter(
+		'render_block_data',
+		function ( $parsed, $source, $parent ) {
+			$attrs = $parsed['attrs'] ?? array();
+			if ( 'data' === ( $attrs['label'] ?? '' ) ) {
+				$parsed['attrs']['label'] = $source['attrs']['label'] . ' in ' . ( $parent ? $parent->name : 'none' );
+			} elseif ( 'swap' === ( $attrs['className'] ?? '' ) ) {
+				$parsed = parse_blocks( '<!-- wp:heading --><h2>Swapped</h2><!-- /wp:heading -->' )[0];
+			}
+			return $parsed;
+		},
+		10,
+		3
+	);
+	foreach ( array( 'hyscribe-test/each', 'core/null' ) as $name ) {
+		add_filter(
+			'render_block_' . $name,
+			function ( $html, $parsed ) {
+				return $html . '<!--rb:' . $parsed['blockName'] . '-->';
+			},
+			10,
+			2
+		);
+	}
 }
 
 // The recurrences the manifest's `[hooks] schedules` adds (SDK 0.9).

@@ -2483,6 +2483,9 @@ impl Theme {
             {
                 self.read(name, args, readable)
             }
+            ContextCall::Get(name, args) if name == "wp_get_typography_font_size_value" => {
+                self.font_size(args).map_err(String::from)
+            }
             ContextCall::Get(name, args) if helpers::NAMES.contains(&name.as_str()) => {
                 let site = self.site().ok_or(NO_SITE)?;
                 helpers::answer(&site, name, args).map_err(String::from)
@@ -2494,6 +2497,28 @@ impl Theme {
             ContextCall::Get(name, args) => self.site_value(name, args, readable),
             ContextCall::Conditional(..) | ContextCall::Hash(..) => Err(UNSERVED.into()),
         }
+    }
+
+    /// `wp_get_typography_font_size_value( $preset, $settings )` with the
+    /// active theme's global settings; a `$settings` of true or false turns
+    /// fluid typography on or off.
+    fn font_size(&self, args: &[Value]) -> Result<Value, &'static str> {
+        let (preset, settings) = match args {
+            [preset @ Value::Array(_)] => (preset, Value::Array(Vec::new())),
+            [preset @ Value::Array(_), settings @ Value::Array(_)] => (preset, settings.clone()),
+            [preset @ Value::Array(_), fluid @ Value::Bool(_)] => {
+                let entry = |name: &[u8], value| (Key::String(name.to_vec()), value);
+                let fluid = Value::Array(vec![entry(b"fluid", fluid.clone())]);
+                (preset, Value::Array(vec![entry(b"typography", fluid)]))
+            }
+            _ => return Err(UNSERVED),
+        };
+        let page = lock(&self.0).page.clone();
+        let own = page.and_then(|page| page.head.as_ref().map(|(global, _)| global.clone()));
+        let site = self.site().ok_or(NO_SITE)?;
+        let global = own.as_deref().unwrap_or(site.theme.global_styles());
+        let size = global.font_size_value_with(preset, &settings);
+        Ok(size.unwrap_or(Value::Null))
     }
 
     /// One of [`POST_TAGS`] for an extension: of the global post, or of the

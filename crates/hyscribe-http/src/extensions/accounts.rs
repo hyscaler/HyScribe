@@ -59,6 +59,8 @@ impl Visit {
     }
 }
 
+mod customers;
+
 impl Viewer {
     /// `wp_set_current_user( $user )` for the rest of the request.
     fn becomes(&self, user: u64, can: Can) {

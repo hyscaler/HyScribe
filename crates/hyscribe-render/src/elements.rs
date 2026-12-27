@@ -63,7 +63,15 @@ impl Renderer<'_> {
     /// filter: the block with the class added to `className`, when an
     /// element it serializes has a color.
     pub(crate) fn elements(&mut self, block: &Block) -> Option<Block> {
-        let block_type = block.name.as_deref().and_then(block_type)?;
+        let name = block.name.as_deref()?;
+        let own;
+        let block_type = match block_type(name) {
+            Some(known) => known,
+            None => {
+                own = self.ext_type(name)?;
+                &own.block
+            }
+        };
         let elements = block
             .attrs
             .as_deref()

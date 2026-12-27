@@ -1045,6 +1045,32 @@ impl Site for TestSite {
         Ok(Ok(7))
     }
 
+    fn vouched(&self) -> bool {
+        self.option("ext_vouched").is_some()
+    }
+
+    fn update_customer(
+        &self,
+        id: u64,
+        fields: &[(String, String)],
+        roles: &BTreeSet<String>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        self.failing()?;
+        self.note(format!("customer {id} {fields:?} {roles:?}"));
+        Ok(Ok(id))
+    }
+
+    fn delete_customer(
+        &self,
+        id: u64,
+        reassign: Option<u64>,
+        roles: &BTreeSet<String>,
+    ) -> Result<bool, NotDone> {
+        self.failing()?;
+        self.note(format!("delete {id} {reassign:?} {roles:?}"));
+        Ok(id == 8)
+    }
+
     fn sign_on(&self, login: &str, password: &str, remember: bool) -> Result<SignedOn, NotDone> {
         self.failing()?;
         self.note(format!("sign on {login} {remember}"));
@@ -1198,6 +1224,15 @@ impl Site for TestSite {
         kinds: &BTreeSet<String>,
     ) -> Result<bool, Unkept> {
         self.set_comment_status(id, &format!("delete {force} {kinds:?}"))
+    }
+
+    fn mark_comment(
+        &self,
+        id: u64,
+        mark: Mark,
+        (kinds, deletes): (&BTreeSet<String>, &BTreeSet<String>),
+    ) -> Result<bool, Unkept> {
+        self.set_comment_status(id, &format!("{mark:?} {kinds:?} {deletes:?}"))
     }
 
     /// Keeps the call in the log; a term `fail` fails, a term `taken`
@@ -2133,35 +2168,48 @@ fn registers_in_init_only() -> Result<(), Fault> {
         [
             Block {
                 path: "blocks/card".into(),
-                render: Some(callback("Render"))
+                render: Some(callback("Render")),
+                skips_inner: false
             },
             Block {
                 path: "blocks/static".into(),
-                render: None
+                render: None,
+                skips_inner: false
             },
             Block {
                 path: "blocks/ctx".into(),
-                render: Some(callback("CardRender"))
+                render: Some(callback("CardRender")),
+                skips_inner: false
             },
             Block {
                 path: "blocks/hooked".into(),
-                render: Some(callback("CardRender"))
+                render: Some(callback("CardRender")),
+                skips_inner: false
             },
             Block {
                 path: "blocks/single".into(),
-                render: Some(callback("CardRender"))
+                render: Some(callback("CardRender")),
+                skips_inner: false
+            },
+            Block {
+                path: "blocks/each".into(),
+                render: Some(callback("Each")),
+                skips_inner: true
             },
             Block {
                 path: "blocks/live".into(),
-                render: Some(callback("Live"))
+                render: Some(callback("Live")),
+                skips_inner: false
             },
             Block {
                 path: "blocks/assets".into(),
-                render: None
+                render: None,
+                skips_inner: false
             },
             Block {
                 path: "blocks/data".into(),
-                render: None
+                render: None,
+                skips_inner: false
             },
         ]
     );
@@ -2797,7 +2845,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         None
     );
     assert_eq!(
-        request.block(0, 6, [Value::Null, Value::Null, Value::Null]),
+        request.block(0, 7, [Value::Null, Value::Null, Value::Null]),
         None
     );
     assert_eq!(
@@ -4424,6 +4472,18 @@ fn accounts_are_made_and_signed_in_as_granted() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A nonce one extension checked says nothing for another, nor for the user
+/// the request goes on as.
+#[test]
+fn a_nonce_vouches_for_its_user_to_its_checker() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext2"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    request.0.vouch(1, 9);
+    assert!(request.0.vouched(1, 9));
+    assert!(!request.0.vouched(0, 9) && !request.0.vouched(1, 8));
+    Ok(())
+}
+
 /// Another extension's request never starts a session for the account one
 /// created: whose it is goes by the extension.
 #[test]
@@ -4433,6 +4493,78 @@ fn an_account_is_its_creator_s_alone() -> Result<(), Fault> {
     request.0.created(1, 9);
     assert!(request.0.created_by(1, 9));
     assert!(!request.0.created_by(0, 9) && !request.0.created_by(1, 8));
+    Ok(())
+}
+
+/// A customer's account changes only in a request the signed in person sent
+/// themselves: after a nonce that passed on a page, or in a REST route once
+/// the REST API let them in; never in an action, and never for a visitor.
+#[test]
+fn a_customer_is_changed_by_who_sent_the_request() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let asked = |site: &Arc<TestSite>, how: &str| {
+        let request = loaded.request(site);
+        let said = request.filter("ext_accounts", text(how), &[]);
+        let personal = request.sending().personal;
+        let said = String::from_utf8_lossy(&said.to_php_string()).into_owned();
+        (said, personal)
+    };
+    let on = |serving: Option<&str>| {
+        let site = TestSite::new();
+        if let Some(serving) = serving {
+            site.set_option("ext_serving", serving);
+        }
+        let nonce = Value::String(b"nonce-ext_staff".to_vec());
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            request: Value::Array(vec![(Key::String(b"nonce".to_vec()), nonce)]),
+            ..Superglobals::default()
+        });
+        site
+    };
+    let field = "Err(SdkError::Invalid(\"role is not a field of a customer it changes\"))";
+    let unsent = "Err(SdkError::Denied(\"another person's account changes for a signed in person, after their nonce passed\"))";
+    let refused = format!("{unsent} {field} {unsent} {unsent}");
+    let done = format!("Ok(Ok(8)) {field} Ok(true) Ok(false)");
+    let wrote = r#"customer 8 [("user_email", "a@b.test"), ("user_pass", "new")] {"ext_customer"}"#;
+    let wrote = [
+        wrote,
+        r#"delete 8 None {"ext_customer"}"#,
+        r#"delete 9 Some(7) {"ext_customer"}"#,
+    ];
+    for (serving, how, answer) in [
+        (None, "staff ext_staff", &refused),
+        (Some("page"), "staff", &refused),
+        (Some("page"), "staff other", &refused),
+        (Some("page"), "staff ext_staff", &done),
+        (Some("admin"), "staff ext_staff", &done),
+        (Some("rest"), "staff ext_staff", &refused),
+    ] {
+        let site = on(serving);
+        let (said, personal) = asked(&site, how);
+        assert_eq!(&said, answer, "{serving:?} {how}");
+        assert!(personal, "{serving:?} {how}");
+        let expected = if answer == &done { &wrote[..] } else { &[] };
+        assert_eq!(site.logged(), expected, "{serving:?} {how}");
+    }
+    let site = on(Some("rest"));
+    site.set_option("ext_vouched", "1");
+    assert_eq!(asked(&site, "staff").0, done);
+    site.failing.store(true, Ordering::Relaxed);
+    let failed = format!("Err(SdkError::Failed({FAIL:?}))");
+    let failed = format!("{failed} {field} {failed} {failed}");
+    assert_eq!(asked(&site, "staff").0, failed);
+    // A nonce the request did not send is the extension's own.
+    let site = on(Some("page"));
+    *held(&site.superglobals) = Arc::default();
+    assert_eq!(asked(&site, "staff ext_staff").0, refused);
+    let site = on(Some("page"));
+    site.user.store(0, Ordering::Relaxed);
+    assert_eq!(asked(&site, "staff ext_staff").0, refused);
+    let site = on(Some("page"));
+    site.unanswered.store(true, Ordering::Relaxed);
+    let (said, _) = asked(&site, "staff ext_staff");
+    assert!(said.contains("no answer is sent from here"), "{said}");
+    assert!(site.logged().is_empty());
     Ok(())
 }
 
@@ -4450,6 +4582,8 @@ fn account_calls_need_their_grants_and_an_answer() -> Result<(), Fault> {
         grants: Grants {
             user_creates: Default::default(),
             own_writes: Default::default(),
+            customers: Default::default(),
+            delete_customers: Default::default(),
             sign_in: false,
             sessions: false,
             log_out: false,
@@ -4466,6 +4600,15 @@ fn account_calls_need_their_grants_and_an_answer() -> Result<(), Fault> {
     for key in ["sign_in", "sessions", "log_out"] {
         assert!(said.contains(&format!("[users] {key} is not in the manifest")));
     }
+    site.set_option("ext_serving", "page");
+    let said = Request::new(&host, &extensions, site.clone());
+    let said = said.filter("ext_accounts", text("staff ext_staff"), &[]);
+    let why = "changing another person's account is not under [users] customers in the manifest";
+    let why = format!("Err(SdkError::Denied({why:?}))");
+    let deleting =
+        "deleting another person's account is not under [users] delete_customers in the manifest";
+    let deleting = format!("Err(SdkError::Denied({deleting:?}))");
+    assert_eq!(said, text(&format!("{why} {why} {deleting} {deleting}")));
     assert!(site.logged().is_empty());
     let loaded = load(&["ext"], Limits::default())?;
     site.unanswered.store(true, Ordering::Relaxed);
@@ -4948,6 +5091,9 @@ fn requests_go_to_granted_hosts_only() -> Result<(), Fault> {
         "None".into(),
         r#"Some("hooks.example")"#.into(),
         "None".into(),
+        "true".into(),
+        "false".into(),
+        "false".into(),
     ];
     assert_eq!(round(&request, "ext_http"), expected.join(" "));
     let logged = site.logged();
@@ -4989,6 +5135,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         ],
         files: Value::Array(vec![(key("f"), file)]),
         headers: None,
+        range: None,
     });
     let bytes = |text: &str| format!("Ok(Some({:?}))", text.as_bytes());
     let expected = [
@@ -5073,6 +5220,76 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     assert_eq!(classes, Value::Array(shown.to_vec()));
     assert_eq!(request.reports(), []);
     Ok(())
+}
+
+/// `Range` is read in any request under its own grant, and marks the answer
+/// as one visitor's; a referrer policy laxer than the host's is refused.
+#[test]
+fn a_download_reads_its_range() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let sent = |site: &Arc<TestSite>, hooks: &str| {
+        site.set_option("ext_hooks", hooks);
+        let request = loaded.request(site);
+        request.action("send_headers", &[]);
+        request.sending()
+    };
+    let named = |name: &str, value: &str| vec![Header::Named(name.into(), value.into())];
+    let site = TestSite::new();
+    let unasked = sent(&site, "range");
+    assert!(unasked.headers.is_empty() && unasked.personal);
+    let range = b"bytes=5-9".to_vec();
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        range: Some(range.clone()),
+        ..Superglobals::default()
+    });
+    assert_eq!(
+        sent(&site, "range").headers,
+        named("X-Ext-Range", "bytes=5-9")
+    );
+    let policy = named("Referrer-Policy", "no-referrer");
+    assert_eq!(sent(&site, "referrer").headers, policy);
+    assert_eq!(sent(&site, "lax").headers, named("X-Ext-Sent", "refused"));
+    // Without its grant it is a header like another.
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.10",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: Grants {
+            range: false,
+            ..grants()
+        },
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+    site.set_option("ext_hooks", "range");
+    let request = Request::new(&host, &extensions, site);
+    request.action("send_headers", &[]);
+    assert_eq!(request.sending(), Sending::default());
+    Ok(())
+}
+
+/// No policy an extension sends tells another site more than the host's.
+#[test]
+fn referrer_policies_are_strict() {
+    for policy in ["no-referrer", "Same-Origin", "strict-origin"] {
+        assert!(strict_referrer(policy), "{policy}");
+    }
+    assert!(strict_referrer("strict-origin-when-cross-origin"));
+    for policy in [
+        "",
+        "origin",
+        "unsafe-url",
+        "origin-when-cross-origin",
+        "no-referrer-when-downgrade",
+        "no-referrer, unsafe-url",
+        " no-referrer",
+    ] {
+        assert!(!strict_referrer(policy), "{policy}");
+    }
 }
 
 /// Cookies and headers go out within the manifest's names and the bounds,
@@ -5456,8 +5673,6 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         r#"Ok("get_the_author_meta(display_name,1)")"#,
         r#"Ok("get_the_author_meta(user_nicename,1)")"#,
         r#"Ok("get_the_author_meta(user_url,1)")"#,
-        r#"Ok("get_the_author_meta(user_registered,1)")"#,
-        r#"Ok("get_the_author_meta(registered,1)")"#,
         r#"Ok("the_author_meta(url,1)")"#,
     ];
     let lists = [
@@ -5469,6 +5684,8 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     ];
     let beyond = [
         r#"Ok("get_the_author_meta(user_login,1)")"#,
+        r#"Ok("get_the_author_meta(user_registered,1)")"#,
+        r#"Ok("get_the_author_meta(registered,1)")"#,
         r#"Ok("get_the_author_meta(user_pass,1)")"#,
     ];
     let unlisted = |key: &str| {
@@ -5525,7 +5742,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let expected = joined(vec![
         owned(&lists),
         owned(&profile),
-        vec![no_logins.clone(); 2],
+        vec![no_logins.clone(); 4],
         vec![unlisted("")],
         owned(&profile_meta),
         vec![
@@ -6038,6 +6255,105 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     assert!(request.block_hooks().is_empty());
     let late = Request::new(&host, &extensions, TestSite::new());
     assert!(late.block_assets("hyscribe-test/card").is_none());
+    Ok(())
+}
+
+/// What a render callback composes is kept for the renderer, once, within
+/// its bounds; a callback that fails, a call outside one and an extension
+/// without the grant compose nothing.
+#[test]
+fn a_render_callback_composes_its_block() -> Result<(), Fault> {
+    use hyscribe_model::hooks::{BlockPiece, Dispatch};
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let each = folder.path().join("blocks/each");
+    std::fs::create_dir_all(&each).unwrap();
+    let named = r#"{"name":"hyscribe-test/each"}"#;
+    std::fs::write(each.join("block.json"), named).unwrap();
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let host = Host::new()?;
+    let prepared = |grants, folder: &std::path::Path| {
+        host.prepare(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "hyscribe-test",
+            wasm: guest::component(),
+            grants,
+            // Room for the pieces of 8 MiB.
+            limits: crate::limits::CEILING,
+            folder,
+        })
+    };
+    let test_site = TestSite::new();
+    test_site.set_option("ext_hooks", "compose");
+    let site: Arc<dyn Site> = test_site;
+    let extension = Arc::new(prepared(grants(), folder.path())?.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![extension.clone()]));
+    let request = Request::new(&host, &extensions, site.clone());
+    assert!(
+        request
+            .block_type("hyscribe-test/each")
+            .unwrap()
+            .skips_inner
+    );
+    let probe = |request: &Request, name: &str| {
+        let attributes = json(&format!(r#"{{"probe":"{name}"}}"#));
+        let args = [attributes, Value::Null, Value::Null];
+        let Some(said) = request.render_block("hyscribe-test/each", args) else {
+            return format!("{:?}", request.reports());
+        };
+        String::from_utf8(said.to_php_string()).unwrap()
+    };
+    let refused = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let many = refused("a block is composed of at most 1024 pieces");
+    let said = probe(&request, "pieces");
+    // The first of two pieces past the bound is kept.
+    assert_eq!(said, format!("[Ok(()), {many}, {many}]"));
+    assert_eq!(request.block_pieces().len(), 1024);
+    assert!(request.block_pieces().is_empty());
+    let heavy = refused("the pieces of a block hold at most 8 MiB");
+    let said = probe(&request, "bytes");
+    assert_eq!(said, format!("[Ok(()), {heavy}, Ok(()), {heavy}, Ok(())]"));
+    assert_eq!(request.block_pieces().len(), 4);
+    assert_eq!(probe(&request, "json"), "[Ok(())]");
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let context = vec![(key("postId"), Value::Int(7)), (key("n"), json("[1]"))];
+    assert_eq!(
+        request.block_pieces(),
+        [
+            BlockPiece::Inner(context),
+            BlockPiece::Blocks(b"t".to_vec()),
+            BlockPiece::Html(b"h".to_vec()),
+        ]
+    );
+    let said = probe(&request, "bad");
+    assert!(said.starts_with("[Err("), "{said}");
+    assert!(request.block_pieces().is_empty());
+    // The pieces of a callback that ends in an error are dropped.
+    let said = probe(&request, "fails");
+    assert!(said.contains("failed after it composed"), "{said}");
+    assert!(request.block_pieces().is_empty());
+    let outside = json(r#"{"attrs":{"label":"outside"}}"#);
+    let said = request.filter("render_block_data", outside, &[]);
+    let why = refused("only the render callback of a block of its own composes it");
+    assert_eq!(said, text(&why));
+    // The block of the second extension composes as the first's does.
+    let bare = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let first = Arc::new(prepared(grants(), bare.path())?.start(Some(&site))?);
+    let both = Arc::new(Extensions::new(vec![first, extension]));
+    let request = Request::new(&host, &both, site.clone());
+    assert_eq!(probe(&request, "json"), "[Ok(())]");
+    assert_eq!(request.block_pieces().len(), 3);
+    let without = Grants {
+        render_blocks: false,
+        ..grants()
+    };
+    let extension = Arc::new(prepared(without, folder.path())?.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![extension]));
+    let request = Request::new(&host, &extensions, site);
+    let said = probe(&request, "json");
+    assert!(said.contains("Denied"), "{said}");
+    assert!(said.contains("[capabilities] render_blocks"), "{said}");
+    assert!(request.block_pieces().is_empty());
     Ok(())
 }
 

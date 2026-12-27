@@ -885,10 +885,10 @@ pub(super) async fn found(
     Ok(found)
 }
 
-/// A user as a list for who may list users tells of them: the profile, when
-/// they registered and the names of their roles, the sign in name and the
-/// address where granted; never the password hash, a key, a session or a
-/// capability.
+/// A user as a list for who may list users tells of them: the profile and
+/// the names of their roles, and where granted the sign in name with when
+/// they registered, and the address; never the password hash, a key, a
+/// session or a capability.
 fn account(user: &ListedUser, defined: &[(Key, Value)], (login, email): (bool, bool)) -> Value {
     let text = |text: &[u8]| Value::String(text.to_vec());
     let mut fields = vec![
@@ -896,12 +896,11 @@ fn account(user: &ListedUser, defined: &[(Key, Value)], (login, email): (bool, b
         ("display_name", text(&user.display_name)),
         ("user_nicename", text(&user.nicename)),
         ("user_url", text(&user.url)),
-        ("user_registered", text(user.registered.as_bytes())),
-        (
-            "roles",
-            role_names(Some(user.capabilities.clone()), defined),
-        ),
     ];
+    let registered = || ("user_registered", text(user.registered.as_bytes()));
+    fields.extend(login.then(registered));
+    let roles = role_names(Some(user.capabilities.clone()), defined);
+    fields.push(("roles", roles));
     if login {
         fields.push(("user_login", text(&user.login)));
     }

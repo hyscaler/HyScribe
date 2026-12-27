@@ -381,16 +381,16 @@ pub fn states(installed: &Installed) -> (BTreeMap<String, State>, Option<String>
 }
 
 /// The hosts the site's owner named for `installed`, which asks to have
-/// them named (`[http] dynamic`), each with its decision: the items
-/// `http.hosts:<host>` that its manifest does not list.
+/// them named (`[http] dynamic` and `redirect_dynamic`), each with its
+/// decision: the items [`items::owner_host`] knows that its manifest does
+/// not list.
 pub fn named_hosts(installed: &Installed) -> BTreeMap<String, Decided> {
     let manifest = &installed.manifest;
     let Ok(Some(decisions)) = read(&installed.folder) else {
         return BTreeMap::new();
     };
     let hosts = decisions.items.into_iter();
-    let hosts =
-        hosts.filter(|(item, _)| manifest.grants.dynamic_hosts && items::host_item(item).is_some());
+    let hosts = hosts.filter(|(item, _)| items::owner_host(manifest, item).is_some());
     let own = items::of(manifest);
     hosts.filter(|(item, _)| !own.contains(item)).collect()
 }

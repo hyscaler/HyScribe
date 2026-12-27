@@ -360,6 +360,8 @@ pub struct Superglobals {
     /// A REST request's headers (SDK 0.9), names in lower case; none for
     /// any other request.
     pub headers: Option<Vec<(String, Vec<u8>)>>,
+    /// Any request's `Range` header (SDK 0.10).
+    pub range: Option<Vec<u8>>,
 }
 
 /// The template part functions (`template.part-kind`, SDK 0.3).
@@ -819,6 +821,30 @@ pub trait Site: Send + Sync {
         password: Option<&str>,
         grants: &Arc<Grants>,
     ) -> Result<Result<u64, String>, NotDone>;
+    /// Whether the current user sent the REST request being answered with
+    /// its nonce or a key: false in the hooks of its start, before a route
+    /// runs, and for a user the route signed in.
+    fn vouched(&self) -> bool;
+    /// `wp_update_user( $userdata )` of the user `id`, not the current one,
+    /// with `fields`, a `user_email` and a `user_pass` as typed: `denied`
+    /// unless the current user may edit users and `id` holds one of `roles`
+    /// alone, a role that gives nothing but `read`. The ID, or the code of
+    /// PHP's `WP_Error`.
+    fn update_customer(
+        &self,
+        id: u64,
+        fields: &[(String, String)],
+        roles: &BTreeSet<String>,
+    ) -> Result<Result<u64, String>, NotDone>;
+    /// `wp_delete_user( $id, $reassign )`: `denied` as
+    /// [`Site::update_customer`] is, for who may delete users, or where
+    /// `reassign` is no other user. False for no such user.
+    fn delete_customer(
+        &self,
+        id: u64,
+        reassign: Option<u64>,
+        roles: &BTreeSet<String>,
+    ) -> Result<bool, NotDone>;
     /// `wp_signon()` with a name and password as typed through the login
     /// screen's checks and limits, the
     /// cookies set on the request's answer.
@@ -862,6 +888,16 @@ pub trait Site: Send + Sync {
     /// `denied` for no signed in user, a comment of a type core keeps apart
     /// and one the user may not moderate.
     fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept>;
+    /// `wp_spam_comment( $id )` or another [`Mark`] of a comment of a type in
+    /// `types`' first list that the signed in user may edit, one of its
+    /// second where the site has no trash and [`Mark::Trash`] deletes: false
+    /// for no such comment.
+    fn mark_comment(
+        &self,
+        id: u64,
+        mark: Mark,
+        types: (&BTreeSet<String>, &BTreeSet<String>),
+    ) -> Result<bool, Unkept>;
     /// `wp_delete_comment( $id, $force )` of a comment of a type in `kinds`
     /// that the signed in user may edit: false for no such comment.
     fn delete_comment(
@@ -1101,6 +1137,19 @@ pub struct Stored {
     pub url: String,
     /// `type`.
     pub mime: String,
+}
+
+/// A comment marked as spam or trashed, its status kept, or put back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// `wp_spam_comment()`.
+    Spam,
+    /// `wp_unspam_comment()`.
+    Unspam,
+    /// `wp_trash_comment()`.
+    Trash,
+    /// `wp_untrash_comment()`.
+    Untrash,
 }
 
 /// Why a file of the request was not kept, whatever PHP says of it.

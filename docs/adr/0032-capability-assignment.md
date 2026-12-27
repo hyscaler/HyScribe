@@ -61,6 +61,7 @@ Each item, refused:
 | `rest.namespaces` | every route of the namespace is dropped; a request answers `rest_no_route` (404), as PHP without the plugin |
 | `capabilities.mail` | `wp_mail()` answers `false`, as PHP answers when `pre_wp_mail` returns `false`; nothing is sent and `wp_mail_failed` does not fire |
 | `capabilities.serve_folders` | `files::serve` of a file in it, on a page view or an admin page's `load` action, answers `denied` and nothing is sent, as PHP without the plugin has no such download |
+| `capabilities.render_blocks` | `blocks::compose` answers `denied`: the block prints what its callback answers alone |
 | `capabilities.filesystem` | a mail naming an attachment under the folder answers `false`, as PHP's `wp_mail()` answers when PHPMailer cannot attach the file |
 | `transients.names`, `transients.site` | `get_transient()` answers `false`, `set_transient()` and `delete_transient()` answer `false` |
 | `roles.names` | `add_role()` answers null, `remove_role()` changes nothing |
@@ -335,3 +336,9 @@ Proposed 2026-12-25: a theme's permissions are decided as a plugin's, in `themes
 - **After it.** `approved.ext.toml` is read as decisions: each item of the copy approved, the hooks the installed manifest has and the copy lacks pending. The first decision or update writes them to `grants.txt` and removes the copy
 - **Deciding.** `/hs-admin/theme-permissions?theme=<id>`, under Appearance, is the plugin's screen for a theme: `switch_themes`, a nonce of its own, the password to approve. `hyscribe theme grants <id>` takes the flags of `hyscribe plugin grants`. The Themes screen links it for the active theme, with how many permissions are undecided or refused, and for others with one undecided. Activating a theme with a permission undecided, or one that does not run, opens it first
 - **An update.** A theme runs on without a permission or hook its update adds. It stops, and the site is served with Twenty Twenty-Five, only for a required permission or limits not approved, as a plugin does; the browser refuses such an upload over a running theme and takes others
+
+## Amendment 2026-12-27 (Accepted): options that control the site, and registration dates
+
+- **A warning beside the option.** An item `capabilities.options:<name>` that writes a core option giving control over the site has a warning line of its own, as the sensitive hooks have: under the group on the Permissions screen, and under the item in `hyscribe plugin grants`, `plugin install` and `plugin update`. It says what writing the option allows. The options are `default_role`, `users_can_register`, `active_plugins`, `siteurl`, `home`, `admin_email`, `new_admin_email`, `template`, `stylesheet`, `{prefix}user_roles`, `permalink_structure`, `upload_path` and `upload_url_path`, compared without case, by name or under a `*` prefix. The manifest check refuses the user roles and any prefix that reaches a core option already; the warning does not rely on that
+- **Nothing is asked again.** The warning is no part of an item, its words, the manifest's hash or `grants.txt`, so every decision made stands, and what is checked while undecided is as before. `options.read` has no warning, as reading changes nothing
+- **Registration dates.** `user_registered` belongs to `users.logins` in every path that tells it (ADR 0025's amendment of the same day). `users.profiles` keeps the words it had

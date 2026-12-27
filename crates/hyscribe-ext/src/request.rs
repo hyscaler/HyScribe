@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
-use hyscribe_model::hooks::{BlockAssets, ExtBlock, ExtWidget, Unrun};
+use hyscribe_model::hooks::{BlockAssets, BlockPiece, ExtBlock, ExtWidget, Unrun};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
@@ -138,6 +138,22 @@ fn entries(value: &Value) -> impl Iterator<Item = (Option<Vec<u8>>, Vec<u8>)> {
     })
 }
 
+/// The referrer policies an extension sends: none tells another site more
+/// than the host's own, `strict-origin-when-cross-origin`.
+const REFERRER: [&str; 4] = [
+    "no-referrer",
+    "same-origin",
+    "strict-origin",
+    "strict-origin-when-cross-origin",
+];
+
+/// Whether `policy` is a referrer policy an extension may send.
+pub fn strict_referrer(policy: &str) -> bool {
+    REFERRER
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(policy))
+}
+
 /// What one extension may send with an answer: cookies, bytes of one as
 /// sent, bytes of them all, and headers.
 const MAX_COOKIES: usize = 16;
@@ -192,6 +208,16 @@ pub(crate) enum Registered<'a> {
     Hook(&'a Hook),
     Shortcode(&'a str),
     Other,
+}
+
+/// What a block's render callback asked to have rendered.
+#[derive(Default)]
+pub(crate) struct Composed {
+    /// The extension's place.
+    pub(crate) ext: usize,
+    pub(crate) pieces: Vec<BlockPiece>,
+    /// The bytes the pieces crossed with.
+    pub(crate) weight: usize,
 }
 
 /// How a callback's call ended.
@@ -267,6 +293,11 @@ pub(crate) struct Shared {
     unique: Mutex<u64>,
     /// What each block type enqueues, registered when first asked.
     block_assets: Mutex<BTreeMap<String, BlockAssets>>,
+    /// The extensions whose blocks' render callbacks are running, the
+    /// innermost last, with what each asked to have rendered.
+    pub(crate) composing: Mutex<Vec<Composed>>,
+    /// What the last render callback that ended asked for.
+    pieces: Mutex<Vec<BlockPiece>>,
     /// The query vars `get_query_var()` answers.
     vars: Mutex<BTreeMap<String, String>>,
     /// What an extension answered the request with.
@@ -297,6 +328,9 @@ pub(crate) struct Shared {
     main_conditions: Arc<AtomicUsize>,
     /// Whether a nonce passed `wp_verify_nonce()` in this request.
     nonce_passed: AtomicBool,
+    /// The place of each extension that checked a nonce the request sent,
+    /// with the user whose it was.
+    vouched: Mutex<BTreeSet<(usize, u64)>>,
     /// The bytes the extensions wrote to their kept files in this request.
     written: Mutex<u64>,
     /// The bytes read of files being uploaded.
@@ -367,7 +401,7 @@ const MAP_META_CAP: &str = "map_meta_cap";
 const UPLOAD_DIR: &str = "upload_dir";
 const UNIQUE_FILENAME: &str = "wp_unique_filename";
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -438,6 +472,8 @@ impl Request {
             reports: Mutex::default(),
             unique: Mutex::default(),
             block_assets: Mutex::default(),
+            composing: Mutex::default(),
+            pieces: Mutex::default(),
             vars: Mutex::default(),
             answer: Mutex::default(),
             cookies: Mutex::default(),
@@ -453,6 +489,7 @@ impl Request {
             main_query: Mutex::default(),
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
+            vouched: Mutex::default(),
             written: Mutex::default(),
             handled: Mutex::default(),
             account: Mutex::default(),
@@ -636,8 +673,18 @@ impl Request {
         let extension = self.0.extensions.list.get(ext)?;
         let registered = extension.registered.blocks.get(block)?;
         let render = registered.render?;
-        self.0
-            .call(ext, render, &registered.path, &args, Registered::Other)
+        lock(&self.0.composing).push(Composed {
+            ext,
+            ..Composed::default()
+        });
+        let answer = self
+            .0
+            .call(ext, render, &registered.path, &args, Registered::Other);
+        let composed = lock(&self.0.composing).pop();
+        // A callback that failed prints nothing.
+        let composed = composed.filter(|_| answer.is_some());
+        *lock(&self.0.pieces) = composed.map(|c| c.pieces).unwrap_or_default();
+        answer
     }
 
     /// The REST routes of the request's extensions, but a disabled one's:
@@ -1341,6 +1388,7 @@ impl hyscribe_model::hooks::Dispatch for Request {
             name: block.name.clone(),
             metadata: block.metadata.clone(),
             dynamic: registered.render.is_some(),
+            skips_inner: registered.skips_inner,
         })
     }
 
@@ -1459,6 +1507,10 @@ impl hyscribe_model::hooks::Dispatch for Request {
     fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
         let (ext, _, block, _) = self.0.extensions.block(name)?;
         Request::block(self, ext, block.index, args)
+    }
+
+    fn block_pieces(&self) -> Vec<BlockPiece> {
+        std::mem::take(&mut lock(&self.0.pieces))
     }
 }
 
@@ -1868,6 +1920,9 @@ impl Shared {
         if !printable || name.len() + value.len() > MAX_HEADER {
             return Err("a header is printable ASCII of at most 1024 bytes".into());
         }
+        if name.eq_ignore_ascii_case("referrer-policy") && !strict_referrer(value) {
+            return Err(format!("Referrer-Policy is one of {}", REFERRER.join(", ")));
+        }
         self.sent(ext, Header::Named(name.into(), value.into()))
     }
 
@@ -1958,6 +2013,18 @@ impl Shared {
     /// Whether a nonce passed its check in this request.
     pub(crate) fn nonce_checked(&self) -> bool {
         self.nonce_passed.load(Ordering::Relaxed)
+    }
+
+    /// Notes that extension `ext` checked a nonce of `user`'s that the
+    /// request sent.
+    pub(crate) fn vouch(&self, ext: usize, user: u64) {
+        lock(&self.vouched).insert((ext, user));
+    }
+
+    /// Whether extension `ext` checked a nonce of `user`'s that the request
+    /// sent.
+    pub(crate) fn vouched(&self, ext: usize, user: u64) -> bool {
+        lock(&self.vouched).contains(&(ext, user))
     }
 
     /// Counts `bytes` against the most the request may write to kept files:

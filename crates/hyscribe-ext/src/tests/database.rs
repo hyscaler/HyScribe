@@ -784,6 +784,70 @@ fn a_comment_is_deleted_under_its_grant() -> Result<(), Fault> {
     Ok(())
 }
 
+/// `comments.spam` and the three beside it hand the site the manifest's
+/// types and those of them it may delete, under `[comments] status` and, in
+/// a request, `[capabilities] post_writes`.
+#[test]
+fn a_comment_is_marked_under_its_grant() -> Result<(), Fault> {
+    let asked = |grants: Grants, serving: Option<&str>| -> Result<_, Fault> {
+        let host = Host::new()?;
+        let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+        let extension = host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "ext",
+            wasm: guest::component(),
+            grants,
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?;
+        let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+        let site = TestSite::new();
+        if let Some(kind) = serving {
+            site.set_option("ext_serving", kind);
+        }
+        let request = Request::new(&host, &extensions, site.clone());
+        let answered = request.filter("ext_db", text("comment_marks"), &[]);
+        let answered = String::from_utf8_lossy(&answered.to_php_string()).into_owned();
+        Ok((answered, site.logged()))
+    };
+    let own = Grants {
+        comment_types: ["comment", "review"].map(String::from).into(),
+        ..grants()
+    };
+    let denied = r#"Err(SdkError::Denied("the user may not moderate that comment"))"#;
+    let failed = r#"Err(SdkError::Failed("the database went away"))"#;
+    let (answered, logged) = asked(own.clone(), None)?;
+    assert_eq!(answered, ["Ok(true)", "Ok(true)", denied, failed].join(" "));
+    let marks = ["3 Spam", "3 Unspam", "4 Trash", "5 Untrash"];
+    let seen = |deletes: &str| {
+        marks.map(|mark| format!(r#"status {mark} {{"comment", "review"}} {deletes}"#))
+    };
+    assert_eq!(logged, seen(r#"{"review"}"#));
+    let kept = Grants {
+        comment_delete: false,
+        ..own.clone()
+    };
+    assert_eq!(asked(kept, None)?.1, seen("{}"));
+    let off = Grants {
+        comment_status: false,
+        ..own.clone()
+    };
+    let (answered, logged) = asked(off, None)?;
+    let why = "changing a comment's status is not in the manifest's [comments] status";
+    let refusal = format!("Err(SdkError::Denied({why:?}))");
+    assert_eq!(answered, vec![refusal; 4].join(" "));
+    assert!(logged.is_empty());
+    let unserved = Grants {
+        post_writes: Default::default(),
+        ..own
+    };
+    let (answered, logged) = asked(unserved, Some("rest"))?;
+    assert_eq!(answered.matches("not written in a rest request").count(), 4);
+    assert!(logged.is_empty());
+    Ok(())
+}
+
 /// `uploads.put-file`, `delete-file` and `sideload` reach the site only for
 /// a type and a folder of the manifest, with the extension's folders.
 #[test]

@@ -1,0 +1,28 @@
+# jar	form, as customers.list. The person whose account goes is one of
+# customers.sql's; what they wrote is in deletes.sql.
+administrator	op=delete & id=8602 & nonce=own
+administrator	op=delete & id=8603 & nonce=own
+administrator	op=delete & id=701 & nonce=own
+administrator	op=delete & id=1 & nonce=own
+administrator	op=delete & id=8699 & nonce=own
+administrator	op=delete & id=0 & nonce=own
+administrator	op=delete & id=8601
+administrator	op=delete & id=8601 & nonce=wrong
+administrator	op=delete & id=8601 & nonce=own & heir=8601
+administrator	op=delete & id=8601 & nonce=own & heir=8699
+administrator	op=delete & id=8601 & nonce=own & heir=0
+editor	op=delete & id=8601 & nonce=own
+subscriber	op=delete & id=8601 & nonce=own
+ann	op=delete & id=8601 & nonce=own
+ann	op=delete & id=8604 & nonce=own
+-	op=delete & id=8601 & nonce=own
+lead	op=delete & id=1 & nonce=own
+lead	op=delete & id=8605 & nonce=own
+ann	op=who
+administrator	op=delete & id=8601 & nonce=own
+ann	op=who
+-	action=ext_account & op=signon & log=ann & pwd=reference-only-password
+administrator	op=delete & id=8601 & nonce=own
+lead	op=delete & id=8604 & nonce=own & heir=701
+dan	op=who
+administrator	op=delete & id=8606 & nonce=own & heir=1

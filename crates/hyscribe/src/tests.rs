@@ -1673,6 +1673,36 @@ fn uploads_go_to_their_folder() {
 #[path = "../../hyscribe-ext/tests/guest/mod.rs"]
 pub(crate) mod guest;
 
+/// An option that gives control over the site is warned of under its line,
+/// at the install and in the listing, decided or not.
+#[test]
+fn plugin_grants_warn_of_options_that_control_the_site() {
+    let home = tempfile::tempdir().unwrap();
+    let manifest = include_str!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let manifest = manifest.replacen("options = [\"ext\",", "options = [\"ext\", \"home\",", 1);
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest.as_bytes(), true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    let file = home.path().join("hyscribe-test-0.1.0.hyx");
+    std::fs::write(&file, package).unwrap();
+    let path = file.to_str().unwrap();
+    let installed = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());
+    assert_eq!(installed.code, 0, "{}", installed.err);
+    let warning = "Warning: Writing home moves the site's address, which can send every visitor to another site.\n";
+    let asked = format!("\n  capabilities.options:home: Options, home\n    {warning}");
+    assert!(installed.out.contains(&asked), "{}", installed.out);
+    for (more, state) in [(&[][..], "pending "), (&["--approve-all"], "approved")] {
+        let args = [&["plugin", "grants", "hyscribe-test"], more].concat();
+        let listed = run_with(&args, &[], home.path());
+        assert_eq!(listed.code, 0, "{}", listed.err);
+        let line =
+            format!("\n{state} capabilities.options:home: Options, home\n         {warning}");
+        assert!(listed.out.contains(&line), "{}", listed.out);
+        assert_eq!(listed.out.matches("Warning: ").count(), 1, "{}", listed.out);
+    }
+}
+
 /// A page's permission is approved for the page the operator names, which
 /// the listing shows; without one it is approved for no page, and a page
 /// that is not an ID is refused.
@@ -1928,6 +1958,18 @@ fn plugin_grants() {
             .contains("\napproved http.hosts:hooks.example: Sends requests to, hooks.example\n"),
         "{}",
         hosts.out
+    );
+    let visitors = grants(&[
+        "hyscribe-test",
+        "--approve",
+        "http.redirect_hosts:files.example",
+    ]);
+    assert!(
+        visitors.out.contains(
+            "\napproved http.redirect_hosts:files.example: Sends visitors to, files.example\n"
+        ),
+        "{}",
+        visitors.out
     );
     let refused = grants(&["hyscribe-test", "--refuse", "http.hosts:hooks.example"]);
     assert!(

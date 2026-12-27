@@ -19,9 +19,9 @@ use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
     SdkError, auth, blocks, clock, comments, constants, content, context, cron, dates, db, files,
-    format, hooks, http, i18n, meta, options, post_content, posts, random, reads, rest, roles,
-    shortcodes, site, superglobals, template, terms, transients, uploads, urls, user_options,
-    users, widgets,
+    format, hooks, http, i18n, meta, options, post_content, posts, random, reads, rest, rewrite,
+    roles, shortcodes, site, superglobals, template, terms, transients, uploads, urls,
+    user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -161,6 +161,7 @@ fn registers_in_init_only() {
     assert_eq!(route, denied);
     assert_eq!(shortcodes::register("demo", Cb::Append), denied);
     assert_eq!(blocks::register("blocks/a", None), denied);
+    assert_eq!(blocks::register_skipping_inner("blocks/a", 4), denied);
     assert_eq!(theme::templates(&[]), denied);
     host.state(|state| state.registering = true);
     assert_eq!(
@@ -190,6 +191,7 @@ fn registers_in_init_only() {
     );
     assert_eq!(shortcodes::register("demo", Cb::Append), Ok(()));
     assert_eq!(blocks::register("blocks/a", Some(3)), Ok(()));
+    assert_eq!(blocks::register_skipping_inner("blocks/c", 4), Ok(()));
     host.state(|state| state.fails.insert("blocks.register"));
     assert_eq!(
         blocks::register("blocks/b", None),
@@ -220,11 +222,68 @@ fn registers_in_init_only() {
             batched.map(|r| (r.path, r.callback, r.permission, r.allow_batch)),
             Some(("/y".into(), Cb::Count as u32, Cb::Append as u32, true))
         );
-        assert_eq!(state.blocks, [("blocks/a".into(), Some(3))]);
+        let blocks = [("blocks/a".into(), Some(3)), ("blocks/c".into(), Some(4))];
+        assert_eq!(state.blocks, blocks);
         assert_eq!(state.templates.len(), 6);
     });
     assert!(shortcodes::remove("demo"));
     assert!(!shortcodes::remove("demo"));
+}
+
+/// What a render callback composes, and the calls of the block and style
+/// helpers with their arguments.
+#[test]
+fn composes_a_block_and_asks_for_its_attributes() {
+    let host = host();
+    let pieces = [
+        blocks::Piece::Html(b"<ul>".to_vec()),
+        blocks::inner(&[("postId", Value::Int(7))]),
+    ];
+    assert_eq!(blocks::compose(&pieces), Ok(()));
+    let more = [blocks::Piece::Blocks("<!-- wp:x /-->".into())];
+    assert_eq!(blocks::compose(&more), Ok(()));
+    host.state(|state| {
+        assert_eq!(state.composed, [&pieces[..], &more[..]].concat());
+        state.fails.insert("blocks.compose");
+    });
+    assert_eq!(blocks::compose(&more), Err(failed("blocks.compose")));
+    let values = [
+        (
+            "get_block_wrapper_attributes[Json(\"{\\\"class\\\":\\\"a\\\"}\")]",
+            text("class=\"a\""),
+        ),
+        (
+            "safecss_filter_attr[Text(\"color:red;x\")]",
+            text("color:red"),
+        ),
+        (
+            "wp_get_typography_font_size_value[Json(\"{}\")]",
+            Value::Null,
+        ),
+        (
+            "wp_get_typography_font_size_value[Json(\"{\\\"size\\\":1}\"), Json(\"true\")]",
+            text("1px"),
+        ),
+    ];
+    host.state(|state| {
+        let values = values.map(|(name, value)| (name.to_string(), value));
+        state.values.extend(values);
+    });
+    let wrapper = blocks::get_block_wrapper_attributes(r#"{"class":"a"}"#);
+    assert_eq!(wrapper, Ok("class=\"a\"".into()));
+    let css = context::safecss_filter_attr("color:red;x");
+    assert_eq!(css, Ok("color:red".into()));
+    let far = "post_password_required[Int(9223372036854775807)]";
+    host.state(|state| {
+        let held = ["post_password_required[]".to_string(), far.into()];
+        state.conditionals.extend(held);
+    });
+    assert_eq!(context::post_password_required(None), Ok(true));
+    assert_eq!(context::post_password_required(Some(7)), Ok(false));
+    assert_eq!(context::post_password_required(Some(u64::MAX)), Ok(true));
+    let size = context::wp_get_typography_font_size_value;
+    assert_eq!(size("{}", None), Ok(Value::Null));
+    assert_eq!(size(r#"{"size":1}"#, Some("true")), Ok(text("1px")));
 }
 
 #[test]
@@ -605,6 +664,10 @@ fn comment_inserts_are_kept() {
     assert_eq!(comments::new(r#"{"a":1}"#), Ok(Ok(2)));
     assert_eq!(comments::set_status(5, "spam"), Ok(true));
     assert_eq!(comments::delete(5, true), Ok(true));
+    assert_eq!(comments::spam(6), Ok(true));
+    assert_eq!(comments::unspam(6), Ok(true));
+    assert_eq!(comments::trash(7), Ok(true));
+    assert_eq!(comments::untrash(7), Ok(true));
     host.state(|state| {
         assert_eq!(
             state.comments,
@@ -612,7 +675,11 @@ fn comment_inserts_are_kept() {
                 "insert {}",
                 r#"new {"a":1}"#,
                 "status 5 spam",
-                "delete 5 true"
+                "delete 5 true",
+                "spam 6",
+                "unspam 6",
+                "trash 7",
+                "untrash 7"
             ]
         );
         state.fails.insert("comments");
@@ -680,6 +747,9 @@ fn account_calls_are_kept() {
     assert_eq!(users::update_own_account(&name, Some("old")), Ok(Ok(1)));
     assert_eq!(users::wp_signon("ann", "secret", false), Ok(Ok(1)));
     assert_eq!(users::wp_logout(), Ok(true));
+    let email = [("user_email", "b@a.test")];
+    assert_eq!(users::update_customer(8, &email), Ok(Ok(8)));
+    assert_eq!(users::delete_customer(8, Some(1)), Ok(true));
     host.state(|state| {
         let writes = [
             r#"insert customer [("user_login", "ann"), ("user_email", "ann@a.test")]"#,
@@ -687,6 +757,8 @@ fn account_calls_are_kept() {
             r#"own [("first_name", "Ann")] Some("old")"#,
             "sign on ann secret false",
             "log out",
+            r#"customer 8 [("user_email", "b@a.test")]"#,
+            "delete customer 8 Some(1)",
         ];
         assert_eq!(state.user_writes, writes);
         state.user_refused = Some("incorrect_password".into());
@@ -1040,6 +1112,10 @@ fn users_translations_roles_and_requests() {
     assert_eq!(http::host_pending("ftp://hooks.example/"), None);
     host.state(|state| state.dynamic_hosts = false);
     assert_eq!(http::host_pending("https://hooks.example/"), None);
+    host.state(|state| state.redirect_hosts.insert("files.example".into()));
+    assert!(rewrite::redirect_approved("https://Files.example/a?b#c"));
+    assert!(!rewrite::redirect_approved("http://files.example/a"));
+    assert!(!rewrite::redirect_approved("https://api.test/"));
 }
 
 #[test]

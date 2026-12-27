@@ -536,6 +536,19 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - Statements on the `users` and `usermeta` tables are not widened by it
 - `[users] own_email` (SDK 0.10) is the address of the person signed in, apart from `[database] personal`, which is about everyone's
 
+## Amendment: the range asked for and the referrer policy (2026-12-27, Proposed)
+
+- `[headers] range = true` (SDK 0.10, item `headers.range`) answers the request's `Range` header on every request. `[headers] read` keeps its rule of REST requests only: a site that approved `Range` there approved no more, so the wider reading is an item of its own. The header says which bytes are wanted and nothing of who asks
+- `Referrer-Policy` leaves the headers no extension sends. A page with an order's key in its address needs `no-referrer`, which protects the visitor more than the host's default. Only policies that tell another site no more than `strict-origin-when-cross-origin` are taken, checked at the call and again where the host adds its security headers. No approval before SDK 0.10 can hold the name, as a manifest with it was refused
+
+## Amendment: a customer's account changed by staff (2026-12-27, Proposed)
+
+- `[users] customers = ["role"]` (SDK 0.10) lets a signed in person give a user of that role a new address or password through the extension. It is an item for each role, apart from `[users] write`, `own` and `create`, unchecked until an administrator approves it: none of those said that another person's sign in could change
+- Either field takes the account over, so the target is the narrowest one can be: their stored capabilities are exactly the one role, on, and the role gives nothing but `read` and `level_0`. An extension's own capability in the role is refused too, unlike in `[users] create`, as the host cannot tell what it opens
+- The person acting needs `edit_users` as a primitive and `edit_user` of the target, never themselves. A capability of the extension's own does not stand in for it, as an extension gives its own capabilities to whom it likes
+- A signed in person's browser can be made to send a request, so the host asks for a nonce it knows of: one of the acting user's that arrived in the request and that the same extension checked, or the REST API's own check. A nonce the extension made while it answers does not count, nor one checked for another user or by another extension
+- `[users] delete_customers = ["role"]` deletes such a user, an item apart: a shop that corrects addresses need not be able to delete people. The checks are the same with `delete_users`, and what the person wrote goes only to another user who exists
+
 ## Amendment: taxonomies under a prefix (2026-12-26, Proposed)
 
 - `[taxonomies] write` takes a prefix ending in `_*`, for the taxonomies a site makes as it needs them. It is bounded in length, in number and by the 1024 taxonomies of an extension, and refused where a taxonomy of WordPress's starts with it. Reading or assigning another extension's terms still names each taxonomy
@@ -592,6 +605,38 @@ Changed by the amendment "a check that did not run refuses" below, the sign in e
 ### Tests
 
 - `a_visitor_s_faults_never_disable` and `a_visitor_s_faults_that_cannot_be_written_are_reported` over the test extension, the parser's and the clock's in `faults/tests.rs`, the fuzz target `ext_faults`, the Plugins screen's row, and `the_extension_runs_as_its_hooks_say` over HTTP, as a visitor and as the administrator
+
+## Amendment: blocks that render their inner blocks for each item (2026-12-27)
+
+Status: Proposed.
+
+### Context
+
+- WooCommerce's product template renders its inner blocks once for each product with a new `WP_Block` and that product's context, and its cart and checkout blocks run `do_blocks()` over a text. In PHP the callback calls the renderer and holds the markup it answers
+- An extension is one instance that is never entered while it runs. The blocks inside may be the same extension's, so a callback that waits for their markup would need its own instance again
+
+### Decision
+
+- The render callback names what is to be rendered (`blocks::compose`: markup, the inner blocks with a context, the blocks of a text) and ends. The renderer then renders the pieces in order and puts the callback's own answer after them. Nothing of the extension waits meanwhile, so a block inside another of the same extension runs like any other
+- An inner piece is rendered as PHP renders `new WP_Block( $parsed, $context )` with `dynamic` false and the block name `core/null`, `render_block` and `render_block_core/null` included, with the item's post as the global post
+- The host, not the extension, checks that the reader may see the post of a context, for these pieces and for the answers of `render_block_context`. PHP leaves both to the plugin
+- `[capabilities] render_blocks` is a permission of its own, shown at approval. It is not marked as sensitive, as it shows nothing its reader may not see
+- `render_block_data` is served where `render_block_context` is
+
+### What it costs
+
+- A callback cannot read or change the markup of its pieces; `render_block`, `render_block_core/null` and the filters of the blocks inside can
+- Cookies, headers and assets of a composed block follow the order of rendering, as the callback has ended before its pieces begin
+
+### Alternatives
+
+- Suspending the callback in the runtime while the host renders: an instance could then be entered again halfway through a call, or a second one would be needed for each level
+- A second instance of the extension for each nested callback: its memory and its state would differ from the one PHP plugins share in a request
+- Marks in the answer that the host replaces: text of a visitor could hold a mark
+
+### Tests
+
+- `reference/plugins/compose-golden.sh` over a block that lists published, draft, private and protected posts, one inside another and the filters; `compose/tests.rs` for the bounds and the check of each post
 
 ## Amendment: a check that did not run refuses (2026-12-27)
 

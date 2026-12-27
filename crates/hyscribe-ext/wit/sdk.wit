@@ -40,8 +40,10 @@
 /// - `files`, a file of a granted folder sent as the answer
 /// - `images`, the image editor
 ///
-/// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status` and
-/// `comments.delete`, and
+/// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status`,
+/// `delete`, `spam`, `unspam`, `trash` and `untrash`,
+/// `users.update-customer` and `delete-customer`, and
+/// `rewrite.redirect-approved`, and
 /// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`, and
 /// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
@@ -262,6 +264,29 @@ interface blocks {
     /// `path` is the block's folder inside the package; `render` the
     /// callback for a dynamic block.
     register: func(path: string, render: option<u32>) -> result<_, sdk-error>;
+
+    use types.{value};
+
+    /// `register` with `skip_inner_blocks` (0.10): the callback is handed
+    /// no rendered inner blocks, for a block that composes them itself.
+    register-skipping-inner: func(path: string, render: u32) -> result<_, sdk-error>;
+
+    /// Has `html` printed as it is for the block whose render callback is
+    /// running, a block of its own, for `[capabilities] render_blocks`
+    /// (0.10). What these three calls ask for is printed in their order
+    /// once the callback is done, before what it answers, at most 1024
+    /// pieces a callback.
+    compose-html: func(html: list<u8>) -> result<_, sdk-error>;
+
+    /// `( new WP_Block( $parsed_block, $context ) )->render( array(
+    /// 'dynamic' => false ) )` of the block as `core/null` (0.10): its inner
+    /// blocks with these entries as their only context. `postId` is the
+    /// global post while they render, and the piece prints nothing for a
+    /// post the reader may not see.
+    compose-inner: func(context: list<tuple<string, value>>) -> result<_, sdk-error>;
+
+    /// `do_blocks()` of `text` (0.10).
+    compose-blocks: func(text: string) -> result<_, sdk-error>;
 }
 
 /// `wp_register_script()`, `wp_enqueue_style()` and friends, for files of
@@ -833,6 +858,14 @@ interface rewrite {
     /// `name=`. A tag shorter than 3 bytes or not between `%` changes
     /// nothing, as in PHP. In `init` only.
     add-tag: func(tag: string, regex: string, query: string) -> result<_, sdk-error>;
+
+    /// Whether `redirect` sends a visitor off the site to `url` (0.10): it
+    /// is `https://` with a host the manifest names under `[http]
+    /// redirect_hosts`, or one the site's owner approved for an extension
+    /// that sets `redirect_dynamic`. False for the site's own URLs, which
+    /// need no approval. The guest cannot approve a host: the owner does,
+    /// on the plugin's permissions screen or with `hyscribe plugin grants`.
+    redirect-approved: func(url: string) -> bool;
 }
 
 /// The request being served as PHP's superglobals hold it, read only; no
@@ -1330,11 +1363,14 @@ interface headers {
     set-cookie: func(name: string, value: list<u8>, expires: s64) -> result<_, sdk-error>;
     /// `$_SERVER['HTTP_*']` of a request header `[headers] read` names, in
     /// a REST request only: none when it is not sent. Never a credential,
-    /// a cookie or the client's address.
+    /// a cookie or the client's address. `Range` under `[headers] range`
+    /// (0.10) is answered in any request.
     request: func(name: string) -> result<option<list<u8>>, sdk-error>;
     /// `header( "$name: $value" )` of a header `[headers] send` names,
     /// replacing one of its name: at most 32 of 1024 bytes of printable
-    /// ASCII. A private answer stays private whatever it says.
+    /// ASCII. A private answer stays private whatever it says. A
+    /// `Referrer-Policy` (0.10) is one no laxer than the host's
+    /// `strict-origin-when-cross-origin`, else `invalid`.
     send: func(name: string, value: string) -> result<_, sdk-error>;
     /// `nocache_headers()`.
     nocache: func() -> result<_, sdk-error>;
@@ -1365,6 +1401,19 @@ interface comments {
     /// `wp_delete_comment( $id, $force )` (0.10, `[comments] delete`) of a
     /// comment of its own types the signed in user may edit; false for none.
     delete: func(id: u64, force: bool) -> result<bool, sdk-error>;
+    /// `wp_spam_comment( $id )` (0.10, `[comments] status`) of a comment of
+    /// a type `[comments] types` names: its status and the time are kept in
+    /// `_wp_trash_meta_status` and `_wp_trash_meta_time`. Whether it changed;
+    /// false for none. Only for a signed in user who may edit that comment.
+    spam: func(id: u64) -> result<bool, sdk-error>;
+    /// `wp_unspam_comment( $id )`, as `spam`: the status kept is put back,
+    /// held without one, and what was kept is removed.
+    unspam: func(id: u64) -> result<bool, sdk-error>;
+    /// `wp_trash_comment( $id )`, as `spam`. A site without a trash deletes
+    /// the comment, which also needs what `delete` needs.
+    trash: func(id: u64) -> result<bool, sdk-error>;
+    /// `wp_untrash_comment( $id )`, as `unspam`.
+    untrash: func(id: u64) -> result<bool, sdk-error>;
 }
 
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and
@@ -1531,6 +1580,24 @@ interface users {
     /// `wp_logout()` under `[users] log_out`: false where no one is logged
     /// in.
     log-out: func() -> result<bool, sdk-error>;
+    /// `wp_update_user( $userdata )` of another person's account (0.10), a
+    /// customer's: `fields` are `user_email` and `user_pass`, as typed. The
+    /// person acting is signed in and holds `edit_users`, and sent the
+    /// request themselves: the extension checked a nonce of theirs that came
+    /// in it, or the REST API took its nonce or key. The user `id` is not them, and holds
+    /// one role alone, which `[users] customers` names and which gives
+    /// nothing but `read`. Anything else is `denied`, as is an action, the
+    /// cron, a transaction or a save's hooks. WordPress's notices of the
+    /// change are sent, and a new password ends the user's sessions. The
+    /// user's ID, or `invalid_user_id` for no such user.
+    update-customer: func(id: u64, fields: list<tuple<string, string>>) -> result<result<u64, string>, sdk-error>;
+    /// `wp_delete_user( $id, $reassign )` (0.10) of a customer, under
+    /// `[users] delete_customers`: asked of the person acting and of the
+    /// user as `update-customer` does, with `delete_users` for
+    /// `edit_users`. Their posts and links go to the user `reassign`, who
+    /// exists and is not `id`, else `denied`; none trashes or deletes them
+    /// with the account. False for no such user.
+    delete-customer: func(id: u64, reassign: option<u64>) -> result<bool, sdk-error>;
 }
 
 /// The block templates a plugin registers (0.9), as

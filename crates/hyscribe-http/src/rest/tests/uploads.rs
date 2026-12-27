@@ -437,7 +437,7 @@ async fn added(month: &str, fields: bool) -> Vec<u8> {
 #[tokio::test(flavor = "multi_thread")]
 async fn upload_routes_match_php() {
     let golden = include_str!("../../../tests/golden/uploads.tsv");
-    let counts = routes_match_php(golden, cases(), (true, false)).await;
+    let counts = routes_match_php(golden, cases(), (true, Over::Plain)).await;
     assert_eq!(counts, (6 * 195 - 27, 27));
 }
 
@@ -451,7 +451,7 @@ async fn upload_routes_match_php_with_unfiltered_html_allowed() {
     let cases = cases_of(list);
     let total = 6 * cases.len();
     assert_eq!(
-        routes_match_php(golden, cases, (false, false)).await,
+        routes_match_php(golden, cases, (false, Over::Plain)).await,
         (total, 0)
     );
 }
@@ -464,17 +464,58 @@ async fn uploads_take_the_other_fields_as_php_does() {
     let list = include_str!("../../../../../reference/upload-routes/cases-fields.list");
     let cases = cases_of(list);
     let total = 6 * cases.len();
-    let counts = routes_match_php(golden, cases, (true, true)).await;
+    let counts = routes_match_php(golden, cases, (true, Over::Fields)).await;
     assert_eq!(counts, (total, 0));
 }
 
-/// Sends each case of `golden` as its identity, `(matched, unported)`; with
-/// `fields`, over `state-fields.sql` with the test extension running.
+/// `uploads-unwritten.tsv`: an image whose medium size and `-scaled` copy
+/// cannot be written is kept without them, on every way it is uploaded.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_is_kept_without_the_sizes_that_fail_as_php_keeps_it() {
+    let golden = include_str!("../../../tests/golden/uploads-unwritten.tsv");
+    let list = include_str!("../../../../../reference/upload-routes/cases-unwritten.list");
+    let cases = cases_of(list);
+    let total = 6 * cases.len();
+    let counts = routes_match_php(golden, cases, (true, Over::Unwritten)).await;
+    assert_eq!(counts, (total, 0));
+}
+
+/// What a golden was recorded over, beside `state.sql`.
+#[derive(Clone, Copy, PartialEq)]
+enum Over {
+    /// Nothing more.
+    Plain,
+    /// `state-fields.sql`, with the test extension running.
+    Fields,
+    /// `unwritten-sizes.php`.
+    Unwritten,
+}
+
+/// Does as `unwritten-sizes.php` in the uploads folder it names.
+struct Unwritten(std::path::PathBuf);
+
+impl hyscribe_image::hooks::Hooks for Unwritten {}
+
+impl crate::uploads::UploadHooks for Unwritten {
+    fn add_attachment(&self, _: u64) {
+        for file in files(&self.0) {
+            let (stem, extension) = file.rsplit_once('.').unwrap();
+            for suffix in ["-300x225", "-300x30", "-scaled"] {
+                let taken = self.0.join(format!("{stem}{suffix}.{extension}"));
+                std::fs::create_dir(taken).unwrap();
+            }
+        }
+    }
+}
+
+/// Sends each case of `golden` as its identity, `(matched, unported)`,
+/// `over` what it was recorded over.
 async fn routes_match_php(
     golden: &str,
     cases: Vec<&'static str>,
-    (disallow_unfiltered_html, fields): (bool, bool),
+    (disallow_unfiltered_html, over): (bool, Over),
 ) -> (usize, usize) {
+    let fields = over == Over::Fields;
     let _saves = crate::admin::tests::SAVES.lock().await;
     let plugins = fields.then(crate::admin::saves::plugins::tests::approved);
     let reset = async || {
@@ -487,18 +528,23 @@ async fn routes_match_php(
         }
     };
     reset().await;
+    // The uploads folder two levels down, so a file written above it shows.
+    let (sessions, above) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let uploads = above.path().join("content/uploads");
+    std::fs::create_dir_all(&uploads).unwrap();
     let configured = |site: Arc<Site>| {
         let mut site = Arc::into_inner(site).unwrap();
+        if over == Over::Unwritten {
+            let limits = hyscribe_config::ImageLimits::default();
+            let kept = crate::Uploads::new(uploads.clone(), 2 << 20, limits);
+            site = site.with_uploads(kept.with_hooks(Arc::new(Unwritten(uploads.clone()))));
+        }
         site.constants.disallow_unfiltered_html = disallow_unfiltered_html;
         Arc::new(match &plugins {
             Some(plugins) => site.with_extensions(plugins.path(), plugins.path()),
             None => site,
         })
     };
-    // The uploads folder two levels down, so a file written above it shows.
-    let (sessions, above) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let uploads = above.path().join("content/uploads");
-    std::fs::create_dir_all(&uploads).unwrap();
     let mut site = configured(uploading(sessions.path(), &uploads).await);
     let logins = logins(&site).await;
     let (mut matched, mut unported) = (0, 0);
@@ -706,9 +752,9 @@ async fn sent_case(site: &Arc<Site>, line: &str, login: &Login) -> (StatusCode, 
 
 /// What the golden cannot show: the arguments not ported answer 501 and
 /// write nothing; without a writer or an uploads folder an upload is
-/// refused; a write or a size that fails answers the error page and leaves
-/// no upload without its attachment; and the author's name is their
-/// nickname where their display name is empty.
+/// refused; a write that fails answers the error page and leaves no upload
+/// without its attachment; sizes that fail are left out; and the author's
+/// name is their nickname where their display name is empty.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn uploads_stop_short() {
@@ -847,9 +893,10 @@ async fn uploads_stop_short() {
         .with_hooks(Arc::new(Locks(folder.clone())));
     let locked = Arc::into_inner(saves_site(sessions.path()).await).unwrap();
     let locked = Arc::new(locked.with_uploads(locking));
-    for line in [&photo, &raw] {
+    for (line, kept) in [(&photo, StatusCode::OK), (&raw, StatusCode::CREATED)] {
         let (status, _) = sent_case(&locked, line, admin).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{line}");
+        assert_eq!(status, kept, "{line}");
+        assert_eq!(files(uploads.path()).len(), 1, "{line}");
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
         emptied(uploads.path());
     }

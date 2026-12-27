@@ -30,7 +30,7 @@ pub const SDK: [&str; 10] = [
 ];
 
 /// The first SDK with host patterns in `[http] hosts`, `[http]
-/// redirect_hosts`, `[comments] client`, `delete` and `display`, `[users]
+/// redirect_hosts` and `redirect_dynamic`, `[comments] client`, `delete` and `display`, `[users]
 /// served` and `own_email`, a wildcard of `[taxonomies] write`, `comments.set-status`,
 /// `uploads.sideload`, `uploads.put-file` and `uploads.delete-file` (ADR
 /// 0034). A manifest naming any of them under an earlier SDK is refused, so
@@ -258,6 +258,7 @@ impl Manifest {
                 nonce_action: rest.optional("nonce_action", visible),
                 guest_nonces: capabilities.names("guest_nonces"),
                 salt_hmac: capabilities.flag("salt_hmac"),
+                render_blocks: capabilities.flag("render_blocks"),
                 transients: transients.names("names"),
                 site_transients: transients.names("site"),
                 roles: roles.names("names"),
@@ -271,6 +272,7 @@ impl Manifest {
                 post_writes: capabilities.names("post_writes"),
                 hosts: http.names("hosts"),
                 dynamic_hosts: http.flag("dynamic"),
+                dynamic_redirects: http.flag("redirect_dynamic"),
                 redirect_hosts: http.names("redirect_hosts"),
                 remote_hosts: assets.names("remote_hosts"),
                 remote_admin_hosts: assets.names("remote_admin_hosts"),
@@ -296,6 +298,7 @@ impl Manifest {
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
+                range: headers.flag("range"),
                 send_headers: headers.names("send"),
                 dashboard_widgets: admin.names("dashboard_widgets"),
                 meta_boxes: admin.names("meta_boxes"),
@@ -312,6 +315,8 @@ impl Manifest {
                 user_writes: users.names("write"),
                 login_write: users.flag("login_write"),
                 user_creates: users.names("create"),
+                customers: users.names("customers"),
+                delete_customers: users.names("delete_customers"),
                 own_writes: users.names("own"),
                 sign_in: users.flag("sign_in"),
                 sessions: users.flag("sessions"),
@@ -506,6 +511,12 @@ impl Manifest {
                 &self.grants.upload_handle,
                 HANDLE_UPLOADS,
             ),
+            ("[users] customers", &self.grants.customers, SDK_10),
+            (
+                "[users] delete_customers",
+                &self.grants.delete_customers,
+                SDK_10,
+            ),
             ("[uploads] write", &self.grants.upload_write, SDK_10),
             ("[admin] meta_boxes", &self.grants.meta_boxes, SDK_10),
             (
@@ -556,6 +567,11 @@ impl Manifest {
         if self.grants.comment_display && !since(&self.sdk, SDK_10) {
             return Err(format!("[comments] display needs SDK {SDK_10} or later"));
         }
+        if self.grants.render_blocks && !since(&self.sdk, SDK_10) {
+            return Err(format!(
+                "[capabilities] render_blocks needs SDK {SDK_10} or later"
+            ));
+        }
         if self.grants.upload_sideload && !since(&self.sdk, SDK_10) {
             return Err(format!("[uploads] sideload needs SDK {SDK_10} or later"));
         }
@@ -578,6 +594,19 @@ impl Manifest {
         }
         if !self.grants.served_users.is_empty() && !since(&self.sdk, SDK_10) {
             return Err(format!("[users] served needs SDK {SDK_10} or later"));
+        }
+        if self.grants.dynamic_redirects && !since(&self.sdk, SDK_10) {
+            return Err(format!(
+                "[http] redirect_dynamic needs SDK {SDK_10} or later"
+            ));
+        }
+        if self.grants.range && !since(&self.sdk, SDK_10) {
+            return Err(format!("[headers] range needs SDK {SDK_10} or later"));
+        }
+        if self.grants.sends("referrer-policy") && !since(&self.sdk, SDK_10) {
+            return Err(format!(
+                "Referrer-Policy under [headers] send needs SDK {SDK_10} or later"
+            ));
         }
         if self.grants.own_email && !since(&self.sdk, SDK_10) {
             return Err(format!("[users] own_email needs SDK {SDK_10} or later"));

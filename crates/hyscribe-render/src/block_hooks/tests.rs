@@ -123,6 +123,7 @@ impl Dispatch for Hooked {
             name: name.to_string(),
             metadata: metadata.unwrap_or(Value::Null),
             dynamic: true,
+            skips_inner: false,
         })
     }
 

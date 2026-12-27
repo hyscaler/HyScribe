@@ -7,7 +7,8 @@
 # deletes after, into crates/hyscribe-http/tests/golden/extension-headers.tsv:
 #   state<TAB>method<TAB>path<TAB>request headers<TAB>status<TAB>headers
 # A request with an `If-` header goes to PHP's own server in the container,
-# as Apache keeps most headers off a 304.
+# as Apache keeps most headers off a 304, as does one with a `Range`, which
+# Apache answers a part of the page for.
 # The headers are those of KEEP, names in lower case, sorted by name with
 # " | " between them, and a cookie's Max-Age that counts down as `%left%`.
 # Every request names the host 127.0.0.1:8081, the site's as the tests serve
@@ -22,7 +23,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/reference/headers"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/extension-headers.tsv"
 PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
-KEEP='^(set-cookie|cache-control|expires|pragma|vary|allow|location|nonce|cart-token|x-robots-tag|x-ext-[a-z]+|access-control-[a-z-]+): '
+KEEP='^(set-cookie|cache-control|expires|pragma|vary|allow|location|nonce|cart-token|x-robots-tag|x-ext-[a-z]+|referrer-policy|access-control-[a-z-]+): '
 OWN=127.0.0.1:8090
 TMP=$(mktemp)
 OPTIONS=$(mktemp)
@@ -50,7 +51,7 @@ while IFS=$'\t' read -r state method path sent; do
   IFS='|' read -ra headers <<< "$sent"
   for header in "${headers[@]}"; do args+=(-H "$header"); done
   case "$sent" in
-    If-*) "$DOCKER" exec "$NAME" curl -s -o /dev/null -D - "${args[@]}" "http://$OWN$path" > "$TMP" < /dev/null ;;
+    If-*|Range:*) "$DOCKER" exec "$NAME" curl -s -o /dev/null -D - "${args[@]}" "http://$OWN$path" > "$TMP" < /dev/null ;;
     *) curl -s -o /dev/null -D "$TMP" "${args[@]}" "$BASE$path" ;;
   esac
   status=$(head -1 "$TMP" | cut -d' ' -f2)

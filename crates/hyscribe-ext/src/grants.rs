@@ -98,6 +98,9 @@ pub struct Grants {
     /// manifest does, on the plugin's permissions screen or the command
     /// line, for an address the site's own users type (SDK 0.9).
     pub dynamic_hosts: bool,
+    /// `[http] redirect_dynamic`: the site's owner may name more hosts than
+    /// the manifest for the extension to send a visitor to (SDK 0.10).
+    pub dynamic_redirects: bool,
     /// `[http] redirect_hosts`: the hosts it may send a visitor to, exact
     /// names or `*.` patterns of [`host_pattern`], over HTTPS only (SDK
     /// 0.10, ADR 0034).
@@ -155,6 +158,13 @@ pub struct Grants {
     /// `[users] create`: the roles it creates accounts with, each one of
     /// `[roles] names` or `subscriber` (SDK 0.9).
     pub user_creates: BTreeSet<String>,
+    /// `[users] customers`: the roles whose users a person who may edit users
+    /// gives a new email address or password through it, each one of `[roles]
+    /// names` or `subscriber` and held alone (SDK 0.10).
+    pub customers: BTreeSet<String>,
+    /// `[users] delete_customers`: the roles whose users a person who may
+    /// delete users deletes through it, named and held as in `customers`.
+    pub delete_customers: BTreeSet<String>,
     /// `[users] own`: the fields the logged in user changes of their own
     /// account through it, each one of [`OWN_FIELDS`].
     pub own_writes: BTreeSet<String>,
@@ -191,6 +201,9 @@ pub struct Grants {
     /// `[templates] theme_part`: its templates include the theme's header
     /// and footer, so its page carries the theme's chrome (SDK 0.9).
     pub theme_part: bool,
+    /// `[capabilities] render_blocks`: its blocks have their inner blocks
+    /// and block markup of its own rendered for them (SDK 0.10).
+    pub render_blocks: bool,
     /// `[capabilities] block_templates`: the slugs of the block templates
     /// it registers with `register_block_template()` (SDK 0.9).
     pub block_templates: BTreeSet<String>,
@@ -260,6 +273,9 @@ pub struct Grants {
     /// `[headers] read`: the request headers it reads in REST requests,
     /// never a credential, a cookie or the client's address (SDK 0.9).
     pub read_headers: BTreeSet<String>,
+    /// `[headers] range`: it reads the `Range` header of any request, a page
+    /// or an admin request too (SDK 0.10).
+    pub range: bool,
     /// `[headers] send`: the response headers it sends, never a cookie, a
     /// security policy or one that frames the answer (SDK 0.9).
     pub send_headers: BTreeSet<String>,
@@ -353,8 +369,15 @@ pub(crate) const CORE_SETTINGS_SCREENS: [&str; 1] = ["permalink"];
 pub(crate) const DYNAMIC_HOSTS: &str =
     "the hosts the site's owner names, such as an address a user types";
 
+/// What the grant of `[http] redirect_dynamic` says in words.
+pub(crate) const DYNAMIC_REDIRECTS: &str =
+    "the hosts the site's owner names, such as the one a shop keeps its downloads on";
+
 /// What the grant of `[comments] client` says in words.
 pub(crate) const COMMENT_CLIENT: &str = "the commenter's IP address, in a new comment's data for preprocess_comment and pre_comment_approved";
+
+/// What the grant of `[capabilities] render_blocks` says in words.
+pub(crate) const RENDER_BLOCKS: &str = "its blocks have the blocks inside them rendered once for each item they list, and block markup of their own, showing only posts the reader may see";
 
 /// What the grant of `[comments] display` says in words.
 pub(crate) const COMMENT_DISPLAY: &str = "prints a page's comments and its comment form, which holds the reader's own name, email address and website";
@@ -586,7 +609,7 @@ fn redirect_entry(entry: &str) -> bool {
 /// Whether `host` is a name of two labels or more that a browser does not
 /// read as an address: a name whose last label is all digits, or `0x` and
 /// hex digits, is one (`1.2.3.4`, `1.2.3.0x4`, `a.123`).
-fn redirect_name(host: &str) -> bool {
+pub(crate) fn redirect_name(host: &str) -> bool {
     let last = host.rsplit('.').next().unwrap_or_default();
     let number = !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit());
     let hex = last
@@ -694,7 +717,7 @@ const KEPT_PREFIXES: [&str; 15] = [
     "x-sendfile",
     "x-webkit-csp",
 ];
-const KEPT: [&str; 45] = [
+const KEPT: [&str; 44] = [
     "age",
     "alt-svc",
     "authentication-info",
@@ -718,7 +741,6 @@ const KEPT: [&str; 45] = [
     "no-vary-search",
     "origin-agent-cluster",
     "permissions-policy",
-    "referrer-policy",
     "refresh",
     "report-to",
     "reporting-endpoints",
@@ -926,6 +948,9 @@ pub const OWN_FIELDS: [&str; 5] = [
 /// The one role of WordPress's own `[users] create` may name.
 const LEAST_ROLE: &str = "subscriber";
 
+/// What `[users] logins` gives, as the screens say it.
+pub(crate) const LOGINS: &str = "sign in names and registration dates";
+
 /// What `[users] login_write` gives, as the screens say it.
 pub(crate) const LOGIN_WRITE: &str =
     "changes the names users sign in with, which signs them out everywhere";
@@ -1008,6 +1033,10 @@ pub(crate) const SIGN_IN: &str = "checks a user's password and signs them in";
 pub(crate) const SESSIONS: &str =
     "signs in, without a password, an account it has just created or the current user again";
 pub(crate) const LOG_OUT: &str = "ends the current user's session";
+
+/// What `[headers] range` gives.
+pub(crate) const RANGE: &str =
+    "reads from a request's Range header which part of a file the browser asks for, on any page";
 
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
@@ -1526,11 +1555,11 @@ impl Grants {
             .then(|| "its own transients and tables, as it loads".to_string());
         let api_keys = self.api_keys.then(|| API_KEYS_WORDS.to_string());
         let profiles = self.profiles.then(|| {
-            "display names, nicenames, URLs, biographies, contact methods, registration dates and published posts"
+            "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .to_string()
         });
         let images = self.images.then(|| EDITS_IMAGES.to_string());
-        let logins = self.logins.then(|| "sign in names".to_string());
+        let logins = self.logins.then(|| LOGINS.to_string());
         let queries = user_queries_words(self.database.personal);
         let queries = self.user_queries.then_some(queries);
         let login_write = self.login_write.then(|| LOGIN_WRITE.to_string());
@@ -1665,6 +1694,10 @@ impl Grants {
                     .collect(),
             ),
             (
+                "Sends visitors to hosts the site names",
+                flag(self.dynamic_redirects, DYNAMIC_REDIRECTS),
+            ),
+            (
                 "Cron recurrences it adds",
                 self.schedules.iter().cloned().collect(),
             ),
@@ -1762,6 +1795,7 @@ impl Grants {
                 "Request headers it reads",
                 self.read_headers.iter().cloned().collect(),
             ),
+            ("Which part of a file is asked for", flag(self.range, RANGE)),
             (
                 "Response headers it sends",
                 self.send_headers.iter().cloned().collect(),
@@ -1797,6 +1831,14 @@ impl Grants {
             (
                 "Accounts it creates, by role",
                 self.user_creates.iter().cloned().collect(),
+            ),
+            (
+                "Accounts of others it changes, by role",
+                self.customers.iter().cloned().collect(),
+            ),
+            (
+                "Accounts of others it deletes, by role",
+                self.delete_customers.iter().cloned().collect(),
             ),
             (
                 "Fields of their own account a user changes with it",
@@ -1840,6 +1882,10 @@ impl Grants {
             (
                 "Block template parts it adds",
                 self.block_template_parts.iter().cloned().collect(),
+            ),
+            (
+                "Blocks it has rendered",
+                flag(self.render_blocks, RENDER_BLOCKS),
             ),
             (OWN_NONCE, self.own_nonce.iter().cloned().collect()),
             (GUEST_NONCES, self.guest_nonces.iter().cloned().collect()),
@@ -2371,6 +2417,11 @@ impl Grants {
                 "{role} is not a role [users] create gives: it names one of [roles] names, or subscriber"
             ));
         }
+        if let Some((key, role)) = self.unowned_customer() {
+            return Err(format!(
+                "[users] {key} {role} is not a role whose accounts it takes: it names one of [roles] names, or subscriber"
+            ));
+        }
         if let Some(pair) = self.unserved() {
             return Err(format!(
                 "[users] served {pair} is not role:capability, a role of [roles] names and a capability of its own"
@@ -2402,8 +2453,22 @@ impl Grants {
     /// 0032 never leave standing.
     pub(crate) fn unowned_role(&self) -> Option<String> {
         let mut roles = self.user_creates.iter();
-        let owned = |role: &str| role == LEAST_ROLE || self.roles.contains(role);
-        roles.find(|role| !owned(role)).cloned()
+        roles.find(|role| !self.owns_role(role)).cloned()
+    }
+
+    fn owns_role(&self, role: &str) -> bool {
+        role == LEAST_ROLE || self.roles.contains(role)
+    }
+
+    /// As [`Grants::unowned_role`], a role of `[users] customers`, with the
+    /// key that names it.
+    pub(crate) fn unowned_customer(&self) -> Option<(&'static str, String)> {
+        let deleted = self.delete_customers.iter();
+        let deleted = deleted.map(|role| ("delete_customers", role));
+        let changed = self.customers.iter().map(|role| ("customers", role));
+        let mut named = changed.chain(deleted);
+        let found = named.find(|(_, role)| !self.owns_role(role));
+        found.map(|(key, role)| (key, role.clone()))
     }
 
     /// A pair of `[users] served` that does not name a role it adds and a
@@ -2748,7 +2813,8 @@ impl Grants {
         })
     }
 
-    /// The users' public profiles, and their sign in names with `login`.
+    /// The users' public profiles, and with `login` their sign in names and
+    /// when they registered.
     pub(crate) fn users(&self, login: bool) -> Result<(), String> {
         allow(self.profiles, || {
             "[users] profiles is not in the manifest".into()
@@ -2786,6 +2852,24 @@ impl Grants {
         allow(self.user_creates.contains(role), || {
             format!("role {role} is not under [users] create in the manifest")
         })
+    }
+
+    /// The roles whose users are given a new address or password.
+    pub(crate) fn customers(&self) -> Result<&BTreeSet<String>, String> {
+        allow(!self.customers.is_empty(), || {
+            "changing another person's account is not under [users] customers in the manifest"
+                .into()
+        })?;
+        Ok(&self.customers)
+    }
+
+    /// The roles whose users are deleted.
+    pub(crate) fn deleted_customers(&self) -> Result<&BTreeSet<String>, String> {
+        allow(!self.delete_customers.is_empty(), || {
+            "deleting another person's account is not under [users] delete_customers in the manifest"
+                .into()
+        })?;
+        Ok(&self.delete_customers)
     }
 
     /// The logged in user's own `field` changed.
@@ -3005,6 +3089,13 @@ impl Grants {
         allow(self.comment_status, || {
             "changing a comment's status is not in the manifest's [comments] status".into()
         })
+    }
+
+    /// `wp_spam_comment()`, `wp_trash_comment()` and their reverses: under
+    /// `[comments] status`, the comment types of its `types`.
+    pub(crate) fn comment_marks(&self) -> Result<&BTreeSet<String>, String> {
+        self.comment_status()?;
+        Ok(&self.comment_types)
     }
 
     /// `wp_delete_comment()`: under `[comments] delete`, the comment types
@@ -3277,6 +3368,13 @@ impl Grants {
     pub(crate) fn theme_part(&self) -> Result<(), String> {
         allow(self.theme_part, || {
             "the theme's header and footer need [templates] theme_part".into()
+        })
+    }
+
+    /// `blocks.compose`.
+    pub(crate) fn render_blocks(&self) -> Result<(), String> {
+        allow(self.render_blocks, || {
+            "blocks rendered for a block need [capabilities] render_blocks".into()
         })
     }
 

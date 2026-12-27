@@ -38,7 +38,7 @@ No key: `add_help_tab`, `set_help_sidebar`, `settings_fields`, `wp_die`, `get_se
 | `remove_meta_box` | none | `init` or `add_meta_boxes` |
 | `add_admin_bar_node` | `[admin] bar_nodes` | `init` |
 | `add_settings_error` | none for a group it registered, else `[capabilities] options` | |
-| `wp_safe_redirect` | `[http] redirect_hosts` for another host | |
+| `wp_safe_redirect` | `[http] redirect_hosts` for another host, or `redirect_dynamic` and the owner's approval | |
 
 ## `ajax`
 
@@ -79,9 +79,13 @@ No key: `current_user`, `can`, `create_nonce`, `verify_nonce`.
 
 ## `blocks`
 
+No key: `inner`, `get_block_wrapper_attributes`.
+
 | Call | Manifest key | Only in |
 | --- | --- | --- |
 | `register` | none | `init` |
+| `register_skipping_inner` | none | `init` |
+| `compose` | `[capabilities] render_blocks` | |
 
 ## `clock`
 
@@ -94,6 +98,7 @@ No key: `time`, `current_time`.
 | `insert` | `[comments] types` | |
 | `new` | `[comments] types` | |
 | `set_status` | `[comments] status` | |
+| `spam`, `unspam`, `trash`, `untrash` | `[comments] status` and `types`; `[capabilities] post_writes`; `trash` on a site without a trash also `[comments] delete` | |
 | `delete` | `[comments] delete` and `types`; `[capabilities] post_writes` | |
 
 ## `constants`
@@ -114,7 +119,7 @@ No key: `time`, `current_time`.
 
 ## `context`
 
-No key: `is_front_page`, `is_home`, `is_single`, `is_page`, `is_archive`, `is_category`, `is_tag`, `is_author`, `is_search`, `is_404`, `is_paged`, `is_rtl`, `in_the_loop`, `is_feed`, `is_ssl`, `is_attachment`, `is_date`, `is_day`, `is_month`, `is_year`, `is_time`, `is_embed`, `is_preview`, `is_privacy_policy`, `is_tax`, `is_page_template`, `is_admin`, `is_blog_admin`, `is_network_admin`, `is_multisite`, `wp_doing_ajax`, `wp_doing_cron`, `is_user_logged_in`, `is_admin_bar_showing`, `is`, `current_theme_supports`, `is_singular`, `get_queried_object_id`, `get_queried_object`, `content_width`, `get_registered_nav_menus`, `get_the_id`, `request_uri`, `home_url`, `get_rest_url`, `get_locale`, `determine_locale`, `switch_to_locale`, `restore_previous_locale`.
+No key: `is_front_page`, `is_home`, `is_single`, `is_page`, `is_archive`, `is_category`, `is_tag`, `is_author`, `is_search`, `is_404`, `is_paged`, `is_rtl`, `in_the_loop`, `is_feed`, `is_ssl`, `is_attachment`, `is_date`, `is_day`, `is_month`, `is_year`, `is_time`, `is_embed`, `is_preview`, `is_privacy_policy`, `is_tax`, `is_page_template`, `is_admin`, `is_blog_admin`, `is_network_admin`, `is_multisite`, `wp_doing_ajax`, `wp_doing_cron`, `is_user_logged_in`, `is_admin_bar_showing`, `is`, `current_theme_supports`, `is_singular`, `post_password_required`, `safecss_filter_attr`, `wp_get_typography_font_size_value`, `get_queried_object_id`, `get_queried_object`, `content_width`, `get_registered_nav_menus`, `get_the_id`, `request_uri`, `home_url`, `get_rest_url`, `get_locale`, `determine_locale`, `switch_to_locale`, `restore_previous_locale`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
@@ -198,7 +203,7 @@ No key: `nocache_headers`.
 | --- | --- | --- |
 | `set_cookie` | `[request] set_cookies` | |
 | `clear_cookie` | `[request] set_cookies` | |
-| `get_header` | `[headers] read` | |
+| `get_header` | `[headers] read`; `Range` outside REST requests `[headers] range` | |
 | `header` | `[headers] send` | |
 
 ## `hooks`
@@ -340,8 +345,8 @@ No key: `get_search_link`, `force_balance_tags`.
 | `comment_count` | none for a public post type, else `[capabilities] post_types` | |
 | `get_post_field` | none for a public post type, else `[capabilities] post_types` | |
 | `the_title_attribute` | none for a public post type, else `[capabilities] post_types` | |
-| `get_the_author_meta` | `[users] profiles`, `logins` for the sign in name, `[users] meta` for its own keys | |
-| `the_author_meta` | `[users] profiles`, `logins` for the sign in name, `[users] meta` for its own keys | |
+| `get_the_author_meta` | `[users] profiles`, `logins` for the sign in name and the registration date, `[users] meta` for its own keys | |
+| `the_author_meta` | `[users] profiles`, `logins` for the sign in name and the registration date, `[users] meta` for its own keys | |
 | `get_user_meta` | `[users] meta`, or `profiles` for a profile's key | |
 | `count_user_posts` | `[users] profiles` | |
 | `get_users` | `[users] profiles`, and `queries` or `served` for users beyond the authors of published posts | |
@@ -378,7 +383,8 @@ No key: `query_var`, `respond`, `not_handled`, `set_404`.
 | `add_query_var` | none | `init` |
 | `add_endpoint` | none | `init` |
 | `add_tag` | none | `init` |
-| `redirect` | `[http] redirect_hosts` for another host | |
+| `redirect` | `[http] redirect_hosts` for another host, or `redirect_dynamic` and the owner's approval | |
+| `redirect_approved` | none: false for a host not approved | |
 
 ## `roles`
 
@@ -503,6 +509,8 @@ No key: `get_current_user_id`, `wp_rand`.
 | `wp_signon` | `[users] sign_in` | |
 | `start_session` | `[users] sessions` | |
 | `wp_logout` | `[users] log_out` | |
+| `update_customer` | `[users] customers` | |
+| `delete_customer` | `[users] delete_customers` | |
 | `update_user_meta` | `[users] meta` | |
 | `add_user_meta` | `[users] meta` | |
 | `delete_user_meta` | `[users] meta` | |

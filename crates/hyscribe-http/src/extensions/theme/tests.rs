@@ -8594,7 +8594,7 @@ fn style_and_script_helpers_refuse_what_is_not_registered() {
 /// need a site: none refuses, one answers as PHP's `sanitize_text_field()`.
 #[tokio::test(flavor = "multi_thread")]
 async fn context_helpers_need_a_site() {
-    let (site, _) = hello_page("/").await;
+    let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
         let call = ContextCall::Get(
@@ -8606,11 +8606,41 @@ async fn context_helpers_need_a_site() {
         assert_eq!(theme.context(&url, &|_| false), Err(NO_SITE.into()));
         let ssl = ContextCall::Conditional("is_ssl".into(), Vec::new());
         assert_eq!(theme.context(&ssl, &|_| false), Err(NO_SITE.into()));
+        let size = |args: &[&str]| {
+            let json = |arg: &&str| hyscribe_phpser::json_decode(arg.as_bytes()).unwrap();
+            let args = args.iter().map(json).collect();
+            let name = "wp_get_typography_font_size_value".into();
+            theme.context(&ContextCall::Get(name, args), &|_| false)
+        };
+        let preset = r#"{"size":"20px"}"#;
+        assert_eq!(size(&[preset]), Err(NO_SITE.into()));
         theme.read_from(&site);
         assert_eq!(
             theme.context(&call, &|_| false),
             Ok(Value::String(b"a b".to_vec()))
         );
+        // `$settings` of false is `typography.fluid` off.
+        assert_eq!(size(&[preset, "false"]), Ok(text("20px")));
+        let fluid = size(&[preset, "true"]);
+        assert_eq!(fluid, size(&[preset, r#"{"typography":{"fluid":true}}"#]));
+        assert_ne!(fluid, Ok(text("20px")));
+        assert_eq!(size(&[r#"{"name":"none"}"#]), Ok(Value::Null));
+        for refused in [&["1"][..], &[preset, "1"], &[preset, "true", "1"], &[]] {
+            assert_eq!(size(refused), Err(UNSERVED.into()), "{refused:?}");
+        }
+        // On a classic page the page's own global settings.
+        for fluid in [false, true] {
+            let json =
+                format!(r#"{{"version":3,"settings":{{"typography":{{"fluid":{fluid}}}}}}}"#);
+            let global = hyscribe_render::theme::classic_global_styles(
+                (Some(json.as_bytes()), None),
+                None,
+                &|_: &str| Value::Bool(false),
+            );
+            let head = (&untitled(), Some(Arc::new(global)));
+            theme.begin((&site, &request), &hello_files(), head);
+            assert_eq!(size(&[preset]) == Ok(text("20px")), !fluid);
+        }
     })
     .await
     .unwrap();

@@ -769,7 +769,7 @@ fn a_dispatcher_runs_no_blocks_by_default() {
             .is_none()
     );
     assert!(bare.block_type("ext/card").is_none());
-    assert!(bare.block_hooks().is_empty());
+    assert!(bare.block_hooks().is_empty() && bare.block_pieces().is_empty());
     assert!(bare.widget_type("ext_widget").is_none());
     assert!(bare.widget_forms().is_empty() && bare.block_names().is_empty());
     assert!(bare.widget_form("w", "2", &Value::Null).is_none());
@@ -809,6 +809,7 @@ impl Dispatch for Blocks {
             name: name.into(),
             metadata: Value::Null,
             dynamic: true,
+            skips_inner: false,
         })
     }
 
@@ -818,6 +819,10 @@ impl Dispatch for Blocks {
 
     fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
         (name == "ext/card").then(|| args[1].clone())
+    }
+
+    fn block_pieces(&self) -> Vec<BlockPiece> {
+        vec![BlockPiece::Html(b"piece".to_vec())]
     }
 
     fn post_types(&self) -> Vec<(String, Value)> {
@@ -866,6 +871,7 @@ impl Dispatch for Blocks {
 fn the_block_functions_ask_the_dispatcher_of_the_thread() {
     assert!(!has_dispatch() && !has_block_hooks() && !has_filter("maybe_null"));
     assert!(block_type("ext/card").is_none() && block_hooks().is_empty());
+    assert!(block_pieces().is_empty());
     assert!(render_block("ext/card", [Value::Null, Value::Null, Value::Null]).is_none());
     assert!(widget_type("ext_widget").is_none());
     assert!(widget_forms().is_empty() && block_names().is_empty());
@@ -890,6 +896,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
         let args = [Value::Null, Value::Int(5), Value::Null];
         assert_eq!(render_block("ext/card", args.clone()), Some(Value::Int(5)));
         assert!(render_block("ext/other", args).is_none());
+        assert_eq!(block_pieces(), [BlockPiece::Html(b"piece".to_vec())]);
         assert_eq!(
             widget_type("ext_widget").map(|w| w.class_name),
             Some("widget_ext".into())

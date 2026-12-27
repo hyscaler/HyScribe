@@ -313,6 +313,8 @@ pub(crate) struct Renderer<'a> {
     /// The context `render_block_context` answered for the block about to
     /// render.
     pub(crate) filtered: Option<Vec<(Key, Value)>>,
+    /// What the extensions' blocks may still have rendered for them.
+    pub(crate) composing: crate::compose::Composing,
 }
 
 /// A string attribute.
@@ -392,6 +394,7 @@ impl<'a> Renderer<'a> {
             block_parents: Vec::new(),
             pre_parents: Vec::new(),
             filtered: None,
+            composing: crate::compose::Composing::default(),
         }
     }
 
@@ -458,43 +461,69 @@ impl Renderer<'_> {
 
     /// `render_block()` for one block.
     pub(crate) fn block(&mut self, block: &Block) -> Vec<u8> {
-        if self.depth == MAX_RENDER_DEPTH || self.context.site.out_of_time() {
+        let over = self.depth == MAX_RENDER_DEPTH || self.context.site.out_of_time();
+        if over || !self.composing.block() {
             return Vec::new();
         }
-        let watched = hooks::has_filter("pre_render_block");
-        if watched {
-            if let Some(html) = self.pre_rendered(block) {
-                return html;
-            }
-            self.pre_parents.push(parent_entry(block));
+        let data_filtered = hooks::has_filter("render_block_data");
+        let watched = data_filtered || hooks::has_filter("pre_render_block");
+        if watched && let Some(html) = self.pre_rendered(block) {
+            return html;
         }
         self.depth += 1;
+        // The global post and loop an extension's callbacks read as the block
+        // renders: those of the item of a query loop its inner blocks are in.
+        let html = crate::global::publishing(self.global(), || {
+            let changed = if data_filtered {
+                self.filter_data(block)
+            } else {
+                self.core_data(block)
+            };
+            let block = changed.as_ref().unwrap_or(block);
+            if watched {
+                self.pre_parents.push(parent_entry(block));
+            }
+            let html = self.dequeuing(|r| {
+                if r.context_filtered() {
+                    r.render_filtered(block)
+                } else {
+                    r.render_block(block)
+                }
+            });
+            if watched {
+                self.pre_parents.pop();
+            }
+            html
+        });
+        self.depth -= 1;
+        html
+    }
+
+    /// Runs `render`: a block that renders nothing dequeues what it and its
+    /// inner blocks enqueued.
+    pub(crate) fn dequeuing(&mut self, render: impl FnOnce(&mut Self) -> Vec<u8>) -> Vec<u8> {
         let styles = self.assets.styles.len();
         let scripts = self.assets.scripts.len();
         let ext_scripts = self.assets.ext_scripts.len();
         let modules = self.assets.modules.len();
-        // The global post and loop an extension's callbacks read as the block
-        // renders: those of the item of a query loop its inner blocks are in.
-        let html = crate::global::publishing(self.global(), || {
-            if self.context_filtered() {
-                self.render_filtered(block)
-            } else {
-                self.render_block(block)
-            }
-        });
-        if watched {
-            self.pre_parents.pop();
-        }
-        // A block that renders nothing dequeues what it and its inner
-        // blocks enqueued.
+        let html = render(self);
         if php_trim(&html).is_empty() {
             self.assets.styles.truncate(styles);
             self.assets.scripts.truncate(scripts);
             self.assets.ext_scripts.truncate(ext_scripts);
             self.assets.modules.truncate(modules);
         }
-        self.depth -= 1;
         html
+    }
+
+    /// Core's `render_block_data` callbacks, all of priority 10: the block
+    /// they changed, none for one they left.
+    pub(crate) fn core_data(&mut self, block: &Block) -> Option<Block> {
+        let styled = self.elements(block);
+        let varied = self.style_variation(styled.as_ref().unwrap_or(block));
+        let changed = varied.or(styled);
+        let custom = self.custom_css(changed.as_ref().unwrap_or(block));
+        custom.or(changed)
     }
 
     /// Whether the block's type supports the Interactivity API, as a core
@@ -518,12 +547,6 @@ impl Renderer<'_> {
     }
 
     pub(crate) fn render_block(&mut self, block: &Block) -> Vec<u8> {
-        let styled = self.elements(block);
-        let block = styled.as_ref().unwrap_or(block);
-        let varied = self.style_variation(block);
-        let block = varied.as_ref().unwrap_or(block);
-        let custom = self.custom_css(block);
-        let block = custom.as_ref().unwrap_or(block);
         let root_interactive = !self.in_interactive && self.interactive(block);
         self.in_interactive |= root_interactive;
         // Inner blocks get this block's layout as `parentLayout`.
@@ -661,6 +684,21 @@ impl Renderer<'_> {
         for id in types.map_or(&[][..], |t| &t.view_script_modules) {
             self.assets.enqueue_module(id);
         }
+        let html = self.output_filtered(block, html);
+        if root_interactive {
+            self.in_interactive = false;
+            let seeded = self.context.site.extension_interactivity();
+            let directed = process_directives_with(&html, &seeded.state);
+            if directed.router_region {
+                self.add_router();
+            }
+            return directed.html;
+        }
+        html
+    }
+
+    /// The `render_block` and `render_block_{$name}` filters of `html`.
+    pub(crate) fn output_filtered(&mut self, block: &Block, html: Vec<u8>) -> Vec<u8> {
         // The parsed block the filters are handed, with `parentLayout` as
         // `wp_add_parent_layout_to_parsed_block()` adds it.
         let parent_layout = self.parent_layout.clone();
@@ -686,17 +724,7 @@ impl Renderer<'_> {
         if block.name.as_deref() == Some("core/image") && this.borrow().lightbox {
             core.push((15, Box::new(lightbox)));
         }
-        let html = apply_filters_among_with(&named, html, parsed, core).to_php_string();
-        if root_interactive {
-            self.in_interactive = false;
-            let seeded = self.context.site.extension_interactivity();
-            let directed = process_directives_with(&html, &seeded.state);
-            if directed.router_region {
-                self.add_router();
-            }
-            return directed.html;
-        }
-        html
+        apply_filters_among_with(&named, html, parsed, core).to_php_string()
     }
 
     /// What the first `data-wp-router-region` of a request adds: the

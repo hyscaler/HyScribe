@@ -825,6 +825,11 @@ async fn reviewing(dir: &std::path::Path) -> (Arc<Site>, Writer) {
 
 /// [`reviewing`] with `ext_hooks` set to `state`.
 async fn reviewing_in(dir: &std::path::Path, state: &str) -> (Arc<Site>, Writer) {
+    reviewing_as(dir, state, crate::extensions::tests::MANIFEST).await
+}
+
+/// [`reviewing_in`] with the test extension's manifest `manifest`.
+async fn reviewing_as(dir: &std::path::Path, state: &str, manifest: &str) -> (Arc<Site>, Writer) {
     let db = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
@@ -841,7 +846,7 @@ async fn reviewing_in(dir: &std::path::Path, state: &str) -> (Arc<Site>, Writer)
         file.len()
     );
     crate::tests::private_views::execute(&db, &sql).await;
-    crate::extensions::tests::install(dir);
+    crate::extensions::tests::install_as(dir, manifest);
     let open = async || Writer::open(&db, Mode::Primary).await.unwrap();
     let (site, _) = logged_in(hyscribe_testkit::saves::name(), dir).await;
     let site = Arc::into_inner(site).unwrap();
@@ -899,16 +904,23 @@ async fn cookies_of(site: &Arc<Site>, login: &str) -> String {
 }
 
 /// An extension's comment hooks run as the person who posts the comment, by
-/// the form or the REST API, with what that person may do, as in PHP.
+/// the form or the REST API, with what that person may do, as in PHP. The
+/// extension has no hook of the REST API's start, which sets the user too.
 #[tokio::test(flavor = "multi_thread")]
 async fn comment_hooks_run_as_the_person_who_comments() {
+    let mut manifest = crate::extensions::tests::MANIFEST.to_string();
+    for hook in ["parse_request", "wp_loaded", "rest_api_init"] {
+        let listed = format!("\"{hook}\", ");
+        assert!(manifest.contains(&listed), "{hook}");
+        manifest = manifest.replace(&listed, "");
+    }
     let _saves = crate::admin::tests::SAVES.lock().await;
     for line in include_str!("../../tests/golden/extension-commenter.tsv").lines() {
         let [way, user, ran] = line.split('\t').collect::<Vec<_>>()[..] else {
             panic!("{line}");
         };
         let dir = tempfile::tempdir().unwrap();
-        let (site, writer) = reviewing_in(dir.path(), "commenter").await;
+        let (site, writer) = reviewing_as(dir.path(), "commenter", &manifest).await;
         let db = hyscribe_config::Database {
             name: hyscribe_testkit::saves::name().into(),
             ..fixture_database()

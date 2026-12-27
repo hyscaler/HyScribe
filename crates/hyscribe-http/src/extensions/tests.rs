@@ -29,7 +29,12 @@ pub(crate) const FILE: &str = "hyscribe-test/hyscribe-test.php";
 /// permission it asks for approved (ADR 0032), not yet active, and gives
 /// its folder.
 pub(crate) fn install(plugins: &Path) -> std::path::PathBuf {
-    let folder = install_undecided(plugins);
+    install_as(plugins, MANIFEST)
+}
+
+/// [`install`] with another manifest.
+pub(crate) fn install_as(plugins: &Path, manifest: &str) -> std::path::PathBuf {
+    let folder = install_undecided_as(plugins, manifest);
     approve_every(&hyscribe_ext::installed::find(plugins, FILE).unwrap());
     folder
 }
@@ -90,9 +95,7 @@ pub(crate) fn install_undecided(plugins: &Path) -> std::path::PathBuf {
 /// that loads the extension and does not test the limits: a busy machine
 /// does not end its calls. The Plugins screen lists such a manifest's limits.
 pub(crate) fn install_wide(plugins: &Path) -> std::path::PathBuf {
-    let folder = install_undecided_as(plugins, &wide_manifest());
-    approve_every(&hyscribe_ext::installed::find(plugins, FILE).unwrap());
-    folder
+    install_as(plugins, &wide_manifest())
 }
 
 /// The test extension's manifest with the limits of [`install_wide`].

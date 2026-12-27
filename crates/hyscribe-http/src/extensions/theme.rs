@@ -749,10 +749,11 @@ fn opened(
     }
 }
 
-/// The post being rendered, and whether in the loop, for one of [`OF_POST`].
-fn global_post(name: &str) -> Option<(u64, bool)> {
+/// The global post of what is being rendered, if it has one, and whether in
+/// the loop, for one of [`OF_POST`].
+fn global_post(name: &str) -> Option<(Option<u64>, bool)> {
     let global = global().filter(|_| OF_POST.contains(&name))?;
-    Some((global.post?, global.in_the_loop))
+    Some((global.post, global.in_the_loop))
 }
 
 /// Why a classic theme's page failed.
@@ -1788,8 +1789,11 @@ impl Theme {
             None => (Request::default(), viewer),
         };
         if let Some((id, _)) = post {
-            let read = tokio::task::block_in_place(|| handle.block_on(site.db.post(id)));
-            request.posts = read.map_err(super::failed)?.into_iter().collect();
+            request.posts.clear();
+            if let Some(id) = id {
+                let read = tokio::task::block_in_place(|| handle.block_on(site.db.post(id)));
+                request.posts.extend(read.map_err(super::failed)?);
+            }
         }
         let page = opened((&site, &request), handle, (viewer, true));
         if let Some((_, in_the_loop)) = post {

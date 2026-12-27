@@ -9830,6 +9830,8 @@ async fn the_post_being_rendered_answers_its_tags() {
         assert_eq!(asked(Some(rendering(2, false))), outside);
         let gone = format!("false | {unserved} |  | true");
         assert_eq!(asked(Some(rendering(999, true))), gone);
+        let none = format!("false | {unserved} |  | false");
+        assert_eq!(asked(Some(Global::default())), none);
         // A tag of the query is the request's, not the post's.
         let single = ThemeCall::Conditional("is_single".into(), Vec::new());
         let single = publishing(rendering(2, true), || theme.answer(&single));

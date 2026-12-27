@@ -863,14 +863,14 @@ pub trait Site: Send + Sync {
     /// and one the user may not moderate.
     fn set_comment_status(&self, id: u64, status: &str) -> Result<bool, Unkept>;
     /// `wp_spam_comment( $id )` or another [`Mark`] of a comment of a type in
-    /// `kinds` that the signed in user may edit, one of `deletes` where the
-    /// site has no trash and [`Mark::Trash`] deletes: false for no such
-    /// comment.
+    /// `types`' first list that the signed in user may edit, one of its
+    /// second where the site has no trash and [`Mark::Trash`] deletes: false
+    /// for no such comment.
     fn mark_comment(
         &self,
         id: u64,
         mark: Mark,
-        (kinds, deletes): (&BTreeSet<String>, &BTreeSet<String>),
+        types: (&BTreeSet<String>, &BTreeSet<String>),
     ) -> Result<bool, Unkept>;
     /// `wp_delete_comment( $id, $force )` of a comment of a type in `kinds`
     /// that the signed in user may edit: false for no such comment.

@@ -32,7 +32,8 @@ impl Columns {
             return *digits;
         }
         let after = self.after.as_ref()?;
-        *after.get((at + after.len()).checked_sub(count)?)?
+        let at = (at + after.len()).checked_sub(count)?;
+        after.get(at).copied().flatten()
     }
 }
 
@@ -69,11 +70,10 @@ pub(crate) fn columns(statement: &Statement) -> Columns {
 /// stands beside; none where they are not fixed or hang on a column's type.
 fn digits(expr: &Expr) -> Option<usize> {
     let digits = match expr {
-        Expr::Nested(inner)
-        | Expr::UnaryOp {
+        Expr::UnaryOp {
             op: UnaryOperator::Minus | UnaryOperator::Plus,
-            expr: inner,
-        } => digits(inner)?,
+            expr,
+        } => digits(expr)?,
         Expr::Value(value) => match &value.value {
             Value::Number(text, _) if !text.contains('e') => {
                 text.split_once('.').map_or(0, |(_, digits)| digits.len())

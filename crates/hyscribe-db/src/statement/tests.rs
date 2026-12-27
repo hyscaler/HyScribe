@@ -815,6 +815,16 @@ async fn a_long_value_is_refused_rather_than_cut() {
     } else {
         assert_eq!(long, rows("80000"));
     }
+    // Two collations no literal takes part in: the plain text fails too.
+    let mixed = "SELECT COALESCE(l, 'x') FROM wp_hsl_kinds \
+                 WHERE s COLLATE utf8mb4_bin = tx COLLATE utf8mb4_general_ci";
+    let mixed = write
+        .extension(&shop(&Prepared::raw(mixed).unwrap()).unwrap(), CORPUS)
+        .await;
+    assert!(
+        matches!(&mixed, Err(Unanswered::Server(why)) if why.contains("Illegal mix of collations")),
+        "{mixed:?}"
+    );
     drop(write);
     drop_tables(&writer, state).await;
 }

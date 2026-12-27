@@ -237,6 +237,13 @@ foreach ( array_keys( $parser->timezone ) as $zone ) {
 	$dates[] = "4 Nov 2026 12:00 $zone";
 	$dates[] = 'Wed, 4-Nov-26 12:00:00 ' . strtolower( $zone );
 }
+// A date of each form cut short at each byte, and with each byte another.
+foreach ( array( '4 Nov 2026 12:00:30 +0130', 'Wed, 4 Nov 2026 9:05:07 -0130', 'Wed, 04-Nov-26 12:00:30 CET', 'Wed Nov 4 12:00:30 2026', '2026-11-04T12:00:30.5+01:30' ) as $whole ) {
+	for ( $at = 1; $at < strlen( $whole ); $at++ ) {
+		$dates[] = substr( $whole, 0, $at );
+		$dates[] = substr_replace( $whole, '?', $at, 1 );
+	}
+}
 foreach ( $dates as $date ) {
 	$time = $parser->parse( $date );
 	$read = false;

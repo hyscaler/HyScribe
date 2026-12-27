@@ -206,8 +206,7 @@ fn without_comments(date: &[u8]) -> Vec<u8> {
 /// `date_rfc2822()`: `DD Mon YYYY hh:mm[:ss] zone` anywhere in the date.
 fn rfc2822(date: &[u8]) -> Option<i64> {
     let date = without_comments(date);
-    let mut digits = date.iter().enumerate().filter(|(_, b)| b.is_ascii_digit());
-    digits.find_map(|(at, _)| rfc2822_at(Rest(date.get(at..)?)))
+    (0..date.len()).find_map(|at| rfc2822_at(Rest(date.get(at..).unwrap_or_default())))
 }
 
 fn rfc2822_at(mut rest: Rest<'_>) -> Option<i64> {
@@ -296,14 +295,14 @@ fn clock(rest: &mut Rest<'_>) -> Option<[i64; 3]> {
 /// day named.
 fn loose(date: &[u8]) -> Option<i64> {
     let mut rest = Rest(date);
-    let named = rest.name(DAYS.get(..ENGLISH.0)?);
+    let named = rest.name(DAYS.get(..ENGLISH.0).unwrap_or_default());
     if named.is_some() {
         rest.byte(b",");
         rest.space();
     }
     let day = rest.number(1, 2).filter(|day| *day <= 31)?;
     rest.space()?;
-    let month = rest.name(MONTHS.get(..ENGLISH.1)?)?;
+    let month = rest.name(MONTHS.get(..ENGLISH.1).unwrap_or_default())?;
     rest.space()?;
     let long = rest.number(4, 4);
     let year = match long {
@@ -332,8 +331,8 @@ fn loose(date: &[u8]) -> Option<i64> {
                 ];
                 KNOWN
                     .iter()
-                    .find(|zone| zone.eq_ignore_ascii_case(rest.0))?;
-                rest.letters()?
+                    .find(|zone| zone.eq_ignore_ascii_case(rest.0))
+                    .and_then(|_| rest.letters())?
             }
         },
     };

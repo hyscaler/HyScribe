@@ -230,9 +230,9 @@ async fn server(conn: &mut Connection) -> Result<(u64, bool), sqlx::Error> {
     let row = sqlx::query("SELECT CONNECTION_ID(), VERSION()")
         .fetch_one(conn)
         .await?;
-    let version = row.try_get_unchecked::<&str, _>(1)?;
-    let fixes = version.contains("MariaDB");
-    Ok((crate::integer(&crate::Record::of(&row), 0)?, fixes))
+    let version = row.try_get_unchecked::<&str, _>(1);
+    let fixes = version.is_ok_and(|version| version.contains("MariaDB"));
+    crate::integer(&crate::Record::of(&row), 0).map(|id| (id, fixes))
 }
 
 /// Stops the statement connection `id` runs, from another connection: as

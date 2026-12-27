@@ -29,6 +29,7 @@ fn a_rounded_number_has_fixed_digits() {
         ("TRUNCATE(n, 3) AS t", Some(3)),
         ("((ROUND(n, 2)))", Some(2)),
         ("-ROUND(n, 2)", Some(2)),
+        ("-(ROUND(n, 2))", Some(2)),
         ("NOT ROUND(n, 2)", None),
         ("ROUND(n, 2) + 1", Some(2)),
         ("1.255 - ROUND(n, 2)", Some(3)),
@@ -81,6 +82,8 @@ fn fixed_digits_are_told_by_the_column_s_place() {
     let star = "SELECT ROUND(n, 1), l.*, ROUND(n, 3), l.*, ROUND(n, 2), n FROM wp_log l";
     let expected = [Some(1), None, None, None, None, None, Some(2), None];
     assert_eq!(of(star, 8), expected);
+    // Fewer columns than the statement names are never answered.
+    assert_eq!(checked(star).decimals(1, 2), None);
     assert_eq!(of("SELECT * FROM wp_log", 2), [None, None]);
     let union = "SELECT ROUND(n, 1) FROM wp_log UNION SELECT 1";
     assert_eq!(of(union, 1), [None]);

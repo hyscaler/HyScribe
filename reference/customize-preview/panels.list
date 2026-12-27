@@ -19,3 +19,5 @@ widget-new	yes	x=1	{"widget_custom_html[4]":{"raw_instance":{"title":"New","cont
 widget-contexts	yes	x=1	{}	{"widget[text-2]":["text",{},{"sidebar_id":"sidebar-9"},{"sidebar_id":""}],"widget[text-9]":[{"sidebar_id":"sidebar-1"}],"widget[nothing-1]":[{"sidebar_id":"sidebar-1"}],"widget[]":[{"sidebar_id":"sidebar-1"}]}
 widget-no-support	no	x=1	{}	{"widget[text-2]":[{"sidebar_id":"sidebar-1","sidebar_instance_number":1}]}
 widget-and-menu	yes	x=1	{}	{"widget[text-2]":[{"sidebar_id":"sidebar-1","sidebar_instance_number":1}],"nav_menu_instance[%hmac0%]":[%menu0%]}
+widget-unclosed	yes	x=1	{}	{"widget[text-2":[{"sidebar_id":"sidebar-1"}],"widget":[{"sidebar_id":"sidebar-1"}]}
+widget-sidebar-number	yes	x=1	{}	{"widget[text-2]":[{"sidebar_id":5},{"sidebar_id":true}]}

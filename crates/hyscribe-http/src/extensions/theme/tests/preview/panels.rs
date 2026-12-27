@@ -215,6 +215,28 @@ async fn the_panels_are_told_and_refreshed_as_php_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A menu whose signature is no text renders nothing, where PHP ends the
+/// request with a fatal error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_menu_signed_by_a_number_renders_nothing() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = panels_world("menus", "").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let id = format!("nav_menu_instance[{}]", "0f".repeat(16));
+    let body = form(
+        "{}",
+        Some(&format!(r#"{{"{id}":[{{"args_hmac":5}}]}}"#)),
+        &nonce,
+    );
+    let uri = format!("/?x=1&customize_changeset_uuid={UUID}");
+    let response = world.ask(Method::POST, &uri, &admin, body).await;
+    assert_eq!(response.status(), 200);
+    let answer = page_of(response).await;
+    let contents = format!(r#"{{"success":true,"data":{{"contents":{{"{id}":[false]}}"#);
+    assert!(answer.starts_with(&contents), "{answer}");
+}
+
 /// The scripts of `reference/customize/hooks.php` a theme enqueues on the
 /// preview's hook, in the lines of `reference/customize/hooks-golden.sh`.
 #[tokio::test(flavor = "multi_thread")]

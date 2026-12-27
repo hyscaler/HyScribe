@@ -2483,9 +2483,10 @@ async fn the_posts_list_reads_its_arguments() {
             (searched.filters.exact, searched.filters.sentence.as_str()),
             (true, "hello world")
         );
-        // `0` is `empty()`, which searches nothing; over 1600 bytes is none.
+        // `WP_Query` searches a text of any length, `0` too, which it ranks
+        // by nothing; over 1600 bytes is none.
         let zero = list_args(&admin, "/hs-admin/edit?s=0").unwrap();
-        assert!(zero.filters.search.is_empty());
+        assert_eq!(zero.filters.search, ["0"]);
         let long = list_args(&admin, &format!("/hs-admin/edit?s={}", "x".repeat(1601))).unwrap();
         assert!(long.filters.search.is_empty());
         // A category's slug chooses it in the filter, as `cat` does.

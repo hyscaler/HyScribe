@@ -1037,7 +1037,7 @@ async fn served_full(
 async fn the_screen_lists_installed_extensions() {
     use crate::admin::tests::{page_of, send};
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress", None, dir.path()).await;
+    let (site, cookies, plugins) = served("wordpress", None, dir.path()).await;
     for query in ["", "?plugin_status=search"] {
         let uri = format!("/hs-admin/plugins{query}");
         let response = send(&site, "GET", &uri, &cookies, None).await;
@@ -1047,6 +1047,18 @@ async fn the_screen_lists_installed_extensions() {
         let php = screen("x13inactive", query);
         same(&compared(&php), &compared(&page), query);
     }
+    // Its faults in visitors' requests are told.
+    let folder = hyscribe_ext::installed::list(plugins.path())
+        .remove(0)
+        .folder;
+    let faults = folder.join(hyscribe_ext::faults::VISITORS);
+    std::fs::write(faults, "visitors 3 1795161600 memory ext_hook\n").unwrap();
+    let response = send(&site, "GET", "/hs-admin/plugins", &cookies, None).await;
+    let page = page_of(response).await;
+    let told = "in 3 requests from people who may not manage plugins";
+    assert!(page.contains(told), "{page}");
+    let last = "The last was at 2026-11-20 08:00 UTC: memory in <code>ext_hook</code>.";
+    assert!(page.contains(last), "{page}");
     let response = send(&site, "GET", "/hs-admin/plugins?s=x", &cookies, None).await;
     assert_eq!(response.status(), 501);
 }
@@ -1711,8 +1723,9 @@ fn php_rows(kind: &str) -> Vec<(String, String)> {
 /// The test extension installed and activated changes the front end and
 /// hs-admin as its hooks say, as the plugin it stands in for changes PHP's
 /// (the head hooks over the default install's pages and a feed too),
-/// each request in an instance of its own, two at once too; three traps
-/// disable it until it is activated again; deactivated, it changes nothing,
+/// each request in an instance of its own, two at once too; three traps in
+/// an administrator's requests, and none of a visitor's, disable it until
+/// it is activated again; deactivated, it changes nothing,
 /// and an activation whose export traps leaves it inactive as PHP leaves a
 /// plugin whose activation ends in a fatal error.
 #[tokio::test(flavor = "multi_thread")]
@@ -2040,8 +2053,21 @@ async fn the_extension_runs_as_its_hooks_say() {
     assert_eq!(traced, 12);
     raw_sql(&config, TRACE_GONE).await;
     hooks("trap").await;
-    for _ in 0..3 {
+    for _ in 0..4 {
         assert_eq!(front("/").await, php_body("x13fail", "/"));
+    }
+    let record = hyscribe_ext::faults::read(&folder);
+    assert_eq!(record, Some(hyscribe_ext::faults::Record::default()));
+    hooks("on").await;
+    assert_eq!(front("/").await, php_body("x13hooks", "/"));
+    let row = async || {
+        let screen = page_of(live(&site, "/hs-admin/plugins", &cookies).await).await;
+        screen.contains("This plugin failed in 1 request from people who may not manage plugins")
+    };
+    assert!(row().await);
+    hooks("trap").await;
+    for _ in 0..3 {
+        live(&site, "/", &cookies).await;
     }
     let record = hyscribe_ext::faults::read(&folder).unwrap();
     assert!(record.disabled().is_some(), "{record:?}");
@@ -2050,6 +2076,7 @@ async fn the_extension_runs_as_its_hooks_say() {
     // Activating again enables it again; nothing else is run.
     assert_eq!(act("activate").await, done("activate"));
     assert!(!folder.join(hyscribe_ext::faults::FILE).exists());
+    assert!(!row().await);
     assert_eq!(front("/").await, php_body("x13hooks", "/"));
     assert_eq!(act("deactivate").await, done("deactivate"));
     assert_eq!(option("ext_active").await, None);
@@ -2092,6 +2119,7 @@ fn limits_asked_for_are_listed() {
         folder: PathBuf::new(),
         approved: false,
         disabled: false,
+        visitors: None,
     };
     let plugin = crate::admin::listed(installed, None);
     assert_eq!(plugin.limits, Some((100, 250, 16)));
@@ -3057,9 +3085,13 @@ async fn the_extension_s_rest_routes_are_php_s() {
             // A namespace index lists the routes served only.
             assert_eq!(ours, php, "{what}");
         }
-        // A trap is counted: activated again, so the extension keeps running.
+        // A trap is counted, toward disabling the extension in the
+        // administrator's requests only: activated again, so it keeps running.
         if case.status == 500 {
-            assert!(folder.join(hyscribe_ext::faults::FILE).exists());
+            let counts = case.who == "administrator";
+            let kept = |name: &str| folder.join(name).exists();
+            assert_eq!(kept(hyscribe_ext::faults::FILE), counts, "{what}");
+            assert_eq!(kept(hyscribe_ext::faults::VISITORS), !counts, "{what}");
             crate::admin::media::tests::as_role(&config, "administrator").await;
             for action in ["deactivate", "activate"] {
                 let nonce = format!("{action}-plugin_{FILE}");

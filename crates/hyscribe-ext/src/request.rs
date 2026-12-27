@@ -2223,7 +2223,8 @@ impl Shared {
     }
 
     /// A call's outcome: a trap, timeout or memory fault stops the
-    /// extension for the request and counts, a stall stops it and counts
+    /// extension for the request and counts, toward disabling it unless the
+    /// request is of someone who may not manage plugins, a stall stops it and counts
     /// nothing; its own error is reported.
     fn settle<R>(
         &self,
@@ -2248,14 +2249,28 @@ impl Shared {
                     kind,
                     hook: hook.to_string(),
                 });
-                if let Some(unrecorded) = counted.and_then(|counted| extension.count(counted)) {
+                let (told, unrecorded) = match counted {
+                    None => (true, None),
+                    Some(counted) if self.manages() => (true, extension.count(counted)),
+                    Some(counted) => extension.count_visitor(counted),
+                };
+                if let Some(unrecorded) = unrecorded {
                     self.report(extension, hook, callback, unrecorded);
+                }
+                if !told {
+                    return Err(fault);
                 }
                 fault
             }
         };
         self.report(extension, hook, callback, fault.clone());
         Err(fault)
+    }
+
+    /// Whether the request is the cron's, or of someone who may manage
+    /// plugins: a visitor's never decides whether an extension runs.
+    fn manages(&self) -> bool {
+        self.background.load(Ordering::Relaxed) || self.site.user_can("activate_plugins", &[])
     }
 
     /// The phase of a store running for extension `ext` in this request.

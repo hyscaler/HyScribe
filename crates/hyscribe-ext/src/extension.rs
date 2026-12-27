@@ -16,7 +16,7 @@ use wasmtime::Engine;
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre};
 
 use crate::clock::{Clock, Spent, Times};
-use crate::faults::{self, Counted, Record};
+use crate::faults::{self, Counted, Record, Tally};
 use crate::host::{Lifecycle, Phase, State, begin, classify, refused};
 use crate::limits::bounded;
 use crate::manifest::Kind;
@@ -569,6 +569,8 @@ pub struct Extension {
     pub(crate) init_reads: Vec<crate::host::InitRead>,
     /// The fault record, under the extension's lock.
     record: Mutex<Record>,
+    /// The faults of visitors' requests, under a lock of their own.
+    visitors: Mutex<Tally>,
     pub(crate) disabled: AtomicBool,
 }
 
@@ -765,6 +767,7 @@ impl Prepared {
             block_types,
             init_reads: state.init_reads,
             record: Mutex::new(self.record.clone()),
+            visitors: Mutex::new(Tally::read(&self.folder)),
             disabled: AtomicBool::new(false),
         })
     }
@@ -1035,6 +1038,21 @@ impl Extension {
         }
         let written = faults::write(&self.folder, &record);
         written.err().map(|e| Fault::Unrecorded(e.to_string()))
+    }
+
+    /// Counts a fault in the request of someone who may not manage plugins,
+    /// which never disables it: whether the log is told of this one, and a
+    /// failed write.
+    pub(crate) fn count_visitor(&self, fault: Counted) -> (bool, Option<Fault>) {
+        let mut tally = self.visitors.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(due) = tally.count(fault) else {
+            return (false, None);
+        };
+        let written = faults::write_visitors(&self.folder, &due);
+        (
+            true,
+            written.err().map(|e| Fault::Unrecorded(e.to_string())),
+        )
     }
 }
 

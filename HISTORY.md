@@ -23,6 +23,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: on such a request `is_home()` and `is_front_page()` answered true and a missing post made `is_404()` true, and `template_redirect` callbacks after `redirect_canonical()` were told nothing of the request
 - `wp-trackback.php` fires `wp`, as in WordPress
 - Recorded from PHP: 31 requests of `reference/query-kinds/golden.sh`
+## 2026-12-27: v0.2.11
+
+- Security release: v0.2.10 with the fixes below and nothing else. The faults were confirmed on v0.2.10, and the code of earlier releases has the first two as well: metadata whose value is NULL, and a visitor's request that turned a plugin off
+- Fixed: one row of metadata with NULL for its value, which WordPress's tables allow and plugins store, failed every page that read it. It reads as in PHP now
+- Fixed: a new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut. A plugin's check of a registration, such as a captcha, could be skipped with a very long address
+- Fixed: a plugin that asks for the site's address while it is activated, such as HyScribe SEO Suite, can be activated from the Plugins screen
+- Fixed: markup that repeats an attribute hundreds of times in one tag no longer makes a page grow to gigabytes
 
 ## 2026-12-27: Repeated attributes in markup
 
@@ -116,6 +123,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-26: What a request may hand to an extension
 
+- Decided (ADR 0022, 2026-12-27): the faults of an extension in the requests of people who may not manage plugins end its part of the request and never disable it. The Plugins and Themes screens count them
 - The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file to 4 MiB (docs/EXTENSIONS.md)
 - A callback of a sensitive hook, `preprocess_comment` and `pre_comment_approved` among them, is called also when a text it is handed holds bytes that are not UTF-8: it is handed the text without them
 - The sketch of a form check in docs/EXTENSIONS.md treats a form that cannot be read as a missing answer, and refuses it

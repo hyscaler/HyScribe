@@ -38,6 +38,7 @@ pub(crate) fn installed() -> Plugin {
         pending: 0,
         refused: 0,
         disabled: false,
+        visitor_faults: None,
         origin: Origin::Unremarked,
         update: None,
     }
@@ -385,6 +386,33 @@ fn permissions_are_told_and_linked() {
             "<strong>HyScribe stopped running this plugin after repeated faults.</strong> Deactivate and activate it again to run it."
         ) + &plain(&link("Permissions"))
     );
+}
+
+/// Its faults in visitors' requests are counted on its row and in the
+/// theme's notice, the hook escaped, and it is not said to have stopped.
+#[test]
+fn faults_of_visitors_requests_are_told() {
+    let faulted = |count| Plugin {
+        visitor_faults: Some(VisitorFaults {
+            count,
+            at: 1_795_161_600,
+            kind: "memory",
+            hook: "a<b".into(),
+        }),
+        ..installed()
+    };
+    let told = |word: &str, requests: &str| {
+        format!(
+            "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p>This {word} failed in {requests} from people who may not manage plugins, and did nothing more in each. It still runs. The last was at 2026-11-20 08:00 UTC: memory in <code>a&lt;b</code>.</p></div>"
+        )
+    };
+    let permissions = grants(&installed(), true);
+    let row = grants(&faulted(1), true);
+    assert_eq!(row, told("plugin", "1 request") + &permissions);
+    let row = grants(&faulted(12), true);
+    assert_eq!(row, told("plugin", "12 requests") + &permissions);
+    let notice = theme_grants("T", &faulted(2), None, None);
+    assert_eq!(notice, told("theme", "2 requests"));
 }
 
 /// Where an unsigned or operator-signed package came from is said even on

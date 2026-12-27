@@ -1937,7 +1937,7 @@ fn listed(
     installed: hyscribe_ext::installed::Installed,
     index: Option<&hyscribe_registry::index::Index>,
 ) -> Plugin {
-    use hyscribe_admin::plugins::{Origin, Update};
+    use hyscribe_admin::plugins::{Origin, Update, VisitorFaults};
     use hyscribe_ext::origin::{self, Signer};
     let read = origin::read(&installed.folder).ok().flatten();
     let shown = match read.as_ref().map(|origin| &origin.signer) {
@@ -1981,6 +1981,12 @@ fn listed(
         pending,
         refused,
         disabled: installed.disabled,
+        visitor_faults: installed.visitors.map(|visitors| VisitorFaults {
+            count: visitors.count,
+            at: i64::try_from(visitors.last.at).unwrap_or(i64::MAX),
+            kind: visitors.last.kind.name(),
+            hook: visitors.last.hook,
+        }),
         origin: shown,
         update,
     }

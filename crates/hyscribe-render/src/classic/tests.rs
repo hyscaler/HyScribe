@@ -4802,3 +4802,33 @@ fn a_location_has_a_menu_where_the_theme_registers_it() {
     assert_eq!(has(&[text("old")]), Ok(false));
     assert_eq!(has(&[]), Err(Unserved));
 }
+
+/// A sidebar's widget as the REST API renders it: nothing for one no class
+/// registered, none where the sidebar's markup is not ported.
+#[test]
+fn a_rest_widget_is_rendered_in_its_sidebar() {
+    let sidebar = |before: &[u8]| Sidebar {
+        id: b"sidebar-1".to_vec(),
+        name: Vec::new(),
+        class: Vec::new(),
+        before_widget: before.to_vec(),
+        after_widget: b"</i>".to_vec(),
+        before_title: Vec::new(),
+        after_title: Vec::new(),
+        before_sidebar: Vec::new(),
+        after_sidebar: Vec::new(),
+        args: Vec::new(),
+    };
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let request = Request::default();
+    let settings = b"a:2:{i:2;a:1:{s:4:\"text\";s:1:\"x\";}s:12:\"_multiwidget\";i:1;}";
+    let site = Fixture {
+        options: [("widget_text", &settings[..])].into(),
+        ..Fixture::default()
+    };
+    let mut rendering = crate::rest::Rendering::new(&theme, &site, &request);
+    let mut shown =
+        |id: &str, before: &[u8]| rendering.sidebar_widget(id.as_bytes(), &sidebar(before));
+    assert_eq!(shown("nope-2", b"<i>"), Some(Vec::new()));
+    assert_eq!(shown("text-2", b"%3$s"), None);
+}

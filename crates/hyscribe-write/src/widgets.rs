@@ -104,14 +104,16 @@ async fn set_lists(write: &mut Write<'_>, lists: Vec<(Key, Entries)>) -> Result<
     set_sidebars_widgets(write, sidebars.collect()).await
 }
 
-/// The list of `sidebar`, added empty where there is none.
-fn list_of<'a>(lists: &'a mut Vec<(Key, Entries)>, sidebar: &Key) -> Option<&'a mut Entries> {
-    if lists.iter().all(|(known, _)| known != sidebar) {
-        lists.push((sidebar.clone(), Vec::new()));
-    }
-    let mut lists = lists.iter_mut();
-    let found = lists.find(|(known, _)| known == sidebar);
-    found.map(|(_, widgets)| widgets)
+/// `lists` with `change` made to the list of `sidebar`, an empty one where
+/// there is none.
+fn change(lists: &mut Vec<(Key, Entries)>, sidebar: &Key, change: impl FnOnce(&mut Entries)) {
+    let at = lists.iter().position(|(known, _)| known == sidebar);
+    let (at, mut entry) = match at {
+        Some(at) => (at, lists.remove(at)),
+        None => (lists.len(), (sidebar.clone(), Vec::new())),
+    };
+    change(&mut entry.1);
+    lists.insert(at, entry);
 }
 
 /// `wp_assign_widget_to_sidebar()`: the widget `id` taken out of the other
@@ -126,11 +128,13 @@ pub async fn assign(write: &mut Write<'_>, id: &[u8], sidebar: &[u8]) -> Result<
             widgets.remove(at);
         }
     }
-    if !is_empty_string(sidebar)
-        && let Some(widgets) = list_of(&mut lists, &Key::from_php_string(sidebar.to_vec()))
-    {
-        let next = next_key(widgets)?;
-        widgets.push((Key::Int(next), id));
+    if !is_empty_string(sidebar) {
+        let sidebar = Key::from_php_string(sidebar.to_vec());
+        let own = lists.iter().find(|(known, _)| *known == sidebar);
+        let next = own.map_or(Ok(0), |(_, widgets)| next_key(widgets))?;
+        change(&mut lists, &sidebar, |widgets| {
+            widgets.push((Key::Int(next), id));
+        });
     }
     set_lists(write, lists).await
 }
@@ -151,25 +155,20 @@ pub async fn set_sidebar(
     for (known, listed) in &original {
         for (at, widget) in listed {
             let given = widgets.contains(widget);
-            if *known != target
-                && given
-                && let Some(kept) = list_of(&mut lists, known)
-            {
-                kept.retain(|(key, _)| key != at);
+            if *known != target && given {
+                change(&mut lists, known, |kept| kept.retain(|(key, _)| key != at));
             }
-            if *known == target
-                && !given
-                && let Some(kept) = list_of(&mut lists, &inactive)
-            {
-                kept.push((Key::Int(next), widget.clone()));
+            if *known == target && !given {
+                let moved = (Key::Int(next), widget.clone());
+                change(&mut lists, &inactive, |kept| kept.push(moved));
                 next += 1;
             }
         }
     }
     let stored = Key::from_php_string(sidebar.to_vec());
-    if let Some(list) = list_of(&mut lists, &stored) {
+    change(&mut lists, &stored, |list| {
         *list = (0..).map(Key::Int).zip(widgets).collect();
-    }
+    });
     set_lists(write, lists).await
 }
 

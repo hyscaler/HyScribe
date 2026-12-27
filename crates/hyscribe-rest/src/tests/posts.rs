@@ -68,6 +68,12 @@ impl Site for Oracle {
     fn nav_menus(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+    fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
+        Vec::new()
+    }
+    fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>> {
+        None
+    }
     fn widget_form(&self, _: &str, _: (&str, &Value), _: &[u8]) -> Option<String> {
         None
     }

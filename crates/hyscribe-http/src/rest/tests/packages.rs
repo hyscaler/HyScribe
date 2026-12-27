@@ -460,6 +460,18 @@ async fn the_widgets_are_read_and_written_as_php() {
     let (status, refused) = page("editor").await;
     assert_eq!(status, 403);
     assert!(refused.contains("Sorry, you are not allowed to access this page."));
+    // Without a writer nothing retrieves the sidebars' widgets.
+    let cookie = crate::tests::comment_form::cookies(&site, "administrator").await;
+    let shadow = Site {
+        writer: None,
+        ..Arc::into_inner(site).unwrap()
+    };
+    let request = axum::http::Request::builder()
+        .uri("/hs-admin/widgets")
+        .header(header::HOST, "127.0.0.1:8081")
+        .header(header::COOKIE, cookie);
+    let response = send(&Arc::new(shadow), request, "").await;
+    assert_eq!(response.status(), 501);
 }
 
 /// A page template without `Template Post Type` is for pages.

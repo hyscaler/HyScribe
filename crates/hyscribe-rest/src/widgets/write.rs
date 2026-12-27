@@ -232,18 +232,16 @@ fn plan_create(context: &Context, params: &Params) -> Result<Plan, RestError> {
     Ok(plan(context, Some(WidgetWrite::Save(save)), text(sidebar)))
 }
 
-/// The sidebar the widget `id` is in once `retrieve_widgets()` ran, if any;
-/// 501 where the site does not store what it changes.
-fn held(context: &Context, id: &[u8]) -> Result<Option<Vec<u8>>, RestError> {
-    let sidebars = super::retrieved(context).ok_or_else(RestError::not_ported)?;
-    Ok(super::sidebar_of(&sidebars, id))
+/// The sidebar the widget `id` is in once `retrieve_widgets()` ran, if any.
+fn held(context: &Context, id: &[u8]) -> Option<Vec<u8>> {
+    super::sidebar_of(&super::sidebars_widgets(context), id)
 }
 
 /// `update_item()`; a widget that is in no sidebar and of no class is not
 /// ported.
 fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let id = params.text("id");
-    let held = held(context, &id)?;
+    let held = held(context, &id);
     let (base, number) = parsed(&id);
     let Some(held) = held else {
         return Err(match is_class(&base) {
@@ -277,11 +275,10 @@ fn finish_save(
     outcome: Outcome,
 ) -> Result<Response, RestError> {
     let creates = params.route == WIDGETS;
-    let id = match (&plan.write, &outcome) {
-        (Write::Widget(Some(write)), Outcome::Written(number)) if creates => match &**write {
-            WidgetWrite::Save(save) => format!("{}-{number}", save.base).into_bytes(),
-            _ => Vec::new(),
-        },
+    let id = match outcome {
+        Outcome::Written(number) if creates => {
+            [&params.text("id_base"), format!("-{number}").as_bytes()].concat()
+        }
         _ => params.text("id"),
     };
     let sidebar = plan.previous.to_php_string();
@@ -299,7 +296,7 @@ fn finish_save(
 /// `delete_item()`, a forced one's answer made before it is deleted.
 fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let id = params.text("id");
-    let sidebar = held(context, &id)?.ok_or_else(not_found)?;
+    let sidebar = held(context, &id).ok_or_else(not_found)?;
     let force = params.get("force").is_some_and(|force| !force.is_empty());
     let mut edited = params.clone();
     edited.set("context", text("edit"));

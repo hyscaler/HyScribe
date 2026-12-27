@@ -389,7 +389,7 @@ fn widgets(context: &Context, params: &Params) -> Result<Response, RestError> {
         for (_, id) in ids.as_array().unwrap_or_default() {
             let id = id.to_php_string();
             // `prepare_item_for_response()` fails for one not registered.
-            if let Some(widget) = registered.iter().find(|widget| widget.id == id) {
+            for widget in registered.iter().filter(|widget| widget.id == id) {
                 let of = (widget, &sidebar[..]);
                 data.push(prepare_widget(context, params, of, &mut rendering)?.into_data());
             }

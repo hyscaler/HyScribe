@@ -324,3 +324,17 @@ async fn a_sidebar_s_widgets_are_replaced() {
     })
     .await;
 }
+
+/// The next key of a list skips its names, and there is none past the integers.
+#[test]
+fn a_list_s_next_key_is_php_s() {
+    let list =
+        |keys: Vec<Key>| -> Entries { keys.into_iter().map(|key| (key, Value::Null)).collect() };
+    assert_eq!(next_key(&list(vec![])).unwrap(), 0);
+    assert_eq!(
+        next_key(&list(vec![Key::Int(4), key("k"), Key::Int(2)])).unwrap(),
+        5
+    );
+    assert_eq!(next_key(&list(vec![key("k")])).unwrap(), 0);
+    assert!(unported(next_key(&list(vec![Key::Int(i64::MAX)]))));
+}

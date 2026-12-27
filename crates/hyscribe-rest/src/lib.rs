@@ -110,14 +110,10 @@ pub trait Site {
     /// `get_registered_nav_menus()`: each location with its description.
     fn nav_menus(&self) -> Vec<(String, String)>;
     /// `$wp_registered_sidebars` of the active theme, in order.
-    fn sidebars(&self) -> Vec<Sidebar> {
-        Vec::new()
-    }
+    fn sidebars(&self) -> Vec<Sidebar>;
     /// `retrieve_widgets()`: what it leaves in the sidebars, stored where it
     /// changes them; `None` where the site stores nothing.
-    fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>> {
-        None
-    }
+    fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>>;
     /// The form of the widget of the class `base` with its number and
     /// instance, as `wp_render_widget_control()` prints it for the browser
     /// `agent`; `None` for one not ported.

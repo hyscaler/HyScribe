@@ -1863,9 +1863,8 @@ async fn page(
             customize_preview::Begun::Previewing => {
                 customize_preview::go_live(&site);
                 // The manager's `show_admin_bar( false )`.
-                if let Some(viewer) = viewer.as_mut() {
-                    Arc::make_mut(viewer).toolbar = false;
-                }
+                let viewers = viewer.iter_mut();
+                viewers.for_each(|viewer| Arc::make_mut(viewer).toolbar = false);
                 if site.running.is_some() {
                     extensions::customize_preview_init();
                 }

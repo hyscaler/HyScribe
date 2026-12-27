@@ -705,13 +705,14 @@ fn extension_screen(
     use hyscribe_admin::extension_page::{extension_page, settings_fields};
     use hyscribe_admin::menu::{Look, Screen, admin_menu, admin_page_exists, plugin_page_hook};
     let slug = page_argument(screen, query)?;
-    let running = admin.site.running.as_ref();
-    let mut pages = running.map_or_else(Vec::new, |running| running.request.pages());
-    pages.retain(|(_, page)| page.slug == slug);
-    let Some((ext, page)) = pages.into_iter().next() else {
+    let found = admin.site.running.as_ref().and_then(|running| {
+        let mut pages = running.request.pages().into_iter();
+        let found = pages.find(|(_, page)| page.slug == slug);
+        found.map(|(ext, page)| (running, ext, page))
+    });
+    let Some((running, ext, page)) = found else {
         return unregistered(admin, screen, &slug);
     };
-    let running = running?;
     let pagenow = format!("{screen}.php");
     // `admin.php` sets `$typenow` from a `post_type` that exists, as under
     // the menu of an extension's post type; any other page is found by its

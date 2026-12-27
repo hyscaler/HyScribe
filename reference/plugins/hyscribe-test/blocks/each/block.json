@@ -1,0 +1,18 @@
+{
+	"apiVersion": 3,
+	"name": "hyscribe-test/each",
+	"title": "Test block that lists posts",
+	"category": "widgets",
+	"attributes": {
+		"ids": { "type": "array", "default": [] },
+		"text": { "type": "string", "default": "" },
+		"tools": { "type": "boolean", "default": false }
+	},
+	"supports": {
+		"align": [ "wide" ],
+		"color": { "gradients": true, "link": true },
+		"spacing": { "padding": true },
+		"typography": { "fontSize": true }
+	},
+	"providesContext": { "hyscribe-test/scope": "text" }
+}

@@ -301,6 +301,7 @@ fn marked() -> Grants {
         nonce_action: Some("x".into()),
         guest_nonces: one(),
         salt_hmac: true,
+        render_blocks: true,
         dashboard_widgets: one(),
         bar_nodes: one(),
         core_settings: one(),
@@ -793,6 +794,13 @@ fn every_item_is_described() {
     assert_eq!(
         said("comments.client"),
         ("Reads of comments", crate::grants::COMMENT_CLIENT.into())
+    );
+    assert_eq!(
+        said("capabilities.render_blocks"),
+        (
+            "Blocks it has rendered",
+            crate::grants::RENDER_BLOCKS.into()
+        )
     );
     assert_eq!(
         said("comments.display"),

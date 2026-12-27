@@ -41,3 +41,9 @@ vars	/?m=20241340
 terms	/?orderby=menu_order
 terms	/?orderby=menu_order&order=desc
 terms	/?s=Item&orderby=menu_order
+any	/
+any	/?cat=1
+any	/?feed=rss2
+any-tag	/
+any-tag	/?cat=1
+any-tag	/?s=Item

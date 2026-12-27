@@ -550,6 +550,7 @@ pub fn grants() -> Grants {
              wp_sitemaps_enabled ext_rewrite ext_kept pre_get_document_title document_title_separator \
              document_title_parts document_title wp_robots ext_posts ext_users ext_accounts ext_superglobals ext_uploads ext_reads ext_db ext_sql ext_fields \
              render_block render_block_core/site-title the_password_form \
+             render_block_data render_block_hyscribe-test/each render_block_core/null \
              render_block_context block_type_metadata block_type_metadata_settings hooked_block_types hooked_block_hyscribe-test/hooked \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
@@ -659,6 +660,7 @@ pub fn grants() -> Grants {
         nonce_action: Some("ext_store".into()),
         guest_nonces: names("ext_guest"),
         salt_hmac: true,
+        render_blocks: true,
         dashboard_widgets: names("ext_widget ext_widget_side ext_widget_late"),
         meta_boxes: names("post page ext_record"),
         bar_nodes: names("ext-bar ext-bar-child ext-bar-late ext-bar-admin"),

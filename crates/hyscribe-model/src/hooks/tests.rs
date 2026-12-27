@@ -809,6 +809,7 @@ impl Dispatch for Blocks {
             name: name.into(),
             metadata: Value::Null,
             dynamic: true,
+            skips_inner: false,
         })
     }
 

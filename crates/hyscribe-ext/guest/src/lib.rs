@@ -138,6 +138,9 @@ hyscribe_sdk::callbacks! {
         Block => block,
         CardRender => card,
         BlockContext => block_context,
+        Each => each,
+        BlockData => block_data,
+        BlockNamed => block_named,
         HookedTypes => hooked_types,
         HookedBlock => hooked_block,
         SiteTitle => site_title,
@@ -3486,6 +3489,9 @@ fn block(args: Vec<Value>) -> Answer {
 /// The block `render_callback` of the `blocks` state: what the block was
 /// handed, as JSON, before its inner blocks' markup.
 fn card(args: Vec<Value>) -> Answer {
+    if switched().as_deref() == Some("compose") {
+        return composed_card(&args);
+    }
     let block = json_of(args.get(2));
     // Plain text, as `key=value;...`: no quote or dash for the texturizing
     // of the page to change, so PHP's and the extension's agree byte for byte.
@@ -3529,6 +3535,175 @@ fn card(args: Vec<Value>) -> Answer {
         "<i class=\"ext-bc\">{}</i>{content}",
         fields.join(";")
     ))
+}
+
+/// The `compose` state's block (SDK 0.10): its inner blocks once for each
+/// post of its `ids`, then the blocks of its `text`.
+fn each(args: Vec<Value>) -> Answer {
+    let attributes = json_of(args.first());
+    let probe = member(&attributes, "probe");
+    if !probe.is_empty() {
+        return compose_probe(probe.trim_matches('"'));
+    }
+    let ids: Vec<u64> = member(&attributes, "ids")
+        .trim_matches(['[', ']'])
+        .split(',')
+        .filter_map(|id| id.parse().ok())
+        .collect();
+    let count = ids.len().to_string();
+    let extra = json::object(&[
+        ("class", "\"ext-each\""),
+        ("style", "\"margin:1px;\""),
+        ("data-n", &json::string(&count)),
+    ]);
+    let wrapper = blocks::get_block_wrapper_attributes(&extra).map_err(why)?;
+    let content = args.get(1).and_then(Value::text).unwrap_or_default();
+    let html = |html: String| blocks::Piece::Html(html.into_bytes());
+    let mut pieces = vec![html(format!("<!--each--><div {wrapper}>{content}"))];
+    for id in ids {
+        let post = query::get_post(id).map_err(why)?;
+        let post_type = post.map(|post| post.post_type).unwrap_or_default();
+        pieces.push(html("<section>".into()));
+        pieces.push(blocks::inner(&[
+            ("postType", post_type.into()),
+            ("postId", Value::Int(id as i64)),
+        ]));
+        pieces.push(html("</section>".into()));
+    }
+    let text = member(&attributes, "text");
+    let text = text.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
+    let text = text.unwrap_or_default().replace("\\\"", "\"");
+    pieces.push(blocks::Piece::Blocks(text.replace("\\/", "/")));
+    blocks::compose(&pieces).map_err(why)?;
+    let tools = match member(&attributes, "tools") {
+        "true" => style_tools().map_err(why)?,
+        _ => String::new(),
+    };
+    self::text(format!("{tools}</div><!--/each-->"))
+}
+
+/// The bounds of `compose`, for the host's tests.
+fn compose_probe(probe: &str) -> Answer {
+    let empty = || blocks::Piece::Html(Vec::new());
+    let of = |bytes| blocks::Piece::Html(vec![b'x'; bytes]);
+    let half = 4 << 20;
+    let tried = match probe {
+        "pieces" => vec![
+            blocks::compose(&vec![empty(); 1023]),
+            blocks::compose(&[empty(), empty()]),
+            blocks::compose(&[empty()]),
+            blocks::compose(&[empty()]),
+        ],
+        "bytes" => vec![
+            blocks::compose(&[of(half)]),
+            blocks::compose(&[of(half + 1)]),
+            blocks::compose(&[of(half - 6), blocks::Piece::Blocks("text".into())]),
+            blocks::compose(&[blocks::inner(&[("a", "bc".into())])]),
+            blocks::compose(&[blocks::inner(&[("", Value::Null)])]),
+        ],
+        "json" => vec![blocks::compose(&[
+            blocks::inner(&[("postId", Value::Int(7)), ("n", Value::Json("[1]".into()))]),
+            blocks::Piece::Blocks("t".into()),
+            blocks::Piece::Html(b"h".to_vec()),
+        ])],
+        "bad" => vec![blocks::compose(&[blocks::inner(&[(
+            "n",
+            Value::Json("{".into()),
+        )])])],
+        _ => {
+            blocks::compose(&[of(1)]).map_err(why)?;
+            return Err("failed after it composed".into());
+        }
+    };
+    text(format!("{tried:?}"))
+}
+
+/// What the style helpers and the password tag answer in a callback.
+fn style_tools() -> Result<String, SdkError> {
+    let fluid = Some(r#"{"typography":{"fluid":true}}"#);
+    let size = |preset, settings| {
+        context::wp_get_typography_font_size_value(preset, settings).map(|size| match size {
+            Value::Text(size) => size,
+            Value::Null => "null".into(),
+            other => format!("{other:?}"),
+        })
+    };
+    let lines = [
+        blocks::get_block_wrapper_attributes("[]")?,
+        context::safecss_filter_attr("color:red;position:fixed;width:expression(1);margin:2px")?,
+        size(r#"{"size":"2rem","fluid":{"min":"1rem","max":"3rem"}}"#, None)?,
+        size(r#"{"size":"20px"}"#, None)?,
+        size(r#"{"name":"none"}"#, None)?,
+        size(r#"{"size":"20px"}"#, fluid)?,
+        size(r#"{"size":"20px","fluid":false}"#, fluid)?,
+        context::post_password_required(Some(7714))?.to_string(),
+        context::post_password_required(Some(1))?.to_string(),
+    ];
+    let lines = lines.map(|line| format::esc_html(&line));
+    Ok(format!("<pre>{}</pre>", lines.join("\n")))
+}
+
+/// The card in the `compose` state.
+fn composed_card(args: &[Value]) -> Answer {
+    let block = json_of(args.get(2));
+    let context = member(&block, "context");
+    let label = member(&json_of(args.first()), "label").trim_matches('"').replace("\\/", "/");
+    let given = |name| match member(context, name) {
+        "" => "null".to_string(),
+        found => found.trim_matches('"').to_string(),
+    };
+    // The plugin registers no hooked block in this state.
+    if label.starts_with("hooked-") || label == "single" {
+        return text(String::new());
+    }
+    let content = args.get(1).and_then(Value::text).unwrap_or_default();
+    text(format!(
+        "<!--each--><i>{label};{};{};{};{}</i>{content}<!--/each-->",
+        given("postId"),
+        given("postType"),
+        given("hyscribe-test/scope"),
+        loop_id(),
+    ))
+}
+
+/// `render_block_data` of the `compose` state: a block labelled `data` is
+/// told its parent, one of the class `swap` is a heading instead.
+fn block_data(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("compose") {
+        return unchanged(args);
+    }
+    let block = json_of(args.first());
+    let attrs = member(&block, "attrs");
+    if member(attrs, "label") == "\"outside\"" {
+        return text(format!("{:?}", blocks::compose(&[])));
+    }
+    if member(attrs, "label") == "\"data\"" {
+        let parent = match args.get(2) {
+            Some(Value::Json(parent)) => member(parent, "name").trim_matches('"').to_string(),
+            _ => "none".into(),
+        };
+        let source = json_of(args.get(1));
+        let label = member(member(&source, "attrs"), "label").trim_matches('"');
+        let label = format!("\"label\":\"{label} in {parent}\"");
+        return Ok(Value::Json(block.replacen("\"label\":\"data\"", &label, 1)));
+    }
+    if member(attrs, "className") == "\"swap\"" {
+        let heading = r#"{"blockName":"core/heading","attrs":[],"innerBlocks":[],"innerHTML":"<h2>Swapped</h2>","innerContent":["<h2>Swapped</h2>"]}"#;
+        return Ok(Value::Json(heading.into()));
+    }
+    unchanged(args)
+}
+
+/// `render_block_{$name}` of the `compose` state: the block's name after it.
+fn block_named(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("compose") {
+        return unchanged(args);
+    }
+    let name = member(&json_of(args.get(1)), "blockName")
+        .trim_matches('"')
+        .replace("\\/", "/");
+    let html = args.into_iter().next().unwrap_or(Value::Null);
+    appended(html, &format!("<!--rb:{name}-->"))
 }
 
 /// `in_the_loop()` as `var_export()` writes it, or what the host said.
@@ -11220,6 +11395,19 @@ fn catalog_query(_: Vec<Value>) -> Answer {
             set("orderby", Value::Text("title".into()))?;
             set("order", Value::Text("ASC".into()))?;
         }
+        "any" => {
+            let terms = r#"{"relation":"OR","0":{"taxonomy":"post_tag","terms":[860]},
+                "1":{"relation":"AND","0":{"taxonomy":"category","field":"name","terms":"Uncategorized"},
+                "1":{"taxonomy":"post_tag","operator":"NOT EXISTS"}}}"#;
+            set("tax_query", Value::Json(terms.into()))?;
+            let meta = r#"{"relation":"OR","0":{"key":"_ext","value":"x"},
+                "1":{"key":"_ext","compare":"NOT EXISTS"}}"#;
+            set("meta_query", Value::Json(meta.into()))?;
+        }
+        "any-tag" => {
+            let terms = r#"{"relation":"OR","0":{"taxonomy":"post_tag","terms":[860]}}"#;
+            set("tax_query", Value::Json(terms.into()))?;
+        }
         "terms" => {
             let terms = r#"[{"taxonomy":"category","field":"slug","terms":["uncategorized"]},
                 {"taxonomy":"post_tag","terms":[860],"operator":"NOT IN"}]"#;
@@ -11846,6 +12034,12 @@ impl Plugin for Guest {
         blocks::register("blocks/ctx", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/single", Some(Cb::CardRender.into())).map_err(why)?;
+        blocks::register_skipping_inner("blocks/each", Cb::Each.into()).map_err(why)?;
+        hooks::on_filter("render_block_data", Cb::BlockData, 10, 3).map_err(why)?;
+        for name in ["hyscribe-test/each", "core/null"] {
+            let hook = format!("render_block_{name}");
+            hooks::on_filter(&hook, Cb::BlockNamed, 10, 2).map_err(why)?;
+        }
         blocks::register("blocks/live", Some(Cb::Live.into())).map_err(why)?;
         blocks::register("blocks/assets", None).map_err(why)?;
         blocks::register("blocks/data", None).map_err(why)?;

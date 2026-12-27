@@ -75,6 +75,7 @@ KEYS = {
     "role": "`[roles] names`",
     "role_capability": "`[roles] capabilities` or `core_capabilities`",
     "salt_hmac": "`[capabilities] salt_hmac`",
+    "render_blocks": "`[capabilities] render_blocks`",
     "sends": "`[headers] send`",
     "serve": "`[capabilities] serve_folders`",
     "sessions": "`[users] sessions`",

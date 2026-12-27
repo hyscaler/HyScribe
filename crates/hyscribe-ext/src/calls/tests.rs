@@ -3251,7 +3251,7 @@ fn registration_lengths_are_capped() {
     );
     let block = |path: &str| (path.to_string(), None);
     assert_eq!(
-        register_block(state, block(&over)),
+        register_block(state, block(&over), false),
         too_long("a block's folder", MAX_NAME)
     );
 
@@ -3271,7 +3271,7 @@ fn registration_lengths_are_capped() {
         too_long("a shortcode tag", MAX_NAME)
     );
     assert_ne!(
-        register_block(state, block(&name)),
+        register_block(state, block(&name), true),
         too_long("a block's folder", MAX_NAME)
     );
 }
@@ -3430,9 +3430,12 @@ fn blocks_and_templates_are_capped() {
     let mut store = in_init();
     let state = store.data_mut();
     for n in 0..MAX_BLOCKS {
-        assert_eq!(register_block(state, (format!("b{n}"), None)), Ok(()));
+        assert_eq!(
+            register_block(state, (format!("b{n}"), None), false),
+            Ok(())
+        );
     }
-    let past = register_block(state, ("last".into(), None));
+    let past = register_block(state, ("last".into(), None), false);
     assert_eq!(past, too_many(MAX_BLOCKS, "blocks"));
     assert_eq!(state.registered.blocks.len(), MAX_BLOCKS);
 

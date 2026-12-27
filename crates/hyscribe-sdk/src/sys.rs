@@ -520,12 +520,38 @@ pub mod shortcodes {
 pub mod blocks {
     //! `blocks`.
 
-    use super::registering;
-    use super::types::SdkError;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::types::{SdkError, Value};
+    use super::{live, registering};
+
+    /// `piece`.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Piece {
+        /// Markup as it is.
+        Html(Vec<u8>),
+        /// The inner blocks with this context.
+        Inner(Vec<(String, Value)>),
+        /// `do_blocks()` of this text.
+        Blocks(String),
+    }
 
     pub fn register(path: &str, render: Option<u32>) -> Result<(), SdkError> {
         registering("blocks.register", |state| {
             state.blocks.push((path.into(), render));
+        })
+    }
+
+    pub fn register_skipping_inner(path: &str, render: u32) -> Result<(), SdkError> {
+        registering("blocks.register-skipping-inner", |state| {
+            state.blocks.push((path.into(), Some(render)));
+        })
+    }
+
+    pub fn compose(pieces: &[Piece]) -> Result<(), SdkError> {
+        live("blocks.compose", |state| {
+            state.composed.extend_from_slice(pieces);
         })
     }
 }

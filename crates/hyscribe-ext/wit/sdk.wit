@@ -262,6 +262,32 @@ interface blocks {
     /// `path` is the block's folder inside the package; `render` the
     /// callback for a dynamic block.
     register: func(path: string, render: option<u32>) -> result<_, sdk-error>;
+
+    use types.{value};
+
+    /// `register` with `skip_inner_blocks` (0.10): the callback is handed
+    /// no rendered inner blocks, for a block that composes them itself.
+    register-skipping-inner: func(path: string, render: u32) -> result<_, sdk-error>;
+
+    /// A piece of what a block prints (0.10).
+    variant piece {
+        /// Markup as it is.
+        html(list<u8>),
+        /// `( new WP_Block( $parsed_block, $context ) )->render( array(
+        /// 'dynamic' => false ) )` of the block as `core/null`: its inner
+        /// blocks with these entries as their only context. `postId` is the
+        /// global post while they render, and the piece prints nothing for
+        /// a post the reader may not see.
+        inner(list<tuple<string, value>>),
+        /// `do_blocks()` of this text.
+        blocks(string),
+    }
+
+    /// Has `pieces` rendered in order (0.10), in the render callback of a
+    /// block of its own, for `[capabilities] render_blocks`: they are
+    /// printed once the callback is done, before what it answers. Calls
+    /// add up, to 1024 pieces a callback.
+    compose: func(pieces: list<piece>) -> result<_, sdk-error>;
 }
 
 /// `wp_register_script()`, `wp_enqueue_style()` and friends, for files of

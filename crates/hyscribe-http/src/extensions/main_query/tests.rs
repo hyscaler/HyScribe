@@ -323,7 +323,22 @@ fn a_tax_query_is_a_list_of_first_order_clauses() {
         r#"[{"taxonomy":"category","field":"term_taxonomy_id","terms":[1]}]"#,
     ] {
         assert!(tax_query(&json(refused)).is_err(), "{refused}");
-        assert!(served("tax_query", &json(refused)).is_err(), "{refused}");
+        // `grouped` reads them.
+        assert_eq!(served("tax_query", &json(refused)), Ok(()), "{refused}");
+    }
+    for refused in [
+        r#"[{"terms":[1]}]"#,
+        r#"[{"taxonomy":"post_tag","terms":[1],"field":"x"}]"#,
+        r#"[{"taxonomy":"post_tag","terms":[1],"operator":"LIKE"}]"#,
+        r#"[[[[[{"taxonomy":"post_tag","terms":[1]}]]]]]"#,
+    ] {
+        let why =
+            "a tax_query is clauses of a taxonomy and its terms, under AND or OR, at most 4 deep";
+        assert_eq!(
+            served("tax_query", &json(refused)),
+            Err(why.into()),
+            "{refused}"
+        );
     }
     assert!(tax_query(&Value::Int(1)).is_err());
     let flat = Value::Array(vec![(

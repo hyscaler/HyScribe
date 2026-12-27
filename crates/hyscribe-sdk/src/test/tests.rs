@@ -273,10 +273,11 @@ fn composes_a_block_and_asks_for_its_attributes() {
     assert_eq!(wrapper, Ok("class=\"a\"".into()));
     let css = context::safecss_filter_attr("color:red;x");
     assert_eq!(css, Ok("color:red".into()));
-    let of = |id: &str, value| (format!("post_password_required{id}"), Value::Bool(value));
-    let all = [of("", true), of("[Int(7)]", false)];
-    let far = of("[Int(9223372036854775807)]", true);
-    host.state(|state| state.values.extend(all.into_iter().chain([far])));
+    let far = "post_password_required[Int(9223372036854775807)]";
+    host.state(|state| {
+        let held = ["post_password_required[]".to_string(), far.into()];
+        state.conditionals.extend(held);
+    });
     assert_eq!(context::post_password_required(None), Ok(true));
     assert_eq!(context::post_password_required(Some(7)), Ok(false));
     assert_eq!(context::post_password_required(Some(u64::MAX)), Ok(true));

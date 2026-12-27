@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: A direction or a column a plugin sets alone
+
+- Fixed: where an extension's `pre_get_posts` set only the direction of the main query (`order`), the column the visitor or the list screen asked for was dropped and a search lost its relevance order; where it set only `orderby`, the asked direction was dropped. Each is kept, as in WordPress (`reference/main-query/golden.sh` and `reference/admin-lists/golden.sh`, six more requests)
+- An extension's callback on a classic theme's `theme.json` filters no longer runs while other requests of the site wait for the theme's styles
+- The classic editor prepares a post with many `</textarea` in it in one pass
+
 ## 2026-12-27: Texts longer than a user's columns, and a post's attachment links
 
 - A new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut
@@ -10,7 +16,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-27: Block styles and open image sizes of classic themes
 
 - Fixed: a theme that gives 9999 for the height of an image size, as WordPress does to leave a side open, was refused the size. Each side may now be up to 99999 pixels; a size is still never made larger than its image, and at most 32 are added
-- A theme's `register_block_style()` is served: `wp/v2/block-types` and the block editor's script list its styles as PHP does, in place of the built in theme's, at most 256 a request. The block editor itself still answers 501 while a theme package is active, as `wp/v2/themes` describes only the built in themes. The name of a block is held to letters, digits, `/`, `-` and `_`, since PHP prints it as it is inside a script. A style that carries CSS (`inline_style`, `style_handle`, `style_data`) is refused
+- A theme's `register_block_style()` is served: `wp/v2/block-types` and the block editor's script list its styles as PHP does, in place of the built in theme's, at most 256 a request. The name of a block is held to letters, digits, `/`, `-` and `_`, since PHP prints it as it is inside a script. A style that carries CSS (`inline_style`, `style_handle`, `style_data`) is refused
 - Fixed: the layouts of blocks in a classic theme's posts followed the global styles of the built in block theme, so a constrained group got the class `has-global-padding` and the columns another gap, and a wide separator got the class of a style's instance (`is-style-wide--1`). They follow the classic theme's own
 - The SDK's test host takes `theme::register_block_style()` as the running host does
 
@@ -51,7 +57,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `disable-layout-styles` and `wp-block-styles` of a theme reach the editor and the admin's stylesheets
 - A post saved under a classic theme takes the page templates the theme's files name
 - PHP 7.2's answers are recorded with three small classic themes of our own (without a `theme.json`, with one, and a child of it) and with Twenty Twenty-One (`reference/package-themes/golden.sh`)
-- Not served: the Site Editor under a classic theme, and the patterns, pattern categories and block styles such a theme registers in PHP, which a theme package has no call for
+- Not served: the Site Editor under a classic theme, and the patterns and pattern categories such a theme registers in PHP
+
 ## 2026-12-26: What a request may hand to an extension
 
 - The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file to 4 MiB (docs/EXTENSIONS.md)

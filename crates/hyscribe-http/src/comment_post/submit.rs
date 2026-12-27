@@ -7,9 +7,9 @@ use hyscribe_db::{DbError, PostFields, Write};
 use hyscribe_kses::strip_tags;
 use hyscribe_model::hooks::{died, do_action};
 use hyscribe_phpser::{Value, absint, is_empty_string, php_trim};
-use hyscribe_render::comments_open_at;
 use hyscribe_render::formatting::is_email;
 use hyscribe_render::kses::wp_kses_data;
+use hyscribe_render::{Closing, Discussed};
 use hyscribe_write::comments::{Commenter, Context, NewComment, Refused, new_comment};
 
 /// Why a comment is not saved: `wp_die()` with a status and message, or a
@@ -120,8 +120,19 @@ pub(super) async fn submit(
     }
     let names = ["close_comments_for_old_posts", "close_comments_days_old"];
     let [close, days_old] = options(write, names).await?;
-    let open = (&*post.comment_status, &*post.post_type, &*post.date_gmt);
-    if !comments_open_at((&close, &days_old), open, poster.context.now) {
+    let closing = Closing {
+        old_posts: &close,
+        days_old: &days_old,
+        now: poster.context.now,
+    };
+    let discussed = Discussed {
+        id: fields.post_id.unsigned_abs(),
+        comments: &post.comment_status,
+        pings: &post.ping_status,
+        post_type: &post.post_type,
+        date_gmt: &post.date_gmt,
+    };
+    if !closing.comments_open(discussed) {
         return Ok(Err(Failure::Died(
             403,
             "Sorry, comments are closed for this item.",

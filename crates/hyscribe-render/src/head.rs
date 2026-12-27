@@ -13,7 +13,7 @@ use hyscribe_model::hooks::{self, Core, CoreFilter, apply_filters_among, do_acti
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, json_decode, urlencode};
 
 use crate::comment_pages::{comments_pagenum_link, cpage};
-use crate::core_blocks::comments_open;
+use crate::discussion::{comments_open, pings_open};
 use crate::interactivity::array_replace_recursive;
 use crate::layout::{Rule, stylesheet};
 use crate::link;
@@ -458,13 +458,9 @@ impl Head<'_> {
     fn feed_links_extra(&self) -> Vec<u8> {
         let name = String::from_utf8_lossy(&self.option("blogname")).into_owned();
         let extra = if let Some(post) = self.queried_post() {
-            // comments_open(), pings_open() or comments: none has a side effect.
-            let open = [
-                comments_open(self.context, post),
-                post.ping_status == "open",
-                post.comment_count > 0,
-            ]
-            .contains(&true);
+            let open = comments_open(self.site, self.request.now, post)
+                || pings_open(self.site, self.request.now, post)
+                || post.comment_count > 0;
             open.then(|| {
                 let title = esc_attr(&strip_tags(&the_title(post)));
                 let href = permalinks::post_comments_feed_link(self.site, post, "rss2");

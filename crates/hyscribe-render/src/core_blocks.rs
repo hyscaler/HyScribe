@@ -14,6 +14,7 @@ use crate::balance::force_balance_tags;
 use crate::clickable::make_clickable;
 use crate::comments::held_comments;
 use crate::date::{self, Zone};
+use crate::discussion::{self, comments_hash, comments_number};
 use crate::excerpt::wp_trim_words;
 use crate::formatting::{
     CORE_SHORTCODE_TAGS, capital_p_dangit, convert_chars, expand, wptexturize,
@@ -846,36 +847,15 @@ pub(crate) fn reply_link_to(
     Some(link)
 }
 
-/// `comments_open( $post )`, with `_close_comments_for_old_post()`.
+/// `comments_open( $post )` of a block's post.
 pub(crate) fn comments_open(context: &Context<'_>, post: &Post) -> bool {
-    let option = |name: &str| context.site.option(name).unwrap_or_default();
-    let close = (
-        &*option("close_comments_for_old_posts"),
-        &*option("close_comments_days_old"),
-    );
-    let post = (&*post.comment_status, &*post.post_type, &*post.date_gmt);
-    comments_open_at(close, post, context.request.now)
+    discussion::comments_open(context.site, context.request.now, post)
 }
 
-/// `comments_open()` at `now` of a post's `comment_status`, `post_type` and
-/// `post_date_gmt`, closed after `close_comments_days_old` if `close` asks.
-pub fn comments_open_at(
-    (close, days_old): (&[u8], &[u8]),
-    (status, post_type, date_gmt): (&str, &str, &str),
-    now: i64,
-) -> bool {
-    if status != "open" {
-        return false;
-    }
-    if is_empty_string(close) {
-        return true;
-    }
-    let days = Value::String(days_old.to_vec()).to_int();
-    if days == 0 || post_type != "post" || date_gmt == "0000-00-00 00:00:00" {
-        return true;
-    }
-    let age = now - date::stored_unix(date_gmt, Zone::Utc);
-    age <= days.saturating_mul(86_400)
+/// `! comments_open( $post ) && (int) get_comments_number( $post ) === 0`:
+/// whether the comments block of `post` shows nothing.
+fn undiscussed(context: &Context<'_>, post: &Post) -> bool {
+    !comments_open(context, post) && comments_number(post).to_int() == 0
 }
 
 /// `wp_login_url( $redirect )`.
@@ -894,8 +874,7 @@ fn comments(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let Some(post) = context.post() else {
         return Vec::new();
     };
-    // comments_open() and get_comments_number()
-    if !comments_open(context, &post) && post.comment_count == 0 {
+    if undiscussed(context, &post) {
         return Vec::new();
     }
     if is_legacy_comments(block.name, &block.attributes) {
@@ -918,8 +897,7 @@ pub(crate) fn comments_skip_inner_blocks(
     let Some(post) = context.post() else {
         return true;
     };
-    (!comments_open(context, &post) && post.comment_count == 0)
-        || is_legacy_comments(name, &prepared(name, parsed))
+    undiscussed(context, &post) || is_legacy_comments(name, &prepared(name, parsed))
 }
 
 /// The comments block that runs `comments_template()`: the old
@@ -942,7 +920,7 @@ pub(crate) fn legacy_comments_ran(
         && is_legacy_comments(name, &prepared(name, parsed));
     context
         .post()
-        .filter(|post| legacy && (comments_open(context, post) || post.comment_count > 0))
+        .filter(|post| legacy && !undiscussed(context, post))
 }
 
 pub(crate) use comment_form::{Look, open_comment_form};
@@ -961,19 +939,28 @@ fn comments_title(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     }
     // Without a post the count is the integer 0, which PHP's `'0' ===`
     // check lets through.
-    let count = post.as_ref().map_or(0, |post| post.comment_count);
-    if post.is_some() && count == 0 {
+    let count = post.as_ref().map_or(Value::Int(0), comments_number);
+    let text_is = |number: &[u8]| count.as_bytes() == Some(number);
+    if text_is(b"0") {
         return Vec::new();
     }
     let flag = |name| block.attribute(name).is_some_and(|v| !v.is_empty());
     let title =
         String::from_utf8_lossy(&post.as_ref().map(the_title).unwrap_or_default()).into_owned();
-    let number = number_format(count);
-    let text = match (flag("showCommentsCount"), flag("showPostTitle"), count == 1) {
+    let number = count.to_int();
+    let responses = match number {
+        1 => "1 response".to_string(),
+        _ => format!("{} responses", number_format(number)),
+    };
+    let text = match (
+        flag("showCommentsCount"),
+        flag("showPostTitle"),
+        text_is(b"1"),
+    ) {
         (true, true, true) => format!("One response to &#8220;{title}&#8221;"),
-        (true, true, false) => format!("{number} responses to &#8220;{title}&#8221;"),
+        (true, true, false) => format!("{responses} to &#8220;{title}&#8221;"),
         (true, false, true) => "One response".to_string(),
-        (true, false, false) => format!("{number} responses"),
+        (true, false, false) => responses,
         (false, true, true) => format!("Response to &#8220;{title}&#8221;"),
         (false, true, false) => format!("Responses to &#8220;{title}&#8221;"),
         (false, false, true) => "Response".to_string(),
@@ -1451,9 +1438,9 @@ fn post_comments_count(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     // get_comments_number() is 0 for a post there is not.
     let count = context
         .post()
-        .map_or(0, |post| post.comment_count)
-        .to_string();
-    element(b"div", &wrapper, count.as_bytes())
+        .as_ref()
+        .map_or(Value::Int(0), comments_number);
+    element(b"div", &wrapper, &count.to_php_string())
 }
 
 /// `render_block_core_post_comments_link()`: the comment count, linked to
@@ -1462,12 +1449,13 @@ fn post_comments_link(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let Some(post) = context.post().filter(|post| comments_open(context, post)) else {
         return Vec::new();
     };
-    let (count, anchor) = match post.comment_count {
-        0 => ("No comments".to_string(), "#respond"),
-        1 => ("1 comment".to_string(), "#comments"),
-        n => (format!("{} comments", number_format(n)), "#comments"),
+    let number = comments_number(&post);
+    let count = match number.to_int() {
+        0 => "No comments".to_string(),
+        1 => "1 comment".to_string(),
+        n => format!("{} comments", number_format(n)),
     };
-    let link = [&context.permalink(&post)[..], anchor.as_bytes()].concat();
+    let link = [&context.permalink(&post)[..], comments_hash(&number)].concat();
     let wrapper = block.wrapper(context, &align_link_classes(block, Vec::new()));
     let content = [
         b"<a href=".as_slice(),

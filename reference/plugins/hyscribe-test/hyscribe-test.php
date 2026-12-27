@@ -116,6 +116,9 @@
  * - while `ext_hooks` is `headers`, `nocache`, `cookies`, `visit`, `public`
  *   or `vary`, `wp_headers` and `send_headers` send headers and cookies of
  *   its own, and `headers` adds names to the REST API's CORS headers
+ * - while `ext_hooks` is `open-closed`, `open-kept`, `open-opened`,
+ *   `open-early`, `open-one` or `open-many`, `comments_open`, `pings_open` and
+ *   `get_comments_number` close or open posts (reference/discussion)
  * - while `ext_hooks` is `cron`, activation schedules and clears `ext_event`
  *   events and keeps what clearing and `wp_next_scheduled()` answered in
  *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`;
@@ -6077,6 +6080,51 @@ add_filter(
 	},
 	10,
 	3
+);
+
+// Whether posts take comments and pings, while `ext_hooks` is an `open-`
+// state: `closed` and `kept` close all but page 2, `closed` with no count, `opened`
+// opens every post with what PHP takes for true, `early` does before core
+// closes old posts, and `one` and `many` answer the count as an integer.
+foreach ( array( 'comments_open', 'pings_open' ) as $hyscribe_test_hook ) {
+	add_filter(
+		$hyscribe_test_hook,
+		function ( $open, $post_id ) {
+			switch ( get_option( 'ext_hooks' ) ) {
+				case 'open-closed':
+				case 'open-kept':
+					return 2 === $post_id ? $open : false;
+				case 'open-opened':
+					return 'yes';
+			}
+			return $open;
+		},
+		20,
+		2
+	);
+	add_filter(
+		$hyscribe_test_hook,
+		function ( $open ) {
+			return 'open-early' === get_option( 'ext_hooks' ) ? true : $open;
+		},
+		5
+	);
+}
+add_filter(
+	'get_comments_number',
+	function ( $count, $post_id ) {
+		switch ( get_option( 'ext_hooks' ) ) {
+			case 'open-closed':
+				return 2 === $post_id ? $count : '0';
+			case 'open-one':
+				return 1;
+			case 'open-many':
+				return 1234;
+		}
+		return $count;
+	},
+	20,
+	2
 );
 
 // The admin hooks while `ext_hooks` is `admin` (SDK 0.8): its own stylesheet

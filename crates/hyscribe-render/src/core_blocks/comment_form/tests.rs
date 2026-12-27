@@ -229,6 +229,7 @@ fn the_hooks_fire_in_php_s_order() {
     assert_eq!(
         fixed,
         [
+            "comments_open",
             "comment_form_default_fields",
             "comment_form_defaults",
             "comment_form_before",

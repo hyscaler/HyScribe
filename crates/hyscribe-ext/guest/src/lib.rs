@@ -143,6 +143,9 @@ hyscribe_sdk::callbacks! {
         SiteTitle => site_title,
         PasswordForm => password_form,
         CformAction => cform_action,
+        OpenLate => open_late,
+        OpenEarly => open_early,
+        CommentsNumber => comments_number,
         CformFilter => cform_filter,
         ImageAttributes => image_attributes,
         MenuArgs => menu_args,
@@ -3696,6 +3699,38 @@ fn cform_action(args: Vec<Value>) -> Answer {
         hook => hook.to_string(),
     };
     text(format!("<!--ext-cf:{mark}-->"))
+}
+
+/// `comments_open` and `pings_open` at 20 while `ext_hooks` is an `open-`
+/// state, as the PHP plugin answers them; `open-fails` answers an error.
+fn open_late(args: Vec<Value>) -> Answer {
+    let given = args.first().cloned().unwrap_or(Value::Null);
+    let kept = args.get(1).and_then(Value::int) == Some(2);
+    match switched().as_deref() {
+        Some("open-closed" | "open-kept") if !kept => Ok(Value::Bool(false)),
+        Some("open-opened") => text("yes".into()),
+        Some("open-fails") => Err("no answer".into()),
+        _ => Ok(given),
+    }
+}
+
+/// The same hooks at 5, before core closes old posts.
+fn open_early(args: Vec<Value>) -> Answer {
+    match switched().as_deref() {
+        Some("open-early") => Ok(Value::Bool(true)),
+        _ => Ok(args.first().cloned().unwrap_or(Value::Null)),
+    }
+}
+
+/// `get_comments_number` in the same states.
+fn comments_number(args: Vec<Value>) -> Answer {
+    let kept = args.get(1).and_then(Value::int) == Some(2);
+    match switched().as_deref() {
+        Some("open-closed") if !kept => text("0".into()),
+        Some("open-one") => Ok(Value::Int(1)),
+        Some("open-many") => Ok(Value::Int(1234)),
+        _ => Ok(args.first().cloned().unwrap_or(Value::Null)),
+    }
 }
 
 /// The comment form's filters: a mark after each string, a field of its own
@@ -11623,6 +11658,11 @@ impl Plugin for Guest {
         ] {
             hooks::on_action(hook, Cb::CformAction, 10, accepted).map_err(why)?;
         }
+        for hook in ["comments_open", "pings_open"] {
+            hooks::on_filter(hook, Cb::OpenLate, 20, 2).map_err(why)?;
+            hooks::on_filter(hook, Cb::OpenEarly, 5, 1).map_err(why)?;
+        }
+        hooks::on_filter("get_comments_number", Cb::CommentsNumber, 20, 2).map_err(why)?;
         hooks::on_action("save_post_ext_item", Cb::Saved, 10, 3).map_err(why)?;
         hooks::on_action("comment_post", Cb::ReviewRating, 1, 1).map_err(why)?;
         hooks::on_action("wp_enqueue_scripts", Cb::Scripts, 10, 0).map_err(why)?;

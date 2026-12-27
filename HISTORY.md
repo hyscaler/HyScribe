@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Plugins that close comments
+
+- Fixed: `comments_open`, `pings_open` and `get_comments_number` reached a plugin only from a classic theme's template tags, so with HyScribe Comment Control set to close comments everywhere a block theme showed the form and took the comment. They fire wherever WordPress asks: the comment blocks, the head, the embed, the feeds, a comment posted with the form or through the REST API, and hs-admin
+- Fixed: with "Automatically close comments on old posts" on, a comment through the REST API answered 501. It is refused once the post is that old and taken before, as in WordPress, and old posts close to pings as well
+- Fixed: a count a plugin answers as a number shows as WordPress shows it, `1 response` rather than `One response`
+- A callback that fails leaves the site's own setting in force, as every filter does
+- Recorded from PHP: 42 answers of `reference/discussion/golden.sh`
+
 ## 2026-12-27: Repeated attributes in markup
 
 - Fixed: markup that repeats an attribute hundreds of times in one tag, where the attribute is removed more than once, could make the page grow to gigabytes. The text copied there, as WordPress copies it, now stops at 1 MiB a document

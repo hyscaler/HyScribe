@@ -560,7 +560,7 @@ pub fn grants() -> Grants {
              plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta views_users user_row_actions illegal_user_logins ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
-             comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
+             comment_form_logged_in comment_form_submit_button comment_form_submit_field comments_open pings_open get_comments_number comment_id_fields \
              cancel_comment_reply_link posts_where posts_join posts_orderby posts_clauses ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers upload_dir wp_unique_filename \
              manage_ext_product_posts_columns manage_ext_coupon_posts_columns \
              manage_edit-ext_product_sortable_columns list_table_primary_column post_row_actions \

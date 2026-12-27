@@ -919,7 +919,8 @@ pub(crate) fn comments_bubble(site: &dyn PostsSite, post: &Post, pending: u64) -
     {
         return String::new();
     }
-    let approved = u64::try_from(post.comment_count).unwrap_or_default();
+    let approved = hyscribe_render::comments_number(post).to_int();
+    let approved = u64::try_from(approved).unwrap_or_default();
     let plural = |n: u64, one: &str, many: &str| {
         format!("{} {}", number_format(n), if n == 1 { one } else { many })
     };

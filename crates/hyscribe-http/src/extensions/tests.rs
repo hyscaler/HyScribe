@@ -5323,6 +5323,7 @@ async fn users_that_cannot_be_listed_are_an_error() {
 /// `[users] logins`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_list_tells_registration_dates_with_the_sign_in_names() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
     let db = reader().await;
     for login in [true, false] {
         let list = UserList {

@@ -883,6 +883,7 @@ fn a_literal_s_type_is_in_the_typed_text() {
         ("IF(n, 'a', 5)", "IF(`n`, CONCAT(?), 5)"),
         ("COALESCE(n, ('a'))", "COALESCE(`n`, CONCAT(?))"),
         ("n + '1'", "(`n` + CONCAT(?))"),
+        ("n + '2020-01-01'", "(`n` + CONCAT(?))"),
         ("CONCAT('a')", "CONCAT(CONCAT(?))"),
         ("CONCAT(CONCAT('a'))", "CONCAT(CONCAT(CONCAT(?)))"),
         ("CAST('2020-01-01' AS DATE)", "CAST(CONCAT(?) AS DATE)"),

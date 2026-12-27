@@ -312,6 +312,7 @@ impl Manifest {
                 user_writes: users.names("write"),
                 login_write: users.flag("login_write"),
                 user_creates: users.names("create"),
+                customers: users.names("customers"),
                 own_writes: users.names("own"),
                 sign_in: users.flag("sign_in"),
                 sessions: users.flag("sessions"),
@@ -506,6 +507,7 @@ impl Manifest {
                 &self.grants.upload_handle,
                 HANDLE_UPLOADS,
             ),
+            ("[users] customers", &self.grants.customers, SDK_10),
             ("[uploads] write", &self.grants.upload_write, SDK_10),
             ("[admin] meta_boxes", &self.grants.meta_boxes, SDK_10),
             (

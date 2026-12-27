@@ -2779,6 +2779,17 @@ pub mod users {
         kept("users.update-own", 1, done)
     }
 
+    pub fn update_customer(
+        id: u64,
+        fields: &[(String, String)],
+    ) -> Result<Result<u64, String>, SdkError> {
+        kept(
+            "users.update-customer",
+            id,
+            format!("customer {id} {fields:?}"),
+        )
+    }
+
     pub fn sign_on(
         login: &str,
         password: &str,

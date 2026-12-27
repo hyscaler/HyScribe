@@ -2795,6 +2795,48 @@ fn update_own(
         .map_err(not_done)
 }
 
+/// The fields of another person's account a customer's change takes.
+const CUSTOMER: [&str; 2] = ["user_email", "user_pass"];
+
+/// The request a change of another person's account is made in, which the
+/// person acting sent themselves: a nonce of theirs came in it and the
+/// extension checked it, or the REST API let them in. Never an action's or
+/// the cron's.
+fn attended(state: &State) -> Result<Live<'_>, SdkError> {
+    let live = accounts(state)?;
+    let (site, shared, me) = &live;
+    let user = site.current_user();
+    let sent = match site.serving() {
+        Some("rest") => site.vouched(),
+        Some(_) => shared.vouched(*me, user),
+        None => false,
+    };
+    if user == 0 || !sent {
+        return Err(denied(
+            "another person's account changes for a signed in person, after their nonce passed"
+                .into(),
+        ));
+    }
+    Ok(live)
+}
+
+/// `wp_update_user()` of a customer's address and password (SDK 0.10),
+/// under `[users] customers`.
+fn update_customer(
+    state: &State,
+    (id, fields): (u64, Vec<(String, String)>),
+) -> Result<UserAnswer, SdkError> {
+    let roles = state.grants.customers().map_err(denied)?;
+    if let Some((field, _)) = fields.iter().find(|(f, _)| !CUSTOMER.contains(&f.as_str())) {
+        return Err(SdkError::Invalid(format!(
+            "{field} is not a field of a customer it changes"
+        )));
+    }
+    let (site, ..) = attended(state)?;
+    wrote(state);
+    site.update_customer(id, &fields, roles).map_err(not_done)
+}
+
 /// `wp_signon()` (SDK 0.9), under `[users] sign_in`.
 fn sign_on(
     state: &State,
@@ -4161,12 +4203,18 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
 /// `wp_verify_nonce( $nonce, $action )`: 1, 2 or 0, a pass noted for the
 /// request, which a download from an admin page follows.
 fn verified(state: &State, nonce: &str, action: &str) -> u8 {
-    let Ok((site, shared, _)) = state.live() else {
+    let Ok((site, shared, me)) = state.live() else {
         return 0;
     };
     let tick = site.verify_nonce(nonce, action, guest(state, action));
     if tick != 0 {
         shared.pass_nonce();
+        let sent = site.superglobals().request.clone();
+        let mut sent = sent.as_array().unwrap_or_default().iter();
+        // One the extension made itself says nothing of who sent the request.
+        if sent.any(|(_, value)| matches!(value, Value::String(sent) if sent == nonce.as_bytes())) {
+            shared.vouch(me, site.current_user());
+        }
     }
     tick
 }
@@ -6904,6 +6952,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "update-login" => |cx: Cx<'_>, args| answer(update_login(cx.data(), args)),
             func_wrap "insert-user" => |cx: Cx<'_>, args| answer(insert_user(cx.data(), args)),
             func_wrap "update-own" => |cx: Cx<'_>, args| answer(update_own(cx.data(), args)),
+            func_wrap "update-customer" => |cx: Cx<'_>, args| answer(update_customer(cx.data(), args)),
             func_wrap "sign-on" => |cx: Cx<'_>, args| answer(sign_on(cx.data(), args)),
             func_wrap "start-session" => |cx: Cx<'_>, args| answer(start_session(cx.data(), args)),
             func_wrap "log-out" => |cx: Cx<'_>, (): ()| answer(log_out(cx.data())),

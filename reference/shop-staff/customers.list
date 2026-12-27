@@ -1,0 +1,34 @@
+# jar	form: the person whose login cookies the request sends (- for a visitor)
+# and the fields posted, each `name=value` with ` & ` between them; `nonce=own`
+# sends the nonce the person's own request for one was answered.
+ann	op=who
+administrator	op=update & id=8601 & nonce=own & user_email=ann.new@shop.test
+ann	op=who
+administrator	op=update & id=8601 & nonce=own & user_pass=It's "new" \ 1
+ann	op=who
+-	action=ext_account & op=signon & log=ann & pwd=reference-only-password
+-	action=ext_account & op=signon & log=ann & pwd=It's "new" \ 1
+administrator	op=update & id=8604 & nonce=own & user_email=dan.new@shop.test & user_pass=both
+lead	op=update & id=8606 & nonce=own & user_email=eve.new@shop.test
+lead	op=update & id=8606 & nonce=own & user_email=ann.new@shop.test & user_pass=lost
+-	action=ext_account & op=signon & log=eve & pwd=lost
+administrator	op=update & id=8606 & nonce=own & user_pass=
+administrator	op=update & id=8606 & nonce=own & user_email=  spaced@shop.test 
+administrator	op=update & id=8606 & nonce=own & user_email=not an address
+administrator	op=update & id=8606 & nonce=own
+administrator	op=update & id=8604 & user_email=x@shop.test
+administrator	op=update & id=8604 & nonce=wrong & user_email=x@shop.test
+administrator	op=update & id=8602 & nonce=own & user_email=x@shop.test
+administrator	op=update & id=8603 & nonce=own & user_email=x@shop.test
+administrator	op=update & id=704 & nonce=own & user_email=x@shop.test
+administrator	op=update & id=701 & nonce=own & user_pass=x
+administrator	op=update & id=1 & nonce=own & user_pass=x
+administrator	op=update & id=8699 & nonce=own & user_pass=x
+administrator	op=update & id=0 & nonce=own & user_pass=x
+lead	op=update & id=1 & nonce=own & user_pass=x
+lead	op=update & id=8605 & nonce=own & user_pass=x
+editor	op=update & id=8604 & nonce=own & user_pass=x
+editor	op=update & id=8699 & nonce=own & user_pass=x
+subscriber	op=update & id=8604 & nonce=own & user_pass=x
+dan	op=update & id=8604 & nonce=own & user_pass=x
+-	op=update & id=8604 & nonce=own & user_pass=x

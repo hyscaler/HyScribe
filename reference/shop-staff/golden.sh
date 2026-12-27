@@ -8,6 +8,8 @@
 # the list's own rows:
 #   comments   reviews marked as spam, trashed and put back (comments.list over
 #              comments.sql), into extension-staff-comments.tsv
+#   customers  a customer's email address and password changed (customers.list
+#              over customers.sql), into extension-staff-customers.tsv
 # each line of crates/hyscribe-http/tests/golden/ being
 #   jar<TAB>form<TAB>status<TAB>answer<TAB>rows
 # with the rows its row file reads after the request. Start from a fresh
@@ -20,9 +22,11 @@ BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:${HYSCRIBE_PHP_PORT:-8081}}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/reference/shop-staff"
 LIST="${1:-}"
+JARS=""
 case "$LIST" in
   comments) ROWS="$HERE/comment-rows.sql" ;;
-  *) echo "usage: $0 comments" >&2; exit 2 ;;
+  customers) ROWS="$HERE/customer-rows.sql" JARS="ann bob dan lead" ;;
+  *) echo "usage: $0 comments|customers" >&2; exit 2 ;;
 esac
 OUT="$ROOT/crates/hyscribe-http/tests/golden/extension-staff-$LIST.tsv"
 PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
@@ -37,25 +41,33 @@ trap cleanup EXIT
 "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGIN/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
 printf "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';\n" | sql
 sql < "$ROOT/reference/rest/users.sql"
+login() {
+  curl -s -o /dev/null -c "$TMP/$1.jar" -b 'wordpress_test_cookie=WP%20Cookie%20check' \
+    --data-urlencode "log=$2" --data-urlencode 'pwd=reference-only-password' -d 'testcookie=1' "$BASE/wp-login.php"
+}
+AJAX="$BASE/wp-admin/admin-ajax.php"
+login administrator admin
+[ "$LIST" = comments ] || curl -s -o /dev/null -b "$TMP/administrator.jar" -d 'action=ext_account&op=role' "$AJAX"
 sql < "$HERE/$LIST.sql"
-for who in administrator editor author contributor subscriber; do
-  login=$who
-  [ "$who" = administrator ] && login=admin
-  curl -s -o /dev/null -c "$TMP/$who.jar" -b 'wordpress_test_cookie=WP%20Cookie%20check' \
-    --data-urlencode "log=$login" --data-urlencode 'pwd=reference-only-password' -d 'testcookie=1' "$BASE/wp-login.php"
-done
+for who in editor author contributor subscriber $JARS; do login "$who" "$who"; done
 : > "$OUT"
-while IFS=$'\t' read -r jar form; do
-  args=(-s -o "$TMP/body" -D "$TMP/headers" --data-urlencode action=ext_staff)
-  [ "$jar" = - ] || args+=(-b "$TMP/$jar.jar")
+while IFS=$'\t' read -r jar asked; do
+  form=$asked cookies=()
+  [ "$jar" = - ] || cookies=(-b "$TMP/$jar.jar")
+  args=(-s -o "$TMP/body" -D "$TMP/headers" "${cookies[@]}" --data-urlencode action=ext_staff)
+  case "$form" in
+    *nonce=own*)
+      nonce=$(curl -s "${cookies[@]}" -d 'action=ext_staff&op=nonce' "$AJAX" | sed 's/.*"answer":"//; s/".*//')
+      form=${form/nonce=own/nonce=$nonce} ;;
+  esac
   rest="$form & "
   while [ -n "$rest" ]; do
     args+=(--data-urlencode "${rest%% & *}")
     rest="${rest#* & }"
   done
-  curl "${args[@]}" "$BASE/wp-admin/admin-ajax.php"
+  curl "${args[@]}" "$AJAX"
   status=$(head -1 "$TMP/headers" | cut -d' ' -f2)
   rows=$(sql < "$ROWS" | paste -sd'~' | sed 's/~/ ~ /g')
-  printf '%s\t%s\t%s\t%s\t%s\n' "$jar" "$form" "$status" "$(cat "$TMP/body")" "$rows" >> "$OUT"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$jar" "$asked" "$status" "$(cat "$TMP/body")" "$rows" >> "$OUT"
 done < <(grep -v '^#' "$HERE/$LIST.list")
 wc -l "$OUT"

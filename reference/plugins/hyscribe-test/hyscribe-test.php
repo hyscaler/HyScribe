@@ -6922,10 +6922,52 @@ add_action( 'wp_ajax_nopriv_ext_duplicate', $hyscribe_test_duplicate_ajax );
 // checks the host makes for the extension.
 $hyscribe_test_staff_ajax = function () {
 	$id = absint( $_POST['id'] ?? 0 );
-	wp_send_json( array( 'answer' => hyscribe_test_mark( $id, $_POST['op'] ?? '' ) ) );
+	switch ( $_POST['op'] ?? '' ) {
+		case 'who':
+			$answer = is_user_logged_in() ? wp_get_current_user()->user_login : 'nobody';
+			break;
+		case 'nonce':
+			$answer = wp_create_nonce( 'ext_staff' );
+			break;
+		case 'update':
+			$answer = hyscribe_test_update_customer( $id );
+			break;
+		default:
+			$answer = hyscribe_test_mark( $id, $_POST['op'] ?? '' );
+	}
+	wp_send_json( array( 'answer' => $answer ) );
 };
 add_action( 'wp_ajax_ext_staff', $hyscribe_test_staff_ajax );
 add_action( 'wp_ajax_nopriv_ext_staff', $hyscribe_test_staff_ajax );
+
+// Whether the person who sent the form may change the account of $id with
+// $cap: null for no such user, else whether their one role is a customer's,
+// which gives nothing but read.
+function hyscribe_test_staff_may( $id, $cap ) {
+	if ( ! is_user_logged_in() || ! wp_verify_nonce( $_POST['nonce'] ?? '', 'ext_staff' ) || get_current_user_id() === $id || ! current_user_can( $cap, $id ) ) {
+		return false;
+	}
+	$user = get_userdata( $id );
+	if ( ! $user ) {
+		return null;
+	}
+	return array( 'ext_customer' => true ) === $user->caps && array( 'read' => true ) === array_filter( get_role( 'ext_customer' )->capabilities );
+}
+
+function hyscribe_test_update_customer( $id ) {
+	$may = hyscribe_test_staff_may( $id, 'edit_user' );
+	if ( false === $may ) {
+		return 'denied';
+	}
+	$data = array( 'ID' => $id );
+	foreach ( array( 'user_email', 'user_pass' ) as $field ) {
+		if ( isset( $_POST[ $field ] ) ) {
+			$data[ $field ] = $_POST[ $field ];
+		}
+	}
+	$done = wp_update_user( $data );
+	return is_wp_error( $done ) ? $done->get_error_code() : 'done';
+}
 
 function hyscribe_test_mark( $id, $op ) {
 	if ( ! is_user_logged_in() ) {

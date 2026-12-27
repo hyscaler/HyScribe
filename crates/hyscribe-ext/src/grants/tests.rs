@@ -55,6 +55,7 @@ fn grants() -> Grants {
         user_writes: set(&["nickname", "description"]),
         login_write: true,
         user_creates: set(&["wpseo_manager"]),
+        customers: set(&["wpseo_manager"]),
         own_writes: set(&["user_email"]),
         sign_in: true,
         sessions: true,
@@ -876,6 +877,9 @@ fn core_capabilities_go_on_its_own_roles_up_to_the_ceiling() {
     );
     grants.core_capabilities = set(&[]);
     grants.user_creates = set(&[]);
+    let unowned = grants.check().unwrap_err();
+    assert!(unowned.starts_with("[users] customers"), "{unowned}");
+    grants.customers = set(&[]);
     let unserved = grants.check().unwrap_err();
     assert!(unserved.starts_with("[users] served"), "{unserved}");
     grants.served_users = set(&[]);
@@ -1026,6 +1030,7 @@ fn lists_what_it_asks_for() {
             "User fields it writes",
             "Sign in names it changes",
             "Accounts it creates, by role",
+            "Accounts of others it changes, by role",
             "Fields of their own account a user changes with it",
             "Signs users in",
             "Starts sessions",
@@ -1159,6 +1164,10 @@ fn lists_what_it_asks_for() {
     );
     assert_eq!(
         named(&listed, "Accounts it creates, by role"),
+        ["wpseo_manager"]
+    );
+    assert_eq!(
+        named(&listed, "Accounts of others it changes, by role"),
         ["wpseo_manager"]
     );
     assert_eq!(
@@ -1532,6 +1541,26 @@ fn accounts_are_made_as_granted() {
         );
         assert_eq!(named.check(), Err(why), "{role}");
     }
+    let changed = |role: &str| Grants {
+        roles: set(&["customer"]),
+        customers: set(&[role]),
+        ..Grants::default()
+    };
+    for role in ["customer", "subscriber"] {
+        assert_eq!(changed(role).check(), Ok(()));
+        assert_eq!(changed(role).customers(), Ok(&set(&[role])));
+    }
+    assert_eq!(
+        changed("editor").check(),
+        Err("[users] customers editor is not a role it changes accounts of: it names one of [roles] names, or subscriber".into())
+    );
+    assert_eq!(
+        named(&["customer"]).customers(),
+        Err(
+            "changing another person's account is not under [users] customers in the manifest"
+                .into()
+        )
+    );
     let own = |field: &str| Grants {
         own_writes: set(&[field]),
         ..Grants::default()

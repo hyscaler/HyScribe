@@ -504,6 +504,7 @@ No key: `get_current_user_id`, `wp_rand`.
 | `wp_signon` | `[users] sign_in` | |
 | `start_session` | `[users] sessions` | |
 | `wp_logout` | `[users] log_out` | |
+| `update_customer` | `[users] customers` | |
 | `update_user_meta` | `[users] meta` | |
 | `add_user_meta` | `[users] meta` | |
 | `delete_user_meta` | `[users] meta` | |

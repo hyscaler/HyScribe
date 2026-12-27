@@ -155,6 +155,10 @@ pub struct Grants {
     /// `[users] create`: the roles it creates accounts with, each one of
     /// `[roles] names` or `subscriber` (SDK 0.9).
     pub user_creates: BTreeSet<String>,
+    /// `[users] customers`: the roles whose users a person who may edit users
+    /// gives a new email address or password through it, each one of `[roles]
+    /// names` or `subscriber` and held alone (SDK 0.10).
+    pub customers: BTreeSet<String>,
     /// `[users] own`: the fields the logged in user changes of their own
     /// account through it, each one of [`OWN_FIELDS`].
     pub own_writes: BTreeSet<String>,
@@ -1799,6 +1803,10 @@ impl Grants {
                 self.user_creates.iter().cloned().collect(),
             ),
             (
+                "Accounts of others it changes, by role",
+                self.customers.iter().cloned().collect(),
+            ),
+            (
                 "Fields of their own account a user changes with it",
                 self.own_writes.iter().cloned().collect(),
             ),
@@ -2371,6 +2379,11 @@ impl Grants {
                 "{role} is not a role [users] create gives: it names one of [roles] names, or subscriber"
             ));
         }
+        if let Some((key, role)) = self.unowned_customer() {
+            return Err(format!(
+                "[users] {key} {role} is not a role it changes accounts of: it names one of [roles] names, or subscriber"
+            ));
+        }
         if let Some(pair) = self.unserved() {
             return Err(format!(
                 "[users] served {pair} is not role:capability, a role of [roles] names and a capability of its own"
@@ -2402,8 +2415,19 @@ impl Grants {
     /// 0032 never leave standing.
     pub(crate) fn unowned_role(&self) -> Option<String> {
         let mut roles = self.user_creates.iter();
-        let owned = |role: &str| role == LEAST_ROLE || self.roles.contains(role);
-        roles.find(|role| !owned(role)).cloned()
+        roles.find(|role| !self.owns_role(role)).cloned()
+    }
+
+    fn owns_role(&self, role: &str) -> bool {
+        role == LEAST_ROLE || self.roles.contains(role)
+    }
+
+    /// As [`Grants::unowned_role`], a role of `[users] customers`, with the
+    /// key that names it.
+    pub(crate) fn unowned_customer(&self) -> Option<(&'static str, String)> {
+        let mut named = self.customers.iter().map(|role| ("customers", role));
+        let found = named.find(|(_, role)| !self.owns_role(role));
+        found.map(|(key, role)| (key, role.clone()))
     }
 
     /// A pair of `[users] served` that does not name a role it adds and a
@@ -2786,6 +2810,15 @@ impl Grants {
         allow(self.user_creates.contains(role), || {
             format!("role {role} is not under [users] create in the manifest")
         })
+    }
+
+    /// The roles whose users are given a new address or password.
+    pub(crate) fn customers(&self) -> Result<&BTreeSet<String>, String> {
+        allow(!self.customers.is_empty(), || {
+            "changing another person's account is not under [users] customers in the manifest"
+                .into()
+        })?;
+        Ok(&self.customers)
     }
 
     /// The logged in user's own `field` changed.

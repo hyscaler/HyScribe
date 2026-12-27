@@ -201,6 +201,7 @@ meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
 write = ["user_nicename", "user_url", "first_name", "last_name", "nickname", "description"]
 login_write = true
 create = ["ext_customer", "ext_shop", "subscriber"]
+customers = ["ext_customer"]
 own = ["first_name", "last_name", "display_name", "user_email", "user_pass"]
 sign_in = true
 sessions = true

@@ -118,6 +118,17 @@ pub fn update_own_account(
     crate::sys::users::update_own(&owned(fields), password)
 }
 
+/// `wp_update_user( $userdata )` of the user `id`, a customer, for a shop's
+/// staff (SDK 0.10): `fields` are `user_email` and `user_pass`, as typed.
+/// Denied unless the person acting is signed in with `edit_users` and their
+/// nonce passed in this request (`auth::verify_nonce`, or a REST route), and
+/// `id` is someone else whose one role is one `[users] customers` names. The
+/// customer is told of the change by email. `invalid_user_id` for no such
+/// user, `existing_user_email` for an address someone has.
+pub fn update_customer(id: u64, fields: &[(&str, &str)]) -> Result<Result<u64, String>, SdkError> {
+    crate::sys::users::update_customer(id, &owned(fields))
+}
+
 /// `wp_signon( $credentials )` as typed, under `[users] sign_in`: the cookies go with
 /// the answer, and the current user stays who they were until the next
 /// request. Check the form's nonce first. The user's ID, or each error's

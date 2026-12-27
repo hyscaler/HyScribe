@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! What a change of a customer's account refuses, over the scratch
+//! database: PHP's side is `admin::saves::plugins::tests::staff`'s golden.
+
+use hyscribe_ext::Site as _;
+
+use super::super::tests::{Shop, code, fields, shop};
+use super::super::{NO_ANSWER, UNSETTLED, lock};
+use super::*;
+use crate::admin::tests::SAVES;
+use crate::extensions::tests::{asked, saves};
+
+const MOVED: &[(&str, &str)] = &[("user_email", "new@shop.test")];
+
+/// What a person who may not is told, whoever they asked about.
+const OTHERS: &str = "a customer's account is changed by another person, signed in";
+
+fn denied<T>(why: &str) -> Result<T, NotDone> {
+    Err(NotDone::Denied(why.into()))
+}
+
+fn not_one(id: u64) -> String {
+    format!("user {id} does not hold just one role that is a customer's")
+}
+
+impl Shop {
+    async fn change(
+        &self,
+        id: u64,
+        given: &'static [(&'static str, &'static str)],
+    ) -> Result<Result<u64, String>, NotDone> {
+        asked(&self.live, move |live| {
+            let roles = BTreeSet::from(["customer".to_string()]);
+            live.update_customer(id, &fields(given), &roles)
+        })
+        .await
+    }
+
+    async fn sql(&self, sql: String) {
+        let ran = hyscribe_testkit::writes::run_sql(&saves(), sql).await;
+        ran.unwrap();
+        hyscribe_db::cache::flush(&saves());
+    }
+
+    /// The capabilities `stored` for user `id`, serialized.
+    async fn caps(&self, id: u64, stored: &str) {
+        self.sql(format!(
+            "UPDATE wp_usermeta SET meta_value = '{stored}' \
+             WHERE user_id = {id} AND meta_key = 'wp_capabilities'"
+        ))
+        .await;
+    }
+}
+
+/// The shop with the customer `ann`, the administrator acting.
+async fn staffed() -> (Shop, u64) {
+    let shop = shop(|site| site).await;
+    shop.role(&[("read", true), ("level_0", true), ("edit_posts", false)])
+        .await;
+    let ann = shop.create("ann").await.unwrap().unwrap();
+    shop.viewer.log_in(1, true);
+    (shop, ann)
+}
+
+/// The customer signs in with the new password alone, their sessions end,
+/// and the address they had is told of each change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_gets_a_new_address_and_password() {
+    let _saves = SAVES.lock().await;
+    let (shop, ann) = staffed().await;
+    assert_eq!(shop.sign("ann", "ann").await, Ok(ann));
+    assert_eq!(shop.change(ann, MOVED).await, Ok(Ok(ann)));
+    assert_eq!(shop.sessions(ann), 1);
+    let mails = shop.mails.taken();
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0].to, b"ann@shop.test");
+    let both = &[
+        ("user_email", "third@shop.test"),
+        ("user_pass", "it's \\new"),
+    ];
+    assert_eq!(shop.change(ann, both).await, Ok(Ok(ann)));
+    assert_eq!(shop.sessions(ann), 0);
+    let mails = shop.mails.taken();
+    assert_eq!(mails.len(), 2);
+    for mail in &mails {
+        assert_eq!(mail.to, b"new@shop.test");
+        assert!(!String::from_utf8_lossy(&mail.message).contains("it's"));
+    }
+    let wrong = Err("incorrect_password".into());
+    assert_eq!(shop.sign("ann", "ann").await, wrong);
+    assert_eq!(shop.sign("ann", "it's \\new").await, Ok(ann));
+    // A password not given stays, and so does the session.
+    let blank = &[("user_pass", "")];
+    assert_eq!(shop.change(ann, blank).await, Ok(Ok(ann)));
+    assert_eq!(shop.sessions(ann), 1);
+    assert!(shop.mails.taken().is_empty());
+    let taken = &[("user_email", "admin@default-install.test")];
+    assert_eq!(shop.change(ann, taken).await, code("existing_user_email"));
+    assert!(shop.mails.taken().is_empty());
+    assert_eq!(shop.change(999, MOVED).await, code("invalid_user_id"));
+}
+
+/// Without a folder of sessions the password still changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_s_password_changes_without_sessions() {
+    let _saves = SAVES.lock().await;
+    let (mut shop, ann) = staffed().await;
+    Arc::get_mut(&mut shop.live).unwrap().10 = None;
+    let pass = &[("user_pass", "new")];
+    assert_eq!(shop.change(ann, pass).await, Ok(Ok(ann)));
+}
+
+/// No one but a person signed in who may edit users changes a customer, and
+/// never themselves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_is_changed_by_who_may_edit_users() {
+    let _saves = SAVES.lock().await;
+    let (shop, ann) = staffed().await;
+    let bob = shop.create("bob").await.unwrap().unwrap();
+    let needs = "the person acting needs edit_users";
+    shop.viewer.log_in(0, false);
+    assert_eq!(shop.change(ann, MOVED).await, denied(OTHERS));
+    shop.viewer.log_in(ann, false);
+    assert_eq!(shop.change(ann, MOVED).await, denied(OTHERS));
+    assert_eq!(shop.change(bob, MOVED).await, denied(needs));
+    // Nor is a stranger told who is there.
+    assert_eq!(shop.change(999, MOVED).await, denied(needs));
+    shop.viewer.log_in(1, true);
+    assert_eq!(shop.change(1, MOVED).await, denied(OTHERS));
+    assert_eq!(shop.change(u64::MAX, MOVED).await, denied(needs));
+    assert!(shop.mails.taken().is_empty());
+    // One the site itself lets edit users, who is no administrator.
+    let staff = r#"a:2:{s:8:"customer";b:1;s:10:"edit_users";b:1;}"#;
+    shop.caps(bob, staff).await;
+    shop.viewer.log_in(bob, true);
+    assert_eq!(shop.change(ann, MOVED).await, Ok(Ok(ann)));
+    assert_eq!(shop.change(1, MOVED).await, denied(&not_one(1)));
+    // The capability of a role that turns it off is not held.
+    let off = r#"a:2:{s:8:"customer";b:1;s:10:"edit_users";b:0;}"#;
+    shop.caps(bob, off).await;
+    assert_eq!(shop.change(ann, MOVED).await, denied(needs));
+}
+
+/// An account with a second role, a capability of its own, a role that is
+/// off or unnamed, or a role that gives more than reading is no customer.
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_are_never_changed_as_customers() {
+    let _saves = SAVES.lock().await;
+    let (shop, ann) = staffed().await;
+    for stored in [
+        r#"a:2:{s:8:"customer";b:1;s:6:"editor";b:1;}"#,
+        r#"a:2:{s:8:"customer";b:1;s:10:"edit_posts";b:1;}"#,
+        r#"a:2:{s:8:"customer";b:1;s:10:"edit_posts";b:0;}"#,
+        r#"a:1:{s:8:"customer";b:0;}"#,
+        r#"a:1:{s:13:"administrator";b:1;}"#,
+        r#"a:1:{s:10:"subscriber";b:1;}"#,
+        r#"a:1:{i:0;s:8:"customer";}"#,
+        "a:0:{}",
+        "customer",
+        "",
+    ] {
+        shop.caps(ann, stored).await;
+        let refused = shop.change(ann, MOVED).await;
+        assert_eq!(refused, denied(&not_one(ann)), "{stored}");
+    }
+    shop.caps(ann, r#"a:1:{s:8:"customer";b:1;}"#).await;
+    for caps in [
+        &[("read", true), ("edit_posts", true)][..],
+        &[("read", true), ("shop_buy", true)],
+        &[("level_1", true)],
+    ] {
+        shop.role(caps).await;
+        assert_eq!(shop.change(ann, MOVED).await, denied(&not_one(ann)));
+    }
+    asked(&shop.live, |live| live.remove_role("customer").unwrap()).await;
+    assert_eq!(shop.change(ann, MOVED).await, denied(&not_one(ann)));
+    assert!(shop.mails.taken().is_empty());
+    shop.role(&[("read", true)]).await;
+    assert_eq!(shop.change(ann, MOVED).await, Ok(Ok(ann)));
+    shop.sql(format!("DELETE FROM wp_usermeta WHERE user_id = {ann}"))
+        .await;
+    assert_eq!(shop.change(ann, MOVED).await, denied(&not_one(ann)));
+}
+
+/// A request makes so many changes of users and no more, none is made in a
+/// transaction or where no one waits for the answer, and one that cannot be
+/// read fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_s_change_is_bounded_and_fails_whole() {
+    let _saves = SAVES.lock().await;
+    let (shop, ann) = staffed().await;
+    let changed = asked(&shop.live, move |live| {
+        let begun = live.begin("shop").unwrap();
+        let roles = BTreeSet::from(["customer".to_string()]);
+        let changed = live.update_customer(ann, &fields(MOVED), &roles);
+        live.rollback(begun);
+        changed
+    });
+    assert_eq!(changed.await, denied(UNSETTLED));
+    for table in ["wp_users", "wp_usermeta", "wp_options"] {
+        let away = format!("RENAME TABLE {table} TO {table}_away");
+        shop.sql(away).await;
+        let changed = shop.change(ann, MOVED).await;
+        let back = format!("RENAME TABLE {table}_away TO {table}");
+        shop.sql(back).await;
+        let Err(NotDone::Failed(why)) = changed else {
+            panic!("{table}: {changed:?}");
+        };
+        assert!(why.contains(table), "{why}");
+    }
+    for _ in 0..17 {
+        assert_eq!(shop.change(999, MOVED).await, code("invalid_user_id"));
+    }
+    let full = "a request makes at most 20 user writes";
+    let past = shop.change(ann, MOVED).await;
+    assert_eq!(past, Err(NotDone::Failed(full.into())));
+    *lock(&shop.viewer.visit) = None;
+    assert_eq!(shop.change(ann, MOVED).await, denied(NO_ANSWER));
+}

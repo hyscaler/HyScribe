@@ -257,6 +257,7 @@ fn marked() -> Grants {
         user_writes: one(),
         login_write: true,
         user_creates: one(),
+        customers: one(),
         own_writes: one(),
         sign_in: true,
         sessions: true,
@@ -342,6 +343,7 @@ fn everything_approved_gives_exactly_the_manifest() {
     let mut manifest = full(false);
     manifest.grants = marked();
     manifest.grants.served_users = set(&["x:x"]);
+    manifest.grants.customers = set(&["x"]);
     let own = &mut manifest.grants.database.own;
     own.insert(API_KEYS.to_owned());
     manifest.grants.plugin_file = Some("demo/demo.php".into());
@@ -401,6 +403,37 @@ fn a_required_read_of_users_needs_the_profiles() {
             "database.read:users is required but needs users.profiles, which is not approved"
                 .into()
         )
+    );
+}
+
+/// The accounts of a role it may not add are not its to change.
+#[test]
+fn a_customer_s_role_goes_with_the_role() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    let customers = "users.customers:ext_customer";
+    assert!(items.contains(customers));
+    assert!(cautious(customers, &|_, _| false));
+    let (heading, words) = described(&manifest, customers).unwrap();
+    assert_eq!(heading, "Accounts of others it changes, by role");
+    assert_eq!(
+        words,
+        "gives an account whose only role is ext_customer a new email address or password, which whoever has them signs in with, for a signed in person who may edit users"
+    );
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert_eq!(grants.customers, set(&["ext_customer"]));
+    items.remove("roles.names:ext_customer");
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(grants.customers.is_empty());
+    assert_eq!(grants.check(), Ok(()));
+    let requires = format!("sdk = \"0.10\"\nrequires = ['{customers}']");
+    let text = GUEST.replacen("sdk = \"0.10\"", &requires, 1);
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(
+        granted(&manifest, &items),
+        Err(format!(
+            "{customers} is required but needs roles.names:ext_customer, which is not approved"
+        ))
     );
 }
 

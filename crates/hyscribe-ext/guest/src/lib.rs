@@ -5640,6 +5640,13 @@ fn queried(args: Vec<Value>) -> Answer {
     if case == "scoped" {
         return scoped(args);
     }
+    if case == "staff" {
+        let answer = staff_moves(8606, "eve.rest@shop.test")?;
+        return Ok(Value::Json(json::object(&[(
+            "answer",
+            &json::string(&answer),
+        )])));
+    }
     let Some((_, vars)) = QUERIES.iter().find(|(name, _)| *name == case) else {
         return Ok(rest::error("ext_case", "No such case.", 404));
     };
@@ -8313,8 +8320,9 @@ fn front_hooks() -> Result<(), SdkError> {
 /// `wp_loaded`, `rest_api_init`, `wp` and `shutdown` while the query var `ext_life` is set
 /// (`$_GET` in PHP): the hooks fired so far are counted into the option
 /// `ext_life`, a line for each hook it hears; `loaded` or `wp` as its value
-/// ends the request there with a redirect, and `answers` logs what an
-/// answer by body or redirect gets instead.
+/// ends the request there with a redirect, `answers` logs what an
+/// answer by body or redirect gets instead, and `staff` what a change of a
+/// customer's account does.
 fn life(hook: &str) -> Answer {
     let Some(mode) = rewrite::query_var("ext_life").filter(|mode| !mode.is_empty()) else {
         return Ok(Value::Null);
@@ -8335,6 +8343,16 @@ fn life(hook: &str) -> Answer {
         );
         let line = format!("{before}{hook} {body} {moved}\n");
         options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    // What a hook that runs before any check gets of a customer's account.
+    if mode == "staff" {
+        if hook == "shutdown" {
+            return Ok(Value::Null);
+        }
+        let answer = staff_moves(8606, "early@shop.test")?;
+        let line = Value::Text(format!("{before}{hook} {answer}\n"));
+        options::set("ext_life", &line, Some(false)).map_err(why)?;
         return Ok(Value::Null);
     }
     let names = [
@@ -8978,6 +8996,7 @@ fn accounts_round(args: Vec<Value>) -> Answer {
                 &users::wp_logout(),
             ]);
         }
+        staff if staff.starts_with("staff") => return staff_round(staff),
         _ => {}
     }
     rounds(&[
@@ -8998,6 +9017,18 @@ fn accounts_round(args: Vec<Value>) -> Answer {
         &users::wp_signon("ann", "secret", true),
         &users::wp_signon("ann", "wrong", false),
         &users::wp_logout(),
+    ])
+}
+
+/// The customer calls, a nonce checked before them as one of the action
+/// after `staff `.
+fn staff_round(asked: &str) -> Answer {
+    if let Some(action) = asked.strip_prefix("staff ") {
+        auth::verify_nonce(&auth::create_nonce("ext_staff"), action);
+    }
+    rounds(&[
+        &users::update_customer(8, &[("user_email", "a@b.test"), ("user_pass", "new")]),
+        &users::update_customer(8, &[("role", "administrator")]),
     ])
 }
 
@@ -9077,14 +9108,7 @@ fn ajax_account(_: Vec<Value>) -> Answer {
             users::wp_logout().map_err(why)?;
             format!("done {}", auth::current_user())
         }
-        _ => match users::wp_get_current_user().map_err(why)? {
-            Value::Json(user) if !user.contains("\"ID\":0,") => user
-                .split_once("\"user_login\":\"")
-                .map_or(String::new(), |(_, rest)| {
-                    rest.split('"').next().unwrap_or_default().into()
-                }),
-            _ => "nobody".into(),
-        },
+        _ => signed_in()?,
     };
     let data = json::object(&[("answer", &json::string(&answer))]);
     hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
@@ -9414,9 +9438,20 @@ fn ajax_duplicate(_: Vec<Value>) -> Answer {
 }
 
 /// `wp_ajax_ext_staff`: what a shop's staff does of the review `id`, the `op`
-/// posted being spam, unspam, trash or untrash.
+/// posted being spam, unspam, trash or untrash, or of the customer `id`.
 fn ajax_staff(_: Vec<Value>) -> Answer {
     let id = int(&posted("id").unwrap_or_default());
+    let send = |answer: &str| {
+        let data = json::object(&[("answer", &json::string(answer))]);
+        hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
+        Ok(Value::Null)
+    };
+    match posted("op").unwrap_or_default().as_str() {
+        "who" => return send(&signed_in()?),
+        "nonce" => return send(&auth::create_nonce("ext_staff")),
+        "update" => return send(&staff_update(id)?),
+        _ => {}
+    }
     let done = match posted("op").unwrap_or_default().as_str() {
         "spam" => comments::spam(id),
         "unspam" => comments::unspam(id),
@@ -9429,9 +9464,43 @@ fn ajax_staff(_: Vec<Value>) -> Answer {
         Err(SdkError::Denied(_)) => "denied",
         Err(other) => return Err(why(other)),
     };
-    let data = json::object(&[("answer", &json::string(answer))]);
-    hyscribe_sdk::ajax::wp_send_json(&data, None).map_err(why)?;
-    Ok(Value::Null)
+    send(answer)
+}
+
+/// The address and password posted, given to the customer `id`.
+fn staff_update(id: u64) -> Result<String, String> {
+    auth::verify_nonce(&posted("nonce").unwrap_or_default(), "ext_staff");
+    let given: Vec<_> = ["user_email", "user_pass"]
+        .into_iter()
+        .filter_map(|name| posted(name).map(|value| (name, value)))
+        .collect();
+    let fields: Vec<(&str, &str)> = given.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    staff_changes(id, &fields)
+}
+
+fn staff_moves(id: u64, email: &str) -> Result<String, String> {
+    staff_changes(id, &[("user_email", email)])
+}
+
+fn staff_changes(id: u64, fields: &[(&str, &str)]) -> Result<String, String> {
+    match users::update_customer(id, fields) {
+        Ok(Ok(_)) => Ok("done".into()),
+        Ok(Err(code)) => Ok(code),
+        Err(SdkError::Denied(_)) => Ok("denied".into()),
+        Err(other) => Err(why(other)),
+    }
+}
+
+/// The current user's sign in name, or `nobody`.
+fn signed_in() -> Result<String, String> {
+    Ok(match users::wp_get_current_user().map_err(why)? {
+        Value::Json(user) if !user.contains("\"ID\":0,") => user
+            .split_once("\"user_login\":\"")
+            .map_or(String::new(), |(_, rest)| {
+                rest.split('"').next().unwrap_or_default().into()
+            }),
+        _ => "nobody".into(),
+    })
 }
 
 /// `wp_ajax_ext_may`: what the person may do with the post `id`, whether the

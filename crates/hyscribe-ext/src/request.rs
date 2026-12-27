@@ -277,6 +277,9 @@ pub(crate) struct Shared {
     main_conditions: Arc<AtomicUsize>,
     /// Whether a nonce passed `wp_verify_nonce()` in this request.
     nonce_passed: AtomicBool,
+    /// The place of each extension that checked a nonce the request sent,
+    /// with the user whose it was.
+    vouched: Mutex<BTreeSet<(usize, u64)>>,
     /// The bytes the extensions wrote to their kept files in this request.
     written: Mutex<u64>,
     /// The bytes read of files being uploaded.
@@ -431,6 +434,7 @@ impl Request {
             main_query: Mutex::default(),
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
+            vouched: Mutex::default(),
             written: Mutex::default(),
             handled: Mutex::default(),
             account: Mutex::default(),
@@ -1869,6 +1873,18 @@ impl Shared {
     /// Whether a nonce passed its check in this request.
     pub(crate) fn nonce_checked(&self) -> bool {
         self.nonce_passed.load(Ordering::Relaxed)
+    }
+
+    /// Notes that extension `ext` checked a nonce of `user`'s that the
+    /// request sent.
+    pub(crate) fn vouch(&self, ext: usize, user: u64) {
+        lock(&self.vouched).insert((ext, user));
+    }
+
+    /// Whether extension `ext` checked a nonce of `user`'s that the request
+    /// sent.
+    pub(crate) fn vouched(&self, ext: usize, user: u64) -> bool {
+        lock(&self.vouched).contains(&(ext, user))
     }
 
     /// Counts `bytes` against the most the request may write to kept files:

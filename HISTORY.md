@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: A customer's address and password changed by staff
+
+- `users::update_customer` (SDK 0.10) is `wp_update_user()` of another person's address and password, under the new permission `[users] customers`, a role at a time. The person acting must be signed in with `edit_users` and have sent a nonce of their own; the customer must hold that role and nothing else, a role that gives only `read` (ADR 0022's amendment, proposed)
+- WordPress's notices go to the address before the change, and a new password ends the customer's sessions
+- Recorded from PHP: 31 requests of `reference/shop-staff/golden.sh customers`
+
 ## 2026-12-27: Reviews spammed, trashed and put back by a plugin
 
 - `comments::spam`, `unspam`, `trash` and `untrash` (SDK 0.10) do of a comment of the plugin's own types what WordPress's functions do, with the status it had kept in `_wp_trash_meta_status` and put back. The person who acts must be signed in and may edit the comment

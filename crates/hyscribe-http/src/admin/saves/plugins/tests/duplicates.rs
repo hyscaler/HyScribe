@@ -60,6 +60,7 @@ pub(super) async fn post(
         let value = String::from_utf8(rawurlencode(value.as_bytes())).unwrap();
         format!("{name}={value}")
     });
+    // As PHP reads a name sent twice, a form's own `action` counts.
     let body = format!("action={action}&{}", fields.collect::<Vec<_>>().join("&"));
     let request = axum::http::Request::builder()
         .method("POST")

@@ -41,7 +41,8 @@
 /// - `images`, the image editor
 ///
 /// and 0.10 (ADR 0034), in interfaces that exist: `comments.set-status`,
-/// `delete`, `spam`, `unspam`, `trash` and `untrash`, and
+/// `delete`, `spam`, `unspam`, `trash` and `untrash`,
+/// `users.update-customer`, and
 /// `uploads`' `sideload`, `media-sideload`, `put-file` and `delete-file`, and
 /// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
@@ -1544,6 +1545,17 @@ interface users {
     /// `wp_logout()` under `[users] log_out`: false where no one is logged
     /// in.
     log-out: func() -> result<bool, sdk-error>;
+    /// `wp_update_user( $userdata )` of another person's account (0.10), a
+    /// customer's: `fields` are `user_email` and `user_pass`, as typed. The
+    /// person acting is signed in and holds `edit_users`, and sent the
+    /// request themselves: the extension checked a nonce of theirs that came
+    /// in it, or the REST API took its nonce or key. The user `id` is not them, and holds
+    /// one role alone, which `[users] customers` names and which gives
+    /// nothing but `read`. Anything else is `denied`, as is an action, the
+    /// cron, a transaction or a save's hooks. WordPress's notices of the
+    /// change are sent, and a new password ends the user's sessions. The
+    /// user's ID, or `invalid_user_id` for no such user.
+    update-customer: func(id: u64, fields: list<tuple<string, string>>) -> result<result<u64, string>, sdk-error>;
 }
 
 /// The block templates a plugin registers (0.9), as

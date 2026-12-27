@@ -819,6 +819,20 @@ pub trait Site: Send + Sync {
         password: Option<&str>,
         grants: &Arc<Grants>,
     ) -> Result<Result<u64, String>, NotDone>;
+    /// Whether the user of the REST request being answered sent its nonce or
+    /// a key: true once one of its routes runs, false in its start's hooks.
+    fn vouched(&self) -> bool;
+    /// `wp_update_user( $userdata )` of the user `id`, not the current one,
+    /// with `fields`, a `user_email` and a `user_pass` as typed: `denied`
+    /// unless the current user may edit users and `id` holds one of `roles`
+    /// alone, a role that gives nothing but `read`. The ID, or the code of
+    /// PHP's `WP_Error`.
+    fn update_customer(
+        &self,
+        id: u64,
+        fields: &[(String, String)],
+        roles: &BTreeSet<String>,
+    ) -> Result<Result<u64, String>, NotDone>;
     /// `wp_signon()` with a name and password as typed through the login
     /// screen's checks and limits, the
     /// cookies set on the request's answer.

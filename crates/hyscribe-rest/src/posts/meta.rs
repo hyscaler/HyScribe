@@ -47,7 +47,9 @@ pub(super) fn updates(
     let Some(meta) = params.get("meta").and_then(Value::as_array) else {
         return Ok(Vec::new());
     };
-    if matches!(kind, Kind::Own(_)) && !super::prepare::footnotes(kind) {
+    let own = matches!(kind, Kind::Own(_)) && !super::prepare::footnotes(kind);
+    // Core registers no meta for attachments, which have no editor.
+    if own || kind == Kind::Attachment {
         return Ok(Vec::new());
     }
     let mut updates = Vec::new();

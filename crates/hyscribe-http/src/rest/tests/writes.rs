@@ -365,7 +365,7 @@ async fn the_navigation_fallback_read_writes_the_post_as_php() {
 async fn media_writes_match_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/media-writes.tsv");
     let state = include_str!("../../../../../reference/rest/media-writes.sql");
-    assert_eq!(writes_match_php(golden, state, &[]).await, (6 * 84, 0));
+    assert_eq!(writes_match_php(golden, state, &[]).await, (6 * 86, 0));
 }
 
 /// PHP's answers with `MEDIA_TRASH` on (`reference/rest/media-trash.list`):

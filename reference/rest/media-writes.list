@@ -4,8 +4,9 @@
 # media-writes.sql's attachments: updates and deletes of /wp/v2/media/<id>,
 # each sent with its body as every identity and the database put back after
 # each. A delete without force answers 501 as MEDIA_TRASH is off (media-trash.list
-# has it on); a body that names `meta` is not ported. Also the featured image
-# and the parent of a post, a batch of them, and the terms of a batch.
+# has it on); core registers no meta for attachments, so `footnotes` is
+# dropped. Also the featured image and the parent of a post, a batch of them,
+# and the terms of a batch.
 POST	/?rest_route=/wp/v2/media/9301	json,restore	{"title":"<b>Renamed</b> <script>x()</script>","caption":"A <em>caption</em><iframe src=\"https://example.test/\"></iframe>","description":{"raw":"<p onclick=\"y()\">Described</p>"},"alt_text":"  A <b>new</b>\talt  ","post":2,"slug":"renamed picture","comment_status":"closed","ping_status":"closed","template":""}
 POST	/?rest_route=/wp/v2/media/9301	json,restore	{"title":"A title"}
 PATCH	/?rest_route=/wp/v2/media/9301	json,restore	{"status":"private","post":0,"date":"2026-01-02T03:04:05"}
@@ -92,3 +93,5 @@ POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"method":"DELETE","path":
 POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"method":"DELETE","path":"/wp/v2/media/9302?force=true"},{"method":"POST","path":"/wp/v2/posts/9305","body":{"featured_media":9302}}]}
 POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"method":"POST","path":"/wp/v2/posts/9305","body":{"featured_media":9301}},{"method":"POST","path":"/wp/v2/posts/1","body":{"featured_media":0}},{"method":"POST","path":"/wp/v2/pages/2","body":{"featured_media":9302}}]}
 POST	/?rest_route=/batch/v1	json,restore	{"requests":[{"method":"POST","path":"/wp/v2/categories","body":{"name":"Batched category"}},{"method":"POST","path":"/wp/v2/tags","body":{"name":"batched tag"}},{"method":"POST","path":"/wp/v2/posts/9305","body":{"categories":[1],"featured_media":9302}}]}
+POST	/?rest_route=/wp/v2/media/9301	json,restore	{"meta":{"footnotes":"[]"}}
+POST	/?rest_route=/wp/v2/media/9301	json,restore	{"meta":{"footnotes":5}}

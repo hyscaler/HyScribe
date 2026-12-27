@@ -168,6 +168,9 @@
  *   (flat, labels of its own, capabilities of its own, for products and
  *   gadgets), `ext_label` (hierarchical, for posts), `ext_private` (not
  *   public) and `ext_hidden` (without a screen)
+ * - while the option `ext_media` is set, `init` also registers meta for
+ *   attachments: a string, a list, an integer with a default and a protected
+ *   key, all in REST
  * - while the option `ext_screens` is set, `init` also registers the post
  *   types the admin screens of an extension's own types are shown for:
  *   `ext_ticket` (capabilities of its own, which holders of
@@ -286,6 +289,13 @@ add_action(
 		}
 		if ( get_option( 'ext_term_screens' ) ) {
 			hyscribe_test_term_screens();
+		}
+		if ( get_option( 'ext_media' ) ) {
+			$shown = array( 'single' => true, 'show_in_rest' => true );
+			register_post_meta( 'attachment', 'ext_priority', array( 'type' => 'string' ) + $shown );
+			register_post_meta( 'attachment', 'ext_labels', array( 'type' => 'string', 'single' => false ) + $shown );
+			register_post_meta( 'attachment', 'ext_count', array( 'type' => 'integer', 'default' => 3 ) + $shown );
+			register_post_meta( 'attachment', '_ext_secret', array( 'type' => 'string' ) + $shown );
 		}
 		if ( 'again' === get_option( 'ext_screens' ) ) {
 			hyscribe_test_again_types();

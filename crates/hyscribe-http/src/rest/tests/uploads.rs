@@ -402,10 +402,23 @@ pub(super) fn emptied(uploads: &Path) {
 
 /// The attachments a case added: title, GUID and `_wp_attached_file`, a
 /// tab between them and a line each, as the golden keeps them.
-async fn added(month: &str) -> Vec<u8> {
-    let sql = "SELECT CONCAT_WS(CHAR(9), p.post_title, p.guid, IFNULL(m.meta_value, '')) \
+async fn added(month: &str, fields: bool) -> Vec<u8> {
+    let more = match fields {
+        true => {
+            ", p.post_status, p.post_name, p.post_author, p.post_parent, p.comment_status, \
+             p.ping_status, EXISTS(SELECT 1 FROM wp_postmeta WHERE post_id = p.ID \
+             AND meta_key = '_wp_attachment_metadata'), \
+             IFNULL((SELECT GROUP_CONCAT(meta_key, '=', meta_value ORDER BY meta_id SEPARATOR ' ') \
+             FROM wp_postmeta WHERE post_id = p.ID \
+             AND meta_key NOT IN ('_wp_attached_file', '_wp_attachment_metadata')), '')"
+        }
+        false => "",
+    };
+    let sql = format!(
+        "SELECT CONCAT_WS(CHAR(9), p.post_title, p.guid, IFNULL(m.meta_value, ''){more}) \
         FROM wp_posts p LEFT JOIN wp_postmeta m ON m.post_id = p.ID AND m.meta_key = '_wp_attached_file' \
-        WHERE p.ID > 900 AND p.post_type = 'attachment' ORDER BY p.ID";
+        WHERE p.ID > 900 AND p.post_type = 'attachment' ORDER BY p.ID"
+    );
     let db = super::writes::saves();
     let options = sqlx::mysql::MySqlConnectOptions::new()
         .host(&db.host)
@@ -414,7 +427,7 @@ async fn added(month: &str) -> Vec<u8> {
         .username(&db.user)
         .password(db.password.expose());
     let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
-    let rows = sqlx::query_scalar::<_, Vec<u8>>(sql)
+    let rows = sqlx::query_scalar::<_, Vec<u8>>(sqlx::AssertSqlSafe(sql))
         .fetch_all(&mut conn)
         .await;
     let rows = rows.unwrap().join(&b'\n');
@@ -424,7 +437,7 @@ async fn added(month: &str) -> Vec<u8> {
 #[tokio::test(flavor = "multi_thread")]
 async fn upload_routes_match_php() {
     let golden = include_str!("../../../tests/golden/uploads.tsv");
-    let counts = routes_match_php(golden, cases(), true).await;
+    let counts = routes_match_php(golden, cases(), (true, false)).await;
     assert_eq!(counts, (6 * 195 - 27, 27));
 }
 
@@ -437,21 +450,50 @@ async fn upload_routes_match_php_with_unfiltered_html_allowed() {
     let list = include_str!("../../../../../reference/upload-routes/cases-unfiltered.list");
     let cases = cases_of(list);
     let total = 6 * cases.len();
-    assert_eq!(routes_match_php(golden, cases, false).await, (total, 0));
+    assert_eq!(
+        routes_match_php(golden, cases, (false, false)).await,
+        (total, 0)
+    );
 }
 
-/// Sends each case of `golden` as its identity, `(matched, unported)`.
+/// `uploads-fields.tsv`: uploads with the other fields `create_item()` takes,
+/// with the test extension's meta registered for attachments.
+#[tokio::test(flavor = "multi_thread")]
+async fn uploads_take_the_other_fields_as_php_does() {
+    let golden = include_str!("../../../tests/golden/uploads-fields.tsv");
+    let list = include_str!("../../../../../reference/upload-routes/cases-fields.list");
+    let cases = cases_of(list);
+    let total = 6 * cases.len();
+    let counts = routes_match_php(golden, cases, (true, true)).await;
+    assert_eq!(counts, (total, 0));
+}
+
+/// Sends each case of `golden` as its identity, `(matched, unported)`; with
+/// `fields`, over `state-fields.sql` with the test extension running.
 async fn routes_match_php(
     golden: &str,
     cases: Vec<&'static str>,
-    disallow_unfiltered_html: bool,
+    (disallow_unfiltered_html, fields): (bool, bool),
 ) -> (usize, usize) {
     let _saves = crate::admin::tests::SAVES.lock().await;
+    let plugins = fields.then(crate::admin::saves::plugins::tests::approved);
+    let reset = async || {
+        reset().await;
+        if fields {
+            run(include_str!(
+                "../../../../../reference/upload-routes/state-fields.sql"
+            ))
+            .await;
+        }
+    };
     reset().await;
     let configured = |site: Arc<Site>| {
         let mut site = Arc::into_inner(site).unwrap();
         site.constants.disallow_unfiltered_html = disallow_unfiltered_html;
-        Arc::new(site)
+        Arc::new(match &plugins {
+            Some(plugins) => site.with_extensions(plugins.path(), plugins.path()),
+            None => site,
+        })
     };
     // The uploads folder two levels down, so a file written above it shows.
     let (sessions, above) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -475,10 +517,12 @@ async fn routes_match_php(
         );
         let nonces = &login.unwrap_or(&visitor).2;
         let start = now();
-        let response = router(Arc::clone(&site))
-            .oneshot(request(case, login))
-            .await
-            .unwrap();
+        let app = match fields {
+            // The extensions run on the requests of the site served live.
+            true => crate::live(Arc::clone(&site)),
+            false => router(Arc::clone(&site)),
+        };
+        let response = app.oneshot(request(case, login)).await.unwrap();
         let end = now();
         let what = format!("{who} case {n}: {case}");
         let status = response.status();
@@ -542,7 +586,7 @@ async fn routes_match_php(
         let written: Vec<String> = written.iter().map(|f| f.replace(&month, "%ym%/")).collect();
         let php_files: Vec<&str> = f[5].split(' ').filter(|f| !f.is_empty()).collect();
         assert_eq!(written, php_files, "{what}");
-        assert_eq!(added(&month).await, unhex(f[6]), "{what}");
+        assert_eq!(added(&month, fields).await, unhex(f[6]), "{what}");
         matched += 1;
         let writes = status.is_success() || status.is_redirection();
         if writes && sent != "-" || !php_files.is_empty() {

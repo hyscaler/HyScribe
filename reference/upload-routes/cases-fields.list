@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Uploads to wp/v2/media with the other fields create_item() takes, a raw
+# body's in its query and a form's beside its file, which golden.sh records as
+# uploads-fields.tsv with HYSCRIBE_UPLOAD_CASES=fields, over state-fields.sql:
+# dates, slugs, statuses, authors, comment statuses, templates, registered
+# meta, a featured image, and those fields with a parent or a file refused.
+# The columns are those of cases.list.
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	date=2020-03-04T05:06:07
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	date=2020-03-04T05:06:07%2B02:00
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	date=
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	date=nonsense
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	date=2020-03-04T05:06:07&date_gmt=2021-03-04T05:06:07
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	date=2099-01-01T00:00:00
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	date_gmt=2021-03-04T05:06:07
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	slug=My+Slug
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	slug=hello-world
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	slug=
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	status=private
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	status=publish
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	status=pending
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	status=future&date=2099-01-01T00:00:00
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	status=inherit
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	status=bogus
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	author=1
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	author=702
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	author=704
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	author=999
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	author=0
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	author=-1
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	author=x
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	comment_status=closed&ping_status=open
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	comment_status=bogus
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	template=page-no-title
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	template=
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	template=nope
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	meta%5Bext_priority%5D=high
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	meta%5Bext_count%5D=7
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	meta%5Bext_count%5D=x
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	meta%5B_ext_secret%5D=s
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	meta%5Bext_priority%5D=high&meta%5B_ext_secret%5D=s&alt_text=An+alt&author=702
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	meta%5Bfootnotes%5D=%5B%7B%22id%22%3A%22a%22%2C%22content%22%3A%22b%22%7D%5D
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	meta%5Bunknown%5D=1
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	meta=text
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	featured_media=801
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	featured_media=0
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	featured_media=801&meta%5Bext_priority%5D=high&alt_text=An+alt
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	featured_media=x
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	post=900&author=702&date=2020-03-04T05:06:07&slug=Attached
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	post=1&status=private
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	status=private&author=999
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	password=secret&menu_order=5&parent=1
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	small.jpg	id=801
+POST	/?rest_route=/wp/v2/media	restfile	small.jpg	date_gmt=2020-03-04T05:06:07
+POST	/?rest_route=/wp/v2/media	restfile	small.jpg	slug=att-801&title=Named
+POST	/?rest_route=/wp/v2/media	restfile	small.jpg	status=draft&comment_status=open&ping_status=closed
+POST	/?rest_route=/wp/v2/media	restfile	small.jpg	author=702&status=private
+POST	/?rest_route=/wp/v2/media	restfile	small.jpg	author=999
+POST	/?rest_route=/wp/v2/media	restfile	small.jpg	meta[ext_labels][0]=a&meta[ext_labels][1]=b&meta[ext_priority]=low
+POST	/?rest_route=/wp/v2/media	restfile	small.jpg	template=page-no-title&description=Text
+POST	/?rest_route=/wp/v2/media	restfile	small.jpg	date=2020-03-04T05:06:07&status=publish&slug=both&post=1
+POST	/?rest_route=/wp/v2/media	raw,type=audio/wav	tone.wav	featured_media=801
+POST	/?rest_route=/wp/v2/media	raw,type=audio/wav	tone.wav	featured_media=999
+POST	/?rest_route=/wp/v2/media	raw,type=audio/wav	tone.wav	featured_media=0
+POST	/?rest_route=/wp/v2/media	raw,type=audio/wav	tone.wav	meta%5Bext_priority%5D=high
+POST	/?rest_route=/wp/v2/media	restfile	tone.wav	featured_media=802&author=702
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	fake.jpg	author=999
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	fake.jpg	status=private
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	fake.jpg	meta%5B_ext_secret%5D=s

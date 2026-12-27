@@ -17,7 +17,7 @@ use hyscribe_write::posts::{Context, PostArgs};
 use std::sync::Arc;
 use tokio::runtime::Handle;
 
-use super::attach::{Actions, Prepared, save};
+use super::attach::{Actions, Given, Prepared, save};
 use super::{Handled, Refused, Uploads, Who};
 use crate::Site;
 
@@ -235,6 +235,7 @@ impl Uploads {
             alt: alt.unwrap_or_default(),
             alt_text: None,
             after_hooks: false,
+            given: Given::default(),
         })
     }
 

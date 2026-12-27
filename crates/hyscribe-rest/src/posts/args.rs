@@ -154,6 +154,7 @@ pub(crate) fn save(kind: Kind) -> Vec<Arg> {
     const PATTERN_META: &str = r#"{"type":"object","properties":{"footnotes":{"type":"string"},"wp_pattern_sync_status":{"type":"string","enum":["partial","unsynced"]}}}"#;
     const FOOTNOTES_META: &str =
         r#"{"type":"object","properties":{"footnotes":{"type":"string"}}}"#;
+    const OTHER_META: &str = r#"{"type":"object","properties":{}}"#;
     if !kind.writes() {
         return Vec::new();
     }
@@ -197,7 +198,7 @@ pub(crate) fn save(kind: Kind) -> Vec<Arg> {
                     if super::prepare::footnotes(kind) {
                         FOOTNOTES_META
                     } else {
-                        r#"{"type":"object","properties":{}}"#
+                        OTHER_META
                     },
                     true,
                     Sanitize::IsArray,
@@ -239,6 +240,7 @@ pub(crate) fn save(kind: Kind) -> Vec<Arg> {
     }
     match kind {
         Kind::Block => args.push(arg("meta", PATTERN_META, true, Sanitize::IsArray)),
+        Kind::Attachment => args.push(arg("meta", OTHER_META, true, Sanitize::IsArray)),
         Kind::Navigation => {}
         _ => args.push(arg("meta", FOOTNOTES_META, true, Sanitize::IsArray)),
     }

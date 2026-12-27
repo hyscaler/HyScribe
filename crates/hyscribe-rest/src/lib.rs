@@ -61,7 +61,7 @@ use hyscribe_render::site::Site as Reads;
 use hyscribe_render::theme::Theme;
 
 use request::{Arg, Params, Sanitize, defaults, has_valid_params, sanitize_params};
-use response::{Response, RestError, object, text};
+use response::{RestError, object, text};
 
 pub use comments::supports_notes;
 pub use comments::write::CommentSave;
@@ -69,6 +69,7 @@ pub use plugins::{PluginRoute, settable};
 pub use posts::meta::MetaWrite;
 pub use posts::write::{Edit, Modifier, Outcome, Plan, Save, Upload, Write};
 pub use request::is_json_media_type;
+pub use response::Response;
 pub use settings::{Setting, SettingsSave};
 pub use terms::write::TermSave;
 pub use users::write::{Preferences, UserSave};

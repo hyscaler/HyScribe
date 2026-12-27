@@ -17,7 +17,7 @@ use hyscribe_write::options::{get_metadata, update_metadata};
 use hyscribe_write::posts::PostArgs;
 
 use super::{Acting, Ajax, Saving, Stop, read};
-use crate::uploads::attach::{Prepared, attach, save as save_generated};
+use crate::uploads::attach::{Given, Prepared, attach, save as save_generated};
 use crate::uploads::classic::{Save, with_site_icon_sizes};
 
 /// What `wp_restore_image()` answers: `$msg->msg` or `$msg->error`.
@@ -626,6 +626,7 @@ pub(super) fn crop_image<'a>(
             alt: Vec::new(),
             alt_text: None,
             after_hooks: false,
+            given: Given::default(),
         };
         let new_id = attach(write, &ctx, &prepared).await?;
         let mut sizes = crate::uploads::sized(&option, &site.added_image_sizes());

@@ -72,7 +72,7 @@ A comment refused by an extension's check is not a 501: it shows the page core's
 - Users list, Add User, Profile, Edit User
 - Settings: General, Writing, Reading, Discussion, Media, Permalinks, Privacy
 - Appearance: Themes, Menus (for a theme that registers menu locations or sidebars) and, for a classic theme, Widgets
-- Tools, Import, Export, Site Health (the Status tab with HyScribe's own six checks, and the Info tab; its Ajax checks for reaching wordpress.org, background updates, loopback requests and directory sizes answer an error, as HyScribe has no such test), Export Personal Data, Erase Personal Data, Themes (the list, and activating a built-in or installed theme), Plugins (the list, and activating and deactivating installed extensions)
+- Tools, Import, Export, Site Health (the Status tab with HyScribe's own six checks, and, while a built-in theme is active, the Info tab; its Ajax checks for reaching wordpress.org, background updates, loopback requests and directory sizes answer an error, as HyScribe has no such test), Export Personal Data, Erase Personal Data, Themes (the list, and activating a built-in or installed theme), Plugins (the list, and activating and deactivating installed extensions)
 - Profile and Edit User also when the site is reached over HTTPS, with the application passwords list
 - Updates, refused as PHP refuses it (no user holds `update_core`)
 

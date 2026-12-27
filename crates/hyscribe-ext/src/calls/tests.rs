@@ -1002,6 +1002,9 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(insert_post(state, "{}"), Err(none()));
     assert_eq!(update_post(state, "{}"), Err(none()));
     assert_eq!(remove_post(state, 1, Removal::Trash), Err(none()));
+    let post = crate::Post::default();
+    assert_eq!(others::update(state, Value::Null, &post), Err(none()));
+    assert_eq!(others::remove(state, &post, Removal::Trash), Err(none()));
     assert_eq!(query(state, "{}"), Err(none()));
     assert_eq!(count_posts(state, ("t".into(), vec![1])), Err(none()));
     assert_eq!(set_count(state, ("t".into(), 1, 1)), Err(none()));

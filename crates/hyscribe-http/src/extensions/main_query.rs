@@ -492,8 +492,8 @@ pub(crate) async fn screen(
     vars.extend(listed);
     let changed = main_query(request, &args.asked, vars, flags);
     let mut query = page.query;
-    let clauses = changed_query(site, changed, (page.page, false), &mut query).await?;
-    Ok((query, clauses))
+    let clauses = changed_query(site, changed, (page.page, false), &mut query).await;
+    clauses.map(|clauses| (query, clauses))
 }
 
 /// The query vars `wp_edit_posts_query()` gives the list of type `kind`, which

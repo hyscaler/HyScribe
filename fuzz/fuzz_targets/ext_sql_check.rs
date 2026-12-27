@@ -65,9 +65,10 @@ fuzz_target!(|bytes: &[u8]| {
         return;
     };
     if let Ok(checked) = check(policy, &query) {
-        for sql in std::iter::once(checked.sql()).chain(checked.typed()) {
+        let typed = checked.typed().map(|typed| (typed, checked.typed_params()));
+        for (sql, params) in std::iter::once((checked.sql(), checked.params())).chain(typed) {
             assert!(closed_alphabet(sql), "{sql}");
-            assert_eq!(sql.matches('?').count(), checked.params().len());
+            assert_eq!(sql.matches('?').count(), params.len());
         }
     }
 });

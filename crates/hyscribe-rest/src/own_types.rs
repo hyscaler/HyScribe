@@ -58,18 +58,12 @@ impl Catalog {
                     args,
                 } => {
                     let fields = taxonomy(&name, &args);
-                    let found = taxonomies
-                        .iter_mut()
-                        .find(|old| old.name.to_php_string() == name.as_bytes());
                     let next = Associated {
                         name: Key::String(name.into_bytes()),
                         fields,
                         object_types: deduplicated(object_types),
                     };
-                    match found {
-                        Some(old) => *old = next,
-                        None => taxonomies.push(next),
-                    }
+                    register(&mut taxonomies, next);
                 }
             }
         }
@@ -161,6 +155,17 @@ fn meta_capabilities(args: &Value) -> Vec<String> {
         .filter_map(|name| capabilities.get_str(name))
         .map(|cap| String::from_utf8_lossy(&cap.to_php_string()).into_owned())
         .collect()
+}
+
+/// Adds the taxonomy `next`, in the place of one of its name.
+fn register(taxonomies: &mut Vec<Associated>, next: Associated) {
+    let found = taxonomies
+        .iter_mut()
+        .find(|old| old.name.to_php_string() == next.name.to_php_string());
+    match found {
+        Some(old) => *old = next,
+        None => taxonomies.push(next),
+    }
 }
 
 fn associate(taxonomies: &mut [Associated], taxonomy: &str, post_type: &str) {

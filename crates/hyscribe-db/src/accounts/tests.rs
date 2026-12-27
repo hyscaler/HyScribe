@@ -70,6 +70,7 @@ async fn unchecked(db: &Db, sql: &str) -> Result<Answer, Unanswered> {
         sql,
         typed: None,
         params: &[],
+        checked: None,
     };
     db.unchecked(sql, BOUNDS).await
 }
@@ -426,6 +427,7 @@ async fn a_full_pool_s_statements_are_killed_at_their_time() {
         sql: "SELECT SLEEP(20)",
         typed: None,
         params: &[],
+        checked: None,
     };
     let slow = || db.unchecked(sleep, bounds);
     let began = std::time::Instant::now();

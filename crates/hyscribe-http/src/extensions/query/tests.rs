@@ -1117,6 +1117,7 @@ fn a_user_list_compares_meta_as_text() {
         }))
     };
     assert_eq!(of("[]"), Some(None));
+    assert_eq!(of(r#"{"relation":["OR"]}"#), None);
     assert_eq!(of_one(""), one(MetaTest::Exists));
     for (compare, read) in [
         ("=", MetaCompare::Equal),

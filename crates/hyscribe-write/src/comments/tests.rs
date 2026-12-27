@@ -1498,3 +1498,11 @@ async fn a_comment_the_database_refuses_is_stripped_as_php_strips_it() {
     }
     assert_eq!(checked, 63);
 }
+
+/// Each refusal's code is WordPress's.
+#[test]
+fn a_refusal_has_wordpress_s_code() {
+    assert_eq!(Refused::Duplicate.code(), "comment_duplicate");
+    assert_eq!(Refused::Flood.code(), "comment_flood");
+    assert_eq!(Refused::Unsaved.code(), "comment_save_error");
+}

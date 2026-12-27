@@ -18,6 +18,30 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut. A plugin's check of a registration, such as a captcha, could be skipped with a very long address
 - Fixed: a plugin that asks for the site's address while it is activated, such as HyScribe SEO Suite, can be activated from the Plugins screen
 - Fixed: markup that repeats an attribute hundreds of times in one tag no longer makes a page grow to gigabytes
+## 2026-12-27: Site Health with an installed theme
+
+- Fixed: Tools > Site Health answered 501 while a theme installed from a package was active. Its Status tab is served with any theme; the Info tab, which lists the active theme's features, with the built in ones
+
+## 2026-12-27: Long texts and rounded numbers in an extension's SQL
+
+- Fixed: on MySQL a text over 64 KB in a `UNION` or a derived table of an extension's statement was cut, and nothing said so. It comes back whole, its value bound as before (ADR 0025's amendment, Proposed). The one case left, such a text beside a `latin1` column, answers the server's error
+- Fixed: on MariaDB `ROUND(n / '3', 2)` answered `3` where WordPress answers `3.00`. A rounded number has the digits it was rounded to
+- Recorded from PHP on MariaDB and MySQL: eight statements of `reference/db/literals.list`
+
+## 2026-12-27: Every date a feed can hold
+
+- The RSS block reads a feed's dates as WordPress's feed reader does: its 199 time zone names (`CET`, `MSK`, `IST` and the others), the names of days and months in its nine other languages, comments, and the RFC 850, `asctime()` and W3C forms. An entry dated `Tue, 24 Nov 2026 11:00:00 CET` was shown without its date
+- Recorded from PHP: the dates of `reference/rss/dates-golden.php`
+
+## 2026-12-27: Searches asked for by relevance
+
+- Fixed: a visitor's `?s=x&orderby=relevance` was sorted by date. It is ranked as a plain search is, then by date in the order asked for, in feeds too, as in WordPress. Where the search has no word to rank by (`exact`, or only words left out with `-`) WordPress lists nothing, and so does HyScribe
+- Fixed: a search for `0` listed every post. It is searched for, and its posts are in date order
+- Recorded from PHP: 32 requests of `reference/search-order/golden.sh`
+
+## 2026-12-27: What a request keeps of the database
+
+- Fixed: the bound of 16 MiB on what a request keeps of the database now counts a transient's timeout too
 
 ## 2026-12-27: Repeated attributes in markup
 

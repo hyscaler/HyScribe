@@ -68,7 +68,7 @@ pub fn thumbnail_html(site: &dyn ClassicSite, post: &Post, image: i64) -> Option
 /// `wp_ajax_get_comments()`: the rows of the comments of the post `id`,
 /// `start` skipped; none where it has no more.
 pub fn comments_xml(site: &dyn CommentsSite, id: u64, start: u64) -> Option<String> {
-    let order = comment_order("", "")?;
+    let order = comment_order("", "").unwrap_or_default();
     let (found, _) = site.list_comments(&CommentQuery {
         approved: &["0", "1"],
         user: None,

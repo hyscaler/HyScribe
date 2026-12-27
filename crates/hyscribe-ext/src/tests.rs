@@ -5034,6 +5034,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         ],
         files: Value::Array(vec![(key("f"), file)]),
         headers: None,
+        range: None,
     });
     let bytes = |text: &str| format!("Ok(Some({:?}))", text.as_bytes());
     let expected = [
@@ -5118,6 +5119,76 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     assert_eq!(classes, Value::Array(shown.to_vec()));
     assert_eq!(request.reports(), []);
     Ok(())
+}
+
+/// `Range` is read in any request under its own grant, and marks the answer
+/// as one visitor's; a referrer policy laxer than the host's is refused.
+#[test]
+fn a_download_reads_its_range() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let sent = |site: &Arc<TestSite>, hooks: &str| {
+        site.set_option("ext_hooks", hooks);
+        let request = loaded.request(site);
+        request.action("send_headers", &[]);
+        request.sending()
+    };
+    let named = |name: &str, value: &str| vec![Header::Named(name.into(), value.into())];
+    let site = TestSite::new();
+    let unasked = sent(&site, "range");
+    assert!(unasked.headers.is_empty() && unasked.personal);
+    let range = b"bytes=5-9".to_vec();
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        range: Some(range.clone()),
+        ..Superglobals::default()
+    });
+    assert_eq!(
+        sent(&site, "range").headers,
+        named("X-Ext-Range", "bytes=5-9")
+    );
+    let policy = named("Referrer-Policy", "no-referrer");
+    assert_eq!(sent(&site, "referrer").headers, policy);
+    assert_eq!(sent(&site, "lax").headers, named("X-Ext-Sent", "refused"));
+    // Without its grant it is a header like another.
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.10",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: Grants {
+            range: false,
+            ..grants()
+        },
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+    site.set_option("ext_hooks", "range");
+    let request = Request::new(&host, &extensions, site);
+    request.action("send_headers", &[]);
+    assert_eq!(request.sending(), Sending::default());
+    Ok(())
+}
+
+/// No policy an extension sends tells another site more than the host's.
+#[test]
+fn referrer_policies_are_strict() {
+    for policy in ["no-referrer", "Same-Origin", "strict-origin"] {
+        assert!(strict_referrer(policy), "{policy}");
+    }
+    assert!(strict_referrer("strict-origin-when-cross-origin"));
+    for policy in [
+        "",
+        "origin",
+        "unsafe-url",
+        "origin-when-cross-origin",
+        "no-referrer-when-downgrade",
+        "no-referrer, unsafe-url",
+        " no-referrer",
+    ] {
+        assert!(!strict_referrer(policy), "{policy}");
+    }
 }
 
 /// Cookies and headers go out within the manifest's names and the bounds,

@@ -360,6 +360,8 @@ pub struct Superglobals {
     /// A REST request's headers (SDK 0.9), names in lower case; none for
     /// any other request.
     pub headers: Option<Vec<(String, Vec<u8>)>>,
+    /// Any request's `Range` header (SDK 0.10).
+    pub range: Option<Vec<u8>>,
 }
 
 /// The template part functions (`template.part-kind`, SDK 0.3).

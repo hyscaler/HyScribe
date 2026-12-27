@@ -296,6 +296,7 @@ impl Manifest {
                 set_cookies: request.names("set_cookies"),
                 script_cookies: request.names("script_cookies"),
                 read_headers: headers.names("read"),
+                range: headers.flag("range"),
                 send_headers: headers.names("send"),
                 dashboard_widgets: admin.names("dashboard_widgets"),
                 meta_boxes: admin.names("meta_boxes"),
@@ -586,6 +587,14 @@ impl Manifest {
         }
         if !self.grants.served_users.is_empty() && !since(&self.sdk, SDK_10) {
             return Err(format!("[users] served needs SDK {SDK_10} or later"));
+        }
+        if self.grants.range && !since(&self.sdk, SDK_10) {
+            return Err(format!("[headers] range needs SDK {SDK_10} or later"));
+        }
+        if self.grants.sends("referrer-policy") && !since(&self.sdk, SDK_10) {
+            return Err(format!(
+                "Referrer-Policy under [headers] send needs SDK {SDK_10} or later"
+            ));
         }
         if self.grants.own_email && !since(&self.sdk, SDK_10) {
             return Err(format!("[users] own_email needs SDK {SDK_10} or later"));

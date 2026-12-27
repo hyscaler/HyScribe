@@ -199,7 +199,7 @@ No key: `nocache_headers`.
 | --- | --- | --- |
 | `set_cookie` | `[request] set_cookies` | |
 | `clear_cookie` | `[request] set_cookies` | |
-| `get_header` | `[headers] read` | |
+| `get_header` | `[headers] read`; `Range` outside REST requests `[headers] range` | |
 | `header` | `[headers] send` | |
 
 ## `hooks`

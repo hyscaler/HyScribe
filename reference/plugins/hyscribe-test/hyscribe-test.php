@@ -2351,7 +2351,7 @@ add_filter(
 			$classes[] = 'ext-kept-' . hyscribe_test_keep( get_option( 'ext_hooks' ) );
 			return $classes;
 		}
-		if ( in_array( get_option( 'ext_hooks' ), array( 'headers', 'nocache', 'public', 'vary' ), true ) ) {
+		if ( in_array( get_option( 'ext_hooks' ), array( 'headers', 'nocache', 'public', 'vary', 'referrer', 'range' ), true ) ) {
 			return $classes;
 		}
 		if ( 'usermeta' === get_option( 'ext_hooks' ) ) {
@@ -6800,6 +6800,14 @@ add_action(
 				break;
 			case 'vary':
 				header( 'Vary: Cookie' );
+				break;
+			case 'referrer':
+				header( 'Referrer-Policy: no-referrer' );
+				break;
+			case 'range':
+				if ( isset( $_SERVER['HTTP_RANGE'] ) ) {
+					header( 'X-Ext-Range: ' . wp_unslash( $_SERVER['HTTP_RANGE'] ) );
+				}
 				break;
 		}
 	}

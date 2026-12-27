@@ -681,8 +681,9 @@ pub fn grants() -> Grants {
         set_cookies: names("ext_pref ext_c_*"),
         script_cookies: names("ext_c_*"),
         read_headers: names("Nonce Cart-Token"),
+        range: true,
         send_headers: names(
-            "Cache-Control Cart-Token Nonce Vary X-Ext-Count X-Ext-Given X-Ext-Page X-Ext-Sent X-Ext-Visit X-Robots-Tag",
+            "Cache-Control Cart-Token Nonce Referrer-Policy Vary X-Ext-Count X-Ext-Given X-Ext-Page X-Ext-Range X-Ext-Sent X-Ext-Visit X-Robots-Tag",
         ),
         read_options: names("users_can_register"),
         own_nonce: names("ext/store"),

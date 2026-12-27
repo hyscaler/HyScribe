@@ -6368,11 +6368,16 @@ fn cookie(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
 }
 
 /// `$_SERVER`'s `HTTP_*` of the request header `name` in a REST request
-/// (SDK 0.9), one the manifest names: none when it is not sent.
+/// (SDK 0.9), one the manifest names, or `Range` in any request under
+/// `[headers] range` (SDK 0.10): none when it is not sent.
 fn request_header(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
     let (site, shared, _) = state.live()?;
-    state.grants.read_header(name).map_err(denied)?;
     let superglobals = site.superglobals();
+    if state.grants.range && name.eq_ignore_ascii_case("range") {
+        shared.personal();
+        return Ok(superglobals.range.clone());
+    }
+    state.grants.read_header(name).map_err(denied)?;
     let why = "request headers are read in REST requests only";
     let headers = superglobals.headers.as_ref();
     let headers = headers.ok_or(SdkError::Denied(why.into()))?;

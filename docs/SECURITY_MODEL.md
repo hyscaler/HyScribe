@@ -139,7 +139,7 @@ What is not fuzzed on its own is glue over these parsers, reached only through a
 ### Web
 
 - CSRF protection on every state-changing request (WordPress-compatible nonces)
-- Security headers by default: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and `Content-Security-Policy: frame-ancestors 'self'`. HSTS is the HTTPS proxy's to send. Embed pages, made to be framed by other sites, go without `frame-ancestors`
+- Security headers by default: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and `Content-Security-Policy: frame-ancestors 'self'`. An extension granted the header may send a referrer policy as strict or stricter in its place, never a laxer one: the call refuses it, and the layer that adds these headers puts its own back over any other. HSTS is the HTTPS proxy's to send. Embed pages, made to be framed by other sites, go without `frame-ancestors`
 - Cookies `HttpOnly`, `SameSite`, and `Secure` over HTTPS
 - Login rate limiting and lockout, built in rather than a plugin (see "Login rate limits" below)
 - Not served: XML-RPC, pingbacks, trackbacks and the users sitemap. Off by default: user enumeration through `?author=N`. Author archives (`?author=N`, `?author_name=`, `/author/<nicename>/`) turn on with `AUTHOR_ARCHIVES=on` (decision 2026-11-25), which serves them as WordPress does, the `?author=N` redirect to the author's nicename included

@@ -1331,11 +1331,14 @@ interface headers {
     set-cookie: func(name: string, value: list<u8>, expires: s64) -> result<_, sdk-error>;
     /// `$_SERVER['HTTP_*']` of a request header `[headers] read` names, in
     /// a REST request only: none when it is not sent. Never a credential,
-    /// a cookie or the client's address.
+    /// a cookie or the client's address. `Range` under `[headers] range`
+    /// (0.10) is answered in any request.
     request: func(name: string) -> result<option<list<u8>>, sdk-error>;
     /// `header( "$name: $value" )` of a header `[headers] send` names,
     /// replacing one of its name: at most 32 of 1024 bytes of printable
-    /// ASCII. A private answer stays private whatever it says.
+    /// ASCII. A private answer stays private whatever it says. A
+    /// `Referrer-Policy` (0.10) is one no laxer than the host's
+    /// `strict-origin-when-cross-origin`, else `invalid`.
     send: func(name: string, value: string) -> result<_, sdk-error>;
     /// `nocache_headers()`.
     nocache: func() -> result<_, sdk-error>;

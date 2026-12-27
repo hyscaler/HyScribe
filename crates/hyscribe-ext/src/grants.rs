@@ -267,6 +267,9 @@ pub struct Grants {
     /// `[headers] read`: the request headers it reads in REST requests,
     /// never a credential, a cookie or the client's address (SDK 0.9).
     pub read_headers: BTreeSet<String>,
+    /// `[headers] range`: it reads the `Range` header of any request, a page
+    /// or an admin request too (SDK 0.10).
+    pub range: bool,
     /// `[headers] send`: the response headers it sends, never a cookie, a
     /// security policy or one that frames the answer (SDK 0.9).
     pub send_headers: BTreeSet<String>,
@@ -701,7 +704,7 @@ const KEPT_PREFIXES: [&str; 15] = [
     "x-sendfile",
     "x-webkit-csp",
 ];
-const KEPT: [&str; 45] = [
+const KEPT: [&str; 44] = [
     "age",
     "alt-svc",
     "authentication-info",
@@ -725,7 +728,6 @@ const KEPT: [&str; 45] = [
     "no-vary-search",
     "origin-agent-cluster",
     "permissions-policy",
-    "referrer-policy",
     "refresh",
     "report-to",
     "reporting-endpoints",
@@ -1015,6 +1017,10 @@ pub(crate) const SIGN_IN: &str = "checks a user's password and signs them in";
 pub(crate) const SESSIONS: &str =
     "signs in, without a password, an account it has just created or the current user again";
 pub(crate) const LOG_OUT: &str = "ends the current user's session";
+
+/// What `[headers] range` gives.
+pub(crate) const RANGE: &str =
+    "reads from a request's Range header which part of a file the browser asks for, on any page";
 
 /// The WordPress post types `[capabilities] core_posts` may name.
 const CORE_POSTS: [&str; 1] = ["page"];
@@ -1769,6 +1775,7 @@ impl Grants {
                 "Request headers it reads",
                 self.read_headers.iter().cloned().collect(),
             ),
+            ("Which part of a file is asked for", flag(self.range, RANGE)),
             (
                 "Response headers it sends",
                 self.send_headers.iter().cloned().collect(),

@@ -172,8 +172,10 @@ script_cookies = ["ext_c_*"]
 
 [headers]
 read = ["Nonce", "Cart-Token"]
+range = true
 send = [
-  "Cache-Control", "Cart-Token", "Nonce", "Vary", "X-Ext-Count", "X-Ext-Given", "X-Ext-Page", "X-Ext-Sent", "X-Ext-Visit",
+  "Cache-Control", "Cart-Token", "Nonce", "Referrer-Policy", "Vary", "X-Ext-Count", "X-Ext-Given",
+  "X-Ext-Page", "X-Ext-Range", "X-Ext-Sent", "X-Ext-Visit",
   "X-Robots-Tag",
 ]
 

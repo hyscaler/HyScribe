@@ -1858,7 +1858,17 @@ fn switched() -> Option<String> {
 fn unread() -> bool {
     matches!(
         switched().as_deref(),
-        Some("headers" | "nocache" | "public" | "vary" | "interactivity" | "interactivity-visitor")
+        Some(
+            "headers"
+                | "nocache"
+                | "public"
+                | "vary"
+                | "referrer"
+                | "lax"
+                | "range"
+                | "interactivity"
+                | "interactivity-visitor"
+        )
     )
 }
 
@@ -4429,6 +4439,15 @@ fn send_headers(_: Vec<Value>) -> Answer {
         Some("public-read") => superglobals::cookie("ext_pref")
             .and_then(|_| headers::header("Cache-Control", "public, s-maxage=600")),
         Some("vary") => headers::header("Vary", "Cookie"),
+        Some("referrer") => headers::header("Referrer-Policy", "no-referrer"),
+        Some("lax") => {
+            let refused = headers::header("Referrer-Policy", "unsafe-url").is_err();
+            headers::header("X-Ext-Sent", if refused { "refused" } else { "yes" })
+        }
+        Some("range") => match headers::get_header("Range").map_err(why)? {
+            Some(range) => headers::header("X-Ext-Range", &String::from_utf8_lossy(&range)),
+            None => Ok(()),
+        },
         // A visitor signed in as the page is made, which it would have kept.
         Some("signon") => users::wp_signon("ann", "secret", false)
             .and_then(|_| headers::header("Cache-Control", "public, max-age=600")),

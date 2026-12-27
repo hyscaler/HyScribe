@@ -1068,12 +1068,15 @@ pub mod headers {
     }
 
     /// `$_SERVER['HTTP_*']` of a request header `[headers] read` names, in
-    /// a REST request: `WP_REST_Request::get_header( $name )`.
+    /// a REST request: `WP_REST_Request::get_header( $name )`. `Range` under
+    /// `[headers] range` (SDK 0.10) is read in any request.
     pub fn get_header(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
         wit::request(name)
     }
 
-    /// `header( "$name: $value" )` of a header `[headers] send` names.
+    /// `header( "$name: $value" )` of a header `[headers] send` names. A
+    /// `Referrer-Policy` (SDK 0.10) is `no-referrer`, `same-origin`,
+    /// `strict-origin` or `strict-origin-when-cross-origin`.
     pub fn header(name: &str, value: &str) -> Result<(), SdkError> {
         wit::send(name, value)
     }

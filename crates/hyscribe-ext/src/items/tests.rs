@@ -93,6 +93,7 @@ fn every_grant_is_an_item() {
         "users.sign_in",
         "users.sessions",
         "users.log_out",
+        "headers.range",
         "constants.read:WC_REMOVE_ALL_DATA",
         "comments.types:review",
         "uploads.files:ext-placeholder.png",
@@ -263,6 +264,7 @@ fn marked() -> Grants {
         sign_in: true,
         sessions: true,
         log_out: true,
+        range: true,
         hash_schemes: one(),
         image_sizes: one(),
         widgets: one(),
@@ -777,6 +779,14 @@ fn every_item_is_described() {
     assert_eq!(
         said("users.log_out"),
         ("Logs users out", "ends the current user's session".into())
+    );
+    assert_eq!(
+        said("headers.range"),
+        (
+            "Which part of a file is asked for",
+            "reads from a request's Range header which part of a file the browser asks for, on any page"
+                .into()
+        )
     );
     assert_eq!(
         said("database.read:posts"),

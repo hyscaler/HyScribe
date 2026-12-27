@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: The range of a download and a page's referrer policy
+
+- `headers::get_header( "Range" )` answers in any request under the new permission `[headers] range` (SDK 0.10), for a plugin that counts downloads by the part asked for
+- A plugin may send `Referrer-Policy` (SDK 0.10) under `[headers] send`, as one of the four policies no laxer than HyScribe's own, which it then replaces
+- Recorded from PHP: 7 more requests of `reference/headers/golden.sh`
+
 ## 2026-12-27: A customer deleted by staff
 
 - `users::delete_customer` (SDK 0.10) is `wp_delete_user()` under its own permission, `[users] delete_customers`, with the checks of `users::update_customer` and `delete_users` for the person acting. What the customer wrote goes to another user who exists, or to the trash

@@ -75,7 +75,9 @@ pub use hyscribe_sqlcheck as sql;
 pub use limits::{DEFAULT, Limits};
 pub use main_query::Changed;
 pub use manifest::Manifest;
-pub use request::{Answer, Cookie, Credited, Header, Included, Queried, Report, Request, Sending};
+pub use request::{
+    Answer, Cookie, Credited, Header, Included, Queried, Report, Request, Sending, strict_referrer,
+};
 pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall, CustomizeKind,

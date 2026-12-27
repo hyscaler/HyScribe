@@ -906,6 +906,7 @@ pub(crate) fn globals(
         cookies: crate::login::cookies(cookies.map(HeaderValue::as_bytes)),
         files,
         headers: None,
+        range: joined(header::RANGE),
     }
 }
 

@@ -61,6 +61,7 @@ fn grants() -> Grants {
         sign_in: true,
         sessions: true,
         log_out: true,
+        range: true,
         hash_schemes: set(&["wpcf7_submission"]),
         image_sizes: set(&["wpcf7_thumb"]),
         widgets: set(&["wpcf7_widget"]),
@@ -1025,6 +1026,7 @@ fn lists_what_it_asks_for() {
             "Cookies it sets",
             "Cookies it lets scripts read",
             "Request headers it reads",
+            "Which part of a file is asked for",
             "Response headers it sends",
             "Reads of users",
             "Lists of all users",
@@ -2228,7 +2230,14 @@ fn headers_kept_from_extensions() {
         assert_eq!(read(name).check(), Err(why));
         assert!(!read(name).reads(name), "{name}");
     }
-    for name in ["Nonce", "User-ID", "Cache-Control", "Vary", "X-Robots-Tag"] {
+    for name in [
+        "Nonce",
+        "User-ID",
+        "Cache-Control",
+        "Vary",
+        "X-Robots-Tag",
+        "Referrer-Policy",
+    ] {
         assert_eq!(send(name).check(), Ok(()));
         assert!(send(name).sends(&name.to_lowercase()));
         assert!(!send(name).sends("X-Other"));

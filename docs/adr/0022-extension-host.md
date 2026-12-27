@@ -536,6 +536,11 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - Statements on the `users` and `usermeta` tables are not widened by it
 - `[users] own_email` (SDK 0.10) is the address of the person signed in, apart from `[database] personal`, which is about everyone's
 
+## Amendment: the range asked for and the referrer policy (2026-12-27, Proposed)
+
+- `[headers] range = true` (SDK 0.10, item `headers.range`) answers the request's `Range` header on every request. `[headers] read` keeps its rule of REST requests only: a site that approved `Range` there approved no more, so the wider reading is an item of its own. The header says which bytes are wanted and nothing of who asks
+- `Referrer-Policy` leaves the headers no extension sends. A page with an order's key in its address needs `no-referrer`, which protects the visitor more than the host's default. Only policies that tell another site no more than `strict-origin-when-cross-origin` are taken, checked at the call and again where the host adds its security headers. No approval before SDK 0.10 can hold the name, as a manifest with it was refused
+
 ## Amendment: a customer's account changed by staff (2026-12-27, Proposed)
 
 - `[users] customers = ["role"]` (SDK 0.10) lets a signed in person give a user of that role a new address or password through the extension. It is an item for each role, apart from `[users] write`, `own` and `create`, unchecked until an administrator approves it: none of those said that another person's sign in could change

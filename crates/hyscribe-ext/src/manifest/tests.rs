@@ -593,6 +593,16 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[headers]\nrange = true\n",
+            "[headers] range",
+            ("0.9", "0.10"),
+        ),
+        (
+            "[headers]\nsend = ['Referrer-Policy']\n",
+            "Referrer-Policy under [headers] send",
+            ("0.9", "0.10"),
+        ),
+        (
             "[capabilities]\nblock_templates = ['single-product']\n",
             "[capabilities] block_templates",
             ("0.8", "0.9"),

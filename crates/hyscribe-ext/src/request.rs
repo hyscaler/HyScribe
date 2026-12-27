@@ -138,6 +138,22 @@ fn entries(value: &Value) -> impl Iterator<Item = (Option<Vec<u8>>, Vec<u8>)> {
     })
 }
 
+/// The referrer policies an extension sends: none tells another site more
+/// than the host's own, `strict-origin-when-cross-origin`.
+const REFERRER: [&str; 4] = [
+    "no-referrer",
+    "same-origin",
+    "strict-origin",
+    "strict-origin-when-cross-origin",
+];
+
+/// Whether `policy` is a referrer policy an extension may send.
+pub fn strict_referrer(policy: &str) -> bool {
+    REFERRER
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(policy))
+}
+
 /// What one extension may send with an answer: cookies, bytes of one as
 /// sent, bytes of them all, and headers.
 const MAX_COOKIES: usize = 16;
@@ -1782,6 +1798,9 @@ impl Shared {
         let printable = value.bytes().all(|b| (b' '..=b'~').contains(&b));
         if !printable || name.len() + value.len() > MAX_HEADER {
             return Err("a header is printable ASCII of at most 1024 bytes".into());
+        }
+        if name.eq_ignore_ascii_case("referrer-policy") && !strict_referrer(value) {
+            return Err(format!("Referrer-Policy is one of {}", REFERRER.join(", ")));
         }
         self.sent(ext, Header::Named(name.into(), value.into()))
     }

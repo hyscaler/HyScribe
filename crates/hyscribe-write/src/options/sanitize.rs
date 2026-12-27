@@ -44,12 +44,12 @@ const NOT_CHECKED: &str =
 
 /// What is saved of an option whose check did not run: what it holds.
 async fn unchecked(write: &mut Write<'_>, option: &str) -> Result<Sanitized, Error> {
-    let held = get_option(write, option).await;
-    held.map(|value| Sanitized {
+    let held = get_option(write, option).await.map(|value| Sanitized {
         value,
         error: Some(NOT_CHECKED),
         unchecked: true,
-    })
+    });
+    held.map_err(Error::from)
 }
 
 /// [`sanitize_option`] of a value `update_option()` is given. The host does

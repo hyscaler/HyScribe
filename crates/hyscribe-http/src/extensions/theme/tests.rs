@@ -9059,14 +9059,17 @@ fn the_registered_nav_menus_are_the_themes() {
     assert_eq!(theme.context(&menus, &|_| false), Ok(listed));
 }
 
-/// `$content_width` is what the theme's setup set, none before.
+/// `$content_width` is what the theme's setup set, none before, for the theme
+/// and for the images the pages limit to it.
 #[test]
 fn the_content_width_is_the_one_the_theme_set() {
     let theme = Theme::default();
     let width = ContextCall::Get("content_width".into(), Vec::new());
     assert_eq!(theme.context(&width, &|_| false), Ok(Value::Null));
+    assert_eq!(theme.content_width(), 0);
     assert_eq!(theme.answer(&ThemeCall::ContentWidth(800)), Ok(Value::Null));
     assert_eq!(theme.context(&width, &|_| false), Ok(Value::Int(800)));
+    assert_eq!(theme.content_width(), 800);
 }
 
 /// A style enqueued before the page begins, as a plugin does on

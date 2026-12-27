@@ -84,7 +84,7 @@ fn extension_pages_are_php_s() {
             _ => "HyScribe Test Settings",
         };
         let printed = printed(&site, slug, &uri);
-        let titles = (title, "", printed.as_bytes());
+        let titles = (title, "", Ok(printed.as_bytes()));
         let ours =
             extension_page(&site, (file, "", slug, &hook), titles, (&[], ""), &request).unwrap();
         let php = hs_admin_page(&String::from_utf8(unhex(page)).unwrap());
@@ -122,7 +122,7 @@ fn extension_help_is_php_s() {
         let request = request(&canonical, &uri, &BROWSER);
         let hook = plugin_page_hook(&site, file, slug).unwrap();
         let printed = printed(&site, slug, &uri);
-        let titles = ("HyScribe Test", "", printed.as_bytes());
+        let titles = ("HyScribe Test", "", Ok(printed.as_bytes()));
         let ours = extension_page(
             &site,
             (file, "", slug, &hook),

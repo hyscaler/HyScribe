@@ -10,10 +10,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A callback that fails leaves the site's own setting in force, as every filter does
 - Recorded from PHP: 42 answers of `reference/discussion/golden.sh`
 
-## 2026-12-27: Extensions in hs-admin
+## 2026-12-27: Extensions in hs-admin and the REST API
 
 - Fixed: `determine_locale()` was refused on hs-admin's screens, in its Ajax and for a request with `_locale=user`. It answers the user's own locale there, else the site's, and `_locale=user` counts only for a JSON request, as in WordPress
-- Recorded from PHP: 13 requests of `reference/admin-callbacks/golden.sh`
+- Fixed: an extension's admin page whose callback failed was an empty page. It shows WordPress's critical error message after the admin's header
+- Fixed: a block or a content filter that enqueues a script module, uses the interactivity stores or calls `have_posts()` or `wp_reset_postdata()` failed while the REST API rendered it
+- Recorded from PHP: 16 requests of `reference/admin-callbacks/golden.sh` and 8 of `reference/rest-content/golden.sh`
 
 ## 2026-12-27: Requests for robots.txt, the favicon and trackbacks
 

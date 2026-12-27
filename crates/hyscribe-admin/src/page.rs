@@ -493,6 +493,8 @@ pub struct Extras<'a> {
     /// run, as the screen's own file builds them after `admin-header.php`,
     /// in place of the page's.
     pub late: Option<&'a dyn Fn() -> (String, String)>,
+    /// Whether the page ends with its content, a fatal error's message.
+    pub ends: bool,
 }
 
 /// [`admin_page`] with what `extras` adds.
@@ -696,6 +698,9 @@ pub(crate) fn page_with_menu(
         )));
     }
     html.push_str(content);
+    if extras.ends {
+        return clean_links(&html);
+    }
     html.push_str(&footer(site, (page, extras), (&mut assets, &media)));
     clean_links(&html)
 }

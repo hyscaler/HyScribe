@@ -64,5 +64,5 @@ async fn admin_callbacks_answer_as_php() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(golden.lines().count(), 13);
+    assert_eq!(golden.lines().count(), 16);
 }

@@ -6087,6 +6087,7 @@ async fn requests_wait_for_their_turn() {
     assert_eq!(most.load(Ordering::SeqCst), 2);
 }
 
+mod admin_callbacks;
 pub(crate) mod classic;
 pub(crate) mod comment_form;
 mod discussion;
@@ -6095,8 +6096,8 @@ mod pagination_links;
 pub(crate) mod postpass;
 mod private_comments;
 pub(crate) mod private_views;
-mod admin_callbacks;
 mod query_kinds;
+mod rest_content;
 pub(crate) mod toolbar;
 mod user_actions;
 pub(crate) mod users_sitemap;

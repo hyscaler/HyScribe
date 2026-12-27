@@ -577,6 +577,8 @@ struct Page {
     /// Whether it is the request's alone, before a page renders: its
     /// `template_redirect`, or a REST request.
     request_only: bool,
+    /// Whether PHP ran the main query, which it does not for the REST API.
+    queried: bool,
     /// When the page is no longer waited for.
     until: Instant,
 }
@@ -1898,7 +1900,7 @@ impl Theme {
     /// unregistered one prints nothing, as in PHP).
     pub(crate) fn enqueue_module(&self, id: &str) -> Result<(), String> {
         let mut state = lock(&self.0);
-        if !state.admin && state.page.as_ref().is_none_or(|page| page.request_only) {
+        if !state.admin && state.page.is_none() {
             return Err(NO_PAGE.into());
         }
         if !state.module_queue.iter().any(|queued| queued == id) {
@@ -1970,7 +1972,7 @@ impl Theme {
         if state.admin {
             return Err(UNSERVED.into());
         }
-        if state.page.as_ref().is_none_or(|page| page.request_only) {
+        if state.page.is_none() {
             return Err(NO_PAGE.into());
         }
         let key = Key::from_php_string(namespace.as_bytes().to_vec());
@@ -2468,8 +2470,16 @@ impl Theme {
     /// One of [`LOOP`] on a page a PHP template would print; a block
     /// template's loops are its blocks', and a request without a page has none.
     fn run_loop(&self, name: &str) -> Result<Value, String> {
-        let page = lock(&self.0).page.clone();
-        let page = page.filter(|page| !page.request_only).ok_or(NO_PAGE)?;
+        let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
+        match name {
+            "the_post" => {}
+            "have_posts" if !page.queried => return Ok(Value::Bool(false)),
+            _ if !page.queried => return Ok(Value::Null),
+            _ => {}
+        }
+        if page.request_only {
+            return Err(NO_PAGE.into());
+        }
         if *lock(&page.blocks) {
             return Err(IN_BLOCKS.into());
         }
@@ -2621,7 +2631,7 @@ impl Theme {
     ) {
         let viewer = lock(&self.0).viewer.clone();
         let head = global.map(|global| (global, title.clone()));
-        self.open(page, (files, head), (viewer, false));
+        self.open(page, (files, head), (viewer, false, true));
     }
 
     /// Starts the request's own page, before a page renders, as `viewer`:
@@ -2634,14 +2644,19 @@ impl Theme {
         (site, request): (&Arc<Site>, &Request),
         viewer: Option<Arc<Viewer>>,
     ) {
-        self.open((site, request), (&[], None), (viewer, true));
+        self.open((site, request), (&[], None), (viewer, true, true));
+    }
+
+    /// [`Theme::begin_request`] for a REST request, whose main query is empty.
+    pub(crate) fn begin_rest(&self, (site, request): (&Arc<Site>, &Request)) {
+        self.open((site, request), (&[], None), (None, true, false));
     }
 
     fn open(
         &self,
         (site, request): (&Arc<Site>, &Request),
         (files, head): (&[TemplateFile], Option<(Arc<GlobalStyles>, DocumentTitle)>),
-        (viewer, request_only): (Option<Arc<Viewer>>, bool),
+        (viewer, request_only, queried): (Option<Arc<Viewer>>, bool, bool),
     ) {
         let theme = (site.option("template"), site.option("stylesheet"));
         let progress = Progress {
@@ -2662,6 +2677,7 @@ impl Theme {
             blocks: Mutex::new(false),
             viewer,
             request_only,
+            queried,
             until: site.deadline(),
         });
         let mut state = lock(&self.0);
@@ -2682,7 +2698,7 @@ impl Theme {
     /// answer over it until [`Theme::finish`].
     pub(crate) fn begin_blocks(&self, (site, request): (&Arc<Site>, &Request)) {
         let viewer = lock(&self.0).viewer.clone();
-        self.open((site, request), (&[], None), (viewer, false));
+        self.open((site, request), (&[], None), (viewer, false, true));
         self.set_blocks(true);
     }
 

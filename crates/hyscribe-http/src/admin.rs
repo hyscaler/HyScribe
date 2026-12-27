@@ -727,12 +727,13 @@ fn extension_screen(
     });
     running.fields.set(fields.collect());
     let printed = running.request.page(ext, &slug);
+    let printed = printed.as_deref().ok_or(crate::CRITICAL_MAILED);
     // `admin-header.php` requires `options-head.php` under Settings.
     let head = match screen {
         "options-general" => hyscribe_admin::settings::options_head(admin, "", request.uri),
         _ => String::new(),
     };
-    let titles = (page.page_title.as_str(), head.as_str(), printed.as_slice());
+    let titles = (page.page_title.as_str(), head.as_str(), printed);
     let (tabs, sidebar) = running.request.help();
     let tabs: Vec<hyscribe_admin::page::HelpTab> = tabs
         .iter()

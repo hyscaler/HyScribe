@@ -3487,7 +3487,8 @@ fn a_posted_form_is_handled_in_the_page_s_load_action() -> Result<(), Fault> {
     request.action(load, &[]);
     assert_eq!(request.answer(), None);
     assert_eq!(site.option("ext_form_note"), Some(text("Hello /you")));
-    let printed = String::from_utf8(request.page(0, "hyscribe-test-top")).unwrap_or_default();
+    let printed = String::from_utf8(request.page(0, "hyscribe-test-top").unwrap_or_default())
+        .unwrap_or_default();
     assert!(
         printed.contains("<notice ext_form_note ext_saved success>Note saved."),
         "{printed}"

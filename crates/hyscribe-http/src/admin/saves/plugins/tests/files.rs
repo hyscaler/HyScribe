@@ -123,3 +123,67 @@ async fn the_extension_s_files_are_php_s() {
     assert_eq!(held("wc.log"), b"line one\nline two\n");
     assert!(!kept.join("import.csv").exists() && !kept.join("sub.csv").exists());
 }
+
+/// A browser that leaves an editor sends `wp-remove-post-lock` as multipart,
+/// which is read as any form is; one with a file is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_beacon_lets_go_of_the_lock() {
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let held = format!("{}:1", crate::now());
+    let mut write = writer.begin().await.unwrap();
+    crate::admin::saves::posts::update_post_meta(
+        &mut write,
+        1,
+        "_edit_lock",
+        Value::String(held.clone().into_bytes()),
+    )
+    .await
+    .unwrap();
+    write.commit().await.unwrap();
+    let nonce = session_nonce(&site, &cookies, "update-post_1").await;
+    let field = |(name, value): (&str, &str)| {
+        format!("--B\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
+    };
+    let fields = [
+        ("action", "wp-remove-post-lock"),
+        ("_wpnonce", &nonce),
+        ("post_ID", "1"),
+        ("active_post_lock", &held),
+    ];
+    let form = fields.map(field).concat();
+    let file = "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\nx\r\n";
+    let sent = async |body: String| {
+        let kind = "multipart/form-data; boundary=B";
+        let uri = "/hs-admin/admin-ajax";
+        let answer = posted_as(&site, uri, &cookies, (kind, body.into_bytes())).await;
+        let status = answer.status().as_u16();
+        let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX).await;
+        (status, bytes.unwrap())
+    };
+    let lock = async || {
+        let mut write = writer.begin().await.unwrap();
+        write
+            .meta_value(hyscribe_db::Meta::Post, 1, "_edit_lock")
+            .await
+    };
+    assert_eq!(sent(format!("{form}{file}--B--\r\n")).await.0, 501);
+    assert_eq!(lock().await.unwrap().unwrap(), held.as_bytes());
+    assert_eq!(sent(form + "--B--\r\n").await, (200, "1".into()));
+    assert_ne!(lock().await.unwrap().unwrap(), held.as_bytes());
+}

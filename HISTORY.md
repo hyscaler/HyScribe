@@ -9,6 +9,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a new post under a `default_post_format` opens, in either editor, with that format; it was answered 501
 - Fixed: a featured file that is not an image, a PDF for one, no longer keeps a post's or a song's edit screen from opening; its preview image is shown where it has one
 - Fixed: trashing a post without a title or any content says that it could not be trashed, no longer that the database failed
+- Fixed: saving a post whose revisions are from before WordPress 3.6 (the classic form, Quick Edit and the block editor's meta boxes) upgrades them as PHP does; it was answered 501
+- Fixed: leaving an editor lets go of its lock. The browser sends that request as `multipart/form-data`, which Ajax actions answered 501, so the next person was told for two and a half minutes that the post was being edited
 - `replace_editor` true is still answered 501
 - Recorded from PHP: 337 requests of `reference/classic-editor/golden.sh posts`
 

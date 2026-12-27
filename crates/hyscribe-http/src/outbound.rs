@@ -40,14 +40,13 @@ pub(crate) fn args(get: &Get) -> Args {
     }
 }
 
-/// `wp_safe_remote_get()` through `site`'s client; `None` without one.
+/// `wp_safe_remote_get()` through `site`'s `client`.
 pub(crate) fn remote_get(
-    site: &Site,
+    (site, client): (&Site, &hyscribe_fetch::Client),
     reads: &Reads<'_>,
     url: &[u8],
     get: &Get,
-) -> Option<Result<Response, Vec<u8>>> {
-    let client = site.fetch.as_ref()?;
+) -> Result<Response, Vec<u8>> {
     let allowed = |host: &str| {
         let host = host.to_ascii_lowercase().into_bytes();
         match &get.redirects {
@@ -57,14 +56,14 @@ pub(crate) fn remote_get(
         }
     };
     let fetched = reads.block_on(client.get_within(url, site.home.as_bytes(), args(get), &allowed));
-    Some(match fetched {
+    match fetched {
         Ok(fetched) => Ok(Response {
             status: fetched.status,
             headers: fetched.headers,
             body: fetched.body,
         }),
         Err(error) => Err(message(error.kind).to_vec()),
-    })
+    }
 }
 
 /// A page view's cache write, in primary mode only; PHP goes on whether

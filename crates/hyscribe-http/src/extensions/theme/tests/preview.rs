@@ -1167,11 +1167,18 @@ async fn an_overlay_applies_once_live() {
     let site = &world.site;
     assert_eq!(site.option_by_name(&name).await.unwrap(), None);
     let held = crate::customize_preview::Overlay::laid(laid, Vec::new());
+    let previewing = || {
+        let reads = crate::reads::Reads::new(site, tokio::runtime::Handle::current());
+        hyscribe_render::site::Site::previewing(&reads).is_some()
+    };
+    assert!(!previewing());
     assert!(site.overlay.set(held).is_ok());
     assert_eq!(site.option_by_name(&name).await.unwrap(), None);
     assert!(!site.previewed_live());
     site.overlay.get().unwrap().go_live();
     assert!(site.previewed_live());
+    // It holds values alone, no page the frame is told of.
+    assert!(!previewing());
     assert_eq!(
         site.option_by_name(&name).await.unwrap(),
         Some(b"laid".to_vec())
@@ -1355,4 +1362,51 @@ async fn a_changeset_that_cannot_be_read_is_an_error() {
         );
         assert!(!page.contains(META), "{page}");
     }
+}
+
+/// Moves two tables of the database away as the page's footer runs.
+struct FailingAfterFooter(Database);
+
+impl hyscribe_model::hooks::Dispatch for FailingAfterFooter {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_footer"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {
+        let db = self.0.clone();
+        let moved = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let away = "RENAME TABLE wp_users TO wp_users_away, \
+                wp_term_taxonomy TO wp_term_taxonomy_away";
+            runtime.block_on(hyscribe_testkit::writes::run_sql(&db, away.into()))
+        });
+        moved.join().unwrap().unwrap();
+    }
+}
+
+/// A preview whose panels cannot be read is the database error page, not a
+/// page without them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_whose_panels_cannot_be_read_fails() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = block_world().await;
+    let admin = world.login("admin").await;
+    let uri = format!("/?page_id=2&customize_changeset_uuid={UUID}");
+    let whole = world.get(&uri, &admin).await;
+    assert_eq!(whole.status(), 200);
+    assert!(page_of(whole).await.contains("_wpCustomizeSettings"));
+    let failing: Arc<dyn hyscribe_model::hooks::Dispatch> =
+        Arc::new(FailingAfterFooter(world.db.clone()));
+    let asked = world.get(&uri, &admin);
+    let failed = hyscribe_model::hooks::within(Some(failing), asked).await;
+    let back = "RENAME TABLE wp_users_away TO wp_users, \
+        wp_term_taxonomy_away TO wp_term_taxonomy";
+    let back = hyscribe_testkit::writes::run_sql(&world.db, back.into()).await;
+    back.unwrap();
+    assert_eq!(failed.status(), 500);
+    assert!(!page_of(failed).await.contains("_wpCustomizeSettings"));
 }

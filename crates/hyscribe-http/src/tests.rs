@@ -3826,7 +3826,7 @@ async fn paged_lists_redirect_as_php_s() {
             failures.push(format!("{line}\n  ours {} {to}", reply.status));
         }
     }
-    assert_eq!(golden.lines().count(), 770);
+    assert_eq!(golden.lines().count(), 868);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -6711,6 +6711,39 @@ fn a_pretty_link_drops_the_argument_that_asked_by_id() {
         let kept = post_location(&plain, &post, Some(&asked));
         assert_eq!(kept, format!("{plain}&x=2"), "{post_type}");
     }
+}
+
+/// An extension with a callback on one hook, which answers `own.php`.
+struct OnlyOn(&'static str);
+
+impl hyscribe_model::hooks::Dispatch for OnlyOn {
+    fn attached(&self, hook: &str) -> bool {
+        hook == self.0
+    }
+
+    fn filter(&self, hook: &str, _: Value, _: &[Value]) -> Value {
+        assert_eq!(hook, self.0);
+        Value::Array(vec![(Key::Int(0), Value::String(b"own.php".into()))])
+    }
+
+    fn action(&self, hook: &str, _: &[Value]) {
+        panic!("{hook}");
+    }
+}
+
+/// The types no extension filters keep their names beside one that is.
+#[test]
+fn a_template_type_without_a_filter_keeps_its_names() {
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> =
+        Arc::new(OnlyOn("search_template_hierarchy"));
+    let given = ["category-x", "category", "search", "index"].map(String::from);
+    let kept = hyscribe_model::hooks::scoped(&dispatch, || {
+        let request = hyscribe_render::site::Request::default();
+        super::template_hierarchy(&request, given.to_vec(), true, |names| {
+            names.iter().any(|name| name == "index")
+        })
+    });
+    assert_eq!(kept, ["category-x", "category", "own", "index"]);
 }
 
 /// `{$type}_template_hierarchy` is handed each type's names as files, in the

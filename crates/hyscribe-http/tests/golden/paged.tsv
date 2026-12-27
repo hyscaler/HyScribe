@@ -53,6 +53,13 @@ http://wp.test	/%postname%/	/about/?paged=2	301	http://wp.test/about/page/2/
 http://wp.test	/%postname%/	/?page_id=2&paged=2	301	http://wp.test/page/2/
 http://wp.test	/%postname%/	/about/page-markup-and-formatting/?paged=2	301	http://wp.test/about/page-markup-and-formatting/page/2/
 http://wp.test	/%postname%/	/?page_id=701&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/	/feed/?feed=&paged=1	301	http://wp.test/?feed
+http://wp.test	/%postname%/	/feed/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/	/comments/feed/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/	/category/uncategorized/feed/atom/?feed=&paged=1	301	http://wp.test/category/uncategorized/?feed
+http://wp.test	/%postname%/	/feed/rss/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/	/nothing-here/?feed=	404	
+http://wp.test	/%postname%/	/?p=-1&feed=	200	
 http://wp.test	/%postname%	/index.php?paged=1	200	
 http://wp.test	/%postname%	/index.php?paged=2	301	http://wp.test/page/2
 http://wp.test	/%postname%	/index.php/?paged=1	200	
@@ -108,6 +115,13 @@ http://wp.test	/%postname%	/about/?paged=2	301	http://wp.test/about/page/2
 http://wp.test	/%postname%	/?page_id=2&paged=2	301	http://wp.test/page/2
 http://wp.test	/%postname%	/about/page-markup-and-formatting/?paged=2	301	http://wp.test/about/page-markup-and-formatting/page/2
 http://wp.test	/%postname%	/?page_id=701&paged=2	301	http://wp.test/page/2
+http://wp.test	/%postname%	/feed/?feed=&paged=1	200	
+http://wp.test	/%postname%	/feed/?feed=&paged=2	301	http://wp.test/page/2?feed
+http://wp.test	/%postname%	/comments/feed/?feed=&paged=2	301	http://wp.test/page/2?feed
+http://wp.test	/%postname%	/category/uncategorized/feed/atom/?feed=&paged=1	301	http://wp.test/category/uncategorized?feed
+http://wp.test	/%postname%	/feed/rss/?feed=&paged=2	301	http://wp.test/page/2?feed
+http://wp.test	/%postname%	/nothing-here/?feed=	404	
+http://wp.test	/%postname%	/?p=-1&feed=	200	
 http://wp.test	/index.php/%postname%/	/index.php?paged=1	301	http://wp.test/
 http://wp.test	/index.php/%postname%/	/index.php?paged=2	301	http://wp.test/index.php/page/2/
 http://wp.test	/index.php/%postname%/	/index.php/?paged=1	301	http://wp.test/
@@ -163,6 +177,13 @@ http://wp.test	/index.php/%postname%/	/about/?paged=2	404
 http://wp.test	/index.php/%postname%/	/?page_id=2&paged=2	301	http://wp.test/index.php/page/2/
 http://wp.test	/index.php/%postname%/	/about/page-markup-and-formatting/?paged=2	404	
 http://wp.test	/index.php/%postname%/	/?page_id=701&paged=2	301	http://wp.test/index.php/page/2/
+http://wp.test	/index.php/%postname%/	/feed/?feed=&paged=1	404	
+http://wp.test	/index.php/%postname%/	/feed/?feed=&paged=2	404	
+http://wp.test	/index.php/%postname%/	/comments/feed/?feed=&paged=2	404	
+http://wp.test	/index.php/%postname%/	/category/uncategorized/feed/atom/?feed=&paged=1	404	
+http://wp.test	/index.php/%postname%/	/feed/rss/?feed=&paged=2	404	
+http://wp.test	/index.php/%postname%/	/nothing-here/?feed=	404	
+http://wp.test	/index.php/%postname%/	/?p=-1&feed=	200	
 http://wp.test		/index.php?paged=1	301	http://wp.test/?paged=1
 http://wp.test		/index.php?paged=2	301	http://wp.test/?paged=2
 http://wp.test		/index.php/?paged=1	301	http://wp.test/?paged=1
@@ -218,6 +239,13 @@ http://wp.test		/about/?paged=2	200
 http://wp.test		/?page_id=2&paged=2	200	
 http://wp.test		/about/page-markup-and-formatting/?paged=2	200	
 http://wp.test		/?page_id=701&paged=2	200	
+http://wp.test		/feed/?feed=&paged=1	200	
+http://wp.test		/feed/?feed=&paged=2	200	
+http://wp.test		/comments/feed/?feed=&paged=2	200	
+http://wp.test		/category/uncategorized/feed/atom/?feed=&paged=1	200	
+http://wp.test		/feed/rss/?feed=&paged=2	200	
+http://wp.test		/nothing-here/?feed=	200	
+http://wp.test		/?p=-1&feed=	200	
 http://wp.test	/%postname%/|||701|703	/index.php?paged=1	301	http://wp.test/?paged=1
 http://wp.test	/%postname%/|||701|703	/index.php?paged=2	301	http://wp.test/page/2/?paged=2
 http://wp.test	/%postname%/|||701|703	/index.php/?paged=1	301	http://wp.test/?paged=1
@@ -273,6 +301,13 @@ http://wp.test	/%postname%/|||701|703	/about/?paged=2	301	http://wp.test/about/p
 http://wp.test	/%postname%/|||701|703	/?page_id=2&paged=2	301	http://wp.test/page/2/
 http://wp.test	/%postname%/|||701|703	/about/page-markup-and-formatting/?paged=2	301	http://wp.test/about/page-markup-and-formatting/page/2/
 http://wp.test	/%postname%/|||701|703	/?page_id=701&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||701|703	/feed/?feed=&paged=1	301	http://wp.test/?feed
+http://wp.test	/%postname%/|||701|703	/feed/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/|||701|703	/comments/feed/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/|||701|703	/category/uncategorized/feed/atom/?feed=&paged=1	301	http://wp.test/category/uncategorized/?feed
+http://wp.test	/%postname%/|||701|703	/feed/rss/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/|||701|703	/nothing-here/?feed=	404	
+http://wp.test	/%postname%/|||701|703	/?p=-1&feed=	200	
 http://wp.test	/%postname%/|||||||oldest	/index.php?paged=1	301	http://wp.test/
 http://wp.test	/%postname%/|||||||oldest	/index.php?paged=2	301	http://wp.test/page/2/
 http://wp.test	/%postname%/|||||||oldest	/index.php/?paged=1	301	http://wp.test/
@@ -328,6 +363,13 @@ http://wp.test	/%postname%/|||||||oldest	/about/?paged=2	301	http://wp.test/abou
 http://wp.test	/%postname%/|||||||oldest	/?page_id=2&paged=2	301	http://wp.test/page/2/
 http://wp.test	/%postname%/|||||||oldest	/about/page-markup-and-formatting/?paged=2	301	http://wp.test/about/page-markup-and-formatting/page/2/
 http://wp.test	/%postname%/|||||||oldest	/?page_id=701&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||oldest	/feed/?feed=&paged=1	301	http://wp.test/?feed
+http://wp.test	/%postname%/|||||||oldest	/feed/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/|||||||oldest	/comments/feed/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/|||||||oldest	/category/uncategorized/feed/atom/?feed=&paged=1	301	http://wp.test/category/uncategorized/?feed
+http://wp.test	/%postname%/|||||||oldest	/feed/rss/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/|||||||oldest	/nothing-here/?feed=	404	
+http://wp.test	/%postname%/|||||||oldest	/?p=-1&feed=	200	
 http://wp.test	/%postname%/|||||||newest	/index.php?paged=1	301	http://wp.test/
 http://wp.test	/%postname%/|||||||newest	/index.php?paged=2	301	http://wp.test/page/2/
 http://wp.test	/%postname%/|||||||newest	/index.php/?paged=1	301	http://wp.test/
@@ -383,6 +425,13 @@ http://wp.test	/%postname%/|||||||newest	/about/?paged=2	301	http://wp.test/abou
 http://wp.test	/%postname%/|||||||newest	/?page_id=2&paged=2	301	http://wp.test/page/2/
 http://wp.test	/%postname%/|||||||newest	/about/page-markup-and-formatting/?paged=2	301	http://wp.test/about/page-markup-and-formatting/page/2/
 http://wp.test	/%postname%/|||||||newest	/?page_id=701&paged=2	301	http://wp.test/page/2/
+http://wp.test	/%postname%/|||||||newest	/feed/?feed=&paged=1	301	http://wp.test/?feed
+http://wp.test	/%postname%/|||||||newest	/feed/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/|||||||newest	/comments/feed/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/|||||||newest	/category/uncategorized/feed/atom/?feed=&paged=1	301	http://wp.test/category/uncategorized/?feed
+http://wp.test	/%postname%/|||||||newest	/feed/rss/?feed=&paged=2	301	http://wp.test/page/2/?feed
+http://wp.test	/%postname%/|||||||newest	/nothing-here/?feed=	404	
+http://wp.test	/%postname%/|||||||newest	/?p=-1&feed=	200	
 http://127.0.0.1:8081	/%postname%/	/index.php?paged=1	200	
 http://127.0.0.1:8081	/%postname%/	/index.php?paged=2	200	
 http://127.0.0.1:8081	/%postname%/	/index.php/?paged=1	200	
@@ -438,6 +487,13 @@ http://127.0.0.1:8081	/%postname%/	/about/?paged=2	200
 http://127.0.0.1:8081	/%postname%/	/?page_id=2&paged=2	200	
 http://127.0.0.1:8081	/%postname%/	/about/page-markup-and-formatting/?paged=2	200	
 http://127.0.0.1:8081	/%postname%/	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/feed/?feed=&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/comments/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/category/uncategorized/feed/atom/?feed=&paged=1	200	
+http://127.0.0.1:8081	/%postname%/	/feed/rss/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/	/nothing-here/?feed=	404	
+http://127.0.0.1:8081	/%postname%/	/?p=-1&feed=	200	
 http://127.0.0.1:8081	/%postname%	/index.php?paged=1	200	
 http://127.0.0.1:8081	/%postname%	/index.php?paged=2	200	
 http://127.0.0.1:8081	/%postname%	/index.php/?paged=1	200	
@@ -493,6 +549,13 @@ http://127.0.0.1:8081	/%postname%	/about/?paged=2	200
 http://127.0.0.1:8081	/%postname%	/?page_id=2&paged=2	200	
 http://127.0.0.1:8081	/%postname%	/about/page-markup-and-formatting/?paged=2	200	
 http://127.0.0.1:8081	/%postname%	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/%postname%	/feed/?feed=&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%	/comments/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%	/category/uncategorized/feed/atom/?feed=&paged=1	200	
+http://127.0.0.1:8081	/%postname%	/feed/rss/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%	/nothing-here/?feed=	404	
+http://127.0.0.1:8081	/%postname%	/?p=-1&feed=	200	
 http://127.0.0.1:8081	/index.php/%postname%/	/index.php?paged=1	200	
 http://127.0.0.1:8081	/index.php/%postname%/	/index.php?paged=2	200	
 http://127.0.0.1:8081	/index.php/%postname%/	/index.php/?paged=1	200	
@@ -548,6 +611,13 @@ http://127.0.0.1:8081	/index.php/%postname%/	/about/?paged=2	404
 http://127.0.0.1:8081	/index.php/%postname%/	/?page_id=2&paged=2	200	
 http://127.0.0.1:8081	/index.php/%postname%/	/about/page-markup-and-formatting/?paged=2	404	
 http://127.0.0.1:8081	/index.php/%postname%/	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/index.php/%postname%/	/feed/?feed=&paged=1	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/feed/?feed=&paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/comments/feed/?feed=&paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/category/uncategorized/feed/atom/?feed=&paged=1	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/feed/rss/?feed=&paged=2	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/nothing-here/?feed=	404	
+http://127.0.0.1:8081	/index.php/%postname%/	/?p=-1&feed=	200	
 http://127.0.0.1:8081		/index.php?paged=1	301	http://127.0.0.1:8081/?paged=1
 http://127.0.0.1:8081		/index.php?paged=2	301	http://127.0.0.1:8081/?paged=2
 http://127.0.0.1:8081		/index.php/?paged=1	301	http://127.0.0.1:8081/?paged=1
@@ -603,6 +673,13 @@ http://127.0.0.1:8081		/about/?paged=2	200
 http://127.0.0.1:8081		/?page_id=2&paged=2	200	
 http://127.0.0.1:8081		/about/page-markup-and-formatting/?paged=2	200	
 http://127.0.0.1:8081		/?page_id=701&paged=2	200	
+http://127.0.0.1:8081		/feed/?feed=&paged=1	200	
+http://127.0.0.1:8081		/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081		/comments/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081		/category/uncategorized/feed/atom/?feed=&paged=1	200	
+http://127.0.0.1:8081		/feed/rss/?feed=&paged=2	200	
+http://127.0.0.1:8081		/nothing-here/?feed=	200	
+http://127.0.0.1:8081		/?p=-1&feed=	200	
 http://127.0.0.1:8081	/%postname%/|||701|703	/index.php?paged=1	301	http://127.0.0.1:8081/?paged=1
 http://127.0.0.1:8081	/%postname%/|||701|703	/index.php?paged=2	301	http://127.0.0.1:8081/page/2/?paged=2
 http://127.0.0.1:8081	/%postname%/|||701|703	/index.php/?paged=1	301	http://127.0.0.1:8081/?paged=1
@@ -658,6 +735,13 @@ http://127.0.0.1:8081	/%postname%/|||701|703	/about/?paged=2	200
 http://127.0.0.1:8081	/%postname%/|||701|703	/?page_id=2&paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||701|703	/about/page-markup-and-formatting/?paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||701|703	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/feed/?feed=&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/comments/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/category/uncategorized/feed/atom/?feed=&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/feed/rss/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||701|703	/nothing-here/?feed=	404	
+http://127.0.0.1:8081	/%postname%/|||701|703	/?p=-1&feed=	200	
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/index.php?paged=1	200	
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/index.php?paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/index.php/?paged=1	200	
@@ -713,6 +797,13 @@ http://127.0.0.1:8081	/%postname%/|||||||oldest	/about/?paged=2	200
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/?page_id=2&paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/about/page-markup-and-formatting/?paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||oldest	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/feed/?feed=&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/comments/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/category/uncategorized/feed/atom/?feed=&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/feed/rss/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/nothing-here/?feed=	404	
+http://127.0.0.1:8081	/%postname%/|||||||oldest	/?p=-1&feed=	200	
 http://127.0.0.1:8081	/%postname%/|||||||newest	/index.php?paged=1	200	
 http://127.0.0.1:8081	/%postname%/|||||||newest	/index.php?paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||newest	/index.php/?paged=1	200	
@@ -768,3 +859,10 @@ http://127.0.0.1:8081	/%postname%/|||||||newest	/about/?paged=2	200
 http://127.0.0.1:8081	/%postname%/|||||||newest	/?page_id=2&paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||newest	/about/page-markup-and-formatting/?paged=2	200	
 http://127.0.0.1:8081	/%postname%/|||||||newest	/?page_id=701&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/feed/?feed=&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/comments/feed/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/category/uncategorized/feed/atom/?feed=&paged=1	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/feed/rss/?feed=&paged=2	200	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/nothing-here/?feed=	404	
+http://127.0.0.1:8081	/%postname%/|||||||newest	/?p=-1&feed=	200	

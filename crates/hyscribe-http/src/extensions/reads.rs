@@ -845,16 +845,16 @@ pub(super) async fn listed(read: Read<'_, '_>, asked: UserList) -> Result<Value,
     let ((users, total), defined) = match read {
         Read::Shadow(db) => {
             let found = db.listed_users(&query(db.prefix()), counted, time).await?;
-            (found, db.option(&roles(db.prefix())).await?)
+            (found, db.option(&roles(db.prefix())).await)
         }
         Read::Action(write) => {
             let query = query(write.prefix());
             let found = write.listed_users(&query, counted, time).await?;
             let roles = roles(write.prefix());
-            (found, write.option_value(&roles).await?)
+            (found, write.option_value(&roles).await)
         }
     };
-    let defined = entries(defined);
+    let defined = entries(defined?);
     let shown = |user: &ListedUser| account(user, &defined, (asked.login, asked.email));
     let users = list(users.iter().map(shown));
     Ok(match counted {

@@ -1,0 +1,6 @@
+form	0	pre_comment_on_post 0 0;preprocess_comment 0 0;wp_insert_comment 0 0;comment_post 0 0;
+form	1	pre_comment_on_post 1 1;preprocess_comment 1 1;wp_insert_comment 1 1;comment_post 1 1;
+form	704	pre_comment_on_post 704 0;preprocess_comment 704 0;wp_insert_comment 704 0;comment_post 704 0;
+rest	0	
+rest	1	wp_insert_comment 1 1;
+rest	704	wp_insert_comment 704 0;

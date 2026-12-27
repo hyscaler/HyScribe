@@ -133,13 +133,7 @@ pub(super) fn finished(
                 reads.reads.wait_until(fresh.deadline());
                 reads.act_as(user, token.clone());
                 // A batch goes on to the extensions' routes it has left.
-                let plugins = site.running.as_ref().map(|running| Routes {
-                    running,
-                    site: Arc::clone(site),
-                    handle: handle.clone(),
-                    now,
-                    token: token.clone(),
-                });
+                let plugins = Routes::of(site, &token, now, &handle);
                 let mut rest = Rest {
                     reads,
                     site: fresh,

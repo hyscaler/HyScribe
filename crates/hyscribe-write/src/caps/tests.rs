@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use hyscribe_phpser::Key;
+
 use super::*;
 
 /// The capabilities read only the options, user, post and constants they load.
@@ -57,4 +59,27 @@ fn a_registered_type_is_checked_by_its_own_capabilities() {
     });
     assert!(!caps.can("edit_post", &id));
     assert!(!caps.can_type("edit_posts", "ticket"));
+}
+
+/// A primitive is held when it is on for the user, never by a filter of
+/// `map_meta_cap`, which may answer a check of `can()` alone.
+#[test]
+fn a_filter_gives_no_primitive() {
+    let own = br#"a:2:{s:10:"edit_users";b:0;s:12:"delete_users";b:1;}"#;
+    let caps = Caps {
+        prefix: "wp_".into(),
+        options: Vec::new(),
+        user: 7,
+        exists: true,
+        capabilities: Some(own.to_vec()),
+        post: None,
+        constants: Constants::default(),
+    };
+    let exist = Value::Array(vec![(Key::Int(0), Value::String(b"exist".to_vec()))]);
+    let (held, _) = hyscribe_testkit::hooks::recorded(&[("map_meta_cap", exist)], || {
+        assert!(caps.can("edit_user", &[Value::Int(9)]));
+        ["edit_users", "delete_users", "promote_users"].map(|cap| caps.holds(cap))
+    });
+    assert_eq!(held, [false, true, false]);
+    assert!(!caps.can("edit_user", &[Value::Int(9)]));
 }

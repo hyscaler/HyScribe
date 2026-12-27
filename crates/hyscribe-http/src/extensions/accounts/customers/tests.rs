@@ -155,6 +155,30 @@ async fn a_customer_is_changed_by_who_may_edit_users() {
     assert_eq!(shop.change(ann, MOVED).await, denied(needs));
 }
 
+/// A plugin's filter of `map_meta_cap` that lets everyone do everything
+/// gives no one a customer's account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filter_lets_no_one_change_a_customer() {
+    let _saves = SAVES.lock().await;
+    let (shop, ann) = staffed().await;
+    let bob = shop.create("bob").await.unwrap().unwrap();
+    shop.viewer.log_in(bob, true);
+    let (changed, deleted) = asked(&shop.live, move |live| {
+        let exist = Value::String(b"exist".to_vec());
+        let exist = Value::Array(vec![(hyscribe_phpser::Key::Int(0), exist)]);
+        let roles = BTreeSet::from(["customer".to_string()]);
+        let (said, fired) = hyscribe_testkit::hooks::recorded(&[("map_meta_cap", exist)], || {
+            let changed = live.update_customer(ann, &fields(MOVED), &roles);
+            (changed, live.delete_customer(ann, None, &roles))
+        });
+        assert!(fired.iter().any(|(hook, ..)| hook == "map_meta_cap"));
+        said
+    })
+    .await;
+    assert_eq!(changed, denied("the person acting needs edit_users"));
+    assert_eq!(deleted, denied("the person acting needs delete_users"));
+}
+
 /// An account with a second role, a capability of its own, a role that is
 /// off or unnamed, or a role that gives more than reading is no customer.
 #[tokio::test(flavor = "multi_thread")]

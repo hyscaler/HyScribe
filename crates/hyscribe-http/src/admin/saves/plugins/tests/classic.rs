@@ -580,3 +580,48 @@ async fn the_classic_form_follows_the_site_s_files_and_trash() {
     assert!(!page.contains("<img"), "{page}");
     load().await;
 }
+
+/// A custom field whose name only the database takes for one of core's is
+/// read as core's nowhere: an author's is no embed of the post.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_custom_field_is_no_other_by_the_collation() {
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let url = "https://vimeo.com/22439234";
+    raw_sql(&config, &format!("UPDATE wp_posts SET post_content = '<!-- wp:paragraph --><p>Seen</p><!-- /wp:paragraph -->\n\n{url}\n' WHERE ID = 1")).await;
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
+    as_role(&config, "author").await;
+    let sizes = r#"a:2:{s:5:"width";i:500;s:6:"height";i:750;}"#;
+    let suffix = hyscribe_phpser::md5(format!("{url}{sizes}").as_bytes());
+    let nonce = session_nonce(&site, &cookies, "add-meta").await;
+    let add = async |key: &str, value: &str| {
+        let value = String::from_utf8(hyscribe_phpser::urlencode(value.as_bytes())).unwrap();
+        let body = format!(
+            "action=add-meta&_ajax_nonce-add-meta={nonce}&post_id=1&metakeyinput={key}&metavalue={value}"
+        );
+        let answer = posted(&site, "/hs-admin/admin-ajax.php", &cookies, body).await;
+        page_of(answer).await
+    };
+    let kept = add(
+        &format!("%E2%80%8B_oembed_{suffix}"),
+        "<script>x()</script>",
+    )
+    .await;
+    assert!(kept.contains("position='1'"), "{kept}");
+    for uri in ["/?p=1", "/?rest_route=/wp/v2/posts/1", "/?feed=rss2", "/"] {
+        let page = page_of(live(&site, uri, "").await).await;
+        assert!(page.contains("Seen"), "{uri}: {page}");
+        assert!(!page.contains("x()"), "{uri}");
+    }
+}

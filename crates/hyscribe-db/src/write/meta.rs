@@ -5,7 +5,7 @@
 
 use super::{Named, Table, Write};
 
-use crate::{Columns, DbError, Sql, ids_or_none, list};
+use crate::{Columns, DbError, Sql, exact_meta, ids_or_none, list};
 
 /// What a meta row belongs to, which names its table.
 #[derive(Clone, Copy, Debug)]
@@ -130,13 +130,12 @@ macro_rules! statements {
                 concat!(" ORDER BY ", $id),
             ],
             value: concat!(
-                "SELECT meta_value FROM {prefix}",
+                "SELECT meta_key, meta_value FROM {prefix}",
                 $name,
                 " WHERE ",
                 $object,
                 " = ? AND meta_key = ? ORDER BY ",
-                $id,
-                " LIMIT 1"
+                $id
             ),
             row: concat!(
                 "SELECT ",
@@ -294,14 +293,8 @@ impl Write<'_> {
         key: &str,
     ) -> Result<Option<Vec<u8>>, DbError> {
         let query = self.sql(meta.statements().value).bind(object).bind(key);
-        let row = self.optional(query).await?;
-        row.map(|row| {
-            let mut c = Columns::new(&row);
-            let value = c.nullable("meta_value");
-            c.finish(value)
-        })
-        .transpose()
-        .map(Option::flatten)
+        let values = exact_meta(&self.rows(query).await?, key)?;
+        Ok(values.into_iter().next().flatten())
     }
 
     /// `get_metadata_by_mid()`'s row: its object, key and value, a NULL key

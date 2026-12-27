@@ -2119,9 +2119,7 @@ mod tests {
         let html = format!("<p{}>", " a".repeat(500)).repeat(20);
         let mut p = TagProcessor::new(html.as_bytes());
         while p.next_tag(None, None) {
-            if p.get_attribute(b"a").is_some() {
-                twice(&mut p);
-            }
+            twice(&mut p);
             assert!(p.get_updated_html().len() <= html.len() + MAX_COPIED_AGAIN);
         }
     }

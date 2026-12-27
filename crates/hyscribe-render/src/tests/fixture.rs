@@ -23,8 +23,8 @@ fn dump() -> &'static Dump {
 pub(crate) trait Source {
     fn dump(&self) -> &'static Dump;
     fn home(&self) -> Vec<u8>;
-    /// The `siteurl` the oracle sees, where it is a `WP_SITEURL`.
-    fn siteurl(&self) -> Option<Vec<u8>> {
+    /// An option the oracle sees another value of than the dump's.
+    fn filtered(&self, _: &str) -> Option<Vec<u8>> {
         None
     }
 }
@@ -71,8 +71,8 @@ impl Source for ThemeTestData {
         self.home.clone()
     }
 
-    fn siteurl(&self) -> Option<Vec<u8>> {
-        Some(self.home.clone())
+    fn filtered(&self, name: &str) -> Option<Vec<u8>> {
+        (name == "siteurl").then(|| self.home.clone())
     }
 }
 
@@ -244,8 +244,8 @@ impl DefaultInstall {
 
 impl<T: Source> Site for T {
     fn option(&self, name: &str) -> Option<Vec<u8>> {
-        if let Some(url) = self.siteurl().filter(|_| name == "siteurl") {
-            return Some(url);
+        if let Some(value) = self.filtered(name) {
+            return Some(value);
         }
         self.dump()
             .table("wp_options")

@@ -33,6 +33,35 @@ async fn a_failed_read_fails_the_request() {
     }
 }
 
+/// A list has posts or the queryable type asked, a search every type not
+/// `exclude_from_search`; `_post_format_request()` sets its own over both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_main_query_lists_the_types_asked() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let hidden = r#"{"public":true,"exclude_from_search":true}"#;
+    let types = vec![
+        PostType::registered("ext_item", &json(r#"{"public":true}"#)),
+        PostType::registered("ext_hidden", &json(hidden)),
+    ];
+    let site = crate::tests::missing_tables(Rewriter::of_types(types, Vec::new())).await;
+    let searched = &["post", "page", "attachment", "ext_item"][..];
+    for (asked, types) in [
+        ("", &["post"][..]),
+        ("s=red", searched),
+        ("s=red&post_type=attachment", &["attachment"]),
+        ("s=red&post_format=aside", &["post"]),
+        ("post_type=attachment", &["attachment"]),
+        ("post_type=attachment&post_format=aside", &["post"]),
+        // A page is not publicly queryable.
+        ("post_type=page", &["post"]),
+    ] {
+        let pairs = asked.split('&').filter_map(|pair| pair.split_once('='));
+        let query = pairs.map(|(name, value)| (name.to_string(), value.to_string()));
+        let listed = post_query(&site, &query.collect(), false, Vec::new(), false);
+        assert_eq!(listed.post_types, types, "{asked}");
+    }
+}
+
 /// A term archive whose terms are read, and whose posts are not, fails as a
 /// whole: a site over tables of its own that hold terms and no posts.
 #[tokio::test(flavor = "multi_thread")]

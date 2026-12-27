@@ -4222,8 +4222,7 @@ fn post_query(
         // `sentence` makes the whole search one term.
         // `parse_search()` runs for a search of any length, `0` too.
         search: match &search {
-            Some(s) if s.is_empty() => Vec::new(),
-            Some(s) if flag("sentence") => vec![s.clone()],
+            Some(s) if flag("sentence") && !s.is_empty() => vec![s.clone()],
             Some(s) => search_terms(s),
             None => Vec::new(),
         },

@@ -1300,7 +1300,7 @@ async fn the_about_and_boot_screens_are_php_s() {
 
 /// A user without the screen's capability gets `wp_die()`'s refusal.
 /// Who may not view Site Health is refused as PHP refuses, whatever the
-/// theme: the refusal comes before the theme the screens need.
+/// theme: the refusal comes before the theme the Info tab needs.
 #[tokio::test(flavor = "multi_thread")]
 async fn site_health_refuses_before_it_checks_the_theme() {
     let mut site = Arc::try_unwrap(oracle_site().await).ok().unwrap();
@@ -1311,8 +1311,9 @@ async fn site_health_refuses_before_it_checks_the_theme() {
         let reads = LoginReads::new(&site, handle, now());
         let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
         let path = "/hs-admin/site-health";
-        let url = format!("http://h{path}");
-        screen(&admin, path, path, &url, "http://h", &Browser::default())
+        let uri = "/hs-admin/site-health?tab=debug";
+        let url = format!("http://h{uri}");
+        screen(&admin, path, uri, &url, "http://h", &Browser::default())
     })
     .await
     .unwrap();

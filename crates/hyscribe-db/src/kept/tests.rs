@@ -277,3 +277,49 @@ fn what_is_kept_is_bounded() {
     assert_eq!(sizes(&held), (1, [0, 0], 0, 0));
     assert!(held.room(MOST - 1));
 }
+
+/// An answer too large to keep is not put.
+#[test]
+fn what_has_no_room_is_not_put() {
+    let mut held = Held::default();
+    let mut put = Vec::new();
+    for bytes in [MOST + 1, 5, MOST + 2, 6] {
+        held.keep(bytes, |_| put.push(bytes));
+    }
+    assert_eq!((put, held.bytes), (vec![5, 6], 11));
+}
+
+/// A read the database fails is told each time, and what was kept before
+/// it is still answered.
+#[tokio::test]
+async fn a_failed_read_is_told_and_nothing_is_kept_of_it() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (db, writer) = request().await;
+    let blogname = db.option("blogname").await.unwrap();
+    let moved = async |from: &str, to: &str| {
+        for table in ["options", "posts", "postmeta"] {
+            let sql = format!("RENAME TABLE wp_{table}{from} TO wp_{table}{to}");
+            let sql = sqlx::raw_sql(sqlx::AssertSqlSafe(sql));
+            sql.execute(&writer.pool).await.unwrap();
+        }
+    };
+    let fresh = db.for_request();
+    let failed = async || {
+        for _ in 0..2 {
+            assert!(db.option("ext_off").await.is_err());
+            assert!(fresh.option("blogname").await.is_err());
+            let pair = db.option_pair("_transient_ext", "_transient_timeout_ext");
+            assert!(pair.await.is_err());
+            assert!(db.post(1).await.is_err());
+            assert!(db.meta_values(Meta::Post, 1, "ext_key").await.is_err());
+        }
+        db.option("blogname").await.unwrap()
+    };
+    moved("", "_moved").await;
+    let kept = tokio::time::timeout(Duration::from_secs(60), failed()).await;
+    moved("_moved", "").await;
+    assert_eq!(kept.unwrap(), blogname);
+    assert_eq!(db.option("ext_off").await.unwrap(), None);
+    assert_eq!(fresh.option("blogname").await.unwrap(), blogname);
+    assert!(db.post(1).await.unwrap().is_some());
+}

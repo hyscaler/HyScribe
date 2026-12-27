@@ -252,15 +252,12 @@ fn quoted(name: &str) -> String {
 }
 
 impl Write<'_> {
-    /// The text columns of the plugin's table `name`, without the prefix,
-    /// that the command goes through: a table whose engine rolls back, with
-    /// one integer key of values from 1.
-    pub async fn plugin_columns(&mut self, name: &str) -> Result<Vec<SearchColumn>, DbError> {
-        let full = format!("{}{name}", self.prefix());
-        let refused = |why: &str| Err(DbError(format!("{full} {why}")));
-        let rows = self.rows(sqlx::query(LISTED).bind(full.clone())).await?;
-        let listed: Vec<Listed> = rows
-            .iter()
+    /// The columns of `table`, in order.
+    async fn listed(&mut self, table: &str) -> Result<Vec<Listed>, DbError> {
+        let rows = self
+            .rows(sqlx::query(LISTED).bind(table.to_owned()))
+            .await?;
+        rows.iter()
             .map(|row| {
                 let mut c = crate::Columns::new(row);
                 let listed = Listed {
@@ -275,7 +272,16 @@ impl Write<'_> {
                 };
                 c.finish(listed)
             })
-            .collect::<Result<_, _>>()?;
+            .collect()
+    }
+
+    /// The text columns of the plugin's table `name`, without the prefix,
+    /// that the command goes through: a table whose engine rolls back, with
+    /// one integer key of values from 1.
+    pub async fn plugin_columns(&mut self, name: &str) -> Result<Vec<SearchColumn>, DbError> {
+        let full = format!("{}{name}", self.prefix());
+        let refused = |why: &str| Err(DbError(format!("{full} {why}")));
+        let listed = self.listed(&full).await?;
         let Some(first) = listed.first() else {
             return refused("is not a table of this site");
         };

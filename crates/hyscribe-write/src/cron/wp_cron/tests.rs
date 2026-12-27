@@ -490,6 +490,13 @@ impl crate::cron::Extensions for Settling {
         })
     }
 
+    fn registrations<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::cron::Registrations> + 'a>> {
+        Box::pin(async { crate::cron::Registrations::default() })
+    }
+
     fn settle(
         &self,
         committed: bool,

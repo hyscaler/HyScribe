@@ -986,3 +986,116 @@ async fn a_type_keeps_the_revisions_its_filter_says() {
         assert_eq!(titles, newest[..left], "{keep}");
     }
 }
+
+/// Restores trashed posts with the status it holds, keeps one revision and
+/// follows each save.
+struct Follows(&'static str);
+
+impl hyscribe_model::hooks::Dispatch for Follows {
+    fn attached(&self, hook: &str) -> bool {
+        [
+            "wp_untrash_post_status",
+            "wp_ext_item_revisions_to_keep",
+            "wp_after_insert_post",
+        ]
+        .contains(&hook)
+    }
+
+    fn filter(&self, hook: &str, _: Value, _: &[Value]) -> Value {
+        match hook {
+            "wp_untrash_post_status" => Value::String(self.0.into()),
+            _ => Value::Int(1),
+        }
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+fn follows(status: &'static str) -> Option<std::sync::Arc<dyn hyscribe_model::hooks::Dispatch>> {
+    Some(std::sync::Arc::new(Follows(status)))
+}
+
+/// A trashed post of the type goes back to the status a filter answers
+/// where the type has it, else to a draft.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restored_post_takes_a_status_its_type_has() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind = PostType::registered("ext_item", &args("{}")).unwrap();
+    for (answered, expected) in [("pending", "pending"), ("ext_none", "draft")] {
+        let restored = rolled_back(async |w, ctx| {
+            let prepared = wp_insert_post_data(w, ctx, item("publish", b"A"), &kind).await?;
+            let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+            for removal in [Removal::Trash, Removal::Untrash] {
+                assert!(wp_remove_registered_post(w, ctx, id, removal, &kind).await?);
+            }
+            Ok(w.post(id).await?.unwrap().status)
+        });
+        let restored = hyscribe_model::hooks::within(follows(answered), restored).await;
+        assert_eq!(restored.unwrap(), expected, "{answered}");
+    }
+}
+
+/// A quiet update of a post that is not there is refused.
+#[tokio::test]
+async fn a_quiet_update_needs_its_post() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind = PostType::registered("ext_item", &args("{}")).unwrap();
+    let updated = rolled_back(async |w, ctx| {
+        let missing = crate::tests::MISSING;
+        Ok(crate::posts::wp_update_post_quietly(w, ctx, missing, &|_| {}, Some(&kind)).await)
+    });
+    let updated = updated.await.unwrap().map(drop);
+    assert!(matches!(updated, Err(Error::Refused("invalid_post"))));
+}
+
+/// Every database call can fail of a save with a featured image an extension
+/// follows, of the revisions it leaves over, and of one restored.
+#[tokio::test(flavor = "multi_thread")]
+async fn database_errors_end_followed_saves() {
+    use crate::posts::{wp_after_insert_post, wp_restore_post_revision, wp_update_post_quietly};
+    let kind = PostType::registered("ext_item", &args(REVISIONED)).unwrap();
+    crate::tests::fails_at_each_step(
+        async |_| (),
+        async |w, ()| {
+            let saves = async {
+                let ctx = admin();
+                let prepared = wp_insert_post_data(w, &ctx, item("publish", b"0"), &kind).await?;
+                let (id, _) = wp_insert_registered_post(w, &ctx, prepared, &[]).await?;
+                for (title, image) in [(b"1", 5), (b"2", 0)] {
+                    let change = |args: &mut PostArgs| {
+                        args.title = title.to_vec();
+                        args.thumbnail = Some(image);
+                    };
+                    let updated = wp_update_post_quietly(w, &ctx, id, &change, Some(&kind)).await?;
+                    // Its rows are read anew, as in a request of its own.
+                    w.uncache_post(id);
+                    let before = Some(&updated.1);
+                    wp_after_insert_post(w, &ctx, (id, before), Some(&kind)).await?;
+                }
+                let revisions = w.revision_ids(id).await?;
+                assert_eq!(revisions.len(), 1);
+                let restored = wp_restore_post_revision(w, &ctx, revisions[0], Some(&kind)).await?;
+                assert_eq!(restored, id);
+                Ok(())
+            };
+            hyscribe_model::hooks::within(follows("draft"), saves).await
+        },
+    )
+    .await;
+}
+
+/// `wp_publish_post()` of a post whose type nobody registers is refused.
+#[tokio::test]
+async fn a_post_of_an_unknown_type_is_not_published() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let kind = PostType::registered("ext_item", &args("{}")).unwrap();
+    let published = rolled_back(async |w, ctx| {
+        let prepared = wp_insert_post_data(w, ctx, item("draft", b"A"), &kind).await?;
+        let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let refused = crate::posts::wp_publish_post(w, ctx, id, None).await;
+        Ok((refused, w.post(id).await?.unwrap().status))
+    });
+    let (refused, status) = published.await.unwrap();
+    assert!(refused.is_err());
+    assert_eq!(status, "draft");
+}

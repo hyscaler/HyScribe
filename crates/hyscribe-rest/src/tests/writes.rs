@@ -7,7 +7,7 @@
 //! where a case needs it.
 
 use hyscribe_model::{Comment, CommentQuery, CommentRow, Term, TermQuery, User, UserQuery};
-use hyscribe_phpser::{Value, parse_str};
+use hyscribe_phpser::{Key, Value, parse_str};
 use hyscribe_render::site::Site as Reads;
 use hyscribe_render::theme::Theme;
 
@@ -664,6 +664,37 @@ fn a_meta_is_written_as_the_new_status_and_author_allow() {
     let others = "edit_others_tickets";
     assert_eq!(written(&[others], other), (0, 403));
     assert_eq!(written(&[others, "edit_private_tickets"], other), (1, 201));
+}
+
+/// `footnotes` is written for a type with the editor, custom fields and
+/// revisions, and dropped for one without all three and for attachments.
+#[test]
+fn footnotes_are_written_for_the_types_that_have_them() {
+    let notes = r#"{"title":"x","meta":{"footnotes":"[]"}}"#;
+    let written = |supports: &str| {
+        let args = format!(
+            r#"{{"public":true,"show_in_rest":true,"rest_base":"tickets","capability_type":["ticket","tickets"],"map_meta_cap":true,"supports":{supports}}}"#
+        );
+        let ticket = super::own_types::post_type("ext_ticket", &args);
+        let site = super::own_types::posts_site(vec![ticket], &["edit_tickets"], false);
+        let asked = Asked::new("administrator", "POST", "/wp/v2/tickets", notes);
+        let (plan, served) = on(&site, &asked, Outcome::Written(9801));
+        let Some(Write::Save(save)) = plan.map(|plan| plan.write) else {
+            panic!("not planned: {supports} {}", text_of(&served));
+        };
+        save.meta.len()
+    };
+    let all = r#"["title","editor","custom-fields","revisions"]"#;
+    assert_eq!(written(all), 1);
+    assert_eq!(written(r#"["title","editor","custom-fields"]"#), 0);
+    let plan = media_plan("administrator", "POST", "/wp/v2/media/9131", notes);
+    let Write::Save(save) = plan.write else {
+        panic!("{:?}", plan.write)
+    };
+    assert_eq!(save.meta, Vec::new());
+    // Nothing of an attachment's schema has a type for it.
+    let odd = r#"{"meta":{"footnotes":5}}"#;
+    media_plan("administrator", "POST", "/wp/v2/media/9131", odd);
 }
 
 /// A list whose empty value is taken off before another one answers PHP's
@@ -1686,6 +1717,8 @@ fn uploads_plan_their_fields() {
         r#"{"title":{"raw":5}}"#,
         r#"{"caption":{"raw":5}}"#,
         r#"{"description":{"raw":5}}"#,
+        // An embed of a page of the site itself.
+        r#"{"description":"[embed]http://127.0.0.1:8081/?p=1[/embed]"}"#,
     ] {
         let served = answered("administrator", "POST", "/wp/v2/media", body);
         assert_eq!(served.status, 501, "{body}");
@@ -1757,6 +1790,53 @@ fn an_upload_plans_its_fields() {
     // A meta key that is protected answers once the attachment is kept.
     let upload = planned(r#"{"meta":{"_ext_secret":"s"}}"#).0.unwrap();
     assert_eq!(upload.save.meta_error.map(|error| error.status), Some(403));
+}
+
+/// An upload's meta is asked for of the attachment as `wp_insert_post()` keeps
+/// it, private or else inheriting its status; a refused one is the answer once
+/// the attachment is written.
+#[test]
+fn an_upload_s_meta_follows_the_status_it_keeps() {
+    let written = |caps: &[&str], body: &str| {
+        let own = include_str!("../../../../reference/rest/own-posts.sql");
+        let mut content = super::content::default_install_with(own);
+        let caps = caps.iter().copied().map(|cap| (cap, Value::Bool(true)));
+        let caps = Value::Array(
+            caps.map(|(cap, on)| (Key::String(cap.into()), on))
+                .collect(),
+        );
+        let caps = hyscribe_phpser::encode(&caps);
+        let is_caps = |user: u64, name: &str| user == 1 && name == "wp_capabilities";
+        let rows = &mut content.usermeta;
+        rows.retain(|(user, name, _)| !is_caps(*user, name));
+        rows.push((1, "wp_capabilities".into(), caps));
+        let site = super::Oracle {
+            metas: vec![RegisteredMeta {
+                subtype: "attachment".into(),
+                key: "ext_note".into(),
+                args: hyscribe_phpser::json_decode(
+                    br#"{"type":"string","single":true,"show_in_rest":true}"#,
+                )
+                .unwrap(),
+            }],
+            ..super::Oracle::over(Box::leak(Box::new(content)), false)
+        };
+        let asked = Asked::new("administrator", "POST", "/wp/v2/media", body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        let Some(Write::Upload(upload)) = plan.map(|plan| plan.write) else {
+            panic!("not planned: {body} {}", text_of(&served));
+        };
+        assert_eq!(upload.refused, None);
+        (upload.save.registered_meta.len(), served.status)
+    };
+    let editing = ["author", "edit_others_posts"];
+    let private = r#"{"status":"private","author":702,"meta":{"ext_note":"n"}}"#;
+    assert_eq!(written(&editing, private), (0, 403));
+    let inherits = r#"{"status":"publish","author":702,"meta":{"ext_note":"n"}}"#;
+    assert_eq!(written(&editing, inherits).0, 1);
+    let publishing = ["contributor", "upload_files", "publish_posts"];
+    let own = r#"{"status":"publish","meta":{"ext_note":"n"}}"#;
+    assert_eq!(written(&publishing, own).0, 1);
 }
 
 /// The terms of a taxonomy an extension registers for attachments are refused

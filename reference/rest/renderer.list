@@ -42,3 +42,7 @@ POST	/?rest_route=/wp/v2/block-renderer/core/archives&context=edit	json,restore	
 POST	/?rest_route=/wp/v2/block-renderer/core/archives&context=edit	json,restore	{"attributes":"x"}
 OPTIONS	/?rest_route=/wp/v2/block-renderer/core/archives	restore
 GET	/?rest_route=/wp/v2/block-renderer/core/archives&context=edit&_fields=rendered	restore
+GET	/?rest_route=/wp/v2/block-renderer/core/pattern&context=edit&attributes[slug]=twentytwentyfive/hidden-404	restore
+GET	/?rest_route=/wp/v2/block-renderer/core/pattern&context=edit&attributes[slug]=twentytwentyfive/none	restore
+GET	/?rest_route=/wp/v2/block-renderer/core/template-part&context=edit&attributes[slug]=footer	restore
+GET	/?rest_route=/wp/v2/block-renderer/core/template-part&context=edit&attributes[slug]=none	restore

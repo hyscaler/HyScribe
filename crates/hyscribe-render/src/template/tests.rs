@@ -571,6 +571,25 @@ fn chained_patterns_stop_at_the_render_depth() {
     assert_eq!(html.matches("<div class=\"wp-block-group").count(), groups);
 }
 
+/// Patterns that hold two of the next grow twofold each: what one rendering
+/// inserts is bounded.
+#[test]
+fn patterns_inserted_are_bounded_in_size() {
+    let mut theme = twentytwentyfive();
+    let half = MOST_INSERTED / 2;
+    theme.patterns.insert(b"t/half".to_vec(), vec![b'a'; half]);
+    theme.patterns.insert(b"t/one".to_vec(), b"b".to_vec());
+    let block = |slug: &str| format!("<!-- wp:pattern {{\"slug\":\"t/{slug}\"}} /-->");
+    let markup = [block("half"), block("half"), block("one")].concat();
+    let html = render(&theme, &markup);
+    assert_eq!(html.matches('a').count(), MOST_INSERTED);
+    assert!(!html.contains('b'));
+    let markup = [block("half"), block("one"), block("half"), block("one")].concat();
+    let html = render(&theme, &markup);
+    assert_eq!(html.matches('a').count(), half);
+    assert_eq!(html.matches('b').count(), 2);
+}
+
 /// The depth counts blocks rendered inside others, not blocks rendered
 /// before: a page of more blocks side by side renders them all.
 #[test]

@@ -4869,6 +4869,25 @@ fn sited_args(
     sited_theme(state, call(name, json(args)?)).map(drop)
 }
 
+/// A pattern or a category of them: on `init`, as core tells the editors
+/// apart those registered elsewhere, which are not served.
+fn pattern(
+    state: &State,
+    name: String,
+    args: &str,
+    call: fn(String, Value) -> ThemeCall,
+) -> Result<(), SdkError> {
+    let current = state
+        .live()
+        .ok()
+        .and_then(|(_, shared, _)| shared.current());
+    if current.as_deref() != Some("init") {
+        let why = "block patterns and their categories are registered on init";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    sited_args(state, name, args, call)
+}
+
 fn supported(state: &State, feature: String, args: Vec<Lifted>) -> Result<(), SdkError> {
     listed(args.len(), "a theme support's arguments")?;
     within(MAX_NAME, "a name", &[&feature])?;
@@ -6670,7 +6689,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(sited_args(cx.data(), block, &args, ThemeCall::BlockStyle))
             },
             func_wrap "register-block-pattern" => |cx: Cx<'_>, (name, args): (String, String)| {
-                answer(sited_args(cx.data(), name, &args, ThemeCall::BlockPattern))
+                answer(pattern(cx.data(), name, &args, ThemeCall::BlockPattern))
+            },
+            func_wrap "register-block-pattern-category" => |cx: Cx<'_>, (name, args): (String, String)| {
+                answer(pattern(cx.data(), name, &args, ThemeCall::PatternCategory))
             },
             func_wrap "get-mod" => |cx: Cx<'_>, args| answer(get_mod(cx.data(), args)),
             func_wrap "set-mod" => |cx: Cx<'_>, (name, value): (String, Lifted)| {

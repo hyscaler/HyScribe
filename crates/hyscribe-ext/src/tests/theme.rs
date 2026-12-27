@@ -24,6 +24,7 @@ fn theme_grants() -> Grants {
         .map(String::from)
         .into(),
         actions: [
+            "init",
             "wp_enqueue_scripts",
             "wp_head",
             "wp_footer",
@@ -79,7 +80,11 @@ Some(\"template-parts/content-page.php\") None Ok(()) Err(SdkError::Invalid(\"a 
 true false Ok(()) Ok(\"sidebar-1\") Err(SdkError::Invalid(\"not JSON\")) Ok(()) \
 Err(SdkError::Invalid(\"a value that does not decode\")) Ok(()) Err(SdkError::Invalid(\"a value that does not decode\")) \
 Ok(()) Err(SdkError::Invalid(\"../x.css is not a file inside public/\")) Ok(()) Ok(()) Err(SdkError::Invalid(\"not JSON\")) \
-Ok(()) Err(SdkError::Invalid(\"not JSON\")) Ok(None) Ok(true) Ok(Some(Text(\"red\"))) Ok(Some(Int(3))) \
+Err(SdkError::Invalid(\"block patterns and their categories are registered on init\")) \
+Err(SdkError::Invalid(\"block patterns and their categories are registered on init\")) \
+Err(SdkError::Invalid(\"block patterns and their categories are registered on init\")) \
+Err(SdkError::Invalid(\"block patterns and their categories are registered on init\")) \
+Ok(None) Ok(true) Ok(Some(Text(\"red\"))) Ok(Some(Int(3))) \
 Err(SdkError::Failed(\"a value that does not cross\")) Err(SdkError::Invalid(\"a value that does not decode\")) \
 Err(SdkError::Invalid(\"a value that does not decode\")) Ok(true) Ok(false) Ok(()) Err(SdkError::Invalid(\"not JSON\")) \
 true false Err(SdkError::Denied(\"registered in init only\"))";
@@ -119,7 +124,7 @@ fn a_theme_calls_its_world_in_a_request() -> Result<(), Fault> {
         .iter()
         .filter_map(|line| line.strip_prefix("theme hyscribe-theme "))
         .collect();
-    assert_eq!(calls.len(), 39, "{calls:#?}");
+    assert_eq!(calls.len(), 38, "{calls:#?}");
     assert_eq!(
         calls.get(..5),
         Some(

@@ -341,6 +341,52 @@ fn the_footer_hoists_the_content_s_block_styles_after_the_library() {
     assert_eq!(text.matches("wp-block-quote-inline-css").count(), 1);
 }
 
+/// A registered block style of a block that is not core's is printed after
+/// the blocks' own styles where the block library is, and only there.
+#[test]
+fn the_styles_of_other_blocks_follow_the_block_library() {
+    let mut theme = crate::theme::twentytwentyfive();
+    let style = |block: &str, css: &str| (block.to_string(), css.to_string());
+    theme.inline_block_styles = vec![style("core/quote", ".q{}")];
+    assert!(library_extra(&theme).is_empty());
+    let others = [
+        style("acme/box", ".x{}"),
+        style("acme/quote", ".y{}</style>"),
+    ];
+    theme.inline_block_styles.extend(others);
+    let extra = String::from_utf8(library_extra(&theme)).unwrap();
+    assert!(extra.starts_with("<style id=\"wp-block-library-inline-css-extra\">\n.x{}\n.y{}"));
+    assert!(extra.ends_with("\n/*# sourceURL=wp-block-library-inline-css */\n</style>\n"));
+    assert_eq!(extra.matches("</style").count(), 1, "{extra}");
+    let queue = Mutex::new(Enqueued {
+        extra: b"<extra>\n".to_vec(),
+        ..Enqueued::default()
+    });
+    let hoisted = |head: &str| {
+        let page = hoist(
+            format!("{head}<!-- h --></head>").as_bytes(),
+            &queue,
+            "<!-- h -->",
+        );
+        String::from_utf8(page).unwrap()
+    };
+    let library = "<style id=\"wp-block-library-inline-css\">a</style>";
+    assert_eq!(
+        hoisted(&format!("{library}\n")),
+        format!("{library}\n<extra>\n\n</head>")
+    );
+    assert_eq!(hoisted("<b>"), "<b></head>");
+    for (handle, block, own) in [
+        ("wp-block-quote", "core/quote", true),
+        ("wp-block-quote-theme", "core/quote", false),
+        ("quote", "core/quote", false),
+        ("wp-block-quote", "acme/quote", false),
+        ("wp-block-quote", "quote", false),
+    ] {
+        assert_eq!(of_block(handle, block), own, "{handle} {block}");
+    }
+}
+
 /// A classic theme's footer prints the a11y live regions after the footer
 /// scripts when `@wordpress/a11y` is loaded, and omits them otherwise.
 #[test]

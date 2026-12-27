@@ -137,8 +137,7 @@ fn golden_cases() -> Vec<(String, Parts)> {
     let core = cases_of(include_str!("../../tests/golden/post-editor.tsv"));
     let core = core.into_iter().map(|(case, parts)| (case.into(), parts));
     let own = cases_of(OWN).into_iter();
-    // Twenty Twenty-One enqueues and registers block styles in PHP, which a
-    // package has no call for.
+    // Twenty Twenty-One's own editor stylesheets are not in the repository.
     let packages = cases_of(include_str!("../../tests/golden/post-editor-packages.tsv"));
     let packages = packages
         .into_iter()

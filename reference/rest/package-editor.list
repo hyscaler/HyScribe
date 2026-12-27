@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# What the site editor asks for with a classic theme active, its patterns,
+# styles and template parts: recorded by reference/package-themes/golden.sh
+# rest-editor, over package-editor-<stylesheet>.sql, as package.list is.
+GET	/?rest_route=/wp/v2/block-patterns/categories
+GET	/?rest_route=/wp/v2/block-patterns/patterns	hash
+GET	/?rest_route=/wp/v2/block-patterns/patterns&_fields=name,title,description,categories,viewport_width,inserter,keywords,block_types,post_types,template_types,source
+GET	/?rest_route=/wp/v2/block-types/core/quote&context=edit&_fields=name,styles
+GET	/?rest_route=/wp/v2/block-types/core/paragraph&context=edit&_fields=name,styles
+GET	/?rest_route=/wp/v2/block-types/core/template-part&_fields=name,variations
+GET	/?rest_route=/wp/v2/template-parts&context=edit&per_page=-1
+GET	/?rest_route=/wp/v2/template-parts&area=header&_fields=id,area,title.rendered
+GET	/?rest_route=/wp/v2/template-parts/%theme%//header&context=edit
+GET	/?rest_route=/wp/v2/template-parts/%theme%//note&context=view
+GET	/?rest_route=/wp/v2/template-parts/%theme%//footer&_fields=id,area,title,content.raw
+GET	/?rest_route=/wp/v2/template-parts/%theme%//gone
+OPTIONS	/?rest_route=/wp/v2/template-parts
+OPTIONS	/?rest_route=/wp/v2/template-parts/%theme%//header
+GET	/?rest_route=/wp/v2/types/wp_template_part&context=edit
+GET	/?rest_route=/wp/v2/types/wp_block&context=edit
+GET	/?rest_route=/wp/v2/blocks&context=edit&per_page=100&status=any
+GET	/?rest_route=/wp/v2/blocks/911&context=edit
+OPTIONS	/?rest_route=/wp/v2/blocks/911
+GET	/?rest_route=/wp/v2/wp_pattern_category&context=view&per_page=100
+GET	/?rest_route=/wp/v2/view-config&kind=postType&name=wp_block
+GET	/?rest_route=/wp/v2/view-config&kind=postType&name=wp_template_part
+GET	/?rest_route=/wp/v2/entity-actions&kind=postType&name=wp_block
+GET	/?rest_route=/wp/v2/entity-actions&kind=postType&name=wp_template_part
+GET	/?rest_route=/wp/v2/entity-fields&kind=postType&name=wp_block
+GET	/?rest_route=/wp/v2/entity-fields&kind=postType&name=wp_template_part
+GET	/?rest_route=/wp/v2/templates&context=edit&per_page=-1
+GET	/?rest_route=/wp/v2/templates/lookup&slug=home
+GET	/?rest_route=/wp/v2/global-styles/901&context=edit
+GET	/?rest_route=/wp/v2/block-renderer/core/pattern&context=edit&attributes[slug]=hs-parts/hero
+GET	/?rest_route=/wp/v2/block-renderer/core/template-part&context=edit&attributes[slug]=note
+POST	/?rest_route=/wp/v2/global-styles/901	json,restore	{"styles":{"color":{"text":"#123456"}},"settings":{}}
+POST	/?rest_route=/wp/v2/blocks	json,restore	{"title":"Made","content":"<!-- wp:paragraph -->\n<p>Made</p>\n<!-- /wp:paragraph -->","status":"publish","wp_pattern_category":[912]}
+POST	/?rest_route=/wp/v2/blocks/911	json,restore	{"title":"Renamed"}
+DELETE	/?rest_route=/wp/v2/blocks/911	restore
+POST	/?rest_route=/wp/v2/template-parts/%theme%//note	json,restore	{"content":"<!-- wp:paragraph -->\n<p>Edited</p>\n<!-- /wp:paragraph -->"}
+POST	/?rest_route=/wp/v2/template-parts	json,restore	{"slug":"side","title":"Side","area":"uncategorized","content":"<!-- wp:paragraph -->\n<p>Side</p>\n<!-- /wp:paragraph -->"}
+DELETE	/?rest_route=/wp/v2/template-parts/%theme%//note&force=true	restore

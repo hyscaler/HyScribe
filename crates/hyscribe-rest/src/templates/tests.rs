@@ -185,12 +185,104 @@ fn what_is_not_ported_answers_501() {
 #[test]
 fn an_unregistered_pattern_is_left_as_it_is() {
     let theme = hyscribe_render::theme::load("twentytwentyfour", None);
-    let resolve = |content: &[u8]| super::content::resolve_patterns(&theme, content, b"http://x");
+    let resolve =
+        |content: &[u8]| super::content::Resolver::new(&theme, b"http://x").resolved(content);
     for slug in ["clients-section", "other/x", "twentytwentyfive/header"] {
         let content = format!("<!-- wp:pattern {{\"slug\":\"{slug}\"}} /-->");
         assert_eq!(resolve(content.as_bytes()).unwrap(), content.as_bytes());
     }
     assert!(resolve(b"<!-- wp:pattern {\"slug\":\"core/x\"} /-->").is_err());
+}
+
+/// A package's theme with the patterns `patterns`, by name.
+fn patterned(patterns: &[(String, String)]) -> hyscribe_render::theme::Theme {
+    use hyscribe_render::theme::{Package, Registers, classic_global_styles, packaged};
+    let entry = |(name, content): &(String, String)| {
+        let mut entry = Value::Array(Vec::new());
+        for (key, value) in [("name", name), ("title", name), ("content", content)] {
+            hyscribe_phpser::wp_array_set(&mut entry, &[key], text(value.as_bytes().to_vec()));
+        }
+        (name.clone(), entry)
+    };
+    let global = classic_global_styles((None, None), None, &|_| Value::Bool(false));
+    packaged(Package {
+        slug: "kite".into(),
+        template: "kite".into(),
+        style: String::new(),
+        global: std::sync::Arc::new(global),
+        features: Vec::new(),
+        formats: Vec::new(),
+        templates: Vec::new(),
+        variations: Box::new(Default::default),
+        parts: Box::new(Default::default),
+        registers: Registers {
+            patterns: patterns.iter().map(entry).collect(),
+            ..Default::default()
+        },
+    })
+}
+
+fn pattern_block(slug: &str) -> String {
+    format!("<!-- wp:pattern {{\"slug\":\"{slug}\"}} /-->")
+}
+
+/// A pattern inside itself is taken out, however far in, and named again
+/// after it is resolved again. One named `core/` is the theme's own.
+#[test]
+fn a_pattern_inside_itself_is_taken_out() {
+    let named = |name: &str, content: String| (name.to_string(), content);
+    let theme = patterned(&[
+        named("t/a", format!("x{}y", pattern_block("t/b"))),
+        named(
+            "t/b",
+            format!("1{}{}2", pattern_block("t/a"), pattern_block("core/c")),
+        ),
+        named("core/c", "c".into()),
+    ]);
+    let resolve = |content: &str| {
+        super::content::Resolver::new(&theme, b"http://x").resolved(content.as_bytes())
+    };
+    let both = [pattern_block("t/a"), pattern_block("t/a")].concat();
+    assert_eq!(resolve(&both).unwrap(), b"x1c2yx1c2y");
+    assert!(resolve(&pattern_block("core/d")).is_err());
+}
+
+/// Patterns resolved are bounded in size, and in how deep they nest: past
+/// either a pattern block stays as it is.
+#[test]
+fn resolved_patterns_are_bounded() {
+    use hyscribe_render::blocks::MAX_BLOCK_DEPTH;
+    use hyscribe_render::template::MOST_INSERTED;
+    let theme = patterned(&[
+        ("t/most".into(), "a".repeat(MOST_INSERTED - 1)),
+        ("t/one".into(), "b".into()),
+    ]);
+    let [most, one] = ["t/most", "t/one"].map(pattern_block);
+    let content = format!("{most}{one}{one}");
+    let resolved = super::content::Resolver::new(&theme, b"http://x").resolved(content.as_bytes());
+    let resolved = String::from_utf8(resolved.unwrap()).unwrap();
+    assert!(
+        resolved.ends_with(&format!("ab{one}")),
+        "{}",
+        resolved.len()
+    );
+
+    let chain: Vec<(String, String)> = (0..MAX_BLOCK_DEPTH + 2)
+        .map(|n| {
+            (
+                format!("t/{n}"),
+                format!("{n},{}", pattern_block(&format!("t/{}", n + 1))),
+            )
+        })
+        .collect();
+    let theme = patterned(&chain);
+    let resolved = super::content::Resolver::new(&theme, b"http://x")
+        .resolved(pattern_block("t/0").as_bytes())
+        .unwrap();
+    let last = MAX_BLOCK_DEPTH - 1;
+    let end = format!("{last},{}", pattern_block(&format!("t/{MAX_BLOCK_DEPTH}")));
+    let resolved = String::from_utf8(resolved).unwrap();
+    assert!(resolved.ends_with(&end), "{resolved}");
 }
 
 /// A theme pattern's bundled image is under the site's own content URL, not
@@ -200,7 +292,9 @@ fn a_pattern_resolves_its_theme_urls_under_the_site() {
     let theme = hyscribe_render::theme::load("twentytwentyfive", None);
     let content = b"<!-- wp:pattern {\"slug\":\"twentytwentyfive/hidden-404\"} /-->";
     let own = b"http://127.0.0.1:8180";
-    let resolved = super::content::resolve_patterns(&theme, content, own).unwrap();
+    let resolved = super::content::Resolver::new(&theme, own)
+        .resolved(content)
+        .unwrap();
     let resolved = String::from_utf8(resolved).unwrap();
     let image =
         "http://127.0.0.1:8180/wp-content/themes/twentytwentyfive/assets/images/404-image.webp";

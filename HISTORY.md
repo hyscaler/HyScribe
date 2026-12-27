@@ -9,6 +9,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut. A plugin's check of a registration, such as a captcha, could be skipped with a very long address
 - Fixed: a plugin that asks for the site's address while it is activated, such as HyScribe SEO Suite, can be activated from the Plugins screen
 - Fixed: markup that repeats an attribute hundreds of times in one tag no longer makes a page grow to gigabytes
+## 2026-12-27: The Site Editor with an installed classic theme
+
+- Fixed: Appearance > Editor answered 501 while a classic theme installed from a package was active, and the menu had no link to it. It opens as in WordPress 7.2, for patterns, styles and, where the theme supports them, template parts, and the menu has WordPress's Design or Patterns entry
+- Added to SDK 0.10: `theme::register_block_pattern_category`. `theme::register_block_pattern` is served, and a block style may carry `inline_style` or `style_handle`. The patterns show in the inserter and the patterns screen, and a style's CSS prints on the pages with its block (ADR 0023's amendment, Proposed)
+- A post's pattern and template part blocks are the active package's on the site too. They rendered with the built-in theme's before
+- Recorded from PHP with six classic themes: the editor's pages, the menu, what each role is answered, 38 REST requests for three of them, and a post's page
+
 ## 2026-12-27: Site Health with an installed theme
 
 - Fixed: Tools > Site Health answered 501 while a theme installed from a package was active. Its Status tab is served with any theme; the Info tab, which lists the active theme's features, with the built in ones

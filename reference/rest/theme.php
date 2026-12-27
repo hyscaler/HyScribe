@@ -1,9 +1,9 @@
 <?php
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Must-use plugin of reference/rest/theme.list: a request carrying
-// X-HyScribe-Theme: <stylesheet> is served as on a site whose active theme
-// is that one, with the `template` its style.css names (its parent for a
+// Must-use plugin of a list run with HYSCRIBE_THEME (theme.list): a request
+// carrying X-HyScribe-Theme: <stylesheet> is served as on a site whose active
+// theme is that one, with the `template` its style.css names (its parent for a
 // child theme; an option filter, so nothing is written), and the registered
 // patterns come alone, as in block-patterns.php.
 add_filter( 'should_load_remote_block_patterns', '__return_false' );

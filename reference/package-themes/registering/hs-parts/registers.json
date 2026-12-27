@@ -1,0 +1,33 @@
+[
+	["register_block_pattern_category", "hs-parts", { "label": "HyScribe parts" }],
+	["register_block_pattern_category", "text", { "label": "Words", "description": "The theme's own \"words\" & <em>more</em>.", "extra": 1 }],
+	["register_block_pattern_category", "hs-bare", {}],
+	["register_block_pattern", "hs-parts/hero", {
+		"title": "Hero",
+		"categories": ["hs-parts", "buttons"],
+		"description": "A heading over a line.",
+		"viewportWidth": 1440,
+		"blockTypes": ["core/heading"],
+		"keywords": ["big"],
+		"content": "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Hero</h2>\n<!-- /wp:heading -->\n\n<!-- wp:pattern {\"slug\":\"hs-parts/line\"} /-->"
+	}],
+	["register_block_pattern", "hs-parts/line", {
+		"title": "Line",
+		"inserter": false,
+		"content": "<!-- wp:quote {\"className\":\"is-style-ruled\"} -->\n<blockquote class=\"wp-block-quote is-style-ruled\"><!-- wp:paragraph -->\n<p>A line</p>\n<!-- /wp:paragraph --></blockquote>\n<!-- /wp:quote -->"
+	}],
+	["register_block_pattern", "core/query-small-posts", {
+		"title": "Small, by the theme",
+		"postTypes": ["page"],
+		"templateTypes": ["single"],
+		"source": "theme",
+		"name": "ignored",
+		"unknown": true,
+		"content": "<!-- wp:paragraph -->\n<p>Small</p>\n<!-- /wp:paragraph -->"
+	}],
+	["register_block_style", "core/quote", { "name": "ruled", "label": "Ruled", "inline_style": ".is-style-ruled { border-top: 2px solid; }" }],
+	["register_block_style", "core/quote", { "name": "handled", "style_handle": "hs-parts-quote" }],
+	["register_block_style", "core/paragraph", { "name": "lead", "label": "Lead", "is_default": true, "inline_style": ".is-style-lead > b { font-size: 2em; }" }],
+	["register_block_style", "core/html", { "name": "raw", "label": "Raw", "inline_style": ".is-style-raw { color: red; }" }],
+	["register_block_style", "acme/box", { "name": "boxed", "label": "Boxed", "inline_style": ".is-style-boxed { color: blue; }" }]
+]

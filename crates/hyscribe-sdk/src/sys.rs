@@ -1270,6 +1270,12 @@ pub mod theme_setup {
         })
     }
 
+    pub fn register_block_pattern_category(name: &str, args: &str) -> Result<(), SdkError> {
+        live("theme-setup.register-block-pattern-category", |state| {
+            state.pattern_categories.push((name.into(), args.into()));
+        })
+    }
+
     pub fn get_mod(name: &str, default: Option<&Wire>) -> Result<Option<Wire>, SdkError> {
         live("theme-setup.get-mod", |state| {
             let held = state.mods.get(name).map(crate::Value::__to_wit);

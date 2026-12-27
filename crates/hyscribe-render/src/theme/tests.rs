@@ -696,12 +696,17 @@ fn core_style_handles_follow_the_registry() {
 /// The theme of a package `kite`, a child of `string` when `child`, with
 /// `features` and `formats`.
 fn package(child: bool, features: &[(&str, &str)], formats: &[&'static str]) -> Theme {
+    packaged(package_files(child, features, formats))
+}
+
+/// The package [`package`] makes a theme of.
+fn package_files(child: bool, features: &[(&str, &str)], formats: &[&'static str]) -> Package {
     let feature = |(name, value): &(&str, &str)| {
         let value = json_decode(value.as_bytes()).unwrap();
         (name.to_string(), value)
     };
     let own = |path: &str, json: &str| (path.to_string(), json.as_bytes().to_vec());
-    packaged(Package {
+    Package {
         slug: "kite".into(),
         template: if child { "string" } else { "kite" }.into(),
         style: "Theme Name: Kite\nVersion: 3".into(),
@@ -734,7 +739,148 @@ fn package(child: bool, features: &[(&str, &str)], formats: &[&'static str]) -> 
             ];
             (files, if child { parent } else { Vec::new() })
         }),
-    })
+        parts: Box::new(Default::default),
+        registers: Default::default(),
+    }
+}
+
+/// A child's parts come before those of its parent it has no file for, each
+/// in the area its `theme.json` gives it.
+#[test]
+fn a_package_s_parts_are_its_files_and_its_parent_s() {
+    let part = |slug: &str, markup: &str| (slug.to_string(), markup.as_bytes().to_vec());
+    let json = br#"{"version":3,"templateParts":[{"name":"head","area":"header"}]}"#;
+    let mut package = package_files(true, &[], &[]);
+    package.global = Arc::new(classic_global_styles((Some(json), None), None, &|_| {
+        Value::Bool(false)
+    }));
+    package.parts = Box::new(move || {
+        let own = vec![part("side", "own side"), part("head", "own head")];
+        let parent = vec![
+            part("zip", "z"),
+            part("side", "its side"),
+            part("foot", "f"),
+        ];
+        (own, parent)
+    });
+    let theme = packaged(package);
+    assert_eq!(
+        theme.file_slugs("part_files"),
+        ["head", "side", "foot", "zip"]
+    );
+    assert_eq!(theme.file_slugs("template_files"), [""; 0]);
+    let read = |slug: &[u8]| {
+        let (part, area) = theme.part(slug)?;
+        let owned = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        Some((owned(part), owned(area)))
+    };
+    let some = |part: &str, area: &str| Some((part.to_string(), area.to_string()));
+    assert_eq!(read(b"head"), some("own head", "header"));
+    assert_eq!(read(b"side"), some("own side", "uncategorized"));
+    assert_eq!(read(b"zip"), some("z", "uncategorized"));
+    assert_eq!(read(b"none"), None);
+    assert_eq!(read(b"\xff"), None);
+}
+
+/// `build_template_part_block_variations()`: an area with a part is no
+/// longer inserted by its name, and each part is.
+#[test]
+fn a_package_s_parts_are_variations_where_it_supports_them() {
+    let json = br#"{"version":3,"templateParts":[
+        {"name":"head","area":"header","title":"First"},
+        {"name":"head","area":"header","title":"Head"},
+        {"name":"over","area":"navigation-overlay","title":""},
+        {"name":"odd","area":"nowhere"}]}"#;
+    let theme = |supported: bool| {
+        let support = [("block-template-parts", "true")];
+        let features = if supported { &support[..] } else { &[] };
+        let mut package = package_files(false, features, &[]);
+        package.global = Arc::new(classic_global_styles((Some(json), None), None, &|_| {
+            Value::Bool(false)
+        }));
+        let part = |slug: &str| (slug.to_string(), Vec::new());
+        package.parts = Box::new(move || (["head", "over", "odd"].map(part).into(), Vec::new()));
+        packaged(package)
+    };
+    let core = json_decode(
+        br#"[{"name":"area_header","scope":[]},{"name":"area_footer"},{"name":"instance_x"},{}]"#,
+    )
+    .unwrap();
+    let shown = |theme: &Theme| {
+        let shown = theme.block_variations(b"core/template-part", &core);
+        String::from_utf8(hyscribe_phpser::json_encode(&shown).unwrap()).unwrap()
+    };
+    let areas = r#"[{"name":"area_header","scope":["inserter"]},{"name":"area_footer","scope":["inserter"]}]"#;
+    assert_eq!(shown(&theme(false)), areas);
+    let instance = |slug: &str, title: &str, area: &str, scope: &str, icon: &str| {
+        let attributes = format!(r#"{{"slug":"{slug}","theme":"kite","area":"{area}"}}"#);
+        format!(
+            r#"{{"name":"instance_{slug}","title":"{title}","description":"1","attributes":{attributes},"scope":[{scope}],"icon":"{icon}","example":{{"attributes":{attributes}}}}}"#
+        )
+    };
+    let inserter = "\"inserter\"";
+    let expected = [
+        r#"{"name":"area_header","scope":[]}"#.into(),
+        r#"{"name":"area_footer","scope":["inserter"]}"#.into(),
+        instance("head", "Head", "header", inserter, "header"),
+        instance("odd", "odd", "uncategorized", inserter, "layout"),
+        instance(
+            "over",
+            "over",
+            "navigation-overlay",
+            "",
+            "navigation-overlay",
+        ),
+    ];
+    assert_eq!(shown(&theme(true)), format!("[{}]", expected.join(",")));
+}
+
+/// The block styles, patterns and categories a setup registered are the
+/// theme's own, with the CSS and handles of its styles.
+#[test]
+fn a_package_s_registrations_are_the_theme_s() {
+    let json = |text: &str| json_decode(text.as_bytes()).unwrap();
+    let mut package = package_files(false, &[], &[]);
+    package.registers = Registers {
+        block_styles: vec![
+            (
+                "core/quote".into(),
+                json(r#"{"name":"a","inline_style":"q{}","style_handle":"h"}"#),
+            ),
+            (
+                "acme/box".into(),
+                json(r#"{"name":"b","inline_style":"","style_handle":"i"}"#),
+            ),
+        ],
+        patterns: vec![
+            ("t/a".into(), json(r#"{"name":"t/a","content":"A"}"#)),
+            ("t/b".into(), json(r#"{"name":"t/b"}"#)),
+        ],
+        categories: vec![("t".into(), json(r#"{"name":"t"}"#))],
+    };
+    let theme = packaged(package);
+    let css = [("core/quote".to_string(), "q{}".to_string())];
+    assert_eq!(theme.inline_block_styles, css);
+    assert_eq!(theme.style_handles["core/quote"], ["wp-block-quote", "h"]);
+    assert_eq!(theme.style_handles["acme/box"], ["i"]);
+    assert!(theme.pattern_entry(b"t/a").is_some());
+    assert!(theme.pattern_entry(b"t/c").is_none());
+    assert_eq!(theme.patterns.len(), 1);
+    assert_eq!(theme.patterns[&b"t/a"[..]], b"A");
+    let shown = |list: &str| {
+        let items = theme.registered(list).iter().map(|(_, item)| item.clone());
+        let items = Value::Array((0..).map(Key::Int).zip(items).collect());
+        String::from_utf8(hyscribe_phpser::json_encode(&items).unwrap()).unwrap()
+    };
+    assert_eq!(shown("pattern_categories"), r#"[{"name":"t"}]"#);
+    assert_eq!(
+        shown("patterns"),
+        r#"[{"name":"t\/a","content":"A"},{"name":"t\/b"}]"#
+    );
+    assert_eq!(
+        shown("block_styles"),
+        r#"[["core\/quote",{"name":"a","inline_style":"q{}","style_handle":"h"}],["acme\/box",{"name":"b","inline_style":"","style_handle":"i"}]]"#
+    );
 }
 
 #[test]

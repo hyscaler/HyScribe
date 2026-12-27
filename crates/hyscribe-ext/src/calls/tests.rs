@@ -3759,6 +3759,12 @@ fn refused_setup_calls_leave_the_last_registration_free() {
     assert!(customize(state, bad).is_err());
     let invalid = (Kind::Json, 0, 0.0, "{".into());
     assert!(sited_args(state, "x".into(), "{", ThemeCall::BlockPattern).is_err());
+    // Outside the site's `init` action neither registry takes one.
+    let elsewhere = "block patterns and their categories are registered on init";
+    for call in [ThemeCall::BlockPattern, ThemeCall::PatternCategory] {
+        let refused = pattern(state, "x".into(), "{}", call);
+        assert_eq!(refused, Err(SdkError::Invalid(elsewhere.into())));
+    }
     assert!(theme_image_size(state, ("x".into(), 1, 1, invalid.clone())).is_err());
     assert!(supported(state, "x".into(), vec![invalid]).is_err());
     let arg = |size| (Kind::Text, 0, 0.0, "a".repeat(size));

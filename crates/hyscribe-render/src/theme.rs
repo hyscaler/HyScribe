@@ -10,10 +10,12 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use hyscribe_phpser::{Key, Value, json_decode};
+use hyscribe_phpser::{Key, Value, is_empty_string, json_decode, wp_array_set};
 use hyscribe_theme_json::{BlockType as Metadata, Sources};
 
+use crate::formatting::sanitize_title;
 use crate::registry::BlockType;
+use crate::template_types::{Area, PART_AREAS};
 pub use hyscribe_theme_json::{GlobalStyles, THEME_SUPPORTS, ThemeSupport};
 
 pub mod headers;
@@ -205,18 +207,52 @@ pub struct Package {
     /// Its page templates: each file, name and the post types it is for.
     pub templates: Vec<(String, String, Vec<String>)>,
     /// Reads the JSON files of its `styles` folder and its parent's.
-    pub variations: Variations,
+    pub variations: ReadFiles,
+    /// Reads the HTML files of its `parts` folder and its parent's.
+    pub parts: ReadFiles,
+    /// What its setup registered.
+    pub registers: Registers,
 }
 
-/// What reads a package's style variations once they are asked for.
-pub type Variations = Box<dyn Fn() -> Files<Vec<u8>> + Send + Sync>;
+/// What reads a package's files of a kind once they are asked for.
+pub type ReadFiles = Box<dyn Fn() -> Files<Vec<u8>> + Send + Sync>;
+
+/// What a classic theme registers for the editors, each list in its
+/// registry's order.
+#[derive(Clone, Debug, Default)]
+pub struct Registers {
+    /// Each block style's block and properties.
+    pub block_styles: Vec<(String, Value)>,
+    /// Each pattern's name and properties, its name among them.
+    pub patterns: Vec<(String, Value)>,
+    /// Each pattern category's name and properties, its name among them.
+    pub categories: Vec<(String, Value)>,
+}
 
 /// What a [`Theme`] keeps of its package.
 pub(crate) struct Packaged {
     style: String,
     features: Vec<(String, Value)>,
     templates: Vec<(String, String, Vec<String>)>,
-    variations: Variations,
+    variations: ReadFiles,
+    parts: ReadFiles,
+    /// The parts read, a child's own first, each with its slug.
+    read_parts: OnceLock<Vec<(String, Vec<u8>)>>,
+}
+
+impl Packaged {
+    /// `get_block_templates_files( 'wp_template_part' )`: the child's parts by
+    /// name, then those of its parent it has no file of the same name for.
+    fn parts(&self) -> &[(String, Vec<u8>)] {
+        self.read_parts.get_or_init(|| {
+            let (mut own, mut parent) = (self.parts)();
+            own.sort();
+            parent.sort();
+            parent.retain(|(slug, _)| !own.iter().any(|(known, _)| known == slug));
+            own.extend(parent);
+            own
+        })
+    }
 }
 
 impl std::fmt::Debug for Packaged {
@@ -461,8 +497,8 @@ static NONE: Data = Data {
     styles: b"",
 };
 
-/// The classic theme of `package`: no templates, parts, patterns or block
-/// styles, and core's block template types and part areas.
+/// The classic theme of `package`: no block templates, and core's block
+/// template types and part areas.
 pub fn packaged(package: Package) -> Theme {
     static HANDLES: [OnceLock<HashMap<String, Vec<String>>>; 2] =
         [OnceLock::new(), OnceLock::new()];
@@ -474,6 +510,18 @@ pub fn packaged(package: Package) -> Theme {
     let handles = if theme_styles { themed } else { plain };
     let handles =
         handles.get_or_init(|| handles_of(&registered_blocks(REGISTERED_BLOCKS), theme_styles));
+    let mut style_handles = handles.clone();
+    let mut inline_block_styles = Vec::new();
+    for (block, style) in &package.registers.block_styles {
+        let field = |name: &str| {
+            let value = style.get_str(name).filter(|value| !value.is_empty())?;
+            Some(String::from_utf8_lossy(&value.to_php_string()).into_owned())
+        };
+        inline_block_styles.extend(field("inline_style").map(|css| (block.clone(), css)));
+        if let Some(handle) = field("style_handle") {
+            style_handles.entry(block.clone()).or_default().push(handle);
+        }
+    }
     let text = |text: &str| Value::String(text.as_bytes().to_vec());
     let list = |items: Vec<Value>| Value::Array((0..).map(Key::Int).zip(items).collect());
     let key = |name: &str| Key::String(name.as_bytes().to_vec());
@@ -487,6 +535,20 @@ pub fn packaged(package: Package) -> Theme {
         ])
     });
     let features = package.features.iter().map(|(feature, _)| text(feature));
+    let Registers {
+        block_styles,
+        patterns,
+        categories,
+    } = package.registers;
+    let block_styles = block_styles.into_iter();
+    let block_styles = block_styles.map(|(block, style)| list(vec![text(&block), style]));
+    let of = |registered: &[(String, Value)]| {
+        list(registered.iter().map(|(_, item)| item.clone()).collect())
+    };
+    let markup = |(name, pattern): &(String, Value)| {
+        let content = string(pattern, "content")?;
+        Some((name.clone().into_bytes(), content.to_vec()))
+    };
     Theme {
         slug: package.slug.into(),
         template: package.template.into(),
@@ -494,22 +556,30 @@ pub fn packaged(package: Package) -> Theme {
         parent: None,
         templates: HashMap::new(),
         parts: HashMap::new(),
-        areas: HashMap::new(),
-        patterns: HashMap::new(),
+        areas: part_areas(package.global.list("templateParts")),
+        patterns: patterns.iter().filter_map(markup).collect(),
         global: package.global,
-        style_handles: handles.clone(),
-        inline_block_styles: Vec::new(),
+        style_handles,
+        inline_block_styles,
         styles: Vec::new(),
         post_formats: package.formats,
         registered: Value::Array(vec![
             (key("theme_features"), list(features.collect())),
+            (key("block_styles"), list(block_styles.collect())),
+            (key("pattern_categories"), of(&categories)),
+            (key("patterns"), of(&patterns)),
             (
                 key("rest"),
                 Value::Array(vec![(key("default_template_types"), list(types.collect()))]),
             ),
         ]),
         block_types: HashMap::new(),
-        pattern_data: Value::Null,
+        pattern_data: Value::Array(
+            patterns
+                .into_iter()
+                .map(|(name, pattern)| (Key::String(name.into_bytes()), pattern))
+                .collect(),
+        ),
         raw_variations: OnceLock::new(),
         variations: OnceLock::new(),
         block_scripts: OnceLock::new(),
@@ -519,6 +589,8 @@ pub fn packaged(package: Package) -> Theme {
             features: package.features,
             templates: package.templates,
             variations: package.variations,
+            parts: package.parts,
+            read_parts: OnceLock::new(),
         }),
     }
 }
@@ -697,8 +769,8 @@ impl Theme {
 
     /// The variations of the block type `name`, `core` those core registers
     /// under the default theme: the theme's own where it changes them. A
-    /// classic theme has no template parts to insert, only their areas, and
-    /// a post format link where it supports formats.
+    /// classic theme's template parts are its files, and it has a post
+    /// format link where it supports formats.
     pub fn block_variations(&self, name: &[u8], core: &Value) -> Value {
         if self.is_block_theme() {
             let mut themed = self.registered("block_variations").iter();
@@ -712,17 +784,7 @@ impl Theme {
         let listed = core.as_array().unwrap_or_default().iter();
         let listed = listed.map(|(_, variation)| variation);
         let kept: Vec<Value> = match name {
-            b"core/template-part" => listed
-                .filter(|variation| named(variation).starts_with(b"area_"))
-                .map(|area| {
-                    let fields = area.as_array().unwrap_or_default().iter();
-                    let fields = fields.map(|(key, value)| match key.to_php_string().as_slice() {
-                        b"scope" => (key.clone(), inserter()),
-                        _ => (key.clone(), value.clone()),
-                    });
-                    Value::Array(fields.collect())
-                })
-                .collect(),
+            b"core/template-part" => return self.part_variations(core),
             b"core/navigation-link" if self.post_formats.is_empty() => listed
                 .filter(|variation| named(variation) != b"post_format")
                 .cloned()
@@ -730,6 +792,67 @@ impl Theme {
             _ => return core.clone(),
         };
         Value::Array((0..).map(Key::Int).zip(kept).collect())
+    }
+
+    /// `build_template_part_block_variations()` of a classic theme, `core`
+    /// those under the default theme: an area is inserted by its name while
+    /// no part of the theme is for it.
+    fn part_variations(&self, core: &Value) -> Value {
+        let list = |items: Vec<Value>| Value::Array((0..).map(Key::Int).zip(items).collect());
+        let text = |text: &[u8]| Value::String(text.to_vec());
+        let object = |fields: Vec<(&str, Value)>| {
+            let fields = fields.into_iter();
+            let fields = fields.map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value));
+            Value::Array(fields.collect())
+        };
+        let served = self.has_block_templates() || self.support("block-template-parts").is_some();
+        let slugs = self.file_slugs("part_files").into_iter();
+        let titles = self.theme_json_list("templateParts");
+        let parts: Vec<(Vec<u8>, &Area)> = slugs
+            .filter(|_| served)
+            .filter_map(|slug| {
+                let (_, area) = self.part(slug.as_bytes())?;
+                let mut known = PART_AREAS.iter();
+                let known = known.find(|known| known.area.as_bytes() == area);
+                Some((slug.into_bytes(), known.unwrap_or(&PART_AREAS[0])))
+            })
+            .collect();
+        let areas = core.as_array().unwrap_or_default().iter();
+        let areas = areas.filter_map(|(_, area)| {
+            let name = string(area, "name")?.strip_prefix(b"area_")?;
+            let filled = parts.iter().any(|(_, of)| of.area.as_bytes() == name);
+            let mut area = area.clone();
+            let scope = if filled { list(Vec::new()) } else { inserter() };
+            wp_array_set(&mut area, &["scope"], scope);
+            Some(area)
+        });
+        let instances = parts.iter().map(|(slug, area)| {
+            let title = titles
+                .iter()
+                .rfind(|part| string(part, "name") == Some(slug));
+            let title = title.and_then(|part| string(part, "title"));
+            let title = title.filter(|title| !is_empty_string(title));
+            let attributes = object(vec![
+                ("slug", text(slug)),
+                ("theme", text(self.slug.as_bytes())),
+                ("area", text(area.area.as_bytes())),
+            ]);
+            let hidden = area.area == "navigation-overlay";
+            object(vec![
+                (
+                    "name",
+                    text(&[b"instance_", &sanitize_title(slug)[..]].concat()),
+                ),
+                ("title", text(title.unwrap_or(slug))),
+                // PHP's `$description || '&nbsp;'`, as the route's schema has it.
+                ("description", text(b"1")),
+                ("attributes", attributes.clone()),
+                ("scope", if hidden { list(Vec::new()) } else { inserter() }),
+                ("icon", text(area.icon.as_bytes())),
+                ("example", object(vec![("attributes", attributes)])),
+            ])
+        });
+        list(areas.chain(instances).collect())
     }
 
     /// `wp_theme_has_theme_json()`.
@@ -895,6 +1018,10 @@ impl Theme {
     /// child's own files in the order PHP lists them, then its parent's
     /// that the child has no file of the same name for.
     pub fn file_slugs(&self, list: &str) -> Vec<String> {
+        if let Some(package) = self.package.as_ref().filter(|_| list == "part_files") {
+            let parts = package.parts().iter();
+            return parts.map(|(slug, _)| slug.clone()).collect();
+        }
         let names = |registered: &Value| {
             let files = registered.get_str(list).and_then(Value::as_array);
             let files = files.unwrap_or_default().iter();
@@ -930,7 +1057,15 @@ impl Theme {
     pub fn part(&self, slug: &[u8]) -> Option<(&[u8], &[u8])> {
         let content = std::str::from_utf8(slug)
             .ok()
-            .and_then(|slug| self.parts.get(slug))?;
+            .and_then(|slug| match &self.package {
+                Some(package) => {
+                    let mut parts = package.parts().iter();
+                    parts
+                        .find(|(known, _)| known == slug)
+                        .map(|(_, part)| &part[..])
+                }
+                None => self.parts.get(slug).copied(),
+            })?;
         let area = self
             .areas
             .get(slug)

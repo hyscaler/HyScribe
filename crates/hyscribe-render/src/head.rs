@@ -572,11 +572,9 @@ impl Head<'_> {
             };
             // enqueue_block_styles_assets(): the theme's block styles' CSS
             // follows their block's stylesheet.
-            for (block, css) in &self.theme.inline_block_styles {
-                if *handle == format!("wp-block-{}", block.trim_start_matches("core/")) {
-                    style.after.push(css.clone());
-                }
-            }
+            let registered = self.theme.inline_block_styles.iter();
+            let own = registered.filter(|(block, _)| of_block(handle, block));
+            style.after.extend(own.map(|(_, css)| css.clone()));
             queue.push(style);
         }
         let on_page = |name: &str| {
@@ -1067,6 +1065,12 @@ fn trim_quotes(text: &[u8]) -> &[u8] {
         .rposition(|&b| b != b'"' && b != b'\'')
         .map_or(start, |at| at + 1);
     text.get(start..end).unwrap_or_default()
+}
+
+/// Whether `handle` is the stylesheet of the core block `block`.
+fn of_block(handle: &str, block: &str) -> bool {
+    let name = block.strip_prefix("core/");
+    name.is_some_and(|name| handle.strip_prefix("wp-block-") == Some(name))
 }
 
 /// A style a rendered block enqueued, by its handle: a core block's

@@ -7,8 +7,9 @@
 //! replaces them.
 
 use hyscribe_phpser::{Key, Value, is_empty_string, lookup, php_trim};
-use hyscribe_render::blocks::{Block, parse_blocks, serialize_blocks};
+use hyscribe_render::blocks::{Block, MAX_BLOCK_DEPTH, parse_blocks, serialize_blocks};
 use hyscribe_render::formatting::sanitize_text_field;
+use hyscribe_render::template::MOST_INSERTED;
 use hyscribe_render::theme::{Theme, under_site};
 
 use super::query::{Kind, Template};
@@ -165,72 +166,104 @@ fn pattern_slug(block: &Block) -> Option<Vec<u8>> {
     slug.filter(|_| block.name.as_deref() == Some("core/pattern"))
 }
 
-/// Whether a pattern block names a pattern of core's or the pattern
-/// directory's (both `core/`), which are not ported. Any other slug is the
-/// theme's, which is exported, or not registered, which PHP skips.
-fn names_foreign_pattern(blocks: &[Block]) -> bool {
-    blocks.iter().any(|block| {
-        pattern_slug(block).is_some_and(|slug| slug.starts_with(b"core/"))
-            || names_foreign_pattern(&block.inner_blocks)
-    })
+/// `resolve_pattern_blocks()` over the theme's patterns.
+pub(crate) struct Resolver<'t> {
+    theme: &'t Theme,
+    siteurl: &'t [u8],
+    /// `$seen_refs`: the patterns being resolved.
+    seen: Vec<Vec<u8>>,
+    /// The bytes of patterns that may still be inserted.
+    left: usize,
+    /// How many blocks hold those being resolved.
+    depth: usize,
 }
 
-/// `resolve_pattern_blocks()` of blocks naming only the theme's patterns,
-/// with the inner content of the block whose inner blocks these are. No
-/// theme pattern holds itself, so none is skipped as recursive.
-fn resolve(
-    theme: &Theme,
-    mut blocks: Vec<Block>,
-    mut inner: Option<&mut Vec<Option<Vec<u8>>>>,
-    siteurl: &[u8],
-) -> Vec<Block> {
-    let mut i = 0;
-    while let Some(block) = blocks.get_mut(i) {
-        let found = pattern_slug(block)
-            .and_then(|slug| theme.pattern_entry(&slug).map(|found| (slug, found)));
-        let Some((slug, pattern)) = found else {
-            if block.name.as_deref() != Some("core/pattern") {
-                let children = std::mem::take(&mut block.inner_blocks);
-                block.inner_blocks =
-                    resolve(theme, children, Some(&mut block.inner_content), siteurl);
+impl<'t> Resolver<'t> {
+    pub(crate) fn new(theme: &'t Theme, siteurl: &'t [u8]) -> Self {
+        Resolver {
+            theme,
+            siteurl,
+            seen: Vec::new(),
+            left: MOST_INSERTED,
+            depth: 0,
+        }
+    }
+
+    /// Whether a pattern block names a pattern of core's or the pattern
+    /// directory's (both `core/`), which are not ported. Any other slug is
+    /// the theme's or not registered, which PHP skips.
+    fn names_foreign(&self, blocks: &[Block]) -> bool {
+        blocks.iter().any(|block| {
+            pattern_slug(block).is_some_and(|slug| {
+                slug.starts_with(b"core/") && self.theme.pattern_entry(&slug).is_none()
+            }) || self.names_foreign(&block.inner_blocks)
+        })
+    }
+
+    /// `blocks` resolved, with the inner content of the block whose inner
+    /// blocks these are. A pattern inside itself is taken out, and one past
+    /// the bounds of size and depth is left as it is.
+    fn resolve(
+        &mut self,
+        mut blocks: Vec<Block>,
+        mut inner: Option<&mut Vec<Option<Vec<u8>>>>,
+    ) -> Vec<Block> {
+        self.depth += 1;
+        let mut i = 0;
+        while let Some(block) = blocks.get_mut(i) {
+            let slug = pattern_slug(block);
+            if slug.as_ref().is_some_and(|slug| self.seen.contains(slug)) {
+                blocks.remove(i);
+                continue;
             }
-            i += 1;
-            continue;
-        };
-        let content = pattern.get_str("content").map(Value::to_php_string);
-        let content = under_site(&content.unwrap_or_default(), siteurl);
-        let mut inserted = parse_blocks(php_trim(&content));
-        if let [root] = inserted.as_mut_slice() {
-            name_root(root, &slug, pattern);
-        }
-        let inserted = resolve(theme, inserted, None, siteurl);
-        let count = inserted.len();
-        blocks.splice(i..=i, inserted);
-        // The inner content of a block with inner blocks is never empty.
-        if let Some(chunks) = inner.as_deref_mut() {
-            let nulls = chunks
-                .iter()
-                .enumerate()
-                .filter(|(_, chunk)| chunk.is_none());
-            let at = nulls.map(|(at, _)| at).nth(i);
-            at.into_iter().for_each(|at| {
-                chunks.splice(at..=at, std::iter::repeat_n(None, count));
+            let shallow = self.depth <= MAX_BLOCK_DEPTH;
+            let found = slug.filter(|_| shallow).and_then(|slug| {
+                let pattern = self.theme.pattern_entry(&slug)?;
+                let content = pattern.get_str("content").map(Value::to_php_string);
+                let content = under_site(&content.unwrap_or_default(), self.siteurl);
+                self.left = self.left.checked_sub(content.len())?;
+                Some((slug, pattern, content))
             });
+            let Some((slug, pattern, content)) = found else {
+                if block.name.as_deref() != Some("core/pattern") {
+                    let children = std::mem::take(&mut block.inner_blocks);
+                    block.inner_blocks = self.resolve(children, Some(&mut block.inner_content));
+                }
+                i += 1;
+                continue;
+            };
+            let mut inserted = parse_blocks(php_trim(&content));
+            if let [root] = inserted.as_mut_slice() {
+                name_root(root, &slug, pattern);
+            }
+            self.seen.push(slug);
+            let inserted = self.resolve(inserted, None);
+            self.seen.pop();
+            let count = inserted.len();
+            blocks.splice(i..=i, inserted);
+            // The inner content of a block with inner blocks is never empty.
+            if let Some(chunks) = inner.as_deref_mut() {
+                let nulls = chunks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, chunk)| chunk.is_none());
+                let at = nulls.map(|(at, _)| at).nth(i);
+                at.into_iter().for_each(|at| {
+                    chunks.splice(at..=at, std::iter::repeat_n(None, count));
+                });
+            }
+            i += count;
         }
-        i += count;
+        self.depth -= 1;
+        blocks
     }
-    blocks
-}
 
-/// A template's content with its patterns resolved, serialized again.
-pub(crate) fn resolve_patterns(
-    theme: &Theme,
-    content: &[u8],
-    siteurl: &[u8],
-) -> Result<Vec<u8>, RestError> {
-    let blocks = parse_blocks(content);
-    if names_foreign_pattern(&blocks) {
-        return Err(RestError::not_ported());
+    /// A template's content with its patterns resolved, serialized again.
+    pub(crate) fn resolved(&mut self, content: &[u8]) -> Result<Vec<u8>, RestError> {
+        let blocks = parse_blocks(content);
+        if self.names_foreign(&blocks) {
+            return Err(RestError::not_ported());
+        }
+        Ok(serialize_blocks(&self.resolve(blocks, None)))
     }
-    Ok(serialize_blocks(&resolve(theme, blocks, None, siteurl)))
 }

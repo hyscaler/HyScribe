@@ -3,7 +3,7 @@
 use hyscribe_phpser::Key;
 use hyscribe_phpser::remove_query_arg;
 use hyscribe_render::site::ClassicBar;
-use hyscribe_testkit::{hs_admin_page, unbuilt_links, unhex};
+use hyscribe_testkit::{hs_admin_page, unhex};
 
 use super::*;
 use crate::admin_bar::{FrontPage, PageTheme, front_bar};
@@ -170,7 +170,7 @@ fn the_admin_menu_is_php_s() {
         let (screen, caps) = screen(&user, f[1]);
         let allowed = caps.is_empty() || caps.iter().any(|cap| user.can(cap));
         let ours = admin_menu(&user, &screen, Look::Block, "").filter(|_| allowed);
-        let php = unbuilt_links(&String::from_utf8(unhex(f[3])).unwrap());
+        let php = String::from_utf8(unhex(f[3])).unwrap();
         match (f[2], ours) {
             ("403", None) => {}
             ("200", Some(ours)) if ours == hs_admin(&php) => {}
@@ -208,6 +208,50 @@ fn the_admin_menu_is_php_s() {
             .collect::<Vec<_>>()
             .join("\n")
     );
+}
+
+/// The menu under each classic theme of `reference/package-themes` and Twenty
+/// Twenty-One, and the Themes screen's buttons of the active theme.
+#[test]
+fn the_menu_of_a_classic_theme_is_php_s() {
+    let golden = include_str!("../../tests/golden/menu-packages.tsv");
+    let mut failures = Vec::new();
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let user = Role(Box::leak(format!("{}:{}", f[0], f[1]).into_boxed_str()));
+        let (pagenow, query) = f[2].split_once('?').unwrap_or((f[2], ""));
+        let screen = screen(&user, pagenow).0;
+        // Links to the Customizer come back to the screen without `.php`.
+        let path = format!("/hs-admin/{}", link(f[2]));
+        let url = format!("{SITE}{path}");
+        let canonical = remove_query_arg(&crate::page::REMOVABLE, url.as_bytes());
+        let canonical = String::from_utf8(canonical).unwrap();
+        let back = crate::page::back(&canonical, SITE);
+        let look = crate::page::look(&user);
+        let ours = admin_menu(&user, &screen, look, &back).unwrap();
+        let php = |at: usize| hs_admin_page(&String::from_utf8(unhex(f[at])).unwrap());
+        if ours != php(4) {
+            let what = crate::tests::first_difference(&php(4), &ours);
+            failures.push(format!("{} {query}: {what}", f[..3].join(" ")));
+        }
+        if f[5].is_empty() {
+            continue;
+        }
+        let request = crate::tests::request(&canonical, &path, &BROWSER);
+        let notice = crate::appearance::Notice::default();
+        let crate::posts::Answer::Page(page) = crate::appearance::themes(&user, &request, notice)
+        else {
+            panic!("{line:.60}");
+        };
+        let (_, buttons) = page.split_once("<div class=\"active-theme\">").unwrap();
+        let (buttons, _) = buttons.split_once("</div>").unwrap();
+        let ours = format!("<div class=\"active-theme\">{buttons}");
+        if ours != php(5) {
+            failures.push(format!("{} buttons:\n{ours}\n{}", f[0], php(5)));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(golden.lines().count(), 30);
 }
 
 /// A user with just these capabilities, these comments in moderation and
@@ -821,7 +865,7 @@ fn the_customizer_s_links_are_php_s() {
 }
 
 #[test]
-fn appearance_leaves_out_the_screens_answered_501() {
+fn appearance_lists_the_screens_of_a_block_and_a_classic_theme() {
     let titles = |look| {
         let mut menu = Registry::default();
         menu.appearance(&Role("administrator"), look, "");

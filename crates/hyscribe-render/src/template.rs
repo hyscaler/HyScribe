@@ -186,6 +186,10 @@ pub fn render_content(
 /// template around the deepest content and still fits a 2 MiB worker stack.
 pub(crate) const MAX_RENDER_DEPTH: usize = 2 * crate::blocks::MAX_BLOCK_DEPTH;
 
+/// The most bytes of patterns the pattern blocks of one rendering insert:
+/// patterns that hold each other twice grow without end.
+pub const MOST_INSERTED: usize = 8 << 20;
+
 pub(crate) struct Renderer<'a> {
     pub(crate) context: Context<'a>,
     /// The styles, block supports CSS and script modules rendering
@@ -195,6 +199,8 @@ pub(crate) struct Renderer<'a> {
     /// itself stops instead of recursing forever.
     pub(crate) open_parts: Vec<Vec<u8>>,
     pub(crate) open_patterns: Vec<Vec<u8>>,
+    /// The bytes of patterns the pattern blocks may still insert.
+    patterns_left: usize,
     /// Posts whose content is being rendered, as `$seen_ids` tracks them.
     pub(crate) open_posts: Vec<u64>,
     /// Posts the latest posts block is rendering in full, its own
@@ -343,6 +349,7 @@ impl<'a> Renderer<'a> {
             assets: Assets::default(),
             open_parts: Vec::new(),
             open_patterns: Vec::new(),
+            patterns_left: MOST_INSERTED,
             open_posts: Vec::new(),
             latest_posts_open: Vec::new(),
             categories_blocks: 0,
@@ -992,7 +999,8 @@ impl Renderer<'_> {
         .concat()
     }
 
-    /// `render_block_core_pattern()`.
+    /// `render_block_core_pattern()`, nothing once the patterns inserted
+    /// pass [`MOST_INSERTED`].
     fn pattern(&mut self, block: &Block) -> Vec<u8> {
         let theme = self.context.theme;
         let Some((slug, content)) =
@@ -1005,6 +1013,10 @@ impl Renderer<'_> {
         if self.open_patterns.iter().any(|open| open == slug) {
             return Vec::new();
         }
+        let Some(left) = self.patterns_left.checked_sub(content.len()) else {
+            return Vec::new();
+        };
+        self.patterns_left = left;
         self.open_patterns.push(slug.to_vec());
         let registered = registered_pattern(theme.pattern_entry(slug), slug, content);
         let content = &apply_block_hooks_to_content(

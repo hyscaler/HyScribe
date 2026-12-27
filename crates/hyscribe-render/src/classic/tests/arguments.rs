@@ -331,7 +331,9 @@ fn listed_comments_take_a_query_string() {
     let numbered = Value::Array(vec![(Key::Int(0), text("x"))]);
     assert_eq!(list(numbered), Err(Unserved));
     // The number of a callback that is none.
-    assert_eq!(list(map_of(&[("callback", Value::Int(-1))])), Err(Unserved));
+    for name in ["callback", "end-callback"] {
+        assert_eq!(list(map_of(&[(name, Value::Int(-1))])), Err(Unserved));
+    }
     assert_eq!(list(Value::Null), Ok(Vec::new()));
 }
 
@@ -816,6 +818,43 @@ fn archives_stop_at_the_limit() {
         });
         assert_eq!(links, Ok(php), "{input:?}");
     }
+}
+
+/// An archive of another post type names it in its link, and a week that
+/// follows itself is listed once.
+#[test]
+fn archives_of_another_type_name_it() {
+    let count = |year| DateCount {
+        year,
+        month: 1,
+        day: 5,
+        week: 1,
+        posts: 1,
+    };
+    let site = Few {
+        counts: vec![count(2026), count(2025)],
+        types: vec![crate::types::PostType::registered(
+            "book",
+            &map_of(&[("public", Value::Bool(true))]),
+        )],
+        ..Few::default()
+    };
+    let listed = |kind: &str| {
+        let args = [
+            ("type", text("weekly")),
+            ("post_type", text(kind)),
+            ("echo", Value::Int(0)),
+        ];
+        let args = map_of(&args);
+        let list = on_few(&site, &single(), |page, scope| {
+            page.get(scope, "wp_get_archives", &[args])
+        });
+        String::from_utf8(list.unwrap().to_php_string()).unwrap()
+    };
+    let (own, posts) = (listed("book"), listed("post"));
+    assert_eq!(own.matches("<li>").count(), 1, "{own}");
+    assert!(own.contains("w=1&#038;post_type=book"), "{own}");
+    assert!(!posts.contains("post_type"), "{posts}");
 }
 
 /// `get_categories()` takes an empty string as no `parent`, and any other as

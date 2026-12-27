@@ -167,6 +167,26 @@ fn the_frame_gets_signed_arguments() {
     assert_eq!(marked(b"<div>".to_vec(), &given), b"<div>");
 }
 
+/// A preview's menu is signed from the arguments `wp_nav_menu()` was given.
+#[test]
+fn a_preview_s_menu_is_signed_as_it_is_asked_for() {
+    let site = page(true);
+    let given = [
+        ("theme_location", text("primary")),
+        ("item_spacing", text("odd")),
+        ("ext_own", text("kept")),
+    ];
+    let given = given.map(|(name, value)| (key(name), value));
+    let args = super::super::NavMenuArgs::parse(&site, &Value::Array(given.into()));
+    assert_eq!(args.item_spacing, b"preserve");
+    let own = text("kept");
+    assert_eq!(get(&args.array, "ext_own"), Some(&own));
+    let (hmac, exported) = site.menus.lock().unwrap().remove(0);
+    assert_eq!(exported.get_str("args_hmac"), Some(&text(&hmac)));
+    assert_eq!(exported.get_str("ext_own"), Some(&own));
+    assert_eq!(get(&args.array, EXPORTED), Some(&exported));
+}
+
 /// The attributes stand after the name of the first tag.
 #[test]
 fn a_menu_s_container_names_its_partial() {

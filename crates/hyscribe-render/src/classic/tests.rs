@@ -50,9 +50,27 @@ struct Fixture {
     taxonomies: Vec<crate::types::Taxonomy>,
     /// Whether the page answers a Customizer preview.
     preview: bool,
+    /// Whether the preview refreshes parts of the page.
+    refreshes: bool,
+}
+
+impl crate::site::Previewing for Fixture {
+    fn menu(&self, _: &str, _: &Value) {}
+    fn sidebar(&self, _: &[u8]) {}
+    fn widget(&self, _: &[u8]) {}
+    fn begins(&self, _: &[u8]) -> (i64, bool) {
+        (2, true)
+    }
+    fn only(&self, _: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 impl Site for Fixture {
+    fn previewing(&self) -> Option<&dyn crate::site::Previewing> {
+        self.refreshes.then_some(self)
+    }
+
     fn taxonomies(&self) -> &[crate::types::Taxonomy] {
         &self.taxonomies
     }
@@ -387,6 +405,37 @@ fn conditional(
         mods: &|_, default| Ok(default),
     };
     classic().is(&scope, name, args)
+}
+
+/// What the client is, by the header WordPress reads and by PHP's global.
+#[test]
+fn the_client_is_told_by_its_request() {
+    let site = Fixture::default();
+    for (json, ie) in [(false, true), (true, false)] {
+        let mut request = Request::default();
+        (request.agent.json, request.agent.ie) = (json, ie);
+        let is = |name| conditional(&site, &request, name, &[]);
+        assert_eq!(is("wp_is_json_request"), Ok(json));
+        assert_eq!(is("$is_IE"), Ok(ie));
+    }
+}
+
+/// A preview marks the ends of a sidebar with no widgets, where the theme
+/// has them refreshed.
+#[test]
+fn a_preview_marks_the_ends_of_an_empty_sidebar() {
+    let site = Fixture {
+        refreshes: true,
+        ..Fixture::default()
+    };
+    let printed = |supported| {
+        on_page(&site, Vec::new(), (&|_| supported, false), |page, scope| {
+            page.dynamic_sidebar(scope, &text("side"))
+        })
+    };
+    let ends = "\n<!--dynamic_sidebar_before:side:2-->\n\n<!--dynamic_sidebar_after:side:2-->\n";
+    assert_eq!(printed(true), Ok(ends.into()));
+    assert_eq!(printed(false), Ok(Vec::new()));
 }
 
 /// `language_attributes()` for each document type and `html_type`.

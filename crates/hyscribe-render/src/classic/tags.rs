@@ -121,13 +121,9 @@ impl Classic {
     /// by ID, an address or an address's hash; `false` where PHP gives none.
     /// The `$args` of a query string, which PHP cannot take, are not served.
     fn avatar(&self, scope: &Scope<'_>, args: &[Value]) -> Result<Value, Unserved> {
-        let Some(first) = args.first() else {
-            return Err(Unserved);
-        };
         // A post, a comment or a user is an object, which no theme has here.
-        if matches!(first, Value::Array(_) | Value::Object { .. }) {
-            return Err(Unserved);
-        }
+        let named = |value: &&Value| !matches!(value, Value::Array(_) | Value::Object { .. });
+        let first = args.first().filter(named).ok_or(Unserved)?;
         let size = args.get(1).map_or(96, Value::to_int);
         let default = args.get(2).cloned().unwrap_or(Value::String(Vec::new()));
         let alt = args.get(3).map(Value::to_php_string).unwrap_or_default();
@@ -248,9 +244,9 @@ impl Classic {
             // The allowed list as an array, which the port hands over as JSON.
             ("wp_kses", 2) => {
                 let allowed = args.get(1).filter(|allowed| allowed.as_array().is_some());
-                let allowed = allowed.and_then(json_encode).ok_or(Unserved)?;
                 let host = crate::link::host(&site.option("siteurl").unwrap_or_default());
-                crate::kses::wp_kses_json(&first, &allowed, &host)
+                let kept = |allowed: Vec<u8>| crate::kses::wp_kses_json(&first, &allowed, &host);
+                return allowed.and_then(json_encode).map(kept).ok_or(Unserved);
             }
             ("the_title", 0..=2) => {
                 let title = the_title(self.needs_post(request)?);
@@ -524,8 +520,9 @@ impl Classic {
                 if echo { Value::Null } else { string(markup) }
             }
             ("wp_list_comments", [] | [_]) => {
-                let (list, echo) = self.list_comments(scope, args.first())?;
-                list.filter(|_| !echo).map_or(Value::Null, string)
+                let listed = self.list_comments(scope, args.first());
+                return listed
+                    .map(|(list, echo)| list.filter(|_| !echo).map_or(Value::Null, string));
             }
             ("get_categories", [] | [_]) => self.categories(scope, args.first())?,
             ("wp_get_archives", [] | [_]) => {
@@ -689,9 +686,7 @@ impl Classic {
             return if own { Err(Unserved) } else { Ok((None, echo)) };
         };
         let (html, page) = thread.list(&self.renderer(scope, post).context, &list);
-        if let Some(thread) = &mut self.comments {
-            thread.turn_to(page);
-        }
+        let _ = self.comments.as_mut().map(|thread| thread.turn_to(page));
         Ok((html.map(String::into_bytes), echo))
     }
 

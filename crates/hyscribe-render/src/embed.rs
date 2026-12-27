@@ -137,14 +137,15 @@ fn scheme(text: &[u8]) -> Option<usize> {
 /// The end of `https?://[^\s<>"]+` at `at` in `text`, ignoring case.
 fn url_end(text: &[u8], at: usize) -> Option<usize> {
     let rest = text.get(at..).unwrap_or_default();
-    let scheme = scheme(rest)?;
-    let length = rest
-        .get(scheme..)
-        .unwrap_or_default()
-        .iter()
-        .take_while(|&&b| !is_space(b) && !matches!(b, b'<' | b'>' | b'"'))
-        .count();
-    (length > 0).then_some(at + scheme + length)
+    scheme(rest).and_then(|scheme| {
+        let length = rest
+            .get(scheme..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|&&b| !is_space(b) && !matches!(b, b'<' | b'>' | b'"'))
+            .count();
+        (length > 0).then_some(at + scheme + length)
+    })
 }
 
 /// The end of the run of `\s` from `at`.

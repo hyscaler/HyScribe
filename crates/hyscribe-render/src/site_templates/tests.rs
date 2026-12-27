@@ -691,6 +691,23 @@ fn extension_templates_join_the_page_templates() {
             pair("ext-untitled", "Untitled one"),
         ]
     );
+    // A classic theme's are its own files' alone.
+    let classic = crate::theme::packaged(crate::theme::Package {
+        slug: "kite".into(),
+        template: "kite".into(),
+        style: String::new(),
+        global: Arc::new(crate::theme::classic_global_styles(
+            (None, None),
+            None,
+            &|_| Value::Bool(false),
+        )),
+        features: Vec::new(),
+        formats: Vec::new(),
+        templates: Vec::new(),
+        variations: Box::new(Default::default),
+    });
+    let own = extension_page_templates(&classic, &site, listed(), "page");
+    assert_eq!(own, listed());
     // A template listed already is retitled, not repeated.
     let listed = vec![pair("ext-mine", "Old")];
     let again = extension_page_templates(&theme, &site, listed, "attachment");

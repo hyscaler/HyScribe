@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: v0.2.11
+
+- Security release: v0.2.10 with the fixes below and nothing else. The faults were confirmed on v0.2.10, and the code of earlier releases has the first two as well: metadata whose value is NULL, and a visitor's request that turned a plugin off
+- Fixed: one row of metadata with NULL for its value, which WordPress's tables allow and plugins store, failed every page that read it. It reads as in PHP now
+- Fixed: a new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut. A plugin's check of a registration, such as a captcha, could be skipped with a very long address
+- Fixed: a plugin that asks for the site's address while it is activated, such as HyScribe SEO Suite, can be activated from the Plugins screen
+- Fixed: markup that repeats an attribute hundreds of times in one tag no longer makes a page grow to gigabytes
+
 ## 2026-12-27: Repeated attributes in markup
 
 - Fixed: markup that repeats an attribute hundreds of times in one tag, where the attribute is removed more than once, could make the page grow to gigabytes. The text copied there, as WordPress copies it, now stops at 1 MiB a document

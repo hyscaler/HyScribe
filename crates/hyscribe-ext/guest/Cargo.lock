@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-sdk"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "askama",
  "dlmalloc",

@@ -426,10 +426,7 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
     let (sql, order) = unmark(&walked.sql, false);
     let typed = walked.sql.contains(check::TYPED);
     let typed = typed.then(|| unmark(&walked.sql, true));
-    let split = typed
-        .as_ref()
-        .filter(|(_, marks)| marks.len() > order.len())
-        .map(|(_, marks)| parts_of(marks, &values));
+    let split = typed.as_ref().map(|(_, marks)| parts_of(marks, &values));
     let typed = typed.map(|(typed, _)| typed);
     let params = order
         .into_iter()

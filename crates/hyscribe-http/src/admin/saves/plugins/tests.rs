@@ -1833,9 +1833,7 @@ async fn the_extension_runs_as_its_hooks_say() {
     let before = rest("GET", "").await;
     assert_eq!(act("activate").await, done("activate"));
     assert_eq!(option("ext_active").await.as_deref(), Some(&b"1"[..]));
-    // Its callbacks on `rest_pre_dispatch` and `rest_pre_insert_post`, which
-    // its sensitive grant lets it add, change neither an answer nor a save;
-    // its `the_content` filter marks the rendered content.
+    // Its `the_content` filter marks the rendered content.
     let (status, after) = rest("GET", "").await;
     assert_eq!((status, after.replace("<!-- ext -->", "")), before);
     let (status, saved) = rest("POST", "title=Kept").await;
@@ -4393,7 +4391,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 41);
+    assert_eq!(seen, 42);
     let extra = include_str!("../../../../../../reference/main-query/singular.sql");
     raw_sql(&config, extra).await;
     hyscribe_db::cache::flush(&config);
@@ -6332,6 +6330,7 @@ mod row_actions;
 mod save_reads;
 mod switched;
 mod terms;
+mod unrun;
 
 /// The Users screen's hooks and the `illegal_user_logins` filter of the test
 /// extension, against PHP's (`reference/plugins/users-golden.sh`).

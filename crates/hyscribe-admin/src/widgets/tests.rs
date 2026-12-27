@@ -549,3 +549,41 @@ fn an_extension_s_widgets_are_listed_after_core_s() {
         assert_eq!(control("told"), (false, "2".into()));
     });
 }
+
+/// A form registered for a class the request then does not know.
+struct Unknown;
+
+impl hooks::Dispatch for Unknown {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn widget_forms(&self) -> Vec<hooks::ExtWidget> {
+        vec![hooks::ExtWidget {
+            id_base: "ghost".into(),
+            name: "Ghost".into(),
+            class_name: "ghost".into(),
+            description: String::new(),
+        }]
+    }
+}
+
+/// A widget of a class that is not known has no form to edit, alone or in a
+/// sidebar of the Customizer.
+#[test]
+fn a_widget_of_an_unknown_class_has_no_form() {
+    let unknown: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(Unknown);
+    hooks::scoped(&unknown, || {
+        let role = Role("w84tt1:administrator");
+        assert!(answer(&role, "?editwidget=ghost-1&key=0", &BROWSER).is_none());
+        let ghost = Value::Array(vec![(Key::Int(0), Value::String(b"ghost-1".to_vec()))]);
+        let posted = [("sidebars_widgets[sidebar-1]".to_string(), Some(ghost))];
+        assert!(customize::customized(&role, &posted, ("/hs-admin/customize", false)).is_none());
+    });
+}

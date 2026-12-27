@@ -232,12 +232,52 @@ async fn core_stands_among_the_filters_at_priority_ten() {
         ))
     };
     let filtered = chain.filtered(hook, (text("v"), &args), &mut mark);
-    assert_eq!(filtered, text("v5C20"));
+    assert_eq!(filtered, Some(text("v5C20")));
     let hook = "customize_sanitize_nothing_attached";
     assert_eq!(
         chain.filtered(hook, (text("v"), &args), &mut mark),
-        text("vC")
+        Some(text("vC"))
     );
+}
+
+/// A value a filter could not run over is never applied, a core setting's and
+/// a theme's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_that_was_not_checked_is_not_applied() {
+    use crate::extensions::theme::tests::{content_db, with_test_theme};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let running = crate::extensions::request(&site, true).unwrap();
+    let calls = crate::extensions::dispatch(&running);
+    hooks::within(Some(calls), async {
+        crate::extensions::customize_register();
+    })
+    .await;
+    let reads = Stub(true);
+    let chain = Site {
+        reads: &reads,
+        running: Some(&running),
+        stylesheet: "hyscribe-theme",
+    };
+    let large = Value::String(vec![b'x'; 20 << 20]);
+    let id = "hyscribe_text";
+    let theme = running.theme.setting(id).unwrap();
+    for setting in [
+        Setting::Core(settings::core("blogname", "child").unwrap()),
+        Setting::Theme(theme, &running.request),
+    ] {
+        let sanitized = setting.sanitize(&chain, id, &large);
+        assert!(matches!(sanitized, Sanitized::Null));
+        let problems = setting.validate(&chain, id, &large);
+        let messages: Vec<_> = problems.into_iter().map(|(_, message)| message).collect();
+        assert_eq!(messages, ["Invalid value."]);
+        let sanitized = setting.sanitize(&chain, id, &text("x"));
+        assert!(matches!(sanitized, Sanitized::Value(_)));
+    }
 }
 
 /// A theme's setting whose sanitize callback answers nothing is null.

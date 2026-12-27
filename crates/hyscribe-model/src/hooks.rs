@@ -33,6 +33,14 @@ pub trait Dispatch: Send + Sync {
     fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value;
     /// `do_action( $hook, ...$args )` over the extensions' callbacks.
     fn action(&self, hook: &str, args: &[Value]);
+    /// How many callbacks on `hook` were due in the request so far and did
+    /// not run to their end.
+    fn unrun(&self, _hook: &str) -> u64 {
+        0
+    }
+    /// Counts the callbacks on `hook` as not run: what it is fired with does
+    /// not cross, or the host does not fire it though it `decides`.
+    fn uncrossed(&self, _hook: &str, _decides: bool) {}
     /// `do_action( $hook, ...$args )` of a hook no extension has a callback
     /// on, which `did_action()` still counts.
     fn counted(&self, _hook: &str, _args: &[Value]) {}
@@ -487,10 +495,39 @@ pub fn apply_filters<T: 'static>(hook: &str, mut value: T, args: &[&dyn Any]) ->
         .map(|arg| to_php(*arg))
         .collect::<Option<Vec<_>>>();
     let php = to_php(&value).filter(|_| readable(&value));
-    if let (Some(php), Some(given)) = (php, given) {
-        read_back(&mut value, dispatch.filter(hook, php, &given));
+    match (php, given) {
+        (Some(php), Some(given)) => read_back(&mut value, dispatch.filter(hook, php, &given)),
+        _ => dispatch.uncrossed(hook, false),
     }
     value
+}
+
+/// A deciding hook an extension has a callback on that did not run to its
+/// end: what it decides is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unrun;
+
+/// What `fire` answers, and whether every callback due on `hook` ran to its
+/// end in it. An extension's own error is an answer.
+pub fn checked<R>(hook: &str, fire: impl FnOnce() -> R) -> (R, Result<(), Unrun>) {
+    let Some(dispatch) = attached(hook) else {
+        return (fire(), Ok(()));
+    };
+    let before = dispatch.unrun(hook);
+    let fired = fire();
+    let ran = dispatch.unrun(hook) == before;
+    (fired, if ran { Ok(()) } else { Err(Unrun) })
+}
+
+/// [`checked`] of a deciding hook the host does not fire: no callback on it
+/// can run.
+pub fn unserved(hook: &str) -> Result<(), Unrun> {
+    let fire = || {
+        if let Some(dispatch) = attached(hook) {
+            dispatch.uncrossed(hook, true);
+        }
+    };
+    checked(hook, fire).1
 }
 
 /// `apply_filters( $hook, $value )` of a filter whose core callbacks `core`
@@ -687,7 +724,8 @@ pub fn do_action(hook: &str, args: &[&dyn Any]) {
     match (attached(hook), given) {
         (Some(dispatch), Some(given)) => dispatch.action(hook, &given),
         (None, Some(given)) => count_unattached(hook, || given),
-        _ => {}
+        (Some(dispatch), None) => dispatch.uncrossed(hook, false),
+        (None, None) => {}
     }
 }
 
@@ -836,8 +874,11 @@ fn filters_among(
         }
         value
     };
-    let crossing = attached(hook).and_then(|dispatch| Some((dispatch, args()?)));
-    let Some((dispatch, given)) = crossing else {
+    let Some(dispatch) = attached(hook) else {
+        return run(None, value);
+    };
+    let Some(given) = args() else {
+        dispatch.uncrossed(hook, false);
         return run(None, value);
     };
     let mut kept = value.clone();

@@ -626,6 +626,16 @@ fn uninstalling_loads_the_extension_alone() {
     assert_eq!(request.uninstall(0), Ok(()));
 }
 
+/// `uninstall` runs for a plugin nobody decided the permissions of.
+#[test]
+fn uninstalling_takes_an_extension_without_decisions() {
+    let (_dir, _, runtime) = installed();
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    assert!(!found.approved);
+    let request = runtime.uninstalling(&[], &found, site()).unwrap();
+    assert_eq!(request.uninstall(0), Ok(()));
+}
+
 /// An index another active plugin declares too stays in `uninstall`; one
 /// that is only installed holds none.
 #[test]

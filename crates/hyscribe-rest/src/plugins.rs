@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use hyscribe_model::hooks::Unrun;
 use hyscribe_phpser::JsonError;
 use hyscribe_phpser::{Key, Pattern, Value, json_encode};
 
@@ -543,9 +544,35 @@ fn call(
     callback: u32,
     args: &[Value],
 ) -> Result<Value, Halt> {
+    match called(context, endpoint, callback, args) {
+        Ok(Some(answer)) => Ok(answer),
+        Ok(None) | Err(Unrun) => Err(Halt::Fatal),
+    }
+}
+
+/// [`Plugins::call`], as the request's user.
+///
+/// [`Plugins::call`]: crate::Plugins::call
+fn called(
+    context: &Context,
+    endpoint: &PluginRoute,
+    callback: u32,
+    args: &[Value],
+) -> Result<Option<Value>, Unrun> {
     let plugins = context.site.plugins();
-    let answer = plugins.and_then(|plugins| plugins.call(endpoint, callback, args, context.user));
-    answer.ok_or(Halt::Fatal)
+    plugins.map_or(Ok(None), |plugins| {
+        plugins.call(endpoint, callback, args, context.user)
+    })
+}
+
+/// What `endpoint`'s permission callback answers over `asked`: `false` where
+/// it cannot run, and a fatal error where it does not answer.
+fn permission(context: &Context, endpoint: &PluginRoute, asked: &Value) -> Result<Value, Halt> {
+    let asked = std::slice::from_ref(asked);
+    match called(context, endpoint, endpoint.permission, asked) {
+        Ok(answer) => answer.ok_or(Halt::Fatal),
+        Err(Unrun) => Ok(Value::Bool(false)),
+    }
 }
 
 /// The active extensions' routes.
@@ -860,12 +887,7 @@ fn respond(
     let response = match checked {
         Err(error) => error.into_response(),
         Ok(()) => {
-            let permission = call(
-                context,
-                endpoint,
-                endpoint.permission,
-                std::slice::from_ref(&asked),
-            )?;
+            let permission = permission(context, endpoint, &asked)?;
             if permission == Value::Bool(true) {
                 let asked = std::slice::from_ref(&asked);
                 let answer = call(context, endpoint, endpoint.callback, asked)?;
@@ -898,8 +920,6 @@ fn answer(
 /// `serve_batch_request_v1()` checks each request before it answers any.
 #[derive(Clone)]
 pub(crate) struct Batched {
-    pub(crate) method: String,
-    pub(crate) path: Vec<u8>,
     entry: Held,
     target: Target,
 }
@@ -981,8 +1001,6 @@ pub(crate) fn batch_prepare(
         let target = asked.map(|asked| Target::Refused(error, params, asked));
         let target = target.ok_or(Halt::NotPorted);
         return Some(target.map(|target| Batched {
-            method: method.to_string(),
-            path: path.to_vec(),
             entry: held,
             target,
         }));
@@ -1007,8 +1025,6 @@ pub(crate) fn batch_prepare(
     let prepared = prepare(context, (method, path), endpoint, (params, None), sent);
     let target = |prepared| Target::Endpoint(endpoint.clone(), Box::new(prepared));
     Some(prepared.map(|prepared| Batched {
-        method: method.to_string(),
-        path: path.to_vec(),
         entry: held,
         target: target(prepared),
     }))
@@ -1093,8 +1109,7 @@ fn allowed(context: &Context, entry: &Entry, request: Option<&Value>) -> Result<
             let allows = match (handler, request) {
                 (Handler::Index(_), _) => true,
                 (Handler::Endpoint(endpoint), Some(request)) => {
-                    let given = [request.clone()];
-                    call(context, endpoint, endpoint.permission, &given)? == Value::Bool(true)
+                    permission(context, endpoint, request)? == Value::Bool(true)
                 }
                 (Handler::Endpoint(_), None) => return Err(Halt::NotPorted),
             };

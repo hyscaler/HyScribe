@@ -280,6 +280,19 @@ async fn a_post_is_no_attachment() {
     assert!(none);
 }
 
+/// A menu printed twice with the same arguments is told once.
+#[test]
+fn a_menu_printed_twice_is_told_once() {
+    use hyscribe_render::site::Previewing as _;
+    let page = page::Page::new(false);
+    let args = |menu: i64| object(vec![("menu", Value::Int(menu))]);
+    page.menu("aa", &args(1));
+    page.menu("aa", &args(1));
+    page.menu("bb", &args(2));
+    let told = object(vec![("aa", args(1)), ("bb", args(2))]);
+    assert_eq!(page.menus(), told);
+}
+
 /// Partials are asked for by a form that says so, never by a query.
 #[test]
 fn partials_are_asked_for_by_a_form() {

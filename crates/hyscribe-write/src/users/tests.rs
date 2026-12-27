@@ -1653,3 +1653,63 @@ async fn an_extension_can_refuse_a_lost_password_request() {
     })
     .await;
 }
+
+/// A registration one of its checks did not run to its end on is refused
+/// after core's own errors, and makes no user.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_registration_that_was_not_checked_is_refused() {
+    use hyscribe_model::hooks::within;
+    use hyscribe_testkit::hooks::unrun;
+
+    for hook in [
+        "user_registration_email",
+        "register_post",
+        "registration_errors",
+    ] {
+        rolled_back(async |write| {
+            let given = (&b"oracle-new"[..], &b"new@example.test"[..]);
+            let refused = register_new_user(write, given, "");
+            let refused = within(Some(unrun(&[hook], None)), refused).await;
+            let errors = refused.unwrap().unwrap_err();
+            assert_eq!(codes(&errors), ["extension_check"], "{hook}");
+            let id = write.user_id_by_login(b"oracle-new").await.unwrap();
+            assert_eq!(id, None, "{hook}");
+            let refused = register_new_user(write, (b"", given.1), "");
+            let refused = within(Some(unrun(&[hook], None)), refused).await;
+            let errors = refused.unwrap().unwrap_err();
+            assert_eq!(codes(&errors), ["empty_username", "extension_check"]);
+        })
+        .await;
+    }
+}
+
+/// A lost password request one of its checks did not run to its end on is
+/// refused and makes no key; core's own refusal stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_password_request_that_was_not_checked_is_refused() {
+    use hyscribe_model::hooks::within;
+    use hyscribe_testkit::hooks::unrun;
+
+    rolled_back(async |write| {
+        insert_ok(write, new_user("oracle-lost")).await;
+        for hook in [
+            "lostpassword_user_data",
+            "lostpassword_post",
+            "lostpassword_errors",
+        ] {
+            let asked = async |write: &mut Write<'_>, login: &[u8]| {
+                let asked = retrieve_password(write, login);
+                within(Some(unrun(&[hook], None)), asked).await.unwrap()
+            };
+            let refusal = asked(write, b"oracle-lost").await.unwrap_err();
+            assert_eq!(refusal.code, "extension_check", "{hook}");
+            assert!(refusal.message.contains("could not be checked"), "{hook}");
+            let refusal = asked(write, b"no@one.test").await.unwrap_err();
+            assert_eq!(refusal.code, "invalid_email", "{hook}");
+        }
+        let asked = retrieve_password(write, b"oracle-lost");
+        let kept = within(Some(unrun(&["another_hook"], None)), asked).await;
+        assert!(kept.unwrap().is_ok());
+    })
+    .await;
+}

@@ -432,11 +432,11 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
         .into_iter()
         .filter_map(|number| values.get(number).cloned())
         .collect();
-    round_trip(policy, &statement, &sql, false)?;
-    if let Some(typed) = &typed {
-        round_trip(policy, &statement, typed, true)?;
-    }
-    Ok(CheckedStatement {
+    let trips = round_trip(policy, &statement, &sql, false).and_then(|()| {
+        let typed = typed.as_ref();
+        typed.map_or(Ok(()), |typed| round_trip(policy, &statement, typed, true))
+    });
+    trips.map(|()| CheckedStatement {
         sql,
         typed,
         params,

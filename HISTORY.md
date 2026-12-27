@@ -39,6 +39,18 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a search for `0` listed every post. It is searched for, and its posts are in date order
 - Recorded from PHP: 32 requests of `reference/search-order/golden.sh`
 
+## 2026-12-27: What a request keeps of the database
+
+- Fixed: the bound of 16 MiB on what a request keeps of the database now counts a transient's timeout too
+
+## 2026-12-27: A plugin's check that did not run refuses
+
+- Changed: when a plugin's check of a registration, a lost password request, a comment, an upload, a REST request or a post's password traps, runs out of time or memory, or cannot be given what was sent, the request is refused and nothing is written. It counted as passed (ADR 0022's amendment of this date)
+- A new comment whose approval a plugin could not decide waits for moderation, and a setting whose check did not run keeps its value, in the Settings screens, the REST API, the Customizer and a plugin's own writes
+- The sign in is unchanged, so a broken plugin locks no administrator out of hs-admin or of deactivating it
+- A plugin on a REST hook or an option filter that HyScribe does not call (`rest_pre_dispatch` and four others, `rest_pre_insert_`, `registration_errors`, `lostpassword_user_data`, `pre_update_option`) closes what the hook decides while it is active
+- What a visitor's requests make a plugin fail at without a fault is logged once a minute for each plugin
+
 ## 2026-12-27: Repeated attributes in markup
 
 - Fixed: markup that repeats an attribute hundreds of times in one tag, where the attribute is removed more than once, could make the page grow to gigabytes. The text copied there, as WordPress copies it, now stops at 1 MiB a document

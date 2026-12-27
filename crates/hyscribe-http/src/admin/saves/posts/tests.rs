@@ -488,6 +488,10 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
                         "ext_lease&tax_input[category][]=1",
                         "terms of another type's taxonomy",
                     ),
+                    (
+                        "ext_lease&tax_input[ext_label][]=1",
+                        "terms of another type's taxonomy",
+                    ),
                 ] {
                     let query = format!(
                         "action=edit&bulk_edit=Update&post[]=970&post_author=-1&comment_status=\
@@ -503,6 +507,18 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
         )
         .await;
     }
+    check(
+        "admin-own-posts-bulk-edit-categories",
+        async |conn| own_posts(writer, conn, (&[(970, "ext_doc", "publish")], &[])).await,
+        async |conn, ()| {
+            let query = "post_type=ext_doc&action=edit&bulk_edit=Update&post[]=970&post_author=-1\
+                         &comment_status=&ping_status=&_status=-1\
+                         &post_category[]=0&post_category[]=1";
+            assert!(matches!(labelled(conn, query).await?, Answer::Redirect(_)));
+            Ok(())
+        },
+    )
+    .await;
     // A type without tags.
     check(
         "admin-own-posts-bulk-edit-tags",

@@ -64,9 +64,24 @@ impl Changes {
 /// what it stores, for the user of `admin`.
 pub(crate) fn previewing<T>(
     admin: &Admin,
-    (options, changes): (&HashMap<String, Value>, &Changes),
+    laid: (&HashMap<String, Value>, &Changes),
     run: impl FnOnce(&Admin) -> T,
 ) -> T {
+    let site = previewed(admin, laid);
+    let mut reads = LoginReads::new(&site, Handle::current(), admin.reads.now);
+    reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
+    let answer = run(&Admin::reading(&reads, &site, admin.user.clone()));
+    if let Err(err) = reads.reads.finish() {
+        admin.reads.reads.fail(err);
+    }
+    answer
+}
+
+/// The site of `admin` with `options` and `changes` laid over it.
+fn previewed(
+    admin: &Admin,
+    (options, changes): (&HashMap<String, Value>, &Changes),
+) -> crate::Site {
     let stylesheet = Env::stylesheet(admin);
     let chain = Chain {
         reads: admin,
@@ -95,13 +110,7 @@ pub(crate) fn previewing<T>(
     overlay.go_live();
     // The copy's cell is its own and empty.
     let _ = site.overlay.set(overlay);
-    let mut reads = LoginReads::new(&site, Handle::current(), admin.reads.now);
-    reads.act_as(admin.user.id, admin.reads.session_token().to_vec());
-    let answer = run(&Admin::reading(&reads, &site, admin.user.clone()));
-    if let Err(err) = reads.reads.finish() {
-        admin.reads.reads.fail(err);
-    }
-    answer
+    site
 }
 
 /// The panel of `shown` after the numbers of `last`.

@@ -62,6 +62,12 @@ impl CapabilityData for Oracle {
 }
 
 impl Site for Oracle {
+    fn packaged_themes(&self) -> Vec<crate::PackagedTheme> {
+        Vec::new()
+    }
+    fn nav_menus(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
     /// Uploads that hold no files, unless `deny` says there is no uploads
     /// folder (`no_uploads`) or that every image is 1000 by 600 (`small_originals`).
     fn image_size(&self, _: &str) -> Option<Option<(u32, u32)>> {

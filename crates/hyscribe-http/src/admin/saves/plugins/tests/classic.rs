@@ -348,7 +348,7 @@ async fn the_hooked_classic_screens_are_php_s() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_hooked_classic_editors_are_php_s() {
     let of = |case: &str, _: &str| EDITORS(case);
-    assert_eq!(checked(of).await, 32);
+    assert_eq!(checked(of).await, 35);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -380,7 +380,7 @@ async fn the_classic_screens_are_php_s() {
             && !case.starts_with("message")
             && !REVISED(case)
     };
-    assert_eq!(checked(of).await, 61);
+    assert_eq!(checked(of).await, 65);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -467,4 +467,61 @@ async fn the_classic_editor_s_hooks_widen_nothing() {
     ];
     let given = (&*cases.concat(), &*answers.join("\n"));
     assert_eq!(compared(given, |_, _| true).await, 5);
+}
+
+/// Without a Trash the form deletes the post, and a featured file that is no
+/// image leaves its box, and the page around it, unanswered.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_classic_form_follows_the_site_s_files_and_trash() {
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    let load = async || {
+        hyscribe_testkit::writes::load_default_install(&config)
+            .await
+            .unwrap();
+    };
+    load().await;
+    raw_sql(&config, CONTENT).await;
+    raw_sql(&config, "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins'; INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_catalog', '1', 'auto'); UPDATE wp_posts SET post_mime_type = 'application/pdf' WHERE ID = 1010; INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1012, '_thumbnail_id', '1010'); UPDATE wp_posts SET post_type = 'ext_product' WHERE ID = 1012;").await;
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) =
+        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
+    let constants = hyscribe_config::Constants {
+        empty_trash_days: 0,
+        ..hyscribe_config::Constants::default()
+    };
+    let site = Arc::into_inner(site).unwrap().with_constants(constants);
+    let site = Arc::new(site);
+    let ask = async |target: &str, body: String| {
+        let request = axum::http::Request::builder()
+            .method(if body.is_empty() { "GET" } else { "POST" })
+            .uri(format!("/hs-admin/{target}"))
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, &cookies)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let live = crate::live(site.clone());
+        let response = tower::ServiceExt::oneshot(live, request).await.unwrap();
+        (response.status().as_u16(), page_of(response).await)
+    };
+    let (status, page) = ask("post?post=1011&action=edit", String::new()).await;
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains("post=1011&amp;action=delete&amp;_wpnonce="));
+    assert!(page.contains(">Delete permanently</a>"));
+    let (status, page) = ask("post?post=1012&action=edit", String::new()).await;
+    assert_eq!(status, 501, "{page}");
+    let nonce = session_nonce(&site, &cookies, "update-post_1011").await;
+    let body = format!(
+        "action=get-post-thumbnail-html&post_id=1011&thumbnail_id=1010&_ajax_nonce={nonce}"
+    );
+    let (status, page) = ask("admin-ajax.php", body).await;
+    assert_eq!(status, 501, "{page}");
+    load().await;
 }

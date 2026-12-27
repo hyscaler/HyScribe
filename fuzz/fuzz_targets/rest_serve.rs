@@ -13,6 +13,7 @@
 
 use std::sync::OnceLock;
 
+use hyscribe_model::hooks::Unrun;
 use hyscribe_model::{Comment, CommentQuery, CommentRow, Post, PostQuery, Term, TermQuery, User, UserQuery};
 use hyscribe_phpser::{Key, Value, parse_str};
 use hyscribe_render::theme::{Theme, twentytwentyfive};
@@ -46,11 +47,12 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
         let fixed = r#"{"a":{"type":"integer","required":true},"b":{"validate_callback":3,"sanitize_callback":4}}"#;
         vec![made(format!("/ext/v1/{route}"), args), made("/ext/v1/x".into(), fixed)]
     }
-    fn call(&self, _: &hyscribe_rest::PluginRoute, callback: u32, _: &[Value], _: u64) -> Option<Value> {
+    fn call(&self, _: &hyscribe_rest::PluginRoute, callback: u32, _: &[Value], _: u64) -> Result<Option<Value>, Unrun> {
         let answer = hyscribe_phpser::json_decode(self.content);
         match callback {
-            1 => Some(Value::Bool(self.content.len() % 3 != 0)),
-            _ => answer,
+            _ if self.content.len() % 7 == 6 => Err(Unrun),
+            1 => Ok(Some(Value::Bool(self.content.len() % 3 != 0))),
+            _ => Ok(answer),
         }
     }
     fn cors(&self, _: &str, core: &[&str]) -> Vec<String> {
@@ -59,6 +61,12 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
 }
 
 impl Site for Fuzzed<'_> {
+    fn packaged_themes(&self) -> Vec<hyscribe_rest::PackagedTheme> {
+        Vec::new()
+    }
+    fn nav_menus(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
     fn option(&self, _: &str) -> Option<Vec<u8>> {
         Some(b"UTF-8".to_vec())
     }

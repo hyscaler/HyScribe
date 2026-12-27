@@ -213,7 +213,7 @@ impl Setting {
     /// filters with the setting's own callback of `role` among them at the
     /// priority the constructor adds it at, after those of the same priority,
     /// which attached as they loaded. A callback that does not answer
-    /// gives `fault`.
+    /// gives `fault`, and so does a filter that does not run to its end.
     fn through(
         &self,
         request: &Request,
@@ -222,7 +222,8 @@ impl Setting {
         fault: &Value,
     ) -> Value {
         let mut pending = self.callback(role);
-        request.filtering(hook, value, args, &mut |at, value| {
+        let before = request.unrun(hook);
+        let answered = request.filtering(hook, value, args, &mut |at, value| {
             if at.is_some_and(|priority| priority <= PRIORITY) {
                 return value;
             }
@@ -234,7 +235,12 @@ impl Setting {
             request
                 .callback(&self.0.slug, number, hook, &given)
                 .unwrap_or_else(|| fault.clone())
-        })
+        });
+        if request.unrun(hook) == before {
+            answered
+        } else {
+            fault.clone()
+        }
     }
 
     /// The setting's id as a value, the second argument of its callbacks.

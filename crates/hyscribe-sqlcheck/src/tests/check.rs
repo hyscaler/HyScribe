@@ -528,6 +528,7 @@ fn kinds_clauses_and_nodes_outside_the_allowlist_are_refused() {
             "SELECT TIMESTAMPDIFF('DAY', a, b) FROM wp_log",
             "this TIMESTAMPDIFF unit",
         ),
+        ("SELECT UNIX_TIMESTAMP(1e65) FROM wp_log", "the number 1e65"),
         ("SELECT `COUNT`(a) FROM wp_log", "a quoted function name"),
         (
             "SELECT COUNT(*) OVER () FROM wp_log",

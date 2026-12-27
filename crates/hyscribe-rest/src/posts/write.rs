@@ -20,6 +20,7 @@ use hyscribe_render::rest::Rendering;
 use super::meta::MetaWrite;
 use super::prepare::embeds_own;
 use super::{Kind, get_post, is_sticky, prepare, render_request, set};
+use crate::hooks::pre_insert;
 use crate::request::{Arg, Invalid, Params};
 use crate::response::{Response, RestError, object, text};
 use crate::templates::Template;
@@ -436,6 +437,7 @@ fn plan_upload(context: &Context, params: &Params) -> Result<Plan, RestError> {
         ..Save::default()
     };
     answerable(context, &described, None, context.can("unfiltered_html"))?;
+    let upload = pre_insert(context, "attachment", upload, params)?;
     let write = Write::Upload(Box::new(upload));
     Ok(Plan::new(context, write, Value::Null))
 }
@@ -578,6 +580,7 @@ fn plan_edit(context: &Context, params: &Params) -> Result<Plan, RestError> {
         meta,
         root: crate::media::edit_root(context, id),
     };
+    let edit = pre_insert(context, "attachment", edit, params)?;
     Ok(Plan::new(context, Write::Edit(Box::new(edit)), Value::Null))
 }
 
@@ -929,8 +932,7 @@ pub(crate) fn planned_save(
     let of = (kind, existing.as_ref(), &save);
     let (writes, error) = super::meta::registered(context, params, of);
     (save.registered_meta, save.meta_error) = (writes, error);
-    let hook = format!("rest_pre_insert_{}", kind.name());
-    let save = crate::hooks::apply_filters(&hook, save, &[params]);
+    let save = pre_insert(context, kind.name(), save, params)?;
     let unfiltered_html = context.can("unfiltered_html");
     answerable(context, &save, existing.as_ref(), unfiltered_html)?;
     // What the answer of an attachment reads of its file is not ported in

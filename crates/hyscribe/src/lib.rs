@@ -780,9 +780,8 @@ fn granted(
     let (states, unread) = decisions::states(found);
     if let Some(why) = unread {
         text.push_str(&format!("{why}: every permission counts as refused.\n"));
-        if states.contains_key(hyscribe_ext::items::HOOKS) {
-            text.push_str("Approving hooks approves every hook and shortcode of this version, those refused or left undecided before among them.\n");
-        }
+        let hooks = states.contains_key(hyscribe_ext::items::HOOKS);
+        text.extend(hooks.then_some("Approving hooks approves every hook and shortcode of this version, those refused or left undecided before among them.\n"));
     }
     let bound = decisions::bound(found);
     for (item, state) in &states {

@@ -397,6 +397,29 @@ pub fn apply_filters(write: &mut Write<'_>, hook: &str, value: Value, args: Vec<
     })
 }
 
+/// [`apply_filters`] of a filter that decides, with [`hooks::Unrun`] where a
+/// callback on it did not run to its end.
+pub fn check_filters(
+    write: &mut Write<'_>,
+    hook: &str,
+    value: Value,
+    args: Vec<Value>,
+) -> (Value, Option<hooks::Unrun>) {
+    let hook = hook.to_string();
+    in_write(write, move || {
+        let args: Vec<&dyn Any> = args.iter().map(|arg| arg as &dyn Any).collect();
+        let (value, ran) = hooks::checked(&hook, || hooks::apply_filters(&hook, value, &args));
+        (value, ran.err())
+    })
+}
+
+/// Whether no callback is due on `hook`, a filter that decides and that the
+/// host does not fire.
+pub(crate) fn served(write: &mut Write<'_>, hook: &str) -> bool {
+    let hook = hook.to_string();
+    !fired(&hook) || in_write(write, move || hooks::unserved(&hook).is_ok())
+}
+
 /// [`apply_filters`] with core's own callback of the priority `core` names,
 /// which answers the value beside it, ahead of the extensions' there.
 pub(crate) fn apply_filters_around(

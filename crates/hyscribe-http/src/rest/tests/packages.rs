@@ -293,6 +293,20 @@ async fn twenty_twenty_one_answers_as_php() {
     replay("twentytwentyone", golden, state, left).await;
 }
 
+/// A page template without `Template Post Type` is for pages.
+#[test]
+fn a_page_template_is_for_pages_unless_it_says() {
+    let of = |types: &[&str]| {
+        crate::template_types(&hyscribe_ext::TemplateFile {
+            file: "wide.php".into(),
+            name: Some("Wide".into()),
+            post_types: types.iter().map(|name| (*name).into()).collect(),
+        })
+    };
+    assert_eq!(of(&[]), ["page"]);
+    assert_eq!(of(&["post", "ext_item"]), ["post", "ext_item"]);
+}
+
 /// The style variations are the JSON files of `styles` and its folders, by
 /// their path in the themes folder; a link is not followed, and no more
 /// than 200 files are read.
@@ -309,6 +323,9 @@ fn a_package_s_variation_files_are_bounded() {
     std::fs::write(styles.join("blocks/deep/b.json"), "{}").unwrap();
     std::os::unix::fs::symlink(&outside, styles.join("link.json")).unwrap();
     std::os::unix::fs::symlink(dir.path(), styles.join("up")).unwrap();
+    // A name that is no text is passed over.
+    let odd = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff.json");
+    std::fs::write(styles.join(odd), "{}").unwrap();
     let mut found = crate::variation_files(dir.path(), "kite");
     found.sort();
     let named = |path: &str, json: &str| (path.to_string(), json.as_bytes().to_vec());

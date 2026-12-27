@@ -21,7 +21,7 @@ use hyscribe_render::hash_nav_menu_args;
 use hyscribe_render::site::Request;
 use tokio::runtime::Handle;
 
-use super::{Chrome, MAX_JSON, mark, object, string_key, text, validities};
+use super::{Chrome, MAX_JSON, Overlay, mark, object, string_key, text, validities};
 use crate::customize::widgets;
 use crate::extensions::Running;
 use crate::reads::Reads;
@@ -267,8 +267,8 @@ pub(crate) fn answer(
     page: (&Request, &DocumentTitle),
     viewer: &Arc<Viewer>,
 ) -> Option<Response> {
-    let chrome = &site.overlay.get()?.chrome;
-    let refresh = chrome.refresh.as_ref()?;
+    let chrome = site.overlay.get().map(|overlay| &overlay.chrome);
+    let (chrome, refresh) = chrome.and_then(|chrome| Some((chrome, chrome.refresh.as_ref()?)))?;
     let answered = tokio::task::block_in_place(|| handle(site, (chrome, refresh), page, viewer));
     let mut response = match answered {
         Ok((status, body)) => {
@@ -453,8 +453,9 @@ fn menu(site: &Site, running: &Running, context: &Value) -> Option<Value> {
     let (_, hmac) = args.remove(at);
     args.sort_by_cached_key(|(name, _)| name.to_php_string());
     let reads = Reads::new(site, Handle::current());
-    let signed = hash_nav_menu_args(&reads, &args)?;
-    if !hash_equals(signed.as_bytes(), hmac.as_bytes()?) {
+    let signed = hash_nav_menu_args(&reads, &args);
+    let (signed, hmac) = signed.as_deref().zip(hmac.as_bytes())?;
+    if !hash_equals(signed.as_bytes(), hmac) {
         return None;
     }
     let tag = ThemeCall::Print("wp_nav_menu".into(), vec![Value::Array(args)]);
@@ -465,9 +466,9 @@ fn menu(site: &Site, running: &Running, context: &Value) -> Option<Value> {
 fn widget(site: &Site, running: &Running, (id, context): (&[u8], &Value)) -> Option<Value> {
     let sidebar = context.get_str("sidebar_id")?.as_bytes()?.to_vec();
     let sidebars = running.theme.registered().1;
-    sidebars.iter().find(|known| known.id == sidebar)?;
+    let page = site.overlay.get().and_then(Overlay::page);
+    let page = page.filter(|_| sidebars.iter().any(|known| known.id == sidebar))?;
     let number = context.get_str("sidebar_instance_number");
-    let page = site.overlay.get()?.page()?;
     page.refresh(Some((
         sidebar.clone(),
         id.to_vec(),

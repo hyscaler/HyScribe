@@ -1905,10 +1905,12 @@ async fn a_previewed_location_is_read_as_a_mod() {
         let handle = tokio::runtime::Handle::current();
         let reads = crate::login::LoginReads::new(site, handle, crate::now());
         let admin = Admin::new(&reads, site, hyscribe_model::User::default());
-        let mods = super::menus::previewing(&admin, (&HashMap::new(), &changes), |admin| {
+        let options = HashMap::from([("blogname".to_string(), Value::Int(9))]);
+        let mods = super::menus::previewing(&admin, (&options, &changes), |admin| {
             failed
                 .into_iter()
                 .for_each(|err| admin.reads.reads.fail(err));
+            assert_eq!(PostsSite::option(admin, "blogname"), Some(b"9".to_vec()));
             PostsSite::option(admin, MODS)
         });
         let mods = hyscribe_phpser::unserialize(&mods.unwrap()).unwrap();

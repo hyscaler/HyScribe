@@ -10,6 +10,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A callback that fails leaves the site's own setting in force, as every filter does
 - Recorded from PHP: 42 answers of `reference/discussion/golden.sh`
 
+## 2026-12-27: Requests for robots.txt, the favicon and trackbacks
+
+- A plugin reads `is_robots()`, `is_favicon()` and `is_trackback()` (`context::is_robots` and the others), true where WordPress answers true. HyScribe Maintenance Mode asks them on every page and logged an error each time
+- Fixed: on such a request `is_home()` and `is_front_page()` answered true and a missing post made `is_404()` true, and `template_redirect` callbacks after `redirect_canonical()` were told nothing of the request
+- `wp-trackback.php` fires `wp`, as in WordPress
+- Recorded from PHP: 31 requests of `reference/query-kinds/golden.sh`
+
 ## 2026-12-27: Repeated attributes in markup
 
 - Fixed: markup that repeats an attribute hundreds of times in one tag, where the attribute is removed more than once, could make the page grow to gigabytes. The text copied there, as WordPress copies it, now stops at 1 MiB a document

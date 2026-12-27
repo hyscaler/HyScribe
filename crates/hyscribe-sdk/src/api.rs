@@ -1884,6 +1884,7 @@ pub mod context {
         is_attachment, is_date, is_day, is_month, is_year, is_time, is_embed, is_preview,
         is_privacy_policy, is_tax, is_page_template, is_admin, is_blog_admin, is_network_admin,
         is_multisite, wp_doing_ajax, wp_doing_cron, is_user_logged_in, is_admin_bar_showing,
+        is_robots, is_favicon, is_trackback,
     }
 
     /// `current_theme_supports( $feature, ...$args )`.

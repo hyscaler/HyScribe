@@ -17,7 +17,7 @@ use crate::admin::tests::{SAVES, nonce_of};
 
 /// The scratch database over the golden's content, the extension active in
 /// `state` and `options` (`name=value`, or `-`) stored.
-async fn stored(state: &str, options: &str) -> hyscribe_config::Database {
+pub(super) async fn stored(state: &str, options: &str) -> hyscribe_config::Database {
     let db = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..super::fixture_config()
@@ -42,7 +42,7 @@ async fn stored(state: &str, options: &str) -> hyscribe_config::Database {
 }
 
 /// The site over `db` with the test extension installed in `dir`.
-async fn extended(db: &hyscribe_config::Database, dir: &std::path::Path) -> Site {
+pub(super) async fn extended(db: &hyscribe_config::Database, dir: &std::path::Path) -> Site {
     let plugins = dir.join("plugins");
     if !plugins.exists() {
         crate::extensions::tests::install(&plugins);
@@ -55,15 +55,27 @@ async fn extended(db: &hyscribe_config::Database, dir: &std::path::Path) -> Site
 }
 
 /// The status and body of `asked` over `site`.
-async fn answered(site: &Arc<Site>, asked: Request<Body>) -> (StatusCode, String) {
+pub(super) async fn answered(site: &Arc<Site>, asked: Request<Body>) -> (StatusCode, String) {
     let reply = crate::live(Arc::clone(site)).oneshot(asked).await.unwrap();
     let status = reply.status();
     let body = axum::body::to_bytes(reply.into_body(), usize::MAX).await;
     (status, String::from_utf8(body.unwrap().to_vec()).unwrap())
 }
 
-async fn page(site: &Arc<Site>, path: &str, cookie: &str) -> (StatusCode, String) {
-    let asked = Request::get(path).header(header::COOKIE, cookie);
+pub(super) async fn page(site: &Arc<Site>, path: &str, cookie: &str) -> (StatusCode, String) {
+    page_accepting(site, path, cookie, "*/*").await
+}
+
+/// [`page`] asked for with `accept` as its `Accept`.
+pub(super) async fn page_accepting(
+    site: &Arc<Site>,
+    path: &str,
+    cookie: &str,
+    accept: &str,
+) -> (StatusCode, String) {
+    let asked = Request::get(path)
+        .header(header::COOKIE, cookie)
+        .header(header::ACCEPT, accept);
     answered(site, asked.body(Body::empty()).unwrap()).await
 }
 

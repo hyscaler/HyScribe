@@ -14,10 +14,11 @@ use hyscribe_kses::esc_url_raw;
 use hyscribe_phpser::{Value, is_empty_string, parse_str};
 use hyscribe_render::formatting::sanitize_text_field;
 
+use crate::login::nocache;
 use crate::query::date_query;
 use crate::{
-    Asked, Outcome, Site, bad_p, begun, database_error, html, request_uri, route, viewable,
-    with_query,
+    Asked, Outcome, Site, bad_p, begun, database_error, html, redirected, request_uri, route,
+    viewable, with_query,
 };
 
 /// Whether the path is `wp-trackback.php`'s, path info included.
@@ -31,8 +32,8 @@ pub(crate) fn is_file(path: &str) -> bool {
 /// status of the query's 404. Every redirect the query would get comes
 /// from a 404, which the query's own (a negative or array `p`, or an
 /// invalid date) sends with a 200. The hooks of `WP::send_headers()` fire
-/// as on a page ([`begun`]), and whether the answer carries its
-/// `nocache_headers()`.
+/// as on a page ([`begun`]) and then `wp`, and whether the answer carries
+/// its `nocache_headers()`.
 pub(crate) async fn outcome(
     site: &Arc<Site>,
     asked: &Asked<'_>,
@@ -45,6 +46,13 @@ pub(crate) async fn outcome(
     let (found, closed) = match begun(site, found, asked, headers) {
         ControlFlow::Break(ended) => return Ok(ended),
         ControlFlow::Continue(begun) => begun,
+    };
+    // `wp`, where a callback may end the request.
+    let sent = if closed { nocache() } else { Vec::new() };
+    let every = ("wp", (i32::MIN, i32::MAX));
+    let found = match redirected(site, found, every, (sent, asked, headers)) {
+        ControlFlow::Break(answered) => return Ok((answered, closed)),
+        ControlFlow::Continue(found) => found,
     };
     let (singular, status) = match found {
         Outcome::Page(page) | Outcome::Feed(page, _) => (singular(&page.request), page.status),

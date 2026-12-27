@@ -1943,6 +1943,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "user_can_richedit",
             "widget_custom_html_content",
             "widget_tag_cloud_args",
+            "wp_ajax_ext_locale",
+            "wp_ajax_nopriv_ext_locale",
             "wp_authenticate_user",
             "wp_default_editor",
             "wp_editor_settings",

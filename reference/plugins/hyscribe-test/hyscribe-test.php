@@ -119,6 +119,13 @@
  * - while `ext_hooks` is `open-closed`, `open-kept`, `open-opened`,
  *   `open-early`, `open-one` or `open-many`, `comments_open`, `pings_open` and
  *   `get_comments_number` close or open posts (reference/discussion)
+ * - while `ext_hooks` is `kinds`, the hooks of a front end request append
+ *   the conditional tags that are true to `ext_ran` (reference/query-kinds)
+ * - while `ext_hooks` is `locale`, its top page, `wp_head` and the Ajax action
+ *   `ext_locale` print `determine_locale()`, and while it is `page-fails` its
+ *   Tools page and its settings page fail (reference/admin-callbacks)
+ * - while `ext_hooks` is `rest-content`, `the_content` appends what it reads
+ *   of its page (reference/rest-content)
  * - while `ext_hooks` is `cron`, activation schedules and clears `ext_event`
  *   events and keeps what clearing and `wp_next_scheduled()` answered in
  *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`;
@@ -2167,16 +2174,42 @@ $hyscribe_test_context = function () {
 	return $classes;
 };
 
+// What a callback that renders content reads of its page, a part each, while
+// `ext_hooks` is `rest-content` (reference/rest-content).
+function hyscribe_test_rest_content() {
+	$parts = array();
+	foreach ( array( 'is_home', 'is_front_page', 'is_singular', 'is_single', 'is_page', 'is_archive', 'is_search', 'is_404', 'is_paged', 'is_feed', 'is_robots', 'in_the_loop' ) as $tag ) {
+		if ( $tag() ) {
+			$parts[] = $tag;
+		}
+	}
+	$parts[] = 'id=' . ( get_the_ID() ? get_the_ID() : 'none' );
+	$parts[] = 'queried=' . get_queried_object_id() . ( null === get_queried_object() ? '' : ' object' );
+	$parts[] = 'posts=' . ( have_posts() ? 'yes' : 'no' );
+	rewind_posts();
+	wp_reset_postdata();
+	$parts[] = 'after=' . ( get_the_ID() ? get_the_ID() : 'none' );
+	$parts[] = 'locale=' . determine_locale();
+	$parts[] = 'uri=' . $_SERVER['REQUEST_URI'];
+	wp_enqueue_script_module( 'ext/live' );
+	wp_interactivity_config( 'hyscribe-test/cart', array( 'open' => true ) );
+	$parts[] = 'state=' . wp_json_encode( wp_interactivity_state( 'hyscribe-test/cart', array( 'count' => 2 ) ), JSON_UNESCAPED_SLASHES );
+	return '<!-- ext ' . bin2hex( implode( ' ', $parts ) ) . ' -->';
+}
+
 // Its own `the_content` callbacks by priority, which its rendering of a
 // post's content leaves out, as the host leaves out the caller's own.
 $GLOBALS['hyscribe_test_own_content'] = array(
 	10 => function ( $content ) {
+		if ( 'rest-content' === get_option( 'ext_hooks' ) ) {
+			return $content . hyscribe_test_rest_content();
+		}
 		$feed = 'context' === get_option( 'ext_hooks' ) && is_feed();
 		return $content . '<!-- ext -->' . ( $feed ? '<!-- ext-feed -->' : '' );
 	},
 	9  => function ( $content ) {
 		$on = get_option( 'ext_hooks' );
-		if ( ! is_string( $on ) || in_array( $on, array( 'trap', 'context' ), true ) ) {
+		if ( ! is_string( $on ) || in_array( $on, array( 'trap', 'context', 'rest-content' ), true ) ) {
 			return $content;
 		}
 		remove_filter( 'the_content', 'wptexturize' );
@@ -3363,6 +3396,9 @@ add_action(
 				if ( 'forms' === get_option( 'ext_hooks' ) ) {
 					hyscribe_test_forms_page();
 				}
+				if ( 'locale' === get_option( 'ext_hooks' ) ) {
+					hyscribe_test_locale();
+				}
 				echo '</div>';
 			}
 		);
@@ -3373,6 +3409,9 @@ add_action(
 			'manage_options',
 			'hyscribe-test-sub',
 			function () {
+				if ( 'page-fails' === get_option( 'ext_hooks' ) ) {
+					throw new Error( 'The page failed.' );
+				}
 				echo '<div class="wrap"><h1>HyScribe Test Tools</h1><p id="ext-sub">ext-sub</p></div>';
 			}
 		);
@@ -3382,6 +3421,9 @@ add_action(
 			'manage_options',
 			'hyscribe-test',
 			function () {
+				if ( 'page-fails' === get_option( 'ext_hooks' ) ) {
+					throw new Error( 'The page failed.' );
+				}
 				echo '<div class="wrap"><h1>HyScribe Test Settings</h1><form action="options.php" method="post">';
 				settings_fields( 'hyscribe_test' );
 				do_settings_sections( 'hyscribe-test' );
@@ -6082,6 +6124,29 @@ add_filter(
 	3
 );
 
+// What kind of request the main query is, appended to `ext_ran` by each hook.
+foreach ( array(
+	array( 'send_headers', 5, 'headers' ),
+	array( 'wp', 5, 'wp' ),
+	array( 'template_redirect', 2, 'early' ),
+	array( 'template_redirect', 30, 'late' ),
+	array( 'wp_head', 5, 'head' ),
+) as $hyscribe_test_hook ) {
+	add_action(
+		$hyscribe_test_hook[0],
+		function () use ( $hyscribe_test_hook ) {
+			if ( 'kinds' !== get_option( 'ext_hooks' ) ) {
+				return;
+			}
+			$tags = array( 'is_robots', 'is_favicon', 'is_trackback', 'is_home', 'is_front_page', 'is_404', 'is_feed', 'is_singular', 'is_category' );
+			$true = implode( ',', array_filter( $tags, fn( $tag ) => $tag() ) );
+			update_option( 'ext_ran', get_option( 'ext_ran' ) . "$hyscribe_test_hook[2]:$true;" );
+		},
+		$hyscribe_test_hook[1],
+		0
+	);
+}
+
 // Whether posts take comments and pings, while `ext_hooks` is an `open-`
 // state: `closed` and `kept` close all but page 2, `closed` with no count, `opened`
 // opens every post with what PHP takes for true, `early` does before core
@@ -6369,6 +6434,15 @@ add_action(
 $hyscribe_test_hooks_ajax = function () {
 	wp_send_json_success( hyscribe_test_hooks_seen() );
 };
+// The locale, while `ext_hooks` is `locale`.
+function hyscribe_test_locale() {
+	if ( 'locale' === get_option( 'ext_hooks' ) ) {
+		echo '<i class="ext-locale">' . esc_html( determine_locale() ) . '</i>';
+	}
+}
+add_action( 'wp_head', 'hyscribe_test_locale', 5 );
+add_action( 'wp_ajax_ext_locale', 'hyscribe_test_locale' );
+add_action( 'wp_ajax_nopriv_ext_locale', 'hyscribe_test_locale' );
 add_action( 'wp_ajax_ext_hooks', $hyscribe_test_hooks_ajax );
 add_action( 'wp_ajax_nopriv_ext_hooks', $hyscribe_test_hooks_ajax );
 add_action(

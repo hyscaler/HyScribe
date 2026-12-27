@@ -441,6 +441,7 @@ async fn database_errors_show_no_details() {
         uri: (&uri, &uri),
         query: &HashMap::new(),
         viewer: None,
+        seen: None,
     };
     let headers = HeaderMap::new();
     assert!(trackback::outcome(&site, &asked, &headers).await.is_err());
@@ -6094,6 +6095,7 @@ mod pagination_links;
 pub(crate) mod postpass;
 mod private_comments;
 pub(crate) mod private_views;
+mod query_kinds;
 pub(crate) mod toolbar;
 mod user_actions;
 pub(crate) mod users_sitemap;

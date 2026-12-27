@@ -1897,6 +1897,7 @@ async fn page(
             uri: (&uri, &original),
             query: &query,
             viewer: viewer.as_ref(),
+            seen: None,
         };
         let routed = trackback::outcome(&site, &asked, &headers).await;
         routed.map(|(outcome, closed)| (outcome, Vec::new(), closed))
@@ -2160,6 +2161,7 @@ async fn outcome(
         uri: (uri, original),
         query,
         viewer,
+        seen: None,
     };
     let (outcome, closed) = match begun(site, outcome, &asked, headers) {
         ControlFlow::Break((ended, closed)) => return Ok((ended, Vec::new(), closed)),
@@ -2194,8 +2196,12 @@ async fn outcome(
         },
     );
     let get = parse_str(uri.query().unwrap_or_default().as_bytes());
+    let mut asked = asked;
     let outcome = match quiet(query, uri.query()) {
-        Some(kind) => uncanonical(kind, uri, query, outcome),
+        Some(kind) => {
+            asked.seen = shown_page(&outcome).map(|(feed, page)| (feed, page.request.clone()));
+            uncanonical(kind, uri, query, outcome)
+        }
         None => match preview(query, &get, outcome, preview_nonce::asked(uri.query())) {
             ControlFlow::Break(outcome) => outcome,
             ControlFlow::Continue(outcome) if site.permalinks().pretty() => {
@@ -2287,6 +2293,49 @@ struct Asked<'a> {
     uri: (&'a Uri, &'a Uri),
     query: &'a HashMap<String, String>,
     viewer: Option<&'a Arc<viewer::Viewer>>,
+    /// Whether the main query is a feed's and its request, where the
+    /// favicon or a trackback answers in place of its page.
+    seen: Option<(bool, Request)>,
+}
+
+impl Asked<'_> {
+    /// `request` with `is_robots()`, `is_favicon()` and `is_trackback()` as
+    /// `WP_Query::parse_query()` sets them. Any of them leaves the front page
+    /// and the home out, and `handle_404()` never sends the first two a 404,
+    /// which clears the last.
+    fn kinds(&self, request: Request) -> Request {
+        let uri = self.uri.0;
+        let kind = quiet(self.query, uri.query());
+        let cleared = bad_p(self.query, uri.query())
+            || query::date_query(self.query).invalid
+            || asks_404(self.query);
+        let robots = !cleared && asks_robots(self.query);
+        let favicon = matches!(kind, Some(Quiet::Favicon));
+        let served = robots || favicon;
+        let get = parse_str(uri.query().unwrap_or_default().as_bytes());
+        let trackback = php_set(&get, "tb") || trackback::is_file(self.uri.1.path());
+        let trackback = trackback && !cleared && (served || !request.not_found);
+        let front = !served && !trackback;
+        Request {
+            robots,
+            favicon,
+            trackback,
+            home: request.home && front,
+            front_page: request.front_page && (front || request.singular),
+            singular: request.singular || (served && parsed_singular(&get)),
+            not_found: request.not_found && !served,
+            ..request
+        }
+    }
+}
+
+/// The page the main query of `outcome` found, and whether it is a feed's.
+fn shown_page(outcome: &Outcome) -> Option<(bool, &Page)> {
+    match outcome {
+        Outcome::Page(page) => Some((false, page)),
+        Outcome::Feed(page, _) => Some((true, page)),
+        _ => None,
+    }
 }
 
 /// Runs `run` with the extensions' `context` calls answered over the main
@@ -2297,19 +2346,16 @@ fn over<T>(
     asked: &Asked<'_>,
     run: impl FnOnce() -> T,
 ) -> T {
-    let found = match outcome {
-        Outcome::Page(page) => Some((false, page)),
-        Outcome::Feed(page, _) => Some((true, page)),
-        _ => None,
-    };
+    let found = shown_page(outcome).map(|(feed, page)| (feed, &page.request));
+    let seen = asked.seen.as_ref().map(|(feed, request)| (*feed, request));
     let _ended = running.theme.ended();
-    if let Some((feed, page)) = found {
+    if let Some((feed, request)) = found.or(seen) {
         let (routed, original) = asked.uri;
-        let request = Request {
+        let request = asked.kinds(Request {
             feed,
-            embed: embeds(asked.query, routed, page.request.singular),
-            ..as_requested(&page.request, original, routed)
-        };
+            embed: embeds(asked.query, routed, request.singular),
+            ..as_requested(request, original, routed)
+        });
         let viewer = asked.viewer.cloned();
         running.theme.begin_request((site, &request), viewer);
     }
@@ -2435,19 +2481,24 @@ fn link_headers(site: &Site, request: Option<&Request>) -> Vec<String> {
 /// `attachment` var is not routed, so it is left out.
 fn embeds(query: &HashMap<String, String>, uri: &Uri, singular: bool) -> bool {
     let get = parse_str(uri.query().unwrap_or_default().as_bytes());
+    php_set(&get, "embed")
+        && (singular || parsed_singular(&get) || bad_p(query, uri.query()) || asks_404(query))
+}
+
+/// Whether `WP_Query::parse_query()` makes the query vars `get` singular.
+fn parsed_singular(get: &Value) -> bool {
     let text = |name| match get.get_str(name) {
         Some(Value::String(text)) => text.clone(),
         _ => Vec::new(),
     };
     let int = |name| Value::String(text(name)).to_int();
-    let parsed = int("p") > 0
+    int("p") > 0
         || ["page_id", "attachment_id", "subpost_id"]
             .iter()
             .any(|name| int(name) != 0)
         || ["name", "pagename"]
             .iter()
-            .any(|name| !php_trim(&text(name)).is_empty());
-    php_set(&get, "embed") && (singular || parsed || bad_p(query, uri.query()) || asks_404(query))
+            .any(|name| !php_trim(&text(name)).is_empty())
 }
 
 /// Whether `$value` is set as `'' != $value` takes it, which an array is.
@@ -2607,13 +2658,16 @@ fn cleaned(
     }
 }
 
+/// `! empty( $query_vars['robots'] )`.
+fn asks_robots(query: &HashMap<String, String>) -> bool {
+    let robots = query.get("robots");
+    robots.is_some_and(|robots| !is_empty_string(robots.as_bytes()))
+}
+
 /// `outcome`, or for `robots`, robots.txt: the template loader serves it
 /// in place of any page or feed that does not redirect, after sitemaps.
 fn robots(site: &Site, query: &HashMap<String, String>, outcome: Outcome) -> Outcome {
-    let asked = query
-        .get("robots")
-        .is_some_and(|v| !is_empty_string(v.as_bytes()))
-        && !asks_404(query);
+    let asked = asks_robots(query) && !asks_404(query);
     match outcome {
         Outcome::Page(_) | Outcome::Feed(..) | Outcome::Favicon | Outcome::Trackback(..)
             if asked && !sitemaps::redirects(&outcome) =>

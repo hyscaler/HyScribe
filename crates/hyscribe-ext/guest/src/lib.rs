@@ -3571,7 +3571,9 @@ fn each(args: Vec<Value>) -> Answer {
         pieces.push(html("</section>".into()));
     }
     let text = member(&attributes, "text");
-    let text = text.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
+    let text = text
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'));
     let text = text.unwrap_or_default().replace("\\\"", "\"");
     pieces.push(blocks::Piece::Blocks(text.replace("\\/", "/")));
     blocks::compose(&pieces).map_err(why)?;
@@ -3630,7 +3632,10 @@ fn style_tools() -> Result<String, SdkError> {
     let lines = [
         blocks::get_block_wrapper_attributes("[]")?,
         context::safecss_filter_attr("color:red;position:fixed;width:expression(1);margin:2px")?,
-        size(r#"{"size":"2rem","fluid":{"min":"1rem","max":"3rem"}}"#, None)?,
+        size(
+            r#"{"size":"2rem","fluid":{"min":"1rem","max":"3rem"}}"#,
+            None,
+        )?,
         size(r#"{"size":"20px"}"#, None)?,
         size(r#"{"name":"none"}"#, None)?,
         size(r#"{"size":"20px"}"#, fluid)?,
@@ -3646,7 +3651,9 @@ fn style_tools() -> Result<String, SdkError> {
 fn composed_card(args: &[Value]) -> Answer {
     let block = json_of(args.get(2));
     let context = member(&block, "context");
-    let label = member(&json_of(args.first()), "label").trim_matches('"').replace("\\/", "/");
+    let label = member(&json_of(args.first()), "label")
+        .trim_matches('"')
+        .replace("\\/", "/");
     let given = |name| match member(context, name) {
         "" => "null".to_string(),
         found => found.trim_matches('"').to_string(),
@@ -3674,7 +3681,10 @@ fn block_data(args: Vec<Value>) -> Answer {
     let block = json_of(args.first());
     let attrs = member(&block, "attrs");
     if member(attrs, "label") == "\"outside\"" {
-        return text(format!("{:?}", blocks::compose(&[])));
+        return text(format!(
+            "{:?}",
+            blocks::compose(&[blocks::Piece::Html(Vec::new())])
+        ));
     }
     if member(attrs, "label") == "\"data\"" {
         let parent = match args.get(2) {
@@ -5782,13 +5792,22 @@ const QUERIES: [(&str, &str); 21] = [
         r#"{"cat":"1,x","post_status":"any","orderby":"ID","order":"ASC"}"#,
     ),
     ("tag", r#"{"tag_id":"7"}"#),
-    ("held", r#"{"post_type":"ext_item","post_status":"ext_hold"}"#),
-    ("closed", r#"{"post_type":"ext_item","post_status":["ext_closed"]}"#),
+    (
+        "held",
+        r#"{"post_type":"ext_item","post_status":"ext_hold"}"#,
+    ),
+    (
+        "closed",
+        r#"{"post_type":"ext_item","post_status":["ext_closed"]}"#,
+    ),
     (
         "held-or-published",
         r#"{"post_type":"ext_item","post_status":"ext_hold,publish","orderby":"ID","order":"ASC"}"#,
     ),
-    ("any-item", r#"{"post_type":"ext_item","post_status":"any"}"#),
+    (
+        "any-item",
+        r#"{"post_type":"ext_item","post_status":"any"}"#,
+    ),
     (
         "any-or-held",
         r#"{"post_type":"ext_item","post_status":["any","ext_hold"],"orderby":"ID","order":"ASC"}"#,
@@ -7977,15 +7996,19 @@ fn with_entries(args: Option<&Value>, more: &str) -> Answer {
 
 fn type_args(args: Vec<Value>) -> Answer {
     match args.get(1) {
-        Some(Value::Text(name)) if name == "ext_closed" => {
-            with_entries(args.first(), r#""show_in_rest":true,"rest_base":"ext-shut""#)
-        }
+        Some(Value::Text(name)) if name == "ext_closed" => with_entries(
+            args.first(),
+            r#""show_in_rest":true,"rest_base":"ext-shut""#,
+        ),
         _ => Ok(args.into_iter().next().unwrap_or(Value::Null)),
     }
 }
 
 fn closed_args(args: Vec<Value>) -> Answer {
-    with_entries(args.first(), r#""description":"Shut.","taxonomies":["category"]"#)
+    with_entries(
+        args.first(),
+        r#""description":"Shut.","taxonomies":["category"]"#,
+    )
 }
 
 fn taxonomy_args(args: Vec<Value>) -> Answer {
@@ -8013,7 +8036,13 @@ fn items_of(args: Vec<Value>, routes: &[(&str, &str)]) -> Answer {
 }
 
 fn type_items(args: Vec<Value>) -> Answer {
-    items_of(args, &[("ext_closed", "/ext/v1/shut"), ("attachment", "/ext/v1/files")])
+    items_of(
+        args,
+        &[
+            ("ext_closed", "/ext/v1/shut"),
+            ("attachment", "/ext/v1/files"),
+        ],
+    )
 }
 
 fn taxonomy_items(args: Vec<Value>) -> Answer {

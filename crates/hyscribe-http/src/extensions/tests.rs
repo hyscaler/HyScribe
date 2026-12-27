@@ -3803,6 +3803,7 @@ async fn an_action_s_addresses_are_its_site_s() {
             read("home_url", &[text("/b")]),
             read("admin_url", &[text("edit.php?x")]),
             read("wp_login_url", &[]),
+            read("wp_registration_url", &[]),
             read("rest_url", &[text("ext/v1/a")]),
         ]
     });
@@ -3812,6 +3813,7 @@ async fn an_action_s_addresses_are_its_site_s() {
             "https://a.test/b",
             "https://a.test/wp/hs-admin/edit?x",
             "https://a.test/wp/hs-login",
+            "https://a.test/wp/hs-login?action=register",
             "https://a.test/wp-json/ext/v1/a",
         ]
     );

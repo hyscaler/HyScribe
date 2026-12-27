@@ -38,6 +38,17 @@ impl Site for Empty {
     ) -> Result<bool, hyscribe_ext::Unkept> {
         Err(hyscribe_ext::Unkept::Failed("read only".into()))
     }
+    fn mark_comment(
+        &self,
+        _: u64,
+        _: hyscribe_ext::Mark,
+        _: (
+            &std::collections::BTreeSet<String>,
+            &std::collections::BTreeSet<String>,
+        ),
+    ) -> Result<bool, hyscribe_ext::Unkept> {
+        Err(hyscribe_ext::Unkept::Failed("read only".into()))
+    }
     fn put_public(
         &self,
         _: (&str, &str),
@@ -301,6 +312,25 @@ impl Site for Empty {
         _: Option<&str>,
         _: &Arc<Grants>,
     ) -> Result<Result<u64, String>, NotDone> {
+        Err(NotDone::Failed("read only".into()))
+    }
+    fn vouched(&self) -> bool {
+        false
+    }
+    fn update_customer(
+        &self,
+        _: u64,
+        _: &[(String, String)],
+        _: &std::collections::BTreeSet<String>,
+    ) -> Result<Result<u64, String>, NotDone> {
+        Err(NotDone::Failed("read only".into()))
+    }
+    fn delete_customer(
+        &self,
+        _: u64,
+        _: Option<u64>,
+        _: &std::collections::BTreeSet<String>,
+    ) -> Result<bool, NotDone> {
         Err(NotDone::Failed("read only".into()))
     }
     fn sign_on(&self, _: &str, _: &str, _: bool) -> Result<SignedOn, NotDone> {

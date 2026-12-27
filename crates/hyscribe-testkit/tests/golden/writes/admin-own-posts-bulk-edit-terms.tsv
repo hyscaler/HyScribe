@@ -1,0 +1,129 @@
+# The rows PHP WordPress writes for the action admin-own-posts-bulk-edit-terms (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-27 01:02:42 to 2026-12-27 01:02:42 UTC.
+# %wp_posts:1% is 970.
+# %wp_posts:2% is 971.
+# %wp_posts:3% is 972.
+# %wp_posts:4% is 973.
+# %wp_postmeta:1% is 3.
+# %wp_postmeta:2% is 4.
+# %wp_terms:1% is 2.
+# %wp_terms:2% is 3.
+# %wp_terms:3% is 4.
+# %wp_terms:4% is 5.
+# %wp_terms:5% is 6.
+# %wp_terms:6% is 7.
+# %wp_term_taxonomy:1% is 2.
+# %wp_term_taxonomy:2% is 3.
+# %wp_term_taxonomy:3% is 4.
+# %wp_term_taxonomy:4% is 5.
+# %wp_term_taxonomy:5% is 6.
+# %wp_term_taxonomy:6% is 7.
+# %wp_options:1% is 131.
+# %wp_options:2% is 133.
+# %wp_options:3% is 134.
+wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
+wp_postmeta	%wp_postmeta:1%	+	meta_key	_edit_last
+wp_postmeta	%wp_postmeta:1%	+	meta_value	1
+wp_postmeta	%wp_postmeta:1%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:2%	+	meta_id	%wp_postmeta:2%
+wp_postmeta	%wp_postmeta:2%	+	meta_key	_edit_last
+wp_postmeta	%wp_postmeta:2%	+	meta_value	1
+wp_postmeta	%wp_postmeta:2%	+	post_id	%wp_posts:2%
+wp_posts	%wp_posts:1%	~	guid	http://127.0.0.1:8081/?post_type=ext_ticket&p=%wp_posts:1%	http://127.0.0.1:8081/?post_type=ext_ticket&#38;p=%wp_posts:1%
+wp_posts	%wp_posts:1%	~	post_modified_gmt	0000-00-00 00:00:00	%now%
+wp_posts	%wp_posts:3%	+	ID	%wp_posts:3%
+wp_posts	%wp_posts:3%	+	comment_count	0
+wp_posts	%wp_posts:3%	+	comment_status	closed
+wp_posts	%wp_posts:3%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:3%
+wp_posts	%wp_posts:3%	+	menu_order	0
+wp_posts	%wp_posts:3%	+	ping_status	closed
+wp_posts	%wp_posts:3%	+	pinged	
+wp_posts	%wp_posts:3%	+	post_author	1
+wp_posts	%wp_posts:3%	+	post_content	Its content.
+wp_posts	%wp_posts:3%	+	post_content_filtered	
+wp_posts	%wp_posts:3%	+	post_date	%now%
+wp_posts	%wp_posts:3%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:3%	+	post_excerpt	
+wp_posts	%wp_posts:3%	+	post_mime_type	
+wp_posts	%wp_posts:3%	+	post_modified	%now%
+wp_posts	%wp_posts:3%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:3%	+	post_name	%wp_posts:1%-revision-v1
+wp_posts	%wp_posts:3%	+	post_parent	%wp_posts:1%
+wp_posts	%wp_posts:3%	+	post_password	
+wp_posts	%wp_posts:3%	+	post_status	inherit
+wp_posts	%wp_posts:3%	+	post_title	A ext_ticket
+wp_posts	%wp_posts:3%	+	post_type	revision
+wp_posts	%wp_posts:3%	+	to_ping	
+wp_posts	%wp_posts:4%	+	ID	%wp_posts:4%
+wp_posts	%wp_posts:4%	+	comment_count	0
+wp_posts	%wp_posts:4%	+	comment_status	closed
+wp_posts	%wp_posts:4%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:4%
+wp_posts	%wp_posts:4%	+	menu_order	0
+wp_posts	%wp_posts:4%	+	ping_status	closed
+wp_posts	%wp_posts:4%	+	pinged	
+wp_posts	%wp_posts:4%	+	post_author	1
+wp_posts	%wp_posts:4%	+	post_content	Its content.
+wp_posts	%wp_posts:4%	+	post_content_filtered	
+wp_posts	%wp_posts:4%	+	post_date	%now%
+wp_posts	%wp_posts:4%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:4%	+	post_excerpt	
+wp_posts	%wp_posts:4%	+	post_mime_type	
+wp_posts	%wp_posts:4%	+	post_modified	%now%
+wp_posts	%wp_posts:4%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:4%	+	post_name	%wp_posts:2%-revision-v1
+wp_posts	%wp_posts:4%	+	post_parent	%wp_posts:2%
+wp_posts	%wp_posts:4%	+	post_password	
+wp_posts	%wp_posts:4%	+	post_status	inherit
+wp_posts	%wp_posts:4%	+	post_title	A ext_ticket
+wp_posts	%wp_posts:4%	+	post_type	revision
+wp_posts	%wp_posts:4%	+	to_ping	
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:2%	+	object_id	%wp_posts:1%
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:2%	+	term_order	0
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:2%	+	term_taxonomy_id	%wp_term_taxonomy:2%
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:5%	+	object_id	%wp_posts:1%
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:5%	+	term_order	0
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:5%	+	term_taxonomy_id	%wp_term_taxonomy:5%
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:6%	+	object_id	%wp_posts:1%
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:6%	+	term_order	0
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:6%	+	term_taxonomy_id	%wp_term_taxonomy:6%
+wp_term_relationships	%wp_posts:1%,1	+	object_id	%wp_posts:1%
+wp_term_relationships	%wp_posts:1%,1	+	term_order	0
+wp_term_relationships	%wp_posts:1%,1	+	term_taxonomy_id	1
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:1%	+	object_id	%wp_posts:2%
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:1%	+	term_order	0
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:1%	+	term_taxonomy_id	%wp_term_taxonomy:1%
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:2%	+	object_id	%wp_posts:2%
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:2%	+	term_order	0
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:2%	+	term_taxonomy_id	%wp_term_taxonomy:2%
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:5%	+	object_id	%wp_posts:2%
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:5%	+	term_order	0
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:5%	+	term_taxonomy_id	%wp_term_taxonomy:5%
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:6%	+	object_id	%wp_posts:2%
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:6%	+	term_order	0
+wp_term_relationships	%wp_posts:2%,%wp_term_taxonomy:6%	+	term_taxonomy_id	%wp_term_taxonomy:6%
+wp_term_relationships	%wp_posts:2%,1	+	object_id	%wp_posts:2%
+wp_term_relationships	%wp_posts:2%,1	+	term_order	0
+wp_term_relationships	%wp_posts:2%,1	+	term_taxonomy_id	1
+wp_term_taxonomy	%wp_term_taxonomy:1%	~	count	0	1
+wp_term_taxonomy	%wp_term_taxonomy:2%	~	count	0	1
+wp_term_taxonomy	%wp_term_taxonomy:5%	+	count	1
+wp_term_taxonomy	%wp_term_taxonomy:5%	+	description	
+wp_term_taxonomy	%wp_term_taxonomy:5%	+	parent	0
+wp_term_taxonomy	%wp_term_taxonomy:5%	+	taxonomy	ext_ticket_kind
+wp_term_taxonomy	%wp_term_taxonomy:5%	+	term_id	%wp_terms:5%
+wp_term_taxonomy	%wp_term_taxonomy:5%	+	term_taxonomy_id	%wp_term_taxonomy:5%
+wp_term_taxonomy	%wp_term_taxonomy:6%	+	count	1
+wp_term_taxonomy	%wp_term_taxonomy:6%	+	description	
+wp_term_taxonomy	%wp_term_taxonomy:6%	+	parent	0
+wp_term_taxonomy	%wp_term_taxonomy:6%	+	taxonomy	post_tag
+wp_term_taxonomy	%wp_term_taxonomy:6%	+	term_id	%wp_terms:6%
+wp_term_taxonomy	%wp_term_taxonomy:6%	+	term_taxonomy_id	%wp_term_taxonomy:6%
+wp_term_taxonomy	1	~	count	1	2
+wp_terms	%wp_terms:5%	+	name	Crash
+wp_terms	%wp_terms:5%	+	slug	crash
+wp_terms	%wp_terms:5%	+	term_group	0
+wp_terms	%wp_terms:5%	+	term_id	%wp_terms:5%
+wp_terms	%wp_terms:6%	+	name	Urgent
+wp_terms	%wp_terms:6%	+	slug	urgent
+wp_terms	%wp_terms:6%	+	term_group	0
+wp_terms	%wp_terms:6%	+	term_id	%wp_terms:6%

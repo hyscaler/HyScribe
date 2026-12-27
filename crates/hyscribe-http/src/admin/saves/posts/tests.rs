@@ -426,6 +426,48 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
     )
     .await;
     check(
+        "admin-own-posts-bulk-edit-terms",
+        async |conn| {
+            let tickets = [(970, "ext_ticket", "draft"), (971, "ext_ticket", "publish")];
+            own_posts(writer, conn, (&tickets, &bug)).await?;
+            setup(writer, conn, async |w, _| {
+                let taxonomy = |name: &str| hyscribe_write::terms::Registered {
+                    name: name.into(),
+                    hierarchical: true,
+                    object_types: vec!["ext_ticket".into()],
+                    default_term: false,
+                    counter: None,
+                };
+                let (label, held) = (taxonomy("ext_label"), taxonomy("ext_held"));
+                let args = TermArgs::default();
+                let red = wp_insert_term(w, &label, b"Red", &args).await?.term_id;
+                let kept = wp_insert_term(w, &held, b"Kept", &args).await?.term_id;
+                let blue = wp_insert_term(w, &label, b"Blue", &args).await?.term_id;
+                wp_set_object_terms(w, 970, &[TermRef::Id(blue)], &label, false).await?;
+                Ok((red, kept))
+            })
+            .await
+        },
+        async |conn, (red, kept)| {
+            Unread::label(true);
+            let query = format!(
+                "post_type=ext_ticket&action=edit&bulk_edit=Update&post[]=970&post[]=971\
+                 &post_author=-1&comment_status=&ping_status=&_status=-1\
+                 &post_category[]=0&post_category[]=1\
+                 &tax_input[ext_label][]=0&tax_input[ext_label][]={red}\
+                 &tax_input[ext_held][]=0&tax_input[ext_held][]={kept}\
+                 &tax_input[ext_ticket_kind]=Crash,+Bug&tax_input[post_tag]=Urgent"
+            );
+            let request = crate::admin::saves::tests::types::labelled_request();
+            let asked = (1, "edit", Constants::default());
+            let answer = answered_within(request, (writer, conn), asked, (&query, "")).await;
+            Unread::label(false);
+            assert!(matches!(answer?, Answer::Redirect(_)));
+            Ok(())
+        },
+    )
+    .await;
+    check(
         "admin-own-post-trash-term",
         async |conn| own_posts(writer, conn, (&ticket("publish"), &bug)).await,
         async |conn, ()| post_php(conn, "post=970&action=trash").await,

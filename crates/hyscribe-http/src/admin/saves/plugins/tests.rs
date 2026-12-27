@@ -6295,6 +6295,7 @@ mod form_checks;
 mod headers;
 mod lists;
 mod own_caps;
+mod staff;
 mod switched;
 mod terms;
 mod unrun;

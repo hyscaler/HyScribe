@@ -93,6 +93,7 @@ fn every_grant_is_an_item() {
         "users.sign_in",
         "users.sessions",
         "users.log_out",
+        "headers.range",
         "constants.read:WC_REMOVE_ALL_DATA",
         "comments.types:review",
         "uploads.files:ext-placeholder.png",
@@ -239,6 +240,7 @@ fn marked() -> Grants {
         post_writes: one(),
         hosts: one(),
         dynamic_hosts: true,
+        dynamic_redirects: true,
         redirect_hosts: one(),
         remote_hosts: one(),
         remote_admin_hosts: one(),
@@ -257,10 +259,13 @@ fn marked() -> Grants {
         user_writes: one(),
         login_write: true,
         user_creates: one(),
+        customers: one(),
+        delete_customers: one(),
         own_writes: one(),
         sign_in: true,
         sessions: true,
         log_out: true,
+        range: true,
         hash_schemes: one(),
         image_sizes: one(),
         widgets: one(),
@@ -342,6 +347,8 @@ fn everything_approved_gives_exactly_the_manifest() {
     let mut manifest = full(false);
     manifest.grants = marked();
     manifest.grants.served_users = set(&["x:x"]);
+    manifest.grants.customers = set(&["x"]);
+    manifest.grants.delete_customers = set(&["x"]);
     let own = &mut manifest.grants.database.own;
     own.insert(API_KEYS.to_owned());
     manifest.grants.plugin_file = Some("demo/demo.php".into());
@@ -402,6 +409,51 @@ fn a_required_read_of_users_needs_the_profiles() {
                 .into()
         )
     );
+}
+
+/// The accounts of a role it may not add are not its to change or delete.
+#[test]
+fn a_customer_s_role_goes_with_the_role() {
+    let manifest = full(false);
+    let role = "roles.names:ext_customer".to_string();
+    for (customers, heading, words) in [
+        (
+            "users.customers:ext_customer",
+            "Accounts of others it changes, by role",
+            "gives an account whose only role is ext_customer a new email address or password, which whoever has them signs in with, for a signed in person who may edit users",
+        ),
+        (
+            "users.delete_customers:ext_customer",
+            "Accounts of others it deletes, by role",
+            "deletes an account whose only role is ext_customer, with what the person wrote unless it goes to someone else, for a signed in person who may delete users",
+        ),
+    ] {
+        assert!(cautious(customers, &|_, _| false));
+        assert_eq!(
+            described(&manifest, customers),
+            Some((heading, words.to_string()))
+        );
+        // Each is approved by itself, and neither comes with the other.
+        let mut items = BTreeSet::from([role.clone(), customers.to_string()]);
+        let (grants, _) = granted(&manifest, &items).unwrap();
+        let given = [&grants.customers, &grants.delete_customers];
+        let given = given.map(|roles| roles.contains("ext_customer"));
+        let changes = customers.starts_with("users.customers");
+        assert_eq!(given, [changes, !changes]);
+        items.remove(&role);
+        let (grants, _) = granted(&manifest, &items).unwrap();
+        assert!(grants.customers.is_empty() && grants.delete_customers.is_empty());
+        assert_eq!(grants.check(), Ok(()));
+        let requires = format!("sdk = \"0.10\"\nrequires = ['{customers}']");
+        let text = GUEST.replacen("sdk = \"0.10\"", &requires, 1);
+        let manifest = Manifest::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            granted(&manifest, &items),
+            Err(format!(
+                "{customers} is required but needs roles.names:ext_customer, which is not approved"
+            ))
+        );
+    }
 }
 
 /// A role it may not add is one it creates no account with; a subscriber's
@@ -730,6 +782,14 @@ fn every_item_is_described() {
         ("Logs users out", "ends the current user's session".into())
     );
     assert_eq!(
+        said("headers.range"),
+        (
+            "Which part of a file is asked for",
+            "reads from a request's Range header which part of a file the browser asks for, on any page"
+                .into()
+        )
+    );
+    assert_eq!(
         said("database.read:posts"),
         (
             "Database tables it reads",
@@ -1019,9 +1079,45 @@ fn hosts_the_owner_names_are_granted_with_the_flag_only() {
 }
 
 #[test]
+fn redirect_hosts_the_owner_names_need_their_own_flag() {
+    let manifest = full(false);
+    let named = "http.redirect_hosts:files.example";
+    assert_eq!(owner_host(&manifest, named), Some("files.example"));
+    assert_eq!(owner_heading(named), "Sends visitors to");
+    assert_eq!(
+        owner_heading("http.hosts:files.example"),
+        "Sends requests to"
+    );
+    for wrong in ["localhost", "10.0.0.1", "a.0x7f", "*.example.com", ""] {
+        assert!(!allows(&manifest, &format!("http.redirect_hosts:{wrong}")));
+    }
+    let to = "https://files.example/a";
+    let with = |items: &[&str]| granted(&manifest, &set(items)).unwrap().0.redirects_to(to);
+    assert!(with(&["http.dynamic-redirect-hosts", named]));
+    assert!(!with(&[named]));
+    assert!(!with(&["http.dynamic-hosts", named]));
+    assert!(!with(&[
+        "http.dynamic-redirect-hosts",
+        "http.hosts:files.example"
+    ]));
+    let text = GUEST.replacen("redirect_dynamic = true\n", "", 1);
+    let plain = Manifest::parse(text.as_bytes()).unwrap();
+    assert!(!allows(&plain, named) && allows(&plain, "http.hosts:files.example"));
+    assert!(cautious("http.dynamic-redirect-hosts", &|_, _| false));
+}
+
+#[test]
 fn the_new_items_are_described_and_cautious() {
     let manifest = full(false);
     let words = |item| described(&manifest, item).unwrap();
+    assert_eq!(
+        words("http.dynamic-redirect-hosts"),
+        (
+            "Sends visitors to hosts the site names",
+            "the hosts the site's owner names, such as the one a shop keeps its downloads on"
+                .to_owned()
+        )
+    );
     assert_eq!(
         words("http.dynamic-hosts"),
         (

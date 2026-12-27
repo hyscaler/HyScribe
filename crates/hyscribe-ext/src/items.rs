@@ -39,8 +39,15 @@ pub const LIMITS: &str = "limits";
 /// of the decisions, shown beside the manifest's own.
 pub const DYNAMIC_HOSTS: &str = "http.dynamic-hosts";
 
+/// The same for the hosts it sends visitors to (`[http] redirect_dynamic`,
+/// SDK 0.10), each an item `http.redirect_hosts:<host>`.
+pub const DYNAMIC_REDIRECTS: &str = "http.dynamic-redirect-hosts";
+
 /// The key of the items that name a host.
 const HOSTS: &str = "http.hosts";
+
+/// The key of the items that name a host visitors are sent to.
+const REDIRECT_HOSTS: &str = "http.redirect_hosts";
 
 /// A grant's list of names, in the grants.
 type List = fn(&mut Grants) -> &mut BTreeSet<String>;
@@ -97,6 +104,8 @@ const LISTS: &[(&str, List)] = &[
     ("users.meta", |g| &mut g.user_meta),
     ("users.write", |g| &mut g.user_writes),
     ("users.create", |g| &mut g.user_creates),
+    ("users.customers", |g| &mut g.customers),
+    ("users.delete_customers", |g| &mut g.delete_customers),
     ("users.served", |g| &mut g.served_users),
     ("users.own", |g| &mut g.own_writes),
     ("constants.read", |g| &mut g.constants),
@@ -139,9 +148,11 @@ const FLAGS: &[(&str, Flag)] = &[
     ("users.sign_in", |g| &mut g.sign_in),
     ("users.sessions", |g| &mut g.sessions),
     ("users.log_out", |g| &mut g.log_out),
+    ("headers.range", |g| &mut g.range),
     ("database.personal", |g| &mut g.database.personal),
     ("templates.theme_part", |g| &mut g.theme_part),
     (DYNAMIC_HOSTS, |g| &mut g.dynamic_hosts),
+    (DYNAMIC_REDIRECTS, |g| &mut g.dynamic_redirects),
     ("hooks.background", |g| &mut g.background),
 ];
 
@@ -244,6 +255,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
         "Loads scripts and styles of other sites in hs-admin",
     ),
     (DYNAMIC_HOSTS, "Sends requests to hosts the site names"),
+    (DYNAMIC_REDIRECTS, "Sends visitors to hosts the site names"),
     ("hooks.schedules", "Cron recurrences it adds"),
     ("hooks.background", "Runs its cron events in the background"),
     ("request.client", "Reads of the request"),
@@ -266,6 +278,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("request.set_cookies", "Cookies it sets"),
     ("request.script_cookies", "Cookies it lets scripts read"),
     ("headers.read", "Request headers it reads"),
+    ("headers.range", "Which part of a file is asked for"),
     ("headers.send", "Response headers it sends"),
     ("users.profiles", "Reads of users"),
     ("users.logins", "Reads of users"),
@@ -277,6 +290,11 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("users.write", "User fields it writes"),
     ("users.login_write", "Sign in names it changes"),
     ("users.create", "Accounts it creates, by role"),
+    ("users.customers", "Accounts of others it changes, by role"),
+    (
+        "users.delete_customers",
+        "Accounts of others it deletes, by role",
+    ),
     (
         "users.own",
         "Fields of their own account a user changes with it",
@@ -332,6 +350,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "capabilities.mail" => "wp_mail()".into(),
         "capabilities.images" => crate::grants::EDITS_IMAGES.into(),
         DYNAMIC_HOSTS => crate::grants::DYNAMIC_HOSTS.into(),
+        DYNAMIC_REDIRECTS => crate::grants::DYNAMIC_REDIRECTS.into(),
         "hooks.background" => crate::grants::BACKGROUND_WORDS.into(),
         "request.client" => "the client's address, user agent and referer".into(),
         "comments.client" => crate::grants::COMMENT_CLIENT.into(),
@@ -354,10 +373,17 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             "the theme's header.php, footer.php and sidebar.php, so its page carries the theme's chrome".into()
         }
         "users.create" => format!("creates accounts with the role {name}"),
+        "users.customers" => format!(
+            "gives an account whose only role is {name} a new email address or password, which whoever has them signs in with, for a signed in person who may edit users"
+        ),
+        "users.delete_customers" => format!(
+            "deletes an account whose only role is {name}, with what the person wrote unless it goes to someone else, for a signed in person who may delete users"
+        ),
         "users.own" => format!("{name} of the current user"),
         "users.sign_in" => crate::grants::SIGN_IN.into(),
         "users.sessions" => crate::grants::SESSIONS.into(),
         "users.log_out" => crate::grants::LOG_OUT.into(),
+        "headers.range" => crate::grants::RANGE.into(),
         "users.capabilities" => "what any user may do".into(),
         "capabilities.other_posts" => crate::grants::other_posts_words(name),
         "capabilities.change_posts" => crate::grants::change_posts_words(name),
@@ -452,6 +478,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         | "assets.remote_hosts"
         | "assets.remote_admin_hosts"
         | DYNAMIC_HOSTS
+        | DYNAMIC_REDIRECTS
         | "templates.pages"
         | "rest.own_nonce" => true,
         "capabilities.guest_nonces" | "capabilities.salt_hmac" => true,
@@ -462,6 +489,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         | "users.logins" | "database.personal" => true,
         "users.served" | "users.own_email" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
+        "users.customers" | "users.delete_customers" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
         "rest.api_keys"
         | "capabilities.other_posts"
@@ -477,9 +505,31 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
 
 /// The host of an item `http.hosts:<host>` that names a host a site's owner
 /// could approve ([`crate::grants::host_name`]).
-pub fn host_item(item: &str) -> Option<&str> {
+fn host_item(item: &str) -> Option<&str> {
     let host = item.strip_prefix("http.hosts:")?;
     crate::grants::host_name(host).then_some(host)
+}
+
+/// As [`host_item`], of an item `http.redirect_hosts:<host>`: a name of two
+/// labels or more, never an address or a pattern.
+fn redirect_item(item: &str) -> Option<&str> {
+    let host = item.strip_prefix(REDIRECT_HOSTS)?.strip_prefix(':')?;
+    crate::grants::redirect_name(host).then_some(host)
+}
+
+/// The host of an item the site's owner may name beside `manifest`'s own,
+/// as its flags let them.
+pub fn owner_host<'a>(manifest: &Manifest, item: &'a str) -> Option<&'a str> {
+    let requests = host_item(item).filter(|_| manifest.grants.dynamic_hosts);
+    requests.or_else(|| redirect_item(item).filter(|_| manifest.grants.dynamic_redirects))
+}
+
+/// The heading of the item `item` of a host the owner named.
+pub fn owner_heading(item: &str) -> &'static str {
+    match redirect_item(item) {
+        Some(_) => "Sends visitors to",
+        None => "Sends requests to",
+    }
 }
 
 /// Whether `item` is of a hook or shortcode an update added.
@@ -523,12 +573,12 @@ pub(crate) fn without(manifest: &Manifest, withheld: &BTreeSet<String>) -> Manif
 /// Whether the decisions on `manifest` may hold `item`: one it asks for, one
 /// of its hooks where an update added it, or
 /// a host of an extension that asks for the owner to name hosts
-/// (`[http] dynamic`), whose own item is the manifest's.
+/// ([`owner_host`]), whose own item is the manifest's.
 pub fn allows(manifest: &Manifest, item: &str) -> bool {
     if added_hook(item) {
         return hooks(&manifest.grants).contains(item);
     }
-    of(manifest).contains(item) || (manifest.grants.dynamic_hosts && host_item(item).is_some())
+    of(manifest).contains(item) || owner_host(manifest, item).is_some()
 }
 
 /// Whether `item` is named as [`of`] names items, of whatever manifest:
@@ -627,6 +677,16 @@ pub fn granted(
         }
         grants.user_creates.remove(&role);
     }
+    while let Some((key, role)) = grants.unowned_customer() {
+        let item = format!("users.{key}:{role}");
+        if mandatory(manifest).contains(&item) {
+            return Err(format!(
+                "{item} is required but needs roles.names:{role}, which is not approved"
+            ));
+        }
+        grants.customers.remove(&role);
+        grants.delete_customers.remove(&role);
+    }
     // Its users are shown for a role and a capability it may add alone.
     while let Some(pair) = grants.unserved() {
         let item = format!("users.served:{pair}");
@@ -688,6 +748,10 @@ pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     if grants.dynamic_hosts {
         let named = approved.iter().filter_map(|item| host_item(item));
         grants.hosts.extend(named.map(str::to_owned));
+    }
+    if grants.dynamic_redirects {
+        let named = approved.iter().filter_map(|item| redirect_item(item));
+        grants.redirect_hosts.extend(named.map(str::to_owned));
     }
     if approved.contains(HOOKS) {
         for list in PLAIN {
@@ -756,6 +820,7 @@ fn every_field(grants: Grants, tables: Tables) {
         post_writes: _,
         hosts: _,
         dynamic_hosts: _,
+        dynamic_redirects: _,
         redirect_hosts: _,
         remote_hosts: _,
         remote_admin_hosts: _,
@@ -780,6 +845,8 @@ fn every_field(grants: Grants, tables: Tables) {
         user_writes: _,
         login_write: _,
         user_creates: _,
+        customers: _,
+        delete_customers: _,
         own_writes: _,
         sign_in: _,
         sessions: _,
@@ -807,6 +874,7 @@ fn every_field(grants: Grants, tables: Tables) {
         set_cookies: _,
         script_cookies: _,
         read_headers: _,
+        range: _,
         send_headers: _,
         own_nonce: _,
         nonce_action: _,

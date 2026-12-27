@@ -92,6 +92,8 @@ pub struct Permissions {
     /// Whether it lets the owner name hosts it sends requests to, which the
     /// form then takes (`[http] dynamic`).
     pub names_hosts: bool,
+    /// The same of the hosts it sends visitors to (`redirect_dynamic`).
+    pub names_redirects: bool,
     /// Whether the record of earlier decisions does not read, so a save
     /// decides everything anew.
     pub unread: bool,
@@ -271,6 +273,9 @@ fn form(site: &dyn PostsSite, request: &Request, plugin: &Permissions) -> String
     }
     if plugin.names_hosts {
         rows.push_str(&format!("<tr>\n<th scope=\"row\"><label for=\"new-hosts\">Hosts to add</label></th>\n<td><textarea name=\"new_hosts\" id=\"new-hosts\" class=\"large-text code\" rows=\"3\" cols=\"50\" spellcheck=\"false\" aria-describedby=\"new-hosts-description\"></textarea>\n<p class=\"description\" id=\"new-hosts-description\">Hosts this {word} may send requests to, such as the address a webhook is delivered to, one on each line. Everything it sends to them, customer data included, leaves this site. Only public addresses are reached: private, loopback and reserved ones are refused whatever is listed here.</p></td>\n</tr>\n"));
+    }
+    if plugin.names_redirects {
+        rows.push_str(&format!("<tr>\n<th scope=\"row\"><label for=\"new-redirect-hosts\">Hosts to send visitors to</label></th>\n<td><textarea name=\"new_redirect_hosts\" id=\"new-redirect-hosts\" class=\"large-text code\" rows=\"3\" cols=\"50\" spellcheck=\"false\" aria-describedby=\"new-redirect-hosts-description\"></textarea>\n<p class=\"description\" id=\"new-redirect-hosts-description\">Hosts this {word} may send your visitors to, such as the one your downloads are kept on, one on each line. A link on this site can then lead to any page there, so name only hosts you trust.</p></td>\n</tr>\n"));
     }
     let button = if plugin.activate {
         "Activate with these permissions"

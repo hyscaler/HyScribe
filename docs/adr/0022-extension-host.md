@@ -536,6 +536,19 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - Statements on the `users` and `usermeta` tables are not widened by it
 - `[users] own_email` (SDK 0.10) is the address of the person signed in, apart from `[database] personal`, which is about everyone's
 
+## Amendment: the range asked for and the referrer policy (2026-12-27, Proposed)
+
+- `[headers] range = true` (SDK 0.10, item `headers.range`) answers the request's `Range` header on every request. `[headers] read` keeps its rule of REST requests only: a site that approved `Range` there approved no more, so the wider reading is an item of its own. The header says which bytes are wanted and nothing of who asks
+- `Referrer-Policy` leaves the headers no extension sends. A page with an order's key in its address needs `no-referrer`, which protects the visitor more than the host's default. Only policies that tell another site no more than `strict-origin-when-cross-origin` are taken, checked at the call and again where the host adds its security headers. No approval before SDK 0.10 can hold the name, as a manifest with it was refused
+
+## Amendment: a customer's account changed by staff (2026-12-27, Proposed)
+
+- `[users] customers = ["role"]` (SDK 0.10) lets a signed in person give a user of that role a new address or password through the extension. It is an item for each role, apart from `[users] write`, `own` and `create`, unchecked until an administrator approves it: none of those said that another person's sign in could change
+- Either field takes the account over, so the target is the narrowest one can be: their stored capabilities are exactly the one role, on, and the role gives nothing but `read` and `level_0`. An extension's own capability in the role is refused too, unlike in `[users] create`, as the host cannot tell what it opens
+- The person acting needs `edit_users` as a primitive and `edit_user` of the target, never themselves. A capability of the extension's own does not stand in for it, as an extension gives its own capabilities to whom it likes
+- A signed in person's browser can be made to send a request, so the host asks for a nonce it knows of: one of the acting user's that arrived in the request and that the same extension checked, or the REST API's own check. A nonce the extension made while it answers does not count, nor one checked for another user or by another extension
+- `[users] delete_customers = ["role"]` deletes such a user, an item apart: a shop that corrects addresses need not be able to delete people. The checks are the same with `delete_users`, and what the person wrote goes only to another user who exists
+
 ## Amendment: taxonomies under a prefix (2026-12-26, Proposed)
 
 - `[taxonomies] write` takes a prefix ending in `_*`, for the taxonomies a site makes as it needs them. It is bounded in length, in number and by the 1024 taxonomies of an extension, and refused where a taxonomy of WordPress's starts with it. Reading or assigning another extension's terms still names each taxonomy

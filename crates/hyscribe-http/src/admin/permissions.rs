@@ -128,7 +128,10 @@ pub(super) fn permissions(
         _ => BTreeSet::new(),
     };
     // The hosts the owner typed are approved with the form's other items.
-    let typed = String::from_utf8_lossy(&posted("new_hosts")).into_owned();
+    let typed = NAMED_IN.map(|(field, key)| {
+        let typed = String::from_utf8_lossy(&posted(field)).into_owned();
+        (key, typed)
+    });
     let named = match new_hosts(&found, &typed) {
         Ok(named) => named,
         Err(why) => {
@@ -233,35 +236,51 @@ fn called(manifest: &hyscribe_ext::Manifest) -> String {
 /// The most hosts the owner names for one plugin.
 const MAX_NAMED_HOSTS: usize = 64;
 
-/// The items for the hosts typed in `typed`, one on each line or separated
-/// by spaces or commas: none when the plugin does not ask to have hosts
-/// named, a refusal for one that is not a host name or too many.
-fn new_hosts(found: &Installed, typed: &str) -> Result<BTreeSet<String>, String> {
-    let words = typed
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|word| !word.is_empty());
+/// The form's fields that name hosts, with the key of the items they name.
+const NAMED_IN: [(&str, &str); 2] = [
+    ("new_hosts", "http.hosts"),
+    ("new_redirect_hosts", "http.redirect_hosts"),
+];
+
+/// The items for the hosts typed for each key of `typed`, one on each line
+/// or separated by spaces or commas: a refusal when the plugin does not ask
+/// to have such hosts named, for one that is not a host name or too many.
+fn new_hosts(found: &Installed, typed: &[(&str, String)]) -> Result<BTreeSet<String>, String> {
     let mut items = BTreeSet::new();
-    for word in words {
-        let host = word.to_ascii_lowercase();
-        let item = format!("http.hosts:{host}");
-        if !found.manifest.grants.dynamic_hosts {
-            return Err(format!(
-                "{} names no hosts of its own to approve: it does not ask for them",
-                called(&found.manifest)
-            ));
+    for (key, typed) in typed {
+        let words = typed.split(|c: char| c.is_whitespace() || c == ',');
+        for word in words.filter(|word| !word.is_empty()) {
+            let item = format!("{key}:{}", word.to_ascii_lowercase());
+            if items::owner_host(&found.manifest, &item).is_none() {
+                return Err(unnamed(found, key, word));
+            }
+            items.insert(item);
         }
-        if items::host_item(&item).is_none() {
-            return Err(format!(
-                "{word} is not a host name: letters, digits and - in labels joined by dots"
-            ));
-        }
-        items.insert(item);
     }
     let known = decisions::named_hosts(found);
     if items.len() + known.len() > MAX_NAMED_HOSTS {
         return Err(format!("no more than {MAX_NAMED_HOSTS} hosts may be named"));
     }
     Ok(items)
+}
+
+/// Why `word` is no host the owner names for `key`.
+fn unnamed(found: &Installed, key: &str, word: &str) -> String {
+    let grants = &found.manifest.grants;
+    let redirects = key == "http.redirect_hosts";
+    let asked = if redirects {
+        grants.dynamic_redirects
+    } else {
+        grants.dynamic_hosts
+    };
+    if !asked {
+        return format!(
+            "{} names no hosts of its own to approve: it does not ask for them",
+            called(&found.manifest)
+        );
+    }
+    let two = if redirects { ", at least two" } else { "" };
+    format!("{word} is not a host name: letters, digits and - in labels joined by dots{two}")
 }
 
 /// The log line of a save: the plugin or theme `id`, the user and what was
@@ -399,9 +418,11 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
     // The hosts the owner named, which the manifest does not list.
     for (item, decided) in decisions::named_hosts(found) {
         shown.push(Permission {
-            words: item.trim_start_matches("http.hosts:").to_owned(),
+            words: items::owner_host(manifest, &item)
+                .unwrap_or_default()
+                .to_owned(),
+            heading: items::owner_heading(&item),
             item,
-            heading: "Sends requests to",
             required: false,
             standing: match decided.decision {
                 Decision::Approve => Standing::Approved,
@@ -432,6 +453,7 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
         stopped,
         activate,
         names_hosts: manifest.grants.dynamic_hosts,
+        names_redirects: manifest.grants.dynamic_redirects,
         unread: lost,
     }
 }

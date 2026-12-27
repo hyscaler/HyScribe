@@ -38,7 +38,7 @@ No key: `add_help_tab`, `set_help_sidebar`, `settings_fields`, `wp_die`, `get_se
 | `remove_meta_box` | none | `init` or `add_meta_boxes` |
 | `add_admin_bar_node` | `[admin] bar_nodes` | `init` |
 | `add_settings_error` | none for a group it registered, else `[capabilities] options` | |
-| `wp_safe_redirect` | `[http] redirect_hosts` for another host | |
+| `wp_safe_redirect` | `[http] redirect_hosts` for another host, or `redirect_dynamic` and the owner's approval | |
 
 ## `ajax`
 
@@ -94,6 +94,7 @@ No key: `time`, `current_time`.
 | `insert` | `[comments] types` | |
 | `new` | `[comments] types` | |
 | `set_status` | `[comments] status` | |
+| `spam`, `unspam`, `trash`, `untrash` | `[comments] status` and `types`; `[capabilities] post_writes`; `trash` on a site without a trash also `[comments] delete` | |
 | `delete` | `[comments] delete` and `types`; `[capabilities] post_writes` | |
 
 ## `constants`
@@ -198,7 +199,7 @@ No key: `nocache_headers`.
 | --- | --- | --- |
 | `set_cookie` | `[request] set_cookies` | |
 | `clear_cookie` | `[request] set_cookies` | |
-| `get_header` | `[headers] read` | |
+| `get_header` | `[headers] read`; `Range` outside REST requests `[headers] range` | |
 | `header` | `[headers] send` | |
 
 ## `hooks`
@@ -378,7 +379,8 @@ No key: `query_var`, `respond`, `not_handled`, `set_404`.
 | `add_query_var` | none | `init` |
 | `add_endpoint` | none | `init` |
 | `add_tag` | none | `init` |
-| `redirect` | `[http] redirect_hosts` for another host | |
+| `redirect` | `[http] redirect_hosts` for another host, or `redirect_dynamic` and the owner's approval | |
+| `redirect_approved` | none: false for a host not approved | |
 
 ## `roles`
 
@@ -503,6 +505,8 @@ No key: `get_current_user_id`, `wp_rand`.
 | `wp_signon` | `[users] sign_in` | |
 | `start_session` | `[users] sessions` | |
 | `wp_logout` | `[users] log_out` | |
+| `update_customer` | `[users] customers` | |
+| `delete_customer` | `[users] delete_customers` | |
 | `update_user_meta` | `[users] meta` | |
 | `add_user_meta` | `[users] meta` | |
 | `delete_user_meta` | `[users] meta` | |

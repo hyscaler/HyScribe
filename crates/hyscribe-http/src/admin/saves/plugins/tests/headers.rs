@@ -107,7 +107,8 @@ pub(super) async fn asked_with(
 /// The headers of `headers` the oracle keeps, as it writes them, without
 /// the encoding Apache varies on and HyScribe adds elsewhere.
 fn shown(headers: &HeaderMap) -> Vec<String> {
-    const KEPT: [&str; 10] = [
+    const KEPT: [&str; 11] = [
+        "referrer-policy",
         "set-cookie",
         "cache-control",
         "expires",
@@ -184,11 +185,15 @@ async fn the_cookies_and_headers_are_php_s() {
         let route = path.ends_with("basics/headers") && method != "OPTIONS";
         // A 304 and an `error` end before `send_headers`.
         let ends = status == "304" || path.contains("error=403");
-        let personal = route || ["cookies", "visit"].contains(&state) && !ends;
+        let personal = route || ["cookies", "visit", "range"].contains(&state) && !ends;
         if personal && !php.iter().any(|line| line.starts_with("cache-control")) {
             php.extend(NOCACHE.map(String::from));
         }
         php.retain(|line| !line.is_empty());
+        // The host's own goes with every answer the extension sends none for.
+        if !php.iter().any(|line| line.starts_with("referrer-policy")) {
+            php.push("referrer-policy: strict-origin-when-cross-origin".into());
+        }
         let mut ours = shown(&headers);
         // PHP's built-in server, which recorded the conditional requests,
         // leaves out a header with an empty value; Apache sends it.
@@ -204,7 +209,15 @@ async fn the_cookies_and_headers_are_php_s() {
         assert!(!cookies.iter().any(core), "{line}");
         seen += 1;
     }
-    assert_eq!(seen, 76);
+    assert_eq!(seen, 83);
+    // A policy that tells other sites more than the host's own is refused.
+    hooks(&config, "lax").await;
+    let (_, headers, _) = asked_with(&site, "GET", "/", &[]).await;
+    assert_eq!(headers["x-ext-sent"], "refused");
+    assert_eq!(
+        headers[header::REFERRER_POLICY],
+        "strict-origin-when-cross-origin"
+    );
 }
 
 /// Whether `headers` let a shared cache keep the answer.
@@ -798,6 +811,8 @@ async fn cookies_and_headers_from_wp_loaded_and_wp_are_php_s() {
             }
             php.retain(|line| !line.is_empty());
             let mut ours_shown = ours_shown;
+            // The host's own, which this recording leaves out.
+            ours_shown.retain(|line| !line.starts_with("referrer-policy"));
             // A canonical redirect's address is the site's, not the test's.
             if !path.contains("redirect") && status == "301" {
                 php.retain(|line| !line.starts_with("location"));

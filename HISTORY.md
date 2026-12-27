@@ -2,6 +2,34 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Redirect hosts the site's owner names
+
+- `[http] redirect_dynamic` (SDK 0.10) lets the owner name hosts a plugin may send visitors to, such as the one a shop keeps its downloads on: on the Permissions screen with their password, or with `hyscribe plugin grants`. They are kept with the plugin's other decisions, apart from the hosts it sends requests to (ADR 0034's amendment, proposed)
+- `rewrite::redirect_approved` tells a plugin whether a URL's host is approved
+
+## 2026-12-27: The range of a download and a page's referrer policy
+
+- `headers::get_header( "Range" )` answers in any request under the new permission `[headers] range` (SDK 0.10), for a plugin that counts downloads by the part asked for
+- A plugin may send `Referrer-Policy` (SDK 0.10) under `[headers] send`, as one of the four policies no laxer than HyScribe's own, which it then replaces
+- Recorded from PHP: 7 more requests of `reference/headers/golden.sh`
+
+## 2026-12-27: A customer deleted by staff
+
+- `users::delete_customer` (SDK 0.10) is `wp_delete_user()` under its own permission, `[users] delete_customers`, with the checks of `users::update_customer` and `delete_users` for the person acting. What the customer wrote goes to another user who exists, or to the trash
+- Recorded from PHP: 26 requests of `reference/shop-staff/golden.sh deletes`
+
+## 2026-12-27: A customer's address and password changed by staff
+
+- `users::update_customer` (SDK 0.10) is `wp_update_user()` of another person's address and password, under the new permission `[users] customers`, a role at a time. The person acting must be signed in with `edit_users` and have sent a nonce of their own; the customer must hold that role and nothing else, a role that gives only `read` (ADR 0022's amendment, proposed)
+- WordPress's notices go to the address before the change, and a new password ends the customer's sessions
+- Recorded from PHP: 31 requests of `reference/shop-staff/golden.sh customers`
+
+## 2026-12-27: Reviews spammed, trashed and put back by a plugin
+
+- `comments::spam`, `unspam`, `trash` and `untrash` (SDK 0.10) do of a comment of the plugin's own types what WordPress's functions do, with the status it had kept in `_wp_trash_meta_status` and put back. The person who acts must be signed in and may edit the comment
+- On a site without a trash, trashing deletes and needs the approval for deleting comments too
+- Recorded from PHP: 28 requests of `reference/shop-staff/golden.sh comments`
+
 ## 2026-12-27: v0.2.11
 
 - Security release: v0.2.10 with the fixes below and nothing else. The faults were confirmed on v0.2.10, and the code of earlier releases has the first two as well: metadata whose value is NULL, and a visitor's request that turned a plugin off

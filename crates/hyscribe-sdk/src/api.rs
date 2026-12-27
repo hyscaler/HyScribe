@@ -1068,12 +1068,15 @@ pub mod headers {
     }
 
     /// `$_SERVER['HTTP_*']` of a request header `[headers] read` names, in
-    /// a REST request: `WP_REST_Request::get_header( $name )`.
+    /// a REST request: `WP_REST_Request::get_header( $name )`. `Range` under
+    /// `[headers] range` (SDK 0.10) is read in any request.
     pub fn get_header(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
         wit::request(name)
     }
 
-    /// `header( "$name: $value" )` of a header `[headers] send` names.
+    /// `header( "$name: $value" )` of a header `[headers] send` names. A
+    /// `Referrer-Policy` (SDK 0.10) is `no-referrer`, `same-origin`,
+    /// `strict-origin` or `strict-origin-when-cross-origin`.
     pub fn header(name: &str, value: &str) -> Result<(), SdkError> {
         wit::send(name, value)
     }
@@ -1777,6 +1780,15 @@ pub mod rewrite {
     /// `wp_loaded` and `wp`, where a form handler redirects.
     pub fn redirect(location: &str, status: u16, x_redirect_by: &str) -> Result<(), SdkError> {
         wit::redirect(location, status, x_redirect_by)
+    }
+
+    /// Whether [`redirect`] sends a visitor off the site to `url` (SDK
+    /// 0.10): `https://` with a host of the manifest's `[http]
+    /// redirect_hosts`, or one the site's owner approved for a manifest
+    /// that sets `redirect_dynamic`. False for the site's own URLs, which
+    /// need no approval.
+    pub fn redirect_approved(url: &str) -> bool {
+        wit::redirect_approved(url)
     }
 
     /// `$wp_query->set_404()` and `status_header( 404 )`, on
@@ -2616,6 +2628,30 @@ pub mod comments {
     /// comment of its own types the signed in user may edit; false for none.
     pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
         wit::delete(id, force)
+    }
+
+    /// `wp_spam_comment( $id )` (SDK 0.10, `[comments] status`) of a comment
+    /// of a type `[comments] types` names that the signed in user may edit,
+    /// its status kept for [`unspam`]: whether it changed, false for none.
+    pub fn spam(id: u64) -> Result<bool, SdkError> {
+        wit::spam(id)
+    }
+
+    /// `wp_unspam_comment( $id )`, as [`spam`]: the status kept is put back,
+    /// held without one.
+    pub fn unspam(id: u64) -> Result<bool, SdkError> {
+        wit::unspam(id)
+    }
+
+    /// `wp_trash_comment( $id )`, as [`spam`]; on a site without a trash it
+    /// deletes, and needs what [`delete`] needs too.
+    pub fn trash(id: u64) -> Result<bool, SdkError> {
+        wit::trash(id)
+    }
+
+    /// `wp_untrash_comment( $id )`, as [`unspam`].
+    pub fn untrash(id: u64) -> Result<bool, SdkError> {
+        wit::untrash(id)
     }
 }
 

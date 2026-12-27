@@ -512,6 +512,8 @@ fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
             *item == "database.read:users"
                 || item.starts_with("roles.core_capabilities:")
                 || item.starts_with("users.create:")
+                || item.starts_with("users.customers:")
+                || item.starts_with("users.delete_customers:")
                 || item.starts_with("users.served:")
                 || item.starts_with("request.script_cookies:")
                 || item.starts_with("templates.pages:")
@@ -886,7 +888,7 @@ fn hosts_the_owner_names_are_recorded_and_granted() {
     // A manifest that no longer asks to have hosts named drops them.
     fs::write(
         folder.join(manifest::FILE),
-        MANIFEST.replace("dynamic = true\n", ""),
+        MANIFEST.replace("\ndynamic = true\n", "\n"),
     )
     .unwrap();
     let plain = found(dir.path());
@@ -902,6 +904,55 @@ fn hosts_the_owner_names_are_recorded_and_granted() {
     // An unreadable file names none.
     fs::write(folder.join(FILE), "x").unwrap();
     assert!(named_hosts(&found(dir.path())).is_empty());
+}
+
+/// The hosts the owner names to send visitors to are kept the same way and
+/// grant no request, as a host for requests grants no redirect.
+#[test]
+fn redirect_hosts_the_owner_names_are_recorded_and_granted() {
+    let (dir, folder) = plugin(MANIFEST);
+    let named = "http.redirect_hosts:files.example";
+    let request = "http.hosts:hooks.example";
+    let flags = ["http.dynamic-hosts", "http.dynamic-redirect-hosts", "hooks"];
+    let approve = &set(&flags) | &set(&[named, request]);
+    decide(
+        dir.path(),
+        "hyscribe-test",
+        asked(&approve, &BTreeSet::new()),
+    )
+    .unwrap();
+    let installed = found(dir.path());
+    let hosts = named_hosts(&installed);
+    assert_eq!(hosts.keys().collect::<Vec<_>>(), [request, named]);
+    let (grants, _) = effective(&installed).unwrap().unwrap();
+    assert!(grants.redirects_to("https://files.example/a.zip"));
+    assert!(!grants.redirects_to("https://hooks.example/"));
+    assert!(grants.host("hooks.example") && !grants.host("files.example"));
+    // An address, a single label and a pattern are no host to name.
+    for wrong in [
+        "127.0.0.1",
+        "localhost",
+        "*.example.com",
+        "files.example:8443",
+    ] {
+        let item = set(&[&format!("http.redirect_hosts:{wrong}")]);
+        let why = decide(dir.path(), "hyscribe-test", asked(&item, &BTreeSet::new()));
+        assert!(why.unwrap_err().contains("is not a permission"), "{wrong}");
+    }
+    let refuse = set(&[named]);
+    decide(
+        dir.path(),
+        "hyscribe-test",
+        asked(&BTreeSet::new(), &refuse),
+    )
+    .unwrap();
+    let (grants, _) = effective(&found(dir.path())).unwrap().unwrap();
+    assert!(!grants.redirects_to("https://files.example/a.zip"));
+    // A manifest that no longer asks for the owner's hosts drops them.
+    let text = MANIFEST.replace("redirect_dynamic = true\n", "");
+    fs::write(folder.join(manifest::FILE), text).unwrap();
+    let hosts = named_hosts(&found(dir.path()));
+    assert_eq!(hosts.keys().collect::<Vec<_>>(), [request]);
 }
 
 /// An installed plugin of SDK 0.8 that names `login_head` as a plain hook,

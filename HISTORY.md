@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Site Health with an installed theme
+
+- Fixed: Tools > Site Health answered 501 while a theme installed from a package was active. Its Status tab is served with any theme; the Info tab, which lists the active theme's features, with the built in ones
+
 ## 2026-12-27: Long texts and rounded numbers in an extension's SQL
 
 - Fixed: on MySQL a text over 64 KB in a `UNION` or a derived table of an extension's statement was cut, and nothing said so. It comes back whole, its value bound as before (ADR 0025's amendment, Proposed). The one case left, such a text beside a `latin1` column, answers the server's error

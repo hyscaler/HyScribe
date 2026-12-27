@@ -1760,8 +1760,8 @@ async fn the_plugins_screen_is_php_s() {
     assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
 }
 
-/// Site Health's Status tab: PHP's page around HyScribe's checks,
-/// of the bundled theme only.
+/// Site Health's Status tab: PHP's page around HyScribe's checks, whatever
+/// the theme, where the Info tab tells of a bundled one only.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_site_health_status_tab() {
     let dir = tempfile::tempdir().unwrap();
@@ -1821,8 +1821,11 @@ async fn the_site_health_status_tab() {
     assert!(ttl > 0);
     let mut gone = Arc::try_unwrap(site).ok().unwrap();
     Arc::make_mut(&mut gone.options).insert("template".into(), b"gone".to_vec());
-    let response = get(&Arc::new(gone), path, host, &cookies).await;
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let gone = Arc::new(gone);
+    let response = get(&gone, path, host, &cookies).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let info = get(&gone, "/hs-admin/site-health?tab=debug", host, &cookies).await;
+    assert_eq!(info.status(), StatusCode::NOT_IMPLEMENTED);
 }
 
 /// The machine's facts: the `.env` beside the binary, the disk, and the

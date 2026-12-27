@@ -819,6 +819,29 @@ return array(
 			);
 		},
 	),
+	// A type with tags and no categories: the category sent is left out.
+	'admin-own-posts-bulk-edit-tags' => array(
+		'setup'  => function () use ( $posts_admin_own ) {
+			$posts_admin_own( array( 970 => array( 'ext_lease', 'publish' ) ) )();
+			register_taxonomy_for_object_type( 'post_tag', 'ext_lease' );
+		},
+		'action' => function () use ( $posts_admin_edit ) {
+			$posts_admin_edit(
+				array(
+					'post_type'      => 'ext_lease',
+					'action'         => 'edit',
+					'bulk_edit'      => 'Update',
+					'post'           => array( '970' ),
+					'post_author'    => '-1',
+					'comment_status' => '',
+					'ping_status'    => '',
+					'_status'        => '-1',
+					'post_category'  => array( '0', '1' ),
+					'tax_input'      => array( 'post_tag' => 'Urgent' ),
+				)
+			);
+		},
+	),
 	// A ticket with a term of the type's taxonomy, whose count follows its
 	// status and whose relationship goes with it.
 	'admin-own-post-trash-term'    => array(

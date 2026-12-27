@@ -425,6 +425,14 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
         },
     )
     .await;
+    let labelled = async |conn: &mut Connection, query: &str| {
+        Unread::label(true);
+        let request = crate::admin::saves::tests::types::labelled_request();
+        let asked = (1, "edit", Constants::default());
+        let answer = answered_within(request, (writer, conn), asked, (query, "")).await;
+        Unread::label(false);
+        answer
+    };
     check(
         "admin-own-posts-bulk-edit-terms",
         async |conn| {
@@ -449,7 +457,6 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
             .await
         },
         async |conn, (red, kept)| {
-            Unread::label(true);
             let query = format!(
                 "post_type=ext_ticket&action=edit&bulk_edit=Update&post[]=970&post[]=971\
                  &post_author=-1&comment_status=&ping_status=&_status=-1\
@@ -458,11 +465,28 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
                  &tax_input[ext_held][]=0&tax_input[ext_held][]={kept}\
                  &tax_input[ext_ticket_kind]=Crash,+Bug&tax_input[post_tag]=Urgent"
             );
-            let request = crate::admin::saves::tests::types::labelled_request();
-            let asked = (1, "edit", Constants::default());
-            let answer = answered_within(request, (writer, conn), asked, (&query, "")).await;
-            Unread::label(false);
-            assert!(matches!(answer?, Answer::Redirect(_)));
+            assert!(matches!(labelled(conn, &query).await?, Answer::Redirect(_)));
+            Ok(())
+        },
+    )
+    .await;
+    check(
+        "admin-own-posts-bulk-edit-tags",
+        async |conn| own_posts(writer, conn, (&[(970, "ext_lease", "publish")], &[])).await,
+        async |conn, ()| {
+            // PHP dies of a type error on terms of the wrong shape.
+            for terms in ["[ext_label]=1", "[ext_ticket_kind][]=Bug"] {
+                let query = format!(
+                    "post_type=ext_ticket&action=edit&bulk_edit=Update&post[]=970\
+                     &post_author=-1&comment_status=&ping_status=&_status=-1&tax_input{terms}"
+                );
+                let refused = labelled(conn, &query).await.unwrap_err();
+                assert_eq!(refused, "Unported(\"terms PHP cannot read\")", "{terms}");
+            }
+            let query = "post_type=ext_lease&action=edit&bulk_edit=Update&post[]=970\
+                         &post_author=-1&comment_status=&ping_status=&_status=-1\
+                         &post_category[]=0&post_category[]=1&tax_input[post_tag]=Urgent";
+            assert!(matches!(labelled(conn, query).await?, Answer::Redirect(_)));
             Ok(())
         },
     )

@@ -42,7 +42,8 @@ pub(in crate::admin) fn kind_screen() -> hyscribe_admin::own_taxonomies::Taxonom
 }
 
 /// The ticket with the terms of `admin-own-posts-bulk-edit-terms`: labels
-/// and held labels, both hierarchical, categories and tags.
+/// and held labels, both hierarchical, categories and tags. The lease has
+/// tags alone, as in `admin-own-posts-bulk-edit-tags`.
 pub(in crate::admin) fn with_labels(mut own: OwnType) -> OwnType {
     if own.name == "ext_ticket" {
         for name in ["ext_label", "ext_held"] {
@@ -56,6 +57,10 @@ pub(in crate::admin) fn with_labels(mut own: OwnType) -> OwnType {
         let taxonomies = r#"["ext_ticket_kind","category","post_tag"]"#;
         let taxonomies = json_decode(taxonomies.as_bytes()).unwrap();
         hyscribe_phpser::wp_array_set(&mut own.args, &["taxonomies"], taxonomies);
+    }
+    if own.name == "ext_lease" {
+        let tags = json_decode(br#"["post_tag"]"#).unwrap();
+        hyscribe_phpser::wp_array_set(&mut own.args, &["taxonomies"], tags);
     }
     own
 }

@@ -29,9 +29,9 @@ pub(super) fn read(admin: &Admin, asked: &Asked, action: &[u8]) -> Option<Respon
             let title = sent(asked.post("new_title")).unwrap_or_default();
             let slug = sent(asked.post("new_slug"));
             // Without the post, the check has refused the request.
-            let post = post("post_id")?;
-            let link = ajax::permalink_html(admin, &post, (&title, slug.as_deref()));
-            html(clean_links(&link).into_bytes())
+            let shown = |post| ajax::permalink_html(admin, &post, (&title, slug.as_deref()));
+            let link = post("post_id").map(shown);
+            return link.map(|link| html(clean_links(&link).into_bytes()));
         }
         b"get-post-thumbnail-html" => {
             let image = asked.post("thumbnail_id").map_or(0, Value::to_int);

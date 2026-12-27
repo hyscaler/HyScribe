@@ -231,16 +231,19 @@ async fn the_actions_write_php_s_rows() {
         Some(path),
     )
     .await;
-    // A site without extensions runs none, and writes the same rows.
-    let deactivate = (b"deactivate".as_slice(), "deactivate");
-    case(
-        &writer,
-        "deactivate",
-        (&[FILE], None, None),
-        deactivate,
-        None,
-    )
-    .await;
+    // A site without extensions runs none, nor does one whose folder of
+    // the plugin is gone, and both write the same rows.
+    let gone = tempfile::tempdir().unwrap();
+    for path in [None, Some(gone.path())] {
+        case(
+            &writer,
+            "deactivate",
+            (&[FILE], None, None),
+            (b"deactivate", "deactivate"),
+            path,
+        )
+        .await;
+    }
 }
 
 /// An activation inserting the extension's posts writes PHP's rows, its

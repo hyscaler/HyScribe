@@ -469,6 +469,8 @@ async fn unported_requests_write_nothing() {
     ] {
         assert!(unported(answer(ajax_delete_tag, post).await), "{post}");
     }
+    let links = "action=add-link_category&newlink_category=X";
+    assert!(unported(answer(ajax_add_terms, links).await));
     for (handler, post) in [
         (delete as Handler, "taxonomy=post_tag"),
         (delete, "taxonomy=nav_menu&tag_ID={tag}"),
@@ -532,4 +534,23 @@ fn an_extension_s_taxonomy_is_written_with_its_count_callback() {
     };
     assert_eq!(counter(b"ext_tally"), Some("ext_tally_count".to_string()));
     assert_eq!(counter(b"ext_plain"), None);
+}
+
+/// The terms added to a taxonomy an extension no longer registers are
+/// listed with a hierarchical taxonomy's own labels.
+#[tokio::test(flavor = "multi_thread")]
+async fn terms_of_a_taxonomy_gone_since_are_listed() {
+    let site = crate::tests::oracle_site().await;
+    let gone = AddedTerms {
+        taxonomy: "ext_gone".into(),
+        under: None,
+        chosen: Vec::new(),
+    };
+    let sent = tokio::task::block_in_place(|| {
+        let handle = tokio::runtime::Handle::current();
+        let reads = crate::login::LoginReads::new(&site, handle, crate::now());
+        let user = hyscribe_model::User::default();
+        gone.sent(&crate::admin::Admin::new(&reads, &site, user))
+    });
+    assert!(sent.contains("Parent Category"), "{sent}");
 }

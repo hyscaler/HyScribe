@@ -66,4 +66,6 @@ async fn restores_of_what_is_not_ported() {
         post_row(951, (1, "inherit", "revision"), ("Block", "Text."), 950),
     ];
     assert!(unported(&restore(&sql, 951).await));
+    let sql = sql.map(|row| row.replace("wp_block", "ext_unwritable"));
+    assert!(unported(&restore(&sql, 951).await));
 }

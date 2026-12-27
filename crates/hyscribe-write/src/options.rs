@@ -53,7 +53,7 @@ pub(crate) fn stored_bytes(value: &Value) -> Vec<u8> {
 
 /// A stored value as `maybe_unserialize()` gives it: `false` for one that
 /// looks serialized but does not decode.
-pub(crate) fn stored(raw: &[u8]) -> Value {
+pub fn stored(raw: &[u8]) -> Value {
     match maybe_unserialize(raw) {
         Maybe::Plain(text) => Value::String(text.to_vec()),
         Maybe::Value(value) => value,

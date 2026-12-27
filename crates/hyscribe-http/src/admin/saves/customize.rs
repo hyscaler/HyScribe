@@ -666,14 +666,14 @@ pub(super) fn create_post<'a>(
         let uuid = uuid.map(Value::to_php_string).unwrap_or_default();
         let uuid = match hyscribe_kses::sanitize_key(&uuid) {
             // The one the manager adopts, or makes, where none is named.
-            none if none.is_empty() => match read(|| site.adopted_changeset()) {
-                Some(adopted) => adopted,
-                None => uuid4()?,
-            },
-            uuid => uuid,
+            none if none.is_empty() => read(|| site.adopted_changeset()).map_or_else(uuid4, Ok),
+            uuid => Ok(uuid),
         };
+        let allowed = unfiltered_html(write, asked.user, site.constants()).await;
+        let allowed = allowed.map_err(Error::from);
+        let (unfiltered_html, uuid) = allowed.and_then(|on| uuid.map(|uuid| (on, uuid)))?;
         let ctx = Context {
-            unfiltered_html: unfiltered_html(write, asked.user, site.constants()).await?,
+            unfiltered_html,
             ..context(
                 asked.user,
                 asked.home,

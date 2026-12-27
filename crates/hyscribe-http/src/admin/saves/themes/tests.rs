@@ -827,3 +827,51 @@ async fn a_switch_to_a_theme_that_is_not_here_is_not_followed_up() {
     let pending = site.db.option("theme_switched").await.unwrap();
     assert_eq!(pending.as_deref(), Some(&b"twentytwentyfive"[..]));
 }
+
+/// A theme whose record of faults cannot be deleted is not switched to: the
+/// activation is refused, its rows with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_whose_faults_cannot_be_cleared_is_not_switched_to() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let dir = tempfile::tempdir().unwrap();
+    install_theme(dir.path());
+    let folder = dir.path().join("themes/hyscribe-theme");
+    std::fs::create_dir(folder.join(hyscribe_ext::faults::FILE)).unwrap();
+    let package = shown_package(dir.path(), "hyscribe-theme");
+    let runtime =
+        hyscribe_ext::Runtime::new(&dir.path().join("plugins"), &dir.path().join("themes"));
+    let site = crate::admin::saves::tests::unread::Unread(
+        hyscribe_config::Constants::default(),
+        false,
+        Some(runtime),
+        None,
+    );
+    let handler = crate::admin::saves::handler("themes", b"activate").unwrap();
+    let _ = check_writes(
+        &fixture_database(),
+        "admin-themes-activate-twentytwentyfour",
+        async |_: &mut Connection| Ok::<(), String>(()),
+        async |conn: &mut Connection, ()| {
+            let get = format!("action=activate&stylesheet=hyscribe-theme{package}");
+            let get = crate::admin::saves::tests::fields(&get);
+            let asked = hyscribe_admin::actions::Asked {
+                user: 1,
+                form: None,
+                ..crate::admin::saves::tests::asked("/hs-admin/", &get, &[])
+            };
+            let answer =
+                crate::admin::saves::tests::acted(&writer, conn, (handler, &site), &asked).await;
+            assert!(
+                matches!(
+                    answer,
+                    Err(hyscribe_write::Error::Refused(super::UNAPPROVED))
+                ),
+                "{answer:?}"
+            );
+            assert_eq!(active(conn).await, "twentytwentyfive");
+            Ok(())
+        },
+    )
+    .await;
+}

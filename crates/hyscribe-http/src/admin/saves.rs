@@ -196,6 +196,11 @@ pub(super) trait Mailed {
     fn mailed(self, waited: usize, sent: usize) -> Self;
 }
 
+/// Whether `kind` is core's posts or pages.
+pub(super) fn core_type(kind: &str) -> bool {
+    ["post", "page"].contains(&kind)
+}
+
 impl Acting for Admin<'_> {
     fn adopted_changeset(&self) -> Option<String> {
         crate::admin::customize::env::Changesets::adoptable_changeset(self)
@@ -275,8 +280,9 @@ impl Acting for Admin<'_> {
     fn thumbnail(&self, post_type: &str, image: i64) -> Option<u64> {
         use hyscribe_admin::classic::ClassicSite;
         let own = hyscribe_admin::menu::MenuUser::own_types(self);
-        let own = own.iter().find(|own| own.name == post_type)?;
-        if !own.supports("thumbnail") || !self.featured_images(post_type) {
+        let own = own.iter().find(|own| own.name == post_type);
+        let supported = own.map_or(core_type(post_type), |own| own.supports("thumbnail"));
+        if !supported || !self.featured_images(post_type) {
             return None;
         }
         if image == -1 {
@@ -291,8 +297,11 @@ impl Acting for Admin<'_> {
     fn preview_url(&self, id: u64, args: &[(&str, String)]) -> Option<String> {
         let post = PostsSite::post(self, id)?;
         let own = hyscribe_admin::menu::MenuUser::own_types(self);
-        own.iter()
-            .find(|own| own.name == post.post_type && own.viewable)?;
+        let viewable = core_type(&post.post_type)
+            || own
+                .iter()
+                .any(|own| own.name == post.post_type && own.viewable);
+        viewable.then_some(())?;
         let args: Vec<_> = args
             .iter()
             .map(|(name, value)| (name.as_bytes(), Some(value.as_bytes())))

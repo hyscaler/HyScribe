@@ -489,7 +489,7 @@ fn a_newer_autosave_is_compared_with_the_form() {
 
 /// The page tells of an autosave that says something else, lists one that
 /// says the same no more, and gives an auto draft no title. A type nobody
-/// registered has no page, nor a post whose featured file is no image.
+/// registered has no page, and a featured file that is no image shows none.
 #[test]
 fn a_page_is_of_what_the_site_knows() {
     let site = Role("e5kept:administrator");
@@ -508,7 +508,9 @@ fn a_page_is_of_what_the_site_knows() {
         ..ticket("publish")
     };
     assert_eq!(shown(&of("ext_gone")), None);
-    assert_eq!(shown(&of("ext_lease")), None);
+    let file = shown(&of("ext_lease")).unwrap();
+    let kept = part(&file, "<div id=\"postimagediv\"", "</div>\n</div>");
+    assert!(kept.contains("Set featured image") && !kept.contains("<img"));
 }
 
 /// The boxes the user hid stay in the page, hidden, and the Custom Fields

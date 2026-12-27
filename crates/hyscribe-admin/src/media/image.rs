@@ -150,15 +150,30 @@ pub(super) fn image_src(
     post: &Post,
     size: (i64, i64),
 ) -> (Vec<u8>, i64, i64) {
-    let file = site.meta(post, "_wp_attached_file").unwrap_or_default();
-    let image = is_image(&file, &post.mime_type);
-    let found = attachment_url(site, post)
-        .and_then(|url| downsize(url, &metadata(site, post), image, size));
-    found.unwrap_or_else(|| {
+    stored_src(site, post, size).unwrap_or_else(|| {
+        let file = site.meta(post, "_wp_attached_file").unwrap_or_default();
         let icon = icon_name(&file, &post.mime_type);
         let src = format!("{}/wp-includes/images/media/{icon}.svg", site.site_url());
         (src.into_bytes(), 48, 64)
     })
+}
+
+/// `image_downsize()` of `post` for a box: none of a file with no image.
+fn stored_src(site: &dyn PostsSite, post: &Post, size: (i64, i64)) -> Option<(Vec<u8>, i64, i64)> {
+    let file = site.meta(post, "_wp_attached_file").unwrap_or_default();
+    let image = is_image(&file, &post.mime_type);
+    downsize(
+        attachment_url(site, post)?,
+        &metadata(site, post),
+        image,
+        size,
+    )
+}
+
+/// `wp_get_attachment_image( $id, $size )` for a box, none of a file with no
+/// image.
+pub(super) fn stored_image(site: &dyn PostsSite, post: &Post, size: (i64, i64)) -> Option<String> {
+    stored_src(site, post, size).map(|_| attachment_image(site, post, size))
 }
 
 /// The thumbnail of attachment `id`: its image, or its type's icon.

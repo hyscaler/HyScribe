@@ -354,7 +354,6 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
         ("post", preview(8961, "edit_date=1&aa=x")),
         ("post", preview(8965, "")),
         ("post", preview(8964, "")),
-        ("post", preview(1, "")),
         ("admin-ajax", add(8961, "metakeyinput[]=x")),
         ("admin-ajax", add(8966, "metakeyinput=height&metavalue=1")),
         (
@@ -442,7 +441,7 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
     for sent in [
         "=x".to_string(),
         autosave(8961, "tags_input=x"),
-        autosave(1, ""),
+        autosave(8964, ""),
     ] {
         let answer = beat(1, &sent).await;
         assert!(

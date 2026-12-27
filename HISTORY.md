@@ -2,6 +2,16 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Posts and pages in the classic editor
+
+- A plugin that turns the block editor off for posts and pages (`use_block_editor_for_post_type`, `use_block_editor_for_post`) gives them WordPress's classic editor: new and existing ones, with categories, tags, formats, the sticky checkbox, page templates, the notices of the posts page and the privacy policy page, a draft of the Customizer's, and the help tabs. v0.2.11 opened the block editor in spite of the filter
+- Its form, preview, autosave, lock, trash and Ajax actions check each field's capability as WordPress does, and content made of blocks is stored as PHP stores it
+- Fixed: a new post under a `default_post_format` opens, in either editor, with that format; it was answered 501
+- Fixed: a featured file that is not an image, a PDF for one, no longer keeps a post's or a song's edit screen from opening; its preview image is shown where it has one
+- Fixed: trashing a post without a title or any content says that it could not be trashed, no longer that the database failed
+- `replace_editor` true is still answered 501
+- Recorded from PHP: 337 requests of `reference/classic-editor/golden.sh posts`
+
 ## 2026-12-27: Redirect hosts the site's owner names
 
 - `[http] redirect_dynamic` (SDK 0.10) lets the owner name hosts a plugin may send visitors to, such as the one a shop keeps its downloads on: on the Permissions screen with their password, or with `hyscribe plugin grants`. They are kept with the plugin's other decisions, apart from the hosts it sends requests to (ADR 0034's amendment, proposed)

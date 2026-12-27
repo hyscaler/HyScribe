@@ -48,7 +48,7 @@ pub fn permalink_html(
 }
 
 /// `wp_send_json_success( _wp_post_thumbnail_html( $image, $post ) )`;
-/// `None` for a file whose image is not ported.
+/// `None` for a post of another type.
 pub fn thumbnail_html(site: &dyn ClassicSite, post: &Post, image: i64) -> Option<Vec<u8>> {
     let kind = PostType::named(post.post_type.as_bytes(), site.own_types())?;
     let labels = kind.labels();
@@ -57,7 +57,7 @@ pub fn thumbnail_html(site: &dyn ClassicSite, post: &Post, image: i64) -> Option
         labels.set_featured_image.as_str(),
         labels.remove_featured_image.as_str(),
     );
-    let html = crate::menu::clean_links(&featured_box(site, post, image, names)?);
+    let html = crate::menu::clean_links(&featured_box(site, post, image, names));
     let answer = object(vec![
         ("success", Value::Bool(true)),
         ("data", Value::String(html.into_bytes())),

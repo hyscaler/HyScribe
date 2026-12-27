@@ -198,7 +198,7 @@ impl Content {
     /// The editor of the content; none for a type without one.
     pub(super) fn of(editor: &Editor) -> Option<Content> {
         let (site, browser) = (editor.site, editor.request.browser);
-        if !editor.kind.supports("editor") {
+        if !editor.writes {
             return None;
         }
         let cookie = site.settings_cookie();

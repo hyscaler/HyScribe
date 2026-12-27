@@ -933,7 +933,7 @@ async fn comment_hooks_run_as_the_person_who_comments() {
                 let nonce = crate::admin::tests::nonce_of(&site, &cookies, id, "wp_rest").await;
                 asked = asked.header("x-wp-nonce", nonce);
             }
-            asked = asked.uri("/wp-json/wp/v2/comments");
+            asked = asked.uri("/?rest_route=/wp/v2/comments");
             format!("post=1&content=By+{user}.")
         };
         let mut asked = asked.body(Body::from(body)).unwrap();

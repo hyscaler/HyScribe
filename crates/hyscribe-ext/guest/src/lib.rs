@@ -3600,7 +3600,7 @@ fn compose_probe(probe: &str) -> Answer {
             blocks::compose(&[of(half + 1)]),
             blocks::compose(&[of(half - 6), blocks::Piece::Blocks("text".into())]),
             blocks::compose(&[blocks::inner(&[("a", "bc".into())])]),
-            blocks::compose(&[blocks::inner(&[("", Value::Null)])]),
+            blocks::compose(&[blocks::inner(&[("ab", Value::Null)])]),
         ],
         "json" => vec![blocks::compose(&[
             blocks::inner(&[("postId", Value::Int(7)), ("n", Value::Json("[1]".into()))]),

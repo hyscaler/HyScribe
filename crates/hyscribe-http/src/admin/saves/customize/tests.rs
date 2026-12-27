@@ -789,6 +789,26 @@ async fn only_a_menu_item_is_deleted() {
     assert_eq!(conn.fetch_all(left).await.unwrap().len(), 1);
 }
 
+/// Another user's posts named as made for the menus are left as they are,
+/// where PHP dates an auto-draft, makes it a draft or trashes a draft.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_user_s_posts_are_not_the_changeset_s() {
+    let _saves = SAVES.lock().await;
+    let rig = Rig::new(CREATED).await;
+    let mut conn = connect(&rig.db).await;
+    let data = r#"{"nav_menus_created_posts":{"value":[8101,8103]}}"#;
+    for post in [
+        saving(240, None, data, &[]),
+        saving(241, Some("draft"), data, &[]),
+        publishing(242, data, &[]),
+    ] {
+        rig.send(&mut conn, AUTHOR, &post).await.unwrap();
+        let left = "SELECT ID FROM wp_posts WHERE post_date = '2026-01-02 00:00:00' AND \
+            (ID = 8101 AND post_status = 'auto-draft' OR ID = 8103 AND post_status = 'draft')";
+        assert_eq!(conn.fetch_all(left).await.unwrap().len(), 2, "{post:?}");
+    }
+}
+
 /// What a case of drafts leaves behind, taken away.
 const CLEAN: &str = "DELETE FROM wp_postmeta WHERE post_id IN \
         (SELECT ID FROM wp_posts WHERE post_type = 'customize_changeset'); \

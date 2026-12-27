@@ -172,6 +172,16 @@ pub(super) fn asking<R>(run: impl FnOnce() -> R) -> (R, Vec<PostQuery>, Vec<Term
     (result, posts, terms)
 }
 
+/// The values a preview gives a new menu and an item in it.
+pub(crate) fn previewed(id: &str) -> Option<Value> {
+    let json = match id {
+        "nav_menu[-1]" => r#"{"name":"Drafted","parent":0}"#,
+        "nav_menu_item[-2]" => r#"{"type":"post_type","object":"page","object_id":2}"#,
+        _ => return None,
+    };
+    hyscribe_phpser::json_decode(json.as_bytes())
+}
+
 /// A variant `m48...` of `reference/menus/variants.php` over the states of
 /// `reference/menus/*.sql`, as `m48two+content+many`.
 #[derive(Clone, Debug)]
@@ -188,6 +198,11 @@ impl Menus {
             variant: name,
             states: parts.collect(),
         })
+    }
+
+    /// Whether a changeset's settings are previewed over the state.
+    pub(crate) fn previews(&self) -> bool {
+        self.has("previewed")
     }
 
     fn has(&self, state: &str) -> bool {

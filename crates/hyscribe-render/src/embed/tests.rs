@@ -812,3 +812,14 @@ fn nothing_is_fetched_or_rendered_past_the_request_s_time() {
         assert_eq!(filtered == image, late);
     }
 }
+
+/// A paragraph embeds the URL it holds alone, and needs one.
+#[test]
+fn a_paragraph_holds_a_whole_url() {
+    let found = |text: &str, lead| super::paragraph(text.as_bytes(), 0, lead);
+    assert_eq!(found("<p>https://a.test</p>", 3), Some((17, 21)));
+    assert_eq!(found("<p>https://</p>", 3), None);
+    assert_eq!(found("https://a.test</p>", 0), None);
+    // The search goes on at the URL itself, past its paragraph's tag.
+    assert_eq!(super::paragraph(b"<p>https://a.test</p>", 3, 3), None);
+}

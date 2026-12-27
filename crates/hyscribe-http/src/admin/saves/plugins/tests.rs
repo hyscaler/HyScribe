@@ -4362,7 +4362,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 41);
+    assert_eq!(seen, 42);
     let extra = include_str!("../../../../../../reference/main-query/singular.sql");
     raw_sql(&config, extra).await;
     hyscribe_db::cache::flush(&config);

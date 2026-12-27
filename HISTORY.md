@@ -30,6 +30,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a search for `0` listed every post. It is searched for, and its posts are in date order
 - Recorded from PHP: 32 requests of `reference/search-order/golden.sh`
 
+## 2026-12-27: What a request keeps of the database
+
+- Fixed: the bound of 16 MiB on what a request keeps of the database now counts a transient's timeout too
+
 ## 2026-12-27: Repeated attributes in markup
 
 - Fixed: markup that repeats an attribute hundreds of times in one tag, where the attribute is removed more than once, could make the page grow to gigabytes. The text copied there, as WordPress copies it, now stops at 1 MiB a document

@@ -232,6 +232,10 @@ fn user_meta_is_told_as_it_is_read() {
         assert_eq!(told(&grants, hook, &args).as_deref(), expected, "{hook}");
     }
     assert_eq!(told(&grants, "updated_user_meta", &[]), None);
+    // A registration without the name it is of.
+    for hook in ["register_post_type_args", "register_taxonomy_args"] {
+        assert_eq!(told(&grants, hook, &[Value::Null]), None, "{hook}");
+    }
 }
 
 /// An option's save action is told as it is to an extension that reads the

@@ -66,13 +66,20 @@ impl Held {
         true
     }
 
+    /// Has `put` keep an answer of `bytes`, if there is room for it.
+    fn keep(&mut self, bytes: usize, put: impl FnOnce(&mut Held)) {
+        if self.room(bytes) {
+            put(self);
+        }
+    }
+
     fn post(&mut self, at: u64, id: u64, post: Option<Post>) {
         let texts = post.as_ref().map_or(0, |post| {
             post.content.len() + post.title.len() + post.excerpt.len() + size_of::<Post>()
         });
-        if self.room(ENTRY + texts) {
-            self.posts.insert(id, (at, post));
-        }
+        self.keep(ENTRY + texts, |held| {
+            held.posts.insert(id, (at, post));
+        });
     }
 }
 
@@ -118,10 +125,10 @@ impl Kept {
             return Ok(Some(value.clone()));
         }
         let answer = db.option_by_name(name).await?;
-        let mut held = lock(&self.0);
-        if held.room(ENTRY + name.len() + answer.as_ref().map_or(0, Vec::len)) {
+        let bytes = ENTRY + name.len() + answer.as_ref().map_or(0, Vec::len);
+        lock(&self.0).keep(bytes, |held| {
             held.options.insert(name.to_string(), (at, answer.clone()));
-        }
+        });
         Ok(answer)
     }
 
@@ -140,11 +147,11 @@ impl Kept {
             return Ok(pair);
         }
         let pair = db.read_pair(option, timeout).await?;
-        let mut held = lock(&self.0);
-        let value = pair.2.as_ref().map_or(0, Vec::len);
-        if held.room(2 * ENTRY + option.len() + value) {
+        let texts = [&pair.1, &pair.2].into_iter().flatten().map(Vec::len);
+        let bytes = 2 * ENTRY + option.len() + texts.sum::<usize>();
+        lock(&self.0).keep(bytes, |held| {
             held.pairs.insert(option.to_string(), (at, pair.clone()));
-        }
+        });
         Ok(pair)
     }
 
@@ -219,9 +226,9 @@ impl Kept {
             if id == object {
                 answer = Arc::clone(&rows);
             }
-            if held.room(bytes) {
+            held.keep(bytes, |held| {
                 held.meta.insert((table, id), (at, rows));
-            }
+            });
         }
         Ok(answer)
     }
@@ -262,7 +269,11 @@ impl Db {
     }
 
     /// Each of `ids` with its metadata rows, in row order, without secrets.
-    async fn objects_meta(&self, meta: Meta, ids: &[u64]) -> Result<Vec<(u64, Metadata)>, DbError> {
+    async fn objects_meta(
+        &self,
+        meta: Meta,
+        ids: &[u64],
+    ) -> Result<HashMap<u64, Metadata>, DbError> {
         let [select, order] = meta.of_objects();
         let mut sql = Sql::new(select);
         list(&mut sql, ids.iter().map(|id| Bind::Int(*id)));
@@ -275,15 +286,12 @@ impl Db {
             let value = c.nullable("meta_value");
             c.finish((id, (key, value)))
         };
-        let mut found: Vec<(u64, Metadata)> = ids.iter().map(|id| (*id, Vec::new())).collect();
-        for row in rows.iter().map(row) {
-            let (id, row) = row?;
-            let of = found.iter_mut().find(|(object, _)| *object == id);
-            if let Some((_, rows)) = of {
-                rows.push(row);
-            }
-        }
-        Ok(found)
+        let mut found: HashMap<u64, Metadata> = ids.iter().map(|id| (*id, Vec::new())).collect();
+        let read = rows
+            .iter()
+            .map(row)
+            .try_for_each(|row| row.map(|(id, row)| found.entry(id).or_default().push(row)));
+        read.map(|()| found)
     }
 }
 

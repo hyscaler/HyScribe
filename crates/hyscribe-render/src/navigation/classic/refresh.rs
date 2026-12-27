@@ -46,10 +46,8 @@ pub(super) fn export(site: &dyn Site, args: &mut Vec<(Key, Value)>) {
         Some(Value::String(wrap)) => wrap.starts_with(b"<"),
         _ => false,
     };
-    let numbered = match get(args, "menu") {
-        Some(menu) => menu.is_numeric() || matches!(menu, Value::Object { .. }),
-        None => false,
-    };
+    let numbered = get(args, "menu")
+        .is_some_and(|menu| menu.is_numeric() || matches!(menu, Value::Object { .. }));
     let refreshed = !empty("echo")
         && (empty("fallback_cb") || text("fallback_cb"))
         && (empty("walker") || text("walker"))

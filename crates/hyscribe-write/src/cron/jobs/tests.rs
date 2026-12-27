@@ -679,3 +679,37 @@ fn a_post_s_type_is_core_s_an_extension_s_or_refused() {
         assert!(registered(&own, name).is_err(), "{name}");
     }
 }
+
+/// Posts of a type nobody registers stay, trashed or never saved.
+#[tokio::test]
+async fn posts_of_an_unknown_type_are_not_deleted() {
+    rolled_back(async |w| {
+        let old = Context {
+            now: OLD,
+            ..admin()
+        };
+        let mut ids = Vec::new();
+        for status in ["publish", "auto-draft"] {
+            let id = crate::posts::wp_insert_post(w, &old, oracle_post(status));
+            let id = id.await.unwrap();
+            if status == "publish" {
+                wp_trash_post(w, &old, id).await.unwrap();
+            }
+            let mut post = w.post(id).await.unwrap().unwrap();
+            post.post_type = "ext_gone".into();
+            post.date = "2001-01-01 00:00:00".into();
+            w.update_post(id, &post).await.unwrap();
+            ids.push(id);
+        }
+        let trashed = w.posts_trashed_before(OLD + 1).await.unwrap();
+        assert!(trashed.contains(&ids[0]), "{trashed:?}");
+        let drafts = w.old_auto_draft_ids(crate::now()).await.unwrap();
+        assert!(drafts.contains(&ids[1]), "{drafts:?}");
+        wp_scheduled_delete(w, &cron(), None, &[]).await.unwrap();
+        wp_delete_auto_drafts(w, &cron(), &[]).await.unwrap();
+        for id in ids {
+            assert!(w.post(id).await.unwrap().is_some(), "{id}");
+        }
+    })
+    .await;
+}

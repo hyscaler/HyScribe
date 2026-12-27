@@ -136,7 +136,7 @@ fn rfc2822(date: &[u8]) -> Option<i64> {
     // The pattern is not anchored: a day's last two digits are the day.
     let kept = day.bytes().rev().take(2);
     let kept = kept.take_while(u8::is_ascii_digit).count();
-    let day = field(day.get(day.len() - kept..)?, 2)?;
+    let day = field(day.get(day.len() - kept..).unwrap_or_default(), 2)?;
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
     ];
@@ -161,7 +161,7 @@ fn rfc2822(date: &[u8]) -> Option<i64> {
     let zone = match rest.first().map(|z| z.to_ascii_uppercase()) {
         None => 0,
         Some(zone) if matches!(zone.as_bytes(), [b'+' | b'-', _, _, _, _, ..]) => {
-            let value = field(zone.get(1..5)?, 4)?;
+            let value = field(zone.get(1..5).unwrap_or_default(), 4)?;
             let offset = value / 100 * 3600 + value % 100 * 60;
             if zone.starts_with('-') {
                 -offset

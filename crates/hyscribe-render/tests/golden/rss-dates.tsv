@@ -111,6 +111,11 @@ Sun, 31 Nov 2026 9:00	1796547600	strtotime
 4 Nov 69 9:00	3150781200	strtotime
 4 Nov 70 9:00	26557200	strtotime
 4 Nov 2026 9:00 +2500	-	strtotime
+4 Nov 2026 9:00 +0159	1793775660	strtotime
+4 Nov 2026 9:00 +0160	-	strtotime
+4 Nov 2026 9:00 +0175	-	strtotime
+4 Nov 2026 9:00 +1459	1793728860	strtotime
+4 Nov 2026 9:00 +1500	1793728800	strtotime
 4 Nov 2026  9:00 +0100x	1793779200	strtotime
 Wed,, 4 Nov 2026 9:00	1793782800	strtotime
 Wed4 Nov 2026 9:00	1793782800	strtotime

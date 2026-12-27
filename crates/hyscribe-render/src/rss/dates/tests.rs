@@ -67,5 +67,5 @@ fn reads_dates_as_simplepie() {
         }
         read += usize::from(ours.is_some());
     }
-    assert_eq!(read, 1126);
+    assert_eq!(read, 1128);
 }

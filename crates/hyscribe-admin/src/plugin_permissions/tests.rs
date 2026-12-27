@@ -13,6 +13,7 @@ fn permission(item: &str, heading: &'static str, standing: Standing) -> Permissi
         required: false,
         standing,
         cautious: false,
+        warnings: Vec::new(),
         page: None,
     }
 }
@@ -100,6 +101,29 @@ fn keeping_files_of_requests_is_warned_of() {
         "{page}"
     );
     assert!(page.contains("<p>Visitors can then put files in the uploads folder, within the media library's checks.</p>"));
+}
+
+/// Under the options, what writing one that controls the site allows, a line
+/// each, escaped; the checkboxes stand as without it.
+#[test]
+fn an_option_that_controls_the_site_is_warned_of() {
+    let mut plugin = permissions(false);
+    plugin.items = vec![
+        Permission {
+            warnings: vec!["One <b>.".into(), "Two.".into()],
+            ..permission("capabilities.options:home", "Options", Standing::Approved)
+        },
+        permission("capabilities.options:ext", "Options", Standing::Pending),
+        permission(
+            "options.read:home",
+            "Options it only reads",
+            Standing::Pending,
+        ),
+    ];
+    let page = shown(&plugin, Said::Nothing);
+    let boxes = "value=\"capabilities.options:home\" checked='checked' /> home</label><br />\n<label for=\"permission-1\"><input name=\"approve[]\" type=\"checkbox\" id=\"permission-1\" value=\"capabilities.options:ext\" checked='checked' /> ext</label> <span class=\"description\">Not yet decided</span></fieldset><div class=\"notice notice-warning inline\"><p>One &lt;b&gt;.</p></div><div class=\"notice notice-warning inline\"><p>Two.</p></div></td>\n</tr>\n";
+    assert!(page.contains(boxes), "{page}");
+    assert_eq!(page.matches("notice-warning inline").count(), 2, "{page}");
 }
 
 /// Each group a row, each permission a checkbox: required ones checked and

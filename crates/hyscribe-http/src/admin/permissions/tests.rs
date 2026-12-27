@@ -388,6 +388,25 @@ async fn an_added_hook_is_decided_on_the_screen() {
     }
 }
 
+/// An option that gives control over the site is warned of beside the
+/// options, decided or not, and the warning asks nothing again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_option_that_controls_the_site_is_warned_of() {
+    let _saves = SAVES.lock().await;
+    let (site, cookies, plugins, _dir) = served().await;
+    let file = plugins.path().join("hyscribe-test/hyscribe.ext.toml");
+    let manifest = std::fs::read_to_string(&file).unwrap();
+    let wider = manifest.replacen("options = [\"ext\",", "options = [\"ext\", \"home\",", 1);
+    std::fs::write(&file, wider).unwrap();
+    let warning = "</fieldset><div class=\"notice notice-warning inline\"><p>Writing home moves the site&#039;s address, which can send every visitor to another site.</p></div></td>";
+    let page = page_of(send(&site, "GET", SCREEN, &cookies, None).await).await;
+    assert_eq!(page.matches(warning).count(), 1, "{page}");
+    crate::extensions::tests::approve_every(&found(&plugins));
+    let page = page_of(send(&site, "GET", SCREEN, &cookies, None).await).await;
+    assert_eq!(page.matches(warning).count(), 1, "{page}");
+    assert!(!page.contains("Not yet decided"), "{page}");
+}
+
 /// A theme's permissions are decided on the same screen under Appearance:
 /// activating one with a hook undecided asks for it first, the save
 /// activates it, and who may not switch themes is refused.

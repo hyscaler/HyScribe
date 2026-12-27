@@ -886,6 +886,54 @@ fn remote_asset_hosts_say_whose_code_runs_where() {
     }
 }
 
+/// An option that gives control over the site is warned of where it may be
+/// written, in any case and under a prefix, one line for each; none is where
+/// it is only read, for an extension's own option or for another permission.
+#[test]
+fn the_options_that_control_a_site_are_warned_of() {
+    let role =
+        "Writing default_role chooses the role every new account gets, administrator included.";
+    assert_eq!(warnings("capabilities.options:default_role"), [role]);
+    assert_eq!(warnings("capabilities.options:Default_Role"), [role]);
+    assert_eq!(warnings("capabilities.options:default_*"), [role]);
+    let named = |item: &str| {
+        let lines = warnings(&format!("capabilities.options:{item}"));
+        let option = |line: &String| line.split(' ').nth(1).unwrap().to_owned();
+        lines.iter().map(option).collect::<Vec<_>>()
+    };
+    for option in [
+        "users_can_register",
+        "active_plugins",
+        "siteurl",
+        "home",
+        "admin_email",
+        "new_admin_email",
+        "template",
+        "stylesheet",
+        "permalink_structure",
+        "upload_path",
+        "upload_url_path",
+    ] {
+        assert_eq!(named(option), [option]);
+    }
+    assert_eq!(named("upload_*"), ["upload_path", "upload_url_path"]);
+    for roles in [
+        "wp_user_roles",
+        "shop_user_roles",
+        "wp_u*",
+        "shop_user_roles*",
+    ] {
+        assert_eq!(named(roles), ["user_roles"], "{roles}");
+    }
+    assert_eq!(named("*").len(), CONTROL.len());
+    for own in ["ext", "ext_*", "homes", "template_", "my_home", "shop_u*"] {
+        assert!(named(own).is_empty(), "{own}");
+    }
+    for item in ["options.read:home", "transients.names:home", "hooks"] {
+        assert!(warnings(item).is_empty(), "{item}");
+    }
+}
+
 /// The items shown unchecked until decided (ADR 0032's defaults): a copy
 /// of the administrator, or of any role holding a capability that manages
 /// the site, its users or its plugins, among them.

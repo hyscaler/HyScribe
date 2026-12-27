@@ -66,6 +66,8 @@ pub struct Permission {
     pub standing: Standing,
     /// Whether it is shown unchecked while undecided.
     pub cautious: bool,
+    /// What it is warned of, a sentence each.
+    pub warnings: Vec<String>,
     /// The ID of the page the option of a page permission holds now, `0`
     /// for none: what approving binds, and what the form posts back so a
     /// change between the screen and the save is refused.
@@ -262,8 +264,18 @@ fn form(site: &dyn PostsSite, request: &Request, plugin: &Permissions) -> String
             }
             _ => "",
         };
+        let warned: String = group
+            .iter()
+            .flat_map(|item| &item.warnings)
+            .map(|warning| {
+                format!(
+                    "<div class=\"notice notice-warning inline\"><p>{}</p></div>",
+                    esc_html(warning.as_bytes())
+                )
+            })
+            .collect();
         rows.push_str(&format!(
-            "<tr>\n<th scope=\"row\">{0}</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>{0}</span></legend>{1}</fieldset>{sensitive}</td>\n</tr>\n",
+            "<tr>\n<th scope=\"row\">{0}</th>\n<td><fieldset><legend class=\"screen-reader-text\"><span>{0}</span></legend>{1}</fieldset>{sensitive}{warned}</td>\n</tr>\n",
             first,
             boxes.join("<br />\n"),
         ));

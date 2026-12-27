@@ -249,7 +249,11 @@ async fn values_match_the_text_protocol() {
                     .map(|v| format!("{v:?}"))
                     .collect::<Vec<_>>()
             };
-            assert_eq!(shown(&values(binary_row)), shown(&expected), "{select}");
+            assert_eq!(
+                shown(&values(binary_row, None)),
+                shown(&expected),
+                "{select}"
+            );
         }
         assert_eq!(texts.len(), binaries.len());
     }
@@ -435,6 +439,16 @@ async fn selections_past_their_time_are_stopped() {
     assert!(wrong.unwrap_err().0.contains("Unknown column"));
 }
 
+/// The watchdog's connection id, and the digits only MariaDB fixes.
+#[tokio::test]
+async fn the_server_is_told_with_its_connection() {
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    let id = connection_id(&mut conn).await.unwrap();
+    let told = server(&mut conn).await.unwrap();
+    assert_eq!(told, (id, !hyscribe_testkit::mysql()));
+}
+
 /// Selections fail with the connection: one the server ended before they
 /// began, and a pool that is closed.
 #[tokio::test]
@@ -578,6 +592,8 @@ fn listed(line: &str) -> (&str, Prepared) {
         panic!("{line}");
     };
     let sql = sql.replace("{prefix}", "wp_");
+    // Longer than MySQL's temporary tables keep of a parameter.
+    let sql = sql.replace("{long}", &"abc ".repeat(20_000));
     let prepared = match args {
         "-" => Prepared::raw(&sql).unwrap(),
         json => {
@@ -675,7 +691,7 @@ pub(crate) fn shop(query: &Prepared) -> Result<CheckedStatement, hyscribe_sqlche
         .filter_map(|line| line.strip_prefix("CREATE TABLE wp_"))
         .filter_map(|rest| rest.split_once(' '))
         .map(|(name, _)| name.to_string())
-        .chain(["hss_log".to_string()])
+        .chain(["hss_log", "hsl_kinds"].map(String::from))
         .collect();
     let meta: BTreeSet<String> = names(&[
         "_stock",
@@ -699,15 +715,8 @@ pub(crate) fn shop(query: &Prepared) -> Result<CheckedStatement, hyscribe_sqlche
     check(policy, query)
 }
 
-/// A shop's statements, its upserts, stock reservations, counters and
-/// reports, run in turn in one action that is rolled back, write and read
-/// as they do through PHP's `$wpdb`.
-#[tokio::test]
-async fn the_commerce_corpus_gives_php_s_rows() {
-    let _one = ONE_AT_A_TIME.lock().await;
-    let writer = writer().await;
-    let golden = include_str!("../../tests/golden/commerce.tsv");
-    let state = include_str!("../../../../reference/db/commerce.sql");
+/// Drops the tables `state`, a corpus's SQL, creates.
+async fn drop_tables(writer: &Writer, state: &str) {
     let tables: Vec<&str> = state
         .lines()
         .filter_map(|line| line.strip_prefix("CREATE TABLE "))
@@ -715,8 +724,21 @@ async fn the_commerce_corpus_gives_php_s_rows() {
         .map(|(name, _)| name)
         .collect();
     let dropped = format!("DROP TABLE IF EXISTS {}", tables.join(", "));
-    let drop_tables = || sqlx::raw_sql(sqlx::AssertSqlSafe(dropped.clone())).execute(&writer.pool);
-    drop_tables().await.unwrap();
+    let dropped = sqlx::raw_sql(sqlx::AssertSqlSafe(dropped));
+    dropped.execute(&writer.pool).await.unwrap();
+}
+
+/// Runs the statements of `list` in turn in one action over the tables of
+/// `state`, and asserts that each answers as `golden` has it; a write's
+/// count of rows only when `counted`, as the driver asks for the rows
+/// matched, where PHP counts those changed.
+async fn corpus<'w>(
+    writer: &'w Writer,
+    state: &'static str,
+    (list, golden): (&str, &str),
+    counted: bool,
+) -> Write<'w> {
+    drop_tables(writer, state).await;
     for line in state.lines().filter(|l| l.starts_with("CREATE ")) {
         sqlx::raw_sql(line).execute(&writer.pool).await.unwrap();
     }
@@ -724,23 +746,97 @@ async fn the_commerce_corpus_gives_php_s_rows() {
     for line in state.lines().filter(|l| l.starts_with("INSERT ")) {
         sqlx::raw_sql(line).execute(write.tx.conn()).await.unwrap();
     }
-    let list = include_str!("../../../../reference/db/commerce.list");
     let mut ran = 0;
     for line in list.lines().filter(|l| !l.starts_with('#')) {
         let (name, prepared) = listed(line);
         let checked = shop(&prepared).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let answer = write.extension(&checked, CORPUS).await;
         let answer = answer.unwrap_or_else(|e| panic!("{name}: {e:?}: {}", checked.sql()));
-        as_php(golden, name, &checked, &answer);
+        if counted || checked.kind() == Kind::Select {
+            as_php(golden, name, &checked, &answer);
+        }
         ran += 1;
     }
     assert_eq!(ran, golden.lines().count());
+    write
+}
+
+/// A shop's statements, its upserts, stock reservations, counters and
+/// reports, run in turn in one action that is rolled back, write and read
+/// as they do through PHP's `$wpdb`.
+#[tokio::test]
+async fn the_commerce_corpus_gives_php_s_rows() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let state = include_str!("../../../../reference/db/commerce.sql");
+    let files = (
+        include_str!("../../../../reference/db/commerce.list"),
+        include_str!("../../tests/golden/commerce.tsv"),
+    );
+    let mut write = corpus(&writer, state, files, true).await;
     // The driver asks for the rows matched, where PHP counts those changed.
     let same = Prepared::raw("UPDATE wp_wc_orders SET id = id WHERE id = 70").unwrap();
     let same = write.extension(&shop(&same).unwrap(), CORPUS).await;
     assert_eq!(same.map(|answer| answer.rows_affected), Ok(1));
     drop(write);
-    drop_tables().await.unwrap();
+    drop_tables(&writer, state).await;
+}
+
+/// Text literals beside numbers, dates and columns of every kind, bound,
+/// answer and write what PHP's do in the statement's text, on MariaDB and on
+/// MySQL, which types a parameter by its neighbours.
+#[tokio::test]
+async fn a_bound_literal_has_the_type_php_s_has() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let state = include_str!("../../../../reference/db/literals.sql");
+    let golden = match hyscribe_testkit::mysql() {
+        true => include_str!("../../tests/golden/literals-mysql.tsv"),
+        false => include_str!("../../tests/golden/literals.tsv"),
+    };
+    let list = include_str!("../../../../reference/db/literals.list");
+    drop(corpus(&writer, state, (list, golden), false).await);
+    drop_tables(&writer, state).await;
+}
+
+/// MySQL refuses a joined text beside a `latin1` column, where a short one is
+/// bound plainly instead; a long one, which it might then cut, stays refused.
+#[tokio::test]
+async fn a_long_value_is_refused_rather_than_cut() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let state = include_str!("../../../../reference/db/literals.sql");
+    let mut write = corpus(&writer, state, ("", ""), false).await;
+    let mut lengths = async |value: &str| {
+        let sql = "SELECT LENGTH(x.v) FROM (SELECT COALESCE(l, %s) AS v \
+                   FROM {prefix}hsl_kinds WHERE id = 4) AS x"
+            .replace("{prefix}", "wp_");
+        let query = shop(&prepare(&sql, &[text_of(value)]).unwrap()).unwrap();
+        write.extension(&query, CORPUS).await.map(|a| a.rows)
+    };
+    let rows = |length: &str| Ok(vec![vec![Some(length.as_bytes().to_vec())]]);
+    assert_eq!(lengths("abc").await, rows("3"));
+    let long = lengths(&"abcd".repeat(20_000)).await;
+    if hyscribe_testkit::mysql() {
+        assert!(
+            matches!(&long, Err(Unanswered::Server(why)) if why.contains("Illegal mix of collations")),
+            "{long:?}"
+        );
+    } else {
+        assert_eq!(long, rows("80000"));
+    }
+    // Two collations no literal takes part in: the plain text fails too.
+    let mixed = "SELECT COALESCE(l, 'x') FROM wp_hsl_kinds \
+                 WHERE s COLLATE utf8mb4_bin = tx COLLATE utf8mb4_general_ci";
+    let mixed = write
+        .extension(&shop(&Prepared::raw(mixed).unwrap()).unwrap(), CORPUS)
+        .await;
+    assert!(
+        matches!(&mixed, Err(Unanswered::Server(why)) if why.contains("Illegal mix of collations")),
+        "{mixed:?}"
+    );
+    drop(write);
+    drop_tables(&writer, state).await;
 }
 
 /// Two orders reserving the last of a product's stock at once: the second

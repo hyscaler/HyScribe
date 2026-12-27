@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Dates</title><link>https://example.org/</link>
+<item><title>0</title><link>https://example.org/0</link><pubDate>Tue, 24 Nov 2026 11:00:00 CET</pubDate></item>
+<item><title>1</title><link>https://example.org/1</link><pubDate>mar. 24 novembre 2026 11:00:00 +0530</pubDate></item>
+<item><title>2</title><link>https://example.org/2</link><pubDate>Dienstag, 24 Dezember 2026 11:00:00 (a (b) \) c) EST</pubDate></item>
+<item><title>3</title><link>https://example.org/3</link><pubDate>24 Nov 26 11:00 GMT</pubDate></item>
+<item><title>4</title><link>https://example.org/4</link><pubDate>Tuesday, 24-Nov-26 11:00:00 PST</pubDate></item>
+<item><title>5</title><link>https://example.org/5</link><pubDate>Tue Nov 24 11:00:00 2026</pubDate></item>
+<item><title>6</title><link>https://example.org/6</link><pubDate>2026-11-24T11:00:00.5+05:30</pubDate></item>
+<item><title>7</title><link>https://example.org/7</link><pubDate>20261124110000Z</pubDate></item>
+<item><title>8</title><link>https://example.org/8</link><pubDate>2026-11</pubDate></item>
+<item><title>9</title><link>https://example.org/9</link><pubDate>24 Nov 2026 1:00 pm</pubDate></item>
+<item><title>10</title><link>https://example.org/10</link><pubDate>Tuesday 24 Nov 2026</pubDate></item>
+<item><title>11</title><link>https://example.org/11</link><pubDate>2026-11-24 11:00:00 +00ab</pubDate></item>
+<item><title>12</title><link>https://example.org/12</link><pubDate>вторник, 24 ноября 2026 11:00:00 MSK</pubDate></item>
+<item><title>13</title><link>https://example.org/13</link><pubDate>二〇二六</pubDate></item>
+<item><title>14</title><link>https://example.org/14</link><pubDate>Tue, 24 Nov 102026 25:61:61 -9999</pubDate></item>
+</channel></rss>

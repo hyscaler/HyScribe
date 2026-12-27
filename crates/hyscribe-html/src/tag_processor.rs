@@ -53,6 +53,10 @@ const MAX_BOOKMARKS: usize = 10;
 /// `MAX_SEEK_OPS`: no seek moves past this many.
 const MAX_SEEK_OPS: usize = 1000;
 
+/// How much text repeated removals of a duplicated attribute may copy again
+/// in all, where PHP goes on to its memory limit.
+const MAX_COPIED_AGAIN: usize = 1 << 20;
+
 /// An attribute's value as `get_attribute()` returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Attribute {
@@ -350,6 +354,8 @@ pub struct TagProcessor {
     /// Where the text after a shortened text node starts and ends.
     text_rest: (usize, usize),
     lexical_updates: Updates,
+    /// What repeated removals copied again so far.
+    copied_again: usize,
     /// Named token spans to come back to.
     bookmarks: HashMap<Vec<u8>, Span>,
     seek_count: usize,
@@ -388,6 +394,7 @@ impl TagProcessor {
             classname_updates: ClassUpdates::default(),
             text_rest: (0, 0),
             lexical_updates: Updates::default(),
+            copied_again: 0,
             bookmarks: HashMap::new(),
             seek_count: 0,
             max_bookmarks: MAX_BOOKMARKS,
@@ -1600,6 +1607,21 @@ impl TagProcessor {
                 .then_with(|| a.text.cmp(&b.text))
                 .then_with(|| a.length.cmp(&b.length))
         });
+        // Repeated removals of a duplicate overlap: PHP's `substr()` then gets
+        // a negative length and copies from the far end.
+        let mut end = 0;
+        updates.retain(|diff| {
+            if diff.start.checked_sub(end).is_none() {
+                let gap = diff.start as isize - end as isize;
+                let again = php_substr(&self.html, end, gap).len();
+                if self.copied_again + again > MAX_COPIED_AGAIN {
+                    return false;
+                }
+                self.copied_again += again;
+            }
+            end = diff.start + diff.length;
+            true
+        });
         let mut shift: isize = 0;
         let mut copied = 0;
         let mut output = Vec::with_capacity(self.html.len());
@@ -1607,8 +1629,6 @@ impl TagProcessor {
             if diff.start < shift_this_point {
                 shift += diff.text.len() as isize - diff.length as isize;
             }
-            // Repeated removals of a duplicate overlap: PHP's `substr()`
-            // then gets a negative length and copies from the far end.
             let gap = diff.start as isize - copied as isize;
             output.extend_from_slice(php_substr(&self.html, copied, gap));
             output.extend_from_slice(&diff.text);
@@ -2104,6 +2124,30 @@ mod tests {
             }),
             "<div  b  A=3>x</div> >x</div>>x</div><p>"
         );
+    }
+
+    /// Such copies stop at a bound over a processor's life, from which on a
+    /// repeated removal removes nothing more.
+    #[test]
+    fn repeated_removals_copy_no_more_than_a_bound() {
+        let twice = |p: &mut TagProcessor| {
+            assert!(p.remove_attribute(b"a"));
+            assert!(p.remove_attribute(b"a"));
+        };
+        let tail = "x".repeat(MAX_COPIED_AGAIN);
+        let copied = edit(&format!("<p a a>{tail}"), twice);
+        assert_eq!(copied.len(), "<p  >".len() + 2 * tail.len());
+        assert_eq!(
+            edit(&format!("<p a a>{tail}y"), twice),
+            format!("<p  >{tail}y")
+        );
+        // Many duplicates, and the next tags' removals after them.
+        let html = format!("<p{}>", " a".repeat(500)).repeat(20);
+        let mut p = TagProcessor::new(html.as_bytes());
+        while p.next_tag(None, None) {
+            twice(&mut p);
+            assert!(p.get_updated_html().len() <= html.len() + MAX_COPIED_AGAIN);
+        }
     }
 
     #[test]

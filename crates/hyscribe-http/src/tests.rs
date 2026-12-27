@@ -2702,6 +2702,25 @@ pub(crate) fn as_wordpress(mut ours: String) -> String {
     ours
 }
 
+/// The post IDs a page lists, by its post template's classes, or a feed's,
+/// by its items' GUIDs, as `reference/main-query/golden.sh` reads them.
+pub(crate) fn listed_ids(url: &str, page: &str) -> String {
+    let ids: Vec<&str> = match url.contains("feed=") {
+        true => page
+            .split("<guid isPermaLink=\"false\">")
+            .skip(1)
+            .filter_map(|rest| rest.split('<').next()?.rsplit_once("?p="))
+            .map(|(_, id)| id)
+            .collect(),
+        false => page
+            .split("wp-block-post post-")
+            .skip(1)
+            .filter_map(|rest| rest.split(' ').next())
+            .collect(),
+    };
+    ids.join(",")
+}
+
 /// Where two pages first differ, with the text around it.
 pub(crate) fn first_difference(php: &str, ours: &str) -> String {
     let at = ours
@@ -6093,6 +6112,7 @@ mod pagination_links;
 pub(crate) mod postpass;
 mod private_comments;
 pub(crate) mod private_views;
+mod search_order;
 pub(crate) mod toolbar;
 mod user_actions;
 pub(crate) mod users_sitemap;

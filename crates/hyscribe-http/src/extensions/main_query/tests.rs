@@ -170,7 +170,7 @@ fn the_meta_vars_change_the_query() {
         ..Changed::default()
     };
     let mut query = PostQuery::default();
-    apply(&changed, &mut query, false);
+    apply(&changed, &mut query, (false, false));
     let meta = query.meta.unwrap();
     let clause = meta.first_order()[0];
     assert_eq!(
@@ -178,6 +178,67 @@ fn the_meta_vars_change_the_query() {
         ("_price", &MetaTest::Exists)
     );
     assert_eq!(query.order, [(OrderBy::MetaNumber(0), true)]);
+}
+
+/// Hooks that set the column or the direction alone leave the other as it was
+/// asked, and hooks that set neither leave the query's own order.
+#[test]
+fn half_an_order_keeps_the_other_as_asked() {
+    let kept = |set: &[(&str, &str)]| {
+        let vars = |of: &[(&str, &str)]| {
+            let vars = of.iter().map(|(name, to)| (name.to_string(), text(to)));
+            vars.collect::<BTreeMap<_, _>>()
+        };
+        let mut set = vars(set);
+        keep_asked(&mut set, Some(text("title")), Some(text("asc")));
+        move |expected: &[(&str, &str)]| assert_eq!(set, vars(expected))
+    };
+    kept(&[("order", "DESC")])(&[("order", "DESC"), ("orderby", "title")]);
+    kept(&[("orderby", "date")])(&[("order", "asc"), ("orderby", "date")]);
+    let both = [("order", "DESC"), ("orderby", "date")];
+    kept(&both)(&both);
+    kept(&[("ext", "1")])(&[("ext", "1")]);
+    let mut set = BTreeMap::from([("order".to_owned(), text("DESC"))]);
+    keep_asked(&mut set, None, None);
+    assert_eq!(set.len(), 1);
+}
+
+/// A search stays ordered by relevance first unless the vars name another
+/// order, but in a feed or an exact search only when they name relevance.
+#[test]
+fn a_search_keeps_its_relevance_unless_the_order_is_named() {
+    use hyscribe_model::OrderBy;
+    let order = |vars: &[(&str, &str)], feed: bool, query: &PostQuery| {
+        let vars = vars.iter().map(|(name, to)| (name.to_string(), text(to)));
+        let changed = Changed {
+            vars: vars.collect(),
+            ..Changed::default()
+        };
+        let mut query = query.clone();
+        apply(&changed, &mut query, (false, feed));
+        query.order
+    };
+    let search = PostQuery {
+        search: vec!["item".into()],
+        sentence: "item".into(),
+        ..PostQuery::default()
+    };
+    let ranked = |ascending| vec![(OrderBy::Relevance, false), (OrderBy::Date, ascending)];
+    let unset = [("orderby", ""), ("order", "")];
+    assert_eq!(order(&unset, false, &search), ranked(false));
+    assert_eq!(order(&[("order", "ASC")], false, &search), ranked(true));
+    let named = [("orderby", "relevance")];
+    assert_eq!(order(&named, false, &search), ranked(false));
+    assert_eq!(order(&named, true, &search), ranked(false));
+    let by_date = vec![(OrderBy::Date, false)];
+    assert_eq!(order(&unset, true, &search), by_date);
+    assert_eq!(order(&[("orderby", "date")], false, &search), by_date);
+    let exact = PostQuery {
+        exact: true,
+        ..search
+    };
+    assert_eq!(order(&unset, false, &exact), by_date);
+    assert_eq!(order(&unset, false, &PostQuery::default()), by_date);
 }
 
 #[test]

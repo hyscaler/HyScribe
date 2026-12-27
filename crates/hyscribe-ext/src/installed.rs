@@ -44,7 +44,13 @@ pub const THEME_PACKAGES: &str = "themes";
 /// The records a swap carries from the old folder to the new one, in the
 /// order they move: the approval and the decisions first and the fault record
 /// last, so a swap cut short leaves no plugin its faults disabled running.
-const RECORDS: [&str; 4] = [APPROVED, decisions::FILE, UPGRADED, faults::FILE];
+const RECORDS: [&str; 5] = [
+    APPROVED,
+    decisions::FILE,
+    UPGRADED,
+    faults::VISITORS,
+    faults::FILE,
+];
 
 /// The version whose `upgrade` export ran last (SDK 0.7, ADR 0025), beside
 /// the manifest; a package cannot hold a file of this name.
@@ -65,6 +71,8 @@ pub struct Installed {
     pub approved: bool,
     /// Whether its fault record disables it, or does not read (ADR 0022).
     pub disabled: bool,
+    /// The faults in the requests of those who may not manage plugins.
+    pub visitors: Option<faults::Visitors>,
 }
 
 /// The plugins installed in `plugins`, by folder name; a folder whose
@@ -199,6 +207,7 @@ pub fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
     }
     let disabled = faults::read(&folder).is_none_or(|record| record.disabled().is_some());
     let mut installed = Installed {
+        visitors: faults::visitors(&folder),
         manifest,
         sha256: signature::sha256(&bytes),
         folder,

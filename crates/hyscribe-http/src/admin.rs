@@ -1976,7 +1976,7 @@ fn listed(
     installed: hyscribe_ext::installed::Installed,
     index: Option<&hyscribe_registry::index::Index>,
 ) -> Plugin {
-    use hyscribe_admin::plugins::{Origin, Update};
+    use hyscribe_admin::plugins::{Origin, Update, VisitorFaults};
     use hyscribe_ext::origin::{self, Signer};
     let read = origin::read(&installed.folder).ok().flatten();
     let shown = match read.as_ref().map(|origin| &origin.signer) {
@@ -2020,6 +2020,12 @@ fn listed(
         pending,
         refused,
         disabled: installed.disabled,
+        visitor_faults: installed.visitors.map(|visitors| VisitorFaults {
+            count: visitors.count,
+            at: i64::try_from(visitors.last.at).unwrap_or(i64::MAX),
+            kind: visitors.last.kind.name(),
+            hook: visitors.last.hook,
+        }),
         origin: shown,
         update,
     }
@@ -2809,19 +2815,18 @@ fn screen(
             )?
         }
         "/hs-admin/site-health" if !admin.can("view_site_health_checks") => Answer::from_page(None),
-        // The Info tab of the bundled theme, and the Status tab with
-        // HyScribe's own checks.
+        // The Status tab with HyScribe's own checks, and the Info tab of a
+        // bundled theme, whose features are known.
         "/hs-admin/site-health" => {
             let tab = only_argument(query, "tab")?;
             let slug = admin.site.theme.slug().as_bytes();
             let bundled = |name| PostsSite::option(admin, name).as_deref() == Some(slug);
-            if !bundled("stylesheet") || !bundled("template") {
-                return None;
-            }
             // An empty tab is the Status tab, as the Info tab links it.
             match tab.as_deref() {
                 None | Some("") => Answer::from_page(status(admin, &request)),
-                Some("debug") => Answer::from_page(info(admin, &request)),
+                Some("debug") if bundled("stylesheet") && bundled("template") => {
+                    Answer::from_page(info(admin, &request))
+                }
                 Some(_) => return None,
             }
         }

@@ -27,7 +27,7 @@ use hyscribe_kses::{esc_attr, esc_html, esc_url_raw, strip_tags};
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter, Term, TermFilter, TimeCondition};
 use hyscribe_phpser::{
     Key, Value, add_query_values, is_empty_string, parse_str, php_trim, rawurlencode,
-    rawurlencode_deep, remove_query_arg, urlencode,
+    rawurlencode_deep, remove_query_arg, urldecode, urlencode,
 };
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::{
@@ -3071,23 +3071,30 @@ fn classic_global_styles(
     let posts = reads.wait(site.db.theme_posts("wp_global_styles", &stylesheet));
     let user = posts.into_iter().next().map(|post| post.content);
     let supports = theme::THEME_SUPPORTS.map(|feature| running.theme.theme_support(feature));
+    let support = |feature: &str| running.theme.theme_support(feature);
+    let files = (json.0.as_deref(), json.1.as_deref());
+    let build = || {
+        Arc::new(theme::classic_global_styles(
+            files,
+            user.as_deref(),
+            &support,
+        ))
+    };
+    // What the extensions' callbacks answer is theirs to answer on every
+    // request, and no other request waits while they run.
+    if theme_json_filtered(running) {
+        return build();
+    }
     let mut built = site
         .classic_styled
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let same = |(j, u, s, _): &&ClassicStyled| (j, u, &s[..]) == (&json, &user, &supports[..]);
-    // What the extensions' callbacks answer is theirs to answer on every request.
-    let filtered = theme_json_filtered(running);
-    if let Some((_, _, _, global)) = built.as_ref().filter(same).filter(|_| !filtered) {
+    if let Some((_, _, _, global)) = built.as_ref().filter(same) {
         return global.clone();
     }
-    let support = |feature: &str| running.theme.theme_support(feature);
-    let files = (json.0.as_deref(), json.1.as_deref());
-    let global = theme::classic_global_styles(files, user.as_deref(), &support);
-    let global = Arc::new(global);
-    if !filtered {
-        *built = Some((json, user, supports.to_vec(), global.clone()));
-    }
+    let global = build();
+    *built = Some((json, user, supports.to_vec(), global.clone()));
     global
 }
 
@@ -3100,52 +3107,66 @@ fn active_theme<'a>(site: &'a Site, reads: &Reads<'_>) -> &'a Theme {
     else {
         return &site.theme;
     };
-    running.packaged.get_or_init(|| {
-        let global = classic_global_styles(site, reads, running);
-        let (slug, template) = (site.option("stylesheet"), site.option("template"));
-        let features = running.theme.features(!global.base_layout());
-        let formats = features.iter().find(|(name, _)| name == "post-formats");
-        let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0))?.as_array());
-        let formats: Vec<Vec<u8>> = formats
-            .unwrap_or_default()
-            .iter()
-            .map(|(_, format)| format.to_php_string())
-            .collect();
-        let known = hyscribe_render::post::POST_FORMATS.iter();
-        let known: Vec<&'static str> = known.map(|(format, _)| *format).collect();
-        let formats = formats
-            .iter()
-            .filter_map(|format| known.iter().find(|known| known.as_bytes() == format))
-            .copied()
-            .collect();
-        let named = files.iter().filter_map(|file| {
-            let name = file.name.clone()?;
-            // `Template Post Type`, pages without it.
-            let types = if file.post_types.is_empty() {
-                vec!["page".to_string()]
-            } else {
-                file.post_types.clone()
-            };
-            Some((file.file.clone(), name, types))
-        });
-        let style = running.themes.join(&slug).join("public/style.css");
-        let bytes = theme::headers::HEADER_BYTES as u64;
-        let style = hyscribe_ext::installed::read_at_most(&style, bytes).unwrap_or_default();
-        let themes = running.themes.clone();
-        let of = (slug.clone(), template.clone());
-        theme::packaged(theme::Package {
-            style: lossy(&style),
-            global,
-            features,
-            formats,
-            templates: named.collect(),
-            variations: Box::new(move || {
-                let parent = (of.0 != of.1).then(|| variation_files(&themes, &of.1));
-                (variation_files(&themes, &of.0), parent.unwrap_or_default())
-            }),
-            slug,
-            template,
-        })
+    if let Some(theme) = running.packaged.get() {
+        return theme;
+    }
+    // Built before the cell is entered: an extension's callback that led back
+    // here would wait for the cell for good.
+    let theme = packaged_theme(site, reads, running, files);
+    running.packaged.get_or_init(|| theme)
+}
+
+/// The theme of the active package, whose template files are `files`.
+fn packaged_theme(
+    site: &Site,
+    reads: &Reads<'_>,
+    running: &extensions::Running,
+    files: &[hyscribe_ext::TemplateFile],
+) -> Theme {
+    let global = classic_global_styles(site, reads, running);
+    let (slug, template) = (site.option("stylesheet"), site.option("template"));
+    let features = running.theme.features(!global.base_layout());
+    let formats = features.iter().find(|(name, _)| name == "post-formats");
+    let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0))?.as_array());
+    let formats: Vec<Vec<u8>> = formats
+        .unwrap_or_default()
+        .iter()
+        .map(|(_, format)| format.to_php_string())
+        .collect();
+    let known = hyscribe_render::post::POST_FORMATS.iter();
+    let known: Vec<&'static str> = known.map(|(format, _)| *format).collect();
+    let formats = formats
+        .iter()
+        .filter_map(|format| known.iter().find(|known| known.as_bytes() == format))
+        .copied()
+        .collect();
+    let named = files.iter().filter_map(|file| {
+        let name = file.name.clone()?;
+        // `Template Post Type`, pages without it.
+        let types = if file.post_types.is_empty() {
+            vec!["page".to_string()]
+        } else {
+            file.post_types.clone()
+        };
+        Some((file.file.clone(), name, types))
+    });
+    let style = running.themes.join(&slug).join("public/style.css");
+    let bytes = theme::headers::HEADER_BYTES as u64;
+    let style = hyscribe_ext::installed::read_at_most(&style, bytes).unwrap_or_default();
+    let themes = running.themes.clone();
+    let of = (slug.clone(), template.clone());
+    theme::packaged(theme::Package {
+        style: lossy(&style),
+        global,
+        features,
+        formats,
+        templates: named.collect(),
+        variations: Box::new(move || {
+            let parent = (of.0 != of.1).then(|| variation_files(&themes, &of.1));
+            (variation_files(&themes, &of.0), parent.unwrap_or_default())
+        }),
+        slug,
+        template,
     })
 }
 
@@ -4117,7 +4138,11 @@ fn visitor_order(
     if by.as_bytes() == Some(b"none") {
         return None;
     }
-    let mut order = hyscribe_render::order_by(&by, ascending, posts);
+    Some(distinct(hyscribe_render::order_by(&by, ascending, posts)))
+}
+
+/// Each column of `order` once, at most [`MAX_ORDER_KEYS`] of them.
+fn distinct(mut order: Vec<(OrderBy, bool)>) -> Vec<(OrderBy, bool)> {
     let mut seen = Vec::new();
     order.retain(|(column, _)| {
         let fresh = !seen.contains(column);
@@ -4125,7 +4150,7 @@ fn visitor_order(
         fresh
     });
     order.truncate(MAX_ORDER_KEYS);
-    Some(order)
+    order
 }
 
 /// The search, as parse_search() leaves it: without line breaks.
@@ -4150,6 +4175,9 @@ fn post_query(
     term_archive: bool,
 ) -> PostQuery {
     let search = shown_search(query);
+    let ranked = search
+        .as_ref()
+        .is_some_and(|s| !is_empty_string(s.as_bytes()));
     let flag = |name| {
         query
             .get(name)
@@ -4192,10 +4220,9 @@ fn post_query(
             None => vec!["post".into()],
         },
         // `sentence` makes the whole search one term.
-        // `parse_search()` runs for a search not `empty()`.
+        // `parse_search()` runs for a search of any length, `0` too.
         search: match &search {
-            Some(s) if is_empty_string(s.as_bytes()) => Vec::new(),
-            Some(s) if flag("sentence") => vec![s.clone()],
+            Some(s) if flag("sentence") && !s.is_empty() => vec![s.clone()],
             Some(s) => search_terms(s),
             None => Vec::new(),
         },
@@ -4206,9 +4233,9 @@ fn post_query(
             Some(s) => search_count(s),
             None => 1,
         },
-        // WordPress sorts a search by relevance, then date, except in feeds
-        // and exact searches.
-        order: if search.is_some() && !feed && !exact {
+        // WordPress sorts a search not `empty()` by relevance, then date,
+        // except in feeds and exact searches.
+        order: if ranked && !feed && !exact {
             vec![(OrderBy::Relevance, false), (OrderBy::Date, false)]
         } else {
             vec![]
@@ -4234,6 +4261,17 @@ fn post_query(
     };
     if let Some(order) = visitor_order(query, &posts) {
         posts.order = order;
+    }
+    let asked = query.get("orderby").map(|by| urldecode(by.as_bytes()));
+    if ranked && asked.as_deref() == Some(b"relevance") {
+        let titled = posts.search.iter().any(|term| !term.starts_with('-'));
+        if titled && !exact {
+            posts.order.insert(0, (OrderBy::Relevance, false));
+        } else {
+            // `WP_Query` has no term to rank by then, and writes an order
+            // that is not SQL.
+            posts.include = Some(Vec::new());
+        }
     }
     posts
 }

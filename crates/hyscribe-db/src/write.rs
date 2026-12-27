@@ -633,6 +633,11 @@ impl<'w> Write<'w> {
         self.writer.site.outside()
     }
 
+    /// The same count as a page view's `Db::written()`.
+    pub fn written(&self) -> Arc<crate::cache::Written> {
+        Arc::clone(&self.writer.site.written)
+    }
+
     /// The writer the action runs on, whose own connections run DDL
     /// outside the action (ADR 0025).
     pub fn writer(&self) -> &Writer {

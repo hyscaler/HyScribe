@@ -273,14 +273,14 @@ fn editor_content(content: Vec<u8>, shown: &[u8], rich: bool) -> String {
     let content = hooks::apply_filters_among_with("the_editor_content", content, shown, core);
     let content = text(&content.to_php_string());
     let mut kept = String::new();
-    let mut rest = content.as_str();
-    while let Some(at) = rest.to_ascii_lowercase().find("</textarea") {
-        let (before, tag) = rest.split_at(at);
-        kept.push_str(before);
+    let mut from = 0;
+    // Lowercasing ASCII keeps every offset.
+    for (at, tag) in content.to_ascii_lowercase().match_indices("</textarea") {
+        kept.push_str(content.get(from..at).unwrap_or_default());
         kept.push_str("&lt;/textarea");
-        rest = tag.get("</textarea".len()..).unwrap_or_default();
+        from = at + tag.len();
     }
-    kept + rest
+    kept + content.get(from..).unwrap_or_default()
 }
 
 /// `format_for_editor()`: `htmlspecialchars()` but for quotes, entities too,

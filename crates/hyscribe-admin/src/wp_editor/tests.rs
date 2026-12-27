@@ -25,6 +25,16 @@ fn content_stays_in_its_textarea() {
     );
 }
 
+/// A text of nothing but closing tags is read once, not again for each.
+#[test]
+fn many_closing_tags_take_one_pass() {
+    let tags = 100_000;
+    let began = std::time::Instant::now();
+    let shown = editor_content("</TEXTAREA".repeat(tags).into(), b"html", false);
+    assert!(began.elapsed() < std::time::Duration::from_secs(20));
+    assert!(shown == "&lt;/textarea".repeat(tags));
+}
+
 /// The height is within bounds, and the user's own for the content of a
 /// post that does not grow.
 #[test]

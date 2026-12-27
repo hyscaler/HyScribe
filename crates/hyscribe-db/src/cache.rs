@@ -669,8 +669,37 @@ fn write_stamp(path: &Path, last: &Stamp, counts: &Pending) -> Stamp {
     version.filter(|_| fs::rename(&temp, path).is_ok())
 }
 
+/// The writes extensions made to one site's tables in this process: by the
+/// extension's slug, and the table changes (`dbDelta()`, `DROP`,
+/// `TRUNCATE`) of any of them, which count for every extension.
+#[derive(Debug, Default)]
+pub struct Written {
+    by: Mutex<HashMap<String, u64>>,
+    changes: AtomicU64,
+}
+
+impl Written {
+    /// Counts a write of the extension `slug`.
+    pub fn write(&self, slug: &str) {
+        *lock(&self.by).entry(slug.to_owned()).or_default() += 1;
+    }
+
+    /// Counts a table change.
+    pub fn change(&self) {
+        self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The writes of `slug` and the table changes so far.
+    pub fn of(&self, slug: &str) -> u64 {
+        let own = lock(&self.by).get(slug).copied().unwrap_or_default();
+        own + self.changes.load(Ordering::SeqCst)
+    }
+}
+
 /// The cache state of one site.
 pub(crate) struct Site {
+    /// What the extensions wrote, whether the cache is on or not.
+    pub(crate) written: Arc<Written>,
     settings: RwLock<Settings>,
     /// Each table's generation, by its place in [`Table::ALL`].
     generations: [AtomicU64; Table::ALL.len()],
@@ -728,6 +757,7 @@ impl Site {
     pub(crate) fn new(settings: Settings) -> Site {
         let (stamp, until) = initial(settings.stamp.as_deref(), millis((settings.wall)()));
         Site {
+            written: Arc::default(),
             settings: RwLock::new(settings),
             generations: Default::default(),
             listeners: Mutex::default(),

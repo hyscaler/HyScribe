@@ -562,6 +562,11 @@ impl Db {
         self.site.outside()
     }
 
+    /// The count of the extensions' writes to this site.
+    pub fn written(&self) -> Arc<cache::Written> {
+        Arc::clone(&self.site.written)
+    }
+
     /// Calls `listener` with what each committed action of any [`Writer`]
     /// of this site wrote, once it is committed, and on each flush. It runs
     /// on the committing task, so it must return quickly (ADR 0026).

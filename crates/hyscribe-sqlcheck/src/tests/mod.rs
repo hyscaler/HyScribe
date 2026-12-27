@@ -5,7 +5,7 @@
 
 mod attacks;
 mod check;
-mod common;
+pub(crate) mod common;
 mod locks;
 mod prepare;
 mod scopes;
@@ -26,8 +26,8 @@ fn only_the_same_tree_passes_the_round_trip() {
         scopes: &Scopes::default(),
     };
     let mut statement = lex::parse(&Prepared::raw("SELECT 1").unwrap(), false).unwrap();
-    crate::check::statement(policy, &mut statement, Some(&mut Vec::new())).unwrap();
-    assert_eq!(round_trip(policy, &statement, "SELECT 1"), Ok(()));
+    crate::check::walked(policy, &mut statement, Some(&mut Vec::new()), false).unwrap();
+    assert_eq!(round_trip(policy, &statement, "SELECT 1", false), Ok(()));
     for other in [
         "SELECT 2",
         "SELECT 'x'",
@@ -36,9 +36,29 @@ fn only_the_same_tree_passes_the_round_trip() {
         "SHOW TABLES",
     ] {
         assert_eq!(
-            round_trip(policy, &statement, other),
+            round_trip(policy, &statement, other, false),
             Err(Refused::RoundTrip),
             "{other}"
         );
+    }
+    // Only the typed text's own shapes are taken for the parameter.
+    let mut statement = lex::parse(&Prepared::raw("SELECT 'x'").unwrap(), false).unwrap();
+    crate::check::walked(policy, &mut statement, Some(&mut Vec::new()), false).unwrap();
+    for (typed, same) in [
+        ("SELECT CONCAT(?)", true),
+        ("SELECT CAST(? AS DATE)", true),
+        ("SELECT CONCAT(CONCAT(?))", false),
+        ("SELECT CONCAT(?, ?)", true),
+        ("SELECT CONCAT(?, 1)", false),
+        ("SELECT CONCAT()", false),
+        ("SELECT CONCAT(CONCAT(?), CONCAT(?))", false),
+        ("SELECT CONCAT(1)", false),
+        ("SELECT LOWER(?)", false),
+        ("SELECT CAST(CONCAT(?) AS DATE)", false),
+    ] {
+        let expected = same.then_some(()).ok_or(Refused::RoundTrip);
+        assert_eq!(round_trip(policy, &statement, typed, true), expected);
+        let plain = round_trip(policy, &statement, typed, false);
+        assert_eq!(plain, Err(Refused::RoundTrip), "{typed}");
     }
 }

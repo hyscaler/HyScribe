@@ -11,6 +11,53 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A list of users takes `fields`: a column's name or a list of them, `ID` among them, each within what the grants already show. A password hash and an activation key are never told
 - Recorded from PHP: 22 lists of users, four cases of terms and their save actions, one write action, 17 row actions and three saves
 
+## 2026-12-27: v0.2.11
+
+- Security release: v0.2.10 with the fixes below and nothing else. The faults were confirmed on v0.2.10, and the code of earlier releases has the first two as well: metadata whose value is NULL, and a visitor's request that turned a plugin off
+- Fixed: one row of metadata with NULL for its value, which WordPress's tables allow and plugins store, failed every page that read it. It reads as in PHP now
+- Fixed: a new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut. A plugin's check of a registration, such as a captcha, could be skipped with a very long address
+- Fixed: a plugin that asks for the site's address while it is activated, such as HyScribe SEO Suite, can be activated from the Plugins screen
+- Fixed: markup that repeats an attribute hundreds of times in one tag no longer makes a page grow to gigabytes
+## 2026-12-27: Site Health with an installed theme
+
+- Fixed: Tools > Site Health answered 501 while a theme installed from a package was active. Its Status tab is served with any theme; the Info tab, which lists the active theme's features, with the built in ones
+
+## 2026-12-27: Long texts and rounded numbers in an extension's SQL
+
+- Fixed: on MySQL a text over 64 KB in a `UNION` or a derived table of an extension's statement was cut, and nothing said so. It comes back whole, its value bound as before (ADR 0025's amendment, Proposed). The one case left, such a text beside a `latin1` column, answers the server's error
+- Fixed: on MariaDB `ROUND(n / '3', 2)` answered `3` where WordPress answers `3.00`. A rounded number has the digits it was rounded to
+- Recorded from PHP on MariaDB and MySQL: eight statements of `reference/db/literals.list`
+
+## 2026-12-27: Every date a feed can hold
+
+- The RSS block reads a feed's dates as WordPress's feed reader does: its 199 time zone names (`CET`, `MSK`, `IST` and the others), the names of days and months in its nine other languages, comments, and the RFC 850, `asctime()` and W3C forms. An entry dated `Tue, 24 Nov 2026 11:00:00 CET` was shown without its date
+- Recorded from PHP: the dates of `reference/rss/dates-golden.php`
+
+## 2026-12-27: Searches asked for by relevance
+
+- Fixed: a visitor's `?s=x&orderby=relevance` was sorted by date. It is ranked as a plain search is, then by date in the order asked for, in feeds too, as in WordPress. Where the search has no word to rank by (`exact`, or only words left out with `-`) WordPress lists nothing, and so does HyScribe
+- Fixed: a search for `0` listed every post. It is searched for, and its posts are in date order
+- Recorded from PHP: 32 requests of `reference/search-order/golden.sh`
+
+## 2026-12-27: Repeated attributes in markup
+
+- Fixed: markup that repeats an attribute hundreds of times in one tag, where the attribute is removed more than once, could make the page grow to gigabytes. The text copied there, as WordPress copies it, now stops at 1 MiB a document
+
+## 2026-12-27: Overlong numbers in a feed's dates
+
+- Fixed: a feed whose date has a number of many digits was shown with a wrong date by the RSS block. Its numbers are read at the lengths WordPress's feed reader takes, so the day of `104 Nov 2026` is the 4th
+- Recorded from PHP: 18 dates of `reference/rss/dates-golden.php`
+
+## 2026-12-27: The site's addresses in a plugin's activation
+
+- Fixed: a plugin that asks for the site's address while it is activated or deactivated could not be: `home_url()`, `site_url()`, `admin_url()`, `rest_url()` and the others were refused there. They are answered as on a page, as PHP does. HyScribe SEO Suite could not be activated from the Plugins screen for this reason
+- Recorded from PHP: one write action
+
+## 2026-12-27: Literals on MySQL, who comments, and terms in Bulk Edit
+
+- Fixed: on MySQL a quoted literal of an extension's SQL took the type of what stood beside it, so `IF(x = '', '', 12)` stored 0. The literal is bound as before and keeps its type (ADR 0025's amendment, Proposed)
+- Fixed: an extension's hooks of a comment posted with the form ran as no one, and so did those of a write of WordPress's own REST routes where the extension hooks neither `wp_loaded`, `parse_request` nor `rest_api_init`. They run as the person who sent it, with that person's capabilities and no more
+- Fixed: Bulk Edit of an extension's post type that has taxonomies of its own answered 501. The terms chosen are added to those each post has, as in WordPress, and so are the categories and tags of such a type, which were left out
 ## 2026-12-27: An upload's other fields
 
 - `POST /wp/v2/media` takes the fields WordPress takes besides the texts: `date`, `date_gmt`, `slug`, `status`, `author`, `comment_status`, `ping_status`, `featured_media` of an audio or video file, and the meta an extension registered for attachments, with the same checks. They were ignored under a 201. The terms of a taxonomy an extension registers for attachments are refused (501) before the file is stored
@@ -25,6 +72,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-27: An empty feed in an address that matches nothing
 
 - Fixed: an address that matches nothing answered with an ordinary page when its query named an empty `feed`. It answers the 404 page, as PHP does
+## 2026-12-27: A direction or a column a plugin sets alone
+
+- Fixed: where an extension's `pre_get_posts` set only the direction of the main query (`order`), the column the visitor or the list screen asked for was dropped and a search lost its relevance order; where it set only `orderby`, the asked direction was dropped. Each is kept, as in WordPress (`reference/main-query/golden.sh` and `reference/admin-lists/golden.sh`, six more requests)
+- An extension's callback on a classic theme's `theme.json` filters no longer runs while other requests of the site wait for the theme's styles
+- The classic editor prepares a post with many `</textarea` in it in one pass
 
 ## 2026-12-27: Texts longer than a user's columns, and a post's attachment links
 
@@ -34,7 +86,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-27: Block styles and open image sizes of classic themes
 
 - Fixed: a theme that gives 9999 for the height of an image size, as WordPress does to leave a side open, was refused the size. Each side may now be up to 99999 pixels; a size is still never made larger than its image, and at most 32 are added
-- A theme's `register_block_style()` is served: `wp/v2/block-types` and the block editor's script list its styles as PHP does, in place of the built in theme's, at most 256 a request. The block editor itself still answers 501 while a theme package is active, as `wp/v2/themes` describes only the built in themes. The name of a block is held to letters, digits, `/`, `-` and `_`, since PHP prints it as it is inside a script. A style that carries CSS (`inline_style`, `style_handle`, `style_data`) is refused
+- A theme's `register_block_style()` is served: `wp/v2/block-types` and the block editor's script list its styles as PHP does, in place of the built in theme's, at most 256 a request. The name of a block is held to letters, digits, `/`, `-` and `_`, since PHP prints it as it is inside a script. A style that carries CSS (`inline_style`, `style_handle`, `style_data`) is refused
 - Fixed: the layouts of blocks in a classic theme's posts followed the global styles of the built in block theme, so a constrained group got the class `has-global-padding` and the columns another gap, and a wide separator got the class of a style's instance (`is-style-wide--1`). They follow the classic theme's own
 - The SDK's test host takes `theme::register_block_style()` as the running host does
 
@@ -75,9 +127,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `disable-layout-styles` and `wp-block-styles` of a theme reach the editor and the admin's stylesheets
 - A post saved under a classic theme takes the page templates the theme's files name
 - PHP 7.2's answers are recorded with three small classic themes of our own (without a `theme.json`, with one, and a child of it) and with Twenty Twenty-One (`reference/package-themes/golden.sh`)
-- Not served: the Site Editor under a classic theme, and the patterns, pattern categories and block styles such a theme registers in PHP, which a theme package has no call for
+- Not served: the Site Editor under a classic theme, and the patterns and pattern categories such a theme registers in PHP
+
 ## 2026-12-26: What a request may hand to an extension
 
+- Decided (ADR 0022, 2026-12-27): the faults of an extension in the requests of people who may not manage plugins end its part of the request and never disable it. The Plugins and Themes screens count them
 - The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file to 4 MiB (docs/EXTENSIONS.md)
 - A callback of a sensitive hook, `preprocess_comment` and `pre_comment_approved` among them, is called also when a text it is handed holds bytes that are not UTF-8: it is handed the text without them
 - The sketch of a form check in docs/EXTENSIONS.md treats a form that cannot be read as a missing answer, and refuses it

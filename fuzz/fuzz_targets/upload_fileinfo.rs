@@ -2,9 +2,9 @@
 
 //! The `fileinfo` reader takes any bytes, and a Compound File Binary file
 //! altered by them: it never panics or reads outside them, any answer
-//! names at least one type, a file it takes for an image has a header the
-//! image reader reads, and a type check that rests on it never keeps a
-//! type an extension names for a script.
+//! names at least one type, a file it takes for an image other than an XCF
+//! or an AVIF has a header the image reader reads, and a type check that
+//! rests on it never keeps a type an extension names for a script.
 
 #![no_main]
 
@@ -33,7 +33,9 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(types) = finfo_candidates(data) {
         assert!(!types.is_empty());
         if types.iter().any(|t| t.starts_with("image/")) && data.len() > 1 {
-            assert!(getimagesize(data).is_some() || types.contains(&"image/x-xcf"));
+            // PHP names an AVIF by its brand alone, its boxes broken or not.
+            let unread = ["image/x-xcf", "image/avif"];
+            assert!(getimagesize(data).is_some() || types.iter().any(|t| unread.contains(t)));
         }
     }
     for name in ["a.txt", "a.pdf", "a.mp3", "a.docx", "a.doc", "a.xls", "a.ppt", "a.jpg", "a.php"] {

@@ -61,15 +61,20 @@ const COLLATIONS: [u16; 3] = [1267, 1270, 1271];
 #[derive(Clone, Copy)]
 pub(crate) struct Parts<'a> {
     pub(crate) sql: &'a str,
-    pub(crate) typed: Option<&'a str>,
+    pub(crate) typed: Option<(&'a str, &'a [String])>,
     pub(crate) params: &'a [String],
+    /// Whose `DOUBLE` columns have fixed digits after the point.
+    pub(crate) checked: Option<&'a CheckedStatement>,
 }
 
 fn parts(statement: &CheckedStatement) -> Parts<'_> {
     Parts {
         sql: statement.sql(),
-        typed: statement.typed(),
+        typed: statement
+            .typed()
+            .map(|typed| (typed, statement.typed_params())),
         params: statement.params(),
+        checked: Some(statement),
     }
 }
 
@@ -153,8 +158,8 @@ async fn run(
     statement: Parts<'_>,
     bounds: Bounds,
 ) -> Result<Answer, (Unanswered, u16)> {
-    let id = match connection_id(conn).await {
-        Ok(id) => id,
+    let (id, fixes) = match server(conn).await {
+        Ok(server) => server,
         Err(err) => return Err(unanswered(err)),
     };
     limit(conn, bounds.time.as_secs_f64()).await;
@@ -162,13 +167,22 @@ async fn run(
     let started = Instant::now();
     let mut answer = {
         let read = std::pin::pin!(async {
-            let Parts { sql, typed, params } = statement;
-            let Some(typed) = typed else {
-                return read(conn, killer, (sql, params), bounds).await;
+            let Parts {
+                sql,
+                typed,
+                params,
+                checked,
+            } = statement;
+            let checked = checked.filter(|_| fixes);
+            let plain = (sql, params, checked);
+            let Some((typed, whole)) = typed else {
+                return read(conn, killer, plain, bounds).await;
             };
-            match read(conn, killer, (typed, params), bounds).await {
-                Err((_, error)) if COLLATIONS.contains(&error) => {
-                    read(conn, killer, (sql, params), bounds).await
+            match read(conn, killer, (typed, whole, checked), bounds).await {
+                // A long value the plain text binds whole may be cut, which
+                // no answer would tell: its refusal stands.
+                Err((_, error)) if COLLATIONS.contains(&error) && whole.len() == params.len() => {
+                    read(conn, killer, plain, bounds).await
                 }
                 answer => answer,
             }
@@ -210,6 +224,17 @@ pub(crate) async fn connection_id(conn: &mut Connection) -> Result<u64, sqlx::Er
     id.and_then(|row| crate::integer(&crate::Record::of(&row), 0))
 }
 
+/// The connection's id, and whether its server fixes the digits of a
+/// `DOUBLE` that `ROUND()` made, as MariaDB does and MySQL does not.
+async fn server(conn: &mut Connection) -> Result<(u64, bool), sqlx::Error> {
+    let row = sqlx::query("SELECT CONNECTION_ID(), VERSION()")
+        .fetch_one(conn)
+        .await?;
+    let version = row.try_get_unchecked::<&str, _>(1)?;
+    let fixes = version.contains("MariaDB");
+    Ok((crate::integer(&crate::Record::of(&row), 0)?, fixes))
+}
+
 /// Stops the statement connection `id` runs, from another connection: as
 /// text, since MySQL's answer to preparing `KILL ?` is one sqlx cannot read.
 pub(crate) async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
@@ -219,12 +244,13 @@ pub(crate) async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
     }
 }
 
-/// Reads the answer of `sql` with `params` bound, killing it through `pool`
-/// by its connection's `id` once past the caps.
+/// Reads the answer of `sql` with `params` bound, the digits of its columns
+/// as `checked` fixes them, killing it through `pool` by its connection's
+/// `id` once past the caps.
 async fn read(
     conn: &mut Connection,
     (pool, id): (&sqlx::Pool<Backend>, u64),
-    (sql, params): (&str, &[String]),
+    (sql, params, checked): (&str, &[String], Option<&CheckedStatement>),
     bounds: Bounds,
 ) -> Result<Answer, (Unanswered, u16)> {
     let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()));
@@ -244,7 +270,7 @@ async fn read(
                 if answer.columns.is_empty() {
                     answer.columns = row.columns().iter().map(|c| c.name().to_owned()).collect();
                 }
-                let values = values(&row);
+                let values = values(&row, checked);
                 bytes += values.iter().flatten().map(Vec::len).sum::<usize>();
                 if answer.rows.len() == bounds.rows || bytes > bounds.bytes {
                     kill(pool, id).await;
@@ -257,15 +283,24 @@ async fn read(
     Ok(answer)
 }
 
-/// A row's values as the text protocol gives them.
-fn values(row: &Row) -> Vec<Option<Vec<u8>>> {
+/// A row's values as the text protocol gives them, a `DOUBLE` with the
+/// digits `checked` fixes for its column.
+fn values(row: &Row, checked: Option<&CheckedStatement>) -> Vec<Option<Vec<u8>>> {
     let columns = row.columns().iter();
+    let count = columns.len();
     columns
         .map(|column| {
             let ty = column.type_info().name();
             // Unchecked: a zero date is a value, not `NULL`.
             let bytes = row.try_get_unchecked::<&[u8], _>(column.ordinal()).ok();
-            bytes.map(|bytes| text(ty, bytes))
+            let digits = checked.and_then(|of| of.decimals(column.ordinal(), count));
+            bytes.map(|bytes| match (ty, digits, bytes.try_into()) {
+                ("DOUBLE", Some(digits), Ok(bytes)) => {
+                    // MariaDB prints no negative zero.
+                    format!("{:.digits$}", f64::from_le_bytes(bytes) + 0.0).into_bytes()
+                }
+                _ => text(ty, bytes),
+            })
         })
         .collect()
 }

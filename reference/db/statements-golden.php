@@ -27,6 +27,7 @@ foreach ( explode( "\n", file_get_contents( $argv[1] ) ) as $line ) {
 	}
 	list( $name, $sql, $args ) = explode( "\t", $line );
 	$sql = str_replace( '{prefix}', $wpdb->prefix, $sql );
+	$sql = str_replace( '{long}', str_repeat( 'abc ', 20000 ), $sql );
 	if ( '-' !== $args ) {
 		$sql = $wpdb->prepare( $sql, json_decode( $args, true ) );
 	}

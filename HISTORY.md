@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Long texts and rounded numbers in an extension's SQL
+
+- Fixed: on MySQL a text over 64 KB in a `UNION` or a derived table of an extension's statement was cut, and nothing said so. It comes back whole, its value bound as before (ADR 0025's amendment, Proposed). The one case left, such a text beside a `latin1` column, answers the server's error
+- Fixed: on MariaDB `ROUND(n / '3', 2)` answered `3` where WordPress answers `3.00`. A rounded number has the digits it was rounded to
+- Recorded from PHP on MariaDB and MySQL: eight statements of `reference/db/literals.list`
+
 ## 2026-12-27: Every date a feed can hold
 
 - The RSS block reads a feed's dates as WordPress's feed reader does: its 199 time zone names (`CET`, `MSK`, `IST` and the others), the names of days and months in its nine other languages, comments, and the RFC 850, `asctime()` and W3C forms. An entry dated `Tue, 24 Nov 2026 11:00:00 CET` was shown without its date

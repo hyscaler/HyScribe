@@ -49,6 +49,14 @@ str-to-date	SELECT STR_TO_DATE('01,5,2013', '%d,%m,%Y'), STR_TO_DATE('10:11', '%
 subquery	SELECT id, (SELECT IF(COUNT(*) > 0, 'yes', 0) FROM {prefix}hsl_kinds x WHERE x.n = {prefix}hsl_kinds.n), IF(id = 1, (SELECT 'x'), 5) FROM {prefix}hsl_kinds ORDER BY id	-
 json	SELECT JSON_UNQUOTE(JSON_EXTRACT('{"a":"b"}', '$.a')), JSON_CONTAINS('[1,2]', '1'), JSON_EXTRACT('{"a":5}', '$.a') = '5'	-
 prepared	SELECT IF(s = %s, %s, %d), COALESCE(n, %s) FROM {prefix}hsl_kinds ORDER BY id	["","none",42,"n/a"]
+rounded	SELECT ROUND(n/'3', 2), ROUND(f, 2), TRUNCATE(f, 1), ROUND(f), ROUND(f * 1e20), ROUND(f, -1), ROUND(f, 40), ROUND('2.5', 2), ROUND(-0.001 * f, 2), ROUND(dc, 1), ROUND(n, 2), ROUND(f, 2) AS r FROM {prefix}hsl_kinds ORDER BY id	-
+rounded-made	SELECT ROUND(f, 2) + 1, 1.255 - ROUND(f, 2), ROUND(f, 2) * 1.10, ROUND(f, 2) / 2, ROUND(f, 2) % 2, -ROUND(f, 2), (ROUND(f, 2)), ABS(ROUND(f, 2)), COALESCE(ROUND(f, 2), 0), IFNULL(ROUND(f, 1), 0.125), IF(id = 1, ROUND(f, 2), 1), IF(id = 1, ROUND(f, 2), NULL), CASE WHEN id = 1 THEN ROUND(f, 2) ELSE 0 END, CASE id WHEN 1 THEN ROUND(f, 2) WHEN 3 THEN ROUND(f, 3) END, ROUND(f, 2) + 1e0, ROUND(f, 2) + f, ROUND(f, 2) DIV 1 FROM {prefix}hsl_kinds ORDER BY id	-
+rounded-sums	SELECT MIN(ROUND(f, 2)), MAX(ROUND(f, 2)), SUM(ROUND(f, 2)), AVG(ROUND(f, 2)), ROUND(SUM(f) / COUNT(*), 2), COALESCE(ROUND(AVG(f), 1), 0), SUM(f), MAX(f) FROM {prefix}hsl_kinds	-
+rounded-star	SELECT ROUND(f, 1), k.*, ROUND(f, 2) FROM {prefix}hsl_kinds k ORDER BY id	-
+long-derived	SELECT LENGTH(x.v), MD5(x.v) FROM (SELECT '{long}' AS v) AS x	-
+long-union	SELECT LENGTH(x.v), MD5(x.v) FROM (SELECT '{long}' AS v UNION SELECT 'b') AS x ORDER BY 1	-
+long-if	SELECT LENGTH(x.v), MD5(x.v), LENGTH(x.w) FROM (SELECT IF(id = 1, '{long}', 'z') AS v, CONCAT('{long}', s) AS w FROM {prefix}hsl_kinds) AS x ORDER BY 1, 2, 3	-
+long-group	SELECT LENGTH(MAX(x.v)), MD5(MAX(x.v)) FROM (SELECT '{long}' AS v FROM {prefix}hsl_kinds GROUP BY n) AS x	-
 set-if	UPDATE {prefix}hsl_kinds SET s = IF(s = '', '', 42), tx = IF(tx = '', '', 42.5)	-
 set-if-after	SELECT id, s, tx FROM {prefix}hsl_kinds ORDER BY id	-
 set-if-column	UPDATE {prefix}hsl_kinds SET s = IF(s = '', '', n) WHERE id < 5	-

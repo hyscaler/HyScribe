@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Searches asked for by relevance
+
+- Fixed: a visitor's `?s=x&orderby=relevance` was sorted by date. It is ranked as a plain search is, then by date in the order asked for, in feeds too, as in WordPress. Where the search has no word to rank by (`exact`, or only words left out with `-`) WordPress lists nothing, and so does HyScribe
+- Fixed: a search for `0` listed every post. It is searched for, and its posts are in date order
+- Recorded from PHP: 32 requests of `reference/search-order/golden.sh`
+
 ## 2026-12-27: Repeated attributes in markup
 
 - Fixed: markup that repeats an attribute hundreds of times in one tag, where the attribute is removed more than once, could make the page grow to gigabytes. The text copied there, as WordPress copies it, now stops at 1 MiB a document

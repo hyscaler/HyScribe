@@ -27,7 +27,7 @@ use hyscribe_kses::{esc_attr, esc_html, esc_url_raw, strip_tags};
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter, Term, TermFilter, TimeCondition};
 use hyscribe_phpser::{
     Key, Value, add_query_values, is_empty_string, parse_str, php_trim, rawurlencode,
-    rawurlencode_deep, remove_query_arg, urlencode,
+    rawurlencode_deep, remove_query_arg, urldecode, urlencode,
 };
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::{
@@ -4175,6 +4175,9 @@ fn post_query(
     term_archive: bool,
 ) -> PostQuery {
     let search = shown_search(query);
+    let ranked = search
+        .as_ref()
+        .is_some_and(|s| !is_empty_string(s.as_bytes()));
     let flag = |name| {
         query
             .get(name)
@@ -4217,9 +4220,9 @@ fn post_query(
             None => vec!["post".into()],
         },
         // `sentence` makes the whole search one term.
-        // `parse_search()` runs for a search not `empty()`.
+        // `parse_search()` runs for a search of any length, `0` too.
         search: match &search {
-            Some(s) if is_empty_string(s.as_bytes()) => Vec::new(),
+            Some(s) if s.is_empty() => Vec::new(),
             Some(s) if flag("sentence") => vec![s.clone()],
             Some(s) => search_terms(s),
             None => Vec::new(),
@@ -4231,9 +4234,9 @@ fn post_query(
             Some(s) => search_count(s),
             None => 1,
         },
-        // WordPress sorts a search by relevance, then date, except in feeds
-        // and exact searches.
-        order: if search.is_some() && !feed && !exact {
+        // WordPress sorts a search not `empty()` by relevance, then date,
+        // except in feeds and exact searches.
+        order: if ranked && !feed && !exact {
             vec![(OrderBy::Relevance, false), (OrderBy::Date, false)]
         } else {
             vec![]
@@ -4259,6 +4262,17 @@ fn post_query(
     };
     if let Some(order) = visitor_order(query, &posts) {
         posts.order = order;
+    }
+    let asked = query.get("orderby").map(|by| urldecode(by.as_bytes()));
+    if ranked && asked.as_deref() == Some(b"relevance") {
+        let titled = posts.search.iter().any(|term| !term.starts_with('-'));
+        if titled && !exact {
+            posts.order.insert(0, (OrderBy::Relevance, false));
+        } else {
+            // `WP_Query` has no term to rank by then, and writes an order
+            // that is not SQL.
+            posts.include = Some(Vec::new());
+        }
     }
     posts
 }

@@ -3865,25 +3865,6 @@ async fn the_extension_s_catalog_taxonomies_are_php_s() {
     assert_eq!(refused[2], format!("nav={not_named}\nnone={not_named}\n"));
 }
 
-/// The post IDs a page lists, by its post template's classes, or a feed's,
-/// by its items' GUIDs, as `reference/main-query/golden.sh` reads them.
-fn listed(url: &str, page: &str) -> String {
-    let ids: Vec<&str> = match url.contains("feed=") {
-        true => page
-            .split("<guid isPermaLink=\"false\">")
-            .skip(1)
-            .filter_map(|rest| rest.split('<').next()?.rsplit_once("?p="))
-            .map(|(_, id)| id)
-            .collect(),
-        false => page
-            .split("wp-block-post post-")
-            .skip(1)
-            .filter_map(|rest| rest.split(' ').next())
-            .collect(),
-    };
-    ids.join(",")
-}
-
 /// The requests of `reference/main-query/singular.list` as PHP answers
 /// them: the status, the posts listed, what the hooks saw and the page.
 async fn singular_golden(writer: &Writer, site: &Arc<crate::Site>) {
@@ -3905,7 +3886,7 @@ async fn singular_golden(writer: &Writer, site: &Arc<crate::Site>) {
         let what = format!("{} {}", row[0], row[1]);
         assert_eq!(response.status().as_str(), row[2], "{what}");
         let page = page_of(response).await;
-        assert_eq!(listed(row[1], &page), row[3], "{what}");
+        assert_eq!(crate::tests::listed_ids(row[1], &page), row[3], "{what}");
         if row[0] == "vars" {
             let mut write = writer.begin().await.unwrap();
             let got = hyscribe_write::options::get_option(&mut write, "ext_vars").await;
@@ -4150,7 +4131,11 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
         assert_eq!(response.status(), 404, "{mode} {uri}");
         let body = page_of(response).await;
         assert!(body.contains("<rss"), "{mode} {uri}");
-        assert_eq!(listed(&uri, &body), expected, "{mode} {uri}");
+        assert_eq!(
+            crate::tests::listed_ids(&uri, &body),
+            expected,
+            "{mode} {uri}"
+        );
         if expected.is_empty() {
             assert!(!body.contains("<item>") && !body.contains("Item A"));
         }
@@ -4169,7 +4154,7 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
             body.contains("<rss") && !body.contains("Comments for"),
             "{uri}"
         );
-        assert_eq!(listed(uri, &body), ids, "{uri}");
+        assert_eq!(crate::tests::listed_ids(uri, &body), ids, "{uri}");
     }
     let comments = live(site, "/?feed=rss2&withcomments=1", "").await;
     assert_eq!(comments.status(), 200);
@@ -4226,7 +4211,10 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
     state("only").await;
     let response = live(site, uri, "").await;
     assert_eq!(response.status(), 404);
-    assert_eq!(listed(uri, &page_of(response).await), "851");
+    assert_eq!(
+        crate::tests::listed_ids(uri, &page_of(response).await),
+        "851"
+    );
     state("vars").await;
     options(&[("page_for_posts", "0"), ("page_on_front", "2")]).await;
     let front = r#""is_front_page","is_singular","is_page""#;
@@ -4324,7 +4312,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         let what = format!("{} {}", row[0], row[1]);
         assert_eq!(response.status().as_str(), row[2], "{what}");
         let page = page_of(response).await;
-        assert_eq!(listed(row[1], &page), row[3], "{what}");
+        assert_eq!(crate::tests::listed_ids(row[1], &page), row[3], "{what}");
         // What `get()` answers and which conditional tags hold.
         if state == "vars" {
             let mut write = writer.begin().await.unwrap();

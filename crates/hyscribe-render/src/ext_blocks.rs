@@ -365,10 +365,8 @@ impl Renderer<'_> {
         }
         if let Some(Value::Int(id)) = context_value(&answered, "postId") {
             // Another post only as far as the visitor may read it.
-            let id = u64::try_from(*id).ok().filter(|id| *id != 0);
-            self.context.post_id = id
-                .filter(|id| Some(*id) == outer || self.may_show(*id))
-                .or(outer);
+            let id = u64::try_from(*id).ok();
+            self.context.post_id = id.filter(|id| self.may_show(*id)).or(outer);
         }
         let mut context: Vec<(Key, Value)> = if root { Vec::new() } else { answered.clone() };
         // `refresh_context_dependents()`: what the block uses, of what its

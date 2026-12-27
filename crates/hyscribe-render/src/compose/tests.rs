@@ -148,7 +148,9 @@ impl Dispatch for Ext {
             "render_block_context" => {
                 let mut context = value.as_array().unwrap_or_default().to_vec();
                 context.retain(|(name, _)| *name != key("postId"));
-                context.push((key("postId"), Value::Int(2)));
+                let label = args.first().and_then(|s| s.get_path(&["attrs", "do"]));
+                let id = if label.is_some() { 11 } else { 2 };
+                context.push((key("postId"), Value::Int(id)));
                 Value::Array(context)
             }
             "render_block_data" => {
@@ -326,6 +328,9 @@ fn a_post_the_visitor_may_not_read_prints_nothing() {
 fn a_filtered_context_shows_no_draft() {
     let html = render(&["render_block_context"], "<!-- wp:post-title /-->");
     assert_eq!(html, r#"<h2 class="wp-block-post-title">Title 1</h2>"#);
+    let other = r#"<!-- wp:post-title {"do":"other"} /-->"#;
+    let html = render(&["render_block_context"], other);
+    assert_eq!(html, r#"<h2 class="wp-block-post-title">Title 11</h2>"#);
 }
 
 /// Inside a query loop the items have none of the query's context, which

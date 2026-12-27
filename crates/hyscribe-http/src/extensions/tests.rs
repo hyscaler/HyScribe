@@ -151,7 +151,11 @@ async fn posts_are_listed_as_wp_query_lists_them() {
         let mut read = Read::Shadow(&db);
         let time = std::time::Duration::from_secs(60);
         let until = std::time::Instant::now() + time;
-        let found = posts_asked(&mut read, &asked, &asker, &registered, (until, time)).await;
+        let allowance = hyscribe_db::Allowance {
+            time,
+            until: Some(until),
+        };
+        let found = posts_asked(&mut read, &asked, &asker, &registered, (until, allowance)).await;
         let ours = found.unwrap().map(|found| {
             let ids: Vec<u64> = found.posts.iter().map(|post| post.id).collect();
             let (total, pages) = (found.total, found.max_pages);

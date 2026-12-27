@@ -190,6 +190,7 @@ async fn a_transaction_is_undone_at_its_time() {
     write.commit().await.unwrap();
     asked(&live, |live| {
         assert_eq!(set(live, "three"), Err(EXPIRED.into()));
+        assert_eq!(live.get_transient("ext", false), Err(EXPIRED.into()));
         assert!(matches!(read(live, false), Err(Unanswered::Failed(why)) if why == EXPIRED));
         assert_eq!(live.begin("other"), Err(EXPIRED.into()));
         assert_eq!(live.commit(Begun::Transaction), Err(EXPIRED.into()));

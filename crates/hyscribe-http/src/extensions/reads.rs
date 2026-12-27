@@ -847,10 +847,10 @@ pub(super) async fn listed(mut read: Read<'_, '_>, asked: UserList) -> Result<Va
     let (users, total) = found(&mut read, asked.query.clone(), counted, time).await?;
     let roles = format!("{}user_roles", read.prefix());
     let defined = match &mut read {
-        Read::Shadow(db) => db.option(&roles).await?,
-        Read::Action(write) => write.option_value(&roles).await?,
+        Read::Shadow(db) => db.option(&roles).await,
+        Read::Action(write) => write.option_value(&roles).await,
     };
-    let defined = entries(defined);
+    let defined = entries(defined?);
     let shown = |user: &ListedUser| account(user, &defined, (asked.login, asked.email));
     let users = list(users.iter().map(shown));
     Ok(match counted {

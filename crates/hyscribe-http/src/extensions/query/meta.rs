@@ -258,8 +258,8 @@ fn first_order(name: Option<&Key>, fields: &[(Key, Value)]) -> Option<(MetaClaus
         (_, None) => MetaTest::Exists,
         (b"IN" | b"NOT IN", Some(value)) => MetaTest::In(within(b"IN"), values(value)?),
         (b"BETWEEN" | b"NOT BETWEEN", Some(value)) => {
-            let mut bounds = values(value)?.into_iter();
-            MetaTest::Between(within(b"BETWEEN"), [bounds.next()?, bounds.next()?])
+            let bounds = values(value)?.first_chunk().cloned()?;
+            MetaTest::Between(within(b"BETWEEN"), bounds)
         }
         (_, Some(_))
             if cast != MetaCast::Char

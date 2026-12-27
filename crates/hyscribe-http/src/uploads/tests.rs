@@ -910,7 +910,16 @@ async fn metadata_not_ported_stops_an_upload() {
     assert_eq!(prepared.unwrap_err(), Refused::Unported);
     assert!(!dir.path().join("2026/11/x.jpg").exists());
     let handled = uploads.handle(&site, sent("x.jpg", with_xmp()), time, false);
-    assert!(uploads.generate(&site, &handled.unwrap(), 5).is_err());
+    let handled = handled.unwrap();
+    assert!(uploads.generate(&site, &handled, 5).is_err());
+    // Nothing was made before it stopped, so no action starts to save it.
+    let primary = hyscribe_config::Mode::Primary;
+    let writer = hyscribe_db::Writer::open(&hyscribe_testkit::fixture_database(), primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut actions = attach::Actions::Pool(&writer);
+    let made = uploads.made(&site, &mut actions, &handled, 5).await;
+    let none = Refused::Failed("no metadata was made".into());
+    assert_eq!(made.unwrap_err(), none);
     for err in [
         hyscribe_write::Error::Refused("x"),
         hyscribe_write::Error::Unported("x"),

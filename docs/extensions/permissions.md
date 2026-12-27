@@ -94,6 +94,7 @@ No key: `time`, `current_time`.
 | `insert` | `[comments] types` | |
 | `new` | `[comments] types` | |
 | `set_status` | `[comments] status` | |
+| `delete` | `[comments] delete` and `types`; `[capabilities] post_writes` | |
 
 ## `constants`
 
@@ -180,7 +181,7 @@ No key: `prefix`, `table`, `charset_collate`, `commit`, `rollback`, `prepare`, `
 
 ## `format`
 
-No key: `esc_html`, `esc_attr`, `esc_url`, `esc_url_raw`, `wp_strip_all_tags`, `strip_shortcodes`, `do_shortcode`, `wp_hash`.
+No key: `esc_html`, `esc_attr`, `esc_url`, `esc_url_raw`, `wp_strip_all_tags`, `wptexturize`, `make_clickable`, `strip_shortcodes`, `do_shortcode`, `wp_hash`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
@@ -307,11 +308,11 @@ No key: `print`, `Raw::is_empty`, `render`, `splice`, `esc_html`, `check_port`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
-| `insert` | `[capabilities] post_types`, `core_posts` for a page in `activate` and `upgrade`, or `other_posts` for a type it did not register; `[meta] keys` and `[taxonomies] write` for what the post carries; `[capabilities] post_writes` | |
-| `update` | `[meta] keys`; `[capabilities] post_types`; `[capabilities] post_writes` | |
-| `trash` | `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
-| `untrash` | `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
-| `delete` | `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
+| `insert` | `[capabilities] post_types`, `core_posts` for a page in `activate` and `upgrade`, or `other_posts` for a type it did not register; `[meta] keys` and `[taxonomies] write` or `assign` for what the post carries; `[capabilities] post_writes` | |
+| `update` | `[taxonomies] assign`; `[capabilities] change_posts` and `other_posts` for a type it did not register; `[meta] keys`; `[capabilities] post_types`; `[capabilities] post_writes` | |
+| `trash` | `[capabilities] change_posts` and `other_posts` for a type it did not register; `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
+| `untrash` | `[capabilities] change_posts` and `other_posts` for a type it did not register; `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
+| `delete` | `[capabilities] change_posts` and `other_posts` for a type it did not register; `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
 
 ## `query`
 
@@ -343,8 +344,8 @@ No key: `get_search_link`, `force_balance_tags`.
 | `the_author_meta` | `[users] profiles`, `logins` for the sign in name, `[users] meta` for its own keys | |
 | `get_user_meta` | `[users] meta`, or `profiles` for a profile's key | |
 | `count_user_posts` | `[users] profiles` | |
-| `get_users` | `[users] profiles`, and `queries` for users beyond the authors of published posts | |
-| `wp_user_query` | `[users] queries` and `profiles` | |
+| `get_users` | `[users] profiles`, and `queries` or `served` for users beyond the authors of published posts | |
+| `wp_user_query` | `[users] queries` or `served`, and `profiles` | |
 | `get_the_terms` | `[taxonomies] read` or `write` | |
 | `get_term` | `[taxonomies] read` or `write` | |
 | `get_terms` | `[taxonomies] read` or `write` | |
@@ -469,6 +470,7 @@ No key: `add_support`, `remove_support`, `register_nav_menus`, `register_sidebar
 | `sideload` | `[uploads] sideload` and `folders`; `handle` with `visitors` where the person may not upload files | |
 | `put_file` | `[uploads] write` and `folders` | |
 | `delete_file` | `[uploads] write` and `folders` | |
+| `read_handled` | `[uploads] contents` | |
 | `media_handle_upload` | `[uploads] handle` | |
 
 ## `urls`
@@ -488,7 +490,7 @@ No key: `get_current_user_id`, `wp_rand`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
-| `wp_get_current_user` | none for the ID and roles, `[users] profiles` and `logins` for the rest | |
+| `wp_get_current_user` | none for the ID and roles, `[users] profiles` and `logins` for the rest, `own_email` for the address | |
 | `get_user_by_id` | `[users] profiles` | |
 | `get_user_by_slug` | `[users] profiles` | |
 | `get_user_by_login` | `[users] profiles` and `logins` | |

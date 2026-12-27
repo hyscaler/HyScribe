@@ -30,6 +30,14 @@ impl Site for Empty {
     fn set_comment_status(&self, _: u64, _: &str) -> Result<bool, hyscribe_ext::Unkept> {
         Err(hyscribe_ext::Unkept::Failed("read only".into()))
     }
+    fn delete_comment(
+        &self,
+        _: u64,
+        _: bool,
+        _: &std::collections::BTreeSet<String>,
+    ) -> Result<bool, hyscribe_ext::Unkept> {
+        Err(hyscribe_ext::Unkept::Failed("read only".into()))
+    }
     fn put_public(
         &self,
         _: (&str, &str),
@@ -216,7 +224,7 @@ impl Site for Empty {
     fn editable_roles(&self) -> Result<Vec<(String, String)>, String> {
         Ok(Vec::new())
     }
-    fn shows_user_meta(&self, _: u64) -> Result<bool, String> {
+    fn shows_user_meta(&self, _: u64, _: &Grants) -> Result<bool, String> {
         Ok(false)
     }
     fn shown_users(&self) -> Result<hyscribe_ext::sql::Shown, String> {
@@ -240,7 +248,7 @@ impl Site for Empty {
     fn interactivity(&self, _: Store, _: &str, _: Option<Value>) -> Result<Value, String> {
         Err("read only".into())
     }
-    fn list_users(&self, _: &UserList) -> Result<Option<Value>, String> {
+    fn list_users(&self, _: &UserList, _: &Grants) -> Result<Option<Value>, String> {
         Err("read only".into())
     }
     fn keep(&self, _: &KeptCall) -> Result<Kept, String> {

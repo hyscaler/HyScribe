@@ -97,6 +97,7 @@ const LISTS: &[(&str, List)] = &[
     ("users.meta", |g| &mut g.user_meta),
     ("users.write", |g| &mut g.user_writes),
     ("users.create", |g| &mut g.user_creates),
+    ("users.served", |g| &mut g.served_users),
     ("users.own", |g| &mut g.own_writes),
     ("constants.read", |g| &mut g.constants),
     ("comments.types", |g| &mut g.comment_types),
@@ -120,6 +121,7 @@ const FLAGS: &[(&str, Flag)] = &[
     ("comments.client", |g| &mut g.comment_client),
     ("comments.display", |g| &mut g.comment_display),
     ("comments.status", |g| &mut g.comment_status),
+    ("comments.delete", |g| &mut g.comment_delete),
     ("uploads.sideload", |g| &mut g.upload_sideload),
     ("uploads.contents", |g| &mut g.upload_contents),
     ("capabilities.salt_hmac", |g| &mut g.salt_hmac),
@@ -131,6 +133,7 @@ const FLAGS: &[(&str, Flag)] = &[
     ("users.profiles", |g| &mut g.profiles),
     ("users.logins", |g| &mut g.logins),
     ("users.queries", |g| &mut g.user_queries),
+    ("users.own_email", |g| &mut g.own_email),
     ("users.login_write", |g| &mut g.login_write),
     ("users.capabilities", |g| &mut g.capabilities_of_users),
     ("users.sign_in", |g| &mut g.sign_in),
@@ -253,6 +256,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("comments.client", "Reads of comments"),
     ("comments.display", "Comments it shows"),
     ("comments.status", "Comment statuses it changes"),
+    ("comments.delete", "Comments it deletes"),
     ("uploads.sideload", "Files it writes from bytes"),
     ("uploads.contents", "Files it reads as they are uploaded"),
     ("uploads.files", "Files it places in the uploads folder"),
@@ -266,6 +270,8 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("users.profiles", "Reads of users"),
     ("users.logins", "Reads of users"),
     ("users.queries", "Lists of all users"),
+    ("users.served", "Users it shows its own staff"),
+    ("users.own_email", "The address of who is signed in"),
     ("users.capabilities", "Reads of users"),
     ("users.meta", "User meta it reads"),
     ("users.write", "User fields it writes"),
@@ -331,6 +337,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "comments.client" => crate::grants::COMMENT_CLIENT.into(),
         "comments.display" => crate::grants::COMMENT_DISPLAY.into(),
         "comments.status" => crate::grants::COMMENT_STATUS.into(),
+        "comments.delete" => crate::grants::COMMENT_DELETE.into(),
         "uploads.sideload" => crate::grants::SIDELOAD.into(),
         "uploads.contents" => crate::grants::UPLOAD_CONTENTS.into(),
         "init.reads" => "its own transients and tables, as it loads".into(),
@@ -355,11 +362,18 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "capabilities.other_posts" => crate::grants::other_posts_words(name),
         "capabilities.change_posts" => crate::grants::change_posts_words(name),
         "taxonomies.assign" => crate::grants::assign_words(name),
+        "taxonomies.write" if crate::grants::taxonomy_wildcard(name) => {
+            crate::grants::wildcard_words(name)
+        }
         "capabilities.salt_hmac" => crate::grants::SALT_HMAC.into(),
         "rest.own_nonce" => {
             let action = manifest.grants.nonce_action.as_deref().unwrap_or_default();
             format!("{name}: its nonce {action} in place of X-WP-Nonce")
         }
+        "users.served" => {
+            crate::grants::served_words(name, manifest.grants.database.personal)
+        }
+        "users.own_email" => crate::grants::OWN_EMAIL.into(),
         "users.queries" => crate::grants::user_queries_words(manifest.grants.database.personal),
         "database.personal" if manifest.grants.user_queries => {
             format!("{}, users' email addresses", crate::tables::PERSONAL)
@@ -444,8 +458,9 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         "uploads.handle" => name == "visitors",
         "uploads.write" => name == "js",
         "capabilities.mail" | "request.client" | "comments.client" | "comments.display"
-        | "comments.status" | "uploads.sideload" | "uploads.contents" | "users.logins"
-        | "database.personal" => true,
+        | "comments.status" | "comments.delete" | "uploads.sideload" | "uploads.contents"
+        | "users.logins" | "database.personal" => true,
+        "users.served" | "users.own_email" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.create" | "users.own" | "users.sign_in" | "users.sessions" | "users.log_out" => true,
         "rest.api_keys"
@@ -612,6 +627,16 @@ pub fn granted(
         }
         grants.user_creates.remove(&role);
     }
+    // Its users are shown for a role and a capability it may add alone.
+    while let Some(pair) = grants.unserved() {
+        let item = format!("users.served:{pair}");
+        if mandatory(manifest).contains(&item) {
+            return Err(format!(
+                "{item} is required but needs its role and its capability, which are not approved"
+            ));
+        }
+        grants.served_users.remove(&pair);
+    }
     // Likewise `[roles] core_capabilities` needs `[roles] names`, which
     // `Grants::check` refuses without: the capabilities go with the roles.
     if !grants.core_capabilities.is_empty() && grants.roles.is_empty() {
@@ -748,6 +773,8 @@ fn every_field(grants: Grants, tables: Tables) {
         page_ids: _,
         theme_part: _,
         user_queries: _,
+        served_users: _,
+        own_email: _,
         capabilities_of_users: _,
         user_meta: _,
         user_writes: _,
@@ -772,6 +799,7 @@ fn every_field(grants: Grants, tables: Tables) {
         comment_client: _,
         comment_display: _,
         comment_status: _,
+        comment_delete: _,
         upload_sideload: _,
         upload_contents: _,
         upload_write: _,

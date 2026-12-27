@@ -6,6 +6,7 @@
 use hyscribe_sqlcheck::{Prepared, Value as Php, prepare};
 
 use super::*;
+use crate::cache::Table;
 use crate::statement::tests::{BOUNDS, drop_log_table, field, log_table, shop, writer};
 use crate::write::tests::ONE_AT_A_TIME;
 
@@ -73,7 +74,9 @@ async fn a_transaction_tells_what_core_tables_it_wrote() {
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = Arc::new(writer().await);
     log_table(&writer, 1).await;
-    let wrote = |open: &Open| [Table::Options, Table::Posts].map(|table| open.wrote(table));
+    let wrote = |open: &Open| {
+        [Table::Options, Table::Posts].map(|table| open.wrote(Tables::NONE.with(table)))
+    };
     let open = Open::begin(writer.clone(), LONG).await.unwrap();
     assert_eq!(wrote(&open), [false; 2]);
     let open = open.run(async |write| {

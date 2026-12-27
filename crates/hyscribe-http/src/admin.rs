@@ -36,7 +36,7 @@ use hyscribe_admin::own_types::{OwnTaxonomy, OwnType};
 use hyscribe_admin::page::{PageSite, REMOVABLE, Request, query_strings};
 use hyscribe_admin::plugins::{Args as PluginArgs, Plugin, plugins};
 use hyscribe_admin::posts::{
-    Answer, BULK, ListArgs, PostType, PostsSite, edit, kept_ids, sorted_ids,
+    Answer, BULK, ListArgs, PostType, PostsSite, ScreenQuery, edit, kept_ids, sorted_ids,
 };
 use hyscribe_admin::profile::{
     EditArgs, ProfileSite, Refusal as ProfileRefusal, profile, user_edit,
@@ -1148,6 +1148,37 @@ impl DashboardSite for Admin<'_> {
     }
 }
 
+impl Admin<'_> {
+    /// The posts `query` selects with the extensions' `clauses` and how many
+    /// it matches on every page.
+    fn selected(
+        &self,
+        query: &PostQuery,
+        clauses: Option<&hyscribe_ext::sql::clauses::Clauses>,
+    ) -> (Vec<Post>, u64) {
+        let db = &self.site.db;
+        let posts = self.reads.reads.wait(db.main_posts(query, clauses));
+        let found = self.reads.reads.wait(db.count_main_posts(query, clauses));
+        self.reads.reads.prime(&posts);
+        self.reads.reads.keep(&posts);
+        let ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
+        let held = self
+            .reads
+            .reads
+            .wait(self.site.db.pending_comments_of(&ids));
+        let mut pending = self.pending.borrow_mut();
+        pending.extend(ids.iter().map(|id| (*id, 0)));
+        pending.extend(held);
+        drop(pending);
+        let mut kept = self.posts.borrow_mut();
+        for post in &posts {
+            kept.entry(post.id).or_insert_with(|| Some(post.clone()));
+        }
+        drop(kept);
+        (posts, found)
+    }
+}
+
 impl PostsSite for Admin<'_> {
     /// The boxes the extensions' `add_meta_boxes` callbacks leave for the
     /// editor of `post`.
@@ -1252,25 +1283,12 @@ impl PostsSite for Admin<'_> {
         self.site.theme.post_formats()
     }
     fn list_posts(&self, query: &PostQuery) -> (Vec<Post>, u64) {
-        let posts = self.reads.reads.wait(self.site.db.posts(query));
-        let found = self.reads.reads.wait(self.site.db.count_posts(query));
-        self.reads.reads.prime(&posts);
-        self.reads.reads.keep(&posts);
-        let ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
-        let held = self
-            .reads
-            .reads
-            .wait(self.site.db.pending_comments_of(&ids));
-        let mut pending = self.pending.borrow_mut();
-        pending.extend(ids.iter().map(|id| (*id, 0)));
-        pending.extend(held);
-        drop(pending);
-        let mut kept = self.posts.borrow_mut();
-        for post in &posts {
-            kept.entry(post.id).or_insert_with(|| Some(post.clone()));
-        }
-        drop(kept);
-        (posts, found)
+        self.selected(query, None)
+    }
+    fn screen_posts(&self, args: &ListArgs, page: ScreenQuery) -> (Vec<Post>, u64) {
+        let changed = crate::extensions::main_query::screen(self.site, args, page);
+        let (query, clauses) = self.reads.reads.wait(changed);
+        self.selected(&query, clauses.as_ref())
     }
     fn status_counts(&self, post_type: &str, private_author: Option<u64>) -> Vec<(String, u64)> {
         let counts = self.site.db.status_counts(post_type, private_author);
@@ -2129,6 +2147,7 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     // `is_base_request()`: no argument but `paged`, or only the post type
     // or a view mode.
     let mut named = 0;
+    let mut added = false;
     let mut alone = false;
     let mut vars = HashMap::new();
     // The extensions' taxonomies, which `WP_Query` filters by through their
@@ -2142,6 +2161,10 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     for (key, value) in args.as_array().unwrap_or_default() {
         if !matches!(key, Key::String(key) if key == b"paged") {
             named += 1;
+        }
+        if let (Key::String(key), Value::String(value)) = (key, value) {
+            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            list.asked.insert(text(key), text(value));
         }
         match (key, value) {
             (Key::String(key), Value::String(value)) if key == b"post_status" => {
@@ -2250,8 +2273,23 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                     b"keep_private",
                 ]
                 .contains(&key.as_slice()) => {}
+            // Only an extension's list has arguments core does not read, which
+            // its hooks may.
+            (Key::String(key), _)
+                if !crate::rewrite::is_query_var(&String::from_utf8_lossy(key))
+                    && !admin
+                        .site
+                        .rewriter
+                        .type_query_vars()
+                        .any(|var| var.as_bytes() == key) =>
+            {
+                added = true;
+            }
             _ => return None,
         }
+    }
+    if added && list.post_type.own().is_none() {
+        return None;
     }
     list.base = named == 0 || named == 1 && alone;
     // `taxonomy` with `term` of an extension's taxonomy filters as its query

@@ -76,6 +76,15 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A classic theme may call `post_password_required`, `get_the_password_form`, `has_block`, `wp_get_attachment_caption`, `wp_get_post_parent_id`, `wp_get_attachment_metadata`, `get_query_var( 'order' )`, `get_the_archive_title`, `get_the_archive_description`, `wptexturize`, `make_clickable`, `wp_kses`, `wp_is_json_request` and `$is_IE`. A page asked for as JSON or by Internet Explorer is never a shared copy. `add_editor_style()` takes a file named from `./`
 - A plugin's page template runs the main query's loop and prints its paging, a password form, a post's comments and the comment form, and the theme's sidebar (SDK 0.10). Comments need the new permission `[comments] display`
 - The `{$type}_template_hierarchy` filters run, so a plugin names its own template for a search
+## 2026-12-26: What a shop's staff, notes, lists and attributes need of the host
+
+- An extension trashes and deletes comments of its own types, for a signed in user who may edit them, under the new permission `[comments] delete` ([ADR 0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md), Proposed)
+- A shop's staff see the customers they serve without the right to list the site's users: `[users] served` names a role and a capability of the extension's own, and no administrator, editor or member of staff is ever shown ([ADR 0022](docs/adr/0022-extension-host.md), amendment, Proposed). User lists compare the meta an extension is granted
+- `[users] own_email` gives an extension the address of the person signed in, and `get_user_by( 'id', 0 )` answers false
+- Inside an extension's open transaction WordPress's own functions see what it wrote ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amendment, Proposed)
+- The filters an extension prints over the list of its own post type change the list ([ADR 0033](docs/adr/0033-main-query-hooks.md), amendment, Proposed). Before, a list asked with an argument of a plugin's own answered 501
+- `[taxonomies] write` takes a prefix such as `pa_*` for the taxonomies a shop makes for its attributes, never one that reaches a taxonomy of WordPress's
+- `format::wptexturize` and `format::make_clickable` are functions of the SDK
 
 ## 2026-12-26: Comment lists by their arguments, and queries by a custom field, a slug or an author
 

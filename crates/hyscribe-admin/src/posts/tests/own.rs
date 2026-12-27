@@ -185,6 +185,32 @@ fn a_type_without_screens_has_no_list() {
     assert!(PostType::named(b"ext_item", own(r#"{"show_ui":true}"#)).is_some());
 }
 
+/// The type an extension registered, and the order vars a list's hooks read.
+#[test]
+fn a_list_s_order_is_told_as_wp_edit_posts_query_sets_it() {
+    assert!(PostType::default().own().is_none());
+    let flat = kind(r#"{"show_ui":true}"#, Vec::new());
+    assert_eq!(flat.own().unwrap().name, "ext_item");
+    let tree = kind(r#"{"show_ui":true,"hierarchical":true}"#, Vec::new());
+    let told = |kind: &PostType, status: &str, asked: Option<(&str, &str)>| {
+        let args = ListArgs {
+            status: status.into(),
+            orderby: asked.map(|(orderby, _)| orderby.into()),
+            order: asked.map(|(_, order)| order.into()),
+            ..ListArgs::default()
+        };
+        order_vars(kind, &args)
+    };
+    let pair = |orderby: &str, order: &str| (orderby.to_owned(), order.to_owned());
+    assert_eq!(told(&flat, "", None), pair("", ""));
+    assert_eq!(told(&flat, "draft", None), pair("modified", ""));
+    assert_eq!(told(&flat, "pending", None), pair("modified", "ASC"));
+    let asked = Some(("title", "desc"));
+    assert_eq!(told(&flat, "pending", asked), pair("title", "desc"));
+    assert_eq!(told(&tree, "", None), pair("menu_order title", "asc"));
+    assert_eq!(told(&tree, "", asked), pair("title", "desc"));
+}
+
 #[test]
 fn columns_take_what_fits_of_an_answer() {
     let kind = kind(r#"{"show_ui":true}"#, Vec::new());

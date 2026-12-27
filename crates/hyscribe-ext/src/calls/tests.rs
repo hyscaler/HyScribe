@@ -1131,6 +1131,47 @@ fn page_and_term_calls_check_before_the_site() {
     assert_eq!(set_object_terms(state, set).unwrap_err(), none());
 }
 
+/// The signed in user's own address marks the answer as theirs, which no
+/// shared cache keeps; a visitor has none, and without the grant none is told.
+#[test]
+fn a_person_s_own_address_is_kept_from_shared_caches() {
+    for (own_email, user, personal) in [
+        (true, 7, true),
+        (true, 0, false),
+        (false, 7, false),
+        (false, 0, false),
+    ] {
+        let grants = crate::Grants {
+            own_email,
+            ..crate::Grants::default()
+        };
+        let site = crate::tests::TestSite::new();
+        site.set_user(user);
+        let (store, request, _) = live_over(grants, site);
+        let asked = context_get(store.data(), "wp_get_current_user".into(), Vec::new());
+        assert!(asked.is_ok(), "{asked:?}");
+        assert_eq!(request.sending().personal, personal, "{own_email} {user}");
+    }
+}
+
+/// A user the site does not show has no meta to tell, whatever is stored.
+#[test]
+fn a_hidden_user_s_meta_is_told_as_none() {
+    let grants = crate::Grants {
+        user_meta: strings(["x"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(grants);
+    for user in [1, 2] {
+        let stored = Value::String(b"kept".to_vec());
+        site.add_meta(ObjectKind::User, user, "x", stored, false)
+            .unwrap();
+    }
+    let told = |user: u64| get_meta(store.data(), (ObjectKind::User, user, "x".into()));
+    assert_eq!(told(1).unwrap().len(), 1);
+    assert_eq!(told(2).unwrap().len(), 0);
+}
+
 /// A post is written in an action as the grants allow, and in a request of
 /// a kind only where `[capabilities] post_writes` names it.
 #[test]

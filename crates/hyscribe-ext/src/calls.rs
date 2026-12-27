@@ -1067,7 +1067,7 @@ fn get_meta(
         return Err(refused);
     }
     let site = state.site()?;
-    if kind == ObjectKind::User && !site.shows_user_meta(id).map_err(failed)? {
+    if kind == ObjectKind::User && !site.shows_user_meta(id, &state.grants).map_err(failed)? {
         return Ok(Vec::new());
     }
     let values = site.get_meta(kind, id, &key).map_err(failed)?;
@@ -2389,6 +2389,16 @@ fn set_comment_status(state: &State, (id, status): (u64, String)) -> Result<bool
     let (site, _, _) = state.live()?;
     wrote(state);
     site.set_comment_status(id, &status).map_err(unkept)
+}
+
+/// `wp_delete_comment( $id, $force )` of a comment of a type the manifest
+/// names, for a signed in user who may edit it.
+fn delete_comment(state: &State, (id, force): (u64, bool)) -> Result<bool, SdkError> {
+    let kinds = state.grants.comment_deletes().map_err(denied)?;
+    let (site, _, _) = state.live()?;
+    served(state, site.as_ref())?;
+    wrote(state);
+    site.delete_comment(id, force, &kinds).map_err(unkept)
 }
 
 /// A JSON object of the term arguments `keys` names: texts, and `parent`
@@ -5028,7 +5038,7 @@ fn list_users(
         Ok(ready) => ready,
         Err(why) => return Ok(Err(why)),
     };
-    let listed = charged(state, |_| site.list_users(&list))?.map_err(failed);
+    let listed = charged(state, |state| site.list_users(&list, &state.grants))?.map_err(failed);
     Ok(listed.and_then(|users| users.ok_or(denied(LISTS_NO_USERS.into()))))
 }
 
@@ -5105,13 +5115,19 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
             state.site()?.context(&call, &no_posts).map_err(failed)
         }
         // The current user's own profile with `[users] profiles`, their sign
-        // in name with `logins` too.
+        // in name with `logins` too, their address with `own_email`.
         ("wp_get_current_user", []) => {
             let grants = (
                 state.grants.profiles,
                 state.grants.profiles && state.grants.logins,
+                state.grants.own_email,
             );
-            let call = ContextCall::Get(name, vec![Value::Bool(grants.0), Value::Bool(grants.1)]);
+            // A visitor has none to keep from a shared cache.
+            if grants.2 && state.site()?.current_user() != 0 {
+                state.live()?.1.personal();
+            }
+            let asked = [grants.0, grants.1, grants.2].map(Value::Bool);
+            let call = ContextCall::Get(name, asked.to_vec());
             state.site()?.context(&call, &no_posts).map_err(failed)
         }
         // `add_query_arg( $args, $uri )`: each key's value, or none to
@@ -6834,6 +6850,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "comments", 9, {
             func_wrap "set-status" => |cx: Cx<'_>, args| answer(set_comment_status(cx.data(), args)),
+            func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_comment(cx.data(), args)),
         }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),

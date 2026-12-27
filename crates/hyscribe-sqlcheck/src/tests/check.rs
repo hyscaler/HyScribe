@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use super::common::{not_allowed, run, run_checked, scopes};
-use crate::{Kind, Prepared, Refused};
+use crate::{Kind, Prepared, Refused, Value, prepare};
 
 #[track_caller]
 fn accepts(sql: &str, kind: Kind, printed: &str, params: &[&str]) {
@@ -934,4 +934,32 @@ fn a_literal_s_type_is_in_the_typed_text() {
         let expected = format!("SELECT {printed} FROM `wp_log`");
         assert_eq!(typed(&sql), Some(expected), "{sql}");
     }
+}
+
+/// A text longer than MySQL's temporary tables keep of one parameter is
+/// bound in parts that the typed text joins again, between characters, and
+/// whole in the plain text.
+#[test]
+fn a_long_literal_is_bound_in_parts() {
+    let checked = |values: &[&str]| {
+        let args: Vec<Value> = values
+            .iter()
+            .map(|text| Value::String((*text).into()))
+            .collect();
+        let query = prepare("SELECT %s, n FROM wp_log WHERE m = %s", &args).unwrap();
+        run_checked(&query, true, &scopes()).unwrap()
+    };
+    let fits = "a".repeat(65_532);
+    let kept = checked(&[&fits, "b"]);
+    assert!(kept.typed().unwrap().starts_with("SELECT CONCAT(?), "));
+    assert_eq!(kept.typed_params(), kept.params());
+    let long = format!("a{}", "é".repeat(65_532));
+    let split = checked(&[&long, &long]);
+    let typed = split.typed().unwrap();
+    assert!(typed.starts_with("SELECT CONCAT(?, ?, ?), "), "{typed}");
+    assert_eq!(typed.matches('?').count(), 4);
+    let sizes: Vec<usize> = split.typed_params().iter().map(String::len).collect();
+    assert_eq!(sizes, [65_531, 65_532, 2, long.len()]);
+    assert_eq!(split.typed_params().concat(), long.repeat(2));
+    assert_eq!(split.params(), [long.clone(), long]);
 }

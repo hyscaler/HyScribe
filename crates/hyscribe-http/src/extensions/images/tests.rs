@@ -368,7 +368,7 @@ async fn a_statement_that_fails_fails_the_edit() {
         };
         let (sender, mut jobs) = mpsc::channel(1);
         let live = Live(
-            Through::Action(sender),
+            Through::Action(sender, Arc::default()),
             None,
             Arc::new(Theme::new(true)),
             Arc::default(),

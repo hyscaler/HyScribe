@@ -249,7 +249,11 @@ async fn values_match_the_text_protocol() {
                     .map(|v| format!("{v:?}"))
                     .collect::<Vec<_>>()
             };
-            assert_eq!(shown(&values(binary_row)), shown(&expected), "{select}");
+            assert_eq!(
+                shown(&values(binary_row, None)),
+                shown(&expected),
+                "{select}"
+            );
         }
         assert_eq!(texts.len(), binaries.len());
     }
@@ -435,6 +439,16 @@ async fn selections_past_their_time_are_stopped() {
     assert!(wrong.unwrap_err().0.contains("Unknown column"));
 }
 
+/// The watchdog's connection id, and the digits only MariaDB fixes.
+#[tokio::test]
+async fn the_server_is_told_with_its_connection() {
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    let id = connection_id(&mut conn).await.unwrap();
+    let told = server(&mut conn).await.unwrap();
+    assert_eq!(told, (id, !hyscribe_testkit::mysql()));
+}
+
 /// Selections fail with the connection: one the server ended before they
 /// began, and a pool that is closed.
 #[tokio::test]
@@ -578,6 +592,8 @@ fn listed(line: &str) -> (&str, Prepared) {
         panic!("{line}");
     };
     let sql = sql.replace("{prefix}", "wp_");
+    // Longer than MySQL's temporary tables keep of a parameter.
+    let sql = sql.replace("{long}", &"abc ".repeat(20_000));
     let prepared = match args {
         "-" => Prepared::raw(&sql).unwrap(),
         json => {
@@ -780,6 +796,46 @@ async fn a_bound_literal_has_the_type_php_s_has() {
     };
     let list = include_str!("../../../../reference/db/literals.list");
     drop(corpus(&writer, state, (list, golden), false).await);
+    drop_tables(&writer, state).await;
+}
+
+/// MySQL refuses a joined text beside a `latin1` column, where a short one is
+/// bound plainly instead; a long one, which it might then cut, stays refused.
+#[tokio::test]
+async fn a_long_value_is_refused_rather_than_cut() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let state = include_str!("../../../../reference/db/literals.sql");
+    let mut write = corpus(&writer, state, ("", ""), false).await;
+    let mut lengths = async |value: &str| {
+        let sql = "SELECT LENGTH(x.v) FROM (SELECT COALESCE(l, %s) AS v \
+                   FROM {prefix}hsl_kinds WHERE id = 4) AS x"
+            .replace("{prefix}", "wp_");
+        let query = shop(&prepare(&sql, &[text_of(value)]).unwrap()).unwrap();
+        write.extension(&query, CORPUS).await.map(|a| a.rows)
+    };
+    let rows = |length: &str| Ok(vec![vec![Some(length.as_bytes().to_vec())]]);
+    assert_eq!(lengths("abc").await, rows("3"));
+    let long = lengths(&"abcd".repeat(20_000)).await;
+    if hyscribe_testkit::mysql() {
+        assert!(
+            matches!(&long, Err(Unanswered::Server(why)) if why.contains("Illegal mix of collations")),
+            "{long:?}"
+        );
+    } else {
+        assert_eq!(long, rows("80000"));
+    }
+    // Two collations no literal takes part in: the plain text fails too.
+    let mixed = "SELECT COALESCE(l, 'x') FROM wp_hsl_kinds \
+                 WHERE s COLLATE utf8mb4_bin = tx COLLATE utf8mb4_general_ci";
+    let mixed = write
+        .extension(&shop(&Prepared::raw(mixed).unwrap()).unwrap(), CORPUS)
+        .await;
+    assert!(
+        matches!(&mixed, Err(Unanswered::Server(why)) if why.contains("Illegal mix of collations")),
+        "{mixed:?}"
+    );
+    drop(write);
     drop_tables(&writer, state).await;
 }
 

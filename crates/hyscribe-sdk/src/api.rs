@@ -1774,7 +1774,8 @@ pub mod rewrite {
 
     /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and `exit`,
     /// on `parse_request` and `template_redirect`, and (SDK 0.9) on
-    /// `wp_loaded` and `wp`, where a form handler redirects.
+    /// `wp_loaded` and `wp`, where a form handler redirects, and in an Ajax
+    /// action.
     pub fn redirect(location: &str, status: u16, x_redirect_by: &str) -> Result<(), SdkError> {
         wit::redirect(location, status, x_redirect_by)
     }
@@ -1846,8 +1847,8 @@ pub mod files {
 /// What an extension reads of the page a request renders (SDK 0.6), as a
 /// theme's templates read it: the conditional tags and the values that
 /// name the request, by WordPress's names. They answer on a front end page
-/// view, on `template_redirect` before it and in a REST request, as PHP's
-/// main query answers there; elsewhere the host answers `SdkError::Failed`.
+/// view, on `template_redirect` before it, in a REST request and in Ajax, as
+/// PHP's main query answers there; elsewhere the host answers `SdkError::Failed`.
 pub mod context {
     use alloc::string::String;
     use alloc::vec::Vec;

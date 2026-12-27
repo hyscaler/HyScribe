@@ -814,7 +814,8 @@ interface rewrite {
     /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and
     /// `exit`: a location off the site's host goes to the admin. Since 0.8
     /// also in a `load-{$page_hook}` action of one of its admin pages, and
-    /// since 0.9 on `wp_loaded` and `wp`, where a form handler redirects.
+    /// since 0.9 on `wp_loaded` and `wp`, where a form handler redirects,
+    /// and in an Ajax action.
     redirect: func(location: string, status: u16, by: string) -> result<_, sdk-error>;
 
     /// `$wp_query->set_404()` and `status_header( 404 )` on

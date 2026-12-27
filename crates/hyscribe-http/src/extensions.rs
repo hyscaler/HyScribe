@@ -1596,11 +1596,13 @@ impl Live {
     }
 
     /// `determine_locale()`, its filters not fired: the acting user's `locale`
-    /// in an action, else the site's. Not served where the user is not known.
+    /// in an action and in Ajax, else the site's. Not served where the user
+    /// is not known.
     fn determine_locale(&self) -> Result<Vec<u8>, String> {
         use hyscribe_ext::Site as _;
         let user = match (&self.6, self.2.admin() || self.2.user_locale()) {
             (Some(posting), _) => Some(posting.user),
+            (None, _) if self.2.in_ajax() => Some(self.current()).filter(|user| *user != 0),
             (None, false) => None,
             (None, true) => return Err(UNSERVED.into()),
         };

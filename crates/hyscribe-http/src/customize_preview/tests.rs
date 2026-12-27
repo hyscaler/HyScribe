@@ -536,7 +536,9 @@ async fn a_page_whose_panels_cannot_be_read_is_an_error() {
     let overlay = Overlay::over(HashMap::new(), menus::Previewed::default());
     site.overlay.set(overlay).unwrap();
     let dressed = || dress(&site, &viewer, "<html></html>".into());
-    assert!(dressed().is_ok());
+    // The theme prints no footer, so the preview's scripts are added.
+    let page = dressed().unwrap();
+    assert!(page.contains("id=\"customize-preview-js\""), "{page}");
     let db = hyscribe_config::Database {
         name: hyscribe_testkit::saves::name().into(),
         ..hyscribe_testkit::fixture_database()

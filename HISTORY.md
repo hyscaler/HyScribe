@@ -6,11 +6,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Appearance > Widgets opens for a classic theme installed from a package: the block widgets editor, as WordPress 7.2 shows it, reading and saving the theme's sidebars through the REST API (`wp/v2/sidebars`, `wp/v2/widgets` and `wp/v2/widget-types/<id>/encode`). It answered 501. The preview of a legacy widget in it is not ported (ADR 0023's amendment, Proposed)
 - Site Health's Info tab is served with an installed theme, its features, folder and parent listed
-- Fixed: a theme's Customizer callback that escapes a text or asks for an address failed with "no page is being rendered", so its controls were missing
+- Fixed: a theme's Customizer callback that escapes a text or asks for an address failed with "no page is being rendered", so its controls were missing. The same holds for the other tags that read no query: formatting, the login, archive and author links, and a post named by its ID
+- Fixed: a theme's `excerpt_more` and `body_class` callbacks answer in the REST API, the feeds and embeds, where they failed: the tags of the post (`get_the_ID()`, `get_permalink()`, `get_the_title()` and their kin) read the post being rendered, and an embed's conditional tags its query
 - Fixed: under a theme without a `theme.json`, the content the REST API renders keeps the group block's inner container, and the Search widget prints the older form for a theme without `html5` support for `search-form`, as PHP does
 - Fixed: the Customizer's preview frame has no toolbar and no edit links, and a preview opened outside the frame drops the frame's channel from its address; the block editor has the block styles sheet of a theme that supports `wp-block-styles`
 - Admin pages nothing registered answer 404 as in WordPress, and `media`, `moderation`, `my-sites` and `ms-delete-site` answer as WordPress's files do. They answered 501
-- Recorded from PHP: the editor's page as each role, 256 requests of `reference/rest/block-widgets.list` with the options each write leaves, Site Health with three package themes, and nine paths of `reference/admin-page/plain.sh`
+- Recorded from PHP: the excerpts Twenty Twenty-One ends outside its templates, the editor's page as each role, 256 requests of `reference/rest/block-widgets.list` with the options each write leaves, Site Health with three package themes, and nine paths of `reference/admin-page/plain.sh`
+
 ## 2026-12-27: Redirect hosts the site's owner names
 
 - `[http] redirect_dynamic` (SDK 0.10) lets the owner name hosts a plugin may send visitors to, such as the one a shop keeps its downloads on: on the Permissions screen with their password, or with `hyscribe plugin grants`. They are kept with the plugin's other decisions, apart from the hosts it sends requests to (ADR 0034's amendment, proposed)

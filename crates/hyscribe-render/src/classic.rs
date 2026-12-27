@@ -181,6 +181,13 @@ impl Classic {
         self.set_up = true;
     }
 
+    /// `setup_postdata()` of the request's first post, `in_the_loop` as the
+    /// rendering that has it as its global post says.
+    pub fn set_up_post(&mut self, in_the_loop: bool) {
+        self.set_up = true;
+        self.in_the_loop = in_the_loop;
+    }
+
     /// `wp_reset_postdata()`: the global post is the main query's again,
     /// set up when there is one.
     pub fn reset_postdata(&mut self, request: &Request) {

@@ -2936,6 +2936,12 @@ fn render_page(
     // What the extensions' `context` calls read on a block theme's page.
     let mut extensions_read = Ok(());
     let document = if request.embed {
+        // The embed's filters ask the conditional tags of its query.
+        let theme = running.map(|running| &running.theme);
+        let _ended = theme.map(|theme| theme.ended());
+        if let Some(theme) = theme {
+            theme.begin_request((site, request), viewer);
+        }
         lossy(&embed_page(
             &site.theme,
             &reads,

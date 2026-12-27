@@ -20,6 +20,8 @@ fn theme_grants() -> Grants {
             "customize_partial_render",
             "customize_partial_render_hyscribe_dynamic",
             "customize_render_partials_response",
+            "excerpt_more",
+            "body_class",
         ]
         .map(String::from)
         .into(),

@@ -17,7 +17,10 @@
 #   crates/hyscribe-http/tests/golden/package-supports.tsv: Twenty
 #     Twenty-One's features and the header of its style.css, as
 #     feature<TAB>hex(serialized arguments)
-# Run it with `rest <stylesheet>`, `editor`, `supports`, `widgets-rest` or `widgets`, each from a fresh
+#   crates/hyscribe-http/tests/golden/package-excerpts.tsv: the excerpts a
+#     theme ends where no template prints them (excerpts.sh)
+# Run it with `rest <stylesheet>`, `editor`, `supports`, `widgets-rest`,
+# `widgets` or `excerpts`, each from a fresh
 # db.sh up and php.sh up, and reset the database after: views and logins write.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
@@ -36,5 +39,6 @@ case "${1:-}" in
     ;;
   widgets-rest) HYSCRIBE_THEME=hs-widgets "$ROOT/reference/rest/golden.sh" "$ROOT/reference/rest/block-widgets.list" ;;
   widgets) "$ROOT/reference/package-themes/block-widgets.sh" ;;
-  *) echo "usage: $0 rest <stylesheet> | editor | supports | widgets-rest | widgets" >&2; exit 2 ;;
+  excerpts) "$ROOT/reference/package-themes/excerpts.sh" ;;
+  *) echo "usage: $0 rest <stylesheet> | editor | supports | widgets-rest | widgets | excerpts" >&2; exit 2 ;;
 esac

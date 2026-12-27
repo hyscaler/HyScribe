@@ -3779,7 +3779,7 @@ fn loop_vars(args: Vec<Value>) -> Answer {
         "hidden" => set_member(value, "post_status", "[\"draft\",\"private\"]"),
         "any" => set_member(value, "post_status", "\"any\""),
         "kinds" => set_member(value, "post_type", "[\"ext_note\",\"wp_block\"]"),
-        "odd" => set_member(value, "post_parent", "[1]"),
+        "odd" => set_member(value, "post_parent", "-1"),
         _ => value,
     }))
 }

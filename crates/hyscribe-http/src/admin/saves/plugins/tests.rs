@@ -6763,7 +6763,9 @@ async fn a_changed_query_keeps_to_what_the_visitor_may_see() {
     );
     let (_, _dirs, site) = plugin_site(&state).await;
     let page = page_of(live(&site, "/?page_id=7731", "").await).await;
-    let loops: Vec<&str> = page.split("wp-block-query-total\">").collect();
+    // Past the page's own title.
+    let (_, content) = page.split_once("entry-content").unwrap();
+    let loops: Vec<&str> = content.split("wp-block-query-total\">").collect();
     assert_eq!(loops.len(), cases.len() + 1);
     let titles = |at: usize| -> Vec<&str> {
         let titled = loops[at].split("wp-block-post-title\">").skip(1);
@@ -6777,8 +6779,7 @@ async fn a_changed_query_keeps_to_what_the_visitor_may_see() {
             "ids" => &["Three", "Hello world!", "Two"],
             _ => &[],
         };
-        let titles: Vec<&str> = titles(at).into_iter().collect();
-        assert_eq!(titles, shown, "{ext}");
+        assert_eq!(titles(at), shown, "{ext}");
         let count = format!("{} results found", shown.len());
         assert_eq!(total(at), count, "{ext}");
     }

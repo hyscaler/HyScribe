@@ -42,7 +42,7 @@ fn only_types_with_pages_are_listed() {
     assert_eq!(listed(r#""product""#), ["product"]);
     assert_eq!(
         listed(r#"["order","ticket","page","none"]"#),
-        ["ticket", "page"]
+        ["page", "ticket"]
     );
     assert_eq!(
         listed(r#""any""#),

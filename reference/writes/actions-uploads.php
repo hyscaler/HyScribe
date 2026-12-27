@@ -82,9 +82,10 @@ $uploads_handle = function ( $source, $name, $post_id = 0 ) use ( $uploads_file 
 };
 
 // The attachments controller's create_item(): the file $source sent as
-// $name in a raw body, or as a multipart form's file with $form.
-$uploads_rest = function ( $source, $name, $params, $form ) use ( $uploads_corpus, $uploads_file ) {
-	return function () use ( $uploads_corpus, $uploads_file, $source, $name, $params, $form ) {
+// $name in a raw body, or as a multipart form's file with $form; $refused is
+// the code of the error it answers once the attachment is written.
+$uploads_rest = function ( $source, $name, $params, $form, $refused = null ) use ( $uploads_corpus, $uploads_file ) {
+	return function () use ( $uploads_corpus, $uploads_file, $source, $name, $params, $form, $refused ) {
 		$request = new WP_REST_Request( 'POST', '/wp/v2/media' );
 		if ( $form ) {
 			// As tests/phpunit uploads: copied rather than moved from PHP's own upload.
@@ -98,8 +99,16 @@ $uploads_rest = function ( $source, $name, $params, $form ) use ( $uploads_corpu
 			$request->set_query_params( $params );
 		}
 		$response = rest_do_request( $request );
-		return $response->is_error() ? wp_json_encode( $response->get_data() ) : null;
+		$code     = $response->is_error() ? $response->get_data()['code'] : null;
+		return $code === $refused ? null : wp_json_encode( $response->get_data() );
 	};
+};
+
+// The attachments' meta of the test extension's `ext_media` state.
+$uploads_meta = function () {
+	$shown = array( 'single' => true, 'show_in_rest' => true );
+	register_post_meta( 'attachment', 'ext_priority', array( 'type' => 'string' ) + $shown );
+	register_post_meta( 'attachment', '_ext_secret', array( 'type' => 'string' ) + $shown );
 };
 
 return array(
@@ -148,6 +157,65 @@ return array(
 			true
 		)
 	),
+	// The other fields create_item() takes: dates, slug, status, comment and
+	// ping status, a featured image and registered meta.
+	'upload-rest-raw-fields' => $uploads_case(
+		$uploads_rest(
+			'small.jpg',
+			'small.jpg',
+			array(
+				'date'           => '2020-03-04T05:06:07',
+				'slug'           => 'My Slug',
+				'status'         => 'private',
+				'author'         => 1,
+				'comment_status' => 'closed',
+				'ping_status'    => 'open',
+				'post'           => 1,
+			),
+			false
+		)
+	),
+	'upload-rest-form-fields' => $uploads_case(
+		$uploads_rest(
+			'plain.txt',
+			'plain.txt',
+			array(
+				'date_gmt' => '2020-03-04T05:06:07',
+				'slug'     => 'hello-world',
+				'status'   => 'publish',
+			),
+			true
+		)
+	),
+	'upload-rest-raw-meta'  => $uploads_case(
+		$uploads_rest(
+			'small.jpg',
+			'small.jpg',
+			array(
+				'alt_text' => 'An alt',
+				'meta'     => array( 'ext_priority' => 'a \\ "b"' ),
+			),
+			false
+		),
+		$uploads_meta
+	),
+	'upload-rest-raw-meta-refused' => $uploads_case(
+		$uploads_rest(
+			'small.jpg',
+			'small.jpg',
+			array(
+				'alt_text' => 'An alt',
+				'meta'     => array(
+					'ext_priority' => 'high',
+					'_ext_secret'  => 's',
+				),
+			),
+			false,
+			'rest_cannot_update'
+		),
+		$uploads_meta
+	),
+	'upload-rest-raw-featured-refused' => $uploads_case( $uploads_rest( 'small.jpg', 'small.jpg', array( 'featured_media' => 1 ), false, 'rest_no_featured_media' ) ),
 	'upload-rest-form-name' => $uploads_case( $uploads_rest( 'small.jpg', 'small.jpg', array(), true ) ),
 	// Files that are not images: their rows hold the file size alone.
 	'upload-async-text'     => $uploads_case( $uploads_handle( 'plain.txt', 'plain.txt' ) ),

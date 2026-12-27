@@ -661,7 +661,7 @@ async fn settings_saved(write: &mut Write<'_>, save: &SettingsSave) -> Result<Ou
 }
 
 /// The fields `save` gives, on `wp_insert_post()`'s arguments.
-fn fields(save: &Save, slug: Option<&Vec<u8>>, args: &mut PostArgs) {
+pub(crate) fn fields(save: &Save, slug: Option<&Vec<u8>>, args: &mut PostArgs) {
     let put = |field: &mut Vec<u8>, value: &Option<Vec<u8>>| {
         if let Some(value) = value {
             field.clone_from(value);
@@ -716,6 +716,38 @@ async fn slug(
         slug = Some(unique.await?);
     }
     Ok(slug)
+}
+
+/// `WP_REST_Meta_Fields::update_value()` of the `changes` to the meta an
+/// extension registered, of the post `id`.
+pub(crate) async fn registered_meta(
+    write: &mut Write<'_>,
+    id: u64,
+    changes: &[(String, MetaWrite)],
+) -> Result<(), Error> {
+    let any = Value::String(Vec::new());
+    for (key, change) in changes {
+        match change {
+            MetaWrite::Set(value) => {
+                let value = wp_slash(value.clone());
+                update_metadata(write, Meta::Post, id, key, &value, &Value::Null).await?;
+            }
+            MetaWrite::Delete => {
+                delete_metadata(write, Meta::Post, id, key, &any, false).await?;
+            }
+            MetaWrite::Rows { remove, add } => {
+                for value in remove {
+                    let value = wp_slash(value.clone());
+                    delete_metadata(write, Meta::Post, id, key, &value, false).await?;
+                }
+                for value in add {
+                    let value = wp_slash(value.clone());
+                    add_metadata(write, Meta::Post, id, key, &value, false).await?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The autosaves controller's `create_item()` from its write on.
@@ -816,27 +848,7 @@ async fn saved(
         };
         wp_set_object_terms(write, id, &terms, taxonomy, false).await?;
     }
-    for (key, change) in &save.registered_meta {
-        match change {
-            MetaWrite::Set(value) => {
-                let value = wp_slash(value.clone());
-                update_metadata(write, Meta::Post, id, key, &value, &Value::Null).await?;
-            }
-            MetaWrite::Delete => {
-                delete_metadata(write, Meta::Post, id, key, &any, false).await?;
-            }
-            MetaWrite::Rows { remove, add } => {
-                for value in remove {
-                    let value = wp_slash(value.clone());
-                    delete_metadata(write, Meta::Post, id, key, &value, false).await?;
-                }
-                for value in add {
-                    let value = wp_slash(value.clone());
-                    add_metadata(write, Meta::Post, id, key, &value, false).await?;
-                }
-            }
-        }
-    }
+    registered_meta(write, id, &save.registered_meta).await?;
     for (key, value) in &save.meta {
         match value {
             Value::Null => {

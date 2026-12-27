@@ -14,6 +14,7 @@ use crate::template::Renderer;
 
 mod arguments;
 mod bounds;
+mod comment_lists;
 
 /// Options, the template of post 2 and an edit link for every post.
 #[derive(Default)]

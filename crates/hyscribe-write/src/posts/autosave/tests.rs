@@ -142,7 +142,9 @@ async fn autosaves_are_one_per_user() {
             )
         );
         let copied = get_metadata(w, Meta::Post, autosave, "footnotes").await;
-        assert_eq!(copied.unwrap(), vec![notes]);
+        // As the filter of a user without `unfiltered_html` writes them.
+        let filtered = text(r#"[{"id":"1","content":"A note"}]"#);
+        assert_eq!(copied.unwrap(), vec![filtered]);
     })
     .await;
 }

@@ -145,6 +145,8 @@ fn the_registered_widgets_take_in_the_posted_ones() {
     assert_eq!(registered(&|_| None, &posted), posted);
     assert_eq!(numbered("widget_text[2]"), Some(pair("text", "2")));
     assert_eq!(numbered("sidebars_widgets[a]"), None);
+    assert_eq!(numbered("widget_text"), None);
+    assert_eq!(numbered("widget_text]"), None);
 }
 
 /// A sidebar's widgets are a list of IDs of the characters IDs have.
@@ -272,4 +274,6 @@ fn a_widget_s_setting_is_named_by_its_number() {
     ] {
         assert_eq!(setting_id(id), setting);
     }
+    // A bracket that closes and none that opens it numbers nothing.
+    assert!(matches!(named("widget_text]"), Some(Err(_))));
 }

@@ -40,6 +40,8 @@ PATHS=(
   '/?p=1148&cpage=2' '/template-comments/?cpage=2' '/template-comments/comment-page-1/' '/about/comment-page-2/' '/?cpage=2'
   '/about/?paged=1' '/about/?paged=2' '/?page_id=2&paged=2'
   '/about/page-markup-and-formatting/?paged=2' '/?page_id=701&paged=2'
+  '/feed/?feed=&paged=1' '/feed/?feed=&paged=2' '/comments/feed/?feed=&paged=2' '/category/uncategorized/feed/atom/?feed=&paged=1' '/feed/rss/?feed=&paged=2'
+  '/nothing-here/?feed=' '/?p=-1&feed='
 )
 : > "$OUT"
 for home in http://wp.test http://127.0.0.1:8081; do

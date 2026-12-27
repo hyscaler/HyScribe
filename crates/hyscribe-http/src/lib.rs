@@ -3451,7 +3451,8 @@ async fn route(
         }
         return error_404_feed(site, page, format, explicit).await;
     }
-    if error && !query.contains_key("feed") {
+    // An empty `feed` asks for none.
+    if error && format.is_none() {
         extensions::main_query::missing(site, query);
         if let Some(location) = date_redirect(site, raw_query, query) {
             return Ok(Outcome::Redirect(location));

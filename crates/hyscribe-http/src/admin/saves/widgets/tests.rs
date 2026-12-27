@@ -286,6 +286,8 @@ async fn acted<T: Mailed>(
     sent: (&str, &str),
     handler: Handler<T>,
 ) -> Result<T, Error> {
+    // The site reads its options as it loads.
+    stage.set(sent.0).await;
     let db = hyscribe_db::Db::connect(&stage.db).await.unwrap();
     let site = crate::Site::load(db, None, None).await.unwrap();
     acted_on(&Arc::new(site), stage, sent, handler).await

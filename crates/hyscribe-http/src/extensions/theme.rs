@@ -2333,6 +2333,12 @@ impl Theme {
         if let Some(looped) = looped {
             return looped;
         }
+        if let ContextCall::Conditional(name, args) | ContextCall::Get(name, args) = call
+            && args.is_empty()
+            && LOOP.contains(&name.as_str())
+        {
+            return self.run_loop(name);
+        }
         match call {
             ContextCall::StripShortcodes(content, tags) => {
                 let own = tags.iter().map(String::as_bytes);
@@ -2389,11 +2395,6 @@ impl Theme {
                 if POST_TAGS.contains(&name.as_str()) =>
             {
                 self.post_tag(call, (name, args), readable)
-            }
-            ContextCall::Conditional(name, args) | ContextCall::Get(name, args)
-                if args.is_empty() && LOOP.contains(&name.as_str()) =>
-            {
-                self.run_loop(name)
             }
             ContextCall::Get(name, args) if VALUES.contains(&name.as_str()) => {
                 self.answer(&ThemeCall::Get(name.clone(), args.clone()))

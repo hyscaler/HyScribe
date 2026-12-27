@@ -5373,3 +5373,77 @@ async fn the_saved_post_s_cookie_lives_a_day() {
     );
     assert_eq!(saved("8-check"), None);
 }
+
+/// `post` as `admin-ajax`'s form, the administrator's.
+async fn ajax(site: &Arc<Site>, cookies: &str, post: &str) -> Response {
+    let form = Some(("application/x-www-form-urlencoded", post));
+    send(site, "POST", "/hs-admin/admin-ajax", cookies, form).await
+}
+
+/// The Ajax actions of what core's screens do not ask for answer 501 past
+/// their checks: a theme's deletion on a site whose browser may not delete,
+/// the cloud of a taxonomy without labels, and the items of a menu beside a
+/// setting that is not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn ajax_requests_no_screen_makes_answer_501() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let nonce = async |action: &str| session_nonce(&site, &cookies, action).await;
+    let (menus, preview) = (
+        nonce("customize-menus").await,
+        nonce("preview-customize_twentytwentyfive").await,
+    );
+    let items = format!(
+        "action=load-available-menu-items-customizer&wp_customize=on&type=post_type&object=page\
+         &customize-menus-nonce={menus}&nonce={preview}&customized="
+    );
+    let served = ajax(&site, &cookies, &format!("{items}{{}}")).await;
+    assert_eq!(served.status(), StatusCode::OK);
+    for post in [
+        "action=delete-theme&slug=twentytwentyfour".to_string(),
+        "action=get-tagcloud&tax=nav_menu".to_string(),
+        format!("{items}{{\"nav_menu[01]\":\"x\"}}"),
+    ] {
+        let response = ajax(&site, &cookies, &post).await;
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{post}");
+        assert!(page_of(response).await.is_empty(), "{post}");
+    }
+}
+
+/// What the saves read of a post that is gone, of a type no extension
+/// registered and of a private attachment, and what a site that previews
+/// nothing says of a setting.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_saves_read_posts_that_are_not_there() {
+    use super::saves::Acting as _;
+    use hyscribe_admin::nav_menus::MenusSite as _;
+    let _saves = SAVES.lock().await;
+    let sql = "INSERT INTO wp_posts (ID, post_author, post_status, post_type, post_name, post_title, \
+        post_content, post_excerpt, to_ping, pinged, post_content_filtered) VALUES \
+        (980, 1, 'private', 'attachment', 'held', 'Held', '', '', '', '', ''), \
+        (981, 1, 'publish', 'wp_block', 'pattern', 'Pattern', '', '', '', '', ''); \
+        UPDATE wp_options SET option_value = '/%postname%/' WHERE option_name = 'permalink_structure';";
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _) = themed_site(dir.path(), sql).await;
+    // A pattern has no box for a featured image.
+    let nonce = session_nonce(&site, &cookies, "update-post_981").await;
+    let image = format!("action=get-post-thumbnail-html&post_id=981&_ajax_nonce={nonce}");
+    let image = ajax(&site, &cookies, &image).await;
+    assert_eq!(image.status(), StatusCode::NOT_IMPLEMENTED);
+    tokio::task::block_in_place(|| {
+        let seen = |user: u64| {
+            let mut reads = LoginReads::new(&site, Handle::current(), now());
+            reads.act_as(user, Vec::new());
+            let user = reads.reads.wait(site.db.user(user)).unwrap_or_default();
+            let admin = Admin::new(&reads, &site, user);
+            assert_eq!(admin.thumbnail("post", 980), None);
+            assert_eq!(admin.preview_url(999, &[]), None);
+            assert_eq!(admin.previewed_setting("blogname"), None);
+            let gone = String::from_utf8(admin.attachment_page(999)).unwrap();
+            assert_eq!(gone, "http://127.0.0.1:8081/");
+            String::from_utf8(admin.attachment_page(980)).unwrap()
+        };
+        assert_eq!(seen(1), "http://127.0.0.1:8081/held/");
+        assert_eq!(seen(0), "http://127.0.0.1:8081/?attachment_id=980");
+    });
+}

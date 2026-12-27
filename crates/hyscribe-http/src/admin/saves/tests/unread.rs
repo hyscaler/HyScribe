@@ -4,6 +4,7 @@
 //! configuration's constants and whether the user may switch themes.
 
 use hyscribe_admin::actions::ActionSite;
+use hyscribe_admin::own_types::OwnType;
 use hyscribe_auth::caps::{CapPost, CapabilityData};
 use hyscribe_config::Constants;
 use hyscribe_phpser::Value;
@@ -101,8 +102,12 @@ impl ActionSite for Unread {
     fn registered_settings(&self) -> Vec<(String, String)> {
         unreachable!()
     }
-    fn registered_types(&self) -> Vec<hyscribe_admin::own_types::OwnType> {
-        super::types::shown()
+    fn registered_types(&self) -> Vec<OwnType> {
+        let unwritable = super::types::unwritable();
+        let unwritable = OwnType::registered(&unwritable.name, &unwritable.args, Vec::new());
+        let mut types = super::types::shown();
+        types.push(unwritable);
+        types
     }
     fn autosave(&self, _: u64) -> bool {
         false

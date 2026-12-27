@@ -7,6 +7,20 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: on MySQL a quoted literal of an extension's SQL took the type of what stood beside it, so `IF(x = '', '', 12)` stored 0. The literal is bound as before and keeps its type (ADR 0025's amendment, Proposed)
 - Fixed: an extension's hooks of a comment posted with the form ran as no one, and so did those of a write of WordPress's own REST routes where the extension hooks neither `wp_loaded`, `parse_request` nor `rest_api_init`. They run as the person who sent it, with that person's capabilities and no more
 - Fixed: Bulk Edit of an extension's post type that has taxonomies of its own answered 501. The terms chosen are added to those each post has, as in WordPress, and so are the categories and tags of such a type, which were left out
+## 2026-12-27: An upload's other fields
+
+- `POST /wp/v2/media` takes the fields WordPress takes besides the texts: `date`, `date_gmt`, `slug`, `status`, `author`, `comment_status`, `ping_status`, `featured_media` of an audio or video file, and the meta an extension registered for attachments, with the same checks. They were ignored under a 201. The terms of a taxonomy an extension registers for attachments are refused (501) before the file is stored
+- As in WordPress, an author that does not exist leaves the file without an attachment, and a meta or featured image that is refused leaves the attachment without its sizes
+- Core registers no `footnotes` meta for attachments, so the media routes drop it as WordPress does
+- Recorded from PHP: 366 answers of `HYSCRIBE_UPLOAD_CASES=fields reference/upload-routes/golden.sh`, 12 of `reference/rest/media-writes.list` and five write actions
+
+## 2026-12-27: Footnotes copied for a restricted user
+
+- The footnotes copied to a revision, an autosave or a restored post are filtered as WordPress filters them when the user may not post unfiltered HTML. They were copied as stored
+- Recorded from PHP: five write actions
+## 2026-12-27: An empty feed in an address that matches nothing
+
+- Fixed: an address that matches nothing answered with an ordinary page when its query named an empty `feed`. It answers the 404 page, as PHP does
 
 ## 2026-12-27: Texts longer than a user's columns, and a post's attachment links
 

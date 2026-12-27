@@ -811,3 +811,17 @@ async fn page_of_or_location(response: axum::response::Response) -> String {
     }
     page_of(response).await
 }
+
+/// A site that runs no extensions has none whose permissions to decide.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_without_extensions_has_none_to_decide() {
+    let site = crate::tests::oracle_site().await;
+    tokio::task::block_in_place(|| {
+        let handle = tokio::runtime::Handle::current();
+        let reads = crate::login::LoginReads::new(&site, handle, crate::now());
+        let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+        for whose in [Whose::Plugin(FILE.into()), Whose::Theme("ext".into())] {
+            assert!(super::found(&admin, &whose).is_none());
+        }
+    });
+}

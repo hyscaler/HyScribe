@@ -1707,6 +1707,21 @@ async fn edits_of_odd_fields() {
     assert_eq!(terms, ["1"]);
 }
 
+/// Bulk Edit gives each post the format chosen, in the place of its own.
+#[tokio::test]
+async fn bulk_edit_sets_the_format() {
+    let _turn = turn().await;
+    let read = "SELECT CONCAT(r.object_id, ' ', t.slug) FROM wp_term_relationships AS r \
+                JOIN wp_term_taxonomy AS x ON x.term_taxonomy_id = r.term_taxonomy_id \
+                JOIN wp_terms AS t ON t.term_id = x.term_id WHERE x.taxonomy = 'post_format' \
+                ORDER BY r.object_id";
+    let row = [post_row(950, (1, "publish", "post"), ("A", "Text."), 0)];
+    let query = "action=edit&bulk_edit=Update&post_type=post&post[]=1&post[]=950&post_format=aside";
+    let (answer, formats) = tried(1, &row, ("edit", query, ""), read).await;
+    assert!(matches!(answer, Ok(Answer::Redirect(to)) if to.contains("&updated=2&")));
+    assert_eq!(formats, ["1 post-format-aside", "950 post-format-aside"]);
+}
+
 /// The capabilities read in the action: of a page's type, of a user who
 /// must exist, and of a trashed post by the status it was trashed from.
 #[tokio::test]

@@ -112,6 +112,40 @@ pub struct Upload {
     pub alt_text: Option<Vec<u8>>,
     /// `post_parent`, from `post`.
     pub post: u64,
+    /// The other fields `prepare_item_for_database()` takes, the meta an
+    /// extension registered and the error PHP answers once they are written.
+    pub save: Save,
+    /// `featured_media`, and whether `set_post_thumbnail()` keeps it.
+    pub featured_media: Option<(u64, bool)>,
+    /// What `prepare_item_for_database()` refuses, which PHP answers only
+    /// once the file is written and read.
+    pub refused: Option<Outcome>,
+}
+
+impl Upload {
+    /// `handle_featured_media()` of the new attachment of type `mime`: the
+    /// image to set, if any, or the error answered with the attachment kept.
+    /// Audio and video alone support one.
+    pub fn featured(&self, mime: &str) -> Result<Option<u64>, Response> {
+        let refused = |code, message: &str| Err(invalid(code, message).into_response());
+        let Some((image, shown)) = self.featured_media else {
+            return Ok(None);
+        };
+        if !["audio/", "video/"]
+            .iter()
+            .any(|kind| mime.starts_with(kind))
+        {
+            let message = format!(
+                "This site does not support post thumbnails on attachments with MIME type {mime}."
+            );
+            return refused("rest_no_featured_media", &message);
+        }
+        match image {
+            0 => Ok(None),
+            image if shown => Ok(Some(image)),
+            _ => refused("rest_invalid_featured_media", "Invalid featured media ID."),
+        }
+    }
 }
 
 /// One modifier of `edit_media_item()`, in the order it applies.
@@ -347,7 +381,6 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
     // The media collection's create uploads.
     if regex == "/wp/v2/media" && index == 1 {
         return Some(Writing {
-            // The fields an upload does not port are the route's own unported arguments.
             unported: |_| false,
             args: |_, _, args| args,
             plan: plan_upload,
@@ -376,16 +409,91 @@ fn plan_upload(context: &Context, params: &Params) -> Result<Plan, RestError> {
     if params.get("url").is_some_and(|url| !url.is_empty()) {
         return Err(RestError::not_ported());
     }
+    // The terms of a taxonomy an extension gives attachments are not ported.
+    let taxonomies = context.catalog().rest_taxonomies("attachment");
+    if taxonomies.iter().any(|(_, base)| set(params, base)) {
+        return Err(RestError::not_ported());
+    }
     let post = checked_parent(context, params)?;
+    let (save, refused) = upload_fields(context, params);
+    let featured_media = params.get("featured_media").map(|image| {
+        let image = image.to_int().unsigned_abs();
+        let shown = image_downsize(context.site.reads(), image, "thumbnail").is_some();
+        (image, shown)
+    });
     let upload = Upload {
         title: raw(params, "title")?,
         caption: raw(params, "caption")?,
         description: raw(params, "description")?,
         alt_text: params.get("alt_text").map(Value::to_php_string),
         post,
+        save,
+        featured_media,
+        refused,
     };
+    let described = Save {
+        content: upload.description.clone(),
+        ..Save::default()
+    };
+    answerable(context, &described, None, context.can("unfiltered_html"))?;
     let write = Write::Upload(Box::new(upload));
     Ok(Plan::new(context, write, Value::Null))
+}
+
+/// The fields of an upload `prepare_item_for_database()` takes besides its
+/// texts and parent, with the meta extensions registered for attachments, and
+/// what it refuses.
+fn upload_fields(context: &Context, params: &Params) -> (Save, Option<Outcome>) {
+    let mut save = Save::default();
+    let mut refused = None;
+    if let Some(asked) = params.get("status").map(Value::to_php_string) {
+        let asked = String::from_utf8_lossy(&asked).into_owned();
+        match status(context, Kind::Attachment, asked) {
+            Ok(asked) => save.status = Some(asked),
+            Err(error) => refused = Some(error),
+        }
+    }
+    dates(context, params, None, &mut save);
+    save.slug = params.get("slug").map(Value::to_php_string);
+    match author(context, params, 0) {
+        Ok(author) => save.author = author,
+        Err(error) => refused = refused.or(Some(error)),
+    }
+    save.comment_status = open_status(params, "comment_status");
+    save.ping_status = open_status(params, "ping_status");
+    // `wp_insert_post()` keeps no other status than private of an attachment.
+    let private = save.status.as_deref() == Some("private");
+    let written = Save {
+        status: Some(if private { "private" } else { "inherit" }.into()),
+        ..save.clone()
+    };
+    let of = (Kind::Attachment, None, &written);
+    (save.registered_meta, save.meta_error) = super::meta::registered(context, params, of);
+    let refused = refused.map(|error| {
+        let status = error.clone().into_response().status;
+        Outcome::Failed(error.code, error.message, status)
+    });
+    (save, refused)
+}
+
+/// `post_author` of a request that gives one: the user's own, the `current`
+/// one or a member's.
+fn author(context: &Context, params: &Params, current: u64) -> Result<Option<u64>, RestError> {
+    if !set(params, "author") {
+        return Ok(None);
+    }
+    let given = params.get("author").map_or(0, Value::to_int);
+    let author = u64::try_from(given)
+        .ok()
+        .filter(|author| [context.user, current].contains(author) || context.is_member(given));
+    let invalid = || invalid("rest_invalid_author", "Invalid author ID.");
+    author.ok_or_else(invalid).map(Some)
+}
+
+/// `comment_status` or `ping_status`, where given and not empty.
+fn open_status(params: &Params, name: &str) -> Option<String> {
+    let given = params.get(name).filter(|status| !status.is_empty());
+    given.map(|status| String::from_utf8_lossy(&status.to_php_string()).into_owned())
 }
 
 /// An attachment's `post`, its parent: neither a revision nor an attachment.
@@ -754,14 +862,9 @@ pub(crate) fn planned_save(
     }
     dates(context, params, existing.as_ref(), &mut save);
     save.slug = params.get("slug").map(Value::to_php_string);
-    if field(kind, "author") && set(params, "author") {
+    if field(kind, "author") {
         let current = existing.as_ref().map_or(0, |post| post.author);
-        let given = params.get("author").map_or(0, Value::to_int);
-        let author = u64::try_from(given)
-            .ok()
-            .filter(|author| [context.user, current].contains(author) || context.is_member(given));
-        let invalid = || invalid("rest_invalid_author", "Invalid author ID.");
-        save.author = Some(author.ok_or_else(invalid)?);
+        save.author = author(context, params, current)?;
     }
     protection(context, params, (kind, id), &mut save)?;
     if kind == Kind::Attachment {
@@ -784,10 +887,9 @@ pub(crate) fn planned_save(
         .filter(|_| field(kind, "menu_order"));
     save.menu_order = order.map(Value::to_int);
     let status_of = |name| {
-        let given = params
-            .get(name)
-            .filter(|status| field(kind, name) && !status.is_empty());
-        given.map(|status| String::from_utf8_lossy(&status.to_php_string()).into_owned())
+        field(kind, name)
+            .then(|| open_status(params, name))
+            .flatten()
     };
     save.comment_status = status_of("comment_status");
     save.ping_status = status_of("ping_status");
@@ -1236,12 +1338,15 @@ fn finish(
         Write::Upload(_) | Write::Edit(_) => true,
         _ => false,
     };
+    let saved = match &plan.write {
+        Write::Upload(upload) => Some(&upload.save),
+        Write::Save(save) => Some(&**save),
+        _ => None,
+    };
     // `rest_insert_attachment` fires at the upload's insert, in PHP before its sizes.
-    if let Write::Save(_) | Write::Upload(_) = plan.write {
+    if let Some(save) = saved {
         action("rest_insert", &[&post, params, &created]);
-        if let Write::Save(save) = &plan.write
-            && let Some(error) = &save.meta_error
-        {
+        if let Some(error) = &save.meta_error {
             return Ok(error.clone());
         }
         action("rest_after_insert", &[&post, params, &created]);

@@ -441,3 +441,114 @@ fn a_value_s_problems_are_told_by_their_code() {
     let said = r#"{"good":true,"bad":{"one":{"message":"First. Third.","data":null},"two":{"message":"Second.","data":null}}}"#;
     assert_eq!(told, said);
 }
+
+/// What core registers is told active, but where the theme has said of its
+/// own of that id whether it is.
+#[test]
+fn a_theme_s_own_word_on_a_section_stands() {
+    let mut told = Told {
+        sections: vec![("colors".to_string(), false)],
+        ..Told::default()
+    };
+    core_chrome(&mut told);
+    let said = |id: &str| {
+        let found = told.sections.iter().filter(|(known, _)| known == id);
+        found.map(|(_, active)| *active).collect::<Vec<_>>()
+    };
+    assert_eq!(said("colors"), [false]);
+    assert_eq!(said("custom_css"), [true]);
+}
+
+/// The preview of a changeset not stored yet, with nothing posted.
+fn unposted() -> Asked {
+    let uuid = "11111111-2222-4333-8444-555555555555".to_string();
+    let query = HashMap::from([("customize_changeset_uuid".to_string(), uuid)]);
+    let form = Value::Array(Vec::new());
+    Asked::of(&query, (&form, false), &"/".parse().unwrap()).unwrap()
+}
+
+/// A widget's settings are signed with the stored salt where the
+/// configuration has none.
+#[tokio::test(flavor = "multi_thread")]
+async fn widgets_are_signed_with_the_stored_salt() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let salts = "REPLACE INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('auth_key', 'stored key', 'on'), ('auth_salt', 'stored salt', 'on');";
+    let dir = tempfile::tempdir().unwrap();
+    let (site, viewer) = themed(salts, dir.path()).await;
+    let mut site = Arc::try_unwrap(site).ok().unwrap();
+    site.salts = Vec::new();
+    let site = Arc::new(site);
+    let asked = unposted();
+    let laid = prepare(&site, &asked, &viewer, ("hyscribe-theme", None));
+    let laid = laid.await.unwrap();
+    let widget = laid.chrome.told.values.iter();
+    let widget = widget.into_iter().find(|(id, _)| id == "widget_block[2]");
+    let field = |name: &str| widget.unwrap().1.get_str(name).unwrap().to_php_string();
+    let signed = hyscribe_phpser::base64_decode(&field("encoded_serialized_instance"));
+    let hash = hash_hmac_md5(&signed, b"stored keystored salt");
+    assert_eq!(field("instance_hash_key"), hash.into_bytes());
+}
+
+/// Callbacks of which the one on `map_meta_cap` stops its request.
+struct Stops;
+
+impl hyscribe_model::hooks::Dispatch for Stops {
+    fn attached(&self, hook: &str) -> bool {
+        assert_ne!(hook, "map_meta_cap");
+        false
+    }
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// Settings whose reading stops part way are laid nowhere, the changeset's
+/// title among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_that_cannot_be_read_are_not_laid() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let held = "INSERT INTO wp_posts (ID, post_author, post_status, post_type, post_title, \
+        post_content, post_excerpt, to_ping, pinged, post_content_filtered) VALUES (9801, 1, \
+        'draft', 'customize_changeset', '', '{\"blogname\":{\"value\":\"T\"}}', '', '', '', '');";
+    let dir = tempfile::tempdir().unwrap();
+    let (site, viewer) = themed(held, dir.path()).await;
+    let asked = unposted();
+    let found = Some((9801, "draft".to_string()));
+    let read = async || {
+        let prepared = prepare(&site, &asked, &viewer, ("hyscribe-theme", found.clone()));
+        prepared.await.unwrap()
+    };
+    assert!(read().await.values.contains_key("blogname"));
+    let stops: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Stops);
+    let stopped = hyscribe_model::hooks::within(Some(stops), read()).await;
+    assert!(stopped.values.is_empty() && stopped.patch.is_empty());
+}
+
+/// A previewed page whose panels cannot be read is an error, not a page
+/// without its scripts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_whose_panels_cannot_be_read_is_an_error() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, viewer) = themed("", dir.path()).await;
+    let overlay = Overlay::over(HashMap::new(), menus::Previewed::default());
+    site.overlay.set(overlay).unwrap();
+    let dressed = || dress(&site, &viewer, "<html></html>".into());
+    // The theme prints no footer, so the preview's scripts are added.
+    let page = dressed().unwrap();
+    assert!(page.contains("id=\"customize-preview-js\""), "{page}");
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let rename = async |from: &str, to: &str| {
+        let sql = format!("RENAME TABLE {from} TO {to}");
+        hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+    };
+    rename("wp_users", "wp_users_away").await;
+    let failed = dressed().is_err();
+    rename("wp_users_away", "wp_users").await;
+    assert!(failed);
+}

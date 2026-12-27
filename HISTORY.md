@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-27: Every date a feed can hold
+
+- The RSS block reads a feed's dates as WordPress's feed reader does: its 199 time zone names (`CET`, `MSK`, `IST` and the others), the names of days and months in its nine other languages, comments, and the RFC 850, `asctime()` and W3C forms. An entry dated `Tue, 24 Nov 2026 11:00:00 CET` was shown without its date
+- Recorded from PHP: the dates of `reference/rss/dates-golden.php`
+
 ## 2026-12-27: Searches asked for by relevance
 
 - Fixed: a visitor's `?s=x&orderby=relevance` was sorted by date. It is ranked as a plain search is, then by date in the order asked for, in feeds too, as in WordPress. Where the search has no word to rank by (`exact`, or only words left out with `-`) WordPress lists nothing, and so does HyScribe

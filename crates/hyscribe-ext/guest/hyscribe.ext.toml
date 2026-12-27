@@ -47,7 +47,7 @@ actions = [
   "admin_print_styles-toplevel_page_hyscribe-test-top", "admin_print_scripts-toplevel_page_hyscribe-test-top",
   "admin_head-toplevel_page_hyscribe-test-top", "admin_print_footer_scripts-toplevel_page_hyscribe-test-top",
   "admin_footer-toplevel_page_hyscribe-test-top", "admin_head-plugins.php", "admin_footer-plugins.php",
-  "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
+  "wp_ajax_ext_context", "wp_ajax_nopriv_ext_context", "wp_ajax_ext_cookie", "wp_ajax_nopriv_ext_cookie", "send_headers",
   "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account", "wp_ajax_ext_duplicate", "wp_ajax_nopriv_ext_duplicate", "wp_ajax_ext_staff", "wp_ajax_nopriv_ext_staff", "wp_ajax_ext_may", "wp_ajax_nopriv_ext_may",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",

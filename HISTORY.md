@@ -57,6 +57,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a new user whose address or display name is longer than its column is refused, as WordPress does, and no longer stored cut. A plugin's check of a registration, such as a captcha, could be skipped with a very long address
 - Fixed: a plugin that asks for the site's address while it is activated, such as HyScribe SEO Suite, can be activated from the Plugins screen
 - Fixed: markup that repeats an attribute hundreds of times in one tag no longer makes a page grow to gigabytes
+## 2026-12-27: A visitor's session in an extension's Ajax action
+
+- Fixed: `wp_hash()` failed in an extension's `admin-ajax.php` action, for a visitor and a user alike, though it answers on a page and in a REST route: a shop could not read or sign a visitor's session there. It answers with the same salt, bounds and permissions, and so do the conditional tags, the request's address, `get_the_excerpt()` and `get_avatar_url()`
+- An extension's Ajax action can redirect, as `wp_safe_redirect()` and `exit` do, to the site or a host the site's owner approved
+- Fixed: `wp_doing_ajax()` was false on `init` and `admin_init` of an Ajax request, and `determine_locale()` failed in one, where it is the user's own language, else the site's
+- Recorded from PHP: `reference/rest/ajax.list`, for a visitor and five roles
+
 ## 2026-12-27: Site Health with an installed theme
 
 - Fixed: Tools > Site Health answered 501 while a theme installed from a package was active. Its Status tab is served with any theme; the Info tab, which lists the active theme's features, with the built in ones

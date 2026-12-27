@@ -1478,13 +1478,15 @@ fn an_interrupted_swap_keeps_the_approval() {
     let installed = &super::themes(&themes)[0];
     approve(installed).unwrap();
     faults::write(&folder, &crate::faults::Record::default()).unwrap();
+    let visitors = b"visitors 2 7 trap a\n";
+    fs::write(folder.join(faults::VISITORS), visitors).unwrap();
     let (staging, old) = (
         themes.join(".hyscribe-theme.new"),
         themes.join(".hyscribe-theme.old"),
     );
     // Stopped after the records moved, before the folder went aside.
     fs::create_dir(&staging).unwrap();
-    for name in [APPROVED, faults::FILE] {
+    for name in [APPROVED, faults::FILE, faults::VISITORS] {
         fs::rename(folder.join(name), staging.join(name)).unwrap();
     }
     install("0.2.0").unwrap();

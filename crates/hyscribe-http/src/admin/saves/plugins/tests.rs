@@ -1037,7 +1037,7 @@ async fn served_full(
 async fn the_screen_lists_installed_extensions() {
     use crate::admin::tests::{page_of, send};
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) = served("wordpress", None, dir.path()).await;
+    let (site, cookies, plugins) = served("wordpress", None, dir.path()).await;
     for query in ["", "?plugin_status=search"] {
         let uri = format!("/hs-admin/plugins{query}");
         let response = send(&site, "GET", &uri, &cookies, None).await;
@@ -1047,6 +1047,18 @@ async fn the_screen_lists_installed_extensions() {
         let php = screen("x13inactive", query);
         same(&compared(&php), &compared(&page), query);
     }
+    // Its faults in visitors' requests are told.
+    let folder = hyscribe_ext::installed::list(plugins.path())
+        .remove(0)
+        .folder;
+    let faults = folder.join(hyscribe_ext::faults::VISITORS);
+    std::fs::write(faults, "visitors 3 1795161600 memory ext_hook\n").unwrap();
+    let response = send(&site, "GET", "/hs-admin/plugins", &cookies, None).await;
+    let page = page_of(response).await;
+    let told = "in 3 requests from people who may not manage plugins";
+    assert!(page.contains(told), "{page}");
+    let last = "The last was at 2026-11-20 08:00 UTC: memory in <code>ext_hook</code>.";
+    assert!(page.contains(last), "{page}");
     let response = send(&site, "GET", "/hs-admin/plugins?s=x", &cookies, None).await;
     assert_eq!(response.status(), 501);
 }

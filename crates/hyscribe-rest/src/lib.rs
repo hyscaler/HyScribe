@@ -103,13 +103,9 @@ pub trait Site {
     }
 
     /// The classic themes installed as packages, beside the embedded themes.
-    fn packaged_themes(&self) -> Vec<PackagedTheme> {
-        Vec::new()
-    }
+    fn packaged_themes(&self) -> Vec<PackagedTheme>;
     /// `get_registered_nav_menus()`: each location with its description.
-    fn nav_menus(&self) -> Vec<(String, String)> {
-        Vec::new()
-    }
+    fn nav_menus(&self) -> Vec<(String, String)>;
     /// `rest_url( $path )`, `path` starting with `/`.
     fn rest_url(&self, path: &str) -> String;
     /// `wp_verify_nonce( $nonce, $action )` for the logged in cookie's

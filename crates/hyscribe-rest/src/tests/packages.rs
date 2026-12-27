@@ -256,7 +256,10 @@ fn a_child_without_its_parent_is_not_listed() {
 /// A theme's page templates are for the post types they name.
 #[test]
 fn a_package_s_page_templates_are_accepted() {
-    let site = site("");
+    let site = site(
+        "INSERT INTO `wp_posts` VALUES (902,1,'2026-11-02 10:00:00','2026-11-02 10:00:00','x','Mine','','publish','closed','closed','','mine','','','2026-11-02 10:00:00','2026-11-02 10:00:00','',0,'http://127.0.0.1:8081/?p=902',0,'wp_template','',0);\n\
+         INSERT INTO `wp_term_relationships` VALUES (902,901,0);\n",
+    );
     let templates = |site: &Oracle, post_type: &[u8]| {
         let context = Context {
             catalog: Default::default(),
@@ -278,5 +281,18 @@ fn a_package_s_page_templates_are_accepted() {
     };
     assert_eq!(templates(&site, b"page"), [b"page-wide.php"]);
     assert_eq!(templates(&site, b"own"), [b"page-wide.php"]);
+    // A template saved for the theme counts only with block templates.
     assert!(templates(&site, b"post").is_empty());
+}
+
+/// `wp_is_block_theme()` decides whether a template part can be duplicated.
+#[test]
+fn a_classic_theme_duplicates_no_template_parts() {
+    let target = "entity-actions&kind=postType&name=wp_template_part";
+    let (status, classic) = asked(&site(""), "GET", target);
+    assert_eq!(status, 200, "{classic}");
+    assert!(!classic.contains("duplicate-template-part"), "{classic}");
+    let block = Oracle::over(super::content::default_install(), false);
+    let (_, block) = asked(&block, "GET", target);
+    assert!(block.contains("duplicate-template-part"), "{block}");
 }

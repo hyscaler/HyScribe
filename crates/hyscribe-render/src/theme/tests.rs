@@ -793,6 +793,10 @@ fn a_package_s_variations_are_named_for_their_files() {
     // The untitled one keeps its other fields, and one title.
     let day = child.raw_variations()[0].as_array().unwrap();
     assert_eq!(day.len(), 2);
+    assert_eq!(
+        child.raw_variations()[0].get_str("version"),
+        Some(&Value::Int(3))
+    );
 }
 
 #[test]

@@ -59,6 +59,12 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
 }
 
 impl Site for Fuzzed<'_> {
+    fn packaged_themes(&self) -> Vec<hyscribe_rest::PackagedTheme> {
+        Vec::new()
+    }
+    fn nav_menus(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
     fn option(&self, _: &str) -> Option<Vec<u8>> {
         Some(b"UTF-8".to_vec())
     }

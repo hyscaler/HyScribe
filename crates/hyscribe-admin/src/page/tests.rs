@@ -105,6 +105,9 @@ impl Urls for Fake {
 }
 
 impl PageSite for Fake {
+    fn additional_css(&self) -> Vec<u8> {
+        Vec::new()
+    }
     /// An extension's `ext_ticket` edited by who edits pages, with the block
     /// editor, and its `ext_note`, with none.
     fn own_editor(&self, kind: &str) -> Option<(String, bool)> {

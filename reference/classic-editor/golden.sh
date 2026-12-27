@@ -64,7 +64,7 @@ echo "<?php remove_action( 'init', 'wp_cron' );" | "$DOCKER" exec -i "$NAME" sh 
 actions="log-out heartbeat-nonce wp_rest screen-options-nonce closedpostboxes meta-box-order samplepermalink preview-post-link"
 actions="$actions add-category add-post_tag add-ext_product_cat add-ext_cat_plain add-ext_cat_off add-meta add-comment get-comments replyto-comment unfiltered-html-comment"
 actions="$actions change-meta set-attachment-thumbnail fetch-list-WP_Post_Comments_List_Table internal-linking media-form media-send-to-editor inlineeditnonce lock-post_1001 lock-post_1008 autosave revisions-ajax-nonce restore-post_1015 restore-post_1016 restore-post_1018 restore-post_1025 add-post"
-for box in side normal late adv normal_core do dbx low; do actions="$actions ext_box_ext_box_$box"; done
+for box in side normal late adv normal_core do dbx low page_side; do actions="$actions ext_box_ext_box_$box"; done
 for id in 1 $(seq 1001 1030); do
   for action in update-post trash-post untrash-post delete-post lock-post set_post_thumbnail post_preview delete-comment approve-comment; do
     actions="$actions ${action}_$id"

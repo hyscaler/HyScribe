@@ -326,6 +326,8 @@ async fn compared(oracle: Oracle<'_>, chosen: impl Fn(&str, &str) -> bool) -> us
                 .left
                 .lines()
                 .filter_map(|row| row.strip_prefix(&start))
+                // An action that dies keeps nothing it wrote.
+                .filter(|row| status != "500" || !row.contains("|1003|_wp_trash_meta_"))
                 .collect();
             let ours = hyscribe_testkit::writes::read_sql(&config, ROWS.to_string());
             let ours = ours.await.unwrap();

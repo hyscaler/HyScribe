@@ -2706,6 +2706,7 @@ impl crate::posts::PostsSite for Role {
             ("h9locks", 304, "_edit_lock") => b"9999999999",
             ("h9locks", 304, "_edit_last") => b"2",
             ("h9locks", 305, "_edit_lock") => b"9999999999:99",
+            ("s2published", 2, "_customize_changeset_uuid") => b"a b&c",
             _ => b"",
         };
         if !lock.is_empty() {

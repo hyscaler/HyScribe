@@ -91,6 +91,8 @@ struct Editor<'a> {
     posts_page: bool,
     /// Whether it has the editor, which that page loses with its content.
     writes: bool,
+    /// Whether the editor may take the window's height, asked for before that.
+    tall: bool,
     /// Whether the post keeps revisions.
     history: bool,
     /// Its revisions, autosaves too, the newest first.
@@ -182,6 +184,13 @@ pub fn classic_editor(
     let posts_page = option_id(site, "page_for_posts") == post.id;
     let editor = Editor {
         writes: kind.supports("editor") && !(posts_page && is_empty_string(&post.content)),
+        tall: kind.supports("editor")
+            && !request.browser.is_mobile()
+            && hooks::apply_filters_truthy(
+                "wp_editor_expand",
+                true,
+                &[&crate::page::text(&kind.name)],
+            ),
         labels: kind.labels(),
         new: post.status == "auto-draft",
         publishes: site.can(&kind.cap("publish_posts")),
@@ -616,7 +625,7 @@ impl Editor<'_> {
             }
         }
         scripts.push("post");
-        if content.is_some_and(|content| content.dfw) {
+        if self.tall {
             scripts.push("editor-expand");
         }
         if browser.is_mobile() {

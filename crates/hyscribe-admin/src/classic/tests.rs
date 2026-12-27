@@ -602,3 +602,186 @@ fn tinymce_s_body_takes_the_class_of_the_settings() {
     assert!(plain.contains(body), "{plain}");
     assert!(!plain.contains(&format!("{body} ")));
 }
+
+/// Core's post or page `id`, a draft with content.
+fn core(kind: &str, id: u64) -> Post {
+    Post {
+        id,
+        post_type: kind.into(),
+        content: b"Words".to_vec(),
+        ..ticket("draft")
+    }
+}
+
+/// The privacy policy page says where its guide is, to a user who manages
+/// it, and no other page does.
+#[test]
+fn the_privacy_policy_page_leads_to_its_guide() {
+    let said = |role: &'static str, id| {
+        let shown = page(&Role(role), &core("page", id), &Opened::default());
+        let notice = "<div class=\"notice notice-warning inline wp-pp-notice\"><p>Need help putting together your new Privacy Policy page? ";
+        let guide = format!(
+            "<a href=\"{SITE}/hs-admin/options-privacy?tab=policyguide\" target=\"_blank\">View Privacy Policy Guide. "
+        );
+        assert_eq!(shown.contains(notice), shown.contains(&guide), "{shown}");
+        shown.contains(notice)
+    };
+    assert!(said("s2published:administrator", 2));
+    assert!(!said("s2published:administrator", 3));
+    assert!(!said("s2published:editor", 2));
+    assert!(!said("administrator", 2));
+}
+
+/// The page of posts says so and has no editor while it is empty, and never
+/// a template.
+#[test]
+fn the_page_of_posts_has_no_editor_while_empty() {
+    let shown = |id, content: &[u8]| {
+        let post = Post {
+            content: content.to_vec(),
+            ..core("page", id)
+        };
+        let shown = page(&Role("s1privacy:administrator"), &post, &Opened::default());
+        [
+            "<div class=\"notice notice-warning inline\"><p>You are currently editing the page that shows your latest posts.</p></div>",
+            "id=\"postdivrich\"",
+            "name=\"page_template\"",
+        ]
+        .map(|part| shown.contains(part))
+    };
+    assert_eq!(shown(3, b""), [true, false, false]);
+    assert_eq!(shown(3, b"Words"), [false, true, false]);
+    assert_eq!(shown(2, b""), [false, true, true]);
+    assert_eq!(shown(2, b"Words"), [false, true, true]);
+}
+
+/// A sticky post's Publish box says so, and who may edit others' posts can
+/// change it; a password or a private post hides it, and pages have none.
+#[test]
+fn the_publish_box_sticks_posts() {
+    let read = |role: &'static str, post: Post| {
+        let shown = page(&Role(role), &post, &Opened::default());
+        let label = part(&shown, "id=\"post-visibility-display\">", "</span>");
+        let kept = "id=\"hidden-post-sticky\" value=\"sticky\"";
+        let asked = "<input id=\"sticky\" name=\"sticky\" type=\"checkbox\" value=\"sticky\"";
+        let of = |field: &str| {
+            let (_, rest) = shown.split_once(field)?;
+            Some(rest.split_once('>').unwrap().0.contains("checked"))
+        };
+        (label.trim().to_string(), of(kept), of(asked))
+    };
+    let admin = "posts:administrator";
+    let sticky = || ("Public, Sticky".to_string(), Some(true), Some(true));
+    assert_eq!(read(admin, core("post", 304)), sticky());
+    let plain = ("Public".to_string(), Some(false), Some(false));
+    assert_eq!(read(admin, core("post", 305)), plain);
+    let (label, kept, asked) = read("posts:author", core("post", 304));
+    assert_eq!(
+        (label.as_str(), kept, asked),
+        ("Public, Sticky", Some(true), None)
+    );
+    let locked = Post {
+        password: b"open".to_vec(),
+        ..core("post", 304)
+    };
+    assert_eq!(read(admin, locked).0, "Password protected");
+    let private = Post {
+        status: "private".into(),
+        ..core("post", 304)
+    };
+    assert_eq!(read(admin, private).0, "Private");
+    let page = ("Public".to_string(), None, None);
+    assert_eq!(read(admin, core("page", 304)), page);
+}
+
+/// A draft of the Customizer's changes says when it is published.
+#[test]
+fn a_draft_of_a_changeset_says_so() {
+    let link = "\">unpublished customization changes</a>";
+    let site = Role("s2published:administrator");
+    let shown = page(&site, &core("page", 2), &Opened::default());
+    let start = "<div class=\"notice notice-info notice-alt inline\"><p>This draft comes from your <a href=\"";
+    assert_eq!(
+        part(&shown, start, link),
+        format!("{SITE}/hs-admin/customize?changeset_uuid=a%20b%26c")
+    );
+    let published = Post {
+        status: "publish".into(),
+        ..core("page", 2)
+    };
+    for post in [published, core("page", 3)] {
+        assert!(!page(&site, &post, &Opened::default()).contains(link));
+    }
+}
+
+/// Posts and pages have their help, boxes hidden until the user shows them,
+/// and dialogs that lead to their own lists.
+#[test]
+fn posts_and_pages_have_core_s_parts() {
+    let site = Role("h9locks:administrator");
+    let shown = |post: &Post| page(&site, post, &Opened::default());
+    let [post, one, own] = [
+        shown(&core("post", 303)),
+        shown(&core("page", 303)),
+        page(
+            &Role("e5own:administrator"),
+            &ticket("draft"),
+            &Opened::default(),
+        ),
+    ];
+    let tabs = |page: &str| {
+        let ids = page.split("id=\"tab-panel-").skip(1);
+        ids.map(|id| id.split_once('"').unwrap().0.to_string())
+            .collect::<Vec<_>>()
+    };
+    let of_posts = [
+        "customize-display",
+        "title-post-editor",
+        "inserting-media",
+        "publish-box",
+        "discussion-settings",
+    ];
+    assert_eq!(tabs(&post), of_posts);
+    assert_eq!(
+        tabs(&one),
+        ["about-pages", "inserting-media", "page-attributes"]
+    );
+    assert!(tabs(&own).is_empty());
+    let format = "<li><strong>Format</strong> &mdash;";
+    let featured = "<li><strong>Featured image</strong> &mdash;";
+    assert!(post.contains(format) && post.contains(featured));
+    let sidebar = "class=\"contextual-help-sidebar\">";
+    assert!(part(&post, sidebar, "</div>").contains("write-posts-classic-editor"));
+    assert!(part(&one, sidebar, "</div>").contains("pages-add-new-screen"));
+    let class =
+        |page: &str, id: &str| part(page, &format!("id=\"{id}\" class=\""), "\"").to_string();
+    for page in [&post, &one] {
+        assert!(class(page, "postcustom").contains("hide-if-js"));
+        assert!(class(page, "slugdiv").contains("hide-if-js"));
+    }
+    assert!(!class(&own, "postcustom").contains("hide-if-js"));
+    let help = "Need help? Use the Help tab above the screen title.";
+    assert!(one.contains(help) && !post.contains(help) && !own.contains(help));
+    // The dialog a user who loses the lock sees, then that of a held post.
+    let back = |page: &str, start: &str| {
+        let dialog = part(page, "id=\"post-lock-dialog\"", "\n\t</div>\n\t").to_string();
+        assert!(dialog.contains(start), "{dialog}");
+        ["edit\"", "edit?post_type=page\""]
+            .map(|list| dialog.contains(&format!("href=\"{SITE}/hs-admin/{list}")))
+    };
+    let of = |role: &'static str, kind| page(&Role(role), &core(kind, 801), &Opened::default());
+    let free = |kind| {
+        back(
+            &of("a8lockfreecount:administrator", kind),
+            "post-taken-over",
+        )
+    };
+    assert_eq!([free("post"), free("page")], [[true, false], [false, true]]);
+    let held = |kind| {
+        back(
+            &of("a8lockcount:administrator", kind),
+            "post-locked-message",
+        )
+    };
+    assert_eq!([held("post"), held("page")], [[true, false], [false, true]]);
+}

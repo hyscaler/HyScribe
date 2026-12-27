@@ -1,0 +1,5 @@
+[
+	["register_block_pattern", "hs-parts/hero", { "title": "The child's hero", "content": "<!-- wp:paragraph -->\n<p>Child</p>\n<!-- /wp:paragraph -->" }],
+	["register_block_pattern", "hs-parts-child/own", { "title": "Own", "description": "", "content": "" }],
+	["register_block_style", "core/quote", { "name": "ruled", "label": "Ruled by the child" }]
+]

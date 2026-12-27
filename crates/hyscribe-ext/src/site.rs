@@ -463,6 +463,8 @@ pub enum ThemeCall {
     BlockStyle(String, Value),
     /// `register_block_pattern( $pattern_name, $pattern_properties )`.
     BlockPattern(String, Value),
+    /// `register_block_pattern_category( $category_name, $category_properties )`.
+    PatternCategory(String, Value),
     /// `get_theme_mod( $name, $default )`: answers the value, null for none.
     GetMod(String, Option<Value>),
     /// `set_theme_mod( $name, $value )`: answers a boolean.

@@ -118,10 +118,12 @@ add_action(
 	},
 	11
 );
-// No links to the screens hs-admin answers 501 for (Add Theme, a classic
-// theme's site editor, its block widgets editor, and the background and
-// header screens of before the Customizer): the toolbar's nodes and the
-// Appearance submenu's items, which the Themes screen's buttons are made from.
+// No links to the screens hs-admin answers 501 for (Add Theme, the site
+// editor of a theme that does not run, a classic theme's block widgets
+// editor, and the background and header screens of before the Customizer):
+// the toolbar's nodes and the Appearance submenu's items, which the Themes
+// screen's buttons are made from. reference/appearance records its own
+// classic theme as one that waits for approval.
 add_action(
 	'admin_bar_menu',
 	function ( $bar ) {
@@ -138,9 +140,10 @@ add_action(
 	function () {
 		global $submenu;
 		foreach ( $submenu['themes.php'] ?? array() as $at => $item ) {
-			$classic_editor = 'site-editor.php' === $item[2] && ! wp_is_block_theme();
-			$block_widgets  = 'widgets.php' === $item[2] && wp_use_widgets_block_editor();
-			if ( $classic_editor || $block_widgets || in_array( $item[2], array( 'site-editor.php?p=/pattern', 'custom-header', 'custom-background' ), true ) ) {
+			$stopped       = ! wp_get_theme()->exists() || 'hyscribe-classic-fixture' === get_template();
+			$editor        = $stopped && str_starts_with( $item[2], 'site-editor.php' );
+			$block_widgets = 'widgets.php' === $item[2] && wp_use_widgets_block_editor();
+			if ( $editor || $block_widgets || in_array( $item[2], array( 'custom-header', 'custom-background' ), true ) ) {
 				unset( $submenu['themes.php'][ $at ] );
 			}
 		}

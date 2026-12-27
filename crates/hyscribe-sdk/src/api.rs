@@ -1304,9 +1304,16 @@ pub mod theme {
         wit::register_block_style(block, args)
     }
 
-    /// `register_block_pattern( $pattern_name, $pattern_properties )`, as JSON.
+    /// `register_block_pattern( $pattern_name, $pattern_properties )`, as JSON,
+    /// on `init`: the markup in `content`, not a `filePath`.
     pub fn register_block_pattern(name: &str, args: &str) -> Result<(), SdkError> {
         wit::register_block_pattern(name, args)
+    }
+
+    /// `register_block_pattern_category( $category_name, $category_properties )`,
+    /// as JSON.
+    pub fn register_block_pattern_category(name: &str, args: &str) -> Result<(), SdkError> {
+        wit::register_block_pattern_category(name, args)
     }
 
     /// `get_theme_mod( $name, $default )`.

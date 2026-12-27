@@ -318,95 +318,15 @@ pub fn privacy_copy(php: &str, ours: &str) -> String {
     format!("{before}{header}{line}\t\t</div>\n{middle}{column}{text}{close}{after}")
 }
 
-/// `page` without its links to the screens hs-admin answers 501 for and
-/// leaves out: a classic theme's site editor (Design or Patterns), in the
-/// Appearance menu, its commands and the Themes screen's buttons, and the
-/// Live Preview of a classic theme that is not active, which PHP prints
+/// `page` without the Live Preview of a classic theme that is not active,
+/// which hs-admin answers 501 for and leaves out, and which PHP prints
 /// without its link.
-pub fn unbuilt_links(page: &str) -> String {
-    let mut page = page.to_string();
-    for link in [
-        "<li><a href='site-editor.php?p=/pattern'>Patterns</a></li>",
-        "<li><a href='site-editor.php'>Design</a></li>",
-        "<a class='button button-compact' href='site-editor.php?p=/pattern'>Patterns</a> ",
-    ] {
-        page = page.replace(link, "");
-    }
-    for (start, end) in [
-        (",{\"label\":\"Appearance \\u003E Patterns\",", "}"),
-        (",{\"label\":\"Appearance \\u003E Design\",", "}"),
-        (
-            "\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"\"",
-            ">Live Preview</a>\n",
-        ),
-    ] {
-        page = cut(&page, start, end);
-    }
-    lone_themes(&page)
-}
-
-/// `page` with an Appearance menu left with Themes alone collapsed into its
-/// top item, as `wp-admin/includes/menu.php` drops a submenu whose only item
-/// is the parent's own screen.
-fn lone_themes(page: &str) -> String {
-    let head = "<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li>";
-    let Some(top) = page.find("id=\"menu-appearance\">") else {
-        return page.to_string();
-    };
-    let start = page
-        .get(..top)
-        .unwrap_or_default()
-        .rfind("<li class=\"")
-        .unwrap_or(top);
-    let Some(list) = page
-        .get(top..)
-        .unwrap_or_default()
-        .find(head)
-        .map(|at| top + at)
-    else {
-        return page.to_string();
-    };
-    let Some(end) = page
-        .get(list..)
-        .unwrap_or_default()
-        .find("</ul></li>")
-        .map(|at| list + at + 5)
-    else {
-        return page.to_string();
-    };
-    if page
-        .get(list + head.len()..end)
-        .unwrap_or_default()
-        .matches("<li")
-        .count()
-        != 1
-    {
-        return page.to_string();
-    }
-    let item = page
-        .get(start..list)
-        .unwrap_or_default()
-        .trim_end_matches("\n\t")
-        .replace(
-            "wp-has-submenu wp-has-current-submenu wp-menu-open",
-            "current",
-        )
-        .replace(
-            "wp-has-submenu wp-not-current-submenu",
-            "wp-not-current-submenu",
-        )
-        .replace(" data-ariahaspopup>", " >");
-    let item = if item.starts_with("<li class=\"current") {
-        item.replacen("\" ><div", "\" aria-current=\"page\"><div", 1)
-    } else {
-        item
-    };
-    let (before, after) = (
-        page.get(..start).unwrap_or_default(),
-        page.get(end..).unwrap_or_default(),
-    );
-    let page = format!("{before}{item}{after}");
-    cut(&page, ",{\"label\":\"Appearance \\u003E Themes\",", "}")
+fn unbuilt_links(page: &str) -> String {
+    cut(
+        page,
+        "\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"\"",
+        ">Live Preview</a>\n",
+    )
 }
 
 /// `page` without each span from `start` to the next `end`, both included.
@@ -874,55 +794,12 @@ mod tests {
     }
 
     #[test]
-    fn the_unbuilt_screens_links_are_left_out() {
-        let menu = "<li><a href='themes.php'>Themes </a></li><li><a href='site-editor.php'>Design</a></li></ul>";
-        assert_eq!(
-            hs_admin_page(menu),
-            "<li><a href='themes'>Themes </a></li></ul>"
-        );
-        let commands = "[{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes.php\"},{\"label\":\"Appearance \\u003E Patterns\",\"url\":\"site-editor.php?p=/pattern\"}]";
-        assert_eq!(
-            hs_admin_page(commands),
-            "[{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes\"}]"
-        );
-        // An Appearance menu left with Themes alone collapses, as does its
-        // command; with two items it does not.
-        let menu = |classes: &str, items: &str| {
-            format!(
-                "<li class=\"{classes} menu-top\" id=\"menu-appearance\">\n\t<a href='themes.php' class=\"{classes} menu-top\" ><div>A</div></a>\n\t<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li>{items}</ul></li>,{{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes.php\"}}"
-            )
-        };
-        let themes = "<li><a href='themes.php'>Themes</a></li>";
-        let design = "<li><a href='site-editor.php'>Design</a></li>";
-        assert_eq!(
-            hs_admin_page(&menu(
-                "wp-has-submenu wp-has-current-submenu wp-menu-open",
-                &format!("{themes}{design}")
-            )),
-            "<li class=\"current menu-top\" id=\"menu-appearance\">\n\t<a href='themes' class=\"current menu-top\" aria-current=\"page\"><div>A</div></a></li>"
-        );
-        let other = menu("wp-has-submenu wp-not-current-submenu", themes)
-            .replace("\" ><div", "\" data-ariahaspopup><div");
-        assert_eq!(
-            hs_admin_page(&other),
-            "<li class=\"wp-not-current-submenu menu-top\" id=\"menu-appearance\">\n\t<a href='themes' class=\"wp-not-current-submenu menu-top\" ><div>A</div></a></li>"
-        );
-        let two = menu(
-            "wp-has-submenu wp-not-current-submenu",
-            &format!("{themes}{themes}"),
-        );
-        assert!(hs_admin_page(&two).contains("wp-submenu-wrap"));
-        let unopened = "<li class=\"x\" id=\"menu-appearance\">";
-        assert_eq!(hs_admin_page(unopened), unopened);
-        let unclosed = format!(
-            "{unopened}<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li>"
-        );
-        assert_eq!(hs_admin_page(&unclosed), unclosed);
+    fn the_unbuilt_preview_s_link_is_left_out() {
         let preview = ">Activate</a>\n\n\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"\"\n\t\t\t\t\taria-label=\"Live Preview {{ data.name }}\"\n\t\t\t\t>Live Preview</a>\n\t\t\t\t\t\n";
         assert_eq!(hs_admin_page(preview), ">Activate</a>\n\n\t\t\t\t\t\n");
         // A span that never ends is kept.
-        let open = ",{\"label\":\"Appearance \\u003E Design\",\"url\":1";
-        assert_eq!(hs_admin_page(open), open);
+        let open = preview.replace("Live Preview</a>", "");
+        assert_eq!(hs_admin_page(&open), open);
     }
 
     #[test]

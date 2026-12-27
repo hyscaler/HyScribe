@@ -6,14 +6,18 @@
 #   query<TAB>role<TAB>status<TAB>location<TAB>hex(page)
 # for the roles that may not open it, with and without the arguments it
 # takes, and for the administrator, the redirects from older addresses and
-# the refusal of an unknown post type. Writes nothing. Start from a fresh
+# the refusal of an unknown post type. With the argument `packages` it
+# records site-editor-packages.tsv instead, with each classic theme of
+# reference/package-themes active (its golden.sh puts them there and runs
+# this), its variant before the query and a page answered 200 left out.
+# Writes nothing else than the administrator's page views do. Start from a fresh
 # db.sh up, then php.sh up, and take both down after.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-OUT="$ROOT/crates/hyscribe-http/tests/golden/site-editor.tsv"
+OUT="$ROOT/crates/hyscribe-http/tests/golden/site-editor${1:+-$1}.tsv"
 MU=/var/www/html/wp-content/mu-plugins
 TMP=$(mktemp -d)
 cleanup() {
@@ -32,6 +36,27 @@ record() {
   location=$(sed -n 's/^Location: \(.*\)\r$/\1/p' "$TMP/headers")
   printf '%s\t%s\t%s\t%s\t%s\n' "$query" "$role" "$status" "$location" "$(od -An -v -tx1 "$TMP/page" | tr -d ' \n')" >> "$OUT"
 }
+if [ "${1:-}" = packages ]; then
+  # A browser PHP isolates documents for.
+  CHROME='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
+  for variant in pkplain pkjson pkchild pkparts pkpkid pktt1; do
+    for query in '' '?p=/' '?p=/pattern' '?p=%2Fstyles' '?p=/page' '?p=/template' '?p=/navigation' '?p=/wp_block/9&canvas=edit' \
+      '?postType=wp_block' '?postType=wp_template_part' '?path=/patterns' '?path=/wp_global_styles' '?p=/pattern&postType=wp_template_part' \
+      '?p=/&postType=nope'; do
+      for role in administrator editor; do
+        : > "$TMP/page"
+        status=$(curl -s -A "$CHROME" -H "Host: ${HYSCRIBE_PHP_HOST:-127.0.0.1:8081}" -D "$TMP/headers" -o "$TMP/page" -w '%{http_code}' \
+          -b "hyscribe_role=$role; hyscribe_variant=$variant" "$BASE/wp-admin/site-editor.php$query")
+        location=$(sed -n 's/^Location: \(.*\)\r$/\1/p' "$TMP/headers")
+        [ "$status" != 200 ] || : > "$TMP/page"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$variant" "$query" "$role" "$status" "$location" \
+          "$(sed -n 's/^Document-Isolation-Policy: \(.*\)\r$/\1/Ip' "$TMP/headers")" "$(od -An -v -tx1 "$TMP/page" | tr -d ' \n')" >> "$OUT"
+      done
+    done
+  done
+  wc -l "$OUT"
+  exit 0
+fi
 for query in '' '?p=%2Fpage' '?postType=page&postId=2&canvas=edit'; do
   for role in editor author contributor subscriber; do
     record "$query" "$role" 403

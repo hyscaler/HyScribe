@@ -63,6 +63,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension's Ajax action can redirect, as `wp_safe_redirect()` and `exit` do, to the site or a host the site's owner approved
 - Fixed: `wp_doing_ajax()` was false on `init` and `admin_init` of an Ajax request, and `determine_locale()` failed in one, where it is the user's own language, else the site's
 - Recorded from PHP: `reference/rest/ajax.list`, for a visitor and five roles
+## 2026-12-27: The Site Editor with an installed classic theme
+
+- Fixed: Appearance > Editor answered 501 while a classic theme installed from a package was active, and the menu had no link to it. It opens as in WordPress 7.2, for patterns, styles and, where the theme supports them, template parts, and the menu has WordPress's Design or Patterns entry
+- Added to SDK 0.10: `theme::register_block_pattern_category`. `theme::register_block_pattern` is served, and a block style may carry `inline_style` or `style_handle`. The patterns show in the inserter and the patterns screen, and a style's CSS prints on the pages with its block (ADR 0023's amendment, Proposed)
+- A post's pattern and template part blocks are the active package's on the site too. They rendered with the built-in theme's before
+- Recorded from PHP with six classic themes: the editor's pages, the menu, what each role is answered, 38 REST requests for three of them, and a post's page
 
 ## 2026-12-27: Site Health with an installed theme
 

@@ -1294,6 +1294,8 @@ fn a_theme_renders_over_the_loop_and_its_tags() {
 #[test]
 fn the_calls_the_host_does_not_serve_are_refused_as_it_refuses_them() {
     let host = host();
+    let call = "theme-setup.register-block-pattern";
+    host.state(|state| assert!(state.unserved.insert(call)));
     let not_served = SdkError::Failed(crate::test::NOT_SERVED.into());
     let pattern = theme::register_block_pattern("demo/hero", "{}");
     assert_eq!(pattern, Err(not_served));
@@ -1318,8 +1320,6 @@ fn the_calls_the_host_does_not_serve_are_refused_as_it_refuses_them() {
 #[test]
 fn a_theme_sets_itself_up() {
     let host = host();
-    // As a later host serves them.
-    host.state(|state| state.unserved.clear());
     assert_eq!(theme::add_support("title-tag", &[]), Ok(()));
     assert_eq!(theme::add_support("html5", &[text("search-form")]), Ok(()));
     assert!(theme::remove_support("title-tag"));
@@ -1339,6 +1339,8 @@ fn a_theme_sets_itself_up() {
     assert_eq!(theme::set_content_width(800), Ok(()));
     assert_eq!(theme::register_block_style("core/button", "{}"), Ok(()));
     assert_eq!(theme::register_block_pattern("demo/hero", "{}"), Ok(()));
+    let category = theme::register_block_pattern_category("demo", "{\"label\":\"Demo\"}");
+    assert_eq!(category, Ok(()));
     assert_eq!(theme::get_mod("color", None), Ok(None));
     assert_eq!(
         theme::get_mod("color", Some(&text("blue"))),
@@ -1378,6 +1380,8 @@ fn a_theme_sets_itself_up() {
         assert_eq!(state.content_width, Some(800));
         assert_eq!(state.block_styles, [("core/button".into(), "{}".into())]);
         assert_eq!(state.block_patterns, [("demo/hero".into(), "{}".into())]);
+        let category = ("demo".into(), "{\"label\":\"Demo\"}".into());
+        assert_eq!(state.pattern_categories, [category]);
         let left = Customized {
             kind: CustomizeKind::Control,
             id: "links".into(),

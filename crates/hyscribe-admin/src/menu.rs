@@ -43,6 +43,11 @@ pub trait MenuUser {
     fn classic_menus(&self) -> bool {
         false
     }
+    /// The Site Editor's file for the classic theme that runs, as
+    /// [`crate::site_editor::classic_file`] names it.
+    fn classic_editor(&self) -> Option<&'static str> {
+        None
+    }
     /// `current_theme_supports( $feature )`, of the features the Customizer
     /// has a control for.
     fn theme_supports(&self, _feature: &str) -> bool {
@@ -382,6 +387,21 @@ pub enum Look {
     Classic(bool),
 }
 
+/// `$current_theme_actions` of the Themes screen: the title and file of each
+/// item of the Appearance menu with no button of its own there.
+pub(crate) fn theme_actions(user: &dyn MenuUser, look: Look) -> Vec<(String, String)> {
+    let mut menu = Registry::default();
+    menu.appearance(user, look, "");
+    let own = |file: &str| {
+        ["themes.php", "site-editor.php"].contains(&file) || file.starts_with("customize.php")
+    };
+    let items = menu.submenu.get("themes.php").iter();
+    items
+        .filter(|item| !own(&item.slug) && user.can(&item.cap))
+        .map(|item| (item.title.clone(), item.slug.clone()))
+        .collect()
+}
+
 /// The menus `wp-admin/menu.php` registers, in its order.
 #[derive(Default)]
 struct Registry {
@@ -649,14 +669,15 @@ impl Registry {
         ));
         self.submenu
             .add("themes.php", sub("Themes ", appearance, "themes.php"));
-        // A classic theme's site editor and Add Theme answer 501, so hs-admin
-        // leaves out their links.
         let block = matches!(look, Look::Block);
-        if block {
-            self.submenu.add(
-                "themes.php",
-                sub("Editor", "edit_theme_options", "site-editor.php"),
-            );
+        let editor = match (block, user.classic_editor()) {
+            (true, _) => Some(("Editor", "site-editor.php")),
+            (_, Some("site-editor.php")) => Some(("Design", "site-editor.php")),
+            (_, patterns) => patterns.map(|file| ("Patterns", file)),
+        };
+        if let Some((title, file)) = editor {
+            self.submenu
+                .add("themes.php", sub(title, "edit_theme_options", file));
         }
         let url = |focus: &str| {
             let url = format!("customize.php?return={back}{focus}");

@@ -227,7 +227,6 @@ fn unwritten_answered(mut paths: Vec<(&'static str, String)>, preloads: &Preload
 fn site_editor_before(admin: &Admin, query: &str, preloads: &Preloads) -> bool {
     if !admin.can("edit_theme_options")
         || admin.site.theme_fallback()
-        || !hyscribe_admin::page::PageSite::active_theme(admin).is_block_theme()
         || site_editor::site_editor(query, "").is_some()
     {
         return false;

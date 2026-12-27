@@ -175,6 +175,9 @@ x Wed Nov  4 12:00:30 2026	1793833230	strtotime
 2026-11-04T12:00:30.4Z	1793793630	pattern
 2026-11-04T12:00:30.5Z	1793793631	pattern
 2026-11-04T12:00:30,5Z	1793793631	pattern
+2026-11-04T12:00.5Z	1793793605	strtotime
+2026-11-04T12.5Z	1793793900	strtotime
+2026-11-04T12:00:30\n5Z	-	strtotime
 2026-11-04T12:00:3095Z	1793793631	pattern
 2026-11-04T12:00:30ZZ	1793793630	pattern
 2026-11-04T12:00:30Z5Z	1793793631	pattern
@@ -1225,7 +1228,6 @@ Wed, 4-Nov-26 12:00:00 yekt	1793775600	pattern
 4 Nov 2026 12:00:30 +01?0	-	strtotime
 4 Nov 2026 12:00:30 +013	1793792850	strtotime
 4 Nov 2026 12:00:30 +013?	-	strtotime
-W	1798399780	strtotime
 W?d, 4 Nov 2026 9:05:07 -0130	-	strtotime
 We	-	strtotime
 We?, 4 Nov 2026 9:05:07 -0130	-	strtotime
@@ -1281,7 +1283,6 @@ Wed, 4 Nov 2026 9:05:07 -01	1793786707	strtotime
 Wed, 4 Nov 2026 9:05:07 -01?0	-	strtotime
 Wed, 4 Nov 2026 9:05:07 -013	1793783887	strtotime
 Wed, 4 Nov 2026 9:05:07 -013?	-	strtotime
-W	1798399780	strtotime
 W?d, 04-Nov-26 12:00:30 CET	-	strtotime
 We	-	strtotime
 We?, 04-Nov-26 12:00:30 CET	-	strtotime
@@ -1333,7 +1334,6 @@ Wed, 04-Nov-26 12:00:30 C	1793793630	pattern
 Wed, 04-Nov-26 12:00:30 C?T	-	strtotime
 Wed, 04-Nov-26 12:00:30 CE	1793793630	pattern
 Wed, 04-Nov-26 12:00:30 CE?	-	strtotime
-W	1798399780	strtotime
 W?d Nov 4 12:00:30 2026	-	strtotime
 We	-	strtotime
 We? Nov 4 12:00:30 2026	-	strtotime

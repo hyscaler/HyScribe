@@ -812,17 +812,23 @@ fn edit_links_take_their_arguments() {
     let other = [text("x"), text(""), text(""), Value::Int(2)];
     assert_eq!(edit("post", &other).0, Err(Unserved));
     assert_eq!(edit("wp_block", &[]), (Err(Unserved), Err(Unserved)));
-    let visitor = Fixture::default();
-    let answers = on_page(
-        &visitor,
-        vec![post(1, "post")],
-        (&|_| false, true),
-        |page, scope| {
-            let printed = page.print(scope, ("edit_post_link", &[]));
-            (printed, page.get(scope, "get_edit_post_link", &[]))
-        },
-    );
-    assert_eq!(answers, (Ok(Vec::new()), Ok(Value::Null)));
+    let previewed = Fixture {
+        preview: true,
+        ..site
+    };
+    for (viewer, link) in [(&Fixture::default(), Value::Null), (&previewed, text(""))] {
+        let answers = on_page(
+            viewer,
+            vec![post(1, "post")],
+            (&|_| false, true),
+            |page, scope| {
+                let printed = page.print(scope, ("edit_post_link", &[]));
+                (printed, page.get(scope, "get_edit_post_link", &[]))
+            },
+        );
+        assert_eq!(answers, (Ok(Vec::new()), Ok(link)));
+    }
+    let site = previewed;
     let no_post = on_page(&site, Vec::new(), (&|_| false, true), |page, scope| {
         let printed = page.print(scope, ("edit_post_link", &[]));
         (printed, page.get(scope, "get_edit_post_link", &[]))

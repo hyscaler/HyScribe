@@ -125,6 +125,34 @@ fn unread(why: impl std::fmt::Display) -> Unread {
 /// What a template tag answers outside a page's rendering, and an
 /// enqueue before it.
 const NO_PAGE: &str = "no page is being rendered";
+/// The tags that read no query, answered on any request: an hs-admin screen
+/// or an hs-admin action, where no page renders.
+const ANYWHERE: [&str; 23] = [
+    "bloginfo",
+    "esc_attr",
+    "esc_html",
+    "esc_url",
+    "language_attributes",
+    "wp_kses",
+    "wp_kses_post",
+    "wp_strip_all_tags",
+    "get_bloginfo",
+    "get_locale",
+    "get_rest_url",
+    "get_template_directory_uri",
+    "home_url",
+    "wp_get_list_item_separator",
+    "$is_IE",
+    "has_custom_logo",
+    "has_nav_menu",
+    "is_active_sidebar",
+    "is_customize_preview",
+    "is_multi_author",
+    "is_nav_menu",
+    "is_rtl",
+    "is_user_logged_in",
+];
+
 /// What `wp_enqueue_media()` answers off an hs-admin screen.
 const NO_SCREEN: &str = "the media modal is enqueued on an hs-admin screen only";
 
@@ -595,6 +623,35 @@ struct Progress {
     classic: Classic,
     /// The first database error a tag's reads met, which fails the page.
     error: Option<DbError>,
+}
+
+/// A page of `site` that begins, without a theme's files or head.
+fn opened(
+    (site, request): (&Arc<Site>, &Request),
+    handle: Handle,
+    (viewer, request_only): (Option<Arc<Viewer>>, bool),
+) -> Page {
+    let theme = (site.option("template"), site.option("stylesheet"));
+    let progress = Progress {
+        classic: Classic::new((&theme.0, &theme.1)),
+        error: None,
+    };
+    Page {
+        site: site.clone(),
+        request: request.clone(),
+        files: Vec::new(),
+        handle,
+        progress: Mutex::new(progress),
+        head: None,
+        enqueued: Mutex::default(),
+        block_assets: Mutex::default(),
+        printed: Mutex::default(),
+        hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
+        blocks: Mutex::new(false),
+        viewer,
+        request_only,
+        until: site.deadline(),
+    }
 }
 
 /// Why a classic theme's page failed.
@@ -1253,7 +1310,10 @@ impl Theme {
     /// image sizes.
     pub(crate) fn answer(&self, call: &ThemeCall) -> Result<Value, String> {
         let page = lock(&self.0).page.clone();
-        let printing = matches!(call, ThemeCall::Print(..) | ThemeCall::Part(..));
+        let printing = match call {
+            ThemeCall::Print(name, _) => !ANYWHERE.contains(&name.as_str()),
+            call => matches!(call, ThemeCall::Part(..)),
+        };
         // The request's own page prints nothing: no template renders on it.
         if printing && page.is_some_and(|page| page.request_only) {
             return Err(NO_PAGE.into());
@@ -1320,9 +1380,9 @@ impl Theme {
             ThemeCall::InTheLoop => {
                 self.on_page(&|classic, _, _| Ok(Value::Bool(classic.in_the_loop())))
             }
-            ThemeCall::Conditional(name, args) => {
-                self.tag(&|classic, scope| classic.is(scope, name, args).map(Value::Bool))
-            }
+            ThemeCall::Conditional(name, args) => self.tag(name, &|classic, scope| {
+                classic.is(scope, name, args).map(Value::Bool)
+            }),
             ThemeCall::Print(name, args) if args.is_empty() && name == "wp_head" => {
                 self.printed(true)
             }
@@ -1330,11 +1390,11 @@ impl Theme {
                 self.printed(false)
             }
             ThemeCall::Print(name, args) if name == "wp_print_styles" => self.print_styles(args),
-            ThemeCall::Print(name, args) => {
-                self.tag(&|classic, scope| classic.print(scope, (name, args)).map(Value::String))
-            }
+            ThemeCall::Print(name, args) => self.tag(name, &|classic, scope| {
+                classic.print(scope, (name, args)).map(Value::String)
+            }),
             ThemeCall::Get(name, args) => {
-                self.tag(&|classic, scope| classic.get(scope, name, args))
+                self.tag(name, &|classic, scope| classic.get(scope, name, args))
             }
             ThemeCall::Part(kind, slug, name, args) => {
                 self.on_page(&|_, _, shared| Ok(part(&shared.files, (*kind, slug, name, args))))
@@ -1519,12 +1579,20 @@ impl Theme {
         tag: &dyn Fn(&mut Classic, &Reads<'_>, &Page) -> Result<Value, Unserved>,
     ) -> Result<Value, String> {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
+        self.over(&page, tag)
+    }
+
+    fn over(
+        &self,
+        page: &Page,
+        tag: &dyn Fn(&mut Classic, &Reads<'_>, &Page) -> Result<Value, Unserved>,
+    ) -> Result<Value, String> {
         let mut classic = lock(&page.progress).classic.clone();
         let mut reads = Reads::new(&page.site, page.handle.clone());
         reads.wait_until(page.until);
         reads.read_page_as(page.viewer.clone());
         reads.with_theme(self);
-        let answer = tag(&mut classic, &reads, &page);
+        let answer = tag(&mut classic, &reads, page);
         let failed = reads.finish().err();
         let mut progress = lock(&page.progress);
         progress.classic = classic;
@@ -1534,9 +1602,11 @@ impl Theme {
         answer.map_err(|Unserved| UNSERVED.to_string())
     }
 
-    /// A tag that prints or answers a value, over the page being rendered.
+    /// The tag `name`, which prints or answers a value, over the page being
+    /// rendered, or over none where it is one of [`ANYWHERE`].
     fn tag(
         &self,
+        name: &str,
         tag: &dyn Fn(&mut Classic, &Scope<'_>) -> Result<Value, Unserved>,
     ) -> Result<Value, String> {
         let (supports, menus, sidebars, (defaults, header, default_headers)) = {
@@ -1556,7 +1626,7 @@ impl Theme {
             )
         };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
-        self.on_page(&|classic, reads, shared| {
+        let over = |classic: &mut Classic, reads: &Reads<'_>, shared: &Page| {
             let has_template = |file: &str| shared.files.iter().any(|known| known.file == file);
             let background = || {
                 if !supported("custom-background") {
@@ -1589,7 +1659,15 @@ impl Theme {
                 self.header_video(&settings);
             }
             answer
-        })
+        };
+        let none = lock(&self.0).page.is_none();
+        if none && ANYWHERE.contains(&name) {
+            let (site, handle) = self.site_handle()?;
+            let viewer = lock(&self.0).viewer.clone();
+            let page = opened((&site, &Request::default()), handle, (viewer, true));
+            return tokio::task::block_in_place(|| self.over(&page, &over));
+        }
+        self.on_page(&over)
     }
 
     /// `wp_enqueue_script( 'wp-custom-header' )` and the `settings` of the
@@ -2436,7 +2514,7 @@ impl Theme {
         {
             return Err(UNSERVED.into());
         }
-        self.tag(&|classic, scope| {
+        self.tag(name, &|classic, scope| {
             let kind = classic.type_of(scope, args.first().filter(|_| named));
             if !kind.is_some_and(|kind| readable(&kind)) {
                 return Err(Unserved);
@@ -2640,26 +2718,11 @@ impl Theme {
         (files, head): (&[TemplateFile], Option<(Arc<GlobalStyles>, DocumentTitle)>),
         (viewer, request_only): (Option<Arc<Viewer>>, bool),
     ) {
-        let theme = (site.option("template"), site.option("stylesheet"));
-        let progress = Progress {
-            classic: Classic::new((&theme.0, &theme.1)),
-            error: None,
-        };
+        let page = opened((site, request), Handle::current(), (viewer, request_only));
         let page = Arc::new(Page {
-            site: site.clone(),
-            request: request.clone(),
             files: files.to_vec(),
-            handle: Handle::current(),
-            progress: Mutex::new(progress),
             head,
-            enqueued: Mutex::default(),
-            block_assets: Mutex::default(),
-            printed: Mutex::default(),
-            hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
-            blocks: Mutex::new(false),
-            viewer,
-            request_only,
-            until: site.deadline(),
+            ..page
         });
         let mut state = lock(&self.0);
         state.page = Some(page.clone());

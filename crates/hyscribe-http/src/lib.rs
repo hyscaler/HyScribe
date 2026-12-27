@@ -1847,7 +1847,7 @@ async fn page(
     let asked = original.path_and_query().map_or("", |uri| uri.as_str());
     extensions::hold_superglobals(&site, (&headers, &body, peer), (asked, post));
     front::set_query_vars(&site, &query, &added);
-    let viewer = viewer::current(&site, &headers, post).await;
+    let mut viewer = viewer::current(&site, &headers, post).await;
     // `wp-settings.php` sets the current user before `WP::parse_request()`
     // fires its hook. The front end lists no users to anyone, but a user
     // reads their own meta.
@@ -1862,6 +1862,10 @@ async fn page(
             customize_preview::Begun::Refused(refused) => return refused,
             customize_preview::Begun::Previewing => {
                 customize_preview::go_live(&site);
+                // The manager's `show_admin_bar( false )`.
+                if let Some(viewer) = viewer.as_mut() {
+                    Arc::make_mut(viewer).toolbar = false;
+                }
                 if site.running.is_some() {
                     extensions::customize_preview_init();
                 }

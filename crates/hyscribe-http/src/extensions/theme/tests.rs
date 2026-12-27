@@ -9618,6 +9618,33 @@ async fn a_header_s_mods_that_cannot_be_read_are_not_served() {
     });
 }
 
+/// A tag that reads no query answers where no page renders, as in a theme's
+/// `customize_register` callback; one that does is refused there, and so is
+/// every tag before the request has its site.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_that_read_no_query_answer_without_a_page() {
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let theme = Theme::new(true);
+    let escaped = print("esc_url", &["http://h/?a=1&b=2"]);
+    assert_eq!(theme.answer(&escaped), Err(NO_SITE.into()));
+    theme.read_from(&site);
+    let url = "http://h/?a=1&#038;b=2";
+    assert_eq!(theme.answer(&escaped), Ok(text(url)));
+    let home = get("home_url", &["/x"]);
+    let home_url = text(&format!("{}/x", site.home));
+    assert_eq!(theme.answer(&home), Ok(home_url));
+    let has = |name: &str| ThemeCall::Conditional(name.into(), Vec::new());
+    assert_eq!(theme.answer(&has("is_rtl")), Ok(Value::Bool(false)));
+    assert_eq!(theme.answer(&has("is_single")), Err(NO_PAGE.into()));
+    assert_eq!(theme.answer(&print("the_title", &[])), Err(NO_PAGE.into()));
+    assert_eq!(theme.answer(&ThemeCall::HavePosts), Err(NO_PAGE.into()));
+    // On a request whose page has not begun to print, too.
+    theme.begin_request((&site, &request), None);
+    assert_eq!(theme.answer(&escaped), Ok(text(url)));
+    assert_eq!(theme.answer(&print("the_title", &[])), Err(NO_PAGE.into()));
+}
+
 /// Styles that need each other print nothing, `wp_print_styles()` needs a
 /// page, and a `path` is not read on a site without packages' folders.
 #[tokio::test(flavor = "multi_thread")]

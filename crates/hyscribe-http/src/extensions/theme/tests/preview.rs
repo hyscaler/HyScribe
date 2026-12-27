@@ -220,6 +220,16 @@ async fn a_posted_preview_shows_the_values_for_that_request_alone() {
     assert!(page.contains("\"_dirty\":[\"hyscribe_text\"]"), "{page}");
     assert!(page.contains(&format!("\"uuid\":\"{UUID}\"")), "{page}");
     assert!(page.contains("customize-preview-js"), "{page}");
+    // The script that takes the messenger channel out of a page's own address.
+    let frameless = "remove_frameless_preview_messenger_channel\n</script>";
+    assert!(!page.contains(frameless), "{page}");
+    let framed = "page_id=2&customize_messenger_channel=preview-0";
+    let framed = world.preview_at(framed, &admin, "{}", &nonce).await;
+    let framed = page_of(framed).await;
+    assert!(framed.contains(frameless), "{framed}");
+    // `show_admin_bar( false )`: no toolbar in the frame, where the user's
+    // own view of the page has it.
+    assert!(!page.contains("wpadminbar"), "{page}");
     // The next visitor, and the user themselves, see the stored page.
     for cookies in ["", admin.as_str()] {
         let response = world.get("/?page_id=2", cookies).await;
@@ -230,6 +240,7 @@ async fn a_posted_preview_shows_the_values_for_that_request_alone() {
         assert_eq!(cacheable, cookies.is_empty());
         let page = page_of(response).await;
         assert!(!page.contains(META) && !page.contains("hi51020"), "{page}");
+        assert_eq!(page.contains("id=\"wpadminbar\""), !cookies.is_empty());
     }
     for mods in world.stored("theme_mods_hyscribe-theme").await {
         assert!(!mods.contains("hyscribe_text"), "{mods}");

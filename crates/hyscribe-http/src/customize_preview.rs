@@ -1410,6 +1410,23 @@ const LOADING_STYLE: &str = "\t\t<style>
 \t\t</style>
 ";
 
+/// `WP_Customize_Manager::remove_frameless_preview_messenger_channel()`.
+const FRAMELESS_SCRIPT: &str = "\t\t<script>
+\t\t( function() {
+\t\t\tif ( parent !== window ) {
+\t\t\t\treturn;
+\t\t\t}
+\t\t\tconst url = new URL( location.href );
+\t\t\tif ( url.searchParams.has( 'customize_messenger_channel' ) ) {
+\t\t\t\turl.searchParams.delete( 'customize_messenger_channel' );
+\t\t\t\tlocation.replace( url );
+\t\t\t}
+\t\t} )();
+\t\t
+//# sourceURL=WP_Customize_Manager%3A%3Aremove_frameless_preview_messenger_channel
+</script>
+";
+
 /// The scripts of the preview, for the page's own footer to print among
 /// the theme's.
 fn preview_scripts(classic: bool) -> impl Iterator<Item = &'static str> {
@@ -1469,8 +1486,9 @@ pub(crate) fn dress(
     let siteurl = site.option("siteurl");
     let version = VERSION.trim();
     let style = if chrome.classic { WIDGETS_STYLE } else { "" };
+    let frameless = chrome.channel.as_ref().map_or("", |_| FRAMELESS_SCRIPT);
     let head = format!(
-        "{style}<link rel='stylesheet' id='customize-preview-css' href='{siteurl}/wp-includes/css/customize-preview.min.css?ver={version}' media='all' />\n{LOADING_STYLE}"
+        "{style}<link rel='stylesheet' id='customize-preview-css' href='{siteurl}/wp-includes/css/customize-preview.min.css?ver={version}' media='all' />\n{LOADING_STYLE}{frameless}"
     );
     let scripts = tokio::task::block_in_place(|| scripts(site, &document, chrome.classic));
     let foot = [

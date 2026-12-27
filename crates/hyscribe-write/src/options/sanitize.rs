@@ -44,8 +44,9 @@ const NOT_CHECKED: &str =
 
 /// What is saved of an option whose check did not run: what it holds.
 async fn unchecked(write: &mut Write<'_>, option: &str) -> Result<Sanitized, Error> {
-    Ok(Sanitized {
-        value: get_option(write, option).await?,
+    let held = get_option(write, option).await;
+    held.map(|value| Sanitized {
+        value,
         error: Some(NOT_CHECKED),
         unchecked: true,
     })

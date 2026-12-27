@@ -5203,6 +5203,7 @@ async fn users_that_cannot_be_listed_are_an_error() {
         login: false,
         email: false,
         time: std::time::Duration::from_secs(5),
+        meta: None,
     };
     let renamed = async |from: &str, to: &str| {
         let sql = format!("RENAME TABLE {from} TO {to}");

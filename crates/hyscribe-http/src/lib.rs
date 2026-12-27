@@ -2942,8 +2942,12 @@ fn render_page(
         if let Some(theme) = theme {
             theme.begin_request((site, request), viewer);
         }
+        let active = match &classic {
+            Some(_) => (site.option("template"), site.option("stylesheet")),
+            None => (site.theme.template_slug().into(), site.theme.slug().into()),
+        };
         lossy(&embed_page(
-            &site.theme,
+            (&site.theme, (&active.0, &active.1)),
             &reads,
             request,
             &title.get(),

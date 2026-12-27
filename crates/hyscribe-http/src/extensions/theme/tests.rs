@@ -9822,7 +9822,7 @@ async fn the_post_being_rendered_answers_its_tags() {
         let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into()));
         let sample = "2 | Sample Page | admin | true";
         theme.read_from(&site);
-        assert_eq!(asked(None), [&no_page[..]; 4].join(" | "));
+        assert_eq!(asked(None), [no_page.as_str(); 4].join(" | "));
         assert_eq!(asked(Some(rendering(2, true))), sample);
         theme.begin_request((&site, &request), None);
         assert_eq!(asked(Some(rendering(2, true))), sample);
@@ -9935,11 +9935,10 @@ async fn a_theme_ends_excerpts_outside_its_templates_as_php() {
         }
     }
     assert_eq!(rows, 9);
-    // The embed's body has the class the theme adds for its query.
+    // The embed's body names the theme and has the class it adds for its query.
     let embed = crate::admin::tests::page_of(served(&site, "/?p=901&embed=true").await).await;
     let body = embed.lines().find(|line| line.starts_with("<body"));
-    assert!(
-        body.is_some_and(|body| body.contains(" singular\"")),
-        "{body:?}"
-    );
+    let body = body.unwrap();
+    assert!(body.contains(" wp-theme-hyscribe-theme "), "{body}");
+    assert!(body.ends_with(" singular\">"), "{body}");
 }

@@ -80,9 +80,10 @@ impl Blog {
     }
 }
 
-/// The whole embed page for `request`, whose document title is `title`.
+/// The whole embed page for `request`, whose document title is `title`,
+/// under the active theme's `template` and `stylesheet`.
 pub fn embed_page(
-    theme: &Theme,
+    (theme, active): (&Theme, (&str, &str)),
     site: &dyn Site,
     request: &Request,
     title: &[u8],
@@ -114,11 +115,7 @@ pub fn embed_page(
     out.extend(Style::inline("wp-emoji-styles", EMOJI_CSS).print(siteurl));
     out.extend(Style::inline("wp-embed-template", TEMPLATE_CSS).print(siteurl));
     out.extend_from_slice(b"</head>\n<body class=\"");
-    out.extend(body_class(
-        site,
-        request,
-        (theme.template_slug(), theme.slug()),
-    ));
+    out.extend(body_class(site, request, active));
     out.extend_from_slice(b"\">\n");
     out.extend(body);
     if let Some(post) = post {

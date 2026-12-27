@@ -1996,6 +1996,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "the_editor_content",
             "tiny_mce_before_init",
             "tiny_mce_plugins",
+            "use_block_editor_for_post",
+            "use_block_editor_for_post_type",
             "user_can_richedit",
             "widget_custom_html_content",
             "widget_tag_cloud_args",

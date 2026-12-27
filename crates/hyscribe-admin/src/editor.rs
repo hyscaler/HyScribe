@@ -43,6 +43,10 @@ pub enum Opens {
     Classic(Target),
 }
 
+/// The arguments the Classic Editor plugin adds to its links, which core
+/// reads nothing of.
+pub(crate) const CLASSIC_EDITOR: [&str; 2] = ["classic-editor", "classic-editor__forget"];
+
 /// The editor's page `post-new.php` or `post.php` (`screen`) with `query`
 /// asks for: `None` for a refusal or what is not ported.
 pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Opens> {
@@ -53,10 +57,11 @@ pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Op
         // `post_new()` passes other arguments unchecked, as not ported.
         let mut kind = "post".to_string();
         for (key, value) in query_strings(query)? {
-            if key != "post_type" {
-                return None;
+            match key.as_str() {
+                "post_type" => kind = value,
+                _ if CLASSIC_EDITOR.contains(&key.as_str()) => {}
+                _ => return None,
             }
-            kind = value;
         }
         return Some(match block_editor(site, &kind, 0)? {
             true => Opens::Blocks(Target::New(kind)),
@@ -82,9 +87,9 @@ pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Op
 /// Whether `post.php` and `post-new.php` show the block editor for the post
 /// `id` (none yet for a new one) of `kind`, or the classic one, as the type
 /// and an extension's filters leave it. `None` for what is not ported: a
-/// `replace_editor` true, which leaves the screen to the extension, posts
-/// and pages in the classic editor, and the block editor of a type without
-/// REST items or `editor`, or whose new posts start with a `template`.
+/// `replace_editor` true, which leaves the screen to the extension, and the
+/// block editor of a type without REST items or `editor`, or whose new posts
+/// start with a `template`.
 fn block_editor(site: &dyn PostsSite, kind: &str, id: u64) -> Option<bool> {
     let own = site.own_types();
     let own: Option<&OwnType> = own.iter().find(|own| own.name == kind && own.show_ui);
@@ -101,7 +106,7 @@ fn block_editor(site: &dyn PostsSite, kind: &str, id: u64) -> Option<bool> {
     let by_post =
         hooks::apply_filters_taking_any("use_block_editor_for_post", by_type, || vec![post]);
     if by_post.is_empty() {
-        return own.map(|_| false);
+        return Some(false);
     }
     (supported && own.is_none_or(|own| !own.template)).then_some(true)
 }
@@ -138,6 +143,7 @@ pub fn post_new(site: &dyn PostsSite, query: &str) -> Option<Answer> {
     for (key, value) in query_strings(query)? {
         match key.as_str() {
             "post_type" => post_type = value,
+            _ if CLASSIC_EDITOR.contains(&key.as_str()) => {}
             _ => return None,
         }
     }

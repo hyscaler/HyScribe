@@ -5,7 +5,7 @@
 // the answer in the file $argv[1] of the case $argv[2], with the nonces of
 // the file $argv[3] masked as %nonce:<action>% and what depends on the time
 // of the request as `%now%`: the lock, the clock of the heartbeat, how long
-// ago a revision was made, `cur_*` in the date's fields, and those fields
+// ago a revision was made, the days of the dashboard's drafts, `cur_*` in the date's fields, and those fields
 // where the post is published immediately. The link to the comments of an
 // address, the container's, is left out. Of a page the cases of $parts keep
 // those parts, and for mce-* the ids of the footer's scripts.
@@ -51,6 +51,7 @@ $masks = array(
 	'/(id="active_post_lock" value=")\d+/'                  => '$1%now%',
 	'/("new_lock":")\d+/'                                   => '$1%now%',
 	'/\d+ (?:sec|min|minute|hour|day|week|month|year)s? ago/' => '%now%',
+	'/(<time datetime=")[^"]*(">)[^<]*/'                    => '$1%now%$2%now%',
 	'/\d+:\d\d:\d\d [ap]m/'                                 => '%now%',
 	'/<a href="[^"]*edit-comments\.php\?s=[^"]*">[^<]*<\/a>/' => '',
 	'/(name="cur_\w\w" value=")\d+/'                        => '$1%now%',

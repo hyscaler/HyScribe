@@ -1762,11 +1762,8 @@ async fn page(
         return loaders::gone(loader);
     }
     if admin::is_admin(inner.path()) && page_method {
-        let entry = if inner.path() == "/hs-admin/admin-ajax" {
-            Entry::Ajax
-        } else {
-            Entry::Page
-        };
+        let ajax = inner.path() == "/hs-admin/admin-ajax";
+        let entry = if ajax { Entry::Ajax } else { Entry::Page };
         if let Some(refused) =
             preview_nonce::refuse(&site, &headers, uri.query(), post, entry).await
         {
@@ -1779,9 +1776,12 @@ async fn page(
         };
         // The Menus screen's forms are multipart, though they hold no file.
         let menus = inner.path() == "/hs-admin/nav-menus";
-        let multipart = (uploads::takes_upload(&inner) || package || menus)
+        let takes_files = uploads::takes_upload(&inner) || package || menus;
+        // An editor lets go of its lock with a multipart body, of no file.
+        let multipart = (takes_files || ajax)
             .then(|| uploads::form(&headers, &body, max))
-            .flatten();
+            .flatten()
+            .filter(|(_, files)| takes_files || files.is_empty());
         // A multipart POST to an extension's page, read as the front end's.
         let held = match (post, multipart.is_some(), admin::takes_page_form(&inner)) {
             (true, false, true) => extensions::form(&site, &headers, &body),

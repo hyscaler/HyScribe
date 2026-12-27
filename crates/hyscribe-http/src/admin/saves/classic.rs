@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What `post.php` writes for the classic editor of a type an extension
-//! registered, beside `edit_post()`: its custom fields, the preview, the
-//! lock taken over, the autosave of the heartbeat and the links of its
-//! attachments.
+//! What `post.php` writes for the classic editor, beside `edit_post()`: its
+//! custom fields, the preview, the lock taken over, the autosave of the
+//! heartbeat and the links of its attachments.
 
 use std::collections::HashMap;
 
@@ -18,14 +17,14 @@ use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
 use hyscribe_write::options::{self, add_metadata, delete_metadata_by_mid, update_metadata_by_mid};
-use hyscribe_write::posts::{PostArgs, PostType, Revisioned, wp_create_editor_autosave};
+use hyscribe_write::posts::{PostArgs, Revisioned, wp_create_editor_autosave};
 use hyscribe_write::wp_timezone;
 
 use super::posts::{
-    Data, Edit, Saved, TEXTS, context, edit_post, existing, load_caps, locked, registered,
+    Data, Edit, Saved, TEXTS, Typed, context, edit_post, existing, load_caps, locked, registered,
     translate, update_post_meta,
 };
-use super::{Acting, Admin, Ajax, Saving, Stop, id_of, read, text};
+use super::{Acting, Admin, Ajax, Saving, Stop, core_type, id_of, read, text};
 
 /// The fields read as text beside [`TEXTS`], where PHP fails on an array.
 const FORM_TEXTS: [&str; 5] = [
@@ -36,7 +35,7 @@ const FORM_TEXTS: [&str; 5] = [
     "metakeyinput",
 ];
 
-/// What `edit_post()` acts on that the form of such a type never sends.
+/// What `edit_post()` acts on that the form never sends.
 const UNSENT: [&str; 4] = ["tags_input", "context", "file", "attachments"];
 
 /// Refuses as not ported a field the classic form does not send that
@@ -509,9 +508,12 @@ pub(super) fn preview<'a>(
     })
 }
 
-/// Refuses as not ported a post of a type but those the extensions
-/// registered with a screen of their own.
+/// Refuses as not ported a post of a type but posts, pages and those the
+/// extensions registered with a screen of their own.
 pub(super) fn editable(site: &dyn Acting, post: &PostFields) -> Result<(), Error> {
+    if core_type(&post.post_type) {
+        return Ok(());
+    }
     let own = read(|| site.registered_types());
     let shown =
         |kind: &hyscribe_admin::own_types::OwnType| kind.show_ui && kind.name == post.post_type;
@@ -566,7 +568,9 @@ pub(super) async fn heartbeat_autosave(
     if post.status == "auto-draft" {
         data.set("post_status", Value::String(b"draft".to_vec()));
     }
-    if let Some(Value::String(listed)) = data.get("catslist").filter(|ids| !ids.is_empty()) {
+    let page = data.get("post_type").and_then(Value::as_bytes) == Some(b"page");
+    let listed = data.get("catslist").filter(|ids| !page && !ids.is_empty());
+    if let Some(Value::String(listed)) = listed {
         let ids = listed.split(|&b| b == b',');
         let ids = (0_i64..)
             .zip(ids)
@@ -595,13 +599,13 @@ pub(super) async fn heartbeat_autosave(
     Ok(Ok((true, format!("Draft saved at {time}."))))
 }
 
-/// The change of [`attachment_links`] on the post `id` of an extension's
-/// type `kind`, once it is saved: under pretty permalinks, where the post is
+/// The change of [`attachment_links`] on the post `id` of the type `kind`,
+/// once it is saved: under pretty permalinks, where the post is
 /// published, scheduled or private.
 pub(super) async fn fix_attachment_links(
     write: &mut Write<'_>,
     (asked, site): (&Asked<'_>, &dyn Acting),
-    (ctx, kind): (&hyscribe_write::posts::Context, &PostType),
+    (ctx, kind): (&hyscribe_write::posts::Context, Typed<'_>),
     id: u64,
 ) -> Result<(), Error> {
     let post = existing(write, id).await?;
@@ -613,9 +617,7 @@ pub(super) async fn fix_attachment_links(
     let link = |id| read(|| site.attachment_page(id));
     if let Some(content) = attachment_links(&post.content, asked.home, &link) {
         let change = |args: &mut PostArgs| args.content.clone_from(&content);
-        let mut prepared =
-            hyscribe_write::posts::wp_update_post_data(write, ctx, id, &change, kind).await?;
-        prepared.filter(write);
+        let prepared = kind.updated(write, (ctx, id), &change).await?;
         hyscribe_write::posts::wp_insert_registered_post(write, ctx, prepared, &[]).await?;
     }
     Ok(())

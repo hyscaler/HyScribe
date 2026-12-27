@@ -19,7 +19,8 @@ use crate::dashboard::{listed, postbox};
 use crate::editor::boxes::arrange;
 use crate::list_table::fill;
 use crate::media::attachment::{
-    author_box, comments_box, discussion_box, featured_box, oembed_cache, slug_box, thumbnail_id,
+    HIDDEN, author_box, comments_box, discussion_box, featured_box, oembed_cache, slug_box,
+    thumbnail_id,
 };
 use crate::own_taxonomies::TaxLabels;
 use crate::own_types::{OwnTaxonomy, TermsBox};
@@ -31,6 +32,9 @@ use crate::text;
 
 const CATEGORIES: &str = include_str!("categories.html");
 const TAGS: &str = include_str!("tags.html");
+
+/// What the Page Attributes box of a page ends with, whose screen has help.
+const HELP_TEXT: &str = "<p class=\"post-attributes-help-text\">Need help? Use the Help tab above the screen title.</p>\n\t\t\t";
 
 /// The order `do_meta_boxes()` and the Screen Options read priorities in.
 const PRIORITIES: [&str; 4] = ["high", "core", "default", "low"];
@@ -69,17 +73,18 @@ impl Core {
     }
 }
 
-/// The boxes of the page; `None` where the featured image's box is.
-pub(super) fn boxes(editor: &Editor, trash_notice: &str) -> Option<Boxes> {
+/// The boxes of the page.
+pub(super) fn boxes(editor: &Editor, trash_notice: &str) -> Boxes {
     let (site, post) = (editor.site, editor.post);
     let name = &editor.kind.name;
     let hidden = format!("metaboxhidden_{name}");
     let hidden = match site.user_option(&hidden) {
         Some(_) => listed(site, &hidden),
-        None => vec!["slugdiv".into()],
+        None if editor.kind.own().is_some() => vec!["slugdiv".into()],
+        None => HIDDEN.map(str::to_string).into(),
     };
     let mut core = Core::default();
-    side(editor, &mut core)?;
+    side(editor, &mut core);
     normal(editor, &mut core, (&hidden, trash_notice));
     let mut registered = core.boxes;
     for own in site.extension_boxes(post) {
@@ -108,18 +113,18 @@ pub(super) fn boxes(editor: &Editor, trash_notice: &str) -> Option<Boxes> {
     }
     let mut arranged = registered.clone();
     arrange(site, name, &mut arranged);
-    Some(Boxes {
+    Boxes {
         registered,
         arranged,
         core: core.insides,
         closed: listed(site, &format!("closedpostboxes_{name}")),
         hidden,
-    })
+    }
 }
 
 /// The boxes at the side: the Publish box, the terms, the attributes and
 /// the featured image.
-fn side(editor: &Editor, core: &mut Core) -> Option<()> {
+fn side(editor: &Editor, core: &mut Core) {
     let (site, post, kind) = (editor.site, editor.post, &editor.kind);
     let latest = editor.revisions.first().map(|latest| latest.id);
     let latest = latest
@@ -171,10 +176,9 @@ fn side(editor: &Editor, core: &mut Core) -> Option<()> {
                 &esc_html(editor.labels.featured_image.as_bytes()),
             ),
             "side",
-            featured_box(site, post, thumbnail_id(site, post), labels)?,
+            featured_box(site, post, thumbnail_id(site, post), labels),
         );
     }
-    Some(())
 }
 
 /// `post_format_meta_box()`: the theme's `formats`, and the post's own.
@@ -506,7 +510,7 @@ fn attributes_box(editor: &Editor, templates: &[(String, String)]) -> String {
             ));
         }
     }
-    if !templates.is_empty() {
+    if !templates.is_empty() && !editor.posts_page {
         let chosen = site.meta(post, "_wp_page_template").unwrap_or_default();
         let options: String = templates
             .iter()
@@ -530,8 +534,9 @@ fn attributes_box(editor: &Editor, templates: &[(String, String)]) -> String {
     }
     out.push('\t');
     if kind.supports("page-attributes") {
+        let help = if kind.name == "page" { HELP_TEXT } else { "" };
         out.push_str(&format!(
-            "<p class=\"post-attributes-label-wrapper menu-order-label-wrapper\"><label class=\"post-attributes-label\" for=\"menu_order\">Order</label></p>\n<input name=\"menu_order\" type=\"text\" size=\"4\" id=\"menu_order\" value=\"{}\" />\n\t\t{}\t\t",
+            "<p class=\"post-attributes-label-wrapper menu-order-label-wrapper\"><label class=\"post-attributes-label\" for=\"menu_order\">Order</label></p>\n<input name=\"menu_order\" type=\"text\" size=\"4\" id=\"menu_order\" value=\"{}\" />\n\t\t{}\t\t{help}",
             post.menu_order,
             editor.printed("page_attributes_misc_attributes")
         ));

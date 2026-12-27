@@ -17,6 +17,10 @@
 # Needs php.sh up with HYSCRIBE_PHP_HOME=http://127.0.0.1:8081 over a fresh
 # db.sh up; take both down after.
 #   reference/classic-editor/golden.sh [case prefix]   (default: every case)
+#   reference/classic-editor/golden.sh posts [case prefix]
+# The second records posts.list, core's posts and pages in the classic editor
+# as a plugin that turns the block editor off leaves them, over posts.sql too,
+# into classic-posts.tsv and classic-posts-rows.tsv.
 set -euo pipefail
 # A form's `&` stays as it is where it replaces a word.
 shopt -u patsub_replacement 2> /dev/null || true
@@ -26,8 +30,17 @@ DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
 PORT="${HYSCRIBE_PHP_PORT:-8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/reference/classic-editor"
-OUT="$ROOT/crates/hyscribe-http/tests/golden/classic-editor.tsv"
-ROWS="$ROOT/crates/hyscribe-http/tests/golden/classic-editor-rows.tsv"
+LIST=cases
+RECORDED=classic-editor
+CONTENT=("$HERE/content.sql")
+if [ "${1:-}" = posts ]; then
+  LIST=posts
+  RECORDED=classic-posts
+  CONTENT+=("$HERE/posts.sql")
+  shift
+fi
+OUT="$ROOT/crates/hyscribe-http/tests/golden/$RECORDED.tsv"
+ROWS="$ROOT/crates/hyscribe-http/tests/golden/$RECORDED-rows.tsv"
 FIXTURE="$ROOT/fixtures/default-install/7.2-twentytwentyfive/database.sql"
 MU=/var/www/html/wp-content/mu-plugins
 PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
@@ -50,9 +63,9 @@ echo "<?php remove_action( 'init', 'wp_cron' );" | "$DOCKER" exec -i "$NAME" sh 
 
 actions="log-out heartbeat-nonce wp_rest screen-options-nonce closedpostboxes meta-box-order samplepermalink preview-post-link"
 actions="$actions add-category add-post_tag add-ext_product_cat add-ext_cat_plain add-ext_cat_off add-meta add-comment get-comments replyto-comment unfiltered-html-comment"
-actions="$actions change-meta set-attachment-thumbnail fetch-list-WP_Post_Comments_List_Table internal-linking media-form media-send-to-editor inlineeditnonce lock-post_1001 lock-post_1008 autosave revisions-ajax-nonce restore-post_1015 restore-post_1016 restore-post_1018"
-for box in side normal late adv normal_core do dbx low; do actions="$actions ext_box_ext_box_$box"; done
-for id in 1 $(seq 1001 1020); do
+actions="$actions change-meta set-attachment-thumbnail fetch-list-WP_Post_Comments_List_Table internal-linking media-form media-send-to-editor inlineeditnonce lock-post_1001 lock-post_1008 autosave revisions-ajax-nonce restore-post_1015 restore-post_1016 restore-post_1018 restore-post_1025 add-post"
+for box in side normal late adv normal_core do dbx low page_side; do actions="$actions ext_box_ext_box_$box"; done
+for id in 1 $(seq 1001 1030); do
   for action in update-post trash-post untrash-post delete-post lock-post set_post_thumbnail post_preview delete-comment approve-comment; do
     actions="$actions ${action}_$id"
   done
@@ -77,7 +90,7 @@ while IFS=$'\t' read -r -u 3 case role options setup method target body; do
   esac
   [[ "$case" == "$ONLY"* ]] || continue
   {
-    cat "$FIXTURE" "$HERE/content.sql"
+    cat "$FIXTURE" "${CONTENT[@]}"
     printf "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';\n"
     for option in ${options//,/ }; do
       printf "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('%s', '%s', 'auto');\n" "${option%%=*}" "${option#*=}"
@@ -112,5 +125,5 @@ while IFS=$'\t' read -r -u 3 case role options setup method target body; do
   fi
   printf '%s\t%s\t%s\t%s\t%s\n' "$case" "$status" "$location" "$cookie" "$page" >> "$OUT"
   [[ "$case" != save-* ]] || sql < "$HERE/rows.sql" | sed "s/^/$case\t/" >> "$ROWS"
-done 3< "$HERE/cases.list"
+done 3< "$HERE/$LIST.list"
 wc -lc "$OUT" "$ROWS"

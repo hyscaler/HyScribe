@@ -177,7 +177,6 @@ fn unported_states_answer_nothing() {
     for (variant, post) in [
         ("a8lock", "0"),
         ("a8lock", "1"),
-        ("a8lock", "901"),
         ("a8lock", "903"),
         ("a8lock", "904"),
         ("a8lock", "905"),
@@ -192,6 +191,18 @@ fn unported_states_answer_nothing() {
             "{variant} {post}"
         );
     }
+}
+
+/// A song whose cover is no image keeps it, and shows none.
+#[test]
+fn a_cover_that_is_no_image_shows_none() {
+    let screen = "post.php?post=901&action=edit";
+    let page = answer("a8lock", "administrator", screen, None).unwrap();
+    let (_, cover) = page.split_once("<div id=\"postimagediv\"").unwrap();
+    let (cover, _) = cover
+        .split_once("name=\"_thumbnail_id\" value=\"802\"")
+        .unwrap();
+    assert!(cover.contains("Set featured image") && !cover.contains("<img"));
 }
 
 /// A lock is fresh for 150 seconds, by `_edit_last` when it names no user;

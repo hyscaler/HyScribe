@@ -101,8 +101,6 @@ const TEENY_BUTTONS: [&str; 14] = [
 /// How the content is edited.
 pub(super) struct Content {
     editor: WpEditor,
-    /// Whether the editor may grow and hide all else.
-    pub(super) dfw: bool,
     /// Whether the user has it grow.
     pub(super) expands: bool,
 }
@@ -198,18 +196,12 @@ impl Content {
     /// The editor of the content; none for a type without one.
     pub(super) fn of(editor: &Editor) -> Option<Content> {
         let (site, browser) = (editor.site, editor.request.browser);
-        if !editor.kind.supports("editor") {
+        if !editor.writes {
             return None;
         }
         let cookie = site.settings_cookie();
         let setting = |name| user_setting(site, cookie.as_deref(), name);
-        let dfw = !browser.is_mobile()
-            && hooks::apply_filters_truthy(
-                "wp_editor_expand",
-                true,
-                &[&crate::page::text(&editor.kind.name)],
-            );
-        let expands = dfw && setting("editor_expand").is_none_or(|expand| expand == "on");
+        let expands = editor.tall && setting("editor_expand").is_none_or(|expand| expand == "on");
         let flag = Value::Bool;
         let tinymce = vec![
             entry("resize", flag(false)),
@@ -220,7 +212,7 @@ impl Content {
         let content = WpEditor::new(Given {
             id: "content",
             set: vec![
-                entry("_content_editor_dfw", flag(dfw)),
+                entry("_content_editor_dfw", flag(editor.tall)),
                 entry("drag_drop_upload", flag(true)),
                 entry("editor_height", Value::Int(300)),
                 entry("tinymce", Value::Array(tinymce)),
@@ -233,7 +225,6 @@ impl Content {
         });
         Some(Content {
             editor: content,
-            dfw,
             expands,
         })
     }

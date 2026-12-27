@@ -144,6 +144,7 @@ async fn a_beacon_lets_go_of_the_lock() {
         served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
     let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
         .await
+        .unwrap()
         .unwrap();
     let held = format!("{}:1", crate::now());
     let mut write = writer.begin().await.unwrap();

@@ -597,6 +597,7 @@ pub fn grants() -> Grants {
              manage_edit-ext_product_sortable_columns list_table_primary_column post_row_actions \
              bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown \
              excerpt_length excerpt_more the_content_more_link get_calendar get_the_archive_title get_the_archive_title_prefix \
+             use_block_editor_for_post_type use_block_editor_for_post \
              default_page_template_title wp_link_query term_search_min_chars ajax_term_search_results pre_get_shortlink get_shortlink mce_buttons mce_buttons_2 mce_buttons_3 mce_buttons_4 mce_external_plugins mce_css tiny_mce_before_init teeny_mce_before_init tiny_mce_plugins teeny_mce_buttons teeny_mce_plugins quicktags_settings wp_editor_settings the_editor the_editor_content wp_default_editor user_can_richedit",
         ),
         actions: names(
@@ -609,7 +610,7 @@ pub fn grants() -> Grants {
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after comment_post wp_insert_comment wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_duplicate wp_ajax_nopriv_ext_duplicate wp_ajax_ext_staff wp_ajax_nopriv_ext_staff wp_ajax_ext_may wp_ajax_nopriv_ext_may wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts wp_footer wp_print_footer_scripts \
+             comment_form_logged_in_after comment_post wp_insert_comment wp_ajax_ext_context wp_ajax_nopriv_ext_context wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_duplicate wp_ajax_nopriv_ext_duplicate wp_ajax_ext_staff wp_ajax_nopriv_ext_staff wp_ajax_ext_may wp_ajax_nopriv_ext_may wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts wp_footer wp_print_footer_scripts \
              manage_ext_product_posts_custom_column manage_ext_coupon_posts_custom_column \
              restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box init wp_body_open \
              wp_ajax_ext_hooks wp_ajax_nopriv_ext_hooks media_buttons dbx_post_advanced do_meta_boxes ext_label_box",

@@ -1492,9 +1492,9 @@ async fn quick_edit_edges() {
     let body = quick(951, "screen=edit-post&post_type=post");
     let (answer, _) = quick_edit(1, &revision, &body).await;
     assert!(unported(&answer));
-    let old = ["UPDATE wp_posts SET post_name = '1-revision-v0' WHERE ID = 951".to_string()];
-    let (answer, _) = quick_edit(1, &[revision[0].clone(), old[0].clone()], &post("")).await;
-    assert!(unported(&answer));
+    let old = "UPDATE wp_posts SET post_name = '1-revision-v0' WHERE ID = 951".to_string();
+    let (answer, _) = quick_edit(1, &[revision[0].clone(), old], &post("")).await;
+    assert_eq!(answer, Ok(Answer::Page(String::new())));
     let formatted = [
         "INSERT INTO wp_terms (term_id, name, slug) VALUES (960, 'Aside', 'post-format-aside')"
             .to_string(),

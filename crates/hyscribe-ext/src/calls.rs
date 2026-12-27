@@ -4364,6 +4364,7 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         ANSWERED_ON[0],
         REDIRECTED_ON[1],
         ANSWERED_ON[1],
+        AJAX,
         LOAD,
     ];
     let (_, shared, _) = answering(state, &hooks)?;

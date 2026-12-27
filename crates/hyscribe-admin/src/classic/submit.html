@@ -52,11 +52,13 @@
 
 				<div id="post-visibility-select" class="hide-if-js">
 					<input type="hidden" name="hidden_post_password" id="hidden-post-password" value="%password%" />
-					
+					{?sticky_post}						<input type="checkbox" style="display:none" name="hidden_post_sticky" id="hidden-post-sticky" value="sticky" %sticky% />
+					{/sticky_post}
 					<input type="hidden" name="hidden_post_visibility" id="hidden-post-visibility" value="%visibility%" />
 					<input type="radio" name="visibility" id="visibility-radio-public" value="public" %public_checked% /> <label for="visibility-radio-public" class="selectit">Public</label><br />
 
-					
+					{?sticks}						<span id="sticky-span"><input id="sticky" name="sticky" type="checkbox" value="sticky" %sticky% /> <label for="sticky" class="selectit">Stick this post to the front page</label><br /></span>
+					{/sticks}
 					<input type="radio" name="visibility" id="visibility-radio-password" value="password" %password_checked% /> <label for="visibility-radio-password" class="selectit">Password protected</label><br />
 					<span id="password-span"><label for="post_password">Password:</label> <input type="text" name="post_password" id="post_password" class="ltr" value="%password%"  maxlength="255" /><br /></span>
 
@@ -86,7 +88,7 @@
 						Date and time					</legend>
 					%touch_time%				</fieldset>
 			</div>
-			{/may_publish}%misc_actions%	</div>
+			{/may_publish}%changeset%%misc_actions%	</div>
 	<div class="clear"></div>
 </div>
 

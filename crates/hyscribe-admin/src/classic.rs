@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The classic editor, `edit-form-advanced.php`, of the post types
-//! extensions register that the block editor does not open for.
+//! The classic editor, `edit-form-advanced.php`, of the posts the block
+//! editor does not open for.
 
 pub mod ajax;
 mod boxes;
 mod fields;
+mod help;
 mod rich;
 mod submit;
 
@@ -86,6 +87,12 @@ struct Editor<'a> {
     preview: String,
     /// The post as hooks get it.
     hook_post: Value,
+    /// Whether it is the page the site shows its posts on.
+    posts_page: bool,
+    /// Whether it has the editor, which that page loses with its content.
+    writes: bool,
+    /// Whether the editor may take the window's height, asked for before that.
+    tall: bool,
     /// Whether the post keeps revisions.
     history: bool,
     /// Its revisions, autosaves too, the newest first.
@@ -148,9 +155,8 @@ pub fn spent_autosave(site: &dyn ClassicSite, post: &Post, browser: &Browser) ->
 }
 
 /// The classic editor's page of `post`; `None` for a user the menu turns
-/// away, or for a post whose featured file is no image. A view with no one
-/// else's lock takes it and deletes [`spent_autosave`], which the caller
-/// writes.
+/// away. A view with no one else's lock takes it and deletes
+/// [`spent_autosave`], which the caller writes.
 pub fn classic_editor(
     site: &dyn ClassicSite,
     post: &Post,
@@ -175,11 +181,21 @@ pub fn classic_editor(
     }
     let permalink = site.permalink(post);
     let preview = text(&preview_link(site, post, &permalink, &[]));
+    let posts_page = option_id(site, "page_for_posts") == post.id;
     let editor = Editor {
+        writes: kind.supports("editor") && !(posts_page && is_empty_string(&post.content)),
+        tall: kind.supports("editor")
+            && !request.browser.is_mobile()
+            && hooks::apply_filters_truthy(
+                "wp_editor_expand",
+                true,
+                &[&crate::page::text(&kind.name)],
+            ),
         labels: kind.labels(),
         new: post.status == "auto-draft",
         publishes: site.can(&kind.cap("publish_posts")),
         hook_post: hook_post(post),
+        posts_page,
         site,
         request,
         post,
@@ -192,6 +208,12 @@ pub fn classic_editor(
         revisions,
     };
     editor.page(opened, autosave)
+}
+
+/// `(int) get_option( $name )` as a post's ID.
+fn option_id(site: &dyn ClassicSite, name: &str) -> u64 {
+    let id = Value::String(site.option(name).unwrap_or_default()).to_int();
+    u64::try_from(id).unwrap_or_default()
 }
 
 impl Editor<'_> {
@@ -346,6 +368,32 @@ impl Editor<'_> {
         format!("{autosave}{message}{lost}")
     }
 
+    /// `WP_Privacy_Policy_Content::notice()`, over the screen of the privacy
+    /// policy page.
+    fn privacy_notice(&self) -> String {
+        let site = self.site;
+        if !site.can("manage_privacy_options")
+            || option_id(site, "wp_page_for_privacy_policy") != self.post.id
+        {
+            return String::new();
+        }
+        let guide = BarSite::admin_url(site, "options-privacy.php?tab=policyguide");
+        let message = format!(
+            "Need help putting together your new Privacy Policy page? Check out the guide for recommendations on what content to include, along with policies suggested by your plugins and theme. <a href=\"{}\" target=\"_blank\">View Privacy Policy Guide. <span class=\"screen-reader-text\">(opens in a new tab)</span></a>",
+            text(&esc_url(guide.as_bytes()))
+        );
+        wp_admin_notice(&message, "", "notice-warning inline wp-pp-notice", true, "")
+    }
+
+    /// `_wp_posts_page_notice()`, for the page of posts without content.
+    fn posts_page_notice(&self) -> String {
+        if !self.posts_page || !is_empty_string(&self.post.content) {
+            return String::new();
+        }
+        let message = "You are currently editing the page that shows your latest posts.";
+        wp_admin_notice(message, "", "notice-warning inline", true, "")
+    }
+
     /// `Last edited ...`, none of an auto-draft.
     fn last_edit(&self) -> String {
         let (site, post) = (self.site, self.post);
@@ -389,7 +437,7 @@ impl Editor<'_> {
         let columns = site.user_option(&format!("screen_layout_{}", kind.name));
         let one = columns.is_some_and(|c| Value::String(c).to_int() == 1);
         let columns = if one { 1 } else { 2 };
-        let boxes = boxes::boxes(self, trash_notice)?;
+        let boxes = boxes::boxes(self, trash_notice);
         let after_normal = boxes::after_normal(self, asked);
         let slug_box = kind.viewable() && kind.public() && self.slug_shown();
         let kept = |name: &str| match name {
@@ -466,7 +514,10 @@ impl Editor<'_> {
                     },
                 ),
                 ("permalink_nonce", site.nonce("samplepermalink")),
-                ("after_title", self.printed("edit_form_after_title")),
+                (
+                    "after_title",
+                    self.posts_page_notice() + &self.printed("edit_form_after_title"),
+                ),
                 (
                     "expand",
                     if content.as_ref().is_some_and(|content| content.expands) {
@@ -523,7 +574,7 @@ impl Editor<'_> {
         let mut footer = if opened.new {
             String::new()
         } else {
-            let label = (post, self.labels.name.as_str());
+            let label = (post, self.labels.all_items.as_str());
             locked_notice(
                 site,
                 label,
@@ -542,7 +593,7 @@ impl Editor<'_> {
         let tables = usize::from(comments) + usize::from(boxes.listed("commentsdiv"));
         footer.push_str(&list_args(&kind.name, tables));
         self.printed_page(
-            &form,
+            &(self.privacy_notice() + &form),
             (heading, opened.new),
             (&screen_options, &footer),
             (&assets, editors.html),
@@ -574,7 +625,7 @@ impl Editor<'_> {
             }
         }
         scripts.push("post");
-        if content.is_some_and(|content| content.dfw) {
+        if self.tall {
             scripts.push("editor-expand");
         }
         if browser.is_mobile() {
@@ -665,6 +716,8 @@ impl Editor<'_> {
         let label = esc_html(self.labels.view_item.as_bytes());
         let viewed = !self.new && kind.in_admin_bar() && site.can_post("read_post", post);
         let (parent, add) = (kind.file("edit.php"), kind.file("post-new.php"));
+        let publish = help::publish_settings(self);
+        let (help, sidebar) = help::help(&kind.name, &publish);
         let page = Page {
             screen: Screen {
                 pagenow: if new { "post-new.php" } else { "post.php" },
@@ -676,8 +729,8 @@ impl Editor<'_> {
             },
             id: &kind.name,
             title: &title,
-            help: &[],
-            sidebar: "",
+            help: &help,
+            sidebar,
             screen_options,
             styles: &assets.styles,
             scripts: &assets.scripts,

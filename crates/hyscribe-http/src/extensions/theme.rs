@@ -1120,6 +1120,13 @@ impl Theme {
         lock(&self.0).ajax = true;
     }
 
+    /// Whether the request is `admin-ajax.php`'s and past the hooks that
+    /// fire before its user is known.
+    pub(crate) fn in_ajax(&self) -> bool {
+        let state = lock(&self.0);
+        state.ajax && state.page.is_some()
+    }
+
     /// Whether the request is the admin's, where `is_admin()` is true.
     pub(crate) fn admin(&self) -> bool {
         lock(&self.0).admin
@@ -2858,8 +2865,8 @@ impl Theme {
     }
 
     /// Starts the request's own page, before a page renders, as `viewer`:
-    /// the extensions' calls on `template_redirect` or in a REST request
-    /// answer over `request` until [`Theme::end_request`], as PHP's main
+    /// the extensions' calls on `template_redirect`, in a REST request or
+    /// in Ajax answer over `request` until [`Theme::end_request`], as PHP's main
     /// query and globals answer there. Nothing enqueues on it, and a read
     /// that fails fails its call.
     pub(crate) fn begin_request(

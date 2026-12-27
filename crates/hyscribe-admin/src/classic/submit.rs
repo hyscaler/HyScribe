@@ -3,14 +3,15 @@
 //! The Publish box, `post_submit_meta_box()`.
 
 use hyscribe_kses::{esc_attr, esc_textarea, esc_url};
-use hyscribe_phpser::is_empty_string;
+use hyscribe_phpser::{add_query_arg, is_empty_string, rawurlencode};
 use hyscribe_render::date::{self, Zone, stored_unix};
 use hyscribe_render::number_format;
 
 use super::Editor;
 use crate::admin_bar::BarSite;
 use crate::list_table::fill;
-use crate::posts::{shown, touch_time};
+use crate::page::wp_admin_notice;
+use crate::posts::{is_sticky, shown, touch_time};
 use crate::text;
 
 const SUBMIT: &str = include_str!("submit.html");
@@ -29,7 +30,11 @@ pub(super) fn submit_box(editor: &Editor, revisions: Option<(usize, u64)>) -> St
     let (zone, now) = site.clock();
     let scheduled = stored_unix(&post.date_gmt, Zone::Utc) > now;
     let unpublished = !["publish", "future", "private"].contains(&status);
+    let of_posts = editor.kind.name == "post";
+    let sticky = of_posts && is_sticky(site, post);
     let kept = |name: &str| match name {
+        "sticky_post" => of_posts,
+        "sticks" => of_posts && site.can("edit_others_posts"),
         "draft_button" => !["publish", "future", "pending"].contains(&status),
         "pending_button" => status == "pending" && editor.publishes,
         "viewable" => editor.kind.viewable(),
@@ -47,10 +52,12 @@ pub(super) fn submit_box(editor: &Editor, revisions: Option<(usize, u64)>) -> St
     let password = if private { &[][..] } else { &post.password };
     let (visibility, visibility_text) = if private {
         ("private", "Private")
-    } else if is_empty_string(password) {
-        ("public", "Public")
-    } else {
+    } else if !is_empty_string(password) {
         ("password", "Password protected")
+    } else if sticky {
+        ("public", "Public, Sticky")
+    } else {
+        ("public", "Public")
     };
     let date = |format: &str| date::format(format, &post.date, Zone::Utc);
     let stamp = match status {
@@ -144,12 +151,35 @@ pub(super) fn submit_box(editor: &Editor, revisions: Option<(usize, u64)>) -> St
             ("revision_link", text(&esc_url(latest.as_bytes()))),
             ("stamp", stamp),
             ("touch_time", fields + DATE_BUTTONS),
+            (
+                "sticky",
+                if sticky { " checked='checked'" } else { "" }.into(),
+            ),
+            ("changeset", changeset_notice(editor)),
             ("misc_actions", hook("post_submitbox_misc_actions")),
             ("start", hook("post_submitbox_start")),
             ("delete_link", delete_link),
             ("delete_text", delete_text.into()),
         ],
     )
+}
+
+/// The notice of a draft the Customizer publishes with its changes.
+fn changeset_notice(editor: &Editor) -> String {
+    let uuid = editor.site.meta(editor.post, "_customize_changeset_uuid");
+    let uuid = uuid.filter(|uuid| editor.post.status == "draft" && !is_empty_string(uuid));
+    let Some(uuid) = uuid else {
+        return String::new();
+    };
+    let customizer = BarSite::admin_url(editor.site, "customize.php");
+    let uuid = rawurlencode(&uuid);
+    let args: [(&[u8], Option<&[u8]>); 1] = [(b"changeset_uuid", Some(&uuid))];
+    let link = esc_url(&add_query_arg(&args, customizer.as_bytes()));
+    let message = format!(
+        "This draft comes from your <a href=\"{}\">unpublished customization changes</a>. You can edit, but there is no need to publish now. It will be published automatically with those changes.",
+        text(&link)
+    );
+    wp_admin_notice(&message, "", "notice-info notice-alt inline", true, "")
 }
 
 /// How the box names `status`: nothing for one it does not know.

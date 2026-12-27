@@ -27,8 +27,8 @@ use hyscribe_write::Error;
 use hyscribe_write::cron::{admin_events_scheduled, schedule_admin_events};
 use hyscribe_write::options::settings_errors_shown;
 use hyscribe_write::posts::{
-    Context, Edited, PostType, block_editor_view, default_registered_post, site_editor_view,
-    wp_delete_post,
+    Context, Edited, PostType, block_editor_view, default_registered_post,
+    get_default_post_to_edit, site_editor_view, wp_delete_post,
 };
 use tokio::runtime::Handle;
 
@@ -61,6 +61,8 @@ pub(super) struct View {
     site_editor: bool,
     /// The type of the new post the classic editor opens on.
     new_classic: Option<String>,
+    /// Whether the theme has post formats, one of which a new post may take.
+    formats: bool,
     /// The attachment or the classic editor's post whose edit screen takes
     /// the user's edit lock.
     lock: Option<u64>,
@@ -181,6 +183,7 @@ pub(super) fn plan(
         editor: editor.filter(|target| answered_before(admin, target, &preloads)),
         site_editor: path == "/hs-admin/site-editor" && site_editor_before(admin, query, &preloads),
         new_classic,
+        formats: has_formats(admin),
         lock: lock.or_else(|| {
             let edits = path == "/hs-admin/post";
             edits.then(|| free_attachment(admin, query)).flatten()
@@ -262,6 +265,11 @@ fn answered_before(admin: &Admin, target: &Target, preloads: &Preloads) -> bool 
     unwritten_answered(paths, preloads)
 }
 
+/// `current_theme_supports( 'post-formats' )`.
+fn has_formats(admin: &Admin) -> bool {
+    !admin.post_formats().is_empty()
+}
+
 /// Whether the Quick Draft form needs a new auto-draft: the user may
 /// write posts and has none to reuse.
 fn needs_draft(admin: &Admin) -> bool {
@@ -281,6 +289,7 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         editor: None,
         site_editor: false,
         new_classic: None,
+        formats: has_formats(admin),
         lock: None,
         spent: None,
         changeset: None,
@@ -327,7 +336,7 @@ pub(super) async fn written<'w>(
         welcome(&mut write, ctx.user, shown).await?;
     }
     let draft = if view.draft && page {
-        Some(quick_press_draft(&mut write, ctx).await?)
+        Some(quick_press_draft(&mut write, ctx, view.formats).await?)
     } else {
         None
     };
@@ -373,17 +382,18 @@ fn new_type(site: &Site, kind: &str) -> Result<Option<PostType>, Error> {
 
 /// The block editor's first view of `target`, written from `write` and
 /// committed: the post's ID and the global styles post's. `own` is a new
-/// post's type where an extension registered it.
+/// post's type where an extension registered it, and `formats` whether the
+/// theme has post formats.
 async fn editor_written(
     write: Result<Write<'_>, DbError>,
     ctx: &Context,
     target: &Target,
     theme: Option<(&str, &str)>,
-    own: Option<&PostType>,
+    (own, formats): (Option<&PostType>, bool),
 ) -> Result<(u64, u64), Error> {
     let mut write = write?;
     let edited = match target {
-        Target::New(post_type) => own.map_or(Edited::New(post_type), Edited::NewOf),
+        Target::New(post_type) => own.map_or(Edited::New(post_type, formats), Edited::NewOf),
         Target::Edit(post) => Edited::Existing(post.id),
     };
     let ids = block_editor_view(&mut write, ctx, edited, theme).await?;
@@ -391,18 +401,21 @@ async fn editor_written(
 }
 
 /// The auto-draft the classic editor opens for a new post of the type `own`,
-/// written from `write` and committed: its ID.
+/// or of core's `kind`, which the theme `formats` or not, written from
+/// `write` and committed: its ID.
 async fn auto_draft_written(
     write: Result<Write<'_>, DbError>,
     ctx: &Context,
     own: Result<Option<PostType>, Error>,
-) -> Result<Option<u64>, Error> {
-    let Some(own) = own? else {
-        return Ok(None);
-    };
+    kind: (&str, bool),
+) -> Result<u64, Error> {
+    let own = own?;
     let mut write = write?;
-    let id = default_registered_post(&mut write, ctx, &own).await?;
-    write.commit().await.map(|()| Some(id)).map_err(Error::from)
+    let id = match own {
+        Some(own) => default_registered_post(&mut write, ctx, &own).await?,
+        None => get_default_post_to_edit(&mut write, ctx, kind).await?,
+    };
+    write.commit().await.map(|()| id).map_err(Error::from)
 }
 
 /// The site editor's view, written from `write` and committed: the theme's
@@ -470,7 +483,14 @@ pub(super) fn viewed(
         };
         let own = own.as_ref();
         let viewed = handle.block_on(async {
-            editor_written(writer.begin().await, &ctx, target, theme, own).await
+            editor_written(
+                writer.begin().await,
+                &ctx,
+                target,
+                theme,
+                (own, view.formats),
+            )
+            .await
         });
         match viewed {
             Ok((id, styles)) => {
@@ -481,10 +501,11 @@ pub(super) fn viewed(
     }
     if let Some(kind) = &view.new_classic {
         let own = new_type(admin.site, kind);
-        let viewed =
-            handle.block_on(async { auto_draft_written(writer.begin().await, &ctx, own).await });
+        let kind = (kind.as_str(), view.formats);
+        let viewed = handle
+            .block_on(async { auto_draft_written(writer.begin().await, &ctx, own, kind).await });
         match viewed {
-            Ok(id) => admin.classic = id.and_then(|id| admin.full_post(id)),
+            Ok(id) => admin.classic = admin.full_post(id),
             Err(err) => return failed(admin, err),
         }
     }

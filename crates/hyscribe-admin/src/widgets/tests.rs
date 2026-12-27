@@ -624,3 +624,21 @@ fn a_widget_of_an_unknown_class_has_no_form() {
         assert!(customize::customized(&role, &posted, ("/hs-admin/customize", false)).is_none());
     });
 }
+
+/// The Customizer's list of widgets names each by its class and number, and
+/// tells a class without an instance apart.
+#[test]
+fn registered_widgets_are_listed_by_class_and_number() {
+    let text = |stored: &'static [u8]| {
+        registered_ids(&move |name| (name == "widget_text").then(|| stored.to_vec()))
+    };
+    let listed = text(b"a:2:{i:7;a:0:{}s:12:\"_multiwidget\";i:1;}").unwrap();
+    let of = |class: &str| {
+        let found = listed.iter().filter(|((base, _), _)| base == class);
+        found
+            .map(|((_, number), first)| (number.as_str(), *first))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of("text"), [("7", false)]);
+    assert_eq!(of("search"), [("1", true)]);
+}

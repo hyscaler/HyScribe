@@ -181,13 +181,15 @@ pub fn do_shortcode(content: &str) -> Result<String, SdkError> {
     text(context::get("do_shortcode", &[Value::from(content)]))
 }
 
-/// `get_the_excerpt( $post )` of a post the extension may read, on a page view.
+/// `get_the_excerpt( $post )` of a post the extension may read, on a page
+/// view, in a REST request and in Ajax.
 pub fn get_the_excerpt(post: u64) -> Result<String, SdkError> {
     let id = i64::try_from(post).map_err(|_| SdkError::Invalid(format!("no post {post}")))?;
     text(context::get("get_the_excerpt", &[Value::Int(id)]))
 }
 
-/// `wp_hash( $data )`, its `auth` scheme, on a page view.
+/// `wp_hash( $data )`, its `auth` scheme, on a page view, in a REST request
+/// and in Ajax.
 pub fn wp_hash(data: &str) -> Result<String, SdkError> {
     text(context::get("wp_hash", &[Value::from(data)]))
 }
@@ -219,7 +221,8 @@ pub fn hmac_sha256_salt(data: &str) -> Result<Vec<u8>, SdkError> {
 }
 
 /// `get_avatar_url( $id_or_email, array( 'size' => $size ) )` of a user id
-/// (`Value::Int`) or an email (`Value::Text`), on a page view.
+/// (`Value::Int`) or an email (`Value::Text`), on a page view, in a REST
+/// request and in Ajax.
 pub fn get_avatar_url(id_or_email: &Value, size: Option<u32>) -> Result<String, SdkError> {
     let mut args = Vec::from([id_or_email.clone()]);
     if let Some(size) = size {

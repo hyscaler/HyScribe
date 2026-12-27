@@ -648,7 +648,7 @@ fn every_item_is_described() {
         said("admin.meta_boxes:post"),
         (
             "Meta boxes it adds to the editors of",
-            "boxes in the editor of post, and the fields they post back to its save".into()
+            "boxes in the editor of post, and the whole form its save sends: in the classic editor the title, text and custom fields too".into()
         )
     );
     let edits = "edits copies of the media library's images, saved as new files and attachments";

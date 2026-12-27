@@ -346,7 +346,13 @@ fn each_tag_of_a_listed_comment_takes_its_own_arguments() {
         for args in [&[][..], std::slice::from_ref(&own)] {
             assert_eq!(said(name, args).as_deref(), Ok(expected), "{name}");
         }
-        for args in [&[other.clone()][..], &[own.clone(), Value::Null]] {
+        // The link takes its page too, none for null.
+        let mut more = vec![own.clone(), Value::Null];
+        if name == "get_comment_link" {
+            assert_eq!(said(name, &more).as_deref(), Ok(expected));
+            more.push(Value::Null);
+        }
+        for args in [&[other.clone()][..], &more] {
             assert_eq!(said(name, args), Err(Unserved), "{name} {args:?}");
         }
     }

@@ -4746,8 +4746,10 @@ fn a_post_is_written_by_the_registration_of_its_type() {
     let mut loaded = crate::tests::load(&["other"], crate::Limits::default()).unwrap();
     let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
     let other = Arc::get_mut(&mut extensions.list[0]).unwrap();
-    let product = ("product".into(), Value::Array(Vec::new()));
-    other.registered.post_types.push(product);
+    let (name, args) = ("product".to_string(), Value::Array(Vec::new()));
+    let product = crate::extension::Registered::PostType(name.clone(), args.clone());
+    other.registered.order.push(product);
+    other.registered.post_types.push((name, args));
     let test_site = crate::tests::TestSite::new();
     test_site.set_option("ext_serving", "rest");
     test_site.set_user(2);

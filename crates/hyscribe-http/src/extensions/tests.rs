@@ -629,8 +629,8 @@ async fn a_request_writes_its_posts_as_its_user() {
     let site = crate::tests::classic::site_on(&saves(), "").await;
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     let writer = Arc::new(writer.unwrap());
-    let made = |admin: bool| {
-        let theme = Arc::new(Theme::new(admin));
+    let made = |path: &str| {
+        let theme = Arc::new(Theme::at(path));
         theme.read_from(&site);
         let viewer = Arc::new(Viewer::default());
         let held = Arc::new(Held::default());
@@ -656,8 +656,8 @@ async fn a_request_writes_its_posts_as_its_user() {
         );
         (Arc::new(live), viewer, held)
     };
-    let (page, viewer, held) = made(false);
-    let (screen, ..) = made(true);
+    let (page, viewer, held) = made("/");
+    let (screen, person, _) = made("/hs-admin/edit");
     let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
     let own = OwnType {
         name: "ext_item".into(),
@@ -668,7 +668,23 @@ async fn a_request_writes_its_posts_as_its_user() {
     let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_name":"given"}"#);
     let new = NewPost::Own(own.clone(), Vec::new());
     assert_eq!(asked(&page, |live| live.serving()).await, Some("page"));
+    // A visitor is sent from a screen to log in, and is served none.
+    assert_eq!(asked(&screen, |live| live.serving()).await, Some("page"));
+    person.log_in(1, true);
     assert_eq!(asked(&screen, |live| live.serving()).await, Some("admin"));
+    // Ajax and form posts are no screen, whoever sends them.
+    for path in [
+        "/hs-admin/admin-ajax",
+        "/hs-admin/admin-post",
+        "/wp-admin/admin-ajax.php",
+    ] {
+        let (sent, person, _) = made(path);
+        for user in [0, 1] {
+            person.log_in(user, true);
+            let kind = asked(&sent, |live| live.serving()).await;
+            assert_eq!(kind, Some("page"), "{path} {user}");
+        }
+    }
     let kept = || held.1.load(std::sync::atomic::Ordering::Relaxed);
     assert!(!kept());
     // A visitor writes as user 0.
@@ -1588,7 +1604,7 @@ fn active_plugins_files() {
 #[tokio::test]
 async fn no_extensions_without_a_plugins_folder() {
     let site = crate::tests::oracle_site().await;
-    assert!(request(&site, false).is_none());
+    assert!(request(&site, "/").is_none());
 }
 
 /// A fault is logged with its extension, hook, callback and fault, once

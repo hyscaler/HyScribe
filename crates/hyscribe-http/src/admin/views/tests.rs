@@ -1349,7 +1349,7 @@ async fn the_editor_of_a_type_the_writes_do_not_take_is_refused() {
     let plugins = crate::admin::saves::plugins::tests::approved();
     let site = std::sync::Arc::into_inner(site).unwrap();
     let site = site.with_extensions(plugins.path(), plugins.path());
-    let running = crate::extensions::request(&site, true);
+    let running = crate::extensions::request(&site, "/hs-admin/");
     assert!(running.is_some());
     let site = Site { running, ..site };
     let handle = tokio::runtime::Handle::current();

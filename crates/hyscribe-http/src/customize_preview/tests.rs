@@ -180,7 +180,7 @@ async fn themed(sql: &str, dir: &std::path::Path) -> (Arc<Site>, Arc<Viewer>) {
     let db = content_db(&format!("{active}{sql}")).await;
     let (site, _) = with_test_theme(&db, dir).await;
     let mut site = Arc::try_unwrap(site).ok().unwrap();
-    site.running = Some(crate::extensions::request(&site, false).unwrap());
+    site.running = Some(crate::extensions::request(&site, "/").unwrap());
     let site = Arc::new(site);
     let viewer = Arc::new(viewer(&site, 1));
     (site, viewer)

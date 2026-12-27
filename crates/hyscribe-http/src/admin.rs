@@ -3222,7 +3222,6 @@ fn extension_ajax(site: &Site, asked: &Asked, logged_in: bool) -> Option<Respons
     if hyscribe_admin::actions::core_ajax(&action) || !running.request.attached(&hook) {
         return None;
     }
-    running.theme.doing_ajax();
     let printed = tokio::task::block_in_place(|| {
         hyscribe_model::hooks::do_action_printing(&hook, &[], Vec::new())
     });

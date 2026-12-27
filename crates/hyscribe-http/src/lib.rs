@@ -1329,12 +1329,9 @@ async fn current(
             };
             extensions::upgrade(&now);
             // The extensions answer the hooks of the request's work (ADR 0022).
-            let running = extensions::request(
-                &now,
-                extensions::admin_request(
-                    under_folder(home_path(&now.option("siteurl")), uri.path()).unwrap_or("/"),
-                ),
-            );
+            let siteurl = now.option("siteurl");
+            let path = under_folder(home_path(&siteurl), uri.path()).unwrap_or("/");
+            let running = extensions::request(&now, path);
             if let Some(running) = &running {
                 let peer = peer.as_ref().map(|axum::Extension(Peer(ip))| *ip);
                 running

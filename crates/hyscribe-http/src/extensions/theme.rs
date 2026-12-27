@@ -496,6 +496,8 @@ struct State {
     classic: bool,
     /// Whether the request asks for the user's locale, `_locale=user`.
     user_locale: bool,
+    /// Whether the request is for an hs-admin screen, not a form or Ajax.
+    screen: bool,
     /// Whether the request is `admin-ajax.php`'s, `wp_doing_ajax()`.
     ajax: bool,
     /// The extensions' asset calls on an hs-admin screen, in order.
@@ -625,6 +627,20 @@ impl Theme {
     pub(crate) fn new(admin: bool) -> Theme {
         Theme(Mutex::new(State {
             admin,
+            ..State::default()
+        }))
+    }
+
+    /// The state of a request for `path`.
+    pub(crate) fn at(path: &str) -> Theme {
+        let admin = super::admin_request(path);
+        let file = path.rsplit('/').next().unwrap_or_default();
+        let file = file.strip_suffix(".php").unwrap_or(file);
+        let ajax = admin && file == "admin-ajax";
+        Theme(Mutex::new(State {
+            admin,
+            ajax,
+            screen: admin && !ajax && file != "admin-post",
             ..State::default()
         }))
     }
@@ -957,14 +973,15 @@ impl Theme {
         })
     }
 
-    /// The request is `admin-ajax.php`'s: `wp_doing_ajax()` is true.
-    pub(crate) fn doing_ajax(&self) {
-        lock(&self.0).ajax = true;
-    }
-
     /// Whether the request is the admin's, where `is_admin()` is true.
     pub(crate) fn admin(&self) -> bool {
         lock(&self.0).admin
+    }
+
+    /// Whether the request is for an hs-admin screen: one of the admin's
+    /// that is neither `admin-ajax.php`'s nor `admin-post.php`'s.
+    pub(crate) fn screen(&self) -> bool {
+        lock(&self.0).screen
     }
 
     /// The page's tags check `viewer`'s capabilities.

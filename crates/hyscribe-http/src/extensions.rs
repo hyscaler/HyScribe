@@ -2685,14 +2685,16 @@ impl hyscribe_ext::Site for Live {
         self.6.is_none()
     }
 
-    /// The kind of request a post write is served in, none in an action.
+    /// The kind of request a post write is served in, none in an action. A
+    /// visitor sees no screen: a request for one is a page view until its
+    /// user is known.
     fn serving(&self) -> Option<&'static str> {
         if self.6.is_some() {
             return None;
         }
         Some(if self.4.rest_reader().is_some() {
             "rest"
-        } else if self.2.admin() {
+        } else if self.2.screen() && self.current() != 0 {
             "admin"
         } else {
             "page"
@@ -3646,13 +3648,12 @@ impl std::fmt::Debug for Running {
     }
 }
 
-/// The extensions of a page view on `site`, if any are active; `admin` for
-/// a request to the admin.
-pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
+/// The extensions of a request for `path` on `site`, if any are active.
+pub(crate) fn request(site: &Site, path: &str) -> Option<Running> {
     let runtime = site.extensions.as_ref();
     runtime.and_then(|runtime| {
         let outbound = Outbound(site.fetch.clone(), site.home.clone(), Handle::current());
-        let theme = Arc::new(Theme::new(admin));
+        let theme = Arc::new(Theme::at(path));
         theme.for_site(site);
         theme.in_folders(runtime.plugins(), runtime.themes());
         let fields = Arc::new(Fields::default());

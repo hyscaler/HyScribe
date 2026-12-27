@@ -68,7 +68,7 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let (site, _) = with_test_theme(&db, dir.path()).await;
         let site = Arc::try_unwrap(site).ok().unwrap();
-        let running = crate::extensions::request(&site, true);
+        let running = crate::extensions::request(&site, "/hs-admin/");
         let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
         let mut site = crate::Site { running, ..site };
         site.constants.disallow_unfiltered_html = !unfiltered;

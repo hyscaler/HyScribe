@@ -52,7 +52,12 @@ const WHO: Who = Who {
 #[derive(Clone)]
 enum How {
     Media(u64),
-    Rest(bool, Upload),
+    Rest(bool, Box<Upload>),
+}
+
+/// The controller's insert of `upload`, from a form or a body.
+fn rest(form: bool, upload: Upload) -> How {
+    How::Rest(form, Box::new(upload))
 }
 
 /// The upload of `source` as `name`, written to `conn` as the routes write
@@ -216,27 +221,27 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-raw",
             ("photo.jpg", "photo.jpg"),
-            How::Rest(false, Upload::default()),
+            rest(false, Upload::default()),
         ),
         (
             "upload-rest-scaled",
             ("big.jpg", "big.jpg"),
-            How::Rest(false, Upload::default()),
+            rest(false, Upload::default()),
         ),
         (
             "upload-rest-rotated",
             ("orient-6.jpg", "orient-6.jpg"),
-            How::Rest(false, Upload::default()),
+            rest(false, Upload::default()),
         ),
         (
             "upload-rest-scaled-rotated",
             ("big-orient-3.jpg", "big-orient-3.jpg"),
-            How::Rest(false, Upload::default()),
+            rest(false, Upload::default()),
         ),
         (
             "upload-rest-form-scaled",
             ("big-rgba.png", "big-rgba.png"),
-            How::Rest(
+            rest(
                 true,
                 Upload {
                     title: Some(b"Big form".to_vec()),
@@ -247,17 +252,17 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-raw-given",
             ("small.jpg", "small.jpg"),
-            How::Rest(false, given),
+            rest(false, given),
         ),
         (
             "upload-rest-form",
             ("rgba.png", "rgba.png"),
-            How::Rest(true, form),
+            rest(true, form),
         ),
         (
             "upload-rest-form-name",
             ("small.jpg", "small.jpg"),
-            How::Rest(true, Upload::default()),
+            rest(true, Upload::default()),
         ),
         (
             "upload-async-text",
@@ -322,7 +327,7 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-raw-doc",
             ("sample.doc", "sample.doc"),
-            How::Rest(
+            rest(
                 false,
                 Upload {
                     title: Some(b"A Word file".to_vec()),
@@ -334,7 +339,7 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-form-xls",
             ("sample.xls", "sample.xls"),
-            How::Rest(true, Upload::default()),
+            rest(true, Upload::default()),
         ),
         (
             "upload-async-pdf",
@@ -344,7 +349,7 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-raw-pdf",
             ("sample.pdf", "sample.pdf"),
-            How::Rest(
+            rest(
                 false,
                 Upload {
                     post: 1,
@@ -355,12 +360,12 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-raw-text",
             ("plain.txt", "plain.txt"),
-            How::Rest(false, text),
+            rest(false, text),
         ),
         (
             "upload-rest-form-docx",
             ("sample.docx", "sample.docx"),
-            How::Rest(
+            rest(
                 true,
                 Upload {
                     title: Some(b"A form document".to_vec()),
@@ -371,14 +376,14 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-raw-xlsx",
             ("sample.xlsx", "sample.xlsx"),
-            How::Rest(false, Upload::default()),
+            rest(false, Upload::default()),
         ),
         ("upload-async-wav", ("tone.wav", "tone.wav"), How::Media(0)),
         ("upload-async-aac", ("tone.aac", "tone.aac"), How::Media(1)),
         (
             "upload-rest-raw-wav",
             ("tone.wav", "tone.wav"),
-            How::Rest(
+            rest(
                 false,
                 Upload {
                     title: Some(b"A tone".to_vec()),
@@ -390,7 +395,7 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-form-aac",
             ("tone.aac", "tone.aac"),
-            How::Rest(true, Upload::default()),
+            rest(true, Upload::default()),
         ),
         (
             "upload-async-mp3",
@@ -405,7 +410,7 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-raw-mp3",
             ("cbr.mp3", "cbr.mp3"),
-            How::Rest(
+            rest(
                 false,
                 Upload {
                     title: Some(b"A song".to_vec()),
@@ -416,7 +421,7 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-form-mp3-cover",
             ("covered.mp3", "covered.mp3"),
-            How::Rest(true, Upload::default()),
+            rest(true, Upload::default()),
         ),
         (
             "upload-async-mp4",
@@ -431,7 +436,7 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-raw-mov",
             ("clip-audio.mov", "clip-audio.mov"),
-            How::Rest(
+            rest(
                 false,
                 Upload {
                     title: Some(b"A movie".to_vec()),
@@ -443,7 +448,7 @@ async fn uploads_write_php_s_rows() {
         (
             "upload-rest-form-m4v",
             ("clip.m4v", "clip.m4v"),
-            How::Rest(true, Upload::default()),
+            rest(true, Upload::default()),
         ),
     ];
     for (golden, file, how) in cases {
@@ -580,7 +585,7 @@ async fn uploads_with_other_fields_write_php_s_rows() {
     for (golden, name, form, upload) in cases {
         let dir = tempfile::tempdir().unwrap();
         let uploads = Uploads::new(dir.path().into(), 64 << 20, ImageLimits::default());
-        let how = How::Rest(form, upload);
+        let how = rest(form, upload);
         let nothing = async |_: &mut Connection| Ok::<_, String>(());
         let action = async |conn: &mut Connection, ()| {
             uploaded((&site, &uploads), conn, (name, name), how.clone()).await

@@ -343,10 +343,10 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "init.reads" => "its own transients and tables, as it loads".into(),
         "rest.api_keys" => crate::grants::API_KEYS_WORDS.into(),
         "users.profiles" => {
-            "display names, nicenames, URLs, biographies, contact methods, registration dates and published posts"
+            "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .into()
         }
-        "users.logins" => "sign in names".into(),
+        "users.logins" => crate::grants::LOGINS.into(),
         "users.write" => format!("{name} of any user"),
         "users.login_write" => crate::grants::LOGIN_WRITE.into(),
         "templates.pages" => format!("the page the option {name} holds, once you approve it"),

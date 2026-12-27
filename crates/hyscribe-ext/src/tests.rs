@@ -5443,8 +5443,6 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         r#"Ok("get_the_author_meta(display_name,1)")"#,
         r#"Ok("get_the_author_meta(user_nicename,1)")"#,
         r#"Ok("get_the_author_meta(user_url,1)")"#,
-        r#"Ok("get_the_author_meta(user_registered,1)")"#,
-        r#"Ok("get_the_author_meta(registered,1)")"#,
         r#"Ok("the_author_meta(url,1)")"#,
     ];
     let lists = [
@@ -5456,6 +5454,8 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     ];
     let beyond = [
         r#"Ok("get_the_author_meta(user_login,1)")"#,
+        r#"Ok("get_the_author_meta(user_registered,1)")"#,
+        r#"Ok("get_the_author_meta(registered,1)")"#,
         r#"Ok("get_the_author_meta(user_pass,1)")"#,
     ];
     let unlisted = |key: &str| {
@@ -5512,7 +5512,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let expected = joined(vec![
         owned(&lists),
         owned(&profile),
-        vec![no_logins.clone(); 2],
+        vec![no_logins.clone(); 4],
         vec![unlisted("")],
         owned(&profile_meta),
         vec![

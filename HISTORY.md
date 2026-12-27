@@ -10,6 +10,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a plugin that asks for the site's address while it is activated, such as HyScribe SEO Suite, can be activated from the Plugins screen
 - Fixed: markup that repeats an attribute hundreds of times in one tag no longer makes a page grow to gigabytes
 
+## 2026-12-27: Registration dates with the sign in names
+
+- When a user registered is told to an extension only with the user logins permission (`[users] logins`), in every call that can tell it: `get_the_author_meta()`, `get_users()` and `WP_User_Query`, also as their order, the hooks of users and logins, and SQL over the `users` table. The profiles permission no longer names it (ADR 0025's amendment)
+- An extension with the profiles permission alone, which read the date in a user list, a hook or its own SQL before, needs `logins = true` in its manifest and the owner's approval for it
+
 ## 2026-12-27: Repeated attributes in markup
 
 - Fixed: markup that repeats an attribute hundreds of times in one tag, where the attribute is removed more than once, could make the page grow to gigabytes. The text copied there, as WordPress copies it, now stops at 1 MiB a document

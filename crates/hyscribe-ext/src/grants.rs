@@ -926,6 +926,9 @@ pub const OWN_FIELDS: [&str; 5] = [
 /// The one role of WordPress's own `[users] create` may name.
 const LEAST_ROLE: &str = "subscriber";
 
+/// What `[users] logins` gives, as the screens say it.
+pub(crate) const LOGINS: &str = "sign in names and registration dates";
+
 /// What `[users] login_write` gives, as the screens say it.
 pub(crate) const LOGIN_WRITE: &str =
     "changes the names users sign in with, which signs them out everywhere";
@@ -1526,11 +1529,11 @@ impl Grants {
             .then(|| "its own transients and tables, as it loads".to_string());
         let api_keys = self.api_keys.then(|| API_KEYS_WORDS.to_string());
         let profiles = self.profiles.then(|| {
-            "display names, nicenames, URLs, biographies, contact methods, registration dates and published posts"
+            "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .to_string()
         });
         let images = self.images.then(|| EDITS_IMAGES.to_string());
-        let logins = self.logins.then(|| "sign in names".to_string());
+        let logins = self.logins.then(|| LOGINS.to_string());
         let queries = user_queries_words(self.database.personal);
         let queries = self.user_queries.then_some(queries);
         let login_write = self.login_write.then(|| LOGIN_WRITE.to_string());
@@ -2748,7 +2751,8 @@ impl Grants {
         })
     }
 
-    /// The users' public profiles, and their sign in names with `login`.
+    /// The users' public profiles, and with `login` their sign in names and
+    /// when they registered.
     pub(crate) fn users(&self, login: bool) -> Result<(), String> {
         allow(self.profiles, || {
             "[users] profiles is not in the manifest".into()

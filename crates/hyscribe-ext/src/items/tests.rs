@@ -645,7 +645,10 @@ fn every_item_is_described() {
     );
     assert_eq!(
         said("users.logins"),
-        ("Reads of users", "sign in names".into())
+        (
+            "Reads of users",
+            "sign in names and registration dates".into()
+        )
     );
     assert_eq!(
         said("users.capabilities"),

@@ -1122,8 +1122,8 @@ fn lists_what_it_asks_for() {
     assert_eq!(
         named(&listed, "Reads of users"),
         [
-            "display names, nicenames, URLs, biographies, contact methods, registration dates and published posts",
-            "sign in names",
+            "display names, nicenames, URLs, biographies, contact methods and published posts",
+            "sign in names and registration dates",
             "what any user may do"
         ]
     );

@@ -82,7 +82,7 @@ fn a_user_is_told_field_by_field() {
     );
     assert_eq!(
         said(&grants(true, false, &["nickname"])),
-        r#"1 {"ID","data":{"ID","user_nicename","user_url","user_registered","user_status","display_name","description","filter"}} {"ID","nickname","meta_input":[]}"#
+        r#"1 {"ID","data":{"ID","user_nicename","user_url","user_status","display_name","description","filter"}} {"ID","nickname","meta_input":[]}"#
     );
     assert_eq!(
         said(&grants(true, true, &[])),
@@ -422,7 +422,8 @@ fn a_post_s_password_goes_under_personal_alone() {
 }
 
 /// An author's field is told as its read is granted: what a page shows to
-/// any extension, a sign in name under `logins`, meta by its name.
+/// any extension, a sign in name and a registration date under `logins`, meta
+/// by its name.
 #[test]
 fn an_author_s_field_is_told_as_it_is_read() {
     let args = [text("x"), Value::Int(1), Value::Int(1)];
@@ -440,6 +441,8 @@ fn an_author_s_field_is_told_as_it_is_read() {
         ("description", [true, true]),
         ("user_login", [false, true]),
         ("login", [false, true]),
+        ("user_registered", [false, true]),
+        ("registered", [false, true]),
         ("ext_a", [false, true]),
         ("ext_b", [false, false]),
         ("session_tokens", [false, false]),

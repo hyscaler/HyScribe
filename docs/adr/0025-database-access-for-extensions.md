@@ -430,3 +430,7 @@ MySQL (since 8.0.22) gives a parameter its type as it prepares the statement, fr
 - The typed text runs first. Beside a `latin1` or `ascii` column MySQL refuses some of these forms as a mix of collations (errors 1267, 1270 and 1271) before anything runs, and only then the plain text runs
 - Known to differ on MySQL still, in digits and not in value: `GREATEST` and `LEAST` of a `DATETIME` column and a literal, and a quoted number as an interval's or as `ROUND()`'s second argument
 - PHP's answers to the statements of `reference/db/literals.list` are recorded on both servers (`reference/db/statements-golden.sh`) and compared in `a_bound_literal_has_the_type_php_s_has` (`hyscribe-db`)
+
+## Amendment (2026-12-27, Accepted): registration dates with the sign in names
+
+`user_registered` of `users` is served with `[users] logins`, as `user_login` is, and no longer with `[users] profiles` alone. A statement that reads `users` and names it without that permission is refused as one naming any column not served, wherever it stands, so it can neither be ordered by nor compared.

@@ -113,10 +113,10 @@ pub(crate) fn read_own(context: &Context) {
         if crate::taxonomies::registered(&name) || field(fields, &["rest_namespace"]) != "wp/v2" {
             return None;
         }
-        let own = Own::of(&name, fields)?;
-        let taken = crate::routes::methods_of(&own.routes.0).is_some()
-            || crate::posts::own_route(&own.routes.0).is_some();
-        (!taken).then_some(own)
+        let taken = |route: &str| {
+            crate::routes::methods_of(route).is_some() || crate::posts::own_route(route).is_some()
+        };
+        Own::of(&name, fields).filter(|own| !taken(&own.routes.0))
     });
     let own = own.collect();
     CURRENT.with_borrow_mut(|current| *current = own);

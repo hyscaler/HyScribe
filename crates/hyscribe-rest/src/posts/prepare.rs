@@ -855,11 +855,11 @@ pub(super) fn links(context: &Context, kind: Kind, post: &Post, response: &mut R
             with_arg(&Kind::Attachment.items_route(), b"parent", post.id),
         ),
     }
-    for (taxonomy, base) in kind.taxonomies() {
+    let routes = kind.taxonomies().iter().map(|(taxonomy, base)| {
         let route = items_route(true, taxonomy, format!("/wp/v2/{base}"));
-        if route.is_empty() {
-            continue;
-        }
+        (taxonomy, route)
+    });
+    for (taxonomy, route) in routes.filter(|(_, route)| !route.is_empty()) {
         let mut attributes = vec![("taxonomy", text(*taxonomy))];
         attributes.extend(embeddable());
         let link = with_arg(&route, b"post", post.id);

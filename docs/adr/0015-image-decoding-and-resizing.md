@@ -115,3 +115,14 @@ The encoders and the resampler are not ImageMagick's, so file bytes differ. The 
 6. The goldens' bounds are accepted as proposed: PSNR 35 dB and SSIM 0.97 to start, `filesize` within half and double
 7. Resizing runs in a bounded worker pool sized to the CPUs, never on the request thread
 8. An interface shaped like `WP_Image_Editor` sits in front of the resampler, and WordPress's image hook points exist under their names
+
+## Amendment (2026-12-27, Accepted): an image is kept without the sizes that fail
+
+An image the media library took is kept whatever becomes of its sizes, as in WordPress, where `_wp_make_subsizes()` goes on past a size that is a `WP_Error`.
+
+- **A size that cannot be written**, in the folder as in a bucket, is left out of the metadata and named in the log; the others are kept. Before, one that failed in the folder took the others back and answered the upload with an error, its attachment left behind
+- **A `-scaled` or `-rotated` copy that cannot be written** leaves the metadata and the attached file the original's, with the sizes made
+- **Making the sizes stops** (a decoder that fails, a hook that does): the attachment keeps the metadata WordPress saves before its first size, with no sizes. PHP ends such a request with an error after the attachment is stored; here the upload is answered
+- The answer is the upload's own: 201 with the attachment and `X-WP-Upload-Attachment-ID` in REST, the attachment from `async-upload`, and Add New Media's redirect. Image edits and crops go by the same rule for a file that cannot be written
+- What is checked before the image is stored is as it was: a file that is no valid image, its type, size and pixel limits, and a folder that cannot be written. A database that fails still answers as one that fails
+- PHP's answers are recorded in `uploads-unwritten.tsv` (`HYSCRIBE_UPLOAD_CASES=unwritten reference/upload-routes/golden.sh`)

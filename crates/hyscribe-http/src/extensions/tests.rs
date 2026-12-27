@@ -5315,6 +5315,28 @@ async fn users_that_cannot_be_listed_are_an_error() {
     assert_eq!(users.as_array().map(<[_]>::len), Some(1));
 }
 
+/// A listed user's registration date is told with the sign in name, under
+/// `[users] logins`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_tells_registration_dates_with_the_sign_in_names() {
+    let db = reader().await;
+    for login in [true, false] {
+        let list = UserList {
+            query: hyscribe_model::UserQuery::default(),
+            counted: false,
+            login,
+            email: false,
+            time: std::time::Duration::from_secs(5),
+            meta: None,
+        };
+        let users = reads::listed(Read::Shadow(&db), list).await.unwrap();
+        let admin = &users.as_array().unwrap()[0].1;
+        let told = ["user_registered", "user_login", "user_url", "roles"]
+            .map(|name| admin.get_str(name).is_some());
+        assert_eq!(told, [login, login, true, true]);
+    }
+}
+
 /// What stops the deletion of an extension before its files go: a database
 /// that takes no writes, a component that does not load, and a role that
 /// cannot be removed. The role goes once it can.

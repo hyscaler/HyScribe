@@ -1156,36 +1156,24 @@ impl Uploads {
             .map_or("", |(subdir, _)| subdir);
         let attached = generated.attached_file.as_deref().unwrap_or(&handled.file);
         let attached = attached.rsplit('/').next().unwrap_or_default().to_string();
-        let mut left_out = Vec::new();
-        let mut written: Vec<String> = Vec::new();
-        for saved in &generated.files {
+        // A file that cannot be written is left out, as PHP goes on where the
+        // editor's save() fails.
+        let meta = &mut generated.meta;
+        generated.files.retain(|saved| {
             let name = saved.path.rsplit('/').next().unwrap_or_default();
             if self.store.put(subdir, name, &saved.bytes, true).is_ok() {
-                written.push(match subdir.is_empty() {
-                    true => name.to_string(),
-                    false => format!("{subdir}/{name}"),
-                });
-                continue;
+                return true;
             }
-            // The row names the original, which stays, as PHP keeps it when
-            // a size cannot be written. A bucket leaves the size out of the
-            // metadata; the folder stops, as it always has.
-            if matches!(self.place, Place::Folder(_)) || name == attached {
-                // The sizes put so far are not kept by a row, so they go.
-                for file in &written {
-                    self.store.remove(file);
+            eprintln!("uploads: {name} was not written and is left out");
+            match first.get() {
+                Some(first) if name == attached => {
+                    generated.attached_file = None;
+                    without_copy(meta, &first.original);
                 }
-                return Err(failed("a size was not written"));
+                _ => leave_out(meta, name),
             }
-            eprintln!("uploads: the size {name} was not put in the bucket and is left out");
-            left_out.push(name.to_string());
-        }
-        for name in &left_out {
-            generated
-                .files
-                .retain(|saved| !saved.path.ends_with(name.as_str()));
-            leave_out(&mut generated.meta, name);
-        }
+            false
+        });
         Ok(generated)
     }
 
@@ -1308,6 +1296,21 @@ pub(crate) fn sized(
 ) -> (Vec<SubSize>, Vec<u8>) {
     let sizes = hyscribe_image::subsizes::registered_image_subsizes(option, added);
     (sizes, hyscribe_render::link::host(&option("siteurl")))
+}
+
+/// `meta` of a copy that was not written as that of the original it was made
+/// of, `original`, with the sizes kept.
+fn without_copy(meta: &mut Value, original: &Value) {
+    let named = |name: &str| Key::String(name.into());
+    if let (Value::Array(entries), Value::Array(original)) = (meta, original) {
+        entries.retain(|(key, _)| *key != named("original_image"));
+        for (key, value) in entries {
+            let before = original.iter().find(|(name, _)| name == key);
+            if let Some((_, before)) = before.filter(|(name, _)| *name != named("sizes")) {
+                *value = before.clone();
+            }
+        }
+    }
 }
 
 /// `meta` without the size whose file is `name`.

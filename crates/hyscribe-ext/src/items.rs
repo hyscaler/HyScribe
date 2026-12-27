@@ -362,10 +362,10 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "init.reads" => "its own transients and tables, as it loads".into(),
         "rest.api_keys" => crate::grants::API_KEYS_WORDS.into(),
         "users.profiles" => {
-            "display names, nicenames, URLs, biographies, contact methods, registration dates and published posts"
+            "display names, nicenames, URLs, biographies, contact methods and published posts"
                 .into()
         }
-        "users.logins" => "sign in names".into(),
+        "users.logins" => crate::grants::LOGINS.into(),
         "users.write" => format!("{name} of any user"),
         "users.login_write" => crate::grants::LOGIN_WRITE.into(),
         "templates.pages" => format!("the page the option {name} holds, once you approve it"),
@@ -501,6 +501,87 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         }
         _ => false,
     }
+}
+
+/// The options that give control over a site, each with what writing it
+/// allows. `user_roles` stands for the option after any table prefix.
+const CONTROL: [(&str, &str); 13] = [
+    (
+        "default_role",
+        "chooses the role every new account gets, administrator included",
+    ),
+    (
+        "users_can_register",
+        "opens the site to anyone who creates an account, or closes it",
+    ),
+    (
+        "active_plugins",
+        "turns any installed plugin on or off, those that protect the site included",
+    ),
+    (
+        "siteurl",
+        "moves the address of the login and the admin, which can send people and their passwords to another site",
+    ),
+    (
+        "home",
+        "moves the site's address, which can send every visitor to another site",
+    ),
+    (
+        "admin_email",
+        "chooses who gets the site's administration mail",
+    ),
+    (
+        "new_admin_email",
+        "names a new address for the site's administration mail, used once it is confirmed",
+    ),
+    (
+        "template",
+        "changes the active theme, whose code makes every page",
+    ),
+    (
+        "stylesheet",
+        "changes the active theme, whose code makes every page",
+    ),
+    (
+        USER_ROLES,
+        "decides what every role may do, so any account can be made an administrator's equal",
+    ),
+    (
+        "permalink_structure",
+        "changes the address of every post, so links to the site can stop working",
+    ),
+    (
+        "upload_path",
+        "moves the folder uploads are kept in and served from",
+    ),
+    (
+        "upload_url_path",
+        "moves the address images and files are loaded from, which can be another site",
+    ),
+];
+
+/// The option of the user roles, after its table prefix.
+const USER_ROLES: &str = "user_roles";
+
+/// What is warned of beside `item`: a sentence for each option of
+/// [`CONTROL`] it lets the extension write, by its name or a `*` prefix.
+/// None of it is part of a decision.
+pub fn warnings(item: &str) -> Vec<String> {
+    let Some(named) = item.strip_prefix("capabilities.options:") else {
+        return Vec::new();
+    };
+    let lower = named.to_ascii_lowercase();
+    let covers = |option: &str| match lower.strip_suffix('*') {
+        Some(prefix) if option == USER_ROLES => {
+            prefix.contains(option) || "wp_user_roles".starts_with(prefix)
+        }
+        Some(prefix) => option.starts_with(prefix),
+        None => lower == option || option == USER_ROLES && lower.ends_with(option),
+    };
+    let warned = CONTROL.iter().filter(|(option, _)| covers(option));
+    warned
+        .map(|(option, allows)| format!("Writing {option} {allows}."))
+        .collect()
 }
 
 /// The host of an item `http.hosts:<host>` that names a host a site's owner

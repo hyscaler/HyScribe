@@ -153,62 +153,73 @@ fn the_suffix_is_the_time_and_a_number_from_100_to_999() {
     assert!((7100..=7999).contains(&made), "{made}");
 }
 
-/// A crop whose sizes cannot all be written is refused: neither the cropped
-/// file nor an attachment is left.
+/// A crop is kept without a size that cannot be written, as PHP keeps it;
+/// where making the sizes stops it is refused, and neither the cropped file
+/// nor an attachment is left.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_crop_whose_sizes_are_not_written_is_refused() {
+async fn a_crop_is_kept_without_a_size_and_refused_where_they_stop() {
     use sqlx::Acquire as _;
     let _turn = turn().await;
     let writer = &writer().await;
     let all = cases();
     let case = all.iter().find(|case| case.name == "crop-image-header");
     let case = case.unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let uploads = crate::Uploads::new(dir.path().into(), 8 << 20, ImageLimits::default());
-    let site = Unread(Constants::default(), false, None, Some(Arc::new(uploads)));
-    seed_files(case.seed, dir.path());
-    let before = listing(dir.path());
-    let fixture = fixture_database();
-    let options = sqlx::mysql::MySqlConnectOptions::new()
-        .host(&fixture.host)
-        .port(fixture.port)
-        .database(&fixture.name)
-        .username(&fixture.user)
-        .password(fixture.password.expose());
-    let mut conn = <Connection as sqlx::Connection>::connect_with(&options)
-        .await
-        .unwrap();
-    let mut outer = sqlx::Connection::begin(&mut conn).await.unwrap();
-    let seed = sqlx::AssertSqlSafe(seed_sql(case.seed));
-    outer.execute(sqlx::raw_sql(seed)).await.unwrap();
-    let conn = outer.acquire().await.unwrap();
-    let post = fields(&case.body);
-    let asked = Asked {
-        now: crate::now(),
-        form: None,
-        ..asked("/hs-admin/admin-ajax", &[], &post)
-    };
-    let handler = ajax_handler(case.action.as_bytes()).unwrap();
-    let begun = writer.begin_on(conn).await;
-    // A folder takes the size's name once the cropped file is there.
-    crate::uploads::tests::on_writing(Some(Box::new(|folder| {
-        if folder.join("cropped-photo.jpg").exists() {
-            std::fs::create_dir(folder.join("cropped-photo-150x100.jpg")).unwrap();
-        }
-    })));
-    let answer = act(begun, handler, &asked, &site).await;
-    crate::uploads::tests::on_writing(None);
-    let Err(hyscribe_write::Error::Unported(why)) = answer else {
-        panic!("{answer:?}");
-    };
-    assert_eq!(why, "a cropped image whose sizes are not made");
-    assert_eq!(listing(dir.path()), before);
-    let count = "SELECT COUNT(*) FROM wp_posts WHERE post_title = 'cropped-photo.jpg' \
-                 OR post_type = 'attachment'";
-    let count: i64 = sqlx::query_scalar(count)
-        .fetch_one(&mut *conn)
-        .await
-        .unwrap();
-    assert_eq!(count, 1);
+    for stops in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let uploads = crate::Uploads::new(dir.path().into(), 8 << 20, ImageLimits::default());
+        let uploads = match stops {
+            true => uploads.with_hooks(Arc::new(crate::uploads::attach::tests::Stopping)),
+            false => uploads,
+        };
+        let site = Unread(Constants::default(), false, None, Some(Arc::new(uploads)));
+        seed_files(case.seed, dir.path());
+        let before = listing(dir.path());
+        let fixture = fixture_database();
+        let options = sqlx::mysql::MySqlConnectOptions::new()
+            .host(&fixture.host)
+            .port(fixture.port)
+            .database(&fixture.name)
+            .username(&fixture.user)
+            .password(fixture.password.expose());
+        let mut conn = <Connection as sqlx::Connection>::connect_with(&options)
+            .await
+            .unwrap();
+        let mut outer = sqlx::Connection::begin(&mut conn).await.unwrap();
+        let seed = sqlx::AssertSqlSafe(seed_sql(case.seed));
+        outer.execute(sqlx::raw_sql(seed)).await.unwrap();
+        let conn = outer.acquire().await.unwrap();
+        let post = fields(&case.body);
+        let asked = Asked {
+            now: crate::now(),
+            form: None,
+            ..asked("/hs-admin/admin-ajax", &[], &post)
+        };
+        let handler = ajax_handler(case.action.as_bytes()).unwrap();
+        let begun = writer.begin_on(conn).await;
+        // A folder takes the size's name once the cropped file is there.
+        crate::uploads::tests::on_writing(Some(Box::new(|folder| {
+            if folder.join("cropped-photo.jpg").exists() {
+                std::fs::create_dir(folder.join("cropped-photo-150x100.jpg")).unwrap();
+            }
+        })));
+        let answer = act(begun, handler, &asked, &site).await;
+        crate::uploads::tests::on_writing(None);
+        let answer = format!("{answer:?}");
+        let expected = match stops {
+            true => r#"Err(Unported("a cropped image whose sizes are not made"))"#,
+            false => "Ok(Attachment(",
+        };
+        assert!(answer.starts_with(expected), "{answer}");
+        // The cropped file and its other size, or nothing.
+        let added = listing(dir.path()).len() - before.len();
+        assert_eq!(added > 0, !stops, "{:?}", listing(dir.path()));
+        let count = "SELECT COUNT(*) FROM wp_posts WHERE post_title = 'cropped-photo.jpg' \
+                     OR post_type = 'attachment'";
+        let count: i64 = sqlx::query_scalar(count)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(count, if stops { 1 } else { 2 });
+    }
 }

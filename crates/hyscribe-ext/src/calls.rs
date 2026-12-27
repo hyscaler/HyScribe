@@ -5353,30 +5353,30 @@ fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, Sdk
     state.site()?.context(&call, &no_posts).map_err(failed)
 }
 
-/// What an author archive shows of a user, which `[users] profiles` grants,
-/// and when the user registered, which a list of users tells as well.
-const PROFILE: [&[u8]; 7] = [
+/// What an author archive shows of a user, which `[users] profiles` grants.
+const PROFILE: [&[u8]; 5] = [
     b"display_name",
     b"user_nicename",
     b"user_url",
-    b"user_registered",
     b"nicename",
     b"url",
-    b"registered",
 ];
 
 /// The other columns of `wp_users` and their short names, which need
-/// `[users] logins`; the site serves only the sign in name of them.
-const COLUMNS: [&[u8]; 11] = [
+/// `[users] logins`; the site serves only the sign in name and the
+/// registration date of them.
+const COLUMNS: [&[u8]; 13] = [
     b"ID",
     b"user_login",
     b"user_pass",
     b"user_email",
+    b"user_registered",
     b"user_activation_key",
     b"user_status",
     b"login",
     b"pass",
     b"email",
+    b"registered",
     b"activation_key",
     b"status",
 ];

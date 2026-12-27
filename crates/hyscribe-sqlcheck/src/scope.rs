@@ -40,11 +40,11 @@ const USER_COLUMNS: [&str; 10] = [
 ];
 
 /// The columns of `users` its scope shows: a public profile's, and the
-/// sign in name with `[users] logins`.
+/// sign in name and registration date with `[users] logins`.
 fn shown_user_column(column: &str, logins: bool) -> bool {
     match column {
-        "ID" | "user_nicename" | "user_url" | "user_registered" | "display_name" => true,
-        "user_login" => logins,
+        "ID" | "user_nicename" | "user_url" | "display_name" => true,
+        "user_login" | "user_registered" => logins,
         _ => false,
     }
 }

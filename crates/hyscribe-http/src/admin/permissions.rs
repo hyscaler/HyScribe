@@ -411,6 +411,7 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
                     State::Pending => Standing::Pending,
                 },
                 cautious: items::cautious(item, &holds),
+                warnings: items::warnings(item),
                 page,
             }
         })
@@ -429,6 +430,7 @@ fn listed(admin: &Admin, found: &Installed, activate: bool) -> Permissions {
                 Decision::Refuse => Standing::Refused,
             },
             cautious: true,
+            warnings: Vec::new(),
             page: None,
         });
     }

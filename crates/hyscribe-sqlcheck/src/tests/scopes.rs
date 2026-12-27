@@ -224,8 +224,8 @@ fn users_read_as_public_profiles_of_the_users_shown() {
     let me = with(Shown::Me(5), false, "SELECT COUNT(*) FROM wp_users").unwrap();
     assert_eq!(
         me.0,
-        "SELECT COUNT(*) FROM (SELECT `ID`, `user_nicename`, `user_url`, `user_registered`, \
-         `display_name` FROM `wp_users` WHERE (`ID` = 5) LIMIT 18446744073709551615) AS `wp_users`"
+        "SELECT COUNT(*) FROM (SELECT `ID`, `user_nicename`, `user_url`, `display_name` \
+         FROM `wp_users` WHERE (`ID` = 5) LIMIT 18446744073709551615) AS `wp_users`"
     );
     assert_eq!(
         accepted("SELECT u.display_name FROM wp_users u"),
@@ -237,8 +237,8 @@ fn users_read_as_public_profiles_of_the_users_shown() {
             strings(&["publish", "post", "page", "attachment"]),
         )
     );
-    // Secret columns, and the sign in name without `[users] logins`, are
-    // refused wherever they are named.
+    // Secret columns, and the sign in name and registration date without
+    // `[users] logins`, are refused wherever they are named.
     for sql in [
         "SELECT user_pass FROM wp_users",
         "SELECT ID FROM wp_users WHERE user_pass LIKE '$P$%'",
@@ -255,6 +255,17 @@ fn users_read_as_public_profiles_of_the_users_shown() {
         with(Shown::All, false, "SELECT user_login FROM wp_users"),
         Err(Refused::Secret("user_login".into()))
     );
+    for sql in [
+        "SELECT user_registered FROM wp_users",
+        "SELECT ID FROM wp_users ORDER BY user_registered",
+        "SELECT ID FROM wp_users WHERE USER_REGISTERED > '2026-01-01'",
+    ] {
+        assert!(
+            matches!(with(Shown::All, false, sql), Err(Refused::Secret(_))),
+            "{sql}"
+        );
+        assert!(with(Shown::All, true, sql).is_ok(), "{sql}");
+    }
     // A column of that name in another table, read beside them, is too.
     assert_eq!(
         run(

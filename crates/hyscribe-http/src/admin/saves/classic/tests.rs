@@ -137,23 +137,20 @@ fn a_rel_attribute_names_its_attachment() {
     }
 }
 
-/// What the classic form does not send, or sends as text, is refused.
+/// An array is refused where the form sends a text.
 #[test]
-fn other_fields_than_the_form_s_are_refused() {
+fn an_array_for_a_text_is_refused() {
     let sent = |name: &str, value: Value| {
         let mut data = Data(Vec::new());
         data.set(name, value);
-        sent_by_the_form(&data).is_ok()
+        sent_as_text(&data).is_ok()
     };
     let word = || Value::String(b"x".to_vec());
-    for name in ["_format_link_url", "id3_artist", "tags_input"] {
-        assert!(!sent(name, word()), "{name}");
-    }
     for name in ["content", "metakeyinput", "post_title"] {
         assert!(sent(name, word()), "{name}");
         assert!(!sent(name, Value::Array(Vec::new())), "{name}");
     }
-    for name in ["meta", "metavalue"] {
+    for name in ["meta", "metavalue", "tags_input"] {
         assert!(sent(name, Value::Array(Vec::new())), "{name}");
     }
 }
@@ -348,7 +345,6 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
     // What the forms do not send is not ported.
     for (screen, body) in [
         ("post", form(8961, "meta[1][key][]=x&meta[1][value]=1")),
-        ("post", form(8961, "tags_input=x")),
         ("post", form(8965, "save=Update")),
         ("post", preview(8961, "content[]=x")),
         ("post", preview(8961, "edit_date=1&aa=x")),
@@ -440,7 +436,7 @@ async fn an_action_of_the_classic_editor_is_whole_or_nothing() {
     }
     for sent in [
         "=x".to_string(),
-        autosave(8961, "tags_input=x"),
+        autosave(8961, "post_title[]=x"),
         autosave(8964, ""),
     ] {
         let answer = beat(1, &sent).await;

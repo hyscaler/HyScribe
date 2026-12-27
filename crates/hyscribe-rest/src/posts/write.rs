@@ -1081,11 +1081,9 @@ fn after_save(
     if kind == Kind::Block {
         save.pattern_categories = ids("wp_pattern_category", "wp_pattern_category");
     }
-    if let Kind::Own(_) = kind {
-        let given = kind.taxonomies().iter();
-        let given = given.filter_map(|(taxonomy, base)| Some((*taxonomy, ids(base, taxonomy)?)));
-        save.registered_terms = given.collect();
-    }
+    let given = kind.own_taxonomies().iter();
+    let given = given.filter_map(|(taxonomy, base)| Some((*taxonomy, ids(base, taxonomy)?)));
+    save.registered_terms = given.collect();
     save.meta = super::meta::updates(context, params, kind)?;
     // `set_post_thumbnail()` keeps an image `wp_get_attachment_image()`
     // shows and deletes the meta for any other post, as

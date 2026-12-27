@@ -3488,7 +3488,11 @@ fn the_request_lists_what_the_running_extensions_registered() -> Result<(), Faul
     assert!(!own.is_empty());
     let named: Vec<_> = own
         .iter()
-        .map(|t| (t.name.clone(), t.args.clone()))
+        .map(|t| hyscribe_model::hooks::RegisteredTaxonomy {
+            name: t.name.clone(),
+            object_types: t.object_types.clone(),
+            args: t.args.clone(),
+        })
         .collect();
     assert_eq!(Dispatch::taxonomies(&request), named);
     assert_eq!(request.post_meta_keys().len(), 1);

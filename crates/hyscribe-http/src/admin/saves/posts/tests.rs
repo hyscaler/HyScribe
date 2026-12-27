@@ -488,10 +488,6 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
                         "ext_lease&tax_input[category][]=1",
                         "terms of another type's taxonomy",
                     ),
-                    (
-                        "ext_lease&tax_input[ext_label][]=1",
-                        "terms of another type's taxonomy",
-                    ),
                 ] {
                     let query = format!(
                         "action=edit&bulk_edit=Update&post[]=970&post_author=-1&comment_status=\
@@ -1338,7 +1334,8 @@ async fn bulk_actions_stop_as_php_stops() {
         "action=trash&media[]=1",
         "action=trash&ids[]=1",
         "action=trash&post=1",
-        "action=edit&bulk_edit=1&post[]=1&tags_input=a",
+        "action=edit&bulk_edit=1&post[]=1&_thumbnail_id=7",
+        "action=edit&bulk_edit=1&post[]=1&post_title[]=x",
     ] {
         let (answer, _) = edit(&[], query).await;
         assert!(unported(&answer), "{query}");
@@ -1450,7 +1447,6 @@ async fn quick_edit_edges() {
     };
     let post = |more: &str| quick(1, &format!("screen=edit-post&post_type=post&{more}"));
     for more in [
-        "tags_input=a",
         "screen=edit-attachment",
         "post_ID=999",
         "tax_input[post_format]=aside&tax_input[link_category]=x",

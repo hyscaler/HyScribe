@@ -785,6 +785,15 @@ fn a_dispatcher_runs_no_blocks_by_default() {
     );
 }
 
+/// The taxonomy of [`Blocks`].
+fn kind() -> RegisteredTaxonomy {
+    RegisteredTaxonomy {
+        name: "ext_kind".into(),
+        object_types: vec!["post".into()],
+        args: Value::Int(2),
+    }
+}
+
 /// An extension with one block type, one hooked block and a render
 /// callback, and a filter that answers `null`.
 struct Blocks;
@@ -829,8 +838,8 @@ impl Dispatch for Blocks {
         vec![("ext_ticket".into(), Value::Int(1))]
     }
 
-    fn taxonomies(&self) -> Vec<(String, Value)> {
-        vec![("ext_kind".into(), Value::Int(2))]
+    fn taxonomies(&self) -> Vec<RegisteredTaxonomy> {
+        vec![kind()]
     }
 
     fn theme_supports(&self, feature: &str) -> bool {
@@ -908,7 +917,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
         assert_eq!(kept, Some(Value::Int(1)));
         assert_eq!(block_names(), ["ext/card"]);
         assert_eq!(post_types(), [("ext_ticket".into(), Value::Int(1))]);
-        assert_eq!(taxonomies(), [("ext_kind".into(), Value::Int(2))]);
+        assert_eq!(taxonomies(), [kind()]);
         assert!(theme_supports("custom-logo") && !theme_supports("custom-header"));
         let both = [Value::Null, Value::Null];
         assert_eq!(

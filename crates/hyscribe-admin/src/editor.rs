@@ -23,7 +23,7 @@ use crate::media::attachment::{AttachmentArgs, AttachmentSite};
 use crate::menu::{Look, Screen, admin_menu};
 use crate::own_types::OwnType;
 use crate::page::query_strings;
-use crate::posts::{Answer, PostsSite, lock_holder};
+use crate::posts::{Answer, PostsSite};
 
 /// The post an editor's page is of, once PHP's refusals pass.
 #[derive(Debug, PartialEq)]
@@ -77,11 +77,8 @@ pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Op
     if !block_editor(site, &post.post_type, post.id)? {
         return Some(Opens::Classic(Target::Edit(Box::new(post))));
     }
-    // Not ported: the notices the block editor takes no arguments for, and
-    // PHP's locked dialog while another user's lock is fresh.
-    let plain = args.message.is_none() && args.revision.is_none();
-    (plain && lock_holder(site, &post).is_none())
-        .then(|| Opens::Blocks(Target::Edit(Box::new(post))))
+    // The block editor shows no notice of the `message` an action sends back.
+    Some(Opens::Blocks(Target::Edit(Box::new(post))))
 }
 
 /// Whether `post.php` and `post-new.php` show the block editor for the post

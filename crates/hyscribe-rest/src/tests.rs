@@ -104,7 +104,15 @@ fn within<R>(site: &dyn Site, run: impl FnOnce() -> R) -> R {
     for item in site.registered() {
         match item {
             Registered::PostType { name, args } => types.push((name, args)),
-            Registered::Taxonomy { name, args, .. } => taxonomies.push((name, args)),
+            Registered::Taxonomy {
+                name,
+                object_types,
+                args,
+            } => taxonomies.push(hyscribe_model::hooks::RegisteredTaxonomy {
+                name,
+                object_types,
+                args,
+            }),
         }
     }
     if types.is_empty() && taxonomies.is_empty() {

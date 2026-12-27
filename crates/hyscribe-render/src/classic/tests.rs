@@ -2574,6 +2574,7 @@ impl Shelf {
             taxonomies: vec![crate::types::Taxonomy {
                 name: "genre".into(),
                 object_types: vec!["post".into()],
+                public: true,
                 queryable: true,
                 hierarchical: false,
                 query_var: None,
@@ -4383,6 +4384,7 @@ fn term_description_of_an_id() {
         taxonomies: vec![crate::types::Taxonomy {
             name: "genre".into(),
             object_types: vec!["post".into()],
+            public: true,
             queryable: true,
             hierarchical: false,
             query_var: None,

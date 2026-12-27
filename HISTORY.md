@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Taxonomies of extensions on posts and pages
+
+- A taxonomy an extension registers for `post` or `page` is served as WordPress serves it: its box in the classic editor with Add New and the most used terms, its column, Quick Edit and Bulk Edit in the lists, and its field, filters, links and description in the REST API, where the block editor's panel reads and saves it. Assigning a term needs the taxonomy's `assign_terms`, adding one its `edit_terms`. Before, its terms were left out of all of these, and a form that sent them was answered 501 or lost them
+- A published post without a term is given the taxonomy's `default_term` where that term exists
+- The block editor opens for a post another person is editing and says who, leaving them the lock, and for the address with a `message` that an action sends back to; both were answered 501
+- A form may send `tags_input` and the fields of the old post formats (`_format_url`, `_format_quote` and others), each cleaned as WordPress cleans it; they were answered 501. A user who may not edit posts sets no tags by `tags_input`, which WordPress does not check
+- Fixed: deleting a post without a title or any content over REST says that it cannot be deleted, no longer that the database failed
+- Recorded from PHP: 96 requests of `reference/classic-editor/golden.sh posts`, 354 of `reference/rest/core-taxes.list` and 8 of `reference/post-edit/editor-golden.sh states`
+
 ## 2026-12-27: Posts and pages in the classic editor
 
 - A plugin that turns the block editor off for posts and pages (`use_block_editor_for_post_type`, `use_block_editor_for_post`) gives them WordPress's classic editor: new and existing ones, with categories, tags, formats, the sticky checkbox, page templates, the notices of the posts page and the privacy policy page, a draft of the Customizer's, and the help tabs. v0.2.11 opened the block editor in spite of the filter

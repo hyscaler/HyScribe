@@ -11,43 +11,58 @@ use hyscribe_admin::classic::meta_row;
 use hyscribe_admin::posts::Answer;
 use hyscribe_auth::caps::is_protected_meta;
 use hyscribe_db::{Meta, PostFields, Write};
-use hyscribe_kses::str_replace;
+use hyscribe_kses::{esc_url_raw, str_replace};
 use hyscribe_phpser::{Key, Value, addslashes, lookup, php_trim, stripslashes, wp_slash};
 use hyscribe_render::date::{Zone, format_unix};
+use hyscribe_render::kses::wp_kses_post;
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
 use hyscribe_write::options::{self, add_metadata, delete_metadata_by_mid, update_metadata_by_mid};
-use hyscribe_write::posts::{PostArgs, Revisioned, wp_create_editor_autosave};
+use hyscribe_write::posts::{Context, PostArgs, Revisioned, wp_create_editor_autosave};
 use hyscribe_write::wp_timezone;
 
 use super::posts::{
-    Data, Edit, Saved, TEXTS, Typed, context, edit_post, existing, load_caps, locked, registered,
-    translate, update_post_meta,
+    Data, Edit, Saved, Typed, context, edit_post, existing, load_caps, locked, registered,
+    sent_as_text, translate, update_post_meta,
 };
 use super::{Acting, Admin, Ajax, Saving, Stop, core_type, id_of, read, text};
 
-/// The fields read as text beside [`TEXTS`], where PHP fails on an array.
-const FORM_TEXTS: [&str; 5] = [
-    "content",
-    "excerpt",
-    "trackback_url",
-    "metakeyselect",
-    "metakeyinput",
+/// The post formats' fields of old, addresses then texts, which no form of
+/// core's sends and `edit_post()` still keeps.
+const FORMAT_URLS: [&str; 3] = [
+    "_format_url",
+    "_format_link_url",
+    "_format_quote_source_url",
+];
+const FORMAT_TEXTS: [&str; 6] = [
+    "_format_quote",
+    "_format_quote_source_name",
+    "_format_image",
+    "_format_gallery",
+    "_format_audio_embed",
+    "_format_video_embed",
 ];
 
-/// What `edit_post()` acts on that the form never sends.
-const UNSENT: [&str; 4] = ["tags_input", "context", "file", "attachments"];
-
-/// Refuses as not ported a field the classic form does not send that
-/// `edit_post()` or `wp_insert_post()` acts on, or an array for a text.
-pub(super) fn sent_by_the_form(data: &Data) -> Result<(), Error> {
-    let unsent = data.names().any(|name| {
-        let started = name.starts_with(b"_format_") || name.starts_with(b"id3_");
-        started || UNSENT.iter().any(|field| field.as_bytes() == name)
-    });
-    let array = |name: &&str| matches!(data.get(name), Some(Value::Array(_)));
-    if unsent || TEXTS.iter().chain(&FORM_TEXTS).any(array) {
-        return Err(Error::Unported("a field the classic editor does not send"));
+/// `edit_post()`'s changes of the fields of [`FORMAT_URLS`] and
+/// [`FORMAT_TEXTS`], as `ctx`'s user may write them.
+pub(super) async fn change_format_fields(
+    write: &mut Write<'_>,
+    (ctx, id): (&Context, u64),
+    data: &Data,
+) -> Result<(), Error> {
+    let raw = ctx.unfiltered_html;
+    for name in FORMAT_URLS.iter().chain(&FORMAT_TEXTS) {
+        let url = FORMAT_URLS.contains(name);
+        let value = match data.get(name) {
+            None => continue,
+            Some(Value::Array(_)) if url || !raw => {
+                return Err(Error::Unported("an array for a post format's field"));
+            }
+            Some(sent) if url => Value::String(esc_url_raw(&sent.to_php_string())),
+            Some(sent) if raw => sent.clone(),
+            Some(sent) => Value::String(wp_kses_post(&sent.to_php_string(), &ctx.upload_host)),
+        };
+        update_post_meta(write, id, name, wp_slash(value)).await?;
     }
     Ok(())
 }
@@ -463,7 +478,7 @@ pub(super) fn preview<'a>(
         let id = id_of(data.get("post_ID"));
         let post = existing(write, id).await?;
         editable(site, &post)?;
-        sent_by_the_form(&data)?;
+        sent_as_text(&data)?;
         let caps = load_caps(write, (asked, site), Some(id)).await?;
         let refused = "Sorry, you are not allowed to edit this post.";
         if !caps.can("edit_post", &[Value::Int(id.cast_signed())]) {
@@ -564,7 +579,7 @@ pub(super) async fn heartbeat_autosave(
         return Ok(Ok((false, refused.into())));
     }
     editable(site, &post)?;
-    sent_by_the_form(&data)?;
+    sent_as_text(&data)?;
     if post.status == "auto-draft" {
         data.set("post_status", Value::String(b"draft".to_vec()));
     }

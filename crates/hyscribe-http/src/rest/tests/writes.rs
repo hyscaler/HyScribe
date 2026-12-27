@@ -1336,6 +1336,31 @@ async fn own_terms_are_php_s() {
     assert_eq!(answered, (6 * 96, 0));
 }
 
+/// The taxonomies an extension registers for posts and pages, in their fields,
+/// links, filters, descriptions and saves (`reference/rest/core-taxes.list`).
+/// Children and several clauses of a filter are not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn taxonomies_on_core_s_types_are_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/core-taxes.tsv");
+    let state = include_str!("../../../../../reference/rest/core-taxes.sql");
+    let plugins = tempfile::tempdir().unwrap();
+    let manifest = crate::admin::saves::plugins::tests::classic::core_types();
+    crate::extensions::tests::install_as(plugins.path(), &manifest);
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let unported = [
+        "topics[terms]=9801&topics[include_children]=1 ",
+        "topics[terms]=9801,9802&topics[operator]=AND ",
+        "ext_mark[terms]=9803,9804&ext_mark[operator]=AND ",
+        "topics_exclude[terms]=9801&topics_exclude[include_children]=1 ",
+        "ext_mark=9804&topics=9801&tax_relation=OR ",
+    ]
+    .map(|filter| format!("/?rest_route=/wp/v2/posts&_fields=id&{filter}"));
+    let unported: Vec<(&str, &[&str])> = unported.iter().map(|of| (of.as_str(), &[][..])).collect();
+    let answered = answers_from(golden, state, &unported, over).await;
+    assert_eq!(answered, (6 * 59, 6 * 5));
+}
+
 /// Types and taxonomies the test extension registers twice, past the filters
 /// of their arguments and of the routes of their items, answer as PHP's
 /// (`reference/rest/own-again.list`).

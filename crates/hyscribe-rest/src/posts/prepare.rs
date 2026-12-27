@@ -185,6 +185,11 @@ const NAVIGATION_PARTS: &Properties = &[
 
 /// The properties of the type's schema.
 pub(crate) fn properties(kind: Kind) -> &'static Properties {
+    super::linked(kind).map_or_else(|| core_properties(kind), |linked| linked.properties)
+}
+
+/// [`properties`] without the terms of extensions' taxonomies on core's types.
+pub(super) fn core_properties(kind: Kind) -> &'static Properties {
     match kind {
         Kind::Post => POST,
         Kind::Page => PAGE,

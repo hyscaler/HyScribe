@@ -579,10 +579,11 @@ fn a_paged_post_type_archive_has_its_class() {
 }
 
 /// A post of an extension's type has the classes of the core taxonomies its
-/// own registration names, not those another type names.
+/// own registration names, not those another type names, and of the public
+/// taxonomies registered for it.
 #[test]
 fn a_type_s_own_taxonomies_give_its_classes() {
-    struct Typed(Vec<crate::types::PostType>);
+    struct Typed(Vec<crate::types::PostType>, Vec<crate::types::Taxonomy>);
     impl Site for Typed {
         fn option(&self, _: &str) -> Option<Vec<u8>> {
             None
@@ -599,7 +600,7 @@ fn a_type_s_own_taxonomies_give_its_classes() {
                 slug: b"news".to_vec(),
                 ..Term::default()
             };
-            Vec::from_iter((taxonomy == "category").then_some(news))
+            Vec::from_iter((taxonomy != "post_tag").then_some(news))
         }
         fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
             None
@@ -610,25 +611,40 @@ fn a_type_s_own_taxonomies_give_its_classes() {
         fn post_types(&self) -> &[crate::types::PostType] {
             &self.0
         }
+        fn taxonomies(&self) -> &[crate::types::Taxonomy] {
+            &self.1
+        }
     }
     let named = json_decode(br#"{"public":true,"taxonomies":["post_tag","category"]}"#).unwrap();
     let tagged = json_decode(br#"{"public":true,"taxonomies":["post_tag"]}"#).unwrap();
     let names = crate::types::names_taxonomy;
     assert!(names(&named, b"category") && !names(&named, b"post_format"));
     assert!(!names(&tagged, b"category"));
-    let site = Typed(vec![
+    let hidden = json_decode(br#"{"public":false}"#).unwrap();
+    let linked = |name: &str, of: &str, args: &Value| {
+        crate::types::Taxonomy::registered(name, &[of.to_string()], args)
+    };
+    let types = vec![
         crate::types::PostType::registered("ext_named", &named),
         crate::types::PostType::registered("ext_tagged", &tagged),
-    ]);
-    let has = |post_type: &str| {
+    ];
+    let taxonomies = vec![
+        linked("ext_genre", "ext_tagged", &named),
+        linked("ext_hidden", "ext_tagged", &hidden),
+    ];
+    let site = Typed(types, taxonomies);
+    let has = |post_type: &str, of: &str| {
         let post = Post {
             id: 9,
             post_type: post_type.into(),
             ..Post::default()
         };
         let class = post_class(&site, Some(&Request::default()), "", &post);
-        String::from_utf8(class).unwrap().contains("category-news")
+        String::from_utf8(class)
+            .unwrap()
+            .contains(&format!("{of}-news"))
     };
-    assert!(has("ext_named"));
-    assert!(!has("ext_tagged"));
+    assert!(has("ext_named", "category") && !has("ext_named", "ext_genre"));
+    assert!(!has("ext_tagged", "category") && has("ext_tagged", "ext_genre"));
+    assert!(!has("ext_tagged", "ext_hidden"));
 }

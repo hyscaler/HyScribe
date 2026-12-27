@@ -2112,6 +2112,33 @@ async fn database_errors_end_every_function() {
     )
     .await;
     every_cut(none, inserting(page("Sample Page", 0))).await;
+    // The site's format of a new post, and a post's revisions of before 3.6.
+    let formatted = async |w: &mut Write<'_>, _: &Context| {
+        set(w, "default_post_format", b"aside").await?;
+        Ok(0)
+    };
+    let drafting = async |w: &mut Write<'_>, ctx: &Context, _| {
+        get_default_post_to_edit(w, ctx, ("post", true))
+            .await
+            .map(drop)
+    };
+    every_cut(formatted, drafting).await;
+    let revised = async |w: &mut Write<'_>, ctx: &Context| {
+        let id = wp_insert_post(w, ctx, oracle_post("publish")).await?;
+        let old = PostFields {
+            name: format!("{id}-revision").into_bytes(),
+            status: "inherit".into(),
+            post_type: "revision".into(),
+            parent: id,
+            ..super::existing(w, id).await?
+        };
+        w.insert_post(&old).await?;
+        set(w, &format!("revision-upgrade-{id}"), b"1").await?;
+        Ok(id)
+    };
+    let upgrading =
+        async |w: &mut Write<'_>, ctx: &Context, id| upgrade_revisions(w, ctx, (id, None)).await;
+    every_cut(revised, upgrading).await;
     every_cut(
         none,
         inserting(PostArgs {

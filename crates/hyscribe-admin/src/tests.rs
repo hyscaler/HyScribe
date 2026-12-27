@@ -1630,7 +1630,7 @@ impl PageSite for Role {
         Some(value.to_vec())
     }
     fn settings_cookie(&self) -> Option<String> {
-        None
+        (self.variant() == "s2missing").then(|| "editor_expand=off".into())
     }
     fn user_id(&self) -> u64 {
         1
@@ -2905,6 +2905,9 @@ impl crate::posts::PostsSite for Role {
         !self.variant().starts_with("e0")
     }
     fn post_formats(&self) -> &[&'static str] {
+        if self.variant() == "s2unset" {
+            return &[];
+        }
         static THEME: OnceLock<hyscribe_render::theme::Theme> = OnceLock::new();
         THEME
             .get_or_init(hyscribe_render::theme::twentytwentyfive)

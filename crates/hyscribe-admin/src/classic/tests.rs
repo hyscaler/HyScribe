@@ -72,8 +72,13 @@ fn page(site: &Role, post: &Post, opened: &Opened) -> String {
 
 /// [`page`], none where the editor has no page of `post`.
 fn opened_in(site: &Role, post: &Post, opened: &Opened) -> Option<String> {
+    sent_to(b"curl", (site, post, opened))
+}
+
+/// [`opened_in`] as the browser `user_agent` gets it.
+fn sent_to(user_agent: &[u8], (site, post, opened): (&Role, &Post, &Opened)) -> Option<String> {
     let browser = Browser {
-        user_agent: b"curl",
+        user_agent,
         mobile_hint: None,
         isolated: false,
     };
@@ -655,6 +660,33 @@ fn the_page_of_posts_has_no_editor_while_empty() {
     assert_eq!(shown(2, b"Words"), [false, true, true]);
 }
 
+/// The script that gives the editor the window's height comes with an editor
+/// and with the page of posts, which has none, but not to a phone.
+#[test]
+fn the_full_height_script_comes_with_an_editor() {
+    let empty = Post {
+        content: Vec::new(),
+        ..core("page", 3)
+    };
+    let door = core("ext_door", 9801);
+    let scripted = |agent: &[u8], role: &'static str, post: &Post| {
+        let shown = sent_to(agent, (&Role(role), post, &Opened::default())).unwrap();
+        shown.contains("id=\"editor-expand-js\"")
+    };
+    let posts = "s1privacy:administrator";
+    assert!(scripted(b"curl", posts, &empty));
+    assert!(scripted(b"curl", posts, &core("post", 3)));
+    assert!(!scripted(b"Mobile", posts, &core("post", 3)));
+    assert!(!scripted(b"curl", "mixed:administrator", &door));
+    let class = |agent: &[u8], role: &'static str| {
+        let post = core("post", 3);
+        let shown = sent_to(agent, (&Role(role), &post, &Opened::default())).unwrap();
+        part(&shown, "id=\"postdivrich\" class=\"", "\"").contains("wp-editor-expand")
+    };
+    assert!(class(b"curl", posts) && !class(b"Mobile", posts));
+    assert!(!class(b"curl", "s2missing:administrator"));
+}
+
 /// A sticky post's Publish box says so, and who may edit others' posts can
 /// change it; a password or a private post hides it, and pages have none.
 #[test]
@@ -750,6 +782,9 @@ fn posts_and_pages_have_core_s_parts() {
     let format = "<li><strong>Format</strong> &mdash;";
     let featured = "<li><strong>Featured image</strong> &mdash;";
     assert!(post.contains(format) && post.contains(featured));
+    let plain = Role("s2unset:administrator");
+    let plain = page(&plain, &core("post", 303), &Opened::default());
+    assert!(!plain.contains(format) && plain.contains(featured));
     let sidebar = "class=\"contextual-help-sidebar\">";
     assert!(part(&post, sidebar, "</div>").contains("write-posts-classic-editor"));
     assert!(part(&one, sidebar, "</div>").contains("pages-add-new-screen"));

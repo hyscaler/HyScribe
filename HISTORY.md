@@ -94,6 +94,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-26: What a request may hand to an extension
 
+- The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, and a file to 8 MiB (docs/EXTENSIONS.md)
+- Proposed (ADR 0022): the faults of an extension in the requests of people who may not manage plugins end its part of the request and never disable it. The Plugins screen counts them
 - The values the host hands to an extension from a request (the form, the query, the list of files, a file's bytes, the arguments of a callback) are bounded by the extension's own memory and time limits. Past the bound a call answers an error and a callback is not called, neither of which is a fault. With the default limits a form may come to about 2.6 MiB of JSON, a JSON body sent to a REST route to about 1.3 MiB, and a file to 4 MiB (docs/EXTENSIONS.md)
 - A callback of a sensitive hook, `preprocess_comment` and `pre_comment_approved` among them, is called also when a text it is handed holds bytes that are not UTF-8: it is handed the text without them
 - The sketch of a form check in docs/EXTENSIONS.md treats a form that cannot be read as a missing answer, and refuses it

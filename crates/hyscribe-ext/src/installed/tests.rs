@@ -304,6 +304,7 @@ fn an_approval_needs_its_manifest() {
         folder: dir.path().join("gone"),
         approved: false,
         disabled: false,
+        visitors: None,
     };
     assert!(approve(&installed).is_err());
     fs::create_dir(&installed.folder).unwrap();
@@ -1515,6 +1516,12 @@ fn a_swap_cut_short_keeps_a_disabled_plugin_stopped() {
     fs::write(folder.join(APPROVED), MANIFEST).unwrap();
     mark_upgraded(&folder, "0.1.0").unwrap();
     fs::write(folder.join(faults::FILE), b"left\n").unwrap();
+    let visitors = b"visitors 2 7 trap a\n";
+    fs::write(folder.join(faults::VISITORS), visitors).unwrap();
+    assert_eq!(
+        list(&plugins)[0].visitors,
+        faults::Visitors::parse(visitors)
+    );
     let staging = plugins.join(".hyscribe-test.new");
     fs::create_dir(&staging).unwrap();
     let stopped = || {

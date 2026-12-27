@@ -3,7 +3,9 @@
 //! The fault record, `hyscribe/plugins/<slug>/faults.txt` (ADR 0022): the
 //! last three counted faults and, when they came within ten minutes,
 //! when the extension was disabled. Never in the database; a record that
-//! does not read counts as disabled.
+//! does not read counts as disabled. Faults in the requests of those who
+//! may not manage plugins disable nothing and are kept apart, in
+//! `visitor-faults.txt`.
 
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
@@ -17,6 +19,17 @@ pub const FILE: &str = "faults.txt";
 
 /// The file a new record is written to before it is renamed over the old.
 const NEW: &str = ".faults.txt.new";
+
+/// The name of the faults of visitors' requests, beside it: a version
+/// without them never reads it.
+pub const VISITORS: &str = "visitor-faults.txt";
+
+/// Its new contents until they take its place.
+const NEW_VISITORS: &str = ".visitor-faults.txt.new";
+
+/// The seconds between two writes of it, and two lines of the log about
+/// it: visitors decide how often an extension faults in their requests.
+pub(crate) const QUIET: u64 = 60;
 
 /// Faults within [`WINDOW`] seconds that disable an extension.
 pub const DISABLING: usize = 3;
@@ -42,11 +55,21 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    /// Its name in the records.
+    pub fn name(self) -> &'static str {
         match self {
             Kind::Trap => "trap",
             Kind::Timeout => "timeout",
             Kind::Memory => "memory",
+        }
+    }
+
+    fn named(name: &str) -> Option<Kind> {
+        match name {
+            "trap" => Some(Kind::Trap),
+            "timeout" => Some(Kind::Timeout),
+            "memory" => Some(Kind::Memory),
+            _ => None,
         }
     }
 }
@@ -80,13 +103,7 @@ impl Record {
             match (fields.next(), record.disabled) {
                 (Some("fault"), None) => {
                     let at = seconds(fields.next()?)?;
-                    let kind = match fields.next()? {
-                        "trap" => Kind::Trap,
-                        "timeout" => Kind::Timeout,
-                        "memory" => Kind::Memory,
-                        _ => return None,
-                    };
-                    let hook = fields.next().filter(|hook| hook_name(hook))?.to_string();
+                    let (kind, hook) = kind_and_hook(&mut fields)?;
                     let earlier = record.faults.last().map_or(0, |last| last.at);
                     (at >= earlier && record.faults.len() < DISABLING).then_some(())?;
                     record.faults.push(Counted { at, kind, hook });
@@ -164,23 +181,114 @@ fn hook_name(hook: &str) -> bool {
     !hook.is_empty() && hook.len() <= MAX_HOOK && hook.bytes().all(|b| b.is_ascii_graphic())
 }
 
+/// The kind and the hook of a line.
+fn kind_and_hook<'a>(fields: &mut impl Iterator<Item = &'a str>) -> Option<(Kind, String)> {
+    let kind = Kind::named(fields.next()?)?;
+    let hook = fields.next().filter(|hook| hook_name(hook))?;
+    Some((kind, hook.to_string()))
+}
+
+/// The faults in the requests of those who may not manage plugins: how
+/// many, to the last write, and the last of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Visitors {
+    /// How many.
+    pub count: u64,
+    /// The last.
+    pub last: Counted,
+}
+
+impl Visitors {
+    /// Reads `visitors <count> <unix seconds> <kind> <hook>`, as strictly
+    /// as [`Record::parse`].
+    pub fn parse(bytes: &[u8]) -> Option<Visitors> {
+        let line = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+        let mut fields = line.strip_prefix("visitors ")?.split(' ');
+        let count = seconds(fields.next()?).filter(|count| *count > 0)?;
+        let at = seconds(fields.next()?)?;
+        let (kind, hook) = kind_and_hook(&mut fields)?;
+        let last = Counted { at, kind, hook };
+        fields.next().is_none().then_some(Visitors { count, last })
+    }
+
+    /// The line [`Visitors::parse`] reads.
+    pub fn text(&self) -> String {
+        let Counted { at, kind, hook } = &self.last;
+        format!("visitors {} {at} {} {hook}\n", self.count, kind.name())
+    }
+}
+
+/// The faults of visitors' requests as the extension's lock holds them.
+#[derive(Debug, Default)]
+pub(crate) struct Tally {
+    visitors: Option<Visitors>,
+    /// When they were last written.
+    written: Option<u64>,
+}
+
+impl Tally {
+    /// What `folder` holds of them.
+    pub(crate) fn read(folder: &Path) -> Tally {
+        let visitors = visitors(folder);
+        let written = visitors.as_ref().map(|visitors| visitors.last.at);
+        Tally { visitors, written }
+    }
+
+    /// Counts `last`; what to write, once in [`QUIET`] seconds.
+    pub(crate) fn count(&mut self, last: Counted) -> Option<Visitors> {
+        let at = last.at;
+        let before = self.visitors.as_ref().map_or(0, |visitors| visitors.count);
+        let count = before.saturating_add(1);
+        let visitors = self.visitors.insert(Visitors { count, last });
+        let due = self
+            .written
+            .is_none_or(|written| written.abs_diff(at) >= QUIET);
+        due.then(|| {
+            self.written = Some(at);
+            visitors.clone()
+        })
+    }
+}
+
+/// The faults of visitors' requests `folder` holds: none for no file, or
+/// one that does not read, as they decide nothing.
+pub fn visitors(folder: &Path) -> Option<Visitors> {
+    Visitors::parse(&contents(folder, VISITORS).ok()?)
+}
+
+/// Writes `visitors` as [`write`] writes a record.
+pub(crate) fn write_visitors(folder: &Path, visitors: &Visitors) -> std::io::Result<()> {
+    replace(folder, (VISITORS, NEW_VISITORS), &visitors.text())
+}
+
+/// At most [`MAX_BYTES`] of the file `name` of `folder`.
+fn contents(folder: &Path, name: &str) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let file = fs::File::open(folder.join(name))?;
+    file.take(MAX_BYTES).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// The record in `folder`: empty when there is no file, `None` when there
 /// is one that does not read (or cannot be read), which counts as disabled.
 pub fn read(folder: &Path) -> Option<Record> {
-    let mut bytes = Vec::new();
-    match fs::File::open(folder.join(FILE)) {
-        Ok(file) => file.take(MAX_BYTES).read_to_end(&mut bytes).ok()?,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Some(Record::default()),
-        Err(_) => return None,
-    };
-    Record::parse(&bytes)
+    match contents(folder, FILE) {
+        Ok(bytes) => Record::parse(&bytes),
+        Err(e) if e.kind() == ErrorKind::NotFound => Some(Record::default()),
+        Err(_) => None,
+    }
 }
 
 /// Writes `record` whole: a new file with mode `0600` in the same folder,
 /// flushed and renamed over the old one, so a crash leaves one or the
 /// other. The caller holds the extension's lock.
 pub fn write(folder: &Path, record: &Record) -> std::io::Result<()> {
-    let new = folder.join(NEW);
+    replace(folder, (FILE, NEW), &record.text())
+}
+
+/// Writes `text` as the file `name`, through `new` beside it.
+fn replace(folder: &Path, (name, new): (&str, &str), text: &str) -> std::io::Result<()> {
+    let new = folder.join(new);
     // Made new: whatever an interrupted write left, a link in particular,
     // is removed, never written through. If it cannot go, making it fails.
     let _ = fs::remove_file(&new);
@@ -189,18 +297,20 @@ pub fn write(folder: &Path, record: &Record) -> std::io::Result<()> {
     #[cfg(unix)]
     options.mode(0o600);
     let written = options.open(&new).and_then(|mut file| {
-        let text = file.write_all(record.text().as_bytes());
-        text.and_then(|()| file.sync_all())
+        let written = file.write_all(text.as_bytes());
+        written.and_then(|()| file.sync_all())
     });
-    written.and_then(|()| fs::rename(&new, folder.join(FILE)))
+    written.and_then(|()| fs::rename(&new, folder.join(name)))
 }
 
-/// Re-enabling from the Plugins screen: the record is deleted.
+/// Re-enabling from the Plugins screen: the record is deleted, with the
+/// faults of visitors' requests.
 pub fn clear(folder: &Path) -> std::io::Result<()> {
-    match fs::remove_file(folder.join(FILE)) {
+    let gone = |name| match fs::remove_file(folder.join(name)) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
         _ => Ok(()),
-    }
+    };
+    gone(VISITORS).and_then(|()| gone(FILE))
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ use crate::posts::write::{Finish, Outcome, Writing};
 use crate::request::{Params, typed};
 use crate::response::{NOT_PORTED, Response, RestError, list, object, text};
 use crate::{
-    Context, Endpoint, Halt, Pending, Permission, Plan, finish, gives_parameters, hooks, ported,
+    Context, Endpoint, Halt, Pending, Permission, Plan, finish, gives_parameters, ported,
     responded, routes, validated, widgets, with_route,
 };
 
@@ -52,8 +52,6 @@ enum Sub {
 /// A request matched to a ported route, checked by its arguments.
 #[derive(Clone)]
 pub(crate) struct Routed {
-    method: String,
-    path: Vec<u8>,
     endpoint: Endpoint,
     permissions: Vec<Permission>,
     methods: &'static [Vec<String>],
@@ -168,8 +166,6 @@ fn parsed(context: &Context, request: &Value) -> Result<Sub, Halt> {
     };
     let params = with_route(&matched, &endpoint, given);
     let routed = |params, writing, checked| Routed {
-        method: method.clone(),
-        path: path.clone(),
         endpoint: endpoint.clone(),
         permissions: permissions.clone(),
         methods: matched.methods,
@@ -229,7 +225,7 @@ fn walk(context: &Context, mut batch: Batch, dry: bool) -> Result<Response, Halt
         let response = match sub {
             Sub::Failed(error) => error.into_response(),
             Sub::Extension(_) if dry => continue,
-            Sub::Extension(batched) => extension_answer(context, &batched)?,
+            Sub::Extension(batched) => plugins::batch_answer(context, &batched)?,
             Sub::Routed(routed) => match answered(context, &routed) {
                 Ok(response) => response,
                 Err(Halt::Write(_)) if dry => continue,
@@ -247,14 +243,6 @@ fn walk(context: &Context, mut batch: Batch, dry: bool) -> Result<Response, Halt
     Ok(Response::new(data, 207))
 }
 
-/// The answer of a request to an extension's route: `rest_pre_dispatch`,
-/// then the route's permission check and callback.
-fn extension_answer(context: &Context, batched: &Batched) -> Result<Response, Halt> {
-    let request_line: [&dyn std::any::Any; 2] = [&batched.method, &batched.path];
-    let early: Option<Response> = hooks::apply_filters("rest_pre_dispatch", None, &request_line);
-    early.map_or_else(|| plugins::batch_answer(context, batched), Ok)
-}
-
 /// The batch waiting on `plan`, which `finish` answers once written.
 fn suspend(plan: Plan, finish: Finish, outer: Params, suspended: Suspended) -> Halt {
     Halt::Write(Box::new(Pending {
@@ -265,26 +253,18 @@ fn suspend(plan: Plan, finish: Finish, outer: Params, suspended: Suspended) -> H
     }))
 }
 
-/// The answer of `routed`: `rest_pre_dispatch`, its permission check and
+/// The answer of `routed`: its permission check and
 /// callback, or the write it plans; then the `Allow` header and `_fields`.
 fn answered(context: &Context, routed: &Routed) -> Result<Response, Halt> {
     let sub = context_of(context, routed.parameters);
-    let request_line: [&dyn std::any::Any; 2] = [&routed.method, &routed.path];
-    let early: Option<Response> = hooks::apply_filters("rest_pre_dispatch", None, &request_line);
-    early.map_or_else(
-        || {
-            let endpoint = &routed.endpoint;
-            let checked = routed
-                .checked
-                .clone()
-                .and_then(|()| (endpoint.permission)(&sub, &routed.params));
-            let writing = routed.writing.clone();
-            let (answered, params) =
-                responded(&sub, endpoint, (routed.params.clone(), writing, checked))?;
-            finished(&sub, routed, answered, &params)
-        },
-        Ok,
-    )
+    let endpoint = &routed.endpoint;
+    let checked = routed
+        .checked
+        .clone()
+        .and_then(|()| (endpoint.permission)(&sub, &routed.params));
+    let writing = routed.writing.clone();
+    let (answered, params) = responded(&sub, endpoint, (routed.params.clone(), writing, checked))?;
+    finished(&sub, routed, answered, &params)
 }
 
 /// `answered` with the `Allow` header and `_fields`, or 501 where it is

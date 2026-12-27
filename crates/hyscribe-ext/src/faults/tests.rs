@@ -247,3 +247,15 @@ fn visitors_faults_are_written_once_a_minute() -> std::io::Result<()> {
     assert_eq!(read(folder.path()), Some(Record::default()));
     clear(folder.path())
 }
+
+/// The log is told of a fault that does not count once a minute, apart from
+/// those that do.
+#[test]
+fn a_fault_that_does_not_count_is_told_once_a_minute() {
+    let mut tally = Tally::default();
+    let told: Vec<bool> = [100, 101, 159, 160, 161, 40]
+        .map(|at| tally.tell(at))
+        .into();
+    assert_eq!(told, [true, false, false, true, false, true]);
+    assert!(tally.count(fault(161, Kind::Trap, "a")).is_some());
+}

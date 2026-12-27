@@ -12,7 +12,7 @@ use hyscribe_render::formatting::{is_email, sanitize_email};
 use hyscribe_render::kses::wp_kses_data;
 
 use crate::Error;
-use crate::actions::{apply_filters, fired};
+use crate::actions::{check_filters, fired, served};
 
 use super::get_option;
 
@@ -33,6 +33,39 @@ pub struct Sanitized {
     pub value: Value,
     /// The message of the `invalid_{$option}` settings error, if any.
     pub error: Option<&'static str>,
+    /// Whether an extension's check of the value did not run to its end: the
+    /// value is the stored one, `false` for none, and nothing is saved.
+    pub unchecked: bool,
+}
+
+/// The message of a value an extension's check did not run on.
+const NOT_CHECKED: &str =
+    "The new value could not be checked, so it was not saved. Please try again later.";
+
+/// What is saved of an option whose check did not run: what it holds.
+async fn unchecked(write: &mut Write<'_>, option: &str) -> Result<Sanitized, Error> {
+    Ok(Sanitized {
+        value: get_option(write, option).await?,
+        error: Some(NOT_CHECKED),
+        unchecked: true,
+    })
+}
+
+/// [`sanitize_option`] of a value `update_option()` is given. The host does
+/// not fire the filters `pre_update_option_{$option}` and
+/// `pre_update_option`, so an option one of them is on keeps its value.
+pub async fn sanitize_update(
+    write: &mut Write<'_>,
+    option: &str,
+    value: Value,
+) -> Result<Sanitized, Error> {
+    let named = format!("pre_update_option_{option}");
+    let hooks = [named.as_str(), "pre_update_option"];
+    let handed = !hyscribe_sqlcheck::secret_option(option);
+    if handed && hooks.iter().any(|hook| !served(write, hook)) {
+        return unchecked(write, option).await;
+    }
+    sanitize_option(write, option, value).await
 }
 
 /// Whether `zone` is a time zone PHP knows, as spelled.
@@ -101,7 +134,8 @@ async fn role_exists(write: &mut Write<'_>, role: &[u8]) -> Result<bool, Error> 
 /// `sanitize_option( $option, $value )` for `option`, with the error it
 /// adds, then its `sanitize_option_{$option}` filter, which an extension's
 /// `register_setting()` sanitize callback is on; a secret option's value is
-/// never handed to one.
+/// never handed to one. Where a callback did not run to its end, the option
+/// keeps its value.
 pub async fn sanitize_option(
     write: &mut Write<'_>,
     option: &str,
@@ -249,9 +283,17 @@ pub async fn sanitize_option(
     };
     if let Some(original) = original {
         let args = vec![Value::String(option.as_bytes().to_vec()), original];
-        value = apply_filters(write, &hook, value, args);
+        let (answer, unrun) = check_filters(write, &hook, value, args);
+        if unrun.is_some() {
+            return unchecked(write, option).await;
+        }
+        value = answer;
     }
-    Ok(Sanitized { value, error })
+    Ok(Sanitized {
+        value,
+        error,
+        unchecked: false,
+    })
 }
 
 #[cfg(test)]

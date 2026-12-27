@@ -10,7 +10,7 @@ use hyscribe_db::{PostFields, Write};
 use hyscribe_phpser::{Value, wp_array_set};
 
 use crate::options::{
-    Autoload, Meta, add_metadata, delete_metadata, get_metadata, get_option, sanitize_option,
+    Autoload, Meta, add_metadata, delete_metadata, get_metadata, get_option, sanitize_update,
     update_metadata, update_option,
 };
 use crate::{Error, actions};
@@ -284,7 +284,7 @@ pub async fn saved_after(write: &mut Write<'_>) -> Result<()> {
 /// the settings error it adds is dropped, as a request with no Settings
 /// screen does.
 pub async fn store_option(write: &mut Write<'_>, name: &str, value: Value) -> Result<()> {
-    let value = sanitize_option(write, name, value).await?.value;
+    let value = sanitize_update(write, name, value).await?.value;
     update_option(write, name, &value, Some(Autoload::On)).await?;
     Ok(())
 }

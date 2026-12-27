@@ -16,10 +16,11 @@ mod text;
 pub use fired::wp_comment;
 
 use hyscribe_db::{CommentFields, DbError, Meta, Write};
+use hyscribe_model::hooks::Unrun;
 use hyscribe_phpser::{Key, Value, is_empty_string, unserialize};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 
-use crate::actions::{apply_filters, fire, fired};
+use crate::actions::{check_filters, fire, fired};
 use crate::options::{add_metadata, delete_metadata, delete_object_meta};
 use crate::posts::fired::{count_stored, counted_post};
 use crate::steps::{Steps, step};
@@ -197,16 +198,22 @@ async fn insert(
 }
 
 /// `apply_filters( 'preprocess_comment', $commentdata )`, the commenter's
-/// address and IP left out of what the callbacks are handed.
-async fn preprocess(steps: &mut Steps<'_, '_, DbError>, comment: &mut NewComment) {
+/// address and IP left out of what the callbacks are handed. Refused where
+/// one of them did not run to its end.
+async fn preprocess(
+    steps: &mut Steps<'_, '_, DbError>,
+    comment: &mut NewComment,
+) -> Result<(), Refused> {
     const HOOK: &str = "preprocess_comment";
     if !fired(HOOK) {
-        return;
+        return Ok(());
     }
     let data = fired::given(comment, Vec::new());
     let filter =
-        async |w: &mut Write<'_>| Ok::<_, DbError>(apply_filters(w, HOOK, data, Vec::new()));
-    fired::preprocessed(comment, &steps.run(filter).await);
+        async |w: &mut Write<'_>| Ok::<_, DbError>(check_filters(w, HOOK, data, Vec::new()));
+    let (answer, unrun) = steps.run(filter).await;
+    fired::preprocessed(comment, &answer);
+    unrun.map_or(Ok(()), |Unrun| Err(Refused::Unchecked))
 }
 
 /// `apply_filters( 'pre_comment_approved', $approved, $commentdata )`, the
@@ -215,7 +222,8 @@ async fn preprocess(steps: &mut Steps<'_, '_, DbError>, comment: &mut NewComment
 /// not its email address, and with `first`, the approval before the fields
 /// were filtered, on the second call. An answer that is none of the statuses
 /// [`fired::status`] reads leaves the status as it was; a `WP_Error` does
-/// not cross to an extension, so none refuses the comment.
+/// not cross to an extension, so none refuses the comment. Where a callback
+/// did not run to its end the comment is held, unless it is spam or trash.
 async fn pre_approved(
     steps: &mut Steps<'_, '_, DbError>,
     comment: &NewComment,
@@ -229,9 +237,13 @@ async fn pre_approved(
     let status = fired::status_value(&approved);
     let data = fired::given(comment, fired::added(comment, first));
     let filter =
-        async |w: &mut Write<'_>| Ok::<_, DbError>(apply_filters(w, HOOK, status, vec![data]));
-    let answer = steps.run(filter).await;
-    fired::status(&answer).map_or(approved, str::to_owned)
+        async |w: &mut Write<'_>| Ok::<_, DbError>(check_filters(w, HOOK, status, vec![data]));
+    let (answer, unrun) = steps.run(filter).await;
+    let approved = fired::status(&answer).map_or(approved, str::to_owned);
+    if unrun.is_some() && approved == "1" {
+        return "0".into();
+    }
+    approved
 }
 
 /// `wp_new_comment()` with `$wp_error`, from the point where the request's
@@ -240,7 +252,8 @@ async fn pre_approved(
 /// is approved or held, the approval decided, the fields filtered, the
 /// approval decided again unless it is trash or spam, then inserted. A text
 /// the database would not take is stripped, filtered and allowed once more.
-/// A duplicate or a flood is refused and writes nothing.
+/// A duplicate, a flood or a comment a check could not run on is refused and
+/// writes nothing.
 pub async fn new_comment(
     write: &mut Write<'_>,
     context: Context<'_>,
@@ -248,7 +261,9 @@ pub async fn new_comment(
     commenter: Commenter,
 ) -> Result<Result<u64, Refused>, DbError> {
     let mut steps = Steps::new(write);
-    preprocess(&mut steps, &mut comment).await;
+    if let Err(refused) = preprocess(&mut steps, &mut comment).await {
+        return steps.finish(Ok(Err(refused)));
+    }
     let parent = match comment.parent {
         0 => None,
         parent => step!(steps, comment(parent)),

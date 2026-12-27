@@ -5329,3 +5329,31 @@ async fn an_uninstall_that_cannot_finish_is_an_error() {
     assert_eq!(ran().await, Ok(()));
     assert_eq!(role().await, None);
 }
+
+/// An option another extension's check did not run to its end on is neither
+/// changed nor added by an extension's own write.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_unchecked_option_is_not_written() {
+    use hyscribe_testkit::hooks::unrun;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let checks = [
+        ("pre_update_option", "blogname"),
+        ("pre_update_option_blogname", "blogname"),
+        ("sanitize_option_blogname", "blogname"),
+        ("sanitize_option_ext_new", "ext_new"),
+    ];
+    for (hook, name) in checks {
+        let kept = asked(&live, move |live| {
+            let before = live.get_option(name).unwrap();
+            hyscribe_model::hooks::scoped(&unrun(&[hook], None), || {
+                live.update_option(name, text("Changed"), None).unwrap();
+                live.add_option("ext_new", text("Added"), None).unwrap();
+            });
+            live.get_option(name).unwrap() == before
+        });
+        assert!(kept.await, "{hook}");
+        let added = asked(&live, |live| live.delete_option("ext_new").unwrap());
+        assert_eq!(added.await, hook != "sanitize_option_ext_new", "{hook}");
+    }
+}

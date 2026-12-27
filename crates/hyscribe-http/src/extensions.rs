@@ -41,8 +41,8 @@ use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, peek_transient, peek_transient_in, sanitize_option,
-    set_site_transient, set_transient, unexpired_transient_in, update_metadata, update_option,
-    update_user_option,
+    sanitize_update, set_site_transient, set_transient, unexpired_transient_in, update_metadata,
+    update_option, update_user_option,
 };
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment,
@@ -1240,16 +1240,11 @@ fn failed(err: impl std::fmt::Debug) -> String {
     format!("{err:?}")
 }
 
-/// `sanitize_option()`'s value, which `update_option()` and `add_option()`
-/// store; the settings error it adds is dropped, as a request with no
-/// Settings screen does.
-async fn sanitized(
-    write: &mut Write<'_>,
-    name: &str,
-    value: Value,
-) -> Result<Value, hyscribe_write::Error> {
-    let name = name.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']);
-    Ok(sanitize_option(write, name, value).await?.value)
+/// The name of an option as `update_option()` and `add_option()` trim it for
+/// `sanitize_option()`. The settings error that adds is dropped, as a request
+/// with no Settings screen does.
+fn trimmed(name: &str) -> &str {
+    name.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B'])
 }
 
 fn autoload(on: Option<bool>) -> Option<Autoload> {
@@ -1708,7 +1703,7 @@ impl hyscribe_ext::Site for Live {
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move {
-                let value = sanitized(write, &name, value).await?;
+                let value = sanitize_update(write, trimmed(&name), value).await?.value;
                 update_option(write, &name, &value, autoload(on)).await
             })
         }))
@@ -1718,8 +1713,11 @@ impl hyscribe_ext::Site for Live {
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move {
-                let value = sanitized(write, &name, value).await?;
-                add_option(write, &name, &value, autoload(on)).await
+                let sanitized = sanitize_option(write, trimmed(&name), value).await?;
+                if sanitized.unchecked {
+                    return Ok(false);
+                }
+                add_option(write, &name, &sanitized.value, autoload(on)).await
             })
         }))
     }

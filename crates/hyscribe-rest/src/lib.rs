@@ -53,6 +53,7 @@ use std::sync::OnceLock;
 
 use hyscribe_fetch::{Args, Error as FetchError, Fetched};
 use hyscribe_kses::{esc_url_raw, url_host};
+use hyscribe_model::hooks::Unrun;
 use hyscribe_model::{Comment, CommentQuery, CommentRow, Post, Term, TermQuery, User, UserQuery};
 use hyscribe_phpser::{
     JsonError, Key, Value, is_empty_string, json_decode, json_encode, json_encode_pretty, lookup,
@@ -284,7 +285,17 @@ pub trait Plugins {
     fn routes(&self) -> Vec<PluginRoute>;
     /// The answer of the extension's callback `callback` of `route` over
     /// `args`, run as `user`; none where it does not answer.
-    fn call(&self, route: &PluginRoute, callback: u32, args: &[Value], user: u64) -> Option<Value>;
+    ///
+    /// # Errors
+    ///
+    /// The callback did not run to its end.
+    fn call(
+        &self,
+        route: &PluginRoute,
+        callback: u32,
+        args: &[Value],
+        user: u64,
+    ) -> Result<Option<Value>, Unrun>;
     /// The names the filter `hook` answers over `core`'s, which a CORS
     /// header lists.
     fn cors(&self, hook: &str, core: &[&str]) -> Vec<String>;
@@ -1083,16 +1094,10 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
             if verified.is_some() {
                 served.send("X-WP-Nonce", site.create_nonce());
             }
-            // `rest_pre_dispatch`, given the request's method and route: a
-            // result it gives is the answer.
-            let route_bytes = route.to_vec();
-            let request_line: [&dyn std::any::Any; 2] = [&method, &route_bytes];
-            let early: Option<Response> =
-                hooks::apply_filters("rest_pre_dispatch", None, &request_line);
-            let dispatched = early.map_or_else(
-                || dispatch(&context, (&method, route), (params, json.err()), resumed),
-                Ok,
-            );
+            let dispatched = match hooks::admitted(&context) {
+                Ok(()) => dispatch(&context, (&method, route), (params, json.err()), resumed),
+                Err(refused) => Ok(refused.into_response()),
+            };
             match dispatched {
                 Ok(response) => response,
                 Err(Halt::NotPorted) => return Answer::Served(Served::not_ported()),

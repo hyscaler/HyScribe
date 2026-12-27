@@ -4,10 +4,10 @@
 //! (`_wp_handle_upload()`'s `{$action}_prefilter`) over the file as
 //! `$_FILES` gives it, and `upload_size_limit` (`wp_max_upload_size()`).
 
-use hyscribe_model::hooks::{apply_filters, apply_filters_among_with};
+use hyscribe_model::hooks::{apply_filters, apply_filters_among_with, checked};
 use hyscribe_phpser::{Key, Value};
 
-use super::{NO_FILE, Sent, TOO_LARGE};
+use super::{NO_FILE, NOT_CHECKED, Sent, TOO_LARGE};
 
 /// `$_FILES`' messages of the codes of `UPLOAD_ERR_*` that `_wp_handle_upload()`
 /// lists, by code; the code 5 and those beyond the list have none.
@@ -69,12 +69,16 @@ fn error(answer: &Value, kept: Option<String>) -> Option<String> {
 
 /// `apply_filters( $hook, $file )` for `$hook` the prefilter of an upload or
 /// of a sideload: the file's name and type as the filters leave them, and
-/// the error they set.
+/// the error they set, or one of the host's where a filter did not run to
+/// its end.
 pub(super) fn prefiltered(hook: &str, file: Sent) -> Sent {
     let given = file_array(&file);
-    let answered = apply_filters_among_with(hook, given.clone(), Vec::new, Vec::new());
+    let filter = || apply_filters_among_with(hook, given.clone(), Vec::new, Vec::new());
+    let (answered, ran) = checked(hook, filter);
+    let unchecked = ran.err().map(|_| NOT_CHECKED.to_string());
     if answered == given {
-        return file;
+        let error = file.error.or(unchecked);
+        return Sent { error, ..file };
     }
     let entries = answered.as_array().unwrap_or_default();
     let field = |name: &str| {
@@ -92,7 +96,7 @@ pub(super) fn prefiltered(hook: &str, file: Sent) -> Sent {
     Sent {
         name: text("name", file.name),
         kind: text("type", file.kind),
-        error: failed,
+        error: failed.or(unchecked),
         bytes: file.bytes,
     }
 }

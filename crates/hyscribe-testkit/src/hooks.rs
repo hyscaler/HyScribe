@@ -99,6 +99,49 @@ pub fn recorded_printing<R>(
     (ran, recorder.fired())
 }
 
+/// Callbacks that never run to their end: how many were due on each hook, and
+/// what the filters leave.
+struct Unrun(Mutex<BTreeMap<String, u64>>, Option<Value>);
+
+impl Unrun {
+    fn due(&self, hook: &str) {
+        let mut due = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *due.entry(hook.into()).or_default() += 1;
+    }
+}
+
+impl Dispatch for Unrun {
+    fn attached(&self, hook: &str) -> bool {
+        let due = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        due.contains_key(hook)
+    }
+
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        self.due(hook);
+        self.1.clone().unwrap_or(value)
+    }
+
+    fn action(&self, hook: &str, _: &[Value]) {
+        self.due(hook);
+    }
+
+    fn unrun(&self, hook: &str) -> u64 {
+        let due = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        due.get(hook).copied().unwrap_or_default()
+    }
+
+    fn uncrossed(&self, hook: &str, _: bool) {
+        self.due(hook);
+    }
+}
+
+/// The dispatcher of a request whose extensions' callbacks on `hooks` do not
+/// run to their end; the filters leave `answer`, or the value given.
+pub fn unrun(hooks: &[&str], answer: Option<Value>) -> Arc<dyn Dispatch> {
+    let due = hooks.iter().map(|hook| ((*hook).to_string(), 0));
+    Arc::new(Unrun(Mutex::new(due.collect()), answer))
+}
+
 /// A name and its registration's arguments.
 pub type Named = (String, Value);
 

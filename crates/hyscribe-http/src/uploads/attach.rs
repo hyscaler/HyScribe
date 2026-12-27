@@ -390,7 +390,7 @@ impl Uploads {
         handled: &Handled,
         id: u64,
     ) -> Result<(), Refused> {
-        let generated = self.made(site, actions, handled, id).await?;
+        let generated = self.made(site, handled, id)?;
         let thumbnail = match &generated.cover {
             Some(cover) => Box::pin(self.cover(site, actions, ctx, handled, cover)).await?,
             None => None,
@@ -399,12 +399,11 @@ impl Uploads {
         Ok(())
     }
 
-    /// [`Uploads::generate_with`], an image's first metadata saved where making
-    /// its sizes fails, as PHP saves it before it makes them.
-    pub(super) async fn made(
+    /// [`Uploads::generate_with`], or an image's first metadata where making
+    /// its sizes stops, as PHP saves it before it makes them.
+    pub(super) fn made(
         &self,
         site: &Site,
-        actions: &mut Actions<'_>,
         handled: &Handled,
         id: u64,
     ) -> Result<Generated, Refused> {
@@ -412,17 +411,12 @@ impl Uploads {
             &|name| site.raw_option(name).to_vec(),
             &site.added_image_sizes(),
         );
-        let (refused, first) = match self.generate_kept(sized, handled, id) {
-            Ok(generated) => return Ok(generated),
-            Err(failed) => failed,
-        };
-        if let Some(first) = first {
-            let kept = self.first_kept(handled, *first);
-            if let Err(err) = saved(actions.begin().await, id, &kept, None).await {
-                eprintln!("uploads: the metadata of attachment {id} was not saved: {err:?}");
-            }
-        }
-        Err(refused)
+        self.generate_kept(sized, handled, id)
+            .or_else(|(refused, first)| {
+                let first = first.ok_or(refused)?;
+                eprintln!("uploads: attachment {id} is kept without sizes: making them stopped");
+                Ok(self.first_kept(handled, *first))
+            })
     }
 
     /// The cover picture `wp_generate_attachment_metadata()` gives an audio
@@ -621,4 +615,4 @@ pub(crate) async fn save(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

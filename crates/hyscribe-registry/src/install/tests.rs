@@ -101,7 +101,7 @@ async fn installs_the_newest_version_that_fits() {
         done.contains("\n  hooks: Hooks, its actions, filters and shortcodes\n"),
         "{done}"
     );
-    assert!(done.contains("\n  users.profiles: Reads of users, display names, nicenames, URLs, biographies, contact methods, registration dates and published posts\n"), "{done}");
+    assert!(done.contains("\n  users.profiles: Reads of users, display names, nicenames, URLs, biographies, contact methods and published posts\n"), "{done}");
     assert!(done.ends_with("\nIt runs once its permissions are decided and it is activated from the Plugins screen.\n"), "{done}");
     assert!(!done.contains("\n  Page:"), "{done}");
     let origin = test.origin();
@@ -609,4 +609,16 @@ fn asks_lists_grants_then_limits() {
         "{lines:?}"
     );
     assert!(grants.iter().all(|line| line.contains(": ")), "{lines:?}");
+}
+
+/// An option that gives control over the site is warned of under its line.
+#[test]
+fn item_lines_warn_of_options_that_control_the_site() {
+    let text = include_str!("../../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    let listed = ["capabilities.options:ext", "capabilities.options:template"];
+    assert_eq!(
+        item_lines(&manifest, &listed.map(String::from).into()),
+        "  capabilities.options:ext: Options, ext\n  capabilities.options:template: Options, template\n    Warning: Writing template changes the active theme, whose code makes every page.\n"
+    );
 }

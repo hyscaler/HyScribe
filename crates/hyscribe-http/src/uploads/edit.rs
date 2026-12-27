@@ -266,7 +266,7 @@ impl Uploads {
             .insert_keeping_file(&mut actions, ctx, prepared)
             .await?;
         let handled = &prepared.handled;
-        let generated = self.made(site, &mut actions, handled, id).await?;
+        let generated = self.made(site, handled, id)?;
         let meta = edited_meta(&generated.meta, edit);
         let meta = self.hooks.wp_edited_image_metadata(meta, id, edit.id);
         let generated = hyscribe_image::subsizes::Generated { meta, ..generated };

@@ -4,7 +4,7 @@
 //! and the users only a person who may list users is shown (`[users]
 //! queries`, SDK 0.9): `WP_User_Query`'s arguments checked against the
 //! extension's grants, so that neither a search nor an order tells of an
-//! address or a sign in name it may not read.
+//! address, a sign in name or a registration date it may not read.
 
 use std::time::Duration;
 
@@ -75,7 +75,8 @@ pub struct UserList {
     pub counted: bool,
     /// What the list answers of each user.
     pub fields: UserFields,
-    /// Whether each user's sign in name is told (`[users] logins`).
+    /// Whether each user's sign in name and registration date are told
+    /// (`[users] logins`).
     pub login: bool,
     /// Whether each user's address is told (`[database] personal`).
     pub email: bool,
@@ -260,6 +261,7 @@ impl UserList {
         match order {
             UserOrder::Login => reads(grants, "user_login")?,
             UserOrder::Email => reads(grants, "user_email")?,
+            UserOrder::Registered => reads(grants, "user_registered")?,
             _ => {}
         }
         let search = search(get("search"), get("search_columns"))?;
@@ -350,7 +352,7 @@ fn fields(asked: Option<&Value>, grants: &Grants) -> Result<UserFields, Unlisted
 /// user: what it finds tells of the column as reading it would.
 fn reads(grants: &Grants, column: &str) -> Result<(), Unlisted> {
     match column {
-        "user_login" => grants.users(true).map_err(Unlisted::Denied),
+        "user_login" | "user_registered" => grants.users(true).map_err(Unlisted::Denied),
         "user_email" if !grants.database.personal => Err(Unlisted::Denied(
             "user_email needs [database] personal".into(),
         )),

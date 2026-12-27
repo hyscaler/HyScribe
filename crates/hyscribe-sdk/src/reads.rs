@@ -94,8 +94,9 @@ pub fn force_balance_tags(html: &str) -> Result<String, SdkError> {
 }
 
 /// `get_the_author_meta( $field, $user_id )` of `display_name`,
-/// `user_nicename` or `user_url`, of `user_login` under `[users] logins`,
-/// and of user meta as [`get_user_meta`] reads it: empty for no such user.
+/// `user_nicename` or `user_url`, of `user_login` and `user_registered`
+/// under `[users] logins`, and of user meta as [`get_user_meta`] reads it:
+/// empty for no such user.
 pub fn get_the_author_meta(field: &str, user: u64) -> Result<String, SdkError> {
     text(context::get(
         "get_the_author_meta",
@@ -136,10 +137,10 @@ pub fn count_user_posts(user: u64, post_types: &[&str]) -> Result<u64, SdkError>
 /// while the person acting may list users (SDK 0.9): by `role`, `role__in`,
 /// `role__not_in`, `include`, `exclude`, `search` in `search_columns`,
 /// `orderby` (a column of the user, or `include`) and `order`; each user's
-/// `user_registered` and `roles` too, `user_login` under `[users] logins`
+/// `roles` too, `user_login` and `user_registered` under `[users] logins`
 /// and `user_email` under `[database] personal`. A search in one of these
-/// two columns, which `search` reads unless `search_columns` names others,
-/// or an order by one, needs its permission; the order is by login unless
+/// columns, which `search` reads unless `search_columns` names others, or
+/// an order by one, needs its permission; the order is by login unless
 /// `orderby` names another. `fields` answers a column (`"ID"`,
 /// `"display_name"`) as a list of strings, or a list of columns as an object
 /// of strings for each user. A cron event, an activation, an upgrade and an

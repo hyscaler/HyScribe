@@ -239,7 +239,8 @@ fn a_list_is_bounded() {
 }
 
 /// Neither a search nor an order tells of an address without `[database]
-/// personal`, or of a sign in name without `[users] logins`, named or not.
+/// personal`, or of a sign in name or a registration date without `[users]
+/// logins`, named or not.
 #[test]
 fn a_hidden_column_is_neither_searched_nor_sorted_by() {
     let mut no_email = grants();
@@ -268,6 +269,8 @@ fn a_hidden_column_is_neither_searched_nor_sorted_by() {
         String::new(),
         r#""orderby":"login""#.into(),
         r#""orderby":"include""#.into(),
+        r#""orderby":"registered""#.into(),
+        r#""orderby":"user_registered","order":"desc""#.into(),
         format!(r#"{id},"search":"*a*","search_columns":["user_login"]"#),
         format!(r#"{id},"search":"*a*""#),
         format!(r#"{id},"search":"12""#),
@@ -430,6 +433,10 @@ fn fields_are_columns_the_grants_tell() {
     for (asked, why) in [
         (r#""user_login""#, "[users] logins is not in the manifest"),
         (r#"["user_login"]"#, "[users] logins is not in the manifest"),
+        (
+            r#""user_registered""#,
+            "[users] logins is not in the manifest",
+        ),
         (r#""user_email""#, "user_email needs [database] personal"),
         (r#"["user_email"]"#, "user_email needs [database] personal"),
     ] {

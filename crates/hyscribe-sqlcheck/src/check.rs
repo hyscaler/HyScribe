@@ -10,6 +10,10 @@
 //!
 //! The same walk runs over the reparsed text for the round trip, where it
 //! numbers the `?` markers instead of the literals.
+//!
+//! MySQL gives a parameter the type of its neighbours when it prepares the
+//! statement, so `IF(a, ?, 5)` turns text into a number. The walk marks what
+//! gives such a parameter its literal's type back ([`TYPED`]).
 
 use std::collections::VecDeque;
 use std::fmt::Display;
@@ -29,10 +33,19 @@ use sqlparser::ast::{
     Update, Value, ValueWithSpan, Values, WildcardAdditionalOptions, With,
 };
 
-use crate::{Kind, NETWORK_CORE, PERSONAL, Policy, Refused, SCOPED_CORE, WHOLE_CORE, scope};
+use crate::{
+    Kind, NETWORK_CORE, PERSONAL, Policy, Refused, SCOPED_CORE, WHOLE_CORE, scope, whole_parts,
+};
 
 /// Marks a placeholder's number in the walk's text, around it.
 pub(crate) const PARAM: char = '\u{E001}';
+
+/// Marks, around it, text that only [`crate::CheckedStatement::typed`] has.
+pub(crate) const TYPED: char = '\u{E002}';
+
+/// Functions that answer a date with the fraction digits of their first
+/// argument, which a parameter does not tell.
+const DATED: [&str; 4] = ["UNIX_TIMESTAMP", "CONVERT_TZ", "DATE_ADD", "DATE_SUB"];
 
 /// Functions an extension may call, the constant ADR 0025 reviews.
 const FUNCTIONS: [&str; 73] = [
@@ -232,6 +245,9 @@ struct Walk<'a> {
     lock: Option<LockClause>,
     /// Whether any query of the statement locks the rows it reads.
     locking: bool,
+    /// The round trip's walk is over the typed text, whose [`TYPED`] parts
+    /// it takes off again.
+    typed: bool,
 }
 
 /// The tables MySQL and MariaDB join in one `SELECT`, `UPDATE` or `DELETE`.
@@ -272,16 +288,6 @@ fn single(name: &mut ObjectName) -> R<&mut Ident> {
     }
 }
 
-/// Checks, normalizes and prints `statement`. `values` receives the string
-/// literals; without it the walk is the round trip's, over printed text.
-pub(crate) fn statement(
-    policy: Policy<'_>,
-    statement: &mut Statement,
-    values: Option<&mut Vec<String>>,
-) -> R<(Kind, String)> {
-    walked(policy, statement, values).map(|walked| (walked.kind, walked.sql))
-}
-
 /// A statement the walk took: its text, its placeholders marked.
 pub(crate) struct Walked {
     pub(crate) kind: Kind,
@@ -294,11 +300,14 @@ pub(crate) struct Walked {
     pub(crate) locking: bool,
 }
 
-/// [`statement`], and what the host must know to run it.
+/// Checks, normalizes and prints `statement`, and tells what the host must
+/// know to run it. `values` receives the string literals; without it the walk
+/// is the round trip's, over printed text, the typed one when `typed`.
 pub(crate) fn walked(
     policy: Policy<'_>,
     statement: &mut Statement,
     values: Option<&mut Vec<String>>,
+    typed: bool,
 ) -> R<Walked> {
     let mut walk = Walk {
         policy,
@@ -316,6 +325,7 @@ pub(crate) fn walked(
         copies: Vec::new(),
         lock: None,
         locking: false,
+        typed,
     };
     let (kind, sql) = match statement {
         Statement::Query(query) => (Kind::Select, walk.query(query)?),
@@ -565,6 +575,13 @@ fn conjunctions<'e>(expr: &'e Expr, out: &mut Vec<&'e Expr>) {
     }
 }
 
+/// Takes the parentheses off `expr`.
+fn unnest(expr: &mut Expr) {
+    while let Expr::Nested(inner) = expr {
+        *expr = std::mem::replace(inner.as_mut(), Expr::Value(Value::Null.with_empty_span()));
+    }
+}
+
 /// A string literal, its parentheses aside.
 fn literal(expr: &Expr) -> Option<&str> {
     match expr {
@@ -575,6 +592,99 @@ fn literal(expr: &Expr) -> Option<&str> {
         }) => Some(text),
         _ => None,
     }
+}
+
+/// `inner` within `open` and `close`, which only the typed text has.
+fn typed(open: &str, inner: &str, close: &str) -> String {
+    format!("{TYPED}{open}{TYPED}{inner}{TYPED}{close}{TYPED}")
+}
+
+/// The type of a literal that writes a date, or a date and a time to the
+/// second; none for any other text, an impossible date included.
+fn moment(text: &str) -> Option<&'static str> {
+    let shape: String = text
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect();
+    let kind = match shape.as_str() {
+        "0000-00-00" => "DATE",
+        "0000-00-00 00:00:00" => "DATETIME",
+        _ => return None,
+    };
+    let mut numbers = text.split(['-', ' ', ':']).flat_map(str::parse::<u32>);
+    let [year, month, day] = std::array::from_fn(|_| numbers.next().unwrap_or_default());
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return None,
+    };
+    let timed = numbers.zip([24, 60, 60]).all(|(part, end)| part < end);
+    ((1..=days).contains(&day) && timed).then_some(kind)
+}
+
+/// The type MySQL gives `STR_TO_DATE()` for a constant format, by the parts
+/// it reads; `%d`, `%D` and `%e` alone count as neither, as in its source.
+fn read_as(format: &str) -> &'static str {
+    let mut parts = Vec::new();
+    let mut chars = format.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            parts.extend(chars.next());
+        }
+    }
+    let any = |of: &str| parts.iter().any(|part| of.contains(*part));
+    match (any("MVUXYWabcjmvuxyw"), any("HISThiklrs"), any("f")) {
+        (true, _, true) => "DATETIME(6)",
+        (false, _, true) => "TIME(6)",
+        (true, true, false) => "DATETIME",
+        (false, true, false) => "TIME",
+        (_, false, false) => "DATE",
+    }
+}
+
+/// The arguments of a call of `name`.
+fn call<'e>(expr: &'e mut Expr, name: &str) -> Option<&'e mut Vec<FunctionArg>> {
+    match expr {
+        Expr::Function(Function {
+            name: called,
+            args: FunctionArguments::List(list),
+            ..
+        }) if called.to_string() == name => Some(&mut list.args),
+        _ => None,
+    }
+}
+
+/// The first placeholder of `CONCAT(?)` or, for a long text, `CONCAT(?, ?)`.
+fn concatenated(expr: &mut Expr) -> Option<&mut Expr> {
+    let args = call(expr, "CONCAT")?.iter_mut();
+    let bound = args.map(|arg| match arg {
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(inner)) if placeholder(inner) => Some(inner),
+        _ => None,
+    });
+    bound.collect::<Option<Vec<_>>>()?.into_iter().next()
+}
+
+fn placeholder(expr: &Expr) -> bool {
+    matches!(expr, Expr::Value(value) if matches!(value.value, Value::Placeholder(_)))
+}
+
+/// What a [`TYPED`] part at the top of `expr` surrounds. Each is a shape the
+/// walk prints for nothing else: an extension's own `CONCAT('a')` is printed
+/// `CONCAT(CONCAT(?))`.
+fn surrounded(expr: &mut Expr) -> Option<&mut Expr> {
+    if let Expr::Cast { expr: inner, .. } = expr {
+        let read = |inner: &mut Expr| match call(inner, "STR_TO_DATE").map(Vec::as_mut_slice) {
+            Some([_, FunctionArg::Unnamed(FunctionArgExpr::Expr(format))]) => {
+                concatenated(format).is_some()
+            }
+            _ => false,
+        };
+        return (placeholder(inner) || read(inner)).then_some(inner);
+    }
+    concatenated(expr)
 }
 
 impl Walk<'_> {
@@ -1366,10 +1476,11 @@ impl Walk<'_> {
     }
 
     fn expr(&mut self, expr: &mut Expr) -> R {
-        while let Expr::Nested(inner) = expr {
-            let inner =
-                std::mem::replace(inner.as_mut(), Expr::Value(Value::Null.with_empty_span()));
-            *expr = inner;
+        unnest(expr);
+        if self.typed
+            && let Some(inner) = surrounded(expr)
+        {
+            *expr = inner.clone();
         }
         Ok(match expr {
             Expr::Identifier(ident) => self.column(ident)?,
@@ -1380,11 +1491,35 @@ impl Walk<'_> {
                 }
                 _ => return Err(not_allowed("a name of more than two parts")),
             },
+            // `CONCAT()` of one text is that text, as a string to both
+            // engines, its collation as weak as a literal's; of the parts of
+            // a long one, that text whole.
+            Expr::Value(ValueWithSpan {
+                value: Value::SingleQuotedString(_) | Value::DoubleQuotedString(_),
+                ..
+            }) => {
+                let parts = literal(expr).map_or(1, |text| whole_parts(text).count());
+                let mark = self.compared(expr)?;
+                let more = format!(", {mark}").repeat(parts - 1);
+                typed("CONCAT(", &mark, &format!("{more})"))
+            }
             Expr::Value(value) => self.value(value)?,
             Expr::BinaryOp { left, op, right } => {
+                let interval = |side: &Expr| matches!(side, Expr::Interval(_));
+                let walk: fn(&mut Self, &mut Expr) -> R = match op {
+                    BinaryOperator::Eq
+                    | BinaryOperator::NotEq
+                    | BinaryOperator::Lt
+                    | BinaryOperator::LtEq
+                    | BinaryOperator::Gt
+                    | BinaryOperator::GtEq
+                    | BinaryOperator::Spaceship => Self::compared,
+                    _ if interval(left) || interval(right) => Self::dated,
+                    _ => Self::expr,
+                };
                 let op = binary(op).ok_or_else(|| not_allowed(&format!("the operator {op}")))?;
-                let left = self.expr(left)?;
-                format!("({left} {op} {})", self.expr(right)?)
+                let left = walk(self, left)?;
+                format!("({left} {op} {})", walk(self, right)?)
             }
             Expr::UnaryOp { op, expr } => {
                 let op = match op {
@@ -1421,9 +1556,9 @@ impl Walk<'_> {
                 low,
                 high,
             } => {
-                let expr = self.expr(expr)?;
-                let low = self.expr(low)?;
-                let high = self.expr(high)?;
+                let expr = self.compared(expr)?;
+                let low = self.compared(low)?;
+                let high = self.compared(high)?;
                 format!("({expr}{} BETWEEN {low} AND {high})", not(*negated))
             }
             Expr::Like {
@@ -1434,9 +1569,9 @@ impl Walk<'_> {
                 escape_char,
             } => {
                 need(!*any, "LIKE ANY")?;
-                let expr = self.expr(expr)?;
-                let pattern = self.expr(pattern)?;
-                let escape = self.optional(escape_char)?;
+                let expr = self.compared(expr)?;
+                let pattern = self.compared(pattern)?;
+                let escape = escape_char.as_mut().map(|c| self.compared(c)).transpose()?;
                 let escape = escape.map(|c| format!(" ESCAPE {c}")).unwrap_or_default();
                 format!("({expr}{} LIKE {pattern}{escape})", not(*negated))
             }
@@ -1448,7 +1583,7 @@ impl Walk<'_> {
             } => {
                 let keyword = if *regexp { "REGEXP" } else { "RLIKE" };
                 let expr = self.expr(expr)?;
-                let walked = self.expr(pattern)?;
+                let walked = self.compared(pattern)?;
                 // A pattern made per row can fail per row, an oracle of the row's values.
                 need(
                     matches!(pattern.as_ref(), Expr::Value(_)),
@@ -1586,8 +1721,35 @@ impl Walk<'_> {
     /// A side of `IN`: an expression, or a row of them.
     fn row(&mut self, expr: &mut Expr) -> R {
         match expr {
-            Expr::Tuple(items) => Ok(format!("({})", self.list(items)?)),
+            Expr::Tuple(items) => Ok(format!("({})", self.compared_list(items)?)),
+            other => self.compared(other),
+        }
+    }
+
+    /// An expression where both engines read a parameter as they read a
+    /// literal: compared with another, or stored in a column.
+    fn compared(&mut self, expr: &mut Expr) -> R {
+        unnest(expr);
+        match expr {
+            Expr::Value(value) => self.value(value),
             other => self.expr(other),
+        }
+    }
+
+    fn compared_list(&mut self, exprs: &mut [Expr]) -> R {
+        let sql: R<Vec<String>> = exprs.iter_mut().map(|expr| self.compared(expr)).collect();
+        Ok(sql?.join(", "))
+    }
+
+    /// The date an interval is added to or a function reads: a literal that
+    /// writes one is of its type, so the answer has no fraction digits.
+    fn dated(&mut self, expr: &mut Expr) -> R {
+        match literal(expr).and_then(moment) {
+            Some(kind) => {
+                let sql = self.compared(expr);
+                sql.map(|sql| typed("CAST(", &sql, &format!(" AS {kind})")))
+            }
+            None => self.expr(expr),
         }
     }
 
@@ -1700,6 +1862,14 @@ impl Walk<'_> {
             args.is_empty() || !NO_ARGUMENTS.contains(&canonical),
             "an argument to this function",
         )?;
+        let read_as = match args.as_slice() {
+            [_, FunctionArg::Unnamed(FunctionArgExpr::Expr(format))]
+                if canonical == "STR_TO_DATE" =>
+            {
+                literal(format).map(read_as)
+            }
+            _ => None,
+        };
         let mut items = Vec::with_capacity(args.len());
         for (position, arg) in args.iter_mut().enumerate() {
             items.push(match arg {
@@ -1713,6 +1883,11 @@ impl Walk<'_> {
                     need(UNITS.contains(&unit.as_str()), "this TIMESTAMPDIFF unit")?;
                     *expr = Expr::Identifier(Ident::new(unit.clone()));
                     unit
+                }
+                FunctionArg::Unnamed(FunctionArgExpr::Expr(expr))
+                    if position == 0 && DATED.contains(&canonical) =>
+                {
+                    self.dated(expr)?
                 }
                 FunctionArg::Unnamed(FunctionArgExpr::Expr(expr)) => self.expr(expr)?,
                 FunctionArg::Unnamed(FunctionArgExpr::Wildcard) if canonical == "COUNT" => {
@@ -1731,7 +1906,11 @@ impl Walk<'_> {
                 other => return refuse(other),
             }
         }
-        Ok(sql + ")")
+        sql += ")";
+        Ok(match read_as {
+            Some(kind) => typed("CAST(", &sql, &format!(" AS {kind})")),
+            None => sql,
+        })
     }
 
     /// A column name, alone or qualified: its qualifier and its text.
@@ -1756,7 +1935,7 @@ impl Walk<'_> {
             return Err(not_allowed("a tuple assignment"));
         };
         let (qualifier, column) = self.qualified(name)?;
-        Ok((qualifier, format!("{column} = {}", self.expr(value)?)))
+        Ok((qualifier, format!("{column} = {}", self.compared(value)?)))
     }
 
     fn assignments(&mut self, assignments: &mut [Assignment]) -> R {
@@ -1982,7 +2161,7 @@ impl Walk<'_> {
         *value_keyword = false;
         let mut printed = Vec::with_capacity(rows.len());
         for row in rows {
-            printed.push(format!("({})", self.list(&mut row.content)?));
+            printed.push(format!("({})", self.compared_list(&mut row.content)?));
         }
         Ok(format!("VALUES {}", printed.join(", ")))
     }
@@ -2277,6 +2456,14 @@ mod tests {
 
     use crate::{Prepared, Scopes, lex};
 
+    fn statement(
+        policy: Policy<'_>,
+        tree: &mut Statement,
+        values: Option<&mut Vec<String>>,
+    ) -> R<(Kind, String)> {
+        walked(policy, tree, values, false).map(|walked| (walked.kind, walked.sql))
+    }
+
     static NONE: BTreeSet<String> = BTreeSet::new();
 
     #[test]
@@ -2422,5 +2609,50 @@ mod tests {
             statement(policy, &mut tree, None),
             Err(Refused::NotAllowed("'x'".into()))
         );
+    }
+
+    #[test]
+    fn a_moment_is_a_date_that_can_be() {
+        for (text, kind) in [
+            ("2020-02-29", Some("DATE")),
+            ("2000-02-29", Some("DATE")),
+            ("1900-02-29", None),
+            ("2021-02-29", None),
+            ("2021-02-28", Some("DATE")),
+            ("2020-04-31", None),
+            ("2020-04-30", Some("DATE")),
+            ("2020-12-31", Some("DATE")),
+            ("2020-12-32", None),
+            ("2020-13-01", None),
+            ("2020-00-01", None),
+            ("2020-01-00", None),
+            ("2020-1-01", None),
+            ("2020-01-01 23:59:59", Some("DATETIME")),
+            ("2020-01-01 24:00:00", None),
+            ("2020-01-01 00:60:00", None),
+            ("2020-01-01 00:00:60", None),
+            ("2020-01-01 00:00:00.5", None),
+            ("2020-01-01T00:00:00", None),
+            ("", None),
+        ] {
+            assert_eq!(moment(text), kind, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_format_reads_as_the_parts_it_names() {
+        for (format, kind) in [
+            ("%Y-%m-%d", "DATE"),
+            ("%d", "DATE"),
+            ("H%%i", "DATE"),
+            ("%", "DATE"),
+            ("%H:%i", "TIME"),
+            ("%d %H", "TIME"),
+            ("%Y %H", "DATETIME"),
+            ("%T.%f", "TIME(6)"),
+            ("%Y %f", "DATETIME(6)"),
+        ] {
+            assert_eq!(read_as(format), kind, "{format}");
+        }
     }
 }

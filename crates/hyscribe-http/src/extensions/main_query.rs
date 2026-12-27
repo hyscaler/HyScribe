@@ -343,6 +343,32 @@ pub(crate) fn missing(site: &Site, asked: &HashMap<String, String>) {
     }
 }
 
+/// The hooks over the request's `vars`. Where they set one of `orderby` and
+/// `order`, the other stays as asked.
+fn main_query(
+    request: &Request,
+    asked: &HashMap<String, String>,
+    vars: BTreeMap<String, Value>,
+    flags: BTreeSet<String>,
+) -> Changed {
+    let list = asked.get(crate::ORDERBY_LIST);
+    let by = list.map(|list| hyscribe_phpser::parse_str(list.as_bytes()));
+    let by = by.or_else(|| vars.get("orderby").cloned());
+    let order = vars.get("order").cloned();
+    let mut changed = request.main_query(vars, flags);
+    keep_asked(&mut changed.vars, by, order);
+    changed
+}
+
+fn keep_asked(set: &mut BTreeMap<String, Value>, by: Option<Value>, order: Option<Value>) {
+    let (name, asked) = match (set.contains_key("orderby"), set.contains_key("order")) {
+        (true, false) => ("order", order),
+        (false, true) => ("orderby", by),
+        _ => return,
+    };
+    set.extend(asked.map(|asked| (name.to_owned(), asked)));
+}
+
 /// `p`, `page_id` and `attachment_id` each take precedence over `post__in`.
 /// The caller still checks the type, status and permissions of the row.
 pub(crate) async fn by_id(
@@ -404,10 +430,10 @@ pub(crate) async fn one(
             .filter(|(_, on)| *on)
             .map(|(name, _)| name.to_owned())
             .collect();
-        request.main_query(vars, flags)
+        main_query(request, asked, vars, flags)
     };
     let by_id = matches!(key, "p" | "page_id" | "attachment_id");
-    apply(&changed, &mut query, by_id);
+    apply(&changed, &mut query, (by_id, feed));
     let posts = site.db.main_posts(&query, changed.clauses.as_ref()).await?;
     Ok(posts.into_iter().next())
 }
@@ -427,7 +453,7 @@ pub(crate) async fn change(
     let changed = if crate::asks_404(asked) || crate::date_query(asked).invalid {
         error(site, request, asked, flags.feed)
     } else {
-        request.main_query(vars(site, asked), flags.names())
+        main_query(request, asked, vars(site, asked), flags.names())
     };
     let paged = absint(&Value::String(
         asked.get("paged").cloned().unwrap_or_default().into_bytes(),
@@ -454,10 +480,10 @@ pub(crate) async fn screen(
     let (listed, flags) = screen_vars(&kind.name, archive, args, &page);
     let mut vars = vars(site, &args.asked);
     vars.extend(listed);
-    let changed = request.main_query(vars, flags);
+    let changed = main_query(request, &args.asked, vars, flags);
     let mut query = page.query;
-    let clauses = changed_query(site, changed, (page.page, false), &mut query).await?;
-    Ok((query, clauses))
+    let clauses = changed_query(site, changed, (page.page, false), &mut query).await;
+    clauses.map(|clauses| (query, clauses))
 }
 
 /// The query vars `wp_edit_posts_query()` gives the list of type `kind`, which
@@ -516,7 +542,7 @@ async fn changed_query(
         query.offset = u32::try_from(crate::offset(paged, per_page.into())).unwrap_or(u32::MAX);
     }
     apply_tax(site, &changed, query).await?;
-    apply(&changed, query, false);
+    apply(&changed, query, (false, feed));
     Ok(changed.clauses)
 }
 
@@ -534,7 +560,7 @@ async fn apply_tax(site: &Site, changed: &Changed, query: &mut PostQuery) -> Res
 
 /// The changes shared by lists and singular queries. A path already
 /// resolved to an ID must meet both that restriction and `post__in`.
-fn apply(changed: &Changed, query: &mut PostQuery, by_id: bool) {
+fn apply(changed: &Changed, query: &mut PostQuery, (by_id, feed): (bool, bool)) {
     let get = |name: &str| changed.vars.get(name);
     let meta = super::query::meta(get).flatten();
     if let Some(meta) = &meta {
@@ -553,7 +579,11 @@ fn apply(changed: &Changed, query: &mut PostQuery, by_id: bool) {
         let by = get("orderby").cloned().unwrap_or(Value::Null);
         // An order the `query` call does not serve was refused when set.
         let order = super::query::order(Some(&by), get("order"), query, meta.as_ref());
-        query.order = order.unwrap_or_default();
+        query.order = crate::distinct(order.unwrap_or_default());
+        // Relevance stays first in a search no order is named for.
+        if !query.exact && (!feed || !by.is_empty()) {
+            super::query::relevance(query, Some(&by));
+        }
     }
     if changed.refused {
         query.include = Some(Vec::new());

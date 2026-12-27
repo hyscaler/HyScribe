@@ -195,6 +195,7 @@ return array(
 	'admin-plugins-activate-dates-zoned' => $plugins_zoned( $plugins_case( array(), null, 'activate', 'dates' ) ),
 	'admin-plugins-activate-locale'     => $plugins_case( array(), null, 'activate', 'locale' ),
 	'admin-plugins-activate-locale-own' => $plugins_own_locale( $plugins_case( array(), null, 'activate', 'locale' ) ),
+	'admin-plugins-activate-addresses'  => $plugins_case( array(), null, 'activate', 'addresses' ),
 	'admin-plugins-activate-hash'       => $plugins_fixed_key( $plugins_case( array(), null, 'activate', 'hash' ) ),
 	'admin-plugins-activate-usermeta'   => $plugins_case( array(), null, 'activate', 'usermeta-write' ),
 	'admin-plugins-activate-roles'      => $plugins_case( array(), null, 'activate', 'roles' ),

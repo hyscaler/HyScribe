@@ -317,9 +317,9 @@ impl Write<'_> {
         };
         let mut c = Columns::new(&row);
         let object = c.integer("object_id");
-        let object = c.finish(object)?;
-        let fields = metadata(std::slice::from_ref(&row))?.pop();
-        Ok(fields.map(|(key, value)| (object, key, value)))
+        let key = c.nullable("meta_key").unwrap_or_default();
+        let value = c.nullable("meta_value");
+        c.finish(Some((object, key, value)))
     }
 
     /// `update_metadata_by_mid()`'s `UPDATE` of the row `id`.

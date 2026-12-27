@@ -425,6 +425,115 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
         },
     )
     .await;
+    let labelled = async |conn: &mut Connection, query: &str| {
+        Unread::label(true);
+        let request = crate::admin::saves::tests::types::labelled_request();
+        let asked = (1, "edit", Constants::default());
+        let answer = answered_within(request, (writer, conn), asked, (query, "")).await;
+        Unread::label(false);
+        answer
+    };
+    check(
+        "admin-own-posts-bulk-edit-terms",
+        async |conn| {
+            let tickets = [(970, "ext_ticket", "draft"), (971, "ext_ticket", "publish")];
+            own_posts(writer, conn, (&tickets, &bug)).await?;
+            setup(writer, conn, async |w, _| {
+                let taxonomy = |name: &str| hyscribe_write::terms::Registered {
+                    name: name.into(),
+                    hierarchical: true,
+                    object_types: vec!["ext_ticket".into()],
+                    default_term: false,
+                    counter: None,
+                };
+                let (label, held) = (taxonomy("ext_label"), taxonomy("ext_held"));
+                let args = TermArgs::default();
+                let red = wp_insert_term(w, &label, b"Red", &args).await?.term_id;
+                let kept = wp_insert_term(w, &held, b"Kept", &args).await?.term_id;
+                let blue = wp_insert_term(w, &label, b"Blue", &args).await?.term_id;
+                wp_set_object_terms(w, 970, &[TermRef::Id(blue)], &label, false).await?;
+                Ok((red, kept))
+            })
+            .await
+        },
+        async |conn, (red, kept)| {
+            let query = format!(
+                "post_type=ext_ticket&action=edit&bulk_edit=Update&post[]=970&post[]=971\
+                 &post_author=-1&comment_status=&ping_status=&_status=-1\
+                 &post_category[]=0&post_category[]=1\
+                 &tax_input[ext_label][]=0&tax_input[ext_label][]={red}\
+                 &tax_input[ext_held][]=0&tax_input[ext_held][]={kept}\
+                 &tax_input[ext_ticket_kind]=Crash,+Bug&tax_input[post_tag]=Urgent"
+            );
+            assert!(matches!(labelled(conn, &query).await?, Answer::Redirect(_)));
+            Ok(())
+        },
+    )
+    .await;
+    let lease = "post_type=ext_lease&action=edit&bulk_edit=Update&post[]=970&post_author=-1\
+                 &comment_status=&ping_status=&_status=-1&tax_input[post_tag]=Urgent";
+    for categories in ["", "&post_category[]=0&post_category[]=1"] {
+        check(
+            "admin-own-posts-bulk-edit-tags",
+            async |conn| own_posts(writer, conn, (&[(970, "ext_lease", "publish")], &[])).await,
+            async |conn, ()| {
+                // PHP dies of a type error on terms of the wrong shape.
+                for (terms, why) in [
+                    ("ext_ticket&tax_input[ext_label]=1", "terms PHP cannot read"),
+                    (
+                        "ext_ticket&tax_input[ext_ticket_kind][]=Bug",
+                        "terms PHP cannot read",
+                    ),
+                    (
+                        "ext_lease&tax_input[category][]=1",
+                        "terms of another type's taxonomy",
+                    ),
+                    (
+                        "ext_lease&tax_input[ext_label][]=1",
+                        "terms of another type's taxonomy",
+                    ),
+                ] {
+                    let query = format!(
+                        "action=edit&bulk_edit=Update&post[]=970&post_author=-1&comment_status=\
+                         &ping_status=&_status=-1&post_type={terms}"
+                    );
+                    let refused = labelled(conn, &query).await.unwrap_err();
+                    assert_eq!(refused, format!("Unported({why:?})"), "{terms}");
+                }
+                let query = format!("{lease}{categories}");
+                assert!(matches!(labelled(conn, &query).await?, Answer::Redirect(_)));
+                Ok(())
+            },
+        )
+        .await;
+    }
+    check(
+        "admin-own-posts-bulk-edit-categories",
+        async |conn| own_posts(writer, conn, (&[(970, "ext_doc", "publish")], &[])).await,
+        async |conn, ()| {
+            let query = "post_type=ext_doc&action=edit&bulk_edit=Update&post[]=970&post_author=-1\
+                         &comment_status=&ping_status=&_status=-1\
+                         &post_category[]=0&post_category[]=1";
+            assert!(matches!(labelled(conn, query).await?, Answer::Redirect(_)));
+            Ok(())
+        },
+    )
+    .await;
+    // A type without tags.
+    check(
+        "admin-own-posts-bulk-edit-tags",
+        async |conn| own_posts(writer, conn, (&[(970, "ext_lease", "publish")], &[])).await,
+        async |conn, ()| {
+            let asked = (1, "edit", Constants::default());
+            let refused = answered(writer, conn, asked, (lease, ""))
+                .await
+                .unwrap_err();
+            assert_eq!(refused, r#"Unported("terms of another type's taxonomy")"#);
+            assert!(matches!(labelled(conn, lease).await?, Answer::Redirect(_)));
+            Ok(())
+        },
+    )
+    .await;
     check(
         "admin-own-post-trash-term",
         async |conn| own_posts(writer, conn, (&ticket("publish"), &bug)).await,

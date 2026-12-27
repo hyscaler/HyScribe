@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Text literals beside values of every kind, in the form of statements.list:
+# PHP sends them in the statement's text and HyScribe binds them, and MySQL
+# types a parameter by its neighbours. reference/db/statements-golden.sh runs
+# them in turn over the table of literals.sql, a read after each write.
+if	SELECT IF(1, '', 5), IF(0, '', 5), IF(1, 'abc', 5), IF('1', 'a', 'b'), IF('0.5', 1, 2), IF('abc', 1, 2)	-
+if-columns	SELECT IF(id > 2, 'abc', n), IF(id > 2, '1.5', n), IF(id > 2, 'abc', d), IF(id > 2, 'abc', dc), IF(id > 2, 'abc', f), IF(id > 2, 'é', b) FROM {prefix}hsl_kinds ORDER BY id	-
+if-kinds	SELECT IF(id = 1, 'x', 1.50), IF(id = 1, 'x', 1e3), IF(id = 1, 'x', TRUE), IF(id = 1, 'x', NULL), IF(id = 1, IF(id = 2, 'x', 1), 3) FROM {prefix}hsl_kinds ORDER BY id	-
+case	SELECT CASE WHEN id = 1 THEN 'abc' ELSE n END, CASE n WHEN '10' THEN 'abc' WHEN '9x' THEN 'q' ELSE 5 END, CASE '10' WHEN n THEN 1 WHEN s THEN 2 ELSE 5 END FROM {prefix}hsl_kinds ORDER BY id	-
+coalesce	SELECT COALESCE(n, 'abc'), COALESCE(d, 'abc'), COALESCE(dt, 'abc'), COALESCE(ti, 'abc'), COALESCE(f, 'abc'), COALESCE(dc, 'abc'), COALESCE(NULL, 'abc') FROM {prefix}hsl_kinds ORDER BY id	-
+ifnull	SELECT IFNULL(n, 'abc'), IFNULL(d, 'abc'), IFNULL(dt, 'abc'), IFNULL(ti, ''), IFNULL(f, '0'), IFNULL(dc, '0') FROM {prefix}hsl_kinds ORDER BY id	-
+nullif	SELECT NULLIF(n, '10'), NULLIF('10', n), NULLIF(s, '10'), NULLIF('10x', n), NULLIF('10', 10), NULLIF('abc', 0) FROM {prefix}hsl_kinds ORDER BY id	-
+greatest	SELECT GREATEST(n, '9'), LEAST(n, '9'), GREATEST('9', '10'), GREATEST(9, '10'), GREATEST(n, 'abc'), GREATEST(dc, '2.501'), GREATEST(f, '1.6'), GREATEST(dt, '2024-06-01') FROM {prefix}hsl_kinds ORDER BY id	-
+greatest-dates	SELECT id FROM {prefix}hsl_kinds WHERE GREATEST(d, '2025-06-01') > '2025-06-01' ORDER BY id	-
+union	SELECT n FROM {prefix}hsl_kinds WHERE id = 1 UNION SELECT 'abc'	-
+union-first	SELECT 'abc' UNION SELECT 5	-
+union-all	SELECT '' AS x, 5 AS y UNION ALL SELECT 5, 'abc'	-
+union-derived	SELECT x.v FROM (SELECT '10' AS v UNION ALL SELECT '9' UNION ALL SELECT 5) AS x ORDER BY x.v	-
+arithmetic	SELECT '10' + n, '1.10' + dc, n - '1', n * '1.5', n / '4', n % '3', n DIV '3' FROM {prefix}hsl_kinds ORDER BY id	-
+arithmetic-literals	SELECT '5' + 1, '5' + '6', '5' * '1.5', '7' / '2', '7.5' % 2, -'5', -'5.50', '5.5' - 3, 1 / '4', 'abc' + 1	-
+bits	SELECT '3' | 4, '7' & '3', '7' ^ 1, '18446744073709551615' | 0, b & '18446744073709551615' FROM {prefix}hsl_kinds ORDER BY id	-
+truth	SELECT 'a' OR 0, '1' AND '0.2', '1' XOR 'x', NOT '0', 'a' IS NULL	-
+compare	SELECT 5 = '5', 5 = '5.0', '5' = '5.0', 5 <=> '5', '' = 0, 'abc' = 0, '10' > 9, '10' > '9', 'a' < 'B', 'a' = 'A', 'a' <=> NULL	-
+compare-number	SELECT n = '10', n = '10abc', n > '9.5', n <> '', b = '18446744073709551615', dc = '2.5', f < '2' FROM {prefix}hsl_kinds ORDER BY id	-
+compare-text	SELECT s = '10', tx = 'ZED', s >= '1', s = 10 FROM {prefix}hsl_kinds ORDER BY id	-
+compare-date	SELECT d = '2025-05-05', d > '2025-01-01 00:00:00', dt = '2024-02-29 00:00:00', ti > '3:0:0', DATE(d) = '2025-05-05', YEAR(d) = '2025' FROM {prefix}hsl_kinds ORDER BY id	-
+compare-made	SELECT IF(n > 5, 'yes', 0) = 'yes', COALESCE(n, '0') < '9', COALESCE(n, '0') < 9, COALESCE(d, '') = '', IF(id > 0, 'ZED', 'x') = tx, LOWER('ZED') = tx FROM {prefix}hsl_kinds ORDER BY id	-
+in	SELECT n IN ('10', '9'), n IN (10, '9.0'), s IN ('10', 9), '10' IN (n, s), d IN ('2025-05-05', '2024-02-29 23:59:59'), (id, n) IN (('1', '10'), ('3', '9')) FROM {prefix}hsl_kinds ORDER BY id	-
+between	SELECT n BETWEEN '9' AND '10', n BETWEEN '9.5' AND '10.5', d BETWEEN '2024-01-01' AND '2025-12-31', '9' BETWEEN n AND 10, s BETWEEN '0' AND '99' FROM {prefix}hsl_kinds ORDER BY id	-
+like	SELECT s LIKE '1%', n LIKE '1%', 'abc' LIKE 'A%', '10' LIKE n, s LIKE '1|%' ESCAPE '|', n LIKE CONCAT('%', '0'), s REGEXP '^1' FROM {prefix}hsl_kinds ORDER BY id	-
+where-literal	SELECT id FROM {prefix}hsl_kinds WHERE '10' ORDER BY id	-
+order-literal	SELECT id FROM {prefix}hsl_kinds ORDER BY 'id' DESC, id	-
+order-made	SELECT id FROM {prefix}hsl_kinds ORDER BY IF(n = 10, 'a', n), id	-
+order-coalesce	SELECT id FROM {prefix}hsl_kinds ORDER BY COALESCE(n, '100'), id	-
+order-field	SELECT id FROM {prefix}hsl_kinds ORDER BY FIELD(n, '9', '10'), FIELD(s, 9, '10'), id	-
+limit	SELECT id FROM {prefix}hsl_kinds WHERE n > '5' ORDER BY id LIMIT 1	-
+group	SELECT IF(n > 5, 'hi', 0) AS k, COUNT(*) FROM {prefix}hsl_kinds GROUP BY k ORDER BY k	-
+aggregates	SELECT MAX(IF(id = 1, n, '')), MIN(IF(id = 1, n, 'z')), SUM(IF(id = 1, n, '0')), SUM('2.5'), MAX('10'), SUM(n * '1.5'), COUNT(DISTINCT IF(id > 1, 'x', id)), GROUP_CONCAT(IF(id > 1, 'x', id) ORDER BY id) FROM {prefix}hsl_kinds	-
+numbers-made	SELECT ABS('-5.5'), ROUND('2.567', 2), ROUND('2.5'), TRUNCATE('2.567', 1), MOD('7', 3), CEIL('1.2'), FLOOR('1.8')	-
+text-made	SELECT CONCAT('a', n, '5'), CONCAT('a'), CONCAT(CONCAT('a')), CONCAT_WS('-', n, 'x'), LEFT('abc', '2'), REPLACE(n, '1', 5), LPAD(n, '5', 0), FIND_IN_SET(n, '9,10'), CHAR_LENGTH('é漢'), HEX('é'), TRIM(LEADING '1' FROM s), SUBSTRING('abcdef', '2', '3') FROM {prefix}hsl_kinds ORDER BY id	-
+latin1	SELECT COALESCE(l, 'z'), IF(id = 1, 'z', l), l = 'x' FROM {prefix}hsl_kinds ORDER BY id	-
+casts	SELECT CAST('5.9' AS SIGNED), CAST('5abc' AS SIGNED), CAST('5.678' AS DECIMAL(10,2)), CAST('18446744073709551615' AS UNSIGNED), CAST('2020-01-01' AS DATE), CAST('2020-01-01 10:11:12' AS DATETIME), CAST('10:11:12' AS TIME), CAST('abc' AS CHAR(2)), CONVERT('5.9', SIGNED)	-
+clock	SELECT HOUR('10:11:12'), HOUR('300:11:12'), MINUTE('2020-01-01 10:11:12'), SECOND('10:11:12')	-
+dates	SELECT DATE('2020-01-01 10:00:00'), DATE_FORMAT('2020-01-01', '%Y/%m'), DATEDIFF('2020-01-05', '2020-01-01'), TIMESTAMPDIFF(MONTH, '2020-01-31', d), YEAR('2020-03-04'), WEEK('2020-03-04', '1') FROM {prefix}hsl_kinds ORDER BY id	-
+date-add	SELECT DATE_ADD('2020-01-31', INTERVAL 1 DAY), DATE_ADD('2020-01-01', INTERVAL n MINUTE), DATE_SUB('2020-01-01 10:00:00', INTERVAL '1' DAY), '2020-01-01' + INTERVAL 1 HOUR, '2020-01-01 10:00:00' - INTERVAL 1 DAY, DATE_ADD('2020-02-30', INTERVAL 1 DAY), DATE_ADD(d, INTERVAL '1' DAY) FROM {prefix}hsl_kinds ORDER BY id	-
+unix	SELECT UNIX_TIMESTAMP('2020-01-01 00:00:00'), UNIX_TIMESTAMP('2020-01-01'), UNIX_TIMESTAMP(DATE_ADD('2020-02-29', INTERVAL 1 DAY)), CONVERT_TZ('2020-01-01 12:00:00', '+00:00', '+05:30')	-
+str-to-date	SELECT STR_TO_DATE('01,5,2013', '%d,%m,%Y'), STR_TO_DATE('10:11', '%H:%i'), STR_TO_DATE('2020-01-02 10:11', '%Y-%m-%d %H:%i'), STR_TO_DATE('2020-01-02 10:11:12.5', '%Y-%m-%d %{prefix}hsl_kinds.%f'), STR_TO_DATE('10:11:12.5', '%{prefix}hsl_kinds.%f'), STR_TO_DATE('5', '%d'), STR_TO_DATE('bad', '%Y'), CAST(STR_TO_DATE('2020-01-02', '%Y-%m-%d') AS CHAR)	-
+subquery	SELECT id, (SELECT IF(COUNT(*) > 0, 'yes', 0) FROM {prefix}hsl_kinds x WHERE x.n = {prefix}hsl_kinds.n), IF(id = 1, (SELECT 'x'), 5) FROM {prefix}hsl_kinds ORDER BY id	-
+json	SELECT JSON_UNQUOTE(JSON_EXTRACT('{"a":"b"}', '$.a')), JSON_CONTAINS('[1,2]', '1'), JSON_EXTRACT('{"a":5}', '$.a') = '5'	-
+prepared	SELECT IF(s = %s, %s, %d), COALESCE(n, %s) FROM {prefix}hsl_kinds ORDER BY id	["","none",42,"n/a"]
+rounded	SELECT ROUND(n/'3', 2), ROUND(f, 2), TRUNCATE(f, 1), ROUND(f), ROUND(f * 1e20), ROUND(f, -1), ROUND(f, 40), ROUND('2.5', 2), ROUND(-0.001 * f, 2), ROUND(dc, 1), ROUND(n, 2), ROUND(f, 2) AS r FROM {prefix}hsl_kinds ORDER BY id	-
+rounded-made	SELECT ROUND(f, 2) + 1, 1.255 - ROUND(f, 2), ROUND(f, 2) * 1.10, ROUND(f, 2) / 2, ROUND(f, 2) % 2, -ROUND(f, 2), (ROUND(f, 2)), ABS(ROUND(f, 2)), COALESCE(ROUND(f, 2), 0), IFNULL(ROUND(f, 1), 0.125), IF(id = 1, ROUND(f, 2), 1), IF(id = 1, ROUND(f, 2), NULL), CASE WHEN id = 1 THEN ROUND(f, 2) ELSE 0 END, CASE id WHEN 1 THEN ROUND(f, 2) WHEN 3 THEN ROUND(f, 3) END, ROUND(f, 2) + 1e0, ROUND(f, 2) + f, ROUND(f, 2) DIV 1 FROM {prefix}hsl_kinds ORDER BY id	-
+rounded-sums	SELECT MIN(ROUND(f, 2)), MAX(ROUND(f, 2)), SUM(ROUND(f, 2)), AVG(ROUND(f, 2)), ROUND(SUM(f) / COUNT(*), 2), COALESCE(ROUND(AVG(f), 1), 0), SUM(f), MAX(f) FROM {prefix}hsl_kinds	-
+rounded-star	SELECT ROUND(f, 1), k.*, ROUND(f, 2) FROM {prefix}hsl_kinds k ORDER BY id	-
+long-derived	SELECT LENGTH(x.v), MD5(x.v) FROM (SELECT '{long}' AS v) AS x	-
+long-union	SELECT LENGTH(x.v), MD5(x.v) FROM (SELECT '{long}' AS v UNION SELECT 'b') AS x ORDER BY 1	-
+long-if	SELECT LENGTH(x.v), MD5(x.v), LENGTH(x.w) FROM (SELECT IF(id = 1, '{long}', 'z') AS v, CONCAT('{long}', s) AS w FROM {prefix}hsl_kinds) AS x ORDER BY 1, 2, 3	-
+long-group	SELECT LENGTH(MAX(x.v)), MD5(MAX(x.v)) FROM (SELECT '{long}' AS v FROM {prefix}hsl_kinds GROUP BY n) AS x	-
+set-if	UPDATE {prefix}hsl_kinds SET s = IF(s = '', '', 42), tx = IF(tx = '', '', 42.5)	-
+set-if-after	SELECT id, s, tx FROM {prefix}hsl_kinds ORDER BY id	-
+set-if-column	UPDATE {prefix}hsl_kinds SET s = IF(s = '', '', n) WHERE id < 5	-
+set-if-column-after	SELECT id, s FROM {prefix}hsl_kinds ORDER BY id	-
+set-case	UPDATE {prefix}hsl_kinds SET s = CASE WHEN n > 5 THEN 'big' ELSE 7 END	-
+set-case-after	SELECT id, s FROM {prefix}hsl_kinds ORDER BY id	-
+set-coalesce	UPDATE {prefix}hsl_kinds SET s = COALESCE(n, 'none'), tx = IFNULL(dt, 'none')	-
+set-coalesce-after	SELECT id, s, tx FROM {prefix}hsl_kinds ORDER BY id	-
+set-nullif	UPDATE {prefix}hsl_kinds SET s = NULLIF('x', n), tx = GREATEST(n, '9')	-
+set-nullif-after	SELECT id, s, tx FROM {prefix}hsl_kinds ORDER BY id	-
+set-number	UPDATE {prefix}hsl_kinds SET n = n + '1.6', dc = dc * '1.1', f = '0.1' + '0.2', b = '5'	-
+set-number-after	SELECT id, n, dc, f, b FROM {prefix}hsl_kinds ORDER BY id	-
+set-plain	UPDATE {prefix}hsl_kinds SET n = '12', s = 'q', d = '2020-02-02 02:02:02', dt = '2020-02-02', ti = '01:01:01', f = '1.25', dc = '9.99' WHERE id = '2'	-
+set-plain-after	SELECT id, n, s, d, dt, ti, f, dc FROM {prefix}hsl_kinds ORDER BY id	-
+set-date	UPDATE {prefix}hsl_kinds SET s = DATE_ADD('2020-01-01', INTERVAL 1 DAY), tx = STR_TO_DATE('2020-01-02', '%Y-%m-%d'), d = IF(id = 1, '2020-01-01 00:00:00', d)	-
+set-date-after	SELECT id, s, tx, d FROM {prefix}hsl_kinds ORDER BY id	-
+insert	INSERT INTO {prefix}hsl_kinds (id, n, s) VALUES ('7', '5', IF(1, '', 5)), (8, 1, COALESCE(NULL, 'q'))	-
+insert-after	SELECT id, n, s FROM {prefix}hsl_kinds ORDER BY id	-
+insert-select	INSERT INTO {prefix}hsl_kinds (id, n, s, d) SELECT id + 10, '5', IF(n > 5, 'hi', n), '2020-01-01' FROM {prefix}hsl_kinds WHERE id < 5	-
+insert-select-after	SELECT id, n, s, d FROM {prefix}hsl_kinds ORDER BY id	-
+upsert	INSERT INTO {prefix}hsl_kinds (id, n, s) VALUES ('1', '5', 'dup') ON DUPLICATE KEY UPDATE n = n + '5', s = IF(VALUES(s) = 'dup', '', 42)	-
+upsert-after	SELECT id, n, s FROM {prefix}hsl_kinds ORDER BY id	-
+update-where	UPDATE {prefix}hsl_kinds SET tx = 'hit' WHERE IF(n > 5, 'yes', 0) = 'yes'	-
+update-where-after	SELECT id, tx FROM {prefix}hsl_kinds ORDER BY id	-
+delete-where	DELETE FROM {prefix}hsl_kinds WHERE COALESCE(b, '5') = '5'	-
+delete-where-after	SELECT id, id FROM {prefix}hsl_kinds ORDER BY id	-

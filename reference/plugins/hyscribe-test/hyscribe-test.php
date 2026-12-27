@@ -44,7 +44,7 @@
  *   it writes the profile fields of `[users] write` and changes a sign in
  *   name as `[users] login_write` does, keeping the answers there;
  *   while it is `locale`, activation adds `ext_locale`, what the locale
- *   calls answer in an action; while it is `hash`, activation signs with
+ *   calls answer in an action, while it is `addresses`, the site's; while it is `hash`, activation signs with
  *   the plugin's own scheme, which stores the site's `secret_key`; while
  *   it is `usermeta-write`, activation writes user meta of its own
  * - while `ext_hooks` is `recurrence`, activation schedules one event of each
@@ -1288,6 +1288,9 @@ register_activation_hook(
 		if ( 'locale' === get_option( 'ext_hooks' ) ) {
 			add_option( 'ext_locale', hyscribe_test_locales() );
 		}
+		if ( 'addresses' === get_option( 'ext_hooks' ) ) {
+			add_option( 'ext_locale', hyscribe_test_addresses() );
+		}
 		if ( 'hash' === get_option( 'ext_hooks' ) ) {
 			wp_hash( 'admin1', 'ext_scheme' );
 		}
@@ -1557,6 +1560,21 @@ add_action(
 	},
 	1
 );
+
+// While `ext_hooks` is `commenter`: each comment hook, the user it runs for
+// and whether they may edit posts, appended to `ext_ran`.
+foreach ( array( 'pre_comment_on_post', 'preprocess_comment', 'wp_insert_comment', 'comment_post' ) as $hook ) {
+	add_filter(
+		$hook,
+		function ( $given ) use ( $hook ) {
+			if ( 'commenter' === get_option( 'ext_hooks' ) ) {
+				$ran = sprintf( '%s %d %d;', $hook, get_current_user_id(), current_user_can( 'edit_posts' ) );
+				update_option( 'ext_ran', get_option( 'ext_ran', '' ) . $ran );
+			}
+			return $given;
+		}
+	);
+}
 
 // What a count callback ran for, appended to `ext_ran`.
 function hyscribe_test_ran( $taxonomy, $terms ) {
@@ -1847,6 +1865,24 @@ function hyscribe_test_log_rows() {
 			'post_id'    => 1,
 			'meta_key'   => '_ext_sql',
 			'meta_value' => 'from sql',
+		)
+	);
+}
+
+// The site's addresses, those of the admin and the login screen apart, as
+// their paths are not PHP's.
+function hyscribe_test_addresses() {
+	return implode(
+		' ',
+		array(
+			home_url(),
+			home_url( '/shop/', 'relative' ),
+			site_url( 'x', 'https' ),
+			includes_url( 'js/a.js' ),
+			content_url( 'a' ),
+			plugins_url( 'a.js', __FILE__ ),
+			plugin_dir_url( __FILE__ ),
+			rest_url( 'ext/v1/a' ),
 		)
 	);
 }

@@ -551,8 +551,12 @@ impl Site for TestSite {
     }
 
     /// `edit_posts` and any capabilities set by [`TestSite::set_caps`],
-    /// and nothing while the option `ext_hooks` is `visitor`.
+    /// and nothing while the option `ext_hooks` is `visitor`; who asks may
+    /// manage plugins but while the option `ext_visits` is set.
     fn user_can(&self, capability: &str, _: &[Value]) -> bool {
+        if capability == "activate_plugins" {
+            return self.option("ext_visits").is_none();
+        }
         if capability == "edit_post" {
             self.note("may edit".into());
         }
@@ -1984,6 +1988,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "wp_ext_record_revisions_to_keep",
             "wp_get_attachment_metadata",
             "wp_get_custom_css",
+            "wp_insert_comment",
             "wp_link_query",
             "wp_link_query_args",
             "wp_list_categories",
@@ -4193,6 +4198,73 @@ fn activates_and_deactivates_in_instances_of_their_own() -> Result<(), Fault> {
     assert_eq!(
         loaded.record(0).map(|record| record.faults().len()),
         Some(2)
+    );
+    Ok(())
+}
+
+/// A fault in the request of someone who may not manage plugins stops the
+/// extension for that request only: it is counted apart, written and told
+/// once a minute, and disables nothing. One in the cron counts as before.
+#[test]
+fn a_visitor_s_faults_never_disable() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
+    let site = TestSite::new();
+    site.set_option("ext_visits", "1");
+    let faulted = |at: u64, hook: &str| {
+        site.now.store(at, std::sync::atomic::Ordering::Relaxed);
+        let request = loaded.request(&site);
+        assert_eq!(request.filter(hook, text("kept"), &[]), text("kept"));
+        assert_eq!(request.filter("ext_echo", text("x"), &[]), text("x"));
+        assert_eq!(request.filter("the_content", text("x"), &[]), text("x"));
+        request.reports().len()
+    };
+    let kept = || faults::visitors(folder).map(|visitors| visitors.text());
+    assert_eq!(faulted(1_000, "ext_trap"), 1);
+    assert_eq!(kept().as_deref(), Some("visitors 1 1000 trap ext_trap\n"));
+    for at in [1_001, 1_030, 1_059] {
+        assert_eq!(faulted(at, "ext_trap"), 0);
+    }
+    assert_eq!(kept().as_deref(), Some("visitors 1 1000 trap ext_trap\n"));
+    assert_eq!(faulted(1_060, "ext_stack"), 1);
+    assert_eq!(kept().as_deref(), Some("visitors 5 1060 trap ext_stack\n"));
+    let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
+    assert!(!extension.disabled());
+    assert_eq!(loaded.record(0), Some(Record::default()));
+    for at in [1_200, 1_201, 1_202] {
+        site.now.store(at, std::sync::atomic::Ordering::Relaxed);
+        let request = loaded.request(&site).in_background();
+        request.filter("ext_trap", text("kept"), &[]);
+        assert_eq!(request.reports().len(), 1);
+    }
+    assert!(extension.disabled());
+    assert_eq!(kept().as_deref(), Some("visitors 5 1060 trap ext_stack\n"));
+    Ok(())
+}
+
+/// The lifecycle exports count whoever asked, and faults of visitors'
+/// requests that cannot be written are told.
+#[test]
+fn a_visitor_s_faults_that_cannot_be_written_are_reported() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
+    let site = TestSite::new();
+    site.set_option("ext_visits", "1");
+    site.set_option("ext_hooks", "trap");
+    let request = loaded.request(&site);
+    assert!(matches!(request.activate(0), Err(Fault::Trap(_))));
+    let counted = loaded.record(0).map(|record| record.faults().len());
+    assert_eq!(counted, Some(1));
+    assert_eq!(faults::visitors(folder), None);
+    let taken = folder.join(faults::VISITORS);
+    std::fs::create_dir_all(taken.join("x")).map_err(|e| Fault::Refused(e.to_string()))?;
+    let request = loaded.request(&site);
+    request.filter("ext_trap", text("kept"), &[]);
+    let reports = request.reports();
+    let told: Vec<&Fault> = reports.iter().map(|report| &report.fault).collect();
+    assert!(
+        matches!(told.as_slice(), [Fault::Unrecorded(_), Fault::Trap(_)]),
+        "{told:?}"
     );
     Ok(())
 }

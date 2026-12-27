@@ -29,7 +29,12 @@ pub(crate) const FILE: &str = "hyscribe-test/hyscribe-test.php";
 /// permission it asks for approved (ADR 0032), not yet active, and gives
 /// its folder.
 pub(crate) fn install(plugins: &Path) -> std::path::PathBuf {
-    let folder = install_undecided(plugins);
+    install_as(plugins, MANIFEST)
+}
+
+/// [`install`] with another manifest.
+pub(crate) fn install_as(plugins: &Path, manifest: &str) -> std::path::PathBuf {
+    let folder = install_undecided_as(plugins, manifest);
     approve_every(&hyscribe_ext::installed::find(plugins, FILE).unwrap());
     folder
 }
@@ -90,9 +95,7 @@ pub(crate) fn install_undecided(plugins: &Path) -> std::path::PathBuf {
 /// that loads the extension and does not test the limits: a busy machine
 /// does not end its calls. The Plugins screen lists such a manifest's limits.
 pub(crate) fn install_wide(plugins: &Path) -> std::path::PathBuf {
-    let folder = install_undecided_as(plugins, &wide_manifest());
-    approve_every(&hyscribe_ext::installed::find(plugins, FILE).unwrap());
-    folder
+    install_as(plugins, &wide_manifest())
 }
 
 /// The test extension's manifest with the limits of [`install_wide`].
@@ -1019,7 +1022,7 @@ async fn requests_go_through_the_site_s_client() {
         let lost = live.fetch(&request("http://nowhere.test/"), &|_| true);
         let (sender, _) = mpsc::channel(1);
         let acting = Live(
-            Through::Action(sender),
+            Through::Action(sender, Arc::default()),
             None,
             Arc::default(),
             Arc::default(),
@@ -1394,7 +1397,7 @@ async fn calls_fail_where_nothing_can_be_written() {
     let (sender, jobs) = mpsc::channel(1);
     drop(jobs);
     let live = Live(
-        Through::Action(sender),
+        Through::Action(sender, Arc::default()),
         None,
         Arc::default(),
         Arc::default(),
@@ -1419,7 +1422,7 @@ fn user_options_are_the_current_user_s() {
     let viewer = Arc::new(Viewer::default());
     let live = |posting| {
         Live(
-            Through::Action(sender.clone()),
+            Through::Action(sender.clone(), Arc::default()),
             None,
             Arc::default(),
             Arc::default(),
@@ -1448,7 +1451,7 @@ fn what_is_not_served_yet() {
     let (sender, _) = mpsc::channel(1);
     let fields = Arc::new(Fields::default());
     let live = Live(
-        Through::Action(sender),
+        Through::Action(sender, Arc::default()),
         None,
         Arc::default(),
         fields.clone(),
@@ -1663,9 +1666,10 @@ async fn an_action_s_extensions_report_their_faults() {
     let reports = acted.reports();
     assert!(matches!(reports.as_slice(), [Report { hook, .. }] if hook == "activate"));
     // Its writes land when it ends, which counts as a table change.
-    let before = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    let written = write.written();
+    let before = written.of("hyscribe-test");
     drop(acted);
-    assert!(CHANGES.load(std::sync::atomic::Ordering::Relaxed) > before);
+    assert_eq!(written.of("hyscribe-test"), before + 1);
 }
 
 /// A panic in the extensions' thread is the action's.
@@ -1861,7 +1865,7 @@ async fn a_query_fails_with_its_statement() {
         let asked = hyscribe_phpser::json_decode(asked.as_bytes()).unwrap();
         let (sender, mut jobs) = mpsc::channel(1);
         let live = Live(
-            Through::Action(sender),
+            Through::Action(sender, Arc::default()),
             None,
             Arc::default(),
             Arc::default(),
@@ -2672,7 +2676,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
     // An action that ends once the key is read stores and signs nothing.
     let (sender, mut jobs) = mpsc::channel(1);
     let acting = Live(
-        Through::Action(sender),
+        Through::Action(sender, Arc::default()),
         None,
         Arc::default(),
         Arc::default(),
@@ -2763,7 +2767,7 @@ async fn the_locale_is_the_user_s_in_an_action() {
     let (sender, jobs) = mpsc::channel(1);
     drop(jobs);
     let gone = Live(
-        Through::Action(sender),
+        Through::Action(sender, Arc::default()),
         None,
         Arc::new(Theme::new(true)),
         Arc::default(),
@@ -3346,12 +3350,12 @@ async fn an_extension_s_writes_are_counted() {
         let query = hyscribe_ext::sql::Prepared::raw(sql).unwrap();
         hyscribe_ext::sql::check(policy, &query).unwrap()
     };
-    let counted = |slug: &str| lock(&WRITES).get(slug).copied();
     let live = Arc::new(live);
     let read = check("SELECT 1 FROM wp_ext_count");
     let locking = check("SELECT 1 FROM wp_ext_count FOR UPDATE");
     let write = check("UPDATE wp_ext_count SET a = 1 WHERE b = 2");
-    let before = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    let slugs = ["count-read", "count-lock", "count-write", "count-other"];
+    let before = slugs.map(|slug| live.writes(slug));
     let failed = asked(&live, move |live| {
         let mut failed = vec![live.statement("count-read", &read, bounds).is_err()];
         failed.push(live.statement("count-lock", &locking, bounds).is_err());
@@ -3365,17 +3369,10 @@ async fn an_extension_s_writes_are_counted() {
     })
     .await;
     assert!(failed.iter().all(|failed| *failed), "no table, no writer");
-    assert_eq!(counted("count-read"), None);
-    assert_eq!(counted("count-lock"), Some(1));
-    assert_eq!(counted("count-write"), Some(3));
     // A table change is counted for every extension: the three above.
-    // Read first, the count only growing while other tests run beside this.
-    let mine = live.writes("count-write");
-    let after = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
-    assert!(after >= before + 3);
-    assert!(mine >= 3 + before + 3 && mine <= 3 + after);
-    assert_eq!(counted("count-other"), None);
-    assert!(live.writes("count-other") >= before + 3);
+    let after = slugs.map(|slug| live.writes(slug));
+    let counts: Vec<u64> = after.iter().zip(before).map(|(a, b)| a - b).collect();
+    assert_eq!(counts, [3, 1 + 3, 3 + 3, 3]);
 }
 
 /// A write another HyScribe process made, which the stamp file shows, counts
@@ -3843,6 +3840,47 @@ async fn an_action_s_uploads_are_its_site_s() {
     for answer in unserved.await {
         assert_eq!(answer, Err(UNSERVED.into()));
     }
+}
+
+/// In an action without a site, the site's addresses are under the ones the
+/// action has, pretty permalinks among them, and nothing without either.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_s_addresses_are_its_site_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let placed = Posting {
+        home: "https://a.test".into(),
+        admin: "https://a.test/wp/hs-admin/".into(),
+        ..posting()
+    };
+    let (_, live) = scratch(Theme::new(true), Some(placed)).await;
+    let found = asked(&live, |live| {
+        let structure = text("/%postname%/");
+        hyscribe_ext::Site::update_option(live, "permalink_structure", structure, None).unwrap();
+        let read = |name: &str, args: &[Value]| {
+            let url = context_get(live, name, args).unwrap();
+            String::from_utf8(url.to_php_string()).unwrap()
+        };
+        [
+            read("home_url", &[text("/b")]),
+            read("admin_url", &[text("edit.php?x")]),
+            read("wp_login_url", &[]),
+            read("wp_registration_url", &[]),
+            read("rest_url", &[text("ext/v1/a")]),
+        ]
+    });
+    assert_eq!(
+        found.await,
+        [
+            "https://a.test/b",
+            "https://a.test/wp/hs-admin/edit?x",
+            "https://a.test/wp/hs-login",
+            "https://a.test/wp/hs-login?action=register",
+            "https://a.test/wp-json/ext/v1/a",
+        ]
+    );
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let found = asked(&live, |live| context_get(live, "home_url", &[]));
+    assert_eq!(found.await, Err(UNSERVED.into()));
 }
 
 /// The files an extension keeps are the site's uploads folder's, an
@@ -4610,34 +4648,14 @@ fn term_arguments_are_read_as_given() {
     );
 }
 
-/// The writes every extension made in this process and the table changes:
-/// the counters init's loads follow.
-fn shared_writes() -> u64 {
-    let writes: u64 = lock(&WRITES).values().sum();
-    writes + CHANGES.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// How far the shared counters move in each step of a pass of
-/// [`init_loads_of_a_pass`] when no other test writes: only the two actions
-/// count.
-const OWN_WRITES: [u64; 7] = [0, 0, 0, 1, 0, 0, 1];
-
-/// A row changed without another stamp makes a second run of init visible.
-/// A write of any test running beside this one counts for every extension,
-/// as a site's own would, so only a pass whose counters moved by this test's
-/// own writes is judged, and any other is run anew.
+/// A row changed without another stamp makes a second run of init visible,
+/// and the writes counted for the extension move in the two actions alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_outside_write_reloads_init_once_across_actions_and_views() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let expected = [false, true, true, true, false, false, true];
-    for _ in 0..100 {
-        let (seen, moved) = init_loads_of_a_pass().await;
-        if moved == OWN_WRITES {
-            assert_eq!(seen, expected);
-            return;
-        }
-    }
-    panic!("another test wrote while each of 100 passes ran");
+    let (seen, moved) = init_loads_of_a_pass().await;
+    assert_eq!(seen, [false, true, true, true, false, false, true]);
+    assert_eq!(moved, [0, 0, 0, 1, 0, 0, 1]);
 }
 
 /// What each step of the scenario saw: whether init loaded the stored type.
@@ -4696,9 +4714,11 @@ async fn init_loads_of_a_pass() -> ([bool; 7], Vec<u64>) {
     };
     let row = "INSERT INTO wp_ext_log (created, message) VALUES ('2026-12-01 10:00:00', 'row')";
     let mut moved = Vec::new();
-    let mut step = shared_writes();
+    let written = db.written();
+    let writes = || written.of("hyscribe-test");
+    let mut step = writes();
     let mut note = || {
-        let now = shared_writes();
+        let now = writes();
         moved.push(now - step);
         step = now;
     };
@@ -5054,7 +5074,7 @@ async fn a_query_s_time_leaves_out_the_wait_for_its_turn() {
     let writer = writer.unwrap().unwrap();
     let (sender, mut jobs) = mpsc::channel(1);
     let live = Live(
-        Through::Action(sender),
+        Through::Action(sender, Arc::default()),
         None,
         Arc::default(),
         Arc::default(),

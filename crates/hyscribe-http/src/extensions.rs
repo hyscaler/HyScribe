@@ -15,7 +15,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_config::{Constants, Secret};
-use hyscribe_db::cache::{Table, Tables};
+use hyscribe_db::cache::{Table, Tables, Written};
 use hyscribe_db::{Accounts, Allowance, Db, DbError, Open, Write, Writer};
 use hyscribe_ext::lists::{UNSERVED, UserList};
 use hyscribe_ext::sql::{
@@ -113,29 +113,12 @@ const NO_FETCHES: &str = "outbound requests are off";
 /// Database work of an extension's host call, run in an action's `Write`.
 use hyscribe_write::actions::Job;
 
-/// The writes extensions made to their tables in this process, by slug, and
-/// the table changes (`dbDelta()`, `DROP`, `TRUNCATE`) of any of them: what
-/// an `init` that read its own tables is loaded again by.
-static WRITES: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Counts a write of the extension `slug`, or a table change for none.
-fn written(slug: Option<&str>) {
-    match slug {
-        Some(slug) => *lock(&WRITES).entry(slug.to_string()).or_default() += 1,
-        None => {
-            CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-}
-
-/// A write of an extension's, counted by [`written`] when dropped.
-struct Counted(String);
+/// A write of an extension's to its site, counted when dropped.
+struct Counted(Arc<Written>, String);
 
 impl Drop for Counted {
     fn drop(&mut self) {
-        written(Some(&self.0));
+        self.0.write(&self.1);
     }
 }
 
@@ -145,8 +128,9 @@ enum Through {
     /// statement on its own account when the site makes them, else a
     /// `SELECT` on the read session.
     Own(Option<Arc<Writer>>, Db, Option<Arc<Accounts>>, Handle),
-    /// In the action's transaction, which runs the jobs sent while it waits.
-    Action(mpsc::Sender<Sent>),
+    /// In the action's transaction, which runs the jobs sent while it waits,
+    /// the writes of its site counted.
+    Action(mpsc::Sender<Sent>, Arc<Written>),
 }
 
 /// How long an extension's transaction in a page view stays open: what its
@@ -468,9 +452,12 @@ pub(crate) fn user_can(
     user: u64,
     (cap, args): (&str, &[Value]),
 ) -> bool {
-    let reads = crate::login::LoginReads::new(site, handle, now);
-    let caps = hyscribe_auth::caps::User::load(&reads, site.db.prefix(), user);
-    user != 0 && caps.has_cap(&reads, cap, args)
+    // A hook may ask from within a write, whose thread runs its database work.
+    tokio::task::block_in_place(|| {
+        let reads = crate::login::LoginReads::new(site, handle, now);
+        let caps = hyscribe_auth::caps::User::load(&reads, site.db.prefix(), user);
+        user != 0 && caps.has_cap(&reads, cap, args)
+    })
 }
 
 /// Who an action's extensions write posts as (`wp_insert_post()`): the
@@ -1545,7 +1532,7 @@ impl Live {
                     write.commit().await.map_err(failed)
                 })
             }),
-            Through::Action(jobs) => {
+            Through::Action(jobs, _) => {
                 let sent = jobs.blocking_send(Sent::Job(job)).ok();
                 let answer = sent.and_then(|()| answered.blocking_recv().ok());
                 answer.unwrap_or(Err(GONE.into()))
@@ -1572,6 +1559,14 @@ impl Live {
 }
 
 impl Live {
+    /// The count of the extensions' writes to the site the calls run on.
+    fn written(&self) -> Arc<Written> {
+        match &self.0 {
+            Through::Own(_, db, ..) => db.written(),
+            Through::Action(_, written) => Arc::clone(written),
+        }
+    }
+
     /// `wp_hash( $data, $scheme )` with a plugin's scheme: `wp_salt()` derives
     /// its salt from `SECRET_KEY`, else the `secret_key` option, drawn and
     /// stored when it is not set.
@@ -2362,6 +2357,12 @@ impl hyscribe_ext::Site for Live {
                 let dir = self.read_options(|option| urls::upload_dir_in(&uploads, option, &time));
                 dir?.map_err(String::from)
             }
+            // `answer_at()` has no uploads folder: that one is above.
+            Get(name, args) if urls::NAMES.contains(&name.as_str()) && self.2.site().is_none() => {
+                let home = self.posting()?.home;
+                let url = self.read_options(|option| urls::answer_at(&home, option, name, args));
+                url?.map_err(String::from)
+            }
             Get(name, args) if name == "wp_rand" => {
                 let bound = |at: usize, default| match args.get(at) {
                     None | Some(Value::Null) => Ok(default),
@@ -2702,7 +2703,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn delta(&self, queries: &str, own: &BTreeSet<String>) -> Result<Vec<String>, Unmade> {
-        written(None);
+        self.written().change();
         let queries = queries.to_string();
         let own: Vec<String> = own.iter().cloned().collect();
         let delta = self.ask(Box::new(move |write| {
@@ -2718,7 +2719,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn drop_table(&self, name: &str) -> Result<(), String> {
-        written(None);
+        self.written().change();
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().drop_own(&name).await })
@@ -2726,7 +2727,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn truncate_table(&self, name: &str) -> Result<(), String> {
-        written(None);
+        self.written().change();
         let name = name.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().truncate_own(&name).await })
@@ -2805,7 +2806,7 @@ impl hyscribe_ext::Site for Live {
     ) -> Result<Rows, Unanswered> {
         // Counted when the call ends, whichever way it does.
         let _counted = (statement.kind() != Kind::Select || statement.locking())
-            .then(|| Counted(slug.to_string()));
+            .then(|| Counted(self.written(), slug.to_string()));
         if let Some((reader, accounts, handle)) = self.read_session() {
             // A row scoped table's rows are the checker's alone to hold.
             let accounts = accounts.as_ref().filter(|_| !statement.scoped());
@@ -2838,16 +2839,15 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn writes(&self, slug: &str) -> u64 {
-        let own = lock(&WRITES).get(slug).copied().unwrap_or_default();
         let outside = match &self.0 {
             Through::Own(_, db, ..) => db.outside_writes(),
-            Through::Action(_) => self
+            Through::Action(..) => self
                 .ask(Box::new(|write| {
                     Box::pin(async move { Ok::<_, DbError>(write.outside_writes()) })
                 }))
                 .unwrap_or_default(),
         };
-        own + outside + CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+        self.written().of(slug) + outside
     }
 
     /// A transaction on a connection of the writer's in a page view, none
@@ -4111,6 +4111,7 @@ pub(crate) struct Acted {
     request: Arc<Request>,
     sender: mpsc::Sender<Sent>,
     jobs: mpsc::Receiver<Sent>,
+    written: Arc<Written>,
 }
 
 impl Acted {
@@ -4136,7 +4137,7 @@ impl Acted {
         let (secret, sessions) = (posting.secret.clone(), posting.sessions.clone());
         let uploads = posting.uploads.clone();
         let live = Live(
-            Through::Action(sender.clone()),
+            Through::Action(sender.clone(), write.written()),
             None,
             Arc::new(Theme::new(true)),
             Arc::default(),
@@ -4168,6 +4169,7 @@ impl Acted {
             request: Arc::new(request),
             sender,
             jobs,
+            written: write.written(),
         })
     }
 
@@ -4199,7 +4201,7 @@ impl Acted {
 /// extension, so one that read its own tables in `init` loads again.
 impl Drop for Acted {
     fn drop(&mut self) {
-        written(None);
+        self.written.change();
     }
 }
 

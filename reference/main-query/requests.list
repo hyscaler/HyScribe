@@ -38,3 +38,7 @@ vars	/?cat=abc
 vars	/?paged=-3&year=-2024
 vars	/?w=7
 vars	/?m=20241340
+terms	/?orderby=menu_order
+terms	/?orderby=menu_order&order=desc
+terms	/?s=Item&orderby=menu_order
+terms	/?orderby%5Bmenu_order%5D=desc&orderby%5Btitle%5D=asc

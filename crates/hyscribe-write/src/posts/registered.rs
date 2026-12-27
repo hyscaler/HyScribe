@@ -210,19 +210,22 @@ pub(super) fn data_filter(kind: Kind) -> Option<&'static str> {
 /// [`postarr`] with the `file` an attachment's insert is given, its path
 /// within the uploads folder, false for an update.
 pub(super) fn attachment_postarr(args: &PostArgs, file: Option<&str>) -> Value {
-    let mut fields = postarr(args);
-    if let Value::Array(fields) = &mut fields {
-        let file = file.map_or(Value::Bool(false), |file| {
-            wp_slash(Value::String(file.as_bytes().to_vec()))
-        });
-        fields.push((Key::String(b"file".to_vec()), file));
-    }
-    fields
+    let file = file.map_or(Value::Bool(false), |file| {
+        wp_slash(Value::String(file.as_bytes().to_vec()))
+    });
+    let mut fields = postarr_fields(args);
+    fields.push((Key::String(b"file".to_vec()), file));
+    Value::Array(fields)
 }
 
 /// `$postarr` as `wp_insert_post()` reads it, slashed: the fields of `args`,
 /// without what else a caller sent along with them.
 pub(super) fn postarr(args: &PostArgs) -> Value {
+    Value::Array(postarr_fields(args))
+}
+
+/// The fields of [`postarr`], in order.
+fn postarr_fields(args: &PostArgs) -> Vec<(Key, Value)> {
     let text = |text: &[u8]| Value::String(text.to_vec());
     // `wp_parse_args()`'s default.
     let status = match args.status.as_str() {
@@ -264,8 +267,8 @@ pub(super) fn postarr(args: &PostArgs) -> Value {
         fields.push(("post_category", Value::Array(ids)));
     }
     let fields = fields.into_iter();
-    let fields = fields.map(|(key, value)| (Key::String(key.into()), value));
-    wp_slash(Value::Array(fields.collect()))
+    let fields = fields.map(|(key, value)| (Key::String(key.into()), wp_slash(value)));
+    fields.collect()
 }
 
 /// `$data`'s keys, in `compact()`'s order.

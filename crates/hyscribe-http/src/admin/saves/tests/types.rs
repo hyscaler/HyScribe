@@ -41,6 +41,52 @@ pub(in crate::admin) fn kind_screen() -> hyscribe_admin::own_taxonomies::Taxonom
     )
 }
 
+/// The ticket with the terms of `admin-own-posts-bulk-edit-terms`: labels
+/// and held labels, both hierarchical, categories and tags. The lease has
+/// tags alone, as in `admin-own-posts-bulk-edit-tags`, the doc categories.
+pub(in crate::admin) fn with_labels(mut own: OwnType) -> OwnType {
+    if own.name == "ext_ticket" {
+        for name in ["ext_label", "ext_held"] {
+            own.taxonomies.push(hyscribe_ext::OwnTaxonomy {
+                name: name.into(),
+                hierarchical: true,
+                object_types: vec![own.name.clone()],
+                counter: None,
+            });
+        }
+        let taxonomies = r#"["ext_ticket_kind","category","post_tag"]"#;
+        let taxonomies = json_decode(taxonomies.as_bytes()).unwrap();
+        hyscribe_phpser::wp_array_set(&mut own.args, &["taxonomies"], taxonomies);
+    }
+    for (name, only) in [
+        ("ext_lease", r#"["post_tag"]"#),
+        ("ext_doc", r#"["category"]"#),
+    ] {
+        if own.name == name {
+            let only = json_decode(only.as_bytes()).unwrap();
+            hyscribe_phpser::wp_array_set(&mut own.args, &["taxonomies"], only);
+        }
+    }
+    own
+}
+
+/// Their screens: the administrator may not assign the held ones.
+pub(in crate::admin) fn label_screens() -> Vec<hyscribe_admin::own_taxonomies::TaxonomyScreen> {
+    let held = r#"{"hierarchical":true,"capabilities":{"assign_terms":"ext_nobody"}}"#;
+    [
+        ("ext_label", r#"{"hierarchical":true}"#),
+        ("ext_held", held),
+    ]
+    .map(|(name, args)| {
+        hyscribe_admin::own_taxonomies::TaxonomyScreen::registered(
+            name,
+            &["ext_ticket".to_string()],
+            &json_decode(args.as_bytes()).unwrap(),
+        )
+    })
+    .into()
+}
+
 /// The shop's types, and the types of the `ext_screens` state.
 pub(crate) fn registered() -> Vec<OwnType> {
     vec![
@@ -74,6 +120,13 @@ pub(in crate::admin) fn unwritable() -> OwnType {
 /// capability checks read.
 pub(in crate::admin) fn request() -> Arc<dyn Dispatch> {
     let own = registered().into_iter().map(|own| (own.name, own.args));
+    hyscribe_testkit::hooks::registered(own.collect(), Vec::new())
+}
+
+/// [`request`] with the tickets of [`with_labels`].
+pub(in crate::admin) fn labelled_request() -> Arc<dyn Dispatch> {
+    let own = registered().into_iter().map(with_labels);
+    let own = own.map(|own| (own.name, own.args));
     hyscribe_testkit::hooks::registered(own.collect(), Vec::new())
 }
 

@@ -11,6 +11,7 @@
 
 mod check;
 pub mod clauses;
+mod decimals;
 mod index;
 mod lex;
 mod prepare;
@@ -31,6 +32,9 @@ pub use prepare::{Prepared, prepare};
 pub const MAX_TEXT: usize = 256 * 1024;
 /// The largest total size of a statement's values, in bytes.
 pub const MAX_VALUES: usize = 16 * 1024 * 1024;
+/// The bytes of a parameter MySQL keeps where it holds a value in a
+/// temporary table, a `UNION`'s or a derived table's.
+const WHOLE: usize = 65_532;
 
 /// Core tables an extension reads and writes whole when granted, and what
 /// reading one shows, for the Plugins screen.
@@ -248,7 +252,10 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckedStatement {
     sql: String,
+    typed: Option<String>,
     params: Vec<String>,
+    split: Option<Vec<String>>,
+    columns: decimals::Columns,
     kind: Kind,
     scoped: bool,
     core: bool,
@@ -259,6 +266,27 @@ impl CheckedStatement {
     /// The printed statement.
     pub fn sql(&self) -> &str {
         &self.sql
+    }
+
+    /// The printed statement with each `?` where the literal's type counts
+    /// made text or a date again: `CONCAT(?)`, `CAST(? AS DATE)`. Its values
+    /// are [`Self::typed_params`]. None where it would be [`Self::sql`].
+    /// MySQL refuses it over a column of a narrower character set, which
+    /// `sql` can still answer.
+    pub fn typed(&self) -> Option<&str> {
+        self.typed.as_deref()
+    }
+
+    /// The values [`Self::typed`] binds: [`Self::params`], a long one in
+    /// parts that it joins again, as a server may cut a whole one.
+    pub fn typed_params(&self) -> &[String] {
+        self.split.as_deref().unwrap_or(&self.params)
+    }
+
+    /// The digits after the point MariaDB prints for the column `at` of the
+    /// `count` a `SELECT` answers, where it is a `DOUBLE` of a fixed number.
+    pub fn decimals(&self, at: usize, count: usize) -> Option<usize> {
+        self.columns.digits(at, count)
     }
 
     /// The bound values, one per `?`.
@@ -394,15 +422,26 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
     }
     let mut statement = lex::parse(query, false)?;
     let mut values = Vec::new();
-    let walked = check::walked(policy, &mut statement, Some(&mut values))?;
-    let (sql, order) = unmark(&walked.sql);
+    let walked = check::walked(policy, &mut statement, Some(&mut values), false)?;
+    let (sql, order) = unmark(&walked.sql, false);
+    let typed = walked.sql.contains(check::TYPED);
+    let typed = typed.then(|| unmark(&walked.sql, true));
+    let split = typed.as_ref().map(|(_, marks)| parts_of(marks, &values));
+    let typed = typed.map(|(typed, _)| typed);
     let params = order
         .into_iter()
         .filter_map(|number| values.get(number).cloned())
         .collect();
-    round_trip(policy, &statement, &sql).map(|()| CheckedStatement {
+    let trips = round_trip(policy, &statement, &sql, false).and_then(|()| {
+        let typed = typed.as_ref();
+        typed.map_or(Ok(()), |typed| round_trip(policy, &statement, typed, true))
+    });
+    trips.map(|()| CheckedStatement {
         sql,
+        typed,
         params,
+        split,
+        columns: decimals::columns(&statement),
         kind: walked.kind,
         scoped: walked.scoped,
         core: walked.core,
@@ -410,9 +449,40 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
     })
 }
 
+/// The value of each placeholder of `marks`, a number in turn more than once
+/// taking its value's [`whole_parts`].
+fn parts_of(marks: &[usize], values: &[String]) -> Vec<String> {
+    let mut parts = Vec::with_capacity(marks.len());
+    for marks in marks.chunk_by(|a, b| a == b) {
+        let value = marks.first().and_then(|number| values.get(*number));
+        let value = value.map(String::as_str).unwrap_or_default();
+        match marks.len() {
+            1 => parts.push(value.to_owned()),
+            _ => parts.extend(whole_parts(value).map(str::to_owned)),
+        }
+    }
+    parts
+}
+
+/// `text` in parts of at most [`WHOLE`] bytes, one at least.
+fn whole_parts(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        let (part, more) = text.split_at(text.floor_char_boundary(WHOLE));
+        rest = (!more.is_empty()).then_some(more);
+        Some(part)
+    })
+}
+
 /// The walk's text with each placeholder mark as `?`, and the numbers of
-/// the placeholders in text order.
-fn unmark(marked: &str) -> (String, Vec<usize>) {
+/// the placeholders in text order; with the typed parts, or without them.
+fn unmark(marked: &str, typed: bool) -> (String, Vec<usize>) {
+    let parts = marked.split(check::TYPED).enumerate();
+    let marked: String = parts
+        .filter(|(i, _)| typed || i % 2 == 0)
+        .map(|(_, part)| part)
+        .collect();
     let mut sql = String::with_capacity(marked.len());
     let mut order = Vec::new();
     for (i, piece) in marked.split(check::PARAM).enumerate() {
@@ -427,11 +497,16 @@ fn unmark(marked: &str) -> (String, Vec<usize>) {
 }
 
 /// Parses the printed text again and compares its normalized tree with the
-/// checked one.
-fn round_trip(policy: Policy<'_>, checked: &Statement, sql: &str) -> Result<(), Refused> {
+/// checked one; `typed` for the text with the typed parts.
+fn round_trip(
+    policy: Policy<'_>,
+    checked: &Statement,
+    sql: &str,
+    typed: bool,
+) -> Result<(), Refused> {
     let printed = Prepared::raw(sql).map_err(|_| Refused::RoundTrip)?;
     let mut again = lex::parse(&printed, true).map_err(|_| Refused::RoundTrip)?;
-    check::statement(policy, &mut again, None).map_err(|_| Refused::RoundTrip)?;
+    check::walked(policy, &mut again, None, typed).map_err(|_| Refused::RoundTrip)?;
     (again == *checked).then_some(()).ok_or(Refused::RoundTrip)
 }
 

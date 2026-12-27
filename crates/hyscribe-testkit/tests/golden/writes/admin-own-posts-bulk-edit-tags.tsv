@@ -1,0 +1,24 @@
+# The rows PHP WordPress writes for the action admin-own-posts-bulk-edit-tags (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-27 04:56:01 to 2026-12-27 04:56:01 UTC.
+# %wp_posts:1% is 970.
+# %wp_postmeta:1% is 3.
+# %wp_terms:1% is 2.
+# %wp_term_taxonomy:1% is 2.
+# %wp_options:1% is 131.
+wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
+wp_postmeta	%wp_postmeta:1%	+	meta_key	_edit_last
+wp_postmeta	%wp_postmeta:1%	+	meta_value	1
+wp_postmeta	%wp_postmeta:1%	+	post_id	%wp_posts:1%
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:1%	+	object_id	%wp_posts:1%
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:1%	+	term_order	0
+wp_term_relationships	%wp_posts:1%,%wp_term_taxonomy:1%	+	term_taxonomy_id	%wp_term_taxonomy:1%
+wp_term_taxonomy	%wp_term_taxonomy:1%	+	count	1
+wp_term_taxonomy	%wp_term_taxonomy:1%	+	description	
+wp_term_taxonomy	%wp_term_taxonomy:1%	+	parent	0
+wp_term_taxonomy	%wp_term_taxonomy:1%	+	taxonomy	post_tag
+wp_term_taxonomy	%wp_term_taxonomy:1%	+	term_id	%wp_terms:1%
+wp_term_taxonomy	%wp_term_taxonomy:1%	+	term_taxonomy_id	%wp_term_taxonomy:1%
+wp_terms	%wp_terms:1%	+	name	Urgent
+wp_terms	%wp_terms:1%	+	slug	urgent
+wp_terms	%wp_terms:1%	+	term_group	0
+wp_terms	%wp_terms:1%	+	term_id	%wp_terms:1%

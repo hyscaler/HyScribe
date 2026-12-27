@@ -295,6 +295,7 @@ hyscribe_sdk::callbacks! {
         Live => live,
         ReviewType => review_type,
         ReviewRating => review_rating,
+        Commenter => commenter,
         KeptRound => kept_round,
         AjaxFiles => ajax_files,
         Accounts => accounts_round,
@@ -1757,6 +1758,18 @@ fn review_rating(args: Vec<Value>) -> Answer {
         .map_err(why)?;
     }
     Ok(Value::Null)
+}
+
+/// The comment hooks while `ext_hooks` is `commenter`: the hook, the user it
+/// runs for and whether they may edit posts, appended to `ext_ran`.
+fn commenter(args: Vec<Value>) -> Answer {
+    let ran = options::get("ext_ran").map_err(why)?;
+    let ran = ran.as_ref().and_then(Value::text).unwrap_or_default();
+    let hook = hooks::current().unwrap_or_default();
+    let (user, can) = (auth::current_user(), auth::can("edit_posts", &[]));
+    let ran = format!("{ran}{hook} {user} {};", u8::from(can));
+    options::set("ext_ran", &Value::Text(ran), None).map_err(why)?;
+    Ok(args.into_iter().next().unwrap_or(Value::Null))
 }
 
 /// The comment inserts outside an action and the lifecycle, and what their
@@ -4267,6 +4280,21 @@ fn server(name: &str) -> Result<String, SdkError> {
     Ok(value.map_or("unset".into(), |value| {
         String::from_utf8_lossy(&value).into_owned()
     }))
+}
+
+/// The site's addresses, as the PHP plugin keeps them.
+fn addresses() -> Result<String, SdkError> {
+    Ok([
+        context::home_url("")?,
+        urls::home_url("/shop/", Some("relative"))?,
+        urls::site_url("x", Some("https"))?,
+        urls::includes_url("js/a.js", None)?,
+        urls::content_url("a")?,
+        urls::plugins_url("a.js")?,
+        urls::plugin_dir_url()?,
+        urls::rest_url("ext/v1/a")?,
+    ]
+    .join(" "))
 }
 
 /// `determine_locale()`, then what switching to it, to a language that is
@@ -11697,6 +11725,12 @@ impl Plugin for Guest {
             Some("checks-first") => {
                 hooks::on_filter("authenticate", Cb::CheckFirst, 30, 3).map_err(why)?;
             }
+            Some("commenter") => {
+                hooks::on_action("pre_comment_on_post", Cb::Commenter, 10, 1).map_err(why)?;
+                hooks::on_filter("preprocess_comment", Cb::Commenter, 10, 1).map_err(why)?;
+                hooks::on_action("wp_insert_comment", Cb::Commenter, 10, 1).map_err(why)?;
+                hooks::on_action("comment_post", Cb::Commenter, 10, 1).map_err(why)?;
+            }
             Some("checks-low") => {
                 hooks::on_action("pre_comment_on_post", Cb::CheckLow, 10, 1).map_err(why)?
             }
@@ -12029,6 +12063,12 @@ impl Plugin for Guest {
                     // What the locale calls answer where an action asks.
                     Some("locale") => {
                         let answered = Value::Text(locales().map_err(why)?);
+                        options::add("ext_locale", &answered, None)
+                            .map(drop)
+                            .map_err(why)
+                    }
+                    Some("addresses") => {
+                        let answered = Value::Text(addresses().map_err(why)?);
                         options::add("ext_locale", &answered, None)
                             .map(drop)
                             .map_err(why)

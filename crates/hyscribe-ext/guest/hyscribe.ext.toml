@@ -50,7 +50,7 @@ actions = [
   "wp_ajax_ext_account", "wp_ajax_nopriv_ext_account", "wp_ajax_ext_duplicate", "wp_ajax_nopriv_ext_duplicate", "wp_ajax_ext_staff", "wp_ajax_nopriv_ext_staff", "wp_ajax_ext_may", "wp_ajax_nopriv_ext_may",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
-  "comment_form_logged_in_after", "comment_post", "ext_tally_count", "ext_tally_set", "publish_post", "publish_page",
+  "comment_form_logged_in_after", "comment_post", "wp_insert_comment", "ext_tally_count", "ext_tally_set", "publish_post", "publish_page",
   "manage_ext_product_posts_custom_column", "manage_ext_coupon_posts_custom_column",
   "restrict_manage_posts", "quick_edit_custom_box", "bulk_edit_custom_box",
   "restrict_manage_users", "pre_get_posts", "init", "wp_body_open", "wp_footer", "wp_print_footer_scripts",

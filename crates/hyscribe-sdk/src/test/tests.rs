@@ -1735,6 +1735,15 @@ fn kept_files_are_appended_read_listed_and_removed() {
             "up-1 did not arrive or ext/in.csv is kept".into()
         ))
     );
+    // Another that arrived does not take a kept file's place.
+    host.state(|state| state.uploads.insert("up-3".into(), b"other".to_vec()));
+    assert_eq!(
+        files::keep_upload("up-3", "ext/in.csv"),
+        Err(SdkError::Failed(
+            "up-3 did not arrive or ext/in.csv is kept".into()
+        ))
+    );
+    assert_eq!(files::read("ext/in.csv", 0, 9), Ok(b"hello".to_vec()));
     assert_eq!(
         files::keep_upload("up-2", "ext/x.csv"),
         Err(SdkError::Failed(

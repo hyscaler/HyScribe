@@ -9,6 +9,7 @@ use super::super::tests::{Shop, code, fields, shop};
 use super::super::{NO_ANSWER, UNSETTLED, lock};
 use super::*;
 use crate::admin::tests::SAVES;
+use crate::extensions::READ_ONLY;
 use crate::extensions::tests::{asked, saves};
 
 const MOVED: &[(&str, &str)] = &[("user_email", "new@shop.test")];
@@ -242,10 +243,11 @@ async fn a_customer_s_change_is_bounded_and_fails_whole() {
         let begun = live.begin("shop").unwrap();
         let roles = BTreeSet::from(["customer".to_string()]);
         let changed = live.update_customer(ann, &fields(MOVED), &roles);
+        let deleted = live.delete_customer(ann, None, &roles);
         live.rollback(begun);
-        changed
+        (changed, deleted)
     });
-    assert_eq!(changed.await, denied(UNSETTLED));
+    assert_eq!(changed.await, (denied(UNSETTLED), denied(UNSETTLED)));
     for table in ["wp_users", "wp_usermeta", "wp_options"] {
         let away = format!("RENAME TABLE {table} TO {table}_away");
         shop.sql(away).await;
@@ -265,6 +267,23 @@ async fn a_customer_s_change_is_bounded_and_fails_whole() {
     assert_eq!(past, Err(NotDone::Failed(full.into())));
     *lock(&shop.viewer.visit) = None;
     assert_eq!(shop.change(ann, MOVED).await, denied(NO_ANSWER));
+}
+
+/// A site that writes nothing keeps its customers as they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_site_changes_no_customer() {
+    let _saves = SAVES.lock().await;
+    let (_, ann) = staffed().await;
+    let shop = shop(|site| crate::Site {
+        writer: None,
+        sessions: None,
+        ..site
+    })
+    .await;
+    shop.viewer.log_in(1, true);
+    let failed = NotDone::Failed(READ_ONLY.into());
+    assert_eq!(shop.change(ann, MOVED).await, Err(failed.clone()));
+    assert_eq!(shop.delete(ann, None).await, Err(failed));
 }
 
 /// A deleted customer's sessions end, and what they wrote goes to no one who

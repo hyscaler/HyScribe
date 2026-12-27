@@ -147,7 +147,8 @@ impl Kept {
             return Ok(pair);
         }
         let pair = db.read_pair(option, timeout).await?;
-        let bytes = 2 * ENTRY + option.len() + pair.2.as_ref().map_or(0, Vec::len);
+        let texts = [&pair.1, &pair.2].into_iter().flatten().map(Vec::len);
+        let bytes = 2 * ENTRY + option.len() + texts.sum::<usize>();
         lock(&self.0).keep(bytes, |held| {
             held.pairs.insert(option.to_string(), (at, pair.clone()));
         });

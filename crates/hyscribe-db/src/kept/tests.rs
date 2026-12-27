@@ -323,3 +323,24 @@ async fn a_failed_read_is_told_and_nothing_is_kept_of_it() {
     assert_eq!(fresh.option("blogname").await.unwrap(), blogname);
     assert!(db.post(1).await.unwrap().is_some());
 }
+
+/// A stored option and a transient's pair take their name, value and entries.
+#[tokio::test]
+async fn an_option_and_a_pair_take_their_bytes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (db, writer) = request().await;
+    let (off, transient) = ("ext_off", "_transient_ext");
+    let timeout = "_transient_timeout_ext";
+    add(&writer, off, "12345").await;
+    add(&writer, transient, "a transient").await;
+    add(&writer, timeout, "2000000000").await;
+    let kept = db.kept.clone().unwrap();
+    let bytes = || lock(&kept.0).bytes;
+    assert_eq!(db.option(off).await.unwrap(), text("12345"));
+    let option = ENTRY + off.len() + "12345".len();
+    assert_eq!(bytes(), option);
+    let pair = db.option_pair(transient, timeout).await.unwrap();
+    assert_eq!((pair.1, pair.2), (text("2000000000"), text("a transient")));
+    let pair = 2 * ENTRY + transient.len() + "a transient".len() + "2000000000".len();
+    assert_eq!(bytes(), option + pair);
+}

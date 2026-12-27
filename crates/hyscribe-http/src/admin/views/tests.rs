@@ -1067,6 +1067,14 @@ async fn the_block_editor_opens_and_saves_on_a_site_with_no_theme_here() {
     assert_eq!(count(&mut conn, own).await, 2);
     assert_eq!(count(&mut conn, styles).await, 0);
     assert_eq!(count(&mut conn, mods).await, mods_before);
+    // The theme has no post formats, so a new post takes no default one.
+    let format =
+        "UPDATE wp_options SET option_value = 'aside' WHERE option_name = 'default_post_format'";
+    sqlx::query(format).execute(&mut conn).await.unwrap();
+    let new = crate::admin::tests::send(&site, "GET", "/hs-admin/post-new", &cookies, None).await;
+    assert_eq!(new.status(), StatusCode::OK);
+    let formats = "SELECT COUNT(*) FROM wp_term_taxonomy WHERE taxonomy = 'post_format'";
+    assert_eq!(count(&mut conn, formats).await, 0);
     // The Site Editor would save to the wrong theme: refused, readably.
     let refused =
         crate::admin::tests::send(&site, "GET", "/hs-admin/site-editor", &cookies, None).await;

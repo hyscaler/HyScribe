@@ -550,8 +550,8 @@ impl Site for TestSite {
         user == 3 && self.user_can(capability, &[])
     }
 
-    fn checked(&self) {
-        self.note("checked".into());
+    fn hold_writes(&self, unchecked: bool) {
+        self.note(format!("held {unchecked}"));
     }
 
     /// `edit_posts` and any capabilities set by [`TestSite::set_caps`],
@@ -3450,7 +3450,9 @@ fn an_admin_action_redirects_after_its_checks() -> Result<(), Fault> {
         });
         let request = loaded.request(&site);
         request.action(action, &[]);
-        let told = held(&site.log).iter().any(|line| line == "checked");
+        // Let go once by the checks, and again as the action ends.
+        let log = held(&site.log);
+        let told = log.iter().filter(|line| *line == "held false").count() == 2;
         (request.answer(), told)
     };
     let unchecked = "admin_action_ext_unchecked";
@@ -3479,6 +3481,34 @@ fn an_admin_action_redirects_after_its_checks() -> Result<(), Fault> {
     assert!(told);
     let (answer, told) = ask(copy, &link, &[]);
     assert!(matches!(answer, Some(Answer::Died(_, _, 403))) && !told);
+    Ok(())
+}
+
+/// The checks of one extension let no other write on the same action, and a
+/// check outside one lets go of nothing.
+#[test]
+fn an_admin_action_waits_for_each_extension_s_checks() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let holds = |fire: &dyn Fn(&Request)| {
+        let site = TestSite::new();
+        *held(&site.caps) = vec!["read".to_string()];
+        let fields = [("only", "first"), ("_wpnonce", "nonce-ext-unchecked")]
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), text(value)));
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            request: Value::Array(fields.to_vec()),
+            ..Superglobals::default()
+        });
+        fire(&loaded.request(&site));
+        assert!(site.option("ext_unchecked").is_some());
+        let log = held(&site.log);
+        let holds = log.iter().filter_map(|line| line.strip_prefix("held "));
+        holds.collect::<Vec<_>>().join(" ")
+    };
+    let action = "admin_action_ext_unchecked";
+    let each = holds(&|request| request.action(action, &[]));
+    assert_eq!(each, "true false true false");
+    let fired = holds(&|request| drop(request.filter("ext_refire", text(action), &[])));
+    assert_eq!(fired, "");
     Ok(())
 }
 

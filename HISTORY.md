@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: A review of the release: exact meta keys, forms and an admin action's own checks
+
+- A meta key is read exactly, as `get_metadata()` does: a key the database's collation takes for another is no longer read as it
+- `[capabilities] post_writes` follows its words on the Permissions screen: `page` covers page views, Ajax and form posts, and `admin` the hs-admin screens of a signed in person. A plugin that writes posts from Ajax or `admin-post` needs `page`
+- `[admin] meta_boxes` says on the Permissions screen that it reads what the editor's form sends. The classic editor's form of a post or page, its preview and its autosave reach only the plugins that have it, and a post's password no plugin through the request's fields
+- Text the classic editor puts in the `footnotes` custom field is filtered as WordPress filters it, for people without `unfiltered_html`
+- A Customizer changeset keeps and publishes only the new menu posts of the person saving it
+- `admin_action_{$action}` (SDK 0.10): the nonce and the capability a plugin checked let that plugin write and no other on the same action. Mails, files, accounts and sessions, its rows on its own database account, and HTTP requests other than `GET`, `HEAD` and `OPTIONS` wait for those checks too
+
 ## 2026-12-27: What a save's hooks read, a plugin's own admin actions, and lists of users by column
 
 - WordPress's functions answer an extension inside the hooks of a save as PHP does: from what the save has written so far. They answered from before it. Nothing read there is kept by a cache

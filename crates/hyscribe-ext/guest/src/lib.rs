@@ -9811,9 +9811,46 @@ fn row_quiet(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// The nonce `ext-unchecked` the request sent and a capability, both checked.
+fn checks_both(request: &str) {
+    let nonce = posted_in(request, "_wpnonce").unwrap_or_default();
+    auth::verify_nonce(&nonce, "ext-unchecked");
+    auth::can("read", &[]);
+}
+
+/// What an extension changes other than through a write of the site's
+/// content: each answer on a line of its own.
+fn effects() -> String {
+    let hello = Message {
+        to: vec!["a@example.org".into()],
+        subject: "Hello".into(),
+        body: "Hello".into(),
+        headers: Vec::new(),
+        attachments: Vec::new(),
+    };
+    let mut wpdb = db::Db::default();
+    let row = [
+        ("created", Value::from("2026-12-01 10:00:00")),
+        ("level", "info".into()),
+        ("message", "unchecked".into()),
+    ];
+    let logged = db::table(LOG).map(|log| wpdb.insert(&log, &row, &[]));
+    [
+        format!("mail {:?}", mail::send(&hello)),
+        format!("kept {:?}", files::append("ext_uploads/u.csv", b"a", true)),
+        format!("public {:?}", uploads::put_file("ext_uploads/u.css", b"a{}")),
+        format!("sideload {:?}", uploads::sideload("ext_uploads", "u.txt", b"u")),
+        format!("post {:?}", http::send("POST", "https://api.test/", &[], b"a", 5)),
+        format!("row {logged:?} {}", wpdb.last_error),
+        format!("logout {:?}", hyscribe_sdk::users::wp_logout()),
+    ]
+    .join("\n")
+}
+
 /// `admin_action_ext_unchecked`: a write and a redirect with neither a nonce
 /// nor a capability checked, or with one of them or a nonce the request did
-/// not send, as `only` says; the host refuses both.
+/// not send, as `only` says; the host refuses both. `first` checks both in
+/// the first extension that answers and neither in the next.
 fn row_unchecked(_: Vec<Value>) -> Answer {
     let request = superglobals::request().map_err(why)?;
     match posted_in(&request, "only").as_deref() {
@@ -9829,11 +9866,21 @@ fn row_unchecked(_: Vec<Value>) -> Answer {
             auth::verify_nonce(&nonce, "ext-unchecked");
             auth::can("read", &[]);
         }
+        Some("both") => checks_both(&request),
+        Some("first") if options::get("ext_unchecked").map_err(why)?.is_none() => {
+            checks_both(&request);
+            options::set("ext_unchecked", &"first".into(), None).map_err(why)?;
+            return Ok(Value::Null);
+        }
         _ => {}
     }
     let wrote = options::set("ext_unchecked", &Value::Int(1), None);
+    let did = match posted_in(&request, "effects") {
+        Some(_) => effects(),
+        None => String::new(),
+    };
     let sent = admin::wp_safe_redirect("/hs-admin/", 302);
-    let refusals = format!("{wrote:?} {sent:?}");
+    let refusals = format!("{wrote:?} {did} {sent:?}");
     admin::wp_die(&refusals, "", 403).map_err(why)?;
     Ok(Value::Null)
 }

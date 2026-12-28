@@ -819,9 +819,7 @@ fn extension_action(admin: &Admin, screen: &str, asked: &Asked) -> Option<Respon
     if admin_menu(admin, &opened, Look::Block, "").is_none() {
         return Some(served(admin, Answer::from_page(None)));
     }
-    running.viewer.hold_writes(true);
     let answered = loaded(admin, &running.request, &hook);
-    running.viewer.hold_writes(false);
     let blank = || response(StatusCode::OK, screen_headers(), Vec::new());
     answered.or_else(|| (!lists).then(blank))
 }

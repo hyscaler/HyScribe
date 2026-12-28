@@ -11,6 +11,8 @@ store	admin	POST	admin-ajax.php?action=get-attachment&id=988
 store	admin	POST	admin-ajax.php?action=get-attachment&id=989
 store	admin	POST	admin-ajax.php?action=get-attachment&id=990
 store	admin	POST	admin-ajax.php?action=get-attachment&id=991
+store	admin	POST	admin-ajax.php?action=get-attachment&id=992
+store	admin	POST	admin-ajax.php?action=get-attachment&id=993
 store	author	POST	admin-ajax.php?action=get-attachment&id=980
 store	author	POST	admin-ajax.php?action=get-attachment&id=981
 store	author	POST	admin-ajax.php?action=get-attachment&id=982
@@ -23,6 +25,8 @@ store	author	POST	admin-ajax.php?action=get-attachment&id=988
 store	author	POST	admin-ajax.php?action=get-attachment&id=989
 store	author	POST	admin-ajax.php?action=get-attachment&id=990
 store	author	POST	admin-ajax.php?action=get-attachment&id=991
+store	author	POST	admin-ajax.php?action=get-attachment&id=992
+store	author	POST	admin-ajax.php?action=get-attachment&id=993
 store	admin	GET	edit.php?post_type=ext_product&page=hyscribe-test-reviews
 store	editor	GET	edit.php?post_type=ext_product&page=hyscribe-test-reviews
 store	author	GET	edit.php?post_type=ext_product&page=hyscribe-test-reviews

@@ -13,6 +13,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `wp_max_upload_size()`, and `name__like` in `get_terms()`, for extensions
 - Recorded from PHP: 102 requests of `reference/shop-admin/golden.sh`
 
+## 2026-12-28: Plugins on a user's capabilities and screens
+
+- `user_has_cap` fires where WordPress checks a user's capabilities, for the plugin's own capabilities: it gives and takes those and no other, runs only where one is asked for, never for a visitor, and refuses the check when it does not run to its end ([ADR 0022](docs/adr/0022-extension-host.md), proposed amendment). WordPress takes its answer for every capability
+- `login_message` (sensitive), `personal_options`, `wp_meta`, `clear_auth_cookie` and `removable_query_args` fire as in WordPress 7.2
+- The name of a WordPress role is no longer a capability a plugin can own, map or give, whatever its manifest names
+- Fixed: the posts and pages lists answered 501 with a notice's argument in the address, such as `message` or one a plugin names in `removable_query_args`
+- Fixed: `network_admin_email_updated` and `translation_updates` stayed in hs-admin's canonical addresses, and `wp_logout` fired before the login cookies were cleared
+- Recorded from PHP: 42 pages and answers and 45 capability checks of `reference/user-hooks/golden.sh`
 ## 2026-12-28: A review of the release: exact meta keys, forms and an admin action's own checks
 
 - A meta key is read exactly, as `get_metadata()` does: a key the database's collation takes for another is no longer read as it

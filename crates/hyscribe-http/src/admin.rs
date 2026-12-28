@@ -33,7 +33,9 @@ use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::nav_menus::MenusSite;
 use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_admin::own_types::{OwnTaxonomy, OwnType};
-use hyscribe_admin::page::{PageSite, REMOVABLE, Request, query_strings};
+use hyscribe_admin::page::{
+    PageSite, REMOVABLE, Request, query_strings, removable_query_args, without_removable,
+};
 use hyscribe_admin::plugins::{Args as PluginArgs, Plugin, plugins};
 use hyscribe_admin::posts::{
     Answer, BULK, ListArgs, PostType, PostsSite, ScreenQuery, edit, kept_ids, sorted_ids,
@@ -56,8 +58,8 @@ use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_w
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
 use hyscribe_phpser::{
-    Key, Value, addslashes, is_empty_string, json_encode, lookup, parse_str, remove_query_arg,
-    stripslashes, urlencode,
+    Key, Value, addslashes, is_empty_string, json_encode, lookup, parse_str, stripslashes,
+    urlencode,
 };
 use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
@@ -826,8 +828,7 @@ fn posted(
     (url, origin, browser): (&str, &str, &Browser),
 ) -> Option<Response> {
     let screen = path.strip_prefix("/hs-admin/").unwrap_or_default();
-    let canonical =
-        String::from_utf8_lossy(&remove_query_arg(&REMOVABLE, url.as_bytes())).into_owned();
+    let canonical = saves::text(&without_removable(url.as_bytes()));
     let raw = String::from_utf8_lossy(&stripslashes(request_uri.as_bytes())).into_owned();
     let query = raw.split_once('?').map_or("", |(_, query)| query);
     let request = Request {
@@ -2321,6 +2322,8 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
         .map(|own| OwnTaxonomy::registered(&own.name, &own.args))
         .collect();
     let mut chosen: Vec<(String, String)> = Vec::new();
+    let mut notice = removable_query_args(false);
+    notice.extend(REMOVABLE.map(<[u8]>::to_vec));
     for (key, value) in args.as_array().unwrap_or_default() {
         if !matches!(key, Key::String(key) if key == b"paged") {
             named += 1;
@@ -2437,7 +2440,7 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                 ]
                 .contains(&key.as_slice()) => {}
             // Only an extension's list has arguments core does not read, which
-            // its hooks may.
+            // its hooks may; any list has those of a notice.
             (Key::String(key), _)
                 if !crate::rewrite::is_query_var(&String::from_utf8_lossy(key))
                     && !admin
@@ -2446,7 +2449,7 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                         .type_query_vars()
                         .any(|var| var.as_bytes() == key) =>
             {
-                added = true;
+                added |= !notice.iter().any(|arg| arg == key);
             }
             _ => return None,
         }
@@ -2763,8 +2766,7 @@ pub(crate) fn screen(
     if admin.site.constants.media_trash && media.contains(&screen) {
         return None;
     }
-    let canonical =
-        String::from_utf8_lossy(&remove_query_arg(&REMOVABLE, url.as_bytes())).into_owned();
+    let canonical = saves::text(&without_removable(url.as_bytes()));
     let raw = String::from_utf8_lossy(&stripslashes(request_uri.as_bytes())).into_owned();
     let query = raw.split_once('?').map_or("", |(_, query)| query);
     // `wp_set_up_cross_origin_isolation()`, on the screen's `load-` action.
@@ -3727,8 +3729,7 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let text = saves::text;
                 let url = text(&[scheme, &here].concat());
                 let origin = text(&[scheme, host].concat());
-                let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
-                let canonical = String::from_utf8_lossy(&canonical).into_owned();
+                let canonical = text(&without_removable(url.as_bytes()));
                 let request = Request {
                     canonical: &canonical,
                     origin: &origin,

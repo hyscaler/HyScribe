@@ -3,7 +3,7 @@
 //! The login screen, `wp-login.php`'s login action, at `/hs-login`.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, parse_url, str_contains, url_query};
-use hyscribe_model::hooks::{Core, apply_filters, do_action_printing};
+use hyscribe_model::hooks::{Core, apply_filters, do_action, do_action_printing};
 use hyscribe_phpser::{Value, addslashes, is_empty_string, parse_str, urlencode};
 use hyscribe_render::formatting::sanitize_user;
 use hyscribe_render::kses::wp_kses_post;
@@ -430,6 +430,10 @@ pub fn login(site: &dyn Site, request: &Request) -> Login {
     if request.read_only {
         errors.push(message("read_only", READ_ONLY.into()));
     }
+    if reauth {
+        // `wp_clear_auth_cookie()`: the caller expires the cookies.
+        do_action("clear_auth_cookie", &[]);
+    }
     // The reset password cookie's login, else the current user's, unless one
     // was posted.
     let mut user_login = request
@@ -619,8 +623,10 @@ impl Frame<'_> {
             ));
         }
         out.push_str(&format!("\t\t\t<div id=\"login\">\n\t\t<h1 role=\"presentation\" class=\"wp-login-logo\"><a href=\"{}\">HyScribe</a></h1>\n\t", url(&site.home_url())));
-        if !self.message.is_empty() {
-            out.push_str(&format!("{}\n", self.message));
+        // Markup, as `login_head`'s callbacks print it: under the sensitive grant.
+        let message = apply_filters("login_message", self.message.to_string(), &[]);
+        if !message.is_empty() {
+            out.push_str(&format!("{message}\n"));
         }
         out.push_str(&self.notices());
         out.push_str(self.body);

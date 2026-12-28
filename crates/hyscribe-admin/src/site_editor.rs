@@ -374,6 +374,7 @@ pub fn site_editor_page(
         footer: None,
         late: None,
         callback: None,
+        grid: false,
     };
     let page = Page {
         screen: Screen {

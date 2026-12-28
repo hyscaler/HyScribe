@@ -247,6 +247,24 @@ async fn a_title_that_is_no_text_is_refused() {
     assert!(matches!(gone, Err(Error::Refused("invalid_post"))));
 }
 
+/// The auto-drafts made for a changeset become drafts with it; one deleted
+/// since is passed over.
+#[tokio::test]
+async fn a_changeset_keeps_the_posts_still_there() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (kept, gone) = rolled_back(async |w, ctx| {
+        let stub = async |w: &mut Write<'_>| create_post(w, ctx, UUID, ("page", b"Stub")).await;
+        let (gone, kept) = (stub(w).await?, stub(w).await?);
+        w.delete_post(gone).await?;
+        let id = insert(w, ctx, "draft", (UUID, b"", b"{}")).await?;
+        keep_created(w, ctx, id, &[gone, kept]).await?;
+        Ok((row(w, kept).await.status, w.post(gone).await?.is_none()))
+    })
+    .await
+    .unwrap();
+    assert_eq!((kept.as_str(), gone), ("draft", true));
+}
+
 /// A database error at any statement ends the insert.
 #[tokio::test]
 async fn database_errors_end_an_insert() {

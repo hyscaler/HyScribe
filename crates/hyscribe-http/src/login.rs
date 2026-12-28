@@ -837,7 +837,7 @@ fn answer(site: &Site, asked: &Asked, now: i64, handle: Handle) -> Response {
         Login::Page(page) => {
             let reauth = request.request("reauth").is_some_and(|v| !v.is_empty());
             let mut ended = match reauth {
-                true => wp_clear_auth_cookie(&names, now),
+                true => expired_auth_cookies(&names, now),
                 false => Vec::new(),
             };
             if request.reset_cookie.is_some() {
@@ -1012,12 +1012,15 @@ pub(crate) fn wp_logout(reads: &LoginReads, names: &Names) -> Vec<String> {
         // A session that cannot be removed expires all the same.
         let _ = sessions.destroy(*user, token, reads.now);
     }
+    // `wp_clear_auth_cookie()`, which clears them whatever a callback did.
+    hooks::do_action("clear_auth_cookie", &[]);
     hooks::do_action("wp_logout", &[user]);
-    wp_clear_auth_cookie(names, reads.now)
+    expired_auth_cookies(names, reads.now)
 }
 
-/// `wp_clear_auth_cookie()`: the login's cookies, expired.
-fn wp_clear_auth_cookie(names: &Names, now: i64) -> Vec<String> {
+/// The cookies `wp_clear_auth_cookie()` sends once its action has run: the
+/// login's, expired.
+fn expired_auth_cookies(names: &Names, now: i64) -> Vec<String> {
     let expired = (now - YEAR, now);
     let admin_path = format!("{}hs-admin", names.site_path);
     let auth = [names.auth(false), names.auth(true)];
@@ -1235,9 +1238,11 @@ pub(crate) fn renewed_cookies(
     let remember = logged_in.and_then(parse_auth_cookie).is_some_and(|cookie| {
         Value::String(cookie.expiration.to_vec()).to_int() - reads.now > 2 * DAY
     });
-    let renewed = after
-        .zip(salts(reads, secure))
-        .map(|(user, salts)| auth_cookies(reads, names, (&user, token), (remember, secure), salts));
+    let renewed = after.zip(salts(reads, secure)).map(|(user, salts)| {
+        // `wp_clear_auth_cookie()`, whose cookies the new ones replace.
+        hooks::do_action("clear_auth_cookie", &[]);
+        auth_cookies(reads, names, (&user, token), (remember, secure), salts)
+    });
     renewed.unwrap_or_default()
 }
 

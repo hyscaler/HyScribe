@@ -408,6 +408,9 @@ const MAX_TRIES: u32 = 10;
 /// The filter core fires with the capabilities a check asks for.
 const MAP_META_CAP: &str = "map_meta_cap";
 
+/// The filter core fires with what a user is allowed at every check.
+pub(crate) const USER_HAS_CAP: &str = "user_has_cap";
+
 /// The filters of where an upload goes and what it is named (SDK 0.8's
 /// `[uploads] folders`), whose answers each extension's folders bound.
 const UPLOAD_DIR: &str = "upload_dir";
@@ -1350,6 +1353,10 @@ impl hyscribe_model::hooks::Dispatch for Request {
         Request::unrun(self, hook)
     }
 
+    fn decides_caps(&self, caps: &[String]) -> bool {
+        self.0.decides_caps(caps)
+    }
+
     fn uncrossed(&self, hook: &str, decides: bool) {
         self.0.uncrossed(hook, decides);
     }
@@ -1644,6 +1651,10 @@ impl Shared {
             if hook == MAP_META_CAP && !self.owns_cap(ext, args.get(1)) {
                 continue;
             }
+            // A `user_has_cap` callback too: no check of core's asks it.
+            if hook == USER_HAS_CAP && !self.owns_any(ext, args.get(1)) {
+                continue;
+            }
             let grants = self.extensions.list.get(ext).map(|e| &e.grants);
             let told = grants.and_then(|grants| Some((grants, told(grants, hook, args)?)));
             let Some((grants, told)) = told else {
@@ -1663,7 +1674,8 @@ impl Shared {
                 let checked = self.checked(ext, self.site.current_user());
                 self.site.hold_writes(!checked);
             }
-            let called = if author_field_filter(hook) {
+            let nested = hook == USER_HAS_CAP || author_field_filter(hook);
+            let called = if nested {
                 self.call_nested(call, hook, given, target)
             } else {
                 self.call_in(&[&self.slots], call, hook, given, target)
@@ -1796,6 +1808,21 @@ impl Shared {
             .and_then(|cap| cap.as_bytes())
             .map(String::from_utf8_lossy);
         matches!((extension, cap), (Some(extension), Some(cap)) if extension.grants.own_capability(&cap))
+    }
+
+    /// Whether one of the list `caps` is a capability of extension `ext`'s own.
+    fn owns_any(&self, ext: usize, caps: Option<&Value>) -> bool {
+        let caps = caps.and_then(Value::as_array).unwrap_or_default();
+        caps.iter().any(|(_, cap)| self.owns_cap(ext, Some(cap)))
+    }
+
+    /// Whether a running extension's `user_has_cap` callback has a say in a
+    /// check that asks for `caps`.
+    pub(crate) fn decides_caps(&self, caps: &[String]) -> bool {
+        self.chain(USER_HAS_CAP).iter().any(|&(ext, _)| {
+            let extension = self.extensions.list.get(ext).filter(|e| !e.disabled());
+            extension.is_some_and(|e| caps.iter().any(|cap| e.grants.own_capability(cap)))
+        })
     }
 
     /// Whether a running extension maps capabilities of its own.
@@ -2242,8 +2269,9 @@ impl Shared {
     }
 
     /// [`Shared::call`] in a further instance of the extension when its own
-    /// is running, up to [`NESTED_SHORTCODES`] levels: for `do_shortcode()`
-    /// and the author field filters (`get_the_author_{$field}`,
+    /// is running, up to [`NESTED_SHORTCODES`] levels: for `do_shortcode()`,
+    /// `user_has_cap` where a callback asks for a capability of its own, and
+    /// the author field filters (`get_the_author_{$field}`,
     /// `the_author_{$field}`) that `get_the_author_meta()` and
     /// `the_author_meta()` fire while a callback is running.
     fn call_nested(
@@ -2274,7 +2302,12 @@ impl Shared {
             .filter_map(|slots| slots.get(ext))
             .find_map(|slot| slot.try_lock().ok());
         let (Some(extension), Some(mut slot)) = (self.extensions.list.get(ext), slot) else {
-            return Called::Nothing;
+            // A check that asks itself past the instances is not answered.
+            return if hook == USER_HAS_CAP {
+                Called::Unrun
+            } else {
+                Called::Nothing
+            };
         };
         let ledger = self.ledger(ext);
         if removed(&slot, registered) {

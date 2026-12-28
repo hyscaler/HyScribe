@@ -1515,3 +1515,32 @@ fn the_player_widgets_are_not_ported() {
         assert_eq!(renderer.render(markup.as_bytes()), b"", "{base}");
     }
 }
+
+/// `wp_meta` prints at the end of the Meta widget's list, in a sidebar and in
+/// the legacy widget block alike.
+#[test]
+fn wp_meta_prints_in_the_meta_widget() {
+    let site = Widgets {
+        install: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: vec![("siteurl".to_string(), b"http://127.0.0.1:8081".to_vec())],
+    };
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let block = br#"<!-- wp:legacy-widget {"idBase":"meta"} /-->"#;
+    let shown = |prints: &[(&str, &str)]| {
+        let run = || Renderer::new(&theme, &site, &request).render(block);
+        let (html, fired) = hyscribe_testkit::hooks::recorded_printing(&[], prints, run);
+        let times = fired.iter().filter(|(hook, ..)| hook == "wp_meta").count();
+        (String::from_utf8(html).unwrap(), times)
+    };
+    let (plain, times) = shown(&[]);
+    assert_eq!(times, 1);
+    let (html, _) = shown(&[("wp_meta", "<li>Ext</li>")]);
+    assert_eq!(html.replacen("<li>Ext</li>", "", 1), plain);
+    assert!(
+        html.contains("WordPress.org</a></li><li>Ext</li>\n\t\t</ul>"),
+        "{html}"
+    );
+}

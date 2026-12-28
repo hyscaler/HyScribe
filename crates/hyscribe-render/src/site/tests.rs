@@ -47,4 +47,12 @@ fn a_site_answers_as_a_plain_block_theme_page_by_default() {
     assert!(NoData.extension_hosts().is_empty());
     assert!(NoData.extension_styles_of("ext-view").is_empty());
     assert!(NoData.extension_block_styles().is_empty());
+    assert_eq!(NoData.loop_query(&Value::Null).found, 0);
+    let asked = Derived {
+        namespace: b"ext",
+        path: b"open",
+        contexts: &Value::Null,
+        element: &Value::Null,
+    };
+    assert_eq!(NoData.extension_derived(&asked), None);
 }

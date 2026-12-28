@@ -847,3 +847,60 @@ fn a_registered_pattern_keeps_its_properties() {
     let bare = registered_pattern(None, b"t/hero", b"new");
     assert_eq!(bare.as_array().unwrap().len(), 2);
 }
+
+/// A site whose extension derives its state from the element's `id`.
+struct Deriving;
+
+impl crate::site::Site for Deriving {
+    fn option(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn post(&self, _: u64) -> Option<hyscribe_model::Post> {
+        None
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<hyscribe_model::Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        Vec::new()
+    }
+
+    fn extension_interactivity(&self) -> crate::site::Interactivity {
+        let own = (
+            Key::String(b"own".to_vec()),
+            crate::interactivity::closure(),
+        );
+        crate::site::Interactivity {
+            state: vec![(Key::String(b"x/store".to_vec()), Value::Array(vec![own]))],
+            config: Vec::new(),
+        }
+    }
+
+    fn extension_derived(&self, asked: &Derived<'_>) -> Option<Value> {
+        asked.element.get_path(&["attributes", "id"]).cloned()
+    }
+}
+
+/// The state an extension derives is asked of the site as a block with
+/// `supports.interactivity` renders, and listed for the browser.
+#[test]
+fn a_block_s_derived_state_is_the_site_s() {
+    let (theme, request) = (twentytwentyfive(), Request::default());
+    let mut renderer = Renderer::new(&theme, &Deriving, &request);
+    let markup = br#"<!-- wp:accordion --><div data-wp-interactive="x/store"><b id="a" data-wp-text="state.own">z</b></div><!-- /wp:accordion -->"#;
+    let html = String::from_utf8(renderer.render(markup)).unwrap();
+    assert!(html.contains(r#"data-wp-text="state.own">a</b>"#), "{html}");
+    let listed = hyscribe_phpser::json_encode(&Value::Array(renderer.assets.derived)).unwrap();
+    assert_eq!(listed, br#"{"x\/store":["state.own"]}"#);
+}

@@ -7795,7 +7795,7 @@ add_filter(
 // While `ext_hooks` is `interactivity`: a block that seeds state and prints
 // the directives the host processes.
 if ( 'interactivity' === get_option( 'ext_hooks' ) ) {
-	$hyscribe_test_live = function () {
+	$hyscribe_test_live = function ( $attributes ) {
 		wp_interactivity_state(
 			'hyscribe-test/cart',
 			array(
@@ -7808,6 +7808,58 @@ if ( 'interactivity' === get_option( 'ext_hooks' ) ) {
 			)
 		);
 		wp_interactivity_state( 'hyscribe-test/cart', array( 'count' => 3, 'items' => array( 1 => array( 'name' => 'Cup' ) ), 'color' => 'red' ) );
+		if ( ! empty( $attributes['derived'] ) ) {
+			// Derived state, a closure for each element that names it.
+			wp_interactivity_state(
+				'hyscribe-test/cart',
+				array(
+					'tag'     => function () {
+						return wp_interactivity_get_element()['attributes']['id'];
+					},
+					'isCup'   => function () {
+						$context = wp_interactivity_get_context();
+						return isset( $context['item'] ) && 'Cup' === $context['item']['name'];
+					},
+					'heading' => function () {
+						$state = wp_interactivity_state();
+						return $state['label'] . ' (' . $state['count'] . ')';
+					},
+					'fails'   => function () {
+						throw new Exception( 'No answer' );
+					},
+					'far'     => function () {
+						return wp_interactivity_get_context( 'hyscribe-test/other' )['n'];
+					},
+					'names'   => function () {
+						return array( 'One', 'Two' );
+					},
+					'unread'  => function () {
+						return 1;
+					},
+					'sum'     => array(
+						'kept'  => 'k',
+						'total' => function () {
+							return array( 'value' => 5, 'list' => array( 1, 2 ) );
+						},
+					),
+					'box'     => new stdClass(),
+					'none'    => array(),
+				)
+			);
+			$context = wp_interactivity_data_wp_context( array( 'open' => false ), 'hyscribe-test/cart' );
+			return '<section class="ext-live" data-wp-interactive="hyscribe-test/cart" ' . $context . ' data-wp-context---other="hyscribe-test/other::{&quot;n&quot;:&quot;far&quot;}">'
+				. '<p id="first" data-wp-text="state.tag">x</p>'
+				. '<p id="second" data-wp-text="state.tag" data-wp-class--cup="state.isCup">x</p>'
+				. '<h2 data-wp-text="state.heading">x</h2>'
+				. '<b data-wp-bind--hidden="!state.fails" data-wp-bind--title="state.fails">x</b>'
+				. '<b data-wp-bind--hidden="!state.box" data-wp-bind--title="state.box">x</b>'
+				. '<b data-wp-bind--hidden="!state.none">x</b>'
+				. '<i data-wp-text="state.sum.total.value">x</i><i data-wp-text="state.sum.total.list.length">x</i><i data-wp-text="state.sum.kept">x</i>'
+				. '<i data-wp-text="state.far">x</i>'
+				. '<ul><template data-wp-each--item="state.items"><li data-wp-text="context.item.name" data-wp-class--cup="state.isCup">n</li></template></ul>'
+				. '<ol><template data-wp-each="state.names"><li data-wp-text="context.item">n</li></template></ol>'
+				. '</section>';
+		}
 		$context = wp_interactivity_data_wp_context( array( 'open' => false, 'note' => 'a"b\'c<d&e' ), 'hyscribe-test/cart' );
 		return '<section class="ext-live" data-wp-interactive="hyscribe-test/cart" ' . $context . '>'
 			. '<span data-wp-text="state.label">x</span>'
@@ -7927,7 +7979,8 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 // for each post it lists, as WooCommerce's product template does, then the
 // blocks of a text of its own, with what the block supports and the style
 // helpers answer it; the card, and the filters of a block's data and output.
-if ( 'compose' === get_option( 'ext_hooks' ) ) {
+// `loops` adds the block that gives a query, below.
+if ( in_array( get_option( 'ext_hooks' ), array( 'compose', 'loops' ), true ) ) {
 	$hyscribe_test_shown = function ( $value ) {
 		return esc_html( null === $value ? 'null' : ( is_bool( $value ) ? var_export( $value, true ) : (string) $value ) );
 	};
@@ -7954,7 +8007,7 @@ if ( 'compose' === get_option( 'ext_hooks' ) ) {
 					array(
 						'postType' => get_post_type( $id ),
 						'postId'   => $id,
-					)
+					) + ( $attributes['give'] ?? array() )
 				) )->render( array( 'dynamic' => false ) );
 			}
 			$out .= '<section>' . $html . '</section>';
@@ -8026,6 +8079,94 @@ if ( 'compose' === get_option( 'ext_hooks' ) ) {
 			2
 		);
 	}
+}
+
+// While `ext_hooks` is `loops`: a block that gives its inner blocks a query,
+// as WooCommerce's product collection does, and the filter of the query's
+// arguments, which the query's `ext` says how to change. The block prints
+// what the filter was handed since the last one.
+if ( 'loops' === get_option( 'ext_hooks' ) ) {
+	$hyscribe_test_vars = array();
+	$hyscribe_test_loop = function ( $attributes, $content ) use ( &$hyscribe_test_vars ) {
+		$handed             = implode( "\n", $hyscribe_test_vars );
+		$hyscribe_test_vars = array();
+		return '<!--each--><div ' . get_block_wrapper_attributes() . '>' . $content . '</div><pre>' . esc_html( $handed ) . '</pre><!--/each-->';
+	};
+	$hyscribe_test_register_loop = function () use ( $hyscribe_test_loop ) {
+		register_block_type( __DIR__ . '/blocks/loop', array( 'render_callback' => $hyscribe_test_loop ) );
+	};
+	if ( did_action( 'init' ) ) {
+		$hyscribe_test_register_loop();
+	} else {
+		add_action( 'init', $hyscribe_test_register_loop );
+	}
+	add_filter(
+		'query_loop_block_query_vars',
+		function ( $query, $block, $page ) use ( &$hyscribe_test_vars ) {
+			$hyscribe_test_vars[] = $block->name . ' ' . $page . ' ' . wp_json_encode( $block->context ) . ' ' . wp_json_encode( $query );
+			switch ( $block->context['query']['ext'] ?? '' ) {
+				case 'ids':
+					$query['post__in'] = array( 7723, 1, 7722, 7724, 7725 );
+					$query['orderby']  = 'post__in';
+					break;
+				case 'meta':
+					$query['meta_query'] = array( array( 'key' => '_ext', 'value' => '1' ) );
+					break;
+				case 'tag':
+					$query['tax_query'] = array( array( 'taxonomy' => 'post_tag', 'field' => 'slug', 'terms' => array( 'ext-blue' ) ) );
+					break;
+				case 'all':
+					$query['posts_per_page'] = -1;
+					break;
+				case 'uncounted':
+					$query['no_found_rows'] = true;
+					break;
+				case 'product':
+					$query['post_type'] = 'ext_product';
+					break;
+				case 'empty':
+					return array();
+				case 'nothing':
+					return null;
+			}
+			return $query;
+		},
+		10,
+		3
+	);
+}
+
+// While `ext_hooks` is `patterns`: block patterns and categories of its own,
+// one of them in another, one of core's in another's place, and some of
+// core's taken out, then one of what the calls answered.
+if ( 'patterns' === get_option( 'ext_hooks' ) ) {
+	add_action(
+		'init',
+		function () {
+			$button  = '<!-- wp:paragraph -->\n<p>Buy now</p>\n<!-- /wp:paragraph -->';
+			$button  = str_replace( '\n', "\n", $button );
+			$answers = array(
+				register_block_pattern_category( 'ext-shop', array( 'label' => 'Shop & more', 'description' => 'Of the shop.' ) ),
+				register_block_pattern_category( 'ext-gone', array( 'label' => 'Gone' ) ),
+				register_block_pattern_category( 'featured', array( 'label' => 'Ext featured' ) ),
+				register_block_pattern( 'hyscribe-test/buy', array( 'title' => 'Buy', 'content' => $button, 'categories' => array( 'ext-shop', 'buttons' ), 'keywords' => array( 'shop' ), 'blockTypes' => array( 'core/paragraph' ), 'postTypes' => array( 'page' ), 'templateTypes' => array( 'single' ), 'viewportWidth' => 700, 'inserter' => false, 'description' => 'A <b>button</b>.', 'source' => 'plugin' ) ),
+				register_block_pattern( 'hyscribe-test/page', array( 'title' => 'Page', 'content' => '<!-- wp:group --><div class="wp-block-group"><!-- wp:pattern {"slug":"hyscribe-test/buy"} /--><!-- wp:pattern {"slug":"hyscribe-test/page"} /--></div><!-- /wp:group -->' ) ),
+				register_block_pattern( 'hyscribe-test/gone', array( 'title' => 'Gone', 'content' => 'x' ) ),
+				register_block_pattern( 'hyscribe-test/twice', array( 'title' => 'First', 'content' => 'x' ) ),
+				register_block_pattern( 'hyscribe-test/twice', array( 'title' => 'Second', 'content' => $button ) ),
+				register_block_pattern( 'core/query-small-posts', array( 'title' => 'Ext small', 'content' => $button ) ),
+				@register_block_pattern( 'hyscribe-test/bad', array( 'title' => 'Bad' ) ),
+				unregister_block_pattern( 'hyscribe-test/gone' ),
+				unregister_block_pattern( 'core/query-grid-posts' ),
+				@unregister_block_pattern( 'core/query-grid-posts' ),
+				@unregister_block_pattern( 'hyscribe-test/none' ),
+				unregister_block_pattern_category( 'ext-gone' ),
+				unregister_block_pattern_category( 'gallery' ),
+				@unregister_block_pattern_category( 'gallery' ),
+			);
+			register_block_pattern( 'hyscribe-test/answers', array( 'title' => 'Answers', 'content' => wp_json_encode( $answers ) ) );
+		}
+	);
 }
 
 // The recurrences the manifest's `[hooks] schedules` adds (SDK 0.9).

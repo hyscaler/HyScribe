@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_db::{DbError, Meta, Write};
 use hyscribe_phpser::Value;
 use hyscribe_phpser::{addslashes, wp_slash};
@@ -205,14 +204,9 @@ pub(crate) fn types_of(request: &hyscribe_ext::Request) -> Vec<(String, Result<P
 /// The taxonomies the request's extensions registered, as the writes of their
 /// terms take them.
 fn own_taxonomies(site: &Site) -> Vec<Registered> {
-    let running = site.running.iter();
-    let taxonomies = running.flat_map(|running| running.request.taxonomies());
-    taxonomies
-        .map(|own| {
-            let screen = TaxonomyScreen::registered(&own.name, &own.object_types, &own.args);
-            crate::admin::saves::terms::taken(&screen)
-        })
-        .collect()
+    let screens = crate::admin::own_taxonomies(site);
+    let taken = screens.iter().map(crate::admin::saves::terms::taken);
+    taken.collect()
 }
 
 /// A type an extension registered with the statuses core gives any post.

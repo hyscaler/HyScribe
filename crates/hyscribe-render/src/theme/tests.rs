@@ -997,3 +997,15 @@ fn a_package_s_blocks_have_their_theme_styles_when_supported() {
     assert_eq!(plain, ["wp-block-quote"]);
     assert_eq!(themed, ["wp-block-quote", "wp-block-quote-theme"]);
 }
+
+/// A plugin's pattern is found by its whole name.
+#[test]
+fn a_plugin_s_pattern_is_found_by_name() {
+    let plugins = PluginPatterns {
+        patterns: vec![("a/x".into(), Value::Int(1)), ("a/y".into(), Value::Int(2))],
+        ..PluginPatterns::default()
+    };
+    assert_eq!(plugins.pattern(b"a/y"), Some(&Value::Int(2)));
+    assert_eq!(plugins.pattern(b"a/x"), Some(&Value::Int(1)));
+    assert_eq!(plugins.pattern(b"a"), None);
+}

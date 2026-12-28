@@ -231,6 +231,10 @@ FUNCTIONS = {
 WHEN = {
     "admin add_meta_box": "`init` or `add_meta_boxes`",
     "admin remove_meta_box": "`init` or `add_meta_boxes`",
+    "block_patterns register": "`init`",
+    "block_patterns unregister": "`init`",
+    "block_patterns register_category": "`init`",
+    "block_patterns unregister_category": "`init`",
     "db delta": "`activate`, `upgrade` or `uninstall`",
     "db drop": "`uninstall`",
 }

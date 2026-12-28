@@ -377,7 +377,8 @@ fn prepare(
         Ok(Response::new(Value::Array(Vec::new()), 200))
     } else {
         let siteurl = context.option("siteurl").unwrap_or_default();
-        Resolver::new(context.site.theme(), &siteurl)
+        let plugins = context.site.reads().plugin_patterns();
+        Resolver::new((context.site.theme(), &plugins), &siteurl)
             .resolved(&template.content)
             .and_then(|content| prepare_resolved(context, params, template, kind, &content))
     };

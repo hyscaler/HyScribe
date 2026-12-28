@@ -188,9 +188,10 @@ impl Renderer<'_> {
     /// `wp_render_custom_css_support_styles()`, the `render_block_data`
     /// filter: the block with its custom CSS class added to `className`.
     pub(crate) fn custom_css(&mut self, block: &Block) -> Option<Block> {
+        let block_type = self.type_of(block);
         let generated = generate(
             &self.parsed(block),
-            block.name.as_deref().and_then(crate::registry::block_type),
+            block_type.as_deref(),
             &self.context.theme.global,
         )?;
         if !self.assets.custom_css.contains(&generated.css) {

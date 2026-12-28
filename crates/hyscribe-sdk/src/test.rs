@@ -138,7 +138,7 @@ pub const NOT_SERVED: &str = "not served by this host yet";
 /// The calls the running host does not serve yet, by interface and function
 /// as the WIT names them, which a fresh [`Host`] refuses with [`NOT_SERVED`]
 /// as that host does.
-pub const UNSERVED: [&str; 1] = ["theme-setup.register-block-pattern"];
+pub const UNSERVED: [&str; 0] = [];
 
 /// An HTTP answer: status, headers and body.
 pub type Response = (u16, Vec<(String, Vec<u8>)>, Vec<u8>);
@@ -336,6 +336,8 @@ pub struct State {
     pub block_styles: Vec<(String, String)>,
     /// Block patterns: name and arguments.
     pub block_patterns: Vec<(String, String)>,
+    /// Block pattern categories: name and arguments.
+    pub pattern_categories: Vec<(String, String)>,
     /// Theme mods.
     pub mods: BTreeMap<String, Value>,
     /// What `$wp_customize` holds.

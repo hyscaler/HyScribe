@@ -9,6 +9,9 @@
 # crates/hyscribe-http/tests/golden/classic-blocks-<slug>.tsv:
 #   page<TAB>options<TAB>hex(path)<TAB>status<TAB>hex(body)
 #   reference/classic-head/blocks-golden.sh [slug] [core]   (default hello-elementor)
+# For hs-parts (reference/package-themes/golden.sh front) it is one page, of a
+# post with the patterns, template parts and block styles that theme has
+# (reference/package-themes/front.sql).
 # As reference/classic-head/golden.sh: run reference/themes/pin.sh <slug>
 # before php.sh up, start from a fresh db.sh up and reset it after.
 set -euo pipefail
@@ -30,6 +33,12 @@ cleanup() {
   "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-options.php" "$MU/hyscribe-head.php" "$MU/hyscribe-own.php" "$MU/hyscribe-head"
 }
 trap cleanup EXIT
+CONTENT=reference/classic-head/blocks.sql
+PATHS=('/?p=972' / '/?p=1' '/?page_id=2' '/?s=blocks')
+if [ "$SLUG" = hs-parts ]; then
+  CONTENT=reference/package-themes/front.sql
+  PATHS=('/?p=972')
+fi
 "$DOCKER" exec "$NAME" mkdir -p "$MU/hyscribe-head"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-options.php" < "$ROOT/reference/pages/options.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-head.php" < "$ROOT/reference/classic-head/head.php"
@@ -37,7 +46,7 @@ trap cleanup EXIT
 for page in page fatal blocks; do
   "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-head/$page.php" < "$ROOT/reference/classic-head/$page.php"
 done
-sql < "$ROOT/reference/classic-head/blocks.sql"
+sql < "$ROOT/$CONTENT"
 : > "$OUT"
 record() {
   local options="$1" path="$2" status
@@ -49,7 +58,7 @@ record() {
 THEME="${2:+_core=1&}template=$SLUG&stylesheet=$SLUG"
 # The post alone, the posts' list (the post among them), and a page of the
 # default install, whose content is blocks too.
-for path in '/?p=972' / '/?p=1' '/?page_id=2' '/?s=blocks'; do
+for path in "${PATHS[@]}"; do
   record "_blocks=1&$THEME" "$path"
 done
 wc -l "$OUT"

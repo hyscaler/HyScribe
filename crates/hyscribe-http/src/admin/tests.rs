@@ -4571,7 +4571,7 @@ fn with_test_extension(site: Arc<Site>, dir: &std::path::Path) -> Arc<Site> {
     let extended = Arc::into_inner(site)
         .unwrap()
         .with_extensions(&plugins, &plugins);
-    let running = crate::extensions::request(&extended, false).unwrap();
+    let running = crate::extensions::request(&extended, "/").unwrap();
     // A request builds its rewrite rules with the extensions' own.
     let mut site = Site {
         running: Some(running),
@@ -5144,7 +5144,7 @@ pub(crate) async fn themed_site(
     let site = salted(site.with_install(oracle_install()))
         .with_sessions(hyscribe_auth::sessions::Sessions::new(dir))
         .with_extensions(&plugins, &themes);
-    let running = crate::extensions::request(&site, true).unwrap();
+    let running = crate::extensions::request(&site, "/hs-admin/").unwrap();
     let mut site = Site {
         running: Some(running),
         ..site

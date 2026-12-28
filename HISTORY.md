@@ -31,6 +31,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: on such a request `is_home()` and `is_front_page()` answered true and a missing post made `is_404()` true, and `template_redirect` callbacks after `redirect_canonical()` were told nothing of the request
 - `wp-trackback.php` fires `wp`, as in WordPress
 - Recorded from PHP: 31 requests of `reference/query-kinds/golden.sh`
+## 2026-12-27: What a save's hooks read, a plugin's own admin actions, and lists of users by column
+
+- WordPress's functions answer an extension inside the hooks of a save as PHP does: from what the save has written so far. They answered from before it. Nothing read there is kept by a cache
+- `admin_action_{$action}` (SDK 0.10) serves an extension's own link in the admin, such as the Duplicate row action of a shop's products, which answered 403. It is a sensitive hook with its own line on the Permissions screen, asked for again where an earlier manifest named it. The host refuses its writes and redirects until the extension has checked a nonce the request sent and a capability
+- The actions of a term's life fire for the extensions that list them, in PHP's order and with its arguments: `create_term`, `create_{$taxonomy}`, `saved_term`, `saved_{$taxonomy}`, `pre_delete_term`, `delete_term_taxonomy`, `deleted_term_taxonomy`, and those of a term's relationships
+- `date_i18n()` and `wp_date()` answer on a site in another language, with English names, as WordPress does without that language's files. They were refused
+- A list of users takes `fields`: a column's name or a list of them, `ID` among them, each within what the grants already show. A password hash and an activation key are never told
+- Recorded from PHP: 22 lists of users, four cases of terms and their save actions, one write action, 17 row actions and three saves
 ## 2026-12-27: Posts and pages in the classic editor
 
 - A plugin that turns the block editor off for posts and pages (`use_block_editor_for_post_type`, `use_block_editor_for_post`) gives them WordPress's classic editor: new and existing ones, with categories, tags, formats, the sticky checkbox, page templates, the notices of the posts page and the privacy policy page, a draft of the Customizer's, and the help tabs. v0.2.11 opened the block editor in spite of the filter
@@ -92,6 +100,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension's Ajax action can redirect, as `wp_safe_redirect()` and `exit` do, to the site or a host the site's owner approved
 - Fixed: `wp_doing_ajax()` was false on `init` and `admin_init` of an Ajax request, and `determine_locale()` failed in one, where it is the user's own language, else the site's
 - Recorded from PHP: `reference/rest/ajax.list`, for a visitor and five roles
+## 2026-12-27: The Site Editor with an installed classic theme
+
+- Fixed: Appearance > Editor answered 501 while a classic theme installed from a package was active, and the menu had no link to it. It opens as in WordPress 7.2, for patterns, styles and, where the theme supports them, template parts, and the menu has WordPress's Design or Patterns entry
+- Added to SDK 0.10: `theme::register_block_pattern_category`. `theme::register_block_pattern` is served, and a block style may carry `inline_style` or `style_handle`. The patterns show in the inserter and the patterns screen, and a style's CSS prints on the pages with its block (ADR 0023's amendment, Proposed)
+- A post's pattern and template part blocks are the active package's on the site too. They rendered with the built-in theme's before
+- Recorded from PHP with six classic themes: the editor's pages, the menu, what each role is answered, 38 REST requests for three of them, and a post's page
 
 ## 2026-12-27: Site Health with an installed theme
 

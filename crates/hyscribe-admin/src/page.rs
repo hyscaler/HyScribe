@@ -536,7 +536,8 @@ pub(crate) fn live_preview(site: &dyn PageSite, request: &Request, focus: &str) 
     )
 }
 
-pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen, back: String) -> Option<PageMenu> {
+/// The active theme as the Appearance menu shows it.
+pub(crate) fn look(site: &dyn PageSite) -> Look {
     let theme = site.active_theme();
     // A missing child of an embedded theme has its parent's `theme.json`.
     let theme_json = if theme.is_block_theme() {
@@ -544,11 +545,15 @@ pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen, back: String) -> O
     } else {
         theme.has_theme_json()
     };
-    let look = if has_block_theme(site) {
+    if has_block_theme(site) {
         Look::Block
     } else {
         Look::Classic(theme_json)
-    };
+    }
+}
+
+pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen, back: String) -> Option<PageMenu> {
+    let look = look(site);
     let html = admin_menu(site, screen, look, &back)?;
     Some(PageMenu { look, back, html })
 }

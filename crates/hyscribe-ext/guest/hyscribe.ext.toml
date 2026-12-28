@@ -18,7 +18,7 @@ author_uri = "https://hyscribe.com/"
 plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 
 [capabilities]
-options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars", "ext_admin", "ext_permalinks", "ext_endpoints", "ext_clients", "ext_term_screens", "ext_screens", "ext_mail_log", "ext_boxes", "ext_classic", "ext_loop", "ext_media"]
+options = ["ext", "ext_inside", "ext_unchecked", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars", "ext_admin", "ext_permalinks", "ext_endpoints", "ext_clients", "ext_term_screens", "ext_screens", "ext_mail_log", "ext_boxes", "ext_classic", "ext_loop", "ext_media"]
 hash_schemes = ["ext_scheme"]
 image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
 block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_product_cat", "page-ext-cart", "404", "ext-landing"]
@@ -39,7 +39,7 @@ serve_folders = ["ext_downloads", "ext_uploads"]
 
 [hooks]
 actions = [
-  "ext_action", "ext_event", "parse_request", "template_redirect", "wp_loaded", "wp", "shutdown", "wp_head", "rest_api_init", "save_post_ext_item", "save_post", "admin_init", "add_meta_boxes", "add_meta_boxes_page",
+  "ext_action", "ext_event", "parse_request", "template_redirect", "wp_loaded", "wp", "shutdown", "wp_head", "rest_api_init", "save_post_ext_item", "save_post", "edited_term", "admin_init", "add_meta_boxes", "add_meta_boxes_page",
   "wp_enqueue_scripts", "enqueue_block_assets", "admin_enqueue_scripts", "enqueue_block_editor_assets", "admin_head", "admin_notices", "all_admin_notices",
   "admin_footer", "wp_ajax_ext_locale", "wp_ajax_nopriv_ext_locale", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
   "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_ext_files", "wp_ajax_heartbeat",
@@ -101,7 +101,7 @@ filters = [
 shortcodes = ["ext", "ext_gone"]
 schedules = ["ext_week=604800", "ext_minute=60"]
 background = true
-sensitive = ["login_head", "login_footer", "map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment", "wp_mail", "pre_wp_mail", "wp_mail_from", "wp_mail_from_name", "wp_mail_content_type", "wp_mail_charset", "wp_mail_succeeded", "wp_mail_failed", "script_loader_tag", "login_enqueue_scripts", "register_form", "login_form", "login_form_top", "login_form_middle", "login_form_bottom", "lostpassword_form", "lostpassword_errors", "authenticate", "pre_comment_on_post", "wp_authenticate_user", "wp_login_failed", "login_errors", "resetpass_form", "wp_handle_upload", "page_attributes_dropdown_pages_args", "redirect_post_location", "preview_post_link", "wp_link_query_args", "wp_revisions_to_keep", "wp_ext_record_revisions_to_keep", "post_password_required"]
+sensitive = ["login_head", "login_footer", "map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data", "preprocess_comment", "wp_mail", "pre_wp_mail", "wp_mail_from", "wp_mail_from_name", "wp_mail_content_type", "wp_mail_charset", "wp_mail_succeeded", "wp_mail_failed", "script_loader_tag", "login_enqueue_scripts", "register_form", "login_form", "login_form_top", "login_form_middle", "login_form_bottom", "lostpassword_form", "lostpassword_errors", "authenticate", "pre_comment_on_post", "wp_authenticate_user", "wp_login_failed", "login_errors", "resetpass_form", "wp_handle_upload", "page_attributes_dropdown_pages_args", "redirect_post_location", "preview_post_link", "wp_link_query_args", "wp_revisions_to_keep", "wp_ext_record_revisions_to_keep", "post_password_required", "admin_action_ext_copy", "admin_action_ext_quiet", "admin_action_ext_unchecked", "admin_action_trash"]
 
 [widgets]
 registers = ["ext_widget", "ext_w1", "ext_w2", "ext_w3", "ext_w4", "ext_w5", "ext_w6", "ext_w7", "ext_w8", "ext_w9", "ext_w10", "ext_w11", "ext_w12", "ext_w13", "ext_w14", "ext_w15", "ext_w16"]

@@ -505,16 +505,15 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
             ("admin_path", json(&Value::String(admin_path))),
         ],
     );
-    // The Appearance submenu's items but the theme's own screens: Fonts. A
-    // classic theme's Patterns answer 501, so they have no button.
-    let actions = if options {
+    let look = crate::page::look(site);
+    let actions = crate::menu::theme_actions(site, look).into_iter();
+    let actions = actions.map(|(title, file)| {
         format!(
-            "<a class='button button-compact' href='{}'>Fonts</a>",
-            link("font-library.php")
+            "<a class='button button-compact' href='{}'>{title}</a>",
+            link(&file)
         )
-    } else {
-        String::new()
-    };
+    });
+    let actions = actions.collect::<Vec<_>>().join(" ");
     let cron = site.option("cron").unwrap_or_default();
     let content = fill(
         THEMES,

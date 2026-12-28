@@ -4,23 +4,29 @@
 //! as a package, against PHP's answers to `reference/rest/package.list` with
 //! the same theme active (`reference/package-themes/golden.sh`).
 
-use hyscribe_ext::ThemeCall;
+use hyscribe_ext::{Asset, AssetKind, ThemeCall};
 use hyscribe_phpser::{json_decode, json_encode};
 use hyscribe_testkit::{rest_cases, rest_headers};
 use sha2::{Digest, Sha256};
 
 use super::golden::serve_case;
-use super::writes::{fresh_with, saves, saves_conn};
+use super::writes::{answers_from, fresh_with, saves, saves_conn};
 use super::*;
+use crate::tests::classic::page_of;
 
 /// A fixture's file, by its theme and its path there.
 macro_rules! fixture {
     ($theme:literal, $path:literal) => {
+        fixture!("themes", $theme, $path)
+    };
+    ($of:literal, $theme:literal, $path:literal) => {
         (
             $theme,
             $path,
             include_bytes!(concat!(
-                "../../../../../reference/package-themes/themes/",
+                "../../../../../reference/package-themes/",
+                $of,
+                "/",
                 $theme,
                 "/",
                 $path
@@ -30,7 +36,7 @@ macro_rules! fixture {
 }
 
 /// The fixtures' files a package serves from `public/`.
-const FILES: [(&str, &str, &[u8]); 10] = [
+const FILES: [(&str, &str, &[u8]); 18] = [
     fixture!("hs-plain", "style.css"),
     fixture!("hs-plain", "screenshot.png"),
     fixture!("hs-plain", "editor.css"),
@@ -41,7 +47,43 @@ const FILES: [(&str, &str, &[u8]); 10] = [
     fixture!("hs-json-child", "style.css"),
     fixture!("hs-json-child", "styles/dark.json"),
     ("twentytwentyone", "screenshot.png", b""),
+    fixture!("registering", "hs-parts", "style.css"),
+    fixture!("registering", "hs-parts", "quote.css"),
+    fixture!("registering", "hs-parts", "parts/header.html"),
+    fixture!("registering", "hs-parts", "parts/note.html"),
+    fixture!("registering", "hs-parts-child", "style.css"),
+    fixture!("registering", "hs-parts-child", "theme.json"),
+    fixture!("registering", "hs-parts-child", "parts/footer.html"),
+    fixture!("registering", "hs-parts-child", "parts/note.html"),
 ];
+
+/// The patterns, categories and block styles Twenty Twenty-One registers, as
+/// `reference/package-themes/supports.php` records them.
+const TWENTY_ONE_S: &str = include_str!("../../../tests/golden/package-registers.tsv");
+
+/// The call of a `register_block_*` function.
+fn registration(function: &str, name: String, args: Value) -> ThemeCall {
+    match function {
+        "register_block_pattern" => ThemeCall::BlockPattern(name, args),
+        "register_block_pattern_category" => ThemeCall::PatternCategory(name, args),
+        _ => ThemeCall::BlockStyle(name, args),
+    }
+}
+
+/// The calls of the `registers.json` of a fixture.
+pub(crate) fn registers(theme: &str) -> Vec<ThemeCall> {
+    let json: &[u8] = match theme {
+        "hs-parts" => fixture!("registering", "hs-parts", "registers.json").2,
+        _ => fixture!("registering", "hs-parts-child", "registers.json").2,
+    };
+    let calls = json_decode(json).unwrap();
+    let calls = calls.as_array().unwrap().iter().map(|(_, call)| {
+        let call = call.as_array().unwrap();
+        let text = |at: usize| String::from_utf8(call[at].1.to_php_string()).unwrap();
+        registration(&text(0), text(1), call[2].1.clone())
+    });
+    calls.collect()
+}
 
 /// `$_wp_theme_features` of Twenty Twenty-One and its `style.css`, as
 /// `reference/package-themes/supports.php` records them.
@@ -93,6 +135,16 @@ fn setup(theme: &str) -> Vec<ThemeCall> {
             calls
         }
         "hs-json" => supports(json),
+        "hs-parts" => {
+            let support = ThemeCall::AddSupport("block-template-parts".into(), Vec::new());
+            std::iter::once(support).chain(registers(theme)).collect()
+        }
+        "hs-parts-child" => {
+            let mut calls = vec![ThemeCall::RemoveSupport("core-block-patterns".into())];
+            calls.extend(setup("hs-parts"));
+            calls.extend(registers(theme));
+            calls
+        }
         _ => {
             let rows = TWENTY_ONE
                 .lines()
@@ -108,6 +160,12 @@ fn setup(theme: &str) -> Vec<ThemeCall> {
                 ("primary", "Primary menu"),
                 ("footer", "Secondary menu"),
             ]));
+            calls.extend(TWENTY_ONE_S.lines().map(|line| {
+                let f: Vec<&str> = line.split('\t').collect();
+                let args = hyscribe_testkit::unhex(f[2]);
+                let args = hyscribe_phpser::unserialize(&args).unwrap();
+                registration(f[0], f[1].into(), args)
+            }));
             calls
         }
     }
@@ -134,11 +192,16 @@ pub(crate) fn install(dir: &std::path::Path) {
 
 /// The parent of the fixture `theme`, itself without one.
 fn parent(theme: &str) -> &str {
-    if theme == "hs-json-child" {
-        "hs-json"
-    } else {
-        theme
-    }
+    theme.strip_suffix("-child").unwrap_or(theme)
+}
+
+/// The statements that make `theme` the active one.
+fn active(theme: &str) -> String {
+    format!(
+        "UPDATE wp_options SET option_value = '{theme}' WHERE option_name = 'stylesheet';\n\
+         UPDATE wp_options SET option_value = '{}' WHERE option_name = 'template';\n",
+        parent(theme)
+    )
 }
 
 /// `wordpress_saves` as the oracle recorded over it with `theme` active and
@@ -148,12 +211,7 @@ async fn installed(dir: &std::path::Path, theme: &str, state: &str) -> Site {
     let (plugins, themes) = (dir.join("plugins"), dir.join("themes"));
     let found = hyscribe_ext::installed::theme(&themes, theme, parent(theme));
     hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
-    let active = format!(
-        "UPDATE wp_options SET option_value = '{theme}' WHERE option_name = 'stylesheet';\n\
-         UPDATE wp_options SET option_value = '{}' WHERE option_name = 'template';\n{state}",
-        parent(theme)
-    );
-    fresh_with(&active).await;
+    fresh_with(&format!("{}{state}", active(theme))).await;
     let db = hyscribe_db::Db::connect(&saves()).await.unwrap();
     let home = Some("http://127.0.0.1:8081".to_string());
     let site = Site::load(db, home.clone(), home).await.unwrap();
@@ -163,7 +221,7 @@ async fn installed(dir: &std::path::Path, theme: &str, state: &str) -> Site {
 /// The site of [`installed`] in a request, with the fixture's own setup run.
 async fn serving(dir: &std::path::Path, theme: &str, state: &str) -> Site {
     let site = installed(dir, theme, state).await;
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     // The fixture's own setup in place of the test theme's.
     let undone = ThemeCall::RemoveSupport("automatic-feed-links".into());
     for call in std::iter::once(undone).chain(setup(theme)) {
@@ -177,9 +235,9 @@ async fn serving(dir: &std::path::Path, theme: &str, state: &str) -> Site {
     site
 }
 
-/// `body`, a list of themes, without Twenty Twenty-Two, embedded here and
-/// not among the oracle's themes.
-fn without_twenty_two(body: &[u8]) -> (Vec<u8>, usize) {
+/// `body`, a list of themes, without those the oracle did not have: Twenty
+/// Twenty-Two, embedded here, and the themes of `registering`.
+fn without_others(body: &[u8]) -> (Vec<u8>, usize) {
     let mut listed: Vec<Value> = json_decode(body)
         .unwrap()
         .as_array()
@@ -189,7 +247,8 @@ fn without_twenty_two(body: &[u8]) -> (Vec<u8>, usize) {
         .collect();
     listed.retain(|theme| {
         let slug = theme.get_str("stylesheet").and_then(Value::as_bytes);
-        slug != Some(b"twentytwentytwo")
+        let others = [&b"twentytwentytwo"[..], b"hs-parts", b"hs-parts-child"];
+        slug.is_none_or(|slug| !others.contains(&slug))
     });
     let count = listed.len();
     let listed = Value::Array((0..).map(Key::Int).zip(listed).collect());
@@ -204,17 +263,18 @@ async fn replay(theme: &'static str, golden: &'static str, state: &str, left: &'
     let handle = Handle::current();
     let differ = tokio::task::spawn_blocking(move || {
         let cases = rest_cases(golden);
-        assert_eq!(cases.len(), 6 * 48);
+        assert!([228, 288].contains(&cases.len()));
         let mut differ = Vec::new();
         for case in &cases {
-            if left.iter().any(|left| case.target.contains(left)) {
+            // The writes are `rewritten`'s.
+            if case.flag("restore") || left.iter().any(|left| case.target.contains(left)) {
                 continue;
             }
             let mut served = serve_case(&site, &handle, case);
             let target = &case.target;
             let lists = target.contains("/wp/v2/themes&") && served.status == 200;
             if lists && !target.contains("status=active") {
-                let (body, count) = without_twenty_two(&served.body);
+                let (body, count) = without_others(&served.body);
                 served.body = body;
                 for (name, value) in &mut served.headers {
                     if name.eq_ignore_ascii_case("X-WP-Total") {
@@ -277,19 +337,60 @@ async fn a_child_package_answers_as_php() {
     replay("hs-json-child", golden, state, &[]).await;
 }
 
-/// Twenty Twenty-One, but the patterns, their categories and the block
-/// styles it registers in PHP, which a package has no call for, and the post
-/// and page whose classes and excerpts its own filters change.
+/// What the site editor asks for under a theme that registers patterns,
+/// pattern categories, block styles and template parts, under its child, which
+/// has no core patterns, and under Twenty Twenty-One.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_site_editor_s_routes_answer_as_php() {
+    replay("hs-parts", PARTS.0, PARTS.1, &[]).await;
+    replay("hs-parts-child", KID.0, KID.1, &[]).await;
+    replay("twentytwentyone", ONE.0, ONE.1, &[]).await;
+}
+
+/// The goldens of `reference/rest/package-editor.list` and their states.
+const PARTS: (&str, &str) = (
+    include_str!("../../../../hyscribe-rest/tests/golden/package-editor-hs-parts.tsv"),
+    include_str!("../../../../../reference/rest/package-editor-hs-parts.sql"),
+);
+const KID: (&str, &str) = (
+    include_str!("../../../../hyscribe-rest/tests/golden/package-editor-hs-parts-child.tsv"),
+    include_str!("../../../../../reference/rest/package-editor-hs-parts-child.sql"),
+);
+const ONE: (&str, &str) = (
+    include_str!("../../../../hyscribe-rest/tests/golden/package-editor-twentytwentyone.tsv"),
+    include_str!("../../../../../reference/rest/package-editor-twentytwentyone.sql"),
+);
+
+/// The site editor's saves under the same themes: global styles, synced
+/// patterns and template parts.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_site_editor_s_saves_answer_as_php() {
+    for (theme, (golden, state)) in [
+        ("hs-parts", PARTS),
+        ("hs-parts-child", KID),
+        ("twentytwentyone", ONE),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        install(dir.path());
+        let themes = dir.path().join("themes");
+        let found = hyscribe_ext::installed::theme(&themes, theme, parent(theme));
+        hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+        let writes = golden.lines().filter(|line| line.contains("restore"));
+        let writes: String = writes.map(|line| format!("{line}\n")).collect();
+        let state = format!("{}{state}", active(theme));
+        let constants = hyscribe_config::Constants::default();
+        let over = (None, constants, Some(themes.as_path()));
+        assert_eq!(answers_from(&writes, &state, &[], over).await, (6 * 7, 0));
+    }
+}
+
+/// Twenty Twenty-One, but the post and page whose classes and excerpts its
+/// own filters change.
 #[tokio::test(flavor = "multi_thread")]
 async fn twenty_twenty_one_answers_as_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/package-twentytwentyone.tsv");
     let state = include_str!("../../../../../reference/rest/package-twentytwentyone.sql");
-    let left = &[
-        "/block-patterns/",
-        "/block-types",
-        "/posts/1&context=edit",
-        "/pages/2&context=edit",
-    ];
+    let left = &["/posts/1&context=edit", "/pages/2&context=edit"];
     replay("twentytwentyone", golden, state, left).await;
 }
 
@@ -349,6 +450,27 @@ fn a_package_s_variation_files_are_bounded() {
     assert_eq!(crate::variation_files(dir.path(), "none"), []);
 }
 
+/// The template parts are the HTML files of `parts` and its folders; one
+/// over the size is left out rather than cut.
+#[test]
+fn a_package_s_part_files_are_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let parts = dir.path().join("kite/public/parts");
+    std::fs::create_dir_all(parts.join("deep")).unwrap();
+    std::fs::write(parts.join("deep/a.html"), "a").unwrap();
+    std::fs::write(parts.join("b.txt"), "b").unwrap();
+    std::fs::write(parts.join("full.html"), "x".repeat(1 << 20)).unwrap();
+    std::fs::write(parts.join("over.html"), "x".repeat((1 << 20) + 1)).unwrap();
+    let mut found = crate::part_files(dir.path(), "kite");
+    found.sort();
+    let found: Vec<(&str, usize)> = found
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.len()))
+        .collect();
+    let expected = [("deep/a", 1), ("full", 1 << 20)];
+    assert_eq!(found, expected);
+}
+
 /// The status and body of a request to the site as it runs, each request
 /// starting the active theme.
 async fn asked(site: &Arc<Site>, uri: &str, cookies: &str, json: Option<&str>) -> (u16, String) {
@@ -367,10 +489,125 @@ async fn asked(site: &Arc<Site>, uri: &str, cookies: &str, json: Option<&str>) -
     (status, crate::admin::tests::page_of(response).await)
 }
 
+/// The page of a post with the patterns, the template parts and the block
+/// styles of `hs-parts`, whose styles PHP hoists into the head
+/// (`reference/classic-head/blocks-golden.sh hs-parts`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_of_the_theme_s_blocks_prints_as_php() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let golden = include_str!("../../../tests/golden/classic-blocks-hs-parts.tsv");
+    let content = include_str!("../../../../../reference/package-themes/front.sql");
+    let dir = tempfile::tempdir().unwrap();
+    let site = Arc::new(serving(dir.path(), "hs-parts", content).await);
+    let (request, _, title) = page_of(&site, "/?p=972").await.unwrap();
+    let handle = Handle::current();
+    let ours = tokio::task::spawn_blocking(move || {
+        let running = site.running.clone().unwrap();
+        let theme = &running.theme;
+        let quote = Asset {
+            kind: AssetKind::Style,
+            handle: "hs-parts-quote".into(),
+            src: "quote.css".into(),
+            deps: Vec::new(),
+            version: Some("1.0".into()),
+            placement: "all".into(),
+        };
+        theme.register_asset("hs-parts", &quote).unwrap();
+        let reads = crate::Reads::new(&site, handle);
+        let global = crate::classic_global_styles(&site, &reads, &running);
+        theme.begin((&site, &request), &[], (&title, Some(global)));
+        let tag = |name: &str| match theme.answer(&ThemeCall::Print(name.into(), Vec::new())) {
+            Ok(Value::String(printed)) => printed,
+            other => panic!("{name}: {other:?}"),
+        };
+        let head = tag("wp_head");
+        assert_eq!(theme.answer(&ThemeCall::HavePosts), Ok(Value::Bool(true)));
+        theme.answer(&ThemeCall::ThePost).unwrap();
+        let (content, footer) = (tag("the_content"), tag("wp_footer"));
+        let page = [
+            &b"<head>\n"[..],
+            &head,
+            b"</head>\n<body>\n",
+            &content,
+            &footer,
+            b"</body>\n",
+        ];
+        String::from_utf8(theme.end(Ok(page.concat())).unwrap()).unwrap()
+    });
+    let ours = ours.await.unwrap();
+    let hex = golden.trim_end().rsplit('\t').next().unwrap();
+    let php = String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+    let php = crate::tests::as_hyscribe(php);
+    if php != ours {
+        panic!("{}", crate::tests::first_difference(&php, &ours));
+    }
+}
+
+/// `site-editor.php` as the administrator and an editor under each theme: its
+/// redirects and refusals (`reference/site-editor/golden.sh packages`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_site_editor_redirects_and_refuses_as_php() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let golden = include_str!("../../../tests/golden/site-editor-packages.tsv");
+    let mut seen = 0;
+    for (variant, theme) in [
+        ("pkplain", "hs-plain"),
+        ("pkjson", "hs-json"),
+        ("pkchild", "hs-json-child"),
+        ("pkparts", "hs-parts"),
+        ("pkpkid", "hs-parts-child"),
+        ("pktt1", "twentytwentyone"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let site = serving(dir.path(), theme, "").await;
+        let users = [("administrator", 1), ("editor", 701)];
+        let users = users.map(|(role, id)| (role, site.db.user(id)));
+        let mut accounts = Vec::new();
+        for (role, user) in users {
+            accounts.push((role, user.await.unwrap().unwrap()));
+        }
+        let handle = Handle::current();
+        let rows: Vec<Vec<&str>> = golden
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .filter(|f| f[0] == variant && f[3] != "200")
+            .collect();
+        seen += rows.len();
+        let answers = tokio::task::spawn_blocking(move || {
+            let screens = rows.into_iter().map(|f| {
+                let (_, user) = accounts.iter().find(|(role, _)| *role == f[2]).unwrap();
+                let reads = LoginReads::new(&site, handle.clone(), now());
+                let admin = crate::admin::Admin::new(&reads, &site, user.clone());
+                let uri = format!("/hs-admin/site-editor{}", f[1]);
+                let url = format!("http://127.0.0.1:8081{uri}");
+                let browser = &hyscribe_admin::admin_bar::Browser::default();
+                let origin = "http://127.0.0.1:8081";
+                let path = "/hs-admin/site-editor";
+                (
+                    crate::admin::screen(&admin, path, &uri, &url, origin, browser).unwrap(),
+                    f,
+                )
+            });
+            screens.collect::<Vec<_>>()
+        });
+        for (response, f) in answers.await.unwrap() {
+            let what = f[..3].join(" ");
+            assert_eq!(response.status().as_str(), f[3], "{what}");
+            let to = response.headers().get(header::LOCATION);
+            let to = to.map_or("", |to| to.to_str().unwrap());
+            assert_eq!(to, hyscribe_testkit::hs_admin_page(f[4]), "{what}");
+            let php = String::from_utf8(hyscribe_testkit::unhex(f[6])).unwrap();
+            let page = crate::admin::tests::page_of(response).await;
+            assert_eq!(page, php, "{what}");
+        }
+    }
+    assert_eq!(seen, 6 * 19);
+}
+
 /// Over HTTP with each package active: both screens of the block editor and
 /// the route they preload, a post saved with a page template of the theme,
-/// and a page autosaved and previewed. The site editor is not served and
-/// writes nothing.
+/// a page autosaved and previewed, and the site editor, whose first view
+/// writes the theme's global styles post.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_block_editor_opens_and_saves_under_a_package() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -389,8 +626,12 @@ async fn the_block_editor_opens_and_saves_under_a_package() {
             let query = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(posts.clone()));
             query.fetch_one(&mut saves_conn().await).await.unwrap()
         };
-        let (status, _) = asked(&site, "/hs-admin/site-editor?p=/pattern", &cookies, None).await;
-        assert_eq!((status, styles().await), (501, 0), "{theme}");
+        for query in ["", "?p=/pattern", "?p=/styles", "?p=/page/2&canvas=edit"] {
+            let uri = format!("/hs-admin/site-editor{query}");
+            let (status, page) = asked(&site, &uri, &cookies, None).await;
+            assert_eq!((status, styles().await), (200, 1), "{theme} {uri}");
+            assert!(page.contains("wp.editSite.initializeEditor("), "{uri}");
+        }
         let mut nonce = String::new();
         for uri in ["/hs-admin/post-new", "/hs-admin/post?post=1&action=edit"] {
             let (status, page) = asked(&site, uri, &cookies, None).await;

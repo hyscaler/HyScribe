@@ -2,7 +2,8 @@
 
 //! The date functions extensions call (`wp_date()`, `date_i18n()`,
 //! `get_date_from_gmt()`, `get_gmt_from_date()` and `mysql2date()`), in the
-//! site's time zone; the caller checks the locale is English.
+//! site's time zone. Month and day names are English: no language files are
+//! installed, whatever the site's locale.
 
 use hyscribe_ext::DateCall;
 use hyscribe_phpser::Value;

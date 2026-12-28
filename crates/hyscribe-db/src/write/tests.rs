@@ -1580,7 +1580,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         budget: None,
         failed: None,
         changes: crate::cache::Changes::default(),
-        core: crate::cache::Tables::NONE,
+        core: crate::Wrote::default(),
         posts: Default::default(),
         held: false,
     };
@@ -1598,6 +1598,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
     let meta = Meta::Post;
     let ids = [
         alone!(w.child_ids(1, "page").await.err()),
+        alone!(w.child_term_taxonomy_ids(1).await.err()),
         alone!(w.post_comment_ids(1).await.err()),
         alone!(w.meta_ids(meta, 1, "k").await.err()),
         alone!(w.meta_ids_valued(meta, (1, "k"), b"v").await.err()),

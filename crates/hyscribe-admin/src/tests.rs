@@ -332,11 +332,23 @@ impl Role {
             "tt4" | "e5tt4" => "twentytwentyfour",
             "tt3" | "e5tt3" => "twentytwentythree",
             "ip7" => "ipsum",
-            "e5pkplain" => "hs-plain",
-            "e5pkjson" => "hs-json",
-            "e5pkchild" => "hs-json-child",
-            _ => "twentytwentyfive",
+            _ => self.package().unwrap_or("twentytwentyfive"),
         }
+    }
+
+    /// The classic theme a `pk` variant has active, `e5` before it on the
+    /// block editor's.
+    pub fn package(&self) -> Option<&'static str> {
+        let variant = self.variant();
+        Some(match variant.strip_prefix("e5").unwrap_or(variant) {
+            "pkplain" => "hs-plain",
+            "pkjson" => "hs-json",
+            "pkchild" => "hs-json-child",
+            "pkparts" => "hs-parts",
+            "pkpkid" => "hs-parts-child",
+            "pktt1" => "twentytwentyone",
+            _ => return None,
+        })
     }
 
     /// The home URL, HTTPS in the `h9home` variant.
@@ -529,9 +541,9 @@ impl Role {
             ("tt4" | "tt3" | "ip7" | "e5tt4" | "e5tt3", "stylesheet" | "template") => {
                 self.theme_slug().as_bytes()
             }
-            ("e5pkchild", "template") => b"hs-json",
-            ("e5pkplain" | "e5pkjson" | "e5pkchild", "stylesheet" | "template") => {
-                self.theme_slug().as_bytes()
+            (_, "stylesheet") if self.package().is_some() => self.theme_slug().as_bytes(),
+            (_, "template") if self.package().is_some() => {
+                self.theme_slug().trim_end_matches("-child").as_bytes()
             }
             ("kid5", "stylesheet") => self.theme_slug().as_bytes(),
             (variant, "stylesheet" | "template") if variant.starts_with("w84") => b"twentytwentyone",
@@ -1241,6 +1253,13 @@ impl MenuUser for Role {
     fn classic_menus(&self) -> bool {
         crate::nav_menus::supported(self)
     }
+    fn classic_editor(&self) -> Option<&'static str> {
+        // Twenty Twenty-One, active in these goldens, has editor styles.
+        let styled = self.variant().starts_with("w84")
+            || ["lnclassic", "lnhead", "lnoptions"].contains(&self.variant());
+        let file = || crate::site_editor::classic_file(crate::page::PageSite::active_theme(self));
+        styled.then_some("site-editor.php").or_else(file)
+    }
     fn theme_supports(&self, feature: &str) -> bool {
         crate::widgets::WidgetsSite::supports(self, feature)
     }
@@ -1408,7 +1427,7 @@ impl PageSite for Role {
     /// The theme of the variant `estyle` names a stylesheet.
     fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
         match self.variant() {
-            "e5pkplain" => vec![packages::editor_style()],
+            "pkplain" | "e5pkplain" => vec![packages::editor_style()],
             "estyle" => vec![(b".x{}".to_vec(), "http://wp.test/e.css".into())],
             _ => Vec::new(),
         }
@@ -1423,8 +1442,14 @@ impl PageSite for Role {
         let own = (self.variant() == "bstyle").then(|| ("core/code".to_string(), style));
         (false, own.into_iter().collect())
     }
+    fn extension_assets(&self, assets: &mut crate::assets::Assets, styles: bool) {
+        if styles {
+            packages::enqueue_block_styles(self, assets);
+        }
+    }
     /// The variant `e5canvas` registers canvas assets and an editor style.
     fn canvas_assets(&self, assets: &mut crate::assets::Assets) -> Vec<String> {
+        packages::enqueue_block_styles(self, assets);
         if self.variant() != "e5canvas" {
             return Vec::new();
         }
@@ -1709,7 +1734,7 @@ impl PageSite for Role {
             OnceLock::new(),
         ];
         let slug = self.theme_slug();
-        if slug.starts_with("hs-") {
+        if self.package().is_some() {
             return packages::theme(slug);
         }
         let at = [

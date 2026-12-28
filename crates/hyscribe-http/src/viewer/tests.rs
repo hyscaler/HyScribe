@@ -27,7 +27,7 @@ async fn a_status_an_extension_registered_shows_a_post_to_nobody() {
     let extended = Arc::into_inner(plain)
         .unwrap()
         .with_extensions(&plugins, &plugins);
-    let running = crate::extensions::request(&extended, false).unwrap();
+    let running = crate::extensions::request(&extended, "/").unwrap();
     let extended = Arc::new(Site {
         running: Some(running),
         ..extended

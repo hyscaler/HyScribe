@@ -550,6 +550,10 @@ impl Site for TestSite {
         user == 3 && self.user_can(capability, &[])
     }
 
+    fn checked(&self) {
+        self.note("checked".into());
+    }
+
     /// `edit_posts` and any capabilities set by [`TestSite::set_caps`],
     /// and nothing while the option `ext_hooks` is `visitor`; who asks may
     /// manage plugins but while the option `ext_visits` is set.
@@ -1933,6 +1937,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "dbx_post_advanced",
             "default_page_template_title",
             "do_meta_boxes",
+            "edited_term",
             "embed_defaults",
             "emoji_svg_url",
             "ext_gone",
@@ -3134,9 +3139,11 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         init,
         init,
         &denied("parse_request or template_redirect or wp_ajax_* or load-*"),
-        &denied("wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-*"),
+        &denied(
+            "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_*",
+        ),
         &denied("template_redirect"),
-        &denied("load-* or pre_comment_on_post"),
+        &denied("load-* or admin_action_* or pre_comment_on_post"),
         r#"Err(SdkError::Invalid("a status from 100 to 599"))"#,
         &denied("admin_enqueue_scripts or load-*"),
         init,
@@ -3342,8 +3349,9 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     // A body answers on neither, and a redirect on the first two only.
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let body = denied("parse_request or template_redirect or wp_ajax_* or load-*");
-    let moved =
-        denied("wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-*");
+    let moved = denied(
+        "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_*",
+    );
     let expected = [
         ("wp_loaded", body.as_str(), "Ok(())"),
         ("wp", body.as_str(), "Ok(())"),
@@ -3427,6 +3435,55 @@ fn an_admin_page_s_load_action_dies_or_redirects() -> Result<(), Fault> {
     Ok(())
 }
 
+/// An extension's own admin action (SDK 0.10) dies whenever it likes, and
+/// redirects once a nonce and a capability passed, which the site is told.
+#[test]
+fn an_admin_action_redirects_after_its_checks() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let ask = |action: &str, fields: &[(&str, &str)], caps: &[&str]| {
+        let site = TestSite::new();
+        *held(&site.caps) = caps.iter().map(|cap| (*cap).to_string()).collect();
+        let fields = fields
+            .iter()
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), text(value)));
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            request: Value::Array(fields.collect()),
+            ..Superglobals::default()
+        });
+        let request = loaded.request(&site);
+        request.action(action, &[]);
+        let told = held(&site.log).iter().any(|line| line == "checked");
+        (request.answer(), told)
+    };
+    let unchecked = "admin_action_ext_unchecked";
+    let nonce = ("_wpnonce", "nonce-ext-unchecked");
+    for fields in [
+        &[][..],
+        &[("only", "nonce"), nonce],
+        &[("only", "nonce"), ("_wpnonce", "nonce-other")],
+        &[("only", "capability")],
+        &[("only", "own nonce")],
+    ] {
+        let (answer, told) = ask(unchecked, fields, &["read"]);
+        let Some(Answer::Died(message, _, 403)) = answer else {
+            panic!("{fields:?}: {answer:?}");
+        };
+        let refused = "redirects once a nonce and a capability passed";
+        assert!(message.contains(refused) && !told, "{fields:?}: {message}");
+    }
+    let link = [("post", "5"), ("_wpnonce", "nonce-ext-copy_5")];
+    let copy = "admin_action_ext_copy";
+    let (answer, told) = ask(copy, &link, &["edit_post"]);
+    assert!(
+        matches!(&answer, Some(Answer::Redirect(to, 302, ..)) if to.contains("ext_copied=")),
+        "{answer:?}"
+    );
+    assert!(told);
+    let (answer, told) = ask(copy, &link, &[]);
+    assert!(matches!(answer, Some(Answer::Died(_, _, 403))) && !told);
+    Ok(())
+}
+
 /// Core's name on a hook an extension fires itself answers no request: an
 /// answer left by it would end the request's other hooks, checks included.
 #[test]
@@ -3437,7 +3494,7 @@ fn a_load_action_an_extension_fires_answers_nothing() -> Result<(), Fault> {
     let request = loaded.request(&site);
     let load = "load-toplevel_page_hyscribe-test-top";
     request.filter("ext_refire", text(load), &[]);
-    let why = "answered on load-* or pre_comment_on_post only";
+    let why = "answered on load-* or admin_action_* or pre_comment_on_post only";
     let reports = request.reports();
     let refused =
         |report: &Report| report.hook == load && format!("{:?}", report.fault).contains(why);

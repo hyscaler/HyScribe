@@ -363,6 +363,12 @@ pub fn admin(site: &dyn ActionSite, screen: &str, asked: &Asked, post: bool) -> 
     Some(checked)
 }
 
+/// Whether `action` is one the posts list does itself, `-1` its menu's
+/// first line.
+pub fn core_list_action(action: &str) -> bool {
+    ["-1", "delete", "delete_all", "edit", "trash", "untrash"].contains(&action)
+}
+
 /// `WP_Media_List_Table::current_action()`: attaching, detaching and
 /// emptying the Trash before the list's own.
 pub fn media_action(asked: &Asked) -> Option<Value> {

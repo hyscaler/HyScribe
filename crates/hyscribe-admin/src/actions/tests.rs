@@ -2153,6 +2153,17 @@ fn core_s_ajax_actions_are_core_s() {
     }
 }
 
+/// The posts list's own actions are core's; an extension's is not.
+#[test]
+fn the_posts_list_s_actions_are_core_s() {
+    for action in ["-1", "delete", "delete_all", "edit", "trash", "untrash"] {
+        assert!(core_list_action(action), "{action}");
+    }
+    for action in ["", "duplicate_product", "Trash"] {
+        assert!(!core_list_action(action), "{action}");
+    }
+}
+
 /// `wp_is_uuid()`: five groups of the right sizes, hexadecimal digits only.
 #[test]
 fn a_uuid_is_five_groups_of_hexadecimal_digits() {

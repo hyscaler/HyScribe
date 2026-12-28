@@ -70,6 +70,7 @@ TMP=$(mktemp -d)
 STATE="${1:-}"; PLUGIN="${STATE%.list}.php"; STATE="${STATE%.list}.sql"
 if [ -n "${HYSCRIBE_THEME:-}" ] && [ -f "${STATE%.sql}-$HYSCRIBE_THEME.sql" ]; then STATE="${STATE%.sql}-$HYSCRIBE_THEME.sql"; fi
 [ -f "$STATE" ] || STATE=/dev/null
+[ -z "${HYSCRIBE_THEME:-}" ] || PLUGIN="$ROOT/reference/rest/theme.php"
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only "${HYSCRIBE_PHP_DB:-wordpress}" "$@"; }
 cleanup() {
   rm -rf "$TMP"
@@ -246,10 +247,10 @@ if [[ "$REQUESTS" == *ownnonce* ]]; then
 fi
 
 # PHP caches a theme's patterns in site transients on the first request that reads them, which the
-# default install has for its own theme only: every request of a theme list is sent once first.
+# default install has for its own theme only: every request of a theme list but its writes is sent once first.
 if [ -n "${HYSCRIBE_THEME:-}" ]; then
   while IFS=$'\t' read -r method target flags sent; do
-    [ "$method" != HEAD ] || continue
+    [[ "$method" != HEAD && ",$flags," != *,restore,* ]] || continue
     curl_args administrator "$flags" "${NONCE[administrator]}" "${sent:-}"
     curl -s -o /dev/null -X "$method" "${args[@]}" "$BASE${target//%nonce%/${NONCE[administrator]}}" || true
   done <<< "$REQUESTS"

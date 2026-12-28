@@ -705,6 +705,8 @@ fn extension_templates_join_the_page_templates() {
         formats: Vec::new(),
         templates: Vec::new(),
         variations: Box::new(Default::default),
+        parts: Box::new(Default::default),
+        registers: Default::default(),
     });
     let own = extension_page_templates(&classic, &site, listed(), "page");
     assert_eq!(own, listed());

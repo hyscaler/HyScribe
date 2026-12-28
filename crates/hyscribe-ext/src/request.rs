@@ -328,6 +328,8 @@ pub(crate) struct Shared {
     main_conditions: Arc<AtomicUsize>,
     /// Whether a nonce passed `wp_verify_nonce()` in this request.
     nonce_passed: AtomicBool,
+    /// The place of each extension `current_user_can()` answered yes.
+    allowed: Mutex<BTreeSet<usize>>,
     /// The place of each extension that checked a nonce the request sent,
     /// with the user whose it was.
     vouched: Mutex<BTreeSet<(usize, u64)>>,
@@ -489,6 +491,7 @@ impl Request {
             main_query: Mutex::default(),
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
+            allowed: Mutex::default(),
             vouched: Mutex::default(),
             written: Mutex::default(),
             handled: Mutex::default(),
@@ -2014,6 +2017,17 @@ impl Shared {
     /// Whether a nonce passed its check in this request.
     pub(crate) fn nonce_checked(&self) -> bool {
         self.nonce_passed.load(Ordering::Relaxed)
+    }
+
+    /// Notes that `current_user_can()` answered extension `ext` yes.
+    pub(crate) fn allow(&self, ext: usize) {
+        lock(&self.allowed).insert(ext);
+    }
+
+    /// Whether extension `ext` checked a nonce of `user`'s that the request
+    /// sent, and a capability they have.
+    pub(crate) fn checked(&self, ext: usize, user: u64) -> bool {
+        self.vouched(ext, user) && lock(&self.allowed).contains(&ext)
     }
 
     /// Notes that extension `ext` checked a nonce of `user`'s that the

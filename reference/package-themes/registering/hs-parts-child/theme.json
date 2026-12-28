@@ -1,0 +1,9 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/theme.json",
+	"version": 3,
+	"settings": { "layout": { "contentSize": "700px" } },
+	"templateParts": [
+		{ "name": "footer", "title": "The foot", "area": "footer" },
+		{ "name": "header", "area": "header" }
+	]
+}

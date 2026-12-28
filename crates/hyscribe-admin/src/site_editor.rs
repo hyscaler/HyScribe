@@ -124,7 +124,21 @@ fn list(items: impl Iterator<Item = Value>) -> Value {
     Value::Array((0..).map(Key::Int).zip(items).collect())
 }
 
-/// `$custom_settings` for the bundled block theme, with the site's URL and
+/// The Site Editor's file in the Appearance menu for the classic theme
+/// `theme`: the whole editor for one with styles to edit, else the patterns.
+pub fn classic_file(theme: &Theme) -> Option<&'static str> {
+    if theme.is_block_theme() {
+        return None;
+    }
+    let styled = theme.support("editor-styles").is_some() || theme.has_theme_json();
+    Some(if styled {
+        "site-editor.php"
+    } else {
+        "site-editor.php?p=/pattern"
+    })
+}
+
+/// `$custom_settings` for `theme`, with the site's URL and
 /// its `posts_per_page`; `styles` keeps its place for the value
 /// `get_block_editor_settings()` sets.
 pub fn custom_settings(
@@ -141,8 +155,11 @@ pub fn custom_settings(
             "defaultTemplatePartAreas",
             crate::editor::form::part_areas(),
         ),
-        ("supportsLayout", Value::Bool(true)),
-        ("supportsTemplatePartsMode", Value::Bool(false)),
+        ("supportsLayout", Value::Bool(theme.has_theme_json())),
+        (
+            "supportsTemplatePartsMode",
+            Value::Bool(theme.support("block-template-parts").is_some()),
+        ),
         // Patterns and categories registered after `init`: none.
         (
             "__experimentalAdditionalBlockPatterns",
@@ -340,6 +357,12 @@ pub fn site_editor_page(
         }
         assets.add_inline_script("wp-edit-site", "after", &edit_site);
     };
+    let theme = site.active_theme();
+    let mut styles = STYLES.to_vec();
+    if theme.support("wp-block-styles").is_some() && theme.support("editor-style").is_none() {
+        // After `wp_enqueue_media()`'s.
+        styles.insert(4, "wp-block-library-theme");
+    }
     let modules = ["@wordpress/latex-to-mathml/loader".to_string()];
     let extras = Extras {
         body_class: " is-fullscreen-mode",
@@ -366,7 +389,7 @@ pub fn site_editor_page(
         help: &[],
         sidebar: "",
         screen_options: "",
-        styles: &STYLES,
+        styles: &styles,
         scripts: &SCRIPTS,
         late_scripts: &[],
         script_data: &media,

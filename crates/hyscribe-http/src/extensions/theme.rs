@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
+use hyscribe_db::cache::Table;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, CustomizeKind, MAX_EXPANDED, Part,
     ScriptModule, Store, TemplateFile, ThemeCall, Unread, locate,
@@ -31,7 +32,7 @@ use hyscribe_render::rest::{Rendering, ShortcodeBounds};
 use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Site as _;
 use hyscribe_render::site::{ExtensionModules, Interactivity, Request};
-use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
+use hyscribe_render::theme::{GlobalStyles, POST_FORMATS, Registers};
 use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
 use tokio::runtime::Handle;
 
@@ -248,7 +249,53 @@ impl Embedded {
     }
 }
 
+/// `value` in `registry` under `name`, in the place of one of its name.
+fn registered_in(
+    registry: &mut Vec<(String, Value)>,
+    name: &str,
+    value: Value,
+    what: &str,
+) -> Result<Value, String> {
+    if let Some((_, held)) = registry.iter_mut().find(|(known, _)| known == name) {
+        *held = value;
+    } else if registry.len() < MOST_PATTERNS {
+        registry.push((name.into(), value));
+    } else {
+        return Err(format!("a theme registers at most {MOST_PATTERNS} {what}"));
+    }
+    Ok(Value::Null)
+}
+
+/// `array_merge( $properties, array( 'name' => $name ) )`.
+fn named_last(properties: &Value, name: &str) -> Value {
+    let mut named = properties.clone();
+    wp_array_set(&mut named, &["name"], text(name));
+    named
+}
+
+fn text(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
+}
+
 impl State {
+    /// The built in themes' patterns are their own: only under an extension
+    /// theme does the site show those registered.
+    fn takes_patterns(&self) -> Result<(), String> {
+        let no = || "patterns are registered under a theme package only".to_string();
+        self.classic.then_some(()).ok_or_else(no)
+    }
+
+    /// Counts `value`, a registration, against [`REGISTERED_BYTES`]. What it
+    /// replaces stays counted.
+    fn count_registered(&mut self, value: &Value) -> Result<(), String> {
+        let size = hyscribe_phpser::json_encode(value).map_or(0, |json| json.len());
+        if size > REGISTERED_BYTES - self.registered_bytes {
+            return Err("a theme registers at most 4 MiB of patterns and block styles".into());
+        }
+        self.registered_bytes += size;
+        Ok(())
+    }
+
     /// The menu locations' names.
     fn locations(&self) -> Vec<String> {
         self.menus.iter().map(|(name, _)| name.clone()).collect()
@@ -419,8 +466,17 @@ const MOST_DEFAULT_HEADERS: usize = 100;
 /// The most block styles a request's extensions register.
 const MOST_BLOCK_STYLES: usize = 256;
 
-/// The properties of a block style that carry CSS, which is not served.
+/// The properties of a block style that carry CSS, served under an extension
+/// theme but for the last.
 const STYLED: [&str; 3] = ["inline_style", "style_handle", "style_data"];
+
+/// The most patterns, and the most pattern categories, a request's theme
+/// registers.
+const MOST_PATTERNS: usize = 256;
+
+/// The most bytes of markup and CSS a request's theme registers in patterns
+/// and block styles.
+const REGISTERED_BYTES: usize = 4 << 20;
 
 /// A classic theme's state in one request.
 #[derive(Default)]
@@ -437,6 +493,12 @@ struct State {
     /// `WP_Block_Styles_Registry`: each style's block and properties, a
     /// block's styles together.
     block_styles: Vec<(String, Value)>,
+    /// `WP_Block_Patterns_Registry`: the theme's, each name and properties.
+    patterns: Vec<(String, Value)>,
+    /// `WP_Block_Pattern_Categories_Registry`: the theme's, as `patterns`.
+    pattern_categories: Vec<(String, Value)>,
+    /// The bytes of what the three hold, for [`REGISTERED_BYTES`].
+    registered_bytes: usize,
     /// The active theme's stylesheet and template, whose packages are
     /// served under `themes/`.
     themes: [String; 2],
@@ -499,6 +561,8 @@ struct State {
     classic: bool,
     /// Whether the request asks for the user's locale, `_locale=user`.
     user_locale: bool,
+    /// Whether the request is for an hs-admin screen, not a form or Ajax.
+    screen: bool,
     /// Whether the request is `admin-ajax.php`'s, `wp_doing_ajax()`.
     ajax: bool,
     /// The extensions' asset calls on an hs-admin screen, in order.
@@ -634,6 +698,20 @@ impl Theme {
         }))
     }
 
+    /// The state of a request for `path`.
+    pub(crate) fn at(path: &str) -> Theme {
+        let admin = super::admin_request(path);
+        let file = path.rsplit('/').next().unwrap_or_default();
+        let file = file.strip_suffix(".php").unwrap_or(file);
+        let ajax = admin && file == "admin-ajax";
+        Theme(Mutex::new(State {
+            admin,
+            ajax,
+            screen: admin && !ajax && file != "admin-post",
+            ..State::default()
+        }))
+    }
+
     /// What the request's calls read of `site`: its theme and language.
     pub(crate) fn for_site(&self, site: &Site) {
         let mut state = lock(&self.0);
@@ -695,7 +773,10 @@ impl Theme {
         let Some(name) = name.filter(|name| !name.contains(&b' ')) else {
             return Err("a block style's name is a string without spaces".into());
         };
-        if let Some(styled) = STYLED.iter().find(|key| properties.get_str(key).is_some()) {
+        let state = &mut *lock(&self.0);
+        let served = if state.classic { 2 } else { 0 };
+        let mut unserved = STYLED.iter().skip(served);
+        if let Some(styled) = unserved.find(|key| properties.get_str(key).is_some()) {
             return Err(format!(
                 "a block style's {styled} is not served by this host yet"
             ));
@@ -704,7 +785,8 @@ impl Theme {
         if properties.get_str("label").is_none_or(Value::is_empty) {
             wp_array_set(&mut style, &["label"], Value::String(name.to_vec()));
         }
-        let styles = &mut lock(&self.0).block_styles;
+        state.count_registered(&style)?;
+        let styles = &mut state.block_styles;
         let same = |(of, held): &(String, Value)| {
             of == block && held.get_str("name").and_then(Value::as_bytes) == Some(name)
         };
@@ -721,6 +803,51 @@ impl Theme {
             (block.into(), style),
         );
         Ok(Value::Null)
+    }
+
+    /// `register_block_pattern( $name, $properties )`: PHP registers none
+    /// without a title and content that are strings.
+    fn register_block_pattern(&self, name: &str, properties: &Value) -> Result<Value, String> {
+        let string = |key: &str| matches!(properties.get_str(key), Some(Value::String(_)));
+        if properties.get_str("filePath").is_some() {
+            return Err("a pattern's filePath is not read: give its content".into());
+        }
+        if !string("title") || !string("content") {
+            return Err("a pattern's title and content are strings".into());
+        }
+        let named = named_last(properties, name);
+        let state = &mut *lock(&self.0);
+        state.takes_patterns()?;
+        state.count_registered(&named)?;
+        registered_in(&mut state.patterns, name, named, "block patterns")
+    }
+
+    /// `register_block_pattern_category( $name, $properties )`.
+    fn register_pattern_category(&self, name: &str, properties: &Value) -> Result<Value, String> {
+        let mut named = vec![(Key::String(b"name".to_vec()), text(name))];
+        // `array_merge()`: a name among the properties replaces it.
+        for (key, value) in properties.as_array().unwrap_or_default() {
+            match named.iter_mut().find(|(known, _)| known == key) {
+                Some((_, held)) => *held = value.clone(),
+                None => named.push((key.clone(), value.clone())),
+            }
+        }
+        let named = Value::Array(named);
+        let state = &mut *lock(&self.0);
+        state.takes_patterns()?;
+        state.count_registered(&named)?;
+        let categories = &mut state.pattern_categories;
+        registered_in(categories, name, named, "pattern categories")
+    }
+
+    /// What the active classic theme registered for the editors.
+    pub(crate) fn registers(&self) -> Registers {
+        let state = lock(&self.0);
+        Registers {
+            block_styles: state.block_styles.clone(),
+            patterns: state.patterns.clone(),
+            categories: state.pattern_categories.clone(),
+        }
     }
 
     /// The block styles the extensions registered, each block and style, and
@@ -962,11 +1089,6 @@ impl Theme {
         })
     }
 
-    /// The request is `admin-ajax.php`'s: `wp_doing_ajax()` is true.
-    pub(crate) fn doing_ajax(&self) {
-        lock(&self.0).ajax = true;
-    }
-
     /// Whether the request is `admin-ajax.php`'s and past the hooks that
     /// fire before its user is known.
     pub(crate) fn in_ajax(&self) -> bool {
@@ -977,6 +1099,12 @@ impl Theme {
     /// Whether the request is the admin's, where `is_admin()` is true.
     pub(crate) fn admin(&self) -> bool {
         lock(&self.0).admin
+    }
+
+    /// Whether the request is for an hs-admin screen: one of the admin's
+    /// that is neither `admin-ajax.php`'s nor `admin-post.php`'s.
+    pub(crate) fn screen(&self) -> bool {
+        lock(&self.0).screen
     }
 
     /// The page's tags check `viewer`'s capabilities.
@@ -1289,6 +1417,12 @@ impl Theme {
             ThemeCall::BlockStyle(block, properties) => {
                 self.register_block_style(block, properties)
             }
+            ThemeCall::BlockPattern(name, properties) => {
+                self.register_block_pattern(name, properties)
+            }
+            ThemeCall::PatternCategory(name, properties) => {
+                self.register_pattern_category(name, properties)
+            }
             ThemeCall::ContentWidth(width) => {
                 lock(&self.0).content_width = Some(*width);
                 Ok(Value::Null)
@@ -1358,7 +1492,8 @@ impl Theme {
     /// The theme's mods over `site`, read once: what the request has
     /// written holds after. None for mods that cannot be read, as those kept
     /// under the theme's name. The mods as stored, over a site without the
-    /// preview, when `stored`.
+    /// preview, when `stored`. In a transaction that wrote the options they
+    /// are read again and not kept, as it may be undone.
     fn held(&self, site: &Site, reads: &Reads<'_>, stored: bool) -> Option<Mods> {
         let kept = |state: &mut State, read: Option<Mods>| {
             let slot = if stored {
@@ -1371,7 +1506,9 @@ impl Theme {
             }
             slot.clone()
         };
-        if let Some(mods) = kept(&mut lock(&self.0), None) {
+        let inside = hyscribe_db::reads_inside(Table::Options);
+        let mods = kept(&mut lock(&self.0), None);
+        if let Some(mods) = mods.filter(|_| !inside) {
             return Some(mods);
         }
         let theme = (site.option("template"), site.option("stylesheet"));
@@ -1379,6 +1516,9 @@ impl Theme {
         // A failed read looks like a theme with no mods.
         if reads.met_error() {
             return None;
+        }
+        if inside {
+            return Some(read);
         }
         kept(&mut lock(&self.0), Some(read))
     }
@@ -1579,7 +1719,7 @@ impl Theme {
                 mods.custom_background(reads, (color, image))
             };
             let scope = Scope {
-                theme: &shared.site.theme,
+                theme: crate::active_theme(&shared.site, reads),
                 site: reads,
                 request: &shared.request,
                 supports: &supported,
@@ -1684,7 +1824,7 @@ impl Theme {
         let stylesheet = page.site.option("stylesheet");
         let content_styles = lock(&page.progress).classic.block_styles().to_vec();
         let classic = ClassicPage {
-            theme: &page.site.theme,
+            theme: crate::active_theme(&page.site, &reads),
             global: &global,
             site: &reads,
             request: &page.request,
@@ -2279,6 +2419,18 @@ impl Theme {
         lock(&self.0).block_assets = running;
     }
 
+    /// `enqueue_block_styles_assets()` in the editors: the registered block
+    /// styles' `style_handle`s.
+    pub(crate) fn enqueue_block_styles(&self) {
+        let styles = lock(&self.0).block_styles.clone();
+        for (_, style) in styles {
+            let handle = style.get_str("style_handle").map(Value::to_php_string);
+            if let Some(handle) = handle.filter(|handle| !handle.is_empty()) {
+                drop(self.enqueue(AssetKind::Style, &String::from_utf8_lossy(&handle)));
+            }
+        }
+    }
+
     /// The links of the style `handle` an extension registered and the
     /// styles it needs, none for any other.
     pub(crate) fn styles_of(&self, handle: &str) -> Vec<Link> {
@@ -2575,7 +2727,11 @@ impl Theme {
                 ("get_the_excerpt", [id]) => {
                     let id = u64::try_from(id.to_int()).map_err(|_| Unserved)?;
                     let post = reads.post(id).filter(|post| readable(&post.post_type));
-                    the_excerpt(&page.site.theme, reads, &post.ok_or(Unserved)?)
+                    the_excerpt(
+                        crate::active_theme(&page.site, reads),
+                        reads,
+                        &post.ok_or(Unserved)?,
+                    )
                 }
                 // The `auth` scheme only: those of the login cookies and
                 // nonces are never an extension's (ADR 0022).

@@ -7,27 +7,65 @@
 # Twenty-One (reference/themes/pin.sh twentytwentyone before php.sh up).
 #   crates/hyscribe-rest/tests/golden/package-<stylesheet>.tsv: the requests
 #     of reference/rest/package.list (reference/rest/golden.sh)
+#   crates/hyscribe-rest/tests/golden/package-editor-<stylesheet>.tsv: what
+#     the site editor asks for, reference/rest/package-editor.list, for the
+#     themes of reference/package-themes/registering (template parts, patterns,
+#     pattern categories and block styles registered in PHP, and a child) and
+#     Twenty Twenty-One
 #   crates/hyscribe-admin/tests/golden/post-editor-packages.tsv: the editor's
 #     pages (reference/post-edit/editor-golden.sh packages)
+#   crates/hyscribe-admin/tests/golden/site-editor-packages.tsv,
+#     menu-packages.tsv and crates/hyscribe-http/tests/golden/
+#     site-editor-packages.tsv: the site editor's pages, the admin menu and
+#     what the site editor answers each role, with each theme active
+#   crates/hyscribe-http/tests/golden/classic-blocks-hs-parts.tsv: a post's
+#     page with the theme's patterns, parts and block styles
+#     (reference/classic-head/blocks-golden.sh)
 #   crates/hyscribe-http/tests/golden/package-supports.tsv: Twenty
 #     Twenty-One's features and the header of its style.css, as
-#     feature<TAB>hex(serialized arguments)
-# Run it with `rest <stylesheet>`, `editor` or `supports`, each from a fresh
+#     feature<TAB>hex(serialized arguments), and package-registers.tsv, the
+#     patterns, categories and block styles it registers, as
+#     function<TAB>name<TAB>hex(serialized arguments)
+# Run it with `rest <stylesheet>`, `rest-editor <stylesheet>`, `editor`,
+# `site-editor`, `menu`, `answers`, `front` or `supports`, each from a fresh
 # db.sh up and php.sh up, and reset the database after: views and logins write.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 THEMES=/var/www/html/wp-content/themes
-cleanup() { "$DOCKER" exec "$NAME" rm -rf "$THEMES/hs-plain" "$THEMES/hs-json" "$THEMES/hs-json-child"; }
+cleanup() { "$DOCKER" exec "$NAME" rm -rf "$THEMES"/hs-{plain,json,json-child,parts,parts-child}; }
 trap cleanup EXIT
 tar -C "$ROOT/reference/package-themes/themes" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$THEMES" --no-same-owner -xf -
+registering() { tar -C "$ROOT/reference/package-themes/registering" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$THEMES" --no-same-owner -xf -; }
 case "${1:-}" in
   rest) HYSCRIBE_THEME="$2" "$ROOT/reference/rest/golden.sh" "$ROOT/reference/rest/package.list" ;;
+  rest-editor)
+    registering
+    HYSCRIBE_THEME="$2" "$ROOT/reference/rest/golden.sh" "$ROOT/reference/rest/package-editor.list"
+    ;;
+  site-editor)
+    registering
+    "$ROOT/reference/site-editor/page-golden.sh" packages
+    ;;
+  answers)
+    registering
+    "$ROOT/reference/site-editor/golden.sh" packages
+    ;;
+  menu)
+    registering
+    "$ROOT/reference/admin-menu/golden.sh" packages
+    ;;
+  front)
+    registering
+    "$ROOT/reference/classic-head/blocks-golden.sh" hs-parts
+    ;;
   editor) "$ROOT/reference/post-edit/editor-golden.sh" packages ;;
   supports)
     "$DOCKER" exec -i "$NAME" php /dev/stdin < "$ROOT/reference/package-themes/supports.php" \
       > "$ROOT/crates/hyscribe-http/tests/golden/package-supports.tsv"
+    "$DOCKER" exec -i "$NAME" php /dev/stdin registers < "$ROOT/reference/package-themes/supports.php" \
+      > "$ROOT/crates/hyscribe-http/tests/golden/package-registers.tsv"
     ;;
-  *) echo "usage: $0 rest <stylesheet> | editor | supports" >&2; exit 2 ;;
+  *) echo "usage: $0 rest <stylesheet> | rest-editor <stylesheet> | editor | site-editor | answers | menu | front | supports" >&2; exit 2 ;;
 esac

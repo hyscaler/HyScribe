@@ -705,6 +705,17 @@ fn filters_with_core_callbacks_run_the_extensions_among_them() {
     )));
 }
 
+/// Without an extension that answers them, a page of personal data is no
+/// one's and the policy guide gains nothing.
+#[test]
+fn personal_data_is_no_one_s_by_default() {
+    let asked = || personal_data("list", "callback", [Value::Null, Value::Int(1)]);
+    assert_eq!((asked(), policy_content()), (None, Vec::new()));
+    let (_, dispatch) = fixed(Value::Null);
+    let told = scoped(&dispatch, || (asked(), policy_content()));
+    assert_eq!(told, (None, Vec::new()));
+}
+
 /// One extension's shortcode `ext`, answering its arguments.
 struct Shortcodes;
 

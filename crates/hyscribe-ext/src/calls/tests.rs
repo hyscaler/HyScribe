@@ -1774,6 +1774,10 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
     // Granted, but in `init`, which has no request.
     let none = || SdkError::Failed(IN_REQUEST.into());
     assert_eq!(handle_upload(state, "ok".into(), "logs"), Err(none()));
+    assert_eq!(
+        add_policy_content(state, ("A".into(), "a".into())),
+        Err(none())
+    );
     assert_eq!(media_handle_upload(state, "ok".into(), 0), Err(none()));
     assert_eq!(kept_list(state, "logs"), Err(none()));
     assert_eq!(kept_read(state, ("logs/a.csv".into(), 0, 1)), Err(none()));
@@ -5588,6 +5592,72 @@ fn meta_boxes_are_refused_outside_their_hooks() {
         add_meta_box(state, meta_box("a", &["post"], "", "")),
         Err(SdkError::Failed("the request ended".into()))
     );
+}
+
+/// While the main query's hooks run, a global conditional tag is the
+/// query's; the site answers before and after.
+#[test]
+fn a_conditional_tag_is_the_main_query_s_while_its_hooks_run() {
+    use crate::main_query::MainQuery;
+    let (store, request, _site) = live_store(crate::Grants::default());
+    let is = |name: &str| context_is(store.data(), name.into(), Vec::new());
+    assert_eq!((is("is_home"), is("is_search")), (Ok(true), Ok(false)));
+    let flags = ["is_search".to_string()].into();
+    let query = MainQuery::new(Default::default(), flags, Default::default());
+    *request.0.main_query.lock().unwrap() = Some(query);
+    assert_eq!((is("is_home"), is("is_search")), (Ok(false), Ok(true)));
+    *request.0.main_query.lock().unwrap() = None;
+    assert_eq!(is("is_home"), Ok(true));
+}
+
+/// A privacy policy text is suggested on `admin_init` or after it, once for
+/// the same name and text, neither empty, within the bounds.
+#[test]
+fn a_policy_text_is_suggested_from_admin_init_on() {
+    use hyscribe_model::hooks::Dispatch as _;
+    let (store, request, _site) = live_store(crate::Grants::default());
+    let state = store.data();
+    let add = |name: &str, text: &str| add_policy_content(state, (name.into(), text.into()));
+    let early = Err(SdkError::Denied(
+        "a policy text is suggested in hs-admin, from admin_init on".into(),
+    ));
+    assert_eq!(add("A", "a"), early);
+    request.0.entered("admin_menu", true);
+    assert_eq!(add("A", "a"), early);
+    request.0.entered("admin_init", true);
+    for (name, text) in [("A", "a"), ("A", "a"), ("", "b"), ("B", ""), ("A", "b")] {
+        assert_eq!(add(name, text), Ok(()));
+    }
+    let two = |name: &str, text: &str| (name.to_string(), text.to_string());
+    assert_eq!(request.policy_content(), [two("A", "a"), two("A", "b")]);
+    let long = Err(SdkError::Invalid(
+        "a policy text has a name of at most 1024 bytes and is at most 64 KiB".into(),
+    ));
+    let (name, text) = ("n".repeat(MAX_TITLE), "t".repeat(MAX_POLICY));
+    assert_eq!(add(&name, &text), Ok(()));
+    assert_eq!(add(&format!("{name}n"), "t"), long);
+    assert_eq!(add("N", &format!("{text}t")), long);
+    for n in 3..64 {
+        assert_eq!(add("Many", &n.to_string()), Ok(()));
+    }
+    let full = "a request takes at most 64 policy texts";
+    assert_eq!(add("Many", "more"), Err(SdkError::Invalid(full.into())));
+    // One it holds already is no more.
+    assert_eq!(add("A", "a"), Ok(()));
+    assert_eq!(request.policy_content().len(), 64);
+}
+
+/// After `admin_init` ran, a policy text is taken in any later action.
+#[test]
+fn a_policy_text_is_suggested_after_admin_init() {
+    use hyscribe_model::hooks::{Dispatch, count_unattached, scoped};
+    let (store, request, _site) = live_store(crate::Grants::default());
+    let request = Arc::new(request);
+    let dispatch: Arc<dyn Dispatch> = request.clone();
+    scoped(&dispatch, || count_unattached("admin_init", Vec::new));
+    let added = add_policy_content(store.data(), ("A".into(), "a".into()));
+    assert_eq!(added, Ok(()));
+    assert_eq!(request.policy_content().len(), 1);
 }
 
 /// A Help tab or sidebar is set in the load action of the extension's own

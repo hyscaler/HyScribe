@@ -667,7 +667,7 @@ impl Walker<'_> {
         let li = apply_filters_among_with("nav_menu_item_attributes", li, given, Vec::new());
         out.extend(self.spacing.indent(depth));
         out.extend([&b"<li"[..], &build_atts(&li), b">"].concat());
-        let filtered = title_filters(&item.title);
+        let filtered = title_filters(&item.title, item.id.cast_signed());
         let title = text_with("nav_menu_item_title", filtered.clone(), given);
         let not_empty = |value: &[u8]| (!is_empty_string(value)).then(|| value.to_vec());
         let mut rel = not_empty(&item.xfn).unwrap_or_default();

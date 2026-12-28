@@ -326,7 +326,7 @@ fn post_links(
             let text = if is_empty_string(&post.title) {
                 post.id.to_string().into_bytes()
             } else {
-                strip_tags(&title_filters(&post.title))
+                strip_tags(&title_filters(&post.title, post.id.cast_signed()))
             };
             let selected = current == Some(post.id);
             archives_link(

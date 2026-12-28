@@ -1245,6 +1245,8 @@ const SENSITIVE: &[&str] = &[
     "wp_mail_succeeded",
     "wp_set_password",
     "wp_untrash_post_status",
+    "wp_privacy_personal_data_erasers",
+    "wp_privacy_personal_data_exporters",
 ];
 
 /// The hooks made sensitive with an SDK, by name: an extension of an
@@ -1252,7 +1254,7 @@ const SENSITIVE: &[&str] = &[
 /// ([`Grants::made_sensitive`]).
 const MADE_SENSITIVE: [(&str, &[&str]); 2] =
     [("0.9", &MADE_SENSITIVE_9), ("0.10", &MADE_SENSITIVE_10)];
-const MADE_SENSITIVE_10: [&str; 25] = [
+const MADE_SENSITIVE_10: [&str; 27] = [
     "customize_changeset_save_data",
     "login_enqueue_scripts",
     "login_errors",
@@ -1278,6 +1280,8 @@ const MADE_SENSITIVE_10: [&str; 25] = [
     "wp_link_query_args",
     "wp_login_failed",
     "wp_untrash_post_status",
+    "wp_privacy_personal_data_erasers",
+    "wp_privacy_personal_data_exporters",
 ];
 const MADE_SENSITIVE_9: [&str; 9] = [
     "heartbeat_received",

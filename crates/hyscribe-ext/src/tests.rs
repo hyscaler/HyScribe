@@ -550,8 +550,8 @@ impl Site for TestSite {
         user == 3 && self.user_can(capability, &[])
     }
 
-    fn checked(&self) {
-        self.note("checked".into());
+    fn hold_writes(&self, unchecked: bool) {
+        self.note(format!("held {unchecked}"));
     }
 
     /// `edit_posts` and any capabilities set by [`TestSite::set_caps`],
@@ -1973,6 +1973,12 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "edited_term",
             "embed_defaults",
             "emoji_svg_url",
+            "ext_erase_bad",
+            "ext_erase_last",
+            "ext_erase_orders",
+            "ext_export_bad",
+            "ext_export_last",
+            "ext_export_orders",
             "ext_gone",
             "ext_label_box",
             "frontpage_template",
@@ -2030,6 +2036,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "term_search_min_chars",
             "the_editor",
             "the_editor_content",
+            "the_title",
             "tiny_mce_before_init",
             "tiny_mce_plugins",
             "use_block_editor_for_post",
@@ -2060,6 +2067,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "wp_mail_succeeded",
             "wp_meta",
             "wp_print_footer_scripts",
+            "wp_privacy_personal_data_erasers",
+            "wp_privacy_personal_data_exporters",
             "wp_resource_hints",
             "wp_revisions_to_keep",
             "wp_theme_json_data_theme",
@@ -2376,10 +2385,10 @@ fn core_callbacks_are_taken_off_by_the_listed_few() -> Result<(), Fault> {
         invalid("wpautop", 11, "the_content"),
         invalid("unknown", 10, "the_content"),
         invalid("wpautop", 10, "ext_core"),
-        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+        r#"Err(SdkError::Denied("comment_text is not in the manifest"))"#.to_string(),
         "Ok(true)".to_string(),
         "Ok(false)".to_string(),
-        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+        r#"Err(SdkError::Denied("comment_text is not in the manifest"))"#.to_string(),
         // One WordPress no longer adds: nothing to take off, nothing ported to put back.
         "Ok(false)".to_string(),
         "Ok(false)".to_string(),
@@ -3495,7 +3504,9 @@ fn an_admin_action_redirects_after_its_checks() -> Result<(), Fault> {
         });
         let request = loaded.request(&site);
         request.action(action, &[]);
-        let told = held(&site.log).iter().any(|line| line == "checked");
+        // Let go once by the checks, and again as the action ends.
+        let log = held(&site.log);
+        let told = log.iter().filter(|line| *line == "held false").count() == 2;
         (request.answer(), told)
     };
     let unchecked = "admin_action_ext_unchecked";
@@ -3524,6 +3535,34 @@ fn an_admin_action_redirects_after_its_checks() -> Result<(), Fault> {
     assert!(told);
     let (answer, told) = ask(copy, &link, &[]);
     assert!(matches!(answer, Some(Answer::Died(_, _, 403))) && !told);
+    Ok(())
+}
+
+/// The checks of one extension let no other write on the same action, and a
+/// check outside one lets go of nothing.
+#[test]
+fn an_admin_action_waits_for_each_extension_s_checks() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let holds = |fire: &dyn Fn(&Request)| {
+        let site = TestSite::new();
+        *held(&site.caps) = vec!["read".to_string()];
+        let fields = [("only", "first"), ("_wpnonce", "nonce-ext-unchecked")]
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), text(value)));
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            request: Value::Array(fields.to_vec()),
+            ..Superglobals::default()
+        });
+        fire(&loaded.request(&site));
+        assert!(site.option("ext_unchecked").is_some());
+        let log = held(&site.log);
+        let holds = log.iter().filter_map(|line| line.strip_prefix("held "));
+        holds.collect::<Vec<_>>().join(" ")
+    };
+    let action = "admin_action_ext_unchecked";
+    let each = holds(&|request| request.action(action, &[]));
+    assert_eq!(each, "true false true false");
+    let fired = holds(&|request| drop(request.filter("ext_refire", text(action), &[])));
+    assert_eq!(fired, "");
     Ok(())
 }
 
@@ -7144,5 +7183,50 @@ fn a_query_loop_s_filter_reads_what_is_granted() -> Result<(), Fault> {
     let derived = callback("DerivedTag");
     let answer = request.callback_nested("ext", derived, "x", &[Value::Null, element]);
     assert_eq!(answer, Some(text("a")));
+    Ok(())
+}
+
+/// An entry's callback runs for the extension that is on the list's filter
+/// too, with the address and the page: a filter it holds alone, or a name no
+/// one holds, is no callback, and one that does not answer answers null.
+#[test]
+fn personal_data_is_asked_of_an_extension_on_the_list() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    const LIST: &str = "wp_privacy_personal_data_exporters";
+    let page = || [text("a@b.test"), Value::Int(2)];
+    let loaded = load(&["ext"], Limits::default())?;
+    let plain = loaded.request(&TestSite::new());
+    assert_eq!(plain.personal_data(LIST, "ext_echo", page()), None);
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "personal");
+    let (host, folder) = (Host::new()?, tempfile::tempdir().unwrap());
+    let prepared = host.prepare(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.10",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let over: Arc<dyn Site> = site.clone();
+    let extension = Arc::new(prepared.start(Some(&over))?);
+    let extensions = Arc::new(Extensions::new(vec![extension]));
+    let request = Request::new(&host, &extensions, over);
+    assert_eq!(
+        request.personal_data(LIST, "ext_echo", page()),
+        Some(text("a@b.test"))
+    );
+    assert_eq!(request.personal_data(LIST, "ext_export_gone", page()), None);
+    // An action of the name is no filter.
+    assert_eq!(request.personal_data(LIST, "ext_action", page()), None);
+    assert_eq!(
+        request.personal_data("admin_init", "ext_echo", page()),
+        None
+    );
+    assert_eq!(
+        request.personal_data(LIST, "ext_trap", page()),
+        Some(Value::Null)
+    );
     Ok(())
 }

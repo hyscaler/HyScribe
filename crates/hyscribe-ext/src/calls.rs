@@ -4268,11 +4268,11 @@ fn verified(state: &State, nonce: &str, action: &str) -> u8 {
     tick
 }
 
-/// Lets an `admin_action_` request write, once extension `me` checked a nonce
-/// it sent and a capability.
+/// Lets extension `me` write in the `admin_action_` it answers, once it
+/// checked a nonce the request sent and a capability.
 fn writes_checked(site: &dyn Site, shared: &Shared, me: usize) {
-    if shared.checked(me, site.current_user()) {
-        site.checked();
+    if shared.acts(me) && shared.checked(me, site.current_user()) {
+        site.hold_writes(false);
     }
 }
 
@@ -5723,6 +5723,10 @@ const UNGRANTED: &[&str] = &[
     "wp_get_theme",
     "sanitize_text_field",
     "sanitize_email",
+    "sanitize_title",
+    "sanitize_user",
+    "remove_accents",
+    "wp_privacy_anonymize_data",
     "esc_js",
     "wp_kses_post",
     "wp_kses",
@@ -5756,8 +5760,14 @@ fn no_posts(_: &str) -> bool {
     false
 }
 
-/// `context.conditional` (SDK 0.6), answered by the site.
+/// `context.conditional` (SDK 0.6), answered by the site; while the main
+/// query's hooks run, the tags it holds are the query's, as `$wp_query` is.
 fn context_is(state: &State, name: String, args: Vec<Lifted>) -> Result<bool, SdkError> {
+    if args.is_empty()
+        && let Some(held) = main_query::held(state, &name)
+    {
+        return Ok(held);
+    }
     let call = ContextCall::Conditional(name, lifted_all(args)?);
     let site = state.site()?;
     let readable = |post_type: &str| state.readable(site, post_type).is_ok();
@@ -5978,6 +5988,27 @@ fn post_type_key(name: &str) -> bool {
 
 /// The action amid core's own meta boxes, before those of the comments.
 const EARLY_BOXES: &str = "dbx_post_advanced";
+
+/// The longest privacy policy text an extension suggests.
+const MAX_POLICY: usize = 64 << 10;
+
+/// `wp_add_privacy_policy_content( $plugin_name, $policy_text )` (SDK 0.10),
+/// from `admin_init` on, as WordPress warns.
+fn add_policy_content(state: &State, (name, policy): (String, String)) -> Result<(), SdkError> {
+    if name.len() > MAX_TITLE || policy.len() > MAX_POLICY {
+        let why = "a policy text has a name of at most 1024 bytes and is at most 64 KiB";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let (_, shared, me) = state.live()?;
+    let on = shared.current().as_deref() == Some("admin_init");
+    if !on && shared.did_action(me, "admin_init") == 0 {
+        let why = "a policy text is suggested in hs-admin, from admin_init on";
+        return Err(SdkError::Denied(why.into()));
+    }
+    shared
+        .add_policy_content(name, policy)
+        .map_err(SdkError::Invalid)
+}
 
 /// Takes `events` of the meta boxes: registered in `init`, or added in a
 /// callback of the actions the editor's boxes are registered on.
@@ -6721,6 +6752,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_new "register" => dynamic(|state, params| {
                 result_val(register_route(state, route_options_in(params)).map(|()| None))
             }),
+        }),
+        interface!(linker, "privacy", 9, {
+            func_wrap "add-policy-content" => |cx: Cx<'_>, args| answer(add_policy_content(cx.data(), args)),
         }),
         interface!(linker, "shortcodes", 0, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_shortcode(cx.data_mut(), args)),

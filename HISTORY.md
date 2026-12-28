@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: A theme package registers in any order
+
+- Fixed: a template tag that a theme package called on `init` (`esc_url`, `wp_kses_post`, `get_template_directory_uri`) made the host read the theme before it had registered everything, so the block patterns, pattern categories, block styles and theme supports added after that tag never showed, with no error. Everything a theme registers before its start ends now counts, whatever it calls in between
+- Such a tag no longer makes the host build the theme's styles and templates at all; one that renders blocks on `init` finds what was registered before it
+
 ## 2026-12-28: What extensions change around hs-admin's screens
 
 - `in_admin_header` prints at the top of every screen, `block_editor_settings_all` filters the block editor's settings, and `get_the_ID()` answers for the post being edited in callbacks that run while its page is made. A stylesheet of an extension may need one of core's on an admin screen. In the Customizer of a theme with widgets, `admin_enqueue_scripts` fires with `widgets.php`, as PHP's Widgets panel fires it

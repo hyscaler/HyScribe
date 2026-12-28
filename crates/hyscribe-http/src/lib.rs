@@ -8,6 +8,7 @@
 //! `?page_id=ID` for pages, search, category and date archives, and a 404
 //! for everything else, rendered through the theme's block templates.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::ops::ControlFlow;
@@ -3255,6 +3256,37 @@ fn active_theme<'a>(site: &'a Site, reads: &Reads<'_>) -> &'a Theme {
     // here would wait for the cell for good.
     let theme = packaged_theme(site, reads, running, files);
     running.packaged.get_or_init(|| theme)
+}
+
+/// The active theme for one call of an extension, read once the call renders.
+/// While the extensions still register it is built for that call alone.
+struct ThemeNow<'a, 'r> {
+    site: &'a Site,
+    reads: &'a Reads<'r>,
+    own: OnceCell<Theme>,
+}
+
+impl<'a, 'r> ThemeNow<'a, 'r> {
+    fn new(site: &'a Site, reads: &'a Reads<'r>) -> Self {
+        let own = OnceCell::new();
+        ThemeNow { site, reads, own }
+    }
+}
+
+impl hyscribe_render::classic::ThemeSource for ThemeNow<'_, '_> {
+    fn theme(&self) -> &Theme {
+        let (site, reads) = (self.site, self.reads);
+        let starting = site.running.as_ref();
+        let starting = starting.filter(|running| running.theme.starting());
+        let starting = starting.and_then(|running| Some((running, running.request.templates()?)));
+        match starting {
+            Some((running, files)) => {
+                let build = || packaged_theme(site, reads, running, files);
+                self.own.get_or_init(build)
+            }
+            None => active_theme(site, reads),
+        }
+    }
 }
 
 /// The theme of the active package, whose template files are `files`.

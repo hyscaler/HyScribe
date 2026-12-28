@@ -4162,9 +4162,11 @@ pub(crate) fn after_setup_theme(theme: &theme::Theme) {
             theme.setup_widgets_block_editor();
             Vec::new()
         });
+        theme.start(true);
         hooks::do_action_printing("after_setup_theme", &[], vec![setup]);
         hooks::do_action("widgets_init", &[]);
         hooks::do_action("init", &[]);
+        theme.start(false);
     });
 }
 

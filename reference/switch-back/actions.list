@@ -2,6 +2,10 @@
 # default install (crates/hyscribe/tests/switch_back.rs), before
 # reference/switch-back/run.sh serves the database with PHP WordPress:
 # case	user (admin or visitor)	method	path	body (- for none)	nonce action (- for none)	nonce field	status
+# "visitor:<name>" is a visitor who keeps the cookies the answers set; any
+# column after the status is a request header, "Name: value"; "200 Name: value"
+# is a status with a header the answer must have, and "%case:Name%" the header
+# of that case's answer. RESTART keeps HyScribe's folder and its packages.
 # The dashboard: its Quick Draft auto-draft (post 4), saved, and the screen's state.
 dashboard	admin	GET	/hs-admin/	-	-	-	200
 quickdraft	admin	POST	/hs-admin/post	action=post-quickdraft-save&post_ID=4&post_type=post&post_title=Switch+back+draft&content=Drafted+in+HyScribe.	add-post	_wpnonce	200
@@ -202,3 +206,12 @@ plugin-install	-	INSTALL	-	-	-	-	-
 plugins-view	admin	GET	/hs-admin/plugins	-	-	-	200
 plugin-activate	admin	GET	/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=	-	activate-plugin_hyscribe-test/hyscribe-test.php	_wpnonce	302
 plugins-activated	admin	GET	/hs-admin/plugins?activate=true&plugin_status=all&paged=1&s=	-	-	-	200
+# A visitor of the extension's front end, after a restart that keeps its package: the cookie it is
+# given comes back, and a header of theirs is read.
+visit-hooks	-	SQL	UPDATE wp_options SET option_value = 'visit' WHERE option_name = 'ext_hooks'	-	-	-	-
+visit-restart	-	RESTART	EMPTY_TRASH_DAYS=30 DISABLE_WP_CRON=true	-	-	-	-
+visit-first	visitor:ann	GET	/	-	-	-	200
+visit-again	visitor:ann	GET	/	-	-	-	200 X-Ext-Visit: new
+visit-other	visitor:bob	GET	/	-	-	-	200
+visit-token	visitor:bob	GET	/?rest_route=/ext/v1/basics/headers	-	-	-	200 X-Ext-Sent: rest	Cart-Token: %visit-again:X-Ext-Visit%
+visit-done	-	SQL	UPDATE wp_options SET option_value = 'rows' WHERE option_name = 'ext_hooks'	-	-	-	-

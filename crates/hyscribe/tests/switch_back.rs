@@ -11,6 +11,7 @@
 // Tests fail by panicking.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::Command;
@@ -160,12 +161,29 @@ struct Server {
 impl Server {
     /// Started with the `.env` lines `extra` besides the database's.
     fn start(extra: &str) -> Server {
-        #[cfg(unix)]
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("hyscribe");
         std::fs::create_dir(&home).unwrap();
         std::fs::copy(env!("CARGO_BIN_EXE_hyscribe"), home.join("hyscribe")).unwrap();
+        let mut server = Server {
+            home,
+            _root: root,
+            port: 0,
+        };
+        server.serve(extra);
+        server
+    }
+
+    /// Stopped and started with `extra`, its folder and the packages
+    /// installed in it kept.
+    fn restart(&mut self, extra: &str) {
+        self.service("stop");
+        self.serve(extra);
+    }
+
+    fn serve(&mut self, extra: &str) {
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -189,21 +207,17 @@ impl Server {
         for (name, value) in SALTS {
             env.push_str(&format!("{name}={value}\n"));
         }
-        let env_file = home.join(".env");
+        let env_file = self.home.join(".env");
         std::fs::write(&env_file, env).unwrap();
         #[cfg(unix)]
         std::fs::set_permissions(&env_file, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let server = Server {
-            home,
-            _root: root,
-            port,
-        };
-        let out = server.service("start");
+        self.port = port;
+        let out = self.service("start");
         assert!(out.starts_with("started (pid "), "{out}");
         // The service answers once it has read the site and bound its port.
         for _ in 0..300 {
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-                return server;
+                return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -440,6 +454,98 @@ fn multipart(part: &str, file: &str, fields: &str) -> (Vec<u8>, String) {
     (body, format!("multipart/form-data; boundary={boundary}"))
 }
 
+/// A visitor's cookies, by name.
+#[derive(Default)]
+struct Jar(BTreeMap<String, String>);
+
+impl Jar {
+    /// Keeps what `answer` sets, and drops what it clears.
+    fn keep(&mut self, answer: &Answer) {
+        let set = answer
+            .headers
+            .iter()
+            .filter(|(name, _)| name == "set-cookie");
+        for (_, line) in set {
+            let (pair, attributes) = line.split_once(';').unwrap_or((line, ""));
+            let (name, value) = pair.split_once('=').unwrap();
+            let attributes = attributes.to_ascii_lowercase();
+            let cleared = attributes.contains("max-age=0") || attributes.contains("max-age=-");
+            match cleared {
+                true => self.0.remove(name),
+                false => self.0.insert(name.into(), value.into()),
+            };
+        }
+    }
+
+    /// The `Cookie` header, empty for none.
+    fn header(&self) -> String {
+        let pairs = self.0.iter().map(|(name, value)| format!("{name}={value}"));
+        pairs.collect::<Vec<_>>().join("; ")
+    }
+}
+
+/// The header `Name: value` as an answer keeps it.
+fn named_header(line: &str) -> Option<(String, &str)> {
+    let (name, value) = line.split_once(": ")?;
+    Some((name.to_ascii_lowercase(), value))
+}
+
+/// `text` with each `%case:Header-Name%` that header of the case's answer.
+fn answered(text: &str, answers: &BTreeMap<String, Vec<(String, String)>>) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('%') {
+        out.push_str(before);
+        let value = after.split_once('%').and_then(|(name, tail)| {
+            let (case, header) = name.split_once(':')?;
+            let headers = answers.get(case)?;
+            let header = header.to_ascii_lowercase();
+            let found = headers.iter().find(|(name, _)| *name == header)?;
+            Some((found.1.as_str(), tail))
+        });
+        let (value, tail) = value.unwrap_or(("%", after));
+        out.push_str(value);
+        rest = tail;
+    }
+    out + rest
+}
+
+#[test]
+fn a_jar_keeps_what_the_answers_set() {
+    let answer = |cookies: &[&str]| Answer {
+        status: 200,
+        headers: cookies
+            .iter()
+            .map(|line| ("set-cookie".to_string(), line.to_string()))
+            .collect(),
+        body: String::new(),
+    };
+    let mut jar = Jar::default();
+    assert_eq!(jar.header(), "");
+    jar.keep(&answer(&[
+        "b=2; path=/",
+        "a=1=1; Max-Age=60; path=/",
+        "c=3",
+    ]));
+    assert_eq!(jar.header(), "a=1=1; b=2; c=3");
+    jar.keep(&answer(&["b=4", "a=+; expires=Thu; Max-Age=0; path=/"]));
+    assert_eq!(jar.header(), "b=4; c=3");
+}
+
+#[test]
+fn an_answer_s_header_is_named_by_its_case() {
+    let headers = vec![("cart-token".to_string(), "t1".to_string())];
+    let answers = BTreeMap::from([("cart".to_string(), headers)]);
+    for (text, named) in [
+        ("Cart-Token: %cart:Cart-Token%", "Cart-Token: t1"),
+        ("%cart:cart-token%%cart:none%", "t1%cart:none%"),
+        ("a%20b %case% 5%", "a%20b %case% 5%"),
+        ("%2F%cart:Cart-Token%", "%2Ft1"),
+    ] {
+        assert_eq!(answered(text, &answers), named, "{text}");
+    }
+}
+
 /// What no answer of HyScribe's may show.
 const BROKEN: [&str; 4] = ["database error", "Fatal error", "Warning:", "Notice:"];
 
@@ -458,19 +564,27 @@ fn writes_for_php_to_read() {
     let mut rest = String::new();
     // The ID each REST answer gives first, which `%case%` in a later line names.
     let mut ids: Vec<(String, String)> = Vec::new();
+    // Each named visitor's cookies, and the headers each case was answered with.
+    let mut jars: BTreeMap<String, Jar> = BTreeMap::new();
+    let mut answers: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for line in list
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
         let f: Vec<&str> = line.split('\t').collect();
+        let (f, sent) = f.split_at_checked(8).unwrap_or((&f, &[]));
         let [case, user, method, path, body, action, field, status] = f[..] else {
             panic!("bad line: {line}");
         };
+        let (status, expected) = status.split_once(' ').unwrap_or((status, ""));
         let named = |text: &str| {
-            ids.iter().fold(text.to_string(), |text, (case, id)| {
+            let text = answered(text, &answers);
+            ids.iter().fold(text, |text, (case, id)| {
                 text.replace(&format!("%{case}%"), id)
             })
         };
+        // Request headers of its own, each `Name: value` in a column.
+        let sent: Vec<String> = sent.iter().map(|header| named(header)).collect();
         let (path, body, action) = (named(path), timed(&named(body)), named(action));
         let (path, body, action) = (path.as_str(), body.as_str(), action.as_str());
         match method {
@@ -526,8 +640,7 @@ fn writes_for_php_to_read() {
             continue;
         }
         if method == "RESTART" {
-            server.service("stop");
-            server = Server::start(&format!("{}\n", path.replace(' ', "\n")));
+            server.restart(&format!("{}\n", path.replace(' ', "\n")));
             (cookies, token) = log_in(server.port);
             eprintln!("{case}\trestarted with {path}");
             continue;
@@ -565,14 +678,14 @@ fn writes_for_php_to_read() {
             }
             None => (body.map(String::into_bytes), None),
         };
-        let mut headers = vec![(
-            "Cookie",
-            if user == "admin" {
-                cookies.as_str()
-            } else {
-                ""
-            },
-        )];
+        let visitor = user.strip_prefix("visitor:");
+        let kept = match (user, visitor) {
+            ("admin", _) => cookies.clone(),
+            (_, Some(name)) => jars.entry(name.into()).or_default().header(),
+            _ => String::new(),
+        };
+        let mut headers = vec![("Cookie", kept.as_str())];
+        headers.extend(sent.iter().map(|header| header.split_once(": ").unwrap()));
         if let Some(nonce) = nonce.as_deref().filter(|_| header) {
             headers.push((field, nonce));
         }
@@ -584,6 +697,16 @@ fn writes_for_php_to_read() {
             body.as_deref(),
             kind.as_deref(),
         );
+        if let Some(name) = visitor {
+            jars.entry(name.into()).or_default().keep(&answer);
+        }
+        answers.insert(case.into(), answer.headers.clone());
+        let wanted = named_header(expected);
+        if let Some((name, value)) = wanted
+            && !answer.headers.iter().any(|(n, v)| *n == name && v == value)
+        {
+            failures.push(format!("{case}: no {expected:?} in {:?}", answer.headers));
+        }
         let uploaded = path.contains("async-upload");
         if (path.contains("rest_route=") || uploaded) && [200, 201].contains(&answer.status) {
             if let Some(id) = answered_id(&answer.body) {

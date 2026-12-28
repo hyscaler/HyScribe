@@ -110,3 +110,61 @@ async fn a_lost_transaction_answers_no_read() {
         assert_eq!(lost.to_string(), why);
     }
 }
+
+/// While a write's action is answered on another thread, a table the write
+/// changed is read in it, joined reads too, and kept by no cache; the others
+/// are read as ever, also once the write is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_s_reads_are_made_in_its_write() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let db = Arc::new(crate::cache::tests::caching().await);
+    let name = async |db: &Db| db.option("blogname").await;
+    let before = name(&db).await.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let (jobs, mut asked) = mpsc::channel::<Job>(1);
+    let wrote = write.wrote();
+    let reader = {
+        let (db, jobs, wrote) = (db.clone(), jobs.clone(), wrote.clone());
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let _within = Within::action(jobs.clone(), wrote);
+            assert!(!reads_inside(Table::Options));
+            let untouched = handle.block_on(name(&db)).unwrap();
+            let change: Job = Box::new(|write| {
+                Box::pin(async move {
+                    write.update_option("blogname", b"Mine").await.unwrap();
+                })
+            });
+            jobs.blocking_send(change).ok().unwrap();
+            // The change is made before the job after it.
+            let (done, waited) = oneshot::channel();
+            let after: Job = Box::new(|_| Box::pin(async { done.send(()).unwrap() }));
+            jobs.blocking_send(after).ok().unwrap();
+            waited.blocking_recv().unwrap();
+            assert!(reads_inside(Table::Options) && !reads_inside(Table::Posts));
+            let stats = db.cache_stats();
+            let pair = handle.block_on(async { tokio::join!(name(&db), name(&db)) });
+            let kept = db.cache_stats();
+            assert_eq!((kept.hits, kept.entries), (stats.hits, stats.entries));
+            let post = handle.block_on(db.post(1)).unwrap().unwrap();
+            (untouched, pair.0.unwrap(), pair.1.unwrap(), post.id)
+        })
+    };
+    drop(jobs);
+    while let Some(job) = asked.recv().await {
+        job(&mut write).await;
+    }
+    let mine = Some(b"Mine".to_vec());
+    let expected = (Some(before.clone()), mine.clone(), mine, 1);
+    assert_eq!(reader.await.unwrap(), expected);
+    write.rollback().await;
+    assert_eq!(name(&db).await.unwrap(), Some(before));
+    let (gone, _) = mpsc::channel::<Job>(1);
+    let _within = Within::action(gone, wrote);
+    let lost = name(&db).await.unwrap_err();
+    assert_eq!(
+        lost.to_string(),
+        "the write whose action is answered has ended"
+    );
+}

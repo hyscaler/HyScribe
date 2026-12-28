@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
@@ -93,6 +94,10 @@ const NO_SESSIONS: &str = "a sign in name changes only where its sessions can en
 
 /// What a database call answers without a writer: shadow mode (ADR 0010).
 const READ_ONLY: &str = "the site is read only";
+
+/// What a write of an admin action answers before the extension's own checks.
+pub(crate) const UNCHECKED: &str =
+    "an admin action writes once a nonce and a capability passed in the request";
 
 /// What `media_handle_upload` answers inside a transaction: its attachment
 /// is written on connections of its own and would outlive a rollback.
@@ -237,8 +242,7 @@ struct Lent {
 
 impl hyscribe_db::Holder for Lent {
     fn wrote(&self, tables: Tables) -> bool {
-        // A save's hooks run while the write holds the connection.
-        !hyscribe_write::actions::firing() && !lock(&self.opened).leaves(tables)
+        !lock(&self.opened).leaves(tables)
     }
 
     fn take(&self) -> Option<Open> {
@@ -328,6 +332,9 @@ pub(crate) struct Viewer {
     /// The session cookies an account call sets on the answer, the last
     /// call's.
     cookies: std::sync::Mutex<Vec<String>>,
+    /// Whether an extension's admin action still has to check its nonce and
+    /// capability, and writes nothing until then.
+    unchecked: AtomicBool,
     /// The user the REST API let in by its nonce or a key, 0 for none.
     vouched: std::sync::atomic::AtomicU64,
     shown: Shown,
@@ -397,6 +404,11 @@ impl Viewer {
     /// Who sent the request.
     pub(crate) fn visited(&self, visit: Visit) {
         *lock(&self.visit) = Some(Arc::new(visit));
+    }
+
+    /// Whether the writes of the request wait for its action's own checks.
+    pub(crate) fn hold_writes(&self, unchecked: bool) {
+        self.unchecked.store(unchecked, Ordering::Relaxed);
     }
 
     /// The session cookies to send with the answer.
@@ -762,13 +774,29 @@ const SECRET_FIELDS: [&[u8]; 13] = [
 /// asked again before a permission is approved, and a user's new one.
 const ADMIN_PASSWORDS: [&[u8]; 4] = [b"pwd", b"pass1", b"pass2", b"pass1-text"];
 
-/// The passwords no extension reads in the form or the query of the hs-admin
-/// request for `path`. `admin-ajax` takes none for core, and an extension's
-/// own login form posts its fields there.
-pub(crate) fn admin_passwords(path: &str) -> &'static [&'static [u8]] {
+/// The fields a post's own password is in: the classic editor's, which posts
+/// the one it has too, and Quick Edit's.
+const POST_PASSWORDS: [&[u8]; 2] = [b"post_password", b"hidden_post_password"];
+
+/// The post the classic editor autosaves in the heartbeat's data, whose form
+/// `[admin] meta_boxes` alone gives when it is saved.
+const AUTOSAVED: &[u8] = b"wp_autosave";
+
+/// The fields no extension reads in the form or the query of the hs-admin
+/// request for `path` of the fields `request`: the passwords, and on
+/// `admin-ajax` a post's and the autosaved post in core's own actions, as an
+/// extension's form posts its fields there too.
+pub(crate) fn admin_withheld(path: &str, request: &Value) -> Vec<&'static [u8]> {
+    let action = || request.get_str("action").map(Value::to_php_string);
+    let core =
+        |action: Vec<u8>| hyscribe_admin::actions::core_ajax(&String::from_utf8_lossy(&action));
     match path {
-        "/hs-admin/admin-ajax" => &[],
-        _ => &ADMIN_PASSWORDS,
+        "/hs-admin/admin-ajax" if action().is_some_and(core) => {
+            [&POST_PASSWORDS[..], &[AUTOSAVED]].concat()
+        }
+        "/hs-admin/admin-ajax" => Vec::new(),
+        "/hs-admin/post" | "/hs-admin/edit" => [&ADMIN_PASSWORDS[..], &POST_PASSWORDS].concat(),
+        _ => ADMIN_PASSWORDS.to_vec(),
     }
 }
 
@@ -1503,6 +1531,7 @@ impl Live {
         };
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
+            Through::Own(..) if self.4.unchecked.load(Ordering::Relaxed) => Err(UNCHECKED.into()),
             Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let held = lock(&self.9).take();
@@ -2168,6 +2197,10 @@ impl hyscribe_ext::Site for Live {
         self.6.is_none() && site.is_some_and(holds)
     }
 
+    fn checked(&self) {
+        self.4.hold_writes(false);
+    }
+
     /// The current user's own capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool {
         let _within = self.within();
@@ -2653,17 +2686,9 @@ impl hyscribe_ext::Site for Live {
         })
     }
 
-    /// Served for the English locale, whose names PHP's formats print; the
-    /// `wp_date` and `date_i18n` filters are not fired.
+    /// In English for every locale, as PHP answers where no language files are
+    /// installed; the `wp_date` and `date_i18n` filters are not fired.
     fn date(&self, call: &DateCall) -> Result<Value, String> {
-        let translated = match call {
-            DateCall::WpDate(..) | DateCall::DateI18n(..) => true,
-            DateCall::Mysql2Date(_, _, translate) => *translate,
-            DateCall::FromGmt(..) | DateCall::ToGmt(..) => false,
-        };
-        if translated && self.determine_locale()? != b"en_US" {
-            return Err(UNSERVED.into());
-        }
         dates::answer(call, self.timezone()?, crate::now())
     }
 
@@ -2671,14 +2696,16 @@ impl hyscribe_ext::Site for Live {
         self.6.is_none()
     }
 
-    /// The kind of request a post write is served in, none in an action.
+    /// The kind of request a post write is served in, none in an action. A
+    /// visitor sees no screen: a request for one is a page view until its
+    /// user is known.
     fn serving(&self) -> Option<&'static str> {
         if self.6.is_some() {
             return None;
         }
         Some(if self.4.rest_reader().is_some() {
             "rest"
-        } else if self.2.admin() {
+        } else if self.2.screen() && self.current() != 0 {
             "admin"
         } else {
             "page"
@@ -3372,9 +3399,10 @@ impl Live {
     }
 
     /// The host's own reads for a call (links, users, terms) in the
-    /// extension's open transaction, where one is.
+    /// extension's open transaction, where one is. A write's callbacks read in
+    /// that write already.
     fn within(&self) -> Option<hyscribe_db::Within> {
-        let open = !lock(&self.9).closed();
+        let open = !hyscribe_write::actions::firing() && !lock(&self.9).closed();
         open.then(|| {
             hyscribe_db::Within::new(Arc::new(Lent {
                 opened: self.9.clone(),
@@ -3632,13 +3660,12 @@ impl std::fmt::Debug for Running {
     }
 }
 
-/// The extensions of a page view on `site`, if any are active; `admin` for
-/// a request to the admin.
-pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
+/// The extensions of a request for `path` on `site`, if any are active.
+pub(crate) fn request(site: &Site, path: &str) -> Option<Running> {
     let runtime = site.extensions.as_ref();
     runtime.and_then(|runtime| {
         let outbound = Outbound(site.fetch.clone(), site.home.clone(), Handle::current());
-        let theme = Arc::new(Theme::new(admin));
+        let theme = Arc::new(Theme::at(path));
         theme.for_site(site);
         theme.in_folders(runtime.plugins(), runtime.themes());
         let fields = Arc::new(Fields::default());

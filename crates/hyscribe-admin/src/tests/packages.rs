@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The classic themes of `reference/package-themes/themes` as a package
-//! gives them, for the `e5pk` variants of the block editors.
+//! The classic themes of `reference/package-themes` and Twenty Twenty-One as
+//! a package gives them, for the `pk` variants of the editors and the menu.
 
 use std::sync::OnceLock;
 
-use hyscribe_phpser::{Key, Value, json_decode};
-use hyscribe_render::theme::{Package, Theme, classic_global_styles, packaged};
+use hyscribe_phpser::{Key, Value, json_decode, unserialize, wp_array_set};
+use hyscribe_render::theme::{Package, Registers, Theme, classic_global_styles, packaged};
 
 /// A fixture's file.
 macro_rules! file {
@@ -16,6 +16,65 @@ macro_rules! file {
             $path
         ))
     };
+}
+
+/// A file of the themes that register patterns, parts and block styles.
+macro_rules! registering {
+    ($path:literal) => {
+        include_bytes!(concat!(
+            "../../../../reference/package-themes/registering/",
+            $path
+        ))
+    };
+}
+
+/// The calls of a `registers.json` as the registries keep them after those
+/// of `parent`.
+fn registers(json: &[u8], parent: Registers) -> Registers {
+    let mut all = parent;
+    let calls = json_decode(json).unwrap();
+    for (_, call) in calls.as_array().unwrap() {
+        let call = call.as_array().unwrap();
+        let text = |at: usize| String::from_utf8(call[at].1.to_php_string()).unwrap();
+        let (registry, name, args) = (text(0), text(1), call[2].1.clone());
+        if registry == "register_block_style" {
+            let styled = args.get_str("name").cloned();
+            let mut args = args;
+            if args.get_str("label").is_none() {
+                wp_array_set(&mut args, &["label"], styled.clone().unwrap());
+            }
+            let mut held = all.block_styles.iter_mut();
+            let held = held
+                .find(|(block, style)| *block == name && style.get_str("name") == styled.as_ref());
+            match held {
+                Some((_, style)) => *style = args,
+                None => all.block_styles.push((name, args)),
+            }
+        }
+    }
+    all
+}
+
+/// `$_wp_theme_features` of Twenty Twenty-One, as PHP has them.
+fn twenty_one() -> Vec<(String, Value)> {
+    let rows = include_str!("../../../hyscribe-http/tests/golden/package-supports.tsv").lines();
+    let rows = rows.map(|row| row.split_once('\t').unwrap());
+    let rows = rows.filter(|(name, _)| *name != "style.css");
+    rows.map(|(name, value)| {
+        let value = unserialize(&hyscribe_testkit::unhex(value)).unwrap();
+        (name.to_string(), value)
+    })
+    .collect()
+}
+
+/// The stylesheet the block style `handled` of `hs-parts` names, as the
+/// theme registers it, and the editors enqueue it.
+pub(super) fn enqueue_block_styles(site: &super::Role, assets: &mut crate::assets::Assets) {
+    if site.theme_slug().starts_with("hs-parts") {
+        let src = "/wp-content/themes/hs-parts/quote.css";
+        assets.register_style("hs-parts-quote", src, "1.0");
+        assets.enqueue_style("hs-parts-quote");
+    }
 }
 
 /// The calls of a `supports.json` as `$_wp_theme_features` keeps them, a
@@ -72,14 +131,20 @@ fn built(slug: &str) -> Theme {
             features.extend(supports(file!("hs-json/supports.json")));
             (file!("hs-json/style.css").as_slice(), (Some(json), None))
         }
-        // Editor and block styles, as Twenty Twenty-One supports both.
-        "hs-styled" => {
-            features.extend([added("editor-style"), added("wp-block-styles")]);
-            (file!("hs-plain/style.css").as_slice(), (None, None))
-        }
         "hs-widgets" => {
             features.push(added("widgets"));
             (file!("hs-widgets/style.css").as_slice(), (None, None))
+        }
+        "twentytwentyone" => {
+            features = twenty_one();
+            (&b""[..], (None, None))
+        }
+        "hs-parts" | "hs-parts-child" => {
+            let child = slug == "hs-parts-child";
+            features = vec![added("block-template-parts")];
+            features.extend(child.then(|| added("block-templates")));
+            let json = registering!("hs-parts-child/theme.json").as_slice();
+            (&b""[..], (child.then_some(json), None))
         }
         _ => {
             features.extend([added("block-templates"), added("align-wide")]);
@@ -102,6 +167,7 @@ fn built(slug: &str) -> Theme {
         template("page-plain.php", "Plain page", &["page"]),
         template("page-wide.php", "Wide page", &["page", "post"]),
     ];
+    let own = registering!("hs-parts/registers.json");
     packaged(Package {
         slug: slug.into(),
         template: slug.trim_end_matches("-child").into(),
@@ -119,18 +185,52 @@ fn built(slug: &str) -> Theme {
             Vec::new()
         },
         variations: Box::new(Default::default),
+        parts: Box::new(parts(slug)),
+        registers: match slug {
+            "hs-parts" => registers(own, Registers::default()),
+            "hs-parts-child" => {
+                let child = registering!("hs-parts-child/registers.json");
+                registers(child, registers(own, Registers::default()))
+            }
+            _ => Registers::default(),
+        },
     })
+}
+
+/// The files of the `parts` folder of `slug` and of its parent.
+fn parts(slug: &str) -> fn() -> Files {
+    match slug {
+        "hs-parts" => || (own_parts(), Vec::new()),
+        "hs-parts-child" => || {
+            let footer = registering!("hs-parts-child/parts/footer.html").to_vec();
+            let note = registering!("hs-parts-child/parts/note.html").to_vec();
+            let own = vec![("footer".into(), footer), ("note".into(), note)];
+            (own, own_parts())
+        },
+        _ => Default::default,
+    }
+}
+
+/// The files of a theme and those of its parent.
+type Files = (Vec<(String, Vec<u8>)>, Vec<(String, Vec<u8>)>);
+
+fn own_parts() -> Vec<(String, Vec<u8>)> {
+    let header = registering!("hs-parts/parts/header.html").to_vec();
+    let note = registering!("hs-parts/parts/note.html").to_vec();
+    vec![("header".into(), header), ("note".into(), note)]
 }
 
 /// The fixture `slug`, built once.
 pub(super) fn theme(slug: &str) -> &'static Theme {
-    static THEMES: [OnceLock<Theme>; 5] = [const { OnceLock::new() }; 5];
+    static THEMES: [OnceLock<Theme>; 7] = [const { OnceLock::new() }; 7];
     let at = [
         "hs-plain",
         "hs-json",
         "hs-json-child",
         "hs-widgets",
-        "hs-styled",
+        "hs-parts",
+        "hs-parts-child",
+        "twentytwentyone",
     ];
     let at = at.iter().position(|known| *known == slug).unwrap();
     THEMES[at].get_or_init(|| built(slug))

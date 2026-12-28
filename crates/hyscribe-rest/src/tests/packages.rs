@@ -7,7 +7,7 @@
 use std::sync::{Arc, OnceLock};
 
 use hyscribe_phpser::{Key, Value, json_decode, json_encode, unserialize};
-use hyscribe_render::theme::{Package, Theme, classic_global_styles, packaged};
+use hyscribe_render::theme::{Package, Registers, Theme, classic_global_styles, packaged};
 use hyscribe_testkit::{RestCase, rest_cases, rest_headers, unhex};
 
 use super::content::{Content, default_install_with};
@@ -65,8 +65,13 @@ pub(super) fn installed() -> Vec<PackagedTheme> {
     ]
 }
 
-/// The theme `slug` with `features`, and its menu locations.
-fn package(slug: &str, features: Vec<(String, Value)>, menus: &[(&str, &str)]) -> Served {
+/// The theme `slug` with `features`, its menu locations and `registers`.
+fn package(
+    slug: &str,
+    features: Vec<(String, Value)>,
+    menus: &[(&str, &str)],
+    registers: Registers,
+) -> Served {
     let support = |feature: &str| {
         let mut known = features.iter();
         let known = known.find(|(name, _)| name == feature);
@@ -95,6 +100,8 @@ fn package(slug: &str, features: Vec<(String, Value)>, menus: &[(&str, &str)]) -
                 vec!["page".into(), "own".into()],
             )],
             variations: Box::new(|| (Vec::new(), Vec::new())),
+            parts: Box::new(Default::default),
+            registers,
         }),
         menus: menus
             .iter()
@@ -110,7 +117,7 @@ fn site(options: &str) -> Oracle {
         let mut features = recorded();
         features.retain(|(name, _)| name != "style.css");
         let menus = [("primary", "Primary menu"), ("footer", "Secondary menu")];
-        package("twentytwentyone", features, &menus)
+        package("twentytwentyone", features, &menus, Registers::default())
     });
     let active = "INSERT INTO `wp_options` VALUES (9901,'template','twentytwentyone','yes'),\
         (9902,'stylesheet','twentytwentyone','yes');\n";
@@ -295,4 +302,35 @@ fn a_classic_theme_duplicates_no_template_parts() {
     let block = Oracle::over(super::content::default_install(), false);
     let (_, block) = asked(&block, "GET", target);
     assert!(block.contains("duplicate-template-part"), "{block}");
+}
+
+/// `$categories['uncategorized'] ??= __( 'Uncategorized' )`: the label a
+/// theme registers stands, and the default fills in for one without.
+#[test]
+fn a_theme_s_uncategorized_patterns_keep_its_label() {
+    let views = |category: &str| {
+        let category = (
+            "uncategorized".into(),
+            json_decode(category.as_bytes()).unwrap(),
+        );
+        let registers = Registers {
+            categories: vec![category],
+            ..Registers::default()
+        };
+        let served = package("twentytwentyone", Vec::new(), &[], registers);
+        let site = Oracle {
+            package: Some(Box::leak(Box::new(served))),
+            ..site("")
+        };
+        let (status, body) = asked(&site, "GET", "view-config&kind=postType&name=wp_block");
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body.matches("\"uncategorized\"").count(), 1, "{body}");
+        body
+    };
+    let own = views(r#"{"name":"uncategorized","label":"Loose"}"#);
+    let entry = r#"{"title":"Loose","slug":"uncategorized"}"#;
+    assert!(own.contains(entry), "{own}");
+    let bare = views(r#"{"name":"uncategorized"}"#);
+    let entry = r#"{"title":"Uncategorized","slug":"uncategorized"}"#;
+    assert!(bare.contains(entry), "{bare}");
 }

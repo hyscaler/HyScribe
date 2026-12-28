@@ -416,15 +416,18 @@ async fn a_box_form_is_withheld_from_the_first_hook() {
     };
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) =
-        served(hyscribe_testkit::saves::name(), open().await, dir.path()).await;
+    let boxes = r#"meta_boxes = ["post", "page", "ext_record"]"#;
+    assert!(MANIFEST.contains(boxes));
+    let manifest = MANIFEST.replace(boxes, r#"meta_boxes = ["post"]"#);
+    let name = hyscribe_testkit::saves::name();
+    let (site, cookies, _plugins) = served_with(name, open().await, dir.path(), &manifest).await;
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
     );
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
     let mut write = writer.begin().await.unwrap();
-    let on = Value::String(b"on".to_vec());
+    let on = Value::String(b"form".to_vec());
     update_option(&mut write, "ext_boxes", &on, None)
         .await
         .unwrap();
@@ -437,8 +440,9 @@ async fn a_box_form_is_withheld_from_the_first_hook() {
         ("post=1&meta-box-loader=1", ""),
         // The classic editor's own form, of a type the boxes are not for.
         ("post=984", "post_ID=984&"),
-        // No meta box form: as any other form of hs-admin.
+        // The same of core's types.
         ("post=1", "post_ID=1&"),
+        ("post=2", "post_ID=2&"),
     ] {
         raw_sql(
             &config,
@@ -451,5 +455,5 @@ async fn a_box_form_is_withheld_from_the_first_hook() {
         let kept = "SELECT option_value FROM wp_options WHERE option_name = 'ext_probe'";
         read.push(!rows_of(&config, kept).await.is_empty());
     }
-    assert_eq!(read, [true, false, false, false, false, true]);
+    assert_eq!(read, [true, false, false, false, false, true, false]);
 }

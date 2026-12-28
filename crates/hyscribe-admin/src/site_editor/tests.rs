@@ -108,13 +108,15 @@ pub(crate) fn golden_cases(golden: &'static str) -> Vec<(&'static str, Parts)> {
     cases
 }
 
-/// The site of a case: another embedded theme active for a case ending in
-/// `-tt4`, `-tt3` or `-ip7`.
+/// The theme a case's last part names: another embedded one, or a package.
+fn theme_of(case: &str) -> Option<&str> {
+    let (_, theme) = case.rsplit_once('-')?;
+    (["tt4", "tt3", "ip7"].contains(&theme) || theme.starts_with("pk")).then_some(theme)
+}
+
+/// The site of a case, with the theme it names active.
 fn site_of(case: &str) -> crate::tests::Role {
-    let variant = match case.rsplit_once('-') {
-        Some((_, variant @ ("tt4" | "tt3" | "ip7"))) => variant,
-        _ => "default",
-    };
+    let variant = theme_of(case).unwrap_or("default");
     crate::tests::Role(Box::leak(
         format!("{variant}:administrator").into_boxed_str(),
     ))
@@ -122,12 +124,12 @@ fn site_of(case: &str) -> crate::tests::Role {
 
 /// The query of each case of `reference/site-editor/page-golden.sh`.
 fn query_of(case: &str, theme: &str) -> String {
-    let case = case
-        .strip_suffix("-tt4")
-        .or(case.strip_suffix("-tt3"))
-        .or(case.strip_suffix("-ip7"))
-        .unwrap_or(case);
+    let case = match theme_of(case) {
+        Some(theme) => case.trim_end_matches(theme).trim_end_matches('-'),
+        None => case,
+    };
     match case {
+        "se-pattern" => "p=/pattern".into(),
         "se-page" => "p=%2Fpage".into(),
         "se-page-2" => "p=/page/2&canvas=edit".into(),
         "se-page-gone" => "p=/page/99".into(),
@@ -140,10 +142,11 @@ fn query_of(case: &str, theme: &str) -> String {
 }
 
 /// A golden value: as PHP printed it, or its hash over 2000 bytes, taken
-/// of the oracle's URL of its one admin file.
+/// of the oracle's URLs of its admin files.
 fn kept(value: &str) -> String {
     if value.len() > 2000 {
         let php = value.replace("/hs-admin/load-scripts?", "/wp-admin/load-scripts.php?");
+        let php = php.replace("/hs-admin/css/", "/wp-admin/css/");
         return format!("sha256:{} {}", crate::media::tests::sha256(&php), php.len());
     }
     value.into()
@@ -237,7 +240,11 @@ pub(crate) fn differences(
 fn the_pages_are_php_s() {
     let browser = &crate::tests::BROWSER;
     let mut failures = Vec::new();
-    let cases = golden_cases(include_str!("../../tests/golden/site-editor.tsv"));
+    let mut cases = golden_cases(include_str!("../../tests/golden/site-editor.tsv"));
+    // Twenty Twenty-One's own editor stylesheets are not in the repository.
+    let packages = golden_cases(include_str!("../../tests/golden/site-editor-packages.tsv"));
+    let packages = packages.into_iter();
+    cases.extend(packages.filter(|(case, _)| !case.ends_with("-pktt1")));
     for each in &cases {
         let (case, php) = each;
         let site = site_of(case);
@@ -269,7 +276,7 @@ fn the_pages_are_php_s() {
         failures.extend(differences(each, &site, &page, (marker, &settings), &paths));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(cases.len(), 18);
+    assert_eq!(cases.len(), 38);
 }
 
 /// The settings `site-editor.php` adds are PHP's, in its order.

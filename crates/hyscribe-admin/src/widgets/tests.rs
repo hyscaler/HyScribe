@@ -145,7 +145,7 @@ impl WidgetsSite for Role {
                 _ => false,
             };
         }
-        if self.variant().starts_with("e5pk") {
+        if self.package().is_some() {
             return crate::page::PageSite::active_theme(self)
                 .support(feature)
                 .is_some();

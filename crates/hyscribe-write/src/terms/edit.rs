@@ -4,7 +4,7 @@
 //! `wp_unique_term_slug()` and the hierarchy loop check.
 
 use hyscribe_db::{Meta, Write};
-use hyscribe_phpser::{Key, Value, addslashes, is_empty_string, php_trim, stripslashes};
+use hyscribe_phpser::{Value, addslashes, is_empty_string, php_trim, stripslashes};
 use hyscribe_render::formatting::{sanitize_title, wp_truncate_slug};
 
 use super::fired;
@@ -136,10 +136,22 @@ pub(super) async fn insert(
 
     let slug = unique_slug(steps, taxonomy, slug, (parent, 0)).await;
     let term_id = step!(steps, insert_term(&name, &slug, term_group));
+    let (name, description, slug_given) = &fields;
+    let alias_of = args.alias_of.unwrap_or_default();
+    let given = fired::inserted_args(
+        taxonomy,
+        (name, description, slug_given),
+        (alias_of, parent),
+    );
     // A name of punctuation only has an empty slug: its ID stands in.
-    let slug = if slug.is_empty() {
-        let slug = term_id.to_string().into_bytes();
+    let slug = if is_empty_string(&slug) {
+        fired::row(steps, "edit_terms", term_id, taxonomy, &given).await;
+        let slug = match &slug[..] {
+            b"" => term_id.to_string().into_bytes(),
+            _ => slug,
+        };
         step!(steps, set_term_slug(term_id, &slug));
+        fired::row(steps, "edited_terms", term_id, taxonomy, &given).await;
         slug
     } else {
         slug
@@ -158,25 +170,21 @@ pub(super) async fn insert(
             TermIds::from(&older)
         }
         None => {
-            let (name, description, slug) = &fields;
-            let alias_of = args.alias_of.unwrap_or_default();
-            let fields = (&name[..], &description[..], &slug[..]);
-            let given = fired::inserted_args(taxonomy, fields, (alias_of, parent));
             let ids = (
                 Value::Int(term_id.cast_signed()),
                 Value::Int(tt_id.cast_signed()),
             );
-            let given = [given];
-            fired::pair(steps, (None, "create"), ids.clone(), taxonomy, &given).await;
-            clean_taxonomy(steps, taxonomy).await;
+            let args = [given.clone()];
             fired::pair(
                 steps,
-                (Some("created_term"), "created"),
-                ids,
+                ("create_term", "create"),
+                ids.clone(),
                 taxonomy,
-                &given,
+                &args,
             )
             .await;
+            clean_taxonomy(steps, taxonomy).await;
+            fired::saved(steps, "created", ids, taxonomy, &given).await;
             return Ok(TermIds {
                 term_id,
                 term_taxonomy_id: tt_id,
@@ -322,28 +330,14 @@ async fn update(
         update_term_taxonomy(tt_id, row, &description, new_parent)
     );
     fired::row(steps, "edited_term_taxonomy", tt_id, taxonomy, &given).await;
-    let given = [given];
     let ids = (
         Value::Int(term_id.cast_signed()),
         Value::Int(tt_id.cast_signed()),
     );
-    fired::pair(
-        steps,
-        (Some("edit_term"), "edit"),
-        ids.clone(),
-        taxonomy,
-        &given,
-    )
-    .await;
+    let args = [given.clone()];
+    fired::pair(steps, ("edit_term", "edit"), ids.clone(), taxonomy, &args).await;
     clean_taxonomy(steps, taxonomy).await;
-    fired::pair(
-        steps,
-        (Some("edited_term"), "edited"),
-        ids,
-        taxonomy,
-        &given,
-    )
-    .await;
+    fired::saved(steps, "edited", ids, taxonomy, &given).await;
     Ok(TermIds {
         term_id,
         term_taxonomy_id: tt_id,
@@ -483,9 +477,14 @@ async fn delete(
             default = Some(id);
         }
     }
+    fired::before_deletion(steps, term, taxonomy).await;
     if taxonomy.hierarchical() {
+        let children = step!(steps, child_term_taxonomy_ids(term));
+        let children = fired::id_strings(&children);
+        fired::tt_ids(steps, "edit_term_taxonomies", &children).await;
         step!(steps, reparent_terms(taxonomy.name(), term, row.parent));
         clean_taxonomy(steps, taxonomy).await;
+        fired::tt_ids(steps, "edited_term_taxonomies", &children).await;
     }
     let objects = step!(steps, term_object_ids(row.term_taxonomy_id));
     for &object in &objects {
@@ -506,21 +505,16 @@ async fn delete(
     steps
         .run(async |w| delete_object_meta(w, Meta::Term, term).await)
         .await;
+    let tt_id = fired::id_string(row.term_taxonomy_id);
+    fired::tt_ids(steps, "delete_term_taxonomy", &tt_id).await;
     step!(steps, delete_term_taxonomy(row.term_taxonomy_id));
+    fired::tt_ids(steps, "deleted_term_taxonomy", &tt_id).await;
     if step!(steps, term_taxonomy_count(term)) == 0 {
         step!(steps, delete_term(term));
     }
     clean_taxonomy(steps, taxonomy).await;
-    let tt_id = Value::String(row.term_taxonomy_id.to_string().into_bytes());
     let ids = (Value::Int(term.cast_signed()), tt_id);
-    let objects = objects
-        .iter()
-        .zip(0..)
-        .map(|(object, n)| (Key::Int(n), Value::String(object.to_string().into_bytes())));
-    let more = [
-        fired::wp_term(&row, taxonomy),
-        Value::Array(objects.collect()),
-    ];
+    let more = [fired::wp_term(&row, taxonomy), fired::id_strings(&objects)];
     fired::deleted(steps, ids, taxonomy, &more, async |w| {
         delete_term_menu_items(w, term, taxonomy.name()).await
     })

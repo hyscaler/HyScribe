@@ -11,7 +11,7 @@ use crate::request::Params;
 use crate::response::{Response, RestError, list, text};
 use hyscribe_render::theme::{Theme, under_site};
 
-use crate::templates::content::resolve_patterns;
+use crate::templates::content::Resolver;
 use crate::types::can_edit_any;
 use crate::{Context, Endpoint};
 
@@ -91,16 +91,30 @@ fn permission(context: &Context, what: &str) -> Result<(), RestError> {
     Err(context.forbidden("rest_cannot_view", &message))
 }
 
+/// What core registers, then the theme, whose own of a name core has takes
+/// its place.
+fn merged<'v>(core: &'v [(Key, Value)], theme: &'v [(Key, Value)]) -> Vec<&'v Value> {
+    let name = |item: &'v Value| item.get_str("name").and_then(Value::as_bytes);
+    let mut all: Vec<&Value> = core.iter().map(|(_, item)| item).collect();
+    for (_, item) in theme {
+        match all.iter_mut().find(|known| name(known) == name(item)) {
+            Some(known) => *known = item,
+            None => all.push(item),
+        }
+    }
+    all
+}
+
 /// `get_items()` of the categories core and then the theme register.
 fn categories(context: &Context, params: &Params) -> Result<Response, RestError> {
     if context.head {
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
     let wanted = fields_for_response(params, PROPERTIES);
-    let data = core("pattern_categories")
-        .iter()
-        .chain(context.site.theme().registered("pattern_categories"))
-        .map(|(_, category)| {
+    let theme = context.site.theme().registered("pattern_categories");
+    let data = merged(core("pattern_categories"), theme)
+        .into_iter()
+        .map(|category| {
             let kept: Vec<(Key, Value)> = PROPERTIES
                 .iter()
                 .filter(|(name, _)| is_field_included(name, &wanted))
@@ -119,19 +133,18 @@ fn categories(context: &Context, params: &Params) -> Result<Response, RestError>
 
 /// `WP_Block_Pattern_Categories_Registry::get_all_registered()`: the name
 /// and label of each category core and then the theme register.
-pub(crate) fn registered_categories(context: &Context) -> Vec<(Vec<u8>, Vec<u8>)> {
+pub(crate) fn registered_categories(context: &Context) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
     let theme = context.site.theme().registered("pattern_categories");
     let bytes = |category: &Value, key: &str| {
-        category
-            .get_str(key)
-            .and_then(Value::as_bytes)
-            .unwrap_or_default()
-            .to_vec()
+        let value = category.get_str(key).and_then(Value::as_bytes);
+        value.map(<[u8]>::to_vec)
     };
-    core("pattern_categories")
-        .iter()
-        .chain(theme)
-        .map(|(_, category)| (bytes(category, "name"), bytes(category, "label")))
+    merged(core("pattern_categories"), theme)
+        .into_iter()
+        .filter_map(|category| {
+            let label = bytes(category, "label");
+            bytes(category, "name").map(|name| (name, label))
+        })
         .collect()
 }
 
@@ -163,14 +176,14 @@ fn patterns(context: &Context, params: &Params) -> Result<Response, RestError> {
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
     let wanted = fields_for_response(params, PATTERN_PROPERTIES);
-    let registered: Vec<&Value> = (core("patterns")
-        .iter()
-        .chain(context.site.theme().registered("patterns")))
-    .map(|(_, item)| item)
-    .collect();
+    let theme = context.site.theme();
+    let core = match theme.is_block_theme() || theme.support("core-block-patterns").is_some() {
+        true => core("patterns"),
+        false => &[],
+    };
+    let registered = merged(core, theme.registered("patterns"));
     let siteurl = context.option("siteurl").unwrap_or_default();
-    prepared(context.site.theme(), &registered, &wanted, &siteurl)
-        .map(|data| Response::new(list(data), 200))
+    prepared(theme, &registered, &wanted, &siteurl).map(|data| Response::new(list(data), 200))
 }
 
 /// `prepare_item_for_response()` of each registered pattern, with its pattern
@@ -182,6 +195,7 @@ pub(super) fn prepared(
     siteurl: &[u8],
 ) -> Result<Vec<Value>, RestError> {
     let mut data = Vec::new();
+    let mut resolver = Resolver::new(theme, siteurl);
     for item in registered.iter().copied() {
         // A theme's patterns keep their content in the export of its files.
         let name = item.get_str("name").and_then(Value::as_bytes);
@@ -190,7 +204,7 @@ pub(super) fn prepared(
             .unwrap_or(item);
         let content = source.get_str("content").map(Value::to_php_string);
         let content = under_site(&content.unwrap_or_default(), siteurl);
-        let content = text(resolve_patterns(theme, &content, siteurl)?);
+        let content = text(resolver.resolved(&content)?);
         let kept: Vec<(Key, Value)> = ITEM_KEYS
             .iter()
             .zip(PATTERN_PROPERTIES)

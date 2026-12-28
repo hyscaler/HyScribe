@@ -1202,7 +1202,7 @@ async fn an_overlay_applies_once_live() {
 async fn a_theme_knows_it_is_classic() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let world = world("").await;
-    let running = crate::extensions::request(&world.site, true).unwrap();
+    let running = crate::extensions::request(&world.site, "/hs-admin/").unwrap();
     assert!(running.theme.is_classic());
     let fresh = Theme::new(false);
     assert!(!fresh.is_classic());

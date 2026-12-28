@@ -505,7 +505,7 @@ async fn the_customizer_s_forms_fail_whole() {
     let answer = acted_on(&site, &stage, ("w84all", form), customize).await;
     assert!(unported(answer));
     let site = Arc::try_unwrap(site).ok().unwrap();
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     let site = Arc::new(crate::Site {
         running: Some(running.clone()),
         ..site
@@ -806,7 +806,7 @@ async fn a_widget_without_its_form_is_not_customized() {
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = themed(&stage, dir.path()).await;
     let site = Arc::try_unwrap(site).ok().unwrap();
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     let site = Arc::new(crate::Site {
         running: Some(running.clone()),
         ..site
@@ -843,7 +843,7 @@ async fn an_extension_s_widget_fetches_no_address() {
     let site = site
         .with_fetch(Some(client))
         .with_feed_hosts(&["nowhere.invalid".to_string()]);
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     let site = Arc::new(crate::Site {
         running: Some(running.clone()),
         ..site

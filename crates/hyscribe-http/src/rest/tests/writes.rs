@@ -1169,7 +1169,7 @@ async fn answers_match_php(
 
 /// [`answers_match_php`] over a site with `constants` and the extensions
 /// installed in `plugins`.
-async fn answers_from(
+pub(super) async fn answers_from(
     golden: &str,
     state: &str,
     unported: &[(&str, &[&str])],

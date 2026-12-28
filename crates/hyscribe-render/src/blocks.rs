@@ -198,7 +198,7 @@ pub(crate) fn serialize_block_attributes(attrs: &[(Key, Value)]) -> Vec<u8> {
 
 /// Blocks nested deeper give no blocks at all: rendering recurses once per
 /// level, and no real post comes near this.
-pub(crate) const MAX_BLOCK_DEPTH: usize = 128;
+pub const MAX_BLOCK_DEPTH: usize = 128;
 
 /// Splits `document` into blocks, as WordPress's `parse_blocks()` does,
 /// within [`MAX_BLOCK_DEPTH`].

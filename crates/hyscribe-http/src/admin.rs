@@ -620,6 +620,11 @@ impl MenuUser for Admin<'_> {
     fn classic_menus(&self) -> bool {
         hyscribe_admin::nav_menus::supported(self)
     }
+    fn classic_editor(&self) -> Option<&'static str> {
+        hyscribe_admin::site_editor::classic_file(hyscribe_admin::page::PageSite::active_theme(
+            self,
+        ))
+    }
     fn theme_supports(&self, feature: &str) -> bool {
         WidgetsSite::supports(self, feature)
     }
@@ -754,7 +759,7 @@ fn extension_screen(
         return Some(died(admin, StatusCode::INTERNAL_SERVER_ERROR, &message));
     };
     running.request.loading_page(ext);
-    if let Some(answered) = loaded(admin, &running.request, &hook) {
+    if let Some(answered) = loaded(admin, &running.request, &format!("load-{hook}")) {
         return Some(answered);
     }
     let groups = running
@@ -817,11 +822,51 @@ fn posted(
     extension_screen(admin, screen, query, &request)
 }
 
-/// `do_action( "load-{$page_hook}" )` before an extension's page prints
-/// (SDK 0.8): its `wp_die()` or `wp_safe_redirect()` ends the request there.
-fn loaded(admin: &Admin, request: &hyscribe_ext::Request, hook: &str) -> Option<Response> {
-    let load = format!("load-{hook}");
-    tokio::task::block_in_place(|| request.action(&load, &[]));
+/// `do_action( "admin_action_{$action}" )` of an extension (SDK 0.10), which
+/// `admin.php` fires for who may open the screen, before the screen's own
+/// actions: its `wp_die()` or `wp_safe_redirect()`, the blank page
+/// `admin.php` ends with, or `None` where the screen goes on. Core's own
+/// actions stay core's.
+fn extension_action(admin: &Admin, screen: &str, asked: &Asked) -> Option<Response> {
+    use hyscribe_admin::menu::{Look, Screen, admin_menu};
+    let running = admin.site.running.as_ref()?;
+    let action = asked.request("action").and_then(Value::as_bytes)?;
+    let action = &*String::from_utf8_lossy(action);
+    let hook = format!("admin_action_{action}");
+    let lists = screen == "edit";
+    if !(lists || screen == "admin")
+        || asked.get("page").is_some()
+        || lists && hyscribe_admin::actions::core_list_action(action)
+        || !running.request.attached(&hook)
+    {
+        return None;
+    }
+    let kind = asked.request("post_type").and_then(Value::as_bytes);
+    let kind = kind.and_then(|kind| std::str::from_utf8(kind).ok());
+    let kind = kind.filter(|kind| hyscribe_admin::actions::post_type_known(admin, kind));
+    let opened = Screen {
+        pagenow: &format!("{screen}.php"),
+        typenow: kind.unwrap_or_default(),
+        taxonomy: "",
+        parent_file: None,
+        submenu_file: None,
+        plugin_page: None,
+    };
+    if admin_menu(admin, &opened, Look::Block, "").is_none() {
+        return Some(served(admin, Answer::from_page(None)));
+    }
+    running.viewer.hold_writes(true);
+    let answered = loaded(admin, &running.request, &hook);
+    running.viewer.hold_writes(false);
+    let blank = || response(StatusCode::OK, screen_headers(), Vec::new());
+    answered.or_else(|| (!lists).then(blank))
+}
+
+/// An action before an extension's page prints (`load-{$page_hook}`, SDK
+/// 0.8), or its own (`admin_action_{$action}`): its `wp_die()` or
+/// `wp_safe_redirect()` ends the request there.
+fn loaded(admin: &Admin, request: &hyscribe_ext::Request, action: &str) -> Option<Response> {
+    tokio::task::block_in_place(|| request.action(action, &[]));
     let answer = request.answer()?;
     let hyscribe_ext::Answer::Died(message, title, status) = answer else {
         let file = matches!(
@@ -974,6 +1019,9 @@ impl PageSite for Admin<'_> {
     fn block_assets_phase(&self, running: bool) {
         if let Some(extensions) = &self.site.running {
             extensions.theme.set_block_assets(running);
+            if !running {
+                extensions.theme.enqueue_block_styles();
+            }
         }
     }
     fn canvas_assets(&self, assets: &mut hyscribe_admin::assets::Assets) -> Vec<String> {
@@ -990,6 +1038,7 @@ impl PageSite for Admin<'_> {
         running.theme.set_block_assets(true);
         hyscribe_model::hooks::do_action("enqueue_block_assets", &[]);
         running.theme.set_block_assets(false);
+        running.theme.enqueue_block_styles();
         running.theme.admin_assets(assets, true);
         running.theme.admin_assets(assets, false);
         running.theme.close_canvas(page);
@@ -2624,10 +2673,6 @@ fn site_editor_with(
     preloads: &Preloads,
 ) -> Option<Answer> {
     use hyscribe_admin::site_editor::{context_post, preload_paths, site_editor_page};
-    // PHP serves a classic theme the editor's patterns and styles, not ported.
-    if !hyscribe_admin::page::PageSite::active_theme(admin).is_block_theme() {
-        return None;
-    }
     let styles = admin.styles?;
     let post = context_post(admin, query)?;
     let stylesheet = admin.site.option("stylesheet");
@@ -2637,7 +2682,7 @@ fn site_editor_with(
     Some(Answer::from_page(page))
 }
 
-fn screen(
+pub(crate) fn screen(
     admin: &Admin,
     path: &str,
     request_uri: &str,
@@ -2848,7 +2893,16 @@ fn screen(
                 Some(_) => return None,
             }
         }
-        "/hs-admin/site-editor" if !admin.can("edit_theme_options") => Answer::from_page(None),
+        // The menu holds another address where it links the patterns alone, so
+        // the screen's own check refuses.
+        "/hs-admin/site-editor" if !admin.can("edit_theme_options") => {
+            match MenuUser::classic_editor(admin) {
+                None | Some("site-editor.php") => Answer::from_page(None),
+                Some(_) => Answer::Denied(
+                    "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to edit theme options on this site.</p>",
+                ),
+            }
+        }
         "/hs-admin/site-editor" if admin.site.theme_fallback() => {
             return Some(died(
                 admin,
@@ -3430,9 +3484,9 @@ fn meta_box_save(reads: &LoginReads<'_>, asking: &Asking) -> Option<String> {
     if get.get_str("meta-box-loader").is_some() {
         return Some(post.map(|post| post.post_type).unwrap_or_default());
     }
-    let core = ["post", "page", "attachment"];
-    let own = post.filter(|post| !core.contains(&post.post_type.as_str()));
-    own.map(|post| post.post_type)
+    // An attachment's screen has no box of an extension's.
+    post.map(|post| post.post_type)
+        .filter(|post_type| post_type != "attachment")
 }
 
 fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Response {
@@ -3464,8 +3518,8 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
             running.request.saving_meta_boxes(&post_type);
         }
         let mut globals = crate::extensions::globals(site, held, (uri, form), files);
-        let passwords = crate::extensions::admin_passwords(asking.uri.path());
-        crate::extensions::withhold(&mut globals, passwords);
+        let withheld = crate::extensions::admin_withheld(asking.uri.path(), &globals.request);
+        crate::extensions::withhold(&mut globals, &withheld);
         running.superglobals.set((globals, uploads));
     }
     if upgrade::is(uri.path()) {
@@ -3528,6 +3582,10 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let menus = name == "nav-menus";
                 if post && uploads::SCREENS.contains(&name) {
                     let answer = uploads::upload(&admin, name, &asked, asking.files);
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
+                if let Some(answer) = extension_action(&admin, name, &asked) {
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }

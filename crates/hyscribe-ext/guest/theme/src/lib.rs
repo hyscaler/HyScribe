@@ -49,6 +49,7 @@ hyscribe_sdk::callbacks! {
         Frame => frame,
         More => more,
         Classes => classes,
+        Patterns => patterns,
     }
 }
 
@@ -110,6 +111,8 @@ fn calls(_: Vec<Value>) -> Answer {
         &theme::register_block_style("core/button", "{"),
         &theme::register_block_pattern("t/hero", "{\"title\":\"Hero\"}"),
         &theme::register_block_pattern("t/hero", "{"),
+        &theme::register_block_pattern_category("t", "{\"label\":\"T\"}"),
+        &theme::register_block_pattern_category("t", "{"),
         &theme::get_mod("color", None),
         &theme::set_mod("color", &Value::Text("red".into())),
         &theme::get_mod("color", Some(&Value::Text("blue".into()))),
@@ -214,6 +217,26 @@ fn setup(_: Vec<Value>) -> Answer {
         theme::add_support("custom-logo", &[]).map_err(why)?;
         theme::add_support("custom-header", &[header]).map_err(why)?;
         theme::add_support("custom-background", &[]).map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+/// `init`: for a site that asks for them, the block patterns and categories
+/// the option lists, a kind, a name and its properties a line.
+fn patterns(_: Vec<Value>) -> Answer {
+    let why = |e: SdkError| format!("{e:?}");
+    let note = options::get("ext_note").map_err(why)?;
+    let listed = note.as_ref().and_then(Value::text).unwrap_or_default();
+    let listed = listed.strip_prefix("patterns\n").unwrap_or_default();
+    for line in listed.lines() {
+        let mut parts = line.splitn(3, '\t').map(String::from);
+        let mut part = || parts.next().unwrap_or_default();
+        let (kind, name, properties) = (part(), part(), part());
+        let register = match kind.as_str() {
+            "category" => theme::register_block_pattern_category,
+            _ => theme::register_block_pattern,
+        };
+        register(&name, &properties).map_err(why)?;
     }
     Ok(Value::Null)
 }
@@ -652,6 +675,7 @@ impl Plugin for TestTheme {
         hooks::on_action("wp_head", Cb::Meta, 10, 0).map_err(why)?;
         hooks::on_action("wp_footer", Cb::Late, 10, 0).map_err(why)?;
         hooks::on_action("after_setup_theme", Cb::Setup, 10, 0).map_err(why)?;
+        hooks::on_action("init", Cb::Patterns, 10, 0).map_err(why)?;
         hooks::on_action("widgets_init", Cb::Widgets, 10, 0).map_err(why)?;
         hooks::on_action("customize_register", Cb::Register, 10, 0).map_err(why)?;
         hooks::on_action("customize_controls_enqueue_scripts", Cb::Pane, 10, 0).map_err(why)?;

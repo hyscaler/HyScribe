@@ -1330,10 +1330,11 @@ async fn plain_screens_answer_as_php() {
 async fn plain_screens_name_what_is_not_ported() {
     let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
-    let supports = "INSERT INTO wp_options (option_name, option_value, autoload) \
-        VALUES ('ext_note', 'supports', 'on');";
-    let (site, cookies, _) = themed_site(dir.path(), supports).await;
+    let (site, cookies, _) = themed_site(dir.path(), "").await;
     for slug in ["custom-background", "custom-header"] {
+        let support = hyscribe_ext::ThemeCall::AddSupport(slug.into(), Vec::new());
+        let running = site.running.as_ref().unwrap();
+        running.theme.answer(&support).unwrap();
         for (screen, status) in [("themes", 501), ("tools", 404)] {
             let path = format!("/hs-admin/{screen}?page={slug}");
             let response = get(&site, &path, "127.0.0.1:8081", &cookies).await;
@@ -4615,7 +4616,7 @@ fn with_test_extension(site: Arc<Site>, dir: &std::path::Path) -> Arc<Site> {
     let extended = Arc::into_inner(site)
         .unwrap()
         .with_extensions(&plugins, &plugins);
-    let running = crate::extensions::request(&extended, false).unwrap();
+    let running = crate::extensions::request(&extended, "/").unwrap();
     // A request builds its rewrite rules with the extensions' own.
     let mut site = Site {
         running: Some(running),
@@ -5188,7 +5189,7 @@ pub(crate) async fn themed_site(
     let site = salted(site.with_install(oracle_install()))
         .with_sessions(hyscribe_auth::sessions::Sessions::new(dir))
         .with_extensions(&plugins, &themes);
-    let running = crate::extensions::request(&site, true).unwrap();
+    let running = crate::extensions::request(&site, "/hs-admin/").unwrap();
     let mut site = Site {
         running: Some(running),
         ..site

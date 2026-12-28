@@ -165,6 +165,26 @@ $plugins_zoned = function ( $case ) {
 	return $case;
 };
 
+// A case run with the site in a language whose files are gone: WPLANG is
+// written past sanitize_option(), which takes only an installed language.
+$plugins_german = function ( $case ) {
+	$setup         = $case['setup'];
+	$case['setup'] = function () use ( $setup ) {
+		$setup();
+		update_option( 'WPLANG', '' );
+		$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->options, array( 'option_value' => 'de_DE' ), array( 'option_name' => 'WPLANG' ) );
+		wp_cache_flush();
+		$GLOBALS['locale'] = null;
+		if ( 'de_DE' !== get_locale() ) {
+			fwrite( STDERR, "the site's locale did not change\n" );
+			exit( 1 );
+		}
+		load_default_textdomain( 'de_DE' );
+		$GLOBALS['wp_locale'] = new WP_Locale();
+	};
+	return $case;
+};
+
 // A case whose random characters are `k`s: the key wp_hash() stores for a
 // plugin's scheme, which the tests set theirs to once they have checked it.
 $plugins_fixed_key = function ( $case ) {
@@ -193,6 +213,7 @@ return array(
 	'admin-plugins-activate-user-writes' => $plugins_case( array(), null, 'activate', 'user-writes' ),
 	'admin-plugins-activate-dates'      => $plugins_case( array(), null, 'activate', 'dates' ),
 	'admin-plugins-activate-dates-zoned' => $plugins_zoned( $plugins_case( array(), null, 'activate', 'dates' ) ),
+	'admin-plugins-activate-dates-german' => $plugins_german( $plugins_case( array(), null, 'activate', 'dates' ) ),
 	'admin-plugins-activate-locale'     => $plugins_case( array(), null, 'activate', 'locale' ),
 	'admin-plugins-activate-locale-own' => $plugins_own_locale( $plugins_case( array(), null, 'activate', 'locale' ) ),
 	'admin-plugins-activate-addresses'  => $plugins_case( array(), null, 'activate', 'addresses' ),

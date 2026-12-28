@@ -66,12 +66,6 @@ async fn an_ajax_action_reads_and_redirects_as_in_php() {
         let (user, cookies) = &who[case.who.as_str()];
         let mut body = String::from_utf8(case.body.clone()).unwrap();
         body = body.replace(&hex("/wp-admin/admin-ajax.php"), &hex(AJAX));
-        if case.who == "author" {
-            // Their own language, whose names of days HyScribe does not have.
-            for date in ["Thursday 1 January 1970", "Thu, 01 Jan 1970"] {
-                body = body.replace(date, "");
-            }
-        }
         case.body = body.into_bytes();
         for line in &mut case.headers {
             *line = hyscribe_testkit::hs_admin_page(line);

@@ -52,7 +52,7 @@ if ( 0 === strpos( $_COOKIE['hyscribe_variant'] ?? '', 'e0' ) ) {
 // or Twenty Twenty-Three, ip7 one whose active theme is Ipsum, and kid5 one
 // whose active theme is the fixture
 // child of Twenty Twenty-Five (reference/themes/fixtures), and pkplain,
-// pkjson, pkchild, pktt1 and pkwidgets one whose active theme is a classic one
+// pkjson, pkchild, pkparts, pkpkid, pktt1 and pkwidgets one whose active theme is a classic one
 // (reference/package-themes and the pinned Twenty Twenty-One), as an option
 // filter has it (nothing is written): the stylesheet, then the template.
 $hyscribe_themes = array(
@@ -63,6 +63,8 @@ $hyscribe_themes = array(
 	'pkplain' => array( 'hs-plain', 'hs-plain' ),
 	'pkjson'  => array( 'hs-json', 'hs-json' ),
 	'pkchild' => array( 'hs-json-child', 'hs-json' ),
+	'pkparts' => array( 'hs-parts', 'hs-parts' ),
+	'pkpkid'  => array( 'hs-parts-child', 'hs-parts' ),
 	'pktt1'   => array( 'twentytwentyone', 'twentytwentyone' ),
 	'pkwidgets' => array( 'hs-widgets', 'hs-widgets' ),
 );

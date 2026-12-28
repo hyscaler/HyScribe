@@ -122,6 +122,12 @@ async fn in_uploads(
                 .await
                 .unwrap();
         }
+        if golden.ends_with("-german") {
+            let german = Value::String(b"de_DE".to_vec());
+            update_option(&mut write, "WPLANG", &german, None)
+                .await
+                .unwrap();
+        }
         write.commit().await.unwrap();
         Ok::<(), String>(())
     };
@@ -334,7 +340,8 @@ async fn an_activation_writes_users_as_php() {
     .await;
 }
 
-/// The date functions answer as PHP's in UTC and in a zone with summer time.
+/// The date functions answer as PHP's in UTC, in a zone with summer time and
+/// in a language whose files are not installed.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_activation_formats_dates_as_php() {
     let _turn = turn().await;
@@ -342,7 +349,11 @@ async fn an_activation_formats_dates_as_php() {
     let (dir, _folder) = plugins();
     let dates: (&[&str], Option<Value>, Option<&str>) = (&[], None, Some("dates"));
     let activate = (b"activate".as_slice(), "activate");
-    for golden in ["activate-dates", "activate-dates-zoned"] {
+    for golden in [
+        "activate-dates",
+        "activate-dates-zoned",
+        "activate-dates-german",
+    ] {
         case(&writer, golden, dates.clone(), activate, Some(dir.path())).await;
     }
 }
@@ -1035,6 +1046,26 @@ async fn served_full(
         .with_writer(writer)
         .with_uploads(crate::Uploads::new(dir.join("uploads"), 2 << 20, limits));
     (std::sync::Arc::new(site), cookies, plugins)
+}
+
+/// `uri` asked as served with extensions, `form` posted when given.
+async fn asked_live(
+    site: &std::sync::Arc<crate::Site>,
+    uri: &str,
+    cookies: &str,
+    form: Option<String>,
+) -> axum::response::Response {
+    let kind = "application/x-www-form-urlencoded";
+    let request = axum::http::Request::builder()
+        .method(if form.is_some() { "POST" } else { "GET" })
+        .uri(uri)
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .header(axum::http::header::COOKIE, cookies)
+        .header(axum::http::header::CONTENT_TYPE, kind)
+        .body(axum::body::Body::from(form.unwrap_or_default()))
+        .unwrap();
+    let served = tower::ServiceExt::oneshot(crate::live(site.clone()), request);
+    served.await.unwrap()
 }
 
 /// The screen lists the installed extension as PHP lists the plugin it
@@ -4398,7 +4429,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
     // which a request with its extensions makes after those, fails the call
     // and the list.
     let now = site.reloaded().await.unwrap();
-    let running = crate::extensions::request(&now, false);
+    let running = crate::extensions::request(&now, "/");
     let per_request = crate::Site { running, ..now };
     raw_sql(&config, "RENAME TABLE wp_terms TO wp_terms_gone").await;
     assert_eq!(live(&site, "/", "").await.status(), 500);
@@ -4582,7 +4613,7 @@ async fn a_post_that_cannot_be_read_fails_the_request_that_reaches_it() {
         // A view of the site lets its extension register for the state.
         assert_eq!(live(&site, "/", "").await.status(), 200);
         let now = site.reloaded().await.unwrap();
-        let running = crate::extensions::request(&now, false);
+        let running = crate::extensions::request(&now, "/");
         let mut per_request = crate::Site { running, ..now };
         per_request.build_rewriter();
         let per_request = Arc::new(per_request);
@@ -5830,7 +5861,7 @@ async fn the_extension_s_statements_run_end_to_end() {
     );
     let filter = async |hook: &'static str, query: &str, args: Vec<Value>| {
         let now = site.reloaded().await.unwrap();
-        let running = crate::extensions::request(&now, false).unwrap();
+        let running = crate::extensions::request(&now, "/").unwrap();
         let query = Value::String(query.as_bytes().to_vec());
         let answered =
             tokio::task::spawn_blocking(move || running.request.filter(hook, query, &args));
@@ -6083,7 +6114,7 @@ async fn the_extension_s_account_holds_its_grants() {
         |action| format!("{SITE}/hs-admin/plugins?{action}=true&plugin_status=all&paged=1&s=");
     let sql = async |site: &std::sync::Arc<crate::Site>, query: &str| {
         let now = site.reloaded().await.unwrap();
-        let running = crate::extensions::request(&now, false).unwrap();
+        let running = crate::extensions::request(&now, "/").unwrap();
         let query = Value::String(query.as_bytes().to_vec());
         let answered =
             tokio::task::spawn_blocking(move || running.request.filter("ext_sql", query, &[]));
@@ -6171,7 +6202,7 @@ async fn the_extension_s_account_holds_its_grants() {
     // timeout and a return that leaves one open.
     for how in ["keep", "error", "trap", "loop", "left"] {
         let now = site.reloaded().await.unwrap();
-        let running = crate::extensions::request(&now, false).unwrap();
+        let running = crate::extensions::request(&now, "/").unwrap();
         let ended = tokio::task::spawn_blocking(move || {
             let how = [Value::String(how.into())];
             let query = Value::String("transaction".into());
@@ -6316,6 +6347,8 @@ mod form_checks;
 mod headers;
 mod lists;
 mod own_caps;
+mod row_actions;
+mod save_reads;
 mod staff;
 mod switched;
 mod terms;

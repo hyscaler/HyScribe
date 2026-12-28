@@ -272,12 +272,11 @@ async fn replay(
             } else {
                 served.body
             };
-            let (ours, php) = (
-                String::from_utf8_lossy(&body),
-                String::from_utf8_lossy(&case.body),
-            );
+            let ours = String::from_utf8_lossy(&body);
+            let [credit, own] = super::CREDIT;
+            let php = String::from_utf8_lossy(&case.body).replace(credit, own);
             let listed = case.flag("listed") && super::listed_like(&php, &ours);
-            assert!(ours == php || listed, "{what}");
+            assert!(ours == php || listed, "{what}\nours {ours}\nPHP {php}");
         }
     })
     .await
@@ -366,5 +365,5 @@ async fn theme_test_data_posts_match_php() {
 #[tokio::test]
 async fn block_renderer_matches_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/renderer.tsv");
-    replay("wordpress", golden, false, 6 * 43, &[]).await;
+    replay("wordpress", golden, false, 6 * 47, &[]).await;
 }

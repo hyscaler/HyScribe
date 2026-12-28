@@ -216,7 +216,7 @@ async fn core_stands_among_the_filters_at_priority_ten() {
     let db = content_db(active).await;
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
-    let running = crate::extensions::request(&site, true);
+    let running = crate::extensions::request(&site, "/hs-admin/");
     let reads = Stub(true);
     let chain = Site {
         reads: &reads,
@@ -251,7 +251,7 @@ async fn a_value_that_was_not_checked_is_not_applied() {
     let db = content_db(active).await;
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
-    let running = crate::extensions::request(&site, true).unwrap();
+    let running = crate::extensions::request(&site, "/hs-admin/").unwrap();
     let calls = crate::extensions::dispatch(&running);
     hooks::within(Some(calls), async {
         crate::extensions::customize_register();
@@ -290,7 +290,7 @@ async fn a_theme_setting_that_sanitizes_to_nothing_is_null() {
     let db = content_db(active).await;
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
-    let running = crate::extensions::request(&site, true).unwrap();
+    let running = crate::extensions::request(&site, "/hs-admin/").unwrap();
     let calls = crate::extensions::dispatch(&running);
     hooks::within(Some(calls), async {
         crate::extensions::customize_register()
@@ -377,7 +377,7 @@ async fn a_final_answer_skips_the_filters() {
     let db = content_db(active).await;
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
-    let running = crate::extensions::request(&site, true);
+    let running = crate::extensions::request(&site, "/hs-admin/");
     let reads = Stub(true);
     let chain = Site {
         reads: &reads,
@@ -421,7 +421,7 @@ async fn a_setting_s_callbacks_are_told_its_id() {
     let db = content_db(active).await;
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
-    let running = crate::extensions::request(&site, true).unwrap();
+    let running = crate::extensions::request(&site, "/hs-admin/").unwrap();
     let calls = crate::extensions::dispatch(&running);
     hooks::within(Some(calls), async {
         crate::extensions::customize_register();
@@ -445,7 +445,7 @@ async fn a_setting_s_own_callback_follows_the_filters_of_its_priority() {
     let db = content_db(active).await;
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
-    let running = crate::extensions::request(&site, true).unwrap();
+    let running = crate::extensions::request(&site, "/hs-admin/").unwrap();
     let calls = crate::extensions::dispatch(&running);
     hooks::within(Some(calls), async {
         crate::extensions::customize_register();

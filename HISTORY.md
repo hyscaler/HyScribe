@@ -5,6 +5,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-28: What a shop's owner does in hs-admin
 
 - Fixed: an upload from the form of an extension's own post type answered 501 after the file and its attachment were written. The answer names where the post is edited, as `get_edit_post_link()` does for every type, and no refusal follows a write
+- Fixed: `wp/v2/media` answered 501 for an attachment whose metadata lacks its size, one just uploaded included: the size is read from its file, null where that is gone
 - Fixed: the bulk actions of a page an extension adds under a post type's menu (a shop's product reviews under `edit?post_type=...&page=...`) answered 403, as they were taken for the list's own. They reach the page's `load-{$page_hook}` action
 - Fixed: `get_the_ID()` answers on the editing screens from `admin_enqueue_scripts` on, a new post's draft included
 - Fixed: an extension's stylesheet on hs-admin prints the media it was registered for, and may need another

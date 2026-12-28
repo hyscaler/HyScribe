@@ -372,13 +372,9 @@ pub(crate) fn change_listed(
             }
             "date_query" => query.dates = dates::date_query(value, listed.start_of_week)?,
             "tax_query" => {
-                let asked = terms::tax_query(value, registered)?;
-                if asked.as_ref().map_or(0, terms::count) > MAX_TERM_CLAUSES {
-                    return None;
-                }
+                tax = terms::tax_query(value, registered)?;
                 query.terms.clear();
                 query.formats = None;
-                tax = asked;
             }
             "posts_per_page" => {
                 let asked = value.filter(|n| n.is_numeric())?.to_int();

@@ -347,6 +347,9 @@ impl Site for Oracle {
     fn comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
         self.content.comment_query(query)
     }
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
+        self.comments(query)
+    }
     fn count_comments(&self, query: &CommentQuery) -> u64 {
         self.content.count_comment_query(query)
     }

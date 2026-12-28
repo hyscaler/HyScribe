@@ -2252,7 +2252,7 @@ async fn outcome(
     Ok((outcome, if sent { links } else { Vec::new() }, closed))
 }
 
-/// What [`route`] finds and, where it is a redirect an extension's `wp` or
+/// What [`found`] answers and, where it is a redirect an extension's `wp` or
 /// `template_redirect` runs before, what the main query found: a 404, but
 /// under an address that is only written another way.
 async fn redirect_seen(

@@ -147,9 +147,7 @@ pub trait Site {
     fn comments(&self, query: &CommentQuery) -> Vec<CommentRow>;
     /// The comments of a collection: those of [`Site::comments`] the
     /// extensions' `comments_clauses` leaves in.
-    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
-        self.comments(query)
-    }
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow>;
     /// Puts the arguments `args` of a `WP_Query` that `changed` names on
     /// `query`, the order again from them; false for one that is not served.
     fn change_posts(

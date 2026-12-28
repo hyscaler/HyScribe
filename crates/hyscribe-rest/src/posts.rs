@@ -1000,9 +1000,9 @@ fn query_args(context: &Context, params: &Params, kind: Kind) -> Vec<(Key, Value
         };
         let listed = crate::response::list(listed.into_iter().map(int).collect());
         let known = Key::String(name.into());
-        match args.iter_mut().find(|(key, _)| *key == known) {
-            Some((_, held)) => *held = listed,
-            None => args.push((known, listed)),
+        // Both are among the arguments always.
+        for (_, held) in args.iter_mut().filter(|(key, _)| *key == known) {
+            held.clone_from(&listed);
         }
     }
     let included =

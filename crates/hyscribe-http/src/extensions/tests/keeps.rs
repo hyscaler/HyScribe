@@ -3,11 +3,13 @@
 //! What an extension keeps from visitors, reads early and prints for
 //! another, against `reference/keeps/golden.sh`.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{Request, header};
+use axum::extract::Query;
+use axum::http::{Request, Uri, header};
 use axum::response::Response;
 use hyscribe_config::Database;
 use hyscribe_phpser::{Value, json_decode};
@@ -400,6 +402,37 @@ async fn an_argument_of_another_type_refuses_the_collection() {
         }
     }
     assert!(served.is_empty(), "{served:?}");
+}
+
+/// What the query found beneath a redirect is asked for only where one is
+/// sent and an extension hears it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirect_s_page_is_found_for_who_hears_it() {
+    let _saves = SAVES.lock().await;
+    let kept = Kept::new().await;
+    let seen = async |uri: &str| {
+        let now = kept.site.reloaded().await.unwrap();
+        let running = crate::extensions::request(&now, "/");
+        let site = Arc::new(crate::Site { running, ..now });
+        let uri: Uri = uri.parse().unwrap();
+        let query = Query::<HashMap<String, String>>::try_from_uri(&uri);
+        let query = query.unwrap().0;
+        let found = crate::redirect_seen(&site, (&uri, &uri), &query, None).await;
+        let (outcome, seen) = found.unwrap();
+        let moved = matches!(outcome, crate::Outcome::Redirect(_));
+        (moved, seen.map(|(feed, request)| (feed, request.not_found)))
+    };
+    kept.state("keep-redirect").await;
+    for (uri, expected) in [
+        ("/?p=871", (false, None)),
+        ("/index.php?p=871", (true, Some((false, false)))),
+        ("/?page_id=871", (true, Some((false, true)))),
+        ("/?page_id=871&feed=", (true, Some((false, true)))),
+    ] {
+        assert_eq!(seen(uri).await, expected, "{uri}");
+    }
+    kept.state("").await;
+    assert_eq!(seen("/?page_id=871").await, (true, None));
 }
 
 /// An item's class on the toolbar of the site and of hs-admin.

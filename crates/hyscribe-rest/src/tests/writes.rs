@@ -139,6 +139,9 @@ impl Site for Changed {
         rows.extend(added.cloned());
         rows
     }
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
+        self.comments(query)
+    }
     fn count_comments(&self, query: &CommentQuery) -> u64 {
         self.comments(query).len() as u64
     }

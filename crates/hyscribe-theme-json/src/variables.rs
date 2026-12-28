@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use hyscribe_phpser::{Key, Value, is_empty_string};
+use hyscribe_phpser::{Key, Value};
 
 /// The values by `var(--name)`.
 pub(crate) type Values = HashMap<String, String>;
@@ -19,7 +19,7 @@ pub(crate) fn convert(styles: &mut Value, values: &Values) {
                 convert(style, values);
             }
         }
-        Value::String(text) if !is_empty_string(text) => {
+        Value::String(text) => {
             *text = resolved(&String::from_utf8_lossy(text), values).into_bytes();
         }
         _ => {}
@@ -101,10 +101,9 @@ pub(crate) fn at(styles: Value, path: &[String]) -> Value {
         }
         _ => None,
     };
-    match path.iter().fold(Some(styles.clone()), step) {
-        Some(found) if !path.is_empty() => found,
-        _ => styles,
-    }
+    path.iter()
+        .fold(Some(styles.clone()), step)
+        .unwrap_or(styles)
 }
 
 #[cfg(test)]

@@ -123,10 +123,9 @@ impl Args {
 
     /// Whether `order` is descending, none where it is no order.
     pub(crate) fn descending(&self) -> Option<bool> {
-        let order = self.get("order")?.as_bytes()?.to_ascii_lowercase();
-        match order.as_slice() {
-            b"desc" => Some(true),
-            b"asc" => Some(false),
+        match self.get("order").and_then(Value::as_bytes) {
+            Some(order) if order.eq_ignore_ascii_case(b"desc") => Some(true),
+            Some(order) if order.eq_ignore_ascii_case(b"asc") => Some(false),
             _ => None,
         }
     }
@@ -288,7 +287,7 @@ fn restored(data: Value, held: &[Held], own: &Value) -> Value {
 /// what a list shows for it: the object's own properties, as PHP encodes it.
 pub(crate) fn error_of(properties: &[(Key, Value)]) -> (Response, Value) {
     let first = |name: &str, code: Option<&Key>| {
-        let entries = hyscribe_phpser::lookup(properties, name)?.as_array()?;
+        let entries = hyscribe_phpser::lookup(properties, name).and_then(Value::as_array)?;
         let known = |(key, _): &&(Key, Value)| code.is_none_or(|code| code == key);
         entries.iter().find(known).cloned()
     };

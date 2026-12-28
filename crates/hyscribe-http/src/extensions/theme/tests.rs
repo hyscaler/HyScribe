@@ -8900,7 +8900,7 @@ async fn context_helpers_need_a_site() {
         // On a classic page the page's own global settings.
         for fluid in [false, true] {
             let json =
-                format!(r##"{{"version":3,"settings":{{"typography":{{"fluid":{fluid}}}}},"styles":{{"color":{{"text":"#0{}0"}}}}}}"##, u8::from(fluid));
+                format!(r##"{{"version":3,"settings":{{"typography":{{"fluid":{fluid},"fontFamilies":[{{"name":"K","slug":"k","fontFamily":"K, serif","fontFace":[{{"fontFamily":"K","src":["file:./fonts/k.woff2"]}}]}}]}}}},"styles":{{"color":{{"text":"#0{}0"}}}}}}"##, u8::from(fluid));
             let global = hyscribe_render::theme::classic_global_styles(
                 (Some(json.as_bytes()), None),
                 None,
@@ -8911,6 +8911,9 @@ async fn context_helpers_need_a_site() {
             assert_eq!(size(&[preset]) == Ok(text("20px")), !fluid);
             let own = format!("#0{}0", u8::from(fluid));
             assert_eq!(styles(&colour), Ok(text(&own)));
+            let head = told(&theme, ThemeCall::Print("wp_head".into(), Vec::new()));
+            let head = String::from_utf8(head).unwrap();
+            assert!(head.contains("/fonts/k.woff2"), "{head}");
         }
     })
     .await

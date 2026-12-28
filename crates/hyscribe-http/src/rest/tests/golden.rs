@@ -76,6 +76,9 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
         hyscribe_rest::Site::comments(&self.rest, query)
     }
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
+        self.rest.listed_comments(query)
+    }
     fn count_comments(&self, query: &CommentQuery) -> u64 {
         self.rest.count_comments(query)
     }

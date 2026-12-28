@@ -130,6 +130,12 @@ impl Site for Oracle {
     fn comments(&self, _: &hyscribe_model::CommentQuery) -> Vec<hyscribe_model::CommentRow> {
         Vec::new()
     }
+    fn listed_comments(
+        &self,
+        query: &hyscribe_model::CommentQuery,
+    ) -> Vec<hyscribe_model::CommentRow> {
+        self.comments(query)
+    }
     fn count_comments(&self, _: &hyscribe_model::CommentQuery) -> u64 {
         0
     }

@@ -5863,8 +5863,11 @@ fn chains_are_kept_once() {
     assert_eq!(chain(state, "ext_chain".into()), Ok((merged, links)));
     assert_eq!(state.chains.len(), 3);
     let arg = (crate::value::Kind::Text, 0, 0.0, "x".to_string());
-    let ran = run_step(state, (merged, 0, vec![arg]), Fired::Step).unwrap();
+    let ran = run_step(state, (merged, 0, vec![arg.clone()]), Fired::Step).unwrap();
     assert_eq!(ran.3, "x1@ext-b2@ext-b");
+    // What a filter answers is not printed.
+    let printed = run_step(state, (merged, 0, vec![arg]), Fired::PrintStep).unwrap();
+    assert_eq!(printed.3, "");
 }
 
 #[test]
@@ -6006,6 +6009,10 @@ fn init_asks_for_addresses() {
     assert_eq!(home, text("home_url(/a)"));
     let call = ContextCall::Get("home_url".into(), vec![text("/a")]);
     assert_eq!(state.init_reads, [InitRead::Address(call, home)]);
+    let read = |n: usize| InitRead::Option(format!("o{n}"), None);
+    state.init_reads = (0..MAX_INIT_READS).map(read).collect();
+    let full = ask(state, "home_url", &[]);
+    assert!(matches!(full, Err(SdkError::Invalid(_))), "{full:?}");
 }
 
 /// Comments are limited in the filter of their query alone.

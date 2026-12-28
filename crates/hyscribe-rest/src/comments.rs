@@ -786,7 +786,10 @@ fn changed(
             "parent__in" => query.parents = args.ids(name)?,
             "parent__not_in" => query.excluded_parents = args.ids(name)?,
             "parent" if query.parents.is_empty() => query.parents = vec![args.number(name)?],
-            "order" => query.order = ordered(query.order.first()?.0, args.descending()?),
+            "order" => {
+                let by = query.order.first().map_or(CommentOrder::DateGmt, |by| by.0);
+                query.order = ordered(by, args.descending()?);
+            }
             "type__not_in" => query.excluded_types.extend(args.texts(name)?),
             "number" => per_page = args.per_page(name)?,
             "offset" => offset = args.number(name)?,

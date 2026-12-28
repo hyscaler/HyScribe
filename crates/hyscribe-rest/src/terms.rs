@@ -542,10 +542,14 @@ fn changed(
             "include" => query.include = args.ids(name)?,
             "exclude" => query.exclude = args.ids(name)?,
             "hide_empty" => {
-                query.nonempty = query.objects.is_empty() && !args.get(name)?.is_empty();
+                let hides = args.get(name).is_none_or(|hides| !hides.is_empty());
+                query.nonempty = query.objects.is_empty() && hides;
             }
             "parent" => query.parent = Some(args.number(name)?),
-            "order" => query.order = Some((query.order?.0, args.descending()?)),
+            "order" => {
+                let descending = args.descending()?;
+                query.order = query.order.map(|(by, _)| (by, descending));
+            }
             "number" => per_page = args.per_page(name)?,
             "offset" => offset = args.number(name)?,
             _ => return None,

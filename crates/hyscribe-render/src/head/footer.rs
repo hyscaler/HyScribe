@@ -103,7 +103,7 @@ fn block_markup(site: &dyn Site, siteurl: &str, assets: &Assets, classic: bool) 
     let seeded = site.extension_interactivity();
     let config = array_replace_recursive(assets.config.clone(), seeded.config);
     let state = array_replace_recursive(assets.state.clone(), seeded.state);
-    out.extend(modules.data(&config, &state));
+    out.extend(modules.data(&config, &state, &assets.derived));
     let overlay = assets.overlay.as_deref().unwrap_or_default();
     if assets.overlay_first {
         out.extend_from_slice(overlay);

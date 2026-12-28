@@ -17,7 +17,8 @@ use hyscribe_model::block_templates::{self, RegisteredPart, RegisteredTemplate};
 use hyscribe_model::hooks::BlockPiece;
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
-    Key, Value, add_query_arg, json_decode, json_encode, lookup, php_trim, remove_query_arg,
+    Key, Value, add_query_arg, json_decode, json_decode_objects, json_encode, lookup, php_trim,
+    remove_query_arg,
 };
 use hyscribe_sqlcheck::{
     Bounds, CheckedStatement, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
@@ -1496,27 +1497,27 @@ fn post_types(args: &Value) -> Result<Vec<String>, SdkError> {
 
 /// The meta keys a query names, `meta_key` and each `key` at any depth of
 /// `meta_query`, granted: a meta query reads values as `get_metadata()` does.
-fn meta_keys(state: &State, args: &[(Key, Value)]) -> Result<(), SdkError> {
+fn meta_keys(grants: &Grants, args: &[(Key, Value)]) -> Result<(), SdkError> {
     // An empty one names no key.
     if let Some(key) = lookup(args, "meta_key").filter(|key| !key.is_empty()) {
-        meta_key(state, key)?;
+        meta_key(grants, key)?;
     }
-    lookup(args, "meta_query").map_or(Ok(()), |clauses| meta_clauses(state, clauses))
+    lookup(args, "meta_query").map_or(Ok(()), |clauses| meta_clauses(grants, clauses))
 }
 
-fn meta_clauses(state: &State, clauses: &Value) -> Result<(), SdkError> {
+fn meta_clauses(grants: &Grants, clauses: &Value) -> Result<(), SdkError> {
     for (name, entry) in clauses.as_array().unwrap_or_default() {
         if *name == Key::String(b"key".to_vec()) {
-            meta_key(state, entry)?;
+            meta_key(grants, entry)?;
         } else {
-            meta_clauses(state, entry)?;
+            meta_clauses(grants, entry)?;
         }
     }
     Ok(())
 }
 
 /// A clause's `key`: a name, read as the query trims it, or a list of them.
-fn meta_key(state: &State, key: &Value) -> Result<(), SdkError> {
+fn meta_key(grants: &Grants, key: &Value) -> Result<(), SdkError> {
     let keys = match key {
         Value::Array(keys) => keys.iter().map(|(_, key)| key).collect(),
         key => vec![key],
@@ -1525,8 +1526,7 @@ fn meta_key(state: &State, key: &Value) -> Result<(), SdkError> {
         let Value::String(key) = key else {
             return Err(SdkError::Invalid("a meta key is a string".into()));
         };
-        state
-            .grants
+        grants
             .meta_read(&String::from_utf8_lossy(php_trim(key)))
             .map_err(denied)?;
     }
@@ -1542,10 +1542,11 @@ fn query(state: &State, args: &str) -> Result<Found, SdkError> {
     for post_type in post_types(&args)? {
         state.readable(site, &post_type)?;
     }
-    meta_keys(state, args.as_array().unwrap_or_default())?;
+    meta_keys(&state.grants, args.as_array().unwrap_or_default())?;
     let entries = args.as_array().unwrap_or_default();
     query_lists(entries)?;
-    query_taxonomies(state, entries)?;
+    let read = |taxonomy: &str| state.grants.read_taxonomy(taxonomy).map_err(denied);
+    query_taxonomies(entries, &read)?;
     let (least, most) = STATEMENT_TIME;
     let time = state.time_left().clamp(least, most);
     let found = site.query(&args, &shared.statuses(), time);
@@ -1640,19 +1641,51 @@ fn each_clause(clauses: &Value, check: ClauseCheck<'_>) -> Result<(), SdkError> 
 
 /// The taxonomies a `tax_query` names at any depth, which the manifest lets
 /// the extension read; a clause of terms names its own.
-fn query_taxonomies(state: &State, args: &[(Key, Value)]) -> Result<(), SdkError> {
+fn query_taxonomies(
+    args: &[(Key, Value)],
+    read: &dyn Fn(&str) -> Result<(), SdkError>,
+) -> Result<(), SdkError> {
     let Some(clauses) = lookup(args, "tax_query") else {
         return Ok(());
     };
     each_clause(clauses, &mut |clause| match lookup(clause, "taxonomy") {
-        Some(Value::String(taxonomy)) => {
-            let taxonomy = String::from_utf8_lossy(taxonomy);
-            state.grants.read_taxonomy(&taxonomy).map_err(denied)
-        }
+        Some(Value::String(taxonomy)) => read(&String::from_utf8_lossy(taxonomy)),
         None if lookup(clause, "terms").is_none() => Ok(()),
         _ => Err(SdkError::Invalid(
             "a tax_query clause names its taxonomy".into(),
         )),
+    })
+}
+
+/// Whether an extension may answer the filter of a query loop's arguments,
+/// handed `given`, with `answer`: the meta keys and taxonomies it adds are
+/// ones it may read, as what a query finds tells what they hold, and its
+/// lists are bounded as those of `query` are.
+pub(crate) fn loop_vars(grants: &Grants, given: &Value, answer: &Value) -> Result<(), SdkError> {
+    let Some(args) = answer.as_array() else {
+        return Ok(());
+    };
+    meta_keys(grants, args)?;
+    query_lists(args)?;
+    let mut named = Vec::new();
+    each_clause(
+        given.get_str("tax_query").unwrap_or(&Value::Null),
+        &mut |clause| {
+            named.extend(
+                lookup(clause, "taxonomy")
+                    .and_then(Value::as_bytes)
+                    .map(<[u8]>::to_vec),
+            );
+            Ok(())
+        },
+    )
+    .and_then(|()| {
+        query_taxonomies(args, &|taxonomy| {
+            if named.iter().any(|given| given == taxonomy.as_bytes()) {
+                return Ok(());
+            }
+            grants.read_taxonomy(taxonomy).map_err(denied)
+        })
     })
 }
 
@@ -4710,6 +4743,63 @@ fn own_store(state: &State, namespace: &str) -> bool {
         })
 }
 
+/// Refuses a namespace that is not one of the extension's own stores.
+fn checked_store(state: &State, namespace: &str) -> Result<(), SdkError> {
+    if namespace.is_empty() {
+        return Err(SdkError::Invalid("a store has a namespace".into()));
+    }
+    if !own_store(state, namespace) {
+        return Err(denied(format!(
+            "{namespace} is not a store of this extension"
+        )));
+    }
+    Ok(())
+}
+
+/// The array a store merges: objects as arrays, but an empty one, which
+/// stays an object as a PHP plugin's `new stdClass` does.
+fn store_data(data: Value) -> Option<Value> {
+    fn kept(value: Value) -> Value {
+        match value {
+            Value::Object { properties, .. } if !properties.is_empty() => array(properties),
+            Value::Array(entries) => {
+                let entries = entries.into_iter();
+                Value::Array(entries.map(|(key, value)| (key, kept(value))).collect())
+            }
+            other => other,
+        }
+    }
+    fn array(properties: Vec<(Key, Value)>) -> Value {
+        let properties = properties.into_iter();
+        let entries =
+            properties.map(|(key, value)| (Key::from_php_string(key.to_php_string()), kept(value)));
+        Value::Array(entries.collect())
+    }
+    match data {
+        Value::Object { properties, .. } => Some(array(properties)),
+        Value::Array(_) => Some(kept(data)),
+        _ => None,
+    }
+}
+
+/// `interactivity.derive`: the path's keys nest no deeper than a store does.
+fn derive(
+    state: &State,
+    (namespace, path, callback): (String, String, u32),
+) -> Result<(), SdkError> {
+    checked_store(state, &namespace)?;
+    let keys: Vec<&str> = path.split('.').collect();
+    if path.len() > MAX_NAME || keys.len() > STORE_DEPTH || keys.contains(&"") {
+        return Err(SdkError::Invalid(format!(
+            "a path is at most {STORE_DEPTH} keys joined by dots, {MAX_NAME} bytes in all"
+        )));
+    }
+    state
+        .site()?
+        .derive(&state.slug, &namespace, &path, callback)
+        .map_err(failed)
+}
+
 /// `wp_interactivity_state()` or `wp_interactivity_config()` (SDK 0.9): a
 /// store of the extension's own, never core's, merged with data of bounded
 /// size and depth, and answered as JSON.
@@ -4718,18 +4808,11 @@ fn interactivity(
     store: Store,
     (namespace, data): (String, Option<String>),
 ) -> Result<String, SdkError> {
-    if namespace.is_empty() {
-        return Err(SdkError::Invalid("a store has a namespace".into()));
-    }
-    if !own_store(state, &namespace) {
-        return Err(denied(format!(
-            "{namespace} is not a store of this extension"
-        )));
-    }
+    checked_store(state, &namespace)?;
     let data = data
         .map(|json| {
             let fits = json.len() <= STORE_BYTES;
-            let array = json_decode(json.as_bytes()).filter(|v| matches!(v, Value::Array(_)));
+            let array = json_decode_objects(json.as_bytes()).and_then(store_data);
             match array {
                 Some(array) if fits && nesting(&array) <= STORE_DEPTH => Ok(array),
                 _ => Err(SdkError::Invalid(format!(
@@ -5030,6 +5113,11 @@ fn pattern(
     args: &str,
     call: fn(String, Value) -> ThemeCall,
 ) -> Result<(), SdkError> {
+    on_init(state)?;
+    sited_args(state, name, args, call)
+}
+
+fn on_init(state: &State) -> Result<(), SdkError> {
     let current = state
         .live()
         .ok()
@@ -5038,7 +5126,15 @@ fn pattern(
         let why = "block patterns and their categories are registered on init";
         return Err(SdkError::Invalid(why.into()));
     }
-    sited_args(state, name, args, call)
+    Ok(())
+}
+
+/// A pattern or a category taken out: whether one was registered.
+fn unregister_pattern(state: &State, name: String, category: bool) -> Result<bool, SdkError> {
+    within(MAX_NAME, "a name", &[&name])?;
+    on_init(state)?;
+    let gone = theme_call(state, ThemeCall::UnregisterPattern(name, category))?;
+    Ok(gone == Value::Bool(true))
 }
 
 fn supported(state: &State, feature: String, args: Vec<Lifted>) -> Result<(), SdkError> {
@@ -6688,6 +6784,21 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "interactivity", 8, {
             func_wrap "state" => |cx: Cx<'_>, args| answer(interactivity(cx.data(), Store::State, args)),
             func_wrap "config" => |cx: Cx<'_>, args| answer(interactivity(cx.data(), Store::Config, args)),
+            func_wrap "derive" => |cx: Cx<'_>, args| answer(derive(cx.data(), args)),
+        }),
+        interface!(linker, "block-patterns", 9, {
+            func_wrap "register" => |cx: Cx<'_>, (name, args): (String, String)| {
+                answer(pattern(cx.data(), name, &args, ThemeCall::BlockPattern))
+            },
+            func_wrap "unregister" => |cx: Cx<'_>, (name,): (String,)| {
+                answer(unregister_pattern(cx.data(), name, false))
+            },
+            func_wrap "register-category" => |cx: Cx<'_>, (name, args): (String, String)| {
+                answer(pattern(cx.data(), name, &args, ThemeCall::PatternCategory))
+            },
+            func_wrap "unregister-category" => |cx: Cx<'_>, (name,): (String,)| {
+                answer(unregister_pattern(cx.data(), name, true))
+            },
         }),
         interface!(linker, "cron", 0, {
             func_wrap "schedule" => |cx: Cx<'_>, args| answer(schedule(cx.data(), args)),

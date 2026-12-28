@@ -126,6 +126,8 @@ pub struct Taxonomy {
     pub name: String,
     /// `$object_type`.
     pub object_types: Vec<String>,
+    /// `public`.
+    pub public: bool,
     /// `publicly_queryable`.
     pub queryable: bool,
     /// `hierarchical`: its terms have parents.
@@ -382,6 +384,7 @@ impl Taxonomy {
         Taxonomy {
             name: name.to_string(),
             object_types: object_types.to_vec(),
+            public,
             queryable,
             hierarchical,
             // The default is the name, sanitized as any text is.

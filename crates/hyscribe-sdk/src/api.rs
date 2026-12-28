@@ -702,6 +702,39 @@ pub mod assets {
     }
 }
 
+/// The block patterns a plugin registers and takes out in a callback of
+/// `init` (SDK 0.10), shown in the editors' inserter and where a template or
+/// a text names one.
+pub mod block_patterns {
+    use super::SdkError;
+    use crate::sys::block_patterns as wit;
+
+    /// `register_block_pattern( $pattern_name, $pattern_properties )`, as
+    /// JSON, its markup in `content`. A name of the theme's or of another
+    /// extension's is refused; core's is replaced.
+    pub fn register(name: &str, args: &str) -> Result<(), SdkError> {
+        wit::register(name, args)
+    }
+
+    /// `unregister_block_pattern( $pattern_name )` of its own or core's:
+    /// false for none of the name.
+    pub fn unregister(name: &str) -> Result<bool, SdkError> {
+        wit::unregister(name)
+    }
+
+    /// `register_block_pattern_category( $category_name, $category_properties )`,
+    /// as JSON.
+    pub fn register_category(name: &str, args: &str) -> Result<(), SdkError> {
+        wit::register_category(name, args)
+    }
+
+    /// `unregister_block_pattern_category( $category_name )`: false for none
+    /// of the name.
+    pub fn unregister_category(name: &str) -> Result<bool, SdkError> {
+        wit::unregister_category(name)
+    }
+}
+
 /// `wp_interactivity_state()`, `wp_interactivity_config()` and
 /// `wp_interactivity_data_wp_context()` (SDK 0.9).
 pub mod interactivity {
@@ -716,8 +749,8 @@ pub mod interactivity {
     /// state as `array_replace_recursive()` merges it, and the answer is the
     /// state as JSON; without `data` it is the state as it is. The store is
     /// named for the extension or for the plugin it replaces; another, and
-    /// every `core` store, is refused. A derived state PHP gives as a closure
-    /// is sent as its value.
+    /// every `core` store, is refused. `{}` stays an object, and `[]` is a list. A
+    /// derived state PHP gives as a closure is [`derive`]'s.
     pub fn state(namespace: &str, data: Option<&str>) -> Result<String, SdkError> {
         wit::state(namespace, data)
     }
@@ -725,6 +758,16 @@ pub mod interactivity {
     /// `wp_interactivity_config( $store_namespace, $config )`, the same way.
     pub fn config(namespace: &str, data: Option<&str>) -> Result<String, SdkError> {
         wit::config(namespace, data)
+    }
+
+    /// Derived state (SDK 0.10), as a PHP plugin puts a closure at `path`
+    /// (keys joined by dots) of the store's state: `callback`, a filter, is
+    /// run at each element whose directives name the path. It is handed, as
+    /// JSON, the element's context of the store
+    /// (`wp_interactivity_get_context()`), the element with its `attributes`
+    /// (`wp_interactivity_get_element()`), and every store's context.
+    pub fn derive(namespace: &str, path: &str, callback: impl Into<u32>) -> Result<(), SdkError> {
+        wit::derive(namespace, path, callback.into())
     }
 
     /// `wp_interactivity_data_wp_context( $context, $store_namespace )`:

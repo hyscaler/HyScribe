@@ -27,7 +27,7 @@ OPTIONS=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
 "$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only wordpress wp_options > "$OPTIONS"
 cleanup() {
-  echo "DELETE FROM wp_posts WHERE ID BETWEEN 7711 AND 7712;" | sql
+  echo "DELETE FROM wp_posts WHERE ID BETWEEN 7711 AND 7714;" | sql
   sql < "$OPTIONS"
   rm -f "$TMP" "$OPTIONS"
   "$DOCKER" exec "$NAME" rm -rf "$PLUGIN"
@@ -40,7 +40,7 @@ sql < "$HERE/interactivity.sql"
 printf "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';
   INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'interactivity', 'auto');\n" | sql
 : > "$OUT"
-for path in / '/?p=7711' '/?p=7712'; do
+for path in / '/?p=7711' '/?p=7712' '/?p=7713' '/?p=7714'; do
   : > "$TMP"
   status=$(curl -s -o "$TMP" -w '%{http_code}' --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" "$BASE$path")
   [ "$status" = 200 ] || { echo "PHP answered $status for $path" >&2; exit 1; }

@@ -642,6 +642,12 @@ impl Site for TestSite {
         Ok(data.unwrap_or(Value::Array(Vec::new())))
     }
 
+    fn derive(&self, slug: &str, namespace: &str, path: &str, callback: u32) -> Result<(), String> {
+        fails(path)?;
+        self.note(format!("derive {slug} {namespace} {path} {callback}"));
+        Ok(())
+    }
+
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         fails(handle)?;
         self.note(format!("enqueue {kind:?} {handle}"));
@@ -725,6 +731,18 @@ impl Site for TestSite {
                 fails(name)?;
                 Value::Bool(name == "is_home")
             }
+            ThemeCall::BlockPattern(name, _) | ThemeCall::UnregisterPattern(name, _)
+                if name.starts_with("twentytwentyfive/") =>
+            {
+                return Err("the theme's".into());
+            }
+            ThemeCall::BlockPattern(name, pattern) => {
+                let content = pattern.get_str("content").map(Value::to_php_string);
+                let content = content.unwrap_or_default();
+                self.note(format!("{name}: {}", String::from_utf8_lossy(&content)));
+                Value::Null
+            }
+            ThemeCall::UnregisterPattern(name, _) => Value::Bool(name.ends_with("gone")),
             ThemeCall::Print(name, _) | ThemeCall::Get(name, _) if name == "bytes" => bytes,
             ThemeCall::Print(name, index) if name == "dynamic_sidebar" => {
                 match index.first().map(Value::to_php_string).as_deref() {
@@ -1813,6 +1831,18 @@ fn interactivity_stores_are_the_extension_s_own() -> Result<(), Fault> {
         "true".into(),
         "true".into(),
         r#"Err(SdkError::Failed("the database went away"))"#.into(),
+        r#"Ok("{\"a\":{},\"b\":[],\"7\":[{},{\"c\":{}}]}")"#.into(),
+        r#"Ok("[]")"#.into(),
+        "Ok(())".into(),
+        denied("other/a"),
+        "Err(SdkError::Invalid(\"a path is at most 32 keys joined by dots, 256 bytes in all\"))"
+            .into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        r#"Err(SdkError::Failed("the database went away"))"#.into(),
     ];
     assert_eq!(round(&request, "ext_interactivity"), wanted.join(" "));
     let logged = site.logged();
@@ -1822,6 +1852,8 @@ fn interactivity_stores_are_the_extension_s_own() -> Result<(), Fault> {
     ] {
         assert!(logged.contains(&line.to_string()), "{logged:?}");
     }
+    let derived = format!("derive ext ext/a b.c {}", callback("DerivedTag"));
+    assert!(logged.contains(&derived), "{logged:?}");
     Ok(())
 }
 
@@ -2204,6 +2236,11 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 path: "blocks/each".into(),
                 render: Some(callback("Each")),
                 skips_inner: true
+            },
+            Block {
+                path: "blocks/loop".into(),
+                render: Some(callback("QueryLoop")),
+                skips_inner: false
             },
             Block {
                 path: "blocks/live".into(),
@@ -2854,7 +2891,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         None
     );
     assert_eq!(
-        request.block(0, 7, [Value::Null, Value::Null, Value::Null]),
+        request.block(0, 8, [Value::Null, Value::Null, Value::Null]),
         None
     );
     assert_eq!(
@@ -3577,7 +3614,11 @@ fn the_request_lists_what_the_running_extensions_registered() -> Result<(), Faul
     assert!(!own.is_empty());
     let named: Vec<_> = own
         .iter()
-        .map(|t| (t.name.clone(), t.args.clone()))
+        .map(|t| hyscribe_model::hooks::RegisteredTaxonomy {
+            name: t.name.clone(),
+            object_types: t.object_types.clone(),
+            args: t.args.clone(),
+        })
         .collect();
     assert_eq!(Dispatch::taxonomies(&request), named);
     assert_eq!(request.post_meta_keys().len(), 1);
@@ -7070,5 +7111,62 @@ fn a_hook_that_does_not_cross_is_counted_and_told_where_it_decides() -> Result<(
         cron.filter("ext_trap", text("x"), &[]);
     }
     assert_eq!(told("ext_echo", true), (0, 0));
+    Ok(())
+}
+
+/// A pattern taken out says whether one was registered.
+#[test]
+fn patterns_are_taken_out_once() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_hooks", "patterns");
+    request.action("init", &[]);
+    let told = [
+        vec!["true"; 11],
+        vec!["false"; 3],
+        vec!["true", "false", "false"],
+    ]
+    .concat();
+    let told = format!("hyscribe-test/answers: [{}]", told.join(","));
+    let logged = site.logged();
+    assert!(logged.contains(&told), "{logged:?}");
+    Ok(())
+}
+
+/// The answer to a query loop's filter is taken where the manifest grants
+/// what it names, and only that filter's is looked at.
+#[test]
+fn a_query_loop_s_filter_reads_what_is_granted() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_hooks", "loops");
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let vars = json(r#"{"post_type":"post"}"#);
+    let filtered = |ext: &str| {
+        let block = format!(r#"{{"name":"a/b","context":{{"query":{{"ext":"{ext}"}}}}}}"#);
+        request.filter(
+            "query_loop_block_query_vars",
+            vars.clone(),
+            &[json(&block), Value::Int(1)],
+        )
+    };
+    let any = json(r#"{"post_type":"post","post_status":"any"}"#);
+    assert_eq!(filtered("any"), any);
+    assert_eq!(request.reports(), []);
+    assert_eq!(filtered("secret"), vars);
+    assert_eq!(request.reports().len(), 1);
+    let secret = json(r#"{"meta_key":"_secret"}"#);
+    assert_eq!(
+        request.filter("render_block_data", secret.clone(), &[]),
+        secret
+    );
+    assert_eq!(request.reports().len(), 1);
+    // A derived state's callback runs beside the extension's own instance.
+    let element = json(r#"{"attributes":{"id":"a"}}"#);
+    let derived = callback("DerivedTag");
+    let answer = request.callback_nested("ext", derived, "x", &[Value::Null, element]);
+    assert_eq!(answer, Some(text("a")));
     Ok(())
 }

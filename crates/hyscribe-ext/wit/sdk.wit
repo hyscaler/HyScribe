@@ -361,6 +361,37 @@ interface interactivity {
     state: func(namespace: string, data: option<string>) -> result<string, sdk-error>;
     /// The configuration of `namespace`, the same way.
     config: func(namespace: string, data: option<string>) -> result<string, sdk-error>;
+    /// Derived state (0.10), a closure in PHP's state: `callback`, one of the
+    /// extension's filters by number, answers `path` of `namespace` (its keys
+    /// joined by dots) at each element whose directives name it. It is
+    /// handed, each as JSON, the element's context of `namespace`
+    /// (`wp_interactivity_get_context()`), the element with its `attributes`
+    /// (`wp_interactivity_get_element()`) and the contexts of every
+    /// namespace. An error answers null. A page runs at most 10,000.
+    derive: func(namespace: string, path: string, callback: u32) -> result<_, sdk-error>;
+}
+
+/// `WP_Block_Patterns_Registry` and the registry of their categories for a
+/// plugin (0.10), in a callback of `init`: the patterns are in the editors'
+/// inserter, on `wp/v2/block-patterns` and where a template or a text names
+/// one. A request holds at most 256 of each and 4 MiB of them.
+interface block-patterns {
+    use types.{sdk-error};
+
+    /// `register_block_pattern( $pattern_name, $pattern_properties )`, as
+    /// JSON, its markup in `content`: one of its name, core's too, is
+    /// replaced. The theme's and another extension's names are refused, as
+    /// the site's pages show those.
+    register: func(name: string, args: string) -> result<_, sdk-error>;
+    /// `unregister_block_pattern( $pattern_name )` of its own or of core's:
+    /// false for none of the name.
+    unregister: func(name: string) -> result<bool, sdk-error>;
+    /// `register_block_pattern_category( $category_name, $category_properties )`,
+    /// as JSON.
+    register-category: func(name: string, args: string) -> result<_, sdk-error>;
+    /// `unregister_block_pattern_category( $category_name )`: false for none
+    /// of the name.
+    unregister-category: func(name: string) -> result<bool, sdk-error>;
 }
 
 /// `wp_schedule_event()` and friends, for the hooks the manifest declares.
@@ -953,6 +984,7 @@ world plugin {
     import plugin-templates;
     import block-templates;
     import main-query;
+    import block-patterns;
 
     import files;
 

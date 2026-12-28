@@ -1,0 +1,29 @@
+{
+	"apiVersion": 3,
+	"name": "hyscribe-test/loop",
+	"title": "Test block that gives a query",
+	"category": "widgets",
+	"attributes": {
+		"queryId": { "type": "number" },
+		"query": { "type": "object" },
+		"displayLayout": { "type": "object" },
+		"enhancedPagination": { "type": "boolean", "default": false }
+	},
+	"supports": {
+		"layout": { "default": { "type": "flex" } },
+		"spacing": { "blockGap": true, "padding": true },
+		"dimensions": { "aspectRatio": true, "minHeight": true },
+		"position": { "sticky": true },
+		"color": { "link": true }
+	},
+	"selectors": {
+		"root": ".wp-block-hyscribe-test-loop",
+		"spacing": ".wp-block-hyscribe-test-loop .inner"
+	},
+	"providesContext": {
+		"queryId": "queryId",
+		"query": "query",
+		"displayLayout": "displayLayout",
+		"enhancedPagination": "enhancedPagination"
+	}
+}

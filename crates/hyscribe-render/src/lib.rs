@@ -22,8 +22,8 @@ pub mod content_tags;
 mod core_blocks;
 pub use core_blocks::{
     admin_comment_text, avatar_url, comment_author_of, comment_author_url, comment_avatar,
-    comment_avatar_url, default_avatar, forced_avatar_url, front_comment_text, number_format,
-    tag_buttons, user_avatar, user_avatar_url, user_name,
+    comment_avatar_url, default_avatar, forced_avatar_url, front_comment_text, nobody_avatar_url,
+    number_format, tag_buttons, user_avatar, user_avatar_url, user_name,
 };
 pub mod date;
 mod dimensions;
@@ -34,7 +34,7 @@ mod elements;
 mod embed;
 mod ext_blocks;
 pub use embed::embeds_own_site;
-pub use interactivity::merge_store;
+pub use interactivity::{Derived, closure, merge_store};
 mod excerpt;
 pub use excerpt::{the_excerpt, wp_trim_words};
 pub use navigation::{
@@ -70,6 +70,7 @@ mod position;
 pub mod post;
 mod query_loop;
 mod query_pagination;
+mod query_vars;
 #[cfg(test)]
 #[path = "tests/recorder.rs"]
 mod recorder;

@@ -532,6 +532,11 @@ pub fn user_avatar_url(option: &dyn Fn(&str) -> Option<Vec<u8>>, user: &User, si
     url_of(option, (who_user(user.id), &user.email, &name), size, false)
 }
 
+/// [`user_avatar_url`] of an id no user has, as a visitor's: the default.
+pub fn nobody_avatar_url(option: &dyn Fn(&str) -> Option<Vec<u8>>, id: u64, size: i64) -> Value {
+    url_of(option, (who_user(id), b"", b""), size, false)
+}
+
 /// `get_avatar_url( '', array( 'size' => $size, 'force_default' => true ) )`.
 pub fn forced_avatar_url(option: &dyn Fn(&str) -> Option<Vec<u8>>, size: i64) -> Value {
     url_of(option, (who_email(b""), b"", b""), size, true)

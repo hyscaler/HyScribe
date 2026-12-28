@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The block patterns and categories a plugin registers and takes out on init
+# for reference/rest/golden.sh (method, target, flags): on
+# /wp/v2/block-patterns, and in a page and a template part of
+# own-patterns.sql that name them.
+GET	/?rest_route=/wp/v2/block-patterns/patterns&_fields=name,title,description,viewport_width,inserter,categories,keywords,block_types,post_types,template_types,source
+GET	/?rest_route=/wp/v2/block-patterns/patterns&_fields=name,content	hash
+GET	/?rest_route=/wp/v2/block-patterns/categories
+GET	/?rest_route=/wp/v2/pages/9811&_fields=content
+GET	/?rest_route=/wp/v2/template-parts/twentytwentyfive//ext-part&context=edit&_fields=content

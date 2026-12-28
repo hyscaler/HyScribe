@@ -1009,6 +1009,8 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(count_posts(state, ("t".into(), vec![1])), Err(none()));
     assert_eq!(set_count(state, ("t".into(), 1, 1)), Err(none()));
     assert_eq!(cookie(state, "k"), Err(none()));
+    let place = (String::from("ext/a"), String::from("b"), 1);
+    assert_eq!(derive(state, place), Err(none()));
     let get = |name: &str, args: Vec<Lifted>| {
         lifted_all(args).and_then(|args| context_get(state, name.into(), args))
     };
@@ -3768,6 +3770,13 @@ fn refused_setup_calls_leave_the_last_registration_free() {
         let refused = pattern(state, "x".into(), "{}", call);
         assert_eq!(refused, Err(SdkError::Invalid(elsewhere.into())));
     }
+    for category in [false, true] {
+        let refused = unregister_pattern(state, "x".into(), category);
+        assert_eq!(refused, Err(SdkError::Invalid(elsewhere.into())));
+        let long = unregister_pattern(state, "x".repeat(MAX_NAME + 1), category);
+        let why = format!("a name is at most {MAX_NAME} bytes");
+        assert_eq!(long, Err(SdkError::Invalid(why)));
+    }
     assert!(theme_image_size(state, ("x".into(), 1, 1, invalid.clone())).is_err());
     assert!(supported(state, "x".into(), vec![invalid]).is_err());
     let arg = |size| (Kind::Text, 0, 0.0, "a".repeat(size));
@@ -5922,4 +5931,44 @@ fn an_error_of_a_guest_is_cut_between_characters() {
         crate::request::cut(format!("x{}", "é".repeat(2048))).len(),
         4095
     );
+}
+
+/// An answer to a query loop's filter names the meta keys and taxonomies its
+/// manifest reads or the block's own, in lists as long as a query's.
+#[test]
+fn a_loop_s_changed_arguments_are_granted_and_bounded() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let given = json(r#"{"tax_query":{"relation":"AND","0":[{"taxonomy":"given"}]}}"#);
+    let grants = crate::Grants::default();
+    let answered = |answer: &str| loop_vars(&grants, &given, &json(answer));
+    assert_eq!(answered("5"), Ok(()));
+    assert_eq!(answered(r#"{"post_type":"post","post__in":[1]}"#), Ok(()));
+    assert_eq!(
+        answered(r#"{"tax_query":[{"taxonomy":"given","terms":[1]}]}"#),
+        Ok(())
+    );
+    let other = answered(r#"{"tax_query":[{"taxonomy":"other","terms":[1]}]}"#);
+    assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
+    let meta = answered(r#"{"meta_query":[[{"key":"k"}]]}"#);
+    assert!(matches!(meta, Err(SdkError::Denied(_))), "{meta:?}");
+    assert_eq!(answered(r#"{"meta_key":""}"#), Ok(()));
+    let named = answered(r#"{"meta_key":"k"}"#);
+    assert!(matches!(named, Err(SdkError::Denied(_))), "{named:?}");
+    let ids = vec!["1"; crate::MAX_QUERY_LIST + 1].join(",");
+    let long = answered(&format!(r#"{{"post__in":[{ids}]}}"#));
+    assert!(matches!(long, Err(SdkError::Invalid(_))), "{long:?}");
+}
+
+/// A store's objects are arrays at every depth, but for an empty one.
+#[test]
+fn a_store_s_objects_are_arrays() {
+    let data = json_decode_objects(br#"{"a":{"7":{}}}"#).unwrap();
+    let empty = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: Vec::new(),
+    };
+    let inner = Value::Array(vec![(Key::Int(7), empty)]);
+    let stored = Value::Array(vec![(Key::String(b"a".to_vec()), inner)]);
+    assert_eq!(store_data(data), Some(stored));
+    assert_eq!(store_data(Value::Int(1)), None);
 }

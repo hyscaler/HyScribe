@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The taxonomies an extension registers for core's posts and pages, for
+# reference/rest/golden.sh over core-taxes.sql: their fields, links, filters
+# and descriptions, their terms on a post, and the saves that assign them.
+GET	/?rest_route=/wp/v2/posts
+GET	/?rest_route=/wp/v2/posts/1
+GET	/?rest_route=/wp/v2/posts/1&context=edit
+GET	/?rest_route=/wp/v2/posts/1&context=embed
+GET	/?rest_route=/wp/v2/pages/2
+GET	/?rest_route=/wp/v2/pages/2&context=edit
+GET	/?rest_route=/wp/v2/posts/9801&context=edit
+GET	/?rest_route=/wp/v2/posts/1&_fields=id,topics,ext_mark
+GET	/?rest_route=/wp/v2/posts/1&_fields=categories,_links
+GET	/?rest_route=/wp/v2/posts/1&_embed=wp:term
+GET	/?rest_route=/wp/v2/posts/1&_embed
+GET	/?rest_route=/wp/v2/posts&_fields=id&topics=9801
+GET	/?rest_route=/wp/v2/posts&_fields=id&topics[]=9801&topics[]=9802
+GET	/?rest_route=/wp/v2/posts&_fields=id&topics_exclude=9801
+GET	/?rest_route=/wp/v2/posts&_fields=id&ext_mark=9803,9804
+GET	/?rest_route=/wp/v2/posts&_fields=id&topics[terms]=9801&topics[include_children]=1
+GET	/?rest_route=/wp/v2/posts&_fields=id&topics[terms]=9801,9802&topics[operator]=AND
+GET	/?rest_route=/wp/v2/posts&_fields=id&ext_mark[terms]=9803,9804&ext_mark[operator]=AND
+GET	/?rest_route=/wp/v2/posts&_fields=id&topics_exclude[terms]=9801&topics_exclude[include_children]=1
+GET	/?rest_route=/wp/v2/posts&_fields=id&topics=x
+GET	/?rest_route=/wp/v2/posts&_fields=id&ext_mark=9804&topics=9801&tax_relation=OR
+GET	/?rest_route=/wp/v2/posts&_fields=id&categories=1&topics=9801
+GET	/?rest_route=/wp/v2/posts&_fields=id&ext_topic=9801
+GET	/?rest_route=/wp/v2/posts&_fields=id&ext_plain=9806
+GET	/?rest_route=/wp/v2/posts&_fields=id&ext_kept=9805
+GET	/?rest_route=/wp/v2/posts&_fields=id&ext_kept_exclude=9805
+GET	/?rest_route=/wp/v2/pages&_fields=id&topics=9802
+GET	/?rest_route=/wp/v2/pages&_fields=id&topics_exclude=9802
+GET	/?rest_route=/wp/v2/pages&_fields=id&ext_mark=9803&topics=9801&tax_relation=AND
+GET	/?rest_route=/wp/v2/pages&_fields=id&ext_kept=9805
+GET	/?rest_route=/wp/v2/topics&post=1
+GET	/?rest_route=/wp/v2/ext_mark&post=2
+GET	/?rest_route=/wp/v2/taxonomies&type=post&context=edit&_fields=slug,name,rest_base,visibility
+GET	/?rest_route=/wp/v2/taxonomies&type=page&_fields=slug,types
+GET	/?rest_route=/wp/v2/types/post&_fields=taxonomies
+GET	/?rest_route=/wp/v2/types/page&context=edit&_fields=taxonomies
+OPTIONS	/?rest_route=/wp/v2/posts
+OPTIONS	/?rest_route=/wp/v2/posts/1
+OPTIONS	/?rest_route=/wp/v2/pages
+OPTIONS	/?rest_route=/wp/v2/pages/2
+POST	/?rest_route=/wp/v2/posts	json,restore	{"title":"Filed","status":"publish","topics":[9801,9802],"ext_mark":[9804]}
+POST	/?rest_route=/wp/v2/posts	json,restore	{"title":"Drafted","topics":[9801]}
+POST	/?rest_route=/wp/v2/posts	json,restore	{"title":"Kept","ext_kept":[9805]}
+POST	/?rest_route=/wp/v2/posts	json,restore	{"title":"Unknown","topics":[9999],"ext_mark":[9801]}
+POST	/?rest_route=/wp/v2/posts	json,restore	{"title":"Wrong","topics":"x"}
+POST	/?rest_route=/wp/v2/posts	json,restore	{"title":"Hidden","ext_plain":[9806],"ext_topic":[9802]}
+PUT	/?rest_route=/wp/v2/posts/1	json,restore	{"topics":[9802]}
+PUT	/?rest_route=/wp/v2/posts/1	json,restore	{"topics":[],"ext_mark":[9803,9804]}
+PUT	/?rest_route=/wp/v2/posts/1	json,restore	{"ext_kept":[]}
+PUT	/?rest_route=/wp/v2/posts/1	json,restore	{"title":"Only this"}
+PUT	/?rest_route=/wp/v2/posts/9801	json,restore	{"ext_mark":"9803,9804","status":"publish","topics":[9801]}
+PUT	/?rest_route=/wp/v2/posts/1	json,restore	{"status":"draft"}
+DELETE	/?rest_route=/wp/v2/posts/1	json,restore	
+DELETE	/?rest_route=/wp/v2/posts/1&force=true	json,restore	
+POST	/?rest_route=/wp/v2/pages	json,restore	{"title":"A page","status":"publish","topics":[9801]}
+PUT	/?rest_route=/wp/v2/pages/2	json,restore	{"ext_mark":[9804]}
+PUT	/?rest_route=/wp/v2/pages/2	json,restore	{"ext_kept":[9805]}
+POST	/?rest_route=/wp/v2/posts/9801/autosaves	json,restore	{"title":"Auto","topics":[9801]}
+DELETE	/?rest_route=/wp/v2/posts/9802	json,restore	

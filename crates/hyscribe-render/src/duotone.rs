@@ -15,7 +15,7 @@ use hyscribe_theme_json::{GlobalStyles, duotone_slug, kebab_case};
 use crate::blocks::Block;
 use crate::head::set;
 use crate::layout::{Rule, has_support};
-use crate::registry::block_type;
+use crate::registry::BlockType;
 use crate::template::Renderer;
 
 /// A color's red, green and blue (0 to 255) and alpha (0 to 1), as
@@ -87,17 +87,15 @@ impl Duotone {
     pub(crate) fn render(
         &mut self,
         global: &GlobalStyles,
-        block: &Block,
+        (block, block_type): (&Block, &BlockType),
         html: Vec<u8>,
         unique_id: &mut dyn FnMut(&str) -> String,
     ) -> Vec<u8> {
         let Some(name) = block.name.as_deref() else {
             return html;
         };
-        let Some(selector) = block_type(name)
-            .filter(|block_type| has_support(block_type, &["filter", "duotone"]))
-            .and_then(|_| global.duotone_selector(name))
-        else {
+        let supported = has_support(block_type, &["filter", "duotone"]);
+        let Some(selector) = global.duotone_selector(name).filter(|_| supported) else {
             return html;
         };
         let attribute = block
@@ -269,11 +267,16 @@ fn svg(id: &str, colors: &Colors) -> Vec<u8> {
 
 impl Renderer<'_> {
     /// The duotone support's `render_block` filter.
-    pub(crate) fn duotone(&mut self, block: &Block, html: Vec<u8>) -> Vec<u8> {
+    pub(crate) fn duotone(
+        &mut self,
+        block: &Block,
+        block_type: &BlockType,
+        html: Vec<u8>,
+    ) -> Vec<u8> {
         let global = &self.context.theme.global;
         let counter = &mut self.unique_id;
         self.duotone
-            .render(global, block, html, &mut |prefix: &str| {
+            .render(global, (block, block_type), html, &mut |prefix: &str| {
                 *counter += 1;
                 format!("{prefix}{counter}")
             })

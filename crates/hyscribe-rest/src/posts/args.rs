@@ -247,7 +247,10 @@ pub(crate) fn save(kind: Kind) -> Vec<Arg> {
     }
     args.push(template());
     match kind {
-        Kind::Post => args.extend([value("categories", IDS), value("tags", IDS)]),
+        Kind::Post | Kind::Page => {
+            let taxonomies = kind.taxonomies().iter();
+            args.extend(taxonomies.map(|(_, base)| value(base, IDS)));
+        }
         Kind::Block => args.push(value("wp_pattern_category", IDS)),
         Kind::Attachment => args.extend([
             arg(

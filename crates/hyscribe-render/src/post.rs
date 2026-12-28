@@ -244,9 +244,9 @@ pub(crate) fn post_class_asking(
         _ => {}
     }
     classes.push(b"hentry".to_vec());
-    // `get_object_taxonomies()`: core's, then the extensions' in the order registered.
+    // The public taxonomies: core's, then the extensions' in the order registered.
     let registered = site.taxonomies().iter();
-    let registered = registered.filter(|t| t.object_types.contains(&post.post_type));
+    let registered = registered.filter(|t| t.public && t.object_types.contains(&post.post_type));
     let names = taxonomies(site, &post.post_type);
     for taxonomy in names.chain(registered.map(|t| t.name.as_str())) {
         for term in site.post_terms(id, taxonomy) {

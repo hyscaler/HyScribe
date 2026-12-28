@@ -51,6 +51,13 @@ pub fn addon() -> &'static [u8] {
     built("addon", &WASM)
 }
 
+/// The component of the extension that keeps things from visitors.
+#[allow(dead_code, reason = "only the tests over HTTP load it")]
+pub fn keeps() -> &'static [u8] {
+    static WASM: OnceLock<Vec<u8>> = OnceLock::new();
+    built("keeps", &WASM)
+}
+
 /// Everything the test add-on asks for: filters named after its form tags
 /// and its widget.
 #[allow(dead_code, reason = "only the add-on's tests load it")]
@@ -575,7 +582,7 @@ pub fn names(names: &str) -> std::collections::BTreeSet<String> {
 pub fn grants() -> Grants {
     Grants {
         filters: names(
-            "the_content removable_query_args pre_render_block ext_trap ext_loop ext_grow ext_late ext_order the_title ext_export_orders ext_export_bad ext_export_last ext_erase_orders ext_erase_bad ext_erase_last ext_options ext_cron ext_echo \
+            "block_editor_settings_all the_content removable_query_args pre_render_block ext_trap ext_loop ext_grow ext_late ext_order the_title ext_export_orders ext_export_bad ext_export_last ext_erase_orders ext_erase_bad ext_erase_last ext_options ext_cron ext_echo \
              ext_meta ext_query ext_mail ext_auth ext_assets ext_interactivity script_module_data_ext/live ext_fire ext_chain ext_remove ext_current \
              ext_bad_json ext_error ext_stack ext_dive ext_refire ext_count ext_gone ext_nest ext_form ext_widget body_class \
              register_post_type_args register_ext_closed_post_type_args register_taxonomy_args register_ext_hidden_taxonomy_args \
@@ -606,7 +613,7 @@ pub fn grants() -> Grants {
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head rest_api_init save_post_ext_item save_post edited_term admin_init add_meta_boxes add_meta_boxes_page wp_enqueue_scripts enqueue_block_assets ext_tally_count ext_tally_set publish_post publish_page \
-             admin_enqueue_scripts enqueue_block_editor_assets admin_head admin_notices all_admin_notices admin_footer \
+             admin_enqueue_scripts enqueue_block_editor_assets in_admin_header admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_locale wp_ajax_nopriv_ext_locale wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php load-toplevel_page_hyscribe-test-file load-ext_product_page_hyscribe-test-reviews \
              admin_print_styles-toplevel_page_hyscribe-test-top admin_print_scripts-toplevel_page_hyscribe-test-top \
@@ -629,7 +636,7 @@ pub fn grants() -> Grants {
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_inside ext_unchecked ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log ext_boxes ext_classic ext_loop ext_media",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_inside ext_unchecked ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log ext_boxes ext_classic ext_loop ext_media ext_shown ext_layout ext_unshown",
         ),
         meta: names("_ext _ext_* ext_priority ext_labels ext_count ext_unshown"),
         read_meta: names("_ext _thumbnail_id"),
@@ -703,6 +710,7 @@ pub fn grants() -> Grants {
         meta_boxes: names("post page ext_record"),
         bar_nodes: names("ext-bar ext-bar-child ext-bar-late ext-bar-admin"),
         core_settings: names("permalink"),
+        hidden_items: names("options-general.php/options-writing.php"),
         profiles: true,
         logins: true,
         user_queries: true,

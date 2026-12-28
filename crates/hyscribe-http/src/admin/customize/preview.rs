@@ -9,11 +9,12 @@ use std::collections::{HashMap, HashSet};
 use hyscribe_admin::nav_menus::customize::Customized;
 use hyscribe_ext::CustomizeKind;
 use hyscribe_phpser::Value;
+use hyscribe_write::posts::changeset::replaced;
 
 use super::env::{self, Env, Fetched, Store};
 use super::menus::Changes;
 use crate::customize::menus::Menus;
-use crate::customize::settings::{Attachment, Reads};
+use crate::customize::settings::{Attachment, Reads, split_id};
 use crate::extensions::customize::Entry;
 
 /// The values a changeset previews, by where they are read.
@@ -21,6 +22,9 @@ use crate::extensions::customize::Entry;
 pub(super) struct Preview {
     pub(super) options: HashMap<String, Value>,
     pub(super) mods: HashMap<String, Value>,
+    /// The values of settings kept inside an option or a mod, by the name of
+    /// the one, in the changeset's order.
+    pub(super) nested: Vec<(Store, String, Vec<String>, Value)>,
     pub(super) css: Option<Vec<u8>>,
     /// The ids of the settings the changeset holds a value of.
     pub(super) dirty: HashSet<String>,
@@ -56,7 +60,12 @@ impl Preview {
                     let Some(value) = value else {
                         continue;
                     };
+                    let (base, keys) = split_id(&name);
                     match store {
+                        Store::Option | Store::Mod if !keys.is_empty() => {
+                            preview.nested.push((store, base, keys, value));
+                            None
+                        }
                         Store::Option => preview.options.insert(name, value),
                         Store::Mod => preview.mods.insert(name, value),
                         Store::Menus(menus) => {
@@ -76,6 +85,17 @@ impl Preview {
         }
         Some(preview)
     }
+
+    /// `held`, what the site or the changeset has for `name`, with the values
+    /// of the settings kept inside it.
+    fn within(&self, store: Store, name: &str, held: Option<Value>) -> Option<Value> {
+        let named =
+            |entry: &&(Store, String, Vec<String>, Value)| entry.0 == store && entry.1 == name;
+        let inside = self.nested.iter().filter(named);
+        inside.fold(held, |held, (_, _, keys, value)| {
+            Some(replaced(held.unwrap_or_default(), keys, value.clone()))
+        })
+    }
 }
 
 /// The site with a changeset's values in place of the stored ones.
@@ -90,10 +110,12 @@ impl Reads for Previewed<'_> {
     }
 
     fn option(&self, name: &str) -> Value {
-        match self.preview.options.get(name) {
+        let held = match self.preview.options.get(name) {
             Some(value) => value.clone(),
             None => self.inner.option(name),
-        }
+        };
+        let held = self.preview.within(Store::Option, name, Some(held));
+        held.unwrap_or_default()
     }
 
     fn supports(&self, args: &[&str]) -> bool {
@@ -135,10 +157,11 @@ impl Env for Previewed<'_> {
     }
 
     fn theme_mod(&self, name: &str) -> Option<Value> {
-        match self.preview.mods.get(name) {
+        let held = match self.preview.mods.get(name) {
             Some(value) => Some(value.clone()),
             None => self.inner.theme_mod(name),
-        }
+        };
+        self.preview.within(Store::Mod, name, held)
     }
 
     fn dropdown_pages(&self, name: &str, selected: &str) -> String {
@@ -175,6 +198,10 @@ impl Env for Previewed<'_> {
 
     fn registered(&self, kind: CustomizeKind) -> Vec<Entry> {
         self.inner.registered(kind)
+    }
+
+    fn changed(&self, kind: CustomizeKind) -> Vec<Entry> {
+        self.inner.changed(kind)
     }
 
     fn call(&self, entry: &Entry, role: &str, args: &[Value]) -> Option<Value> {

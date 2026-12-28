@@ -53,6 +53,19 @@ customize-first-114	{"success":true,"data":{"setting_validities":{"blogname":tru
 customize-first-122	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
 customize-first-123	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"draft"}}
 customize-front-page	{"success":true,"data":{"setting_validities":{"show_on_front":true,"page_on_front":true,"page_for_posts":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-inside-mod	{"success":true,"data":{"setting_validities":{"hyscribe_group[a]":true,"hyscribe_group[b][7]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-inside-mod-stored	{"success":true,"data":{"setting_validities":{"hyscribe_group[a]":true,"hyscribe_group[b][7]":true,"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-inside-option	{"success":true,"data":{"setting_validities":{"ext_note[size]":true,"ext_note[deep][b]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-inside-option-draft	{"success":true,"data":{"setting_validities":{"ext_note[size]":true,"hyscribe_group[a]":true},"changeset_status":"draft"}}
+customize-inside-option-gone	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"ext_note[size]":{"invalid_value":{"message":"Invalid value.","data":null}}}}}
+customize-inside-option-lazy	{"success":true,"data":{"setting_validities":{"ext_note[size]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-inside-option-refused	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"ext_note[size]":{"ext_size":{"message":"That size is refused.","data":null}},"ext_note[deep][b]":true}}}
+customize-inside-option-same	{"success":true,"data":{"setting_validities":{"ext_note[size]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-inside-option-stored	{"success":true,"data":{"setting_validities":{"ext_note[size]":true,"ext_note[deep][b]":true,"ext_note[]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-inside-option-text	{"success":true,"data":{"setting_validities":{"ext_note[deep][c]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-inside-option-warned	{"success":true,"data":{"setting_validities":{"ext_note[size]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-inside-option-whole	{"success":true,"data":{"setting_validities":{"ext_note":true,"ext_note[size]":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
+customize-inside-unknown	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"ext_note[other]":{"unrecognized":{"message":"Setting does not exist or is unrecognized.","data":null}}}}}
 customize-invalid-value	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"hyscribe_text":{"invalid_value":{"message":"Too bad.","data":null}},"blogname":true}}}
 customize-json-escapes	{"success":true,"data":{"setting_validities":{"blogname":true},"changeset_status":"publish","next_changeset_uuid":"%uuid%"}}
 customize-late-invalid	{"success":false,"data":{"message":"Unable to save due to 1 invalid setting.","code":"transaction_fail","setting_validities":{"hyscribe_text":{"invalid_value":{"message":"Worse.","data":null}}}}}

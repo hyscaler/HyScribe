@@ -135,7 +135,7 @@ fn a_page_s_position_is_read() {
     let page = admin_page(&[record]);
     assert_eq!(
         (page.parent.as_deref(), page.position),
-        (Some("tools.php"), Some(5))
+        (Some("tools.php"), Some(5.0))
     );
     assert_eq!(admin_page(&[]).position, None);
 }
@@ -431,6 +431,176 @@ fn a_page_s_icon_is_a_plain_class() {
         assert_eq!(add_page(state, page("c", icon)), refused, "{icon}");
     }
     assert_eq!(state.registered.pages.len(), 2);
+}
+
+/// `add_menu_page()` takes a position between two of core's, any finite
+/// number, which stands for the page's own.
+#[test]
+fn a_page_s_position_may_be_a_fraction() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let field = |name: &str, value| (name.to_string(), value);
+    let string = |text: &str| Val::String(text.into());
+    let page = |slug: &str| {
+        Val::Record(vec![
+            field("parent", Val::Option(None)),
+            field("page-title", string("P")),
+            field("menu-title", string("P")),
+            field("capability", string("read")),
+            field("slug", string(slug)),
+            field("callback", Val::U32(1)),
+            field("icon", string("")),
+            field("position", Val::Option(Some(Box::new(Val::S32(3))))),
+        ])
+    };
+    assert_eq!(add_page_at(state, &[page("a"), Val::Float64(58.5)]), Ok(()));
+    assert_eq!(add_page(state, admin_page(&[page("b")])), Ok(()));
+    let refused = Err(SdkError::Invalid("a position is a number".into()));
+    for position in [f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            add_page_at(state, &[page("c"), Val::Float64(position)]),
+            refused
+        );
+    }
+    assert_eq!(add_page_at(state, &[page("c")]), refused);
+    let held = state.registered.pages.iter();
+    let held: Vec<_> = held
+        .map(|page| (page.slug.as_str(), page.position))
+        .collect();
+    assert_eq!(held, [("a", Some(58.5)), ("b", Some(3.0))]);
+}
+
+/// `remove_submenu_page()` takes any entry of a menu the extension added,
+/// and one of core's as the manifest names it; one the site withheld is
+/// left and `init` goes on.
+#[test]
+fn a_menu_entry_is_hidden_as_the_manifest_names_it() {
+    let hiding = |item: &str| crate::Grants {
+        hidden_items: [item.to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let granted = hiding("tools.php/import.php");
+    let declared = crate::Grants {
+        hidden_items: ["tools.php/import.php", "tools.php/export.php"]
+            .map(String::from)
+            .into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(granted, declared);
+    let state = store.data_mut();
+    let item = |menu: &str, item: &str| (menu.to_string(), item.to_string());
+    let page = |slug: &str, parent: Option<&str>| AdminPage {
+        parent: parent.map(String::from),
+        page_title: "P".into(),
+        menu_title: "P".into(),
+        capability: "read".into(),
+        slug: slug.into(),
+        callback: 1,
+        icon: String::new(),
+        position: None,
+    };
+    let own = item("own", "own");
+    assert!(matches!(
+        remove_submenu_page(state, own.clone()),
+        Err(SdkError::Denied(_))
+    ));
+    assert_eq!(add_page(state, page("own", None)), Ok(()));
+    assert_eq!(add_page(state, page("under", Some("tools.php"))), Ok(()));
+    let kept = [
+        own,
+        item("tools.php", "under"),
+        item("tools.php", "import.php"),
+    ];
+    for entry in &kept {
+        assert_eq!(remove_submenu_page(state, entry.clone()), Ok(()));
+    }
+    assert_eq!(
+        remove_submenu_page(state, item("tools.php", "export.php")),
+        Ok(())
+    );
+    let refused = remove_submenu_page(state, item("tools.php", "erase.php"));
+    assert!(matches!(refused, Err(SdkError::Denied(_))));
+    let long = "a".repeat(MAX_TEXT + 1);
+    let refused = remove_submenu_page(state, item("own", &long));
+    assert!(matches!(refused, Err(SdkError::Invalid(_))));
+    assert_eq!(state.registered.hidden_items, kept);
+    for n in kept.len()..MAX_PAGES {
+        assert_eq!(
+            remove_submenu_page(state, item("own", &n.to_string())),
+            Ok(())
+        );
+    }
+    assert_eq!(
+        remove_submenu_page(state, item("own", "past")),
+        too_many(MAX_PAGES, "hidden menu entries")
+    );
+    let (mut store, _request, _) = live_store(crate::Grants::default());
+    let late = remove_submenu_page(store.data_mut(), item("own", "own"));
+    assert_eq!(late, Err(SdkError::Denied(IN_INIT.into())));
+}
+
+/// `register_setting()` takes the arguments the host reads, and
+/// `get_option()` answers the default the option was last registered with.
+#[test]
+fn a_setting_has_a_default_and_a_place_in_rest() {
+    let grants = crate::Grants {
+        options: ["ext_a".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(grants.clone(), grants);
+    let state = store.data_mut();
+    let mut register = |args: &str| {
+        let setting = (
+            "ext".to_string(),
+            "ext_a".to_string(),
+            args.to_string(),
+            None,
+        );
+        register_setting(state, setting)
+    };
+    let unknown =
+        "a setting's arguments are its type, label, description, default and show_in_rest";
+    for args in [r#"{"group":"x"}"#, "1", r#"["string"]"#] {
+        assert_eq!(
+            register(args),
+            Err(SdkError::Invalid(unknown.into())),
+            "{args}"
+        );
+    }
+    let shown = "a setting's show_in_rest is true, false, or a name and a schema";
+    for rest in [
+        "1",
+        "\"yes\"",
+        r#"{"prepare_callback":"x"}"#,
+        r#"{"name":""}"#,
+        r#"{"name":"a/b"}"#,
+        r#"{"name":5}"#,
+        r#"{"schema":true}"#,
+        &format!(r#"{{"name":"{}"}}"#, "a".repeat(65)),
+    ] {
+        let args = format!(r#"{{"show_in_rest":{rest}}}"#);
+        assert_eq!(
+            register(&args),
+            Err(SdkError::Invalid(shown.into())),
+            "{rest}"
+        );
+    }
+    for args in [
+        "{}",
+        r#"{"show_in_rest":false}"#,
+        r#"{"show_in_rest":{"name":"ext-A_1","schema":{"minimum":1}},"default":1}"#,
+        r#"{"type":"integer","label":"A","description":"a","default":2,"show_in_rest":true}"#,
+    ] {
+        assert_eq!(register(args), Ok(()), "{args}");
+    }
+    let settings = &state.registered.settings;
+    assert_eq!(
+        registered_default(settings.iter(), "ext_a"),
+        Some(Value::Int(2))
+    );
+    assert_eq!(registered_default(settings.iter(), "ext_b"), None);
+    let read = get_option(state, "ext_a").unwrap();
+    assert_eq!(read.map(|read| lifted(read).unwrap()), Some(Value::Int(2)));
 }
 
 /// A page goes under a core menu, a menu the extension added, or the menu of
@@ -4064,6 +4234,7 @@ fn widgets_and_items_are_refused_after_init() {
         10,
     );
     assert_eq!(add_bar_node(state, node), denied);
+    assert_eq!(set_bar_node_class(state, (text("n"), text("c"))), denied);
 }
 
 /// An extension adds at most 16 widgets and 32 admin bar items.
@@ -4200,6 +4371,29 @@ fn admin_bar_items_are_registered_within_bounds() {
     assert_eq!(add_bar_node(state, edge), invalid("item n is added"));
     assert_eq!(add_bar_node(state, node("gone", "", "both", 1)), Ok(()));
     assert_eq!(state.registered.bar_nodes.len(), 2);
+    let class = |id: &str, class: &str| (id.to_string(), class.to_string());
+    assert_eq!(set_bar_node_class(state, class("m", "open now")), Ok(()));
+    // One the site withheld is dropped as its item was.
+    assert_eq!(set_bar_node_class(state, class("gone", "x")), Ok(()));
+    let other = set_bar_node_class(state, class("other", "x"));
+    assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
+    let long = "c".repeat(MAX_NAME + 1);
+    assert!(matches!(
+        set_bar_node_class(state, class("n", &long)),
+        Err(SdkError::Invalid(_))
+    ));
+    let classes: Vec<_> = state
+        .registered
+        .bar_nodes
+        .iter()
+        .map(|n| &*n.class)
+        .collect();
+    assert_eq!(classes, ["", "open now"]);
+    state.registered.bar_nodes.clear();
+    assert_eq!(
+        set_bar_node_class(state, class("n", "x")),
+        invalid("item n is not added")
+    );
     assert_eq!(
         add_bar_node(state, node("other", "", "both", 1)),
         Err(SdkError::Denied(
@@ -5286,6 +5480,30 @@ fn shortcodes_are_bounded_and_timed() {
     assert!(matches!(init, Some(Err(_))));
 }
 
+/// `do_blocks()` needs `render_blocks`, and has the bounds of the shortcodes.
+#[test]
+fn blocks_are_rendered_for_a_grant_within_bounds() {
+    let budget = |ms| crate::limits::bounded(Duration::from_millis(ms));
+    let grants = crate::Grants::default();
+    let (mut store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    let denied = do_blocks(store.data_mut(), b"busy".to_vec()).ok();
+    assert!(matches!(denied, Some(Err(SdkError::Denied(why))) if why.contains("render_blocks")));
+    let grants = crate::Grants {
+        render_blocks: true,
+        ..crate::Grants::default()
+    };
+    let (mut store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    crate::host::begin(&mut store, budget(500));
+    let mut render = |text: &str| do_blocks(store.data_mut(), text.into()).ok();
+    let done = Value::String(b"done busy".to_vec());
+    assert_eq!(render("busy"), Some(Ok(done)));
+    let most = "a".repeat(MAX_EXPANDED);
+    let made = render(&most);
+    assert!(matches!(made, Some(Err(SdkError::Failed(why))) if why.contains("over 8 MiB")));
+    let read = render(&format!("{most}a"));
+    assert!(matches!(read, Some(Err(SdkError::Invalid(why))) if why.contains("at most 8 MiB")));
+}
+
 /// A call has no more than the request's other calls left it, those still
 /// running included.
 #[test]
@@ -6022,8 +6240,11 @@ fn chains_are_kept_once() {
     assert_eq!(chain(state, "ext_chain".into()), Ok((merged, links)));
     assert_eq!(state.chains.len(), 3);
     let arg = (crate::value::Kind::Text, 0, 0.0, "x".to_string());
-    let ran = run_step(state, (merged, 0, vec![arg])).unwrap();
+    let ran = run_step(state, (merged, 0, vec![arg.clone()]), Fired::Step).unwrap();
     assert_eq!(ran.3, "x1@ext-b2@ext-b");
+    // What a filter answers is not printed.
+    let printed = run_step(state, (merged, 0, vec![arg]), Fired::PrintStep).unwrap();
+    assert_eq!(printed.3, "");
 }
 
 #[test]
@@ -6129,6 +6350,61 @@ fn an_error_of_a_guest_is_cut_between_characters() {
         crate::request::cut(format!("x{}", "é".repeat(2048))).len(),
         4095
     );
+}
+
+/// `init` is told the site's addresses and its own names, each address kept as
+/// a read, and nothing on no site or past the bound.
+#[test]
+fn init_asks_for_addresses() {
+    let mut store = granted_in_init();
+    let state = store.data_mut();
+    state.grants = Arc::new(crate::Grants {
+        plugin_file: Some("ext/ext.php".into()),
+        ..crate::Grants::default()
+    });
+    let text = |text: &str| Value::String(text.into());
+    let ask = |state: &mut State, name: &str, args: &[Value]| {
+        init_address(state, name.into(), args.to_vec())
+    };
+    let own = ask(state, "plugin_basename", &[]);
+    assert_eq!(own, Ok(text("ext/ext.php")));
+    let two = ask(state, "plugins_url", &[text("a"), text("b")]);
+    assert!(matches!(two, Err(SdkError::Invalid(_))), "{two:?}");
+    let none = SdkError::Failed("init loads on no site".into());
+    assert_eq!(ask(state, "home_url", &[]), Err(none));
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    state.init_site = Some(site);
+    let failed = ask(state, "home_url", &[text("fail")]);
+    assert!(matches!(failed, Err(SdkError::Failed(_))), "{failed:?}");
+    let long = "x".repeat(MAX_ARGS - "home_url()".len());
+    assert!(ask(state, "home_url", &[text(&long)]).is_ok());
+    let over = ask(state, "home_url", &[text(&format!("{long}x"))]);
+    let why = format!("an address is at most {MAX_ARGS} bytes");
+    assert_eq!(over, Err(SdkError::Invalid(why)));
+    state.init_reads.clear();
+    let home = ask(state, "home_url", &[text("/a")]).unwrap();
+    assert_eq!(home, text("home_url(/a)"));
+    let call = ContextCall::Get("home_url".into(), vec![text("/a")]);
+    assert_eq!(state.init_reads, [InitRead::Address(call, home)]);
+    let asked = (crate::value::Kind::Text, 0, 0.0, "/a".to_string());
+    let got = context_value(state, "home_url".into(), vec![asked]);
+    let got = got.unwrap().0.map(|lifted| lifted.3);
+    assert_eq!(got, Ok("home_url(/a)".to_string()));
+    let read = |n: usize| InitRead::Option(format!("o{n}"), None);
+    state.init_reads = (0..MAX_INIT_READS).map(read).collect();
+    let full = ask(state, "home_url", &[]);
+    assert!(matches!(full, Err(SdkError::Invalid(_))), "{full:?}");
+}
+
+/// Comments are limited in the filter of their query alone.
+#[test]
+fn comments_are_limited_in_their_query_s_filter_only() {
+    let (mut store, _request, _site) = live_store(crate::Grants::default());
+    let value = (crate::value::Kind::Text, 0, 0.0, "review".to_string());
+    let args = ("comment_type".to_string(), "=".to_string(), value);
+    let why = "answered on comments_clauses or comment_feed_where only";
+    let denied = Err(SdkError::Denied(why.into()));
+    assert_eq!(limit_comments(store.data_mut(), args), denied);
 }
 
 /// An answer to a query loop's filter names the meta keys and taxonomies its

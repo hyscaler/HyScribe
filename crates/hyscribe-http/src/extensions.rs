@@ -71,6 +71,7 @@ use crate::uploads::attach::save;
 
 mod accounts;
 mod attachments;
+pub(crate) mod comments;
 pub(crate) mod customize;
 mod dates;
 mod helpers;
@@ -85,7 +86,7 @@ pub(crate) mod theme;
 mod url_posts;
 mod urls;
 pub(crate) use accounts::Visit;
-pub(crate) use query::link_query;
+pub(crate) use query::{Listed, link_query};
 pub(crate) use reads::taxonomy_object;
 pub(crate) use theme::{Failed, Theme};
 
@@ -2360,7 +2361,9 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn theme(&self, slug: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
-        use hyscribe_ext::ThemeCall::{Customize, RemoveMod, SetMod, Uncustomize};
+        use hyscribe_ext::ThemeCall::{
+            Customize, CustomizeType, Present, RemoveMod, SetMod, Uncustomize,
+        };
         let _within = self.within();
         if let Some(answer) = self.2.pattern_call(slug, call) {
             return answer;
@@ -2370,6 +2373,12 @@ impl hyscribe_ext::Site for Live {
                 self.2.customize_add(slug, (*kind, id, args, callbacks))
             }
             Uncustomize(kind, id) => Ok(Value::Bool(self.2.customize_remove(*kind, id))),
+            CustomizeType(kind, name, templates) => self.2.customize_type(customize::Type {
+                kind: *kind,
+                name: name.clone(),
+                templates: templates.clone(),
+            }),
+            Present(kind, id, args) => self.2.customize_change(slug, (*kind, id, args)),
             SetMod(..) | RemoveMod(_) => self.2.write_mod(call, &|stylesheet, name, mods| {
                 let (theme, mods) = ((stylesheet.to_string(), name.to_string()), mods.to_vec());
                 self.ask(Box::new(move |write| {
@@ -2419,7 +2428,10 @@ impl hyscribe_ext::Site for Live {
             }
             // `answer_at()` has no uploads folder: that one is above.
             Get(name, args) if urls::NAMES.contains(&name.as_str()) && self.2.site().is_none() => {
-                let home = self.posting()?.home;
+                let home = match (&self.6, &self.1) {
+                    (None, Some(outbound)) => outbound.1.clone(),
+                    _ => self.posting()?.home,
+                };
                 let url = self.read_options(|option| urls::answer_at(&home, option, name, args));
                 url?.map_err(String::from)
             }

@@ -280,6 +280,15 @@ fn the_page_hooks_follow_ext_hooks() {
     // A fresh instance per request starts its count again.
     let fresh = on(&site).filter("admin_footer_text", text(""), &[]);
     assert_eq!(fresh, text("<span id=\"ext-footer\">ext-n1</span>"));
+    site.set_option("ext_hooks", "frame");
+    let hidden = [
+        ("ext-frame", "ext-frame"),
+        ("ext-frame", "ext-frame-more"),
+        ("ext-frame", "ext-frame-none"),
+        ("options-general.php", "options-writing.php"),
+    ];
+    let hidden = hidden.map(|(menu, item)| (menu.to_string(), item.to_string()));
+    assert_eq!(on(&site).hidden_items(), hidden);
     site.set_option("ext_hooks", "trap");
     for hook in ["body_class", "admin_footer_text"] {
         let request = on(&site);
@@ -892,6 +901,19 @@ fn a_transient_init_read_loads_it_again_when_it_changes() {
     site.delete_transient("ext_cache", false).unwrap();
     let gone = runtime.request(&active, None, on).0.unwrap();
     assert!(!types(&gone).contains(&"ext_stored".to_string()));
+}
+
+/// An address `init` asked for is asked for again, and only another one
+/// loads the extension again.
+#[test]
+fn an_address_init_read_is_compared_with_the_site_s() {
+    let site: Arc<dyn Site> = TestSite::new();
+    let read = |answered: &str| {
+        let call = crate::ContextCall::Get("home_url".into(), vec![text("/a")]);
+        unchanged(&InitRead::Address(call, text(answered)), &site)
+    };
+    assert!(read("home_url(/a)"));
+    assert!(!read("home_url(/b)"));
 }
 
 /// A transient read in `init` answers as before where the site withheld

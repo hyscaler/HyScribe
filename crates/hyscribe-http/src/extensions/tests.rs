@@ -9,6 +9,7 @@ use hyscribe_testkit::fixture_database;
 
 use super::*;
 
+mod keeps;
 mod transactions;
 
 /// The time a test's query has.
@@ -1096,6 +1097,10 @@ async fn auth_answers_for_the_rest_request_s_user() {
         (live.current_user(), live.user_can("read", &[])),
         (0, false)
     );
+    // Only an address is answered without a site.
+    let named = hyscribe_ext::ContextCall::Get("get_bloginfo".into(), Vec::new());
+    let unread = Err("the site is not read here".into());
+    assert_eq!(live.context(&named, &|_| true), unread);
     viewer.set(
         7,
         Arc::new(|cap: &str, args: &[Value]| cap == "read" && args.is_empty()),

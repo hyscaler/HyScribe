@@ -18,6 +18,7 @@ use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
 use hyscribe_render::attachment::upload_baseurl;
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::site::Site as _;
+use hyscribe_write::options;
 
 use super::super::Admin;
 use super::menus::{Changes, previewing};
@@ -59,6 +60,9 @@ pub(crate) trait Env: Reads {
     fn uploaded_headers(&self) -> Vec<(u64, Value)>;
     /// What the theme registered of `kind` (ADR 0037, stage 2).
     fn registered(&self, kind: CustomizeKind) -> Vec<Entry>;
+    /// What the theme changed of core's entries of `kind`, each with the
+    /// properties it set.
+    fn changed(&self, kind: CustomizeKind) -> Vec<Entry>;
     /// Whether the extension that registered `entry` owns the option named
     /// by its id, as its manifest lists it.
     fn owns_option(&self, entry: &Entry) -> bool;
@@ -188,7 +192,7 @@ pub(crate) fn post_value(
         }
     };
     let valid = found.validate(&site, id, value).is_empty();
-    let sanitized = match found.sanitize(&site, id, value) {
+    let sanitized = match found.post_value(&site, id, value) {
         Sanitized::Value(value) => valid.then_some(value),
         _ => None,
     };
@@ -342,7 +346,8 @@ pub(super) fn merged(feature: &str, given: Option<&Value>) -> Value {
 
 impl Reads for Admin<'_> {
     fn option(&self, name: &str) -> Value {
-        PostsSite::option(self, name).map_or(Value::Bool(false), Value::String)
+        let stored = PostsSite::option(self, name);
+        stored.map_or(Value::Bool(false), |raw| options::stored(&raw))
     }
 
     fn supports(&self, args: &[&str]) -> bool {
@@ -596,6 +601,13 @@ impl Env for Admin<'_> {
             .running
             .as_ref()
             .map_or_else(Vec::new, |running| running.theme.customize_entries(kind))
+    }
+
+    fn changed(&self, kind: CustomizeKind) -> Vec<Entry> {
+        self.site
+            .running
+            .as_ref()
+            .map_or_else(Vec::new, |running| running.theme.customize_changes(kind))
     }
 
     fn owns_option(&self, entry: &Entry) -> bool {

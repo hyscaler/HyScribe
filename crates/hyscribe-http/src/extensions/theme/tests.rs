@@ -8337,8 +8337,8 @@ async fn a_classic_comment_form_greets_the_user() {
 
 /// The extensions' asset calls on an hs-admin screen are kept and replayed
 /// on the screen's own queues (SDK 0.8): registrations, enqueues, inline
-/// code, script data and the helpers, styles and scripts apart, each once;
-/// a `wp_*_is()` question is not served.
+/// code, script data and the helpers, styles and scripts apart, each once, a
+/// style with what it depends on; a `wp_*_is()` question is not served.
 #[test]
 fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     let theme = Theme::new(true);
@@ -8350,9 +8350,8 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
         version: Some("1.0".into()),
         placement: placement.into(),
     };
-    let needs = asset(AssetKind::Style, "needs", "n.css", &["other"], "all");
     let kept = [
-        needs,
+        asset(AssetKind::Style, "needs", "n.css", &["plain"], "all"),
         asset(AssetKind::Style, "plain", "p.css", &[], "all"),
         asset(AssetKind::Script, "foot", "f.js", &["jquery"], "true"),
         asset(AssetKind::Script, "head", "", &[], "false"),
@@ -8360,7 +8359,7 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     for one in &kept {
         theme.register_asset("plug", one).unwrap();
     }
-    theme.enqueue(AssetKind::Style, "plain").unwrap();
+    theme.enqueue(AssetKind::Style, "needs").unwrap();
     theme.enqueue(AssetKind::Script, "foot").unwrap();
     theme.enqueue(AssetKind::Script, "head").unwrap();
     theme
@@ -8394,6 +8393,7 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     let mut styles = Assets::new();
     theme.admin_assets(&mut styles, true);
     assert_eq!(styles.is(false, "plain", "registered"), Some(true));
+    assert_eq!(styles.is(false, "needs", "enqueued"), Some(true));
     assert_eq!(styles.is(false, "plain", "enqueued"), Some(true));
     // The next replay takes only what was called since.
     let mut later = Assets::new();
@@ -9208,7 +9208,7 @@ async fn context_helpers_need_a_site() {
         // On a classic page the page's own global settings.
         for fluid in [false, true] {
             let json =
-                format!(r#"{{"version":3,"settings":{{"typography":{{"fluid":{fluid}}}}}}}"#);
+                format!(r##"{{"version":3,"settings":{{"typography":{{"fluid":{fluid},"fontFamilies":[{{"name":"K","slug":"k","fontFamily":"K, serif","fontFace":[{{"fontFamily":"K","src":["file:./fonts/k.woff2"]}}]}}]}}}}}}"##);
             let global = hyscribe_render::theme::classic_global_styles(
                 (Some(json.as_bytes()), None),
                 None,
@@ -9217,10 +9217,36 @@ async fn context_helpers_need_a_site() {
             let head = (&untitled(), Some(Arc::new(global)));
             theme.begin((&site, &request), &hello_files(), head);
             assert_eq!(size(&[preset]) == Ok(text("20px")), !fluid);
+            let head = told(&theme, ThemeCall::Print("wp_head".into(), Vec::new()));
+            let head = String::from_utf8(head).unwrap();
+            assert!(head.contains("/fonts/k.woff2"), "{head}");
         }
     })
     .await
     .unwrap();
+}
+
+/// A theme's own file is one inside its package's `public/`, named plainly.
+#[test]
+fn a_theme_s_own_file_is_in_its_package() {
+    let themes = tempfile::tempdir().unwrap();
+    let fonts = themes.path().join("shop/public/fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("a.woff2"), "a").unwrap();
+    std::fs::write(themes.path().join("shop/hidden.woff2"), "a").unwrap();
+    let own = |slug: &str, path: &str| own_file(themes.path(), slug, path);
+    assert!(own("shop", "fonts/a.woff2"));
+    for path in [
+        "fonts",
+        "fonts/b.woff2",
+        "../hidden.woff2",
+        "fonts//a.woff2",
+        "./fonts/a.woff2",
+        "",
+    ] {
+        assert!(!own("shop", path), "{path}");
+    }
+    assert!(!own("other", "fonts/a.woff2"));
 }
 
 /// A child theme's component holds its parent's code: the files the child's

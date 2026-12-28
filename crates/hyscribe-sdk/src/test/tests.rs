@@ -67,6 +67,8 @@ impl Plugin for Demo {
         hooks::on_filter("demo_outer", Cb::Nested, 10, 1).map_err(why)?;
         hooks::on_filter("demo_inner", Cb::Append, 20, 1).map_err(why)?;
         hooks::on_action("demo_seen", Cb::Seen, 10, 0).map_err(why)?;
+        hooks::on_action("demo_own_slot", Cb::Append, 7, 1).map_err(why)?;
+        hooks::on_action("demo_own_slot", Cb::Count, 8, 1).map_err(why)?;
         hooks::on_filter("demo_gone", Cb::Append, 10, 1).map_err(why)?;
         assert!(hooks::remove("demo_gone", Cb::Append, 10));
         assert!(!hooks::remove("demo_gone", Cb::Append, 10));
@@ -136,7 +138,7 @@ fn registers_in_init_only() {
     let host = host();
     host.add("the_content", 1, |_| Value::Null);
     let hooks_added = host.state(|state| state.hooks());
-    assert_eq!(hooks_added.len(), 5);
+    assert_eq!(hooks_added.len(), 7);
     assert_eq!(
         hooks_added.get(1),
         Some(&Hook {
@@ -284,6 +286,55 @@ fn composes_a_block_and_asks_for_its_attributes() {
     let size = context::wp_get_typography_font_size_value;
     assert_eq!(size("{}", None), Ok(Value::Null));
     assert_eq!(size(r#"{"size":1}"#, Some("true")), Ok(text("1px")));
+}
+
+/// A condition on the comments is kept as given, and what others print on an
+/// action is answered.
+#[test]
+fn limits_comments_and_prints_an_action() {
+    let host = host();
+    let types = Value::Json(r#"["review"]"#.into());
+    assert_eq!(
+        comments::add_where("comment_type", "NOT IN", &types),
+        Ok(())
+    );
+    host.state(|state| {
+        let kept = (
+            "comment_type".to_string(),
+            "NOT IN".to_string(),
+            types.clone(),
+        );
+        assert_eq!(state.comment_wheres, [kept]);
+        state.fails.insert("comments.add-where");
+    });
+    let refused = comments::add_where("comment_type", "=", &text("x"));
+    assert_eq!(refused, Err(failed("comments.add-where")));
+    host.add("demo_slot", 5, |_| text("<b>first</b>"));
+    host.add("demo_slot", 9, |_| text("last"));
+    assert_eq!(hooks::print::<Demo>("demo_slot", &[]), "<b>first</b>last");
+    // The plugin's own among them, and nothing for an answer that is no text.
+    host.add("demo_own_slot", 9, |_| text("last"));
+    let printed = hooks::print::<Demo>("demo_own_slot", &[text("own")]);
+    assert_eq!(printed, "own+demolast");
+    assert_eq!(hooks::print::<Demo>("demo_unheard", &[]), "");
+}
+
+/// Blocks are rendered at once.
+#[test]
+fn renders_blocks_anywhere() {
+    let host = host();
+    host.state(|state| {
+        state
+            .done_blocks
+            .insert("<!-- wp:x /-->".into(), b"<p>x</p>".to_vec());
+    });
+    assert_eq!(
+        blocks::do_blocks("<!-- wp:x /-->"),
+        Ok(b"<p>x</p>".to_vec())
+    );
+    assert_eq!(blocks::do_blocks("else"), Ok(Vec::new()));
+    host.state(|state| state.fails.insert("blocks.do-blocks"));
+    assert_eq!(blocks::do_blocks("x"), Err(failed("blocks.do-blocks")));
 }
 
 #[test]
@@ -1365,6 +1416,15 @@ fn a_theme_sets_itself_up() {
     assert!(customize::remove(CustomizeKind::Setting, "links"));
     assert!(!customize::remove(CustomizeKind::Setting, "links"));
     assert!(!customize::remove(CustomizeKind::Panel, "links"));
+    let (section, control) = (CustomizeKind::Section, CustomizeKind::Control);
+    assert_eq!(customize::register_type(section, "more", "<li>"), Ok(()));
+    assert_eq!(customize::register_panel_type("own", "a", "b"), Ok(()));
+    assert_eq!(
+        customize::register_type_like(control, "tint", "color"),
+        Ok(())
+    );
+    let first = r#"{"priority":3}"#;
+    assert_eq!(customize::change(control, "blogname", first), Ok(()));
     host.state(|state| {
         assert_eq!(
             state.supports,
@@ -1389,6 +1449,18 @@ fn a_theme_sets_itself_up() {
             callbacks: Vec::new(),
         };
         assert_eq!(state.customized, [left]);
+        let types = [
+            (CustomizeKind::Section, "more".into(), vec!["<li>".into()]),
+            (
+                CustomizeKind::Panel,
+                "own".into(),
+                vec!["a".into(), "b".into()],
+            ),
+            (CustomizeKind::Control, "tint".into(), vec!["color".into()]),
+        ];
+        assert_eq!(state.customize_types, types);
+        let changed = (CustomizeKind::Control, "blogname".into(), first.into());
+        assert_eq!(state.presented, [changed]);
         state.fails.insert("theme-setup.remove-support");
         state.fails.insert("customize.remove");
     });
@@ -1480,6 +1552,31 @@ fn the_lifecycle_and_the_wire() {
 /// Admin pages and the settings API (SDK 0.4): taken while registering,
 /// each kin under its menu, and the sections printed from the host's
 /// pieces with the plugin's own callbacks run here.
+#[test]
+fn menus_between_two_and_hidden_entries() {
+    let host = host();
+    host.state(|state| state.registering = true);
+    let cb = Cb::Append;
+    let added = admin::add_menu_page_at(("Page", "Menu"), "read", "own", cb, "dashicons-x", 58.5);
+    assert_eq!(added, Ok(()));
+    assert_eq!(admin::remove_submenu_page("own", "one"), Ok(()));
+    host.state(|state| {
+        let page = Page {
+            parent: None,
+            page_title: "Page".into(),
+            menu_title: "Menu".into(),
+            capability: "read".into(),
+            slug: "own".into(),
+            callback: Cb::Append as u32,
+            icon: "dashicons-x".into(),
+            position: None,
+        };
+        assert_eq!(state.pages_at, [(page, 58.5)]);
+        assert_eq!(state.hidden_items, [("own".into(), "one".into())]);
+        state.registering = false;
+    });
+}
+
 #[test]
 fn admin_pages_and_settings() {
     let host = host();
@@ -2315,6 +2412,14 @@ fn basics_are_the_host_s() {
             r#"wp_get_global_styles[Json("[]"), Json("{\"block_name\":\"core/button\"}")]"#,
             Value::Json("{}".into()),
         ),
+        (
+            r#"wp_get_global_styles[Json("[]"), Json("{\"transforms\":[\"resolve-variables\"]}")]"#,
+            Value::Int(1),
+        ),
+        (
+            r#"wp_get_global_styles[Json("[\"color\"]"), Json("{\"block_name\":\"core/code\",\"transforms\":[\"resolve-variables\"]}")]"#,
+            Value::Int(2),
+        ),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -2331,6 +2436,9 @@ fn basics_are_the_host_s() {
     assert_eq!(width, Ok(text("645px")));
     let button = site::wp_get_global_styles(&[], Some("core/button"));
     assert_eq!(button, Ok(Value::Json("{}".into())));
+    let resolved = site::wp_get_global_styles_resolved;
+    assert_eq!(resolved(&[], None), Ok(Value::Int(1)));
+    assert_eq!(resolved(&["color"], Some("core/code")), Ok(Value::Int(2)));
 }
 
 /// The asset helpers of SDK 0.8 over what the plugin registered and
@@ -3066,6 +3174,8 @@ fn dashboard_widgets_and_bar_nodes() {
         ),
     ];
     assert!(added.iter().all(Result::is_ok));
+    assert_eq!(admin::set_admin_bar_node_class("n", "open"), Ok(()));
+    assert_eq!(admin::set_admin_bar_node_class("other", "x"), Ok(()));
     host.state(|state| {
         let widget = crate::test::Widget {
             id: "w".into(),
@@ -3084,6 +3194,7 @@ fn dashboard_widgets_and_bar_nodes() {
             capability: "edit_posts".into(),
             screens: "front".into(),
             priority: 31,
+            class: "open".into(),
         };
         assert_eq!(state.bar_nodes, [node]);
     });

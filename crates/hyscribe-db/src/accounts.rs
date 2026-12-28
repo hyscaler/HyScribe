@@ -342,6 +342,7 @@ impl Accounts {
                     killer,
                     urls: Vec::new(),
                     kept: None,
+                    limits: None,
                 };
                 self.pools().insert(id.to_string(), db);
                 Ok(())

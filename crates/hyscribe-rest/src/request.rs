@@ -17,6 +17,8 @@ use crate::schema::{Checked, Refusal, sanitize_value_from_schema, validate_value
 pub(crate) struct Params {
     /// The request's method.
     pub(crate) method: String,
+    /// `get_route()`: the path asked for.
+    pub(crate) path: Vec<u8>,
     /// The regex of the route matched.
     pub(crate) route: &'static str,
     /// The JSON body's, for a JSON content type.
@@ -85,6 +87,17 @@ impl Params {
                 Some((_, held)) => *held = value.clone(),
                 None => merged.push((key.clone(), value.clone())),
             }
+        }
+        merged
+    }
+
+    /// `get_params()` as a callback is told them: with `rest_route` only
+    /// under pretty permalinks.
+    pub(crate) fn told(&self, context: &Context) -> Vec<(Key, Value)> {
+        let mut merged = self.merged();
+        let plain = context.option("permalink_structure");
+        if plain.is_none_or(|structure| crate::unserialized(&structure).is_empty()) {
+            merged.retain(|(key, _)| key.to_php_string() != b"rest_route");
         }
         merged
     }

@@ -205,6 +205,9 @@ hyscribe_sdk::callbacks! {
         HandledUpload => handled_upload,
         UniqueFilename => unique_filename,
         AdminHead => admin_head,
+        InHeader => in_header,
+        FramePage => frame_page,
+        FrameEditor => frame_editor,
         Load => load_page,
         AdminNotices => admin_notices,
         AllAdminNotices => all_admin_notices,
@@ -2888,6 +2891,53 @@ fn scripts(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// While `ext_hooks` is `frame` as it loads (SDK 0.10): menus between two of
+/// core's, entries taken out of its own menu and of core's, output at the
+/// top of every screen and settings of the block editor's.
+fn frame() -> Result<(), SdkError> {
+    let (top, cb) = ("ext-frame", Cb::FramePage);
+    admin::add_menu_page_at(("Ext Frame", "Ext Frame"), "read", top, cb, "", 58.5)?;
+    let two = "Ext Frame Two";
+    admin::add_menu_page_at((two, two), "read", "ext-frame-two", cb, "", 58.25)?;
+    let tools = "ext-frame-tools";
+    let page = "Ext Frame Tools";
+    admin::add_submenu_page(top, page, "Frame Tools", "manage_options", tools, cb, None)?;
+    let more = "ext-frame-more";
+    admin::add_submenu_page(top, "Ext Frame More", "Frame More", "read", more, cb, None)?;
+    for item in [top, more, "ext-frame-none"] {
+        admin::remove_submenu_page(top, item)?;
+    }
+    admin::remove_submenu_page("options-general.php", "options-writing.php")?;
+    hooks::on_action("in_admin_header", Cb::InHeader, 10, 0)?;
+    hooks::on_filter("block_editor_settings_all", Cb::FrameEditor, 10, 2)
+}
+
+/// `in_admin_header`: what a theme's own top bar prints.
+fn in_header(_: Vec<Value>) -> Answer {
+    text("<div id=\"ext-header\">ext-header</div>".into())
+}
+
+/// The pages of [`frame`].
+fn frame_page(_: Vec<Value>) -> Answer {
+    text("<div class=\"wrap\"><h1>Ext Frame</h1><p id=\"ext-frame\">ext-frame</p></div>".into())
+}
+
+/// `block_editor_settings_all`: the post as the template tags and as the
+/// context have it, in a setting of its own, and a changed placeholder.
+fn frame_editor(args: Vec<Value>) -> Answer {
+    let [Value::Json(settings), Value::Json(context)] = &args[..] else {
+        return Err("no settings or no context".into());
+    };
+    let id = context::get_the_id().map_err(why)?.unwrap_or_default();
+    let post = context.contains(&format!("\"post\":{id}"));
+    let name = json_field(context, "name").unwrap_or_default();
+    let body = settings.strip_prefix('{').unwrap_or_default();
+    let own = format!("\"extFrame\":\"{name} {id} {post}\",\"bodyPlaceholder\":\"Ext\",");
+    let old = "\"bodyPlaceholder\"";
+    let body = body.replacen(old, "\"extPlaceholder\"", 1);
+    Ok(Value::Json(format!("{{{own}{body}")))
+}
+
 /// Whether the admin hooks are on: `ext_hooks` is `admin` (SDK 0.8).
 fn admin_on() -> bool {
     switched().as_deref() == Some("admin")
@@ -2906,7 +2956,8 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
         admin::enqueue_media(Some(2)).map_err(why)?;
         return Ok(Value::Null);
     }
-    if !admin_on() {
+    let framed = switched().as_deref() == Some("frame");
+    if !admin_on() && !framed {
         return Ok(Value::Null);
     }
     let asset = |kind, handle: &str, src: &str, deps: &[&str], placement: &str| Asset {
@@ -2922,10 +2973,13 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
             AssetKind::Style,
             "ext-admin",
             "css/admin.css",
-            &[],
+            if framed { &["wp-components"] } else { &[] },
             "all",
         ))?;
         assets::enqueue(AssetKind::Style, "ext-admin")?;
+        if framed {
+            return Ok(());
+        }
         assets::register(&asset(
             AssetKind::Script,
             "ext-admin",
@@ -11405,7 +11459,7 @@ fn in_init() -> String {
         &admin::add_menu_page("T", "T", "read", "ext-x", Cb::TopPage, "x.svg", None),
         &admin::register_setting("hyscribe_test", "siteurl", "{}", None),
         &admin::register_setting("general", "ext", "{}", None),
-        &admin::register_setting("hyscribe_test", "ext", "{\"default\":1}", None),
+        &admin::register_setting("hyscribe_test", "ext", "{\"prepare_callback\":1}", None),
         &admin::register_setting("hyscribe_test", "ext", "[", None),
         &admin::register_setting("hyscribe_test", "ext", "[1]", None),
         &admin::register_setting("hyscribe_test", "ext", "1", None),
@@ -11523,10 +11577,10 @@ Err(SdkError::Invalid("a page has a capability"))
 Err(SdkError::Invalid("an icon is a dashicons class, or none"))
 Err(SdkError::Denied("option siteurl is not in the manifest"))
 Err(SdkError::Invalid("general is not a settings group of its own"))
-Err(SdkError::Invalid("a setting's arguments are its type, label and description"))
+Err(SdkError::Invalid("a setting's arguments are its type, label, description, default and show_in_rest"))
 Err(SdkError::Invalid("not JSON"))
-Err(SdkError::Invalid("a setting's arguments are its type, label and description"))
-Err(SdkError::Invalid("a setting's arguments are its type, label and description"))
+Err(SdkError::Invalid("a setting's arguments are its type, label, description, default and show_in_rest"))
+Err(SdkError::Invalid("a setting's arguments are its type, label, description, default and show_in_rest"))
 Err(SdkError::Invalid("reading is not a settings page of its own"))
 Err(SdkError::Invalid(" is not a settings page of its own"))
 Err(SdkError::Invalid("a field's arguments are an object"))
@@ -12420,6 +12474,17 @@ fn file_load(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// Settings of its own with a default that the REST API shows (SDK 0.10):
+/// one by its option's name, one by a name and a schema.
+fn shown_settings() -> Result<(), SdkError> {
+    let group = "hyscribe_rest";
+    let shown = r#"{"type":"integer","label":"Shown","description":"How many.","default":7,"show_in_rest":true}"#;
+    admin::register_setting(group, "ext_shown", shown, None)?;
+    let layout = r#"{"type":"object","default":{"cols":2},"show_in_rest":{"name":"ext_layout_rest","schema":{"properties":{"cols":{"type":"integer","minimum":1},"wide":{"type":"boolean"}}}}}"#;
+    admin::register_setting(group, "ext_layout", layout, None)?;
+    admin::register_setting(group, "ext_unshown", r#"{"default":"unshown"}"#, None)
+}
+
 fn admin_pages() -> Result<(), SdkError> {
     let top = "hyscribe-test-top";
     admin::add_menu_page(
@@ -13116,6 +13181,9 @@ impl Plugin for Guest {
             hooks::on_action("register_form", Cb::RegisterForm, 10, 0).map_err(why)?;
         }
         attach_named().map_err(why)?;
+        if switched().as_deref() == Some("frame") {
+            frame().map_err(why)?;
+        }
         attach_user_hooks().map_err(why)?;
         if switched().as_deref() == Some("checks") {
             for hook in ["login_form", "lostpassword_form", "comment_form"] {
@@ -13461,6 +13529,7 @@ impl Plugin for Guest {
         let name = "hooked_block_hyscribe-test/hooked";
         hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
         admin_pages().map_err(why)?;
+        shown_settings().map_err(why)?;
         if matches!(options::get("ext_screens"), Ok(Some(_))) {
             report_page().map_err(why)?;
         }

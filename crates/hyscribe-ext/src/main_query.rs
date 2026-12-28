@@ -27,13 +27,14 @@ const CLAUSE_KEYS: [&str; 7] = [
 ];
 
 /// The conditional tags `is` answers.
-pub(crate) const FLAGS: [&str; 21] = [
+pub(crate) const FLAGS: [&str; 22] = [
     "is_main_query",
     "is_home",
     "is_front_page",
     "is_archive",
     "is_search",
     "is_feed",
+    "is_comment_feed",
     "is_paged",
     "is_category",
     "is_tag",

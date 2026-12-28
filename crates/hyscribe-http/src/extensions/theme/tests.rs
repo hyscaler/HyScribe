@@ -8408,8 +8408,8 @@ async fn a_classic_comment_form_greets_the_user() {
 
 /// The extensions' asset calls on an hs-admin screen are kept and replayed
 /// on the screen's own queues (SDK 0.8): registrations, enqueues, inline
-/// code, script data and the helpers, styles and scripts apart, a style with
-/// what it depends on; a `wp_*_is()` question is not served.
+/// code, script data and the helpers, styles and scripts apart, each once, a
+/// style with what it depends on; a `wp_*_is()` question is not served.
 #[test]
 fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     let theme = Theme::new(true);
@@ -8466,6 +8466,12 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     assert_eq!(styles.is(false, "plain", "registered"), Some(true));
     assert_eq!(styles.is(false, "needs", "enqueued"), Some(true));
     assert_eq!(styles.is(false, "plain", "enqueued"), Some(true));
+    // The next replay takes only what was called since.
+    let mut later = Assets::new();
+    theme.enqueue(AssetKind::Style, "needs").unwrap();
+    theme.admin_assets(&mut later, true);
+    assert_eq!(later.is(false, "plain", "registered"), Some(false));
+    assert_eq!(later.is(false, "needs", "enqueued"), Some(true));
     let mut scripts = Assets::new();
     theme.admin_assets(&mut scripts, false);
     assert_eq!(scripts.is(true, "foot", "registered"), Some(true));
@@ -10491,18 +10497,29 @@ fn a_canvas_leaves_out_what_the_screen_dequeued() {
     theme.enqueue(AssetKind::Style, "kept").unwrap();
     let dequeue = AssetCall::Dequeue(AssetKind::Style, "kept".into());
     theme.asset_call(&dequeue).unwrap();
-    let enqueued = |theme: &Theme| {
-        let mut assets = Assets::new();
-        theme.admin_assets(&mut assets, true);
-        assert_eq!(assets.is(false, "kept", "registered"), Some(true));
-        assets.is(false, "kept", "enqueued")
+    let mut screen = Assets::new();
+    theme.admin_assets(&mut screen, true);
+    assert_eq!(screen.is(false, "kept", "registered"), Some(true));
+    assert_eq!(screen.is(false, "kept", "enqueued"), Some(false));
+    let script = Asset {
+        kind: AssetKind::Script,
+        handle: "app".into(),
+        ..asset
     };
-    assert_eq!(enqueued(&theme), Some(false));
+    theme.register_asset("plug", &script).unwrap();
+    theme.enqueue(AssetKind::Script, "app").unwrap();
     let page = theme.open_canvas();
     theme.enqueue(AssetKind::Style, "kept").unwrap();
-    assert_eq!(enqueued(&theme), Some(true));
+    let mut canvas = Assets::new();
+    theme.admin_assets(&mut canvas, true);
+    assert_eq!(canvas.is(false, "kept", "enqueued"), Some(true));
     theme.close_canvas(page);
-    assert_eq!(enqueued(&theme), Some(false));
+    // The screen's own calls are back: its scripts, and no style again.
+    let mut footer = Assets::new();
+    theme.admin_assets(&mut footer, true);
+    theme.admin_assets(&mut footer, false);
+    assert_eq!(footer.is(false, "kept", "registered"), Some(false));
+    assert_eq!(footer.is(true, "app", "enqueued"), Some(true));
 }
 
 /// The template filters of a classic theme's front page are handed the

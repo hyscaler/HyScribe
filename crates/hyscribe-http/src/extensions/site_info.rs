@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! What an extension's `context` reads of the site anywhere in a request
-//! (SDK 0.8): `get_bloginfo()`, the active plugins, the active theme and its
-//! global settings and styles (SDK 0.10).
+//! (SDK 0.8): `get_bloginfo()`, the active plugins, the size an upload may
+//! have, the active theme and its global settings and styles (SDK 0.10).
 
 use hyscribe_admin::appearance::{HEADER_BYTES, file_data};
 use hyscribe_kses::{esc_url_raw, strip_tags};
@@ -21,6 +21,7 @@ pub(super) const NAMES: &[&str] = &[
     "is_plugin_active",
     "is_plugin_inactive",
     "wp_get_theme",
+    "wp_max_upload_size",
     "wp_get_global_settings",
     "wp_get_global_styles",
 ];
@@ -52,6 +53,9 @@ pub(super) fn answer(
                 .iter()
                 .any(|(_, listed)| listed.to_php_string() == *file);
             Value::Bool(found == (name == "is_plugin_active"))
+        }
+        ("wp_max_upload_size", []) => {
+            Value::Int(i64::try_from(site.upload_max()).unwrap_or(i64::MAX))
         }
         ("wp_get_theme", []) => {
             let stylesheet = site.option("stylesheet");

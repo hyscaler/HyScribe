@@ -22,7 +22,7 @@ struct Fake {
     /// Whether an extension registered and enqueued a script module.
     modules: bool,
     /// The media templates an extension's `wp_enqueue_media()` adds.
-    media: &'static str,
+    media: std::cell::Cell<&'static str>,
     /// How many times `enqueue_block_types()` ran.
     block_types: std::cell::Cell<usize>,
     /// The `block_assets_phase()` calls made on the screen.
@@ -121,7 +121,7 @@ impl PageSite for Fake {
         }
     }
     fn extension_media(&self, _: &mut Assets, _: &Browser) -> String {
-        self.media.into()
+        self.media.get().into()
     }
     fn enqueue_block_types(&self) {
         self.block_types.set(self.block_types.get() + 1);
@@ -879,7 +879,7 @@ fn a_module_queued_by_the_screen_and_an_extension_prints_once() {
 #[test]
 fn the_first_media_enqueue_wins() {
     let site = Fake {
-        media: "<script id=\"tmpl-extension-media\"></script>",
+        media: "<script id=\"tmpl-extension-media\"></script>".into(),
         ..site()
     };
     let html = render(&site, &page(&[], "", ""));
@@ -891,6 +891,26 @@ fn the_first_media_enqueue_wins() {
     };
     let html = render(&site, &own);
     assert!(!html.contains("tmpl-extension-media"));
+    // Asked by a page's own callback, after the head.
+    let late = self::site();
+    let callback = || {
+        late.media.set("<script id=\"tmpl-late\"></script>");
+        ("<p>Mine</p>".to_string(), false)
+    };
+    let extras = Extras {
+        callback: Some(&callback),
+        ..Extras::default()
+    };
+    let page = page(&[], "", "");
+    let html = admin_page_with(&late, &page, &Browser::default(), &extras).unwrap();
+    assert_eq!(
+        html.split_once("<p>Mine</p>")
+            .unwrap()
+            .1
+            .matches("tmpl-late")
+            .count(),
+        1
+    );
 }
 
 #[test]

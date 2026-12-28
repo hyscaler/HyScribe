@@ -40,6 +40,8 @@ pub struct TermArgs {
     pub exclude: Vec<u64>,
     /// `search`: the terms whose name or slug contains it.
     pub search: Option<String>,
+    /// `name__like`: the terms whose name contains it.
+    pub name_like: Option<String>,
     /// `slug`, each as `sanitize_title()` leaves it.
     pub slugs: Vec<Vec<u8>>,
     /// `name`, each as `sanitize_term_field()` leaves it.
@@ -248,6 +250,7 @@ pub fn keyed_terms(site: &dyn Site, args: &TermArgs) -> Vec<(usize, Term)> {
             Vec::new()
         },
         search: args.search.clone(),
+        name_like: args.name_like.clone(),
         parent: args.parent.map(i64::unsigned_abs),
         nonempty: args.hide_empty && !hierarchical,
         order: order.map(|order| (order, !ascending)),

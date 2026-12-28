@@ -33,6 +33,13 @@ pub fn is_plugin_inactive(plugin: &str) -> Result<bool, SdkError> {
     Ok(context::get("is_plugin_inactive", &[Value::from(plugin)])? == Value::Bool(true))
 }
 
+/// `wp_max_upload_size()`: the bytes an uploaded file may have, 0 where the
+/// site keeps no uploads.
+pub fn wp_max_upload_size() -> Result<u64, SdkError> {
+    let size = context::get("wp_max_upload_size", &[])?;
+    Ok(crate::wp::absint(&size))
+}
+
 /// `wp_get_theme()`'s `Name`, `Version`, `TextDomain`, `Template`,
 /// `Stylesheet`, `Author`, `AuthorURI`, `ThemeURI` and `Description`, as
 /// JSON.

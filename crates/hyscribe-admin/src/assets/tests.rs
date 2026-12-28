@@ -630,14 +630,52 @@ fn the_script_loader_tag_filter_is_applied_to_a_tag_with_a_source() {
     assert!(text(&args[1]).ends_with("/x/one.js?ver=1"), "{args:?}");
 }
 
+/// A plugin's stylesheet prints its medium as PHP prints it, after the
+/// styles it needs; the first of a handle stays, and none needs itself.
+#[test]
+fn a_plugin_s_stylesheet_prints_its_medium() {
+    let golden = include_str!("../../../hyscribe-http/tests/golden/style-media.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let [case, media, "", tag] = line.split('\t').collect::<Vec<_>>()[..] else {
+            continue;
+        };
+        let (handle, media) = (format!("ext-{case}"), unhex(media));
+        let media = String::from_utf8(media).unwrap();
+        let file = format!("{SITE}/wp-content/plugins/hyscribe-test/a.css");
+        let mut assets = Assets::new();
+        assets.register_own_style((&handle, &file), (&[], "1.0"), &media);
+        assets.register_own_style((&handle, "/other.css"), (&[], "2.0"), "all");
+        assets.enqueue_style(&handle);
+        let ours = String::from_utf8(assets.print_admin_styles(&Oracle::default())).unwrap();
+        let php = String::from_utf8(unhex(tag)).unwrap();
+        assert_eq!(ours, php.replace("http://127.0.0.1:8081", SITE), "{case}");
+        seen += 1;
+    }
+    assert_eq!(seen, 2);
+    let mut assets = Assets::new();
+    let [base, itself] = [["base".to_string()], ["loop".to_string()]];
+    assets.register_own_style(("base", "/b.css"), (&[], "1"), "");
+    assets.register_own_style(("top", "/t.css"), (&base, "1"), "print");
+    assets.register_own_style(("loop", "/l.css"), (&itself, "1"), "all");
+    assets.enqueue_style("top");
+    assets.enqueue_style("loop");
+    let ours = String::from_utf8(assets.print_admin_styles(&Oracle::default())).unwrap();
+    let of = |ours: &str| -> Vec<String> {
+        let tags = ours.lines().map(|tag| tag.split("media=").nth(1).unwrap());
+        tags.map(String::from).collect()
+    };
+    assert_eq!(of(&ours), ["'all' />", "'print' />"], "{ours}");
+}
+
 /// A style that needs others prints after them, and one that would need
 /// itself is not registered.
 #[test]
 fn a_registered_style_prints_after_what_it_needs() {
     let mut assets = Assets::new();
     let deps = |handles: &[&str]| handles.iter().map(ToString::to_string).collect::<Vec<_>>();
-    assets.register_style_needing("ext-a", "/a.css", &deps(&["wp-components"]), "1");
-    assets.register_style_needing("ext-b", "/b.css", &deps(&["ext-b"]), "1");
+    assets.register_own_style(("ext-a", "/a.css"), (&deps(&["wp-components"]), "1"), "all");
+    assets.register_own_style(("ext-b", "/b.css"), (&deps(&["ext-b"]), "1"), "all");
     assert!(!assets.styles.added.contains_key("ext-b"));
     let held = &assets.styles.added["ext-a"];
     assert_eq!(held.deps, ["wp-components"]);

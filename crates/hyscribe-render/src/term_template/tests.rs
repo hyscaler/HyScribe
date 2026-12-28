@@ -508,7 +508,7 @@ fn the_query_limit_and_arguments() {
     assert_eq!(list(&site, &none).1.limit, None);
 }
 
-/// `search`, `slug` and `name` reach the query as they are given.
+/// `search`, `name__like`, `slug` and `name` reach the query as they are given.
 #[test]
 fn text_arguments_reach_the_query() {
     let all = vec![term(1, 0, 1)];
@@ -516,12 +516,14 @@ fn text_arguments_reach_the_query() {
     let args = TermArgs {
         taxonomy: "category".into(),
         search: Some("ar".into()),
+        name_like: Some("hi".into()),
         slugs: vec![b"a".to_vec(), b"b".to_vec()],
         names: vec![b"A B".to_vec()],
         ..TermArgs::default()
     };
     let (_, query) = list(&site, &args);
     assert_eq!(query.search.as_deref(), Some("ar"));
+    assert_eq!(query.name_like.as_deref(), Some("hi"));
     assert_eq!(query.slugs, [b"a".to_vec(), b"b".to_vec()]);
     assert_eq!(query.names, [b"A B".to_vec()]);
 }

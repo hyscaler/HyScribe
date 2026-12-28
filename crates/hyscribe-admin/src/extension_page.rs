@@ -13,24 +13,24 @@ use crate::page::{Extras, HelpTab, Page, PageSite, Request, admin_page_with};
 /// The page asked as `page` under `pagenow`, with the post type `typenow` of
 /// the menu it is under if any, whose hook is `hook`: `title`
 /// its page title, `head` what the admin header prints before the page
-/// (`options-head.php`'s notices under Settings), `printed` what its
-/// callback printed, or the message of its fatal error, which ends the page
-/// there, `help` the Help panel's tabs and sidebar its
+/// (`options-head.php`'s notices under Settings), `callback` runs its
+/// callback after the header and answers what it printed, or the message of
+/// its fatal error, which ends the page there, `help` the Help panel's tabs and sidebar its
 /// `load-{$page_hook}` callbacks set (SDK 0.10); `None` when
 /// `user_can_access_admin_page()` turns the user away.
 pub fn extension_page(
     site: &dyn PageSite,
     (pagenow, typenow, page, hook): (&str, &str, &str, &str),
-    (title, head, printed): (&str, &str, Result<&[u8], &str>),
+    (title, head, callback): (&str, &str, &dyn Fn() -> Result<Vec<u8>, String>),
     (help, sidebar): (&[HelpTab], &str),
     request: &Request,
 ) -> Option<String> {
-    let content = match printed {
-        Ok(printed) => format!("{head}{}", String::from_utf8_lossy(printed)),
-        Err(message) => format!("{head}{}", crate::die::rest_of_page(message)),
+    let run = || match callback() {
+        Ok(printed) => (String::from_utf8_lossy(&printed).into_owned(), false),
+        Err(message) => (crate::die::rest_of_page(&message), true),
     };
     let extras = Extras {
-        ends: printed.is_err(),
+        callback: Some(&run),
         ..Extras::default()
     };
     let page = Page {
@@ -56,7 +56,7 @@ pub fn extension_page(
         admin_head: "",
         admin_footer: "",
         footer_scripts: "",
-        content: &content,
+        content: head,
         canonical: request.canonical,
         origin: request.origin,
         view: None,

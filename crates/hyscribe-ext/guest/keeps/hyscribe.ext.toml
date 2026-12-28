@@ -37,13 +37,13 @@ cookies = ["keep_pref"]
 bar_nodes = ["keep-item"]
 
 [headers]
-send = ["Cache-Control", "X-Keep-wp", "X-Keep-redirect"]
+send = ["Cache-Control", "X-Keep-wp", "X-Keep-redirect", "X-Keep-args"]
 
 [hooks]
 actions = ["init", "wp", "template_redirect", "wp_head", "wp_footer", "keep_slot", "keep_slot_unheard"]
 filters = [
-  "rest_post_query", "rest_page_query", "rest_attachment_query", "rest_category_query", "rest_comment_query", "rest_user_query",
+  "rest_post_query", "rest_page_query", "rest_attachment_query", "rest_category_query", "rest_post_tag_query", "rest_comment_query", "rest_user_query",
   "rest_prepare_post", "rest_prepare_page", "rest_prepare_attachment", "rest_prepare_category", "rest_prepare_comment", "rest_prepare_user",
   "comments_clauses", "comment_feed_where", "wp_theme_json_data_theme", "get_block_templates",
-  "render_block_core/group",
+  "render_block_core/group", "keep_slot_unheard",
 ]

@@ -11,7 +11,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use crate::block_hooks::{
     Callback, TemplateFields, apply_block_hooks_to_content, ignored_meta, in_template_part,
-    template_context,
+    template_context, template_entries,
 };
 use crate::template_types::theme_default_type;
 
@@ -184,12 +184,10 @@ pub fn block_template(
         let (slug, content, text) = hooked(one);
         saved.extend((text.source == "custom").then(|| slug.clone()));
         let fields = text.fields(theme.slug().as_bytes(), &slug, &content, None);
-        let mut object = template_context(&fields);
-        if let Value::Array(entries) = &mut object {
-            let has_file = Value::Bool(file(&slug).is_some());
-            entries.push((Key::String(b"has_theme_file".to_vec()), has_file));
-        }
-        objects.push(object);
+        let mut object = template_entries(&fields);
+        let has_file = Value::Bool(file(&slug).is_some());
+        object.push((Key::String(b"has_theme_file".to_vec()), has_file));
+        objects.push(Value::Array(object));
     }
     let asked = list(slugs.iter().map(|slug| Value::String(slug.to_vec())));
     let query = vec![(Key::String(b"slug__in".to_vec()), asked)];

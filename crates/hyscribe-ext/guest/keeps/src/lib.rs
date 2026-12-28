@@ -22,6 +22,7 @@ use hyscribe_sdk::{
 hyscribe_sdk::callbacks! {
     enum Cb {
         Asked => asked,
+        Told => told,
         Prepared => prepared,
         Comments => leave_out,
         Tags => tags,
@@ -138,6 +139,16 @@ fn added(state: &str) -> [&'static str; 4] {
     }
 }
 
+/// `keep-args {...}`: tells the arguments in a header and puts those of the
+/// object on them.
+fn told(args: Vec<Value>) -> Answer {
+    let state = state();
+    let more = state.split_once('{').map_or("", |(_, more)| more);
+    let given = arg(&args, 0);
+    headers::header("X-Keep-args", given).map_err(why)?;
+    Ok(merged(given, more.strip_suffix('}').unwrap_or(more)))
+}
+
 fn asked(args: Vec<Value>) -> Answer {
     let hook = hooks::current().unwrap_or_default();
     let at = match hook.as_str() {
@@ -184,6 +195,8 @@ fn leave_out(args: Vec<Value>) -> Answer {
             &Value::Json(r#"["review"]"#.into()),
         ),
         "keep-comments-pages" => comments::add_where("post_type", "!=", &"page".into()),
+        "keep-comments-regexp" => comments::add_where("comment_type", "REGEXP", &"x".into()),
+        "keep-comments-list" => comments::add_where("comment_type", "IN", &"x".into()),
         _ => comments::add_where("comment_author_email", "=", &"x".into()),
     };
     left.map_err(why)?;
@@ -399,16 +412,27 @@ fn start(state: &str) -> Result<(), SdkError> {
         if state.starts_with("keep-fire") {
             hooks::on_action("keep_slot", Cb::Slot, 10, 1)?;
             hooks::on_action("keep_slot", Cb::SlotLast, 30, 1)?;
+            // A filter's answer is not printed.
+            hooks::on_filter("keep_slot_unheard", Cb::Echo, 10, 1)?;
         }
         return Ok(());
     }
     if state.starts_with("keep-comments") {
+        let limits = match state {
+            "keep-comments-trap" => Cb::Trap,
+            _ => Cb::Comments,
+        };
         for hook in ["comments_clauses", "comment_feed_where"] {
-            hooks::on_filter(hook, Cb::Comments, 10, 2)?;
+            hooks::on_filter(hook, limits, 10, 2)?;
         }
     }
     if state.starts_with("keep-cache") {
         hooks::on_action("template_redirect", Cb::Cached, 10, 0)?;
+    }
+    if state.starts_with("keep-args") {
+        for name in TYPES.into_iter().chain(["post_tag"]) {
+            hooks::on_filter(&format!("rest_{name}_query"), Cb::Told, 10, 2)?;
+        }
     }
     match state {
         "keep-notin" | "keep-parent" | "keep-in" | "keep-tax" | "keep-meta" | "keep-size"

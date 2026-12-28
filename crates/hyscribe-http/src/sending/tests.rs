@@ -152,4 +152,7 @@ fn an_age_is_read_alone() {
     ] {
         assert_eq!(age_of(other), None, "{other:?}");
     }
+    let bytes = HeaderValue::from_bytes(b"max-age=3\xff").unwrap();
+    let map = HeaderMap::from_iter([(header::CACHE_CONTROL, bytes)]);
+    assert_eq!(age(&map), None);
 }

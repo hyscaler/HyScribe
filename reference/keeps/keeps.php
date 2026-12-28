@@ -78,6 +78,30 @@ if ( isset( $added[ $state ] ) ) {
 	}
 }
 
+// `keep-args {...}`: the arguments a collection hands its filter, told in a
+// header, and those of the object put on them; `keep-args-admin` as user 1.
+if ( str_starts_with( $state, 'keep-args' ) ) {
+	list( $keep_as, $keep_more ) = explode( ' ', $state, 2 );
+	if ( 'keep-args-admin' === $keep_as ) {
+		add_filter(
+			'determine_current_user',
+			function () {
+				return 1;
+			},
+			99
+		);
+	}
+	foreach ( array( 'post', 'page', 'attachment', 'category', 'post_tag', 'comment', 'user' ) as $keep_type ) {
+		add_filter(
+			"rest_{$keep_type}_query",
+			function ( $args ) use ( $keep_more ) {
+				header( 'X-Keep-args: ' . wp_json_encode( $args, JSON_UNESCAPED_SLASHES ) );
+				return array_merge( $args, json_decode( $keep_more, true ) );
+			}
+		);
+	}
+}
+
 $prepared = array(
 	'keep-strip'  => function ( $response ) {
 		array_walk_recursive(
@@ -208,6 +232,12 @@ if ( 'keep-fire' === $state ) {
 	add_action( 'keep_slot', $keep_print( 'other' ), 10 );
 	add_action( 'keep_slot', $keep_print( 'own last' ), 20 );
 	add_action( 'keep_slot', $keep_print( 'other last' ), 30 );
+	add_filter(
+		'keep_slot_unheard',
+		function ( $given ) {
+			return $given;
+		}
+	);
 	add_action(
 		'wp_footer',
 		function () {

@@ -67,6 +67,8 @@ impl Plugin for Demo {
         hooks::on_filter("demo_outer", Cb::Nested, 10, 1).map_err(why)?;
         hooks::on_filter("demo_inner", Cb::Append, 20, 1).map_err(why)?;
         hooks::on_action("demo_seen", Cb::Seen, 10, 0).map_err(why)?;
+        hooks::on_action("demo_own_slot", Cb::Append, 7, 1).map_err(why)?;
+        hooks::on_action("demo_own_slot", Cb::Count, 8, 1).map_err(why)?;
         hooks::on_filter("demo_gone", Cb::Append, 10, 1).map_err(why)?;
         assert!(hooks::remove("demo_gone", Cb::Append, 10));
         assert!(!hooks::remove("demo_gone", Cb::Append, 10));
@@ -136,7 +138,7 @@ fn registers_in_init_only() {
     let host = host();
     host.add("the_content", 1, |_| Value::Null);
     let hooks_added = host.state(|state| state.hooks());
-    assert_eq!(hooks_added.len(), 5);
+    assert_eq!(hooks_added.len(), 7);
     assert_eq!(
         hooks_added.get(1),
         Some(&Hook {
@@ -310,6 +312,10 @@ fn limits_comments_and_prints_an_action() {
     host.add("demo_slot", 5, |_| text("<b>first</b>"));
     host.add("demo_slot", 9, |_| text("last"));
     assert_eq!(hooks::print::<Demo>("demo_slot", &[]), "<b>first</b>last");
+    // The plugin's own among them, and nothing for an answer that is no text.
+    host.add("demo_own_slot", 9, |_| text("last"));
+    let printed = hooks::print::<Demo>("demo_own_slot", &[text("own")]);
+    assert_eq!(printed, "own+demolast");
     assert_eq!(hooks::print::<Demo>("demo_unheard", &[]), "");
 }
 

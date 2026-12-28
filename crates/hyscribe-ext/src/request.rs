@@ -893,9 +893,6 @@ impl Request {
     /// of comments of `args`: everything where a callback did not run to its
     /// end, as it may be the one that keeps a comment from the visitor.
     pub fn comment_limits(&self, hook: &str, args: &Value) -> CommentLimits {
-        if !self.attached(hook) {
-            return CommentLimits::default();
-        }
         let before = self.unrun(hook);
         // An action's filter within another's keeps its own.
         let held = std::mem::take(&mut *lock(&self.0.comment_limits));

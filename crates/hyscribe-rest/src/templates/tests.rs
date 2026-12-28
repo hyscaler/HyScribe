@@ -506,6 +506,7 @@ fn a_filter_changes_the_templates_found() {
     // What crossed as it was has every field again.
     let object = |template: &Template| filtered_object(template);
     assert_eq!(object(&first), first);
+    assert_eq!(object(&second), second);
 }
 
 /// `template` as an answer that changed its title alone holds it, but that

@@ -13,17 +13,16 @@ pub(crate) type Values = HashMap<String, String>;
 
 /// `convert_variables_to_value( $styles, $values )`.
 pub(crate) fn convert(styles: &mut Value, values: &Values) {
-    let Value::Array(entries) = styles else {
-        return;
-    };
-    for (_, style) in entries.iter_mut() {
-        match style {
-            Value::Array(_) => convert(style, values),
-            Value::String(text) if !is_empty_string(text) => {
-                *text = resolved(&String::from_utf8_lossy(text), values).into_bytes();
+    match styles {
+        Value::Array(entries) => {
+            for (_, style) in entries.iter_mut() {
+                convert(style, values);
             }
-            _ => {}
         }
+        Value::String(text) if !is_empty_string(text) => {
+            *text = resolved(&String::from_utf8_lossy(text), values).into_bytes();
+        }
+        _ => {}
     }
 }
 
@@ -55,9 +54,9 @@ fn variables(style: &str) -> Vec<(&str, &str, &str)> {
         };
         let past = name + length;
         let fallback = starts(style, past).into_iter().find_map(|from| {
-            let run = part(from, style.len()).split(is_space).next()?;
-            let (fallback, _) = run.rsplit_once(')')?;
-            Some((from, from + fallback.len()))
+            let rest = part(from, style.len());
+            let run = part(from, from + rest.find(is_space).unwrap_or(rest.len()));
+            run.rfind(')').map(|close| (from, from + close))
         });
         if let Some((from, close)) = fallback {
             at = close + 1;
@@ -70,8 +69,8 @@ fn variables(style: &str) -> Vec<(&str, &str, &str)> {
 /// Where a fallback may start past `at`, as `,?\s?` tries them.
 fn starts(style: &str, at: usize) -> Vec<usize> {
     let past = |at: usize, is: fn(char) -> bool| {
-        let rest = style.get(at..)?.strip_prefix(is)?;
-        Some(style.len() - rest.len())
+        let rest = style.get(at..).unwrap_or_default().strip_prefix(is);
+        rest.map(|rest| style.len() - rest.len())
     };
     let comma = past(at, |c| c == ',').into_iter().chain([at]);
     comma

@@ -4200,11 +4200,12 @@ fn limit_comments(
     (column, compare, value): (String, String, Lifted),
 ) -> Result<(), SdkError> {
     use hyscribe_sqlcheck::clauses::{CommentColumn, CommentLimits, Compare, Operand};
-    let prefix = table_prefix(state)?;
+    let prefix = table_prefix(state);
     let value = lifted(value);
     let (_, shared, _) = answering(state, &COMMENT_CLAUSES)?;
     let mut limits = lock(&shared.comment_limits);
-    let added = value.and_then(|value| {
+    let given = prefix.and_then(|prefix| value.map(|value| (prefix, value)));
+    let added = given.and_then(|(prefix, value)| {
         let column = CommentColumn::parse(&column, &prefix).map_err(refused)?;
         let compare = Compare::parse(&compare).map_err(refused)?;
         let operand = Operand::parse(compare, &value).map_err(refused)?;
@@ -6770,8 +6771,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "compose-html" => |cx: Cx<'_>, args| answer(compose_html(cx.data(), args)),
             func_wrap "compose-inner" => |cx: Cx<'_>, args| answer(compose_inner(cx.data(), args)),
             func_wrap "do-blocks" => |mut cx: Cx<'_>, (text,): (Vec<u8>,)| {
-                let html = do_blocks(cx.data_mut(), text)?;
-                answer(html.map(|html| html.to_php_string()))
+                do_blocks(cx.data_mut(), text)
+                    .and_then(|html| answer(html.map(|html| html.to_php_string())))
             },
             func_wrap "compose-blocks" => |cx: Cx<'_>, args| answer(compose_blocks(cx.data(), args)),
         }),

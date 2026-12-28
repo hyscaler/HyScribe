@@ -972,6 +972,7 @@ fn query_args(context: &Context, params: &Params, kind: Kind) -> Vec<(Key, Value
         .iter()
         .filter_map(|(name, var)| Some(entry(var, param(name)?.clone())))
         .collect();
+    // A request with dates of its own is not served.
     args.push(entry("date_query", Value::Array(Vec::new())));
     args.push(entry(
         "posts_per_page",
@@ -1040,9 +1041,10 @@ fn tax_args(params: &Params, kind: Kind, format: Option<&Value>) -> Option<Vec<(
     }
     let numbered = |clauses: Vec<Value>| (0..).map(Key::Int).zip(clauses);
     let formats = format.map(|_| {
-        let (standard, named): (Vec<_>, Vec<_>) = strings(params, "format")
-            .into_iter()
-            .partition(|format| format == b"standard");
+        // `unset()` leaves the others their keys.
+        let (standard, named): (Vec<_>, Vec<_>) = (0..)
+            .zip(strings(params, "format"))
+            .partition(|(_, format)| format == b"standard");
         let of = |operator: &str| {
             vec![
                 entry("taxonomy", text("post_format")),
@@ -1057,9 +1059,9 @@ fn tax_args(params: &Params, kind: Kind, format: Option<&Value>) -> Option<Vec<(
         if !named.is_empty() {
             let terms = named
                 .iter()
-                .map(|format| text([b"post-format-", &format[..]].concat()));
+                .map(|(at, format)| (Key::Int(*at), text([b"post-format-", &format[..]].concat())));
             let mut clause = of("IN");
-            clause.insert(2, entry("terms", crate::response::list(terms.collect())));
+            clause.insert(2, entry("terms", Value::Array(terms.collect())));
             wanted.push(Value::Array(clause));
         }
         let mut formats = vec![entry("relation", text("OR"))];

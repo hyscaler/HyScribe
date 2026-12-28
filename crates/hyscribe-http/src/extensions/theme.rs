@@ -2017,7 +2017,7 @@ impl Theme {
     fn printed(&self, head: bool) -> Result<Value, String> {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
         let (global, title) = page.head.clone().ok_or(UNSERVED)?;
-        let (supports, background) = {
+        let (supports, background, themes) = {
             let state = lock(&self.0);
             let keys = [
                 "default-color",
@@ -2032,7 +2032,8 @@ impl Theme {
             // A theme's own `wp-head-callback` is not run: its style prints nothing.
             let own = !matches!(&callback, Value::String(name) if name.is_empty() || name == b"_custom_background_cb");
             let defaults = keys.map(|key| state.background_default(key));
-            (state.supports.clone(), (defaults, own))
+            let folder = state.folder.clone().unwrap_or_default();
+            (state.supports.clone(), (defaults, own), folder)
         };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         let mut reads = Reads::new(&page.site, page.handle.clone());
@@ -2063,7 +2064,7 @@ impl Theme {
             body_opened: lock(&page.progress).classic.body_opened(),
             content_styles: &content_styles,
             background: &background,
-            own_file: &|path| own_file(&page.site, &stylesheet, path),
+            own_file: &|path| own_file(&themes, &stylesheet, path),
         };
         let printed = if head {
             classic.wp_head()
@@ -2823,10 +2824,7 @@ impl Theme {
     /// `wp_get_global_styles( $path, $context )`: the site's styles over its
     /// theme's; `origin` `base`, the theme's alone, is not served.
     fn global_styles(&self, args: &[Value]) -> Result<Value, String> {
-        let entries = |at: usize| match args.get(at) {
-            None => Ok(&[][..]),
-            Some(value) => value.as_array().ok_or(UNSERVED),
-        };
+        let entries = |at: usize| args.get(at).and_then(Value::as_array).ok_or(UNSERVED);
         let (path, context) = (entries(0)?, entries(1)?);
         let given =
             |name: &str| hyscribe_phpser::lookup(context, name).filter(|value| !value.is_empty());
@@ -3431,15 +3429,11 @@ fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, 
     Ok(chain)
 }
 
-/// Whether the package of the theme `slug` serves a file of its own at
-/// `path`, a plain path.
-fn own_file(site: &Site, slug: &str, path: &str) -> bool {
+/// Whether the package of the theme `slug` in `themes` serves a file of its
+/// own at `path`, a plain path.
+fn own_file(themes: &std::path::Path, slug: &str, path: &str) -> bool {
     let plain = path.split('/').all(|part| !matches!(part, "" | "." | ".."));
-    let running = site.running.as_ref().filter(|_| plain);
-    running.is_some_and(|running| {
-        let public = running.themes.join(slug).join("public");
-        public.join(path).is_file()
-    })
+    plain && themes.join(slug).join("public").join(path).is_file()
 }
 
 #[cfg(test)]

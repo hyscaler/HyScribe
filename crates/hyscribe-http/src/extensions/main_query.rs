@@ -623,10 +623,10 @@ pub(crate) async fn change_listed(
     let Some(tax) = super::query::change_listed(query, listed, &registered) else {
         return Ok(false);
     };
-    if let Some(group) = tax {
-        looked_up(site, &group, query).await?;
+    match tax {
+        Some(group) => looked_up(site, &group, query).await.map(|()| true),
+        None => Ok(true),
     }
-    Ok(true)
 }
 
 /// Reads the terms of `group`'s clauses onto `query`.

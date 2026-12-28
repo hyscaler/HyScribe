@@ -10,7 +10,7 @@ use axum::body::Body;
 use axum::http::{Request, header};
 use axum::response::Response;
 use hyscribe_config::Database;
-use hyscribe_phpser::json_decode;
+use hyscribe_phpser::{Value, json_decode};
 
 use super::{approve_every, guest};
 use crate::admin::tests::{SAVES, page_of};
@@ -86,16 +86,51 @@ impl Kept {
         self.asked(uri, "").await
     }
 
+    /// The answer to the administrator's script.
+    async fn administered(&self, uri: &str) -> Response {
+        let page = page_of(self.asked("/hs-admin/post-new", &self.cookies).await).await;
+        let (_, rest) = page.split_once("createNonceMiddleware( \"").unwrap();
+        let nonce = rest.split_once('"').unwrap().0;
+        self.sent(uri, &self.cookies, nonce).await
+    }
+
     async fn asked(&self, uri: &str, cookies: &str) -> Response {
+        self.sent(uri, cookies, "").await
+    }
+
+    async fn sent(&self, uri: &str, cookies: &str, nonce: &str) -> Response {
+        let nonce = Some(nonce).filter(|nonce| !nonce.is_empty());
         let request = Request::builder()
-            .uri(uri)
+            .uri(uri.replace("[]", "%5B%5D"))
             .header(header::HOST, "127.0.0.1:8081")
-            .header(header::COOKIE, cookies)
-            .body(Body::empty())
-            .unwrap();
+            .header(header::COOKIE, cookies);
+        let request = match nonce {
+            Some(nonce) => request.header("x-wp-nonce", nonce),
+            None => request,
+        };
+        let request = request.body(Body::empty()).unwrap();
         let served = tower::ServiceExt::oneshot(crate::live(self.site.clone()), request);
         served.await.unwrap()
     }
+}
+
+/// The arguments a callback was told of, by name: PHP's without those the
+/// host keeps to itself.
+fn arguments(headers: &mut Vec<(String, String)>) -> Vec<(String, Value)> {
+    let own = ["author_email", "has_published_posts"];
+    let at = headers.iter().position(|(name, _)| name == "x-keep-args");
+    let Some((_, told)) = at.map(|at| headers.remove(at)) else {
+        return Vec::new();
+    };
+    let told = json_decode(told.as_bytes()).unwrap();
+    let told = told.as_array().unwrap().iter();
+    let mut told: Vec<(String, Value)> = told
+        .map(|(name, value)| (name.to_php_string(), value.clone()))
+        .map(|(name, value)| (String::from_utf8(name).unwrap(), value))
+        .filter(|(name, _)| !own.contains(&name.as_str()))
+        .collect();
+    told.sort_by(|(a, _), (b, _)| a.cmp(b));
+    told
 }
 
 /// The headers golden.sh keeps, as it writes them.
@@ -186,20 +221,29 @@ async fn what_an_extension_keeps_is_kept_as_in_php() {
             kept.state(if row[0] == "-" { "" } else { row[0] }).await;
         }
         let what = format!("{} {}", row[0], row[1]);
-        let response = kept.get(row[1]).await;
+        let response = if state.starts_with("keep-args-admin") {
+            kept.administered(row[1]).await
+        } else {
+            kept.get(row[1]).await
+        };
         let status = response.status().as_u16().to_string();
-        let headers = kept_headers(&response);
+        let mut headers = kept_headers(&response);
+        let told = arguments(&mut headers);
         let mut page = page_of(response).await;
         if !row[1].contains("rest_route=") && !row[1].contains("feed=") {
             page = marks(&page);
         }
         let php = json_decode(row[3].as_bytes()).unwrap();
         let php = php.as_array().unwrap().iter();
-        let php: Vec<(String, String)> = php
+        let mut php: Vec<(String, String)> = php
             .map(|(key, value)| [key.to_php_string(), value.to_php_string()])
             .map(|pair| pair.map(|text| String::from_utf8(text).unwrap()))
             .map(|[key, value]| (key, value))
             .collect();
+        let given = arguments(&mut php);
+        if told != given {
+            wrong.push(format!("{what}: given\n  {given:?}\n  {told:?}"));
+        }
         if status != row[2] || headers != php {
             wrong.push(format!(
                 "{what}: {} {php:?}\n  {status} {headers:?}",
@@ -220,7 +264,7 @@ async fn what_an_extension_keeps_is_kept_as_in_php() {
         wrong.len(),
         wrong.join("\n")
     );
-    assert!(seen > 100);
+    assert!(seen > 250);
 }
 
 /// Every collection and single item an extension's hooks may keep.
@@ -283,6 +327,81 @@ async fn an_answer_that_cannot_be_kept_to_shows_nothing() {
     }
 }
 
+/// An argument the host serves with a value it does not read as PHP would
+/// refuses the collection, whichever it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_argument_of_another_type_refuses_the_collection() {
+    let _saves = SAVES.lock().await;
+    let kept = Kept::new().await;
+    let lists = |names: &[&str]| names.iter().map(|n| format!(r#""{n}":"x""#)).collect();
+    let mut asked: Vec<(&str, Vec<String>)> = vec![
+        (
+            "posts",
+            lists(&[
+                "post__in",
+                "post__not_in",
+                "post_parent__in",
+                "post_parent__not_in",
+                "author__in",
+                "author__not_in",
+                "post_name__in",
+                "tax_query",
+                "posts_per_page",
+            ]),
+        ),
+        (
+            "categories",
+            lists(&["include", "exclude", "parent", "order", "number", "offset"]),
+        ),
+        (
+            "comments",
+            lists(&[
+                "comment__in",
+                "comment__not_in",
+                "post__in",
+                "post__not_in",
+                "author__in",
+                "author__not_in",
+                "parent__in",
+                "parent__not_in",
+                "parent",
+                "order",
+                "number",
+                "offset",
+            ]),
+        ),
+        (
+            "users",
+            lists(&["include", "exclude", "order", "number", "offset"]),
+        ),
+    ];
+    let more = [
+        r#""posts_per_page":101"#,
+        r#""posts_per_page":-1"#,
+        r#""orderby":"none""#,
+        r#""meta_value":"x""#,
+        r#""date_query":[{"column":"x","after":"2026"}]"#,
+    ];
+    asked[0].1.extend(more.map(String::from));
+    let clause = r#"{"taxonomy":"category","field":"term_id","terms":[1]}"#;
+    let nine = format!(r#""tax_query":[{}]"#, [clause; 9].join(","));
+    asked[0].1.push(nine);
+    let excluded = "posts&search=-words&orderby=relevance";
+    asked.push((excluded, vec![r#""post__not_in":[1]"#.into()]));
+    asked[2].1.push(r#""type__not_in":[1]"#.into());
+    let mut served = Vec::new();
+    for (path, all) in asked {
+        for more in all {
+            kept.state(&format!("keep-args {{{more}}}")).await;
+            let status = kept.get(&route(path)).await.status().as_u16();
+            if status != 401 {
+                served.push(format!("{path} {more}: {status}"));
+            }
+        }
+    }
+    assert!(served.is_empty(), "{served:?}");
+}
+
 /// An item's class on the toolbar of the site and of hs-admin.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_toolbar_item_has_its_class() {
@@ -302,10 +421,12 @@ async fn a_toolbar_item_has_its_class() {
 async fn an_unserved_comment_condition_lists_no_comment() {
     let _saves = SAVES.lock().await;
     let kept = Kept::new().await;
-    kept.state("keep-comments-email").await;
-    for uri in ["/?feed=comments-rss2", "/?p=871"] {
-        let page = page_of(kept.get(uri).await).await;
-        assert!(!page.contains("comment-87"), "{uri}: {page}");
+    for state in ["email", "regexp", "list", "trap"] {
+        kept.state(&format!("keep-comments-{state}")).await;
+        for uri in ["/?feed=comments-rss2", "/?p=871"] {
+            let page = page_of(kept.get(uri).await).await;
+            assert!(!page.contains("comment-87"), "{state} {uri}: {page}");
+        }
     }
 }
 

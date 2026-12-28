@@ -28,3 +28,4 @@ INSERT INTO wp_comments (comment_ID, comment_post_ID, comment_author, comment_au
 (874, 871, 'Dara', 'dara@example.com', '', '127.0.0.1', '2026-11-07 13:00:00', '2026-11-07 13:00:00', 'Kept review one.', 0, '1', '', 'review', 0, 0),
 (875, 871, 'Emil', 'emil@example.com', '', '127.0.0.1', '2026-11-07 14:00:00', '2026-11-07 14:00:00', 'Kept review two.', 0, '1', '', 'review', 0, 0);
 INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('category_children', 'a:0:{}', 'auto');
+UPDATE wp_options SET option_value = 'a:1:{i:0;i:872;}' WHERE option_name = 'sticky_posts';

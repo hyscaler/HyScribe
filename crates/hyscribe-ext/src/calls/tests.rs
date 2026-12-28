@@ -4153,6 +4153,8 @@ fn admin_bar_items_are_registered_within_bounds() {
     assert_eq!(set_bar_node_class(state, class("m", "open now")), Ok(()));
     // One the site withheld is dropped as its item was.
     assert_eq!(set_bar_node_class(state, class("gone", "x")), Ok(()));
+    let other = set_bar_node_class(state, class("other", "x"));
+    assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
     let long = "c".repeat(MAX_NAME + 1);
     assert!(matches!(
         set_bar_node_class(state, class("n", &long)),
@@ -5968,6 +5970,42 @@ fn an_error_of_a_guest_is_cut_between_characters() {
         crate::request::cut(format!("x{}", "é".repeat(2048))).len(),
         4095
     );
+}
+
+/// `init` is told the site's addresses and its own names, each address kept as
+/// a read, and nothing on no site or past the bound.
+#[test]
+fn init_asks_for_addresses() {
+    let mut store = granted_in_init();
+    let state = store.data_mut();
+    state.grants = Arc::new(crate::Grants {
+        plugin_file: Some("ext/ext.php".into()),
+        ..crate::Grants::default()
+    });
+    let text = |text: &str| Value::String(text.into());
+    let mut ask = |state: &mut State, name: &str, args: &[Value]| {
+        init_address(state, name.into(), args.to_vec())
+    };
+    let own = ask(state, "plugin_basename", &[]);
+    assert_eq!(own, Ok(text("ext/ext.php")));
+    let two = ask(state, "plugins_url", &[text("a"), text("b")]);
+    assert!(matches!(two, Err(SdkError::Invalid(_))), "{two:?}");
+    let none = SdkError::Failed("init loads on no site".into());
+    assert_eq!(ask(state, "home_url", &[]), Err(none));
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    state.init_site = Some(site);
+    let failed = ask(state, "home_url", &[text("fail")]);
+    assert!(matches!(failed, Err(SdkError::Failed(_))), "{failed:?}");
+    let long = "x".repeat(MAX_ARGS - "home_url()".len());
+    assert!(ask(state, "home_url", &[text(&long)]).is_ok());
+    let over = ask(state, "home_url", &[text(&format!("{long}x"))]);
+    let why = format!("an address is at most {MAX_ARGS} bytes");
+    assert_eq!(over, Err(SdkError::Invalid(why)));
+    state.init_reads.clear();
+    let home = ask(state, "home_url", &[text("/a")]).unwrap();
+    assert_eq!(home, text("home_url(/a)"));
+    let call = ContextCall::Get("home_url".into(), vec![text("/a")]);
+    assert_eq!(state.init_reads, [InitRead::Address(call, home)]);
 }
 
 /// Comments are limited in the filter of their query alone.

@@ -199,6 +199,30 @@ fn a_theme_without_theme_json_has_base_layout_styles() {
     assert!(with_json.contains(".is-layout-flow > .alignleft"));
 }
 
+/// A style's variables have the values of the presets and of the custom
+/// settings, where they are asked for.
+#[test]
+fn styles_are_read_with_their_variables_values() {
+    let fixture = fixture();
+    let own = br##"{"version":3,"settings":{"custom":{"shop":{"gap":"3px"}},"color":{"palette":[{"slug":"ink","name":"Ink","color":"#012"}]}},"styles":{"color":{"text":"var(--wp--preset--color--ink)"},"spacing":{"margin":{"top":"var(--wp--custom--shop--gap)"}}}}"##;
+    let sources = Sources {
+        theme: Some(own),
+        theme_styles: &[],
+        ..fixture.sources()
+    };
+    let styles = GlobalStyles::resolve(&sources);
+    let at = |path: &[&str], resolved| {
+        let path: Vec<String> = path.iter().map(|name| name.to_string()).collect();
+        styles.styles_at(&path, resolved).to_php_string()
+    };
+    assert_eq!(at(&["color", "text"], true), b"#012");
+    assert_eq!(at(&["spacing", "margin", "top"], true), b"3px");
+    assert_eq!(
+        at(&["color", "text"], false),
+        b"var(--wp--preset--color--ink)"
+    );
+}
+
 /// A theme that supports `disable-layout-styles` has no layout styles, with
 /// the other root rules kept.
 #[test]

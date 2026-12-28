@@ -2277,10 +2277,12 @@ async fn redirect_seen(
     }
     let mut feed = query.get("feed").is_some_and(|feed| !feed.is_empty());
     if moved {
-        let shown = found(site, uris, query, viewer, &mut beneath).await?;
-        if let Some((of_feed, page)) = shown_page(&shown) {
-            (feed, beneath) = (of_feed, Some(page.request.clone()));
-        }
+        // The redirect is sent whatever its target's query finds.
+        let shown = found(site, uris, query, viewer, &mut beneath).await.ok();
+        let shown = shown.as_ref().and_then(shown_page);
+        let shown = shown.map(|(of_feed, page)| (of_feed, page.request.clone()));
+        feed = shown.as_ref().map_or(feed, |(of_feed, _)| *of_feed);
+        beneath = shown.map(|(_, request)| request).or(beneath);
     }
     let seen = beneath.unwrap_or_else(|| not_found(site, false).request);
     Ok((outcome, Some((feed, seen))))
@@ -3556,20 +3558,6 @@ fn is_static(path: &str) -> bool {
     path.starts_with("/wp-content/") || path.starts_with("/wp-includes/")
 }
 
-/// What `uri` finds; `original` is the request as made, a pretty path where
-/// `uri` holds the query it stands for.
-async fn route(
-    site: &Arc<Site>,
-    (uri, original): (&Uri, &Uri),
-    query: &HashMap<String, String>,
-    viewer: Option<&Arc<viewer::Viewer>>,
-) -> Result<Outcome, DbError> {
-    match canonical_redirect(site, uri, query) {
-        Some(location) => Ok(Outcome::Redirect(location)),
-        None => found(site, (uri, original), query, viewer, &mut None).await,
-    }
-}
-
 /// The redirect of an address that is only written another way.
 fn canonical_redirect(site: &Site, uri: &Uri, query: &HashMap<String, String>) -> Option<String> {
     let (path, raw_query) = (uri.path(), uri.query());
@@ -3583,7 +3571,8 @@ fn canonical_redirect(site: &Site, uri: &Uri, query: &HashMap<String, String>) -
 }
 
 /// What the main query of `uri` finds, or the redirect of what it does not;
-/// what it found under a redirect of its own is left in `beneath`.
+/// `original` is the request as made, a pretty path where `uri` holds the
+/// query it stands for. What it found under a redirect of its own is left in `beneath`.
 async fn found(
     site: &Arc<Site>,
     (uri, original): (&Uri, &Uri),

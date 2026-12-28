@@ -365,3 +365,20 @@ fn shortcode_tags_stay_inside_the_media_script() {
     assert!(counted.starts_with(start), "{counted}");
     assert!(counted.ends_with(r#","a/b",""]};"#), "{counted}");
 }
+
+/// The grid leaves `error` out of its address whatever a plugin's
+/// `removable_query_args` answered, where another screen has no address.
+#[test]
+fn the_grid_keeps_its_canonical_address() {
+    let none = [("removable_query_args", Value::Array(Vec::new()))];
+    let canonical = |screen: &'static str| {
+        let run = || answer("administrator", screen, "");
+        let (page, _) = hyscribe_testkit::hooks::recorded(&none, run);
+        let (_, link) = page.split_once("rel=\"canonical\" href=\"")?;
+        Some(link.split_once('"')?.0.to_string())
+    };
+    let grid = "upload.php?mode=grid&error=1&message=4";
+    let shown = format!("{SITE}/hs-admin/upload?mode=grid");
+    assert_eq!(canonical(grid), Some(shown));
+    assert_eq!(canonical("media-new.php"), None);
+}

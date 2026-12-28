@@ -4,6 +4,7 @@ Last updated: 2026-12-28
 
 ## Current phase
 
+**Custom CSS in blocks needs `edit_css` (2026-12-28).** What a person without that right saves loses the custom CSS of its blocks, as WordPress does it; compared with PHP (`reference/custom-css/golden.sh`).
 **Query loops, patterns and live state of an extension's blocks (2026-12-28).** An extension's block gives core's query loop blocks their query, `query_loop_block_query_vars` runs, a plugin registers block patterns, block supports apply to its block types, and its interactive blocks derive state for each element; each compared with PHP (`reference/plugins/loops-golden.sh`, `reference/plugins/interactivity-golden.sh`, `reference/rest/own-patterns.list`).
 
 **Extensions in the cron, in titles and in personal data requests (2026-12-28).** An extension's cron event reads the site as PHP's does, so its mails go out; `the_title` reaches extensions wherever WordPress shows a title; exporters, erasers and privacy policy texts of extensions run beside WordPress's own; and an extension's `UPDATE` or `DELETE` by condition on a core table reads only the rows its condition names. Compared with PHP (`reference/privacy/golden.sh extension`, `reference/plugins/titles-golden.sh`, `reference/writes/golden.sh cron-extension-reads`).
@@ -178,6 +179,7 @@ Last updated: 2026-12-28
 **Term screens of a plugin's taxonomies (2026-12-22).** `edit-tags.php?taxonomy=<name>` and `term.php` serve a taxonomy a plugin registers with `show_ui`, under the menus of its post types, with its labels, capabilities and hierarchy, and its term saves (add, Ajax add, edit, Quick Edit, delete, bulk delete) check the nonce and its own capabilities first (docs/EXTENSIONS.md). Not built: the fields a plugin adds to the forms, its columns and save hooks, and the screens of category and tag under another post type than posts.
 
 - [x] Plugin post lists use the registered capabilities for access, private rows and counts, row actions and Add New in the list, menu and toolbar. [Extensions](docs/EXTENSIONS.md) lists the actions hs-admin refuses.
+- [x] Plugins on a user's capabilities and screens (2026-12-28): `user_has_cap` for a plugin's own capabilities, `login_message`, `personal_options`, `wp_meta`, `clear_auth_cookie` and `removable_query_args`.
 
 **Block templates from extensions (2026-12-22).** A plugin's `register_block_template()` (SDK 0.9, a grant of its own, at most 64 templates of 256 KiB each, in its own namespace) adds templates a block theme serves after the site's saved templates and the theme's files, and the template routes list and answer them as PHP does (docs/EXTENSIONS.md). The site editor saves one as the site's own, resets it and deletes it, and the page editor lists it; not built: the block template filters. A plugin's own template parts have a call of their own, `register_part`, with a separate permission, shown by `core/template-part` of its theme and in the template parts routes.
 

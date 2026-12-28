@@ -23,6 +23,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Posts of an extension's type that uses such a taxonomy are written over REST; they were answered 501
 - `terms::insert`, `terms::update` and `terms::delete` serve an extension's taxonomy that is registered for posts or pages, alone or with a type of its own; they answered `failed`
 - Recorded from PHP: 44 requests of `reference/default-terms/golden.sh`, each sent twice, and 156 of `reference/rest/default-terms.list`
+## 2026-12-28: Plugins on a user's capabilities and screens
+
+- `user_has_cap` fires where WordPress checks a user's capabilities, for the plugin's own capabilities: it gives and takes those and no other, runs only where one is asked for, never for a visitor, and refuses the check when it does not run to its end ([ADR 0022](docs/adr/0022-extension-host.md), proposed amendment). WordPress takes its answer for every capability
+- `login_message` (sensitive), `personal_options`, `wp_meta`, `clear_auth_cookie` and `removable_query_args` fire as in WordPress 7.2
+- The name of a WordPress role is no longer a capability a plugin can own, map or give, whatever its manifest names
+- Fixed: the posts and pages lists answered 501 with a notice's argument in the address, such as `message` or one a plugin names in `removable_query_args`
+- Fixed: `network_admin_email_updated` and `translation_updates` stayed in hs-admin's canonical addresses, and `wp_logout` fired before the login cookies were cleared
+- Recorded from PHP: 42 pages and answers and 45 capability checks of `reference/user-hooks/golden.sh`
 ## 2026-12-28: A review of the release: exact meta keys, forms and an admin action's own checks
 
 - A meta key is read exactly, as `get_metadata()` does: a key the database's collation takes for another is no longer read as it
@@ -31,6 +39,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Text the classic editor puts in the `footnotes` custom field is filtered as WordPress filters it, for people without `unfiltered_html`
 - A Customizer changeset keeps and publishes only the new menu posts of the person saving it
 - `admin_action_{$action}` (SDK 0.10): the nonce and the capability a plugin checked let that plugin write and no other on the same action. Mails, files, accounts and sessions, its rows on its own database account, and HTTP requests other than `GET`, `HEAD` and `OPTIONS` wait for those checks too
+
+## 2026-12-28: Custom CSS in blocks needs the right to edit CSS
+
+- Fixed: a contributor or author could save custom CSS in a block's attributes (`style.css`, also of a state or a viewport) and have it printed on the page. It is taken out of the content of whoever lacks `edit_css` (with `DISALLOW_UNFILTERED_HTML` on, administrators too), as WordPress 7.0 and later do, and also out of two kinds of block WordPress misses (docs/COMPATIBILITY.md). CSS already saved stays until the post is saved again
+- The name a plugin files a personal data exporter under is escaped in the error the export screen shows
+- Recorded from PHP: 34 contents of `reference/custom-css/golden.sh`
 
 ## 2026-12-27: Admin screens under an installed theme
 

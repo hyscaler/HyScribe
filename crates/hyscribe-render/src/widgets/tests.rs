@@ -1133,6 +1133,49 @@ fn the_search_widget_follows_the_theme_s_html5_kinds() {
     assert!(printed(b"comment-form").contains("type=\"text\""));
 }
 
+/// A theme that supports `navigation-widgets` gets a widget's list in a
+/// `nav` named by its title, else by the widget's own name.
+#[test]
+fn a_list_widget_is_a_navigation_where_the_theme_supports_it() {
+    use hyscribe_phpser::{Key, Value};
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let request = Request::default();
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let printed = |kind: &str, widget: &str, title: &str| {
+        let mut theme = twentytwentyfive();
+        let kinds = Value::Array(vec![(Key::Int(0), text(kind))]);
+        theme.registered = Value::Array(vec![(key("html5"), kinds)]);
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        let widget = super::WIDGETS.iter().find(|w| w.id_base == widget).unwrap();
+        let instance = Value::Array(vec![(key("title"), text(title))]);
+        let args = crate::widgets::Args::default();
+        let shown = renderer.widget(widget, b"2", &args, &instance).unwrap();
+        String::from_utf8(shown).unwrap()
+    };
+    for (widget, name) in [
+        ("archives", "Archives"),
+        ("categories", "Categories"),
+        ("pages", "Pages"),
+        ("meta", "Meta"),
+        ("recent-posts", "Recent Posts"),
+        ("recent-comments", "Recent Comments"),
+    ] {
+        let list = printed("navigation-widgets", widget, "");
+        assert!(
+            list.contains(&format!("<nav aria-label=\"{name}\">")),
+            "{list}"
+        );
+        assert_eq!(list.matches("</nav>").count(), 1, "{list}");
+        let named = printed("navigation-widgets", widget, " Mine ");
+        assert!(named.contains("<nav aria-label=\"Mine\">"), "{named}");
+        let plain = printed("search-form", widget, "");
+        assert!(!plain.contains("<nav"), "{plain}");
+    }
+}
+
 /// `display_callback()` of a widget class an extension registered: its id
 /// is `{id_base}-{number}`, its `before_widget` takes the id and the class,
 /// and what is not registered, stored or printed is skipped.

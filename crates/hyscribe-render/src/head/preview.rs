@@ -272,3 +272,6 @@ impl WidgetPreview<'_> {
         late
     }
 }
+
+#[cfg(test)]
+mod tests;

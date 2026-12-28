@@ -259,6 +259,9 @@ impl Site for Empty {
     fn interactivity(&self, _: Store, _: &str, _: Option<Value>) -> Result<Value, String> {
         Err("read only".into())
     }
+    fn derive(&self, _: &str, _: &str, _: &str, _: u32) -> Result<(), String> {
+        Err("read only".into())
+    }
     fn list_users(&self, _: &UserList, _: &Grants) -> Result<Option<Value>, String> {
         Err("read only".into())
     }

@@ -451,3 +451,13 @@ MySQL (since 8.0.22) gives a parameter its type as it prepares the statement, fr
 ## Amendment (2026-12-27, Accepted): registration dates with the sign in names
 
 `user_registered` of `users` is served with `[users] logins`, as `user_login` is, and no longer with `[users] profiles` alone. A statement that reads `users` and names it without that permission is refused as one naming any column not served, wherever it stands, so it can neither be ordered by nor compared.
+
+## Amendment (2026-12-28, Proposed): a write by condition reads the rows it names
+
+An `UPDATE` or `DELETE` of a row scoped table chose its rows with `id IN (SELECT id FROM <write scope> WHERE <condition>)`, so the server read every row of the table to match its ID: 41 to 47 ms for one transient on a small site.
+
+- **The scope stands on the table too.** The statement is now `WHERE <write scope> AND <copied conditions> AND id IN (...)`. The copied conditions are those a read's scope takes: comparisons of the table's columns with constants. The server finds the rows by the index of the name or key, and the subquery is as before
+- **Nothing is wider.** The subquery alone still decides which rows change, so a condition the copy did not take, or a collation under which it matches more, changes no row outside the grant. A copy only takes rows away that the whole condition would take away too. The scope's names are compared by their bytes in both places, in the one statement, so no other connection's write comes between
+- **Nothing is told.** The write scope comes with the copies because the server may run the subquery for each row of the outer table: with the copies alone, the extension's own condition would run for a row it may not see, and its time would tell
+- `OR` of such comparisons is copied, and `LIKE` on the name or key with one `%` at the end, for the reads too: WordPress's way to clear a group of transients. A pattern with another `%` is matched by the statement alone
+- Proof: `writes_choose_their_rows_from_the_scope_first`, `prefixes_and_alternatives_are_copied` (`hyscribe-sqlcheck`) and `a_write_by_condition_reads_few_rows` (`hyscribe-db`), which counts the rows both servers read

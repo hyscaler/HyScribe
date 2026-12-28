@@ -91,6 +91,46 @@ pub fn sanitize_email(email: &str) -> Result<String, SdkError> {
     host("sanitize_email", &[Value::from(email)])
 }
 
+/// `sanitize_title( $title )`, the host's: a slug, as it is saved.
+pub fn sanitize_title(title: &str) -> Result<String, SdkError> {
+    sanitize_title_as(title, "", "save")
+}
+
+/// `sanitize_title( $title, $fallback_title, $context )`, the host's.
+pub fn sanitize_title_as(title: &str, fallback: &str, context: &str) -> Result<String, SdkError> {
+    let slug = host(
+        "sanitize_title",
+        &[Value::from(title), Value::from(context)],
+    )?;
+    Ok(match slug.is_empty() {
+        true => fallback.into(),
+        false => slug,
+    })
+}
+
+/// `remove_accents( $text )`, the host's.
+pub fn remove_accents(text: &str) -> Result<String, SdkError> {
+    host("remove_accents", &[Value::from(text)])
+}
+
+/// `sanitize_user( $username, $strict )`, the host's.
+pub fn sanitize_user(username: &str, strict: bool) -> Result<String, SdkError> {
+    match strict {
+        true => host("sanitize_user", &[Value::from(username), Value::Bool(true)]),
+        false => host("sanitize_user", &[Value::from(username)]),
+    }
+}
+
+/// `wp_privacy_anonymize_data( $type, $data )`, the host's: what an eraser
+/// keeps in the place of an `email`, `url`, `ip`, `date`, `text` or
+/// `longtext`.
+pub fn wp_privacy_anonymize_data(kind: &str, data: &str) -> Result<String, SdkError> {
+    host(
+        "wp_privacy_anonymize_data",
+        &[Value::from(kind), Value::from(data)],
+    )
+}
+
 /// `esc_js( $text )`, the host's.
 pub fn esc_js(text: &str) -> Result<String, SdkError> {
     host("esc_js", &[Value::from(text)])

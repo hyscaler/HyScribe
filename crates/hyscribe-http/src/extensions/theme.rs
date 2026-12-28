@@ -127,7 +127,7 @@ fn unread(why: impl std::fmt::Display) -> Unread {
 
 /// What a template tag answers outside a page's rendering, and an
 /// enqueue before it.
-const NO_PAGE: &str = "no page is being rendered";
+pub(super) const NO_PAGE: &str = "no page is being rendered";
 /// The tags that read no query, answered on any request, also where no page
 /// renders: escaping, formatting, the site, and a post or user named by ID.
 /// [`TEXT_TAGS`] are answered there too.
@@ -452,14 +452,14 @@ impl State {
     /// decides by more: `theme.json`, or the defaults of a feature's arguments.
     fn classic_supports(&self, feature: &str, kind: Option<&str>) -> Option<bool> {
         let has = |name: &str| self.supports.iter().any(|known| known == name);
-        // Core adds it for a theme with a `theme.json`; the page's head
-        // knows whether the theme has one.
+        // Core adds it on `setup_theme` for a theme with a `theme.json`.
         if feature == "block-templates" {
             let page = self.page.as_ref();
             let theme_json = page.and_then(|page| page.head.as_ref());
-            return match has(feature) {
-                true => Some(true),
-                false => theme_json.map(|(global, _)| !global.base_layout()),
+            return match (has(feature), theme_json) {
+                (true, _) => Some(true),
+                (false, Some((global, _))) => Some(!global.base_layout()),
+                (false, None) => self.has_theme_json(),
             };
         }
         if !has(feature) {
@@ -488,6 +488,14 @@ impl State {
             "post-formats" => Some(listed && POST_FORMATS.contains(&kind)),
             _ => Some(true),
         }
+    }
+
+    /// `wp_theme_has_theme_json()` of the active package or its parent; none
+    /// where the packages' folder is not known.
+    fn has_theme_json(&self) -> Option<bool> {
+        let themes = self.folder.as_ref()?;
+        let json = |slug: &String| themes.join(slug).join("public/theme.json").is_file();
+        Some(self.themes.iter().any(json))
     }
 
     /// Sets in `args` what the theme's calls give `feature`: the first
@@ -663,6 +671,8 @@ struct State {
     block_assets: bool,
     /// Whether the site's language is English, `WPLANG` empty or `en_US`.
     english: bool,
+    /// Whether the request is `wp-cron.php`'s.
+    cron: bool,
     /// The `posts_per_page` option as stored, which a main query's page
     /// size is read against.
     posts_per_page: Vec<u8>,
@@ -882,11 +892,56 @@ fn import_kind(dynamic: bool) -> &'static str {
     if dynamic { "dynamic" } else { "static" }
 }
 
+/// `wp_hash( $data )` or `get_avatar_url( $who, $args )`, which need no page.
+fn signed_or_pictured(reads: &Reads<'_>, name: &str, args: &[Value]) -> Result<Value, Unserved> {
+    let answer = match (name, args) {
+        // The `auth` scheme only: those of the login cookies and
+        // nonces are never an extension's (ADR 0022).
+        ("wp_hash", [data] | [data, Value::String(_)])
+            if args.get(1).is_none_or(|s| s.to_php_string() == b"auth") =>
+        {
+            let hash = reads.wp_hash(&data.to_php_string()).ok_or(Unserved)?;
+            hash.into_bytes()
+        }
+        ("get_avatar_url", [who] | [who, Value::Array(_)]) => {
+            let entries = match args.get(1) {
+                Some(Value::Array(entries)) => entries.as_slice(),
+                _ => &[],
+            };
+            let size = avatar_size(entries)?;
+            let option = |name: &str| reads.option(name);
+            let url = match who {
+                Value::Int(id) => {
+                    // `absint()`
+                    let id = id.unsigned_abs();
+                    match reads.user(id) {
+                        Some(user) => user_avatar_url(&option, &user, size),
+                        None => nobody_avatar_url(&option, id, size),
+                    }
+                }
+                Value::String(email) => avatar_url(&option, email, b"", size),
+                _ => return Err(Unserved),
+            };
+            url.to_php_string()
+        }
+        _ => return Err(Unserved),
+    };
+    Ok(Value::String(answer))
+}
+
 impl Theme {
     /// The state of a request, to the admin when `admin`.
     pub(crate) fn new(admin: bool) -> Theme {
         Theme(Mutex::new(State {
             admin,
+            ..State::default()
+        }))
+    }
+
+    /// The state of `wp-cron.php`'s request.
+    pub(crate) fn scheduled() -> Theme {
+        Theme(Mutex::new(State {
+            cron: true,
             ..State::default()
         }))
     }
@@ -1082,15 +1137,13 @@ impl Theme {
         name: &str,
         properties: &Value,
     ) -> Result<Value, String> {
-        let mut named = vec![(Key::String(b"name".to_vec()), text(name))];
         // `array_merge()`: a name among the properties replaces it.
-        for (key, value) in properties.as_array().unwrap_or_default() {
-            match named.iter_mut().find(|(known, _)| known == key) {
-                Some((_, held)) => *held = value.clone(),
-                None => named.push((key.clone(), value.clone())),
-            }
-        }
-        let named = Value::Array(named);
+        let own = properties.get_str("name").cloned();
+        let name_key = Key::String(b"name".to_vec());
+        let rest = properties.as_array().unwrap_or_default().iter();
+        let rest = rest.filter(|(key, _)| *key != name_key).cloned();
+        let first = (name_key.clone(), own.unwrap_or(text(name)));
+        let named = Value::Array(std::iter::once(first).chain(rest).collect());
         let state = &mut *lock(&self.0);
         state.count_registered(&named)?;
         let categories = if state.is_theme(slug) {
@@ -1255,6 +1308,11 @@ impl Theme {
     pub(crate) fn site(&self) -> Option<Arc<Site>> {
         let site = lock(&self.0).site.clone();
         site.and_then(|(site, _)| site.upgrade())
+    }
+
+    /// Whether the tags have a page to answer over.
+    pub(super) fn paged(&self) -> bool {
+        lock(&self.0).page.is_some()
     }
 
     /// Whether the page being rendered is no longer waited for.
@@ -2915,9 +2973,15 @@ impl Theme {
                 Ok(Value::Bool(match name.as_str() {
                     "is_admin" | "is_blog_admin" => state.admin,
                     "wp_doing_ajax" => state.ajax,
-                    // Cron runs no extension's events, a single site has no network.
+                    "wp_doing_cron" => state.cron,
+                    // A single site has no network.
                     _ => false,
                 }))
+            }
+            // The locale is loaded before any hook, and none served is read
+            // from right to left.
+            ContextCall::Conditional(name, args) if args.is_empty() && name == "is_rtl" => {
+                Ok(Value::Bool(false))
             }
             ContextCall::Conditional(name, args) if CONDITIONALS.contains(&name.as_str()) => {
                 self.answer(&ThemeCall::Conditional(name.clone(), args.clone()))
@@ -3089,6 +3153,16 @@ impl Theme {
         args: &[Value],
         readable: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Value, String> {
+        if ["wp_hash", "get_avatar_url"].contains(&name) && !self.paged() {
+            let (site, handle) = self.site_handle()?;
+            return tokio::task::block_in_place(|| {
+                let mut reads = Reads::new(&site, handle);
+                reads.with_theme(self);
+                let answer = signed_or_pictured(&reads, name, args);
+                reads.finish().map_err(super::failed)?;
+                answer.map_err(|Unserved| UNSERVED.to_string())
+            });
+        }
         self.on_page(&|_, reads, page| {
             let answer = match (name, args) {
                 ("get_the_excerpt", [id]) => {
@@ -3098,36 +3172,7 @@ impl Theme {
                     let theme = crate::active_theme(&page.site, reads);
                     kept(|| the_excerpt(theme, reads, &post))
                 }
-                // The `auth` scheme only: those of the login cookies and
-                // nonces are never an extension's (ADR 0022).
-                ("wp_hash", [data] | [data, Value::String(_)])
-                    if args.get(1).is_none_or(|s| s.to_php_string() == b"auth") =>
-                {
-                    let hash = reads.wp_hash(&data.to_php_string()).ok_or(Unserved)?;
-                    hash.into_bytes()
-                }
-                ("get_avatar_url", [who] | [who, Value::Array(_)]) => {
-                    let entries = match args.get(1) {
-                        Some(Value::Array(entries)) => entries.as_slice(),
-                        _ => &[],
-                    };
-                    let size = avatar_size(entries)?;
-                    let option = |name: &str| reads.option(name);
-                    let url = match who {
-                        Value::Int(id) => {
-                            // `absint()`
-                            let id = id.unsigned_abs();
-                            match reads.user(id) {
-                                Some(user) => user_avatar_url(&option, &user, size),
-                                None => nobody_avatar_url(&option, id, size),
-                            }
-                        }
-                        Value::String(email) => avatar_url(&option, email, b"", size),
-                        _ => return Err(Unserved),
-                    };
-                    url.to_php_string()
-                }
-                _ => return Err(Unserved),
+                _ => return signed_or_pictured(reads, name, args),
             };
             Ok(Value::String(answer))
         })

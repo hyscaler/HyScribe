@@ -362,6 +362,16 @@ return array(
 			}
 		},
 	),
+	// What the extension's callback reads in its event, as wp-cron.php defines
+	// DOING_CRON before it loads WordPress.
+	'cron-extension-reads'    => array(
+		'setup'  => fn() => update_option( 'ext_hooks', 'cron-reads' ),
+		'action' => function () use ( $cron_run ) {
+			define( 'DOING_CRON', true );
+			include_once __DIR__ . '/plugins/hyscribe-test.php';
+			$cron_run( 'ext_event' );
+		},
+	),
 	// wp-cron.php's loop, which leaves the events of other hooks as they are.
 	'cron-loop'               => array(
 		'setup'  => $cron_loop,

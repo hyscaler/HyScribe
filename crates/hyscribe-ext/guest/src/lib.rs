@@ -30,9 +30,9 @@ use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, comments, constants, content,
     context, cron, dates, db, files, format, headers, hooks, http, i18n, image_sizes, images,
-    interactivity, json, main_query, meta, options, plugin_templates, post_content, posts, random,
-    reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads, urls,
-    user_options, users, widgets,
+    interactivity, json, main_query, meta, options, plugin_templates, post_content, posts, privacy,
+    random, reads, rest, rewrite, roles, shortcodes, superglobals, terms, transients, uploads,
+    urls, user_options, users, widgets,
 };
 
 hyscribe_sdk::callbacks! {
@@ -232,6 +232,16 @@ hyscribe_sdk::callbacks! {
         Event => event,
         MailHook => mail_hook,
         Traced => traced,
+        Titled => titled,
+        Exporters => personal_exporters,
+        Erasers => personal_erasers,
+        Policies => personal_policies,
+        ExportOrders => export_orders,
+        ExportBad => export_bad,
+        ExportLast => export_last,
+        EraseOrders => erase_orders,
+        EraseBad => erase_bad,
+        EraseLast => erase_last,
         Noted => noted,
         NotedHints => noted_hints,
         NotedCss => noted_css,
@@ -453,10 +463,10 @@ fn core_round(_: Vec<Value>) -> Answer {
         &hooks::remove_core("the_content", "wpautop", 11),
         &hooks::remove_core("the_content", "unknown", 10),
         &hooks::remove_core("ext_core", "wpautop", 10),
-        &hooks::remove_core("the_title", "wpautop", 10),
+        &hooks::remove_core("comment_text", "wpautop", 10),
         &hooks::restore_core("the_content", "wpautop", 10),
         &hooks::restore_core("the_content", "wpautop", 10),
-        &hooks::restore_core("the_title", "wpautop", 10),
+        &hooks::restore_core("comment_text", "wpautop", 10),
         &hooks::remove_core("wp_head", "adjacent_posts_rel_link_wp_head", 10),
         &hooks::remove_core("wp_head", "adjacent_posts_rel_link_wp_head", 5),
         &hooks::restore_core("wp_head", "adjacent_posts_rel_link_wp_head", 10),
@@ -671,11 +681,54 @@ fn event(args: Vec<Value>) -> Answer {
         Some(mode) if mode.starts_with("mail-hooks") => event_mail_hooks(None),
         Some(mode) if mode.starts_with("mail-subject") => event_mail_hooks(Some(mode)),
         Some("userlist") => Value::Text(who_lists().into()),
+        Some("cron-reads") => cron_reads(),
         Some("init") => Value::Text(format!("init {}", hooks::did_action("init"))),
         _ => ran,
     };
     options::set("ext_ran", &ran, None).map_err(why)?;
     Ok(Value::Null)
+}
+
+/// What the functions a mail is made with answer in a cron event, a line
+/// each, a refusal in its place.
+fn cron_reads() -> Value {
+    let is = |answer: Result<bool, SdkError>| match answer {
+        Ok(answer) => answer.to_string(),
+        Err(refused) => format!("{refused:?}"),
+    };
+    let said = |answer: Result<String, SdkError>| match answer {
+        Ok(answer) => answer,
+        Err(refused) => format!("{refused:?}"),
+    };
+    let lines = [
+        format!("cron {}", is(context::is("wp_doing_cron", &[]))),
+        format!("admin {}", is(context::is("is_admin", &[]))),
+        format!("rtl {}", is(context::is_rtl())),
+        format!("user {}", is(context::is("is_user_logged_in", &[]))),
+        format!(
+            "templates {}",
+            is(context::current_theme_supports("block-templates", &[]))
+        ),
+        format!("name {}", said(site_info::get_bloginfo("name"))),
+        format!("language {}", said(site_info::get_bloginfo("language"))),
+        format!(
+            "text {}",
+            said(hyscribe_sdk::wp::sanitize_text_field(" a <b>x</b>\n"))
+        ),
+        format!(
+            "link {}",
+            said(reads::get_permalink(1).map(Option::unwrap_or_default))
+        ),
+        format!(
+            "hash {}",
+            said(format::wp_hash("a").map(|hash| hash.len().to_string()))
+        ),
+        format!(
+            "avatar {}",
+            said(format::get_avatar_url(&"someone@example.com".into(), None))
+        ),
+    ];
+    Value::Text(lines.join("\n"))
 }
 
 /// The message the `mail-hooks` states send, and its list of hooks' answer.
@@ -806,6 +859,202 @@ fn traced(args: Vec<Value>) -> Answer {
         _ => format!("#ext:{shown}"),
     };
     appended(args.into_iter().next().unwrap_or(Value::Null), &mark)
+}
+
+/// `the_title` while `ext_hooks` is `titles`: the title and the ID it is given.
+fn titled(args: Vec<Value>) -> Answer {
+    let id = shown_args(&args);
+    appended(
+        args.into_iter().next().unwrap_or(Value::Null),
+        &format!(" [t:{id}]"),
+    )
+}
+
+/// An entry of `list` whose JSON is `entry`, as it stands.
+fn listed_entry(list: Value, key: &str, entry: &str) -> Value {
+    let Value::Json(list) = list else {
+        return list;
+    };
+    let held = list.strip_suffix('}').unwrap_or("{");
+    Value::Json(format!("{held},{}:{entry}}}", json::string(key)))
+}
+
+/// The entries of the state `personal`, an exporter's or an eraser's (`label`
+/// and `verb`), two that answer among some that do not.
+fn personal(list: Value, label: &str, verb: &str) -> Answer {
+    let add = |list, key: &str, name: &str, callback: &str| {
+        let callback = format!("ext_{verb}_{callback}");
+        match verb {
+            "export" => privacy::with_exporter(list, key, name, &callback),
+            _ => privacy::with_eraser(list, key, name, &callback),
+        }
+    };
+    let list = add(list, "ext-orders", "Orders <b>", "orders");
+    let list = listed_entry(list, "ext-text", "\"not an entry\"");
+    let unnamed = json::string(&format!("ext_{verb}_orders"));
+    let list = listed_entry(
+        list,
+        "ext-unnamed",
+        &json::object(&[("callback", &unnamed)]),
+    );
+    let list = listed_entry(list, "ext-idle", &json::object(&[(label, "\"Idle <b>\"")]));
+    let list = add(list, "ext-gone", "Gone <b>", "gone");
+    let list = add(list, "ext-bad", "Bad <b>", "bad");
+    Ok(add(list, "ext-last", "Last", "last"))
+}
+
+fn personal_exporters(args: Vec<Value>) -> Answer {
+    personal(
+        args.into_iter().next().unwrap_or(Value::Null),
+        "exporter_friendly_name",
+        "export",
+    )
+}
+
+fn personal_erasers(args: Vec<Value>) -> Answer {
+    personal(
+        args.into_iter().next().unwrap_or(Value::Null),
+        "eraser_friendly_name",
+        "erase",
+    )
+}
+
+fn personal_policies(_: Vec<Value>) -> Answer {
+    let orders = "<h2>Orders</h2><p class=\"privacy-policy-tutorial\">We keep <em>orders</em>.</p>";
+    for (name, text) in [
+        ("Orders <b>", orders),
+        ("Orders <b>", orders),
+        ("No text", ""),
+        ("Second", "<p>More.</p>"),
+    ] {
+        privacy::add_policy_content(name, text).map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+/// The address and the page an exporter or eraser is given.
+fn personal_page(args: &[Value]) -> (String, i64) {
+    match args {
+        [Value::Text(email), Value::Int(page)] => (email.clone(), *page),
+        _ => (String::new(), 0),
+    }
+}
+
+/// An exported item of the group of orders, its pairs each a name and value.
+fn order(item: &str, pairs: &[(&str, String)]) -> String {
+    let pairs = pairs.iter().map(|(name, value)| {
+        json::object(&[
+            ("name", &json::string(name)),
+            ("value", &json::string(value)),
+        ])
+    });
+    json::object(&[
+        ("group_id", "\"ext-orders\""),
+        ("group_label", "\"Orders & more\""),
+        ("group_description", "\"What was ordered.\""),
+        ("item_id", &json::string(item)),
+        (
+            "data",
+            &format!("[{}]", pairs.collect::<Vec<_>>().join(",")),
+        ),
+    ])
+}
+
+fn export_orders(args: Vec<Value>) -> Answer {
+    use hyscribe_sdk::wp;
+    let (email, page) = personal_page(&args);
+    if page == 1 {
+        let note = "<a href=\"https://example.test/\">a link</a> <em>and</em> text";
+        let pairs = [("Number", format!("1 of {email}")), ("Note", note.into())];
+        let data = format!("[{}]", order("order-1", &pairs));
+        return Ok(Value::Json(json::object(&[
+            ("data", &data),
+            ("done", "false"),
+        ])));
+    }
+    let gone = |kind: &str, data: &str| wp::wp_privacy_anonymize_data(kind, data).map_err(why);
+    let login = "Jö <b>é</b> &amp; %41x  y!";
+    let pairs = [
+        ("email", gone("email", &email)?),
+        ("url", gone("url", "https://example.test/")?),
+        ("ip", gone("ip", "203.0.113.9")?),
+        ("date", gone("date", "2026-01-02 03:04:05")?),
+        ("text", gone("text", "Some text")?),
+        ("longtext", gone("longtext", "Some text")?),
+        ("other", gone("other", "Some text")?),
+        (
+            "title",
+            wp::sanitize_title("Héllo Wörld & <b>More</b> 50% \u{2013} ok").map_err(why)?,
+        ),
+        (
+            "query",
+            wp::sanitize_title_as("Héllo Wörld", "", "query").map_err(why)?,
+        ),
+        (
+            "fallback",
+            wp::sanitize_title_as("<b></b>", "none", "save").map_err(why)?,
+        ),
+        (
+            "accents",
+            wp::remove_accents("Ærøskøbing Straße").map_err(why)?,
+        ),
+        ("user", wp::sanitize_user(login, false).map_err(why)?),
+        ("strict", wp::sanitize_user(login, true).map_err(why)?),
+    ];
+    let paid = order("order-1", &[("Paid", "yes".into())]);
+    let data = format!("[{paid},{}]", order("order-2", &pairs));
+    Ok(Value::Json(json::object(&[
+        ("data", &data),
+        ("done", "true"),
+    ])))
+}
+
+fn export_bad(args: Vec<Value>) -> Answer {
+    Ok(match personal_page(&args).1 {
+        1 => Value::Text("text".into()),
+        2 => Value::Json("{\"done\":true}".into()),
+        3 => Value::Json("{\"data\":\"text\",\"done\":true}".into()),
+        _ => Value::Json("{\"data\":[]}".into()),
+    })
+}
+
+fn export_last(_: Vec<Value>) -> Answer {
+    Ok(Value::Json("{\"data\":[],\"done\":true}".into()))
+}
+
+/// What an eraser answers.
+fn erased(removed: bool, retained: bool, messages: &str, done: bool) -> Value {
+    Value::Json(format!(
+        "{{\"items_removed\":{removed},\"items_retained\":{retained},\"messages\":{messages},\"done\":{done}}}"
+    ))
+}
+
+fn erase_orders(args: Vec<Value>) -> Answer {
+    let (email, page) = personal_page(&args);
+    let ran = Value::Text(format!("erased {email} {page}"));
+    options::set("ext_ran", &ran, None).map_err(why)?;
+    let messages = match page {
+        1 => "[]",
+        _ => "[\"Order 2 is <em>kept</em> for taxes.\"]",
+    };
+    Ok(erased(page == 1, page == 2, messages, page == 2))
+}
+
+fn erase_bad(args: Vec<Value>) -> Answer {
+    Ok(match personal_page(&args).1 {
+        1 => Value::Text("text".into()),
+        2 => Value::Json("{\"items_retained\":false,\"messages\":[],\"done\":true}".into()),
+        3 => Value::Json("{\"items_removed\":false,\"messages\":[],\"done\":true}".into()),
+        4 => Value::Json("{\"items_removed\":false,\"items_retained\":false,\"done\":true}".into()),
+        5 => erased(false, false, "\"text\"", true),
+        _ => {
+            Value::Json("{\"items_removed\":false,\"items_retained\":false,\"messages\":[]}".into())
+        }
+    })
+}
+
+fn erase_last(_: Vec<Value>) -> Answer {
+    Ok(erased(false, false, "[]", true))
 }
 
 /// `wp_footer` at 19 and 21, and `wp_print_footer_scripts` at 5 and 11, while
@@ -10266,9 +10515,46 @@ fn row_quiet(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// The nonce `ext-unchecked` the request sent and a capability, both checked.
+fn checks_both(request: &str) {
+    let nonce = posted_in(request, "_wpnonce").unwrap_or_default();
+    auth::verify_nonce(&nonce, "ext-unchecked");
+    auth::can("read", &[]);
+}
+
+/// What an extension changes other than through a write of the site's
+/// content: each answer on a line of its own.
+fn effects() -> String {
+    let hello = Message {
+        to: vec!["a@example.org".into()],
+        subject: "Hello".into(),
+        body: "Hello".into(),
+        headers: Vec::new(),
+        attachments: Vec::new(),
+    };
+    let mut wpdb = db::Db::default();
+    let row = [
+        ("created", Value::from("2026-12-01 10:00:00")),
+        ("level", "info".into()),
+        ("message", "unchecked".into()),
+    ];
+    let logged = db::table(LOG).map(|log| wpdb.insert(&log, &row, &[]));
+    [
+        format!("mail {:?}", mail::send(&hello)),
+        format!("kept {:?}", files::append("ext_uploads/u.csv", b"a", true)),
+        format!("public {:?}", uploads::put_file("ext_uploads/u.css", b"a{}")),
+        format!("sideload {:?}", uploads::sideload("ext_uploads", "u.txt", b"u")),
+        format!("post {:?}", http::send("POST", "https://api.test/", &[], b"a", 5)),
+        format!("row {logged:?} {}", wpdb.last_error),
+        format!("logout {:?}", hyscribe_sdk::users::wp_logout()),
+    ]
+    .join("\n")
+}
+
 /// `admin_action_ext_unchecked`: a write and a redirect with neither a nonce
 /// nor a capability checked, or with one of them or a nonce the request did
-/// not send, as `only` says; the host refuses both.
+/// not send, as `only` says; the host refuses both. `first` checks both in
+/// the first extension that answers and neither in the next.
 fn row_unchecked(_: Vec<Value>) -> Answer {
     let request = superglobals::request().map_err(why)?;
     match posted_in(&request, "only").as_deref() {
@@ -10284,11 +10570,21 @@ fn row_unchecked(_: Vec<Value>) -> Answer {
             auth::verify_nonce(&nonce, "ext-unchecked");
             auth::can("read", &[]);
         }
+        Some("both") => checks_both(&request),
+        Some("first") if options::get("ext_unchecked").map_err(why)?.is_none() => {
+            checks_both(&request);
+            options::set("ext_unchecked", &"first".into(), None).map_err(why)?;
+            return Ok(Value::Null);
+        }
         _ => {}
     }
     let wrote = options::set("ext_unchecked", &Value::Int(1), None);
+    let did = match posted_in(&request, "effects") {
+        Some(_) => effects(),
+        None => String::new(),
+    };
     let sent = admin::wp_safe_redirect("/hs-admin/", 302);
-    let refusals = format!("{wrote:?} {sent:?}");
+    let refusals = format!("{wrote:?} {did} {sent:?}");
     admin::wp_die(&refusals, "", 403).map_err(why)?;
     Ok(Value::Null)
 }
@@ -12303,15 +12599,30 @@ fn answer_vars() -> Answer {
         }
     }
     let mut held = Vec::new();
+    let mut global = vec![
+        quoted(&format!("uri={}", context::request_uri().map_err(why)?)).replace('/', "\\/"),
+        quoted(&format!(
+            "rtl={}",
+            u8::from(context::is_rtl().map_err(why)?)
+        )),
+        quoted(&format!(
+            "hash={}",
+            format::wp_hash("a").map_err(why)?.len()
+        )),
+    ];
     for tag in TAGS {
         if main_query::is(tag).map_err(why)? {
             held.push(quoted(tag));
         }
+        if context::is(tag, &[]).map_err(why)? {
+            global.push(quoted(tag));
+        }
     }
     let json = format!(
-        "{{\"vars\":{{{}}},\"flags\":[{}]}}",
+        "{{\"vars\":{{{}}},\"flags\":[{}],\"global\":[{}]}}",
         vars.join(","),
-        held.join(",")
+        held.join(","),
+        global.join(",")
     );
     options::set("ext_vars", &Value::Text(json), None).map_err(why)?;
     Ok(Value::Null)
@@ -12496,6 +12807,24 @@ impl Plugin for Guest {
             ] {
                 hooks::on_filter(hook, Cb::Traced, 10, accepted).map_err(why)?;
             }
+        }
+        if switched().as_deref() == Some("titles") {
+            hooks::on_filter("the_title", Cb::Titled, 10, 2).map_err(why)?;
+        }
+        if switched().as_deref() == Some("personal") {
+            for (hook, callback, accepted) in [
+                ("wp_privacy_personal_data_exporters", Cb::Exporters, 1),
+                ("wp_privacy_personal_data_erasers", Cb::Erasers, 1),
+                ("ext_export_orders", Cb::ExportOrders, 2),
+                ("ext_export_bad", Cb::ExportBad, 2),
+                ("ext_export_last", Cb::ExportLast, 2),
+                ("ext_erase_orders", Cb::EraseOrders, 2),
+                ("ext_erase_bad", Cb::EraseBad, 2),
+                ("ext_erase_last", Cb::EraseLast, 2),
+            ] {
+                hooks::on_filter(hook, callback, 10, accepted).map_err(why)?;
+            }
+            hooks::on_action("admin_init", Cb::Policies, 10, 0).map_err(why)?;
         }
         if switched().as_deref() == Some("traced-footer") {
             hooks::on_filter("emoji_svg_url", Cb::Traced, 10, 1).map_err(why)?;

@@ -93,6 +93,18 @@ pub trait Dispatch: Send + Sync {
     fn term_count(&self, _taxonomy: &str, _callback: &str, _tt_ids: &[u64]) -> bool {
         false
     }
+    /// The exporter or eraser an entry of the filter `list` names as its
+    /// `callback`: the filter of that name of an extension with a callback
+    /// on `list` too, called with the address and the page. None when there
+    /// is none, `null` when it does not answer.
+    fn personal_data(&self, _list: &str, _callback: &str, _args: [Value; 2]) -> Option<Value> {
+        None
+    }
+    /// `wp_add_privacy_policy_content()` of the request so far: each name
+    /// and text, in the order added.
+    fn policy_content(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
     /// The shortcode tags extensions added and still have, in the order added.
     fn shortcode_tags(&self) -> Vec<String> {
         Vec::new()
@@ -687,6 +699,17 @@ pub fn update_widget(id_base: &str, instances: [Value; 2]) -> Option<Value> {
 /// taxonomy IDs `tt_ids`: whether it ran.
 pub fn term_count(taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
     current().is_some_and(|dispatch| dispatch.term_count(taxonomy, callback, tt_ids))
+}
+
+/// An extension's exporter or eraser `callback` of the filter `list` for an
+/// address and a page: none when no extension serves it.
+pub fn personal_data(list: &str, callback: &str, args: [Value; 2]) -> Option<Value> {
+    current().and_then(|dispatch| dispatch.personal_data(list, callback, args))
+}
+
+/// The names and texts the extensions suggest for the privacy policy.
+pub fn policy_content() -> Vec<(String, String)> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.policy_content())
 }
 
 /// The `wp_die()` an extension's callback ended the request with, taken:

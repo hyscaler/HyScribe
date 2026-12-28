@@ -5,7 +5,9 @@
 
 use hyscribe_auth::postpass;
 use hyscribe_kses::esc_attr;
-use hyscribe_model::hooks::{CoreFilter, apply_filters, apply_filters_among_untyped_with, checked};
+use hyscribe_model::hooks::{
+    CoreFilter, apply_filters, apply_filters_among_untyped_with, apply_filters_among_with, checked,
+};
 use hyscribe_model::{Post, PostQuery};
 use hyscribe_phpser::{Key, Value, decode, is_empty_string, php_trim};
 
@@ -86,7 +88,7 @@ pub fn post_format_string(slug: &[u8]) -> &'static str {
 
 /// `get_the_title( $post )` in the admin, which prefixes no state.
 pub fn admin_title(post: &Post) -> Vec<u8> {
-    title_filters(&post.title)
+    title_filters(&post.title, post.id.cast_signed())
 }
 
 /// `get_the_title( $post )` with the `the_title` filters.
@@ -98,7 +100,7 @@ pub fn the_title(post: &Post) -> Vec<u8> {
     } else {
         post.title.clone()
     };
-    title_filters(&title)
+    title_filters(&title, post.id.cast_signed())
 }
 
 /// [`the_title`], or `(no title)` for one that is `empty()`, as post
@@ -111,11 +113,18 @@ pub(crate) fn listed_title(post: &Post) -> Vec<u8> {
     title
 }
 
-/// The `the_title` filters: `wptexturize`, `convert_chars`, `trim` and
-/// `capital_P_dangit`.
-pub(crate) fn title_filters(title: &[u8]) -> Vec<u8> {
-    let title = convert_chars(&wptexturize(title, &CORE_SHORTCODE_TAGS));
-    capital_p_dangit_title(php_trim(&title))
+/// `apply_filters( 'the_title', $title, $id )`: core's `wptexturize`,
+/// `convert_chars` and `trim` at 10 and `capital_P_dangit` at 11, with the
+/// extensions' callbacks.
+pub fn title_filters(title: &[u8], id: i64) -> Vec<u8> {
+    let texturized = |title: Value| {
+        let title = wptexturize(&title.to_php_string(), &CORE_SHORTCODE_TAGS);
+        Value::String(php_trim(&convert_chars(&title)).to_vec())
+    };
+    let capital = |title: Value| Value::String(capital_p_dangit_title(&title.to_php_string()));
+    let core: Vec<CoreFilter<'_>> = vec![(10, Box::new(texturized)), (11, Box::new(capital))];
+    let title = Value::String(title.to_vec());
+    apply_filters_among_with("the_title", title, || vec![Value::Int(id)], core).to_php_string()
 }
 
 pub use hyscribe_kses::sanitize_html_class;

@@ -15,6 +15,7 @@ use crate::content::{get_the_content, replace_insecure_home_url};
 use crate::content_tags::wp_filter_content_tags;
 use crate::core_blocks::{prepared, render};
 use crate::formatting::{contains, convert_chars, wptexturize};
+use crate::global::publishing;
 use crate::interactivity::list;
 use crate::shortcode::strip_shortcodes;
 use crate::shortcodes::Tags;
@@ -162,8 +163,10 @@ impl Renderer<'_> {
         });
         let content = replace(&content, b"]]>", b"]]&gt;");
         self.making_excerpt = false;
-        let length = excerpt_length(EXCERPT_LENGTH, added.length);
-        let more = excerpt_more(added.more);
+        let (length, more) = publishing(self.global(), || {
+            let length = excerpt_length(EXCERPT_LENGTH, added.length);
+            (length, excerpt_more(added.more))
+        });
         wp_trim_words(&content, length, &more)
     }
 

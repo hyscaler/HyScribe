@@ -163,7 +163,13 @@ pub(super) fn plan(
         }
         None => {}
     }
-    let preloads = |paths: &[_]| crate::rest::preloads(admin.reads, (admin.user.id, host), paths);
+    let preloads = |paths: &[_]| {
+        crate::rest::preloads(
+            admin.reads,
+            (admin.user.id, host, browser.user_agent),
+            paths,
+        )
+    };
     View {
         synced,
         welcome,

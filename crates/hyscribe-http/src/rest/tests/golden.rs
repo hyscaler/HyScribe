@@ -151,6 +151,15 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn nav_menus(&self) -> Vec<(String, String)> {
         self.rest.nav_menus()
     }
+    fn widget_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String> {
+        self.rest.widget_form(base, shown, agent)
+    }
+    fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
+        self.rest.sidebars()
+    }
+    fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>> {
+        self.rest.retrieve_widgets()
+    }
 }
 
 /// The site of the fixture `database`, as the oracle sees it, under
@@ -187,13 +196,12 @@ pub(super) fn serve_case(site: &Site, handle: &Handle, case: &RestCase) -> hyscr
         .find(|(role, _)| *role == case.who)
         .copied()
         .unwrap_or(("", 0));
-    let rest = Rest {
-        reads: LoginReads::new(site, handle.clone(), now()),
+    let rest = Rest::new(
+        LoginReads::new(site, handle.clone(), now()),
         site,
         user,
-        caps: OnceCell::new(),
-        plugins: None,
-    };
+        None,
+    );
     let as_role = AsRole { rest, role };
     let request = hyscribe_rest::Request {
         method: &case.method,

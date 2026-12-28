@@ -9,6 +9,7 @@ use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value};
 
 use crate::blocks::Block;
+use crate::classic::Sidebar;
 use crate::content::THE_CONTENT_PRIORITIES;
 pub use crate::core_blocks::Passwords;
 use crate::post::post_class_asking;
@@ -16,6 +17,7 @@ pub use crate::shortcodes::ShortcodeBounds;
 use crate::site::{Request, Site};
 use crate::template::Renderer;
 use crate::theme::Theme;
+use crate::widgets::Placed;
 
 /// The rendering of one REST request.
 pub struct Rendering<'a> {
@@ -25,9 +27,9 @@ pub struct Rendering<'a> {
 impl<'a> Rendering<'a> {
     /// A request's rendering; `request` gives its URI and query.
     pub fn new(theme: &'a Theme, site: &'a dyn Site, request: &'a Request) -> Rendering<'a> {
-        Rendering {
-            renderer: Renderer::new(theme, site, request),
-        }
+        let mut renderer = Renderer::new(theme, site, request);
+        renderer.without_theme_json = !theme.has_theme_json();
+        Rendering { renderer }
     }
 
     /// Asks for the passwords `passwords` says from here on.
@@ -83,6 +85,17 @@ impl<'a> Rendering<'a> {
             inner_content: Vec::new(),
         };
         self.renderer.block(&block)
+    }
+
+    /// `wp_render_widget()` of the widget `id` in the theme's `sidebar`;
+    /// `None` for one HyScribe does not print.
+    pub fn sidebar_widget(&mut self, id: &[u8], sidebar: &Sidebar) -> Option<Vec<u8>> {
+        self.renderer.context.post_id = None;
+        match self.renderer.sidebar_widget(id, &sidebar.wrappers()) {
+            Placed::Shown(shown) => Some(shown),
+            Placed::Unregistered => Some(Vec::new()),
+            Placed::NotPorted => None,
+        }
     }
 
     /// The `get_the_excerpt` filters of `$post->post_excerpt`, with

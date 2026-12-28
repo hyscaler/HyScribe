@@ -47,37 +47,44 @@ impl Classic {
         let label = label.map_or(String::new(), |label| {
             format!("aria-label=\"{}\" ", esc_attr(&label.to_php_string()))
         });
-        let action = esc_url(&home_url(scope.site, b"/"));
-        let action = String::from_utf8_lossy(&action);
         let query = apply_filters("get_search_query", scope.request.search_query.clone(), &[]);
-        let query = esc_attr(&query);
-        let form = if format.to_php_string() == b"html5" {
-            format!(
-                "<form role=\"search\" {label}method=\"get\" class=\"search-form\" action=\"{action}\">\n\
-                 \t\t\t\t<label>\n\
-                 \t\t\t\t\t<span class=\"screen-reader-text\">Search for:</span>\n\
-                 \t\t\t\t\t<input type=\"search\" class=\"search-field\" placeholder=\"Search &hellip;\" value=\"{query}\" name=\"s\" />\n\
-                 \t\t\t\t</label>\n\
-                 \t\t\t\t<input type=\"submit\" class=\"search-submit\" value=\"Search\" />\n\
-                 \t\t\t</form>"
-            )
-        } else {
-            format!(
-                "<form role=\"search\" {label}method=\"get\" id=\"searchform\" class=\"searchform\" action=\"{action}\">\n\
-                 \t\t\t\t<div>\n\
-                 \t\t\t\t\t<label class=\"screen-reader-text\" for=\"s\">Search for:</label>\n\
-                 \t\t\t\t\t<input type=\"text\" value=\"{query}\" name=\"s\" id=\"s\" />\n\
-                 \t\t\t\t\t<input type=\"submit\" id=\"searchsubmit\" value=\"Search\" />\n\
-                 \t\t\t\t</div>\n\
-                 \t\t\t</form>"
-            )
-        };
+        let html5 = format.to_php_string() == b"html5";
+        let form = markup(html5, &label, &home_url(scope.site, b"/"), &query);
         let form = Value::String(form.into_bytes());
         let result = match apply_filters("get_search_form", form.clone(), &[&args]) {
             Value::Null => form,
             result => Value::String(result.to_php_string()),
         };
         Ok((result, echo))
+    }
+}
+
+/// The form `get_search_form()` prints for a theme without its own, with
+/// `label` its `aria-label` attribute.
+pub(crate) fn markup(html5: bool, label: &str, home: &[u8], query: &[u8]) -> String {
+    let action = esc_url(home);
+    let action = String::from_utf8_lossy(&action);
+    let query = esc_attr(query);
+    if html5 {
+        format!(
+            "<form role=\"search\" {label}method=\"get\" class=\"search-form\" action=\"{action}\">\n\
+             \t\t\t\t<label>\n\
+             \t\t\t\t\t<span class=\"screen-reader-text\">Search for:</span>\n\
+             \t\t\t\t\t<input type=\"search\" class=\"search-field\" placeholder=\"Search &hellip;\" value=\"{query}\" name=\"s\" />\n\
+             \t\t\t\t</label>\n\
+             \t\t\t\t<input type=\"submit\" class=\"search-submit\" value=\"Search\" />\n\
+             \t\t\t</form>"
+        )
+    } else {
+        format!(
+            "<form role=\"search\" {label}method=\"get\" id=\"searchform\" class=\"searchform\" action=\"{action}\">\n\
+             \t\t\t\t<div>\n\
+             \t\t\t\t\t<label class=\"screen-reader-text\" for=\"s\">Search for:</label>\n\
+             \t\t\t\t\t<input type=\"text\" value=\"{query}\" name=\"s\" id=\"s\" />\n\
+             \t\t\t\t\t<input type=\"submit\" id=\"searchsubmit\" value=\"Search\" />\n\
+             \t\t\t\t</div>\n\
+             \t\t\t</form>"
+        )
     }
 }
 

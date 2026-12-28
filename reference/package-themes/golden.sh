@@ -7,6 +7,11 @@
 # Twenty-One (reference/themes/pin.sh twentytwentyone before php.sh up).
 #   crates/hyscribe-rest/tests/golden/package-<stylesheet>.tsv: the requests
 #     of reference/rest/package.list (reference/rest/golden.sh)
+#   crates/hyscribe-rest/tests/golden/block-widgets-hs-widgets.tsv: the
+#     sidebars' and widgets' reads and writes of
+#     reference/rest/block-widgets.list
+#   crates/hyscribe-admin/tests/golden/block-widgets.tsv: the block widgets
+#     editor's page and refusals (block-widgets.sh)
 #   crates/hyscribe-rest/tests/golden/package-editor-<stylesheet>.tsv: what
 #     the site editor asks for, reference/rest/package-editor.list, for the
 #     themes of reference/package-themes/registering (template parts, patterns,
@@ -26,15 +31,18 @@
 #     feature<TAB>hex(serialized arguments), and package-registers.tsv, the
 #     patterns, categories and block styles it registers, as
 #     function<TAB>name<TAB>hex(serialized arguments)
+#   crates/hyscribe-http/tests/golden/package-excerpts.tsv: the excerpts a
+#     theme ends where no template prints them (excerpts.sh)
 # Run it with `rest <stylesheet>`, `rest-editor <stylesheet>`, `editor`,
-# `site-editor`, `menu`, `answers`, `front` or `supports`, each from a fresh
+# `site-editor`, `menu`, `answers`, `front`, `supports`, `widgets-rest`,
+# `widgets` or `excerpts`, each from a fresh
 # db.sh up and php.sh up, and reset the database after: views and logins write.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 THEMES=/var/www/html/wp-content/themes
-cleanup() { "$DOCKER" exec "$NAME" rm -rf "$THEMES"/hs-{plain,json,json-child,parts,parts-child}; }
+cleanup() { "$DOCKER" exec "$NAME" rm -rf "$THEMES"/hs-{plain,json,widgets,json-child,parts,parts-child}; }
 trap cleanup EXIT
 tar -C "$ROOT/reference/package-themes/themes" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$THEMES" --no-same-owner -xf -
 registering() { tar -C "$ROOT/reference/package-themes/registering" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$THEMES" --no-same-owner -xf -; }
@@ -67,5 +75,8 @@ case "${1:-}" in
     "$DOCKER" exec -i "$NAME" php /dev/stdin registers < "$ROOT/reference/package-themes/supports.php" \
       > "$ROOT/crates/hyscribe-http/tests/golden/package-registers.tsv"
     ;;
-  *) echo "usage: $0 rest <stylesheet> | rest-editor <stylesheet> | editor | site-editor | answers | menu | front | supports" >&2; exit 2 ;;
+  widgets-rest) HYSCRIBE_THEME=hs-widgets "$ROOT/reference/rest/golden.sh" "$ROOT/reference/rest/block-widgets.list" ;;
+  widgets) "$ROOT/reference/package-themes/block-widgets.sh" ;;
+  excerpts) "$ROOT/reference/package-themes/excerpts.sh" ;;
+  *) echo "usage: $0 rest <stylesheet> | rest-editor <stylesheet> | editor | site-editor | answers | menu | front | supports | widgets-rest | widgets | excerpts" >&2; exit 2 ;;
 esac

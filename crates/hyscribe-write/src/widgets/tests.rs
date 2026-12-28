@@ -41,6 +41,11 @@ async fn each_statement_can_fail() {
         save_instance(write, "block", Some((Key::Int(2), instance))).await?;
         delete_instance(write, "block", b"block-3").await?;
         assert_eq!(stored_sidebars(write).await?, shown);
+        let theme = ("twentytwentyfive", "Twenty Twenty-Five");
+        retrieve_registered(write, theme, &[key("sidebar-1")]).await?;
+        next_number(write, "block").await?;
+        assign(write, b"block-4", b"sidebar-1").await?;
+        set_sidebar(write, b"sidebar-1", vec![string("block-5")]).await?;
         clear_inactive(write, shown).await
     })
     .await;
@@ -220,4 +225,116 @@ fn a_widget_is_placed_as_php_splices_it() {
         after.push((key("odd"), string("x")));
         assert_eq!(all, after, "{position}");
     }
+}
+
+/// A new widget's number follows its class's highest one, and is 2 for the
+/// first; past the integers it is not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_widget_takes_the_next_number() {
+    rolled_back(async |write| {
+        assert_eq!(next_number(write, "block").await.unwrap(), 7);
+        assert_eq!(next_number(write, "calendar").await.unwrap(), 2);
+        let last = Value::Array(vec![
+            (Key::Int(i64::MAX), list(&["x"])),
+            (key("_multiwidget"), Value::Int(1)),
+        ]);
+        store(write, "widget_text", last).await;
+        assert!(unported(next_number(write, "text").await));
+    })
+    .await;
+}
+
+/// A widget is taken out of every other sidebar once and added at the end of
+/// its own, one made for it if need be; an empty sidebar takes it out alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_widget_is_assigned_to_one_sidebar() {
+    rolled_back(async |write| {
+        let gaps = |ids: &[(i64, &str)]| {
+            let ids = ids.iter().map(|(at, id)| (Key::Int(*at), string(id)));
+            Value::Array(ids.collect())
+        };
+        let lists = vec![
+            (
+                key("a"),
+                gaps(&[(0, "block-2"), (4, "block-3"), (5, "block-2")]),
+            ),
+            (Key::Int(5), gaps(&[(2, "block-4")])),
+        ];
+        store(write, "sidebars_widgets", Value::Array(lists)).await;
+        assign(write, b"block-2", b"5").await.unwrap();
+        assign(write, b"block-3", b"new").await.unwrap();
+        assign(write, b"block-4", b"").await.unwrap();
+        let expected = vec![
+            (key("a"), gaps(&[(5, "block-2")])),
+            (Key::Int(5), gaps(&[(3, "block-2")])),
+            (key("new"), gaps(&[(0, "block-3")])),
+        ];
+        assert_eq!(stored_sidebars(write).await.unwrap(), expected);
+        // A list whose next key is past the integers, and one that is no list.
+        for value in [gaps(&[(i64::MAX, "block-2")]), string("x")] {
+            let lists = Value::Array(vec![(key("a"), value)]);
+            store(write, "sidebars_widgets", lists).await;
+            assert!(unported(assign(write, b"block-9", b"a").await));
+        }
+    })
+    .await;
+}
+
+/// The widgets given to a sidebar leave the others, and those it listed
+/// before go after the inactive ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sidebar_s_widgets_are_replaced() {
+    rolled_back(async |write| {
+        let lists = sidebars(&[
+            ("a", &["block-2", "block-3"]),
+            ("b", &["block-4", "block-5"]),
+        ]);
+        store(write, "sidebars_widgets", Value::Array(lists)).await;
+        let given = || vec![string("block-3"), string("block-4")];
+        set_sidebar(write, b"a", given()).await.unwrap();
+        let kept = Value::Array(vec![(Key::Int(1), string("block-5"))]);
+        let expected = vec![
+            (key("a"), list(&["block-3", "block-4"])),
+            (key("b"), kept.clone()),
+            (key("wp_inactive_widgets"), list(&["block-2"])),
+        ];
+        assert_eq!(stored_sidebars(write).await.unwrap(), expected);
+        set_sidebar(write, b"a", Vec::new()).await.unwrap();
+        let expected = vec![
+            (key("a"), list(&[])),
+            (key("b"), kept),
+            (
+                key("wp_inactive_widgets"),
+                list(&["block-2", "block-3", "block-4"]),
+            ),
+        ];
+        assert_eq!(stored_sidebars(write).await.unwrap(), expected);
+        // The inactive ones past the integers.
+        let last = Value::Array(vec![(Key::Int(i64::MAX), string("block-2"))]);
+        let lists = Value::Array(vec![(key("wp_inactive_widgets"), last)]);
+        store(write, "sidebars_widgets", lists).await;
+        assert!(unported(set_sidebar(write, b"a", Vec::new()).await));
+        store(
+            write,
+            "sidebars_widgets",
+            Value::Array(vec![(key("a"), string("x"))]),
+        )
+        .await;
+        assert!(unported(set_sidebar(write, b"a", Vec::new()).await));
+    })
+    .await;
+}
+
+/// The next key of a list skips its names, and there is none past the integers.
+#[test]
+fn a_list_s_next_key_is_php_s() {
+    let list =
+        |keys: Vec<Key>| -> Entries { keys.into_iter().map(|key| (key, Value::Null)).collect() };
+    assert_eq!(next_key(&list(vec![])).unwrap(), 0);
+    assert_eq!(
+        next_key(&list(vec![Key::Int(4), key("k"), Key::Int(2)])).unwrap(),
+        5
+    );
+    assert_eq!(next_key(&list(vec![key("k")])).unwrap(), 0);
+    assert!(unported(next_key(&list(vec![Key::Int(i64::MAX)]))));
 }

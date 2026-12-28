@@ -9923,6 +9923,33 @@ async fn a_header_s_mods_that_cannot_be_read_are_not_served() {
     });
 }
 
+/// A tag that reads no query answers where no page renders, as in a theme's
+/// `customize_register` callback; one that does is refused there, and so is
+/// every tag before the request has its site.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_that_read_no_query_answer_without_a_page() {
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let theme = Theme::new(true);
+    let escaped = print("esc_url", &["http://h/?a=1&b=2"]);
+    assert_eq!(theme.answer(&escaped), Err(NO_SITE.into()));
+    theme.read_from(&site);
+    let url = "http://h/?a=1&#038;b=2";
+    assert_eq!(theme.answer(&escaped), Ok(text(url)));
+    let home = get("home_url", &["/x"]);
+    let home_url = text(&format!("{}/x", site.home));
+    assert_eq!(theme.answer(&home), Ok(home_url));
+    let has = |name: &str| ThemeCall::Conditional(name.into(), Vec::new());
+    assert_eq!(theme.answer(&has("is_rtl")), Ok(Value::Bool(false)));
+    assert_eq!(theme.answer(&has("is_single")), Err(NO_PAGE.into()));
+    assert_eq!(theme.answer(&print("the_title", &[])), Err(NO_PAGE.into()));
+    assert_eq!(theme.answer(&ThemeCall::HavePosts), Err(NO_PAGE.into()));
+    // On a request whose page has not begun to print, too.
+    theme.begin_request((&site, &request), None);
+    assert_eq!(theme.answer(&escaped), Ok(text(url)));
+    assert_eq!(theme.answer(&print("the_title", &[])), Err(NO_PAGE.into()));
+}
+
 /// Styles that need each other print nothing, `wp_print_styles()` needs a
 /// page, and a `path` is not read on a site without packages' folders.
 #[tokio::test(flavor = "multi_thread")]
@@ -10026,4 +10053,169 @@ async fn the_frontpage_filters_see_what_the_classic_theme_has() {
     assert_eq!(given("frontpage_template_hierarchy"), Some(hierarchy));
     // The front page's was found, so no later type is asked for.
     assert_eq!(given("page_template_hierarchy"), None);
+}
+
+/// Where no PHP template renders, a tag of the post answers for the post a
+/// rendering has as its global one: over a REST request, over a feed or a
+/// block template, and with no page at all. A classic page's loop answers
+/// for itself, and a post that is gone or cannot be read is not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_post_being_rendered_answers_its_tags() {
+    use hyscribe_render::global::{Global, publishing};
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let (request, _, _) = page_of(&site, "/?p=1").await.unwrap();
+    let broken = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let mut broken = Arc::try_unwrap(broken).ok().unwrap();
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    let rendering = |post: u64, looping: bool| Global {
+        post: Some(post),
+        in_the_loop: looping,
+        in_the_content: false,
+    };
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let asked = |global: Option<Global>| {
+            let ask = || {
+                let calls = [
+                    get("get_the_ID", &[]),
+                    print("the_title", &[]),
+                    get("get_the_author", &[]),
+                    ThemeCall::InTheLoop,
+                ];
+                let told = calls.map(|call| String::from_utf8(told(&theme, call)).unwrap());
+                told.join(" | ")
+            };
+            match global {
+                Some(global) => publishing(global, ask),
+                None => ask(),
+            }
+        };
+        let no_page = format!("{:?}", Err::<Value, String>(NO_PAGE.into()));
+        let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into()));
+        let sample = "2 | Sample Page | admin | true";
+        theme.read_from(&site);
+        assert_eq!(asked(None), [no_page.as_str(); 4].join(" | "));
+        assert_eq!(asked(Some(rendering(2, true))), sample);
+        theme.begin_request((&site, &request), None);
+        assert_eq!(asked(Some(rendering(2, true))), sample);
+        let outside = "2 | Sample Page | admin | false";
+        assert_eq!(asked(Some(rendering(2, false))), outside);
+        let gone = format!("false | {unserved} |  | true");
+        assert_eq!(asked(Some(rendering(999, true))), gone);
+        let none = format!("false | {unserved} |  | false");
+        assert_eq!(asked(Some(Global::default())), none);
+        // A tag of the query is the request's, not the post's.
+        let single = ThemeCall::Conditional("is_single".into(), Vec::new());
+        let single = publishing(rendering(2, true), || theme.answer(&single));
+        assert_eq!(single, Ok(Value::Bool(true)));
+        let feed = Request {
+            feed: true,
+            ..request.clone()
+        };
+        theme.begin_blocks((&site, &feed));
+        assert_eq!(asked(Some(rendering(2, true))), sample);
+        assert!(theme.finish().is_ok());
+        // A template of the theme has the loop's post, whatever renders in it.
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        theme.answer(&ThemeCall::ThePost).unwrap();
+        let own = "1 | Hello world! | admin | true";
+        assert_eq!(asked(Some(rendering(2, false))), own);
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+        theme.begin_request((&broken, &request), None);
+        let read = publishing(rendering(2, true), || theme.answer(&get("get_the_ID", &[])));
+        assert!(read.is_err_and(|why| why.contains("missing_")));
+    })
+    .await
+    .unwrap();
+}
+
+/// The helpers that read no page answer where none renders, as on
+/// `customize_register`: formatting, the site's links, and a post by its ID.
+#[tokio::test(flavor = "multi_thread")]
+async fn helpers_answer_without_a_page() {
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let answers = [
+        get("wp_trim_words", &["one two three", "2", "."]),
+        get("wptexturize", &["\"a\""]),
+        ThemeCall::Get("number_format_i18n".into(), vec![Value::Int(1234)]),
+        get("make_clickable", &["http://h.test/"]),
+        ThemeCall::Get("get_the_title".into(), vec![Value::Int(1)]),
+        ThemeCall::Get("get_permalink".into(), vec![Value::Int(2)]),
+        ThemeCall::Get("get_author_posts_url".into(), vec![Value::Int(1)]),
+        get("wp_login_url", &[]),
+        ThemeCall::Conditional(
+            "post_type_supports".into(),
+            vec![text("page"), text("title")],
+        ),
+        print("the_privacy_policy_link", &[]),
+        print("wp_print_inline_script_tag", &["a();"]),
+    ]
+    .map(|call| String::from_utf8(told(&theme, call)).unwrap());
+    let home = &site.home;
+    let expected = [
+        "one two.",
+        "&#8220;a&#8221;",
+        "1,234",
+        "<a href=\"http://h.test/\" rel=\"nofollow\">http://h.test/</a>",
+        "Hello world!",
+        &format!("{home}/?page_id=2"),
+        &format!("{home}/?author=1"),
+        &format!("{home}/wp-login.php"),
+        "true",
+        "",
+        "<script>\na();\n</script>\n",
+    ];
+    assert_eq!(answers, expected);
+}
+
+/// The excerpts a theme's `excerpt_more` ends are PHP's where no template
+/// prints them: in the REST API, the feeds and an embed
+/// (`package-excerpts.tsv`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_ends_excerpts_outside_its_templates_as_php() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_note', 'excerpt', 'auto')";
+    let content = include_str!("../../../../../reference/package-themes/excerpts.sql");
+    let db = content_db(&format!("{content}{active}")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let golden = include_str!("../../../tests/golden/package-excerpts.tsv");
+    let mut rows = 0;
+    for line in golden.lines() {
+        let (uri, excerpts) = line.split_once('\t').unwrap();
+        let excerpts = hyscribe_phpser::json_decode(excerpts.as_bytes()).unwrap();
+        let page = crate::admin::tests::page_of(served(&site, uri).await).await;
+        let page = match hyscribe_phpser::json_decode(page.as_bytes()) {
+            Some(posts) => {
+                let posts = posts.as_array().unwrap().iter();
+                let shown = posts.map(|(_, post)| {
+                    let rendered = post
+                        .get_str("excerpt")
+                        .and_then(|made| made.get_str("rendered"));
+                    lossy(&rendered.unwrap().to_php_string())
+                });
+                shown.collect()
+            }
+            None => page,
+        };
+        for (_, excerpt) in excerpts.as_array().unwrap() {
+            let excerpt = lossy(&excerpt.to_php_string());
+            assert!(page.contains(&excerpt), "{uri}: {excerpt}\n{page}");
+            rows += 1;
+        }
+    }
+    assert_eq!(rows, 9);
+    // The embed's body names the theme and has the class it adds for its query.
+    let embed = crate::admin::tests::page_of(served(&site, "/?p=901&embed=true").await).await;
+    let body = embed.lines().find(|line| line.starts_with("<body"));
+    let body = body.unwrap();
+    assert!(body.contains(" wp-theme-hyscribe-theme "), "{body}");
+    assert!(body.ends_with(" singular\">"), "{body}");
 }

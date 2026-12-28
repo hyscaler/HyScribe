@@ -1851,7 +1851,7 @@ async fn page(
     let asked = original.path_and_query().map_or("", |uri| uri.as_str());
     extensions::hold_superglobals(&site, (&headers, &body, peer), (asked, post));
     front::set_query_vars(&site, &query, &added);
-    let viewer = viewer::current(&site, &headers, post).await;
+    let mut viewer = viewer::current(&site, &headers, post).await;
     // `wp-settings.php` sets the current user before `WP::parse_request()`
     // fires its hook. The front end lists no users to anyone, but a user
     // reads their own meta.
@@ -1869,6 +1869,9 @@ async fn page(
             customize_preview::Begun::Refused(refused) => return refused,
             customize_preview::Begun::Previewing => {
                 customize_preview::go_live(&site);
+                // The manager's `show_admin_bar( false )`.
+                let viewers = viewer.iter_mut();
+                viewers.for_each(|viewer| Arc::make_mut(viewer).toolbar = false);
                 if site.running.is_some() {
                     extensions::customize_preview_init();
                 }
@@ -3000,8 +3003,18 @@ fn render_page(
     // What the extensions' `context` calls read on a block theme's page.
     let mut extensions_read = Ok(());
     let document = if request.embed {
+        // The embed's filters ask the conditional tags of its query.
+        let theme = running.map(|running| &running.theme);
+        let _ended = theme.map(|theme| theme.ended());
+        if let Some(theme) = theme {
+            theme.begin_request((site, request), viewer);
+        }
+        let active = match &classic {
+            Some(_) => (site.option("template"), site.option("stylesheet")),
+            None => (site.theme.template_slug().into(), site.theme.slug().into()),
+        };
         lossy(&embed_page(
-            &site.theme,
+            (&site.theme, (&active.0, &active.1)),
             &reads,
             request,
             &title.get(),

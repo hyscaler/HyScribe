@@ -67,6 +67,15 @@ impl Site for Fuzzed<'_> {
     fn nav_menus(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+    fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
+        Vec::new()
+    }
+    fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>> {
+        None
+    }
+    fn widget_form(&self, _: &str, _: (&str, &Value), _: &[u8]) -> Option<String> {
+        self.content.len().is_multiple_of(2).then(|| String::from_utf8_lossy(self.content).into())
+    }
     fn option(&self, _: &str) -> Option<Vec<u8>> {
         Some(b"UTF-8".to_vec())
     }

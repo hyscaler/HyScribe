@@ -191,6 +191,17 @@ fn classic() -> Classic {
     Classic::new(("t", "t"))
 }
 
+/// A rendering's own global post is set up, in the loop as it says.
+#[test]
+fn a_post_is_set_up_in_the_loop_or_out_of_it() {
+    let mut page = classic();
+    assert!(!page.set_up);
+    page.set_up_post(true);
+    assert!(page.set_up && page.in_the_loop());
+    page.set_up_post(false);
+    assert!(page.set_up && !page.in_the_loop());
+}
+
 /// The main loop goes through the posts once, then rewinds and ends.
 #[test]
 fn the_loop_goes_through_the_main_query() {
@@ -880,17 +891,23 @@ fn edit_links_take_their_arguments() {
     let other = [text("x"), text(""), text(""), Value::Int(2)];
     assert_eq!(edit("post", &other).0, Err(Unserved));
     assert_eq!(edit("wp_block", &[]), (Err(Unserved), Err(Unserved)));
-    let visitor = Fixture::default();
-    let answers = on_page(
-        &visitor,
-        vec![post(1, "post")],
-        (&|_| false, true),
-        |page, scope| {
-            let printed = page.print(scope, ("edit_post_link", &[]));
-            (printed, page.get(scope, "get_edit_post_link", &[]))
-        },
-    );
-    assert_eq!(answers, (Ok(Vec::new()), Ok(Value::Null)));
+    let previewed = Fixture {
+        preview: true,
+        ..site
+    };
+    for (viewer, link) in [(&Fixture::default(), Value::Null), (&previewed, text(""))] {
+        let answers = on_page(
+            viewer,
+            vec![post(1, "post")],
+            (&|_| false, true),
+            |page, scope| {
+                let printed = page.print(scope, ("edit_post_link", &[]));
+                (printed, page.get(scope, "get_edit_post_link", &[]))
+            },
+        );
+        assert_eq!(answers, (Ok(Vec::new()), Ok(link)));
+    }
+    let site = previewed;
     let no_post = on_page(&site, Vec::new(), (&|_| false, true), |page, scope| {
         let printed = page.print(scope, ("edit_post_link", &[]));
         (printed, page.get(scope, "get_edit_post_link", &[]))
@@ -4814,4 +4831,34 @@ fn a_location_has_a_menu_where_the_theme_registers_it() {
     assert_eq!(has(&[text("footer")]), Ok(false));
     assert_eq!(has(&[text("old")]), Ok(false));
     assert_eq!(has(&[]), Err(Unserved));
+}
+
+/// A sidebar's widget as the REST API renders it: nothing for one no class
+/// registered, none where the sidebar's markup is not ported.
+#[test]
+fn a_rest_widget_is_rendered_in_its_sidebar() {
+    let sidebar = |before: &[u8]| Sidebar {
+        id: b"sidebar-1".to_vec(),
+        name: Vec::new(),
+        class: Vec::new(),
+        before_widget: before.to_vec(),
+        after_widget: b"</i>".to_vec(),
+        before_title: Vec::new(),
+        after_title: Vec::new(),
+        before_sidebar: Vec::new(),
+        after_sidebar: Vec::new(),
+        args: Vec::new(),
+    };
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let request = Request::default();
+    let settings = b"a:2:{i:2;a:1:{s:4:\"text\";s:1:\"x\";}s:12:\"_multiwidget\";i:1;}";
+    let site = Fixture {
+        options: [("widget_text", &settings[..])].into(),
+        ..Fixture::default()
+    };
+    let mut rendering = crate::rest::Rendering::new(&theme, &site, &request);
+    let mut shown =
+        |id: &str, before: &[u8]| rendering.sidebar_widget(id.as_bytes(), &sidebar(before));
+    assert_eq!(shown("nope-2", b"<i>"), Some(Vec::new()));
+    assert_eq!(shown("text-2", b"%3$s"), None);
 }

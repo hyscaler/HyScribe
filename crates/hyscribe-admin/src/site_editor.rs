@@ -407,4 +407,4 @@ pub fn site_editor_page(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

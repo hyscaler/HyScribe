@@ -27,8 +27,8 @@ use crate::template::Renderer;
 use crate::theme::{Theme, core_style_handles};
 
 /// Where `classic-theme-styles` is served from, and its CSS, inlined.
-const CLASSIC_SRC: &str = "/wp-includes/css/classic-themes.min.css";
-const CLASSIC_CSS: &str =
+pub(super) const CLASSIC_SRC: &str = "/wp-includes/css/classic-themes.min.css";
+pub(super) const CLASSIC_CSS: &str =
     include_str!("../../../../wordpress/wp-includes/css/classic-themes.min.css");
 
 /// A stylesheet of an extension's package.

@@ -14,7 +14,7 @@ use hyscribe_model::hooks::has_filter;
 use hyscribe_phpser::{Key, Value, absint, is_empty_string};
 use hyscribe_render::formatting::sanitize_title_for_query;
 use hyscribe_render::site_templates::{FOUND, filter_found, names_term};
-use hyscribe_render::template_types::{PART_AREAS, theme_default_type};
+use hyscribe_render::template_types::{allowed_area, theme_default_type};
 use hyscribe_render::theme::Theme;
 
 use super::content::{extension_hooked, hooked};
@@ -223,15 +223,12 @@ fn file(context: &Context, kind: Kind, slug: &[u8]) -> Option<File> {
         Kind::Part => {
             let part = theme_entry(theme, "templateParts", &slug);
             let area = field(&part, "area");
-            let area = PART_AREAS
-                .iter()
-                .find(|known| known.area.as_bytes() == area)
-                .map_or("uncategorized", |known| known.area);
+            let area = allowed_area(&area);
             File {
                 slug,
                 title: field(&part, "title"),
                 post_types: None,
-                area: Some(area.as_bytes().to_vec()),
+                area: Some(area),
             }
         }
     })

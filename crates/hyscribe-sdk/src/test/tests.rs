@@ -319,30 +319,15 @@ fn limits_comments_and_prints_an_action() {
     assert_eq!(hooks::print::<Demo>("demo_unheard", &[]), "");
 }
 
-/// The styles are asked for by path and block, and blocks rendered at once.
+/// Blocks are rendered at once.
 #[test]
-fn reads_the_styles_and_renders_blocks() {
+fn renders_blocks_anywhere() {
     let host = host();
-    let styles = [
-        ("Json(\"[]\"), Json(\"{}\")", 1),
-        (
-            "Json(\"[\\\"color\\\",\\\"text\\\"]\"), Json(\"{\\\"block_name\\\":\\\"core/code\\\",\\\"transforms\\\":[\\\"resolve-variables\\\"]}\")",
-            2,
-        ),
-    ];
     host.state(|state| {
-        for (args, n) in styles {
-            let name = format!("wp_get_global_styles[{args}]");
-            state.values.insert(name, Value::Int(n));
-        }
         state
             .done_blocks
             .insert("<!-- wp:x /-->".into(), b"<p>x</p>".to_vec());
     });
-    let read = context::wp_get_global_styles;
-    assert_eq!(read(&[], None, false), Ok(Value::Int(1)));
-    let at = read(&["color", "text"], Some("core/code"), true);
-    assert_eq!(at, Ok(Value::Int(2)));
     assert_eq!(
         blocks::do_blocks("<!-- wp:x /-->"),
         Ok(b"<p>x</p>".to_vec())
@@ -2372,6 +2357,22 @@ fn basics_are_the_host_s() {
         ("is_plugin_active[Text(\"a/a.php\")]", Value::Bool(true)),
         ("is_plugin_inactive[Text(\"a/a.php\")]", Value::Bool(false)),
         ("wp_get_theme", Value::Json("{\"Name\":\"T\"}".into())),
+        (
+            r#"wp_get_global_settings[Json("[\"layout\",\"contentSize\"]")]"#,
+            text("645px"),
+        ),
+        (
+            r#"wp_get_global_styles[Json("[]"), Json("{\"block_name\":\"core/button\"}")]"#,
+            Value::Json("{}".into()),
+        ),
+        (
+            r#"wp_get_global_styles[Json("[]"), Json("{\"transforms\":[\"resolve-variables\"]}")]"#,
+            Value::Int(1),
+        ),
+        (
+            r#"wp_get_global_styles[Json("[\"color\"]"), Json("{\"block_name\":\"core/code\",\"transforms\":[\"resolve-variables\"]}")]"#,
+            Value::Int(2),
+        ),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -2383,6 +2384,13 @@ fn basics_are_the_host_s() {
     assert_eq!(site::is_plugin_inactive("a/a.php"), Ok(false));
     let theme = site::wp_get_theme();
     assert_eq!(theme, Ok(Value::Json("{\"Name\":\"T\"}".into())));
+    let width = site::wp_get_global_settings(&["layout", "contentSize"], None);
+    assert_eq!(width, Ok(text("645px")));
+    let button = site::wp_get_global_styles(&[], Some("core/button"));
+    assert_eq!(button, Ok(Value::Json("{}".into())));
+    let resolved = site::wp_get_global_styles_resolved;
+    assert_eq!(resolved(&[], None), Ok(Value::Int(1)));
+    assert_eq!(resolved(&["color"], Some("core/code")), Ok(Value::Int(2)));
 }
 
 /// The asset helpers of SDK 0.8 over what the plugin registered and

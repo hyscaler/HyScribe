@@ -2089,26 +2089,6 @@ pub mod context {
         get("wp_get_typography_font_size_value", &args)
     }
 
-    /// `wp_get_global_styles( $path, $context )` (SDK 0.10) as JSON: the
-    /// styles of the site and its theme at `path`, or all of them where it
-    /// leads nowhere, those of the block `block_name` where one is given;
-    /// with `resolve_variables`, the values of its variables for them.
-    pub fn wp_get_global_styles(
-        path: &[&str],
-        block_name: Option<&str>,
-        resolve_variables: bool,
-    ) -> Result<Value, SdkError> {
-        let named: Vec<String> = path.iter().map(|name| crate::json::string(name)).collect();
-        let mut context: Vec<String> = Vec::new();
-        context.extend(
-            block_name.map(|name| alloc::format!("\"block_name\":{}", crate::json::string(name))),
-        );
-        context.extend(resolve_variables.then(|| "\"transforms\":[\"resolve-variables\"]".into()));
-        let path = Value::Json(alloc::format!("[{}]", named.join(",")));
-        let context = Value::Json(alloc::format!("{{{}}}", context.join(",")));
-        get("wp_get_global_styles", &[path, context])
-    }
-
     /// `get_queried_object_id()`.
     pub fn get_queried_object_id() -> Result<u64, SdkError> {
         let id = get("get_queried_object_id", &[])?;

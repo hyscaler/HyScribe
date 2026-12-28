@@ -193,6 +193,15 @@ impl Site for Oracle {
         self.retrieved.clone()
     }
     /// The block widget's form alone; `hyscribe-http` replays the others.
+    fn widget_preview(
+        &self,
+        _: &hyscribe_render::site::Request,
+        (base, instance): (&[u8], Option<&Value>),
+    ) -> Option<Vec<u8>> {
+        let instance = instance.map(|instance| hyscribe_phpser::json_encode(instance).unwrap());
+        let shown = [base, b" ", &instance.unwrap_or_default()].concat();
+        (base != b"text").then_some(shown)
+    }
     fn widget_form(
         &self,
         base: &str,

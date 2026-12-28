@@ -121,6 +121,11 @@ impl<'a> Reads<'a> {
         self.viewer = viewer;
     }
 
+    /// Whom it reads as.
+    pub(crate) fn reader(&self) -> Option<std::sync::Arc<crate::viewer::Viewer>> {
+        self.viewer.clone()
+    }
+
     /// Renders for a screen of the admin.
     pub(crate) fn in_admin(&mut self) {
         self.admin = true;

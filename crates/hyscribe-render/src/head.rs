@@ -29,6 +29,7 @@ pub mod classic;
 mod embed;
 pub(crate) mod footer;
 pub mod hints;
+mod preview;
 pub use footer::A11Y_REGIONS;
 mod title;
 
@@ -37,6 +38,7 @@ pub use embed::{Share, embed_page, embed_secret, post_embed_html};
 pub use footer::{emoji_detection_script, wp_footer};
 #[cfg(test)]
 pub(crate) use footer::{head_scripts, mediaelement_scripts};
+pub use preview::WidgetPreview;
 pub use title::{Context, DocumentTitle};
 
 /// The WordPress version the bundled assets come from.
@@ -106,6 +108,8 @@ pub struct Assets {
     pub(crate) variations: Vec<String>,
     /// The inline CSS of `wp-block-custom-css`.
     pub(crate) custom_css: Vec<String>,
+    /// Whether the custom CSS was added before any variation's.
+    pub(crate) custom_css_first: bool,
     /// Script handles, in the order they were enqueued.
     pub(crate) scripts: Vec<String>,
     /// The handles of the extensions' scripts that blocks enqueued.
@@ -193,6 +197,20 @@ impl Assets {
                 .derived
                 .push((key, Value::Array(vec![(Key::Int(0), path)]))),
         }
+    }
+
+    /// The variation styles and the custom CSS the blocks added, where they
+    /// added any.
+    fn added_styles(&self) -> impl Iterator<Item = Style> {
+        let added = [
+            ("block-style-variation-styles", &self.variations),
+            ("wp-block-custom-css", &self.custom_css),
+        ];
+        let added = added.into_iter().filter(|(_, after)| !after.is_empty());
+        added.map(|(handle, after)| Style {
+            after: after.clone(),
+            ..Style::inline(handle, "")
+        })
     }
 
     /// `add_action( 'wp_footer', 'block_core_image_print_lightbox_overlay' )`:
@@ -564,6 +582,20 @@ impl Head<'_> {
         )
     }
 
+    /// The styles a rendered block enqueued by `handle`: the theme's own, an
+    /// extension's with those it needs, or a core block's.
+    fn enqueued(&self, handle: &str, siteurl: &str) -> Vec<Style> {
+        let mut own = self.theme.styles.iter();
+        if let Some(own) = own.find(|style| style.handle == handle) {
+            return vec![self.own_style(own, siteurl)];
+        }
+        let links = self.site.extension_styles_of(handle);
+        match links.is_empty() {
+            true => vec![block_style(handle, siteurl)],
+            false => links.iter().map(Style::extension).collect(),
+        }
+    }
+
     /// The styles `wp_print_styles()` prints: the queue as the head's
     /// actions build it, after `wp_maybe_inline_styles()`.
     fn styles(&self, assets: &Assets) -> Vec<Style> {
@@ -573,30 +605,15 @@ impl Head<'_> {
             queue.extend(toolbar_styles(self.site));
         }
         for handle in &assets.styles {
-            let own = self
-                .theme
-                .styles
-                .iter()
-                .find(|style| style.handle == *handle);
-            let links = if own.is_none() {
-                self.site.extension_styles_of(handle)
-            } else {
-                Vec::new()
-            };
-            if !links.is_empty() {
-                queue.extend(links.iter().map(Style::extension));
-                continue;
-            }
-            let mut style = match own {
-                Some(own) => self.own_style(own, &siteurl),
-                None => block_style(handle, &siteurl),
-            };
+            let mut styles = self.enqueued(handle, &siteurl);
             // enqueue_block_styles_assets(): the theme's block styles' CSS
             // follows their block's stylesheet.
-            let registered = self.theme.inline_block_styles.iter();
-            let own = registered.filter(|(block, _)| of_block(handle, block));
-            style.after.extend(own.map(|(_, css)| css.clone()));
-            queue.push(style);
+            for style in &mut styles {
+                let registered = self.theme.inline_block_styles.iter();
+                let own = registered.filter(|(block, _)| of_block(&style.handle, block));
+                style.after.extend(own.map(|(_, css)| css.clone()));
+            }
+            queue.extend(styles);
         }
         let on_page = |name: &str| {
             let handle = format!("wp-block-{}", name.trim_start_matches("core/"));
@@ -604,13 +621,7 @@ impl Head<'_> {
         };
         // A block theme's `wp_enqueue_global_styles()` puts the Additional
         // CSS, trimmed, before the global styles' own custom CSS.
-        let additional = String::from_utf8_lossy(self.additional_css());
-        let additional = additional.trim_matches([' ', '\n', '\r', '\t', '\x0b', '\0']);
-        let additional = match self.site.customize_preview() {
-            true => milestoned(additional),
-            false => additional.to_string(),
-        };
-        let global = self.theme.global.inline_css_with(&on_page, &additional);
+        let global = self.global_css(&on_page);
         let library = Style::file("wp-block-library", COMMON_SRC, COMMON_CSS, None);
         let mut global = Style::inline("global-styles", &global);
         if !assets.global_presets.is_empty() {
@@ -629,17 +640,7 @@ impl Head<'_> {
             // The variation styles and the custom CSS, enqueued before emoji
             // styles, print after what they depend on.
             queue.extend([library, global]);
-            for (handle, after) in [
-                ("block-style-variation-styles", &assets.variations),
-                ("wp-block-custom-css", &assets.custom_css),
-            ] {
-                if !after.is_empty() {
-                    queue.push(Style {
-                        after: after.clone(),
-                        ..Style::inline(handle, "")
-                    });
-                }
-            }
+            queue.extend(assets.added_styles());
             queue.push(emoji);
             queue.extend(block_assets);
         }
@@ -664,6 +665,18 @@ impl Head<'_> {
         }
         inline_styles(&mut queue);
         queue
+    }
+
+    /// The global styles of a block theme with the blocks `on_page`, the
+    /// Additional CSS among them.
+    fn global_css(&self, on_page: &dyn Fn(&str) -> bool) -> String {
+        let additional = String::from_utf8_lossy(self.additional_css());
+        let additional = additional.trim_matches([' ', '\n', '\r', '\t', '\x0b', '\0']);
+        let additional = match self.site.customize_preview() {
+            true => milestoned(additional),
+            false => additional.to_string(),
+        };
+        self.theme.global.inline_css_with(on_page, &additional)
     }
 
     /// A stylesheet of the theme's own files, `wp_style_add_data( 'path' )`

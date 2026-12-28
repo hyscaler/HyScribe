@@ -7,8 +7,7 @@
 //! what the theme changed; a site that stores nothing, or whose widget
 //! settings `WP_Widget::get_settings()` would store, is answered 501 on
 //! those routes to a user who passes the permission check; one who does not
-//! gets PHP's 401 or 403, without PHP's store. The preview of a legacy
-//! widget (`/render`) is not ported. A HEAD request is answered as a GET,
+//! gets PHP's 401 or 403, without PHP's store. A HEAD request is answered as a GET,
 //! whose body is not sent.
 
 use std::sync::OnceLock;
@@ -41,6 +40,11 @@ const TYPES: &str = "/wp/v2/widget-types";
 const TYPE: &str = "/wp/v2/widget-types/(?P<id>[a-zA-Z0-9_-]+)";
 
 const ENCODE: &str = "/wp/v2/widget-types/(?P<id>[a-zA-Z0-9_-]+)/encode";
+
+const RENDER: &str = "/wp/v2/widget-types/(?P<id>[a-zA-Z0-9_-]+)/render";
+
+/// The most bytes a widget's preview may hold, which PHP bounds with its memory.
+const MOST_PREVIEW: usize = 8 << 20;
 
 /// The inactive sidebar, which no theme registers.
 const INACTIVE: &str = "wp_inactive_widgets";
@@ -135,8 +139,33 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
             permission: type_permission,
             ..write(write::encode_args())
         }]),
+        RENDER => Some(vec![Endpoint {
+            args: vec![
+                typed("id", r#"{"type":"string","required":true}"#),
+                typed("instance", r#"{"type":"object"}"#),
+            ],
+            permission: type_permission,
+            callback: Some(render),
+        }]),
         _ => None,
     }
+}
+
+/// `render()`: the page the block widgets editor shows a widget in.
+fn render(context: &Context, params: &Params) -> Result<Response, RestError> {
+    let request = render_request(context);
+    let widget = (&params.text("id")[..], params.get("instance"));
+    let preview = context.site.widget_preview(&request, widget);
+    previewed(preview.ok_or_else(RestError::not_ported)?)
+}
+
+/// The answer that carries `preview`, refused past [`MOST_PREVIEW`].
+fn previewed(preview: Vec<u8>) -> Result<Response, RestError> {
+    if preview.len() > MOST_PREVIEW {
+        let message = "The widget's preview is too large.";
+        return Err(RestError::status("rest_widget_preview_large", message, 500));
+    }
+    Ok(Response::new(object([("preview", text(preview))]), 200))
 }
 
 /// `do_permissions_check()` and `permissions_check()`.
@@ -637,3 +666,6 @@ fn prepare_type(context: &Context, params: &Params, widget: &Value) -> Response 
     }
     response
 }
+
+#[cfg(test)]
+mod tests;

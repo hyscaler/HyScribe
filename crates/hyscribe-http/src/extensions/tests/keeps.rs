@@ -493,15 +493,21 @@ async fn an_unserved_comment_condition_lists_no_comment() {
 async fn a_list_of_comments_names_its_post() {
     let _saves = SAVES.lock().await;
     let kept = Kept::new().await;
-    kept.state("keep-comments-one").await;
-    for (uri, listed) in [
-        ("/?feed=comments-rss2", true),
-        ("/?p=871&feed=rss2", false),
-        ("/?page_id=873", true),
-        ("/?p=871", false),
-    ] {
-        let feed = page_of(kept.get(uri).await).await;
-        assert_eq!(feed.contains("comment-87"), listed, "{uri}: {feed}");
+    for (state, own) in [("", true), ("keep-comments-one", false)] {
+        kept.state(state).await;
+        for (uri, listed) in [
+            ("/?feed=comments-rss2", true),
+            ("/?feed=rss2&p=871", own),
+            ("/?page_id=873", true),
+            ("/?p=871", own),
+        ] {
+            let feed = page_of(kept.get(uri).await).await;
+            assert_eq!(
+                feed.contains("#comment-87"),
+                listed,
+                "{state} {uri}: {feed}"
+            );
+        }
     }
 }
 

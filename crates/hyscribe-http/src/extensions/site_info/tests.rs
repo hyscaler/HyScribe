@@ -167,3 +167,65 @@ async fn a_classic_theme_s_headers_are_public_only() {
     let none = site(&[("stylesheet", "kadence")]).await;
     assert_eq!(asked(&none, "wp_get_theme", &[]), Err(UNSERVED));
 }
+
+/// Each case of `golden` that `site` answers as PHP does.
+fn global_data(site: &Site, golden: &str) {
+    let mut count = 0;
+    for line in golden.lines() {
+        let [name, args, answer] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let given = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let given: Vec<Value> = given
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.1.clone())
+            .collect();
+        let ours = asked(site, name, &given).unwrap();
+        let ours = String::from_utf8(hyscribe_phpser::json_encode(&ours).unwrap()).unwrap();
+        assert_eq!(ours, answer, "{name}{args}");
+        count += 1;
+    }
+    assert_eq!(count, 20);
+}
+
+/// `wp_get_global_settings()` and `wp_get_global_styles()` of a block theme
+/// and of a classic theme's package, against PHP with each active
+/// (`reference/global-styles/golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_global_settings_and_styles_are_php_s() {
+    let block = site(&[]).await;
+    let golden = include_str!("../../../tests/golden/global-data-twentytwentyfive.tsv");
+    global_data(&block, golden);
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let classic = crate::rest::tests::packages::serving(dir.path(), "hs-json", "").await;
+    let golden = include_str!("../../../tests/golden/global-data-hs-json.tsv");
+    global_data(&classic, golden);
+}
+
+/// The theme's own origin is refused rather than answered as something else,
+/// as is a path that is none.
+#[tokio::test(flavor = "multi_thread")]
+async fn other_contexts_of_the_global_data_are_not_served() {
+    let site = site(&[]).await;
+    let refused = [
+        r#"[[],{"origin":"base"}]"#,
+        r#"["layout"]"#,
+        r#"[[],"core/button"]"#,
+        r#"[[["layout"]]]"#,
+        r#"[[],[],[]]"#,
+    ];
+    for args in refused {
+        let given = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let given: Vec<Value> = given
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.1.clone())
+            .collect();
+        let answer = asked(&site, "wp_get_global_styles", &given);
+        assert_eq!(answer, Err(UNSERVED), "{args}");
+    }
+}

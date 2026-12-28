@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use hyscribe_sdk::format::esc_html;
 use hyscribe_sdk::{
     Plugin, SdkError, Value, admin, blocks, comments, content, context, headers, hooks, json,
-    options, superglobals, urls,
+    options, site, superglobals, urls,
 };
 
 hyscribe_sdk::callbacks! {
@@ -299,7 +299,11 @@ fn styles(_: Vec<Value>) -> Answer {
     ];
     let mut told = Vec::new();
     for (path, block, resolved) in asked {
-        let held = context::wp_get_global_styles(path, block, resolved).map_err(why)?;
+        let held = match resolved {
+            true => site::wp_get_global_styles_resolved(path, block),
+            false => site::wp_get_global_styles(path, block),
+        }
+        .map_err(why)?;
         told.push(match held {
             Value::Text(text) => json::string(&text),
             held => String::from(arg(&[held], 0)),

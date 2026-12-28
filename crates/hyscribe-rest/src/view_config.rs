@@ -9,6 +9,7 @@
 use hyscribe_model::{TermOrder, TermQuery};
 use hyscribe_phpser::strnatcasecmp;
 use hyscribe_phpser::{Key, Value, json_decode};
+use hyscribe_render::template_types::named_areas;
 
 use crate::editor::patterns::registered_categories;
 use crate::entities::capability;
@@ -68,13 +69,13 @@ const PAGE_STATUSES: [(&str, &str, &str); 5] = [
     ("Private", "private", "private"),
 ];
 
-/// `get_allowed_block_template_part_areas()` in the order the view lists
-/// them: header, footer, navigation overlay, then the general area.
-const AREAS: [(&str, &str); 4] = [
-    ("header", "Header"),
-    ("footer", "Footer"),
-    ("navigation-overlay", "Navigation Overlay"),
-    ("uncategorized", "General"),
+/// The areas the view lists first, in this order.
+const AREA_ORDER: [&[u8]; 5] = [
+    b"header",
+    b"footer",
+    b"sidebar",
+    b"navigation-overlay",
+    b"uncategorized",
 ];
 
 /// The endpoints of the route `regex`, if this one.
@@ -268,10 +269,17 @@ fn part(config: &mut Config) {
     config.default_layouts = json(PART_LAYOUTS);
     config.form = json(PART_FORM);
     config.view_list = vec![view("All template parts", "all-parts", None)];
-    for (area, label) in AREAS {
-        config
-            .view_list
-            .push(view(label, area, Some(locked_filter("area", "is", area))));
+    let areas = named_areas();
+    // The last of an area named twice, as PHP keeps it by its place.
+    let first = AREA_ORDER.iter();
+    let first = first.filter_map(|name| areas.iter().rfind(|known| known.area == *name));
+    let others = areas.iter();
+    let others = others.filter(|known| !AREA_ORDER.contains(&&known.area[..]));
+    for known in first.chain(others) {
+        let name = String::from_utf8_lossy(&known.area).into_owned();
+        let locked = locked_filter("area", "is", &name);
+        let shown = view(known.text("label"), known.area.clone(), Some(locked));
+        config.view_list.push(shown);
     }
 }
 

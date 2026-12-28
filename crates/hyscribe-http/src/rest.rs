@@ -26,6 +26,7 @@ use hyscribe_rest::{Answer, Preloaded, Served, preload};
 use hyscribe_write::options::{expire_site_transient, set_site_transient};
 use tokio::runtime::Handle;
 
+use crate::extensions::theme::preview_page;
 use crate::login::{LoginReads, Names, cookie, cookies, joined};
 use crate::{Site, now, request_uri};
 
@@ -361,6 +362,23 @@ impl hyscribe_rest::Site for Rest<'_> {
         let nav_menus = hyscribe_admin::assets::Urls::admin_url(&self.reads, "nav-menus.php");
         let forms = hyscribe_admin::widgets::Forms::new(menus, nav_menus, (rich, &browser));
         hyscribe_admin::widgets::form(&forms, base, shown.0, shown.1)
+    }
+
+    fn widget_preview(
+        &self,
+        request: &hyscribe_render::site::Request,
+        widget: (&[u8], Option<&Value>),
+    ) -> Option<Vec<u8>> {
+        let reads = &self.reads.reads;
+        let Some(plugins) = &self.plugins else {
+            let page = (self.site, request, reads);
+            return Some(preview_page(page, None, &Default::default(), widget));
+        };
+        let running = plugins.running;
+        let classic = running.request.templates().is_some();
+        let global = classic.then(|| crate::classic_global_styles(self.site, reads, running));
+        let page = (&plugins.site, request, reads);
+        running.theme.preview_widget(page, global, widget).ok()
     }
 
     fn nav_menus(&self) -> Vec<(String, String)> {

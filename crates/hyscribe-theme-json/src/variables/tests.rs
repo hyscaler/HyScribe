@@ -41,19 +41,6 @@ fn a_style_has_its_variables_values_as_in_php() {
     assert_eq!(seen, 40);
 }
 
-#[test]
-fn a_path_that_leads_nowhere_answers_every_style() {
-    let styles = decoded(r#"{"a":{"b":1,"0":"z"},"c":null}"#);
-    let path = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-    let read = |names: &[&str]| at(styles.clone(), &path(names));
-    assert_eq!(read(&["a", "b"]), Value::Int(1));
-    assert_eq!(read(&["a", "0"]), Value::String(b"z".to_vec()));
-    assert_eq!(read(&["c"]), Value::Null);
-    for nowhere in [&[][..], &["x"], &["a", "b", "c"], &["c", "d"]] {
-        assert_eq!(read(nowhere), styles, "{nowhere:?}");
-    }
-}
-
 /// The last value of a name is the one its variable has.
 #[test]
 fn a_later_origin_names_the_value() {

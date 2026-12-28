@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::Value;
 
 /// The values by `var(--name)`.
 pub(crate) type Values = HashMap<String, String>;
@@ -89,21 +89,6 @@ pub(crate) fn named(values: impl Iterator<Item = (String, Value)>) -> Values {
     values
         .map(|(name, value)| (format!("var({name})"), text(&value)))
         .collect()
-}
-
-/// `_wp_array_get( $styles, $path, $styles )`.
-pub(crate) fn at(styles: Value, path: &[String]) -> Value {
-    let step = |held: Option<Value>, name: &String| match held {
-        Some(Value::Array(entries)) => {
-            let key = Key::from_php_string(name.clone().into_bytes());
-            let found = entries.into_iter().find(|(known, _)| *known == key);
-            found.map(|(_, value)| value)
-        }
-        _ => None,
-    };
-    path.iter()
-        .fold(Some(styles.clone()), step)
-        .unwrap_or(styles)
 }
 
 #[cfg(test)]

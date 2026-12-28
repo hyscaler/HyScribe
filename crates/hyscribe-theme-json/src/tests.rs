@@ -211,16 +211,13 @@ fn styles_are_read_with_their_variables_values() {
         ..fixture.sources()
     };
     let styles = GlobalStyles::resolve(&sources);
-    let at = |path: &[&str], resolved| {
-        let path: Vec<String> = path.iter().map(|name| name.to_string()).collect();
-        styles.styles_at(&path, resolved).to_php_string()
-    };
-    assert_eq!(at(&["color", "text"], true), b"#012");
-    assert_eq!(at(&["spacing", "margin", "top"], true), b"3px");
-    assert_eq!(
-        at(&["color", "text"], false),
-        b"var(--wp--preset--color--ink)"
-    );
+    let at = |styles: &Value, path: &[&str]| php::get(styles, path).map(Value::to_php_string);
+    let resolved = styles.resolved_styles();
+    assert_eq!(at(&resolved, &["color", "text"]), Some(b"#012".to_vec()));
+    let gap = at(&resolved, &["spacing", "margin", "top"]);
+    assert_eq!(gap, Some(b"3px".to_vec()));
+    let kept = Some(b"var(--wp--preset--color--ink)".to_vec());
+    assert_eq!(at(styles.styles(), &["color", "text"]), kept);
 }
 
 /// A theme that supports `disable-layout-styles` has no layout styles, with
@@ -579,10 +576,12 @@ fn additional_css_goes_before_the_global_custom_css() {
         ..fixture.sources()
     };
     let styles = GlobalStyles::resolve(&sources);
-    let none = styles.inline_css(&|_| false);
+    let none = styles.inline_css_with(&|_| false, "");
     let with = styles.inline_css_with(&|_| false, "a{b:c}");
     let (main, custom) = none.rsplit_once("p{color:red}").unwrap();
     assert!(custom.is_empty());
+    // A classic theme prints neither.
+    assert_eq!(styles.inline_css(&|_| false), main);
     assert_eq!(with, format!("{main}\na{{b:c}}p{{color:red}}"));
     let bare = GlobalStyles::resolve(&fixture.sources());
     assert_eq!(

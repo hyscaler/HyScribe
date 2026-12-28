@@ -219,15 +219,11 @@ impl GlobalStyles {
         php::get(&self.data, &["styles"]).unwrap_or(&Value::Null)
     }
 
-    /// `wp_get_global_styles( $path, $context )` of the merged styles, with
-    /// the `resolve-variables` transform when `resolved`: all of them where
-    /// `path` leads nowhere.
-    pub fn styles_at(&self, path: &[String], resolved: bool) -> Value {
+    /// [`GlobalStyles::styles`] after the `resolve-variables` transform.
+    pub fn resolved_styles(&self) -> Value {
         let mut styles = self.styles().clone();
-        if resolved {
-            variables::convert(&mut styles, &self.tree().variables());
-        }
-        variables::at(styles, path)
+        variables::convert(&mut styles, &self.tree().variables());
+        styles
     }
 
     /// `( new WP_Theme_JSON( $config ) )->get_raw_data()` of the theme's
@@ -430,21 +426,30 @@ impl GlobalStyles {
     }
 
     /// The content of `<style id='global-styles-inline-css'>` as
-    /// `wp_enqueue_global_styles()` builds it for a block theme that loads
-    /// block assets on demand: the stylesheet without block styles, the
-    /// global custom CSS, then the styles of each block for which `on_page`
-    /// is true (blocks outside `core/` always). The site's Additional CSS is
-    /// not included, see [`GlobalStyles::inline_css_with`].
+    /// `wp_enqueue_global_styles()` builds it for a classic theme that loads
+    /// block assets on demand: the stylesheet without block styles, then the
+    /// styles of each block for which `on_page` is true (blocks outside
+    /// `core/` always). PHP leaves a classic theme's `styles.css` out.
     pub fn inline_css(&self, on_page: &dyn Fn(&str) -> bool) -> String {
-        self.inline_css_with(on_page, "")
+        self.inline(on_page, &self.inline_base().0)
     }
 
-    /// [`GlobalStyles::inline_css`] with the site's Additional CSS,
-    /// `trim( wp_get_custom_css() )`, which a block theme's
-    /// `wp_enqueue_global_styles()` puts on a line of its own between the
-    /// stylesheet and the global custom CSS.
+    /// [`GlobalStyles::inline_css`] for a block theme: with the site's
+    /// Additional CSS, `trim( wp_get_custom_css() )`, on a line of its own
+    /// after the stylesheet, and then the global custom CSS.
     pub fn inline_css_with(&self, on_page: &dyn Fn(&str) -> bool, additional: &str) -> String {
-        let (main, custom) = self.memo.inline_base.get_or_init(|| {
+        let (main, custom) = self.inline_base();
+        // PHP's `if ( $custom_css )` is false for "0", which it appends as it is.
+        let added = match additional {
+            "" | "0" => additional.to_owned(),
+            _ => format!("\n{additional}"),
+        };
+        self.inline(on_page, &[main.as_str(), &added, custom].concat())
+    }
+
+    /// The stylesheet without block styles and the global custom CSS.
+    fn inline_base(&self) -> &(String, String) {
+        self.memo.inline_base.get_or_init(|| {
             let custom = Types {
                 variables: false,
                 styles: false,
@@ -455,17 +460,16 @@ impl GlobalStyles {
                 .tree()
                 .stylesheet(custom, &STYLESHEET_ORIGINS, Options::default());
             (self.main_stylesheet(false), custom)
-        });
-        // PHP's `if ( $custom_css )` is false for "0", which it appends as it is.
-        let added = match additional {
-            "" | "0" => additional.to_owned(),
-            _ => format!("\n{additional}"),
-        };
-        let stylesheet = [main.as_str(), &added, custom].concat();
+        })
+    }
+
+    /// `stylesheet` and the styles of the blocks `on_page`, nothing without
+    /// a stylesheet.
+    fn inline(&self, on_page: &dyn Fn(&str) -> bool, stylesheet: &str) -> String {
         if stylesheet.is_empty() {
             return String::new();
         }
-        let mut parts = vec![stylesheet.as_str()];
+        let mut parts = vec![stylesheet];
         for (name, css) in self.block_css() {
             let wanted = !name.is_empty() && (!name.starts_with("core/") || on_page(name));
             if wanted && !css.is_empty() && css != "0" {

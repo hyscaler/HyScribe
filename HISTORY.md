@@ -9,8 +9,19 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Both fail closed. An argument or column the host does not serve, or a callback that does not run to its end, shows nothing rather than everything, and no callback is handed email addresses, login names or passwords. No permission was added for them: they only narrow, and what a callback reads keeps its own permission
 - A page's context answers on `template_redirect` when core is about to redirect, addresses answer in `init` and in `wp_theme_json_data_theme`, and `max-age` on a page that asked who visits is kept by that visitor's browser as `private`
 - What other extensions print on an action a plugin fires comes back in place with `hooks::print`
-- Added to the SDK: `wp_get_global_styles`, `is_comment_feed`, `do_blocks` outside a render callback, a class on a toolbar item, the `get_block_templates` filter and the removal of `feed_links_extra`. A theme's font faces print under classic themes, and a child theme's filter is handed its parent's `theme.json`
+- Added to the SDK: `site::wp_get_global_styles_resolved`, `is_comment_feed`, `do_blocks` outside a render callback, a class on a toolbar item, the `get_block_templates` filter and the removal of `feed_links_extra`. A theme's font faces print under classic themes, and a child theme's filter is handed its parent's `theme.json`
 - Recorded from PHP: `reference/keeps/golden.sh` and the values of `reference/theme-json/variables-golden.php`
+
+## 2026-12-28: Gaps in the host for extensions and installed themes
+
+- The block widgets editor shows the preview of a legacy widget, core's or an extension's (`POST wp/v2/widget-types/<id>/render`), to a user who may edit the theme's options, as WordPress 7.2 draws it: a page of its own with the theme's head and footer. It answered 501. A preview past 8 MiB answers an error instead of the page
+- A plugin or theme reads the active theme's settings and styles with `site::wp_get_global_settings` and `site::wp_get_global_styles`, the site's own global styles over the theme's. No page shows less, so neither needs a permission
+- A plugin or theme registers template part areas with `default_wp_template_part_areas`: the editors, the REST API and the markup of a part follow it. The part block's own list of variations names the theme's parts and not those saved on the site, as before
+- The Customizer shows the Widgets panel for a theme whose sidebars the block editor edits, a block editor in each sidebar, and opens a changeset with their settings; it left the panel out and answered 501 for the changeset
+- A list widget (archives, categories, pages, meta, recent posts, recent comments, tag cloud) is wrapped in a named `nav` where the theme supports `navigation-widgets`, as Ipsum does, and the meta widget offers a logged in user the admin and logging out
+- A page of a classic theme with a `theme.json` no longer prints that file's `styles.css`, which WordPress 7.2 prints for a block theme only
+- Recorded from PHP: the Customizer's page over three states of the widgets (`reference/package-themes/customize-widgets.sh`), 27 requests of `reference/rest/widget-render.list` under six themes, 40 answers of `reference/global-styles/golden.sh` and 15 requests of `reference/rest/part-areas.list` and `part-areas-unsaved.list`
+
 ## 2026-12-28: Plugins on a user's capabilities and screens
 
 - `user_has_cap` fires where WordPress checks a user's capabilities, for the plugin's own capabilities: it gives and takes those and no other, runs only where one is asked for, never for a visitor, and refuses the check when it does not run to its end ([ADR 0022](docs/adr/0022-extension-host.md), proposed amendment). WordPress takes its answer for every capability
@@ -19,6 +30,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: the posts and pages lists answered 501 with a notice's argument in the address, such as `message` or one a plugin names in `removable_query_args`
 - Fixed: `network_admin_email_updated` and `translation_updates` stayed in hs-admin's canonical addresses, and `wp_logout` fired before the login cookies were cleared
 - Recorded from PHP: 42 pages and answers and 45 capability checks of `reference/user-hooks/golden.sh`
+
 ## 2026-12-28: A review of the release: exact meta keys, forms and an admin action's own checks
 
 - A meta key is read exactly, as `get_metadata()` does: a key the database's collation takes for another is no longer read as it
@@ -44,6 +56,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: the Customizer's preview frame has no toolbar and no edit links, and a preview opened outside the frame drops the frame's channel from its address; the block editor has the block styles sheet of a theme that supports `wp-block-styles`
 - Admin pages nothing registered answer 404 as in WordPress, and `media`, `moderation`, `my-sites` and `ms-delete-site` answer as WordPress's files do. They answered 501
 - Recorded from PHP: the excerpts Twenty Twenty-One ends outside its templates, the editor's page as each role, 256 requests of `reference/rest/block-widgets.list` with the options each write leaves, Site Health with three package themes, and nine paths of `reference/admin-page/plain.sh`
+
 ## 2026-12-28: Extensions in the cron, in titles and in personal data requests
 
 - A cron event of an extension reads the site as PHP's does, so the mail of an order cancelled by the cron goes out. It was made without the site: the site's name, links, text helpers and the user were refused, `wp_doing_cron()` was false and `is_admin()` true
@@ -83,6 +96,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `wp-trackback.php` fires `wp`, as in WordPress
 - Fixed: robots.txt was served for a query WordPress makes a 404 of its own (`?p=-1&robots=1`, `?monthnum=13&robots=1`), where it shows the page
 - Recorded from PHP: 35 requests of `reference/query-kinds/golden.sh`
+
 ## 2026-12-28: Query loops, patterns and live state of an extension's blocks
 
 - An extension's block gives core's query loop blocks their query (SDK 0.10): the post template, the pagination, the total and the text for no results read the context it provides, as in WordPress. `query_loop_block_query_vars` runs with WordPress's arguments; its answer is held to what the visitor may see
@@ -102,6 +116,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `date_i18n()` and `wp_date()` answer on a site in another language, with English names, as WordPress does without that language's files. They were refused
 - A list of users takes `fields`: a column's name or a list of them, `ID` among them, each within what the grants already show. A password hash and an activation key are never told
 - Recorded from PHP: 22 lists of users, four cases of terms and their save actions, one write action, 17 row actions and three saves
+
 ## 2026-12-28: Taxonomies of extensions on posts and pages
 
 - A taxonomy an extension registers for `post` or `page` is served as WordPress serves it: its box in the classic editor with Add New and the most used terms, its column, Quick Edit and Bulk Edit in the lists, and its field, filters, links and description in the REST API, where the block editor's panel reads and saves it. Assigning a term needs the taxonomy's `assign_terms`, adding one its `edit_terms`. Before, its terms were left out of all of these, and a form that sent them was answered 501 or lost them

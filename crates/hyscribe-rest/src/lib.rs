@@ -126,6 +126,14 @@ pub trait Site {
     /// instance, as `wp_render_widget_control()` prints it for the browser
     /// `agent`; `None` for one not ported.
     fn widget_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String>;
+    /// The page the widget of the class `base` with `instance`, the legacy
+    /// widget block's attribute, is previewed in for `request`; `None` where
+    /// the site does not render one.
+    fn widget_preview(
+        &self,
+        request: &hyscribe_render::site::Request,
+        widget: (&[u8], Option<&Value>),
+    ) -> Option<Vec<u8>>;
     /// `rest_url( $path )`, `path` starting with `/`.
     fn rest_url(&self, path: &str) -> String;
     /// `wp_verify_nonce( $nonce, $action )` for the logged in cookie's

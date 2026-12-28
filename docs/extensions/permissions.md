@@ -135,7 +135,7 @@ No key: `add_where`.
 
 ## `context`
 
-No key: `is_front_page`, `is_home`, `is_single`, `is_page`, `is_archive`, `is_category`, `is_tag`, `is_author`, `is_search`, `is_404`, `is_paged`, `is_rtl`, `in_the_loop`, `is_feed`, `is_comment_feed`, `is_ssl`, `is_attachment`, `is_date`, `is_day`, `is_month`, `is_year`, `is_time`, `is_embed`, `is_preview`, `is_privacy_policy`, `is_tax`, `is_page_template`, `is_admin`, `is_blog_admin`, `is_network_admin`, `is_multisite`, `wp_doing_ajax`, `wp_doing_cron`, `is_user_logged_in`, `is_admin_bar_showing`, `is_robots`, `is_favicon`, `is_trackback`, `is`, `current_theme_supports`, `is_singular`, `post_password_required`, `safecss_filter_attr`, `wp_get_typography_font_size_value`, `wp_get_global_styles`, `get_queried_object_id`, `get_queried_object`, `content_width`, `get_registered_nav_menus`, `get_the_id`, `request_uri`, `home_url`, `get_rest_url`, `get_locale`, `determine_locale`, `switch_to_locale`, `restore_previous_locale`.
+No key: `is_front_page`, `is_home`, `is_single`, `is_page`, `is_archive`, `is_category`, `is_tag`, `is_author`, `is_search`, `is_404`, `is_paged`, `is_rtl`, `in_the_loop`, `is_feed`, `is_comment_feed`, `is_ssl`, `is_attachment`, `is_date`, `is_day`, `is_month`, `is_year`, `is_time`, `is_embed`, `is_preview`, `is_privacy_policy`, `is_tax`, `is_page_template`, `is_admin`, `is_blog_admin`, `is_network_admin`, `is_multisite`, `wp_doing_ajax`, `wp_doing_cron`, `is_user_logged_in`, `is_admin_bar_showing`, `is_robots`, `is_favicon`, `is_trackback`, `is`, `current_theme_supports`, `is_singular`, `post_password_required`, `safecss_filter_attr`, `wp_get_typography_font_size_value`, `get_queried_object_id`, `get_queried_object`, `content_width`, `get_registered_nav_menus`, `get_the_id`, `request_uri`, `home_url`, `get_rest_url`, `get_locale`, `determine_locale`, `switch_to_locale`, `restore_previous_locale`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
@@ -431,7 +431,7 @@ No key: `remove`.
 
 ## `site`
 
-No key: `is_plugin_active`, `is_plugin_inactive`, `wp_get_theme`.
+No key: `is_plugin_active`, `is_plugin_inactive`, `wp_get_theme`, `wp_get_global_settings`, `wp_get_global_styles`, `wp_get_global_styles_resolved`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |

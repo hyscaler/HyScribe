@@ -1212,10 +1212,7 @@ fn a_changed_collection_is_ordered_and_stuck_as_asked() {
     };
     let column = |by: &str| {
         let args = format!(r#"{{"orderby":"{by}","order":"asc"}}"#);
-        changed("post", &args)
-            .order
-            .first()
-            .map(|(by, _)| by.clone())
+        changed("post", &args).order.first().map(|(by, _)| *by)
     };
     assert_eq!(column("id"), Some(OrderBy::Id));
     assert_eq!(column("include"), Some(OrderBy::Included));

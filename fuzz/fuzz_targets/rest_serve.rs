@@ -76,6 +76,14 @@ impl Site for Fuzzed<'_> {
     fn widget_form(&self, _: &str, _: (&str, &Value), _: &[u8]) -> Option<String> {
         self.content.len().is_multiple_of(2).then(|| String::from_utf8_lossy(self.content).into())
     }
+    fn widget_preview(
+        &self,
+        _: &hyscribe_render::site::Request,
+        (base, instance): (&[u8], Option<&Value>),
+    ) -> Option<Vec<u8>> {
+        let instance = instance.map(Value::to_php_string).unwrap_or_default();
+        self.content.len().is_multiple_of(2).then(|| [base, &instance].concat())
+    }
     fn option(&self, _: &str) -> Option<Vec<u8>> {
         Some(b"UTF-8".to_vec())
     }

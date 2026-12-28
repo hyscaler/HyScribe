@@ -9,6 +9,21 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: a custom field stored through PHP WordPress could be read as a field of WordPress's own whose name the database takes for the same
 - Fixed: a plugin approved to run in hs-admin could read a post's password from Quick Edit and Bulk Edit
 - Fixed: a plugin's permission to write posts covers the kinds of request it names, as its words say. A plugin that writes posts from Ajax or `admin-post` needs `page`
+- Fixed: the login limit of an account holds for guesses sent at the same time, the limit of password reset mails counts an IPv6 client by its network, and the login form ends the cookies PHP's ends
+- Fixed: a page stops rendering at the request's time limit, and a long post crafted to be slow is read in a time that grows with its length
+
+## 2026-12-28: Rendering stops with its request
+
+- Fixed: a page, a feed, a classic theme's tags and a REST answer went on rendering and reading after `REQUEST_TIME_LIMIT` had passed. They stop there now. What was cut short is never served or cached, and nothing is written from it: no navigation menu, embed or feed cache, and no database call of an extension on the page
+- Fixed: embeds, shortcodes, "Read more" blocks, images, iframes, links, classes and text with null bytes in a long post are read in a time that grows with the post's length, with the same output as before
+- Limits PHP does not have: a URL over 8,190 bytes is not matched with the oEmbed providers, `data-wp-each` templates run at most 64 deep, and the HTML processor stops a document of thousands of open elements with as many closing tags of none (docs/COMPATIBILITY.md)
+- A category named several times in one address is asked for once, and the calendar shows a month for any number given as a month or year
+
+## 2026-12-28: Login limits and the reset password cookie
+
+- Fixed: the login limits are asked again when a password check's wait for its turn ends, so guesses sent at the same time from many addresses cannot pass an account's limit together
+- Fixed: the limit of 10 password reset mails an hour counts an IPv6 client by its /64, as the login limits do
+- Fixed: the login form ends the reset password cookie, and with `reauth` the login's cookies, as PHP's does. With WordPress in a folder of its own a reset link did not work, as its cookie went to another path; it works there now
 
 ## 2026-12-28: The requests a plugin writes its posts in
 

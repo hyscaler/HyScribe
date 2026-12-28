@@ -16,7 +16,7 @@ Last updated: 2026-12-28
 
 **Bounds on what a request hands to an extension (2026-12-26).** A form, a query, a file or a callback's arguments larger than an extension's memory and time limits leave room for is an error it can handle, and no fault. A fault in a visitor's request ends the extension's part of it, is counted on the Plugins screen and never disables the extension (ADR 0022, proposed).
 
-**v0.2.12 (2026-12-28).** A security release: custom CSS in blocks needs `edit_css`, a meta key is read exactly, no plugin reads a post's password from Quick Edit or Bulk Edit, and `[capabilities] post_writes` follows its words. Nothing else changed since v0.2.11.
+**v0.2.12 (2026-12-28).** A security release: custom CSS in blocks needs `edit_css`, a meta key is read exactly, no plugin reads a post's password from Quick Edit or Bulk Edit, `[capabilities] post_writes` follows its words, the login limits hold for guesses sent at the same time, reset mails are counted by an IPv6 client's network, the login form ends the cookies PHP's ends, and rendering stops at the request's time limit and reads a long post in linear time. Nothing else changed since v0.2.11.
 
 **v0.2.11 (2026-12-27).** A security release: metadata whose value is NULL reads as in PHP instead of failing the page, a user whose address or display name does not fit its column is refused, what a request hands to a plugin is bounded by the plugin's own limits, a fault in a visitor's request no longer turns the plugin off, a plugin that asks for the site's address can be activated, and repeated attributes in markup no longer use gigabytes. Nothing else changed since v0.2.10.
 

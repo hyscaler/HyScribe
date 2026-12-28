@@ -123,6 +123,9 @@ impl Site for Changed {
     fn count_terms(&self, query: &TermQuery) -> u64 {
         self.oracle.count_terms(query)
     }
+    fn term_taxonomy_ids(&self, query: &TermQuery) -> Vec<u64> {
+        self.oracle.term_taxonomy_ids(query)
+    }
     fn term_link(&self, taxonomy: &str, term: &Term) -> String {
         self.oracle.term_link(taxonomy, term)
     }

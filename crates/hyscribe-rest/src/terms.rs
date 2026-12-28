@@ -6,6 +6,7 @@
 
 use hyscribe_render::link::item_route;
 use std::cell::RefCell;
+use std::collections::HashSet;
 
 use hyscribe_model::{Post, Term, TermOrder, TermQuery};
 use hyscribe_phpser::{Maybe, Pattern, Value, add_query_arg, encode, maybe_unserialize};
@@ -584,7 +585,7 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
 
 /// `_get_term_hierarchy()` of a hierarchical taxonomy: the stored
 /// `{$taxonomy}_children`, each parent and its children, if an array.
-fn hierarchy(context: &Context, taxonomy: &str) -> Option<Vec<(u64, Vec<u64>)>> {
+pub(crate) fn hierarchy(context: &Context, taxonomy: &str) -> Option<Vec<(u64, Vec<u64>)>> {
     let stored = context.site.option(&format!("{taxonomy}_children"))?;
     let Maybe::Value(Value::Array(parents)) = maybe_unserialize(&stored) else {
         return None;
@@ -615,23 +616,27 @@ fn counted_under(terms: &[Term], hierarchy: &[(u64, Vec<u64>)], id: u64) -> bool
 
 /// `get_term_children()`: the terms under `id`, at any depth, each parent's
 /// children before those under them.
-fn children(hierarchy: &[(u64, Vec<u64>)], id: u64) -> Vec<u64> {
-    let of = |id: u64| {
-        hierarchy
-            .iter()
-            .find(|(parent, _)| *parent == id)
-            .map(|(_, c)| c)
-    };
-    let Some(direct) = of(id) else {
-        return Vec::new();
-    };
-    let mut all = direct.clone();
-    for child in direct {
-        if *child != id && of(*child).is_some() {
-            all.extend(children(hierarchy, *child));
-        }
-    }
+pub(crate) fn children(hierarchy: &[(u64, Vec<u64>)], id: u64) -> Vec<u64> {
+    let mut all = Vec::new();
+    under(hierarchy, id, &mut HashSet::from([id]), &mut all);
     all
+}
+
+/// Adds to `all` the terms under `id` that are not `seen`: a stored hierarchy
+/// that runs in a circle, on which PHP never ends, is read once.
+fn under(hierarchy: &[(u64, Vec<u64>)], id: u64, seen: &mut HashSet<u64>, all: &mut Vec<u64>) {
+    let Some((_, direct)) = hierarchy.iter().find(|(parent, _)| *parent == id) else {
+        return;
+    };
+    let new: Vec<u64> = direct
+        .iter()
+        .copied()
+        .filter(|&id| seen.insert(id))
+        .collect();
+    all.extend(&new);
+    for child in new {
+        under(hierarchy, child, seen, all);
+    }
 }
 
 /// `rest_get_route_for_taxonomy_items()`.

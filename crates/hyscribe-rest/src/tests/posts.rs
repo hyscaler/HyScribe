@@ -121,6 +121,9 @@ impl Site for Oracle {
     fn count_terms(&self, _: &TermQuery) -> u64 {
         0
     }
+    fn term_taxonomy_ids(&self, _: &TermQuery) -> Vec<u64> {
+        Vec::new()
+    }
     fn term_link(&self, _: &str, _: &Term) -> String {
         String::new()
     }
@@ -354,21 +357,6 @@ fn writes_and_unported_arguments_answer_501() {
             "visitor",
             "DELETE",
             "/?rest_route=/wp/v2/menu-items/1&force=1",
-        ),
-        (
-            "visitor",
-            "GET",
-            "/?rest_route=/wp/v2/posts&categories[terms]=1&categories[include_children]=1",
-        ),
-        (
-            "visitor",
-            "GET",
-            "/?rest_route=/wp/v2/posts&categories[terms]=1&categories[operator]=AND",
-        ),
-        (
-            "visitor",
-            "GET",
-            "/?rest_route=/wp/v2/posts&categories=1&tags=2&tax_relation=OR",
         ),
         (
             "editor",

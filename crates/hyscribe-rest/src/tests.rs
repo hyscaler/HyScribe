@@ -260,6 +260,9 @@ impl Site for Oracle {
     fn count_terms(&self, query: &TermQuery) -> u64 {
         self.content.count_terms(query)
     }
+    fn term_taxonomy_ids(&self, query: &TermQuery) -> Vec<u64> {
+        self.content.term_taxonomy_ids(query)
+    }
     fn term_link(&self, taxonomy: &str, term: &Term) -> String {
         self.content.term_link(taxonomy, term, self.fixture.pretty)
     }

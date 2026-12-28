@@ -113,9 +113,9 @@ pub(super) fn collection(kind: Kind) -> Vec<Arg> {
             r#"{"type":"string","enum":["AND","OR"]}"#,
         ));
     }
-    for (_, base) in kind.taxonomies() {
-        args.push(typed(base, &limit_schema(true)));
-        args.push(typed(kind.exclude(base), &limit_schema(false)));
+    for (taxonomy, base) in kind.taxonomies() {
+        args.push(typed(base, &limit_schema(taxonomy, true)));
+        args.push(typed(kind.exclude(base), &limit_schema(taxonomy, false)));
     }
     if kind == Kind::MenuItem {
         args.push(typed("menu_order", r#"{"type":"integer"}"#));
@@ -314,15 +314,21 @@ pub(super) fn exclude_name(base: &str) -> &'static str {
 }
 
 /// `prepare_taxonomy_limit_schema()`'s schema of a taxonomy's terms, with
-/// `operator` for those to `include`.
-fn limit_schema(include: bool) -> String {
+/// `operator` for those to `include` and `include_children` where it is
+/// hierarchical.
+fn limit_schema(taxonomy: &str, include: bool) -> String {
+    let children = if crate::terms::hierarchical(taxonomy) {
+        r#","include_children":{"type":"boolean","default":false}"#
+    } else {
+        ""
+    };
     let operator = if include {
         r#","operator":{"type":"string","enum":["AND","OR"],"default":"OR"}"#
     } else {
         ""
     };
     format!(
-        r#"{{"type":["object","array"],"oneOf":[{{"title":"Term ID List","type":"array","items":{{"type":"integer"}}}},{{"title":"Term ID Taxonomy Query","type":"object","properties":{{"terms":{{"type":"array","items":{{"type":"integer"}},"default":[]}},"include_children":{{"type":"boolean","default":false}}{operator}}},"additionalProperties":false}}]}}"#
+        r#"{{"type":["object","array"],"oneOf":[{{"title":"Term ID List","type":"array","items":{{"type":"integer"}}}},{{"title":"Term ID Taxonomy Query","type":"object","properties":{{"terms":{{"type":"array","items":{{"type":"integer"}},"default":[]}}{children}{operator}}},"additionalProperties":false}}]}}"#
     )
 }
 

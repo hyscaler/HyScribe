@@ -10,10 +10,11 @@ pub(crate) mod args;
 mod menu_items;
 pub(crate) mod meta;
 pub(crate) mod prepare;
+mod tax;
 pub(crate) mod write;
 
 use hyscribe_model::hooks::revisions_enabled;
-use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, StatusFilter, TermFilter};
+use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, StatusFilter};
 use hyscribe_phpser::{Key, Value, decode, encode, hash_equals};
 use hyscribe_render::formatting::sanitize_title_for_query;
 use hyscribe_render::rest::{Passwords, Rendering};
@@ -1025,7 +1026,7 @@ fn query(
         by => by,
     };
     query.order = order_by(&Value::String(by.to_vec()), ascending, &query);
-    query.terms = tax_query(params, kind)?;
+    tax::filter(&mut query, context, params, kind)?;
     if let Some(search) = search {
         searched(&mut query, &search);
         if orderby == b"relevance" {
@@ -1042,47 +1043,6 @@ fn query(
         query.sticky = sticky(context);
     }
     Ok((query, page, u32::try_from(per_page).unwrap_or(u32::MAX)))
-}
-
-/// `prepare_tax_query()`: each taxonomy's terms to include and leave out.
-/// Children of terms, every term required and either of several clauses
-/// are not ported.
-fn tax_query(params: &Params, kind: Kind) -> Result<Vec<TermFilter>, RestError> {
-    let mut filters = Vec::new();
-    for (taxonomy, base) in kind.taxonomies() {
-        for (name, exclude) in [(*base, false), (kind.exclude(base), true)] {
-            let Some(limit) = params.get(name).filter(|limit| !limit.is_empty()) else {
-                continue;
-            };
-            let field = |key: &str| limit.get_str(key).filter(|value| !value.is_empty());
-            let terms = if crate::schema::is_list(limit) {
-                Some(limit)
-            } else {
-                field("terms")
-            };
-            let all = !exclude && field("operator").is_some_and(|op| op.as_bytes() == Some(b"AND"));
-            if field("include_children").is_some() || all {
-                return Err(RestError::not_ported());
-            }
-            let terms: Vec<u64> = terms
-                .and_then(Value::as_array)
-                .unwrap_or_default()
-                .iter()
-                .map(|(_, id)| id.to_int().unsigned_abs())
-                .collect();
-            if !terms.is_empty() {
-                filters.push(TermFilter {
-                    taxonomy: (*taxonomy).into(),
-                    terms,
-                    exclude,
-                });
-            }
-        }
-    }
-    if filters.len() > 1 && params.text("tax_relation") == b"OR" {
-        return Err(RestError::not_ported());
-    }
-    Ok(filters)
 }
 
 /// `WP_Query`'s search for `s`, not empty.

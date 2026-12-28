@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Posts by several terms over REST
+
+- `GET wp/v2/posts`, `wp/v2/pages` and the items of an extension's type take `include_children` and `operator=AND` in the filters by categories, tags and the taxonomies of extensions, and `tax_relation=OR` between them; they were answered 501. As in WordPress a term asked for beside its parent with both of the first two finds nothing, and a post format joins the clauses under `OR`
+- A request reads at most 5000 terms with those under them, and 501 is answered past that. Where the hierarchy of a taxonomy is not stored yet it is read from the terms; WordPress also stores it then
+- Recorded from PHP: 390 requests of `reference/rest/term-filters.list`
+
 ## 2026-12-28: Default terms of extensions' taxonomies
 
 - The `default_term` of a taxonomy an extension registers is created as WordPress creates it: on any request that does not find it, by its slug and then its name, and its ID kept in `default_term_{$taxonomy}`. Before, only one that was there already was given to posts. A second request writes nothing

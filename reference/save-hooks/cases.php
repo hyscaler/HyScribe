@@ -196,6 +196,19 @@ return array(
 			)
 		),
 	),
+	'post-counted-mixed'  => array(
+		'setup'  => fn() => wp_insert_post( array( 'post_title' => 'Draft' ) ),
+		'action' => fn( $id ) => $answering(
+			'update_post_term_count_statuses',
+			array( 5, 'private' ),
+			fn() => wp_update_post(
+				array(
+					'ID'          => $id,
+					'post_status' => 'private',
+				)
+			)
+		),
+	),
 	'post-counted-none'   => array(
 		'action' => fn() => $answering( 'update_post_term_count_statuses', array(), fn() => wp_set_post_tags( 1, 'alpha' ) ),
 	),

@@ -27,7 +27,7 @@ use crate::page::{
 use crate::posts::{Answer, PostsSite};
 use crate::text;
 
-mod blocks;
+pub(crate) mod blocks;
 mod customize;
 pub use blocks::{block_widgets, preload_paths};
 pub use customize::{Customized, Form, Shelf, customized, form_in_customizer, registered};

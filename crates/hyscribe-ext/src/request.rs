@@ -2393,8 +2393,9 @@ impl Shared {
     pub(crate) fn count_terms(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
         let resolved = self.resolved();
         let owner = resolved.owned_taxonomy(taxonomy);
-        let hook = owner.and_then(|(ext, registered)| {
-            let extension = self.extensions.list.get(ext)?;
+        let extension = owner.and_then(|(ext, _)| self.extensions.list.get(ext));
+        let hook = owner.zip(extension);
+        let hook = hook.and_then(|((ext, registered), extension)| {
             let named = registered.args.as_array().unwrap_or_default().iter();
             let counter = named
                 .into_iter()

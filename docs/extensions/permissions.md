@@ -426,7 +426,7 @@ No key: `remove`.
 
 ## `site`
 
-No key: `is_plugin_active`, `is_plugin_inactive`, `wp_get_theme`.
+No key: `is_plugin_active`, `is_plugin_inactive`, `wp_get_theme`, `wp_get_global_settings`, `wp_get_global_styles`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |

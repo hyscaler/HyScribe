@@ -961,6 +961,23 @@ fn a_count_callback_counts_a_term_once() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A count callback that ends with an error did not count.
+#[test]
+fn a_count_callback_that_fails_did_not_run() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "page-fails");
+    let request = loaded.request(&site);
+    assert!(!request.term_count("ext_tally", "ext_tally_count", &[5]));
+    let logged = site.logged();
+    assert!(
+        !logged.iter().any(|call| call.starts_with("Count")),
+        "{logged:?}"
+    );
+    Ok(())
+}
+
 /// The callback is handed the registered taxonomy: its name, post types and
 /// whether it is hierarchical, with the arguments it was registered with.
 #[test]

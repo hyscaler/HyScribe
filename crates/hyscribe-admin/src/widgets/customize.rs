@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the Customizer shows of the widgets of a classic theme without the
-//! block widgets editor, as `WP_Customize_Widgets` prints it: the forms of
-//! the widgets in each sidebar, the widgets to add and the data its scripts
+//! What the Customizer shows of the widgets of a classic theme, as
+//! `WP_Customize_Widgets` prints it: the forms of the widgets in each sidebar
+//! where the block editor does not edit it, the widgets to add and the data its scripts
 //! read, and what the preview's frame is told of them.
 
 use hyscribe_phpser::{encode, json_decode, wp_array_set};
@@ -43,6 +43,8 @@ pub struct Customized {
     pub lists: Vec<(Key, Value)>,
     /// The theme's sidebars.
     pub sidebars: Vec<Shelf>,
+    /// `wp_use_widgets_block_editor()`: each sidebar is one block editor.
+    pub blocks: bool,
 }
 
 /// A sidebar with the widgets whose forms it shows.
@@ -218,9 +220,10 @@ pub fn customized(
     posted: &[(String, Option<Value>)],
     (uri, rich): (&str, bool),
 ) -> Option<Customized> {
-    if !classic_screen(site) {
+    if !site.supports("widgets") {
         return None;
     }
+    let blocks = block_editor(site);
     let option = |name: &str| previewed(site, name, posted);
     let registered = registered_widgets(&option)?;
     let stored = sidebars_widgets(option("sidebars_widgets"))?;
@@ -245,7 +248,8 @@ pub fn customized(
     for (at, sidebar) in areas.iter().enumerate() {
         let shown = area(sidebar.clone());
         let listed_ids = list(&widgets.stored, &shown.id);
-        for (priority, (_, id)) in (0..).zip(listed(listed_ids)) {
+        let forms = listed(listed_ids).into_iter().filter(|_| !blocks);
+        for (priority, (_, id)) in (0..).zip(forms) {
             if let Some(widget) = widgets.widget(&id) {
                 placed.push((priority, at, widget));
             }
@@ -253,7 +257,10 @@ pub fn customized(
         sidebars.push(Shelf {
             id: text(&sidebar.id),
             name: text(&shown.name),
-            description: text(&shown.description),
+            description: match blocks {
+                true => String::new(),
+                false => text(&shown.description),
+            },
             count: listed(listed_ids).len(),
             forms: Vec::new(),
         });
@@ -309,6 +316,7 @@ pub fn customized(
         registered: widgets.registered.iter().map(|w| w.id.clone()).collect(),
         lists: widgets.stored.clone(),
         sidebars,
+        blocks,
     })
 }
 

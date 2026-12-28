@@ -17,6 +17,7 @@ use crate::admin::tests::{SAVES, page_of, session_nonce};
 
 /// The checks the test extension's manifest does not ask for.
 const MORE: &str = "sensitive = [\"rest_authentication_errors\", \"rest_pre_insert_comment\", \
+    \"rest_pre_insert_category\", \"rest_pre_insert_user\", \
     \"rest_pre_insert_attachment\", \"user_registration_email\", \
     \"registration_errors\", \"lostpassword_user_data\", \"lostpassword_post\", \
     \"pre_comment_approved\", \"upload_mimes\", \"wp_check_filetype_and_ext\", \
@@ -24,8 +25,7 @@ const MORE: &str = "sensitive = [\"rest_authentication_errors\", \"rest_pre_inse
     \"pre_update_option_blogname\", ";
 
 /// The same of the hooks that are not sensitive.
-const PLAIN: &str =
-    "filters = [\"register_post\", \"wp_handle_upload_prefilter\", \"pre_update_option\", ";
+const PLAIN: &str = "filters = [\"register_post\", \"rest_preprocess_comment\", \"wp_handle_upload_prefilter\", \"pre_update_option\", ";
 
 /// The site with the test extension active and granted every check here.
 struct Checked {
@@ -271,12 +271,19 @@ async fn an_unchecked_rest_request_is_refused() {
     let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let checked = Checked::new(dir.path()).await;
-    let rows =
-        "SELECT CONCAT((SELECT COUNT(*) FROM wp_posts), '/', (SELECT COUNT(*) FROM wp_comments))";
+    let rows = "SELECT CONCAT_WS('/', (SELECT COUNT(*) FROM wp_posts), \
+        (SELECT COUNT(*) FROM wp_comments), (SELECT COUNT(*) FROM wp_terms), \
+        (SELECT COUNT(*) FROM wp_users), (SELECT display_name FROM wp_users WHERE ID = 1), \
+        (SELECT MD5(comment_content) FROM wp_comments WHERE comment_ID = 1))";
     let before = checked.one(rows).await;
     let post = ("POST", "/wp/v2/posts", r#"{"title":"New"}"#);
     let batched = r#"{"requests":[{"path":"/wp/v2/posts","body":{"title":"New"}}]}"#;
     let comment = ("POST", "/wp/v2/comments", r#"{"post":1,"content":"New"}"#);
+    let edited = ("POST", "/wp/v2/comments/1", r#"{"content":"Edited"}"#);
+    let term = ("POST", "/wp/v2/categories", r#"{"name":"New"}"#);
+    let user = r#"{"username":"new","email":"new@example.test","password":"a b c d e f"}"#;
+    let user = ("POST", "/wp/v2/users", user);
+    let named = ("POST", "/wp/v2/users/1", r#"{"name":"Edited"}"#);
     for (hook, asked) in [
         ("rest_authentication_errors", ("GET", "/wp/v2/posts", "")),
         ("rest_pre_dispatch", ("GET", "/wp/v2/posts", "")),
@@ -284,6 +291,10 @@ async fn an_unchecked_rest_request_is_refused() {
         ("rest_pre_dispatch", ("POST", "/batch/v1", batched)),
         ("rest_pre_insert_post", post),
         ("rest_pre_insert_comment", comment),
+        ("rest_preprocess_comment", edited),
+        ("rest_pre_insert_category", term),
+        ("rest_pre_insert_user", user),
+        ("rest_pre_insert_user", named),
     ] {
         checked.on("trap", hook).await;
         let (status, page) = checked.rest(true, asked).await;
@@ -295,9 +306,18 @@ async fn an_unchecked_rest_request_is_refused() {
     checked.on("trap", "rest_pre_dispatch").await;
     let (status, _) = checked.rest(false, ("GET", "/wp/v2/posts", "")).await;
     assert_eq!(status, 401);
+    // Each is saved while no check of it fails.
     checked.on("trap", "rest_pre_insert_page").await;
-    let (status, page) = checked.rest(true, post).await;
-    assert_eq!(status, 201, "{page}");
+    for (asked, saved) in [
+        (post, 201),
+        (edited, 200),
+        (term, 201),
+        (user, 201),
+        (named, 200),
+    ] {
+        let (status, page) = checked.rest(true, asked).await;
+        assert_eq!(status, saved, "{asked:?}: {page}");
+    }
 }
 
 /// A setting keeps its value, in the Settings form and the REST API, and an

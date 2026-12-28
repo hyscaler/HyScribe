@@ -396,6 +396,25 @@ async fn a_view_without_a_theme_writes_no_styles_or_mods() {
     }
 }
 
+/// A post another user holds the lock of is viewed without taking it.
+#[tokio::test]
+async fn a_view_of_a_held_post_leaves_its_lock() {
+    crate::tests::rolled_back(async |w| {
+        for (edited, held) in [(Edited::Existing(1), false), (Edited::Held(1), true)] {
+            let lock = Value::String(b"5:2".to_vec());
+            let any = Value::String(Vec::new());
+            update_metadata(w, Meta::Post, 1, "_edit_lock", &lock, &any)
+                .await
+                .unwrap();
+            let (id, _) = block_editor_view(w, &admin(), edited, None).await.unwrap();
+            let lock = w.meta_value(Meta::Post, 1, "_edit_lock").await.unwrap();
+            let kept = lock.as_deref() == Some(b"5:2");
+            assert_eq!((id, kept), (1, held));
+        }
+    })
+    .await;
+}
+
 /// `post-new.php` of an extension's type writes an auto-draft of the type
 /// and schedules the daily deletion of old ones.
 #[tokio::test]

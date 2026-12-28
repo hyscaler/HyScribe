@@ -377,6 +377,11 @@ async fn users_are_found_by_slug_login_and_email() {
         told(&public, "get_user_by", "[\"nicename\", \"reader\"]"),
         unserved()
     );
+    // An ID is a number here, not its text.
+    let id = |id: &str| told(&public, "get_user_by", &format!("[\"ID\", {id}]"));
+    assert!(id("802").unwrap().starts_with(reader));
+    assert_eq!(id("0"), Ok("false".to_string()));
+    assert_eq!(id("\"802\""), unserved());
     // An empty value finds no one before its field is looked at.
     assert_eq!(
         told(&public, "get_user_by", "[\"nicename\", \" \"]"),
@@ -664,6 +669,7 @@ async fn terms_are_found_by_text_and_by_place_in_the_tree() {
     assert_eq!(ids(",\"search\":\"%\""), found("[]"));
     assert_eq!(ids(",\"search\":\"zzz\""), found("[]"));
     assert_eq!(ids(",\"search\":\"0\""), all);
+    assert_eq!(ids(",\"name__like\":\"0\""), all);
     assert_eq!(ids(",\"search\":\"\""), all);
     assert_eq!(ids(",\"search\":null"), all);
     // Slugs are sanitized, names compared as they are.

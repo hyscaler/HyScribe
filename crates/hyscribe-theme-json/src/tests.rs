@@ -555,10 +555,12 @@ fn additional_css_goes_before_the_global_custom_css() {
         ..fixture.sources()
     };
     let styles = GlobalStyles::resolve(&sources);
-    let none = styles.inline_css(&|_| false);
+    let none = styles.inline_css_with(&|_| false, "");
     let with = styles.inline_css_with(&|_| false, "a{b:c}");
     let (main, custom) = none.rsplit_once("p{color:red}").unwrap();
     assert!(custom.is_empty());
+    // A classic theme prints neither.
+    assert_eq!(styles.inline_css(&|_| false), main);
     assert_eq!(with, format!("{main}\na{{b:c}}p{{color:red}}"));
     let bare = GlobalStyles::resolve(&fixture.sources());
     assert_eq!(

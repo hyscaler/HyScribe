@@ -40,7 +40,7 @@ fn matches_user_global_styles() {
             styles.settings().clone(),
             styles.styles().clone(),
             string(&styles.stylesheet()),
-            string(&styles.inline_css(&|_| false)),
+            string(&styles.inline_css_with(&|_| false, "")),
             php::get(&blocks, &["blocks"]).unwrap().clone(),
         ];
         Value::Array(

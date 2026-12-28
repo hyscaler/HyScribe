@@ -31,7 +31,9 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         enqueues: &enqueues,
         widgets: Some(("{\"shelf\":1}", "<i>to add</i>")),
         menus: ("{\"menus\":1}", &menus),
+        controls: 20,
         header_templates: true,
+        address: ("http://h/hs-admin/customize", "http://h"),
         pane: "<script id=\"pane-settings\"></script>",
     };
     let output = page(&Role("h9ssl:administrator"), &Browser::default(), &frame);
@@ -49,9 +51,14 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         "value=\"columns-nonce\"",
         IN_PANEL,
         "<i>to add</i>",
+        "wp.customizeWidgets.initialize( ",
+        // The last of the 11 controls the templates make after the frame's.
+        "\"instanceNumber\":31,",
     ] {
         assert!(output.contains(expected), "missing {expected}");
     }
+    // The theme has a `theme.json`.
+    assert!(!output.contains("wp-editor-classic-layout-styles"));
     let coloured = page(&Role("poptions:administrator"), &Browser::default(), &frame);
     assert!(coloured.contains("css/colors/ocean/colors.min.css"));
     // The live theme on a phone, on a site without an icon.
@@ -63,6 +70,7 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         embed_responsive: false,
         ios: true,
         theme_active: true,
+        controls: 20,
         header_templates: false,
         ..frame
     };
@@ -74,7 +82,11 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     ] {
         assert!(shown.contains(expected), "missing {expected}");
     }
-    for unexpected in ["wp-embed-responsive\"", "id=\"tmpl-header-choice\""] {
+    for unexpected in [
+        "wp-embed-responsive\"",
+        "id=\"tmpl-header-choice\"",
+        "wp.customizeWidgets.initialize( ",
+    ] {
         assert!(!shown.contains(unexpected), "{unexpected}");
     }
     let iconed = page(&Role("h9icon:administrator"), &Browser::default(), &frame);
@@ -89,6 +101,7 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     };
     let bare = page(&Role("h9ssl:administrator"), &Browser::default(), &bare);
     assert!(!bare.contains("_wpCustomizeWidgetsSettings") && !bare.contains(IN_PANEL));
+    assert!(!bare.contains("wp.customizeWidgets.initialize( "));
     assert_eq!(
         css_editor_settings("https://example.test"),
         CSS_EDITOR.replace("%site_url%", "https://example.test")

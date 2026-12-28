@@ -17,11 +17,13 @@ use super::*;
 mod golden;
 mod media_edit;
 pub(crate) mod packages;
+pub(crate) mod roles;
 mod save_hooks;
 mod uploads;
 pub(crate) mod url_details;
+pub(crate) mod widget_preview;
 mod widgets;
-mod writes;
+pub(crate) mod writes;
 use crate::router;
 use crate::tests::oracle_site;
 

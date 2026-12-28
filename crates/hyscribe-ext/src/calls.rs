@@ -4498,11 +4498,8 @@ fn settings_errors(state: &State, setting: &str) -> Vec<u8> {
 /// `wp_enqueue_media()` on an hs-admin screen (SDK 0.9), in
 /// `admin_enqueue_scripts`, a page's `load-{$page_hook}` or its callback.
 fn enqueue_media(state: &State, post: Option<u64>) -> Result<(), SdkError> {
-    let (_, shared, me) = state.live()?;
-    let own = shared.extensions.list.get(me);
-    let pages = own.map_or(&[][..], |own| own.pages());
-    let current = shared.current().unwrap_or_default();
-    if !pages.iter().any(|page| page.slug == current) {
+    // What prints a part of the page runs on no hook.
+    if state.live()?.1.current().is_some() {
         answering(state, &[ENQUEUE, LOAD])?;
     }
     let site = state.site();

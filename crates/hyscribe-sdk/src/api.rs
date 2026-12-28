@@ -1689,7 +1689,8 @@ pub mod admin {
 
     /// `wp_enqueue_media( array( 'post' => $post ) )` (SDK 0.9) in an
     /// `admin_enqueue_scripts` or `load-{$page_hook}` callback on one of its
-    /// pages, or in that page's callback: the media modal for the page's own scripts, once a request.
+    /// pages, or in what prints a part of that page: the media modal for
+    /// the page's own scripts, once a request.
     /// A post the user may not edit is left out of its settings.
     pub fn enqueue_media(post: Option<u64>) -> Result<(), SdkError> {
         wit::enqueue_media(post)

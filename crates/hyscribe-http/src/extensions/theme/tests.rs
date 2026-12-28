@@ -9202,7 +9202,7 @@ async fn context_helpers_need_a_site() {
         // On a classic page the page's own global settings.
         for fluid in [false, true] {
             let json =
-                format!(r#"{{"version":3,"settings":{{"typography":{{"fluid":{fluid}}}}}}}"#);
+                format!(r##"{{"version":3,"settings":{{"typography":{{"fluid":{fluid},"fontFamilies":[{{"name":"K","slug":"k","fontFamily":"K, serif","fontFace":[{{"fontFamily":"K","src":["file:./fonts/k.woff2"]}}]}}]}}}}}}"##);
             let global = hyscribe_render::theme::classic_global_styles(
                 (Some(json.as_bytes()), None),
                 None,
@@ -9211,10 +9211,36 @@ async fn context_helpers_need_a_site() {
             let head = (&untitled(), Some(Arc::new(global)));
             theme.begin((&site, &request), &hello_files(), head);
             assert_eq!(size(&[preset]) == Ok(text("20px")), !fluid);
+            let head = told(&theme, ThemeCall::Print("wp_head".into(), Vec::new()));
+            let head = String::from_utf8(head).unwrap();
+            assert!(head.contains("/fonts/k.woff2"), "{head}");
         }
     })
     .await
     .unwrap();
+}
+
+/// A theme's own file is one inside its package's `public/`, named plainly.
+#[test]
+fn a_theme_s_own_file_is_in_its_package() {
+    let themes = tempfile::tempdir().unwrap();
+    let fonts = themes.path().join("shop/public/fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("a.woff2"), "a").unwrap();
+    std::fs::write(themes.path().join("shop/hidden.woff2"), "a").unwrap();
+    let own = |slug: &str, path: &str| own_file(themes.path(), slug, path);
+    assert!(own("shop", "fonts/a.woff2"));
+    for path in [
+        "fonts",
+        "fonts/b.woff2",
+        "../hidden.woff2",
+        "fonts//a.woff2",
+        "./fonts/a.woff2",
+        "",
+    ] {
+        assert!(!own("shop", path), "{path}");
+    }
+    assert!(!own("other", "fonts/a.woff2"));
 }
 
 /// A child theme's component holds its parent's code: the files the child's

@@ -53,13 +53,33 @@ pub fn wp_get_global_styles(path: &[&str], block: Option<&str>) -> Result<Value,
     global("wp_get_global_styles", path, block)
 }
 
-fn global(name: &str, path: &[&str], block: Option<&str>) -> Result<Value, SdkError> {
+/// [`wp_get_global_styles`] with the `resolve-variables` transform: values
+/// in place of the variables of presets and custom settings.
+pub fn wp_get_global_styles_resolved(
+    path: &[&str],
+    block: Option<&str>,
+) -> Result<Value, SdkError> {
+    let mut context: Vec<(&str, String)> = Vec::new();
+    context.extend(block.map(|block| ("block_name", json::string(block))));
+    context.push(("transforms", r#"["resolve-variables"]"#.into()));
+    let context: Vec<(&str, &str)> = context.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let context = Value::Json(json::object(&context));
+    context::get("wp_get_global_styles", &[self::path(path), context])
+}
+
+fn path(path: &[&str]) -> Value {
     let keys: Vec<String> = path.iter().map(|key| json::string(key)).collect();
-    let path = Value::Json(format!("[{}]", keys.join(",")));
+    Value::Json(format!("[{}]", keys.join(",")))
+}
+
+fn global(name: &str, path: &[&str], block: Option<&str>) -> Result<Value, SdkError> {
     let block = block.map(|block| {
         let block = json::string(block);
         Value::Json(json::object(&[("block_name", block.as_str())]))
     });
-    let args: Vec<Value> = [Some(path), block].into_iter().flatten().collect();
+    let args: Vec<Value> = [Some(self::path(path)), block]
+        .into_iter()
+        .flatten()
+        .collect();
     context::get(name, &args)
 }

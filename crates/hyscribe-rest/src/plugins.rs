@@ -500,12 +500,7 @@ fn request(
 ) -> Option<Value> {
     let (content_type, body) = given;
     let text_or_null = |of: Option<&[u8]>| of.map_or(Value::Null, |of| Value::String(of.to_vec()));
-    let mut merged = params.merged();
-    // `rest_route` only under pretty permalinks.
-    let plain = context.option("permalink_structure");
-    if plain.is_none_or(|structure| crate::unserialized(&structure).is_empty()) {
-        merged.retain(|(key, _)| key.to_php_string() != b"rest_route");
-    }
+    let merged = params.told(context);
     let mut request = object([
         ("method", text(method)),
         ("route", Value::String(path.to_vec())),

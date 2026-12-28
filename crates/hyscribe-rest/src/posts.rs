@@ -20,8 +20,9 @@ use hyscribe_render::rest::{Passwords, Rendering};
 use hyscribe_render::site::Request;
 use hyscribe_render::{order_by, search_count, search_terms, sticky_posts};
 
+use crate::filters::entry;
 use crate::request::Params;
-use crate::response::{Response, RestError, paginate};
+use crate::response::{Response, RestError, int, object, paginate, text};
 use crate::statuses::STATUSES;
 use crate::{Context, Endpoint};
 
@@ -870,7 +871,7 @@ fn item(context: &Context, params: &Params, kind: Kind) -> Result<Response, Rest
     let request = render_request(context);
     let mut rendering = rendering(context, params, &request);
     let mut response = prepare::post(context, params, kind, &post, &mut rendering)?;
-    if kind.viewable() {
+    if kind.viewable() && !response.replaced() {
         let link = link(context, &post);
         let link = String::from_utf8_lossy(&link);
         response.header(
@@ -1044,6 +1045,144 @@ fn query(
     Ok((query, page, u32::try_from(per_page).unwrap_or(u32::MAX)))
 }
 
+/// The arguments `get_items()` hands `rest_{$post_type}_query`.
+fn query_args(context: &Context, params: &Params, kind: Kind) -> Vec<(Key, Value)> {
+    let registered = args::collection(kind);
+    let param = |name: &str| {
+        let known = registered.iter().any(|arg| arg.name == name);
+        params.get(name).filter(|_| known)
+    };
+    let mapped = [
+        ("author", "author__in"),
+        ("author_exclude", "author__not_in"),
+        ("exclude", "post__not_in"),
+        ("include", "post__in"),
+        ("ignore_sticky", "ignore_sticky_posts"),
+        ("menu_order", "menu_order"),
+        ("offset", "offset"),
+        ("order", "order"),
+        ("orderby", "orderby"),
+        ("page", "paged"),
+        ("parent", "post_parent__in"),
+        ("parent_exclude", "post_parent__not_in"),
+        ("search", "s"),
+        ("search_columns", "search_columns"),
+        ("slug", "post_name__in"),
+        ("status", "post_status"),
+    ];
+    let mut args: Vec<(Key, Value)> = mapped
+        .iter()
+        .filter_map(|(name, var)| Some(entry(var, param(name)?.clone())))
+        .collect();
+    // A request with dates of its own is not served.
+    args.push(entry("date_query", Value::Array(Vec::new())));
+    args.push(entry(
+        "posts_per_page",
+        param("per_page").cloned().unwrap_or_default(),
+    ));
+    if let Some(wanted) = param("sticky") {
+        let sticky = sticky(context);
+        let (name, listed) = match wanted.is_empty() {
+            true => {
+                let mut left = ids(params, "exclude");
+                left.extend(sticky);
+                ("post__not_in", left)
+            }
+            false => {
+                let include = ids(params, "include");
+                let kept = sticky.into_iter();
+                let mut kept: Vec<u64> = kept
+                    .filter(|id| include.is_empty() || include.contains(id))
+                    .collect();
+                if kept.is_empty() {
+                    kept.push(0);
+                }
+                ("post__in", kept)
+            }
+        };
+        let listed = crate::response::list(listed.into_iter().map(int).collect());
+        let known = Key::String(name.into());
+        // Both are among the arguments always.
+        for (_, held) in args.iter_mut().filter(|(key, _)| *key == known) {
+            held.clone_from(&listed);
+        }
+    }
+    let included =
+        |(key, ids): &(Key, Value)| *key == Key::String(b"post__in".to_vec()) && !ids.is_empty();
+    if args.iter().any(included) {
+        args.retain(|(key, _)| *key != Key::String(b"ignore_sticky_posts".to_vec()));
+    }
+    if params.get("search_semantics").is_some() {
+        args.push(entry("exact", Value::Bool(true)));
+    }
+    let tax = tax_args(params, kind, param("format"));
+    args.extend(tax.map(|tax| entry("tax_query", Value::Array(tax))));
+    args.push(entry("post_type", text(kind.name())));
+    args
+}
+
+/// The `tax_query` of `prepare_tax_query()` with `format`'s clauses, of a
+/// request [`tax_query`] serves.
+fn tax_args(params: &Params, kind: Kind, format: Option<&Value>) -> Option<Vec<(Key, Value)>> {
+    let relation = params
+        .get("tax_relation")
+        .filter(|relation| !relation.is_empty());
+    let mut clauses: Vec<Value> = Vec::new();
+    for filter in tax_query(params, kind).unwrap_or_default() {
+        let operator = if filter.exclude { "NOT IN" } else { "IN" };
+        clauses.push(object([
+            ("taxonomy", text(filter.taxonomy)),
+            ("field", text("term_id")),
+            (
+                "terms",
+                crate::response::list(filter.terms.into_iter().map(int).collect()),
+            ),
+            ("include_children", Value::Bool(false)),
+            ("operator", text(operator)),
+        ]));
+    }
+    let numbered = |clauses: Vec<Value>| (0..).map(Key::Int).zip(clauses);
+    let formats = format.map(|_| {
+        // `unset()` leaves the others their keys.
+        let (standard, named): (Vec<_>, Vec<_>) = (0..)
+            .zip(strings(params, "format"))
+            .partition(|(_, format)| format == b"standard");
+        let of = |operator: &str| {
+            vec![
+                entry("taxonomy", text("post_format")),
+                entry("field", text("slug")),
+                entry("operator", text(operator)),
+            ]
+        };
+        let mut wanted = Vec::new();
+        if !standard.is_empty() {
+            wanted.push(Value::Array(of("NOT EXISTS")));
+        }
+        if !named.is_empty() {
+            let terms = named
+                .iter()
+                .map(|(at, format)| (Key::Int(*at), text([b"post-format-", &format[..]].concat())));
+            let mut clause = of("IN");
+            clause.insert(2, entry("terms", Value::Array(terms.collect())));
+            wanted.push(Value::Array(clause));
+        }
+        let mut formats = vec![entry("relation", text("OR"))];
+        formats.extend(numbered(wanted));
+        formats
+    });
+    let relation = relation.map(|relation| entry("relation", relation.clone()));
+    if relation.is_none() && clauses.is_empty() {
+        return formats;
+    }
+    if let Some(formats) = formats {
+        clauses.push(Value::Array(vec![
+            entry("relation", text("AND")),
+            (Key::Int(0), Value::Array(formats)),
+        ]));
+    }
+    Some(relation.into_iter().chain(numbered(clauses)).collect())
+}
+
 /// `prepare_tax_query()`: each taxonomy's terms to include and leave out.
 /// Children of terms, every term required and either of several clauses
 /// are not ported.
@@ -1118,7 +1257,18 @@ pub(crate) fn order_errors(params: &Params) -> Result<(), RestError> {
 
 /// `get_items()`.
 fn items(context: &Context, params: &Params, kind: Kind) -> Result<Response, RestError> {
-    let (query, page, per_page) = query(context, params, kind)?;
+    let (mut query, mut page, mut per_page) = query(context, params, kind)?;
+    let args = crate::filters::query_args(context, params, kind.name(), || {
+        query_args(context, params, kind)
+    })?;
+    if let Some(args) = args {
+        let changed: Vec<&str> = args.changed().collect();
+        if !context.site.change_posts(args.all(), &changed, &mut query) {
+            return Err(crate::filters::refused(context, kind.name()));
+        }
+        per_page = query.limit;
+        page = args.number("paged").unwrap_or(page);
+    }
     let reads = context.site.reads();
     let posts = reads.query(&query);
     // `found_posts` stays 0 for an empty page; past the first, it is

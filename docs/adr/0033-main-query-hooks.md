@@ -65,3 +65,10 @@ The test extension and the plugin it stands in for make WooCommerce's changes in
 - The meta arguments (`meta_query`, `meta_key`, `meta_value`, `meta_compare`, `meta_type`) and `orderby` and `order` are taken together: all left as they were, or every key named is granted. Another value would test a key the plugin cannot read, and an order by `meta_value` would sort by it
 - A plugin may take either out. It sees which posts a loop lists under a condition it left alone, as whoever reads the page does, so a condition is no secret of the plugin that set it
 - A meta query matches its key byte for byte, in the main query, a query loop and the `query` and user query calls, as the grants name it. `WP_Meta_Query` compares by the database's collation
+
+## Amendment: queries of comments (2026-12-28, Proposed)
+
+- `comments_clauses` and `comment_feed_where` run for the comments the front end and `wp/v2/comments` list or count. A callback leaves comments out with a typed condition, `comments.add-where`: a column, a comparison and bound values, as `main-query.add-where` takes them, at most 64 a query
+- The columns are the comment's ID, post, dates, karma, status, type, parent and user, and the type, status, author, parent and dates of the post it is on. The address, the name and the text of who wrote it are not among them, as a condition on one would tell what it holds by what is shown
+- Conditions are joined with `AND` and never replace the host's own, so a callback shows fewer comments and never one the visitor may not see. It needs no permission beyond the hook, which the manifest names
+- A condition that is refused, or a callback that does not run to its end, lists no comment: the callback may be the one that keeps them private

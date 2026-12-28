@@ -812,3 +812,93 @@ fn a_theme_nobody_owns_copies_no_parts() {
     assert!(plugin_part(&theme, &owned, b"shop/shop", b"top").is_some());
     assert_eq!(owned.2.get(), 1);
 }
+
+/// `get_block_templates`: answers what `answer` makes of what it is handed,
+/// which it keeps.
+type Answer = fn(Vec<Value>) -> Value;
+
+struct Found(std::sync::Mutex<Vec<Value>>, Answer);
+
+impl hyscribe_model::hooks::Dispatch for Found {
+    fn attached(&self, hook: &str) -> bool {
+        hook == FOUND
+    }
+
+    fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+        let mut handed = self.0.lock().unwrap();
+        *handed = [std::slice::from_ref(&value), args].concat();
+        let found = value.as_array().unwrap().iter();
+        (self.1)(found.map(|(_, template)| template.clone()).collect())
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The page takes the first of the templates a plugin leaves, by the order of
+/// the hierarchy; one emptied takes its file, and an answer that is no list
+/// changes nothing.
+#[test]
+fn a_filter_chooses_among_the_templates_found() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    let theme = twentytwentyfive();
+    let own = saved(1, "wp_template", "page", "<!-- wp:post-title /-->");
+    let site = Saved(vec![(own, "twentytwentyfive", None)]);
+    let run = |answer: Answer| {
+        let found = Arc::new(Found(std::sync::Mutex::new(Vec::new()), answer));
+        let dispatch: Arc<dyn Dispatch> = found.clone();
+        let slugs = candidates(&["page", "singular", "index"]);
+        let made = scoped(&dispatch, || block_template(&theme, &site, &slugs));
+        let made = made.map(|(slug, content)| (String::from_utf8(slug).unwrap(), content));
+        let handed = found.0.lock().unwrap().clone();
+        (made, handed)
+    };
+    let title = b"<!-- wp:post-title /-->".to_vec();
+    let (made, handed) = run(list);
+    assert_eq!(made, Some(("page".into(), title.clone())));
+    let field = |n: i64, name: &str| {
+        handed[0].as_array().unwrap()[n as usize]
+            .1
+            .get_str(name)
+            .cloned()
+    };
+    let string = |text: &str| Some(Value::String(text.into()));
+    assert_eq!(field(0, "slug"), string("page"));
+    assert_eq!(field(0, "source"), string("custom"));
+    assert_eq!(field(0, "has_theme_file"), Some(Value::Bool(true)));
+    assert_eq!(field(1, "slug"), string("index"));
+    let query = r#"{"slug__in":["page","singular","index"],"slug__not_in":["page"]}"#;
+    let query = hyscribe_phpser::json_decode(query.as_bytes()).unwrap();
+    assert_eq!(handed[1..], [query, Value::String(b"wp_template".to_vec())]);
+    // An answer that is no list, and one that has nothing.
+    assert_eq!(run(|_| Value::Bool(false)).0, Some(("page".into(), title)));
+    assert_eq!(run(|_| list([])).0, None);
+    let (left, _) = run(|found| list(found.into_iter().skip(1)));
+    assert_eq!(left.unwrap().0, "index");
+    let (added, _) = run(|found| {
+        let own = br#"[{"slug":"","content":"none"},{"slug":"index","content":"last"},{"slug":"singular","content":"mine"}]"#;
+        let own = hyscribe_phpser::json_decode(own).unwrap();
+        let own = own.as_array().unwrap().iter().map(|(_, t)| t.clone());
+        list(own.chain(found.into_iter().skip(1)))
+    });
+    assert_eq!(added, Some(("singular".into(), b"mine".to_vec())));
+    let (emptied, _) =
+        run(|_| list([hyscribe_phpser::json_decode(br#"{"slug":"page","content":""}"#).unwrap()]));
+    let file = theme.template(&["page".to_string()]).unwrap().1.to_vec();
+    assert_eq!(emptied, Some(("page".into(), file)));
+    let (bare, _) =
+        run(|_| list([hyscribe_phpser::json_decode(br#"{"slug":"singular"}"#).unwrap()]));
+    assert_eq!(bare, Some(("singular".into(), Vec::new())));
+}
+
+/// No more of an answer is read than [`MOST_FOUND`].
+#[test]
+fn an_answer_of_templates_is_bounded() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    let many: Answer = |found| list(vec![found[0].clone(); MOST_FOUND + 1]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Found(std::sync::Mutex::new(Vec::new()), many));
+    let one = hyscribe_phpser::json_decode(br#"{"slug":"a"}"#).unwrap();
+    let made = scoped(&dispatch, || {
+        filter_found(vec![one], Vec::new(), None, "wp_template")
+    });
+    assert_eq!(made.len(), MOST_FOUND);
+}

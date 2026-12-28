@@ -384,6 +384,170 @@ fn template_of(kind: super::query::Kind, content: &[u8]) -> super::query::Templa
     }
 }
 
+/// `get_block_templates`: keeps the first, leaves out the second and answers
+/// what the test sets, noting the arguments.
+struct Kept(
+    std::sync::Mutex<Vec<hyscribe_phpser::Value>>,
+    Option<&'static str>,
+);
+
+impl hyscribe_model::hooks::Dispatch for Kept {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "get_block_templates"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        args: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        self.0.lock().unwrap().extend(args.iter().cloned());
+        let mut found = value.as_array().unwrap().to_vec();
+        found.truncate(1);
+        let more = self
+            .1
+            .map(|json| hyscribe_phpser::json_decode(json.as_bytes()).unwrap());
+        match more {
+            Some(hyscribe_phpser::Value::Array(more)) => found.extend(more),
+            Some(other) => return other,
+            None => {}
+        }
+        hyscribe_phpser::Value::Array(found)
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+/// The templates a filter leaves, one it does not change with all it had, one
+/// it adds as a new `WP_Block_Template` is, and none without a slug.
+#[test]
+fn a_filter_changes_the_templates_found() {
+    use super::query::{Kind, Query, Template, filtered};
+    use hyscribe_phpser::{Value, json_decode};
+    let first = Template {
+        wp_id: 7,
+        source: "custom",
+        post_types: Some(vec![Value::String(b"post".to_vec())]),
+        area: Some(b"header".to_vec()),
+        modified: Some("2026-11-12T00:00:00".into()),
+        date: Some("2026-11-11T00:00:00".into()),
+        plugin: Some(b"shop".to_vec()),
+        origin: Some(b"theme".to_vec()),
+        author: 3,
+        ..template_of(Kind::Template, b"one")
+    };
+    let second = Template {
+        slug: b"second".to_vec(),
+        ..template_of(Kind::Template, b"two")
+    };
+    let found = || vec![first.clone(), second.clone()];
+    let query = Query {
+        slug_in: vec![b"index".to_vec()],
+        post_type: Some(b"post".to_vec()),
+        area: Some(b"header".to_vec()),
+        wp_id: None,
+    };
+    let run = |query: &Query, more| {
+        let kept = std::sync::Arc::new(Kept(std::sync::Mutex::new(Vec::new()), more));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = kept.clone();
+        let made =
+            hyscribe_model::hooks::scoped(&dispatch, || filtered(query, Kind::Template, found()));
+        let args = kept.0.lock().unwrap().clone();
+        (made, args)
+    };
+    assert_eq!(filtered(&query, Kind::Template, found()), found());
+    let added = r#"[{"slug":"own","id":"shop//own","theme":"shop","source":"plugin","content":"c","wp_id":9,"author":"2","has_theme_file":true,"is_custom":false,"post_types":["page"],"area":"footer","date":"d"},{"slug":""},{"title":"none"},{"slug":"bare","source":"custom"}]"#;
+    let (made, args) = run(&query, Some(added));
+    let own = Template {
+        id: b"shop//own".to_vec(),
+        theme: b"shop".to_vec(),
+        content: b"c".to_vec(),
+        slug: b"own".to_vec(),
+        source: "plugin",
+        origin: None,
+        kind: Kind::Template,
+        description: Vec::new(),
+        title: Vec::new(),
+        status: String::new(),
+        wp_id: 9,
+        has_theme_file: true,
+        is_custom: false,
+        author: 2,
+        post_types: Some(vec![Value::String(b"page".to_vec())]),
+        area: Some(b"footer".to_vec()),
+        modified: None,
+        date: Some("d".into()),
+        plugin: None,
+    };
+    let bare = Template {
+        slug: b"bare".to_vec(),
+        source: "custom",
+        is_custom: true,
+        has_theme_file: false,
+        id: Vec::new(),
+        theme: Vec::new(),
+        content: Vec::new(),
+        wp_id: 0,
+        author: 0,
+        post_types: None,
+        area: None,
+        date: None,
+        ..own.clone()
+    };
+    assert_eq!(made, [first.clone(), own, bare]);
+    let asked =
+        r#"{"slug__in":["index"],"area":"header","post_type":"post","slug__not_in":["index"]}"#;
+    let kind = Value::String(b"wp_template".to_vec());
+    assert_eq!(args, [json_decode(asked.as_bytes()).unwrap(), kind]);
+    // An answer that is no list leaves what was found.
+    let one = Query {
+        wp_id: Some(Value::Int(7)),
+        ..Query::default()
+    };
+    let (made, args) = run(&one, Some("false"));
+    assert_eq!(made, found());
+    assert_eq!(args.first(), Some(&json_decode(br#"{"wp_id":7}"#).unwrap()));
+    // What crossed as it was has every field again.
+    let object = |template: &Template| filtered_object(template);
+    assert_eq!(object(&first), first);
+    assert_eq!(object(&second), second);
+}
+
+/// `template` as an answer that changed its title alone holds it, but that
+/// title.
+fn filtered_object(template: &super::query::Template) -> super::query::Template {
+    struct Retitled;
+    impl hyscribe_model::hooks::Dispatch for Retitled {
+        fn attached(&self, _: &str) -> bool {
+            true
+        }
+        fn filter(
+            &self,
+            _: &str,
+            value: hyscribe_phpser::Value,
+            _: &[hyscribe_phpser::Value],
+        ) -> hyscribe_phpser::Value {
+            let mut found = value.as_array().unwrap().to_vec();
+            for (_, one) in &mut found {
+                if let hyscribe_phpser::Value::Array(fields) = one {
+                    fields.reverse();
+                }
+            }
+            hyscribe_phpser::Value::Array(found)
+        }
+        fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+    }
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Retitled);
+    let query = super::query::Query::default();
+    let found = vec![template.clone()];
+    let made = hyscribe_model::hooks::scoped(&dispatch, || {
+        super::query::filtered(&query, template.kind, found)
+    });
+    made.into_iter().next().unwrap()
+}
+
 #[test]
 fn a_template_is_hooked_by_extensions() {
     use super::content::extension_hooked;

@@ -934,6 +934,7 @@ impl BarSite for Admin<'_> {
                 title: node.title,
                 href: node.href,
                 priority: node.priority,
+                class: node.class,
             })
             .collect();
         shown.sort_by_key(|node| node.priority);

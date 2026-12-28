@@ -163,6 +163,23 @@ async fn single_posts_and_pages() {
     assert_eq!(request(&site, "HEAD", "/?p=1").await.status, StatusCode::OK);
 }
 
+/// `WP::send_headers()`: no cache keeps a page answered 404.
+#[tokio::test]
+async fn a_404_is_sent_with_nocache_headers() {
+    let site = fixture_site(None).await;
+    for (uri, status, kept) in [
+        ("/?p=99999", 404, false),
+        ("/", 200, true),
+        ("/?feed=rss2", 200, true),
+    ] {
+        let reply = request(&site, "GET", uri).await;
+        assert_eq!(reply.status.as_u16(), status, "{uri}");
+        let cache = reply.headers.get(header::CACHE_CONTROL);
+        let no_store = cache.is_some_and(|c| c.to_str().unwrap().contains("no-store"));
+        assert_eq!(!no_store, kept, "{uri}");
+    }
+}
+
 #[tokio::test]
 async fn missing_drafts_and_unknown_paths_are_not_found() {
     let site = fixture_site(None).await;

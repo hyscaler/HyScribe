@@ -141,6 +141,11 @@ interface hooks {
     /// `add_filter( $hook, $function, $priority )` of a callback core added
     /// and an extension removed: false when it is there already.
     restore-core: func(hook: string, function: string, priority: s32) -> result<bool, sdk-error>;
+
+    /// Runs one `others` step of a chain as an action (0.10) and answers what
+    /// its callbacks print, as text: PHP's output between `ob_start()` and
+    /// `ob_get_clean()`. A callback added as a filter prints nothing.
+    print-step: func(token: u64, step: u32, args: list<value>) -> result<value, sdk-error>;
 }
 
 /// `get_option()`, `update_option()`, `add_option()`, `delete_option()`, for
@@ -290,6 +295,13 @@ interface blocks {
 
     /// `do_blocks()` of `text` (0.10).
     compose-blocks: func(text: string) -> result<_, sdk-error>;
+
+    /// `do_blocks( $text )` (0.10), answered at once and anywhere in a
+    /// request, for `[capabilities] render_blocks`: as a visitor sees it,
+    /// with no global post. The stylesheets its blocks enqueue and the
+    /// layout rules they make are not added to the page. At most 8 MiB in
+    /// and out and 10,000 blocks, within the call's time.
+    do-blocks: func(text: list<u8>) -> result<list<u8>, sdk-error>;
 }
 
 /// `wp_register_script()`, `wp_enqueue_style()` and friends, for files of
@@ -646,6 +658,10 @@ interface admin {
     /// for the top, an item whose parent does not exist is not shown. At most
     /// 32 items an extension.
     add-bar-node: func(id: string, parent: string, title: string, href: string, capability: string, screens: string, priority: s32) -> result<_, sdk-error>;
+
+    /// The `meta` `class` of an item `add-bar-node` added (0.10), in `init`:
+    /// `add_node( array( 'meta' => array( 'class' => $class ) ) )`.
+    set-bar-node-class: func(id: string, class: string) -> result<_, sdk-error>;
 
     /// `wp_die( $message, $title, array( 'response' => $status ) )` in a
     /// `load-{$page_hook}` action of one of its pages (0.8): the request ends
@@ -1454,7 +1470,7 @@ interface headers {
 /// writing and firing `wp_insert_comment` and `comment_post` as PHP does;
 /// served where `posts.insert` is.
 interface comments {
-    use types.{sdk-error};
+    use types.{value, sdk-error};
 
     /// `wp_insert_comment( $commentdata )`, `$commentdata` as JSON and
     /// slashed, as PHP takes it: the new comment's ID.
@@ -1487,6 +1503,16 @@ interface comments {
     trash: func(id: u64) -> result<bool, sdk-error>;
     /// `wp_untrash_comment( $id )`, as `unspam`.
     untrash: func(id: u64) -> result<bool, sdk-error>;
+    /// `$clauses['where'] .= " AND {column} {compare} {value}"` (0.10) on
+    /// `comments_clauses` (the lists of a page, the latest comments block, the
+    /// recent comments widget and the REST API) and on `comment_feed_where`,
+    /// so a comment is left out before the list is cut to its length. A column
+    /// is `comment_ID`, `comment_post_ID`, `comment_date`, `comment_date_gmt`,
+    /// `comment_karma`, `comment_approved`, `comment_type`, `comment_parent`
+    /// or `user_id`, or of the post commented on `post_type`, `post_status`,
+    /// `post_author`, `post_parent`, `post_date` or `post_date_gmt`; the
+    /// comparisons are `main-query.add-where`'s. At most 64 a query.
+    add-where: func(column: string, compare: string, value: value) -> result<_, sdk-error>;
 }
 
 /// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and

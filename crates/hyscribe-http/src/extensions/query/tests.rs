@@ -1187,3 +1187,43 @@ fn the_link_dialog_s_query_is_read() {
     assert_eq!(linked(r#"{"wp_link":1}"#), None);
     assert_eq!(link_query(&Value::Null, 1, &options), None);
 }
+
+/// A collection's `orderby` is its column's in `WP_Query`, and its first
+/// page of posts alone has the sticky ones, when asked not to ignore them.
+#[test]
+fn a_changed_collection_is_ordered_and_stuck_as_asked() {
+    let changed = |post_type: &str, args: &str| {
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let mut query = PostQuery {
+            post_types: vec![post_type.into()],
+            limit: 10,
+            include: Some(vec![3, 1]),
+            names: vec!["b".into()],
+            ..PostQuery::default()
+        };
+        let listed = Listed {
+            args: args.as_array().unwrap(),
+            changed: &["ignore_sticky_posts"],
+            sticky: vec![5],
+            start_of_week: 1,
+        };
+        change_listed(&mut query, &listed, &|_| None).unwrap();
+        query
+    };
+    let column = |by: &str| {
+        let args = format!(r#"{{"orderby":"{by}","order":"asc"}}"#);
+        changed("post", &args).order.first().map(|(by, _)| *by)
+    };
+    assert_eq!(column("id"), Some(OrderBy::Id));
+    assert_eq!(column("include"), Some(OrderBy::Included));
+    assert_eq!(column("slug"), Some(OrderBy::Name));
+    assert_eq!(column("include_slugs"), column("post_name__in"));
+    assert_ne!(column("include_slugs"), column("date"));
+    let sticky = |post_type: &str, args: &str| changed(post_type, args).sticky;
+    let kept = r#"{"ignore_sticky_posts":false}"#;
+    assert_eq!(sticky("post", kept), [5]);
+    assert!(sticky("page", kept).is_empty());
+    assert!(sticky("post", "{}").is_empty());
+    let second = r#"{"ignore_sticky_posts":false,"paged":2}"#;
+    assert!(sticky("post", second).is_empty());
+}

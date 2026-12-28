@@ -17,7 +17,7 @@ use hyscribe_render::formatting::sanitize_text_field;
 use crate::login::nocache;
 use crate::query::date_query;
 use crate::{
-    Asked, Outcome, Site, bad_p, begun, database_error, html, redirected, request_uri, route,
+    Asked, Outcome, Site, bad_p, begun, database_error, found, html, redirected, request_uri,
     viewable, with_query,
 };
 
@@ -42,7 +42,8 @@ pub(crate) async fn outcome(
     let (uri, query) = (asked.uri.0, asked.query);
     let front = with_query("/", uri.query().unwrap_or_default());
     let front = front.parse().unwrap_or_default();
-    let found = route(site, (&front, asked.uri.1), query, None).await?;
+    // `redirect_canonical()` leaves a trackback where it is.
+    let found = found(site, (&front, asked.uri.1), query, None, &mut None).await?;
     let (found, closed) = match begun(site, found, asked, headers) {
         ControlFlow::Break(ended) => return Ok(ended),
         ControlFlow::Continue(begun) => begun,

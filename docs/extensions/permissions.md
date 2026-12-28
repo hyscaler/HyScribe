@@ -14,7 +14,7 @@ Each function of `hyscribe_sdk` stands here with the keys of `hyscribe.ext.toml`
 
 ## `admin`
 
-No key: `add_help_tab`, `set_help_sidebar`, `settings_fields`, `wp_die`, `get_settings_errors`, `settings_errors`, `enqueue_media`, `do_settings_sections`.
+No key: `get_current_screen`, `add_help_tab`, `set_help_sidebar`, `settings_fields`, `wp_die`, `get_settings_errors`, `settings_errors`, `enqueue_media`, `do_settings_sections`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
@@ -172,7 +172,8 @@ No key: `prefix`, `table`, `charset_collate`, `commit`, `rollback`, `prepare`, `
 | Call | Manifest key | Only in |
 | --- | --- | --- |
 | `delta` | `[database] own` | `activate`, `upgrade` or `uninstall` |
-| `drop` | `[database] own` | `uninstall` |
+| `alter` | `[database] alter`; `[database] own` | |
+| `drop` | `[database] alter`; `[database] own` | `uninstall` |
 | `truncate` | `[database] own` | |
 | `table_exists` | `[database] own`, `read` or `write` | |
 | `column_exists` | `[database] own`, `read` or `write` | |

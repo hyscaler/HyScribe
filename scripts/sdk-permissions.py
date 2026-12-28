@@ -44,6 +44,7 @@ KEYS = {
     "deleted_customers": "`[users] delete_customers`",
     "dashboard_widget": "`[admin] dashboard_widgets`",
     "database": "`[database] own`, `read` or `write`",
+    "database.alter": "`[database] alter`",
     "database.index": "`[database] indexes`",
     "database.own": "`[database] own`",
     "database.owns": "`[database] own`",

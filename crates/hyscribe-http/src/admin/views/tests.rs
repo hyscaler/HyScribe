@@ -337,6 +337,8 @@ async fn the_block_editor_s_page_is_served() {
         let response = crate::admin::tests::send(&site, "GET", path, &cookies, None).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         let page = crate::admin::tests::page_of(response).await;
+        // The import map has the modules of what the administrator may do.
+        assert!(page.contains("\"@wordpress/core-actions/page\":"), "{path}");
         let ours = preloaded(&page);
         // The new page's ID is the scratch database's.
         let php: Vec<String> = php_paths(case)

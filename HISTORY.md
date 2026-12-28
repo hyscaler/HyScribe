@@ -6,6 +6,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - An extension that changes a meta argument or the order of the main query needs the grant of every meta key the query then names, those another extension set included. It could test the values of a key it may not read by setting `meta_value`, `meta_compare` or `orderby` over it ([ADR 0033](docs/adr/0033-main-query-hooks.md), proposed amendment)
 - An answer to `wp_link_query_args` names only meta keys the extension may read
+- An extension whose page has the name of a file of WordPress's admin no longer hides WordPress's entry of that name without `[admin] hidden_items`
 - A clause of a main query's `tax_query` by `term_taxonomy_id` finds terms of the taxonomy it names only, as the `query` call does. WordPress takes an ID of any taxonomy, which no grant would cover
 
 ## 2026-12-28: What extensions change around hs-admin's screens

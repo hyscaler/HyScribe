@@ -6014,7 +6014,9 @@ fn remove_submenu_page(state: &mut State, (menu, item): (String, String)) -> Res
     within(MAX_TEXT, "a menu and its entry", &[&menu, &item])?;
     let pages = |registered: &Registrations| {
         let mut pages = registered.pages.iter();
-        pages.any(|page| page.slug == menu || page.slug == item)
+        // Core's entries are files, and a page may have the name of one.
+        let file = item.ends_with(".php");
+        pages.any(|page| page.slug == menu || page.slug == item && !file)
     };
     if !pages(state.registering()?) && !state.admit(|grants| grants.hidden_item(&menu, &item))? {
         return state.dropped();

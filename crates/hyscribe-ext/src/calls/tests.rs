@@ -520,6 +520,13 @@ fn a_menu_entry_is_hidden_as_the_manifest_names_it() {
     );
     let refused = remove_submenu_page(state, item("tools.php", "erase.php"));
     assert!(matches!(refused, Err(SdkError::Denied(_))));
+    // A page named as core's file does not make core's entry its own.
+    let taken = ["export-personal-data.php", "plugin-install.php"];
+    for (slug, menu) in taken.into_iter().zip(["tools.php", "plugins.php"]) {
+        assert_eq!(add_page(state, page(slug, Some(menu))), Ok(()));
+        let refused = remove_submenu_page(state, item(menu, slug));
+        assert!(matches!(refused, Err(SdkError::Denied(_))), "{slug}");
+    }
     let long = "a".repeat(MAX_TEXT + 1);
     let refused = remove_submenu_page(state, item("own", &long));
     assert!(matches!(refused, Err(SdkError::Invalid(_))));

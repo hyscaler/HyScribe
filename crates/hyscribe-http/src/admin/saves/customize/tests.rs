@@ -318,7 +318,8 @@ async fn every_save_is_php_s() {
     }
 }
 
-/// The settings the oracle's `$cz_nested` registers, on a request of its own.
+/// The settings the oracle's `$cz_nested` registers and one of another
+/// option, on a request of its own.
 fn inside(rig: &Rig, autoload: &str) {
     use hyscribe_ext::CustomizeKind::Setting;
     let running = rig.site.running.as_ref().unwrap();
@@ -331,6 +332,8 @@ fn inside(rig: &Rig, autoload: &str) {
         ("hyscribe_group[a]", "{}"),
         ("hyscribe_group[b][7]", "{}"),
         ("hyscribe_group", "{}"),
+        // Another option's `autoload` is its own.
+        ("ext_other[a]", r#"{"type":"option","autoload":"auto"}"#),
     ];
     for (id, args) in settings {
         let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();

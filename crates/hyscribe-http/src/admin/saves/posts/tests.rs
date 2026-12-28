@@ -1354,6 +1354,15 @@ async fn a_post_format_s_text_is_filtered_as_the_content() {
         assert!(matches!(answer, Ok(Answer::Redirect(_))), "{answer:?}");
         assert_eq!(quotes, [kept]);
     }
+    // `wp_kses_post()` of an array is PHP's fatal error; unfiltered, it is kept.
+    let body = body.replace("_format_quote=", "_format_quote[]=");
+    let sent = ("post", "", &body[..]);
+    let (answer, quotes) = tried_with(open, 1, &[], sent, read).await;
+    assert!(matches!(answer, Ok(Answer::Redirect(_))), "{answer:?}");
+    assert_eq!(quotes, ["a:1:{i:0;s:18:\"<b onclick=x>a</b>\";}"]);
+    let (answer, quotes) = tried(1, &[], sent, read).await;
+    assert!(unported(&answer), "{answer:?}");
+    assert!(quotes.is_empty());
 }
 
 /// An attachment's save with an extension's terms, and a text for the terms

@@ -410,6 +410,14 @@ async fn the_block_editor_of_a_locked_post_leaves_the_lock() {
     let kept = "SELECT meta_value FROM wp_postmeta WHERE post_id = 1 AND meta_key = '_edit_lock'";
     let kept: String = sqlx::query_scalar(kept).fetch_one(&mut conn).await.unwrap();
     assert_eq!(kept, lock);
+    // A lock let go of is the viewer's.
+    let old = "UPDATE wp_postmeta SET meta_value = '1:701' WHERE meta_key = '_edit_lock'";
+    sqlx::query(old).execute(&mut conn).await.unwrap();
+    let response = crate::admin::tests::send(&site, "GET", path, &cookies, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let kept = "SELECT meta_value FROM wp_postmeta WHERE post_id = 1 AND meta_key = '_edit_lock'";
+    let kept: String = sqlx::query_scalar(kept).fetch_one(&mut conn).await.unwrap();
+    assert!(kept.ends_with(":1"), "{kept}");
 }
 
 /// The paths a served editor page preloads, as the oracle writes them.

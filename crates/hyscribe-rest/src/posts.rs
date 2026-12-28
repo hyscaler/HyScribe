@@ -1239,4 +1239,28 @@ mod tests {
         assert!(of(&[("ext_b", &long)]).is_none());
         assert!(of(&[("ext_b", &long.replacen('x', "", 1))]).is_some());
     }
+
+    /// The bound of what is kept counts the registrations of one type.
+    #[test]
+    fn the_taxonomies_linked_to_a_type_are_bounded() {
+        let of = |n: usize| {
+            let base = format!("bound-{n}");
+            Linked::of(Kind::Navigation, vec![("ext_bound".into(), base)])
+        };
+        assert!((0..MAX_KEPT.0).all(|n| of(n).is_some()));
+        assert!(of(MAX_KEPT.0).is_none());
+        assert!(of(0).is_some());
+    }
+
+    /// The taxonomies of an extension's own type are its own, each with the
+    /// argument that leaves its terms out.
+    #[test]
+    fn the_taxonomies_of_an_own_type_are_its_own() {
+        let taxonomies = vec![("ext_c".into(), "crates".into())];
+        let own = Own::of("ext_crated", &Value::Array(Vec::new()), taxonomies).unwrap();
+        let kind = Kind::Own(own);
+        assert_eq!(kind.own_taxonomies(), [("ext_c", "crates")]);
+        assert_eq!(kind.exclude("crates"), "crates_exclude");
+        assert_eq!(kind.exclude("racks"), "");
+    }
 }

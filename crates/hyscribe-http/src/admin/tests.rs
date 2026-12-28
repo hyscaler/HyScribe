@@ -2365,6 +2365,10 @@ async fn dashboard_data() {
                     .post_class("iedit", &sticky)
                     .contains(" status-sticky ")
             );
+            // A callback finds the row's post, as the list sets it.
+            let asks: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(AsksPost);
+            let class = hyscribe_model::hooks::scoped(&asks, || admin.post_class("", &sticky));
+            assert_eq!(class, "1241");
             let slugs: Vec<Vec<u8>> = admin
                 .post_terms(&sticky, "category")
                 .into_iter()
@@ -2609,6 +2613,23 @@ async fn the_posts_list_takes_the_children_of_a_hierarchical_taxonomy_only() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
+}
+
+/// Answers the global post for a post's classes.
+struct AsksPost;
+
+impl hyscribe_model::hooks::Dispatch for AsksPost {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "post_class"
+    }
+
+    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+        let post = hyscribe_render::global::global().and_then(|global| global.post);
+        let post = post.unwrap().to_string();
+        Value::Array(vec![(Key::Int(0), Value::String(post.into_bytes()))])
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
 }
 
 /// `method` on `uri` with `cookie` and a body of `content_type`.

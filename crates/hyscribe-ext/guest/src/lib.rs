@@ -11312,7 +11312,7 @@ fn in_init() -> String {
         &admin::add_menu_page("T", "T", "read", "ext-x", Cb::TopPage, "x.svg", None),
         &admin::register_setting("hyscribe_test", "siteurl", "{}", None),
         &admin::register_setting("general", "ext", "{}", None),
-        &admin::register_setting("hyscribe_test", "ext", "{\"default\":1}", None),
+        &admin::register_setting("hyscribe_test", "ext", "{\"prepare_callback\":1}", None),
         &admin::register_setting("hyscribe_test", "ext", "[", None),
         &admin::register_setting("hyscribe_test", "ext", "[1]", None),
         &admin::register_setting("hyscribe_test", "ext", "1", None),
@@ -11430,10 +11430,10 @@ Err(SdkError::Invalid("a page has a capability"))
 Err(SdkError::Invalid("an icon is a dashicons class, or none"))
 Err(SdkError::Denied("option siteurl is not in the manifest"))
 Err(SdkError::Invalid("general is not a settings group of its own"))
-Err(SdkError::Invalid("a setting's arguments are its type, label and description"))
+Err(SdkError::Invalid("a setting's arguments are its type, label, description, default and show_in_rest"))
 Err(SdkError::Invalid("not JSON"))
-Err(SdkError::Invalid("a setting's arguments are its type, label and description"))
-Err(SdkError::Invalid("a setting's arguments are its type, label and description"))
+Err(SdkError::Invalid("a setting's arguments are its type, label, description, default and show_in_rest"))
+Err(SdkError::Invalid("a setting's arguments are its type, label, description, default and show_in_rest"))
 Err(SdkError::Invalid("reading is not a settings page of its own"))
 Err(SdkError::Invalid(" is not a settings page of its own"))
 Err(SdkError::Invalid("a field's arguments are an object"))

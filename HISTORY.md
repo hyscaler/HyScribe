@@ -8,6 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - SDK 0.10 gains `admin::add_menu_page_at`, whose position may be a fraction, and `admin::remove_submenu_page`, which hides an entry and never changes who may open its page; WordPress's own entries need the new permission `[admin] hidden_items`, never the Plugins menu's
 - `register_setting()` takes `default` and `show_in_rest`: `get_option()` answers the default of an option not stored, and `/wp/v2/settings` reads and writes the setting by its schema
 - Fixed: menus at fractional positions sort as PHP sorts them, 58.5 before 58.25
+- Fixed: a `post_class` callback that asks for the post (`get_post_type()`) failed in the REST API and the admin's lists, where PHP has set the global post
 - Recorded from PHP: 14 admin screens (`reference/plugins/frame-golden.sh`), 78 requests of `reference/rest/own-settings.list` and the writes of a setting with a default
 
 ## 2026-12-28: A theme's own Customizer controls

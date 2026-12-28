@@ -6,7 +6,7 @@
 use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string};
-use hyscribe_render::global::{Global, publishing};
+use hyscribe_render::global::with_post;
 use hyscribe_render::head::json_hex_tag;
 use hyscribe_render::link::item_route;
 use hyscribe_render::post::admin_title;
@@ -254,11 +254,9 @@ pub fn editor_page(
     preloads: &Value,
     request: &Request,
 ) -> Option<String> {
-    let global = Global {
-        post: Some(editing.post.id),
-        ..Global::default()
-    };
-    publishing(global, || page_of(site, editing, preloads, request))
+    with_post(editing.post.id, || {
+        page_of(site, editing, preloads, request)
+    })
 }
 
 fn page_of(

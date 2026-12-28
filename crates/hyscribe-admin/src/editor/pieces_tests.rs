@@ -338,7 +338,7 @@ fn block_styles_of_the_theme_are_enqueued() {
     let php_page = String::from_utf8(unhex(&html.1)).unwrap();
     let post = post_of(case, &php[0].1);
     let (site, browser) = site_of(case);
-    let uri = uri_of(&post);
+    let uri = uri_of(case, &post);
     let editing = form::Editing {
         post: &post,
         lock: "%time%:1",

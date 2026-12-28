@@ -112,8 +112,8 @@ pub trait Site {
         false
     }
 
-    /// `current_theme_supports( 'html5', $kind )`: no embedded theme
-    /// supports a kind the widgets read.
+    /// `current_theme_supports( 'html5', $kind )` of an extension's theme;
+    /// an embedded theme lists its own kinds.
     fn html5_supports(&self, _kind: &str) -> bool {
         false
     }

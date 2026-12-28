@@ -15,7 +15,7 @@ use hyscribe_theme_json::{BlockType as Metadata, Sources};
 
 use crate::formatting::sanitize_title;
 use crate::registry::BlockType;
-use crate::template_types::{Area, PART_AREAS};
+use crate::template_types::{allowed_area, areas_filtered, named_areas};
 pub use hyscribe_theme_json::{GlobalStyles, THEME_SUPPORTS, ThemeSupport};
 
 pub mod headers;
@@ -799,6 +799,9 @@ impl Theme {
         if self.is_block_theme() {
             let mut themed = self.registered("block_variations").iter();
             let own = themed.find(|(block, _)| block.to_php_string() == name);
+            if name == b"core/template-part" && areas_filtered() {
+                return self.part_variations(core);
+            }
             return own.map_or(core, |(_, own)| own).clone();
         }
         let named = |variation: &Value| {
@@ -818,9 +821,9 @@ impl Theme {
         Value::Array((0..).map(Key::Int).zip(kept).collect())
     }
 
-    /// `build_template_part_block_variations()` of a classic theme, `core`
-    /// those under the default theme: an area is inserted by its name while
-    /// no part of the theme is for it.
+    /// `build_template_part_block_variations()` of a classic theme, or of any
+    /// where the areas are filtered, `core` those under the default theme: an
+    /// area is inserted by its name while no part of the theme is for it.
     fn part_variations(&self, core: &Value) -> Value {
         let list = |items: Vec<Value>| Value::Array((0..).map(Key::Int).zip(items).collect());
         let text = |text: &[u8]| Value::String(text.to_vec());
@@ -832,21 +835,35 @@ impl Theme {
         let served = self.has_block_templates() || self.support("block-template-parts").is_some();
         let slugs = self.file_slugs("part_files").into_iter();
         let titles = self.theme_json_list("templateParts");
-        let parts: Vec<(Vec<u8>, &Area)> = slugs
+        let defined = named_areas();
+        let parts: Vec<(Vec<u8>, Vec<u8>)> = slugs
             .filter(|_| served)
             .filter_map(|slug| {
                 let part = self.part(slug.as_bytes());
-                part.map(|(_, area)| {
-                    let mut known = PART_AREAS.iter();
-                    let known = known.find(|known| known.area.as_bytes() == area);
-                    (slug.into_bytes(), known.unwrap_or(&PART_AREAS[0]))
-                })
+                part.map(|(_, area)| (slug.into_bytes(), allowed_area(area)))
             })
             .collect();
+        let filtered = areas_filtered().then(|| {
+            let shown = defined.iter().filter(|known| {
+                ![&b"uncategorized"[..], b"navigation-overlay"].contains(&&known.area[..])
+            });
+            let shown = shown.map(|known| {
+                object(vec![
+                    ("name", text(&[b"area_", &known.area[..]].concat())),
+                    ("title", text(&known.text("label"))),
+                    ("description", text(&known.text("description"))),
+                    ("attributes", object(vec![("area", text(&known.area))])),
+                    ("scope", list(Vec::new())),
+                    ("icon", text(&known.text("icon"))),
+                ])
+            });
+            list(shown.collect())
+        });
+        let core = filtered.as_ref().unwrap_or(core);
         let areas = core.as_array().unwrap_or_default().iter();
         let areas = areas.filter_map(|(_, area)| {
             let name = string(area, "name")?.strip_prefix(b"area_")?;
-            let filled = parts.iter().any(|(_, of)| of.area.as_bytes() == name);
+            let filled = parts.iter().any(|(_, of)| of == name);
             let mut area = area.clone();
             let scope = if filled { list(Vec::new()) } else { inserter() };
             wp_array_set(&mut area, &["scope"], scope);
@@ -861,9 +878,11 @@ impl Theme {
             let attributes = object(vec![
                 ("slug", text(slug)),
                 ("theme", text(self.slug.as_bytes())),
-                ("area", text(area.area.as_bytes())),
+                ("area", text(area)),
             ]);
-            let hidden = area.area == "navigation-overlay";
+            let hidden = area == b"navigation-overlay";
+            let known = defined.iter().find(|known| known.area == *area);
+            let icon = known.map(|known| known.text("icon")).unwrap_or_default();
             object(vec![
                 (
                     "name",
@@ -874,7 +893,7 @@ impl Theme {
                 ("description", text(b"1")),
                 ("attributes", attributes.clone()),
                 ("scope", if hidden { list(Vec::new()) } else { inserter() }),
-                ("icon", text(area.icon.as_bytes())),
+                ("icon", text(&icon)),
                 ("example", object(vec![("attributes", attributes)])),
             ])
         });
@@ -1246,4 +1265,4 @@ fn patterns(json: &[u8]) -> HashMap<Vec<u8>, Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -200,6 +200,17 @@ pub(crate) fn editor_assets(site: &dyn PostsSite, assets: &mut Assets, preloads:
         assets.register_style(handle, src, ver);
         assets.enqueue_style_after("wp-auth-check", handle);
     }
+    block_editor_data(site, assets);
+    let preload = format!(
+        "wp.apiFetch.use( wp.apiFetch.createPreloadingMiddleware( {} ) );",
+        String::from_utf8_lossy(&json_hex_tag(preloads))
+    );
+    assets.add_inline_script("wp-api-fetch", "after", &preload);
+}
+
+/// What every block editor adds to registered assets: the global
+/// stylesheet's variables and the theme's block styles.
+pub(crate) fn block_editor_data(site: &dyn PostsSite, assets: &mut Assets) {
     let variables = site
         .active_theme()
         .global_styles()
@@ -221,11 +232,6 @@ pub(crate) fn editor_assets(site: &dyn PostsSite, assets: &mut Assets, preloads:
     if !css.is_empty() {
         assets.set_style_data("wp-block-library", "after", Value::Array(css));
     }
-    let preload = format!(
-        "wp.apiFetch.use( wp.apiFetch.createPreloadingMiddleware( {} ) );",
-        String::from_utf8_lossy(&json_hex_tag(preloads))
-    );
-    assets.add_inline_script("wp-api-fetch", "after", &preload);
     let script = block_styles_script(site.active_theme(), site.extension_block_styles());
     assets.add_inline_script("wp-block-styles", "after", &script);
 }

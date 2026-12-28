@@ -58,6 +58,8 @@ pub(super) struct Pane {
     /// with.
     pub(super) menus: String,
     pub(super) menu_templates: Templates,
+    /// The number of the last control made.
+    pub(super) controls: i64,
     /// Whether the header image templates are printed.
     pub(super) header_templates: bool,
     /// `get_option( 'blogname' )`, as the changeset previews it.
@@ -1204,6 +1206,7 @@ fn shown(
             || own.section_ids.contains(&control.section)
     });
     let menus = menus::panel(env, menus, &own.last);
+    let last_control = own.last.controls + menus.controls.len() as i64;
     settings_json.extend(own.settings);
     settings_json.extend(menus.settings);
     let mut sorted: Vec<(i64, i64, String, Value)> = Vec::new();
@@ -1357,6 +1360,7 @@ fn shown(
     Some(Pane {
         script,
         enqueues,
+        controls: last_control,
         header_templates,
         title: String::new(),
         widgets: None,

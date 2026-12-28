@@ -2999,6 +2999,70 @@ async fn the_extension_s_page_serves_posted_forms_as_php() {
     assert_eq!(seen, 7);
 }
 
+/// The default install with `state` and the test extension active.
+async fn activated(dir: &Path, state: &str) -> (std::sync::Arc<crate::Site>, tempfile::TempDir) {
+    let config = crate::rest::tests::writes::saves();
+    crate::rest::tests::writes::fresh_with(state).await;
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary);
+    let writer = writer.await.unwrap();
+    let manifest = crate::extensions::tests::wide_manifest();
+    let name = hyscribe_testkit::saves::name();
+    let (site, cookies, plugins) = served_with(name, writer, dir, &manifest).await;
+    let action = format!("activate-plugin_{FILE}");
+    let nonce = crate::admin::tests::session_nonce(&site, &cookies, &action).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    (site, plugins)
+}
+
+/// The block widgets editor's preview of the widget the test extension
+/// registers, and of core's with it active, as PHP answers with the plugin it
+/// stands in for (`reference/rest/widget-render.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_widget_is_previewed_as_php() {
+    use crate::rest::tests::roles::replay;
+    use crate::rest::tests::widget_preview::{cases_but, salted};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins) = activated(dir.path(), "").await;
+    let site = salted(std::sync::Arc::try_unwrap(site).ok().unwrap());
+    let golden = include_str!("../../../../../hyscribe-rest/tests/golden/widget-render.tsv");
+    let cases = cases_but(golden, &["media_video"]);
+    assert_eq!(cases.len(), 58);
+    replay(&site, &cases, "").await;
+}
+
+/// The template part areas the test extension registers, on the REST routes
+/// and in the rendered block (`reference/rest/part-areas.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_template_part_areas_are_php_s() {
+    use crate::rest::tests::roles::replay;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let on = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'areas', 'on');";
+    let state = include_str!("../../../../../../reference/rest/part-areas.sql");
+    let restore = "DELETE FROM wp_posts WHERE ID > 713; DELETE FROM wp_term_relationships WHERE object_id > 713; ALTER TABLE wp_posts AUTO_INCREMENT = 714;";
+    for (state, count, golden) in [
+        (
+            "",
+            6,
+            include_str!("../../../../../hyscribe-rest/tests/golden/part-areas-unsaved.tsv"),
+        ),
+        (
+            state,
+            84,
+            include_str!("../../../../../hyscribe-rest/tests/golden/part-areas.tsv"),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (site, _plugins) = activated(dir.path(), &format!("{on}{state}")).await;
+        let cases = hyscribe_testkit::rest_cases(golden);
+        assert_eq!(cases.len(), count);
+        replay(&site, &cases, restore).await;
+    }
+}
+
 /// The test extension's REST routes (SDK 0.5) answer as the plugin it
 /// stands in for answers them (`reference/rest/extension.list`), user 1
 /// taking each role in turn: the routes, their arguments, permissions, an

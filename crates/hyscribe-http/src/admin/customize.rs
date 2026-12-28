@@ -153,7 +153,9 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
             .map_or_else(Default::default, |running| {
                 [Panel, Section, Control].map(|kind| running.theme.customize_templates(kind))
             }),
+        controls: pane.controls,
         header_templates: pane.header_templates,
+        address: (request.canonical, request.origin),
         pane: &pane.script,
     };
     Some(Answer::Page(page(admin, browser, &frame)))

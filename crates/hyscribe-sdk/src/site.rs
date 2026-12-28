@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! What a plugin reads of the site anywhere in a request (SDK 0.8):
-//! `get_bloginfo()`, the active plugins and the active theme. The options
+//! `get_bloginfo()`, the active plugins, the active theme and its global
+//! settings and styles. The options
 //! these read need no grant, as `options::get` of them needs none.
 
+use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use crate::{SdkError, Value, context};
+use crate::{SdkError, Value, context, json};
 
 /// `get_bloginfo( $show )`; `admin_email` needs the option in the
 /// manifest's grant.
@@ -35,4 +38,28 @@ pub fn is_plugin_inactive(plugin: &str) -> Result<bool, SdkError> {
 /// JSON.
 pub fn wp_get_theme() -> Result<Value, SdkError> {
     context::get("wp_get_theme", &[])
+}
+
+/// `wp_get_global_settings( $path, array( 'block_name' => $block ) )` (SDK
+/// 0.10): the active theme's settings with the site's own over them, all of
+/// them for a path that names nothing, as in PHP.
+pub fn wp_get_global_settings(path: &[&str], block: Option<&str>) -> Result<Value, SdkError> {
+    global("wp_get_global_settings", path, block)
+}
+
+/// `wp_get_global_styles( $path, array( 'block_name' => $block ) )` (SDK
+/// 0.10).
+pub fn wp_get_global_styles(path: &[&str], block: Option<&str>) -> Result<Value, SdkError> {
+    global("wp_get_global_styles", path, block)
+}
+
+fn global(name: &str, path: &[&str], block: Option<&str>) -> Result<Value, SdkError> {
+    let keys: Vec<String> = path.iter().map(|key| json::string(key)).collect();
+    let path = Value::Json(format!("[{}]", keys.join(",")));
+    let block = block.map(|block| {
+        let block = json::string(block);
+        Value::Json(json::object(&[("block_name", block.as_str())]))
+    });
+    let args: Vec<Value> = [Some(path), block].into_iter().flatten().collect();
+    context::get(name, &args)
 }

@@ -8,14 +8,19 @@
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::hooks::do_action;
+use hyscribe_phpser::{Key, Value};
+use hyscribe_render::head::{admin_script_modules, emoji_detection_script};
 
 use crate::admin_bar::Browser;
 use crate::assets::{Assets, Urls, site_icon_tags};
+use crate::editor::assets::editor_dependencies;
 use crate::list_table::fill;
 use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media_titled};
+use crate::menu::Look;
 use crate::nav_menus::customize::Templates as MenuTemplates;
-use crate::page::{scheme, text};
+use crate::page::{EMOJI_STYLES, back, block_assets, editors_data, look, scheme, text};
 use crate::posts::PostsSite;
+use crate::widgets::blocks::customize_widgets;
 use crate::widgets::{FORM_SCRIPTS, FORM_STYLES, LATE_SCRIPTS, needs};
 
 /// Where the Text widget's pointer finds the Custom HTML widget, on the
@@ -26,6 +31,14 @@ const IN_PANEL: &str = "by pressing the &#8220;<a class=\"add-widget\" href=\"#\
 /// The static templates of the panels, sections and controls, and of the
 /// theme details, as PHP prints them (`reference/customize/templates.py`).
 const TEMPLATES: &str = include_str!("customize/templates.html");
+
+/// Where the menus' templates begin in [`TEMPLATES`].
+const MENU_TEMPLATES: &str = "\t\t<script type=\"text/html\" id=\"tmpl-available-menu-item\">";
+
+/// How many controls `render_control_templates()` makes up to the date
+/// control, whose template prints its number.
+const TEMPLATE_CONTROLS: i64 = 11;
+
 /// The header image control's two templates, from the page of a theme with
 /// a custom header.
 const HEADER_TEMPLATES: &str = include_str!("customize/header-templates.html");
@@ -147,10 +160,39 @@ pub struct Frame<'a> {
     pub menus: (&'a str, &'a MenuTemplates),
     /// The templates of a theme's own types of panels, sections and controls.
     pub own_templates: [String; 3],
+    /// The number of the last control made.
+    pub controls: i64,
     /// Whether a control printed the header image templates.
     pub header_templates: bool,
+    /// The page's canonical address and its origin.
+    pub address: (&'a str, &'a str),
     /// `customize_pane_settings()`'s script, whole.
     pub pane: &'a str,
+}
+
+/// What `WP_Customize_Widgets::enqueue_scripts()` enqueues for the block
+/// editor of the sidebars, `admin_enqueue_scripts` of the Widgets screen among it.
+fn block_editor(
+    site: &dyn PostsSite,
+    browser: &Browser,
+    (canonical, origin): (&str, &str),
+    assets: &mut Assets,
+) {
+    let look = look(site);
+    let theme_json = !matches!(look, Look::Classic(false));
+    editor_dependencies(assets, site.active_theme(), theme_json);
+    assets.enqueue_style("wp-block-library");
+    block_assets(assets, site);
+    assets.enqueue_style("wp-commands");
+    do_action("admin_enqueue_scripts", &[&"widgets.php".to_string()]);
+    assets.enqueue_style("wp-emoji-styles");
+    let emoji = Value::Array(vec![(Key::Int(0), text(EMOJI_STYLES))]);
+    assets.set_style_data("wp-emoji-styles", "after", emoji);
+    assets.enqueue_script("wp-commands");
+    assets.enqueue_script("wp-core-commands");
+    let back = back(canonical, origin);
+    editors_data(assets, site, (look, &back), (origin, browser));
+    customize_widgets(site, assets);
 }
 
 /// The page, from the doctype to `</html>`.
@@ -191,9 +233,14 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     );
     assets.set_script_data("heartbeat", "data", text(&heartbeat));
     let mut media = String::new();
+    let block_widgets = frame.widgets.is_some() && frame.embed_responsive;
     // A plugin's callbacks were added before the manager's own.
     do_action("customize_controls_enqueue_scripts", &[]);
-    if frame.widgets.is_some() {
+    if block_widgets {
+        assets.enqueue_style("customize-widgets");
+        assets.enqueue_script("customize-widgets");
+        block_editor(site, browser, frame.address, &mut assets);
+    } else if frame.widgets.is_some() {
         // `WP_Customize_Widgets::enqueue_scripts()` fires it for the panel.
         do_action("admin_enqueue_scripts", &[&"widgets.php".to_string()]);
     }
@@ -296,23 +343,38 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     ));
     bytes.extend(out.into_bytes());
     let [own_panels, own_sections, own_controls] = frame.own_templates.clone();
-    bytes.extend(
-        fill(
-            TEMPLATES,
-            &[
-                ("title", crate::page::esc_js(frame.site_title)),
-                ("menu_columns", menus.columns.clone()),
-                ("menu_nonce", menus.nonce.clone()),
-                ("menu_locations", menus.locations.clone()),
-                ("menu_items", menus.items.clone()),
-                ("own_panels", own_panels),
-                ("own_sections", own_sections),
-                ("own_controls", own_controls),
-            ],
-        )
-        .into_bytes(),
+    let templates = fill(
+        TEMPLATES,
+        &[
+            ("title", crate::page::esc_js(frame.site_title)),
+            ("menu_columns", menus.columns.clone()),
+            ("menu_nonce", menus.nonce.clone()),
+            ("menu_locations", menus.locations.clone()),
+            ("menu_items", menus.items.clone()),
+            ("own_panels", own_panels),
+            ("own_sections", own_sections),
+            ("own_controls", own_controls),
+            (
+                "last_control",
+                (frame.controls + TEMPLATE_CONTROLS).to_string(),
+            ),
+        ],
     );
-    bytes.extend(b"\t");
+    // The widgets' callback prints the footer scripts before the menus'.
+    let menus_at = templates.find(MENU_TEMPLATES).unwrap_or_default();
+    let (controls, menu_templates) = templates.split_at(menus_at);
+    bytes.extend(controls.as_bytes());
+    if frame.widgets.is_none() {
+        bytes.extend(menu_templates.as_bytes());
+        bytes.extend(b"\t");
+    }
+    if block_widgets {
+        let modules = ["@wordpress/latex-to-mathml/loader".to_string()];
+        let imports = assets.module_dependencies();
+        let (own, queued) = site.extension_modules();
+        let queue = [&modules[..], &queued].concat();
+        bytes.extend(admin_script_modules(&urls.site_url(), &imports, &queue, &own).0);
+    }
     if frame.widgets.is_some() {
         for script in LATE_SCRIPTS {
             assets.enqueue_script(script);
@@ -323,9 +385,15 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
         bytes.extend(assets.print_admin_styles(urls));
     }
     bytes.extend(assets.print_footer_scripts(urls));
-    if let (Some(forms), Some((_, templates))) = (&forms, frame.widgets) {
+    if block_widgets {
+        bytes.extend(emoji_detection_script(&urls.site_url()));
+    }
+    if let (Some(forms), Some((_, widget_templates))) = (&forms, frame.widgets) {
         bytes.extend(forms.footer.replace(ON_SCREEN, IN_PANEL).as_bytes());
-        bytes.extend(templates.as_bytes());
+        bytes.extend(widget_templates.as_bytes());
+        bytes.extend(b"\t\t");
+        bytes.extend(menu_templates.as_bytes());
+        bytes.extend(b"\t");
     }
     bytes.extend(media.into_bytes());
     if frame.header_templates {

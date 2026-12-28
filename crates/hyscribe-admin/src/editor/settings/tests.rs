@@ -192,6 +192,9 @@ fn the_settings_go_through_their_filter() {
     assert_eq!(site[..], [context("core/edit-site", Value::Null)]);
     let widgets = asked(&[], Editor::Widgets).1.2;
     assert_eq!(widgets[..], [context("core/edit-widgets", Value::Null)]);
+    let widgets = asked(&[], Editor::CustomizeWidgets).1.2;
+    let panel = context("core/customize-widgets", Value::Null);
+    assert_eq!(widgets[..], [panel]);
 
     let answer = object(vec![("a", text("b")), ("postLock", text("taken"))]);
     let hook = "block_editor_settings_all";

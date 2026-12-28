@@ -32,7 +32,9 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         widgets: Some(("{\"shelf\":1}", "<i>to add</i>")),
         menus: ("{\"menus\":1}", &menus),
         own_templates: Default::default(),
+        controls: 20,
         header_templates: true,
+        address: ("http://h/hs-admin/customize", "http://h"),
         pane: "<script id=\"pane-settings\"></script>",
     };
     let output = page(&Role("h9ssl:administrator"), &Browser::default(), &frame);
@@ -50,9 +52,14 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         "value=\"columns-nonce\"",
         IN_PANEL,
         "<i>to add</i>",
+        "wp.customizeWidgets.initialize( ",
+        // The last of the 11 controls the templates make after the frame's.
+        "\"instanceNumber\":31,",
     ] {
         assert!(output.contains(expected), "missing {expected}");
     }
+    // The theme has a `theme.json`.
+    assert!(!output.contains("wp-editor-classic-layout-styles"));
     let coloured = page(&Role("poptions:administrator"), &Browser::default(), &frame);
     assert!(coloured.contains("css/colors/ocean/colors.min.css"));
     // The live theme on a phone, on a site without an icon.
@@ -65,6 +72,7 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         ios: true,
         theme_active: true,
         own_templates: Default::default(),
+        controls: 20,
         header_templates: false,
         ..frame
     };
@@ -76,7 +84,11 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     ] {
         assert!(shown.contains(expected), "missing {expected}");
     }
-    for unexpected in ["wp-embed-responsive\"", "id=\"tmpl-header-choice\""] {
+    for unexpected in [
+        "wp-embed-responsive\"",
+        "id=\"tmpl-header-choice\"",
+        "wp.customizeWidgets.initialize( ",
+    ] {
         assert!(!shown.contains(unexpected), "{unexpected}");
     }
     let iconed = page(&Role("h9icon:administrator"), &Browser::default(), &frame);
@@ -108,10 +120,26 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     let screen = hyscribe_phpser::Value::String(b"widgets.php".to_vec());
     let panel = ("admin_enqueue_scripts".to_string(), vec![screen]);
     let with_panel = fired(&frame);
-    assert_eq!(with_panel, [own.clone(), panel]);
+    assert_eq!(with_panel, [own.clone(), panel.clone()]);
+    let blocks = Frame {
+        embed_responsive: true,
+        own_templates: frame.own_templates.clone(),
+        ..frame
+    };
+    assert_eq!(fired(&blocks), [own.clone(), panel]);
+    let shown = || page(&Role("h9ssl:administrator"), &Browser::default(), &blocks);
+    let (_, all) = hyscribe_testkit::hooks::recorded(&[], shown);
+    let mut all = all.into_iter();
+    let settings = all.find(|(hook, ..)| hook == "block_editor_settings_all");
+    let context = crate::page::object(vec![
+        ("name", text("core/customize-widgets")),
+        ("post", hyscribe_phpser::Value::Null),
+    ]);
+    assert_eq!(settings.unwrap().2, [context]);
     assert_eq!(fired(&bare), [own]);
     let bare = page(&Role("h9ssl:administrator"), &Browser::default(), &bare);
     assert!(!bare.contains("_wpCustomizeWidgetsSettings") && !bare.contains(IN_PANEL));
+    assert!(!bare.contains("wp.customizeWidgets.initialize( "));
     assert_eq!(
         css_editor_settings("https://example.test"),
         CSS_EDITOR.replace("%site_url%", "https://example.test")
@@ -172,6 +200,8 @@ fn a_theme_s_types_print_their_templates() {
         widgets: None,
         menus: ("{}", &menus),
         own_templates: [panels, sections, controls],
+        controls: 20,
+        address: ("", ""),
         header_templates: false,
         pane: "",
     };

@@ -435,6 +435,8 @@ pub enum Editor<'p> {
     Site(Option<&'p Post>),
     /// `core/edit-widgets`.
     Widgets,
+    /// `core/customize-widgets`.
+    CustomizeWidgets,
 }
 
 /// The settings an extension is neither handed nor sets: who holds the post,
@@ -457,6 +459,7 @@ fn filtered(mut settings: Settings, editor: Editor) -> Settings {
         Editor::Post(post) => ("core/edit-post", Some(post)),
         Editor::Site(post) => ("core/edit-site", post),
         Editor::Widgets => ("core/edit-widgets", None),
+        Editor::CustomizeWidgets => ("core/customize-widgets", None),
     };
     let post = post.map_or(Value::Null, |post| Value::Int(post.id.cast_signed()));
     let context = object(vec![("name", text(name)), ("post", post)]);
@@ -568,7 +571,7 @@ pub fn get_block_editor_settings(site: &dyn PostsSite, custom: Settings, editor:
     let bindings = match editor {
         Editor::Post(post) | Editor::Site(Some(post)) => site.can_post("edit_post", post),
         Editor::Site(None) => site.can("edit_theme_options"),
-        Editor::Widgets => false,
+        Editor::Widgets | Editor::CustomizeWidgets => false,
     };
     settings.set("canUpdateBlockBindings", Value::Bool(bindings));
     let mut settings = filtered(settings, editor);

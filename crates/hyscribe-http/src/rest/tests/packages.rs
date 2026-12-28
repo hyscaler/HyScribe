@@ -229,7 +229,7 @@ async fn installed(dir: &std::path::Path, theme: &str, state: &str) -> Site {
 }
 
 /// The site of [`installed`] in a request, with the fixture's own setup run.
-async fn serving(dir: &std::path::Path, theme: &str, state: &str) -> Site {
+pub(crate) async fn serving(dir: &std::path::Path, theme: &str, state: &str) -> Site {
     let site = installed(dir, theme, state).await;
     let running = crate::extensions::request(&site, "/").unwrap();
     // The fixture's own setup in place of the test theme's.
@@ -324,7 +324,7 @@ async fn replay(theme: &'static str, golden: &'static str, state: &str, left: &'
 }
 
 /// `what`, with where `ours` first differs from `php`.
-fn difference(what: &str, ours: &str, php: &str) -> String {
+pub(super) fn difference(what: &str, ours: &str, php: &str) -> String {
     let at = ours.bytes().zip(php.bytes()).take_while(|(a, b)| a == b);
     let from = at.count().saturating_sub(60);
     let part = |text: &str| text.chars().skip(from).take(200).collect::<String>();

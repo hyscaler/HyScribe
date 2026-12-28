@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: v0.2.12
+
+- Security release: v0.2.11 with the fixes below and nothing else. Each fault was confirmed on v0.2.11 by a test first
+- Fixed: a contributor or author could put custom CSS on a page through a block's attributes. No plugin is needed for it. CSS already saved stays until the post is saved again
+- Fixed: a custom field stored through PHP WordPress could be read as a field of WordPress's own whose name the database takes for the same
+- Fixed: a plugin approved to run in hs-admin could read a post's password from Quick Edit and Bulk Edit
+- Fixed: a plugin's permission to write posts covers the kinds of request it names, as its words say. A plugin that writes posts from Ajax or `admin-post` needs `page`
+
 ## 2026-12-28: The requests a plugin writes its posts in
 
 - Fixed: `[capabilities] post_writes` follows its words. `page` covers page views, Ajax and form posts, a visitor's too, and `admin` the hs-admin screens of a signed in person. Before, `admin` also covered Ajax and `admin-post`, a visitor's requests among them, and `page` did not. The Permissions screen says what each covers

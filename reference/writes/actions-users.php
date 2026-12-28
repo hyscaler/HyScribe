@@ -217,6 +217,23 @@ return array(
 			add_option( '', 'Not added' );
 		},
 	),
+	'option-default'         => array(
+		'action' => function () {
+			foreach ( array( 'missing', 'changed', 'stored' ) as $name ) {
+				register_setting( 'oracle', "oracle_$name", array( 'default' => 'given' ) );
+			}
+			// The default itself is not stored.
+			update_option( 'oracle_missing', 'given' );
+			update_option( 'oracle_changed', 'other' );
+			// A stored default is added again, with the autoload given.
+			add_option( 'oracle_stored', 'given' );
+			update_option( 'oracle_stored', 'later', false );
+			// As the next request reads it: this one still has the first value.
+			wp_cache_delete( 'alloptions', 'options' );
+			add_option( 'oracle_stored', 'refused' );
+			delete_option( 'oracle_missing' );
+		},
+	),
 	'option-update'          => array(
 		'setup'  => function () use ( $raw_options ) {
 			add_option( 'oracle_off', 'one' );

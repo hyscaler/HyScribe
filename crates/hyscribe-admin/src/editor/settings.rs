@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use hyscribe_image::subsizes::registered_image_subsizes;
 use hyscribe_model::Post;
+use hyscribe_model::hooks::{apply_filters_among_with, has_filter};
 use hyscribe_phpser::{Key, Value, float_to_string, json_decode};
 use hyscribe_render::blocks::{Block, parse_blocks};
 use hyscribe_render::theme::Theme;
@@ -434,6 +435,43 @@ pub enum Editor<'p> {
     Site(Option<&'p Post>),
     /// `core/edit-widgets`.
     Widgets,
+    /// `core/customize-widgets`.
+    CustomizeWidgets,
+}
+
+/// The settings an extension is neither handed nor sets: who holds the post,
+/// and the nonces that lock and save it.
+const WITHHELD: [&str; 2] = ["postLock", "postLockUtils"];
+
+/// `block_editor_settings_all`, handed the context's `name` and the ID of
+/// its post. What is no array is no settings, and leaves them as they were.
+fn filtered(mut settings: Settings, editor: Editor) -> Settings {
+    let hook = "block_editor_settings_all";
+    if !has_filter(hook) {
+        return settings;
+    }
+    let held = WITHHELD.map(|name| {
+        let key = Key::String(name.as_bytes().to_vec());
+        let held = settings.0.iter_mut().find(|(k, _)| *k == key);
+        held.map(|(_, value)| (name, std::mem::take(value)))
+    });
+    let (name, post) = match editor {
+        Editor::Post(post) => ("core/edit-post", Some(post)),
+        Editor::Site(post) => ("core/edit-site", post),
+        Editor::Widgets => ("core/edit-widgets", None),
+        Editor::CustomizeWidgets => ("core/customize-widgets", None),
+    };
+    let post = post.map_or(Value::Null, |post| Value::Int(post.id.cast_signed()));
+    let context = object(vec![("name", text(name)), ("post", post)]);
+    let given = Value::Array(settings.0);
+    let args = || vec![context];
+    let answer = apply_filters_among_with(hook, given.clone(), args, Vec::new());
+    let kept = answer.as_array().or(given.as_array());
+    let mut settings = Settings(kept.unwrap_or_default().to_vec());
+    for (name, value) in held.into_iter().flatten() {
+        settings.set(name, value);
+    }
+    settings
 }
 
 /// `get_block_editor_settings( $custom, $context )` for `editor`: the
@@ -533,9 +571,10 @@ pub fn get_block_editor_settings(site: &dyn PostsSite, custom: Settings, editor:
     let bindings = match editor {
         Editor::Post(post) | Editor::Site(Some(post)) => site.can_post("edit_post", post),
         Editor::Site(None) => site.can("edit_theme_options"),
-        Editor::Widgets => false,
+        Editor::Widgets | Editor::CustomizeWidgets => false,
     };
     settings.set("canUpdateBlockBindings", Value::Bool(bindings));
+    let mut settings = filtered(settings, editor);
     // `edit_css` maps to `unfiltered_html` on a single site.
     settings.set("canEditCSS", Value::Bool(site.can("unfiltered_html")));
     Value::Array(settings.0)

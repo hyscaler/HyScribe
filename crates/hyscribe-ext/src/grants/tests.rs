@@ -101,6 +101,7 @@ fn grants() -> Grants {
         dashboard_widgets: set(&["wpcf7_dashboard"]),
         bar_nodes: set(&["wpcf7-bar"]),
         core_settings: set(&["permalink"]),
+        hidden_items: set(&["options-general.php/options-writing.php"]),
         meta_boxes: set(&["post"]),
         read_options: set(&["blog_public"]),
         own_nonce: set(&[]),
@@ -1062,6 +1063,7 @@ fn lists_what_it_asks_for() {
             "Meta boxes it adds to the editors of",
             "Admin bar items it adds",
             "Core settings screens it adds to",
+            "WordPress's menu entries it hides",
             "Database tables it creates",
             "Database tables it reads",
             "Database tables it writes",
@@ -2694,6 +2696,39 @@ fn admin_grants_are_ids_and_screens() {
     assert_eq!(
         named("w", "n", "general").check(),
         Err("[admin] core_settings general is not a screen extensions add to".into())
+    );
+    let hides = |item: &str| {
+        let hidden_items = set(&[item]);
+        Grants {
+            hidden_items,
+            ..Grants::default()
+        }
+    };
+    let typed = "edit.php?post_type=page/post-new.php?post_type=page";
+    for fine in ["tools.php/import.php", typed] {
+        assert_eq!(hides(fine).check(), Ok(()));
+    }
+    let fits = format!("tools.php/{}", "a".repeat(190));
+    assert_eq!(hides(&fits).check(), Ok(()));
+    let long = fits + "a";
+    let bad = [
+        "plugins.php/plugin-install.php",
+        "tools.php",
+        "tools.php/",
+        "/import.php",
+        "tools.php/a b",
+        &long,
+    ];
+    for bad in bad {
+        let why = format!("[admin] hidden_items {bad} is not an entry of a menu extensions hide");
+        assert_eq!(hides(bad).check(), Err(why));
+    }
+    let hidden = hides("tools.php/import.php");
+    assert_eq!(hidden.hidden_item("tools.php", "import.php"), Ok(()));
+    let why = "menu entry tools.php/export.php is not in the manifest's [admin] hidden_items";
+    assert_eq!(
+        hidden.hidden_item("tools.php", "export.php"),
+        Err(why.into())
     );
     let grants = named("w", "n", "permalink");
     assert_eq!(grants.dashboard_widget("w"), Ok(()));

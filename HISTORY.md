@@ -8,6 +8,26 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An answer to `wp_link_query_args` names only meta keys the extension may read
 - A clause of a main query's `tax_query` by `term_taxonomy_id` finds terms of the taxonomy it names only, as the `query` call does. WordPress takes an ID of any taxonomy, which no grant would cover
 
+## 2026-12-28: What extensions change around hs-admin's screens
+
+- `in_admin_header` prints at the top of every screen, `block_editor_settings_all` filters the block editor's settings, and `get_the_ID()` answers for the post being edited in callbacks that run while its page is made. A stylesheet of an extension may need one of core's on an admin screen. In the Customizer of a theme with widgets, `admin_enqueue_scripts` fires with `widgets.php`, as PHP's Widgets panel fires it
+- SDK 0.10 gains `admin::add_menu_page_at`, whose position may be a fraction, and `admin::remove_submenu_page`, which hides an entry and never changes who may open its page; WordPress's own entries need the new permission `[admin] hidden_items`, never the Plugins menu's
+- `register_setting()` takes `default` and `show_in_rest`: `get_option()` answers the default of an option not stored, and `/wp/v2/settings` reads and writes the setting by its schema
+- Fixed: menus at fractional positions sort as PHP sorts them, 58.5 before 58.25
+- Fixed: a `post_class` callback that asks for the post (`get_post_type()`) failed in the REST API and the admin's lists, where PHP has set the global post
+- Recorded from PHP: 14 admin screens (`reference/plugins/frame-golden.sh`), 78 requests of `reference/rest/own-settings.list` and the writes of a setting with a default
+
+## 2026-12-28: A theme's own Customizer controls
+
+- A theme's controls with several named settings, with none or without a `default` one are shown as PHP shows them, with their own types, the data their `to_json()` adds and the JavaScript templates of their types; so are own types of panels and sections, controls made of core's colour, media, upload, image and cropped image controls, and sections in core's panels. One such control, or a setting of the theme's own type, made the whole Customizer answer 501; now only an entry PHP would hide, or one that takes the place of core's, is left out
+- `customize::change` presents core's entries otherwise (a title, a priority, a transport, a section), never their capability or checks. SDK 0.10 gains it with `register_type`, `register_panel_type` and `register_type_like`
+- Recorded from PHP: the screen of a theme that registers and changes all of these, and its types' templates
+
+## 2026-12-28: A theme's settings inside an option
+
+- A Customizer setting whose id is a key of an array (`generate_settings[container_width]`, of an option the extension owns or a theme mod) is shown, previewed, checked and saved as `WP_Customize_Setting` does with it: the settings of one save share the array, an option that is no array becomes one, the `sanitize_option_{$option}` filters are asked about the whole option before the save, and the option keeps the `autoload` its setting names. Saving or previewing one answered 501
+- Fixed: the Customizer showed such a setting's default where its option was stored
+- Recorded from PHP: 13 saves of `reference/writes/actions-customize.php` and the screen of a changeset that holds such values
 ## 2026-12-28: Gaps in the host for extensions and installed themes
 
 - The block widgets editor shows the preview of a legacy widget, core's or an extension's (`POST wp/v2/widget-types/<id>/render`), to a user who may edit the theme's options, as WordPress 7.2 draws it: a page of its own with the theme's head and footer. It answered 501. A preview past 8 MiB answers an error instead of the page

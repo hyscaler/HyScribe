@@ -36,7 +36,7 @@ use tokio::runtime::Handle;
 use crate::admin::customize::env::{directory_uris_of, support_args_of, support_in, supports_in};
 use crate::customize::chain;
 use crate::customize::menus::{CREATED, Menus};
-use crate::customize::settings::{self, Problem, Update};
+use crate::customize::settings::{self, Problem, Sanitized, Update};
 use crate::customize::widgets::{self, Widget};
 use crate::extensions::Running;
 use crate::login::LoginReads;
@@ -773,7 +773,14 @@ fn settings(
     let running = site.running.as_ref();
     let mut prepared = Vec::new();
     if let Some(running) = running {
-        theme_settings(site, running, viewer, &handle, &values, &mut prepared);
+        theme_settings(
+            (site, front),
+            running,
+            viewer,
+            &handle,
+            &values,
+            &mut prepared,
+        );
     }
     let chain = chain::Site {
         reads: front,
@@ -923,7 +930,7 @@ fn widget_settings(
 
 /// The settings a theme registered.
 fn theme_settings(
-    site: &Arc<Site>,
+    (site, front): (&Arc<Site>, &Front),
     running: &Running,
     viewer: &Viewer,
     handle: &Handle,
@@ -946,13 +953,21 @@ fn theme_settings(
         let invalid = given.map_or_else(Vec::new, |value| setting.validate(request, value));
         let mut invalid: Vec<Problem> = invalid.into_iter().map(coded).collect();
         let clean = given.filter(|_| invalid.is_empty());
-        let value = clean.map(|value| setting.sanitize(request, value.clone()));
-        if value == Some(Value::Null) {
-            invalid.push(coded("Invalid value.".into()));
-        }
-        let value = value.filter(|value| *value != Value::Null);
+        let stored = |name: &str| settings::Reads::option(front, name);
+        let value = match clean.map(|value| setting.post_value(request, &stored, value.clone())) {
+            None => None,
+            Some(Sanitized::Value(value)) => Some(value),
+            Some(Sanitized::Null) => {
+                invalid.push(coded("Invalid value.".into()));
+                None
+            }
+            Some(Sanitized::Invalid(problems)) => {
+                invalid = problems;
+                None
+            }
+        };
         let kind = setting.kind();
-        let (base, _) = split(setting.key());
+        let (base, _) = settings::split_id(setting.key());
         let applies = match kind.as_str() {
             "theme_mod" => true,
             "option" => request.owns_option(setting.slug(), &base),
@@ -973,15 +988,6 @@ fn theme_settings(
             allowed: can && supported && (applies || kind_is_not_option),
         });
     }
-}
-
-/// The setting's id split as `WP_Customize_Setting` does: its base and the
-/// keys between brackets.
-fn split(id: &str) -> (String, Vec<String>) {
-    let flat = id.replace(']', "");
-    let mut parts = flat.split('[').map(str::to_string);
-    let base = parts.next().unwrap_or_default();
-    (base, parts.collect())
 }
 
 /// The stored option as an array, empty where it is none or no array.
@@ -1034,7 +1040,7 @@ fn lay(
     let mut css = None;
     let mut shown = Vec::new();
     for setting in prepared {
-        let (base, keys) = split(&setting.id);
+        let (base, keys) = settings::split_id(&setting.id);
         let path: Vec<&str> = std::iter::once(base.as_str())
             .chain(keys.iter().map(String::as_str))
             .collect();

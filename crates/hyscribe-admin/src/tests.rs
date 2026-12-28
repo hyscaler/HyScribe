@@ -1392,6 +1392,9 @@ impl MenuUser for Role {
             ),
         ]
     }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 impl Urls for Role {

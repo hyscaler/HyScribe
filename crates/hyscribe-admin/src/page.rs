@@ -5,7 +5,7 @@
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, parse_url};
 use hyscribe_model::hooks::{
-    CoreFilter, apply_filters, apply_filters_among, do_action, do_action_printing,
+    Core, CoreFilter, apply_filters, apply_filters_among, do_action, do_action_printing,
 };
 use hyscribe_phpser::{
     Key, Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, parse_str,
@@ -715,8 +715,11 @@ pub(crate) fn page_with_menu(
     ));
     html.push_str(&menu);
     html.push_str("<div id=\"wpcontent\">\n\n\t\t");
-    html.push_str(&admin_bar(site, browser, page.view));
-    html.push_str("<div id=\"wpbody\" role=\"main\">\n\n<div id=\"wpbody-content\">\n");
+    // `wp_admin_bar_render()` hooks `in_admin_header` at 0.
+    let bar = || admin_bar(site, browser, page.view).into_bytes();
+    let header = do_action_printing("in_admin_header", &[], vec![Core::at(0, bar)]);
+    html.push_str(&String::from_utf8_lossy(&header));
+    html.push_str("\n<div id=\"wpbody\" role=\"main\">\n\n<div id=\"wpbody-content\">\n");
     let late = extras.late.map(|late| late());
     let (options, content) = late
         .as_ref()

@@ -38,7 +38,7 @@ use hyscribe_render::{avatar_url, nobody_avatar_url, the_excerpt, user_avatar_ur
 use hyscribe_rest::{is_core_pattern, is_core_pattern_category};
 use tokio::runtime::Handle;
 
-use super::customize::{Entry, Registry, Setting};
+use super::customize::{Entry, Registry, Setting, Type};
 use super::url_posts::{self, Named};
 use super::{UNSERVED, attachments, helpers, lock, reads, site_info, urls};
 use crate::Site;
@@ -1927,6 +1927,32 @@ impl Theme {
         lock(&self.0).customizer.remove(kind, id)
     }
 
+    /// `$wp_customize->get_*( $id )->$property = $value` of `args`.
+    pub(crate) fn customize_change(
+        &self,
+        slug: &str,
+        change: (CustomizeKind, &str, &Value),
+    ) -> Result<Value, String> {
+        let changed = lock(&self.0).customizer.change(slug, change);
+        changed.map(|()| Value::Null)
+    }
+
+    /// `$wp_customize->register_*_type()`.
+    pub(crate) fn customize_type(&self, added: Type) -> Result<Value, String> {
+        let kept = lock(&self.0).customizer.register(added);
+        kept.map(|()| Value::Null)
+    }
+
+    /// The JavaScript templates of the types registered of `kind`.
+    pub(crate) fn customize_templates(&self, kind: CustomizeKind) -> String {
+        lock(&self.0).customizer.templates(kind)
+    }
+
+    /// What was changed of core's entries of `kind`.
+    pub(crate) fn customize_changes(&self, kind: CustomizeKind) -> Vec<Entry> {
+        lock(&self.0).customizer.changes(kind)
+    }
+
     /// The registered entries of `kind`.
     pub(crate) fn customized(&self, kind: CustomizeKind) -> Vec<Setting> {
         lock(&self.0).customizer.of(kind)
@@ -2299,9 +2325,6 @@ impl Theme {
     pub(crate) fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
         let mut state = lock(&self.0);
         if state.admin {
-            if asset.kind == AssetKind::Style && !asset.deps.is_empty() {
-                return Err(UNSERVED.into());
-            }
             let call = AdminAsset::Register(slug.into(), asset.clone());
             state.admin_assets.push(call);
             return Ok(());
@@ -2714,7 +2737,7 @@ impl Theme {
                     let src = asset_url(&state, slug, &asset.src);
                     let version = asset.version.as_deref().unwrap_or_default();
                     if asset.kind == AssetKind::Style {
-                        assets.register_style(&asset.handle, &src, version);
+                        assets.register_style_needing(&asset.handle, &src, &asset.deps, version);
                         continue;
                     }
                     assets.register_script(&asset.handle, &src, &asset.deps, version);

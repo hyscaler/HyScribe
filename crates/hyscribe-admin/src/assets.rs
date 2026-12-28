@@ -319,6 +319,15 @@ impl Assets {
         self.styles.added.insert(handle.to_string(), item);
     }
 
+    /// [`Assets::register_style`] of a style that needs `deps`: none where
+    /// it would need itself, as PHP would recurse.
+    pub fn register_style_needing(&mut self, handle: &str, src: &str, deps: &[String], ver: &str) {
+        if !self.styles.needs(deps, handle) {
+            let item = made(src, deps, ver);
+            self.styles.added.insert(handle.to_string(), item);
+        }
+    }
+
     /// `wp_register_style( $handle, false, $deps, $ver )`: a style that is
     /// only the group of the styles `deps`.
     pub fn register_style_group(&mut self, handle: &str, deps: &[String], ver: &str) {

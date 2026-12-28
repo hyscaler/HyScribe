@@ -703,7 +703,7 @@ impl Bar {
         if matches!(skip, Skip::Past) {
             out.push_str("\t\t\t\t\t\t\t<div id=\"wp-toolbar-skip-target\"></div>\n");
         }
-        out.push_str("\t\t\t\t\t</div>\n\n\t\t\n");
+        out.push_str("\t\t\t\t\t</div>\n\n\t\t");
         out
     }
 }
@@ -912,7 +912,6 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
         Skip::Past
     };
     let rendered = bar.render(browser, skip);
-    let rendered = rendered.strip_suffix('\n').unwrap_or(&rendered);
     format!("{script}\t\t{rendered}")
 }
 

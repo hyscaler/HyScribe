@@ -478,6 +478,19 @@ pub enum ThemeCall {
     Customize(CustomizeKind, String, Value, Vec<(String, u32)>),
     /// `$wp_customize->remove_*()`: answers a boolean.
     Uncustomize(CustomizeKind, String),
+    /// `$wp_customize->register_*_type()`: its name and templates.
+    CustomizeType(CustomizeKind, String, TypeTemplates),
+    /// Presents an entry otherwise: its id and the properties set.
+    Present(CustomizeKind, String, Value),
+}
+
+/// Where the JavaScript templates of a Customizer type come from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypeTemplates {
+    /// The extension's own, a panel's content before its frame.
+    Own(Vec<String>),
+    /// Those of core's type of this name.
+    Core(String),
 }
 
 /// The most `do_shortcode()` reads, and the most its shortcodes make.

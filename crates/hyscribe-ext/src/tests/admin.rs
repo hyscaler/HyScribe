@@ -27,6 +27,7 @@ fn page(
 
 #[test]
 fn pages_and_settings_are_registered_in_init() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let top = "hyscribe-test-top";
@@ -61,11 +62,30 @@ fn pages_and_settings_are_registered_in_init() -> Result<(), Fault> {
         ),
     ];
     assert_eq!(request.pages(), pages.map(|page| (0, page)).to_vec());
-    let setting = Setting {
-        group: "hyscribe_test".into(),
-        option: "ext_title".into(),
+    let settings = request.settings().into_iter();
+    let settings: Vec<_> = settings
+        .map(|setting| (setting.group, setting.option))
+        .collect();
+    let named = [
+        ("hyscribe_test", "ext_title"),
+        ("hyscribe_rest", "ext_shown"),
+        ("hyscribe_rest", "ext_layout"),
+        ("hyscribe_rest", "ext_unshown"),
+    ];
+    assert_eq!(
+        settings,
+        named.map(|(group, name)| (group.to_string(), name.to_string()))
+    );
+    // The other subsystems read each option's last registration.
+    let shown = Dispatch::settings(&request);
+    let default = |name: &str| {
+        let found = shown.iter().find(|(option, _)| option == name);
+        found.and_then(|(_, args)| args.get_str("default").cloned())
     };
-    assert_eq!(request.settings(), vec![setting]);
+    assert_eq!(shown.len(), 4);
+    assert_eq!(default("ext_shown"), Some(Value::Int(7)));
+    assert_eq!(default("ext_unshown"), Some(text("unshown")));
+    assert_eq!(default("ext_title"), None);
     // The sanitize callback is a filter on `sanitize_option_{$option}`.
     let sanitized = request.filter("sanitize_option_ext_title", text("Hi <b>you</b>!"), &[]);
     assert_eq!(sanitized, text("Hi byoub"));

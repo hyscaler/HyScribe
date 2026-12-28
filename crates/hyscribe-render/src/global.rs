@@ -48,6 +48,16 @@ pub fn publishing<R>(global: Global, run: impl FnOnce() -> R) -> R {
     run()
 }
 
+/// Runs `run` with `post` the global one outside the loop, as the REST API
+/// and the admin's screens set it for the post they show.
+pub fn with_post<R>(post: u64, run: impl FnOnce() -> R) -> R {
+    let global = Global {
+        post: Some(post),
+        ..Global::default()
+    };
+    publishing(global, run)
+}
+
 /// Runs `run` with what is published kept, as an extension's own
 /// `apply_filters( 'the_content' )` leaves PHP's global post.
 pub fn kept<R>(run: impl FnOnce() -> R) -> R {

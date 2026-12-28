@@ -1159,6 +1159,11 @@ fn the_menus_panel_s_actions_are_checked() {
         let action = "action=customize-nav-menus-insert-auto-draft";
         post(who, &format!("{action}&{on}{given}"))
     };
+    let bare = "action=customize-nav-menus-insert-auto-draft&wp_customize=on";
+    let refused = check(&role("administrator"), "admin-ajax.php", Some(bare), None);
+    let refused = refused.unwrap().err().unwrap();
+    assert_eq!(refused.status, 400);
+    assert!(matches!(refused.body, Body::Json(body) if body.contains("bad_nonce")));
     let page = "&params[post_type]=page&params[post_title]=x";
     assert_eq!(insert("administrator", page), Some(0));
     assert_eq!(insert("editor", page), Some(200));

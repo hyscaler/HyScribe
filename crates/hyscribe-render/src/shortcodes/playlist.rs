@@ -126,8 +126,8 @@ impl Renderer<'_> {
             ("tracks", Value::Array(tracks)),
         ]);
         // `wp_playlist_scripts()`.
-        self.assets.enqueue_style("mediaelement");
-        self.assets.enqueue_style("wp-mediaelement");
+        self.enqueue_style("mediaelement");
+        self.enqueue_style("wp-mediaelement");
         self.assets.enqueue_script("wp-playlist");
         let style = esc_attr(&att(&atts, "style").to_php_string());
         let (current, height) = if audio {

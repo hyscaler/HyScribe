@@ -2606,6 +2606,58 @@ if ( 'blockassets' === get_option( 'ext_hooks' ) ) {
 	);
 }
 
+// While `ext_hooks` is `renderstyles`: stylesheets enqueued as the page's
+// template renders, one of them again on `wp_enqueue_scripts`, and one for a
+// block that renders nothing.
+if ( 'renderstyles' === get_option( 'ext_hooks' ) ) {
+	function hyscribe_test_render_style( $handle, $deps = array() ) {
+		wp_enqueue_style( $handle, plugins_url( "css/$handle.css", __FILE__ ), $deps, '1.0' );
+	}
+	add_filter(
+		'render_block_data',
+		function ( $block ) {
+			if ( 'core/post-title' === $block['blockName'] ) {
+				hyscribe_test_render_style( 'ext-rs-data' );
+			}
+			return $block;
+		}
+	);
+	add_filter(
+		'render_block',
+		function ( $content, $block ) {
+			wp_register_style( 'ext-rs-base', plugins_url( 'css/ext-rs-base.css', __FILE__ ), array(), '1.0' );
+			switch ( $block['blockName'] ) {
+				case 'core/post-title':
+					hyscribe_test_render_style( 'ext-rs-title', array( 'ext-rs-base' ) );
+					break;
+				case 'core/post-content':
+					hyscribe_test_render_style( 'ext-rs-after', array( 'ext-rs-base' ) );
+					break;
+				case 'core/post-featured-image':
+					hyscribe_test_render_style( 'ext-rs-empty' );
+					break;
+			}
+			return $content;
+		},
+		10,
+		2
+	);
+	add_filter(
+		'the_content',
+		function ( $content ) {
+			hyscribe_test_render_style( 'ext-rs-content' );
+			return $content;
+		}
+	);
+	add_action(
+		'wp_enqueue_scripts',
+		function () {
+			hyscribe_test_render_style( 'ext-rs-head', array( 'ext-rs-content' ) );
+			hyscribe_test_render_style( 'ext-rs-title', array( 'ext-rs-base' ) );
+		}
+	);
+}
+
 // `[ext]`: its attributes, content and tag as JSON; with `ctx`, the
 // global post and loop where it renders, and the request's URI.
 add_shortcode(

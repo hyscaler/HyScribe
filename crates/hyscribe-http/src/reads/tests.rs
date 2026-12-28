@@ -257,3 +257,66 @@ async fn a_failed_answer_fails_the_page() {
     assert!(reads.met_error());
     assert!(reads.finish().is_err());
 }
+
+/// What a page read of a term or a post names it above another too, without
+/// asking the database again.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_page_read_is_not_read_again_above_another() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let site = Site::load(db, None, None).await.unwrap();
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = Reads::new(&site, handle);
+        let term = RenderSite::term(&reads, 1, "category").unwrap();
+        let page = RenderSite::post(&reads, 2).unwrap();
+        assert!(RenderSite::post(&reads, 999).is_none());
+        let waits = || site.waits.load(std::sync::atomic::Ordering::Relaxed);
+        let asked = waits();
+        for (id, taxonomy, name) in [(1, Some("category"), term.slug), (2, None, page.name)] {
+            let above = RenderSite::above(&reads, id, taxonomy);
+            let above: Vec<_> = above
+                .into_iter()
+                .map(|a| (a.id, a.name, a.parent))
+                .collect();
+            assert_eq!(above, [(id, name, 0)]);
+        }
+        assert!(RenderSite::above(&reads, 999, None).is_empty());
+        assert_eq!(waits(), asked);
+        assert!(RenderSite::above(&reads, 1, Some("post_tag")).is_empty());
+        assert_eq!(waits(), asked + 1);
+    })
+    .await
+    .unwrap();
+}
+
+/// The page reads through the connection its extensions' calls keep for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_reads_what_its_request_keeps() {
+    use sqlx::ConnectOptions;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = crate::extensions::tests::content_reads("DO 0").await;
+    let active = "active_plugins=a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}";
+    let site = crate::tests::classic::site_on(&config, active).await;
+    let dir = tempfile::tempdir().unwrap();
+    crate::extensions::tests::install(dir.path());
+    let site = Arc::into_inner(site).unwrap();
+    let site = site.with_extensions(dir.path(), dir.path());
+    let plain = site.db.clone();
+    let running = crate::extensions::request(&site, "/").unwrap();
+    let kept = running.db.post(2).await.unwrap().unwrap().title;
+    // Written past the core, so nothing tells the request.
+    let at = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&config.host)
+        .port(config.port)
+        .username(&config.user)
+        .password(config.password.expose())
+        .database(&config.name);
+    let mut conn = at.connect().await.unwrap();
+    sqlx::raw_sql("UPDATE wp_posts SET post_title = 'Other' WHERE ID = 2")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(plain.post(2).await.unwrap().unwrap().title, b"Other");
+    let page = crate::run_by(site, &running).await;
+    assert_eq!(page.db.post(2).await.unwrap().unwrap().title, kept);
+}

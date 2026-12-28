@@ -904,3 +904,64 @@ fn a_block_s_derived_state_is_the_site_s() {
     let listed = hyscribe_phpser::json_encode(&Value::Array(renderer.assets.derived)).unwrap();
     assert_eq!(listed, br#"{"x\/store":["state.own"]}"#);
 }
+
+/// Styles enqueued while a template renders, handed over once, and when it
+/// started and ended.
+#[derive(Default)]
+struct Enqueuing {
+    styles: std::cell::RefCell<Vec<String>>,
+    phases: std::cell::RefCell<Vec<bool>>,
+}
+
+impl Site for Enqueuing {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        DefaultInstall.option(name)
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        DefaultInstall.home_url()
+    }
+
+    fn post(&self, _: u64) -> Option<hyscribe_model::Post> {
+        None
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<hyscribe_model::Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        Vec::new()
+    }
+
+    fn template_phase(&self, running: bool) {
+        self.phases.borrow_mut().push(running);
+    }
+
+    fn rendered_styles(&self) -> Vec<String> {
+        self.styles.take()
+    }
+}
+
+/// What the extensions enqueue while a template renders is among its styles,
+/// where it was enqueued and once.
+#[test]
+fn styles_enqueued_in_a_template_are_queued() {
+    let site = Enqueuing::default();
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &site, &request);
+    site.styles.replace(vec!["one".into(), "two".into()]);
+    renderer.enqueue_style("block");
+    site.styles.replace(vec!["two".into(), "three".into()]);
+    renderer.queue_rendered();
+    assert_eq!(renderer.assets.styles, ["one", "two", "block", "three"]);
+    site.styles.replace(vec!["last".into()]);
+    let (_, assets) = render_template(&theme, &site, &request, b"<p>x</p>");
+    assert_eq!(assets.styles, ["last"]);
+    assert_eq!(site.phases.take(), [true, false]);
+}

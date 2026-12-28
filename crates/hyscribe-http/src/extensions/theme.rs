@@ -23,7 +23,7 @@ use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{Key, Value, wp_array_set};
 use hyscribe_render::attachment::post_status;
-use hyscribe_render::classic::{Classic, Mods, Scope, Sidebar, TEXT_TAGS, Unserved};
+use hyscribe_render::classic::{Classic, Mods, Scope, Sidebar, TEXT_TAGS, ThemeSource, Unserved};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
 use hyscribe_render::global::{global, kept};
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
@@ -730,6 +730,9 @@ struct State {
     embedded: Option<Embedded>,
     /// Whether the active theme is an extension, whose setup adds its features.
     classic: bool,
+    /// Whether [`super::after_setup_theme`]'s hooks run, the extensions
+    /// still registering.
+    starting: bool,
     /// Whether the request asks for the user's locale, `_locale=user`.
     user_locale: bool,
     /// Whether the request is for an hs-admin screen, not a form or Ajax.
@@ -751,6 +754,11 @@ struct State {
     /// `$queued_before_register`: the styles enqueued before their
     /// registration, which queues them.
     style_waiting: Vec<String>,
+    /// The styles enqueued as a block theme's template renders that are not
+    /// yet among the blocks'; none while no template renders.
+    template_styles: Option<Vec<String>>,
+    /// The styles dequeued on the page.
+    style_gone: HashSet<String>,
 }
 
 /// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
@@ -1215,6 +1223,16 @@ impl Theme {
         lock(&self.0).classic = true;
     }
 
+    /// Whether the extensions' `after_setup_theme` to `init` still run.
+    pub(crate) fn starting(&self) -> bool {
+        lock(&self.0).starting
+    }
+
+    /// Marks the start of those hooks, or their end.
+    pub(crate) fn start(&self, starting: bool) {
+        lock(&self.0).starting = starting;
+    }
+
     /// The `$content_width` the theme set, 0 for none.
     pub(crate) fn content_width(&self) -> i64 {
         lock(&self.0).content_width.map_or(0, i64::from)
@@ -1386,8 +1404,8 @@ impl Theme {
         };
         self.reading(|site, reading| {
             let request = Request::default();
-            let theme = crate::active_theme(site, reading);
-            let mut rendering = Rendering::new(theme, reading, &request);
+            let theme = crate::ThemeNow::new(site, reading);
+            let mut rendering = Rendering::new(theme.theme(), reading, &request);
             let html = kept(|| rendering.do_blocks(content, bounds));
             html.map_err(str::to_owned).map_err(Unread::Failed)
         })
@@ -2115,7 +2133,7 @@ impl Theme {
                 mods.custom_background(reads, (color, image))
             };
             let scope = Scope {
-                theme: crate::active_theme(&shared.site, reads),
+                theme: &crate::ThemeNow::new(&shared.site, reads),
                 site: reads,
                 request: &shared.request,
                 supports: &supported,
@@ -2414,10 +2432,15 @@ impl Theme {
         if !queue.iter().any(|queued| queued == handle) {
             queue.push(handle.into());
         }
+        state.style_gone.remove(handle);
         let page = state.page.clone().filter(|page| !page.request_only);
         let Some(page) = page else {
             return Ok(());
         };
+        if let Some(rendered) = &mut state.template_styles {
+            rendered.extend((!chain.is_empty()).then(|| handle.to_string()));
+            return Ok(());
+        }
         let mut links = chain_links(&state, &page, chain);
         let block_assets = state.block_assets;
         drop(state);
@@ -2850,6 +2873,7 @@ impl Theme {
             AssetCall::Dequeue(AssetKind::Style, handle) => {
                 state.style_queue.retain(|queued| queued != handle);
                 state.style_waiting.retain(|queued| queued != handle);
+                state.style_gone.insert(handle.clone());
                 if let Some(page) = &state.page {
                     let mut enqueued = lock(&page.enqueued);
                     // What only it needed goes with it, what is still needed stays.
@@ -2945,6 +2969,34 @@ impl Theme {
         lock(&self.0).block_assets = running;
     }
 
+    /// A block theme's template begins to render, or has.
+    pub(crate) fn set_template(&self, running: bool) {
+        lock(&self.0).template_styles = running.then(Vec::new);
+    }
+
+    /// The styles enqueued in the template since the last call, in order.
+    pub(crate) fn rendered_styles(&self) -> Vec<String> {
+        let mut state = lock(&self.0);
+        let rendered = state.template_styles.as_mut().map(std::mem::take);
+        rendered.unwrap_or_default()
+    }
+
+    /// `wp_dequeue_style()` of what a block that rendered nothing enqueued.
+    pub(crate) fn dequeue_rendered(&self, handles: &[String]) {
+        let mut state = lock(&self.0);
+        state.style_queue.retain(|queued| !handles.contains(queued));
+    }
+
+    /// Whether the registered style `handle` was dequeued on the page, or
+    /// `wp_print_styles( $handles )` printed it.
+    pub(crate) fn style_gone(&self, handle: &str) -> bool {
+        let state = lock(&self.0);
+        let registered = || state.assets.iter().any(|(_, a)| a.handle == handle);
+        let printed = |page: &Arc<Page>| lock(&page.printed).iter().any(|done| done == handle);
+        let gone = state.style_gone.contains(handle) || state.page.as_ref().is_some_and(printed);
+        gone && registered()
+    }
+
     /// `enqueue_block_styles_assets()` in the editors: the registered block
     /// styles' `style_handle`s.
     pub(crate) fn enqueue_block_styles(&self) {
@@ -2964,7 +3016,9 @@ impl Theme {
         let Some(page) = state.page.clone() else {
             return Vec::new();
         };
-        style_links(&state, &page, handle).unwrap_or_default()
+        let mut links = style_links(&state, &page, handle).unwrap_or_default();
+        links.retain(|link| !lock(&page.printed).contains(&link.handle));
+        links
     }
 
     /// `wp_enqueue_style()`, `wp_enqueue_script()` and

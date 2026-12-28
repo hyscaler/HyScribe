@@ -66,7 +66,7 @@ fn on_page<R>(
     static THEME: LazyLock<crate::theme::Theme> =
         LazyLock::new(|| crate::theme::load("twentytwentyfive", None));
     let scope = Scope {
-        theme: &THEME,
+        theme: &*THEME,
         site,
         request,
         supports: &|feature| html5 && feature == "html5/comment-list",

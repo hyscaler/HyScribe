@@ -72,12 +72,15 @@ pub fn render_template(
         return (Vec::new(), assets);
     }
     let mut renderer = Renderer::new(theme, site, request);
+    site.template_phase(true);
     // `get_the_block_template_html()` runs the embeds and the shortcodes
     // before `do_blocks()`.
     let embedded = renderer.embeds(template);
     let embedded = shortcode_unautop(&embedded, &Tags::now().all());
     let embedded = renderer.do_shortcode(&embedded);
     let rendered = renderer.render(&embedded);
+    renderer.queue_rendered();
+    site.template_phase(false);
     // `wp_enqueue_scripts` and `wp_footer` after the template rendered.
     renderer.assets.rules.extend(renderer.duotone.rules());
     renderer.assets.global_presets = renderer.duotone.global_styles();
@@ -525,16 +528,32 @@ impl Renderer<'_> {
         html
     }
 
+    /// Queues the styles the extensions enqueued since the last call.
+    fn queue_rendered(&mut self) {
+        for handle in self.context.site.rendered_styles() {
+            self.assets.enqueue_style(&handle);
+        }
+    }
+
+    /// `wp_enqueue_style( $handle )`, after what the extensions enqueued.
+    pub(crate) fn enqueue_style(&mut self, handle: &str) {
+        self.queue_rendered();
+        self.assets.enqueue_style(handle);
+    }
+
     /// Runs `render`: a block that renders nothing dequeues what it and its
     /// inner blocks enqueued.
     pub(crate) fn dequeuing(&mut self, render: impl FnOnce(&mut Self) -> Vec<u8>) -> Vec<u8> {
+        self.queue_rendered();
         let styles = self.assets.styles.len();
         let scripts = self.assets.scripts.len();
         let ext_scripts = self.assets.ext_scripts.len();
         let modules = self.assets.modules.len();
         let html = render(self);
+        self.queue_rendered();
         if php_trim(&html).is_empty() {
-            self.assets.styles.truncate(styles);
+            let gone = self.assets.styles.split_off(styles);
+            self.context.site.dequeue_rendered(&gone);
             self.assets.scripts.truncate(scripts);
             self.assets.ext_scripts.truncate(ext_scripts);
             self.assets.modules.truncate(modules);
@@ -695,15 +714,15 @@ impl Renderer<'_> {
             .into_iter()
             .flatten()
         {
-            self.assets.enqueue_style(handle);
+            self.enqueue_style(handle);
         }
         // `enqueue_legacy_post_comments_block_styles()`, which the legacy
         // comments block calls once its own styles are in.
         if let Some(name) = block.name.as_deref() {
             let parsed = block.attrs.as_deref().unwrap_or_default();
             if core_blocks::legacy_comments_ran(&self.context, name, parsed).is_some() {
-                self.assets.enqueue_style("wp-block-buttons");
-                self.assets.enqueue_style("wp-block-button");
+                self.enqueue_style("wp-block-buttons");
+                self.enqueue_style("wp-block-button");
             }
         }
         if let Some(name) = block.name.as_deref().filter(|n| !n.starts_with("core/")) {
@@ -767,7 +786,7 @@ impl Renderer<'_> {
         let url = crate::feed::self_link(self.context.site, self.context.request);
         let url = vec![(Key::String(b"url".to_vec()), Value::String(url))];
         self.assets.interactivity_state("core/router", url);
-        self.assets.enqueue_style(crate::head::ROUTER_STYLE);
+        self.enqueue_style(crate::head::ROUTER_STYLE);
     }
 
     /// Core's `render_block` callbacks: the block supports'.

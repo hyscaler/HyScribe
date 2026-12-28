@@ -17,12 +17,16 @@
 #   styles<TAB>path<TAB>hex(tags)       with ext_hooks at scripts, the page's
 #                                       stylesheet links and style tags and its
 #                                       </head>, in order, one a line
+#   render-styles<TAB>path<TAB>hex(tags)  the same with ext_hooks at
+#                                       renderstyles, its stylesheets enqueued
+#                                       as the page's template renders
 # Start from a fresh db.sh up and php.sh up; the options are put back after.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
+HOST="${HYSCRIBE_PHP_HOST:-${BASE#http://}}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/reference/plugins"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/extension-content.tsv"
@@ -44,7 +48,7 @@ sql < "$HERE/content.sql"
 printf "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';\n" | sql
 get() {
   : > "$TMP"
-  status=$(curl -s -o "$TMP" -w '%{http_code}' "$BASE$1")
+  status=$(curl -s -H "Host: $HOST" -o "$TMP" -w '%{http_code}' "$BASE$1")
   [ "$status" = 200 ] || { echo "PHP answered $status for $1" >&2; exit 1; }
 }
 : > "$OUT"
@@ -74,11 +78,15 @@ for path in '/?p=7404' '/?page_id=7405' / '/?feed=rss2' '/?rest_route=/wp/v2/pos
     echo implode( "\n", $m[0] );' "$TMP" | xxd -p | tr -d '\n')
   printf 'context\t%s\t%s\n' "$path" "$spans" >> "$OUT"
 done
-printf "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'scripts', 'auto');\n" | sql
-for path in / '/?p=1'; do
-  get "$path"
+state() { printf "REPLACE INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', '%s', 'auto');\n" "$1" | sql; }
+styles() {
+  get "$2"
   tags=$(php -r 'preg_match_all( "#<link rel=.stylesheet[^>]*>|<style\b[^>]*>|</head>#s", file_get_contents( $argv[1] ), $m );
     echo implode( "\n", $m[0] );' "$TMP" | xxd -p | tr -d '\n')
-  printf 'styles\t%s\t%s\n' "$path" "$tags" >> "$OUT"
-done
+  printf '%s\t%s\t%s\n' "$1" "$2" "$tags" >> "$OUT"
+}
+state scripts
+for path in / '/?p=1'; do styles styles "$path"; done
+state renderstyles
+for path in / '/?p=1' '/?p=7401' '/?page_id=2'; do styles render-styles "$path"; done
 wc -l "$OUT"

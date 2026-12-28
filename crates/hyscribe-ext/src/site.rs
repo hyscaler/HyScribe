@@ -670,9 +670,9 @@ pub trait Site: Send + Sync {
     /// `current_user_can( $capability, ...$args )`: the user's own
     /// capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool;
-    /// A nonce and a capability passed in this request: an admin action
-    /// (`admin_action_{$action}`) may write from here on.
-    fn checked(&self);
+    /// Whether the request's writes wait for the nonce and the capability
+    /// the extension answering an `admin_action_{$action}` is to check.
+    fn hold_writes(&self, unchecked: bool);
     /// `wp_create_nonce( $action )`, made for `guest` in place of a
     /// visitor's user 0 where the extension named one for the action, as a
     /// `nonce_user_logged_out` filter answers; a logged in user's own ID

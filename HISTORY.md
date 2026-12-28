@@ -11,6 +11,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A list widget (archives, categories, pages, meta, recent posts, recent comments, tag cloud) is wrapped in a named `nav` where the theme supports `navigation-widgets`, as Ipsum does, and the meta widget offers a logged in user the admin and logging out
 - A page of a classic theme with a `theme.json` no longer prints that file's `styles.css`, which WordPress 7.2 prints for a block theme only
 - Recorded from PHP: the Customizer's page over three states of the widgets (`reference/package-themes/customize-widgets.sh`), 27 requests of `reference/rest/widget-render.list` under six themes, 40 answers of `reference/global-styles/golden.sh` and 15 requests of `reference/rest/part-areas.list` and `part-areas-unsaved.list`
+## 2026-12-28: A review of the release: exact meta keys, forms and an admin action's own checks
+
+- A meta key is read exactly, as `get_metadata()` does: a key the database's collation takes for another is no longer read as it
+- `[capabilities] post_writes` follows its words on the Permissions screen: `page` covers page views, Ajax and form posts, and `admin` the hs-admin screens of a signed in person. A plugin that writes posts from Ajax or `admin-post` needs `page`
+- `[admin] meta_boxes` says on the Permissions screen that it reads what the editor's form sends. The classic editor's form of a post or page, its preview and its autosave reach only the plugins that have it, and a post's password no plugin through the request's fields
+- Text the classic editor puts in the `footnotes` custom field is filtered as WordPress filters it, for people without `unfiltered_html`
+- A Customizer changeset keeps and publishes only the new menu posts of the person saving it
+- `admin_action_{$action}` (SDK 0.10): the nonce and the capability a plugin checked let that plugin write and no other on the same action. Mails, files, accounts and sessions, its rows on its own database account, and HTTP requests other than `GET`, `HEAD` and `OPTIONS` wait for those checks too
 
 ## 2026-12-27: Admin screens under an installed theme
 
@@ -22,6 +30,15 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: the Customizer's preview frame has no toolbar and no edit links, and a preview opened outside the frame drops the frame's channel from its address; the block editor has the block styles sheet of a theme that supports `wp-block-styles`
 - Admin pages nothing registered answer 404 as in WordPress, and `media`, `moderation`, `my-sites` and `ms-delete-site` answer as WordPress's files do. They answered 501
 - Recorded from PHP: the excerpts Twenty Twenty-One ends outside its templates, the editor's page as each role, 256 requests of `reference/rest/block-widgets.list` with the options each write leaves, Site Health with three package themes, and nine paths of `reference/admin-page/plain.sh`
+## 2026-12-28: Extensions in the cron, in titles and in personal data requests
+
+- A cron event of an extension reads the site as PHP's does, so the mail of an order cancelled by the cron goes out. It was made without the site: the site's name, links, text helpers and the user were refused, `wp_doing_cron()` was false and `is_admin()` true
+- An `UPDATE` or `DELETE` by condition on `wp_options` and the meta tables reads the rows its condition names, not the whole table (ADR 0025's amendment, proposed)
+- `the_title` reaches extensions, with the title and the post's ID, wherever WordPress shows a title
+- Extensions add exporters and erasers of personal data (SDK 0.10), which the Export and Erase Personal Data screens call page by page beside WordPress's own. Both filters are sensitive hooks (ADR 0032's amendment, proposed). `privacy::add_policy_content` adds a section to the privacy policy guide
+- `sanitize_title`, `remove_accents`, `sanitize_user` and `wp_privacy_anonymize_data` (SDK 0.10)
+- In `pre_get_posts` and the main query's other hooks, `wp_hash()`, the request's address and the conditional tags answer. `current_theme_supports( 'block-templates' )` answers for every theme before the head
+- Recorded from PHP: 33 requests of `reference/privacy/golden.sh extension`, 17 pages of `reference/plugins/titles-golden.sh`, one cron event, and the main query's hooks again
 ## 2026-12-27: Plugins that decide who needs a post's password
 
 - Fixed: a plugin's `post_password_required` was asked where a page shows a post, but not where a comment is posted, so a post it had ask for a password still took comments, nor where the REST API gives a post's content and excerpt, its classes and its comments. It is asked in each, in the content abilities, in the embed's classes, before a post is made sticky, and in hs-admin's comment counts, comments list, dashboard and excerpts, as in WordPress
@@ -71,6 +88,15 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `date_i18n()` and `wp_date()` answer on a site in another language, with English names, as WordPress does without that language's files. They were refused
 - A list of users takes `fields`: a column's name or a list of them, `ID` among them, each within what the grants already show. A password hash and an activation key are never told
 - Recorded from PHP: 22 lists of users, four cases of terms and their save actions, one write action, 17 row actions and three saves
+## 2026-12-28: Taxonomies of extensions on posts and pages
+
+- A taxonomy an extension registers for `post` or `page` is served as WordPress serves it: its box in the classic editor with Add New and the most used terms, its column, Quick Edit and Bulk Edit in the lists, and its field, filters, links and description in the REST API, where the block editor's panel reads and saves it. Assigning a term needs the taxonomy's `assign_terms`, adding one its `edit_terms`. Before, its terms were left out of all of these, and a form that sent them was answered 501 or lost them
+- A saved post without a term is given the taxonomy's `default_term` where that term exists
+- The block editor opens for a post another person is editing and says who, leaving them the lock, and for the address with a `message` that an action sends back to; both were answered 501
+- A form may send `tags_input` and the fields of the old post formats (`_format_url`, `_format_quote` and others), each cleaned as WordPress cleans it; they were answered 501. A user who may not edit posts sets no tags by `tags_input`, which WordPress does not check
+- Fixed: deleting a post without a title or any content over REST says that it cannot be deleted, no longer that the database failed
+- Recorded from PHP: 96 requests of `reference/classic-editor/golden.sh posts`, 354 of `reference/rest/core-taxes.list` and 8 of `reference/post-edit/editor-golden.sh states`
+
 ## 2026-12-27: Posts and pages in the classic editor
 
 - A plugin that turns the block editor off for posts and pages (`use_block_editor_for_post_type`, `use_block_editor_for_post`) gives them WordPress's classic editor: new and existing ones, with categories, tags, formats, the sticky checkbox, page templates, the notices of the posts page and the privacy policy page, a draft of the Customizer's, and the help tabs. v0.2.11 opened the block editor in spite of the filter

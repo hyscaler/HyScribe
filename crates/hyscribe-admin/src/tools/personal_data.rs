@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
+use hyscribe_model::hooks::{CoreFilter, apply_filters_among_with};
 use hyscribe_phpser::{Key, Value, array_merge, is_empty_string, json_encode};
 use hyscribe_render::formatting::sanitize_title_with_dashes;
 use hyscribe_render::kses::wp_kses_data;
@@ -39,6 +40,79 @@ pub fn pair(name: &str, value: Value) -> Value {
         entry("name", text(name.as_bytes())),
         entry("value", value),
     ])
+}
+
+/// The filter of the exporters.
+pub const EXPORTERS: &str = "wp_privacy_personal_data_exporters";
+/// The filter of the erasers.
+pub const ERASERS: &str = "wp_privacy_personal_data_erasers";
+
+/// `apply_filters( 'wp_privacy_personal_data_exporters', array() )`: core's
+/// and the extensions', each its name and callback by its key.
+pub fn exporters() -> Vec<(Key, Value)> {
+    let exporter = |priority, key, name, callback| {
+        let label = "exporter_friendly_name";
+        registered(priority, key, [(label, name), ("callback", callback)])
+    };
+    listed(
+        EXPORTERS,
+        vec![
+            exporter(
+                1,
+                "wordpress-user",
+                "WordPress User",
+                "wp_user_personal_data_exporter",
+            ),
+            exporter(
+                10,
+                "wordpress-comments",
+                "WordPress Comments",
+                "wp_comments_personal_data_exporter",
+            ),
+            exporter(
+                10,
+                "wordpress-media",
+                "WordPress Media",
+                "wp_media_personal_data_exporter",
+            ),
+        ],
+    )
+}
+
+/// `apply_filters( 'wp_privacy_personal_data_erasers', array() )`.
+pub fn erasers() -> Vec<(Key, Value)> {
+    let comments = [
+        ("eraser_friendly_name", "WordPress Comments"),
+        ("callback", "wp_comments_personal_data_eraser"),
+    ];
+    listed(
+        ERASERS,
+        vec![registered(10, "wordpress-comments", comments)],
+    )
+}
+
+/// Core's callback on either filter, which adds `fields` as `key`.
+fn registered(
+    priority: i32,
+    key: &'static str,
+    fields: [(&'static str, &'static str); 2],
+) -> CoreFilter<'static> {
+    let add = move |list: Value| {
+        let fields = fields.map(|(name, value)| entry(name, text(value.as_bytes())));
+        let (key, added) = entry(key, Value::Array(fields.to_vec()));
+        let mut held = entries(Some(&list)).to_vec();
+        match held.iter_mut().find(|(known, _)| *known == key) {
+            Some((_, value)) => *value = added,
+            None => held.push((key, added)),
+        }
+        Value::Array(held)
+    };
+    (priority, Box::new(add))
+}
+
+fn listed(filter: &str, core: Vec<CoreFilter<'_>>) -> Vec<(Key, Value)> {
+    let list = apply_filters_among_with(filter, Value::Array(Vec::new()), Vec::new, core);
+    entries(Some(&list)).to_vec()
 }
 
 /// `$list` as PHP numbers it.

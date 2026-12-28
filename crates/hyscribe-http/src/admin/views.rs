@@ -389,10 +389,12 @@ async fn editor_written(
     target: &Target,
     theme: Option<(&str, &str)>,
     (own, formats): (Option<&PostType>, bool),
+    held: bool,
 ) -> Result<(u64, u64), Error> {
     let mut write = write?;
     let edited = match target {
         Target::New(post_type) => own.map_or(Edited::New(post_type, formats), Edited::NewOf),
+        Target::Edit(post) if held => Edited::Held(post.id),
         Target::Edit(post) => Edited::Existing(post.id),
     };
     let ids = block_editor_view(&mut write, ctx, edited, theme).await?;
@@ -481,6 +483,10 @@ pub(super) fn viewed(
             Err(err) => return failed(admin, err),
         };
         let own = own.as_ref();
+        let held = match target {
+            Target::New(_) => false,
+            Target::Edit(post) => lock_holder(admin, post).is_some(),
+        };
         let viewed = handle.block_on(async {
             editor_written(
                 writer.begin().await,
@@ -488,6 +494,7 @@ pub(super) fn viewed(
                 target,
                 theme,
                 (own, view.formats),
+                held,
             )
             .await
         });

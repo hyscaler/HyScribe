@@ -488,10 +488,6 @@ async fn an_extension_s_posts_are_removed_as_php_removes_them() {
                         "ext_lease&tax_input[category][]=1",
                         "terms of another type's taxonomy",
                     ),
-                    (
-                        "ext_lease&tax_input[ext_label][]=1",
-                        "terms of another type's taxonomy",
-                    ),
                 ] {
                     let query = format!(
                         "action=edit&bulk_edit=Update&post[]=970&post_author=-1&comment_status=\
@@ -1167,6 +1163,17 @@ async fn the_lists_actions_answer_as_php() {
 async fn tried(
     user: u64,
     sql: &[String],
+    sent: (&str, &str, &str),
+    read: &str,
+) -> (Result<Answer, String>, Vec<String>) {
+    tried_with(Constants::default(), user, sql, sent, read).await
+}
+
+/// The same on a site with `constants`.
+async fn tried_with(
+    constants: Constants,
+    user: u64,
+    sql: &[String],
     (screen, query, body): (&str, &str, &str),
     read: &str,
 ) -> (Result<Answer, String>, Vec<String>) {
@@ -1191,7 +1198,7 @@ async fn tried(
     let answer = answered(
         &writer().await,
         conn,
-        (user, screen, Constants::default()),
+        (user, screen, constants),
         (query, body),
     )
     .await;
@@ -1327,6 +1334,90 @@ async fn post_php_stops_as_php_stops() {
     }
 }
 
+/// The old post formats' texts are saved as sent by who may post unfiltered
+/// HTML, and filtered for anyone else.
+#[tokio::test]
+async fn a_post_format_s_text_is_filtered_as_the_content() {
+    let _turn = turn().await;
+    let body = "action=editpost&post_ID=1&_wpnonce=nonce-update-post_1\
+                &_format_quote=%3Cb onclick=x%3Ea%3C/b%3E";
+    let read = "SELECT meta_value FROM wp_postmeta WHERE meta_key = '_format_quote'";
+    let open = Constants {
+        disallow_unfiltered_html: false,
+        ..Constants::default()
+    };
+    for (constants, kept) in [
+        (open, "<b onclick=x>a</b>"),
+        (Constants::default(), "<b>a</b>"),
+    ] {
+        let (answer, quotes) = tried_with(constants, 1, &[], ("post", "", body), read).await;
+        assert!(matches!(answer, Ok(Answer::Redirect(_))), "{answer:?}");
+        assert_eq!(quotes, [kept]);
+    }
+    // `wp_kses_post()` of an array is PHP's fatal error; unfiltered, it is kept.
+    let body = body.replace("_format_quote=", "_format_quote[]=");
+    let sent = ("post", "", body.as_str());
+    let (answer, quotes) = tried_with(open, 1, &[], sent, read).await;
+    assert!(matches!(answer, Ok(Answer::Redirect(_))), "{answer:?}");
+    assert_eq!(quotes, ["a:1:{i:0;s:18:\"<b onclick=x>a</b>\";}"]);
+    let (answer, quotes) = tried(1, &[], sent, read).await;
+    assert!(unported(&answer), "{answer:?}");
+    assert!(quotes.is_empty());
+}
+
+/// An attachment's save with an extension's terms, and a text for the terms
+/// of a hierarchical taxonomy, are refused.
+#[tokio::test]
+async fn terms_the_form_cannot_send_are_refused() {
+    let _turn = turn().await;
+    let sql = [
+        post_row(950, (1, "inherit", "attachment"), ("A file", ""), 0),
+        post_row(951, (1, "publish", "post"), ("A post", ""), 0),
+    ];
+    let read = "SELECT post_title FROM wp_posts WHERE ID IN (950, 951)";
+    Unread::label(true);
+    for (id, terms, why) in [
+        (
+            950,
+            "[]=1",
+            "a field the attachment edit screen does not send",
+        ),
+        (951, "=1", "a text for the terms of a taxonomy"),
+    ] {
+        let body = format!(
+            "action=editpost&post_ID={id}&_wpnonce=nonce-update-post_{id}\
+             &post_title=Changed&tax_input[ext_label]{terms}"
+        );
+        let (answer, titles) = tried(1, &sql, ("post", "", &body), read).await;
+        assert_eq!(answer, Err(format!("Unported({why:?})")));
+        assert_eq!(titles, ["A file", "A post"]);
+    }
+    Unread::label(false);
+}
+
+/// Bulk Edit passes over the terms of a taxonomy no one registered, and the
+/// tags of a user who may not edit posts.
+#[tokio::test]
+async fn bulk_edit_leaves_terms_it_may_not_save() {
+    let _turn = turn().await;
+    let tags = "SELECT name FROM wp_terms WHERE name IN ('Mine', 'Theirs')";
+    let bulk = "action=edit&bulk_edit=Update&post_author=-1&comment_status=&ping_status=\
+                &_status=-1";
+    let query = format!("{bulk}&post[]=1&tax_input[ext_nothing]=x&tags_input=Mine");
+    let (answer, kept) = tried(1, &[], ("edit", &query, ""), tags).await;
+    assert!(matches!(answer, Ok(Answer::Redirect(_))), "{answer:?}");
+    assert_eq!(kept, ["Mine"]);
+    let caps = "a:3:{s:10:\"edit_pages\";b:1;s:17:\"edit_others_pages\";b:1;\
+                s:20:\"edit_published_pages\";b:1;}";
+    let read = "SELECT CONCAT(comment_status, ' ', (SELECT COUNT(*) FROM wp_terms WHERE name = \
+                'Theirs')) FROM wp_posts WHERE ID = 2";
+    let query = format!("{bulk}&post_type=page&post[]=2&tags_input=Theirs")
+        .replace("comment_status=", "comment_status=open");
+    let (answer, kept) = tried(903, &user(903, caps), ("edit", &query, ""), read).await;
+    assert!(matches!(answer, Ok(Answer::Redirect(_))), "{answer:?}");
+    assert_eq!(kept, ["open 0"]);
+}
+
 /// `edit.php`'s requests that write nothing, or stop part way.
 #[tokio::test]
 async fn bulk_actions_stop_as_php_stops() {
@@ -1338,7 +1429,8 @@ async fn bulk_actions_stop_as_php_stops() {
         "action=trash&media[]=1",
         "action=trash&ids[]=1",
         "action=trash&post=1",
-        "action=edit&bulk_edit=1&post[]=1&tags_input=a",
+        "action=edit&bulk_edit=1&post[]=1&_thumbnail_id=7",
+        "action=edit&bulk_edit=1&post[]=1&post_title[]=x",
     ] {
         let (answer, _) = edit(&[], query).await;
         assert!(unported(&answer), "{query}");
@@ -1450,7 +1542,6 @@ async fn quick_edit_edges() {
     };
     let post = |more: &str| quick(1, &format!("screen=edit-post&post_type=post&{more}"));
     for more in [
-        "tags_input=a",
         "screen=edit-attachment",
         "post_ID=999",
         "tax_input[post_format]=aside&tax_input[link_category]=x",

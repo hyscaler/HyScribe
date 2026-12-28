@@ -9,6 +9,7 @@
 //! extension registers ([`Registered`]).
 
 use hyscribe_db::{DbError, TermRow};
+use hyscribe_model::hooks::RegisteredTaxonomy;
 use hyscribe_phpser::{Key, Value, php_trim, stripslashes};
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::kses::wp_kses_data;
@@ -104,14 +105,40 @@ pub struct Registered {
     pub name: String,
     /// Its `hierarchical` argument.
     pub hierarchical: bool,
-    /// `$object_type`: post types the extension registered, whose published
-    /// posts `_update_post_term_count()` counts.
+    /// `$object_type`: the post types whose published posts
+    /// `_update_post_term_count()` counts.
     pub object_types: Vec<String>,
     /// Whether it has a `default_term`, kept in `default_term_<name>`.
     pub default_term: bool,
     /// Its `update_count_callback`, when it is not `_update_post_term_count()`:
     /// the name of a callback of the extension's own.
     pub counter: Option<String>,
+}
+
+impl Registered {
+    /// The taxonomy as an extension of the request registered it.
+    pub fn of(own: &RegisteredTaxonomy) -> Registered {
+        let given = |name: &str| own.args.get_str(name).filter(|value| !value.is_empty());
+        let counter = given("update_count_callback").map(Value::to_php_string);
+        let counter = counter.map(|name| String::from_utf8_lossy(&name).into_owned());
+        Registered {
+            name: own.name.clone(),
+            hierarchical: given("hierarchical").is_some(),
+            object_types: own.object_types.clone(),
+            default_term: given("default_term").is_some(),
+            counter: counter.filter(|name| name != "_update_post_term_count"),
+        }
+    }
+
+    /// The taxonomies the request's extensions registered for `post_type`,
+    /// one of core's.
+    pub(crate) fn linked(post_type: &str) -> Vec<Registered> {
+        let own = hyscribe_model::hooks::taxonomies();
+        let linked = own
+            .iter()
+            .filter(|own| own.object_types.iter().any(|name| name == post_type));
+        linked.map(Registered::of).collect()
+    }
 }
 
 /// The taxonomy a term write is of: a core one, or one an extension

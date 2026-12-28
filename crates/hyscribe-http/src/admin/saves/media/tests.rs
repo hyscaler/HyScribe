@@ -825,25 +825,26 @@ async fn bulk_actions_die_as_php_dies() {
     );
 }
 
-/// The editor's save of its meta boxes is refused whole with a field of the
-/// classic form that is not ported.
+/// The editor's save of its meta boxes leaves an attachment's fields sent for
+/// another post, and is refused whole with an array for a text.
 #[tokio::test]
-async fn a_meta_box_save_refuses_what_is_not_ported() {
+async fn a_meta_box_save_leaves_an_attachment_s_fields() {
     let _turn = turn().await;
     let save = async |field: &str| {
         let body = format!("post_ID=804&action=editpost{field}");
         let asked = ("post", &b"editpost"[..], "meta-box-loader=1", body.as_str());
         tried(1, &[], asked, None).await
     };
+    let plain = save("").await;
+    assert!(!unported(&plain), "{plain:?}");
     for field in [
         "_format_link=x",
         "id3_artist=x",
         "attachments[1]=x",
-        "meta[1][key]=x",
+        "file=x",
     ] {
-        let answer = save(&format!("&{field}")).await;
-        assert!(unported(&answer), "{field}: {answer:?}");
+        assert_eq!(save(&format!("&{field}")).await, plain, "{field}");
     }
-    let answer = save("").await;
-    assert!(!unported(&answer), "{answer:?}");
+    let answer = save("&content[]=x").await;
+    assert!(unported(&answer), "{answer:?}");
 }

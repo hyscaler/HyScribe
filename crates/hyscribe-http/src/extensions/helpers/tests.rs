@@ -112,3 +112,36 @@ async fn text_helpers_answer_to_context() {
     ));
     assert_eq!(said("wpautop", &[Value::Int(1)]), Err(UNSERVED));
 }
+
+/// Puts its arguments beside the value of `wp_privacy_anonymize_data`.
+struct Beside;
+
+impl hyscribe_model::hooks::Dispatch for Beside {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_privacy_anonymize_data"
+    }
+
+    fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+        let parts = std::iter::once(&value).chain(args);
+        let parts: Vec<Vec<u8>> = parts.map(Value::to_php_string).collect();
+        Value::String(parts.join(&b'|'))
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The `wp_privacy_anonymize_data` filter is given the anonymous data, the
+/// type and the data; a type core does not know is made empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn anonymized_data_is_filtered() {
+    let site = crate::tests::oracle_site().await;
+    let of = |kind: &str| {
+        let args = [text(kind), text("a@b.test")];
+        answer(&site, "wp_privacy_anonymize_data", &args)
+    };
+    assert_eq!(of("text"), Ok(text("[deleted]")));
+    assert_eq!(of("other"), Ok(text("")));
+    let beside: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Beside);
+    let filtered = hyscribe_model::hooks::scoped(&beside, || of("text"));
+    assert_eq!(filtered, Ok(text("[deleted]|text|a@b.test")));
+}

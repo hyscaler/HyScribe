@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Fewer database calls for extensions, and styles in WordPress's order
+
+- A statement of an extension takes one round trip on MariaDB, where it took four and two pings on a page view: its time limit goes with it, and a request holds its read connection between statements ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), proposed amendment). The limit, the read only session, the bounds on an answer and the separate accounts are as before
+- What the host reads for an extension or its page (options, posts, terms, metadata, lists and counts) is read once a request and again once a write changes it, whoever writes it ([ADR 0026](docs/adr/0026-object-cache.md), proposed amendment)
+- A category's or a page's link reads each parent once in a request. Links under a chain of 1,000 categories took a statement for each parent of each link
+- A stylesheet an extension enqueues while a block theme's template renders prints among the blocks' styles, before core's, as WordPress prints it (`render-styles` rows of `reference/plugins/content-golden.sh`)
+- Measured in a release build with 200 statements each, before and after. A statement on a page view: 140 µs and 40 µs on MariaDB 11.8, 147 µs and 34 µs on MySQL 8.4, with 4 questions and 2 pings (2 questions, 2 failed prepares and 2 pings on MySQL) before and 1 question after. The host's reads for a product list of 60: 720 statements before and 121 after, 115 ms and 18 ms on MariaDB, 97 ms and 11 ms on MySQL. The links of 1,000 categories in one chain: 500,500 statements in 46 s before, 1,000 in 0.16 s after on MariaDB (37 s and 0.19 s on MySQL)
 ## 2026-12-28: Gaps in the host for extensions and installed themes
 
 - The block widgets editor shows the preview of a legacy widget, core's or an extension's (`POST wp/v2/widget-types/<id>/render`), to a user who may edit the theme's options, as WordPress 7.2 draws it: a page of its own with the theme's head and footer. It answered 501. A preview past 8 MiB answers an error instead of the page

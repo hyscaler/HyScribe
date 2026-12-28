@@ -929,8 +929,7 @@ impl Db {
 
     /// `get_post_meta( $post_id, $key, true )`: the first value stored.
     pub async fn post_meta(&self, post_id: u64, key: &str) -> Result<Option<Vec<u8>>, DbError> {
-        // A secret is read by its key alone, never kept.
-        if self.kept.is_some() && !cache::named(key.as_bytes()) {
+        if self.kept.is_some() {
             let values = self.meta_values(Meta::Post, post_id, key).await?;
             return Ok(values.into_iter().next().flatten());
         }

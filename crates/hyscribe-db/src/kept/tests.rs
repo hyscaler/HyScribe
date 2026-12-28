@@ -79,6 +79,11 @@ async fn a_request_reads_its_options_once() {
     assert_eq!(counted(&db, shared.option("ext_none")).await.1, 0);
     let other = db.for_request();
     assert_eq!(counted(&db, other.option("blogname")).await.1, 1);
+    // Nor does it read what the pages of other requests share.
+    let page = db.of_page();
+    page.option("blogname").await.unwrap();
+    let other = page.for_request();
+    assert_eq!(counted(&db, other.option("blogname")).await.1, 1);
     assert_eq!(format!("{:?}", Kept::default()), "Kept");
 }
 
@@ -152,10 +157,12 @@ async fn secrets_are_never_kept() {
     let (db, writer) = request().await;
     let mut write = writer.begin().await.unwrap();
     let token = Some(&b"token"[..]);
-    write
-        .add_meta(Meta::User, 1, "session_tokens", token)
-        .await
-        .unwrap();
+    for meta in [Meta::User, Meta::Post] {
+        write
+            .add_meta(meta, 1, "session_tokens", token)
+            .await
+            .unwrap();
+    }
     write.commit().await.unwrap();
     for _ in 0..2 {
         let roles = counted(&db, db.option("wp_user_roles")).await;
@@ -166,6 +173,12 @@ async fn secrets_are_never_kept() {
         assert_eq!(counted(&db, pair).await.1, 1);
         let tokens = db.meta_values(Meta::User, 1, "session_tokens");
         assert_eq!(counted(&db, tokens).await, (vec![text("token")], 1));
+        // Its statement names no secret; its answer holds one.
+        let (rows, ran) = counted(&db, db.posts_meta(&[1])).await;
+        assert!(rows.iter().any(|row| row.1 == b"session_tokens"));
+        assert_eq!(ran, 1);
+        let one = counted(&db, db.post_meta(1, "session_tokens")).await;
+        assert_eq!(one, (text("token"), 1));
     }
     db.meta_values(Meta::User, 1, "nickname").await.unwrap();
     db.option("blogname").await.unwrap();
@@ -711,6 +724,16 @@ async fn what_is_above_is_read_once() {
         read,
         (vec![(902, named("b", 901)), (901, named("top", 0))], 2)
     );
+    // Each takes its name and two entries, its row being kept already.
+    let other = db.for_request();
+    for id in [901, 902] {
+        other.term(id, "category").await.unwrap();
+    }
+    let kept = other.kept.clone().unwrap();
+    let before = lock(&kept.held).bytes;
+    other.above(902, category, any).await.unwrap();
+    let taken = lock(&kept.held).bytes - before;
+    assert_eq!(taken, 4 * ENTRY + "b".len() + "top".len());
     // Without a request the object cache alone answers.
     let plain = Db { kept: None, ..db };
     let read = counted(&plain, plain.above(902, category, any)).await;

@@ -136,6 +136,13 @@ async fn a_user_s_screens_fire_their_hooks_as_in_php() {
     }
     assert!(differ.is_empty(), "{}", differ.join("\n"));
     assert_eq!(seen, 23);
+    // An argument no callback names is none the list knows, one or two.
+    state(&config, "off").await;
+    for query in ["ext_note=2", "ext_note=2&ext_more=3"] {
+        let uri = format!("/hs-admin/edit?{query}");
+        let answer = live(&site, &uri, &jars["administrator"]).await;
+        assert_eq!(answer.status(), 501, "{query}");
+    }
 }
 
 /// What each user may, as the extension asks while it is running: its answer

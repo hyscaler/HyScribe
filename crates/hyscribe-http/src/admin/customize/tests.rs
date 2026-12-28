@@ -77,6 +77,8 @@ struct Fake {
     css: Option<&'static str>,
     /// Whether the extension owns no option.
     no_options: bool,
+    /// The sidebars of the Widgets panel, none without one.
+    shelves: Vec<&'static str>,
 }
 
 impl Fake {
@@ -102,6 +104,7 @@ impl Fake {
             unported_for: Vec::new(),
             css: Some(""),
             no_options: false,
+            shelves: Vec::new(),
         }
     }
 
@@ -199,6 +202,29 @@ fn library() -> Vec<(String, Value)> {
 }
 
 impl Env for Fake {
+    fn widgets(
+        &self,
+        _: &[(String, Option<Value>)],
+        _: (&str, bool),
+    ) -> Option<hyscribe_admin::widgets::Customized> {
+        use hyscribe_admin::widgets;
+        let shelf = |id: &&str| widgets::Shelf {
+            id: (*id).into(),
+            name: (*id).into(),
+            description: String::new(),
+            count: 0,
+            forms: Vec::new(),
+        };
+        (!self.shelves.is_empty()).then(|| widgets::Customized {
+            settings: "{}".into(),
+            templates: String::new(),
+            instances: Vec::new(),
+            registered: Vec::new(),
+            lists: Vec::new(),
+            sidebars: self.shelves.iter().map(shelf).collect(),
+        })
+    }
+
     fn attachment_js(&self, value: &Value) -> Fetched {
         let wanted = text_of(value);
         if self.unported || self.unported_for.contains(&wanted.as_str()) {
@@ -2065,6 +2091,90 @@ fn a_location_without_a_name_has_no_title() {
             titled,
             "{markup}"
         );
+    }
+}
+
+/// Core's sections and controls are presented as a theme changes them: one
+/// whose section is not there is not shown, and what a control of the theme's
+/// adds to the page is added once.
+#[test]
+fn core_s_entries_follow_a_theme_s_changes() {
+    let sections = |site: &Fake| {
+        let script = script(site).unwrap();
+        let main = script.split("var _wpCustomizeSettings = ").nth(1).unwrap();
+        let main = main.split(";\n").next().unwrap();
+        let main = hyscribe_phpser::json_decode(main.as_bytes()).unwrap();
+        main.get_str("sections").unwrap().clone()
+    };
+    let of = |sections: &Value, id: &str, key: &str| {
+        let section = sections.get_str(id).unwrap();
+        section.get_str(key).unwrap().clone()
+    };
+    let core = with(Registry::default());
+    let plain = sections(&core);
+    let hidden = "description_hidden";
+    assert_eq!(of(&plain, "title_tagline", hidden), Value::Bool(false));
+    assert_eq!(
+        of(&plain, "installed_themes", "instanceNumber"),
+        Value::Int(1)
+    );
+    let mut own = registry(&[SECTION, SETTING]);
+    let class = r#"{"section":"s1","class":"WP_Customize_Media_Control"}"#;
+    let control = hyscribe_phpser::json_decode(class.as_bytes()).unwrap();
+    own.add("theme", (Control, "c1", &control, &[])).unwrap();
+    for (kind, id, json) in [
+        (Section, "title_tagline", r#"{"description_hidden":true}"#),
+        (Control, "blogdescription", r#"{"section":"nowhere"}"#),
+        (Control, "blogname", r#"{"section":"s1"}"#),
+    ] {
+        let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        own.change("theme", (kind, id, &args)).unwrap();
+    }
+    let mut site = with(own);
+    site.shelves = vec!["one", "two"];
+    let changed = sections(&site);
+    assert_eq!(of(&changed, "title_tagline", hidden), Value::Bool(true));
+    // The sidebars' sections are made before the themes' one.
+    assert_eq!(
+        of(&changed, "installed_themes", "instanceNumber"),
+        Value::Int(3)
+    );
+    let shown = pane(&site, &inputs()).unwrap();
+    assert!(shown.script.contains("c[\"blogname\"] = "));
+    assert!(shown.script.contains("c[\"c1\"] = "));
+    assert!(!shown.script.contains("c[\"blogdescription\"] = "));
+    let enqueues = pane(&core, &inputs()).unwrap().enqueues;
+    assert!(enqueues.contains(&Enqueue::Media));
+    assert_eq!(shown.enqueues, enqueues);
+}
+
+/// A theme's control of a class of core's adds to the page what the class
+/// does, where no control of core's has.
+#[test]
+fn a_control_s_class_enqueues_its_scripts() {
+    let enqueues = |class: &str| {
+        let mut own = registry(&[SECTION, SETTING]);
+        let json = format!(r#"{{"section":"s1","class":"{class}"}}"#);
+        let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        own.add("theme", (Control, "c1", &args, &[])).unwrap();
+        let mut site = with(own);
+        site.denied.push("manage_options");
+        pane(&site, &inputs()).unwrap().enqueues
+    };
+    let plain = enqueues("WP_Customize_Control");
+    assert!(!plain.contains(&Enqueue::Media));
+    let views = Enqueue::Script("customize-views");
+    for (class, added) in [
+        ("WP_Customize_Media_Control", vec![Enqueue::Media]),
+        ("WP_Customize_Upload_Control", vec![Enqueue::Media]),
+        ("WP_Customize_Image_Control", vec![Enqueue::Media]),
+        (
+            "WP_Customize_Cropped_Image_Control",
+            vec![views, Enqueue::Media],
+        ),
+    ] {
+        let expected = [plain.clone(), added].concat();
+        assert_eq!(enqueues(class), expected, "{class}");
     }
 }
 

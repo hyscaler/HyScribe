@@ -1,0 +1,8 @@
+# The rows PHP WordPress writes for the action cron-extension-reads (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-28 03:07:20 to 2026-12-28 03:07:20 UTC.
+# %wp_options:1% is 131.
+# %wp_options:2% is 132.
+wp_options	ext_ran	+	autoload	auto
+wp_options	ext_ran	+	option_id	%wp_options:2%
+wp_options	ext_ran	+	option_name	ext_ran
+wp_options	ext_ran	+	option_value	cron true\nadmin false\nrtl false\nuser false\ntemplates true\nname HyScribe Default Install\nlanguage en-US\ntext a x\nlink http://127.0.0.1:8081/?p=1\nhash 32\navatar https://secure.gravatar.com/avatar/72497f475e4f76d0b28f57c73a084ece576d170874eba3ee2609d9afe4b71aab?s=96&d=mm&r=g

@@ -3064,3 +3064,18 @@ pub mod core_indexes {
         live("core-indexes.drop", |state| state.indexes.remove(index))
     }
 }
+
+pub mod privacy {
+    //! `privacy`, kept in `policies`.
+
+    use super::live;
+    use super::types::SdkError;
+
+    pub fn add_policy_content(plugin_name: &str, policy_text: &str) -> Result<(), SdkError> {
+        live("privacy.add-policy-content", |state| {
+            state
+                .policies
+                .push((plugin_name.into(), policy_text.into()))
+        })
+    }
+}

@@ -24,7 +24,7 @@ use libfuzzer_sys::fuzz_target;
 struct Empty;
 
 impl Site for Empty {
-    fn checked(&self) {}
+    fn hold_writes(&self, _: bool) {}
     fn user_holds(&self, _: u64, _: &str) -> bool {
         false
     }

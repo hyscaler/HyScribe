@@ -351,3 +351,9 @@ Proposed 2026-12-25: a theme's permissions are decided as a plugin's, in `themes
 - The entries of the Plugins menu are refused in the manifest, so an extension cannot hide where it is turned off
 - An extension's own menus need no permission, and another extension's entries stay
 - An entry the administrator refuses stays in the menu and the extension runs on, as with every registration withheld
+
+## Amendment (2026-12-28, Proposed): exporters and erasers of personal data
+
+`wp_privacy_personal_data_exporters` and `wp_privacy_personal_data_erasers` are sensitive hooks: a permission of their own each, asked for again where an earlier manifest names one as plain. What they add is called with the address of whoever asked for their data to be exported or erased, which no other permission of the extension need show it. There is no new manifest key.
+
+The callback of an entry is a filter of the extension's own, called only while that extension has a callback on the list's filter, so the approval of the list decides.

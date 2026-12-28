@@ -370,6 +370,8 @@ pub struct State {
     pub meta_boxes: Vec<MetaBox>,
     /// `remove_meta_box()`s: the ID, the post types and the context.
     pub removed_meta_boxes: Vec<(String, Vec<String>, String)>,
+    /// `wp_add_privacy_policy_content()`s: the name and the text (SDK 0.10).
+    pub policies: Vec<(String, String)>,
     /// `add_help_tab()`s of the page being loaded (SDK 0.10).
     pub help_tabs: Vec<HelpTab>,
     /// `set_help_sidebar()`'s markup, if called.

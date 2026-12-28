@@ -4,10 +4,12 @@
 //! `options-discussion.php` to `options-privacy.php`.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_textarea};
+use hyscribe_model::hooks::policy_content;
 use hyscribe_model::{OrderBy, PostQuery, StatusFilter};
 use hyscribe_phpser::Value;
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_render::default_avatar;
+use hyscribe_render::kses::wp_kses_post;
 
 use crate::admin_bar::BarSite;
 use crate::list_table::{checked, fill, selected, wp_nonce_field};
@@ -400,8 +402,18 @@ const GUIDE: &str = include_str!("settings_more/privacy-guide.html");
 /// `WP_Privacy_Policy_Content::get_default_content()` builds.
 const POLICY: &str = include_str!("../../hyscribe-http/src/admin/saves/privacy-policy.html");
 
-/// `privacy-policy-guide.php`, the Privacy screen's Policy Guide tab, as PHP
-/// prints it with no plugin active: core's suggestions in the only section.
+/// `WP_Privacy_Policy_Content::privacy_policy_guide()`'s section `n` of the
+/// text `policy` of `name`. WordPress also keeps the texts in the policy
+/// page's meta on this view, to say what changed since: neither is done.
+fn policy_section(n: usize, name: &str, policy: &str) -> String {
+    let name = esc_html(name.as_bytes());
+    format!(
+        "\t\t\t<h4 class=\"privacy-settings-accordion-heading\">\n\t\t\t\t<button aria-expanded=\"false\" class=\"privacy-settings-accordion-trigger\" aria-controls=\"privacy-settings-accordion-block-{n}\" type=\"button\">\n\t\t\t\t<span class=\"title\">{name}</span>\n\t\t\t\t\t\t\t\t<span class=\"icon\"></span>\n\t\t\t</button>\n\t\t\t</h4>\n\t\t\t<div id=\"privacy-settings-accordion-block-{n}\" class=\"privacy-settings-accordion-panel privacy-text-box-body\" hidden=\"hidden\">\n\t\t\t\t<div class=\"privacy-text-copy-content\">\n\t\t\t\t\t{policy}\t\t\t\t</div>\n\t\t\t\t\t\t\t\t<div class=\"privacy-settings-accordion-actions\">\n\t\t\t\t\t<span class=\"success\" aria-hidden=\"true\">Copied!</span>\n\t\t\t\t\t<button type=\"button\" class=\"privacy-text-copy button\">\n\t\t\t\t\t\t<span aria-hidden=\"true\">Copy suggested policy text to clipboard</span>\n\t\t\t\t\t\t<span class=\"screen-reader-text\">\n\t\t\t\t\t\t\tCopy suggested policy text from {name}.\t\t\t\t\t\t</span>\n\t\t\t\t\t</button>\n\t\t\t\t</div>\n\t\t\t\t\t\t\t</div>\n\t\t\t"
+    )
+}
+
+/// `privacy-policy-guide.php`, the Privacy screen's Policy Guide tab: core's
+/// suggestions, then those of the active extensions.
 pub fn privacy_policy_guide(site: &dyn SettingsSite, request: &Request) -> Answer {
     // `get_default_content( false, false )`: the draft's strings without the
     // block markup, the site address filled in, concatenated as PHP does.
@@ -412,6 +424,12 @@ pub fn privacy_policy_guide(site: &dyn SettingsSite, request: &Request) -> Answe
         .collect::<Vec<&str>>()
         .join("")
         .replace("%s", &home);
+    let mut policies = policy_section(1, "WordPress", &policy);
+    let upload_host = hyscribe_render::link::host(option(site, "siteurl").as_bytes());
+    for ((name, policy), n) in policy_content().iter().zip(2..) {
+        let policy = wp_kses_post(policy.as_bytes(), &upload_host);
+        policies += &policy_section(n, name, &String::from_utf8_lossy(&policy));
+    }
     let admin_url = |path: &str| url(&BarSite::admin_url(site, path));
     let content = fill(
         GUIDE,
@@ -421,7 +439,7 @@ pub fn privacy_policy_guide(site: &dyn SettingsSite, request: &Request) -> Answe
                 "guide_url",
                 admin_url("options-privacy.php?tab=policyguide"),
             ),
-            ("policy_text", policy),
+            ("policies", policies),
         ],
     );
     let form = Form {

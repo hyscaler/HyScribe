@@ -882,8 +882,8 @@ impl crate::site::Site for Deriving {
             crate::interactivity::closure(),
         );
         crate::site::Interactivity {
-            state: vec![(Key::String(b"x/store".to_vec()), Value::Array(vec![own]))],
-            config: Vec::new(),
+            state: vec![(Key::String(b"x/store".to_vec()), Value::Array(vec![own]))].into(),
+            config: Arc::default(),
         }
     }
 

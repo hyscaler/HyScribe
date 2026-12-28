@@ -2728,10 +2728,12 @@ fn meta_test(sql: &mut Sql, from: &'static str, clause: &MetaClause) {
     sql.push(")");
 }
 
-/// `from`, of the meta rows `mq` that `clause` takes.
+/// `from`, of the meta rows `mq` that `clause` takes: those of its key byte
+/// for byte, where the collation `from` finds them by takes more.
 fn meta_rows(sql: &mut Sql, from: &'static str, clause: &MetaClause) {
-    sql.push(from);
-    sql.bind(Bind::Text(clause.key.clone()));
+    bound(sql, from, clause.key.clone());
+    let exact = " AND CAST(CONVERT(mq.meta_key USING utf8mb4) AS BINARY) = CAST(? AS BINARY)";
+    bound(sql, exact, clause.key.clone());
     match &clause.test {
         MetaTest::Exists | MetaTest::Missing => {}
         MetaTest::Is(MetaCompare::Regexp, value) => {

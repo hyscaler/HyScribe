@@ -9011,8 +9011,10 @@ async fn derived_states_are_bounded() {
         assert_eq!(run("a", "x.y"), Some(("a".into(), 2)));
         assert_eq!(run("a", "x"), None);
         assert_eq!(run("b", "x.y"), None);
+        // Read after each closure of a page: the same state, not a copy.
         let state = theme.seeded().state;
-        let json = hyscribe_phpser::json_encode(&Value::Array(state)).unwrap();
+        assert!(Arc::ptr_eq(&state, &theme.seeded().state));
+        let json = hyscribe_phpser::json_encode(&Value::Array(state.to_vec())).unwrap();
         assert_eq!(json, br#"{"a":{"x":{"y":{}}}}"#);
         for n in 1..256 {
             assert_eq!(derive(&format!("n{n}"), 0), Ok(()));

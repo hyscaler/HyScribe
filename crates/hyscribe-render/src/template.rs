@@ -6,6 +6,7 @@
 //! markup with their inner blocks put back in place.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use hyscribe_html::{Attribute, TagProcessor};
 use hyscribe_kses::{esc_html, esc_url};
@@ -462,7 +463,7 @@ fn reads_query(name: &str) -> bool {
 struct Seeded<'a>(&'a dyn Site);
 
 impl Stores for Seeded<'_> {
-    fn state(&self) -> Vec<(Key, Value)> {
+    fn state(&self) -> Arc<Vec<(Key, Value)>> {
         self.0.extension_interactivity().state
     }
 

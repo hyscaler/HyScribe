@@ -2572,7 +2572,7 @@ impl Theme {
         let Some(Value::Array(data)) = data else {
             return Ok(held(mine));
         };
-        let merged = merge_store(mine.clone(), namespace, data);
+        let merged = merge_store(mine.to_vec(), namespace, data);
         let size = |entries: &[(Key, Value)]| {
             let json = hyscribe_phpser::json_encode(&Value::Array(entries.to_vec()));
             json.map_or(usize::MAX, |json| json.len())
@@ -2584,8 +2584,8 @@ impl Theme {
         }
         let answer = held(&merged);
         match store {
-            Store::State => state.stores.state = merged,
-            Store::Config => state.stores.config = merged,
+            Store::State => state.stores.state = Arc::new(merged),
+            Store::Config => state.stores.config = Arc::new(merged),
         }
         Ok(answer)
     }

@@ -11,6 +11,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A list widget (archives, categories, pages, meta, recent posts, recent comments, tag cloud) is wrapped in a named `nav` where the theme supports `navigation-widgets`, as Ipsum does, and the meta widget offers a logged in user the admin and logging out
 - A page of a classic theme with a `theme.json` no longer prints that file's `styles.css`, which WordPress 7.2 prints for a block theme only
 - Recorded from PHP: the Customizer's page over three states of the widgets (`reference/package-themes/customize-widgets.sh`), 27 requests of `reference/rest/widget-render.list` under six themes, 40 answers of `reference/global-styles/golden.sh` and 15 requests of `reference/rest/part-areas.list` and `part-areas-unsaved.list`
+## 2026-12-28: Bounds and grants of a query loop's filter
+
+- An answer to `query_loop_block_query_vars` leaves the conditions on meta and terms as it was handed them, or names only meta keys and taxonomies the plugin may read, as in the main query's hooks. A taxonomy the block or another plugin had named could be asked about with other terms, and a plugin that left another's meta condition alone had its whole answer dropped. A plugin that adds a clause beside the block's categories now needs `category` under `[taxonomies] read`
+- A meta query of a plugin, and of core's custom header, matches its key exactly where the database's collation takes another key for it (docs/COMPATIBILITY.md)
+- The Interactivity API's state is shared with the directives of a page instead of copied for each derived state and block, and the element handed to a derived state counts against the bytes a block may copy
+- The extension docs say which capability a new term needs: `edit_terms` for a hierarchical taxonomy, `assign_terms` for a flat one's in `tax_input` and the REST API
+
 ## 2026-12-28: Plugins on a user's capabilities and screens
 
 - `user_has_cap` fires where WordPress checks a user's capabilities, for the plugin's own capabilities: it gives and takes those and no other, runs only where one is asked for, never for a visitor, and refuses the check when it does not run to its end ([ADR 0022](docs/adr/0022-extension-host.md), proposed amendment). WordPress takes its answer for every capability

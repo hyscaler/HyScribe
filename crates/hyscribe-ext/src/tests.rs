@@ -7175,6 +7175,17 @@ fn a_query_loop_s_filter_reads_what_is_granted() -> Result<(), Fault> {
     assert_eq!(request.reports(), []);
     assert_eq!(filtered("secret"), vars);
     assert_eq!(request.reports().len(), 1);
+    // What another put there is left alone, whatever else is changed.
+    let others = r#""meta_key":"_secret","tax_query":[{"taxonomy":"secret","terms":[1]}]"#;
+    let left = request.filter(
+        "query_loop_block_query_vars",
+        json(&format!("{{{others}}}")),
+        &[
+            json(r#"{"name":"a/b","context":{"query":{"ext":"any"}}}"#),
+            Value::Int(1),
+        ],
+    );
+    assert_eq!(left, json(&format!(r#"{{{others},"post_status":"any"}}"#)));
     let secret = json(r#"{"meta_key":"_secret"}"#);
     assert_eq!(
         request.filter("render_block_data", secret.clone(), &[]),

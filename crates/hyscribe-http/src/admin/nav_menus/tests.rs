@@ -49,7 +49,7 @@ fn registering(site: Arc<Site>, dir: &std::path::Path, variant: &str) -> Arc<Sit
     crate::extensions::tests::install(&plugins);
     let site = Arc::into_inner(site).unwrap();
     let site = site.with_extensions(&plugins, &plugins);
-    let running = crate::extensions::request(&site, true).unwrap();
+    let running = crate::extensions::request(&site, "/hs-admin/").unwrap();
     let primary = ("primary".into(), "Primary <b>main</b> \"menu\"".into());
     let call = match variant {
         "m48one" => Some(ThemeCall::NavMenus(vec![primary])),

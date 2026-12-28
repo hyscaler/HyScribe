@@ -359,6 +359,31 @@ return array(
 		'setup'  => fn() => wp_insert_term( 'Alpha', 'post_tag' )['term_id'],
 		'action' => fn( $id ) => wp_delete_term( $id, 'post_tag' ),
 	),
+	// Its slug is empty, so the term is saved again with its ID as the slug.
+	'term-insert-punctuation' => array(
+		'action' => fn() => wp_insert_term( '!!!', 'post_tag' ),
+	),
+	'term-insert-zero'      => array(
+		'action' => fn() => wp_insert_term( '0', 'post_tag' ),
+	),
+	'term-delete-parent'    => array(
+		'setup'  => function () {
+			$parent = wp_insert_term( 'Parent', 'category' )['term_id'];
+			wp_insert_term( 'Child', 'category', array( 'parent' => $parent ) );
+			wp_insert_term( 'Other', 'category', array( 'parent' => $parent ) );
+			wp_set_object_terms( 1, array( $parent ), 'category' );
+			return $parent;
+		},
+		'action' => fn( $id ) => wp_delete_term( $id, 'category' ),
+	),
+	'term-relate'           => array(
+		'setup'  => fn() => wp_set_object_terms( 1, array( 'Alpha' ), 'post_tag' ),
+		'action' => function () {
+			wp_set_object_terms( 1, array( 'Alpha', 'Beta' ), 'post_tag', true );
+			wp_insert_term( 'Gamma', 'post_tag' );
+			wp_set_object_terms( 1, array( 'Beta', 'Gamma' ), 'post_tag' );
+		},
+	),
 	'user-insert'           => array(
 		'action' => fn() => wp_insert_user( $user() ),
 	),

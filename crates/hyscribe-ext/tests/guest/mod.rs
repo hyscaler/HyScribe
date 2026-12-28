@@ -103,6 +103,7 @@ pub fn callback(name: &str) -> u32 {
 pub struct Quiet;
 
 impl Site for Quiet {
+    fn checked(&self) {}
     fn now(&self) -> u64 {
         0
     }
@@ -604,7 +605,7 @@ pub fn grants() -> Grants {
              default_page_template_title wp_link_query term_search_min_chars ajax_term_search_results pre_get_shortlink get_shortlink mce_buttons mce_buttons_2 mce_buttons_3 mce_buttons_4 mce_external_plugins mce_css tiny_mce_before_init teeny_mce_before_init tiny_mce_plugins teeny_mce_buttons teeny_mce_plugins quicktags_settings wp_editor_settings the_editor the_editor_content wp_default_editor user_can_richedit",
         ),
         actions: names(
-            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head rest_api_init save_post_ext_item save_post admin_init add_meta_boxes add_meta_boxes_page wp_enqueue_scripts enqueue_block_assets ext_tally_count ext_tally_set publish_post publish_page \
+            "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head rest_api_init save_post_ext_item save_post edited_term admin_init add_meta_boxes add_meta_boxes_page wp_enqueue_scripts enqueue_block_assets ext_tally_count ext_tally_set publish_post publish_page \
              admin_enqueue_scripts enqueue_block_editor_assets admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php load-toplevel_page_hyscribe-test-file \
@@ -623,11 +624,11 @@ pub fn grants() -> Grants {
              wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed script_loader_tag login_enqueue_scripts register_form login_form login_form_top login_form_middle \
              login_form_bottom lostpassword_form lostpassword_errors authenticate pre_comment_on_post \
              wp_authenticate_user wp_login_failed login_errors resetpass_form wp_handle_upload \
-             page_attributes_dropdown_pages_args redirect_post_location preview_post_link wp_link_query_args wp_revisions_to_keep wp_ext_record_revisions_to_keep",
+             page_attributes_dropdown_pages_args redirect_post_location preview_post_link wp_link_query_args wp_revisions_to_keep wp_ext_record_revisions_to_keep admin_action_ext_copy admin_action_ext_quiet admin_action_ext_unchecked admin_action_trash",
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log ext_boxes ext_classic ext_loop ext_media",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types ext_catalog ext_life ext_template ext_probe ext_part ext_templates ext_form_note ext_inside ext_unchecked ext_parts ext_shop_page ext_init ext_vars ext_admin ext_permalinks ext_endpoints ext_clients ext_term_screens ext_screens ext_mail_log ext_boxes ext_classic ext_loop ext_media",
         ),
         meta: names("_ext _ext_* ext_priority ext_labels ext_count ext_unshown"),
         read_meta: names("_ext _thumbnail_id"),

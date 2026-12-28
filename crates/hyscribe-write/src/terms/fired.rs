@@ -128,30 +128,89 @@ fn given_slug(taxonomy: TaxonomyRef<'_>, slug: &[u8]) -> Value {
     }
 }
 
+/// The actions once a term is `created` or `edited`: that pair, then
+/// `saved_term` and `saved_{$taxonomy}`, told whether it is an update.
+pub(super) async fn saved<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    done: &str,
+    ids: (Value, Value),
+    taxonomy: TaxonomyRef<'_>,
+    args: &Value,
+) {
+    let any = format!("{done}_term");
+    let update = Value::Bool(done == "edited");
+    let given = [args.clone()];
+    pair(steps, (&any, done), ids.clone(), taxonomy, &given).await;
+    let given = [update, args.clone()];
+    pair(steps, ("saved_term", "saved"), ids, taxonomy, &given).await;
+}
+
+/// `pre_delete_term( $term, $taxonomy )`, before anything of it changes.
+pub(super) async fn before_deletion<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    term: u64,
+    taxonomy: TaxonomyRef<'_>,
+) {
+    let args = vec![int(term), text(taxonomy.name().as_bytes())];
+    fire(steps, "pre_delete_term", args).await;
+}
+
+/// The actions of a term taxonomy's row alone, or of the rows of a deleted
+/// term's children: `$hook( $tt_ids )`.
+pub(super) async fn tt_ids<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    hook: &str,
+    ids: &Value,
+) {
+    fire(steps, hook, vec![ids.clone()]).await;
+}
+
+/// The actions of an object's terms added or removed:
+/// `$hook( $object_id, $tt_ids, $taxonomy )`.
+pub(super) async fn related<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    hook: &str,
+    object: u64,
+    tt_ids: &Value,
+    taxonomy: TaxonomyRef<'_>,
+) {
+    let args = vec![
+        int(object),
+        tt_ids.clone(),
+        text(taxonomy.name().as_bytes()),
+    ];
+    fire(steps, hook, args).await;
+}
+
+/// IDs as the database gives them to PHP, a list of strings.
+pub(super) fn id_strings(ids: &[u64]) -> Value {
+    let ids = ids.iter().zip(0..);
+    Value::Array(ids.map(|(id, n)| (Key::Int(n), id_string(*id))).collect())
+}
+
+/// An ID as the database gives it to PHP.
+pub(super) fn id_string(id: u64) -> Value {
+    Value::String(id.to_string().into_bytes())
+}
+
 /// The pair of actions a term write fires, one of every taxonomy with the
 /// taxonomy among its arguments, then `{$done}_{$taxonomy}`:
 /// `( $term_id, $tt_id, [$taxonomy,] ...$more )`.
 pub(super) async fn pair<E: From<DbError>>(
     steps: &mut Steps<'_, '_, E>,
-    (any, own): (Option<&str>, &str),
+    (any, own): (&str, &str),
     (term_id, tt_id): (Value, Value),
     taxonomy: TaxonomyRef<'_>,
     more: &[Value],
 ) {
     let own = format!("{own}_{}", taxonomy.name());
-    let wanted = |hook: &str| fired(hook);
-    if !any.is_some_and(wanted) && !wanted(&own) {
-        return;
-    }
-    if let Some(any) = any {
-        let mut args = vec![
-            term_id.clone(),
-            tt_id.clone(),
-            text(taxonomy.name().as_bytes()),
-        ];
-        args.extend_from_slice(more);
-        fire(steps, any, args).await;
-    }
+    let mut args = vec![
+        term_id.clone(),
+        tt_id.clone(),
+        text(taxonomy.name().as_bytes()),
+    ];
+    args.extend_from_slice(more);
+    fire(steps, any, args).await;
     let mut args = vec![term_id, tt_id];
     args.extend_from_slice(more);
     fire(steps, &own, args).await;

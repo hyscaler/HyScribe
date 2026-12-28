@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hyscribe_config::Mode;
-use hyscribe_db::{Write, Writer};
+use hyscribe_db::{Write, Writer, Wrote};
 use hyscribe_model::hooks::{self, Dispatch};
 use hyscribe_phpser::{Key, Value, json_encode, lookup};
 use hyscribe_testkit::fixture_database;
@@ -38,7 +38,8 @@ use crate::posts::{
     wp_update_post_quietly,
 };
 use crate::terms::{
-    Taxonomy, TermArgs, TermList, wp_delete_term, wp_insert_term, wp_set_post_terms, wp_update_term,
+    Taxonomy, TermArgs, TermList, TermRef, wp_delete_term, wp_insert_term, wp_set_object_terms,
+    wp_set_post_terms, wp_update_term,
 };
 use crate::tests::{MISSING, ONE_AT_A_TIME, SAVES, admin, writer};
 use crate::users::{UserData, wp_delete_user, wp_insert_user};
@@ -63,8 +64,20 @@ fn save_action(hook: &str) -> bool {
         "wp_untrash_post_status",
         "wp_insert_attachment_data",
         "clean_post_cache",
+        "create_term",
         "created_term",
+        "edit_term",
         "edited_term",
+        "saved_term",
+        "pre_delete_term",
+        "edit_term_taxonomies",
+        "edited_term_taxonomies",
+        "delete_term_taxonomy",
+        "deleted_term_taxonomy",
+        "add_term_relationship",
+        "added_term_relationship",
+        "delete_term_relationships",
+        "deleted_term_relationships",
         "delete_term",
         "edit_terms",
         "edited_terms",
@@ -143,7 +156,7 @@ fn save_action(hook: &str) -> bool {
         .iter()
         .any(|old| STATUSES.iter().any(|new| hook == format!("{old}_to_{new}")));
     let termed = TAXONOMIES.iter().any(|x| {
-        ["create", "edit", "delete"]
+        ["create", "created", "edit", "edited", "saved", "delete"]
             .iter()
             .any(|done| hook == format!("{done}_{x}"))
     });
@@ -388,6 +401,30 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
             let none = TermArgs::default();
             let alpha = wp_insert_term(write, Taxonomy::PostTag, b"Alpha", &none);
             alpha.await.unwrap().term_id
+        }
+        "term-delete-parent" => {
+            let categories = Taxonomy::Category;
+            let none = TermArgs::default();
+            let parent = wp_insert_term(write, categories, b"Parent", &none).await;
+            let parent = parent.unwrap().term_id;
+            let under = TermArgs {
+                parent: Some(parent.cast_signed()),
+                ..TermArgs::default()
+            };
+            for name in [b"Child", b"Other"] {
+                let child = wp_insert_term(write, categories, name, &under);
+                child.await.unwrap();
+            }
+            let only = [TermRef::Id(parent)];
+            let set = wp_set_object_terms(write, 1, &only, categories, false);
+            set.await.unwrap();
+            parent
+        }
+        "term-relate" => {
+            let alpha = [TermRef::Text(b"Alpha")];
+            let set = wp_set_object_terms(write, 1, &alpha, Taxonomy::PostTag, false);
+            set.await.unwrap();
+            0
         }
         "menu-rename" | "menu-item-add" => menu(write).await,
         "menu-item-update" | "menu-delete" => {
@@ -724,6 +761,33 @@ async fn other_case(
         }
         "term-insert-tag" => {
             wp_insert_term(write, Taxonomy::PostTag, b"Alpha", &TermArgs::default())
+                .await
+                .map_err(boxed)?;
+        }
+        "term-insert-punctuation" | "term-insert-zero" => {
+            let term: &[u8] = match name {
+                "term-insert-zero" => b"0",
+                _ => b"!!!",
+            };
+            wp_insert_term(write, Taxonomy::PostTag, term, &TermArgs::default())
+                .await
+                .map_err(boxed)?;
+        }
+        "term-delete-parent" => {
+            wp_delete_term(write, Taxonomy::Category, state)
+                .await
+                .map_err(boxed)?;
+        }
+        "term-relate" => {
+            let [alpha, beta, gamma] = [b"Alpha", &b"Beta"[..], b"Gamma"].map(TermRef::Text);
+            let tags = Taxonomy::PostTag;
+            wp_set_object_terms(write, 1, &[alpha, beta], tags, true)
+                .await
+                .map_err(boxed)?;
+            wp_insert_term(write, tags, b"Gamma", &TermArgs::default())
+                .await
+                .map_err(boxed)?;
+            wp_set_object_terms(write, 1, &[beta, gamma], tags, false)
                 .await
                 .map_err(boxed)?;
         }
@@ -1073,7 +1137,7 @@ async fn callbacks_write_in_the_firing_write() {
 fn a_job_comes_back_when_the_firing_write_has_ended() {
     let (sender, receiver) = tokio::sync::mpsc::channel(1);
     drop(receiver);
-    let on = Firing::on(sender);
+    let on = Firing::on(sender, Wrote::default());
     let job: Job = Box::new(|_| Box::pin(async {}));
     assert!(run_in_firing_write(job).is_err());
     drop(on);

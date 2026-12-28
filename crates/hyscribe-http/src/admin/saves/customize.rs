@@ -621,7 +621,9 @@ pub(super) fn save<'a>(
             }
         };
         let stubs = saved.get_path(&[CREATED, "value"]);
-        let stubs = created(stubs);
+        // PHP takes any ID here: only the user's own to publish are.
+        let mut stubs = created(stubs);
+        read(|| stubs.retain(|&id| reading.created_post(id)));
         changeset::keep_created(write, &ctx, id, &stubs).await?;
         let mut published = None;
         if status == Some("publish") {

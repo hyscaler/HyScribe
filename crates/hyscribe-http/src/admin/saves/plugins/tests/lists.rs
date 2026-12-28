@@ -16,7 +16,7 @@ use crate::admin::tests::{SAVES, page_of, session_nonce};
 /// and the feeds fires none.
 async fn admin_init_fires_once(site: &Arc<crate::Site>) {
     let now = site.reloaded().await.unwrap();
-    let running = crate::extensions::request(&now, true).unwrap();
+    let running = crate::extensions::request(&now, "/hs-admin/").unwrap();
     let now = crate::Site {
         running: Some(running.clone()),
         ..now

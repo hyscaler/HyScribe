@@ -1329,21 +1329,14 @@ async fn current(
             };
             extensions::upgrade(&now);
             // The extensions answer the hooks of the request's work (ADR 0022).
-            let running = extensions::request(
-                &now,
-                extensions::admin_request(
-                    under_folder(home_path(&now.option("siteurl")), uri.path()).unwrap_or("/"),
-                ),
-            );
+            let siteurl = now.option("siteurl");
+            let path = under_folder(home_path(&siteurl), uri.path()).unwrap_or("/");
+            let running = extensions::request(&now, path);
             if let Some(running) = &running {
                 let peer = peer.as_ref().map(|axum::Extension(Peer(ip))| *ip);
                 running
                     .viewer
                     .visited(extensions::Visit::of(&now, &headers, peer));
-                // `DOING_AJAX`, which `admin-ajax.php` defines before the plugins load.
-                if path == "/hs-admin/admin-ajax" {
-                    running.theme.doing_ajax();
-                }
             }
             // `determine_locale()` reads the user's locale for such a query.
             let user_locale = query.get("_locale").is_some_and(|locale| locale == "user");

@@ -221,7 +221,7 @@ async fn installed(dir: &std::path::Path, theme: &str, state: &str) -> Site {
 /// The site of [`installed`] in a request, with the fixture's own setup run.
 async fn serving(dir: &std::path::Path, theme: &str, state: &str) -> Site {
     let site = installed(dir, theme, state).await;
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     // The fixture's own setup in place of the test theme's.
     let undone = ThemeCall::RemoveSupport("automatic-feed-links".into());
     for call in std::iter::once(undone).chain(setup(theme)) {

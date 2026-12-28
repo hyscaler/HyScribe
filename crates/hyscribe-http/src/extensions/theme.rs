@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
+use hyscribe_db::cache::Table;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, CustomizeKind, MAX_EXPANDED, Part,
     ScriptModule, Store, TemplateFile, ThemeCall, Unread, locate,
@@ -590,6 +591,8 @@ struct State {
     classic: bool,
     /// Whether the request asks for the user's locale, `_locale=user`.
     user_locale: bool,
+    /// Whether the request is for an hs-admin screen, not a form or Ajax.
+    screen: bool,
     /// Whether the request is `admin-ajax.php`'s, `wp_doing_ajax()`.
     ajax: bool,
     /// The extensions' asset calls on an hs-admin screen, in order.
@@ -719,6 +722,20 @@ impl Theme {
     pub(crate) fn new(admin: bool) -> Theme {
         Theme(Mutex::new(State {
             admin,
+            ..State::default()
+        }))
+    }
+
+    /// The state of a request for `path`.
+    pub(crate) fn at(path: &str) -> Theme {
+        let admin = super::admin_request(path);
+        let file = path.rsplit('/').next().unwrap_or_default();
+        let file = file.strip_suffix(".php").unwrap_or(file);
+        let ajax = admin && file == "admin-ajax";
+        Theme(Mutex::new(State {
+            admin,
+            ajax,
+            screen: admin && !ajax && file != "admin-post",
             ..State::default()
         }))
     }
@@ -1189,11 +1206,6 @@ impl Theme {
         })
     }
 
-    /// The request is `admin-ajax.php`'s: `wp_doing_ajax()` is true.
-    pub(crate) fn doing_ajax(&self) {
-        lock(&self.0).ajax = true;
-    }
-
     /// Whether the request is `admin-ajax.php`'s and past the hooks that
     /// fire before its user is known.
     pub(crate) fn in_ajax(&self) -> bool {
@@ -1204,6 +1216,12 @@ impl Theme {
     /// Whether the request is the admin's, where `is_admin()` is true.
     pub(crate) fn admin(&self) -> bool {
         lock(&self.0).admin
+    }
+
+    /// Whether the request is for an hs-admin screen: one of the admin's
+    /// that is neither `admin-ajax.php`'s nor `admin-post.php`'s.
+    pub(crate) fn screen(&self) -> bool {
+        lock(&self.0).screen
     }
 
     /// The page's tags check `viewer`'s capabilities.
@@ -1585,7 +1603,8 @@ impl Theme {
     /// The theme's mods over `site`, read once: what the request has
     /// written holds after. None for mods that cannot be read, as those kept
     /// under the theme's name. The mods as stored, over a site without the
-    /// preview, when `stored`.
+    /// preview, when `stored`. In a transaction that wrote the options they
+    /// are read again and not kept, as it may be undone.
     fn held(&self, site: &Site, reads: &Reads<'_>, stored: bool) -> Option<Mods> {
         let kept = |state: &mut State, read: Option<Mods>| {
             let slot = if stored {
@@ -1598,7 +1617,9 @@ impl Theme {
             }
             slot.clone()
         };
-        if let Some(mods) = kept(&mut lock(&self.0), None) {
+        let inside = hyscribe_db::reads_inside(Table::Options);
+        let mods = kept(&mut lock(&self.0), None);
+        if let Some(mods) = mods.filter(|_| !inside) {
             return Some(mods);
         }
         let theme = (site.option("template"), site.option("stylesheet"));
@@ -1606,6 +1627,9 @@ impl Theme {
         // A failed read looks like a theme with no mods.
         if reads.met_error() {
             return None;
+        }
+        if inside {
+            return Some(read);
         }
         kept(&mut lock(&self.0), Some(read))
     }

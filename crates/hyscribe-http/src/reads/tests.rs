@@ -238,7 +238,7 @@ async fn the_active_theme_s_html5_kinds_are_supported() {
     crate::extensions::tests::install(dir.path());
     let site = Arc::into_inner(site).unwrap();
     let mut site = site.with_extensions(dir.path(), dir.path());
-    site.running = crate::extensions::request(&site, false);
+    site.running = crate::extensions::request(&site, "/");
     assert!(site.running.is_some());
     let handle = Handle::current();
     let shown = tokio::task::spawn_blocking(move || {

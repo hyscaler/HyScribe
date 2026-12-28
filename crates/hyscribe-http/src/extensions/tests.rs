@@ -522,10 +522,10 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         };
         lang("de_DE");
         dates.extend([
-            date(DateCall::WpDate("H".into(), Some(0))),
-            date(DateCall::DateI18n("H".into(), Some(0), false)),
+            date(DateCall::WpDate("D H".into(), Some(0))),
+            date(DateCall::DateI18n("F H".into(), Some(0), false)),
             date(DateCall::Mysql2Date(
-                "H".into(),
+                "l H".into(),
                 "1970-01-01 02:00:00".into(),
                 true,
             )),
@@ -584,15 +584,17 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         options,
         [Ok(Value::Bool(true)), Ok(text("a")), Ok(Value::Bool(true))]
     );
-    let unserved = Err(UNSERVED.to_string());
+    // English names in another locale too, as PHP without its language files.
     let expected = [
-        Ok(text("02")),
-        Ok(text("00")),
-        unserved.clone(),
-        unserved.clone(),
+        "02",
+        "00",
+        "Thu 02",
+        "January 00",
+        "Thursday 02",
+        "02",
+        "02",
     ];
-    assert_eq!(dates[..4], expected);
-    assert_eq!(dates[4..], [unserved, Ok(text("02")), Ok(text("02"))]);
+    assert_eq!(dates, expected.map(|date| Ok(text(date))));
     let unported =
         |result: &Result<u64, String>| result.as_ref().is_err_and(|e| e.starts_with("Unported"));
     assert!(unported(&posts[0]) && unported(&posts[1]), "{posts:?}");
@@ -629,8 +631,8 @@ async fn a_request_writes_its_posts_as_its_user() {
     let site = crate::tests::classic::site_on(&saves(), "").await;
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     let writer = Arc::new(writer.unwrap());
-    let made = |admin: bool| {
-        let theme = Arc::new(Theme::new(admin));
+    let made = |path: &str| {
+        let theme = Arc::new(Theme::at(path));
         theme.read_from(&site);
         let viewer = Arc::new(Viewer::default());
         let held = Arc::new(Held::default());
@@ -656,8 +658,8 @@ async fn a_request_writes_its_posts_as_its_user() {
         );
         (Arc::new(live), viewer, held)
     };
-    let (page, viewer, held) = made(false);
-    let (screen, ..) = made(true);
+    let (page, viewer, held) = made("/");
+    let (screen, person, _) = made("/hs-admin/edit");
     let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
     let own = OwnType {
         name: "ext_item".into(),
@@ -668,7 +670,23 @@ async fn a_request_writes_its_posts_as_its_user() {
     let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_name":"given"}"#);
     let new = NewPost::Own(own.clone(), Vec::new());
     assert_eq!(asked(&page, |live| live.serving()).await, Some("page"));
+    // A visitor is sent from a screen to log in, and is served none.
+    assert_eq!(asked(&screen, |live| live.serving()).await, Some("page"));
+    person.log_in(1, true);
     assert_eq!(asked(&screen, |live| live.serving()).await, Some("admin"));
+    // Ajax and form posts are no screen, whoever sends them.
+    for path in [
+        "/hs-admin/admin-ajax",
+        "/hs-admin/admin-post",
+        "/wp-admin/admin-ajax.php",
+    ] {
+        let (sent, person, _) = made(path);
+        for user in [0, 1] {
+            person.log_in(user, true);
+            let kind = asked(&sent, |live| live.serving()).await;
+            assert_eq!(kind, Some("page"), "{path} {user}");
+        }
+    }
     let kept = || held.1.load(std::sync::atomic::Ordering::Relaxed);
     assert!(!kept());
     // A visitor writes as user 0.
@@ -749,6 +767,7 @@ async fn a_request_writes_its_posts_as_its_user() {
             ..Default::default()
         },
         counted: true,
+        fields: hyscribe_ext::lists::UserFields::All,
         login: false,
         email: false,
         time: std::time::Duration::from_secs(5),
@@ -1588,7 +1607,7 @@ fn active_plugins_files() {
 #[tokio::test]
 async fn no_extensions_without_a_plugins_folder() {
     let site = crate::tests::oracle_site().await;
-    assert!(request(&site, false).is_none());
+    assert!(request(&site, "/").is_none());
 }
 
 /// A fault is logged with its extension, hook, callback and fault, once
@@ -2784,8 +2803,7 @@ async fn the_locale_is_the_user_s_in_an_action() {
     let answer = asked(&gone, |live| context_get(live, "determine_locale", &[]));
     assert_eq!(answer.await, Err(GONE.into()));
     // An Ajax request's user is not known yet on `init`.
-    let ajax = Theme::new(true);
-    ajax.doing_ajax();
+    let ajax = Theme::at("/hs-admin/admin-ajax");
     for theme in [Theme::new(true), Theme::new(false), ajax] {
         let admin = theme.admin();
         if !admin {
@@ -5287,6 +5305,7 @@ async fn users_that_cannot_be_listed_are_an_error() {
     let list = UserList {
         query: hyscribe_model::UserQuery::default(),
         counted: false,
+        fields: hyscribe_ext::lists::UserFields::All,
         login: false,
         email: false,
         time: std::time::Duration::from_secs(5),
@@ -5329,6 +5348,7 @@ async fn a_list_tells_registration_dates_with_the_sign_in_names() {
         let list = UserList {
             query: hyscribe_model::UserQuery::default(),
             counted: false,
+            fields: hyscribe_ext::lists::UserFields::All,
             login,
             email: false,
             time: std::time::Duration::from_secs(5),

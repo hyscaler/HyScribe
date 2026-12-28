@@ -39,7 +39,7 @@ async fn an_extension_s_public_type_makes_its_authors_listed() {
     let extended = Arc::into_inner(site(&db, dir.path(), "").await)
         .unwrap()
         .with_extensions(&plugins, &plugins);
-    let running = crate::extensions::request(&extended, false).unwrap();
+    let running = crate::extensions::request(&extended, "/").unwrap();
     let dispatch = crate::extensions::dispatch(&running);
     let extended = Arc::new(Site {
         running: Some(running),

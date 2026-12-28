@@ -972,7 +972,7 @@ pub(super) async fn edit_post(
     if let Some(format) = data.get("post_format") {
         set_post_format(write, id, &format.to_php_string()).await?;
     }
-    classic::change_fields(write, (&caps, id), &data).await?;
+    classic::change_fields(write, (&caps, id, site), &data).await?;
     let mut terms = Vec::new();
     let mut own_terms = Vec::new();
     if let Some(Value::Array(taxonomies)) = data.get("tax_input") {
@@ -1034,7 +1034,7 @@ pub(super) async fn edit_post(
     if post.post_type == "attachment" {
         super::media::edit_fields(write, (id, post), &data).await?;
     }
-    classic::add_field(write, (&caps, id), asked.post).await?;
+    classic::add_field(write, (&caps, id, site), asked.post).await?;
     let me = i64::try_from(asked.user).unwrap_or_default();
     update_post_meta(write, id, "_edit_last", Value::Int(me)).await?;
     let ctx = context(asked, site, (&caps, &post.post_type));

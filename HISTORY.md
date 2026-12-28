@@ -9,7 +9,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A join over a table an extension reads by its granted rows, as `postmeta`, keeps the bound meta keys: the page answered 500 before
 - `mail::send` attaches files the extension keeps, under the permission mail attachments already had and only from the extension's own folders, at most 10 files and 10 MiB a message
 - An extension with `page` in `other_posts` makes pages in a person's own form post, now only after it checked the nonce they sent
-- Recorded from PHP: 31 list screens (`reference/admin-lists/golden.sh`), the attachments of 8 messages and the types of 119 file names (`reference/mail`), and a setup form's page (`reference/setup-pages/golden.sh`)
+- Recorded from PHP: 32 list screens (`reference/admin-lists/golden.sh`), the attachments of 8 messages and the types of 119 file names (`reference/mail`), and a setup form's page (`reference/setup-pages/golden.sh`)
 
 ## 2026-12-28: What a shop's owner does in hs-admin
 

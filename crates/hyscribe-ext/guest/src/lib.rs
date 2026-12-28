@@ -3625,9 +3625,10 @@ fn list_where() -> Result<(), String> {
 }
 
 /// `get_search_query` of the products' list: the words asked for, which its
-/// query no longer holds.
+/// query no longer holds, unless `ext_plain` asks for none.
 fn search_label(args: Vec<Value>) -> Answer {
-    if lists_on() && asked("post_type")?.as_deref() == Some("ext_product") {
+    let named = asked("post_type")?.as_deref() == Some("ext_product");
+    if lists_on() && named && asked("ext_plain")?.is_none() {
         return Ok(Value::Text(asked("s")?.unwrap_or_default()));
     }
     unchanged(args)

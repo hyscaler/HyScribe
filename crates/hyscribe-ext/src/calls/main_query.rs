@@ -99,7 +99,7 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
         return Err(SdkError::Invalid(why.into()));
     }
     let value = lifted(value)?;
-    let site = state.site()?.clone();
+    let (site, shared, _) = answering(state, &[PRE_GET_POSTS])?;
     on(state, &[PRE_GET_POSTS], &mut |main, me| {
         if !main.room_for(me, name, MAX_VARS) {
             return Err(SdkError::Invalid("at most 64 vars are set".into()));
@@ -107,6 +107,10 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
         conditions(&state.grants, &main.argument(), &main.with(name, &value))?;
         site.main_query_var(name, &value, &main.current())
             .map_err(SdkError::Invalid)?;
+        // A list's search is answered by the extension whose type it lists.
+        if name == "s" {
+            own_type(state, (&shared, me), &main.listed())?;
+        }
         if matches!(name, "meta_query" | "tax_query") {
             let clauses = clause_count(&value);
             main.spend(clauses).map_err(spent)?;

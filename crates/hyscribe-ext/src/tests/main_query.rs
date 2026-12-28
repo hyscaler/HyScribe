@@ -23,7 +23,10 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
     let site = TestSite::new();
     site.set_option("ext_catalog", "probe");
     let request = loaded.request(&site);
-    let vars = BTreeMap::from([("paged".to_owned(), Value::Int(2))]);
+    let vars = BTreeMap::from([
+        ("paged".to_owned(), Value::Int(2)),
+        ("post_type".to_owned(), Value::String(b"ext_item".to_vec())),
+    ]);
     let flags = BTreeSet::from(["is_home".to_owned(), "is_main_query".to_owned()]);
     let changed = request.main_query(vars, flags);
     let ran = ran(&site);

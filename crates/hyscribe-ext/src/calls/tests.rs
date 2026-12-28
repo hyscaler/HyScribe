@@ -5984,6 +5984,50 @@ fn a_conditional_tag_is_the_main_query_s_while_its_hooks_run() {
     assert_eq!(is("is_home"), Ok(true));
 }
 
+/// The search leaves the list of a type the extension registered, never
+/// another's, also where the extension set the type to its own.
+#[test]
+fn a_list_s_search_is_its_own_extension_s() {
+    use crate::main_query::MainQuery;
+    let grants = crate::Grants {
+        post_types: strings(["ext_item"]),
+        ..crate::Grants::default()
+    };
+    let mut loaded = crate::tests::load(&["other"], crate::Limits::default()).unwrap();
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    let own = &mut Arc::get_mut(&mut extensions.list[0]).unwrap().registered;
+    let (name, args) = ("ext_item".to_string(), Value::Array(Vec::new()));
+    let item = crate::extension::Registered::PostType(name.clone(), args.clone());
+    own.order.push(item);
+    own.post_types.push((name, args));
+    let test_site = crate::tests::TestSite::new();
+    let request = loaded.request(&test_site);
+    let (mut store, _request, site) = live_over(grants, test_site.clone());
+    store.data_mut().phase = Phase::Live {
+        site,
+        shared: Arc::downgrade(&request.0),
+        me: 0,
+    };
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let set = |name: &str, value: &str| {
+        main_query::set(store.data(), name, crossed(&text(value)).unwrap())
+    };
+    let answered = SdkError::Denied("answered on pre_get_posts only".into());
+    assert_eq!(set("s", ""), Err(answered));
+    request.0.entered("pre_get_posts", true);
+    let list = |of: &str| {
+        let vars = [("post_type".to_string(), text(of)), ("s".into(), text("a"))];
+        let query = MainQuery::new(vars.into(), Default::default(), Default::default());
+        *request.0.main_query.lock().unwrap() = Some(query);
+    };
+    list("ext_item");
+    assert_eq!(set("s", ""), Ok(()));
+    list("ext_other");
+    assert_eq!(set("post_type", "ext_item"), Ok(()));
+    let other = "post type ext_other is not in the manifest";
+    assert_eq!(set("s", ""), Err(SdkError::Denied(other.into())));
+}
+
 /// A privacy policy text is suggested on `admin_init` or after it, once for
 /// the same name and text, neither empty, within the bounds.
 #[test]

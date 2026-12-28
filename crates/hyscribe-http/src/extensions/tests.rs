@@ -4367,6 +4367,19 @@ async fn an_extension_s_mail_says_how_to_unsubscribe() {
     assert_eq!(*kept.0.lock().unwrap(), [wanted.clone(), wanted]);
 }
 
+/// `s` is set on a list screen alone, and any other var as the query serves it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_is_set_on_a_list_screen_only() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let none = std::collections::BTreeMap::new();
+    let empty = Value::String(Vec::new());
+    for admin in [true, false] {
+        let (_, live) = scratch(Theme::new(admin), None).await;
+        let set = |name: &str| live.main_query_var(name, &empty, &none).is_ok();
+        assert_eq!((set("s"), set("post_type")), (admin, false));
+    }
+}
+
 /// A message attaches the files of the site's uploads folder, one that is
 /// not there or is a link without its bytes; past the bounds it is not sent.
 #[tokio::test(flavor = "multi_thread")]

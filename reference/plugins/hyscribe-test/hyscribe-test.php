@@ -1259,7 +1259,8 @@ add_action(
 add_filter(
 	'get_search_query',
 	function ( $words ) {
-		return hyscribe_test_lists() && 'ext_product' === ( $_GET['post_type'] ?? '' ) ? wp_unslash( $_GET['s'] ?? '' ) : $words;
+		$own = hyscribe_test_lists() && 'ext_product' === ( $_GET['post_type'] ?? '' ) && ! isset( $_GET['ext_plain'] );
+		return $own ? wp_unslash( $_GET['s'] ?? '' ) : $words;
 	}
 );
 

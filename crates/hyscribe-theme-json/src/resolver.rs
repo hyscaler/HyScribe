@@ -298,14 +298,13 @@ pub(crate) fn theme_data(
     // A block theme's `get_theme_data()` runs the filter for the templates'
     // information and again for the template parts' areas, each over the
     // theme's own data; a classic theme's page asks it once.
-    let first = filtered(
-        theme.clone(),
-        "wp_theme_json_data_theme",
-        Origin::Theme,
-        blocks,
-    );
+    // The parent's own data is not in what it is handed: a second argument,
+    // where a PHP plugin reads the parent's file.
+    let parent = || sources.parent_theme.map(decode).into_iter().collect();
+    let hook = "wp_theme_json_data_theme";
+    let first = filtered_with(theme.clone(), hook, Origin::Theme, blocks, parent);
     if block_theme {
-        filtered(theme, "wp_theme_json_data_theme", Origin::Theme, blocks);
+        filtered_with(theme, hook, Origin::Theme, blocks, parent);
     }
     theme = first;
     // A child theme's `theme.json` is merged into its parent's.
@@ -344,10 +343,21 @@ pub(crate) fn user_data(content: Option<&[u8]>, blocks: &Blocks) -> Value {
 /// `WP_Theme_JSON` of the same origin, as `update_with()` makes one. An
 /// answer that is not an array leaves the data as it was.
 fn filtered(data: Value, hook: &str, origin: Origin, blocks: &Blocks) -> Value {
+    filtered_with(data, hook, origin, blocks, Vec::new)
+}
+
+/// [`filtered`] with further arguments for the callbacks.
+fn filtered_with(
+    data: Value,
+    hook: &str,
+    origin: Origin,
+    blocks: &Blocks,
+    args: impl FnOnce() -> Vec<Value>,
+) -> Value {
     if !hyscribe_model::hooks::has_filter(hook) {
         return data;
     }
-    let answer = hyscribe_model::hooks::apply_filters_taking_any(hook, data.clone(), Vec::new);
+    let answer = hyscribe_model::hooks::apply_filters_taking_any(hook, data.clone(), args);
     match answer {
         Value::Array(_) => theme_json::new(answer, origin, blocks),
         _ => data,

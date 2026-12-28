@@ -592,6 +592,11 @@ pub struct TemplateFields<'a> {
 
 /// The `WP_Block_Template` a hook is handed.
 pub fn template_context(template: &TemplateFields) -> Value {
+    Value::Array(template_entries(template))
+}
+
+/// The properties of [`template_context`].
+pub(crate) fn template_entries(template: &TemplateFields) -> Vec<(Key, Value)> {
     let text = |bytes: &[u8]| Value::String(bytes.to_vec());
     let id = [template.theme, b"//", template.slug].concat();
     let mut fields = vec![
@@ -608,7 +613,7 @@ pub fn template_context(template: &TemplateFields) -> Value {
     if let Some(area) = template.area {
         fields.push((key("area"), text(area)));
     }
-    Value::Array(fields)
+    fields
 }
 
 /// `array_unique( array_merge( $first, $second ) )`: the values of both in

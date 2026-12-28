@@ -2163,15 +2163,15 @@ async fn outcome(
         Some(Outcome::Answered(redirect)) => (None, Some(redirect)),
         found => (found, None),
     };
-    let outcome = match found {
-        Some(outcome) => outcome,
-        None => route(site, (uri, original), query, viewer).await?,
+    let (outcome, seen) = match found {
+        Some(outcome) => (outcome, None),
+        None => redirect_seen(site, (uri, original), query, viewer).await?,
     };
     let asked = Asked {
         uri: (uri, original),
         query,
         viewer,
-        seen: None,
+        seen,
     };
     let (outcome, closed) = match begun(site, outcome, &asked, headers) {
         ControlFlow::Break((ended, closed)) => return Ok((ended, Vec::new(), closed)),
@@ -2252,6 +2252,42 @@ async fn outcome(
     Ok((outcome, if sent { links } else { Vec::new() }, closed))
 }
 
+/// What [`found`] answers and, where it is a redirect an extension's `wp` or
+/// `template_redirect` runs before, what the main query found: a 404, but
+/// under an address that is only written another way.
+async fn redirect_seen(
+    site: &Arc<Site>,
+    uris: (&Uri, &Uri),
+    query: &HashMap<String, String>,
+    viewer: Option<&Arc<viewer::Viewer>>,
+) -> Result<(Outcome, Option<(bool, Request)>), DbError> {
+    let hears = |r: &extensions::Running| {
+        let hooks = ["wp", "template_redirect"];
+        hooks.iter().any(|hook| r.request.attached(hook))
+    };
+    let rewritten = canonical_redirect(site, uris.0, query);
+    let moved = rewritten.is_some();
+    let mut beneath = None;
+    let outcome = match rewritten {
+        Some(location) => Outcome::Redirect(location),
+        None => found(site, uris, query, viewer, &mut beneath).await?,
+    };
+    if !matches!(outcome, Outcome::Redirect(_)) || !site.running.as_ref().is_some_and(hears) {
+        return Ok((outcome, None));
+    }
+    let mut feed = query.get("feed").is_some_and(|feed| !feed.is_empty());
+    if moved {
+        // The redirect is sent whatever its target's query finds.
+        let shown = found(site, uris, query, viewer, &mut beneath).await.ok();
+        let shown = shown.as_ref().and_then(shown_page);
+        let shown = shown.map(|(of_feed, page)| (of_feed, page.request.clone()));
+        feed = shown.as_ref().map_or(feed, |(of_feed, _)| *of_feed);
+        beneath = shown.map(|(_, request)| request).or(beneath);
+    }
+    let seen = beneath.unwrap_or_else(|| not_found(site, false).request);
+    Ok((outcome, Some((feed, seen))))
+}
+
 /// `WP::send_headers()` over what the main query found: the extensions'
 /// hooks, and whether the answer carries `nocache_headers()`. It ends the
 /// request for a feed the client has, a 304, and for an `error` of 403,
@@ -2262,13 +2298,7 @@ fn begun(
     asked: &Asked<'_>,
     headers: &HeaderMap,
 ) -> ControlFlow<(Outcome, bool), (Outcome, bool)> {
-    // `WP::handle_404()` leaves a feed with no posts alone (`is_feed()`), so
-    // only a feed PHP answers 404 for is one, whatever the query found.
-    let missing = match &outcome {
-        Outcome::Page(page) => page.request.not_found,
-        Outcome::Feed(_, feed) => feed.not_found,
-        _ => false,
-    };
+    let missing = is_404(&outcome);
     let status = error_status(asked.query);
     let asks_404 = status == Some(StatusCode::NOT_FOUND);
     let closed = asked.viewer.is_some() || missing || asks_404 || protected(&outcome);
@@ -2287,6 +2317,16 @@ fn begun(
         Some(status) => ControlFlow::Break((Outcome::Refused(status), closed)),
         None if current => ControlFlow::Break((outcome, closed)),
         None => ControlFlow::Continue((outcome, closed)),
+    }
+}
+
+/// `is_404()` once `WP::handle_404()` ran, which leaves a feed with no posts
+/// alone: only a feed PHP answers 404 for is one, whatever the query found.
+fn is_404(outcome: &Outcome) -> bool {
+    match outcome {
+        Outcome::Page(page) => page.request.not_found,
+        Outcome::Feed(_, feed) => feed.not_found,
+        _ => false,
     }
 }
 
@@ -2363,8 +2403,13 @@ fn over<T>(
     let _ended = running.theme.ended();
     if let Some((feed, request)) = found.or(seen) {
         let (routed, original) = asked.uri;
+        let not_found = match outcome {
+            Outcome::Feed(..) => is_404(outcome),
+            _ => request.not_found,
+        };
         let request = asked.kinds(Request {
             feed,
+            not_found,
             embed: embeds(asked.query, routed, request.singular),
             ..as_requested(request, original, routed)
         });
@@ -2450,10 +2495,7 @@ fn redirected(
     // sets no status (0, SDK 0.9) keeps it, as PHP's `exit` does, while a
     // `status_header( 200 )` of its own stays 200 (the others reach
     // `front::response`, which reads 0 as 200 on a page that exists).
-    let missing = match &outcome {
-        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
-        _ => false,
-    };
+    let missing = is_404(&outcome);
     if let (true, hyscribe_ext::Answer::Sent(status @ 0, ..)) = (missing, &mut answer) {
         *status = 404;
     }
@@ -2918,6 +2960,16 @@ fn template_type(request: &Request, name: &str) -> &'static str {
     named.unwrap_or("archive")
 }
 
+/// `candidates` as the template loader asks for them where an extension
+/// changes what is found: each type's in turn. All at once otherwise.
+fn by_type<'a>(request: &Request, candidates: &'a [String]) -> Vec<&'a [String]> {
+    if !hyscribe_model::hooks::has_filter(hyscribe_render::site_templates::FOUND) {
+        return vec![candidates];
+    }
+    let kind = |name: &String| template_type(request, name);
+    candidates.chunk_by(|a, b| kind(a) == kind(b)).collect()
+}
+
 /// `get_query_template()`'s `{$type}_template_hierarchy` filters over
 /// `candidates`, each type's names in turn as template files, until one the
 /// theme `has`, as the template loader asks them. A `block` theme's names
@@ -3062,7 +3114,10 @@ fn render_page(
         let candidates = template_hierarchy(request, candidates, true, &has);
         let candidates = frontpage_template(candidates, &|| has(&[FRONT_PAGE.to_string()]));
         // Every block theme has an index template.
-        let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
+        let (slug, template) = by_type(request, &candidates)
+            .into_iter()
+            .find_map(|candidates| block_template(&site.theme, &reads, candidates))
+            .unwrap_or_default();
         if toolbar.is_some() {
             reads.show_toolbar();
         }
@@ -3503,24 +3558,31 @@ fn is_static(path: &str) -> bool {
     path.starts_with("/wp-content/") || path.starts_with("/wp-includes/")
 }
 
-/// What `uri` finds; `original` is the request as made, a pretty path where
-/// `uri` holds the query it stands for.
-async fn route(
+/// The redirect of an address that is only written another way.
+fn canonical_redirect(site: &Site, uri: &Uri, query: &HashMap<String, String>) -> Option<String> {
+    let (path, raw_query) = (uri.path(), uri.query());
+    if reserved(path) {
+        return None;
+    }
+    // A sitemap ask is redirected by `redirect_canonical()`'s own sitemap
+    // block, which runs before its trailing slash.
+    canonical_path(site, path, raw_query)
+        .filter(|_| quiet(query, raw_query).is_none() && !sitemaps::asked(query))
+}
+
+/// What the main query of `uri` finds, or the redirect of what it does not;
+/// `original` is the request as made, a pretty path where `uri` holds the
+/// query it stands for. What it found under a redirect of its own is left in `beneath`.
+async fn found(
     site: &Arc<Site>,
     (uri, original): (&Uri, &Uri),
     query: &HashMap<String, String>,
     viewer: Option<&Arc<viewer::Viewer>>,
+    beneath: &mut Option<Request>,
 ) -> Result<Outcome, DbError> {
     let (path, raw_query) = (uri.path(), uri.query());
     if reserved(path) {
         return Ok(Outcome::Page(Box::new(not_found(site, false))));
-    }
-    // A sitemap ask is redirected by `redirect_canonical()`'s own sitemap
-    // block, which runs before its trailing slash.
-    if let Some(location) = canonical_path(site, path, raw_query)
-        .filter(|_| quiet(query, raw_query).is_none() && !sitemaps::asked(query))
-    {
-        return Ok(Outcome::Redirect(location));
     }
     // `WP::query_vars`, which `handle_404()` reads, before the page on the
     // front takes its place.
@@ -3635,7 +3697,7 @@ async fn route(
                 original,
                 key: "attachment_id",
             };
-            return attachment_page::outcome(site, post, viewer, asked).await;
+            return attachment_page::outcome(site, post, viewer, asked, beneath).await;
         }
         let missing = not_found(site, false);
         return redirect_to(site, attachment, raw_query, viewer, &current, missing).await;
@@ -3666,7 +3728,7 @@ async fn route(
                     original,
                     key,
                 };
-                return attachment_page::outcome(site, *post, viewer, asked).await;
+                return attachment_page::outcome(site, *post, viewer, asked, beneath).await;
             }
             Some(Slug::Post(single, post)) => {
                 found = post.map(|post| *post);

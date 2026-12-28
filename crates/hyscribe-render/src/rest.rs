@@ -70,6 +70,15 @@ impl<'a> Rendering<'a> {
         self.renderer.do_shortcode_within(content, bounds)
     }
 
+    /// `do_blocks( $content )` within `bounds`, or which of them it passed.
+    pub fn do_blocks(
+        &mut self,
+        content: &[u8],
+        bounds: ShortcodeBounds,
+    ) -> Result<Vec<u8>, &'static str> {
+        self.renderer.do_blocks_within(content, bounds)
+    }
+
     /// `render_block()` of the block `name` with `attributes` and nothing
     /// inside, as the block renderer builds it, with the post `post` the
     /// global one.

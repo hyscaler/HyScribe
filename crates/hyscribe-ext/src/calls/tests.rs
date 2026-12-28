@@ -4241,6 +4241,7 @@ fn widgets_and_items_are_refused_after_init() {
         10,
     );
     assert_eq!(add_bar_node(state, node), denied);
+    assert_eq!(set_bar_node_class(state, (text("n"), text("c"))), denied);
 }
 
 /// An extension adds at most 16 widgets and 32 admin bar items.
@@ -4377,6 +4378,29 @@ fn admin_bar_items_are_registered_within_bounds() {
     assert_eq!(add_bar_node(state, edge), invalid("item n is added"));
     assert_eq!(add_bar_node(state, node("gone", "", "both", 1)), Ok(()));
     assert_eq!(state.registered.bar_nodes.len(), 2);
+    let class = |id: &str, class: &str| (id.to_string(), class.to_string());
+    assert_eq!(set_bar_node_class(state, class("m", "open now")), Ok(()));
+    // One the site withheld is dropped as its item was.
+    assert_eq!(set_bar_node_class(state, class("gone", "x")), Ok(()));
+    let other = set_bar_node_class(state, class("other", "x"));
+    assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
+    let long = "c".repeat(MAX_NAME + 1);
+    assert!(matches!(
+        set_bar_node_class(state, class("n", &long)),
+        Err(SdkError::Invalid(_))
+    ));
+    let classes: Vec<_> = state
+        .registered
+        .bar_nodes
+        .iter()
+        .map(|n| &*n.class)
+        .collect();
+    assert_eq!(classes, ["", "open now"]);
+    state.registered.bar_nodes.clear();
+    assert_eq!(
+        set_bar_node_class(state, class("n", "x")),
+        invalid("item n is not added")
+    );
     assert_eq!(
         add_bar_node(state, node("other", "", "both", 1)),
         Err(SdkError::Denied(
@@ -5463,6 +5487,30 @@ fn shortcodes_are_bounded_and_timed() {
     assert!(matches!(init, Some(Err(_))));
 }
 
+/// `do_blocks()` needs `render_blocks`, and has the bounds of the shortcodes.
+#[test]
+fn blocks_are_rendered_for_a_grant_within_bounds() {
+    let budget = |ms| crate::limits::bounded(Duration::from_millis(ms));
+    let grants = crate::Grants::default();
+    let (mut store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    let denied = do_blocks(store.data_mut(), b"busy".to_vec()).ok();
+    assert!(matches!(denied, Some(Err(SdkError::Denied(why))) if why.contains("render_blocks")));
+    let grants = crate::Grants {
+        render_blocks: true,
+        ..crate::Grants::default()
+    };
+    let (mut store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    crate::host::begin(&mut store, budget(500));
+    let mut render = |text: &str| do_blocks(store.data_mut(), text.into()).ok();
+    let done = Value::String(b"done busy".to_vec());
+    assert_eq!(render("busy"), Some(Ok(done)));
+    let most = "a".repeat(MAX_EXPANDED);
+    let made = render(&most);
+    assert!(matches!(made, Some(Err(SdkError::Failed(why))) if why.contains("over 8 MiB")));
+    let read = render(&format!("{most}a"));
+    assert!(matches!(read, Some(Err(SdkError::Invalid(why))) if why.contains("at most 8 MiB")));
+}
+
 /// A call has no more than the request's other calls left it, those still
 /// running included.
 #[test]
@@ -6178,8 +6226,11 @@ fn chains_are_kept_once() {
     assert_eq!(chain(state, "ext_chain".into()), Ok((merged, links)));
     assert_eq!(state.chains.len(), 3);
     let arg = (crate::value::Kind::Text, 0, 0.0, "x".to_string());
-    let ran = run_step(state, (merged, 0, vec![arg])).unwrap();
+    let ran = run_step(state, (merged, 0, vec![arg.clone()]), Fired::Step).unwrap();
     assert_eq!(ran.3, "x1@ext-b2@ext-b");
+    // What a filter answers is not printed.
+    let printed = run_step(state, (merged, 0, vec![arg]), Fired::PrintStep).unwrap();
+    assert_eq!(printed.3, "");
 }
 
 #[test]
@@ -6285,6 +6336,61 @@ fn an_error_of_a_guest_is_cut_between_characters() {
         crate::request::cut(format!("x{}", "é".repeat(2048))).len(),
         4095
     );
+}
+
+/// `init` is told the site's addresses and its own names, each address kept as
+/// a read, and nothing on no site or past the bound.
+#[test]
+fn init_asks_for_addresses() {
+    let mut store = granted_in_init();
+    let state = store.data_mut();
+    state.grants = Arc::new(crate::Grants {
+        plugin_file: Some("ext/ext.php".into()),
+        ..crate::Grants::default()
+    });
+    let text = |text: &str| Value::String(text.into());
+    let ask = |state: &mut State, name: &str, args: &[Value]| {
+        init_address(state, name.into(), args.to_vec())
+    };
+    let own = ask(state, "plugin_basename", &[]);
+    assert_eq!(own, Ok(text("ext/ext.php")));
+    let two = ask(state, "plugins_url", &[text("a"), text("b")]);
+    assert!(matches!(two, Err(SdkError::Invalid(_))), "{two:?}");
+    let none = SdkError::Failed("init loads on no site".into());
+    assert_eq!(ask(state, "home_url", &[]), Err(none));
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    state.init_site = Some(site);
+    let failed = ask(state, "home_url", &[text("fail")]);
+    assert!(matches!(failed, Err(SdkError::Failed(_))), "{failed:?}");
+    let long = "x".repeat(MAX_ARGS - "home_url()".len());
+    assert!(ask(state, "home_url", &[text(&long)]).is_ok());
+    let over = ask(state, "home_url", &[text(&format!("{long}x"))]);
+    let why = format!("an address is at most {MAX_ARGS} bytes");
+    assert_eq!(over, Err(SdkError::Invalid(why)));
+    state.init_reads.clear();
+    let home = ask(state, "home_url", &[text("/a")]).unwrap();
+    assert_eq!(home, text("home_url(/a)"));
+    let call = ContextCall::Get("home_url".into(), vec![text("/a")]);
+    assert_eq!(state.init_reads, [InitRead::Address(call, home)]);
+    let asked = (crate::value::Kind::Text, 0, 0.0, "/a".to_string());
+    let got = context_value(state, "home_url".into(), vec![asked]);
+    let got = got.unwrap().0.map(|lifted| lifted.3);
+    assert_eq!(got, Ok("home_url(/a)".to_string()));
+    let read = |n: usize| InitRead::Option(format!("o{n}"), None);
+    state.init_reads = (0..MAX_INIT_READS).map(read).collect();
+    let full = ask(state, "home_url", &[]);
+    assert!(matches!(full, Err(SdkError::Invalid(_))), "{full:?}");
+}
+
+/// Comments are limited in the filter of their query alone.
+#[test]
+fn comments_are_limited_in_their_query_s_filter_only() {
+    let (mut store, _request, _site) = live_store(crate::Grants::default());
+    let value = (crate::value::Kind::Text, 0, 0.0, "review".to_string());
+    let args = ("comment_type".to_string(), "=".to_string(), value);
+    let why = "answered on comments_clauses or comment_feed_where only";
+    let denied = Err(SdkError::Denied(why.into()));
+    assert_eq!(limit_comments(store.data_mut(), args), denied);
 }
 
 /// An answer to a query loop's filter names the meta keys and taxonomies its

@@ -492,3 +492,41 @@ async fn a_term_taxonomy_id_is_of_the_taxonomy_named() {
         assert_eq!(query.term_taxonomy_ids, [expected], "{clause}");
     }
 }
+
+/// A comment feed is named one, asked for with comments, or is a single
+/// item's without `withoutcomments`.
+#[test]
+fn a_comment_feed_is_told_by_its_vars() {
+    let told = |vars: &[(&str, &str)], feed: bool, singular: bool| {
+        let asked = vars.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+        comment_feed(&asked.collect(), feed, singular)
+    };
+    let named = [("feed", "comments-rss2")];
+    assert!(told(&named, true, false));
+    assert!(!told(&named, false, false));
+    assert!(!told(&[("feed", "rss2")], true, false));
+    assert!(told(
+        &[("feed", "rss2"), ("withcomments", "1")],
+        true,
+        false
+    ));
+    assert!(!told(&[("withcomments", "0")], true, false));
+    assert!(!told(&[("withcomments", "1")], false, true));
+    assert!(told(&[("feed", "rss2")], true, true));
+    assert!(!told(&[("withoutcomments", "1")], true, true));
+    assert!(told(&[("withoutcomments", "0")], true, true));
+    assert!(told(
+        &[("withoutcomments", "1"), ("withcomments", "1")],
+        true,
+        true
+    ));
+}
+
+/// Core's taxonomies are told apart, and one that is not registered is none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taxonomy_is_hierarchical_flat_or_unknown() {
+    let site = crate::tests::oracle_site().await;
+    let names = ["category", "post_tag", "post_format", "nothing"];
+    let told = names.map(|name| hierarchical(&site, name));
+    assert_eq!(told, [Some(true), Some(false), Some(false), None]);
+}

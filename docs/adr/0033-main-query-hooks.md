@@ -71,3 +71,10 @@ The test extension and the plugin it stands in for make WooCommerce's changes in
 - `set` checked the grant of the var it was given alone. A plugin could so set `meta_value`, `meta_compare`, `orderby` or `order` over a `meta_key` another plugin had set and it may not read, and learn from the posts found what the key holds. The meta arguments and the order are now judged as in a query loop: with what the query holds once the var is set, unless the `set` changes nothing
 - `wp_link_query_args` takes a list of arguments as the query loop's filter does, and follows the same rule. It served meta keys without a grant
 - A clause by `term_taxonomy_id` finds only terms of the taxonomy it names, where `WP_Tax_Query` takes an ID of any taxonomy. The grant is for the taxonomy named
+
+## Amendment: queries of comments (2026-12-28, Proposed)
+
+- `comments_clauses` and `comment_feed_where` run for the comments the front end and `wp/v2/comments` list or count. A callback leaves comments out with a typed condition, `comments.add-where`: a column, a comparison and bound values, as `main-query.add-where` takes them, at most 64 a query
+- The columns are the comment's ID, post, dates, karma, status, type, parent and user, and the type, status, author, parent and dates of the post it is on. The address, the name and the text of who wrote it are not among them, as a condition on one would tell what it holds by what is shown
+- Conditions are joined with `AND` and never replace the host's own, so a callback shows fewer comments and never one the visitor may not see. It needs no permission beyond the hook, which the manifest names
+- A condition that is refused, or a callback that does not run to its end, lists no comment: the callback may be the one that keeps them private

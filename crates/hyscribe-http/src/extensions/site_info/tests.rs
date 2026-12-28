@@ -205,14 +205,13 @@ async fn the_global_settings_and_styles_are_php_s() {
     global_data(&classic, golden);
 }
 
-/// The theme's own origin and resolved variables are refused rather than
-/// answered as something else, as is a path that is none.
+/// The theme's own origin is refused rather than answered as something else,
+/// as is a path that is none.
 #[tokio::test(flavor = "multi_thread")]
 async fn other_contexts_of_the_global_data_are_not_served() {
     let site = site(&[]).await;
     let refused = [
         r#"[[],{"origin":"base"}]"#,
-        r#"[[],{"transforms":["resolve-variables"]}]"#,
         r#"["layout"]"#,
         r#"[[],"core/button"]"#,
         r#"[[["layout"]]]"#,

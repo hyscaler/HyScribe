@@ -72,14 +72,15 @@ pub(super) fn answer(
             theme_headers(&header, &stylesheet, template)
         }
         ("wp_get_global_settings" | "wp_get_global_styles", [] | [_] | [_, _]) => {
-            let path = global_path(args)?;
+            let (path, resolved) = global_path(args)?;
             let running = site.running.as_ref();
             let running = running.filter(|running| running.request.templates().is_some());
             let classic = running.map(|own| crate::classic_global_styles(site, reads, own));
             let global = classic.as_deref().unwrap_or(site.theme.global_styles());
+            let values = resolved.then(|| global.resolved_styles());
             let all = match name {
                 "wp_get_global_settings" => global.settings(),
-                _ => global.styles(),
+                _ => values.as_ref().unwrap_or(global.styles()),
             };
             let found = path.iter().try_fold(all, |of, key| of.get(key));
             // `_wp_array_get()` answers all of them for a path with nothing.
@@ -89,15 +90,15 @@ pub(super) fn answer(
     })
 }
 
-/// The path `$path` and `$context` name: `block_name` goes before it, and the
-/// theme's own origin and resolved variables are not served.
-fn global_path(args: &[Value]) -> Result<Vec<Key>, &'static str> {
+/// The path `$path` and `$context` name, `block_name` before it, and whether
+/// variables are resolved; the theme's own origin is not served.
+fn global_path(args: &[Value]) -> Result<(Vec<Key>, bool), &'static str> {
     let array = |at: usize| match args.get(at) {
         None => Ok(&[][..]),
         Some(value) => value.as_array().ok_or(UNSERVED),
     };
     let (path, context) = (array(0)?, array(1)?);
-    let mut keys = Vec::new();
+    let (mut keys, mut resolved) = (Vec::new(), false);
     for (name, value) in context {
         match name.to_php_string().as_slice() {
             b"block_name" if !value.is_empty() => {
@@ -105,7 +106,12 @@ fn global_path(args: &[Value]) -> Result<Vec<Key>, &'static str> {
                 keys = vec![Key::String(b"blocks".to_vec()), block];
             }
             b"origin" if value.to_php_string() == b"base" => return Err(UNSERVED),
-            b"transforms" => return Err(UNSERVED),
+            b"transforms" => {
+                let transforms = value.as_array().unwrap_or_default().iter();
+                resolved = transforms
+                    .into_iter()
+                    .any(|(_, name)| name.as_bytes() == Some(b"resolve-variables"));
+            }
             _ => {}
         }
     }
@@ -116,7 +122,7 @@ fn global_path(args: &[Value]) -> Result<Vec<Key>, &'static str> {
             _ => return Err(UNSERVED),
         });
     }
-    Ok(keys)
+    Ok((keys, resolved))
 }
 
 /// `get_bloginfo( $show, $filter )`: the theme's URLs and the version

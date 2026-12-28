@@ -24,4 +24,4 @@ strip = true
 
 # The test theme, the test add-on and the guide's plugin share this lockfile and profile.
 [workspace]
-members = ["theme", "addon", "../../hyscribe-sdk/examples/hyscribe-events"]
+members = ["theme", "addon", "keeps", "../../hyscribe-sdk/examples/hyscribe-events"]

@@ -275,8 +275,9 @@ const NO_SITE: &str = "the site is not read here";
 
 /// The conditional tags and values an extension's `context` reads (SDK
 /// 0.6), answered as a theme's tags are.
-const CONDITIONALS: [&str; 30] = [
+const CONDITIONALS: [&str; 31] = [
     "is_feed",
+    "is_comment_feed",
     "is_post_type_archive",
     "is_front_page",
     "is_home",
@@ -1374,6 +1375,21 @@ impl Theme {
         })
     }
 
+    /// `do_blocks( $content )` for a visitor, within the time `left`.
+    fn do_blocks(&self, content: &[u8], left: Duration) -> Result<Vec<u8>, Unread> {
+        let bounds = ShortcodeBounds {
+            room: MAX_EXPANDED,
+            until: Instant::now() + left,
+        };
+        self.reading(|site, reading| {
+            let request = Request::default();
+            let theme = crate::active_theme(site, reading);
+            let mut rendering = Rendering::new(theme, reading, &request);
+            let html = kept(|| rendering.do_blocks(content, bounds));
+            html.map_err(str::to_owned).map_err(Unread::Failed)
+        })
+    }
+
     /// An `attachments` call (SDK 0.8) for a visitor.
     pub(crate) fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread> {
         self.reading(|site, reading| attachments::answer((site, reading), call))
@@ -2265,7 +2281,11 @@ impl Theme {
     fn printed(&self, head: bool) -> Result<Value, String> {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
         let (global, title) = page.head.clone().ok_or(UNSERVED)?;
-        let supports = lock(&self.0).supports.clone();
+        let (supports, themes) = {
+            let state = lock(&self.0);
+            let themes = state.folder.clone().unwrap_or_default();
+            (state.supports.clone(), themes)
+        };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         let mut reads = Reads::new(&page.site, page.handle.clone());
         reads.wait_until(page.until);
@@ -2290,6 +2310,7 @@ impl Theme {
             body_opened: lock(&page.progress).classic.body_opened(),
             content_styles: &content_styles,
             background: &background,
+            own_file: &|path| own_file(&themes, &stylesheet, path),
         };
         let printed = if head {
             classic.wp_head()
@@ -3004,6 +3025,10 @@ impl Theme {
                 .do_shortcode(content, *left)
                 .map(Value::String)
                 .map_err(|(Unread::Failed(why) | Unread::Hidden(why))| why),
+            ContextCall::DoBlocks(content, left) => self
+                .do_blocks(content, *left)
+                .map(Value::String)
+                .map_err(|(Unread::Failed(why) | Unread::Hidden(why))| why),
             ContextCall::Conditional(name, args) if name == "current_theme_supports" => {
                 self.supports(args)
             }
@@ -3677,6 +3702,13 @@ fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, 
         stack.push((*needed, 0));
     }
     Ok(chain)
+}
+
+/// Whether the package of the theme `slug` in `themes` serves a file of its
+/// own at `path`, a plain path.
+fn own_file(themes: &std::path::Path, slug: &str, path: &str) -> bool {
+    let plain = path.split('/').all(|part| !matches!(part, "" | "." | ".."));
+    plain && themes.join(slug).join("public").join(path).is_file()
 }
 
 #[cfg(test)]

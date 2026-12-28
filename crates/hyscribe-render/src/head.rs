@@ -496,6 +496,9 @@ impl Head<'_> {
 
     /// `feed_links_extra()`.
     fn feed_links_extra(&self) -> Vec<u8> {
+        if removed("feed_links_extra", 3) {
+            return Vec::new();
+        }
         let name = String::from_utf8_lossy(&self.option("blogname")).into_owned();
         let extra = if let Some(post) = self.queried_post() {
             let open = comments_open(self.site, self.request.now, post)

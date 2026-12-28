@@ -433,6 +433,7 @@ pub(crate) async fn one(
             ("is_attachment", attachment),
             ("is_front_page", front),
             ("is_feed", feed),
+            ("is_comment_feed", comment_feed(asked, feed, true)),
             ("is_paged", crate::Paging::of(asked).is_paged()),
         ];
         let flags = held
@@ -463,12 +464,26 @@ pub(crate) async fn change(
     let changed = if crate::asks_404(asked) || crate::date_query(asked).invalid {
         error(site, request, asked, flags.feed)
     } else {
-        main_query(request, asked, vars(site, asked), flags.names())
+        let mut names = flags.names();
+        if comment_feed(asked, flags.feed, false) {
+            names.insert("is_comment_feed".into());
+        }
+        main_query(request, asked, vars(site, asked), names)
     };
     let paged = absint(&Value::String(
         asked.get("paged").cloned().unwrap_or_default().into_bytes(),
     ));
     changed_query(site, changed, (paged, flags.feed), query).await
+}
+
+/// Whether `parse_query()` calls the query one of a comment feed.
+fn comment_feed(asked: &HashMap<String, String>, feed: bool, singular: bool) -> bool {
+    let set = |name: &str| {
+        let value = asked.get(name).cloned().unwrap_or_default();
+        !Value::String(value.into_bytes()).is_empty()
+    };
+    let named = asked.get("feed").is_some_and(|f| f.contains("comments-"));
+    feed && (named || set("withcomments") || singular && !set("withoutcomments"))
 }
 
 /// The query of the list screen for `args` as the hooks change it, with
@@ -575,11 +590,7 @@ async fn apply_tax(site: &Site, changed: &Changed, query: &mut PostQuery) -> Res
 /// `query` call reads it. The clauses of the archive asked for stand beside
 /// its own under its `relation`, as `parse_tax_query()` adds them.
 async fn grouped(site: &Site, value: &Value, query: &mut PostQuery) -> Result<(), DbError> {
-    let registered = |name: &str| match name {
-        "category" => Some(true),
-        "post_tag" | "post_format" => Some(false),
-        name => site.rewriter.taxonomy(name).map(|known| known.hierarchical),
-    };
+    let registered = |name: &str| hierarchical(site, name);
     let asked = super::query::terms::tax_query(Some(value), &registered);
     let Some(mut group) = asked.flatten() else {
         return Ok(());
@@ -589,9 +600,44 @@ async fn grouped(site: &Site, value: &Value, query: &mut PostQuery) -> Result<()
         let archive = archive.map(super::query::terms::Asked::listed);
         group.clauses.extend(archive.map(Clause::One));
     }
+    looked_up(site, &group, query).await
+}
+
+/// Whether the taxonomy `name` is hierarchical, none for one not registered.
+fn hierarchical(site: &Site, name: &str) -> Option<bool> {
+    match name {
+        "category" => Some(true),
+        "post_tag" | "post_format" => Some(false),
+        name => site.rewriter.taxonomy(name).map(|known| known.hierarchical),
+    }
+}
+
+/// Puts what `listed` changed on `query`, as [`super::query::change_listed`]
+/// reads it; false for what is not served.
+pub(crate) async fn change_listed(
+    site: &Site,
+    listed: &super::Listed<'_>,
+    query: &mut PostQuery,
+) -> Result<bool, DbError> {
+    let registered = |name: &str| hierarchical(site, name);
+    let Some(tax) = super::query::change_listed(query, listed, &registered) else {
+        return Ok(false);
+    };
+    match tax {
+        Some(group) => looked_up(site, &group, query).await.map(|()| true),
+        None => Ok(true),
+    }
+}
+
+/// Reads the terms of `group`'s clauses onto `query`.
+async fn looked_up(
+    site: &Site,
+    group: &hyscribe_model::Group<super::query::terms::Asked>,
+    query: &mut PostQuery,
+) -> Result<(), DbError> {
     let mut left = super::query::MAX_TERMS;
     let mut read = Read::Shadow(&site.db);
-    match super::query::terms::looked_up(&mut read, &group, &mut left).await? {
+    match super::query::terms::looked_up(&mut read, group, &mut left).await? {
         Some(tests) => query.tax = tests,
         // More terms than a query takes: it finds nothing.
         None => query.include = Some(Vec::new()),

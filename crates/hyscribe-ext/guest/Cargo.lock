@@ -121,6 +121,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyscribe-ext-keeps"
+version = "0.1.0"
+dependencies = [
+ "hyscribe-sdk",
+]
+
+[[package]]
 name = "hyscribe-ext-guest"
 version = "0.1.0"
 dependencies = [

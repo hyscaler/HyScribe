@@ -123,6 +123,25 @@ pub mod hooks {
         run::<P>(hook, args.to_vec(), false);
     }
 
+    /// `ob_start(); do_action( $hook, ...$args ); return ob_get_clean();`
+    /// (SDK 0.10): the strings the callbacks answer, the plugin's own and
+    /// another extension's, in the order they run, for the place that fires
+    /// the action. It is printed as it is, so escape nothing twice.
+    pub fn print<P: Plugin>(hook: &str, args: &[Value]) -> String {
+        let (token, links) = wit::chain(hook).unwrap_or_default();
+        let said = links.into_iter().filter_map(|link| match link {
+            Link::Mine(callback) => P::invoke(callback, args.to_vec()).ok(),
+            Link::Others(step) => wit::print_step(token, step, &to_wit(args))
+                .ok()
+                .map(Value::__from_wit),
+        });
+        said.filter_map(|said| match said {
+            Value::Text(text) => Some(text),
+            _ => None,
+        })
+        .collect()
+    }
+
     /// `has_filter( $hook )`: whether a callback is on the hook, the
     /// plugin's own or another extension's, as [`filter`] would run them
     /// (core's are not counted); false where the chain is refused, as in
@@ -530,6 +549,13 @@ pub mod blocks {
     use super::SdkError;
     use crate::Value;
     use crate::sys::blocks as wit;
+
+    /// `do_blocks( $text )` (SDK 0.10) anywhere in a request, for
+    /// `[capabilities] render_blocks`: as a visitor sees it, with no global
+    /// post, and without the stylesheets its blocks would add to the page.
+    pub fn do_blocks(text: &str) -> Result<Vec<u8>, SdkError> {
+        wit::do_blocks(text.as_bytes())
+    }
 
     /// A piece of what a block prints ([`compose`]).
     #[derive(Clone, Debug, PartialEq)]
@@ -1709,6 +1735,12 @@ pub mod admin {
         wit::add_bar_node(id, parent, title, href, capability, screens, priority)
     }
 
+    /// The `meta` `class` of an item [`add_admin_bar_node`] added (SDK 0.10),
+    /// in `init`.
+    pub fn set_admin_bar_node_class(id: &str, class: &str) -> Result<(), SdkError> {
+        wit::set_bar_node_class(id, class)
+    }
+
     /// `settings_fields( $option_group )`: the hidden fields its form sends.
     pub fn settings_fields(option_group: &str) -> Result<Vec<u8>, SdkError> {
         wit::settings_fields(option_group)
@@ -2059,7 +2091,7 @@ pub mod context {
 
     conditionals! {
         is_front_page, is_home, is_single, is_page, is_archive, is_category, is_tag,
-        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop, is_feed, is_ssl,
+        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop, is_feed, is_comment_feed, is_ssl,
         is_attachment, is_date, is_day, is_month, is_year, is_time, is_embed, is_preview,
         is_privacy_policy, is_tax, is_page_template, is_admin, is_blog_admin, is_network_admin,
         is_multisite, wp_doing_ajax, wp_doing_cron, is_user_logged_in, is_admin_bar_showing,
@@ -2791,7 +2823,18 @@ pub mod comments {
     use alloc::string::String;
 
     use super::SdkError;
+    use crate::Value;
     use crate::sys::comments as wit;
+
+    /// `$clauses['where'] .= " AND {column} {compare} {value}"` (SDK 0.10) on
+    /// `comments_clauses` and `comment_feed_where`: only comments that meet
+    /// it are listed and counted. `column` is one of the comments' own, or
+    /// `post_type`, `post_status`, `post_author`, `post_parent`, `post_date`
+    /// or `post_date_gmt` of the post commented on; `compare` as
+    /// [`super::main_query::add_where`] takes it.
+    pub fn add_where(column: &str, compare: &str, value: &Value) -> Result<(), SdkError> {
+        wit::add_where(column, compare, &value.__to_wit())
+    }
 
     /// `wp_insert_comment( $commentdata )`, `$commentdata` as JSON and
     /// slashed, as PHP takes it (`comment_post_ID`, `comment_author`,

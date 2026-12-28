@@ -67,6 +67,8 @@ impl Plugin for Demo {
         hooks::on_filter("demo_outer", Cb::Nested, 10, 1).map_err(why)?;
         hooks::on_filter("demo_inner", Cb::Append, 20, 1).map_err(why)?;
         hooks::on_action("demo_seen", Cb::Seen, 10, 0).map_err(why)?;
+        hooks::on_action("demo_own_slot", Cb::Append, 7, 1).map_err(why)?;
+        hooks::on_action("demo_own_slot", Cb::Count, 8, 1).map_err(why)?;
         hooks::on_filter("demo_gone", Cb::Append, 10, 1).map_err(why)?;
         assert!(hooks::remove("demo_gone", Cb::Append, 10));
         assert!(!hooks::remove("demo_gone", Cb::Append, 10));
@@ -136,7 +138,7 @@ fn registers_in_init_only() {
     let host = host();
     host.add("the_content", 1, |_| Value::Null);
     let hooks_added = host.state(|state| state.hooks());
-    assert_eq!(hooks_added.len(), 5);
+    assert_eq!(hooks_added.len(), 7);
     assert_eq!(
         hooks_added.get(1),
         Some(&Hook {
@@ -284,6 +286,55 @@ fn composes_a_block_and_asks_for_its_attributes() {
     let size = context::wp_get_typography_font_size_value;
     assert_eq!(size("{}", None), Ok(Value::Null));
     assert_eq!(size(r#"{"size":1}"#, Some("true")), Ok(text("1px")));
+}
+
+/// A condition on the comments is kept as given, and what others print on an
+/// action is answered.
+#[test]
+fn limits_comments_and_prints_an_action() {
+    let host = host();
+    let types = Value::Json(r#"["review"]"#.into());
+    assert_eq!(
+        comments::add_where("comment_type", "NOT IN", &types),
+        Ok(())
+    );
+    host.state(|state| {
+        let kept = (
+            "comment_type".to_string(),
+            "NOT IN".to_string(),
+            types.clone(),
+        );
+        assert_eq!(state.comment_wheres, [kept]);
+        state.fails.insert("comments.add-where");
+    });
+    let refused = comments::add_where("comment_type", "=", &text("x"));
+    assert_eq!(refused, Err(failed("comments.add-where")));
+    host.add("demo_slot", 5, |_| text("<b>first</b>"));
+    host.add("demo_slot", 9, |_| text("last"));
+    assert_eq!(hooks::print::<Demo>("demo_slot", &[]), "<b>first</b>last");
+    // The plugin's own among them, and nothing for an answer that is no text.
+    host.add("demo_own_slot", 9, |_| text("last"));
+    let printed = hooks::print::<Demo>("demo_own_slot", &[text("own")]);
+    assert_eq!(printed, "own+demolast");
+    assert_eq!(hooks::print::<Demo>("demo_unheard", &[]), "");
+}
+
+/// Blocks are rendered at once.
+#[test]
+fn renders_blocks_anywhere() {
+    let host = host();
+    host.state(|state| {
+        state
+            .done_blocks
+            .insert("<!-- wp:x /-->".into(), b"<p>x</p>".to_vec());
+    });
+    assert_eq!(
+        blocks::do_blocks("<!-- wp:x /-->"),
+        Ok(b"<p>x</p>".to_vec())
+    );
+    assert_eq!(blocks::do_blocks("else"), Ok(Vec::new()));
+    host.state(|state| state.fails.insert("blocks.do-blocks"));
+    assert_eq!(blocks::do_blocks("x"), Err(failed("blocks.do-blocks")));
 }
 
 #[test]
@@ -2360,6 +2411,14 @@ fn basics_are_the_host_s() {
             r#"wp_get_global_styles[Json("[]"), Json("{\"block_name\":\"core/button\"}")]"#,
             Value::Json("{}".into()),
         ),
+        (
+            r#"wp_get_global_styles[Json("[]"), Json("{\"transforms\":[\"resolve-variables\"]}")]"#,
+            Value::Int(1),
+        ),
+        (
+            r#"wp_get_global_styles[Json("[\"color\"]"), Json("{\"block_name\":\"core/code\",\"transforms\":[\"resolve-variables\"]}")]"#,
+            Value::Int(2),
+        ),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -2375,6 +2434,9 @@ fn basics_are_the_host_s() {
     assert_eq!(width, Ok(text("645px")));
     let button = site::wp_get_global_styles(&[], Some("core/button"));
     assert_eq!(button, Ok(Value::Json("{}".into())));
+    let resolved = site::wp_get_global_styles_resolved;
+    assert_eq!(resolved(&[], None), Ok(Value::Int(1)));
+    assert_eq!(resolved(&["color"], Some("core/code")), Ok(Value::Int(2)));
 }
 
 /// The asset helpers of SDK 0.8 over what the plugin registered and
@@ -3110,6 +3172,8 @@ fn dashboard_widgets_and_bar_nodes() {
         ),
     ];
     assert!(added.iter().all(Result::is_ok));
+    assert_eq!(admin::set_admin_bar_node_class("n", "open"), Ok(()));
+    assert_eq!(admin::set_admin_bar_node_class("other", "x"), Ok(()));
     host.state(|state| {
         let widget = crate::test::Widget {
             id: "w".into(),
@@ -3128,6 +3192,7 @@ fn dashboard_widgets_and_bar_nodes() {
             capability: "edit_posts".into(),
             screens: "front".into(),
             priority: 31,
+            class: "open".into(),
         };
         assert_eq!(state.bar_nodes, [node]);
     });

@@ -477,3 +477,38 @@ fn core_s_data_filters_keep_their_place() {
     assert_eq!(html, render(&[], &styled));
     assert!(html.contains("postId=1"));
 }
+
+/// `do_blocks()` for a call: within its bytes, its time and the blocks of a
+/// composition, and as a composition nests, else it answers nothing.
+#[test]
+fn blocks_are_rendered_for_a_call_within_its_bounds() {
+    use std::time::{Duration, Instant};
+    let run = |markup: &str, room: usize, ms: u64, composing: Composing| {
+        let (theme, request) = (twentytwentyfive(), Request::default());
+        let dispatch: Arc<dyn Dispatch> = Arc::new(Ext::default());
+        scoped(&dispatch, || {
+            let late = Arc::default();
+            let site = Posts { reads: 0, late };
+            let mut renderer = Renderer::new(&theme, &site, &request);
+            renderer.composing = composing;
+            let until = Instant::now() + Duration::from_millis(ms);
+            let bounds = crate::shortcodes::ShortcodeBounds { room, until };
+            let made = renderer.do_blocks_within(markup.as_bytes(), bounds);
+            assert_eq!(renderer.composing.nested, 0);
+            assert!(renderer.shortcode_bounds.is_none());
+            made.map(|html| String::from_utf8(html).unwrap())
+        })
+    };
+    let of = |blocks| Composing {
+        blocks,
+        ..Composing::default()
+    };
+    let two = format!("{SHOW} and {SHOW}");
+    let html = "<i>x:</i> and <i>x:</i>".to_string();
+    let much = Err("the blocks made too much");
+    assert_eq!(run(&two, html.len(), 60_000, of(4)), Ok(html.clone()));
+    assert_eq!(run(&two, html.len() - 1, 60_000, of(4)), much);
+    assert_eq!(run(&two, html.len(), 60_000, of(3)), much);
+    let late = Err("the blocks ran past the call's time");
+    assert_eq!(run(&two, html.len(), 0, of(4)), late);
+}

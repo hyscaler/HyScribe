@@ -126,7 +126,9 @@ pub(crate) async fn content_reads(content: &str) -> Database {
 }
 
 /// `WP_Query`'s answer to each case of `reference/post-query/golden.sh`: the
-/// posts in order, how many and the pages, over either database.
+/// posts in order, how many and the pages, over either database; but a meta
+/// key is matched exactly (docs/COMPATIBILITY.md), so `PRICE` is not `price`
+/// and finds the sticky post alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn posts_are_listed_as_wp_query_lists_them() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -150,6 +152,10 @@ async fn posts_are_listed_as_wp_query_lists_them() {
     let mut wrong = Vec::new();
     for line in golden.lines() {
         let (args, php) = line.split_once('\t').unwrap();
+        let expected = match args {
+            r#"{"meta_key":"PRICE"}"# => r#"{"ids":[905],"found":0,"pages":0}"#,
+            _ => php,
+        };
         let asked = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
         let mut read = Read::Shadow(&db);
         let time = std::time::Duration::from_secs(60);
@@ -164,7 +170,7 @@ async fn posts_are_listed_as_wp_query_lists_them() {
             let (total, pages) = (found.total, found.max_pages);
             format!(r#"{{"ids":{ids:?},"found":{total},"pages":{pages}}}"#).replace(' ', "")
         });
-        if ours.as_deref() != Some(php) {
+        if ours.as_deref() != Some(expected) {
             wrong.push(format!("{args}\n  PHP {php}\n  ours {ours:?}"));
         }
     }

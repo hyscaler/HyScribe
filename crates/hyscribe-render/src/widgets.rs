@@ -15,7 +15,7 @@ use crate::autop::wpautop;
 use crate::balance::force_balance_tags;
 use crate::blocks::{Block, is_pcre_space, parse_blocks};
 use crate::categories::{dropdown_select, terms};
-use crate::classic::search_form;
+use crate::classic::{loginout, register_link, search_form};
 use crate::content::replace_insecure_home_url;
 use crate::content_tags::filter_content_tags;
 use crate::core_blocks::calendar::request_calendar;
@@ -235,6 +235,28 @@ pub(crate) struct Args {
     pub(crate) after_title: Vec<u8>,
 }
 
+/// `$args` as the callback of an extension's `widget` takes them, for the
+/// widget `id`.
+fn own_args(args: &Args, id: &[u8], widget: &hooks::ExtWidget) -> Value {
+    let text = |name: &str, bytes: &[u8]| (Key::String(name.into()), Value::String(bytes.to_vec()));
+    Value::Array(vec![
+        text("before_widget", &args.before_widget),
+        text("after_widget", &args.after_widget),
+        text("before_title", &args.before_title),
+        text("after_title", &args.after_title),
+        text("widget_id", id),
+        text("widget_name", widget.name.as_bytes()),
+    ])
+}
+
+/// `$widget_object->id` once `WP_Widget::_register()` registered the class
+/// `base`: that of its last stored instance, else of number 1.
+fn last_id(site: &dyn crate::site::Site, base: &str) -> Vec<u8> {
+    let settings = widget_settings(&|name| site.option(name), base).unwrap_or_default();
+    let last = instances(base, settings).pop();
+    last.map_or_else(Vec::new, |widget| widget.id)
+}
+
 /// What a widget ID in a sidebar prints.
 pub(crate) enum Placed {
     /// No widget registers the ID, so `dynamic_sidebar()` skips it.
@@ -266,8 +288,13 @@ impl Renderer<'_> {
         }
         let id_base = attributes.get_str("idBase").filter(|id| isset(Some(id)));
         let id_base = id_base.map(Value::to_php_string).unwrap_or_default();
-        let Some(widget) = WIDGETS.iter().find(|w| w.id_base.as_bytes() == id_base) else {
-            return Vec::new();
+        let own = std::str::from_utf8(&id_base).ok();
+        let own = own.and_then(|base| Some((base, hooks::widget_type(base)?)));
+        let core = WIDGETS.iter().find(|w| w.id_base.as_bytes() == id_base);
+        let classname = match (&own, core) {
+            (Some((_, own)), _) => own.class_name.as_str(),
+            (None, Some(core)) => core.classname,
+            (None, None) => return Vec::new(),
         };
         let encoded = attributes.get_path(&["instance", "encoded"]);
         let hash = attributes.get_path(&["instance", "hash"]);
@@ -284,14 +311,19 @@ impl Renderer<'_> {
             _ => Value::Array(Vec::new()),
         };
         let args = Args {
-            before_widget: format!("<div class=\"widget {}\">", widget.classname).into_bytes(),
+            before_widget: format!("<div class=\"widget {classname}\">").into_bytes(),
             after_widget: b"</div>".to_vec(),
             before_title: b"<h2 class=\"widgettitle\">".to_vec(),
             after_title: b"</h2>".to_vec(),
         };
+        if let Some((base, own)) = &own {
+            let id = last_id(self.context.site, base);
+            let args = own_args(&args, &id, own);
+            return hooks::render_widget(base, [args, instance]).unwrap_or_default();
+        }
         // `the_widget()` numbers its widget -1.
-        self.widget(widget, b"-1", &args, &instance)
-            .unwrap_or_default()
+        let shown = core.and_then(|core| self.widget(core, b"-1", &args, &instance));
+        shown.unwrap_or_default()
     }
 
     /// `wp_render_widget()` for a widget stored in a sidebar. A block theme
@@ -388,16 +420,13 @@ impl Renderer<'_> {
         if matches!(instance, Value::Null | Value::Bool(false)) {
             return Placed::Shown(Vec::new());
         }
-        let text =
-            |name: &str, bytes: &[u8]| (Key::String(name.into()), Value::String(bytes.to_vec()));
-        let wrappers = Value::Array(vec![
-            text("before_widget", &before_widget),
-            text("after_widget", &args.after_widget),
-            text("before_title", &args.before_title),
-            text("after_title", &args.after_title),
-            text("widget_id", id),
-            text("widget_name", widget.name.as_bytes()),
-        ]);
+        let wrapped = Args {
+            before_widget,
+            after_widget: args.after_widget.clone(),
+            before_title: args.before_title.clone(),
+            after_title: args.after_title.clone(),
+        };
+        let wrappers = own_args(&wrapped, id, &widget);
         match hooks::render_widget(base, [wrappers, parse_args(instance)]) {
             Some(printed) => Placed::Shown(printed),
             None => Placed::Unregistered,
@@ -463,12 +492,12 @@ impl Renderer<'_> {
             .concat()
         } else {
             let links = self.archive_links(b"monthly", Format::Html, count);
-            [
+            let list = [
                 b"\n\t\t\t<ul>\n\t\t\t\t",
                 &links[..],
                 b"\t\t\t</ul>\n\n\t\t\t",
-            ]
-            .concat()
+            ];
+            self.navigation_list((&title, "Archives"), list.concat())
         };
         [
             &args.before_widget[..],
@@ -543,12 +572,12 @@ impl Renderer<'_> {
                 ])
             };
             let items = self.category_list("category", "No categories", &listing, count, &args);
-            [
+            let list = [
                 &b"\n\t\t\t<ul>\n\t\t\t\t"[..],
                 &items,
                 b"\t\t\t</ul>\n\n\t\t\t",
-            ]
-            .concat()
+            ];
+            self.navigation_list((&title, "Categories"), list.concat())
         };
         [
             &args.before_widget[..],
@@ -621,14 +650,13 @@ impl Renderer<'_> {
             }
             items.extend_from_slice(b"\t\t\t\t\t\t\t\t\t</li>\n");
         }
+        let list = [&b"\n\t\t<ul>\n"[..], &items, b"\t\t\t\t\t</ul>\n\n\t\t"];
         [
             &b"\n\t\t"[..],
             &args.before_widget,
             b"\n\t\t",
             &titled(args, &title),
-            b"\n\t\t<ul>\n",
-            &items,
-            b"\t\t\t\t\t</ul>\n\n\t\t",
+            &self.navigation_list((&title, "Recent Posts"), list.concat()),
             &args.after_widget,
         ]
         .concat()
@@ -661,14 +689,13 @@ impl Renderer<'_> {
             items.extend(title);
             items.extend_from_slice(b"</a></li>");
         }
+        let id = esc_attr(&id);
+        let list = [&b"<ul id=\""[..], id.as_bytes(), b"\">", &items, b"</ul>"];
+        let title = widget_title(instance, b"Recent Comments");
         [
             &args.before_widget[..],
-            &titled(args, &widget_title(instance, b"Recent Comments")),
-            b"<ul id=\"",
-            esc_attr(&id).as_bytes(),
-            b"\">",
-            &items,
-            b"</ul>",
+            &titled(args, &title),
+            &self.navigation_list((&title, "Recent Comments"), list.concat()),
             &args.after_widget,
         ]
         .concat()
@@ -735,12 +762,12 @@ impl Renderer<'_> {
         if cloud.is_empty() {
             return Vec::new();
         }
+        let title = widget_title(instance, label.as_bytes());
+        let list = [&b"<div class=\"tagcloud\">"[..], &cloud, b"</div>\n"];
         [
             &args.before_widget[..],
-            &titled(args, &widget_title(instance, label.as_bytes())),
-            b"<div class=\"tagcloud\">",
-            &cloud,
-            b"</div>\n",
+            &titled(args, &title),
+            &self.navigation_list((&title, label), list.concat()),
             &args.after_widget,
         ]
         .concat()
@@ -769,24 +796,33 @@ impl Renderer<'_> {
         if list.is_empty() {
             return Vec::new();
         }
-        [
-            &args.before_widget[..],
-            &titled(args, &widget_title(instance, b"Pages")),
-            b"\n\t\t\t<ul>\n\t\t\t\t",
+        let title = widget_title(instance, b"Pages");
+        let list = [
+            &b"\n\t\t\t<ul>\n\t\t\t\t"[..],
             &list,
             b"\t\t\t</ul>\n\n\t\t\t",
+        ];
+        [
+            &args.before_widget[..],
+            &titled(args, &title),
+            &self.navigation_list((&title, "Pages"), list.concat()),
             &args.after_widget,
         ]
         .concat()
+    }
+
+    /// `current_theme_supports( 'html5', $kind )`.
+    fn html5(&self, kind: &str) -> bool {
+        let mut own = self.context.theme.registered("html5").iter();
+        self.context.site.html5_supports(kind)
+            || own.any(|(_, own)| own.to_php_string() == kind.as_bytes())
     }
 
     /// `WP_Widget_Search::widget()`.
     fn search_widget(&mut self, args: &Args, instance: &Value) -> Vec<u8> {
         let title = widget_title(instance, b"");
         let home = [&self.context.site.home_url()[..], b"/"].concat();
-        let mut own = self.context.theme.registered("html5").iter();
-        let html5 = self.context.site.html5_supports("search-form")
-            || own.any(|(_, kind)| kind.to_php_string() == b"search-form");
+        let html5 = self.html5("search-form");
         let form = search_form(html5, "", &home, &self.context.request.search_query);
         [
             &args.before_widget[..],
@@ -929,31 +965,28 @@ impl Renderer<'_> {
         .concat()
     }
 
-    /// `WP_Widget_Meta::widget()`, in the XHTML format a block theme gets.
+    /// `WP_Widget_Meta::widget()`.
     fn meta_widget(&self, args: &Args, instance: &Value) -> Vec<u8> {
-        let context = &self.context;
-        let site = context.site;
+        let site = self.context.site;
         let title = widget_title(instance, b"Meta");
-        let register = if is_empty_string(&site.option("users_can_register").unwrap_or_default()) {
-            Vec::new()
-        } else {
-            let url = context.site_url(b"/wp-login.php?action=register");
-            [b"<li><a href=\"", &url[..], b"\">Register</a></li>"].concat()
-        };
-        let login = esc_url(&context.site_url(b"/wp-login.php"));
+        let (register, _) = register_link(site, &[]);
+        let (login, _) = loginout(site, &[]);
         let feed = |name| esc_url(&permalinks::feed_link(site, name));
-        [
-            &args.before_widget[..],
-            &titled(args, &title),
-            b"\n\t\t<ul>\n\t\t\t",
+        let list = [
+            &b"\n\t\t<ul>\n\t\t\t"[..],
             &register,
-            b"\t\t\t<li><a href=\"",
+            b"\t\t\t<li>",
             &login,
-            b"\">Log in</a></li>\n\t\t\t<li><a href=\"",
+            b"</li>\n\t\t\t<li><a href=\"",
             &feed("rss2"),
             b"\">Entries feed</a></li>\n\t\t\t<li><a href=\"",
             &feed("comments_rss2"),
             b"\">Comments feed</a></li>\n\n\t\t\t<li><a href=\"https://wordpress.org/\">WordPress.org</a></li>\n\t\t</ul>\n\n\t\t",
+        ];
+        [
+            &args.before_widget[..],
+            &titled(args, &title),
+            &self.navigation_list((&title, "Meta"), list.concat()),
             &args.after_widget,
         ]
         .concat()

@@ -8,8 +8,8 @@ use std::borrow::Cow;
 use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_model::hooks::{apply_filters, apply_filters_truthy};
-use hyscribe_phpser::{Key, Value};
-use hyscribe_render::template_types::PART_AREAS;
+use hyscribe_phpser::Value;
+use hyscribe_render::template_types::part_areas;
 use hyscribe_render::theme::Theme;
 
 use super::boxes::{Placed, available_script, sortables};
@@ -31,21 +31,6 @@ pub struct Editing<'a> {
     pub browser: &'a Browser<'a>,
     /// `$_SERVER['REQUEST_URI']`, slashed.
     pub uri: &'a str,
-}
-
-/// `get_allowed_block_template_part_areas()` as PHP lists it.
-pub(crate) fn part_areas() -> Value {
-    let areas = PART_AREAS.iter().zip(0..).map(|(area, i)| {
-        let area = object(vec![
-            ("area", text(area.area)),
-            ("label", text(area.label)),
-            ("description", text(area.description)),
-            ("icon", text(area.icon)),
-            ("area_tag", text(area.tag)),
-        ]);
-        (Key::Int(i), area)
-    });
-    Value::Array(areas.collect())
 }
 
 /// `user_can_richedit()` in `browser`, for a user whose `rich_editing` is

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The preview of a legacy widget the block widgets editor draws, with core's
+# widgets and one a plugin registers, for reference/rest/golden.sh: alone
+# under the block theme of the default install with the plugin the test
+# extension stands in for, and with HYSCRIBE_THEME for the classic themes of
+# reference/package-themes (golden.sh widget-render). Instances are signed
+# with the salt widget-render.php sets.
+POST	/?rest_route=/wp/v2/widget-types/text/render	restore,json	{"instance":{"encoded":"YTo0OntzOjU6InRpdGxlIjtzOjg6IlNheSAmIGRvIjtzOjQ6InRleHQiO3M6MjE6Ik9uZQoKVHdvIDxiPnRocmVlPC9iPiI7czo2OiJmaWx0ZXIiO2I6MTtzOjY6InZpc3VhbCI7YjoxO30=","hash":"2f1b89af7056c912eeb4a5d067c8bc34"}}
+POST	/?rest_route=/wp/v2/widget-types/search/render	restore,json,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YToxOntzOjU6InRpdGxlIjtzOjQ6IkZpbmQiO30=","hash":"73a5d77b21a01d7bf5bfa23cd1a85458"}}
+POST	/?rest_route=/wp/v2/widget-types/search/render	restore,json,skip=author+contributor+editor+subscriber	{}
+POST	/?rest_route=/wp/v2/widget-types/search/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YTowOnt9","hash":"00"}}
+POST	/?rest_route=/wp/v2/widget-types/search/render	restore,json,skip=author+contributor+editor+subscriber	{"instance":"x"}
+POST	/?rest_route=/wp/v2/widget-types/search/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":[]}
+POST	/?rest_route=/wp/v2/widget-types/archives/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YTozOntzOjU6InRpdGxlIjtzOjA6IiI7czo1OiJjb3VudCI7aToxO3M6ODoiZHJvcGRvd24iO2k6MTt9","hash":"d2d29ab8b99b385ef741073730fb5057"}}
+POST	/?rest_route=/wp/v2/widget-types/categories/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YTozOntzOjU6InRpdGxlIjtzOjE6IkMiO3M6NToiY291bnQiO2k6MTtzOjg6ImRyb3Bkb3duIjtpOjE7fQ==","hash":"50afb4e2f69684a2721e3b935e3428c2"}}
+POST	/?rest_route=/wp/v2/widget-types/calendar/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YToxOntzOjU6InRpdGxlIjtzOjA6IiI7fQ==","hash":"8ff4f439f2ffb08249ac3013a958f90d"}}
+POST	/?rest_route=/wp/v2/widget-types/recent-posts/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YTozOntzOjU6InRpdGxlIjtzOjA6IiI7czo2OiJudW1iZXIiO2k6MjtzOjk6InNob3dfZGF0ZSI7YjoxO30=","hash":"c4d232992aeec6aefc2c5a88d2bd503a"}}
+POST	/?rest_route=/wp/v2/widget-types/recent-comments/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YToyOntzOjU6InRpdGxlIjtzOjA6IiI7czo2OiJudW1iZXIiO2k6Mjt9","hash":"5bce7b6cc8f896db7a64f63b3613bbf7"}}
+POST	/?rest_route=/wp/v2/widget-types/nav_menu/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YToyOntzOjU6InRpdGxlIjtzOjE6Ik0iO3M6ODoibmF2X21lbnUiO2k6MDt9","hash":"4a7fd098918de1874e4fb637f4e5ec1c"}}
+POST	/?rest_route=/wp/v2/widget-types/custom_html/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YToyOntzOjU6InRpdGxlIjtzOjE6IkgiO3M6NzoiY29udGVudCI7czo4OiI8cD54PC9wPiI7fQ==","hash":"22b7394f8decfea8a0811783649c10da"}}
+POST	/?rest_route=/wp/v2/widget-types/block/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YToxOntzOjc6ImNvbnRlbnQiO3M6NTQ6IjwhLS0gd3A6cGFyYWdyYXBoIC0tPgo8cD5IaTwvcD4KPCEtLSAvd3A6cGFyYWdyYXBoIC0tPiI7fQ==","hash":"526635dbd99add39429e2ad175568380"}}
+POST	/?rest_route=/wp/v2/widget-types/block/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YToxOntzOjc6ImNvbnRlbnQiO3M6MjMzOiI8IS0tIHdwOmdyb3VwIHsic3R5bGUiOnsiZWxlbWVudHMiOnsibGluayI6eyJjb2xvciI6eyJ0ZXh0IjoiIzExMSJ9fX19LCJsYXlvdXQiOnsidHlwZSI6ImZsZXgiLCJqdXN0aWZ5Q29udGVudCI6InJpZ2h0In19IC0tPgo8ZGl2IGNsYXNzPSJ3cC1ibG9jay1ncm91cCI+PCEtLSB3cDpwYXJhZ3JhcGggLS0+CjxwPkhpPC9wPgo8IS0tIC93cDpwYXJhZ3JhcGggLS0+PC9kaXY+CjwhLS0gL3dwOmdyb3VwIC0tPiI7fQ==","hash":"5e6adc4f90a1474be1776050d8f125f7"}}
+POST	/?rest_route=/wp/v2/widget-types/block/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YToxOntzOjc6ImNvbnRlbnQiO3M6NDI2OiI8IS0tIHdwOmdyb3VwIHsiY2xhc3NOYW1lIjoiaXMtc3R5bGUtc2VjdGlvbi0xIiwic3R5bGUiOnsiY3NzIjoiY29sb3I6cmVkIn19IC0tPgo8ZGl2IGNsYXNzPSJ3cC1ibG9jay1ncm91cCBpcy1zdHlsZS1zZWN0aW9uLTEgaGFzLWN1c3RvbS1jc3MiPjwhLS0gd3A6YnV0dG9ucyAtLT4KPGRpdiBjbGFzcz0id3AtYmxvY2stYnV0dG9ucyI+PCEtLSB3cDpidXR0b24geyJjbGFzc05hbWUiOiJpcy1zdHlsZS1vdXRsaW5lIn0gLS0+CjxkaXYgY2xhc3M9IndwLWJsb2NrLWJ1dHRvbiBpcy1zdHlsZS1vdXRsaW5lIj48YSBjbGFzcz0id3AtYmxvY2stYnV0dG9uX19saW5rIHdwLWVsZW1lbnQtYnV0dG9uIj5HbzwvYT48L2Rpdj4KPCEtLSAvd3A6YnV0dG9uIC0tPjwvZGl2Pgo8IS0tIC93cDpidXR0b25zIC0tPjwvZGl2Pgo8IS0tIC93cDpncm91cCAtLT4iO30=","hash":"c2a45e0059fd14751cb92f5d4f7f765b"}}
+POST	/?rest_route=/wp/v2/widget-types/media_video/render	restore,json,hash,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YTozOntzOjU6InRpdGxlIjtzOjE6IlYiO3M6MzoidXJsIjtzOjI3OiJodHRwOi8vMTI3LjAuMC4xOjgwODEvYS5tcDQiO3M6MzoibXA0IjtzOjI3OiJodHRwOi8vMTI3LjAuMC4xOjgwODEvYS5tcDQiO30=","hash":"f8c641a27c3213ea75b3cf56aad08c3b"}}
+POST	/?rest_route=/wp/v2/widget-types/ext_widget/render	restore,json,skip=author+contributor+editor+subscriber	{"instance":{"encoded":"YToxOntzOjU6InRpdGxlIjtzOjU6IlByb21vIjt9","hash":"d36616e5e57245c6d1e32635faac0650"}}
+POST	/?rest_route=/wp/v2/widget-types/ext_widget/render	restore,json,hash,skip=author+contributor+editor+subscriber	{}
+POST	/?rest_route=/wp/v2/widget-types/archives/render	restore,json,hash,skip=author+contributor+editor+subscriber	{}
+POST	/?rest_route=/wp/v2/widget-types/categories/render	restore,json,hash,skip=author+contributor+editor+subscriber	{}
+POST	/?rest_route=/wp/v2/widget-types/pages/render	restore,json,hash,skip=author+contributor+editor+subscriber	{}
+POST	/?rest_route=/wp/v2/widget-types/meta/render	restore,json,hash,skip=author+contributor+editor+subscriber	{}
+POST	/?rest_route=/wp/v2/widget-types/nope/render	restore,json,skip=author+contributor+editor+subscriber	{}
+POST	/?rest_route=/wp/v2/widget-types/text/render	restore,skip=author+contributor+editor+subscriber	
+POST	/?rest_route=/wp/v2/widget-types/text/render&_fields=other	restore,json,hash,skip=author+contributor+editor+subscriber	{}
+OPTIONS	/?rest_route=/wp/v2/widget-types/text/render	skip=author+contributor+editor+subscriber	
+GET	/?rest_route=/wp/v2/widget-types/text/render	skip=author+contributor+editor+subscriber	

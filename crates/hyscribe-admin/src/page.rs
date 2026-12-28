@@ -745,6 +745,21 @@ fn admin_prefetch(site: &dyn PageSite, page: &Page, assets: &Assets) -> Vec<u8> 
     assets.prefetch(site, (&[], &EDITOR_PREFETCH_STYLES), &next)
 }
 
+/// `wp_common_block_scripts_and_styles()` of a block editor's screen, on
+/// `admin_enqueue_scripts`.
+pub(crate) fn block_assets(assets: &mut Assets, site: &dyn PageSite) {
+    site.enqueue_block_types();
+    if site.active_theme().support("wp-block-styles").is_some() {
+        assets.enqueue_style("wp-block-library-theme");
+    }
+    if !site.active_theme().has_theme_json() {
+        assets.enqueue_style("classic-theme-styles");
+    }
+    site.block_assets_phase(true);
+    do_action("enqueue_block_assets", &[]);
+    site.block_assets_phase(false);
+}
+
 /// `admin_enqueue_scripts`: what every screen enqueues, with this
 /// request's data.
 fn enqueue(
@@ -771,17 +786,7 @@ fn enqueue(
     // `admin-header.php` does `admin_enqueue_scripts`.
     if block_editor {
         do_action("enqueue_block_editor_assets", &[]);
-        // `wp_common_block_scripts_and_styles()` on `admin_enqueue_scripts`.
-        site.enqueue_block_types();
-        if site.active_theme().support("wp-block-styles").is_some() {
-            assets.enqueue_style("wp-block-library-theme");
-        }
-        if !site.active_theme().has_theme_json() {
-            assets.enqueue_style("classic-theme-styles");
-        }
-        site.block_assets_phase(true);
-        do_action("enqueue_block_assets", &[]);
-        site.block_assets_phase(false);
+        block_assets(assets, site);
     }
     assets.enqueue_style("wp-commands");
     // The extensions' callbacks run after those of `default-filters.php`
@@ -836,15 +841,6 @@ fn enqueue(
         assets.set_color_scheme(Some(url));
     }
     let secure_site = Urls::site_url(site).starts_with("https://");
-    // `wp_set_client_side_media_processing_flag()`, `admin_init`'s: in a
-    // secure context, and under isolation for Chromium 137 and later.
-    if crate::isolation::client_side_media(page.origin.starts_with("https://"), page.origin) {
-        let mut flags = vec!["window.__clientSideMediaProcessing = true;".to_string()];
-        if crate::isolation::supported(browser.user_agent) {
-            flags.push("window.__documentIsolationPolicy = true;".into());
-        }
-        assets.set_script_data("wp-block-editor", "before", list(flags));
-    }
     let user_id = site.user_id();
     let secure = if secure_site { "1" } else { "" };
     let settings = object(vec![
@@ -864,6 +860,31 @@ fn enqueue(
         "data",
         text(&format!("var heartbeatSettings = {};", json(&heartbeat))),
     );
+    editors_data(assets, site, (look, back), (page.origin, browser));
+}
+
+/// The data of the block editor's packages and the command palette, which an
+/// admin screen adds to their scripts.
+pub(crate) fn editors_data(
+    assets: &mut Assets,
+    site: &dyn PageSite,
+    (look, back): (Look, &str),
+    (origin, browser): (&str, &Browser),
+) {
+    let list = |entries: Vec<String>| {
+        let entries = entries.into_iter().map(|entry| text(&entry));
+        Value::Array((0..).map(Key::Int).zip(entries).collect())
+    };
+    let user_id = site.user_id();
+    // `wp_set_client_side_media_processing_flag()`, `admin_init`'s: in a
+    // secure context, and under isolation for Chromium 137 and later.
+    if crate::isolation::client_side_media(origin.starts_with("https://"), origin) {
+        let mut flags = vec!["window.__clientSideMediaProcessing = true;".to_string()];
+        if crate::isolation::supported(browser.user_agent) {
+            flags.push("window.__documentIsolationPolicy = true;".into());
+        }
+        assets.set_script_data("wp-block-editor", "before", list(flags));
+    }
     assets.set_script_data(
         "wp-data",
         "after",
@@ -943,7 +964,7 @@ pub fn chromium_version(user_agent: &[u8]) -> Option<i64> {
 }
 
 /// The emoji styles `wp_enqueue_emoji_styles()` adds inline.
-const EMOJI_STYLES: &str = "\n\timg.wp-smiley, img.emoji {\n\t\tdisplay: inline !important;\n\t\tborder: none !important;\n\t\tbox-shadow: none !important;\n\t\theight: 1em !important;\n\t\twidth: 1em !important;\n\t\tmargin: 0 0.07em !important;\n\t\tvertical-align: -0.1em !important;\n\t\tbackground: none !important;\n\t\tpadding: 0 !important;\n\t}";
+pub(crate) const EMOJI_STYLES: &str = "\n\timg.wp-smiley, img.emoji {\n\t\tdisplay: inline !important;\n\t\tborder: none !important;\n\t\tbox-shadow: none !important;\n\t\theight: 1em !important;\n\t\twidth: 1em !important;\n\t\tmargin: 0 0.07em !important;\n\t\tvertical-align: -0.1em !important;\n\t\tbackground: none !important;\n\t\tpadding: 0 !important;\n\t}";
 
 /// From the doctype to the head's first script, as `_wp_admin_html_begin()`
 /// and `admin-header.php` print them.

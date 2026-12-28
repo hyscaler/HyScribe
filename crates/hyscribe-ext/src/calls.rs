@@ -5721,6 +5721,8 @@ const UNGRANTED: &[&str] = &[
     "is_plugin_active",
     "is_plugin_inactive",
     "wp_get_theme",
+    "wp_get_global_settings",
+    "wp_get_global_styles",
     "sanitize_text_field",
     "sanitize_email",
     "esc_js",

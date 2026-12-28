@@ -10,7 +10,7 @@
 //! areas.
 
 use hyscribe_phpser::{Key, Value};
-use hyscribe_render::template_types::PART_AREAS;
+use hyscribe_render::template_types::part_areas;
 use hyscribe_render::theme::headers::Headers;
 use hyscribe_render::theme::{self, Theme};
 
@@ -287,16 +287,7 @@ fn packaged_entry(
         let rest = theme.registered("rest").iter();
         let types = rest.map(|(_, types)| ("default_template_types", types.clone()));
         fields.extend(types);
-        let areas = PART_AREAS.iter().map(|area| {
-            object([
-                ("area", text(area.area)),
-                ("label", text(area.label)),
-                ("description", text(area.description)),
-                ("icon", text(area.icon)),
-                ("area_tag", text(area.tag)),
-            ])
-        });
-        fields.push(("default_template_part_areas", list(areas.collect())));
+        fields.push(("default_template_part_areas", part_areas()));
     }
     let named = |(name, value): (&str, Value)| (Key::String(name.as_bytes().to_vec()), value);
     fields.into_iter().map(named).collect()
@@ -371,7 +362,16 @@ fn prepared(context: &Context, params: &Params, of: &Installed) -> Result<Respon
     let active = Some(context.site.theme()).filter(|theme| theme.slug() == slug);
     let theme = match (of, active) {
         (Installed::Packaged(theme, headers), active) => packaged_entry(theme, headers, active),
-        (Installed::Embedded(_), Some(active)) => active.registered("rest").to_vec(),
+        (Installed::Embedded(_), Some(active)) => {
+            let mut fields = active.registered("rest").to_vec();
+            for (name, value) in &mut fields {
+                // As exported but for the areas an extension adds.
+                if name.to_php_string() == b"default_template_part_areas" {
+                    *value = part_areas();
+                }
+            }
+            fields
+        }
         (Installed::Embedded(slug), None) => theme::rest_entry(slug).unwrap_or_default(),
     };
     let block_theme = active.is_some_and(Theme::is_block_theme);

@@ -304,9 +304,13 @@ fn widgets(_: Vec<Value>) -> Answer {
 }
 
 /// `customize_register`: a panel, a section, settings, a control and a
-/// partial, as a theme adds them, with one replaced and one removed.
+/// partial, as a theme adds them, with one replaced and one removed, or
+/// nothing while `ext_note` is `bare`.
 fn register(_: Vec<Value>) -> Answer {
     let why = |e: SdkError| format!("{e:?}");
+    if options::get("ext_note").map_err(why)? == Some(Value::Text("bare".into())) {
+        return Ok(Value::Null);
+    }
     let number = u32::from;
     let panel = r#"{"title":"Panel"}"#;
     let section = r#"{"title":"Links","panel":"hyscribe_panel"}"#;

@@ -7907,10 +7907,11 @@ fn theme_supports_follow_the_setup() {
         let added = ThemeCall::AddSupport(feature.into(), args);
         assert_eq!(theme.answer(&added), Ok(Value::Null));
     };
-    // Without its types `html5` takes core's defaults, which are not kept.
+    // Without its types `html5` takes core's defaults.
     add("html5", Vec::new());
     assert_eq!(supports(&theme, &["html5"]), yes);
-    assert_eq!(supports(&theme, &["html5", "script"]), unserved);
+    assert_eq!(supports(&theme, &["html5", "script"]), no);
+    assert_eq!(supports(&theme, &["html5", "search-form"]), yes);
     // Thumbnails for some post types, then for all.
     add("post-thumbnails", list(&["page"]));
     assert_eq!(supports(&theme, &["post-thumbnails", "page"]), yes);
@@ -9409,6 +9410,14 @@ fn html5_kinds_are_the_themes_own() {
     assert!(!theme.supports_kind("html5", "navigation-widgets"));
     theme.answer(&html5(&["navigation-widgets"])).unwrap();
     assert!(theme.supports_kind("html5", "navigation-widgets"));
+    assert!(!theme.supports_kind("html5", "script"));
+    // Without a list core adds the three it began with.
+    theme
+        .answer(&ThemeCall::AddSupport("html5".into(), Vec::new()))
+        .unwrap();
+    for kind in ["navigation-widgets", "search-form", "comment-list"] {
+        assert!(theme.supports_kind("html5", kind), "{kind}");
+    }
     assert!(!theme.supports_kind("html5", "script"));
 }
 

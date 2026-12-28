@@ -7,6 +7,7 @@
 //! their `wp_theme` term, and a part its `wp_template_part_area`.
 
 use hyscribe_phpser::{Value, is_empty_string, lookup};
+use hyscribe_render::template_types::allowed_area;
 
 use super::content::Resolver;
 use super::query::{self, Kind, Query, Template, names_an_entity, stylesheet};
@@ -16,14 +17,6 @@ use crate::hooks::pre_insert;
 use crate::posts::write::{Outcome, Plan, Save, Write, Writing, as_stored};
 use crate::request::{Arg, Params, Sanitize, arg};
 use crate::response::{Response, RestError, text};
-
-/// The areas `get_allowed_block_template_part_areas()` gives.
-const AREAS: [&[u8]; 4] = [
-    b"uncategorized",
-    b"header",
-    b"footer",
-    b"navigation-overlay",
-];
 
 /// The arguments of a create, with `required` and defaults, or an update.
 pub(super) fn save_args(kind: Kind, create: bool) -> Vec<Arg> {
@@ -115,12 +108,6 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
     })
 }
 
-/// `_filter_block_template_part_area()`.
-fn area(area: &[u8]) -> Vec<u8> {
-    let allowed = AREAS.contains(&area);
-    if allowed { area } else { b"uncategorized" }.to_vec()
-}
-
 /// A content or title given: a string, or an array's `raw`, for the title
 /// only when not empty (`! empty()`).
 fn raw(given: &Value, title: bool) -> Option<Vec<u8>> {
@@ -188,9 +175,9 @@ fn changes(
     if kind == Kind::Part {
         let stored = template.and_then(|template| template.area.clone());
         let given = match params.get("area") {
-            Some(given) => Some(area(&given.to_php_string())),
+            Some(given) => Some(allowed_area(&given.to_php_string())),
             None if file.is_some() && stored.as_deref().is_some_and(|a| !is_empty_string(a)) => {
-                stored.as_deref().map(area)
+                stored.as_deref().map(allowed_area)
             }
             None if stored.as_deref().is_none_or(is_empty_string) => {
                 Some(b"uncategorized".to_vec())

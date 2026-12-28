@@ -16,7 +16,7 @@ use super::inline_script::inline_script_tag;
 use super::menus::page_args;
 use super::navigation::paginate_links_tag;
 use super::text::text_tag;
-use super::{Classic, Scope, Unserved};
+use super::{Classic, Scope, Unserved, session};
 use crate::attachment::{ImageOptions, Size, attachment_image};
 use crate::core_blocks::comment_list::{self, ListArgs};
 use crate::core_blocks::{Context, Look, Thread, open_comment_form, tag_avatar};
@@ -335,11 +335,11 @@ impl Classic {
                 if echo { markup } else { Vec::new() }
             }
             ("wp_loginout", 0..=2) => {
-                let (link, display) = self.loginout(scope, args);
+                let (link, display) = session::loginout(scope.site, args);
                 if display { link } else { Vec::new() }
             }
             ("wp_register", 0..=3) => {
-                let (link, display) = self.register_link(scope, args);
+                let (link, display) = session::register_link(scope.site, args);
                 if display { link } else { Vec::new() }
             }
             ("comments_popup_link", 0..=5) => self.comments_popup_link(scope, args)?,
@@ -517,15 +517,15 @@ impl Classic {
                 let (markup, echo) = self.page_menu(scope, args.first())?;
                 if echo { Value::Null } else { string(markup) }
             }
-            ("wp_login_url", [] | [_] | [_, _]) => string(self.login_url(scope, args)),
-            ("wp_registration_url", []) => string(self.registration_url(scope)),
-            ("wp_logout_url", [] | [_]) => string(self.logout_url(scope, args)?),
+            ("wp_login_url", [] | [_] | [_, _]) => string(session::login_url(scope.site, args)),
+            ("wp_registration_url", []) => string(session::registration_url(scope.site)),
+            ("wp_logout_url", [] | [_]) => string(session::logout_url(scope.site, args)?),
             ("wp_loginout", [] | [_] | [_, _]) => {
-                let (link, display) = self.loginout(scope, args);
+                let (link, display) = session::loginout(scope.site, args);
                 if display { Value::Null } else { string(link) }
             }
             ("wp_register", [] | [_] | [_, _] | [_, _, _]) => {
-                let (link, display) = self.register_link(scope, args);
+                let (link, display) = session::register_link(scope.site, args);
                 if display { Value::Null } else { string(link) }
             }
             ("get_comment_pages_count", []) => Value::Int(self.comment_pages_count()),

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! What an extension's `context` reads of the site anywhere in a request
-//! (SDK 0.8): `get_bloginfo()`, the active plugins and the active theme.
+//! (SDK 0.8): `get_bloginfo()`, the active plugins, the active theme and its
+//! global settings and styles (SDK 0.10).
 
 use hyscribe_admin::appearance::{HEADER_BYTES, file_data};
 use hyscribe_kses::{esc_url_raw, strip_tags};
@@ -20,6 +21,8 @@ pub(super) const NAMES: &[&str] = &[
     "is_plugin_active",
     "is_plugin_inactive",
     "wp_get_theme",
+    "wp_get_global_settings",
+    "wp_get_global_styles",
 ];
 
 /// The version of WordPress HyScribe answers as, `$wp_version`.
@@ -68,8 +71,52 @@ pub(super) fn answer(
             };
             theme_headers(&header, &stylesheet, template)
         }
+        ("wp_get_global_settings" | "wp_get_global_styles", [] | [_] | [_, _]) => {
+            let path = global_path(args)?;
+            let running = site.running.as_ref();
+            let running = running.filter(|running| running.request.templates().is_some());
+            let classic = running.map(|own| crate::classic_global_styles(site, reads, own));
+            let global = classic.as_deref().unwrap_or(site.theme.global_styles());
+            let all = match name {
+                "wp_get_global_settings" => global.settings(),
+                _ => global.styles(),
+            };
+            let found = path.iter().try_fold(all, |of, key| of.get(key));
+            // `_wp_array_get()` answers all of them for a path with nothing.
+            found.unwrap_or(all).clone()
+        }
         _ => return Err(UNSERVED),
     })
+}
+
+/// The path `$path` and `$context` name: `block_name` goes before it, and the
+/// theme's own origin and resolved variables are not served.
+fn global_path(args: &[Value]) -> Result<Vec<Key>, &'static str> {
+    let array = |at: usize| match args.get(at) {
+        None => Ok(&[][..]),
+        Some(value) => value.as_array().ok_or(UNSERVED),
+    };
+    let (path, context) = (array(0)?, array(1)?);
+    let mut keys = Vec::new();
+    for (name, value) in context {
+        match name.to_php_string().as_slice() {
+            b"block_name" if !value.is_empty() => {
+                let block = Key::from_php_string(value.to_php_string());
+                keys = vec![Key::String(b"blocks".to_vec()), block];
+            }
+            b"origin" if value.to_php_string() == b"base" => return Err(UNSERVED),
+            b"transforms" => return Err(UNSERVED),
+            _ => {}
+        }
+    }
+    for (_, key) in path {
+        keys.push(match key {
+            Value::String(name) => Key::from_php_string(name.clone()),
+            Value::Int(at) => Key::Int(*at),
+            _ => return Err(UNSERVED),
+        });
+    }
+    Ok(keys)
 }
 
 /// `get_bloginfo( $show, $filter )`: the theme's URLs and the version

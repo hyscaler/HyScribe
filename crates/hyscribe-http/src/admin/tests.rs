@@ -1065,7 +1065,7 @@ async fn the_customizer_s_refusals() {
 /// `page` as `reference/customize/mask.php` masks PHP's: its nonces and time
 /// as `masked_nonces` has them, a changeset UUID PHP made, the server's date
 /// and its clock.
-fn customize_masked(page: &str, query: &str) -> String {
+pub(crate) fn customize_masked(page: &str, query: &str) -> String {
     let mut page = masked_nonces(page);
     let key = "\"initialServerDate\":\"";
     let now = page
@@ -1149,32 +1149,35 @@ async fn customizer_row(site: &Arc<Site>, cookies: &str, n: usize, f: &[&str]) {
         .unwrap();
     assert_eq!(response.status().as_u16(), 200, "{query} {referer}");
     let page = customize_masked(&page_of(response).await, &query);
-    if sha256(&page) != f[5].strip_prefix("sha256:").unwrap() {
-        let kept = format!(
-            "{}/../../target/pages/customize/{}.html",
-            env!("CARGO_MANIFEST_DIR"),
-            n + 1
-        );
-        let php = std::fs::read_to_string(&kept).unwrap_or_default();
-        let mine = format!(
-            "{}/../../target/pages/customize-hyscribe",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        std::fs::create_dir_all(&mine).unwrap();
-        std::fs::write(format!("{mine}/{}.html", n + 1), &page).unwrap();
-        let at = page.bytes().zip(php.bytes()).position(|(a, b)| a != b);
-        let around = |text: &str, at: usize| {
-            text.get(at.saturating_sub(120)..(at + 240).min(text.len()))
-                .unwrap_or_default()
-                .to_string()
-        };
-        let at = at.unwrap_or_default();
-        panic!(
-            "{query} differs from {kept} at byte {at}\nHyScribe: {}\nPHP: {}",
-            around(&page, at),
-            around(&php, at)
-        );
+    let php = f[5].strip_prefix("sha256:").unwrap();
+    if let Some(differs) = page_differs(("customize", &(n + 1).to_string()), &page, php) {
+        panic!("{query}: {differs}");
     }
+}
+
+/// Where `page` first differs from PHP's of the hash `php`, kept as `name`
+/// in `target/pages/<folder>` by the golden's script; ours is kept beside it.
+pub(crate) fn page_differs((folder, name): (&str, &str), page: &str, php: &str) -> Option<String> {
+    if sha256(page) == php {
+        return None;
+    }
+    let pages = format!("{}/../../target/pages", env!("CARGO_MANIFEST_DIR"));
+    let kept = format!("{pages}/{folder}/{name}.html");
+    let php = std::fs::read_to_string(&kept).unwrap_or_default();
+    let mine = format!("{pages}/{folder}-hyscribe");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(format!("{mine}/{name}.html"), page).unwrap();
+    let at = page.bytes().zip(php.bytes()).position(|(a, b)| a != b);
+    let at = at.unwrap_or_default();
+    let around = |text: &str| {
+        let shown = at.saturating_sub(120)..(at + 240).min(text.len());
+        text.get(shown).unwrap_or_default().to_string()
+    };
+    Some(format!(
+        "differs from {kept} at byte {at}\nHyScribe: {}\nPHP: {}",
+        around(page),
+        around(&php)
+    ))
 }
 
 /// `php` and `page` are the same but for their preloads, of which `page`

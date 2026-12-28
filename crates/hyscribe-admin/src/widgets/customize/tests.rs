@@ -98,7 +98,21 @@ fn a_sidebar_shows_the_forms_of_its_widgets() {
     assert!(shown.settings.contains("Your theme has 3 widget areas"));
 }
 
-/// Nothing is shown where the theme has no classic widgets, where the
+/// Each sidebar is a block editor where the theme leaves it on: its widgets
+/// have settings and no forms, and its description is the editor's.
+#[test]
+fn the_block_editor_takes_the_place_of_the_forms() {
+    let site = Role("w84block:administrator");
+    let shown = customized(&site, &[], ("/hs-admin/customize", false)).unwrap();
+    assert!(shown.blocks);
+    assert!(!shown.instances.is_empty() && !shown.templates.is_empty());
+    assert!(shown.sidebars.iter().any(|shelf| shelf.count > 0));
+    for shelf in &shown.sidebars {
+        assert!(shelf.forms.is_empty() && shelf.description.is_empty());
+    }
+}
+
+/// Nothing is shown where the theme has no sidebars, where the
 /// screen would store its options anew, or for a widget without a form.
 #[test]
 fn what_the_customizer_would_store_is_not_answered() {
@@ -107,7 +121,6 @@ fn what_the_customizer_would_store_is_not_answered() {
     };
     assert!(shown("w84tt1:administrator", &[]));
     for role in [
-        "w84block:administrator",
         "w84xold:administrator",
         "w84xstring:administrator",
         "w84xplaced:administrator",

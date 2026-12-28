@@ -31,7 +31,9 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         enqueues: &enqueues,
         widgets: Some(("{\"shelf\":1}", "<i>to add</i>")),
         menus: ("{\"menus\":1}", &menus),
+        controls: 20,
         header_templates: true,
+        address: ("http://h/hs-admin/customize", "http://h"),
         pane: "<script id=\"pane-settings\"></script>",
     };
     let output = page(&Role("h9ssl:administrator"), &Browser::default(), &frame);
@@ -63,6 +65,7 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         embed_responsive: false,
         ios: true,
         theme_active: true,
+        controls: 20,
         header_templates: false,
         ..frame
     };

@@ -5983,7 +5983,7 @@ fn init_asks_for_addresses() {
         ..crate::Grants::default()
     });
     let text = |text: &str| Value::String(text.into());
-    let mut ask = |state: &mut State, name: &str, args: &[Value]| {
+    let ask = |state: &mut State, name: &str, args: &[Value]| {
         init_address(state, name.into(), args.to_vec())
     };
     let own = ask(state, "plugin_basename", &[]);

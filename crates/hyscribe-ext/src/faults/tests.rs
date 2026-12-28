@@ -200,6 +200,10 @@ fn visitors_faults_read_as_they_were_written() {
     let refused = [
         "",
         "visitors 1 2 trap a",
+        "visitors \n",
+        "visitors 1\n",
+        "visitors 1 \n",
+        "visitors 1 2\n",
         "visitors 0 2 trap a\n",
         "visitors x 2 trap a\n",
         "visitors 1 x trap a\n",

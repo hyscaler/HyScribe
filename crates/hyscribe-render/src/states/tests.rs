@@ -56,6 +56,25 @@ fn json(text: &str) -> Value {
     json_decode(text.as_bytes()).unwrap()
 }
 
+/// A block type outside `theme.json`'s metadata, an extension's, has its state
+/// under the selector its own registration names.
+#[test]
+fn a_block_type_theme_json_does_not_know_uses_its_own_selector() {
+    let global = twentytwentyfive().global;
+    let own = json(r#"{"selectors":{"root":".wp-block-ext-card .in"}}"#);
+    let own = BlockType::from_metadata(&own);
+    let attributes = json(r#"{"style":{"@mobile":{"color":{"text":"red"}}}}"#);
+    let html = b"<div class=\"wp-block-ext-card\"><p class=\"in\">x</p></div>".to_vec();
+    let (html, rules) = render(html, &attributes, "ext/card", &own, &global);
+    let html = String::from_utf8(html).unwrap();
+    let class = html.split('"').nth(1).unwrap();
+    let class = class.strip_prefix("wp-block-ext-card ").unwrap();
+    assert_eq!(
+        stylesheet(&rules),
+        format!("@media (width <= 480px){{.{class} .in{{color:red !important;}}}}")
+    );
+}
+
 /// `wp_get_block_state_element_selectors()` gives none for a blank root and
 /// skips a blank member of a list; a member that is an element itself is the
 /// whole selector.

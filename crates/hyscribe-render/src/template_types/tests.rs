@@ -32,3 +32,43 @@ fn default_types_are_php_s() {
         assert_eq!(named(slug), None, "{slug}");
     }
 }
+
+fn areas_after(answer: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let answer = hyscribe_phpser::json_decode(answer.as_bytes()).unwrap();
+    let answers = [(AREAS_FILTER, answer)];
+    let (areas, _) = hyscribe_testkit::hooks::recorded(&answers, named_areas);
+    let areas = areas.into_iter();
+    areas
+        .map(|known| {
+            let tag = known.text("area_tag");
+            (known.area, tag)
+        })
+        .collect()
+}
+
+/// Core's areas, those the filter answers in their place, and core's again
+/// for an answer that is no list; an entry without a name is no area.
+#[test]
+fn the_filter_decides_the_areas() {
+    let core = named_areas();
+    let names: Vec<&[u8]> = core.iter().map(|known| &known.area[..]).collect();
+    let known: [&[u8]; 4] = [
+        b"uncategorized",
+        b"header",
+        b"footer",
+        b"navigation-overlay",
+    ];
+    assert_eq!(names, known);
+    assert_eq!(areas_after("\"none\"").len(), 4);
+    let answer = r#"[{"area":"side","area_tag":"aside"},{"label":"x"},{"area":7},{"area":"bare"}]"#;
+    let own = [
+        (b"side".to_vec(), b"aside".to_vec()),
+        (b"bare".to_vec(), Vec::new()),
+    ];
+    assert_eq!(areas_after(answer), own);
+    let answer = hyscribe_phpser::json_decode(answer.as_bytes()).unwrap();
+    let ask = || [allowed_area(b"side"), allowed_area(b"header")];
+    let (allowed, _) = hyscribe_testkit::hooks::recorded(&[(AREAS_FILTER, answer)], ask);
+    assert_eq!(allowed, [b"side".to_vec(), b"uncategorized".to_vec()]);
+    assert_eq!(allowed_area(b"header"), b"header");
+}

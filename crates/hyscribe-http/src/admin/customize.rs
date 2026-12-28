@@ -145,7 +145,9 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
             .as_ref()
             .map(|(data, templates)| (data.as_str(), templates.as_str())),
         menus: (&pane.menus, &pane.menu_templates),
+        controls: pane.controls,
         header_templates: pane.header_templates,
+        address: (request.canonical, request.origin),
         pane: &pane.script,
     };
     Some(Answer::Page(page(admin, browser, &frame)))

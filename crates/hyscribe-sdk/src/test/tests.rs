@@ -2307,6 +2307,14 @@ fn basics_are_the_host_s() {
         ("is_plugin_inactive[Text(\"a/a.php\")]", Value::Bool(false)),
         ("wp_get_theme", Value::Json("{\"Name\":\"T\"}".into())),
         ("wp_max_upload_size", Value::Int(1 << 20)),
+        (
+            r#"wp_get_global_settings[Json("[\"layout\",\"contentSize\"]")]"#,
+            text("645px"),
+        ),
+        (
+            r#"wp_get_global_styles[Json("[]"), Json("{\"block_name\":\"core/button\"}")]"#,
+            Value::Json("{}".into()),
+        ),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -2319,6 +2327,10 @@ fn basics_are_the_host_s() {
     let theme = site::wp_get_theme();
     assert_eq!(theme, Ok(Value::Json("{\"Name\":\"T\"}".into())));
     assert_eq!(site::wp_max_upload_size(), Ok(1 << 20));
+    let width = site::wp_get_global_settings(&["layout", "contentSize"], None);
+    assert_eq!(width, Ok(text("645px")));
+    let button = site::wp_get_global_styles(&[], Some("core/button"));
+    assert_eq!(button, Ok(Value::Json("{}".into())));
 }
 
 /// The asset helpers of SDK 0.8 over what the plugin registered and

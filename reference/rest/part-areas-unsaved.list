@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The template part block's variations with the areas of part-areas.php and
+# no part saved, for reference/rest/golden.sh.
+GET	/?rest_route=/wp/v2/block-types/core/template-part&_fields=variations

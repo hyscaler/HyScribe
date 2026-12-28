@@ -2871,9 +2871,9 @@ fn core_order(sql: &mut Sql, query: &PostQuery) {
             ),
             OrderBy::Meta(at) | OrderBy::MetaNumber(at) => {
                 let number = matches!(column, OrderBy::MetaNumber(_));
-                if let Some(clause) = meta.get(at) {
-                    meta_order(sql, clause, number);
-                }
+                // `kept` left out a clause that is not there.
+                let clause = meta.get(at).into_iter();
+                clause.for_each(|clause| meta_order(sql, clause, number));
             }
             column => match order_column(column) {
                 Some(column) => sql.push(column),

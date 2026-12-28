@@ -1194,6 +1194,8 @@ async fn a_row_without_the_columns_fails_to_decode() {
     let undecoded = Err(DbError("undecoded".into()));
     assert!(db.terms_in_order(undecoded, &[]).await.is_err());
     assert!(people::comment_row(&row).is_err());
+    let missing = exact_meta(std::slice::from_ref(&row), "_ext_key").unwrap_err();
+    assert!(missing.to_string().contains("meta_key"), "{missing}");
     let mut c = Columns::new(&row);
     let _ = (c.text("option_name"), c.bytes("option_value"));
     assert!(c.finish(()).is_err());

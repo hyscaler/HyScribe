@@ -106,6 +106,7 @@ hyscribe_sdk::callbacks! {
         TmplCalendar => template_calendar,
         TmplTitle => template_title,
         TmplPrefix => template_prefix,
+        PartAreas => part_areas,
         BodyOpen => body_open,
         FootMark => foot_mark,
         LoginHead => login_head,
@@ -518,6 +519,7 @@ fn ran_for(taxonomy: &str, ids: &[u64]) -> Result<(), SdkError> {
 
 /// `ext_tally`'s `update_count_callback`: core's count of the posts.
 fn tally(args: Vec<Value>) -> Answer {
+    failing()?;
     i18n::translate("tallied");
     let ids = handed(&args);
     // The taxonomy object it was handed, as JSON.
@@ -5038,6 +5040,19 @@ fn template_prefix(args: Vec<Value>) -> Answer {
     valued_when(template_on(), args, |prefix, _| match prefix {
         Value::Text(prefix) if !prefix.is_empty() => text(format!("{prefix}!")),
         prefix => Ok(prefix),
+    })
+}
+
+/// `default_wp_template_part_areas`: two more while `ext_hooks` is `areas`,
+/// one without a tag.
+fn part_areas(args: Vec<Value>) -> Answer {
+    let on = switched().as_deref() == Some("areas");
+    valued_when(on, args, |areas, _| {
+        let areas = json_of(Some(&areas));
+        let listed = areas.strip_suffix(']').unwrap_or("[");
+        Ok(Value::Json(format!(
+            r#"{listed},{{"area":"ext-aside","label":"Ext aside","description":"Beside the content.","icon":"sidebar","area_tag":"aside"}},{{"area":"ext-plain","label":"Ext plain","description":"","icon":"layout"}}]"#
+        )))
     })
 }
 
@@ -9804,6 +9819,9 @@ fn more(_: Vec<Value>) -> Answer {
 /// The administrators' top level page: the settings group of another is
 /// refused it.
 fn admin_page(_: Vec<Value>) -> Answer {
+    if switched().as_deref() == Some("page-silent") {
+        return Ok(Value::Null);
+    }
     let refused = admin::settings_fields("ext_other").is_err();
     text(format!(
         "<div class=\"wrap\"><h1>HyScribe Test Admin</h1><p id=\"ext-admin\">{refused}</p></div>"
@@ -11652,6 +11670,7 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("get_calendar", Cb::TmplCalendar, 10, 2),
     ("get_the_archive_title", Cb::TmplTitle, 10, 3),
     ("get_the_archive_title_prefix", Cb::TmplPrefix, 10, 1),
+    ("default_wp_template_part_areas", Cb::PartAreas, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.

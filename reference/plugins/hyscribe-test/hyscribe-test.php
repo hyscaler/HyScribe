@@ -2766,6 +2766,28 @@ add_filter(
 		return $hyscribe_test_template() && '' !== $prefix ? $prefix . '!' : $prefix;
 	}
 );
+// While `ext_hooks` is `areas`: two template part areas, one without a tag.
+add_filter(
+	'default_wp_template_part_areas',
+	function ( $areas ) {
+		if ( 'areas' === get_option( 'ext_hooks' ) ) {
+			$areas[] = array(
+				'area'        => 'ext-aside',
+				'label'       => 'Ext aside',
+				'description' => 'Beside the content.',
+				'icon'        => 'sidebar',
+				'area_tag'    => 'aside',
+			);
+			$areas[] = array(
+				'area'        => 'ext-plain',
+				'label'       => 'Ext plain',
+				'description' => '',
+				'icon'        => 'layout',
+			);
+		}
+		return $areas;
+	}
+);
 foreach (
 	array(
 		'wp_body_open' => 'body-open',

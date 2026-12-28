@@ -4288,6 +4288,8 @@ fn a_feature_s_calls_merge_as_core_merges_them() {
         let answer = supported(feature, calls);
         assert_eq!(answer.as_deref(), Some(expected), "{feature} {calls:?}");
     };
+    // A header a theme does not support has no arguments to merge.
+    assert_eq!(supported("custom-header", &[]), None);
     is("post-thumbnails", &["[]"], "true");
     is(
         "post-thumbnails",
@@ -4727,6 +4729,88 @@ async fn content_reads_fail_without_a_site_or_its_database() {
     assert!(failed(theme.attachment(&AttachmentCall::Url(1))));
     let url = theme.url_to_postid("/sample-page/");
     assert!(url.is_err_and(|why| why.contains("missing_")));
+}
+
+/// An extension that prints a tag in the footer, and what each call answered.
+struct FooterTag(Arc<Theme>, &'static str, Mutex<Vec<Result<Value, String>>>);
+
+impl hyscribe_model::hooks::Dispatch for FooterTag {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_footer"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, _: &[Value]) {
+        if hook == "wp_footer" {
+            let answer = self.0.answer(&ThemeCall::Print(self.1.into(), Vec::new()));
+            lock(&self.2).push(answer);
+        }
+    }
+}
+
+/// A database error an extension's call meets while a widget is previewed
+/// fails the request, and the preview's page does not outlive it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_fails_with_its_first_database_error() {
+    let (site, request) = hello_page("/").await;
+    let (broken, _) = hello_page("/").await;
+    let mut broken = Arc::try_unwrap(broken).ok().unwrap();
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    let handle = tokio::runtime::Handle::current();
+    let previewed = tokio::task::spawn_blocking(move || {
+        let theme = Arc::new(Theme::default());
+        let reads = crate::reads::Reads::new(&site, handle);
+        let page = (&broken, &request, &reads);
+        let logo = Arc::new(FooterTag(
+            Arc::clone(&theme),
+            "the_custom_logo",
+            Mutex::default(),
+        ));
+        let footer: Arc<dyn hyscribe_model::hooks::Dispatch> = logo.clone();
+        let preview = || theme.preview_widget(page, None, (b"search", None));
+        let preview = hyscribe_model::hooks::scoped(&footer, preview);
+        assert!(preview.is_ok());
+        assert!(matches!(&lock(&logo.2)[..], [Err(_)]));
+        assert!(lock(&theme.0).page.is_none());
+        reads.finish()
+    });
+    let failed = previewed.await.unwrap().unwrap_err();
+    assert!(failed.to_string().contains("missing_"), "{failed}");
+}
+
+/// An extension's call in a widget's preview sees who asked for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_s_calls_see_who_asked_for_it() {
+    let (site, request) = hello_page("/").await;
+    let viewer = crate::viewer::of_user(&site, 1).await.unwrap();
+    let handle = tokio::runtime::Handle::current();
+    let printed = tokio::task::spawn_blocking(move || {
+        [None, Some(viewer)].map(|viewer| {
+            let theme = Arc::new(Theme::default());
+            let mut reads = crate::reads::Reads::new(&site, handle.clone());
+            reads.read_page_as(viewer);
+            let page = (&site, &request, &reads);
+            let link = Arc::new(FooterTag(
+                Arc::clone(&theme),
+                "wp_loginout",
+                Mutex::default(),
+            ));
+            let footer: Arc<dyn hyscribe_model::hooks::Dispatch> = link.clone();
+            let preview = || theme.preview_widget(page, None, (b"search", None));
+            hyscribe_model::hooks::scoped(&footer, preview).unwrap();
+            let link = lock(&link.2)[0].clone().unwrap();
+            String::from_utf8(link.to_php_string()).unwrap()
+        })
+    });
+    let [visitor, administrator] = printed.await.unwrap();
+    assert!(visitor.contains("Log in"), "{visitor}");
+    assert!(administrator.contains("Log out"), "{administrator}");
 }
 
 /// A tag's database error fails the page, as a theme's fault does, and
@@ -5512,6 +5596,9 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
     let stored = "a%3A1%3A%7Bs%3A16%3A%22background_color%22%3Bs%3A6%3A%22ff0000%22%3B%7D";
     let tinted = format!("theme_mods_t={stored}&template=t&stylesheet=t");
     let tinted = site_on(&fixture, &tinted).await;
+    let stored = "a%3A1%3A%7Bs%3A16%3A%22background_color%22%3Bs%3A3%3A%22a%3Cb%22%3B%7D";
+    let opened = format!("theme_mods_t={stored}&template=t&stylesheet=t");
+    let opened = site_on(&fixture, &opened).await;
     let legacy = "current_theme=Hello&mods_Hello=x&template=t&stylesheet=t";
     let legacy = site_on(&fixture, legacy).await;
     let bare = site_on(&fixture, "template=t&stylesheet=t").await;
@@ -5547,7 +5634,30 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
         assert!(!printed(head(&tinted, own)));
         let core = vec![("wp-head-callback", text("_custom_background_cb"))];
         assert!(printed(head(&tinted, core)));
-        assert_eq!(head(&legacy, plain), Err(UNSERVED.into()));
+        assert_eq!(head(&legacy, plain.clone()), Err(UNSERVED.into()));
+        // A color that would open a tag, which the preview refuses as well.
+        assert_eq!(head(&opened, plain.clone()), Err(UNSERVED.into()));
+        let theme = Theme::default();
+        let support = vec![array(&plain)];
+        let support = ThemeCall::AddSupport("custom-background".into(), support);
+        assert_eq!(theme.answer(&support), Ok(Value::Null));
+        let handle = tokio::runtime::Handle::current();
+        let reads = crate::reads::Reads::new(&opened, handle);
+        let page = (&opened, &request, &reads);
+        let preview = theme.preview_widget(page, None, (b"search", None));
+        assert_eq!(preview, Err(UNSERVED.into()));
+        // The mod is a theme's that supports the background.
+        for (support, shown) in [("title-tag", false), ("custom-background", true)] {
+            let theme = Theme::default();
+            let support = ThemeCall::AddSupport(support.into(), Vec::new());
+            assert_eq!(theme.answer(&support), Ok(Value::Null));
+            let handle = tokio::runtime::Handle::current();
+            let reads = crate::reads::Reads::new(&tinted, handle);
+            let page = (&tinted, &request, &reads);
+            let preview = theme.preview_widget(page, None, (b"search", None));
+            let preview = String::from_utf8(preview.unwrap()).unwrap();
+            assert_eq!(preview.contains("custom-background"), shown, "{preview}");
+        }
         let pattern = vec![("default-color", text("%3$s"))];
         assert_eq!(head(&bare, pattern.clone()), Err(UNSERVED.into()));
         // The footer has no background to work out.
@@ -7907,10 +8017,11 @@ fn theme_supports_follow_the_setup() {
         let added = ThemeCall::AddSupport(feature.into(), args);
         assert_eq!(theme.answer(&added), Ok(Value::Null));
     };
-    // Without its types `html5` takes core's defaults, which are not kept.
+    // Without its types `html5` takes core's defaults.
     add("html5", Vec::new());
     assert_eq!(supports(&theme, &["html5"]), yes);
-    assert_eq!(supports(&theme, &["html5", "script"]), unserved);
+    assert_eq!(supports(&theme, &["html5", "script"]), no);
+    assert_eq!(supports(&theme, &["html5", "search-form"]), yes);
     // Thumbnails for some post types, then for all.
     add("post-thumbnails", list(&["page"]));
     assert_eq!(supports(&theme, &["post-thumbnails", "page"]), yes);
@@ -8669,6 +8780,23 @@ async fn patterns_of_a_theme_s_init_reach_the_rest_api() {
     assert!(patterns.contains(own), "{patterns}");
 }
 
+/// What writes the site or the Customizer is asked of the request, and the
+/// theme's own state answers none of it.
+#[test]
+fn a_theme_s_state_answers_no_write() {
+    use hyscribe_ext::CustomizeKind::Section;
+    let theme = Theme::default();
+    let writes = [
+        ThemeCall::SetMod("ext".into(), Value::Int(1)),
+        ThemeCall::RemoveMod("ext".into()),
+        ThemeCall::Customize(Section, "ext".into(), Value::Null, Vec::new()),
+        ThemeCall::Uncustomize(Section, "ext".into()),
+    ];
+    for call in &writes {
+        assert_eq!(theme.answer(call), Err(UNSERVED.into()), "{call:?}");
+    }
+}
+
 /// A block style the registry of PHP refuses, one that carries CSS, a name
 /// that is no block type's and one past the bound are errors.
 #[test]
@@ -8948,6 +9076,9 @@ fn a_theme_s_registrations_are_bounded() {
         full
     );
     assert_eq!(of("t", &theme, &more), full);
+    // A plugin's patterns count in the same size.
+    let own = ThemeCall::BlockPattern("plug/one".into(), sized(0));
+    assert_eq!(of("plug", &theme, &own), full);
 }
 
 /// The editors load the stylesheets the registered block styles name, one
@@ -9476,6 +9607,15 @@ fn html5_kinds_are_the_themes_own() {
     assert!(!theme.supports_kind("html5", "navigation-widgets"));
     theme.answer(&html5(&["navigation-widgets"])).unwrap();
     assert!(theme.supports_kind("html5", "navigation-widgets"));
+    assert!(!theme.supports_kind("html5", "script"));
+    assert!(!theme.supports_kind("html5", "search-form"));
+    // Without a list core adds the three it began with.
+    theme
+        .answer(&ThemeCall::AddSupport("html5".into(), Vec::new()))
+        .unwrap();
+    for kind in ["navigation-widgets", "search-form", "comment-list"] {
+        assert!(theme.supports_kind("html5", kind), "{kind}");
+    }
     assert!(!theme.supports_kind("html5", "script"));
 }
 

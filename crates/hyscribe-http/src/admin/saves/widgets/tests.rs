@@ -23,9 +23,11 @@ use crate::admin::saves::tests::{admin, asked, fields, hs, settled};
 use crate::admin::saves::themes::tests::install_theme;
 use crate::admin::saves::{Handler, Mailed, act};
 use crate::admin::tests::{
-    SAVES, location, logged_in, page_of, session_nonce, unwritable, with_values,
+    SAVES, customize_masked, location, logged_in, page_differs, page_of, salted, session_nonce,
+    unwritable, with_values,
 };
 use crate::login::LoginReads;
+use crate::rest::tests::packages;
 
 mod menus;
 
@@ -527,6 +529,33 @@ async fn the_customizer_s_forms_fail_whole() {
     }
 }
 
+/// A stored instance that is no array has no form HyScribe prints, on the
+/// Widgets screen and in the Customizer, and it stays as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_instance_that_is_no_array_has_no_form() {
+    let _saves = SAVES.lock().await;
+    let mut stage = Stage::new().await;
+    let stored = br#"a:2:{i:2;s:1:"x";s:12:"_multiwidget";i:1;}"#;
+    stage.fresh.insert("widget_archives".into(), stored.into());
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = themed(&stage, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
+    let site = Arc::new(crate::Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let unported = |answer: Result<Ajax, Error>| matches!(answer, Err(Error::Unported(said)) if said == "a widget form");
+    let form = "widget-id=archives-2&id_base=archives&sidebar=sidebar-1";
+    assert!(unported(acted_on(&site, &stage, ("-", form), save).await));
+    let form = "nonce=%nonce%&widget-id=archives-2";
+    let answer = acted_on(&site, &stage, ("-", form), customize).await;
+    assert!(unported(answer));
+    let kept = widgets(&stage.writer).await.remove("widget_archives");
+    assert_eq!(kept.as_deref(), Some(&stored[..]));
+}
+
 /// The Customizer's widget action does nothing for a request without the
 /// Customizer (PHP dies calling the manager it lacks), and its handler asks
 /// for the nonce and the capability itself.
@@ -638,6 +667,87 @@ async fn an_extension_s_widget_has_its_form_in_the_customizer() {
     panel_is_php_s(plugins.path(), &["own"]).await;
 }
 
+/// What `page` holds of the widgets, in the lines of
+/// `reference/customize/widgets.php` after their case.
+fn panel_lines(page: &str, sections: &[&str]) -> Vec<String> {
+    let entries = |mark: &str| {
+        let kept = page.lines().filter_map(|line| {
+            let (id, json) = line.strip_prefix(mark)?.split_once("\"] = ")?;
+            let shown = id.starts_with("widget_") || id.starts_with("sidebars_widgets");
+            shown.then(|| format!("{id}\t{}", json.trim_end_matches(';')))
+        });
+        kept.collect::<Vec<_>>()
+    };
+    let var = |name: &str| {
+        let (_, rest) = page.split_once(&format!("var {name} = ")).unwrap();
+        rest.split(";\n").next().unwrap().to_string()
+    };
+    let pane = json_decode(var("_wpCustomizeSettings").as_bytes()).unwrap();
+    let at = |path: [&str; 2]| pane.get_str(path[0]).and_then(|all| all.get_str(path[1]));
+    let encoded = |value: &Value| text(&json_encode(value).unwrap()).replace("\\/", "/");
+    let instance = |path| encoded(at(path).unwrap().get_str("instanceNumber").unwrap());
+    let blogname = page
+        .lines()
+        .find_map(|line| line.strip_prefix("c[\"blogname\"] = "));
+    let blogname = json_decode(blogname.unwrap().trim_end_matches(';').as_bytes()).unwrap();
+    let (_, templates) = page.split_once("\t\t<div id=\"widgets-left\">").unwrap();
+    let end = "</div><!-- #widgets-left -->";
+    let templates = templates.split(end).next().unwrap();
+    let templates = format!("\t\t<div id=\"widgets-left\">{templates}{end}");
+    let mut seen: Vec<String> = Vec::new();
+    let kinds = [("setting", "s[\""), ("control", "c[\"")];
+    for (kind, mark) in kinds {
+        seen.extend(entries(mark).iter().map(|entry| format!("{kind}\t{entry}")));
+    }
+    let number = blogname.get_str("instanceNumber").unwrap();
+    let panel = encoded(at(["panels", "widgets"]).unwrap());
+    seen.push(format!("panel\twidgets\t{panel}"));
+    seen.extend(sections.iter().map(|section| {
+        let json = encoded(at(["sections", section]).unwrap());
+        format!("section\t{section}\t{json}")
+    }));
+    seen.extend([
+        format!("instance\tpanel themes\t{}", instance(["panels", "themes"])),
+        format!(
+            "instance\tsection title_tagline\t{}",
+            instance(["sections", "title_tagline"])
+        ),
+        format!("instance\tcontrol blogname\t{}", encoded(number)),
+        format!("data\t-\t{}", var("_wpCustomizeWidgetsSettings")),
+        format!(
+            "templates\t-\t{}",
+            encoded(&Value::String(templates.into_bytes()))
+        ),
+    ]);
+    seen
+}
+
+/// Where `seen` is not what `golden` has of `case`.
+fn panel_differs(case: &str, seen: &[String], golden: &str) -> Vec<String> {
+    let mut failures = Vec::new();
+    let php = golden
+        .lines()
+        .filter_map(|line| line.strip_prefix(case)?.strip_prefix('\t'));
+    let php: Vec<&str> = php.collect();
+    for (ours, php) in seen.iter().zip(&php) {
+        let same = ours.bytes().zip(php.bytes()).take_while(|(a, b)| a == b);
+        let from = same.count().saturating_sub(80);
+        let near = |line: &str| {
+            let line = &line.as_bytes()[from.min(line.len())..];
+            String::from_utf8_lossy(&line[..line.len().min(400)]).into_owned()
+        };
+        if ours != php {
+            failures.push(format!(
+                "{case}\n  ours: {}\n  php:  {}",
+                near(ours),
+                near(php)
+            ));
+        }
+    }
+    assert_eq!(seen.len(), php.len(), "{case}");
+    failures
+}
+
 async fn panel_is_php_s(plugins: &std::path::Path, cases: &[&str]) {
     let _saves = SAVES.lock().await;
     let stage = Stage::new().await;
@@ -674,78 +784,8 @@ async fn panel_is_php_s(plugins: &std::path::Path, cases: &[&str]) {
         let answer = live(&site, &uri, &cookies, None).await;
         assert_eq!(answer.status(), 200, "{case}");
         let page = page_of(answer).await;
-        let entries = |mark: &str| {
-            let kept = page.lines().filter_map(|line| {
-                let (id, json) = line.strip_prefix(mark)?.split_once("\"] = ")?;
-                let shown = id.starts_with("widget_") || id.starts_with("sidebars_widgets");
-                shown.then(|| format!("{id}\t{}", json.trim_end_matches(';')))
-            });
-            kept.collect::<Vec<_>>()
-        };
-        let var = |name: &str| {
-            let (_, rest) = page.split_once(&format!("var {name} = ")).unwrap();
-            rest.split(";\n").next().unwrap().to_string()
-        };
-        let pane = json_decode(var("_wpCustomizeSettings").as_bytes()).unwrap();
-        let at = |path: [&str; 2]| pane.get_str(path[0]).and_then(|all| all.get_str(path[1]));
-        let encoded = |value: &Value| text(&json_encode(value).unwrap()).replace("\\/", "/");
-        let instance = |path| encoded(at(path).unwrap().get_str("instanceNumber").unwrap());
-        let blogname = page
-            .lines()
-            .find_map(|line| line.strip_prefix("c[\"blogname\"] = "));
-        let blogname = json_decode(blogname.unwrap().trim_end_matches(';').as_bytes()).unwrap();
-        let (_, templates) = page.split_once("\t\t<div id=\"widgets-left\">").unwrap();
-        let end = "</div><!-- #widgets-left -->";
-        let templates = templates.split(end).next().unwrap();
-        let templates = format!("\t\t<div id=\"widgets-left\">{templates}{end}");
-        let mut seen: Vec<String> = Vec::new();
-        let kinds = [("setting", "s[\""), ("control", "c[\"")];
-        for (kind, mark) in kinds {
-            seen.extend(entries(mark).iter().map(|entry| format!("{kind}\t{entry}")));
-        }
-        let section = "sidebar-widgets-sidebar-1";
-        let number = blogname.get_str("instanceNumber").unwrap();
-        seen.extend([
-            format!(
-                "panel\twidgets\t{}",
-                encoded(at(["panels", "widgets"]).unwrap())
-            ),
-            format!(
-                "section\t{section}\t{}",
-                encoded(at(["sections", section]).unwrap())
-            ),
-            format!("instance\tpanel themes\t{}", instance(["panels", "themes"])),
-            format!(
-                "instance\tsection title_tagline\t{}",
-                instance(["sections", "title_tagline"])
-            ),
-            format!("instance\tcontrol blogname\t{}", encoded(number)),
-            format!("data\t-\t{}", var("_wpCustomizeWidgetsSettings")),
-            format!(
-                "templates\t-\t{}",
-                encoded(&Value::String(templates.into_bytes()))
-            ),
-        ]);
-        let php = golden
-            .lines()
-            .filter_map(|line| line.strip_prefix(case)?.strip_prefix('\t'));
-        let php: Vec<&str> = php.collect();
-        for (ours, php) in seen.iter().zip(&php) {
-            let same = ours.bytes().zip(php.bytes()).take_while(|(a, b)| a == b);
-            let from = same.count().saturating_sub(80);
-            let near = |line: &str| {
-                let line = &line.as_bytes()[from.min(line.len())..];
-                String::from_utf8_lossy(&line[..line.len().min(400)]).into_owned()
-            };
-            if ours != php {
-                failures.push(format!(
-                    "{case}\n  ours: {}\n  php:  {}",
-                    near(ours),
-                    near(php)
-                ));
-            }
-        }
-        assert_eq!(seen.len(), php.len(), "{case}");
+        let seen = panel_lines(&page, &["sidebar-widgets-sidebar-1"]);
+        failures.extend(panel_differs(case, &seen, &golden));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -867,4 +907,67 @@ async fn an_extension_s_widget_fetches_no_address() {
         assert_eq!(left, MAX_FETCHES - 1);
     })
     .await;
+}
+
+/// The Customizer of a package theme whose sidebars the block editor edits,
+/// the panel's data and the whole page
+/// (`reference/package-themes/customize-widgets.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_block_editor_edits_widgets_in_the_customizer() {
+    let _saves = SAVES.lock().await;
+    let golden = include_str!("../../../../tests/golden/customize-block-widgets.tsv");
+    let hs = golden.replace("/wp-admin/customize.php", "/hs-admin/customize");
+    let stored = include_str!("../../../../../../reference/customize-preview/widgets.sql");
+    let changeset = include_str!("../../../../../../reference/customize/widgets.sql");
+    let handle = Handle::current();
+    let mut failures = Vec::new();
+    for (case, query, sql) in [
+        ("installed", "", String::new()),
+        ("stored", "", stored.to_string()),
+        (
+            "changeset",
+            "?changeset_uuid=c0ffee00-0000-4000-8000-000000000301",
+            [stored, changeset].concat(),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        // PHP's theme adds nothing to the Customizer.
+        let bare =
+            "INSERT INTO wp_options (option_name, option_value) VALUES ('ext_note', 'bare');";
+        let site = packages::serving(dir.path(), "hs-widgets", &(sql + bare)).await;
+        let limits = hyscribe_config::ImageLimits::default();
+        let uploads = crate::Uploads::new(dir.path().join("uploads"), 2 << 20, limits);
+        let site = Arc::new(salted(site).with_uploads(uploads));
+        let handle = handle.clone();
+        let answer = tokio::task::spawn_blocking(move || {
+            let reads = LoginReads::new(&site, handle, crate::now());
+            let admin = admin(&site, &reads);
+            let origin = "http://127.0.0.1:8081";
+            let uri = format!("/hs-admin/customize{query}");
+            let url = format!("{origin}{uri}");
+            let path = "/hs-admin/customize";
+            crate::admin::screen(
+                &admin,
+                path,
+                &uri,
+                &url,
+                origin,
+                &hyscribe_admin::admin_bar::Browser::default(),
+            )
+            .unwrap()
+        });
+        let page = page_of(answer.await.unwrap()).await;
+        let sections = ["sidebar-widgets-sidebar-1", "sidebar-widgets-sidebar-2"];
+        let seen = panel_lines(&page, &sections);
+        let (rows, whole): (Vec<&str>, Vec<&str>) =
+            hs.lines().partition(|line| !line.contains("\tpage\t-\t"));
+        failures.extend(panel_differs(case, &seen, &rows.join("\n")));
+        let page = customize_masked(&page, query);
+        let php = format!("{case}\tpage\t-\tsha256:");
+        let php = whole.iter().find_map(|line| line.strip_prefix(&php));
+        let folder = "customize-block-widgets";
+        let differs = page_differs((folder, case), &page, php.unwrap());
+        failures.extend(differs.map(|differs| format!("{case}: {differs}")));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

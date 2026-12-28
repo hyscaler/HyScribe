@@ -2,6 +2,9 @@
 
 //! WordPress's default block template types and template part areas.
 
+use hyscribe_model::hooks;
+use hyscribe_phpser::{Key, Value};
+
 use crate::post::POST_FORMATS;
 use crate::theme::Theme;
 
@@ -131,22 +134,88 @@ pub fn theme_default_type(theme: &Theme, slug: &[u8]) -> Option<(Vec<u8>, Vec<u8
     filtered.or_else(|| default_type(slug))
 }
 
-/// A template part area of `get_allowed_block_template_part_areas()`.
-pub struct Area {
-    /// The `area` value a template part stores, such as `header`.
-    pub area: &'static str,
-    /// The `label` the editor shows for the area.
-    pub label: &'static str,
-    /// The `description` the editor shows for the area.
-    pub description: &'static str,
-    /// The name of its icon in the editor.
-    pub icon: &'static str,
-    /// The element a part of it is wrapped in.
-    pub tag: &'static str,
+/// The filter over the template part areas.
+const AREAS_FILTER: &str = "default_wp_template_part_areas";
+
+/// Whether an extension or the theme may change the template part areas.
+pub(crate) fn areas_filtered() -> bool {
+    hooks::has_filter(AREAS_FILTER)
 }
 
-/// `get_allowed_block_template_part_areas()`.
-pub const PART_AREAS: [Area; 4] = [
+/// `get_allowed_block_template_part_areas()`: core's areas through the
+/// filter, each as the editor is given it. An answer that is no list leaves
+/// core's, where PHP ends in a fatal error.
+pub fn part_areas() -> Value {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let areas = PART_AREAS.iter().zip(0..).map(|(area, at)| {
+        let fields = [
+            ("area", area.area),
+            ("label", area.label),
+            ("description", area.description),
+            ("icon", area.icon),
+            ("area_tag", area.tag),
+        ];
+        let fields = fields.map(|(name, value)| (Key::String(name.into()), text(value)));
+        (Key::Int(at), Value::Array(fields.to_vec()))
+    });
+    let core = Value::Array(areas.collect());
+    if !areas_filtered() {
+        return core;
+    }
+    match hooks::apply_filters_among_untyped(AREAS_FILTER, core.clone(), Vec::new()) {
+        areas @ Value::Array(_) => areas,
+        _ => core,
+    }
+}
+
+/// An area of [`part_areas`] that has a name.
+pub struct PartArea {
+    /// The `area` value a template part stores, such as `header`.
+    pub area: Vec<u8>,
+    /// Its other fields, as [`part_areas`] gives them.
+    fields: Value,
+}
+
+impl PartArea {
+    /// The field `name` as text, empty when the area has none.
+    pub fn text(&self, name: &str) -> Vec<u8> {
+        self.fields
+            .get_str(name)
+            .map(Value::to_php_string)
+            .unwrap_or_default()
+    }
+}
+
+/// The areas of [`part_areas`], those without a name left out.
+pub fn named_areas() -> Vec<PartArea> {
+    let areas = part_areas();
+    let areas = areas.as_array().unwrap_or_default().iter();
+    let named = areas.filter_map(|(_, fields)| {
+        let area = fields.get_str("area")?.as_bytes()?.to_vec();
+        let fields = fields.clone();
+        Some(PartArea { area, fields })
+    });
+    named.collect()
+}
+
+/// `_filter_block_template_part_area( $area )`: `uncategorized` for an area
+/// that is not allowed.
+pub fn allowed_area(area: &[u8]) -> Vec<u8> {
+    let allowed = named_areas().iter().any(|known| known.area == area);
+    if allowed { area } else { b"uncategorized" }.to_vec()
+}
+
+/// A template part area of core's.
+struct Area {
+    area: &'static str,
+    label: &'static str,
+    description: &'static str,
+    icon: &'static str,
+    tag: &'static str,
+}
+
+/// Core's areas, before the filter.
+const PART_AREAS: [Area; 4] = [
     Area {
         area: "uncategorized",
         label: "General",

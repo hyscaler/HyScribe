@@ -835,8 +835,11 @@ impl Site for TestSite {
                 let kinds = ["post", "secret"].into_iter().filter(|kind| readable(kind));
                 Value::Array(kinds.map(|kind| (Key::Int(0), text(kind))).collect())
             }
-            // A token's HMAC, as hex.
-            ContextCall::Get(name, _) if name == "hmac_sha256_salt" => text(&"0a".repeat(32)),
+            // A token's HMAC, as hex, of a call that may read no post.
+            ContextCall::Get(name, _) if name == "hmac_sha256_salt" => {
+                assert!(!["post", "page"].into_iter().any(readable));
+                text(&"0a".repeat(32))
+            }
             ContextCall::Get(name, _) if name == "get_the_excerpt" => {
                 let types = ["post", "ext_item", "secret"].map(|t| format!("{t}:{}", readable(t)));
                 text(&types.join(" "))

@@ -5400,13 +5400,14 @@ fn context_get(state: &State, name: String, args: Vec<Value>) -> Result<Value, S
                 state.grants.profiles && state.grants.logins,
                 state.grants.own_email,
             );
+            let (site, shared, _) = state.live()?;
             // A visitor has none to keep from a shared cache.
-            if grants.2 && state.site()?.current_user() != 0 {
-                state.live()?.1.personal();
+            if grants.2 && site.current_user() != 0 {
+                shared.personal();
             }
             let asked = [grants.0, grants.1, grants.2].map(Value::Bool);
             let call = ContextCall::Get(name, asked.to_vec());
-            state.site()?.context(&call, &no_posts).map_err(failed)
+            site.context(&call, &no_posts).map_err(failed)
         }
         // `add_query_arg( $args, $uri )`: each key's value, or none to
         // remove it, as an object or a list of pairs.
@@ -5732,6 +5733,8 @@ const UNGRANTED: &[&str] = &[
     "is_plugin_inactive",
     "wp_get_theme",
     "wp_max_upload_size",
+    "wp_get_global_settings",
+    "wp_get_global_styles",
     "sanitize_text_field",
     "sanitize_email",
     "sanitize_title",

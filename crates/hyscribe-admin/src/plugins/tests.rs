@@ -39,6 +39,7 @@ pub(crate) fn installed() -> Plugin {
         refused: 0,
         disabled: false,
         visitor_faults: None,
+        failed_upgrade: None,
         origin: Origin::Unremarked,
         update: None,
     }
@@ -413,6 +414,29 @@ fn faults_of_visitors_requests_are_told() {
     assert_eq!(row, told("plugin", "12 requests") + &permissions);
     let notice = theme_grants("T", &faulted(2), None, None);
     assert_eq!(notice, told("theme", "2 requests"));
+}
+
+/// Why its upgrade failed and when it is tried again is told on its row,
+/// its words escaped.
+#[test]
+fn a_failed_upgrade_is_told() {
+    let failed = |times| Plugin {
+        failed_upgrade: Some(FailedUpgrade {
+            times,
+            at: 1_795_161_600,
+            due: 1_795_161_900,
+            reason: "it answered an error: <b>no</b>.".into(),
+        }),
+        ..installed()
+    };
+    let told = |times: &str| {
+        format!(
+            "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p><strong>Its upgrade to version 0.1.0 failed {times}, the last at 2026-11-20 08:00 UTC.</strong> Reason: it answered an error: &lt;b&gt;no&lt;/b&gt;. A request after 2026-11-20 08:05 UTC tries it again.</p></div>"
+        )
+    };
+    let permissions = grants(&installed(), true);
+    assert_eq!(grants(&failed(1), true), told("once") + &permissions);
+    assert_eq!(grants(&failed(3), true), told("3 times") + &permissions);
 }
 
 /// Where an unsigned or operator-signed package came from is said even on

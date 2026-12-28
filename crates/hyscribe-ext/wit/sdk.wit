@@ -1044,6 +1044,8 @@ world plugin {
     import images;
     import rest-routes;
     import privacy;
+    import own-tables;
+    import current-screen;
     export guest;
 }
 
@@ -1092,7 +1094,8 @@ interface db {
     /// `dbDelta( $queries )` of `CREATE TABLE` statements of its own tables,
     /// in `activate`, `upgrade` and `uninstall` only: its answer.
     delta: func(queries: string) -> result<list<string>, sdk-error>;
-    /// `DROP TABLE IF EXISTS` of an own table, in `uninstall` only.
+    /// `DROP TABLE IF EXISTS` of an own table, in `uninstall`, and (0.10) where
+    /// `own-tables.alter` is answered.
     drop-table: func(name: string) -> result<_, sdk-error>;
     /// `TRUNCATE TABLE` of an own table.
     truncate-table: func(name: string) -> result<_, sdk-error>;
@@ -1937,4 +1940,38 @@ interface privacy {
     /// `admin_init` on: a section of the guide, its text held to a post's
     /// markup, at most 64 KiB, and 64 texts a request.
     add-policy-content: func(plugin-name: string, policy-text: string) -> result<_, sdk-error>;
+}
+
+/// Changes to the tables `[database] own` names, behind `[database] alter`
+/// (0.10, ADR 0025), for what `db.delta` never does. With the grant
+/// `db.drop-table` is answered in the same places.
+interface own-tables {
+    use types.{sdk-error};
+
+    /// `$wpdb->query( "ALTER TABLE ..." )` of one own table, its name with
+    /// the prefix: `DROP PRIMARY KEY`, `DROP INDEX`, `ADD` of a primary key
+    /// or an index, and `ADD COLUMN`, separated by commas. In `activate`,
+    /// `upgrade` and a request whose signed in sender passed a nonce and a
+    /// capability check, before any statement; `denied` elsewhere, `failed`
+    /// with the server's error, the table then as it was.
+    alter: func(sql: string) -> result<_, sdk-error>;
+}
+
+/// `get_current_screen()` (0.10).
+interface current-screen {
+    /// The `WP_Screen` of an hs-admin request, as `set_current_screen()`
+    /// makes it of the request; `action` is `add` on a screen that adds and
+    /// empty elsewhere, and so are a post type and a taxonomy it has none of.
+    record screen {
+        id: string,
+        base: string,
+        action: string,
+        post-type: string,
+        taxonomy: string,
+        is-block-editor: bool,
+    }
+
+    /// None before `admin.php` sets it, which is after `admin_init` and
+    /// before `load-{$pagenow}`, and in every request that is no screen.
+    get: func() -> option<screen>;
 }

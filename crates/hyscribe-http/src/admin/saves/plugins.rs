@@ -22,7 +22,7 @@ use hyscribe_write::Error;
 use hyscribe_write::options::{Autoload, get_option, update_option};
 
 use super::{Acting, Saving, Stop, text};
-use crate::extensions::{Acted, Posting, Run, files, log};
+use crate::extensions::{Acted, Posting, Run, described, files, log};
 
 /// Why an activation stops when the extension's folder does not take it.
 const UNWRITTEN: &str = "the extension's folder could not be written";
@@ -132,7 +132,7 @@ async fn activation(
     };
     let mut acted = made
         .inspect_err(loaded)
-        .map_err(|fault| Refusal::Failed(describe(&fault)))?;
+        .map_err(|fault| Refusal::Failed(described(&fault)))?;
     let file = file.to_string();
     let run: Run = Box::new(move |request| {
         do_action("activate_plugin", &[&file, &false]);
@@ -146,7 +146,7 @@ async fn activation(
             log(&acted.reports(), &mut std::io::stderr());
             Err(match fault {
                 Fault::Guest(why) => Refusal::Died(why),
-                fault => Refusal::Failed(describe(&fault)),
+                fault => Refusal::Failed(described(&fault)),
             })
         }
     }
@@ -159,27 +159,6 @@ enum Refusal {
     Died(String),
     /// A fatal error in PHP's terms: why, for the notice the redirect leads to.
     Failed(String),
-}
-
-/// The longest reason a notice carries.
-const REASON_LIMIT: usize = 300;
-
-/// A fault in words for the Plugins screen.
-fn describe(fault: &Fault) -> String {
-    let (kind, detail) = match fault {
-        Fault::Refused(why) => ("it was not loaded", why.as_str()),
-        Fault::Trap(why) => ("it trapped", why.as_str()),
-        Fault::Timeout => return "it ran past its time limit".into(),
-        Fault::Stalled => return "it was kept waiting past its wall time limit".into(),
-        Fault::Memory => return "it asked for more memory than its limit".into(),
-        Fault::Guest(why) => ("it answered an error", why.as_str()),
-        Fault::Value(why) => ("a value of its could not cross to the host", why.as_str()),
-        Fault::Disabled => return "it was disabled after too many faults".into(),
-        Fault::Revoked(why) => ("it was revoked", why.as_str()),
-        Fault::Unrecorded(why) => ("its fault record could not be written", why.as_str()),
-    };
-    let detail: String = detail.chars().take(REASON_LIMIT).collect();
-    format!("{kind}: {detail}")
 }
 
 /// `activate_plugin()`'s first redirect, which no later one replaced when
@@ -246,9 +225,10 @@ pub(super) fn activate<'a>(
                     return Ok(Answer::Redirect(error_url(site, &file, Some(&why))));
                 }
                 // `wp_die( esc_html( $why ) )`, the redirect already sent.
-                // A statement of its that failed fails the action first.
+                // Its words are shown where a statement failed too, as PHP
+                // shows them: the action is rolled back either way.
                 Err(Refusal::Died(why)) => {
-                    write.failure()?;
+                    let why = hyscribe_ext::upgrades::reason(&why);
                     let why = hyscribe_kses::esc_html(why.as_bytes());
                     let to = error_url(site, &file, None);
                     return Err(Stop::Died(Answer::DiedRedirecting(to, why)));

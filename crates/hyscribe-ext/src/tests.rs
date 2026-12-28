@@ -1212,6 +1212,22 @@ impl Site for TestSite {
         Ok(())
     }
 
+    /// Keeps the call in the log, as [`Site::delta`] here does.
+    fn alter_table(
+        &self,
+        sql: &str,
+        own: &std::collections::BTreeSet<String>,
+    ) -> Result<(), Unmade> {
+        if !sql.starts_with("ALTER TABLE") {
+            return Err(Unmade::Invalid("no statement".into()));
+        }
+        if self.option("ext_fail").is_some() {
+            return Err(Unmade::Failed(FAIL.into()));
+        }
+        self.note(format!("alter {own:?} {sql}"));
+        Ok(())
+    }
+
     fn truncate_table(&self, name: &str) -> Result<(), String> {
         self.note(format!("truncate {name}"));
         Ok(())
@@ -1993,9 +2009,28 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "get_the_author_display_name",
             "get_the_author_user_description",
             "in_admin_header",
+            "load-categories.php",
+            "load-edit-comments.php",
+            "load-edit-tags.php",
+            "load-edit.php",
             "load-ext_product_page_hyscribe-test-reviews",
+            "load-index.php",
+            "load-media-new.php",
+            "load-options-general.php",
             "load-options-permalink.php",
+            "load-options.php",
+            "load-page-new.php",
+            "load-page.php",
+            "load-plugins.php",
+            "load-post-new.php",
+            "load-post.php",
+            "load-profile.php",
+            "load-term.php",
+            "load-tools.php",
             "load-toplevel_page_hyscribe-test-file",
+            "load-upload.php",
+            "load-user-new.php",
+            "load-users.php",
             "login_enqueue_scripts",
             "login_errors",
             "login_form",
@@ -4101,6 +4136,46 @@ fn an_admin_screen_enqueues_the_media_modal_once() -> Result<(), Fault> {
         // The callback's own second call was refused, which it checks.
         assert!(request.reports().is_empty(), "{hooks}");
     }
+    Ok(())
+}
+
+/// `get_current_screen()` answers none until the host names the screen, then
+/// that screen's fields.
+#[test]
+fn the_current_screen_is_the_one_the_host_named() -> Result<(), Fault> {
+    let test_site = TestSite::new();
+    test_site.set_option("ext_catalog", "1");
+    test_site.set_option("ext_hooks", "store-screen");
+    let site: Arc<dyn Site> = test_site;
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let prepared = host.prepare(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.10",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extension = Arc::new(prepared.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![extension]));
+    let request = Request::new(&host, &extensions, site);
+    request.action("admin_init", &[]);
+    request.set_screen(CurrentScreen {
+        id: "edit-page".into(),
+        base: "edit".into(),
+        action: String::new(),
+        post_type: "page".into(),
+        taxonomy: String::new(),
+        is_block_editor: true,
+    });
+    let printed = request.printing("admin_footer", &[], &mut |_| Vec::new());
+    let printed = String::from_utf8_lossy(&printed).into_owned();
+    assert!(printed.contains("\"admin_init none "), "{printed}");
+    let named = "\"admin_footer edit-page/edit//page//1 ";
+    assert!(printed.contains(named), "{printed}");
+    assert_eq!(request.reports(), []);
     Ok(())
 }
 

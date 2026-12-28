@@ -21,6 +21,7 @@ use super::super::{act, handler};
 use super::*;
 
 use crate::admin::saves::posts::tests::{admin, unnonced};
+use crate::extensions::REASON_LIMIT;
 use crate::extensions::tests::{FILE, MANIFEST, install};
 
 mod at_once;
@@ -2161,6 +2162,7 @@ fn limits_asked_for_are_listed() {
         approved: false,
         disabled: false,
         visitors: None,
+        failed_upgrade: None,
     };
     let plugin = crate::admin::listed(installed, None);
     assert_eq!(plugin.limits, Some((100, 250, 16)));
@@ -5639,7 +5641,7 @@ async fn log_table(config: &hyscribe_config::Database) -> String {
 /// as the plugin it stands in for makes it with PHP's `dbDelta()`, outside
 /// the action; deactivating and activating again leave it as it is. A new
 /// version upgrades before the next request it serves, once; an upgrade
-/// that fails is tried again by the next one. A table that would be another
+/// that fails waits, its reason on the Plugins screen alone. A table that would be another
 /// installation's refuses the activation (ADR 0025).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_own_table_is_php_s_and_upgrades_once() {
@@ -5712,8 +5714,27 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     )
     .await;
     set_upgraded("0.0.2\n");
-    assert_eq!(live(&site, "/", "").await.status(), 200);
+    let shown = page_of(live(&site, "/", "").await).await;
+    assert!(!shown.contains("refused &lt;") && !shown.contains("refused <"));
     assert_eq!(upgraded(), "0.0.2\n");
+    let failure = folder.join(hyscribe_ext::upgrades::FILE);
+    let kept = || std::fs::read_to_string(&failure).unwrap();
+    let first = kept();
+    assert!(first.starts_with("failed 0.1.0 1 "), "{first}");
+    let row = page_of(live(&site, "/hs-admin/plugins", &cookies).await).await;
+    let said = "Its upgrade to version 0.1.0 failed once, ";
+    assert!(row.contains(said), "{row}");
+    assert!(row.contains(
+        "Reason: it answered an error: refused &lt;b&gt;here&lt;/b&gt;. A request after"
+    ));
+    // It waits, and is tried again once its time has come.
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    assert_eq!(kept(), first);
+    let ago = |at: u64| format!("failed 0.1.0 1 {at} no\n");
+    std::fs::write(&failure, ago(7)).unwrap();
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    assert!(kept().starts_with("failed 0.1.0 2 "), "{}", kept());
+    std::fs::write(&failure, ago(7)).unwrap();
     raw_sql(
         &config,
         "UPDATE wp_options SET option_value = 'table' WHERE option_name = 'ext_hooks'",
@@ -5722,6 +5743,7 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     assert_eq!(live(&site, "/", "").await.status(), 200);
     assert_eq!(upgraded(), "0.1.0\n");
     assert_eq!(option("ext").await.as_deref(), Some(&b"0.0.2"[..]));
+    assert!(!failure.exists());
     // An upgrade that cannot begin, or whose extension does not load, waits.
     let version = |value: &str| {
         format!("UPDATE wp_options SET option_value = '{value}' WHERE option_name = 'db_version'")
@@ -5730,11 +5752,13 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     set_upgraded("0.0.3\n");
     assert_eq!(live(&site, "/", "").await.status(), 200);
     assert_eq!(upgraded(), "0.0.3\n");
+    assert!(!failure.exists());
     raw_sql(&config, &version("64486")).await;
     let component = std::fs::read(folder.join("extension.wasm")).unwrap();
     std::fs::write(folder.join("extension.wasm"), b"not wasm").unwrap();
     assert_eq!(live(&site, "/", "").await.status(), 200);
     assert_eq!(upgraded(), "0.0.3\n");
+    assert!(kept().ends_with(" it does not load\n"), "{}", kept());
     std::fs::write(folder.join("extension.wasm"), component).unwrap();
     set_upgraded("x y\n");
     assert_eq!(live(&site, "/", "").await.status(), 200);
@@ -6432,6 +6456,7 @@ mod frame;
 mod headers;
 mod lists;
 mod own_caps;
+mod own_tables;
 mod row_actions;
 mod save_reads;
 mod staff;
@@ -7039,7 +7064,7 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
 /// Every fault is put in words for the Plugins screen, a long detail cut.
 #[test]
 fn faults_are_described_for_the_screen() {
-    let described = |fault: Fault| describe(&fault);
+    let described = |fault: Fault| crate::extensions::described(&fault);
     let text = |why: &str| why.to_string();
     for (fault, said) in [
         (Fault::Refused(text("bad")), "it was not loaded: bad"),

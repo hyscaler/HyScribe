@@ -218,6 +218,8 @@ pub(crate) struct State {
     /// Whether the extension ran a statement, after which `db.delta`
     /// would wait on the locks it holds (ADR 0025).
     pub(crate) queried: bool,
+    /// How long the extension's own tables took to change so far.
+    pub(crate) altering: Duration,
     /// Whether the extension wrote to WordPress's tables (a post, a term, a
     /// user option) in this action, whose open transaction holds locks an
     /// index build would wait on.
@@ -290,6 +292,7 @@ impl State {
             answers: (DEFAULT.db_rows(), DEFAULT.db_bytes()),
             room: DEFAULT.room(),
             queried: false,
+            altering: Duration::ZERO,
             wrote: AtomicBool::new(false),
             transaction: None,
             stalled: false,

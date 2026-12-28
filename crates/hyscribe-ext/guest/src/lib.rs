@@ -328,6 +328,7 @@ hyscribe_sdk::callbacks! {
         StorePage => store_page,
         StoreLoad => store_load,
         StoreOut => store_out,
+        StoreScreen => store_screen,
         Interactivity => interactivity_round,
         ModuleData => module_data,
         Live => live,
@@ -10882,6 +10883,7 @@ fn ajax_staff(_: Vec<Value>) -> Answer {
         "who" => return send(&signed_in()?),
         "nonce" => return send(&auth::create_nonce("ext_staff")),
         "update" => return send(&staff_update(id)?),
+        "alter" => return send(&staff_alters()),
         "delete" => return send(&staff_delete(id)?),
         _ => {}
     }
@@ -10898,6 +10900,20 @@ fn ajax_staff(_: Vec<Value>) -> Answer {
         Err(other) => return Err(why(other)),
     };
     send(answer)
+}
+
+/// Its table's key changed, then the table dropped, after the posted nonce
+/// and a capability passed.
+fn staff_alters() -> String {
+    auth::verify_nonce(&posted("nonce").unwrap_or_default(), "ext_staff");
+    auth::can("manage_options", &[]);
+    let altered = db::alter(&alter_log("DROP KEY by_level"));
+    format!("{altered:?} {:?}", db::drop(LOG))
+}
+
+fn alter_log(clauses: &str) -> String {
+    let table = db::table(LOG).unwrap_or_default();
+    format!("ALTER TABLE {table} {clauses}")
 }
 
 /// The address and password posted, given to the customer `id`.
@@ -12690,7 +12706,109 @@ fn store_admin() -> Result<(), SdkError> {
         10,
         0,
     )?;
-    hooks::on_action("admin_init", Cb::StoreOut, 10, 0)
+    hooks::on_action("admin_init", Cb::StoreOut, 10, 0)?;
+    if switched().is_some_and(|on| on.starts_with("store-screen")) {
+        for hook in STORE_LOADS {
+            hooks::on_action(hook, Cb::StoreScreen, 10, 0)?;
+        }
+        for (hook, priority) in [
+            ("admin_init", 11),
+            ("admin_enqueue_scripts", 11),
+            ("admin_footer", 10),
+        ] {
+            hooks::on_action(hook, Cb::StoreScreen, priority, 0)?;
+        }
+    }
+    Ok(())
+}
+
+/// The core screens whose `load-` action the shop's admin is attached to.
+const STORE_LOADS: [&str; 20] = [
+    "load-index.php",
+    "load-edit.php",
+    "load-post.php",
+    "load-page.php",
+    "load-post-new.php",
+    "load-page-new.php",
+    "load-edit-tags.php",
+    "load-categories.php",
+    "load-term.php",
+    "load-upload.php",
+    "load-media-new.php",
+    "load-edit-comments.php",
+    "load-users.php",
+    "load-user-new.php",
+    "load-profile.php",
+    "load-tools.php",
+    "load-options-general.php",
+    "load-options.php",
+    "load-options-permalink.php",
+    "load-plugins.php",
+];
+
+/// The current screen and what the page has of some styles and scripts, kept
+/// for the end of the page; in `store-screen-<way>` a core screen ends there.
+fn store_screen(_: Vec<Value>) -> Answer {
+    let hook = hooks::current().unwrap_or_default();
+    let way = switched().unwrap_or_default();
+    if hook.starts_with("load-") {
+        match way.as_str() {
+            "store-screen-die" => admin::wp_die("<p>Shut.</p>", "Shut", 403),
+            "store-screen-out" => {
+                let to = urls::admin_url("profile.php", None).map_err(why)?;
+                match hook.as_str() {
+                    "load-profile.php" => Ok(()),
+                    _ => admin::wp_safe_redirect(&to, 302),
+                }
+            }
+            _ => Ok(()),
+        }
+        .map_err(why)?;
+    }
+    let screen = admin::get_current_screen().map_or("none".into(), |screen| {
+        format!(
+            "{}/{}/{}/{}/{}/{}",
+            screen.id,
+            screen.base,
+            screen.action,
+            screen.post_type,
+            screen.taxonomy,
+            u8::from(screen.is_block_editor)
+        )
+    });
+    let mut seen = String::new();
+    for (kind, handles) in [
+        (
+            AssetKind::Script,
+            &[
+                "common",
+                "utils",
+                "jquery",
+                "ext-early",
+                "wp-api-fetch",
+                "none",
+            ][..],
+        ),
+        (
+            AssetKind::Style,
+            &["admin-bar", "colors", "ext-early", "wp-components", "none"][..],
+        ),
+    ] {
+        for handle in handles {
+            seen.push(' ');
+            for status in ["registered", "enqueued", "to_do", "done"] {
+                let is = assets::is(kind, handle, status).map_err(why)?;
+                seen.push(if is { '1' } else { '0' });
+            }
+        }
+    }
+    keep_note(&format!(
+        "<p class=\"ext-screen\" title=\"{hook} {screen}{seen}\"></p>\n"
+    ));
+    match hook.as_str() {
+        "admin_footer" => Ok(Value::Text(taken_notes())),
+        _ => Ok(Value::Null),
+    }
 }
 
 /// The page's own bulk action, behind its nonce, then back to the page.
@@ -13729,6 +13847,12 @@ impl Plugin for Guest {
         match switched().as_deref() {
             Some("trap") => trap(Vec::new()).map(|_| ()),
             Some("refuse") => Err(REFUSED.into()),
+            // Refused after a statement of its failed, with more words than
+            // a page shows.
+            Some("refuse-late") => {
+                let failed = options::add("ext_active", &Value::Bool(true), None).is_err();
+                Err(format!("<b>late</b> {failed} {}", "x".repeat(2000)))
+            }
             hooks => {
                 options::add("ext_active", &Value::Bool(true), None).map_err(why)?;
                 match hooks {
@@ -13821,6 +13945,13 @@ impl Plugin for Guest {
                             .map_err(why)
                     }
                     Some("table") => log_table().map(drop).map_err(why),
+                    // Its keys changed in turn, as an upgrade does it.
+                    Some("altered") => log_table().map_err(why).and_then(|_| {
+                        db::alter(&alter_log(
+                            "DROP INDEX level, ADD KEY by_level (level(5), id)",
+                        ))
+                        .map_err(why)
+                    }),
                     Some("rows") => log_table().map_err(why).and_then(|_| log_rows()),
                     // What the introspection calls answer where an action asks.
                     Some("shape") => {
@@ -13861,7 +13992,8 @@ impl Plugin for Guest {
             // Its page again, as a store plugin's update does.
             Some("shop") => shop_page("shop", "Shop", "").map(drop).map_err(why),
             Some("index") => index_round(db::add_index(INDEX)),
-            Some("refuse") => Err("refused".into()),
+            Some("altered") => db::alter(&alter_log("DROP PRIMARY KEY")).map_err(why),
+            Some("refuse") => Err("refused <b>here</b>".into()),
             _ => Ok(()),
         }
     }

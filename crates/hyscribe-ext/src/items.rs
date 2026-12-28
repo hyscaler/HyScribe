@@ -151,6 +151,7 @@ const FLAGS: &[(&str, Flag)] = &[
     ("users.log_out", |g| &mut g.log_out),
     ("headers.range", |g| &mut g.range),
     ("database.personal", |g| &mut g.database.personal),
+    ("database.alter", |g| &mut g.database.alter),
     ("templates.theme_part", |g| &mut g.theme_part),
     ("capabilities.render_blocks", |g| &mut g.render_blocks),
     (DYNAMIC_HOSTS, |g| &mut g.dynamic_hosts),
@@ -326,6 +327,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("database.read", "Database tables it reads"),
     ("database.write", "Database tables it writes"),
     ("database.personal", "Personal data in the database"),
+    ("database.alter", "Changes to its database tables"),
     ("database.indexes", "Indexes it adds to WordPress's tables"),
     ("admin.dashboard_widgets", "Dashboard widgets it adds"),
     ("admin.meta_boxes", "Meta boxes it adds to the editors of"),
@@ -414,6 +416,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
             format!("{}, users' email addresses", crate::tables::PERSONAL)
         }
         "database.personal" => crate::tables::PERSONAL.into(),
+        "database.alter" => crate::tables::ALTER.into(),
         "http.redirect_hosts" => match crate::grants::host_pattern(name) {
             Some(domain) => format!(
                 "https pages of any one label under {domain}, the owners of that domain included, where it redirects a visitor"
@@ -497,7 +500,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
         "uploads.write" => name == "js",
         "capabilities.mail" | "request.client" | "comments.client" | "comments.display"
         | "comments.status" | "comments.delete" | "uploads.sideload" | "uploads.contents"
-        | "users.logins" | "database.personal" => true,
+        | "users.logins" | "database.personal" | "database.alter" => true,
         "users.served" | "users.own_email" => true,
         "users.queries" | "users.write" | "users.login_write" | "users.capabilities" => true,
         "users.customers" | "users.delete_customers" => true,
@@ -985,6 +988,7 @@ fn every_field(grants: Grants, tables: Tables) {
         read: _,
         write: _,
         personal: _,
+        alter: _,
         indexes: _,
     } = tables;
 }

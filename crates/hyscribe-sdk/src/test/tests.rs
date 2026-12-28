@@ -703,9 +703,11 @@ fn own_tables_and_the_lifecycle() {
         Ok(vec!["Created table wp_log".to_string()])
     );
     assert_eq!(db::drop("log"), Ok(()));
+    assert_eq!(db::alter("ALTER TABLE wp_log DROP KEY a"), Ok(()));
     assert_eq!(db::truncate("log"), Ok(()));
     host.state(|state| {
         assert_eq!(state.deltas, ["CREATE TABLE wp_log (\nid int\n)"]);
+        assert_eq!(state.altered, ["ALTER TABLE wp_log DROP KEY a"]);
         assert_eq!(
             (state.dropped.clone(), state.truncated.clone()),
             (vec!["log".to_string()], vec!["log".to_string()])
@@ -3522,4 +3524,18 @@ fn another_user_s_capabilities_cross_as_a_bool() {
     let odd = SdkError::Failed("Int(1) is no bool".into());
     assert_eq!(users::user_can(u64::MAX, "read", &[]), Err(odd));
     assert!(users::user_can(3, "read", &[]).is_err());
+}
+
+#[test]
+fn the_current_screen_is_the_state_s() {
+    let host = host();
+    assert_eq!(admin::get_current_screen(), None);
+    let screen = admin::Screen {
+        id: "edit-post".into(),
+        base: "edit".into(),
+        post_type: "post".into(),
+        ..admin::Screen::default()
+    };
+    host.state(|state| state.screen = Some(screen.clone()));
+    assert_eq!(admin::get_current_screen(), Some(screen));
 }

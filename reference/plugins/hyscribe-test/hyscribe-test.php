@@ -7518,6 +7518,51 @@ if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'store' ) ) {
 	);
 }
 
+// The states `store-screen*`: the current screen and some assets' status at
+// each hook, printed in the footer, or a core screen ended as it loads.
+if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'store-screen' ) ) {
+	$hyscribe_test_seen   = new ArrayObject();
+	$hyscribe_test_screen = function () use ( $hyscribe_test_seen ) {
+		$hook = current_filter();
+		$way  = get_option( 'ext_hooks' );
+		if ( 0 === strpos( $hook, 'load-' ) ) {
+			if ( 'store-screen-die' === $way ) {
+				wp_die( '<p>Shut.</p>', 'Shut', 403 );
+			}
+			if ( 'store-screen-out' === $way && 'load-profile.php' !== $hook ) {
+				wp_safe_redirect( admin_url( 'profile.php' ) );
+				exit;
+			}
+		}
+		$screen = get_current_screen();
+		$seen   = $screen
+			? implode( '/', array( $screen->id, $screen->base, $screen->action, $screen->post_type, $screen->taxonomy, (int) $screen->is_block_editor ) )
+			: 'none';
+		foreach ( array( 'common', 'utils', 'jquery', 'ext-early', 'wp-api-fetch', 'none' ) as $handle ) {
+			$seen .= ' ';
+			foreach ( array( 'registered', 'enqueued', 'to_do', 'done' ) as $status ) {
+				$seen .= (int) wp_script_is( $handle, $status );
+			}
+		}
+		foreach ( array( 'admin-bar', 'colors', 'ext-early', 'wp-components', 'none' ) as $handle ) {
+			$seen .= ' ';
+			foreach ( array( 'registered', 'enqueued', 'to_do', 'done' ) as $status ) {
+				$seen .= (int) wp_style_is( $handle, $status );
+			}
+		}
+		$hyscribe_test_seen->append( "<p class=\"ext-screen\" title=\"$hook $seen\"></p>\n" );
+		if ( 'admin_footer' === $hook ) {
+			echo implode( '', $hyscribe_test_seen->getArrayCopy() );
+		}
+	};
+	foreach ( array( 'index', 'edit', 'post', 'page', 'post-new', 'page-new', 'edit-tags', 'categories', 'term', 'upload', 'media-new', 'edit-comments', 'users', 'user-new', 'profile', 'tools', 'options-general', 'options', 'options-permalink', 'plugins' ) as $hyscribe_test_file ) {
+		add_action( "load-$hyscribe_test_file.php", $hyscribe_test_screen );
+	}
+	add_action( 'admin_init', $hyscribe_test_screen, 11 );
+	add_action( 'admin_enqueue_scripts', $hyscribe_test_screen, 11 );
+	add_action( 'admin_footer', $hyscribe_test_screen );
+}
+
 function hyscribe_test_store_page() {
 	$url = plugins_url( 'css/admin.css', __FILE__ );
 	wp_register_style( 'ext-late', $url, array(), '1.0', 'screen and (min-width:9px)' );

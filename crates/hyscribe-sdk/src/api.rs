@@ -683,7 +683,8 @@ pub mod assets {
     }
 
     /// `wp_script_is( $handle, $status )` or `wp_style_is()` (SDK 0.8):
-    /// `registered`, `enqueued`, `to_do` or `done`.
+    /// `registered`, `enqueued`, `to_do` or `done`; since 0.10 on hs-admin's
+    /// screens too.
     pub fn is(kind: AssetKind, handle: &str, status: &str) -> Result<bool, SdkError> {
         wit::is(kind, handle, status)
     }
@@ -1480,6 +1481,7 @@ pub mod admin {
     use crate::{Plugin, Value};
 
     pub use crate::sys::admin::{Page, Piece};
+    pub use crate::sys::current_screen::Screen;
 
     /// `submit_button()`: its button with its defaults.
     pub const SUBMIT_BUTTON: &str = "<p class=\"submit\"><input type=\"submit\" name=\"submit\" id=\"submit\" class=\"button button-primary\" value=\"Save Changes\"  /></p>";
@@ -1701,6 +1703,14 @@ pub mod admin {
     /// extension added.
     pub fn remove_meta_box(id: &str, screens: &[String], context: &str) -> Result<(), SdkError> {
         wit::remove_meta_box(id, screens, context)
+    }
+
+    /// `get_current_screen()` (SDK 0.10): `id`, `base`, `action` (`add` on a
+    /// screen that adds), `post_type`, `taxonomy` and `is_block_editor`, text
+    /// empty where the screen has none. None before `load-{$pagenow}`, as on
+    /// `admin_init`, and outside hs-admin's screens.
+    pub fn get_current_screen() -> Option<Screen> {
+        crate::sys::current_screen::get()
     }
 
     /// `$screen->add_help_tab( array( 'id' => $id, 'title' => $title,

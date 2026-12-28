@@ -38,8 +38,17 @@ pub fn delta(queries: &str) -> Result<Vec<String>, SdkError> {
     wit::delta(queries)
 }
 
+/// `$wpdb->query( "ALTER TABLE ..." )` of an own table, its name with the
+/// prefix, for what [`delta`] never does: `DROP PRIMARY KEY`, `DROP INDEX`,
+/// `ADD` of a primary key or an index, and `ADD COLUMN`. Needs `[database]
+/// alter`, before any statement, in `activate`, in `upgrade` or once
+/// `verify_nonce` and `current_user_can` passed in the request.
+pub fn alter(sql: &str) -> Result<(), SdkError> {
+    crate::sys::own_tables::alter(sql)
+}
+
 /// `$wpdb->query( "DROP TABLE IF EXISTS ..." )` of an own table, in
-/// `uninstall` only.
+/// `uninstall`, and with `[database] alter` where [`alter`] runs.
 pub fn drop(name: &str) -> Result<(), SdkError> {
     wit::drop_table(name)
 }

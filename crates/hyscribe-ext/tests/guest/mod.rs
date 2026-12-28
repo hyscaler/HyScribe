@@ -434,6 +434,9 @@ impl Site for Quiet {
     fn drop_table(&self, _: &str) -> Result<(), String> {
         Err(String::new())
     }
+    fn alter_table(&self, _: &str, _: &std::collections::BTreeSet<String>) -> Result<(), Unmade> {
+        Err(Unmade::Failed(String::new()))
+    }
     fn truncate_table(&self, _: &str) -> Result<(), String> {
         Err(String::new())
     }
@@ -617,6 +620,8 @@ pub fn grants() -> Grants {
              admin_enqueue_scripts enqueue_block_editor_assets in_admin_header admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_locale wp_ajax_nopriv_ext_locale wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php load-toplevel_page_hyscribe-test-file load-ext_product_page_hyscribe-test-reviews \
+             load-index.php load-edit.php load-post.php load-page.php load-post-new.php load-page-new.php load-edit-tags.php load-categories.php load-term.php load-upload.php \
+             load-media-new.php load-edit-comments.php load-users.php load-user-new.php load-profile.php load-tools.php load-options-general.php load-options.php load-plugins.php \
              admin_print_styles-toplevel_page_hyscribe-test-top admin_print_scripts-toplevel_page_hyscribe-test-top \
              admin_head-toplevel_page_hyscribe-test-top admin_print_footer_scripts-toplevel_page_hyscribe-test-top \
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \

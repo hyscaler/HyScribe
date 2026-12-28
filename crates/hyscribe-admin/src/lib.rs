@@ -10,6 +10,7 @@ pub mod assets;
 pub mod boot;
 pub mod classic;
 pub mod comments;
+pub mod current_screen;
 pub mod customize;
 pub mod dashboard;
 pub mod die;

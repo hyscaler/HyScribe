@@ -777,6 +777,20 @@ fn extension_screen(
         return Some(died(admin, StatusCode::INTERNAL_SERVER_ERROR, &message));
     };
     running.request.loading_page(ext);
+    let given = running.superglobals.request();
+    let asked = Asked {
+        get: entries(Some(&given)),
+        post: &[],
+        referer: None,
+        uri: b"",
+        home: "",
+        user: admin.user.id,
+        now: 0,
+        ip: b"",
+        agent: b"",
+        form: None,
+    };
+    set_current_screen(admin, &running.request, &hook, &asked);
     if let Some(answered) = loaded(admin, &running.request, &format!("load-{hook}")) {
         return Some(answered);
     }
@@ -906,8 +920,24 @@ const KEPT_OPEN: [(&str, &str); 4] = [
 /// menu turns the user away first, as `admin.php` does, and on a screen of
 /// [`KEPT_OPEN`].
 fn initialised(admin: &Admin, name: &str, asked: &Asked) -> Option<Response> {
-    use hyscribe_admin::menu::{Look, Screen, admin_menu};
     let answer = admin.site.running.as_ref()?.request.answer()?;
+    if kept_open(admin, name) || !may_open(admin, name, asked) {
+        return None;
+    }
+    answered(admin, answer)
+}
+
+/// Whether `name` is a screen of [`KEPT_OPEN`] for the user.
+fn kept_open(admin: &Admin, name: &str) -> bool {
+    KEPT_OPEN
+        .iter()
+        .any(|(screen, cap)| *screen == name && admin.can(cap))
+}
+
+/// Whether the menu lets the user in to the screen `name`, as `admin.php`
+/// checks before `admin_init`.
+fn may_open(admin: &Admin, name: &str, asked: &Asked) -> bool {
+    use hyscribe_admin::menu::{Look, Screen, admin_menu};
     let text = |name| asked.request(name).and_then(Value::as_bytes);
     let text = |name| text(name).and_then(|kind| std::str::from_utf8(kind).ok());
     let kind =
@@ -922,11 +952,70 @@ fn initialised(admin: &Admin, name: &str, asked: &Asked) -> Option<Response> {
         submenu_file: None,
         plugin_page: page.as_deref(),
     };
-    let kept = |(screen, cap): &(&str, &str)| *screen == name && admin.can(cap);
-    if KEPT_OPEN.iter().any(kept) || admin_menu(admin, &opened, Look::Block, "").is_none() {
+    admin_menu(admin, &opened, Look::Block, "").is_some()
+}
+
+/// `set_current_screen()` of the screen whose `$hook_suffix` is `hook`: the
+/// `$typenow` and `$taxnow` it leaves.
+fn set_current_screen(
+    admin: &Admin,
+    request: &hyscribe_ext::Request,
+    hook: &str,
+    asked: &Asked,
+) -> (String, String) {
+    let screen = hyscribe_admin::current_screen::current_screen(admin, hook, asked);
+    let now = (screen.post_type.clone(), screen.taxonomy.clone());
+    request.set_screen(hyscribe_ext::CurrentScreen {
+        id: screen.id,
+        base: screen.base,
+        action: screen.action.into(),
+        post_type: screen.post_type,
+        taxonomy: screen.taxonomy,
+        is_block_editor: screen.is_block_editor,
+    });
+    now
+}
+
+/// The admin's addresses that are no screens, which load none.
+const NO_SCREENS: [&str; 3] = ["admin-post", "load-scripts", "load-styles"];
+
+/// `load-{$pagenow}` of one of core's screens, and the older names PHP fires
+/// with it, once the menu let the user in: what an extension ends the
+/// request with there. A screen of [`KEPT_OPEN`] opens all the same. An
+/// extension's own page has its own action, and the Permalinks screen's save
+/// fires it in its write.
+fn screen_loaded(admin: &Admin, name: &str, asked: &Asked, post: bool) -> Option<Response> {
+    let running = admin.site.running.as_ref()?;
+    if asked.get("page").is_some() || NO_SCREENS.contains(&name) {
         return None;
     }
-    answered(admin, answer)
+    let pagenow = format!("{}.php", if name.is_empty() { "index" } else { name });
+    let (kind, taxonomy) = set_current_screen(admin, &running.request, &pagenow, asked);
+    let older = match name {
+        "post-new" if kind == "page" => Some("load-page-new.php"),
+        "post" if kind == "page" => Some("load-page.php"),
+        "edit-tags" if taxonomy == "category" => Some("load-categories.php"),
+        "term" => Some("load-edit-tags.php"),
+        _ => None,
+    };
+    let hooks = [Some(format!("load-{pagenow}")), older.map(String::from)];
+    let mut hooks = hooks
+        .iter()
+        .flatten()
+        .filter(|hook| running.request.attached(hook))
+        .peekable();
+    let saves = post && name == "options-permalink";
+    if saves || hooks.peek().is_none() || !may_open(admin, name, asked) {
+        return None;
+    }
+    let answer = hooks.find_map(|hook| {
+        tokio::task::block_in_place(|| running.request.action(hook, &[]));
+        running.request.answer()
+    })?;
+    match kept_open(admin, name) {
+        true => None,
+        false => answered(admin, answer),
+    }
 }
 
 /// The response of an extension's `answer` to an admin request.
@@ -1068,6 +1157,11 @@ impl PageSite for Admin<'_> {
     fn extension_assets(&self, assets: &mut hyscribe_admin::assets::Assets, styles: bool) {
         if let Some(running) = &self.site.running {
             running.theme.admin_assets(assets, styles);
+        }
+    }
+    fn show_assets(&self, assets: &dyn Fn() -> hyscribe_admin::assets::Assets) {
+        if let Some(running) = &self.site.running {
+            running.theme.show_assets(assets());
         }
     }
     fn enqueue_block_types(&self) {
@@ -2106,7 +2200,7 @@ fn listed(
     installed: hyscribe_ext::installed::Installed,
     index: Option<&hyscribe_registry::index::Index>,
 ) -> Plugin {
-    use hyscribe_admin::plugins::{Origin, Update, VisitorFaults};
+    use hyscribe_admin::plugins::{FailedUpgrade, Origin, Update, VisitorFaults};
     use hyscribe_ext::origin::{self, Signer};
     let read = origin::read(&installed.folder).ok().flatten();
     let shown = match read.as_ref().map(|origin| &origin.signer) {
@@ -2128,6 +2222,7 @@ fn listed(
     let decided = !matches!(hyscribe_ext::decisions::effective(&installed), Ok(None));
     let manifest = installed.manifest;
     let limits = manifest.limits;
+    let unix = |at: u64| i64::try_from(at).unwrap_or(i64::MAX);
     let asked = |time: std::time::Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
     Plugin {
         id: manifest.id,
@@ -2152,9 +2247,15 @@ fn listed(
         disabled: installed.disabled,
         visitor_faults: installed.visitors.map(|visitors| VisitorFaults {
             count: visitors.count,
-            at: i64::try_from(visitors.last.at).unwrap_or(i64::MAX),
+            at: unix(visitors.last.at),
             kind: visitors.last.kind.name(),
             hook: visitors.last.hook,
+        }),
+        failed_upgrade: installed.failed_upgrade.map(|failed| FailedUpgrade {
+            times: failed.times,
+            at: unix(failed.at),
+            due: unix(failed.due()),
+            reason: failed.reason,
         }),
         origin: shown,
         update,
@@ -2842,12 +2943,6 @@ pub(crate) fn screen(
                 "/hs-admin/options-permalink" => settings_more::permalink,
                 _ => settings_more::privacy,
             };
-            if let (true, Some(running)) =
-                (path == "/hs-admin/options-permalink", &admin.site.running)
-            {
-                let hook = "load-options-permalink.php";
-                tokio::task::block_in_place(|| running.request.action(hook, &[]));
-            }
             screen(admin, &request)
         }
         "/hs-admin/about" => Answer::from_page(about(admin, Tab::About, &request)),
@@ -3677,6 +3772,10 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 let logged_in = cookie(&cookies, &names.logged_in());
                 if let Some(answer) = initialised(&admin, name, &asked) {
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
+                if let Some(answer) = screen_loaded(&admin, name, &asked, post) {
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }

@@ -87,6 +87,30 @@ enum Link {
     Others(u32),
 }
 
+/// `current-screen.screen`: `get_current_screen()` (SDK 0.10).
+#[derive(ComponentType, Lower, Clone, Debug, PartialEq, Eq)]
+#[component(record)]
+pub struct CurrentScreen {
+    /// `id`.
+    #[component(name = "id")]
+    pub id: String,
+    /// `base`.
+    #[component(name = "base")]
+    pub base: String,
+    /// `action`, `add` or empty.
+    #[component(name = "action")]
+    pub action: String,
+    /// `post_type`, empty for none.
+    #[component(name = "post-type")]
+    pub post_type: String,
+    /// `taxonomy`, empty for none.
+    #[component(name = "taxonomy")]
+    pub taxonomy: String,
+    /// `is_block_editor`.
+    #[component(name = "is-block-editor")]
+    pub is_block_editor: bool,
+}
+
 /// `admin.piece`: the host's markup, or a callback of the extension's own
 /// with its argument as JSON.
 #[derive(ComponentType, Lower, Debug, PartialEq, Eq)]
@@ -3377,13 +3401,72 @@ fn charged_of<T>(
     }
 }
 
-/// `DROP TABLE` of an own table, in `uninstall` only: any table the
-/// manifest declares its own, whatever was approved (ADR 0032).
-fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
+/// The most time an extension's own tables take to change in a request.
+const MAX_ALTERING: Duration = Duration::from_secs(60);
+
+/// Whether the extension may drop its own tables and change their keys here
+/// (SDK 0.10, ADR 0025): approved, in `activate` or `upgrade`, or in a
+/// request whose sender it checked, by their nonce and a capability of
+/// theirs; never for a visitor, a save's hooks or the cron. Before its first
+/// statement, whose locks would hold the change up.
+fn alters(state: &State) -> Result<(), SdkError> {
+    if !state.grants.database.alter {
+        let why = "[database] alter is not in the manifest, or not approved";
+        return Err(denied(why.into()));
+    }
+    let (site, shared, me) = state.live()?;
+    let user = site.current_user();
+    let may = match (state.lifecycle, site.serving()) {
+        (Some(Lifecycle::Activate | Lifecycle::Upgrade), _) => true,
+        (Some(_), _) | (None, None) => false,
+        (None, Some("rest")) => user != 0 && site.vouched() && shared.allowed(me),
+        (None, Some(_)) => user != 0 && shared.checked(me, user),
+    };
+    if !may {
+        let why = "an own table changes in activate and upgrade, or once a nonce and a capability of a signed in person passed";
+        return Err(denied(why.into()));
+    }
+    if state.queried {
+        let why = "an own table changes before the extension's first statement";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    match state.altering < MAX_ALTERING {
+        true => Ok(()),
+        false => Err(SdkError::Failed(
+            "its own tables took too long to change in this request".into(),
+        )),
+    }
+}
+
+/// `work`, its time kept towards [`MAX_ALTERING`].
+fn altering<T>(state: &mut State, work: impl FnOnce(&State) -> T) -> T {
+    let began = state.meter.wall();
+    let done = work(state);
+    state.altering += state.meter.wall().saturating_sub(began);
+    done
+}
+
+/// `ALTER TABLE` of an own table: its keys, and columns added.
+fn alter_table(state: &mut State, sql: &str) -> Result<(), SdkError> {
+    alters(state)?;
+    altering(state, |state| {
+        let own = &state.grants.database.own;
+        let site = state.site();
+        site.and_then(|site| site.alter_table(sql, own).map_err(unmade))
+    })
+}
+
+/// `DROP TABLE` of an own table: in `uninstall` any the manifest declares
+/// its own, whatever was approved (ADR 0032), and where [`alters`] says so
+/// an approved one.
+fn drop_table(state: &mut State, name: &str) -> Result<(), SdkError> {
     if state.lifecycle != Some(Lifecycle::Uninstall) {
-        return Err(SdkError::Failed(
-            "a table is dropped in uninstall only".into(),
-        ));
+        alters(state)?;
+        state.grants.database.owns(name).map_err(denied)?;
+        return altering(state, |state| {
+            let site = state.site();
+            site.and_then(|site| site.drop_table(name).map_err(failed))
+        });
     }
     let owned = state.declared.database.owns(name).map_err(denied);
     let site = owned
@@ -7083,6 +7166,12 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "privacy", 9, {
             func_wrap "add-policy-content" => |cx: Cx<'_>, args| answer(add_policy_content(cx.data(), args)),
         }),
+        interface!(linker, "own-tables", 9, {
+            func_wrap "alter" => |mut cx: Cx<'_>, (sql,): (String,)| answer(alter_table(cx.data_mut(), &sql)),
+        }),
+        interface!(linker, "current-screen", 9, {
+            func_wrap "get" => |cx: Cx<'_>, ()| Ok((cx.data().live().ok().and_then(|(_, shared, _)| shared.screen()),)),
+        }),
         interface!(linker, "shortcodes", 0, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_shortcode(cx.data_mut(), args)),
             func_wrap "remove" => |mut cx: Cx<'_>, (tag,): (String,)| Ok((remove_shortcode(cx.data_mut(), tag),)),
@@ -7413,7 +7502,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "prefix" => |cx: Cx<'_>, (): ()| answer(database(cx.data()).map(|(prefix, _)| prefix)),
             func_wrap "charset-collate" => |cx: Cx<'_>, (): ()| answer(database(cx.data()).map(|(_, collate)| collate)),
             func_wrap "delta" => |cx: Cx<'_>, (queries,): (String,)| answer(delta(cx.data(), &queries)),
-            func_wrap "drop-table" => |cx: Cx<'_>, (name,): (String,)| answer(drop_table(cx.data(), &name)),
+            func_wrap "drop-table" => |mut cx: Cx<'_>, (name,): (String,)| answer(drop_table(cx.data_mut(), &name)),
             func_wrap "truncate-table" => |cx: Cx<'_>, (name,): (String,)| answer(truncate_table(cx.data(), &name)),
             func_wrap "query" => |mut cx: Cx<'_>, (pieces,): (Vec<Fragment>,)| query_db(cx.data_mut(), pieces).map(|answered| (answered,)),
             func_wrap "columns" => |mut cx: Cx<'_>, (table,): (String,)| answer(columns(cx.data_mut(), &table)),

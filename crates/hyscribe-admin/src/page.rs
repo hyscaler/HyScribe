@@ -187,6 +187,9 @@ pub trait PageSite: BarSite + Urls {
     /// their `admin_enqueue_scripts` callbacks or later on the page, added to
     /// `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
+    /// Shows the extensions the page's styles and scripts as they stand,
+    /// for `wp_style_is()` and `wp_script_is()`.
+    fn show_assets(&self, _assets: &dyn Fn() -> Assets) {}
     /// `wp_enqueue_registered_block_scripts_and_styles()` in a block editor:
     /// enqueues what the extensions' block types name for it.
     fn enqueue_block_types(&self) {}
@@ -647,6 +650,7 @@ pub(crate) fn page_with_menu(
     if assets.is(true, "wp-editor", "enqueued") == Some(true) {
         assets.add_module_dependencies("wp-editor", &site.entity_modules());
     }
+    site.show_assets(&|| assets.clone());
     let suffix = hook_suffix(page);
     let mut out = head(site, page);
     // The suffixed hooks come before the plain ones, where core prints.
@@ -675,6 +679,7 @@ pub(crate) fn page_with_menu(
         out.extend(RELOAD.as_bytes());
     }
     out.extend(assets.print_head_scripts(urls));
+    site.show_assets(&|| assets.clone());
     out.extend(do_action_printing(
         &format!("admin_head-{suffix}"),
         &[],
@@ -797,6 +802,26 @@ fn admin_prefetch(site: &dyn PageSite, page: &Page, assets: &Assets) -> Vec<u8> 
     assets.prefetch(site, (&[], &EDITOR_PREFETCH_STYLES), &next)
 }
 
+/// The scripts core has enqueued when the extensions' callbacks run.
+fn enqueue_scripts(assets: &mut Assets, page: &Page, checked: bool) {
+    assets.enqueue_script("common");
+    assets.enqueue_script("admin-bar");
+    for script in page.scripts {
+        assets.enqueue_script(script);
+    }
+    for script in [
+        "utils",
+        "svg-painter",
+        "wp-auth-check",
+        "wp-commands",
+        "wp-core-commands",
+    ] {
+        if checked || script != "wp-auth-check" {
+            assets.enqueue_script(script);
+        }
+    }
+}
+
 /// `wp_common_block_scripts_and_styles()` of a block editor's screen, on
 /// `admin_enqueue_scripts`.
 pub(crate) fn block_assets(assets: &mut Assets, site: &dyn PageSite) {
@@ -834,6 +859,13 @@ fn enqueue(
             assets.enqueue_style(style);
         }
     }
+    // What core has queued where the extensions' callbacks run.
+    let queued = |assets: &Assets| {
+        let mut assets = assets.clone();
+        enqueue_scripts(&mut assets, page, checked);
+        assets
+    };
+    site.show_assets(&|| queued(assets));
     // `edit-form-blocks.php` and the site editor's file fire it before
     // `admin-header.php` does `admin_enqueue_scripts`.
     if block_editor {
@@ -843,28 +875,14 @@ fn enqueue(
     assets.enqueue_style("wp-commands");
     // The extensions' callbacks run after those of `default-filters.php`
     // and before those of `admin-filters.php`, which load after them.
+    site.show_assets(&|| queued(assets));
     do_action("admin_enqueue_scripts", &[&hook_suffix(page).to_string()]);
     if let Some(enqueued) = enqueued {
         enqueued(assets);
     }
     site.extension_assets(assets, true);
     assets.enqueue_style("wp-emoji-styles");
-    assets.enqueue_script("common");
-    assets.enqueue_script("admin-bar");
-    for script in page.scripts {
-        assets.enqueue_script(script);
-    }
-    for script in [
-        "utils",
-        "svg-painter",
-        "wp-auth-check",
-        "wp-commands",
-        "wp-core-commands",
-    ] {
-        if checked || script != "wp-auth-check" {
-            assets.enqueue_script(script);
-        }
-    }
+    enqueue_scripts(assets, page, checked);
     site.extension_assets(assets, false);
     let list = |entries: Vec<String>| {
         Value::Array(
@@ -1309,6 +1327,7 @@ fn footer(
     }
     tail.extend(assets.print_admin_styles(urls));
     tail.extend(assets.print_footer_scripts(urls));
+    site.show_assets(&|| assets.clone());
     // The emoji detection script comes before `print_a11y_script_module_html()`
     // at priority 20, and the editors' own footer scripts after it.
     if extras.footer.is_none() {

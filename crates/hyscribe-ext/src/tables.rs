@@ -22,6 +22,9 @@ pub struct Tables {
     /// `personal`: the [`hyscribe_sqlcheck::PERSONAL`] columns of the tables
     /// it reads.
     pub personal: bool,
+    /// `alter`: it drops its own tables and changes their keys outside its
+    /// `uninstall` too (SDK 0.10).
+    pub alter: bool,
     /// `indexes`: the indexes it adds to WordPress's tables, each
     /// `table.name(column,column)` (SDK 0.9, the exception of ADR 0003).
     pub indexes: BTreeSet<String>,
@@ -59,6 +62,9 @@ fn named(name: &str) -> bool {
 /// What `personal` gives of the tables, as the screens say it.
 pub(crate) const PERSONAL: &str =
     "commenters' email and IP addresses and browsers, posts' passwords";
+
+/// What `alter` lets the extension do, as the screens say it.
+pub(crate) const ALTER: &str = "drops its own tables and changes their keys while it is activated, upgraded or asked to by a signed in person";
 
 impl Tables {
     /// Whether it asks for no table.
@@ -120,6 +126,9 @@ impl Tables {
                 "{name} is WordPress's: the [users] and meta interfaces write it"
             ));
         }
+        if self.alter && self.own.is_empty() {
+            return Err("[database] alter changes the tables own names, and it names none".into());
+        }
         self.check_indexes()
     }
 
@@ -152,12 +161,13 @@ impl Tables {
     }
 
     /// What the Plugins screen lists before activation.
-    pub(crate) fn listed(&self) -> [(&'static str, Vec<String>); 5] {
+    pub(crate) fn listed(&self) -> [(&'static str, Vec<String>); 6] {
         let shown = |name: &String| match shows(name) {
             Some(words) => format!("{name}: {words}"),
             None => name.clone(),
         };
         let personal = self.personal.then(|| PERSONAL.to_string());
+        let alter = self.alter.then(|| ALTER.to_string());
         [
             (
                 "Database tables it creates",
@@ -178,6 +188,10 @@ impl Tables {
             (
                 "Indexes it adds to WordPress's tables",
                 self.indexes.iter().cloned().collect(),
+            ),
+            (
+                "Changes to its database tables",
+                alter.into_iter().collect(),
             ),
         ]
     }

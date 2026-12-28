@@ -13,6 +13,8 @@ use sqlx::Row as _;
 
 use crate::{DbError, Writer, db_error};
 
+pub mod alter;
+
 /// The most text one call reads.
 pub const MAX_BYTES: usize = 256 << 10;
 
@@ -154,7 +156,7 @@ fn lex(line: &str) -> Result<Vec<Lexed>, String> {
                 let (word, after) = rest.split_at_checked(end).unwrap_or((rest, ""));
                 (Lexeme::Word(word.into()), after)
             }
-            c => return Err(format!("{c:?} is not read in a CREATE TABLE statement")),
+            c => return Err(format!("{c:?} is not read in a table's statement")),
         };
         if let Lexeme::Word(name) | Lexeme::Quoted(name) = &lexeme
             && !(name.len() <= 64 && !name.is_empty() && name.bytes().all(name_byte))
@@ -385,14 +387,17 @@ fn column(c: &mut Cursor<'_>) -> Result<(String, Vec<Out>), String> {
 struct Index {
     /// `PRIMARY KEY`, `KEY`, `UNIQUE KEY` or `FULLTEXT KEY`.
     kind: &'static str,
-    /// Its name as written; none for the primary key.
+    /// Its name as written; none for the primary key, or for one the server
+    /// names.
     name: Option<String>,
     /// Each column, and the characters of it indexed.
     columns: Vec<(String, Option<String>)>,
 }
 
 impl Index {
-    fn read(c: &mut Cursor<'_>) -> Result<Index, String> {
+    /// Reads one: with a name, and white space before it and the columns,
+    /// where `spaces` asks for them, as `dbDelta()`'s pattern does.
+    fn read(c: &mut Cursor<'_>, spaces: bool) -> Result<Index, String> {
         let kind = if c.keyword("PRIMARY") {
             c.expect("KEY")?;
             "PRIMARY KEY"
@@ -411,15 +416,16 @@ impl Index {
         } else {
             return Err("an index dbDelta does not take".into());
         };
+        let unnamed = !spaces && matches!(c.peek(), Some((Lexeme::Punct('('), _)));
         let name = match kind {
             "PRIMARY KEY" => None,
+            _ if unnamed => None,
             _ => match c.name() {
-                Some((name, true)) => Some(name),
+                Some((name, spaced)) if spaced || !spaces => Some(name),
                 _ => return Err(format!("a {kind} has a name after a space")),
             },
         };
-        // dbDelta()'s pattern needs white space before the columns.
-        let spaced = matches!(c.peek(), Some((Lexeme::Punct('('), true)));
+        let spaced = !spaces || matches!(c.peek(), Some((_, true)));
         if !(spaced && c.punct('(')) {
             return Err(format!("a {kind}'s columns follow a space"));
         }
@@ -583,6 +589,17 @@ fn table_token(token: &str) -> Option<&str> {
     (!name.is_empty() && name.bytes().all(name_byte)).then_some(name)
 }
 
+/// Refuses a `table` that is not `{prefix}{name}` for a name of `own`.
+fn own_table(table: &str, prefix: &str, own: &[String]) -> Result<(), String> {
+    let name = table.strip_prefix(prefix);
+    match name.is_some_and(|name| own.iter().any(|own| own == name)) {
+        true => Ok(()),
+        false => Err(format!(
+            "{table} is not a table of the manifest's [database] own"
+        )),
+    }
+}
+
 /// Reads one statement, whose table must be `{prefix}{name}` for a name of `own`.
 fn statement(piece: &str, prefix: &str, own: &[String]) -> Result<Create, String> {
     let text = piece.trim_start_matches([' ', '\t', '\r', '\n']);
@@ -605,14 +622,7 @@ fn statement(piece: &str, prefix: &str, own: &[String]) -> Result<Create, String
         false => token,
     };
     let table = table_token(named).ok_or("a table's name is letters, digits and _")?;
-    let owned = table
-        .strip_prefix(prefix)
-        .is_some_and(|name| own.iter().any(|own| own == name));
-    if !owned {
-        return Err(format!(
-            "{table} is not a table of the manifest's [database] own"
-        ));
-    }
+    own_table(table, prefix, own)?;
     if !rest
         .trim_start_matches([' ', '\t', '\r', '\n'])
         .starts_with('(')
@@ -637,7 +647,7 @@ fn statement(piece: &str, prefix: &str, own: &[String]) -> Result<Create, String
         let lexed = lex(line)?;
         let mut c = Cursor(&lexed);
         if INDEX_WORDS.contains(&first.as_str()) {
-            lines.push(Line::Index(Index::read(&mut c)?));
+            lines.push(Line::Index(Index::read(&mut c, true)?));
             continue;
         }
         let (name, out) = column(&mut c)?;

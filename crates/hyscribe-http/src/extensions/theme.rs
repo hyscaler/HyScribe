@@ -743,6 +743,9 @@ struct State {
     admin_assets: Vec<AdminAsset>,
     /// How many of them the screen's styles and its scripts have taken.
     replayed: (usize, usize),
+    /// The screen's styles and scripts as last shown, with the calls
+    /// replayed by then.
+    shown: Option<Assets>,
     /// `wp_enqueue_media()`'s post, once an extension called it on a screen.
     media: Option<Option<u64>>,
     /// What the theme's `customize_register` callbacks added (ADR 0037).
@@ -790,6 +793,7 @@ impl AdminAsset {
 pub(crate) struct CanvasPage {
     assets: Vec<AdminAsset>,
     replayed: (usize, usize),
+    shown: Option<Assets>,
     media: Option<Option<u64>>,
 }
 
@@ -2754,6 +2758,7 @@ impl Theme {
         CanvasPage {
             assets: std::mem::replace(&mut state.admin_assets, registered),
             replayed: std::mem::take(&mut state.replayed),
+            shown: state.shown.replace(Assets::new()),
             media: state.media.take(),
         }
     }
@@ -2763,6 +2768,7 @@ impl Theme {
         let mut state = lock(&self.0);
         state.admin_assets = page.assets;
         state.replayed = page.replayed;
+        state.shown = page.shown;
         state.media = page.media;
     }
 
@@ -2777,53 +2783,13 @@ impl Theme {
             false => &mut state.replayed.1,
         };
         let from = std::mem::replace(taken, made);
-        let wanted = if styles {
-            AssetKind::Style
-        } else {
-            AssetKind::Script
-        };
-        for call in state
-            .admin_assets
-            .iter()
-            .skip(from)
-            .filter(|call| call.kind() == wanted)
-        {
-            match call {
-                AdminAsset::Register(slug, asset) => {
-                    let src = asset_url(&state, slug, &asset.src);
-                    let version = asset.version.as_deref().unwrap_or_default();
-                    if asset.kind == AssetKind::Style {
-                        let file = (asset.handle.as_str(), src.as_str());
-                        let needs = (&asset.deps[..], version);
-                        assets.register_own_style(file, needs, &asset.placement);
-                        continue;
-                    }
-                    assets.register_script(&asset.handle, &src, &asset.deps, version);
-                    if asset.placement == "true" {
-                        assets.add_script_data(&asset.handle, "group", "1");
-                    }
-                }
-                AdminAsset::Enqueue(AssetKind::Style, handle) => assets.enqueue_style(handle),
-                AdminAsset::Enqueue(AssetKind::Script, handle) => assets.enqueue_script(handle),
-                AdminAsset::Inline(AssetKind::Script, handle, data, before) => {
-                    let position = if *before { "before" } else { "after" };
-                    assets.add_inline_script(handle, position, data);
-                }
-                AdminAsset::Inline(AssetKind::Style, handle, data, _) => {
-                    let css = Value::String(without_tags(data, "style").into_bytes());
-                    let after = Value::Array(vec![(Key::Int(0), css)]);
-                    assets.set_style_data(handle, "after", after);
-                }
-                AdminAsset::Data(handle, key, value) if key == "module_dependencies" => {
-                    let list = hyscribe_phpser::json_decode(value.as_bytes());
-                    assets.set_module_dependencies(handle, &list.unwrap_or(Value::Null));
-                }
-                AdminAsset::Data(handle, key, value) => {
-                    assets.add_script_data(handle, key, value);
-                }
-                AdminAsset::Helper(call) => drop(helper(assets, call)),
-            }
-        }
+        replay(&state, assets, styles, from);
+    }
+
+    /// Keeps the screen's styles and scripts as they stand, which
+    /// `wp_style_is()` and `wp_script_is()` answer from.
+    pub(crate) fn show_assets(&self, assets: Assets) {
+        lock(&self.0).shown = Some(assets);
     }
 
     /// `wp_enqueue_media()` of an extension on an hs-admin screen (SDK 0.9):
@@ -2856,12 +2822,12 @@ impl Theme {
     }
 
     /// An extension's asset helper (SDK 0.8): on an hs-admin screen kept to
-    /// replay, where `wp_*_is()` is not served; on a page, the scripts'
-    /// queue and the extensions' own styles.
+    /// replay, `wp_*_is()` answered from what the screen has by then; on a
+    /// page, the scripts' queue and the extensions' own styles.
     pub(crate) fn asset_call(&self, call: &AssetCall) -> Result<Value, String> {
         let mut state = lock(&self.0);
         match call {
-            AssetCall::Is(..) if state.admin => Err(UNSERVED.into()),
+            AssetCall::Is(..) if state.admin => helper(&mut standing(&state), call),
             call if state.admin => {
                 state.admin_assets.push(AdminAsset::Helper(call.clone()));
                 Ok(Value::Bool(true))
@@ -3547,6 +3513,75 @@ impl Drop for Ended<'_> {
     fn drop(&mut self) {
         self.0.end_request();
     }
+}
+
+/// The extensions' asset calls from the `from`th on, those of their `styles`
+/// or their scripts, made on `assets`.
+fn replay(state: &State, assets: &mut Assets, styles: bool, from: usize) {
+    let wanted = if styles {
+        AssetKind::Style
+    } else {
+        AssetKind::Script
+    };
+    for call in state
+        .admin_assets
+        .iter()
+        .skip(from)
+        .filter(|call| call.kind() == wanted)
+    {
+        match call {
+            AdminAsset::Register(slug, asset) => {
+                let src = asset_url(state, slug, &asset.src);
+                let version = asset.version.as_deref().unwrap_or_default();
+                if asset.kind == AssetKind::Style {
+                    let file = (asset.handle.as_str(), src.as_str());
+                    let needs = (&asset.deps[..], version);
+                    assets.register_own_style(file, needs, &asset.placement);
+                    continue;
+                }
+                assets.register_script(&asset.handle, &src, &asset.deps, version);
+                if asset.placement == "true" {
+                    assets.add_script_data(&asset.handle, "group", "1");
+                }
+            }
+            AdminAsset::Enqueue(AssetKind::Style, handle) => assets.enqueue_style(handle),
+            AdminAsset::Enqueue(AssetKind::Script, handle) => assets.enqueue_script(handle),
+            AdminAsset::Inline(AssetKind::Script, handle, data, before) => {
+                let position = if *before { "before" } else { "after" };
+                assets.add_inline_script(handle, position, data);
+            }
+            AdminAsset::Inline(AssetKind::Style, handle, data, _) => {
+                let css = Value::String(without_tags(data, "style").into_bytes());
+                let after = Value::Array(vec![(Key::Int(0), css)]);
+                assets.set_style_data(handle, "after", after);
+            }
+            AdminAsset::Data(handle, key, value) if key == "module_dependencies" => {
+                let list = hyscribe_phpser::json_decode(value.as_bytes());
+                assets.set_module_dependencies(handle, &list.unwrap_or(Value::Null));
+            }
+            AdminAsset::Data(handle, key, value) => {
+                assets.add_script_data(handle, key, value);
+            }
+            AdminAsset::Helper(call) => drop(helper(assets, call)),
+        }
+    }
+}
+
+/// An hs-admin screen's styles and scripts as they stand, or those of the
+/// request before a screen begins: `admin.php` enqueues the first of them.
+fn standing(state: &State) -> Assets {
+    let mut assets = state.shown.clone().unwrap_or_else(|| {
+        let mut first = Assets::new();
+        if state.screen {
+            first.enqueue_script("common");
+            first.enqueue_script("admin-bar");
+            first.enqueue_style("admin-bar");
+        }
+        first
+    });
+    replay(state, &mut assets, true, state.replayed.0);
+    replay(state, &mut assets, false, state.replayed.1);
+    assets
 }
 
 /// A script helper of SDK 0.8, or a style's on an hs-admin screen, on

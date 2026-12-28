@@ -305,6 +305,7 @@ fn an_approval_needs_its_manifest() {
         approved: false,
         disabled: false,
         visitors: None,
+        failed_upgrade: None,
     };
     assert!(approve(&installed).is_err());
     // Nor is there a folder to hold the lock in.

@@ -41,7 +41,7 @@ pub use navigation::{
     Classic, Fallback, NavMenu, NavMenuArgs, Printed, hash_nav_menu_args, nav_menu_item_fields,
     navigation_fallback, post_type_label, privacy_policy_url, taxonomy_label, wp_nav_menu,
 };
-mod custom_css;
+pub mod custom_css;
 pub mod export;
 pub mod feed;
 mod figure;

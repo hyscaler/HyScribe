@@ -1940,6 +1940,12 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "edited_term",
             "embed_defaults",
             "emoji_svg_url",
+            "ext_erase_bad",
+            "ext_erase_last",
+            "ext_erase_orders",
+            "ext_export_bad",
+            "ext_export_last",
+            "ext_export_orders",
             "ext_gone",
             "ext_label_box",
             "frontpage_template",
@@ -1994,6 +2000,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "term_search_min_chars",
             "the_editor",
             "the_editor_content",
+            "the_title",
             "tiny_mce_before_init",
             "tiny_mce_plugins",
             "use_block_editor_for_post",
@@ -2020,6 +2027,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "wp_mail_from_name",
             "wp_mail_succeeded",
             "wp_print_footer_scripts",
+            "wp_privacy_personal_data_erasers",
+            "wp_privacy_personal_data_exporters",
             "wp_resource_hints",
             "wp_revisions_to_keep",
             "wp_theme_json_data_theme",
@@ -2331,10 +2340,10 @@ fn core_callbacks_are_taken_off_by_the_listed_few() -> Result<(), Fault> {
         invalid("wpautop", 11, "the_content"),
         invalid("unknown", 10, "the_content"),
         invalid("wpautop", 10, "ext_core"),
-        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+        r#"Err(SdkError::Denied("comment_text is not in the manifest"))"#.to_string(),
         "Ok(true)".to_string(),
         "Ok(false)".to_string(),
-        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+        r#"Err(SdkError::Denied("comment_text is not in the manifest"))"#.to_string(),
         // One WordPress no longer adds: nothing to take off, nothing ported to put back.
         "Ok(false)".to_string(),
         "Ok(false)".to_string(),
@@ -7037,5 +7046,50 @@ fn a_hook_that_does_not_cross_is_counted_and_told_where_it_decides() -> Result<(
         cron.filter("ext_trap", text("x"), &[]);
     }
     assert_eq!(told("ext_echo", true), (0, 0));
+    Ok(())
+}
+
+/// An entry's callback runs for the extension that is on the list's filter
+/// too, with the address and the page: a filter it holds alone, or a name no
+/// one holds, is no callback, and one that does not answer answers null.
+#[test]
+fn personal_data_is_asked_of_an_extension_on_the_list() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    const LIST: &str = "wp_privacy_personal_data_exporters";
+    let page = || [text("a@b.test"), Value::Int(2)];
+    let loaded = load(&["ext"], Limits::default())?;
+    let plain = loaded.request(&TestSite::new());
+    assert_eq!(plain.personal_data(LIST, "ext_echo", page()), None);
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "personal");
+    let (host, folder) = (Host::new()?, tempfile::tempdir().unwrap());
+    let prepared = host.prepare(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.10",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let over: Arc<dyn Site> = site.clone();
+    let extension = Arc::new(prepared.start(Some(&over))?);
+    let extensions = Arc::new(Extensions::new(vec![extension]));
+    let request = Request::new(&host, &extensions, over);
+    assert_eq!(
+        request.personal_data(LIST, "ext_echo", page()),
+        Some(text("a@b.test"))
+    );
+    assert_eq!(request.personal_data(LIST, "ext_export_gone", page()), None);
+    // An action of the name is no filter.
+    assert_eq!(request.personal_data(LIST, "ext_action", page()), None);
+    assert_eq!(
+        request.personal_data("admin_init", "ext_echo", page()),
+        None
+    );
+    assert_eq!(
+        request.personal_data(LIST, "ext_trap", page()),
+        Some(Value::Null)
+    );
     Ok(())
 }

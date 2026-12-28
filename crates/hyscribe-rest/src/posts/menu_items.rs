@@ -8,7 +8,7 @@ use hyscribe_model::{Post, TermQuery};
 use hyscribe_phpser::{Key, Value, absint};
 use hyscribe_render::formatting::{CORE_SHORTCODE_TAGS, wptexturize};
 use hyscribe_render::link::item_route;
-use hyscribe_render::post::{admin_title, sanitize_html_class};
+use hyscribe_render::post::{admin_title, sanitize_html_class, title_filters};
 use hyscribe_render::wp_trim_words;
 
 use super::prepare::{actions, links, properties};
@@ -56,14 +56,6 @@ struct Item {
     invalid: bool,
 }
 
-/// The `the_title` filters.
-fn the_title(title: &[u8]) -> Vec<u8> {
-    admin_title(&Post {
-        title: title.to_vec(),
-        ..Post::default()
-    })
-}
-
 /// A label of a registered type's or taxonomy's.
 fn label(fields: &Value) -> Vec<u8> {
     let found = fields.get_path(&["labels", "singular_name"]);
@@ -102,7 +94,7 @@ fn setup(context: &Context, post: &Post) -> Result<Item, RestError> {
             item.invalid |= found.as_ref().is_none_or(|found| found.status == "trash");
             found.map(|found| {
                 item.url = crate::posts::link(context, &found);
-                the_title(&found.title)
+                admin_title(&found)
             })
         }
         b"taxonomy" => {
@@ -157,7 +149,10 @@ pub(super) fn prepare(
     let title = || {
         let parts = [
             ("raw", text(item.title.clone())),
-            ("rendered", text(the_title(&item.title))),
+            (
+                "rendered",
+                text(title_filters(&item.title, post.id.cast_signed())),
+            ),
         ];
         let parts = parts.into_iter().filter(|(name, _)| {
             let field = format!("title.{name}");

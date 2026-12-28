@@ -1,9 +1,10 @@
 # Progress
 
-Last updated: 2026-12-27
+Last updated: 2026-12-28
 
 ## Current phase
 
+**Extensions in the cron, in titles and in personal data requests (2026-12-28).** An extension's cron event reads the site as PHP's does, so its mails go out; `the_title` reaches extensions wherever WordPress shows a title; exporters, erasers and privacy policy texts of extensions run beside WordPress's own; and an extension's `UPDATE` or `DELETE` by condition on a core table reads only the rows its condition names. Compared with PHP (`reference/privacy/golden.sh extension`, `reference/plugins/titles-golden.sh`, `reference/writes/golden.sh cron-extension-reads`).
 **Registration dates, warnings and image sizes (2026-12-27).** An extension reads when a user registered only with the sign in names, the Permissions screens and `grants` commands warn of options that give control over a site, an uploaded image whose sizes fail is kept without them as in WordPress (compared with PHP, `reference/upload-routes/golden.sh`), and Site Health shows the limit of new accounts.
 **Post types registered again, and the filters of registrations (2026-12-26).** Post types and taxonomies that extensions register again behave as in PHP, and an extension filters the arguments and REST links of the ones it may register itself. Queries by registered statuses, the hooks of term counts and of restoring from the Trash, and the filter of an attachment's row are served, and an image whose sizes fail keeps its first metadata; each compared with PHP.
 **Block styles and open image sizes of classic themes (2026-12-27).** `register_block_style()` of a theme reaches `wp/v2/block-types` and the block editor's script, a theme's image size may leave a side open with 9999 as WordPress's own themes do, and the layouts of blocks in a classic theme's posts follow that theme's own global styles; compared with PHP (`reference/block-styles/golden.sh`). Not served: the CSS a block style may carry, and block patterns.

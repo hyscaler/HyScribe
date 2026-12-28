@@ -2868,6 +2868,59 @@ pub mod main_query {
     }
 }
 
+/// Personal data (SDK 0.10): the exporters and erasers of the Export and
+/// Erase Personal Data screens, and the privacy policy guide.
+pub mod privacy {
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::json::{object, string};
+    use crate::sys::privacy as wit;
+
+    /// `wp_add_privacy_policy_content( $plugin_name, $policy_text )`, on
+    /// `admin_init`: a section of the privacy policy guide, `policy_text`
+    /// markup held to a post's.
+    pub fn add_policy_content(plugin_name: &str, policy_text: &str) -> Result<(), SdkError> {
+        wit::add_policy_content(plugin_name, policy_text)
+    }
+
+    /// `$exporters[ $key ]` added to the value of the filter
+    /// `wp_privacy_personal_data_exporters`: `callback` names a filter of the
+    /// extension's own, whose callback is given the address, then the page,
+    /// and answers `{"data": [...], "done": true}`.
+    pub fn with_exporter(exporters: Value, key: &str, name: &str, callback: &str) -> Value {
+        with(exporters, key, ("exporter_friendly_name", name), callback)
+    }
+
+    /// `$erasers[ $key ]` added to the value of the filter
+    /// `wp_privacy_personal_data_erasers`, as [`with_exporter`]: it answers
+    /// `items_removed`, `items_retained`, `messages` and `done`.
+    pub fn with_eraser(erasers: Value, key: &str, name: &str, callback: &str) -> Value {
+        with(erasers, key, ("eraser_friendly_name", name), callback)
+    }
+
+    fn with(list: Value, key: &str, (label, name): (&str, &str), callback: &str) -> Value {
+        let list = match &list {
+            Value::Json(list) => list.trim(),
+            _ => "",
+        };
+        let held = list
+            .strip_prefix('{')
+            .and_then(|list| list.strip_suffix('}'));
+        let held = held.map(str::trim).filter(|held| !held.is_empty());
+        let (name, callback) = (string(name), string(callback));
+        let entry = object(&[(label, name.as_str()), ("callback", callback.as_str())]);
+        let entry = format!("{}:{entry}", string(key));
+        let entries: String = match held {
+            Some(held) => format!("{held},{entry}"),
+            None => entry,
+        };
+        Value::Json(format!("{{{entries}}}"))
+    }
+}
+
 /// `$wpdb` (SDK 0.7, ADR 0025): the extension's own tables, named under
 /// the manifest's `[database] own` without the prefix, and the tables it
 /// reads or writes, by `$wpdb`'s names.

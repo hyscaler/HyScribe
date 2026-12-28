@@ -40,6 +40,12 @@ impl hyscribe_mail::Hooks for Relay {
     }
 }
 
+/// The service's site over the default install.
+fn served(config: &Config, home: &Path) -> Arc<hyscribe_http::Site> {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    Arc::new(runtime.block_on(site(config, home)).unwrap())
+}
+
 /// A mailer that sends nothing and the relay that records what it was given.
 fn relay() -> (Arc<hyscribe_mail::Mailer>, Arc<Relay>) {
     let mail = hyscribe_config::Mail {
@@ -84,15 +90,16 @@ fn the_configuration_decides_whether_cron_runs() {
     // The service's task also stops for DISABLE_WP_CRON, which `cron run` ignores.
     let disabled = primary(&[("DISABLE_WP_CRON", "true")]);
     assert!(settings(&disabled, home).1.is_ok());
-    let (lines, task) = service(&disabled, home, relay().0);
+    let site = served(&primary(&[]), home);
+    let (lines, task) = service(&disabled, home, &site);
     let line = "cron: DISABLE_WP_CRON is set; run ./hyscribe cron run from the system's cron";
     assert_eq!((lines, task.is_none()), (vec![line.to_string()], true));
     let shadow = primary(&[("MODE", "shadow"), ("DISABLE_WP_CRON", "true")]);
-    let (lines, task) = service(&shadow, home, relay().0);
+    let (lines, task) = service(&shadow, home, &site);
     assert_eq!(lines, [SHADOW]);
     assert!(task.is_none());
-    let (_, task) = service(&primary(&[]), home, relay().0);
-    assert!(task.unwrap().mailer.is_some());
+    let task = service(&primary(&[]), home, &site).1.unwrap();
+    assert!(task.mailer.is_some() && task.site.is_some());
 }
 
 /// [`settings`] with the settings left out.

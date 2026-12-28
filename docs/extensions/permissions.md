@@ -319,6 +319,10 @@ No key: `print`, `Raw::is_empty`, `render`, `splice`, `esc_html`, `check_port`.
 | `untrash` | `[capabilities] change_posts` and `other_posts` for a type it did not register; `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
 | `delete` | `[capabilities] change_posts` and `other_posts` for a type it did not register; `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
 
+## `privacy`
+
+No key: `add_policy_content`, `with_exporter`, `with_eraser`.
+
 ## `query`
 
 No key: `Query::new`, `Query::var`.
@@ -526,4 +530,4 @@ No key: `dynamic_sidebar`, `registered_sidebars`, `field_id`, `field_name`.
 
 ## `wp`
 
-No key: `absint`, `sanitize_key`, `sanitize_text_field`, `sanitize_email`, `esc_js`, `wp_kses_post`, `wp_kses`, `wp_nonce_url`, `wp_nonce_field`, `wp_referer_field`, `check_admin_referer`, `add_query_arg`, `remove_query_arg`.
+No key: `absint`, `sanitize_key`, `sanitize_text_field`, `sanitize_email`, `sanitize_title`, `sanitize_title_as`, `remove_accents`, `sanitize_user`, `wp_privacy_anonymize_data`, `esc_js`, `wp_kses_post`, `wp_kses`, `wp_nonce_url`, `wp_nonce_field`, `wp_referer_field`, `check_admin_referer`, `add_query_arg`, `remove_query_arg`.

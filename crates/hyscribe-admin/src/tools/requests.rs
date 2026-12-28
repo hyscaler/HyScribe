@@ -10,6 +10,7 @@ use hyscribe_render::date::{Zone, format, format_unix, human_time_diff};
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_render::{number_format, order_by, search_terms};
 
+use super::personal_data::{erasers, exporters};
 use super::{Requests, ToolsSite};
 use crate::admin_bar::BarSite;
 use crate::list_table::{Column, View, pagenum, row_actions, view_list};
@@ -249,8 +250,8 @@ fn bulk_link(site: &dyn ToolsSite, file: &str, action: &str, id: u64) -> String 
 /// browser, `count` the exporters or erasers.
 fn handle(site: &dyn ToolsSite, requests: Requests, id: u64, class: &str) -> String {
     let (kind, counted, count) = match requests {
-        Requests::Export => ("export", "exporters", 3),
-        Requests::Erase => ("erase", "erasers", 1),
+        Requests::Export => ("export", "exporters", exporters().len()),
+        Requests::Erase => ("erase", "erasers", erasers().len()),
     };
     format!(
         "{class} data-{counted}-count=\"{count}\" data-request-id=\"{id}\" data-nonce=\"{}\">",

@@ -7959,6 +7959,67 @@ fn theme_supports_follow_the_setup() {
     assert_eq!(supports(&theme, &["align-wide"]), no);
 }
 
+/// Before a page has its head, `current_theme_supports( 'block-templates' )`
+/// follows the `theme.json` of the active package or its parent, as core
+/// adds the feature on `setup_theme`.
+#[tokio::test(flavor = "multi_thread")]
+async fn block_templates_are_known_before_the_head() {
+    let config = hyscribe_testkit::fixture_database();
+    let themes = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(themes.path().join("parent/public")).unwrap();
+    std::fs::create_dir_all(themes.path().join("child/public")).unwrap();
+    std::fs::write(themes.path().join("parent/public/theme.json"), "{}").unwrap();
+    for (options, expected) in [
+        ("template=parent&stylesheet=parent", true),
+        ("template=parent&stylesheet=child", true),
+        ("template=child&stylesheet=child", false),
+    ] {
+        let site = site_on(&config, options).await;
+        let theme = Theme::new(false);
+        theme.for_site(&site);
+        theme.in_folders(themes.path(), themes.path());
+        theme.classic();
+        let answer = supports(&theme, &["block-templates"]);
+        assert_eq!(answer, Ok(Value::Bool(expected)), "{options}");
+    }
+}
+
+/// `wp_hash()` and `get_avatar_url()` need a site and no page, unlike the
+/// page's own tags; `is_rtl()` needs neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_site_s_values_need_no_page() {
+    let config = hyscribe_testkit::fixture_database();
+    let site = site_on(&config, "").await;
+    let site = crate::admin::tests::salted(Arc::try_unwrap(site).ok().unwrap());
+    let site = Arc::new(site);
+    let theme = Theme::new(false);
+    let get = |name: &str, args: Vec<Value>| {
+        theme.context(&ContextCall::Get(name.into(), args), &|_| true)
+    };
+    let rtl = ContextCall::Conditional("is_rtl".into(), Vec::new());
+    assert_eq!(theme.context(&rtl, &|_| true), Ok(Value::Bool(false)));
+    assert_eq!(get("wp_hash", vec![text("a")]), Err(NO_SITE.into()));
+    theme.read_from(&site);
+    let hash = get("wp_hash", vec![text("admin1")]);
+    assert_eq!(hash, Ok(text("d7e674056907c8ace2f2b8968f92711c")));
+    let unserved = Err(UNSERVED.to_string());
+    let scheme = vec![text("a"), text("nonce")];
+    assert_eq!(get("wp_hash", scheme), unserved);
+    let avatar = get("get_avatar_url", vec![text("a@b.test")]).unwrap();
+    assert!(
+        avatar
+            .to_php_string()
+            .starts_with(b"https://secure.gravatar.com/")
+    );
+    assert_eq!(
+        get("get_the_excerpt", vec![Value::Int(1)]),
+        Err(NO_PAGE.into())
+    );
+    let broken = Arc::new(crate::tests::missing_tables(Default::default()).await);
+    theme.read_from(&broken);
+    assert!(get("get_avatar_url", vec![Value::Int(1)]).is_err());
+}
+
 /// `current_theme_supports( 'block-templates' )` under a classic theme:
 /// true when it added the feature or has a `theme.json`, as core's
 /// `wp_enable_block_templates()` decides, and false otherwise.

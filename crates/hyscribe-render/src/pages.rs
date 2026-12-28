@@ -563,7 +563,7 @@ impl Walker<'_> {
         output.extend(attributes);
         output.push(b'>');
         output.extend(text_of(&self.args, "link_before"));
-        output.extend(title_filters(&title));
+        output.extend(title_filters(&title, page.id.cast_signed()));
         output.extend(text_of(&self.args, "link_after"));
         output.extend(b"</a>");
         if get(&self.args, "show_date").is_some_and(|v| !v.is_empty()) {

@@ -6352,6 +6352,7 @@ mod save_reads;
 mod staff;
 mod switched;
 mod terms;
+mod titles;
 mod unrun;
 
 /// The Users screen's hooks and the `illegal_user_logins` filter of the test

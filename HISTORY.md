@@ -2,6 +2,16 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Extensions in the cron, in titles and in personal data requests
+
+- A cron event of an extension reads the site as PHP's does, so the mail of an order cancelled by the cron goes out. It was made without the site: the site's name, links, text helpers and the user were refused, `wp_doing_cron()` was false and `is_admin()` true
+- An `UPDATE` or `DELETE` by condition on `wp_options` and the meta tables reads the rows its condition names, not the whole table (ADR 0025's amendment, proposed)
+- `the_title` reaches extensions, with the title and the post's ID, wherever WordPress shows a title
+- Extensions add exporters and erasers of personal data (SDK 0.10), which the Export and Erase Personal Data screens call page by page beside WordPress's own. Both filters are sensitive hooks (ADR 0032's amendment, proposed). `privacy::add_policy_content` adds a section to the privacy policy guide
+- `sanitize_title`, `remove_accents`, `sanitize_user` and `wp_privacy_anonymize_data` (SDK 0.10)
+- In `pre_get_posts` and the main query's other hooks, `wp_hash()`, the request's address and the conditional tags answer. `current_theme_supports( 'block-templates' )` answers for every theme before the head
+- Recorded from PHP: 33 requests of `reference/privacy/golden.sh extension`, 17 pages of `reference/plugins/titles-golden.sh`, one cron event, and the main query's hooks again
+
 ## 2026-12-27: What a save's hooks read, a plugin's own admin actions, and lists of users by column
 
 - WordPress's functions answer an extension inside the hooks of a save as PHP does: from what the save has written so far. They answered from before it. Nothing read there is kept by a cache

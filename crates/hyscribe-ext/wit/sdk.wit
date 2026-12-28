@@ -958,6 +958,7 @@ world plugin {
 
     import images;
     import rest-routes;
+    import privacy;
     export guest;
 }
 
@@ -1822,4 +1823,14 @@ interface rest-routes {
     use rest.{route};
 
     register: func(route: route, schema: string, override: bool) -> result<_, sdk-error>;
+}
+
+/// The privacy policy guide (0.10).
+interface privacy {
+    use types.{sdk-error};
+
+    /// `wp_add_privacy_policy_content( $plugin_name, $policy_text )`, from
+    /// `admin_init` on: a section of the guide, its text held to a post's
+    /// markup, at most 64 KiB, and 64 texts a request.
+    add-policy-content: func(plugin-name: string, policy-text: string) -> result<_, sdk-error>;
 }

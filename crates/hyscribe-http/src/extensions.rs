@@ -2396,6 +2396,17 @@ impl hyscribe_ext::Site for Live {
                 let url = self.read_options(|option| urls::answer_at(&home, option, name, args));
                 url?.map_err(String::from)
             }
+            // `$_SERVER['REQUEST_URI']` is there before the page is.
+            Get(name, args) if name == "REQUEST_URI" && args.is_empty() && !self.2.paged() => {
+                // Read apart, as the address is no reason to keep the page
+                // out of the page cache.
+                let held = lock(&self.7.0).0.clone();
+                let asked = held.server.iter().find(|(key, _)| key == name);
+                match asked {
+                    Some((_, uri)) => Ok(Value::String(uri.clone())),
+                    None => self.2.context(call, readable),
+                }
+            }
             Get(name, args) if name == "wp_rand" => {
                 let bound = |at: usize, default| match args.get(at) {
                     None | Some(Value::Null) => Ok(default),
@@ -3888,6 +3899,9 @@ pub struct Cron {
     active: Vec<String>,
     hooks: hyscribe_ext::CronHooks,
     posting: Posting,
+    /// The site its calls read, as each event finds it; none, and the calls
+    /// that read one are not served.
+    site: Option<Arc<Site>>,
     /// The transport their mail leaves by once an event's callbacks have
     /// run; none, their mail is not served.
     mailer: Option<Arc<Mailer>>,
@@ -3928,6 +3942,7 @@ pub async fn cron_extensions(
         runtime,
         active,
         posting,
+        site: None,
         mailer,
         pending: std::sync::Mutex::default(),
     })
@@ -3950,15 +3965,40 @@ impl Cron {
         self
     }
 
+    /// `self` with the extensions' calls answered over `site`, as in a
+    /// request of no user.
+    #[must_use]
+    pub fn over(self, site: Option<Arc<Site>>) -> Self {
+        Cron { site, ..self }
+    }
+
     /// A background request of the active extensions, its calls in `write`
-    /// and its mail kept in `outbox`; an error where none is active.
-    async fn acted(&self, write: &mut Write<'_>, outbox: Option<Arc<Outbox>>) -> Result<Acted, ()> {
+    /// and its mail kept in `outbox`; none where none is active.
+    async fn acted(
+        &self,
+        write: &mut Write<'_>,
+        outbox: Option<Arc<Outbox>>,
+    ) -> Result<Option<Acted>, DbError> {
+        let theme = Arc::new(Theme::scheduled());
+        let (mut site, mut posting) = (None, self.posting.clone());
+        if let Some(configured) = &self.site {
+            let now = Arc::new(configured.reloaded().await?);
+            theme.for_site(&now);
+            theme.in_folders(self.runtime.plugins(), self.runtime.themes());
+            theme.read_from(&now);
+            posting = Posting::of(&now, 0, false);
+            site = Some(now);
+        }
         let make = |live| {
             let (request, reports) = self.runtime.request(&self.active, None, live);
             log(&reports, &mut std::io::stderr());
             request.map(hyscribe_ext::Request::in_background).ok_or(())
         };
-        Acted::mailing(write, make, self.posting.clone(), outbox).await
+        let acted = Acted::mailing(write, make, posting, (theme, outbox)).await;
+        Ok(acted.ok().map(|mut acted| {
+            acted.site = site;
+            acted
+        }))
     }
 }
 
@@ -3981,7 +4021,7 @@ impl cron::Extensions for Cron {
         write: &'a mut Write<'_>,
     ) -> Pin<Box<dyn Future<Output = cron::Registrations> + 'a>> {
         Box::pin(async move {
-            let Ok(mut acted) = self.acted(write, None).await else {
+            let Ok(Some(mut acted)) = self.acted(write, None).await else {
                 return cron::Registrations::default();
             };
             // The types are those registered on `init`.
@@ -4022,7 +4062,7 @@ impl cron::Extensions for Cron {
     ) -> Pin<Box<dyn Future<Output = Result<(), hyscribe_write::Error>> + 'a>> {
         Box::pin(async move {
             let outbox = self.mailer.as_ref().map(|_| Arc::new(Outbox::default()));
-            if let Ok(mut acted) = self.acted(write, outbox.clone()).await {
+            if let Some(mut acted) = self.acted(write, outbox.clone()).await? {
                 let hook = hook.to_string();
                 let run: Run = Box::new(move |request| {
                     init(request);
@@ -4138,6 +4178,10 @@ pub(crate) struct Acted {
     request: Arc<Request>,
     sender: mpsc::Sender<Sent>,
     jobs: mpsc::Receiver<Sent>,
+    /// The reads of the tables `write` wrote, made in it.
+    reads: (mpsc::Sender<Job>, mpsc::Receiver<Job>),
+    /// The site the calls read, which they hold weakly.
+    site: Option<Arc<Site>>,
     written: Arc<Written>,
 }
 
@@ -4150,15 +4194,17 @@ impl Acted {
         make: impl FnOnce(Arc<dyn hyscribe_ext::Site>) -> Result<Request, E> + Send,
         posting: Posting,
     ) -> Result<Acted, E> {
-        Acted::mailing(write, make, posting, None).await
+        let theme = Arc::new(Theme::new(true));
+        Acted::mailing(write, make, posting, (theme, None)).await
     }
 
-    /// [`Acted::new`] whose extensions' mail, with an `outbox`, is kept in it.
+    /// [`Acted::new`] with the state of a request the calls answer over,
+    /// whose extensions' mail, with an `outbox`, is kept in it.
     pub(crate) async fn mailing<E: Send>(
         write: &mut Write<'_>,
         make: impl FnOnce(Arc<dyn hyscribe_ext::Site>) -> Result<Request, E> + Send,
         posting: Posting,
-        outbox: Option<Arc<Outbox>>,
+        (theme, outbox): (Arc<Theme>, Option<Arc<Outbox>>),
     ) -> Result<Acted, E> {
         let (sender, mut jobs) = mpsc::channel(1);
         let (secret, sessions) = (posting.secret.clone(), posting.sessions.clone());
@@ -4166,7 +4212,7 @@ impl Acted {
         let live = Live(
             Through::Action(sender.clone(), write.written()),
             None,
-            Arc::new(Theme::new(true)),
+            theme,
             Arc::default(),
             Arc::new(Viewer::showing(posting.shown)),
             outbox.map(Mailing::Later),
@@ -4196,6 +4242,8 @@ impl Acted {
             request: Arc::new(request),
             sender,
             jobs,
+            reads: mpsc::channel(1),
+            site: None,
             written: write.written(),
         })
     }
@@ -4206,12 +4254,21 @@ impl Acted {
         let request = self.request.clone();
         let dispatch: Arc<dyn Dispatch> = request.clone();
         let done = Done(self.sender.clone());
+        let (reads, wrote) = (self.reads.0.clone(), write.wrote());
         let task = tokio::task::spawn_blocking(move || {
             let _done = done;
+            let _within = hyscribe_db::Within::action(reads, wrote);
             hooks::scoped(&dispatch, || run(&request))
         });
         // The actions a job's write fires reach this request's extensions.
-        while let Some(Sent::Job(job)) = self.jobs.recv().await {
+        loop {
+            let sent = tokio::select! {
+                sent = self.jobs.recv() => sent,
+                read = self.reads.1.recv() => read.map(Sent::Job),
+            };
+            let Some(Sent::Job(job)) = sent else {
+                break;
+            };
             hooks::within(Some(self.request.clone()), job(write)).await;
         }
         task.await

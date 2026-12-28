@@ -67,6 +67,16 @@ pub(super) fn get(state: &State, name: &str) -> Result<Lifted, SdkError> {
     got
 }
 
+/// The global conditional tag `name` while the main query's hooks run, which
+/// PHP asks of the same query: none outside them or for a tag not held.
+pub(super) fn held(state: &State, name: &str) -> Option<bool> {
+    let (_, shared, _) = state.live().ok()?;
+    let main = shared.main_query.lock();
+    let main = main.unwrap_or_else(std::sync::PoisonError::into_inner);
+    let main = main.as_ref().filter(|_| FLAGS.contains(&name))?;
+    Some(main.is(name))
+}
+
 pub(super) fn is(state: &State, name: &str) -> Result<bool, SdkError> {
     if !FLAGS.contains(&name) {
         return Err(SdkError::Invalid(format!(

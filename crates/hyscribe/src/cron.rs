@@ -50,6 +50,7 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
         files,
         extensions: Arc::new(crate::extensions(config, home)),
         secret: hyscribe_http::secret_key(&config.salts),
+        site: None,
         mailer: None,
         mail: config.mail.clone(),
         home_url: config.home_url.clone(),
@@ -67,11 +68,12 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
 pub(crate) fn service(
     config: &Config,
     home: &Path,
-    mailer: Arc<hyscribe_mail::Mailer>,
+    site: &Arc<hyscribe_http::Site>,
 ) -> (Vec<String>, Option<Settings>) {
     let (mut lines, settings) = settings(config, home);
     let settings = settings.map(|settings| Settings {
-        mailer: Some(mailer),
+        site: Some(Arc::clone(site)),
+        mailer: Some(site.mailer()),
         ..settings
     });
     let disabled = "cron: DISABLE_WP_CRON is set; run ./hyscribe cron run from the system's cron";
@@ -95,6 +97,9 @@ pub(crate) struct Settings {
     extensions: Arc<hyscribe_ext::Runtime>,
     /// The configured `SECRET_KEY`, which the extensions' `wp_hash()` takes.
     secret: Option<hyscribe_config::Secret>,
+    /// The site an event's extensions read; none and those calls are not
+    /// served.
+    site: Option<Arc<hyscribe_http::Site>>,
     /// The mail transport an event's extensions mail through; none and their
     /// mail is not served.
     mailer: Option<Arc<hyscribe_mail::Mailer>>,
@@ -121,7 +126,8 @@ async fn active(
     let runtime = settings.extensions.clone();
     let cron = hyscribe_http::cron_extensions(&mut write, runtime, given)
         .await
-        .ok()?;
+        .ok()?
+        .over(settings.site.clone());
     // A run of the command line has no site's transport: its own is made.
     Some(match settings.mailer {
         Some(_) => cron,
@@ -190,13 +196,33 @@ pub(crate) async fn task(
     }
 }
 
+/// The site of `config` as an event's extensions read it, which serves no
+/// request.
+async fn site(config: &Config, home: &Path) -> Result<hyscribe_http::Site, String> {
+    let db = hyscribe_db::Db::connect(&config.database).await;
+    let db = db.map_err(|err| format!("cannot connect to the database: {err}"))?;
+    let (home_url, site_url) = (config.home_url.clone(), config.site_url.clone());
+    let site = hyscribe_http::Site::load(db, home_url, site_url).await;
+    let site = site.map_err(|err| format!("cannot read the site options: {err}"))?;
+    Ok(site
+        .with_salts(config.salts.clone())
+        .with_public_users(config.rest_public_users)
+        .with_author_archives(config.author_archives)
+        .with_constants(config.constants)
+        .with_uploads(crate::storage::uploads(
+            config,
+            crate::uploads_dir(config, home),
+        )?)
+        .with_runtime(crate::extensions(config, home)))
+}
+
 /// `hyscribe cron run`: the due events once, then exit.
 pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<String, String> {
     let (lines, settings) = settings(config, home);
     for line in lines {
         let _ = writeln!(out, "{line}");
     }
-    let settings = settings?;
+    let mut settings = settings?;
     // An extension's event runs its callbacks on a thread of their own.
     let runtime = crate::runtime().map_err(crate::failed("cannot start the runtime".into()));
     runtime.and_then(|runtime| {
@@ -206,6 +232,7 @@ pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<S
             let Some(writer) = writer else {
                 return Err(SHADOW.to_string());
             };
+            settings.site = Some(Arc::new(site(config, home).await?));
             once(&writer, &settings, &microtime, out).await;
             Ok(String::new())
         })

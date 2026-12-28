@@ -5581,6 +5581,56 @@ fn meta_boxes_are_refused_outside_their_hooks() {
     );
 }
 
+/// A privacy policy text is suggested on `admin_init` or after it, once for
+/// the same name and text, neither empty, within the bounds.
+#[test]
+fn a_policy_text_is_suggested_from_admin_init_on() {
+    use hyscribe_model::hooks::Dispatch as _;
+    let (store, request, _site) = live_store(crate::Grants::default());
+    let state = store.data();
+    let add = |name: &str, text: &str| add_policy_content(state, (name.into(), text.into()));
+    let early = Err(SdkError::Denied(
+        "a policy text is suggested in hs-admin, from admin_init on".into(),
+    ));
+    assert_eq!(add("A", "a"), early);
+    request.0.entered("admin_menu", true);
+    assert_eq!(add("A", "a"), early);
+    request.0.entered("admin_init", true);
+    for (name, text) in [("A", "a"), ("A", "a"), ("", "b"), ("B", ""), ("A", "b")] {
+        assert_eq!(add(name, text), Ok(()));
+    }
+    let two = |name: &str, text: &str| (name.to_string(), text.to_string());
+    assert_eq!(request.policy_content(), [two("A", "a"), two("A", "b")]);
+    let long = Err(SdkError::Invalid(
+        "a policy text has a name of at most 1024 bytes and is at most 64 KiB".into(),
+    ));
+    let (name, text) = ("n".repeat(MAX_TITLE), "t".repeat(MAX_POLICY));
+    assert_eq!(add(&name, &text), Ok(()));
+    assert_eq!(add(&format!("{name}n"), "t"), long);
+    assert_eq!(add("N", &format!("{text}t")), long);
+    for n in 3..64 {
+        assert_eq!(add("Many", &n.to_string()), Ok(()));
+    }
+    let full = "a request takes at most 64 policy texts";
+    assert_eq!(add("Many", "more"), Err(SdkError::Invalid(full.into())));
+    // One it holds already is no more.
+    assert_eq!(add("A", "a"), Ok(()));
+    assert_eq!(request.policy_content().len(), 64);
+}
+
+/// After `admin_init` ran, a policy text is taken in any later action.
+#[test]
+fn a_policy_text_is_suggested_after_admin_init() {
+    use hyscribe_model::hooks::{Dispatch, count_unattached, scoped};
+    let (store, request, _site) = live_store(crate::Grants::default());
+    let request = Arc::new(request);
+    let dispatch: Arc<dyn Dispatch> = request.clone();
+    scoped(&dispatch, || count_unattached("admin_init", Vec::new));
+    let added = add_policy_content(store.data(), ("A".into(), "a".into()));
+    assert_eq!(added, Ok(()));
+    assert_eq!(request.policy_content().len(), 1);
+}
+
 /// A Help tab or sidebar is set in the load action of the extension's own
 /// page only, never in `init`.
 #[test]

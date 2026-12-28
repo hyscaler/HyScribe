@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
@@ -93,6 +94,10 @@ const NO_SESSIONS: &str = "a sign in name changes only where its sessions can en
 
 /// What a database call answers without a writer: shadow mode (ADR 0010).
 const READ_ONLY: &str = "the site is read only";
+
+/// What a write of an admin action answers before the extension's own checks.
+pub(crate) const UNCHECKED: &str =
+    "an admin action writes once a nonce and a capability passed in the request";
 
 /// What `media_handle_upload` answers inside a transaction: its attachment
 /// is written on connections of its own and would outlive a rollback.
@@ -237,8 +242,7 @@ struct Lent {
 
 impl hyscribe_db::Holder for Lent {
     fn wrote(&self, tables: Tables) -> bool {
-        // A save's hooks run while the write holds the connection.
-        !hyscribe_write::actions::firing() && !lock(&self.opened).leaves(tables)
+        !lock(&self.opened).leaves(tables)
     }
 
     fn take(&self) -> Option<Open> {
@@ -328,6 +332,9 @@ pub(crate) struct Viewer {
     /// The session cookies an account call sets on the answer, the last
     /// call's.
     cookies: std::sync::Mutex<Vec<String>>,
+    /// Whether an extension's admin action still has to check its nonce and
+    /// capability, and writes nothing until then.
+    unchecked: AtomicBool,
     /// The user the REST API let in by its nonce or a key, 0 for none.
     vouched: std::sync::atomic::AtomicU64,
     shown: Shown,
@@ -397,6 +404,11 @@ impl Viewer {
     /// Who sent the request.
     pub(crate) fn visited(&self, visit: Visit) {
         *lock(&self.visit) = Some(Arc::new(visit));
+    }
+
+    /// Whether the writes of the request wait for its action's own checks.
+    pub(crate) fn hold_writes(&self, unchecked: bool) {
+        self.unchecked.store(unchecked, Ordering::Relaxed);
     }
 
     /// The session cookies to send with the answer.
@@ -1503,6 +1515,7 @@ impl Live {
         };
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
+            Through::Own(..) if self.4.unchecked.load(Ordering::Relaxed) => Err(UNCHECKED.into()),
             Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let held = lock(&self.9).take();
@@ -2168,6 +2181,10 @@ impl hyscribe_ext::Site for Live {
         self.6.is_none() && site.is_some_and(holds)
     }
 
+    fn checked(&self) {
+        self.4.hold_writes(false);
+    }
+
     /// The current user's own capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool {
         let _within = self.within();
@@ -2653,17 +2670,9 @@ impl hyscribe_ext::Site for Live {
         })
     }
 
-    /// Served for the English locale, whose names PHP's formats print; the
-    /// `wp_date` and `date_i18n` filters are not fired.
+    /// In English for every locale, as PHP answers where no language files are
+    /// installed; the `wp_date` and `date_i18n` filters are not fired.
     fn date(&self, call: &DateCall) -> Result<Value, String> {
-        let translated = match call {
-            DateCall::WpDate(..) | DateCall::DateI18n(..) => true,
-            DateCall::Mysql2Date(_, _, translate) => *translate,
-            DateCall::FromGmt(..) | DateCall::ToGmt(..) => false,
-        };
-        if translated && self.determine_locale()? != b"en_US" {
-            return Err(UNSERVED.into());
-        }
         dates::answer(call, self.timezone()?, crate::now())
     }
 
@@ -3372,9 +3381,10 @@ impl Live {
     }
 
     /// The host's own reads for a call (links, users, terms) in the
-    /// extension's open transaction, where one is.
+    /// extension's open transaction, where one is. A write's callbacks read in
+    /// that write already.
     fn within(&self) -> Option<hyscribe_db::Within> {
-        let open = !lock(&self.9).closed();
+        let open = !hyscribe_write::actions::firing() && !lock(&self.9).closed();
         open.then(|| {
             hyscribe_db::Within::new(Arc::new(Lent {
                 opened: self.9.clone(),

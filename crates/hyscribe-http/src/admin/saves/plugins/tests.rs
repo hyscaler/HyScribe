@@ -122,6 +122,12 @@ async fn in_uploads(
                 .await
                 .unwrap();
         }
+        if golden.ends_with("-german") {
+            let german = Value::String(b"de_DE".to_vec());
+            update_option(&mut write, "WPLANG", &german, None)
+                .await
+                .unwrap();
+        }
         write.commit().await.unwrap();
         Ok::<(), String>(())
     };
@@ -334,7 +340,8 @@ async fn an_activation_writes_users_as_php() {
     .await;
 }
 
-/// The date functions answer as PHP's in UTC and in a zone with summer time.
+/// The date functions answer as PHP's in UTC, in a zone with summer time and
+/// in a language whose files are not installed.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_activation_formats_dates_as_php() {
     let _turn = turn().await;
@@ -342,7 +349,11 @@ async fn an_activation_formats_dates_as_php() {
     let (dir, _folder) = plugins();
     let dates: (&[&str], Option<Value>, Option<&str>) = (&[], None, Some("dates"));
     let activate = (b"activate".as_slice(), "activate");
-    for golden in ["activate-dates", "activate-dates-zoned"] {
+    for golden in [
+        "activate-dates",
+        "activate-dates-zoned",
+        "activate-dates-german",
+    ] {
         case(&writer, golden, dates.clone(), activate, Some(dir.path())).await;
     }
 }
@@ -1035,6 +1046,26 @@ async fn served_full(
         .with_writer(writer)
         .with_uploads(crate::Uploads::new(dir.join("uploads"), 2 << 20, limits));
     (std::sync::Arc::new(site), cookies, plugins)
+}
+
+/// `uri` asked as served with extensions, `form` posted when given.
+async fn asked_live(
+    site: &std::sync::Arc<crate::Site>,
+    uri: &str,
+    cookies: &str,
+    form: Option<String>,
+) -> axum::response::Response {
+    let kind = "application/x-www-form-urlencoded";
+    let request = axum::http::Request::builder()
+        .method(if form.is_some() { "POST" } else { "GET" })
+        .uri(uri)
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .header(axum::http::header::COOKIE, cookies)
+        .header(axum::http::header::CONTENT_TYPE, kind)
+        .body(axum::body::Body::from(form.unwrap_or_default()))
+        .unwrap();
+    let served = tower::ServiceExt::oneshot(crate::live(site.clone()), request);
+    served.await.unwrap()
 }
 
 /// The screen lists the installed extension as PHP lists the plugin it
@@ -6316,6 +6347,8 @@ mod form_checks;
 mod headers;
 mod lists;
 mod own_caps;
+mod row_actions;
+mod save_reads;
 mod staff;
 mod switched;
 mod terms;

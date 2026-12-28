@@ -76,16 +76,16 @@ pub(super) async fn post(
     (status, page_of(response).await)
 }
 
-const COPIED: &str = include_str!("../../../../../../../reference/duplicate/rows.sql");
+pub(super) const COPIED: &str = include_str!("../../../../../../../reference/duplicate/rows.sql");
 const CHANGED: &str = include_str!("../../../../../../../reference/duplicate/changes.sql");
 
-async fn rows(config: &hyscribe_config::Database, sql: &'static str) -> String {
+pub(super) async fn rows(config: &hyscribe_config::Database, sql: &'static str) -> String {
     let rows = hyscribe_testkit::writes::read_sql(config, sql.into());
     rows.await.unwrap().join(" ~ ")
 }
 
 /// The shop's site with the golden's people and posts, and each person's cookies.
-async fn open(dir: &std::path::Path) -> Opened {
+pub(super) async fn open(dir: &std::path::Path) -> Opened {
     let content = include_str!("../../../../../../../reference/duplicate/content.sql");
     with_people(dir, content).await
 }

@@ -522,10 +522,10 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         };
         lang("de_DE");
         dates.extend([
-            date(DateCall::WpDate("H".into(), Some(0))),
-            date(DateCall::DateI18n("H".into(), Some(0), false)),
+            date(DateCall::WpDate("D H".into(), Some(0))),
+            date(DateCall::DateI18n("F H".into(), Some(0), false)),
             date(DateCall::Mysql2Date(
-                "H".into(),
+                "l H".into(),
                 "1970-01-01 02:00:00".into(),
                 true,
             )),
@@ -584,15 +584,17 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         options,
         [Ok(Value::Bool(true)), Ok(text("a")), Ok(Value::Bool(true))]
     );
-    let unserved = Err(UNSERVED.to_string());
+    // English names in another locale too, as PHP without its language files.
     let expected = [
-        Ok(text("02")),
-        Ok(text("00")),
-        unserved.clone(),
-        unserved.clone(),
+        "02",
+        "00",
+        "Thu 02",
+        "January 00",
+        "Thursday 02",
+        "02",
+        "02",
     ];
-    assert_eq!(dates[..4], expected);
-    assert_eq!(dates[4..], [unserved, Ok(text("02")), Ok(text("02"))]);
+    assert_eq!(dates, expected.map(|date| Ok(text(date))));
     let unported =
         |result: &Result<u64, String>| result.as_ref().is_err_and(|e| e.starts_with("Unported"));
     assert!(unported(&posts[0]) && unported(&posts[1]), "{posts:?}");
@@ -749,6 +751,7 @@ async fn a_request_writes_its_posts_as_its_user() {
             ..Default::default()
         },
         counted: true,
+        fields: hyscribe_ext::lists::UserFields::All,
         login: false,
         email: false,
         time: std::time::Duration::from_secs(5),
@@ -5287,6 +5290,7 @@ async fn users_that_cannot_be_listed_are_an_error() {
     let list = UserList {
         query: hyscribe_model::UserQuery::default(),
         counted: false,
+        fields: hyscribe_ext::lists::UserFields::All,
         login: false,
         email: false,
         time: std::time::Duration::from_secs(5),
@@ -5329,6 +5333,7 @@ async fn a_list_tells_registration_dates_with_the_sign_in_names() {
         let list = UserList {
             query: hyscribe_model::UserQuery::default(),
             counted: false,
+            fields: hyscribe_ext::lists::UserFields::All,
             login,
             email: false,
             time: std::time::Duration::from_secs(5),

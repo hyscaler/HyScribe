@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
+use hyscribe_db::cache::Table;
 use hyscribe_ext::{
     Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, CustomizeKind, MAX_EXPANDED, Part,
     ScriptModule, Store, TemplateFile, ThemeCall, Unread, locate,
@@ -1353,7 +1354,8 @@ impl Theme {
     /// The theme's mods over `site`, read once: what the request has
     /// written holds after. None for mods that cannot be read, as those kept
     /// under the theme's name. The mods as stored, over a site without the
-    /// preview, when `stored`.
+    /// preview, when `stored`. In a transaction that wrote the options they
+    /// are read again and not kept, as it may be undone.
     fn held(&self, site: &Site, reads: &Reads<'_>, stored: bool) -> Option<Mods> {
         let kept = |state: &mut State, read: Option<Mods>| {
             let slot = if stored {
@@ -1366,7 +1368,9 @@ impl Theme {
             }
             slot.clone()
         };
-        if let Some(mods) = kept(&mut lock(&self.0), None) {
+        let inside = hyscribe_db::reads_inside(Table::Options);
+        let mods = kept(&mut lock(&self.0), None);
+        if let Some(mods) = mods.filter(|_| !inside) {
             return Some(mods);
         }
         let theme = (site.option("template"), site.option("stylesheet"));
@@ -1374,6 +1378,9 @@ impl Theme {
         // A failed read looks like a theme with no mods.
         if reads.met_error() {
             return None;
+        }
+        if inside {
+            return Some(read);
         }
         kept(&mut lock(&self.0), Some(read))
     }

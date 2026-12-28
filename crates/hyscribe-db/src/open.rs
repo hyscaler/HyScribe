@@ -40,7 +40,7 @@ impl Open {
 
     /// Whether it wrote one of `tables`, whose rows are then read in it alone.
     pub fn wrote(&self, tables: Tables) -> bool {
-        tables.tables().any(|table| self.write.core.contains(table))
+        self.write.core.any(tables)
     }
 
     fn over(&self) -> bool {

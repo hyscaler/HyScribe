@@ -115,6 +115,11 @@ impl Tables {
         self.0 & table.bit() != 0
     }
 
+    /// The set as one bit a table.
+    pub(crate) fn bits(self) -> u16 {
+        self.0
+    }
+
     /// Whether the set has no table.
     pub fn is_empty(self) -> bool {
         self.0 == 0

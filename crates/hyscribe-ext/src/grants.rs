@@ -1286,15 +1286,25 @@ const PREFIXES_MADE_SENSITIVE: [&str; 2] = ["option_page_capability_", "sanitize
 /// extension's own options grant is not: the option filters,
 /// `rest_pre_insert_{$post_type}`, which changes a save after its checks, and
 /// `option_page_capability_{$option_page}`, which decides who saves a group
-/// of settings, core's among them.
-const PREFIXED: [(&str, bool); 6] = [
+/// of settings, core's among them, and `admin_action_{$action}`, which acts
+/// on a link before the screen it is under checks anything.
+const PREFIXED: [(&str, bool); 7] = [
     ("pre_option_", true),
     ("option_", true),
     ("pre_update_option_", true),
     ("sanitize_option_", true),
     ("rest_pre_insert_", false),
     ("option_page_capability_", false),
+    (crate::calls::ADMIN_ACTION, false),
 ];
+
+/// What an `admin_action_{$action}` hook gives, in words.
+pub(crate) fn admin_action_words(hook: &str) -> Option<String> {
+    let action = hook.strip_prefix(crate::calls::ADMIN_ACTION)?;
+    Some(format!(
+        "{hook}: does its action {action} for a link or form of the admin, after its own check of who asks"
+    ))
+}
 
 /// `wp_revisions_to_keep` and `wp_{$post_type}_revisions_to_keep`, whose
 /// answer deletes a post's older revisions: sensitive since SDK 0.10.
@@ -1532,8 +1542,9 @@ impl Grants {
         let made = plain.filter(|hook| {
             let hook = hook.as_str();
             let prefixed = prefixes.clone().any(|p| hook.starts_with(p));
-            let deletes = deletes_revisions(hook) && !since(sdk, "0.10");
-            (later(hook) || prefixed || deletes) && self.is_sensitive(hook)
+            let tenth = deletes_revisions(hook) || hook.starts_with(crate::calls::ADMIN_ACTION);
+            let tenth = tenth && !since(sdk, "0.10");
+            (later(hook) || prefixed || tenth) && self.is_sensitive(hook)
         });
         let made: BTreeSet<String> = made.cloned().collect();
         self.actions.retain(|hook| !made.contains(hook));

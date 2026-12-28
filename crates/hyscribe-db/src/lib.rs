@@ -3880,7 +3880,7 @@ mod statement;
 mod write;
 
 pub use accounts::{Accounts, Granted};
-pub use inside::{Holder, Within};
+pub use inside::{Holder, Job, Within, Wrote, reads_inside};
 pub use install::{Installer, Rows};
 pub use open::Open;
 pub use statement::{Allowance, Column};

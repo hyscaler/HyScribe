@@ -78,7 +78,7 @@ async fn users_are_listed_as_wp_user_query_lists_them() {
         assert_eq!(ours, php, "{args}");
         seen += 1;
     }
-    assert_eq!(seen, 118);
+    assert_eq!(seen, 140);
 }
 
 /// Who acts decides: only a user who may list users is answered, whatever

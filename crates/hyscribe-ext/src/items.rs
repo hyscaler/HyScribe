@@ -354,6 +354,9 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         DYNAMIC_HOSTS => crate::grants::DYNAMIC_HOSTS.into(),
         DYNAMIC_REDIRECTS => crate::grants::DYNAMIC_REDIRECTS.into(),
         "hooks.background" => crate::grants::BACKGROUND_WORDS.into(),
+        "hooks.sensitive" => {
+            crate::grants::admin_action_words(name).unwrap_or_else(|| name.to_string())
+        }
         "request.client" => "the client's address, user agent and referer".into(),
         "comments.client" => crate::grants::COMMENT_CLIENT.into(),
         "comments.display" => crate::grants::COMMENT_DISPLAY.into(),

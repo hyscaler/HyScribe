@@ -1034,11 +1034,8 @@ async fn links_name_each_parent_once_and_a_loop_of_them_ends() {
         let (theme, _site) = requested(&chains(COUNT, looped)).await;
         for n in 1..=COUNT {
             // Up a loop, all the others come before it, each once.
-            let below = match looped {
-                true => n + 1..=COUNT,
-                false => 1..=0,
-            };
-            let numbers = || below.clone().chain(1..=n);
+            let first = if looped { n + 1 } else { COUNT + 1 };
+            let numbers = || (first..=COUNT).chain(1..=n);
             let category = path("c", numbers());
             let link = told(
                 &theme,
@@ -1062,7 +1059,16 @@ async fn links_name_each_parent_once_and_a_loop_of_them_ends() {
 #[ignore = "a measurement"]
 async fn request_costs() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let (theme, _site) = requested(&chains(1_000, false)).await;
+    // 60 posts of no parent, copied from the pages.
+    let columns = "post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, \
+        post_status, comment_status, ping_status, post_name, to_ping, pinged, post_modified, \
+        post_modified_gmt, post_content_filtered";
+    let posts = format!(
+        "INSERT INTO wp_posts (ID, {columns}) SELECT ID + 100000, {columns} FROM wp_posts \
+         WHERE ID BETWEEN 600001 AND 600060;\n"
+    );
+    let content = [chains(1_000, false), posts].concat();
+    let (theme, _site) = requested(&content).await;
     let timed = async |what: &str, calls: &[(&str, String)]| {
         let before = statements().await;
         let started = std::time::Instant::now();
@@ -1084,7 +1090,7 @@ async fn request_costs() {
         ];
         [&fields[..], &terms, &link].concat()
     };
-    let list: Vec<_> = (600_001..=600_060).flat_map(product).collect();
+    let list: Vec<_> = (700_001..=700_060).flat_map(product).collect();
     timed("a list of 60", &list).await;
     timed("the same list again", &list).await;
     let links = |from: u64, name: &'static str, rest: &str| {
@@ -1097,4 +1103,36 @@ async fn request_costs() {
     )
     .await;
     timed("1,000 pages", &links(600_000, "get_permalink", "")).await;
+    page_costs().await;
+}
+
+/// What the front page, whose menu lists the 1,000 pages in one chain, and
+/// 100 of the categories in the REST API cost without an extension.
+async fn page_costs() {
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let site = site_on(&config, "permalink_structure=/%25postname%25/").await;
+    for path in [
+        "/",
+        "/?page_id=601000",
+        "/?rest_route=/wp/v2/categories&per_page=100&orderby=id&order=desc",
+    ] {
+        let before = statements().await;
+        let started = std::time::Instant::now();
+        let request = axum::http::Request::builder()
+            .uri(path)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let reply = tower::ServiceExt::oneshot(crate::router(site.clone()), request).await;
+        let (parts, body) = reply.unwrap().into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        let took = started.elapsed();
+        let (ran, bytes) = (statements().await - before, body.len());
+        let status = parts.status;
+        eprintln!("{path}: 1 calls, {status}, {bytes} bytes, {ran} statements, {took:?}");
+    }
 }

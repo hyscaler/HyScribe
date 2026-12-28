@@ -6397,6 +6397,74 @@ async fn wp_print_styles_with_handles_prints_as_php_prints_them() {
     .unwrap();
 }
 
+/// Styles enqueued while a block theme's template renders are handed to it in
+/// order and not to the head; one dequeued, printed already or enqueued by a
+/// block that renders nothing is out of the queue until it is enqueued again.
+#[tokio::test(flavor = "multi_thread")]
+async fn styles_of_a_template_go_to_its_queue() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        for (handle, deps) in [("base", vec![]), ("a", vec!["base"]), ("b", vec![])] {
+            let style = Asset {
+                kind: AssetKind::Style,
+                handle: handle.into(),
+                src: format!("{handle}.css"),
+                deps: deps.into_iter().map(String::from).collect(),
+                version: None,
+                placement: "all".into(),
+            };
+            theme.register_asset("hyscribe-test", &style).unwrap();
+        }
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let enqueue = |handle| theme.enqueue(AssetKind::Style, handle).unwrap();
+        let queued = |handle: &str| {
+            let is = AssetCall::Is(AssetKind::Style, handle.into(), "enqueued".into());
+            theme.asset_call(&is) == Ok(Value::Bool(true))
+        };
+        enqueue("b");
+        assert!(theme.rendered_styles().is_empty());
+        theme.set_template(true);
+        for handle in ["a", "missing", "b"] {
+            enqueue(handle);
+        }
+        assert_eq!(theme.rendered_styles(), ["a", "b"]);
+        assert!(theme.rendered_styles().is_empty());
+        let links = |links: Vec<Link>| {
+            links
+                .into_iter()
+                .map(|link| link.handle)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(links(theme.styles()), ["b"]);
+        assert!(queued("a") && queued("base"));
+        theme.dequeue_rendered(&["a".into()]);
+        assert!(!queued("a") && !queued("base") && queued("b"));
+        assert!(!theme.style_gone("a"));
+        enqueue("a");
+        theme.set_template(false);
+        assert!(theme.rendered_styles().is_empty());
+        let dequeue = |handle: &str| {
+            let gone = AssetCall::Dequeue(AssetKind::Style, handle.into());
+            theme.asset_call(&gone).unwrap();
+        };
+        dequeue("a");
+        dequeue("wp-block-heading");
+        assert!(theme.style_gone("a") && !theme.style_gone("b"));
+        // Core's own styles are not the extensions' to take out.
+        assert!(!theme.style_gone("wp-block-heading"));
+        enqueue("a");
+        assert!(!theme.style_gone("a"));
+        assert_eq!(links(theme.styles_of("a")), ["base", "a"]);
+        let print = ThemeCall::Print("wp_print_styles".into(), vec![text("base")]);
+        theme.answer(&print).unwrap();
+        assert!(theme.style_gone("base") && !theme.style_gone("a"));
+        assert_eq!(links(theme.styles_of("a")), ["a"]);
+    })
+    .await
+    .unwrap();
+}
+
 /// PHP's stylesheets for a medium, and with `rtl` and `suffix` data on a
 /// left to right site, `reference/inline-styles/media-golden.php`.
 const MEDIA: &str = include_str!("../../../tests/golden/style-media.tsv");

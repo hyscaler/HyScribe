@@ -12,8 +12,12 @@ use crate::write::tests::ONE_AT_A_TIME;
 
 /// A request's reader over one connection, whose server counts the
 /// statements it runs, and the site's writer.
-async fn request() -> (Db, Writer) {
-    let (db, writer) = saves(on(1 << 20)).await;
+pub(crate) async fn request() -> (Db, Writer) {
+    requested(on(1 << 20)).await
+}
+
+async fn requested(settings: crate::cache::Settings) -> (Db, Writer) {
+    let (db, writer) = saves(settings).await;
     let pool = db.pool.options().clone().min_connections(0);
     let options = (*db.pool.connect_options()).clone();
     let pool = pool.max_connections(1).connect_with(options).await.unwrap();
@@ -449,7 +453,7 @@ async fn a_request_reads_each_row_once() {
 
 /// What `db` and its page read of the rows the writes below change, their
 /// answers kept by then.
-async fn state(db: &Db) -> [String; 6] {
+pub(crate) async fn state(db: &Db) -> [String; 6] {
     let page = db.of_page();
     let one = async |db: &Db| {
         let post = db.post(1).await.unwrap().unwrap();
@@ -474,9 +478,19 @@ async fn state(db: &Db) -> [String; 6] {
     answers
 }
 
+/// The metadata [`changes`] writes over.
+pub(crate) async fn keyed(writer: &Writer) {
+    let mut write = writer.begin().await.unwrap();
+    for meta in [Meta::Post, Meta::Term] {
+        let first = token("first");
+        write.add_meta(meta, 1, "ext_key", first).await.unwrap();
+    }
+    write.commit().await.unwrap();
+}
+
 /// The statements that give the rows [`state`] reads the value `to`, but a
 /// user's, which no extension writes with SQL.
-fn changes(to: &str) -> [(usize, String); 5] {
+pub(crate) fn changes(to: &str) -> [(usize, String); 5] {
     [
         (
             0,
@@ -506,19 +520,13 @@ fn changes(to: &str) -> [(usize, String); 5] {
 }
 
 /// A write of a row a request holds is read at once: an extension's SQL on
-/// its own account and in an action, whatever table it names, and one of
-/// another process that the stamp tells.
+/// its own account and in an action, whatever table it names.
 #[tokio::test]
 async fn an_extension_s_sql_is_read_at_once() {
     use crate::statement::tests::{BOUNDS, core_write};
     let _one = ONE_AT_A_TIME.lock().await;
     let (db, writer) = request().await;
-    let mut write = writer.begin().await.unwrap();
-    for meta in [Meta::Post, Meta::Term] {
-        let first = token("first");
-        write.add_meta(meta, 1, "ext_key", first).await.unwrap();
-    }
-    write.commit().await.unwrap();
+    keyed(&writer).await;
     // An extension's own account, as its writes run there.
     let account = Db {
         pool: writer.pool.clone(),
@@ -710,4 +718,22 @@ async fn what_is_above_is_read_once() {
         read,
         (vec![(902, named("b", 901)), (901, named("top", 0))], 2)
     );
+}
+
+/// A write of another process, which the stamp file tells, is read at once.
+#[tokio::test]
+async fn another_process_s_write_is_read_at_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = || crate::cache::Settings {
+        stamp: Some(dir.path().join("stamp")),
+        ..on(1 << 20)
+    };
+    let (db, mut writer) = requested(settings()).await;
+    writer.site = Arc::new(crate::cache::Site::new(settings()));
+    set(&writer, "blogname", "one").await;
+    assert_eq!(state(&db).await[0], "one");
+    assert_eq!(state(&db).await[0], "one");
+    set(&writer, "blogname", "two").await;
+    assert_eq!(state(&db).await[0], "two");
 }

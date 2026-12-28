@@ -111,7 +111,7 @@ pub struct Allowance {
 impl Allowance {
     /// The limit the next statement runs under. No statement is run once
     /// nothing is left, as a limit of 0 lifts it.
-    fn next(&self) -> Result<Duration, (Unanswered, u16)> {
+    fn next(&self) -> Ran<Duration> {
         let waited = |until: Instant| until.saturating_duration_since(Instant::now());
         let time = self
             .until
@@ -123,15 +123,15 @@ impl Allowance {
     }
 
     /// What `ran` answered, its run time taken off.
-    fn spent(
-        &mut self,
-        ran: Result<(Vec<Vec<Record>>, Duration), (Unanswered, u16)>,
-    ) -> Result<Vec<Record>, DbError> {
+    fn spent(&mut self, ran: Ran<(Vec<Vec<Record>>, Duration)>) -> Result<Vec<Record>, DbError> {
         let (answers, took) = ran.map_err(failed)?;
         self.time = self.time.saturating_sub(took);
         Ok(answers.into_iter().flatten().collect())
     }
 }
+
+/// What a statement answered, or why it did not with the server's error code.
+type Ran<T> = Result<T, (Unanswered, u16)>;
 
 /// The server end of a connection.
 #[derive(Clone, Copy, Debug)]
@@ -145,7 +145,7 @@ pub(crate) struct Server {
 
 impl Server {
     /// Asks the server at the end of `conn`: MariaDB alone reads the comment.
-    async fn of(conn: &mut Connection) -> Result<Server, (Unanswered, u16)> {
+    async fn of(conn: &mut Connection) -> Ran<Server> {
         let row = sqlx::query("SELECT CONNECTION_ID(), 0 /*M! + 1 */")
             .fetch_one(conn)
             .await
@@ -176,7 +176,7 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    async fn acquire(pool: &sqlx::Pool<Backend>) -> Result<Session, (Unanswered, u16)> {
+    async fn acquire(pool: &sqlx::Pool<Backend>) -> Ran<Session> {
         let mut conn = pool.acquire().await.map_err(unanswered)?;
         Ok(Session {
             server: Server::of(&mut conn).await?,
@@ -208,7 +208,7 @@ async fn selected(
     (pool, server): (&sqlx::Pool<Backend>, Server),
     (selections, prefix): (Vec<Sql>, &Prefix),
     time: Duration,
-) -> Result<(Vec<Vec<Record>>, Duration), (Unanswered, u16)> {
+) -> Ran<(Vec<Vec<Record>>, Duration)> {
     let limit = server.limit(time);
     let started = Instant::now();
     let answer = {
@@ -234,7 +234,7 @@ async fn run(
     (pool, server): (&sqlx::Pool<Backend>, Server),
     statement: Parts<'_>,
     bounds: Bounds,
-) -> Result<Answer, (Unanswered, u16)> {
+) -> Ran<Answer> {
     let killer = (pool, server);
     let started = Instant::now();
     let mut answer = {
@@ -269,10 +269,7 @@ async fn run(
 
 /// `answer`, once `conn` has taken in the end of a statement killed on it:
 /// the kill may else cut the next one, here or for the pool's next user.
-async fn settled<T>(
-    conn: &mut Connection,
-    answer: Result<T, (Unanswered, u16)>,
-) -> Result<T, (Unanswered, u16)> {
+async fn settled<T>(conn: &mut Connection, answer: Ran<T>) -> Ran<T> {
     if let Err((Unanswered::TimedOut | Unanswered::TooLarge, _)) = answer {
         let _ = sqlx::raw_sql("DO 0").execute(conn).await;
     }
@@ -282,10 +279,10 @@ async fn settled<T>(
 /// `work`'s answer, or `TimedOut` once `time` has passed, when its
 /// statement is killed through `pool` by its connection's `id`.
 async fn watched<T>(
-    work: Pin<&mut dyn Future<Output = Result<T, (Unanswered, u16)>>>,
+    work: Pin<&mut dyn Future<Output = Ran<T>>>,
     time: Duration,
     (pool, id): (&sqlx::Pool<Backend>, u64),
-) -> Result<T, (Unanswered, u16)> {
+) -> Ran<T> {
     let answer = tokio::time::timeout(time, work).await;
     if answer.is_err() {
         kill(pool, id).await;
@@ -316,7 +313,7 @@ async fn read(
     (pool, server): (&sqlx::Pool<Backend>, Server),
     (sql, params, checked): (&str, &[String], Option<&CheckedStatement>),
     bounds: Bounds,
-) -> Result<Answer, (Unanswered, u16)> {
+) -> Ran<Answer> {
     let limit = server.limit(bounds.time);
     let mut query = sqlx::query(sqlx::AssertSqlSafe(limited(sql.to_owned(), limit)));
     if let Some(limit) = limit {
@@ -596,7 +593,7 @@ impl Write<'_> {
     }
 
     /// The server its transaction is open at, asked once.
-    async fn server(&mut self) -> Result<Server, (Unanswered, u16)> {
+    async fn server(&mut self) -> Ran<Server> {
         if let Some(server) = self.server {
             return Ok(server);
         }
@@ -685,8 +682,8 @@ impl Db {
     /// given back, never used on.
     async fn session<T>(
         &self,
-        work: impl AsyncFnOnce(&mut Connection, Server) -> Result<T, (Unanswered, u16)>,
-    ) -> Result<T, (Unanswered, u16)> {
+        work: impl AsyncFnOnce(&mut Connection, Server) -> Ran<T>,
+    ) -> Ran<T> {
         let held = self.kept.as_ref().and_then(|kept| kept.session());
         let mut session = match held {
             Some(session) => session,

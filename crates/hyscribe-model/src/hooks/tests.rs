@@ -1309,3 +1309,40 @@ fn a_hook_that_does_not_cross_has_not_run() {
     let due = never.0.lock().unwrap().clone();
     assert_eq!(due, ["argument", "value", "action", "flag"]);
 }
+
+/// The settings of the extensions, and the default of a missing option.
+struct Settings(Vec<(String, Value)>);
+
+impl Dispatch for Settings {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn settings(&self) -> Vec<(String, Value)> {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn a_missing_option_has_its_registered_default() {
+    let args = |key: &str| Value::Array(vec![(Key::String(key.into()), text("blue"))]);
+    let all = vec![
+        ("plain".to_string(), args("label")),
+        ("colour".to_string(), args("default")),
+    ];
+    let registered: Arc<dyn Dispatch> = Arc::new(Settings(all.clone()));
+    let (_, none) = fixed(Value::Null);
+    assert_eq!(scoped(&registered, settings), all);
+    assert_eq!(scoped(&none, settings), []);
+    assert_eq!(settings(), []);
+    let default = |name: &str| scoped(&registered, || option_default(name));
+    assert_eq!(default("colour"), text("blue"));
+    assert_eq!(default("plain"), Value::Bool(false));
+    assert_eq!(default("other"), Value::Bool(false));
+}

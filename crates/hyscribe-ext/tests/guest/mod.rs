@@ -575,7 +575,7 @@ pub fn names(names: &str) -> std::collections::BTreeSet<String> {
 pub fn grants() -> Grants {
     Grants {
         filters: names(
-            "block_editor_settings_all the_content pre_render_block ext_trap ext_loop ext_grow ext_late ext_order the_title ext_export_orders ext_export_bad ext_export_last ext_erase_orders ext_erase_bad ext_erase_last ext_options ext_cron ext_echo \
+            "block_editor_settings_all the_content removable_query_args pre_render_block ext_trap ext_loop ext_grow ext_late ext_order the_title ext_export_orders ext_export_bad ext_export_last ext_erase_orders ext_erase_bad ext_erase_last ext_options ext_cron ext_echo \
              ext_meta ext_query ext_mail ext_auth ext_assets ext_interactivity script_module_data_ext/live ext_fire ext_chain ext_remove ext_current \
              ext_bad_json ext_error ext_stack ext_dive ext_refire ext_count ext_gone ext_nest ext_form ext_widget body_class \
              register_post_type_args register_ext_closed_post_type_args register_taxonomy_args register_ext_hidden_taxonomy_args \
@@ -618,14 +618,14 @@ pub fn grants() -> Grants {
              manage_ext_product_posts_custom_column manage_ext_coupon_posts_custom_column \
              restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box init wp_body_open \
              wp_ajax_ext_hooks wp_ajax_nopriv_ext_hooks media_buttons dbx_post_advanced do_meta_boxes ext_label_box \
-             comment_closed comment_on_trash comment_on_draft comment_on_password_protected",
+             comment_closed comment_on_trash comment_on_draft comment_on_password_protected personal_options wp_meta clear_auth_cookie wp_logout",
         ),
         sensitive: names(
             "login_head login_footer map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment \
              wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed script_loader_tag login_enqueue_scripts register_form login_form login_form_top login_form_middle \
              login_form_bottom lostpassword_form lostpassword_errors authenticate pre_comment_on_post \
              wp_authenticate_user wp_login_failed login_errors resetpass_form wp_handle_upload \
-             page_attributes_dropdown_pages_args redirect_post_location preview_post_link wp_link_query_args wp_revisions_to_keep wp_ext_record_revisions_to_keep post_password_required admin_action_ext_copy admin_action_ext_quiet admin_action_ext_unchecked admin_action_trash wp_privacy_personal_data_exporters wp_privacy_personal_data_erasers",
+             page_attributes_dropdown_pages_args redirect_post_location preview_post_link wp_link_query_args wp_revisions_to_keep wp_ext_record_revisions_to_keep post_password_required admin_action_ext_copy admin_action_ext_quiet admin_action_ext_unchecked admin_action_trash wp_privacy_personal_data_exporters wp_privacy_personal_data_erasers login_message user_has_cap",
         ),
         shortcodes: names("ext ext_gone"),
         options: names(
@@ -654,7 +654,7 @@ pub fn grants() -> Grants {
         site_transients: names("ext_site*"),
         roles: names("ext_base ext_manager ext_fail ext_shop ext_customer"),
         capabilities: names(
-            "ext_cap ext_edit ext_manage ext_probe ext_bad read view_site_health_checks",
+            "ext_cap ext_edit ext_manage ext_probe ext_bad ext_lent ext_open read view_site_health_checks",
         ),
         core_capabilities: hyscribe_ext::ROLE_CEILING
             .iter()

@@ -261,6 +261,8 @@ fn hooks_around_the_checks_are_sensitive() {
         "heartbeat_received",
         "login_head",
         "login_footer",
+        // It is printed over the login form as markup.
+        "login_message",
         // The login and registration screens take an extension's markup.
         "login_enqueue_scripts",
         "register_form",

@@ -1228,7 +1228,8 @@ async fn logging_in_and_out_fires_their_actions() {
 
 /// `wp_update_user()` sets the cookies again, on the same session, when an
 /// action changed the current user's password: remembered when the logged
-/// in cookie outlasts two days; none when the password stands.
+/// in cookie outlasts two days; none when the password stands. The old ones
+/// are cleared first, which fires `clear_auth_cookie`, as in PHP.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_password_renews_the_cookies() {
     let site = login_site(None).await;
@@ -1237,11 +1238,21 @@ async fn a_changed_password_renews_the_cookies() {
     tokio::task::spawn_blocking(move || {
         let mut reads = LoginReads::new(&site, handle, now());
         reads.act_as(1, b"token".to_vec());
-        assert!(renewed_cookies(&reads, &names, None, false).is_empty());
+        let renewed = || {
+            let (cookies, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+                renewed_cookies(&reads, &names, None, false)
+            });
+            let fired: Vec<String> = fired.into_iter().map(|(hook, ..)| hook).collect();
+            (cookies, fired.join(" "))
+        };
+        assert_eq!(renewed(), (Vec::new(), String::new()));
         let user = reads.credentials(UserField::Login, b"admin").unwrap();
-        assert!(renewed_cookies(&reads, &names, None, false).is_empty());
+        assert_eq!(renewed(), (Vec::new(), String::new()));
         reads.found.borrow_mut()[0].pass = b"the hash before".to_vec();
-        let cookies = renewed_cookies(&reads, &names, None, false);
+        let (cookies, fired) = renewed();
+        let php = include_str!("../../../hyscribe-auth/tests/golden/user-has-cap.tsv");
+        let line = format!("fired\town-password\t{fired}");
+        assert!(php.lines().any(|recorded| recorded == line), "{fired}");
         assert_eq!(cookies.len(), 2);
         let value = cookies[1]
             .split(';')

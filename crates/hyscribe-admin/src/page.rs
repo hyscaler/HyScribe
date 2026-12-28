@@ -4,10 +4,12 @@
 //! `admin-footer.php` print it around the screen's own markup.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, parse_url};
-use hyscribe_model::hooks::{Core, apply_filters, do_action, do_action_printing};
+use hyscribe_model::hooks::{
+    Core, CoreFilter, apply_filters, apply_filters_among, do_action, do_action_printing,
+};
 use hyscribe_phpser::{
-    Key, Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, parse_str, stripslashes,
-    urlencode,
+    Key, Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, parse_str,
+    remove_query_arg, stripslashes, urlencode,
 };
 use hyscribe_render::head::{
     A11Y_REGIONS, PageModule, admin_script_modules, emoji_detection_script, hints, json_hex_tag,
@@ -21,8 +23,9 @@ use crate::assets::{Assets, Urls, cookie_path, inline_script, site_icon_tags};
 use crate::look::{bar_style, editor_icon_style, mark_icon, porting_mailto, welcome_style};
 use crate::menu::{Look, Screen, admin_menu, clean_links, commands};
 
-/// `wp_removable_query_args()`: what the canonical admin URL leaves out.
-pub const REMOVABLE: [&[u8]; 29] = [
+/// What core's `wp_removable_query_args()` leaves out of the canonical admin
+/// URL, before its filter.
+pub const REMOVABLE: [&[u8]; 31] = [
     b"activate",
     b"activated",
     b"admin_email_remind_later",
@@ -41,18 +44,47 @@ pub const REMOVABLE: [&[u8]; 29] = [
     b"ids",
     b"locked",
     b"message",
+    b"network_admin_email_updated",
     b"same",
     b"saved",
     b"settings-updated",
     b"skipped",
     b"spammed",
     b"trashed",
+    b"translation_updates",
     b"unspammed",
     b"untrashed",
     b"update",
     b"updated",
     b"wp-post-new-reload",
 ];
+
+/// `wp_removable_query_args()`; in the media grid (`grid`) `upload.php`
+/// leaves `error` alone, after the extensions' callbacks at 10 as it adds its
+/// own once they are loaded.
+pub fn removable_query_args(grid: bool) -> Vec<Vec<u8>> {
+    let list = |args: &[&[u8]]| {
+        let args = args.iter().zip(0..);
+        Value::Array(
+            args.map(|(arg, n)| (Key::Int(n), Value::String(arg.to_vec())))
+                .collect(),
+        )
+    };
+    let mut core: Vec<CoreFilter<'_>> = Vec::new();
+    if grid {
+        core.push((11, Box::new(|_| list(&[b"error"]))));
+    }
+    let args = apply_filters_among("removable_query_args", list(&REMOVABLE), &[], core);
+    let args = args.as_array().unwrap_or_default().iter();
+    args.map(|(_, arg)| arg.to_php_string()).collect()
+}
+
+/// `remove_query_arg( wp_removable_query_args(), $url )`.
+pub fn without_removable(url: &[u8]) -> Vec<u8> {
+    let args = removable_query_args(false);
+    let args: Vec<&[u8]> = args.iter().map(Vec::as_slice).collect();
+    remove_query_arg(&args, url)
+}
 
 /// `wp_get_admin_notice( $message )` with an `id` (none when empty), its
 /// classes after `notice` (each once, as the tag processor adds them), and
@@ -493,6 +525,8 @@ pub struct Extras<'a> {
     pub late: Option<&'a dyn Fn() -> (String, String)>,
     /// Whether the page ends with its content, a fatal error's message.
     pub ends: bool,
+    /// Whether the page is the media grid, as [`removable_query_args`] asks.
+    pub grid: bool,
 }
 
 /// [`admin_page`] with what `extras` adds.
@@ -661,12 +695,14 @@ pub(crate) fn page_with_menu(
         ]),
     )]);
     out.extend(format!("<script>var _wpColorScheme = {};</script>\n", json(&icons)).into_bytes());
-    let canonical = esc_url(page.canonical.as_bytes());
-    out.extend(
-        CANONICAL
-            .replace("%canonical%", &String::from_utf8_lossy(&canonical))
-            .into_bytes(),
-    );
+    if !removable_query_args(extras.grid).is_empty() {
+        let canonical = esc_url(page.canonical.as_bytes());
+        out.extend(
+            CANONICAL
+                .replace("%canonical%", &String::from_utf8_lossy(&canonical))
+                .into_bytes(),
+        );
+    }
     out.push(b'\t');
     out.extend(site_icon_tags(&|size| site.site_icon(size)).into_bytes());
     let mut html = String::from_utf8_lossy(&out).into_owned();

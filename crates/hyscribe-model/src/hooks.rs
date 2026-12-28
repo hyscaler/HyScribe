@@ -38,6 +38,11 @@ pub trait Dispatch: Send + Sync {
     fn unrun(&self, _hook: &str) -> u64 {
         0
     }
+    /// Whether a `user_has_cap` callback has a say in a check that asks for
+    /// `caps`: only then is it fired.
+    fn decides_caps(&self, _caps: &[String]) -> bool {
+        self.attached("user_has_cap")
+    }
     /// Counts the callbacks on `hook` as not run: what it is fired with does
     /// not cross, or the host does not fire it though it `decides`.
     fn uncrossed(&self, _hook: &str, _decides: bool) {}
@@ -331,6 +336,12 @@ fn attached(hook: &str) -> Option<Arc<dyn Dispatch>> {
 /// with its arguments, which every capability check reads.
 pub fn post_types() -> Vec<(String, Value)> {
     current().map_or_else(Vec::new, |dispatch| dispatch.post_types())
+}
+
+/// Whether an extension of this thread's request has a say in a check that
+/// asks for `caps`, as [`Dispatch::decides_caps`] says.
+pub fn decides_caps(caps: &[String]) -> bool {
+    current().is_some_and(|dispatch| dispatch.decides_caps(caps))
 }
 
 /// A taxonomy an extension registered.

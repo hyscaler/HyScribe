@@ -16,7 +16,7 @@ use hyscribe_admin::admin_bar::Browser;
 use hyscribe_admin::customize::{Frame, page};
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::nav_menus::customize::{available, found};
-use hyscribe_admin::page::{REMOVABLE, Request};
+use hyscribe_admin::page::{Request, without_removable};
 use hyscribe_admin::posts::{Answer, PostsSite};
 use hyscribe_ext::CustomizeKind::{Control, Panel, Section};
 use hyscribe_kses::sanitize_key;
@@ -88,7 +88,7 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
     };
     let returned = match get.get_str("return") {
         Some(Value::String(url)) => {
-            let clean = remove_query_arg(&REMOVABLE, url);
+            let clean = without_removable(url);
             validated(admin, &sanitized(&clean), "")
         }
         _ => String::new(),

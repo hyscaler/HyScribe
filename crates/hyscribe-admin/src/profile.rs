@@ -806,6 +806,15 @@ fn form(
             ("caps", additional_caps(&capabilities, &keys)),
             ("apps", apps),
             (
+                "personal",
+                String::from_utf8_lossy(&do_action_printing(
+                    "personal_options",
+                    &[&id],
+                    Vec::new(),
+                ))
+                .into_owned(),
+            ),
+            (
                 "user_hooks",
                 // `show_user_profile` or `edit_user_profile`: the user as its
                 // ID, as no `WP_User` crosses to an extension yet.

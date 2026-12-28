@@ -303,6 +303,61 @@ fn the_title_the_head_script_and_the_body() {
     assert!(html.contains("var serverData = \"\";\n\t\t\t\tvar userId = \"7\";"));
 }
 
+fn list(args: &[&str]) -> Value {
+    let args = args.iter().zip(0..);
+    let args = args.map(|(arg, n)| (Key::Int(n), Value::String(arg.as_bytes().to_vec())));
+    Value::Array(args.collect())
+}
+
+/// `removable_query_args` filters what the canonical URL leaves out; with
+/// nothing to leave out the head has none, and an answer that is no list
+/// changes nothing. The media grid leaves `error` alone, whatever a callback
+/// at 10 answered.
+#[test]
+fn the_removable_arguments_go_through_their_filter() {
+    let url = b"https://example.test/wp/hs-admin/edit?message=1&ext_note=2&kept=3";
+    let ran = |answer: Option<Value>, grid: bool| {
+        let answers: Vec<_> = answer
+            .map(|answer| ("removable_query_args", answer))
+            .into_iter()
+            .collect();
+        let extras = Extras {
+            grid,
+            ..Extras::default()
+        };
+        let run = || {
+            let page = page(&[], "", "");
+            let html = admin_page_with(&site(), &page, &Browser::default(), &extras).unwrap();
+            let clean = String::from_utf8(without_removable(url)).unwrap();
+            let args = removable_query_args(grid);
+            (clean, html.contains("wp-admin-canonical"), args)
+        };
+        hyscribe_testkit::hooks::recorded(&answers, run)
+    };
+    let edit = "https://example.test/wp/hs-admin/edit";
+    let ((clean, printed, args), fired) = ran(None, false);
+    assert_eq!(clean, format!("{edit}?ext_note=2&kept=3"));
+    assert!(printed);
+    assert_eq!(args, REMOVABLE);
+    let given = fired
+        .iter()
+        .find(|(hook, ..)| hook == "removable_query_args");
+    let core: Vec<&str> = REMOVABLE
+        .map(|arg| std::str::from_utf8(arg).unwrap())
+        .to_vec();
+    assert_eq!(given.unwrap().1, list(&core));
+    let ((clean, printed, _), _) = ran(Some(list(&["ext_note", "message"])), false);
+    assert_eq!((clean, printed), (format!("{edit}?kept=3"), true));
+    let ((clean, printed, args), _) = ran(Some(list(&[])), false);
+    assert_eq!(clean.as_bytes(), url);
+    assert!(!printed && args.is_empty());
+    let ((clean, ..), _) = ran(Some(Value::Null), false);
+    assert_eq!(clean, format!("{edit}?ext_note=2&kept=3"));
+    let ((_, printed, args), _) = ran(Some(list(&[])), true);
+    assert!(printed);
+    assert_eq!(args, [b"error"]);
+}
+
 /// `admin_footer_text` gets the thanks as hs-admin's look words them.
 #[test]
 fn the_footer_text_goes_through_its_filter() {

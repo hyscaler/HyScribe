@@ -445,6 +445,7 @@ pub fn boot_page(
         assets: Some(&more),
         footer: None,
         late: None,
+        grid: false,
         ends: false,
     };
     let mount = format!(

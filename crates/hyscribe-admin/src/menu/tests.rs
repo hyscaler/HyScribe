@@ -1329,7 +1329,7 @@ fn the_menu_follows_menu_order_only_when_asked() {
     let ordering = |fired: &[hyscribe_testkit::hooks::Fired]| {
         fired
             .iter()
-            .filter(|(hook, ..)| hook != "map_meta_cap")
+            .filter(|(hook, ..)| hook != "map_meta_cap" && hook != "user_has_cap")
             .cloned()
             .collect::<Vec<_>>()
     };

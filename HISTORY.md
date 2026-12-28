@@ -22,6 +22,14 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A Customizer setting whose id is a key of an array (`generate_settings[container_width]`, of an option the extension owns or a theme mod) is shown, previewed, checked and saved as `WP_Customize_Setting` does with it: the settings of one save share the array, an option that is no array becomes one, the `sanitize_option_{$option}` filters are asked about the whole option before the save, and the option keeps the `autoload` its setting names. Saving or previewing one answered 501
 - Fixed: the Customizer showed such a setting's default where its option was stored
 - Recorded from PHP: 13 saves of `reference/writes/actions-customize.php` and the screen of a changeset that holds such values
+## 2026-12-28: Plugins on a user's capabilities and screens
+
+- `user_has_cap` fires where WordPress checks a user's capabilities, for the plugin's own capabilities: it gives and takes those and no other, runs only where one is asked for, never for a visitor, and refuses the check when it does not run to its end ([ADR 0022](docs/adr/0022-extension-host.md), proposed amendment). WordPress takes its answer for every capability
+- `login_message` (sensitive), `personal_options`, `wp_meta`, `clear_auth_cookie` and `removable_query_args` fire as in WordPress 7.2
+- The name of a WordPress role is no longer a capability a plugin can own, map or give, whatever its manifest names
+- Fixed: the posts and pages lists answered 501 with a notice's argument in the address, such as `message` or one a plugin names in `removable_query_args`
+- Fixed: `network_admin_email_updated` and `translation_updates` stayed in hs-admin's canonical addresses, and `wp_logout` fired before the login cookies were cleared
+- Recorded from PHP: 42 pages and answers and 45 capability checks of `reference/user-hooks/golden.sh`
 ## 2026-12-28: A review of the release: exact meta keys, forms and an admin action's own checks
 
 - A meta key is read exactly, as `get_metadata()` does: a key the database's collation takes for another is no longer read as it

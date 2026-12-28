@@ -1346,3 +1346,26 @@ fn a_missing_option_has_its_registered_default() {
     assert_eq!(default("plain"), Value::Bool(false));
     assert_eq!(default("other"), Value::Bool(false));
 }
+
+/// Without a word of its own a dispatcher decides a check of capabilities
+/// where a callback listens; without a dispatcher nobody does.
+#[test]
+fn capabilities_are_decided_where_a_callback_listens() {
+    struct Listening(&'static str);
+    impl Dispatch for Listening {
+        fn attached(&self, hook: &str) -> bool {
+            hook == self.0
+        }
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let decided = |hook| {
+        let dispatch: Arc<dyn Dispatch> = Arc::new(Listening(hook));
+        scoped(&dispatch, || decides_caps(&["ext_own".to_string()]))
+    };
+    assert!(decided("user_has_cap"));
+    assert!(!decided("map_meta_cap"));
+    assert!(!decides_caps(&["ext_own".to_string()]));
+}

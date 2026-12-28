@@ -642,3 +642,34 @@ fn the_login_screens_fire_their_hooks() {
         String::from_utf8_lossy(&given)
     );
 }
+
+/// `login_message` filters what stands over the form, printed as it is where
+/// it is not empty; `clear_auth_cookie` fires before a screen that asks to
+/// log in again, and on no other.
+#[test]
+fn the_login_message_and_a_reauth_fire_their_hooks() {
+    let oracle = Oracle::default();
+    let screen = |query: &str, answer: Option<&str>| {
+        let query = parse_str(query.as_bytes());
+        let request = request(&query, None, Session::None);
+        let answers: Vec<_> = answer
+            .map(|text| ("login_message", Value::String(text.as_bytes().to_vec())))
+            .into_iter()
+            .collect();
+        let (outcome, fired) =
+            hyscribe_testkit::hooks::recorded(&answers, || login(&oracle, &request));
+        let Login::Page(page) = outcome else {
+            panic!("no screen");
+        };
+        let names: Vec<String> = fired.into_iter().map(|(name, ..)| name).collect();
+        (String::from_utf8(page).unwrap(), names)
+    };
+    let (plain, names) = screen("", None);
+    assert!(names.iter().any(|name| name == "login_message"));
+    assert!(!names.iter().any(|name| name == "clear_auth_cookie"));
+    let (shown, _) = screen("", Some("<script>ext</script>"));
+    assert_eq!(shown.replacen("<script>ext</script>\n", "", 1), plain);
+    let (_, names) = screen("reauth=1", None);
+    let at = |hook: &str| names.iter().position(|name| name == hook).unwrap();
+    assert!(at("clear_auth_cookie") < at("login_head"));
+}

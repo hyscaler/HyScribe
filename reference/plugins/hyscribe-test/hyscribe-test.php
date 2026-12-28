@@ -7406,6 +7406,12 @@ function hyscribe_test_mark( $id, $op ) {
 $hyscribe_test_may_ajax = function () {
 	$id  = absint( $_POST['id'] ?? 0 );
 	$may = array();
+	if ( isset( $_POST['caps'] ) ) {
+		foreach ( explode( ',', $_POST['caps'] ) as $cap ) {
+			$may[ $cap ] = current_user_can( $cap, $id );
+		}
+		wp_send_json( $may );
+	}
 	foreach ( array( 'edit_post', 'read_post', 'delete_post' ) as $cap ) {
 		$may[ $cap ] = current_user_can( $cap, $id );
 	}
@@ -8306,6 +8312,62 @@ add_filter(
 		return $schedules;
 	}
 );
+
+// The hooks of a user's screens and checks, in the user-hooks states; with
+// user-hooks-none no query argument is removable.
+if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'user-hooks' ) ) {
+	add_filter(
+		'login_message',
+		function ( $message ) {
+			return $message . '<p class="ext-login">' . strlen( $message ) . '</p>';
+		}
+	);
+	add_action(
+		'personal_options',
+		function ( $user ) {
+			echo '<tr class="ext-personal"><td>' . (int) $user->ID . '</td></tr>';
+		}
+	);
+	add_action(
+		'wp_meta',
+		function () {
+			echo '<li class="ext-meta">ext</li>';
+		}
+	);
+	add_filter(
+		'removable_query_args',
+		function ( $args ) {
+			if ( 'user-hooks-none' === get_option( 'ext_hooks' ) ) {
+				return array();
+			}
+			$args[] = 'ext_note';
+			return $args;
+		}
+	);
+	foreach ( array( 'clear_auth_cookie', 'wp_logout' ) as $hook ) {
+		add_action(
+			$hook,
+			function () use ( $hook ) {
+				update_option( 'ext_ran', get_option( 'ext_ran', '' ) . $hook . ';' );
+			}
+		);
+	}
+	// Whoever edits posts holds ext_lent, the post 7 is open to anyone, and no one
+	// keeps ext_cap.
+	add_filter(
+		'user_has_cap',
+		function ( $allcaps, $caps, $args, $user ) {
+			$allcaps['ext_lent'] = ! empty( $allcaps['edit_posts'] ) && $user->ID === $args[1];
+			if ( in_array( 'ext_open', $caps, true ) && 7 === ( $args[2] ?? 0 ) ) {
+				$allcaps['ext_open'] = true;
+			}
+			unset( $allcaps['ext_cap'] );
+			return $allcaps;
+		},
+		10,
+		4
+	);
+}
 
 // While `ext_hooks` is `titles`: every title WordPress shows through
 // the_title gains the ID it is given.

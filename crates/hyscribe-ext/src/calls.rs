@@ -1657,35 +1657,36 @@ fn query_taxonomies(
     })
 }
 
+/// The arguments of a query loop that read meta or sort by it.
+const META_VARS: [&str; 7] = [
+    "meta_query",
+    "meta_key",
+    "meta_value",
+    "meta_compare",
+    "meta_type",
+    "orderby",
+    "order",
+];
+
 /// Whether an extension may answer the filter of a query loop's arguments,
-/// handed `given`, with `answer`: the meta keys and taxonomies it adds are
-/// ones it may read, as what a query finds tells what they hold, and its
+/// handed `given`, with `answer`. The conditions of the block or of another
+/// extension are left as they were, or name only what this one may read: what
+/// a changed one finds, or an order by its values, tells what they hold. Its
 /// lists are bounded as those of `query` are.
 pub(crate) fn loop_vars(grants: &Grants, given: &Value, answer: &Value) -> Result<(), SdkError> {
     let Some(args) = answer.as_array() else {
         return Ok(());
     };
-    meta_keys(grants, args)?;
+    let kept = |name: &str| given.get_str(name) == answer.get_str(name);
+    if !META_VARS.iter().all(|name| kept(name)) {
+        meta_keys(grants, args)?;
+    }
     query_lists(args)?;
-    let mut named = Vec::new();
-    each_clause(
-        given.get_str("tax_query").unwrap_or(&Value::Null),
-        &mut |clause| {
-            named.extend(
-                lookup(clause, "taxonomy")
-                    .and_then(Value::as_bytes)
-                    .map(<[u8]>::to_vec),
-            );
-            Ok(())
-        },
-    )
-    .and_then(|()| {
-        query_taxonomies(args, &|taxonomy| {
-            if named.iter().any(|given| given == taxonomy.as_bytes()) {
-                return Ok(());
-            }
-            grants.read_taxonomy(taxonomy).map_err(denied)
-        })
+    if kept("tax_query") {
+        return Ok(());
+    }
+    query_taxonomies(args, &|taxonomy| {
+        grants.read_taxonomy(taxonomy).map_err(denied)
     })
 }
 

@@ -8961,6 +8961,9 @@ fn a_theme_s_registrations_are_bounded() {
         full
     );
     assert_eq!(of("t", &theme, &more), full);
+    // A plugin's patterns count in the same size.
+    let own = ThemeCall::BlockPattern("plug/one".into(), sized(0));
+    assert_eq!(of("plug", &theme, &own), full);
 }
 
 /// The editors load the stylesheets the registered block styles name, one

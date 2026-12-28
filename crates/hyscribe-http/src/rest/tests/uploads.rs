@@ -842,10 +842,11 @@ async fn uploads_stop_short() {
     assert_eq!(status, StatusCode::CREATED, "{json}");
     let id = json.split_once("\"id\":").unwrap().1;
     let id = id.split(',').next().unwrap();
-    let route = format!("/?rest_route=/wp/v2/media/{id}&context=edit&_fields=missing_image_sizes");
-    let missing = |site: &Arc<Site>| {
+    let field = |site: &Arc<Site>, name: &str| {
         let request = axum::http::Request::builder()
-            .uri(&route)
+            .uri(format!(
+                "/?rest_route=/wp/v2/media/{id}&context=edit&_fields={name}"
+            ))
             .header(header::HOST, "127.0.0.1:8081")
             .header(header::COOKIE, &admin.0)
             .header("x-wp-nonce", &admin.1.0)
@@ -853,8 +854,31 @@ async fn uploads_stop_short() {
             .unwrap();
         router(Arc::clone(site)).oneshot(request)
     };
-    assert_eq!(missing(&site).await.unwrap().status(), StatusCode::OK);
-    let without = missing(&bare).await.unwrap();
+    let missing = "missing_image_sizes";
+    assert_eq!(
+        field(&site, missing).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let without = field(&bare, missing).await.unwrap();
+    assert_eq!(without.status(), StatusCode::NOT_IMPLEMENTED);
+    // A size its metadata lacks is the original's, null once that is gone.
+    run(
+        "UPDATE wp_postmeta SET meta_value = REPLACE(meta_value, '\"filesize\"', '\"filesizx\"') \
+         WHERE meta_key = '_wp_attachment_metadata'",
+    )
+    .await;
+    let stored = files(uploads.path());
+    let original = stored.iter().find(|file| file.ends_with("/big.jpg"));
+    let original = uploads.path().join(original.unwrap());
+    let size = std::fs::metadata(&original).unwrap().len().to_string();
+    for size in [size.as_str(), "null"] {
+        let answer = field(&site, "filesize").await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        let json = axum::body::to_bytes(answer.into_body(), usize::MAX).await;
+        assert_eq!(json.unwrap(), format!("{{\"filesize\":{size}}}"));
+        std::fs::remove_file(&original).unwrap_or_default();
+    }
+    let without = field(&bare, "filesize").await.unwrap();
     assert_eq!(without.status(), StatusCode::NOT_IMPLEMENTED);
     emptied(uploads.path());
     reset().await;
@@ -881,9 +905,11 @@ async fn uploads_stop_short() {
         "NEW.meta_key = '_wp_attachment_metadata'",
     ))
     .await;
-    for line in [&small, &raw] {
-        let (status, _) = sent_case(&site, line, admin).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{line}");
+    // The attachment is there by then, so it is the answer, as in PHP.
+    for (line, kept) in [(&small, StatusCode::OK), (&raw, StatusCode::CREATED)] {
+        let (status, page) = sent_case(&site, line, admin).await;
+        assert_eq!(status, kept, "{line} {page}");
+        assert!(!files(uploads.path()).is_empty(), "{line}");
         emptied(uploads.path());
     }
     run("DROP TRIGGER hyscribe_refuse").await;
@@ -908,10 +934,11 @@ async fn uploads_stop_short() {
     assert_eq!(status, StatusCode::OK);
     assert!(json.contains("\"uploadedTo\":1"), "{json}");
     emptied(uploads.path());
-    // A parent edited on a screen other than `post.php` is not ported.
+    // A parent edited in the site editor.
     run("UPDATE wp_posts SET post_type = 'wp_template' WHERE ID = 1").await;
-    let (status, _) = sent_case(&site, &private, admin).await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    let (status, json) = sent_case(&site, &private, admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(json.contains("site-editor?p="), "{json}");
     run("UPDATE wp_posts SET post_type = 'post' WHERE ID = 1").await;
     emptied(uploads.path());
     // The author's nickname, without a display name.

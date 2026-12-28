@@ -7449,6 +7449,99 @@ add_action(
 );
 add_action( 'admin_action_ext_quiet', '__return_null' );
 
+// The shop's admin in the states of `ext_hooks` that start with `store`, over
+// the types of `ext_catalog`: a type with no screens, a reviews page under
+// the products' menu whose bulk action its load action answers and which
+// enqueues while it prints, assets versioned by the post being edited, and
+// an admin_init that sends the user out or stops.
+if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'store' ) ) {
+	add_action(
+		'init',
+		function () {
+			register_post_type(
+				'ext_closed',
+				array(
+					'public'  => true,
+					'show_ui' => false,
+				)
+			);
+		}
+	);
+	add_action(
+		'admin_menu',
+		function () {
+			add_submenu_page( 'edit.php?post_type=ext_product', 'Reviews', 'Reviews', 'moderate_comments', 'hyscribe-test-reviews', 'hyscribe_test_store_page' );
+		}
+	);
+	add_action(
+		'load-ext_product_page_hyscribe-test-reviews',
+		function () {
+			if ( ! isset( $_REQUEST['action'] ) ) {
+				return;
+			}
+			if ( ! wp_verify_nonce( $_REQUEST['_wpnonce'] ?? '', 'bulk-reviews' ) ) {
+				wp_die( 'The link you followed has expired.', '', 403 );
+			}
+			wp_safe_redirect( admin_url( 'edit.php?post_type=ext_product&page=hyscribe-test-reviews&done=' . $_REQUEST['action'] ) );
+			exit;
+		}
+	);
+	add_action(
+		'admin_init',
+		function () {
+			$on = get_option( 'ext_hooks' );
+			if ( 'store-all' === $on || ( 'store-out' === $on && ! current_user_can( 'edit_posts' ) ) ) {
+				wp_safe_redirect( home_url( '/?ext-account' ) );
+				exit;
+			}
+			if ( 'store-away' === $on ) {
+				wp_safe_redirect( 'https://evil.test/x' );
+				exit;
+			}
+			if ( 'store-die' === $on ) {
+				wp_die( '<p>Closed.</p>', 'Closed', 403 );
+			}
+		}
+	);
+	add_action(
+		'admin_enqueue_scripts',
+		function () {
+			$version = 'p' . (int) get_the_ID();
+			$url     = plugins_url( 'css/admin.css', __FILE__ );
+			wp_register_style( 'ext-base', $url, array(), $version, 'all' );
+			wp_register_style( 'ext-early', $url, array( 'ext-base' ), $version, 'print' );
+			wp_enqueue_style( 'ext-early' );
+			wp_register_script( 'ext-early', $url, array(), $version, true );
+			wp_enqueue_script( 'ext-early' );
+		}
+	);
+}
+
+function hyscribe_test_store_page() {
+	$url = plugins_url( 'css/admin.css', __FILE__ );
+	wp_register_style( 'ext-late', $url, array(), '1.0', 'screen and (min-width:9px)' );
+	wp_enqueue_style( 'ext-late' );
+	wp_register_script( 'ext-late', $url, array(), '1.0', false );
+	wp_enqueue_script( 'ext-late' );
+	if ( isset( $_GET['media'] ) ) {
+		wp_enqueue_media();
+	}
+	echo '<div class="wrap"><h1>Reviews</h1>';
+	wp_nonce_field( 'bulk-reviews' );
+	foreach ( array( 'hirt', 'S', '%', '', 'none' ) as $name ) {
+		$terms = get_terms(
+			array(
+				'taxonomy'   => 'ext_product_cat',
+				'hide_empty' => false,
+				'fields'     => 'ids',
+				'name__like' => $name,
+			)
+		);
+		echo '<p class="ext-found" title=\'' . wp_json_encode( $terms ) . '\'></p>';
+	}
+	echo '<i id="max">' . (int) wp_max_upload_size() . '</i></div>';
+}
+
 // The Ajax action ext_staff: what a shop's staff does of a review, with the
 // checks the host makes for the extension.
 $hyscribe_test_staff_ajax = function () {

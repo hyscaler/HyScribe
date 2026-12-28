@@ -616,7 +616,7 @@ pub fn grants() -> Grants {
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head rest_api_init save_post_ext_item save_post edited_term admin_init add_meta_boxes add_meta_boxes_page wp_enqueue_scripts enqueue_block_assets ext_tally_count ext_tally_set publish_post publish_page \
              admin_enqueue_scripts enqueue_block_editor_assets in_admin_header admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_locale wp_ajax_nopriv_ext_locale wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
-             wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php load-toplevel_page_hyscribe-test-file \
+             wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php load-toplevel_page_hyscribe-test-file load-ext_product_page_hyscribe-test-reviews \
              admin_print_styles-toplevel_page_hyscribe-test-top admin_print_scripts-toplevel_page_hyscribe-test-top \
              admin_head-toplevel_page_hyscribe-test-top admin_print_footer_scripts-toplevel_page_hyscribe-test-top \
              admin_footer-toplevel_page_hyscribe-test-top admin_head-plugins.php admin_footer-plugins.php \

@@ -169,6 +169,8 @@ fn other_arguments_are_not_ported() {
     ] {
         assert!(AttachmentArgs::parse(query, None).is_none(), "{query}");
     }
+    let typed = "post=1&action=edit&post_type=ext_product";
+    assert!(AttachmentArgs::parse(typed, None).is_some());
 }
 
 /// Where the screen does not port the attachment's state, nothing is answered.

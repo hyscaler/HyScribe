@@ -2415,6 +2415,7 @@ fn basics_are_the_host_s() {
         ("is_plugin_active[Text(\"a/a.php\")]", Value::Bool(true)),
         ("is_plugin_inactive[Text(\"a/a.php\")]", Value::Bool(false)),
         ("wp_get_theme", Value::Json("{\"Name\":\"T\"}".into())),
+        ("wp_max_upload_size", Value::Int(1 << 20)),
         (
             r#"wp_get_global_settings[Json("[\"layout\",\"contentSize\"]")]"#,
             text("645px"),
@@ -2442,6 +2443,7 @@ fn basics_are_the_host_s() {
     assert_eq!(site::is_plugin_inactive("a/a.php"), Ok(false));
     let theme = site::wp_get_theme();
     assert_eq!(theme, Ok(Value::Json("{\"Name\":\"T\"}".into())));
+    assert_eq!(site::wp_max_upload_size(), Ok(1 << 20));
     let width = site::wp_get_global_settings(&["layout", "contentSize"], None);
     assert_eq!(width, Ok(text("645px")));
     let button = site::wp_get_global_styles(&[], Some("core/button"));

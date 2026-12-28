@@ -119,9 +119,7 @@ fn upload_attachment(admin: &Admin, asked: &Asked, files: &[(Vec<u8>, Sent)]) ->
     match media_handle_upload(admin, sent, post_id) {
         Ok(id) => {
             let post = admin.full_post(id).unwrap_or_default();
-            let Some(data) = super::media::prepare_for_js(admin, &post) else {
-                return not_ported();
-            };
+            let data = super::media::prepared_for_js(admin, &post, &super::media::SIZES);
             let json = object(vec![("success", Value::Bool(true)), ("data", data)]);
             plain(
                 StatusCode::OK,

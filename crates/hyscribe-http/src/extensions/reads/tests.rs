@@ -669,6 +669,7 @@ async fn terms_are_found_by_text_and_by_place_in_the_tree() {
     assert_eq!(ids(",\"search\":\"%\""), found("[]"));
     assert_eq!(ids(",\"search\":\"zzz\""), found("[]"));
     assert_eq!(ids(",\"search\":\"0\""), all);
+    assert_eq!(ids(",\"name__like\":\"0\""), all);
     assert_eq!(ids(",\"search\":\"\""), all);
     assert_eq!(ids(",\"search\":null"), all);
     // Slugs are sanitized, names compared as they are.

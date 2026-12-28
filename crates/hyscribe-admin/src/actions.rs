@@ -341,6 +341,11 @@ pub fn admin(site: &dyn ActionSite, screen: &str, asked: &Asked, post: bool) -> 
             "screenoptionnonce",
         ));
     }
+    // `admin.php` serves the plugin's page of a `page` and ends there, before
+    // the screen's own actions; that page checks what it is asked to do.
+    if asked.get("page").is_some() {
+        return None;
+    }
     let checked = match screen {
         "edit" => posts_list(site, asked)?,
         "post" => post_action(site, asked, post)?,

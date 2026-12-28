@@ -174,7 +174,8 @@ pub fn get_term(term: u64, taxonomy: &str) -> Result<Value, SdkError> {
 /// `orderby`, `order`, `parent`, `child_of`, `include` (at most 1000 term
 /// IDs), `search` (at most 200 bytes), `slug` and `name` (a string or a list
 /// of at most 100, each of at most 200 bytes, a name of letters, digits,
-/// `-_.,` and single spaces) and `fields` (`all` or `ids`).
+/// `-_.,` and single spaces), `name__like` (at most 200 bytes) and
+/// `fields` (`all` or `ids`).
 pub fn get_terms(args: &str) -> Result<Value, SdkError> {
     context::get("get_terms", &[Value::Json(args.into())])
 }

@@ -555,12 +555,9 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
         Ajax::Attachment(id) | Ajax::SiteIcon(id) => {
             let names: &[&str] = match answer {
                 Ajax::SiteIcon(_) => &SITE_ICON_NAMES,
-                _ => &["thumbnail", "medium", "large"],
+                _ => &super::media::SIZES,
             };
-            match attachment_json(admin, id, names) {
-                Some(json) => (JSON, json),
-                None => return super::not_ported(),
-            }
+            (JSON, attachment_json(admin, id, names))
         }
     };
     ajax_text(StatusCode::OK, kind, body.into_bytes())
@@ -663,15 +660,15 @@ const SITE_ICON_NAMES: [&str; 5] = [
 
 /// `wp_send_json_success( wp_prepare_attachment_for_js( $id ) )` over the
 /// sizes `names`.
-fn attachment_json(admin: &Admin, id: u64, names: &[&str]) -> Option<String> {
+fn attachment_json(admin: &Admin, id: u64, names: &[&str]) -> String {
     let reads = read_again(admin, admin.site);
     let fresh = Admin::reading(&reads, admin.site, admin.user.clone());
     let post = fresh.full_post(id).unwrap_or_default();
-    let data = super::media::prepared_for_js(&fresh, &post, names)?;
+    let data = super::media::prepared_for_js(&fresh, &post, names);
     let json = [(b"success".as_slice(), Value::Bool(true)), (b"data", data)];
     let json = json.map(|(key, value)| (hyscribe_phpser::Key::String(key.to_vec()), value));
     let json = hyscribe_phpser::json_encode(&Value::Array(json.to_vec()));
-    Some(text(&json.unwrap_or_default()))
+    text(&json.unwrap_or_default())
 }
 
 /// `wp_ajax_inline_save()`'s row of the post `id`, on the list `screen`

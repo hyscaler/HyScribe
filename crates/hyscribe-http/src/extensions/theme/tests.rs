@@ -4288,6 +4288,8 @@ fn a_feature_s_calls_merge_as_core_merges_them() {
         let answer = supported(feature, calls);
         assert_eq!(answer.as_deref(), Some(expected), "{feature} {calls:?}");
     };
+    // A header a theme does not support has no arguments to merge.
+    assert_eq!(supported("custom-header", &[]), None);
     is("post-thumbnails", &["[]"], "true");
     is(
         "post-thumbnails",
@@ -8600,6 +8602,23 @@ async fn patterns_of_a_theme_s_init_reach_the_rest_api() {
     let own =
         "{\"name\":\"hyscribe\\/a\",\"content\":\"<p>a<\\/p>\",\"categories\":[\"hyscribe\"]}";
     assert!(patterns.contains(own), "{patterns}");
+}
+
+/// What writes the site or the Customizer is asked of the request, and the
+/// theme's own state answers none of it.
+#[test]
+fn a_theme_s_state_answers_no_write() {
+    use hyscribe_ext::CustomizeKind::Section;
+    let theme = Theme::default();
+    let writes = [
+        ThemeCall::SetMod("ext".into(), Value::Int(1)),
+        ThemeCall::RemoveMod("ext".into()),
+        ThemeCall::Customize(Section, "ext".into(), Value::Null, Vec::new()),
+        ThemeCall::Uncustomize(Section, "ext".into()),
+    ];
+    for call in &writes {
+        assert_eq!(theme.answer(call), Err(UNSERVED.into()), "{call:?}");
+    }
 }
 
 /// A block style the registry of PHP refuses, one that carries CSS, a name

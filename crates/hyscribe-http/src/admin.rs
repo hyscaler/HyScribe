@@ -2859,6 +2859,13 @@ const CORE_AJAX: &str = "fetch-list ajax-tag-search imgedit-preview \
     health-check-dotorg-communication health-check-is-in-debug-mode health-check-background-updates \
     health-check-loopback-requests check_plugin_dependencies";
 
+/// Whether `action` is one of [`CORE_AJAX`].
+pub(crate) fn core_ajax(action: &str) -> bool {
+    CORE_AJAX
+        .split_ascii_whitespace()
+        .any(|core| core == action)
+}
+
 /// The extensions' `wp_ajax_{$action}`, or `wp_ajax_nopriv_{$action}` for a
 /// visitor, of an action that is not core's (SDK 0.8): what they print,
 /// then `wp_die( '0' )`, unless one answered with `wp_send_json()` or
@@ -2871,10 +2878,7 @@ fn extension_ajax(site: &Site, asked: &Asked, logged_in: bool) -> Option<Respons
         true => format!("wp_ajax_{action}"),
         false => format!("wp_ajax_nopriv_{action}"),
     };
-    let core = CORE_AJAX
-        .split_ascii_whitespace()
-        .any(|core| core == action);
-    if core || !running.request.attached(&hook) {
+    if core_ajax(&action) || !running.request.attached(&hook) {
         return None;
     }
     running.theme.doing_ajax();
@@ -3017,8 +3021,8 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
             None => (Value::Array(Vec::new()), Vec::new()),
         };
         let mut globals = crate::extensions::globals(site, held, (uri, form), files);
-        let passwords = crate::extensions::admin_passwords(asking.uri.path());
-        crate::extensions::withhold(&mut globals, passwords);
+        let passwords = crate::extensions::admin_passwords(asking.uri.path(), &globals.request);
+        crate::extensions::withhold(&mut globals, &passwords);
         running.superglobals.set((globals, uploads));
     }
     if upgrade::is(uri.path()) {

@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: A post's password stays with core's forms
+
+- Fixed: a plugin approved to run in hs-admin could read the password a person gave a post in Quick Edit or Bulk Edit, in the request's fields. No plugin reads it there now; a form of the plugin's own keeps its fields
+
 ## 2026-12-28: A meta key is read exactly
 
 - Fixed: a key the database's collation takes for another, such as one of another case, was read as that one. A custom field an author stored through PHP WordPress on the same database could so stand for a field of WordPress's own, the cached markup of an embed among them. A meta key is read exactly now, as `get_metadata()` does. HyScribe itself lets nobody without a plugin store such a field

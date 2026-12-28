@@ -4,6 +4,8 @@ Last updated: 2026-12-28
 
 ## Current phase
 
+**Posts' passwords and plugins (2026-12-28).** No plugin reads a post's password in the fields of Quick Edit, Bulk Edit or the editor's form.
+
 **Meta keys (2026-12-28).** A post's, comment's or user's meta key is read exactly, as in PHP: one the database's collation takes for another is not read as it.
 
 **Custom CSS in blocks (2026-12-28).** Custom CSS in a block's attributes is taken out of what a person without `edit_css` saves, as WordPress does, checked against 34 contents recorded from PHP 7.2.

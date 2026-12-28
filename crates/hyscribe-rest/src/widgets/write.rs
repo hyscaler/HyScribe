@@ -422,3 +422,6 @@ fn finish_encode(
     ]);
     Ok(Response::new(data, 200))
 }
+
+#[cfg(test)]
+mod tests;

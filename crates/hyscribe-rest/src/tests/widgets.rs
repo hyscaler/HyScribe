@@ -365,9 +365,15 @@ fn listing() -> Oracle {
     }
 }
 
+/// [`answered`] with the extension of [`Promo`] running.
+fn asked(site: &Oracle, route: (&str, &str), body: &str, after: (&Oracle, Outcome)) -> Served {
+    let promo: std::sync::Arc<dyn Dispatch> = std::sync::Arc::new(Promo);
+    scoped(&promo, || answered(site, route, body, after))
+}
+
 /// What the administrator's `method` to `/wp/v2/{route}` with the JSON
 /// `body` comes to over `site`, a write answered over `after` as `outcome`.
-fn asked(
+fn answered(
     site: &Oracle,
     (method, route): (&str, &str),
     body: &str,
@@ -397,14 +403,58 @@ fn asked(
         now: 0,
         client: None,
     };
-    let promo: std::sync::Arc<dyn Dispatch> = std::sync::Arc::new(Promo);
-    scoped(&promo, || {
-        let answered = match crate::answer(site, &request) {
-            Answer::Write(pending) => crate::written(after, &request, *pending, outcome),
-            answered => answered,
-        };
-        answered.served().unwrap()
-    })
+    let answered = match crate::answer(site, &request) {
+        Answer::Write(pending) => crate::written(after, &request, *pending, outcome),
+        answered => answered,
+    };
+    answered.served().unwrap()
+}
+
+/// A form that deletes the widget is not taken for one that leaves it, and a
+/// request that changes nothing tells no extension of a save.
+#[test]
+fn a_widget_s_form_deletes_changes_or_leaves_it() {
+    let site = listing();
+    let put = |body: &str| {
+        let route = ("PUT", "widgets/block-2");
+        let ask = || answered(&site, route, body, (&site, Outcome::Written(2)));
+        let (served, fired) = hyscribe_testkit::hooks::recorded(&[], ask);
+        let saved = fired
+            .iter()
+            .any(|fired| fired.0 == "rest_after_save_widget");
+        (served.status, saved)
+    };
+    assert_eq!(put(r#"{"form_data":"delete_widget=1"}"#), (501, false));
+    assert_eq!(put(r#"{"form_data":"delete_widget="}"#), (200, false));
+    let changed = r#"{"form_data":"widget-block[2][content]=x"}"#;
+    assert_eq!(put(changed), (200, true));
+}
+
+/// An instance is signed only where the answer has it.
+#[test]
+fn an_instance_is_made_where_it_is_shown() {
+    let unsalted = Oracle {
+        salts: false,
+        ..listing()
+    };
+    let get = |query: &str| {
+        let route = format!("widgets/block-2{query}");
+        let after = (&unsalted, Outcome::Written(0));
+        asked(&unsalted, ("GET", &route), "", after).status
+    };
+    assert_eq!(get("?_fields=instance"), 200);
+    assert_eq!(get("?context=edit&_fields=id"), 200);
+    assert_eq!(get("?context=edit&_fields=instance"), 501);
+}
+
+/// A sidebar is inactive under a block theme, which has none on its pages.
+#[test]
+fn a_block_theme_s_sidebar_is_inactive() {
+    let site = listing();
+    let route = ("GET", "sidebars/sidebar-1");
+    let served = asked(&site, route, "", (&site, Outcome::Written(0)));
+    let sidebar = hyscribe_phpser::json_decode(&served.body).unwrap();
+    assert_eq!(sidebar.get_str("status"), Some(&text("inactive")));
 }
 
 /// Requests to the widgets' routes PHP serves in ways not ported, and those

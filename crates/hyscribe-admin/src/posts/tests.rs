@@ -806,3 +806,22 @@ fn a_form_sent_back_is_redirected() {
     };
     assert!(message.contains("not allowed to edit posts in this post type"));
 }
+
+/// A core type's list has core's taxonomies, then those the extensions
+/// registered for it alone.
+#[test]
+fn a_type_has_the_taxonomies_registered_for_it() {
+    let own = |name: &str, kind: &str| hyscribe_model::hooks::RegisteredTaxonomy {
+        name: name.into(),
+        object_types: vec![kind.into()],
+        args: hyscribe_phpser::Value::Array(Vec::new()),
+    };
+    let taxonomies = vec![own("ext_topic", "post"), own("ext_shelf", "page")];
+    let hooks = hyscribe_testkit::hooks::registered(Vec::new(), taxonomies);
+    let names = |kind: &PostType| -> Vec<String> {
+        let taxonomies = hyscribe_model::hooks::scoped(&hooks, || kind.taxonomies());
+        taxonomies.into_iter().map(|own| own.name).collect()
+    };
+    assert_eq!(names(&POST), ["category", "post_tag", "ext_topic"]);
+    assert_eq!(names(&PAGE), ["ext_shelf"]);
+}

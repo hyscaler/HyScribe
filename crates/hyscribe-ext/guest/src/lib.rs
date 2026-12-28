@@ -12513,8 +12513,12 @@ fn store_admin() -> Result<(), SdkError> {
         for hook in STORE_LOADS {
             hooks::on_action(hook, Cb::StoreScreen, 10, 0)?;
         }
-        for hook in ["admin_init", "admin_enqueue_scripts", "admin_footer"] {
-            hooks::on_action(hook, Cb::StoreScreen, 11, 0)?;
+        for (hook, priority) in [
+            ("admin_init", 11),
+            ("admin_enqueue_scripts", 11),
+            ("admin_footer", 10),
+        ] {
+            hooks::on_action(hook, Cb::StoreScreen, priority, 0)?;
         }
     }
     Ok(())
@@ -12604,7 +12608,7 @@ fn store_screen(_: Vec<Value>) -> Answer {
         "<p class=\"ext-screen\" title=\"{hook} {screen}{seen}\"></p>\n"
     ));
     match hook.as_str() {
-        "admin_footer" => admin_print(taken_notes()),
+        "admin_footer" => Ok(Value::Text(taken_notes())),
         _ => Ok(Value::Null),
     }
 }

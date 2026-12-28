@@ -728,7 +728,17 @@ pub(super) async fn act<'w, T: Mailed>(
     site: &dyn Acting,
 ) -> Result<T, hyscribe_write::Error> {
     let mut write = write?;
-    let answer = match handler(&mut write, asked, site).await {
+    let answer = handler(&mut write, asked, site).await;
+    settle(write, answer, site).await
+}
+
+/// The end of [`act`], once its handler gave `answer`.
+async fn settle<T: Mailed>(
+    write: Write<'_>,
+    answer: Result<T, Stop<T>>,
+    site: &dyn Acting,
+) -> Result<T, hyscribe_write::Error> {
+    let answer = match answer {
         Ok(answer) => write.commit().await.map(|()| answer).map_err(Into::into),
         // Nothing the action queued is sent: the outbox is the request's.
         Err(Stop::Died(answer)) => {

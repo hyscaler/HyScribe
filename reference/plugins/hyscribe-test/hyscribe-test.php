@@ -7326,9 +7326,9 @@ if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'store-screen' ) ) {
 	foreach ( array( 'index', 'edit', 'post', 'page', 'post-new', 'page-new', 'edit-tags', 'categories', 'term', 'upload', 'media-new', 'edit-comments', 'users', 'user-new', 'profile', 'tools', 'options-general', 'options', 'options-permalink', 'plugins' ) as $hyscribe_test_file ) {
 		add_action( "load-$hyscribe_test_file.php", $hyscribe_test_screen );
 	}
-	foreach ( array( 'admin_init', 'admin_enqueue_scripts', 'admin_footer' ) as $hyscribe_test_hook ) {
-		add_action( $hyscribe_test_hook, $hyscribe_test_screen, 11 );
-	}
+	add_action( 'admin_init', $hyscribe_test_screen, 11 );
+	add_action( 'admin_enqueue_scripts', $hyscribe_test_screen, 11 );
+	add_action( 'admin_footer', $hyscribe_test_screen );
 }
 
 function hyscribe_test_store_page() {

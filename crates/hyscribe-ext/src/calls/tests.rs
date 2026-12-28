@@ -1613,8 +1613,8 @@ fn own_tables_withheld_fail_but_uninstall_drops_them() {
     );
     assert_eq!(
         drop_table(state, "log"),
-        Err(SdkError::Failed(
-            "a table is dropped in uninstall only".into()
+        Err(SdkError::Denied(
+            "[database] alter is not in the manifest, or not approved".into()
         ))
     );
     state.lifecycle = Some(Lifecycle::Uninstall);

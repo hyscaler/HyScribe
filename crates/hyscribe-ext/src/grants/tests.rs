@@ -1068,6 +1068,7 @@ fn lists_what_it_asks_for() {
             "Database tables it writes",
             "Personal data in the database",
             "Indexes it adds to WordPress's tables",
+            "Changes to its database tables",
         ]
     );
     assert_eq!(

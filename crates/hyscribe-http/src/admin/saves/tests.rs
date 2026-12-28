@@ -89,21 +89,27 @@ pub(in crate::admin) async fn settled<T>(
 }
 
 /// `handler` asked `asked` by `site` as one action on `conn`, once every
-/// statement budget short of it has failed, each failure rolled back.
+/// statement budget short of it has failed, each failure rolled back; an
+/// extension may answer with the failure in its own words.
 pub(super) async fn acted<T: Mailed>(
     writer: &Writer,
     conn: &mut Connection,
     (handler, site): (Handler<T>, &dyn Acting),
     asked: &Asked<'_>,
 ) -> Result<T, hyscribe_write::Error> {
-    settled(async |budget| {
-        let mut write = writer.begin_on(conn).await;
-        if let Ok(write) = &mut write {
-            write.fail_after(budget);
+    let mut budget = 0;
+    loop {
+        let mut write = writer.begin_on(conn).await?;
+        write.fail_after(budget);
+        let answer = handler(&mut write, asked, site).await;
+        let failed = write.failure();
+        match settle(write, answer, site).await {
+            Ok(_) if failed.is_err() => {}
+            Err(hyscribe_write::Error::Db(err)) if err.to_string().contains("budget is spent") => {}
+            answer => return answer,
         }
-        act(write, handler, asked, site).await
-    })
-    .await
+        budget += 1;
+    }
 }
 
 /// A reader and a writer over a freshly loaded `wordpress_saves`, one test

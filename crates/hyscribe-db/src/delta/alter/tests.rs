@@ -134,6 +134,9 @@ async fn the_tables_change_as_php_changes_them() {
             }
             None => line,
         };
+        if sql.is_empty() {
+            continue;
+        }
         if !sql.starts_with("ALTER") {
             let made = sqlx::raw_sql(sqlx::AssertSqlSafe(sql));
             made.execute(&writer.pool).await.unwrap();

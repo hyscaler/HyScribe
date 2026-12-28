@@ -116,7 +116,7 @@ store-screen	admin	GET	post.php?post=1&action=edit
 store-screen	admin	GET	post.php?post=2&action=edit
 store-screen	admin	GET	post.php?post=951&action=edit
 store-screen	admin	GET	post.php?post=2&action=edit&post_type=page
-store-screen	admin	GET	upload.php?mode=list
+store-screen	admin	GET	upload.php
 store-screen	admin	GET	media-new.php
 store-screen	admin	GET	edit-comments.php
 store-screen	admin	GET	users.php

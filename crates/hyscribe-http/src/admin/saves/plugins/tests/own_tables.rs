@@ -31,7 +31,6 @@ async fn own_tables_change_with_the_grant_and_the_checks() {
     let folder = plugins.path().join("hyscribe-test");
     let manifest = folder.join(hyscribe_ext::manifest::FILE);
     let text = std::fs::read_to_string(&manifest).unwrap();
-    std::fs::write(&manifest, format!("{text}alter = true\n")).unwrap();
     let act = async |action: &str| {
         let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
         let uri = format!(
@@ -39,11 +38,16 @@ async fn own_tables_change_with_the_grant_and_the_checks() {
         );
         live(&site, &uri, &cookies).await
     };
-    // Not approved, the activation dies with the extension's words.
+    // Not in the manifest, the activation dies with the extension's words;
+    // not decided, it is sent to the Permissions screen before it runs.
     let withheld = act("activate").await;
     assert_eq!(withheld.status(), 500);
     let said = page_of(withheld).await;
     assert!(said.contains("[database] alter is not in the manifest, or not approved"));
+    std::fs::write(&manifest, format!("{text}alter = true\n")).unwrap();
+    let undecided = act("activate").await;
+    assert_eq!(undecided.status(), 302);
+    assert!(location(&undecided).contains("/hs-admin/plugin-permissions?"));
     let found = installed::find(plugins.path(), FILE).unwrap();
     crate::extensions::tests::approve_every(&found);
     // Refused after a statement the server failed, its own words are shown,

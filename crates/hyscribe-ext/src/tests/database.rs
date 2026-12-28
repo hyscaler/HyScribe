@@ -44,7 +44,7 @@ fn db_calls_outside_a_lifecycle() -> Result<(), Fault> {
         round(&request, "ext_db"),
         "Ok(\"wp_\") Ok(\"DEFAULT CHARACTER SET utf8mb4\") \
          Err(SdkError::Failed(\"dbDelta runs in activate, upgrade and uninstall only\")) \
-         Err(SdkError::Failed(\"a table is dropped in uninstall only\")) Ok(())"
+         Err(SdkError::Denied(\"[database] alter is not in the manifest, or not approved\")) Ok(())"
     );
     assert_eq!(site.logged(), ["truncate ext_log"]);
     let other = request.filter("ext_db", text("other"), &[]);

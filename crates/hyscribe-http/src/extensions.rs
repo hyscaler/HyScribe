@@ -3754,6 +3754,9 @@ pub(crate) struct Running {
     /// The active package's theme as the REST API and hs-admin read it,
     /// built once one of them asks.
     pub(crate) packaged: Arc<std::sync::OnceLock<hyscribe_render::theme::Theme>>,
+    /// The connection of the page the extensions run on, which keeps what it
+    /// reads for their calls and its own.
+    pub(crate) db: hyscribe_db::Db,
 }
 
 impl std::fmt::Debug for Running {
@@ -3773,10 +3776,12 @@ pub(crate) fn request(site: &Site, path: &str) -> Option<Running> {
         let fields = Arc::new(Fields::default());
         let viewer = Arc::new(Viewer::showing(site.shown()));
         let superglobals = Arc::new(Held::default());
+        let db = site.db.for_request();
+        let page = db.of_page();
         let live = Live(
             Through::Own(
                 site.writer.clone(),
-                site.db.for_request(),
+                db,
                 site.accounts.clone(),
                 Handle::current(),
             ),
@@ -3813,6 +3818,7 @@ pub(crate) fn request(site: &Site, path: &str) -> Option<Running> {
             theme.classic();
         }
         request.map(|request| Running {
+            db: page,
             request: Arc::new(request),
             theme,
             fields,
@@ -4208,9 +4214,11 @@ pub(crate) fn after_setup_theme(theme: &theme::Theme) {
             theme.setup_widgets_block_editor();
             Vec::new()
         });
+        theme.start(true);
         hooks::do_action_printing("after_setup_theme", &[], vec![setup]);
         hooks::do_action("widgets_init", &[]);
         hooks::do_action("init", &[]);
+        theme.start(false);
     });
 }
 

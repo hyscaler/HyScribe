@@ -11,6 +11,28 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension with `page` in `other_posts` makes pages in a person's own form post, now only after it checked the nonce they sent
 - Recorded from PHP: 31 list screens (`reference/admin-lists/golden.sh`), the attachments of 8 messages and the types of 119 file names (`reference/mail`), and a setup form's page (`reference/setup-pages/golden.sh`)
 
+## 2026-12-28: Fewer database calls for extensions, and styles in WordPress's order
+
+- A statement of an extension takes one round trip on MariaDB, where it took four and two pings on a page view: its time limit goes with it, and a request holds its read connection between statements ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), proposed amendment). The limit, the read only session, the bounds on an answer and the separate accounts are as before
+- What the host reads for an extension or its page (options, posts, terms, metadata, lists and counts) is read once a request and again once a write changes it, whoever writes it ([ADR 0026](docs/adr/0026-object-cache.md), proposed amendment)
+- A category's or a page's link reads each parent once in a request. Links under a chain of 1,000 categories took a statement for each parent of each link
+- A stylesheet an extension enqueues while a block theme's template renders prints among the blocks' styles, before core's, as WordPress prints it (`render-styles` rows of `reference/plugins/content-golden.sh`)
+- Measured in a release build over the fixture databases, before and after. A statement on a page view: 140 µs and 34 µs on MariaDB 11.8, 147 µs and 30 µs on MySQL 8.4, with 4 questions and 2 pings (2 questions, 2 failed prepares and 2 pings on MySQL) before and 1 question after. The host's reads for a product list of 60: 720 statements before and 121 after, 115 ms and 16 ms on MariaDB, 97 ms and 15 ms on MySQL. The links of 1,000 categories in one chain: 500,500 statements in 46 s before and 1,000 in 0.15 s after on MariaDB, 37 s and 0.16 s on MySQL
+## 2026-12-28: A theme package registers in any order
+
+- Fixed: a template tag that a theme package called on `init` (`esc_url`, `wp_kses_post`, `get_template_directory_uri`) made the host read the theme before it had registered everything, so the block patterns, pattern categories, block styles and theme supports added after that tag never showed, with no error. Everything a theme registers before its start ends now counts, whatever it calls in between
+- Such a tag no longer makes the host build the theme's styles and templates at all; one that renders blocks on `init` finds what was registered before it
+## 2026-12-28: Conditions another extension set
+
+- An extension that changes a meta argument or the order of the main query needs the grant of every meta key the query then names, those another extension set included. It could test the values of a key it may not read by setting `meta_value`, `meta_compare` or `orderby` over it ([ADR 0033](docs/adr/0033-main-query-hooks.md), proposed amendment)
+- An answer to `wp_link_query_args` names only meta keys the extension may read
+- An extension whose page has the name of a file of WordPress's admin no longer hides WordPress's entry of that name without `[admin] hidden_items`
+- A clause of a main query's `tax_query` by `term_taxonomy_id` finds terms of the taxonomy it names only, as the `query` call does. WordPress takes an ID of any taxonomy, which no grant would cover
+- A `rest_{$type}_query` callback follows the same rule: it could test the values of a meta key another extension's callback asked for
+- `rest_prepare_user` is told to an extension with `[users] profiles` only, without the user's roles, nickname, language and meta
+- An extension's `comments_clauses` applies to the lists of comments it renders itself while it runs; they showed what it keeps from visitors
+- Styles read with their variables resolved are bounded: values naming one another could use up the memory
+
 ## 2026-12-28: What extensions change around hs-admin's screens
 
 - `in_admin_header` prints at the top of every screen, `block_editor_settings_all` filters the block editor's settings, and `get_the_ID()` answers for the post being edited in callbacks that run while its page is made. A stylesheet of an extension may need one of core's on an admin screen. In the Customizer of a theme with widgets, `admin_enqueue_scripts` fires with `widgets.php`, as PHP's Widgets panel fires it

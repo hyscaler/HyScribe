@@ -54,12 +54,25 @@ pub use text::{TEXT_TAGS, text_tag};
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unserved;
 
+/// The theme the template tags render with, which a host may build once a
+/// tag asks.
+pub trait ThemeSource {
+    /// The theme.
+    fn theme(&self) -> &Theme;
+}
+
+impl ThemeSource for Theme {
+    fn theme(&self) -> &Theme {
+        self
+    }
+}
+
 /// What the template tags read: the block theme whose context posts take,
 /// the site, the page's request, `current_theme_supports()` and what the
 /// classic theme registered.
 pub struct Scope<'a> {
     /// The block theme loaded.
-    pub theme: &'a Theme,
+    pub theme: &'a dyn ThemeSource,
     /// The site's reads.
     pub site: &'a dyn Site,
     /// The page's request.
@@ -370,7 +383,7 @@ impl Classic {
                     NavMenu::Printed(markup) => Ok(Value::String(markup)),
                     NavMenu::False => Ok(Value::Bool(false)),
                     NavMenu::PageMenu(array) => {
-                        let context = Renderer::new(scope.theme, site, request).context;
+                        let context = Renderer::new(scope.theme.theme(), site, request).context;
                         wp_page_menu(&context, &array)
                             .map(Value::String)
                             .ok_or(Unserved)

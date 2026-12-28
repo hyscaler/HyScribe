@@ -6397,6 +6397,77 @@ async fn wp_print_styles_with_handles_prints_as_php_prints_them() {
     .unwrap();
 }
 
+/// Styles enqueued while a block theme's template renders are handed to it in
+/// order and not to the head; one dequeued, printed already or enqueued by a
+/// block that renders nothing is out of the queue until it is enqueued again.
+#[tokio::test(flavor = "multi_thread")]
+async fn styles_of_a_template_go_to_its_queue() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        for (handle, deps) in [("base", vec![]), ("a", vec!["base"]), ("b", vec![])] {
+            let style = Asset {
+                kind: AssetKind::Style,
+                handle: handle.into(),
+                src: format!("{handle}.css"),
+                deps: deps.into_iter().map(String::from).collect(),
+                version: None,
+                placement: "all".into(),
+            };
+            theme.register_asset("hyscribe-test", &style).unwrap();
+        }
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let mut reads = crate::reads::Reads::new(&site, tokio::runtime::Handle::current());
+        reads.with_theme(&theme);
+        let page: &dyn hyscribe_render::site::Site = &reads;
+        let enqueue = |handle| theme.enqueue(AssetKind::Style, handle).unwrap();
+        let queued = |handle: &str| {
+            let is = AssetCall::Is(AssetKind::Style, handle.into(), "enqueued".into());
+            theme.asset_call(&is) == Ok(Value::Bool(true))
+        };
+        enqueue("b");
+        assert!(page.rendered_styles().is_empty());
+        page.template_phase(true);
+        for handle in ["a", "missing", "b"] {
+            enqueue(handle);
+        }
+        assert_eq!(page.rendered_styles(), ["a", "b"]);
+        assert!(page.rendered_styles().is_empty());
+        let links = |links: Vec<Link>| {
+            links
+                .into_iter()
+                .map(|link| link.handle)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(links(theme.styles()), ["b"]);
+        assert!(queued("a") && queued("base"));
+        page.dequeue_rendered(&["a".into()]);
+        assert!(!queued("a") && !queued("base") && queued("b"));
+        assert!(!page.style_gone("a"));
+        enqueue("a");
+        page.template_phase(false);
+        assert!(page.rendered_styles().is_empty());
+        let dequeue = |handle: &str| {
+            let gone = AssetCall::Dequeue(AssetKind::Style, handle.into());
+            theme.asset_call(&gone).unwrap();
+        };
+        dequeue("a");
+        dequeue("wp-block-heading");
+        assert!(page.style_gone("a") && !page.style_gone("b"));
+        // Core's own styles are not the extensions' to take out.
+        assert!(!page.style_gone("wp-block-heading"));
+        enqueue("a");
+        assert!(!page.style_gone("a"));
+        assert_eq!(links(theme.styles_of("a")), ["base", "a"]);
+        let print = ThemeCall::Print("wp_print_styles".into(), vec![text("base")]);
+        theme.answer(&print).unwrap();
+        assert!(page.style_gone("base") && !page.style_gone("a"));
+        assert_eq!(links(theme.styles_of("a")), ["a"]);
+    })
+    .await
+    .unwrap();
+}
+
 /// PHP's stylesheets for a medium, and with `rtl` and `suffix` data on a
 /// left to right site, `reference/inline-styles/media-golden.php`.
 const MEDIA: &str = include_str!("../../../tests/golden/style-media.tsv");
@@ -8772,6 +8843,70 @@ async fn patterns_of_a_theme_s_init_reach_the_rest_api() {
     let own =
         "{\"name\":\"hyscribe\\/a\",\"content\":\"<p>a<\\/p>\",\"categories\":[\"hyscribe\"]}";
     assert!(patterns.contains(own), "{patterns}");
+}
+
+/// Tags and blocks a theme's `init` renders between its registrations leave
+/// none of the later ones out, and its blocks find the patterns before them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_registers_after_the_tags_its_init_calls() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let listed = [
+        "tags",
+        r#"pattern	hyscribe/a	{"title":"A","content":"<p>a</p>"}"#,
+        r#"rendered	hyscribe/first	<!-- wp:pattern {"slug":"hyscribe/a"} /-->"#,
+        r#"pattern	hyscribe/b	{"title":"B","content":"<p>b</p>"}"#,
+        r#"rendered	hyscribe/second	<!-- wp:pattern {"slug":"hyscribe/b"} /-->"#,
+        r#"category	hyscribe	{"label":"Own"}"#,
+        r#"style	core/button	{"name":"late","label":"Late"}"#,
+        "support	align-wide",
+    ];
+    let active = format!(
+        "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+         WHERE option_name IN ('template', 'stylesheet'); \
+         INSERT INTO wp_options (option_name, option_value, autoload) \
+         VALUES ('ext_note', 'patterns\n{}', 'auto')",
+        listed.join("\n")
+    );
+    let db = content_db(&active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = Arc::new(crate::admin::tests::salted(site).with_sessions(sessions));
+    let cookie = crate::tests::private_views::logged_in(&site, "admin").await;
+    let nonce = crate::admin::tests::session_nonce(&site, &cookie, "wp_rest").await;
+    let headers = [("cookie", cookie.as_str()), ("x-wp-nonce", nonce.as_str())];
+    let read = async |route: &str| {
+        let uri = format!("/?rest_route=/wp/v2/{route}");
+        asked(&site, &uri, &headers).await
+    };
+    let patterns = read("block-patterns/patterns&_fields=name,content").await;
+    for (name, content) in [("a", "a"), ("first", "a"), ("b", "b"), ("second", "b")] {
+        let own = format!("{{\"name\":\"hyscribe\\/{name}\",\"content\":\"<p>{content}<\\/p>\"}}");
+        assert!(patterns.contains(&own), "{own} in {patterns}");
+    }
+    let categories = read("block-patterns/categories&_fields=name,label").await;
+    assert!(categories.contains("{\"name\":\"hyscribe\",\"label\":\"Own\"}"));
+    let styles = read("block-types/core/button&_fields=styles").await;
+    assert!(styles.contains("\"late\""), "{styles}");
+    let themes = read("themes&status=active&_fields=theme_supports").await;
+    assert!(themes.contains("\"align-wide\":true"), "{themes}");
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
+    let site = Arc::new(Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
+    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    assert!(running.packaged.get().is_none(), "kept from the start");
+    let html = running.theme.do_blocks(b"<p>x</p>", Duration::from_secs(5));
+    assert_eq!(html.ok().unwrap(), b"<p>x</p>");
+    assert!(
+        running.packaged.get().is_some(),
+        "built again for each call"
+    );
 }
 
 /// What writes the site or the Customizer is asked of the request, and the

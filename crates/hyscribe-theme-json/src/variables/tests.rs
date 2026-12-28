@@ -41,6 +41,35 @@ fn a_style_has_its_variables_values_as_in_php() {
     assert_eq!(seen, 40);
 }
 
+/// Values that name one another do not grow without a bound: such a style is
+/// left as it is, and so is one whose variables take too long to read.
+#[test]
+fn a_style_that_grows_too_much_is_left() {
+    let names: Vec<String> = (0..23).map(|n| format!("var(--v{n})")).collect();
+    let twice = names.windows(2).map(|w| (w[0].clone(), w[1].repeat(2)));
+    let mut values: Values = twice.collect();
+    values.insert("var(--a)".into(), "a".repeat(1 << 16));
+    values.insert("var(--b)".into(), "b".into());
+    let text = |text: String| Value::String(text.into_bytes());
+    for grown in [
+        names.join(" "),
+        "var(--a) ".repeat(1 << 11),
+        "var(--b,".repeat(1 << 14),
+        "var(".repeat(1 << 14) + ",",
+    ] {
+        let mut styles = text(grown.clone());
+        convert(&mut styles, &values);
+        assert!(
+            styles == text(grown.clone()),
+            "{}",
+            grown.get(..20).unwrap()
+        );
+    }
+    let mut styles = text("var(--b) var(--b)".into());
+    convert(&mut styles, &values);
+    assert_eq!(styles, text("b b".into()));
+}
+
 /// The last value of a name is the one its variable has.
 #[test]
 fn a_later_origin_names_the_value() {

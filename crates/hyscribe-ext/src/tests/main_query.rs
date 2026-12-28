@@ -143,6 +143,36 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
     Ok(())
 }
 
+/// The conditions and the order another extension gave the query are left as
+/// they are or taken out, never changed without a grant for what they name.
+#[test]
+fn the_conditions_of_others_are_left_or_granted() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_catalog", "others");
+    let request = loaded.request(&site);
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let terms = json(r#"[{"taxonomy":"ext_none","terms":[1]}]"#);
+    let vars = BTreeMap::from([
+        ("meta_key".to_owned(), text("_secret")),
+        ("tax_query".to_owned(), terms.clone()),
+    ]);
+    let changed = request.main_query(vars, BTreeSet::new());
+    let denied = |why: &str| format!("Err(SdkError::Denied(\"{why}\"))");
+    let meta = denied("meta key _secret is not in the manifest");
+    let taxonomy = denied("taxonomy ext_none is not in the manifest's [taxonomies] read");
+    let expected = [vec![meta; 5], vec![taxonomy], vec!["Ok(())".to_owned(); 5]];
+    assert_eq!(ran(&site), [expected.concat().join(" ")]);
+    let set = BTreeMap::from([
+        ("meta_key".to_owned(), text("")),
+        ("orderby".to_owned(), text("title")),
+        ("post__in".to_owned(), json("[1]")),
+        ("tax_query".to_owned(), terms),
+    ]);
+    assert_eq!(changed.vars, set);
+    Ok(())
+}
+
 /// Nothing fires without a callback on one of the hooks; one fired outside
 /// a main query finds none.
 #[test]

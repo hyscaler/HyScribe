@@ -442,6 +442,7 @@ fn content_filter(args: Vec<Value>) -> Answer {
         };
         return text(format!("{content}{}", rest_content().map_err(why)?));
     }
+    render_style("ext-rs-content", &[])?;
     let feed = switched().as_deref() == Some("context") && matches!(context::is_feed(), Ok(true));
     let feed = if feed { "<!-- ext-feed -->" } else { "" };
     match args.first() {
@@ -2770,6 +2771,25 @@ fn block_late() -> Result<(), SdkError> {
     assets::enqueue(AssetKind::Style, "ext-ba-late")
 }
 
+/// The `renderstyles` state: the stylesheet `handle`, with what it needs,
+/// registered and enqueued where the page's template renders.
+fn render_style(handle: &str, deps: &[&str]) -> Result<(), String> {
+    if switched().as_deref() != Some("renderstyles") {
+        return Ok(());
+    }
+    let style = |handle: &str, deps: &[&str]| {
+        assets::register(&Asset {
+            deps: deps.iter().map(|dep| (*dep).into()).collect(),
+            ..block_style(handle, &format!("css/{handle}.css"))
+        })
+    };
+    for dep in deps.iter().filter(|dep| **dep == "ext-rs-base") {
+        style(dep, &[]).map_err(why)?;
+    }
+    style(handle, deps).map_err(why)?;
+    assets::enqueue(AssetKind::Style, handle).map_err(why)
+}
+
 /// `pre_render_block` while `ext_hooks` is `blockassets`: the block
 /// `hyscribe-test/assets` labelled `replaced` is answered with a line
 /// naming its parent block.
@@ -2812,6 +2832,11 @@ fn scripts(_: Vec<Value>) -> Answer {
             return seeded().map(|()| Value::Null).map_err(why);
         }
         Some("blockassets") => return block_late().map(|()| Value::Null).map_err(why),
+        Some("renderstyles") => {
+            render_style("ext-rs-head", &["ext-rs-content"])?;
+            render_style("ext-rs-title", &["ext-rs-base"])?;
+            return Ok(Value::Null);
+        }
         _ => return Ok(Value::Null),
     }
     let register = |handle: &str, src: &str, deps: &[&str], version: Option<&str>, footer: bool| {
@@ -4164,6 +4189,12 @@ fn with_more(json: &str, name: &str, more: &str) -> String {
 
 /// `render_block`: a post title's block, as JSON, after it.
 fn block(args: Vec<Value>) -> Answer {
+    match member(&json_of(args.get(1)), "blockName") {
+        "\"core\\/post-title\"" => render_style("ext-rs-title", &["ext-rs-base"])?,
+        "\"core\\/post-content\"" => render_style("ext-rs-after", &["ext-rs-base"])?,
+        "\"core\\/post-featured-image\"" => render_style("ext-rs-empty", &[])?,
+        _ => {}
+    }
     valued(args, |content, args| {
         let block = json_of(args.first());
         if member(&block, "blockName") == "\"core\\/post-title\"" {
@@ -4487,6 +4518,9 @@ fn composed_card(args: &[Value]) -> Answer {
 /// `render_block_data` of the `compose` state: a block labelled `data` is
 /// told its parent, one of the class `swap` is a heading instead.
 fn block_data(args: Vec<Value>) -> Answer {
+    if member(&json_of(args.first()), "blockName") == "\"core\\/post-title\"" {
+        render_style("ext-rs-data", &[])?;
+    }
     if !composing() {
         return unchanged(args);
     }
@@ -12698,6 +12732,28 @@ fn catalog_query(_: Vec<Value>) -> Answer {
         let kept = (0..64).filter(|&i| set(i)).count();
         ran(&[&kept, &main_query::set("ext_0", &Value::Int(2))])?;
         return first;
+    }
+    if state == "others" {
+        let set = |name: &str, value: &str| main_query::set(name, &Value::Text(value.into()));
+        let taxes = |terms: &str| {
+            let clause = format!(r#"[{{"taxonomy":"ext_none","terms":{terms}}}]"#);
+            main_query::set("tax_query", &Value::Json(clause))
+        };
+        let own = Value::Json(r#"[{"key":"_ext"}]"#.into());
+        // What another extension asks for is left, never changed.
+        return ran(&[
+            &set("meta_value", "2"),
+            &set("meta_compare", "!="),
+            &set("orderby", "meta_value"),
+            &set("order", "ASC"),
+            &main_query::set("meta_query", &own),
+            &taxes("[2]"),
+            &set("meta_key", "_secret"),
+            &taxes("[1]"),
+            &main_query::set("post__in", &Value::Json("[1]".into())),
+            &set("meta_key", ""),
+            &set("orderby", "title"),
+        ]);
     }
     if state == "only" {
         main_query::set("post__in", &Value::Json("[851]".into())).map_err(why)?;

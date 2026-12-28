@@ -487,6 +487,20 @@ async fn an_unserved_comment_condition_lists_no_comment() {
     }
 }
 
+/// A list of comments an extension renders itself leaves out what its own
+/// filter does, though it is running.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_an_extension_renders_keeps_what_it_keeps() {
+    let _saves = SAVES.lock().await;
+    let kept = Kept::new().await;
+    kept.state("keep-comments-nested").await;
+    let page = page_of(kept.get("/").await).await;
+    assert!(page.contains("#comment-872"), "{page}");
+    for review in ["#comment-874", "#comment-875"] {
+        assert!(!page.contains(review), "{review}: {page}");
+    }
+}
+
 /// `comment_feed_where` and `comments_clauses` are told the post a feed or a
 /// list is of.
 #[tokio::test(flavor = "multi_thread")]

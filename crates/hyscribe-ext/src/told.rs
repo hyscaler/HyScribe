@@ -41,6 +41,9 @@ const CHECKS: [&str; 4] = [
 /// in the wrong field is, then the errors, whose messages repeat it.
 const LOGIN_FAILED: &str = "wp_login_failed";
 
+/// The REST API's filter of a user, whose names and address it hands.
+const REST_USER: &str = "rest_prepare_user";
+
 /// The fields of an author a page shows anyone, by any name PHP reads them
 /// under, and the two filters of a link that take the same prefix.
 const AUTHOR_SHOWN: [&str; 15] = [
@@ -87,7 +90,8 @@ fn tells_author(grants: &Grants, hook: &str) -> bool {
 }
 
 /// `args` of `hook` as the extension holding `grants` is given them: a login
-/// under `[users] logins`, a profile's columns under `profiles`, and user
+/// under `[users] logins`, a profile's columns and a user of the REST API under
+/// `profiles`, and user
 /// meta as `[users] meta` names it. None where it is not told at all: a
 /// change of user meta it does not read, an author's private field, what a
 /// type or taxonomy it may not register is registered with. A post's password goes under
@@ -194,7 +198,7 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
         grants.option_read(std::str::from_utf8(name).ok()?).ok()?;
         return Some(Cow::Borrowed(args));
     }
-    if !tells_author(grants, hook) {
+    if !tells_author(grants, hook) || hook == REST_USER && grants.users(false).is_err() {
         return None;
     }
     if USER_WRITES.contains(&hook) {
@@ -314,53 +318,6 @@ pub(crate) fn answered(grants: &Grants, hook: &str, given: &Value, mut answer: V
         entries.extend(given.iter().find(|entry| address(entry)).cloned());
     }
     answer
-}
-
-/// Whether the query arguments `answer` ask only by the meta keys and the
-/// taxonomies `grants` read, but for those `given` asked by already.
-pub(crate) fn queries(
-    grants: &Grants,
-    given: Option<&Value>,
-    answer: &Value,
-) -> Result<(), String> {
-    let mut before = (Vec::new(), Vec::new());
-    let mut asked = (Vec::new(), Vec::new());
-    for (args, (keys, taxonomies)) in [(given, &mut before), (Some(answer), &mut asked)] {
-        let get = |name: &str| args.and_then(|args| args.get_str(name));
-        names(get("meta_key"), keys);
-        clauses(get("meta_query"), b"key", keys);
-        clauses(get("tax_query"), b"taxonomy", taxonomies);
-    }
-    let text = |name: &[u8]| String::from_utf8_lossy(name).into_owned();
-    let mut keys = asked.0.iter().filter(|key| !before.0.contains(key));
-    keys.try_for_each(|key| grants.meta_read(&text(key)))?;
-    let mut taxonomies = asked.1.iter().filter(|name| !before.1.contains(name));
-    taxonomies.try_for_each(|name| grants.read_taxonomy(&text(name)))
-}
-
-/// The names of `value`, one or a list.
-fn names(value: Option<&Value>, found: &mut Vec<Vec<u8>>) {
-    match value {
-        Some(Value::Array(names)) => {
-            found.extend(names.iter().map(|(_, name)| name.to_php_string()));
-        }
-        Some(name) if !name.is_empty() => {
-            found.push(hyscribe_phpser::php_trim(&name.to_php_string()).to_vec());
-        }
-        _ => {}
-    }
-}
-
-/// What the clauses of a `meta_query` or a `tax_query` name by `field`, at
-/// any depth.
-fn clauses(value: Option<&Value>, field: &[u8], found: &mut Vec<Vec<u8>>) {
-    for (key, value) in value.and_then(Value::as_array).unwrap_or_default() {
-        if matches!(key, Key::String(key) if key == field) {
-            names(Some(value), found);
-        } else {
-            clauses(Some(value), field, found);
-        }
-    }
 }
 
 /// A user, or the fields a user was given, without what `grants` do not

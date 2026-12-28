@@ -469,6 +469,31 @@ async fn a_grouped_tax_query_stands_beside_the_archive_s() {
     assert_eq!(asked(&many).await.include, Some(Vec::new()));
 }
 
+/// A `term_taxonomy_id` counts in the clause's own taxonomy alone, as the
+/// grant is for that one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_term_taxonomy_id_is_of_the_taxonomy_named() {
+    let site = crate::tests::oracle_site().await;
+    for (taxonomy, terms, operator, expected) in [
+        ("category", "[1]", "IN", (vec![1], false)),
+        ("category", "[999]", "IN", (vec![], false)),
+        ("post_tag", "[1]", "IN", (vec![], false)),
+        ("post_tag", "[1]", "NOT IN", (vec![], true)),
+        ("category", "[]", "IN", (vec![], false)),
+    ] {
+        let clause = format!(
+            r#"[{{"taxonomy":"{taxonomy}","field":"term_taxonomy_id","terms":{terms},"operator":"{operator}","include_children":false}}]"#
+        );
+        let changed = Changed {
+            vars: BTreeMap::from([("tax_query".to_owned(), json(&clause))]),
+            ..Changed::default()
+        };
+        let mut query = PostQuery::default();
+        apply_tax(&site, &changed, &mut query).await.unwrap();
+        assert_eq!(query.term_taxonomy_ids, [expected], "{clause}");
+    }
+}
+
 /// A comment feed is named one, asked for with comments, or is a single
 /// item's without `withoutcomments`.
 #[test]

@@ -7,15 +7,14 @@
 //! Conditions and orders name the posts columns or the columns of the
 //! extension's own joins, and their values are bound.
 
-use hyscribe_phpser::{Key, Value};
 use hyscribe_sqlcheck::CheckedStatement;
 use hyscribe_sqlcheck::clauses::{
     Children, Column, Compare, Condition, Join, JoinKind, Operand, clause_count,
 };
 
 use super::{
-    SdkError, State, answering, columns, crossed, denied, granted, lifted, meta_keys, own_type,
-    refused, table_prefix,
+    SdkError, State, answering, columns, conditions, crossed, granted, lifted, own_type, refused,
+    table_prefix,
 };
 use crate::main_query::{
     FLAGS, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
@@ -92,24 +91,20 @@ pub(super) fn is(state: &State, name: &str) -> Result<bool, SdkError> {
     Ok(held)
 }
 
-/// `$query->set( $name, $value )`: a var the site serves, any meta key or
-/// taxonomy it names granted.
+/// `$query->set( $name, $value )`: a var the site serves, the conditions it
+/// changes granted with what the query holds beside it.
 pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkError> {
     if name.is_empty() || name.len() > MAX_NAME || value.3.len() > MAX_VALUE {
         let why = "a var's name is 1 to 64 bytes and its value at most 64 KiB";
         return Err(SdkError::Invalid(why.into()));
     }
     let value = lifted(value)?;
-    let entry = [(Key::String(name.as_bytes().to_vec()), value.clone())];
-    meta_keys(&state.grants, &entry)?;
-    if name == "tax_query" {
-        taxonomies(state, &value)?;
-    }
     let site = state.site()?.clone();
     on(state, &[PRE_GET_POSTS], &mut |main, me| {
         if !main.room_for(me, name, MAX_VARS) {
             return Err(SdkError::Invalid("at most 64 vars are set".into()));
         }
+        conditions(&state.grants, &main.argument(), &main.with(name, &value))?;
         site.main_query_var(name, &value, &main.current())
             .map_err(SdkError::Invalid)?;
         if matches!(name, "meta_query" | "tax_query") {
@@ -119,19 +114,6 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
         main.set(me, name, value.clone());
         Ok(())
     })
-}
-
-/// The taxonomies a `tax_query` names at any depth, each granted for
-/// reading.
-fn taxonomies(state: &State, query: &Value) -> Result<(), SdkError> {
-    for (_, clause) in query.as_array().unwrap_or_default() {
-        if let Some(taxonomy) = clause.get_str("taxonomy") {
-            let taxonomy = String::from_utf8_lossy(&taxonomy.to_php_string()).into_owned();
-            state.grants.read_taxonomy(&taxonomy).map_err(denied)?;
-        }
-        taxonomies(state, clause)?;
-    }
-    Ok(())
 }
 
 /// `join`'s derived table, checked: a table the grant covers and columns it

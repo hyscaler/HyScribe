@@ -17,6 +17,7 @@ use std::time::Duration;
 use crate::cache::{Changes, Site, Table, Tables, lock};
 use crate::dialect::{Access, Dialect};
 use crate::record::Record;
+use crate::statement::Server;
 use crate::{
     Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, Wrote, db_error, ids_or_none, list,
 };
@@ -279,6 +280,8 @@ pub struct Write<'w> {
     /// The core tables it wrote, without those an extension's statement on
     /// a table of its own leaves alone.
     pub(crate) core: Wrote,
+    /// The server the transaction is open at, once a limited statement asked.
+    pub(crate) server: Option<Server>,
 }
 
 /// An action's transaction: its own, from the pool, or a savepoint in the
@@ -499,6 +502,7 @@ impl<'w> Write<'w> {
                 core: Wrote::default(),
                 posts: Cached::new(),
                 savepoints: Vec::new(),
+                server: None,
             }),
             _ => Err(DbError(format!(
                 "the database's db_version ({}) is not one this release writes to ({} or {}), \

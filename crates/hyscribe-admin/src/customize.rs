@@ -30,6 +30,70 @@ const TEMPLATES: &str = include_str!("customize/templates.html");
 /// a custom header.
 const HEADER_TEMPLATES: &str = include_str!("customize/header-templates.html");
 
+/// What has JavaScript templates of its type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Templated {
+    /// A panel: its content's and its own.
+    Panel,
+    /// A section.
+    Section,
+    /// A control.
+    Control,
+}
+
+/// Core's types of controls whose templates a class that extends theirs
+/// inherits as they stand.
+const EXTENDED: [&str; 5] = ["color", "media", "upload", "image", "cropped_image"];
+
+/// The ids of the elements that hold the templates of the type `name`.
+fn template_ids(kind: Templated, name: &str) -> Vec<String> {
+    match kind {
+        Templated::Panel => vec![
+            format!("tmpl-customize-panel-{name}-content"),
+            format!("tmpl-customize-panel-{name}"),
+        ],
+        Templated::Section => vec![format!("tmpl-customize-section-{name}")],
+        Templated::Control => vec![format!("tmpl-customize-control-{name}-content")],
+    }
+}
+
+/// The `<script>` elements of the type `name`, `inner` what stands in each.
+fn elements(kind: Templated, name: &str, inner: &[String]) -> String {
+    let ids = template_ids(kind, name);
+    let scripts = ids.iter().zip(inner).map(|(id, inner)| {
+        format!("\t\t<script type=\"text/html\" id=\"{id}\">{inner}</script>\n")
+    });
+    let scripts: String = scripts.collect();
+    format!("{scripts}\t\t")
+}
+
+/// What stands in the elements of core's type `name`, none where it is not
+/// one a theme's type may be like.
+pub fn core_template(kind: Templated, name: &str) -> Option<Vec<String>> {
+    let known = match kind {
+        Templated::Control => EXTENDED.contains(&name),
+        Templated::Panel | Templated::Section => name == "default",
+    };
+    let inside = |id: &String| {
+        let (_, after) = TEMPLATES.split_once(&format!("id=\"{id}\">"))?;
+        Some(after.split_once("</script>")?.0.to_string())
+    };
+    let ids = template_ids(kind, name);
+    known.then(|| ids.iter().filter_map(inside).collect())
+}
+
+/// `print_template()` of a type with templates of its own.
+pub fn own_template(kind: Templated, name: &str, templates: &[String]) -> String {
+    let inner = templates.iter();
+    let inner: Vec<String> = inner.map(|own| format!("\n\t\t\t{own}\t\t")).collect();
+    elements(kind, name, &inner)
+}
+
+/// `print_template()` of a type that has the templates of core's type `core`.
+pub fn template_like(kind: Templated, name: &str, core: &str) -> String {
+    elements(kind, name, &core_template(kind, core).unwrap_or_default())
+}
+
 /// The texts of `nav-menu`, which the panel's script extends.
 const MENU_L10N: &str = include_str!("customize/nav-menu-l10n.json");
 
@@ -81,6 +145,8 @@ pub struct Frame<'a> {
     /// The Menus panel: its script's data, as JSON, and what its templates
     /// are filled with.
     pub menus: (&'a str, &'a MenuTemplates),
+    /// The templates of a theme's own types of panels, sections and controls.
+    pub own_templates: [String; 3],
     /// Whether a control printed the header image templates.
     pub header_templates: bool,
     /// `customize_pane_settings()`'s script, whole.
@@ -225,6 +291,7 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
         frame.blogname
     ));
     bytes.extend(out.into_bytes());
+    let [own_panels, own_sections, own_controls] = frame.own_templates.clone();
     bytes.extend(
         fill(
             TEMPLATES,
@@ -234,6 +301,9 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
                 ("menu_nonce", menus.nonce.clone()),
                 ("menu_locations", menus.locations.clone()),
                 ("menu_items", menus.items.clone()),
+                ("own_panels", own_panels),
+                ("own_sections", own_sections),
+                ("own_controls", own_controls),
             ],
         )
         .into_bytes(),

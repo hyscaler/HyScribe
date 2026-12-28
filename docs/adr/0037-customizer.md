@@ -91,3 +91,10 @@ Scheduled changesets, a changeset of another user (PHP lets anyone who may custo
 
 - A theme's setting may be one key of an array, of an option its manifest owns or of a theme mod. The ownership is judged on the option itself, so no key reaches an option of WordPress's
 - The settings of one save that share an array are laid over the stored one in turn and it is written once for each, as PHP does; an array nothing has is made, and a value that is no array becomes one
+
+## Amendment, 2026-12-28 (Proposed): own types and core's entries
+
+- A theme's own type of panel, section or control is data: its JSON and its JavaScript templates, which the browser renders. The host refuses a template with a `<script`, `</script` or `<!--` in it, so it stays inside its element, and runs none of it
+- `customize.change` takes only what presents an entry. A capability, a callback, a default or a type stays core's, so a theme never widens who may change a setting of WordPress's nor how it is checked. On the screen, core's id added again counts as such a change; a save keeps using the theme's setting for a theme mod added again, never for an option of WordPress's
+- An entry that cannot be shown is left out alone: one theme's control never takes the Customizer away
+- No new permission: the interface is the theme world's, and an option still needs to be the extension's own

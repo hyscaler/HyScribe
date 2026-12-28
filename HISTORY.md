@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: A theme's own Customizer controls
+
+- A theme's controls with several named settings, with none or without a `default` one are shown as PHP shows them, with their own types, the data their `to_json()` adds and the JavaScript templates of their types; so are own types of panels and sections, controls made of core's colour, media, upload, image and cropped image controls, and sections in core's panels. One such control, or a setting of the theme's own type, made the whole Customizer answer 501; now only an entry PHP would hide, or one that takes the place of core's, is left out
+- `customize::change` presents core's entries otherwise (a title, a priority, a transport, a section), never their capability or checks. SDK 0.10 gains it with `register_type`, `register_panel_type` and `register_type_like`
+- Recorded from PHP: the screen of a theme that registers and changes all of these, and its types' templates
+
 ## 2026-12-28: A theme's settings inside an option
 
 - A Customizer setting whose id is a key of an array (`generate_settings[container_width]`, of an option the extension owns or a theme mod) is shown, previewed, checked and saved as `WP_Customize_Setting` does with it: the settings of one save share the array, an option that is no array becomes one, the `sanitize_option_{$option}` filters are asked about the whole option before the save, and the option keeps the `autoload` its setting names. Saving or previewing one answered 501

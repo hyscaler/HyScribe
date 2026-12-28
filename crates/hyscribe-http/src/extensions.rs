@@ -2348,7 +2348,9 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn theme(&self, slug: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
-        use hyscribe_ext::ThemeCall::{Customize, RemoveMod, SetMod, Uncustomize};
+        use hyscribe_ext::ThemeCall::{
+            Customize, CustomizeType, Present, RemoveMod, SetMod, Uncustomize,
+        };
         let _within = self.within();
         if let Some(answer) = self.2.pattern_call(slug, call) {
             return answer;
@@ -2358,6 +2360,12 @@ impl hyscribe_ext::Site for Live {
                 self.2.customize_add(slug, (*kind, id, args, callbacks))
             }
             Uncustomize(kind, id) => Ok(Value::Bool(self.2.customize_remove(*kind, id))),
+            CustomizeType(kind, name, templates) => self.2.customize_type(customize::Type {
+                kind: *kind,
+                name: name.clone(),
+                templates: templates.clone(),
+            }),
+            Present(kind, id, args) => self.2.customize_change(slug, (*kind, id, args)),
             SetMod(..) | RemoveMod(_) => self.2.write_mod(call, &|stylesheet, name, mods| {
                 let (theme, mods) = ((stylesheet.to_string(), name.to_string()), mods.to_vec());
                 self.ask(Box::new(move |write| {

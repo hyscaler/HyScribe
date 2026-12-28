@@ -375,9 +375,9 @@ async fn a_theme_setting_that_sanitizes_to_nothing_is_null() {
     let judged = |value: &str| setting.post_value(&chain, id, &text(value));
     assert!(matches!(judged("9"), Sanitized::Value(value) if value == text("9")));
     assert!(matches!(judged("gone"), Sanitized::Null));
-    assert!(matches!(judged("broken"), Sanitized::Null));
     assert!(matches!(judged("refused"), Sanitized::Invalid(problems)
         if problems == [("ext_size".to_string(), "That size is refused.".to_string())]));
+    assert!(matches!(judged("broken"), Sanitized::Null));
     assert!(matches!(chain.find("default_role"), Lookup::Missing));
     assert!(matches!(chain.find("mailserver_pass"), Lookup::Missing));
 }

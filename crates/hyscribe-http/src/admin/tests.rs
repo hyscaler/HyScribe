@@ -5281,6 +5281,36 @@ async fn a_theme_s_registrations_reach_the_customizer() {
     ));
 }
 
+/// What a theme changes of core's entries and the templates of its own types
+/// reach the page, each type's between core's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_s_types_and_changes_reach_the_customizer() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let note = "INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'types', 'on');";
+    let (site, cookies, _) = themed_site(dir.path(), note).await;
+    let response = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
+    let page = page_of(response).await;
+    for part in [
+        "id=\"tmpl-customize-panel-own-panel-content\">\n\t\t\t<li>panel</li>\t\t</script>",
+        "id=\"tmpl-customize-panel-own-panel\">\n\t\t\t<li>frame</li>\t\t</script>",
+        "id=\"tmpl-customize-section-own-section\">\n\t\t\t<li>section</li>\t\t</script>",
+        "id=\"tmpl-customize-control-own-control-content\">\n\t\t\t<li>control</li>\t\t</script>",
+        "id=\"tmpl-customize-control-own-color-content\">",
+        "\"type\":\"own-color\"",
+        "\"palette\":[\"#000000\"]",
+        "\"label\":\"Tint\"",
+    ] {
+        assert!(page.contains(part), "{part}");
+    }
+    let mut lines = page.lines().map(str::trim_start);
+    let title = lines
+        .find(|line| line.starts_with("s[\"blogname\"]"))
+        .unwrap();
+    assert!(title.contains("\"transport\":\"postMessage\""), "{title}");
+}
+
 /// The SQL of a changeset post of `author` that holds `data`.
 fn changeset_sql(id: u32, author: u32, status: &str, (date, data): (&str, &str)) -> String {
     format!(

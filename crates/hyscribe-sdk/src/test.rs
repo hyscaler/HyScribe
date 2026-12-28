@@ -344,6 +344,12 @@ pub struct State {
     pub mods: BTreeMap<String, Value>,
     /// What `$wp_customize` holds.
     pub customized: Vec<Customized>,
+    /// The types `customize` registered: the kind, the name and the
+    /// templates, or the name of core's type it is like.
+    pub customize_types: Vec<(CustomizeKind, String, Vec<String>)>,
+    /// What `customize::change` presented otherwise: the kind, the id and
+    /// the properties as JSON.
+    pub presented: Vec<(CustomizeKind, String, String)>,
     /// Admin pages, in the order added (SDK 0.4).
     pub pages: Vec<Page>,
     /// `register_setting()`s.

@@ -60,6 +60,9 @@ pub(crate) trait Env: Reads {
     fn uploaded_headers(&self) -> Vec<(u64, Value)>;
     /// What the theme registered of `kind` (ADR 0037, stage 2).
     fn registered(&self, kind: CustomizeKind) -> Vec<Entry>;
+    /// What the theme changed of core's entries of `kind`, each with the
+    /// properties it set.
+    fn changed(&self, kind: CustomizeKind) -> Vec<Entry>;
     /// Whether the extension that registered `entry` owns the option named
     /// by its id, as its manifest lists it.
     fn owns_option(&self, entry: &Entry) -> bool;
@@ -598,6 +601,13 @@ impl Env for Admin<'_> {
             .running
             .as_ref()
             .map_or_else(Vec::new, |running| running.theme.customize_entries(kind))
+    }
+
+    fn changed(&self, kind: CustomizeKind) -> Vec<Entry> {
+        self.site
+            .running
+            .as_ref()
+            .map_or_else(Vec::new, |running| running.theme.customize_changes(kind))
     }
 
     fn owns_option(&self, entry: &Entry) -> bool {

@@ -69,6 +69,7 @@ cs_add() { sed '/^-- cleanup$/,$d' "$ROOT/reference/customize/changesets.sql" | 
 cs_remove() { sed -n '/^-- cleanup$/,$p' "$ROOT/reference/customize/changesets.sql" | sql; }
 media_page=0
 upload_page=0
+types_page=0
 attachment_actions=$(for id in 901 902 903 904 905; do printf 'update-post_%s delete-post_%s image_editor-%s ' "$id" "$id" "$id"; done)
 actions="$attachment_actions save-customize_twentytwentyfive preview-customize_twentytwentyfive save-customize_twentytwentyone preview-customize_twentytwentyone switch_themes customize_dismiss_autosave_or_lock customize_override_changeset_lock trash_customize_changeset heartbeat-nonce header-add header-remove wp_rest media-form media-send-to-editor set-attachment-thumbnail background-add screen-options-nonce customize-menus"
 # shellcheck disable=SC2086
@@ -98,6 +99,7 @@ while IFS=$'\t' read -r variant role query referer; do
   fi
   # Only the stored media variants have the attachments: the media library's data counts them.
   case "$variant" in c48icon|c48tt1med|c48tt1gone|c48tt1bgdef|c48tt1bgdoc) media_add ;; esac
+  [ "$variant" != c48own3 ] || types_page=$n
   [ "$variant" != c48tt1med ] || media_page=$n
   [ "$variant" != c48tt1upcur ] || upload_page=$n
   case "$variant${query:-}" in c48cs|c48cs'?'*|c48own*changeset_uuid=*) cs_add ;; esac
@@ -119,6 +121,11 @@ while IFS=$'\t' read -r variant role query referer; do
   case "$variant${query:-}" in c48cs|c48cs'?'*|c48own*changeset_uuid=*) cs_remove ;; esac
   case "$variant" in c48tt1up*) uploads_remove ;; esac
 done < "$(dirname "$0")/requests.list"
+# The templates of the types a theme registers, as the c48own3 page has them.
+[ "$types_page" = 0 ] || php -r '
+	preg_match_all( "~\t\t<script type=\"text/html\" id=\"tmpl-customize-(?:panel|section|control)-own-.*?</script>\n~s", file_get_contents( $argv[1] ), $found );
+	echo implode( $found[0] );
+' "$PAGES/$types_page.html" > "$ROOT/crates/hyscribe-admin/tests/golden/customize-types.html"
 # The attachments of the stored media variant's page, as its controls hold them.
 [ "${#only[@]}" -eq 0 ] || exit 0
 ATT="$ROOT/crates/hyscribe-http/tests/golden/customize-attachments.json"

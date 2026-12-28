@@ -31,6 +31,7 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         enqueues: &enqueues,
         widgets: Some(("{\"shelf\":1}", "<i>to add</i>")),
         menus: ("{\"menus\":1}", &menus),
+        own_templates: Default::default(),
         header_templates: true,
         pane: "<script id=\"pane-settings\"></script>",
     };
@@ -63,6 +64,7 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         embed_responsive: false,
         ios: true,
         theme_active: true,
+        own_templates: Default::default(),
         header_templates: false,
         ..frame
     };
@@ -93,4 +95,89 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
         css_editor_settings("https://example.test"),
         CSS_EDITOR.replace("%site_url%", "https://example.test")
     );
+}
+
+/// The templates of a theme's own types print as PHP prints them, each kind
+/// after core's of it, a type like core's with core's.
+#[test]
+fn a_theme_s_types_print_their_templates() {
+    let own = |kind, name: &str, templates: &[&str]| {
+        let templates: Vec<String> = templates.iter().map(|text| text.to_string()).collect();
+        own_template(kind, name, &templates)
+    };
+    let panels = own(
+        Templated::Panel,
+        "own-panel",
+        &[
+            "<li>{{{ data.description }}}</li>",
+            "<li id=\"accordion-panel-{{ data.id }}\">{{ data.badge }}</li>",
+        ],
+    );
+    let sections = own(
+        Templated::Section,
+        "own-upsell",
+        &[
+            "<li class=\"own-{{ data.type }}\"><# if ( data.pro_url ) { #><a href=\"{{ data.pro_url }}\">{{ data.title }}</a><# } #></li>",
+        ],
+    );
+    let range = own(
+        Templated::Control,
+        "own-range",
+        &[
+            "<label>{{ data.label }}</label><# _.each( data.units, function( unit ) { #>{{ unit }}<# } ); #>",
+        ],
+    );
+    let controls = range + &template_like(Templated::Control, "own-color", "color");
+    let php = include_str!("../../tests/golden/customize-types.html");
+    let printed: String = [&panels, &sections, &controls]
+        .map(|own| {
+            own.strip_suffix("\t\t")
+                .unwrap()
+                .replace("\n\t\t\t\t<script", "\n\t\t<script")
+        })
+        .concat();
+    assert_eq!(printed, php);
+    let menus = MenuTemplates::default();
+    let frame = Frame {
+        return_url: "",
+        blogname: "",
+        site_title: "",
+        block_theme: false,
+        embed_responsive: false,
+        ios: false,
+        theme_active: true,
+        title_template: "%s",
+        enqueues: &[],
+        widgets: None,
+        menus: ("{}", &menus),
+        own_templates: [panels, sections, controls],
+        header_templates: false,
+        pane: "",
+    };
+    let page = page(&Role("administrator"), &Browser::default(), &frame);
+    let at = |id: &str| {
+        page.find(&format!(
+            "\t\t<script type=\"text/html\" id=\"tmpl-customize-{id}\">"
+        ))
+        .unwrap()
+    };
+    let order = [
+        "panel-themes",
+        "panel-own-panel-content",
+        "panel-nav_menus-content",
+        "section-themes",
+        "section-own-upsell",
+        "control-color-content",
+        "control-date_time-content",
+        "control-own-range-content",
+        "control-own-color-content",
+        "control-nav_menu-content",
+    ];
+    assert!(order.map(at).is_sorted());
+    // A panel and a section may be like the default one alone.
+    for kind in [Templated::Panel, Templated::Section] {
+        assert!(template_like(kind, "own", "default").contains("{{ data.id }}"));
+        assert_eq!(core_template(kind, "color"), None);
+    }
+    assert_eq!(core_template(Templated::Control, "default"), None);
 }

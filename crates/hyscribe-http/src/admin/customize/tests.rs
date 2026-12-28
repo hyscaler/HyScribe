@@ -343,6 +343,10 @@ impl Env for Fake {
         self.registry.entries(kind)
     }
 
+    fn changed(&self, kind: CustomizeKind) -> Vec<Entry> {
+        self.registry.changes(kind)
+    }
+
     fn call(&self, entry: &Entry, role: &str, args: &[Value]) -> Option<Value> {
         entry.callback(role)?;
         if self.fault {
@@ -350,6 +354,19 @@ impl Env for Fake {
         }
         match role {
             "active_callback" => Some(Value::Bool(false)),
+            "to_json" => {
+                let mut answer = vec![("label", text("Label: Width"))];
+                for key in ["desktop", "mobile"] {
+                    let setting = args[1].get_str(key).unwrap();
+                    let held = |name| setting.get_str(name).unwrap().clone();
+                    let link = format!("data-customize-setting-link=\"{}\"", text_of(&held("id")));
+                    let entry = [("link", text(&link)), ("value", held("value"))];
+                    let entry = entry.into_iter().chain([("default", held("default"))]);
+                    answer.push((key, assoc(entry.collect())));
+                }
+                Some(assoc(answer))
+            }
+            _ if text_of(&args[0]) == "own_note[none]" => Some(text("<h3>A note</h3>")),
             _ => {
                 let label = String::from_utf8_lossy(&args[2].to_php_string()).into_owned();
                 Some(text(&format!("<span class=\"own\">Custom {label}</span>")))
@@ -397,7 +414,7 @@ fn nested_changeset() -> Changeset {
     Changeset {
         id: 928,
         status: "draft".into(),
-        date: "2026-05-06 07:08:16".into(),
+        date: "%date%".into(),
         time: 1_778_051_296,
         values: values
             .map(|(id, value)| (id.to_string(), text(value)))
@@ -656,6 +673,158 @@ fn own_registry() -> Registry {
     registry
 }
 
+/// A registration of a test: its kind, id, arguments and callbacks.
+type OwnRow<'a> = (CustomizeKind, &'a str, String, &'a [(&'a str, u32)]);
+
+/// What `reference/customize/own-registrations.php` registers and changes in
+/// the c48own3 variant.
+fn own3_registry() -> Registry {
+    let none: &[(&str, u32)] = &[];
+    let render: &[(&str, u32)] = &[("render_callback", 1)];
+    let to_json: &[(&str, u32)] = &[("to_json", 2)];
+    let both = r#""settings":{"desktop":"own_desktop","mobile":"own_mobile"}"#;
+    let named = |id: &str, args: &str| {
+        let comma = if args.is_empty() { "" } else { "," };
+        format!(r#"{{{args}{comma}"section":"own_named","label":"{id}"}}"#)
+    };
+    let mut rows: Vec<OwnRow> = vec![
+        (
+            Panel,
+            "own_panel3",
+            r#"{"title":"Own three","description":"About","type":"own-panel","json":{"badge":"New <b>&</b>"}}"#.into(),
+            none,
+        ),
+        (
+            Section,
+            "own_upsell",
+            r#"{"title":"More","priority":0,"type":"own-upsell","json":{"pro_url":"https://example.com/?a=1&b=2","id":"own_upsell"}}"#.into(),
+            none,
+        ),
+        (Section, "own_named", r#"{"title":"Named","panel":"own_panel3"}"#.into(), none),
+        (Section, "own_denied", r#"{"title":"Denied","capability":"manage_network"}"#.into(), none),
+        (Section, "own_in_themes", r#"{"title":"In themes","panel":"themes"}"#.into(), none),
+        (Setting, "own_desktop", r#"{"default":20}"#.into(), none),
+        (Setting, "own_mobile", r#"{"default":"5"}"#.into(), none),
+        (Setting, "own_tint", r##"{"default":"#ff0000"}"##.into(), none),
+        (Setting, "own_shade", r#"{"default":""}"#.into(), none),
+        (Setting, "own_picture", r#"{"default":"https://example.com/a.png"}"#.into(), none),
+        (Setting, "own_file", "{}".into(), none),
+        (Setting, "own_kind", r#"{"type":"own_storage","default":{"x":1}}"#.into(), none),
+        (
+            Control,
+            "own_range[both]",
+            format!(r#"{{"section":"own_named","label":"Width",{both},"type":"own-range","templated":true,"json":{{"units":["px","%"]}}}}"#),
+            to_json,
+        ),
+        (
+            Control,
+            "own_tint",
+            r##"{"section":"own_named","label":"Tint","class":"WP_Customize_Color_Control","type":"own-color","json":{"palette":["#000000","#ffffff"]}}"##.into(),
+            none,
+        ),
+        (
+            Control,
+            "own_shade",
+            r#"{"section":"own_named","label":"Shade","class":"WP_Customize_Color_Control","mode":"hue"}"#.into(),
+            none,
+        ),
+        (
+            Control,
+            "own_picture",
+            r#"{"section":"own_named","label":"Picture &amp; frame","class":"WP_Customize_Image_Control"}"#.into(),
+            none,
+        ),
+        (
+            Control,
+            "own_file",
+            r#"{"section":"own_named","label":"File","class":"WP_Customize_Upload_Control"}"#.into(),
+            none,
+        ),
+        (
+            Control,
+            "own_note[none]",
+            r#"{"section":"title_tagline","label":"A note","settings":[],"type":"own-note"}"#.into(),
+            render,
+        ),
+    ];
+    let plain = [
+        ("own_plain_both", both.to_string()),
+        ("own_plain_list", r#""settings":["own_desktop"]"#.into()),
+        (
+            "own_plain_none",
+            r#""settings":[],"type":"checkbox""#.into(),
+        ),
+        (
+            "own_plain_radio",
+            format!(r#"{both},"type":"radio","choices":{{"a":"A"}}"#),
+        ),
+        (
+            "own_plain_select",
+            format!(r#"{both},"type":"select","choices":{{"a":"A"}}"#),
+        ),
+        ("own_plain_area", format!(r#"{both},"type":"textarea""#)),
+        (
+            "own_plain_pages",
+            format!(r#"{both},"type":"dropdown-pages""#),
+        ),
+        ("own_no_setting", String::new()),
+        (
+            "own_one_missing",
+            r#""settings":{"default":"own_tint","other":"own_gone"}"#.into(),
+        ),
+        (
+            "own_other_kind",
+            r#""settings":"own_kind","type":"hidden""#.into(),
+        ),
+    ];
+    for (id, args) in &plain {
+        rows.push((Control, id, named(id, args), none));
+    }
+    for (id, section) in [
+        ("own_no_section", "own_gone"),
+        ("own_in_denied", "own_denied"),
+    ] {
+        let args = format!(r#"{{"settings":"own_tint","section":"{section}","label":"{id}"}}"#);
+        rows.push((Control, id, args, none));
+    }
+    let mut registry = Registry::default();
+    for (kind, id, json, callbacks) in rows {
+        let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        let callbacks = callbacks
+            .iter()
+            .map(|(role, number)| (role.to_string(), *number));
+        let callbacks: Vec<_> = callbacks.collect();
+        registry
+            .add("theme", (kind, id, &args, &callbacks))
+            .unwrap();
+    }
+    for (kind, id, json) in [
+        (Setting, "blogname", r#"{"transport":"postMessage"}"#),
+        (Setting, "blogdescription", r#"{"transport":"postMessage"}"#),
+        (Control, "blogname", r#"{"priority":3}"#),
+        (Control, "blogname", r#"{"label":"Name & <b>all</b>"}"#),
+        (
+            Control,
+            "blogdescription",
+            r#"{"section":"own_named","description":"Say <em>it</em>"}"#,
+        ),
+        (
+            Section,
+            "title_tagline",
+            r#"{"title":"Identity &amp; more","priority":130}"#,
+        ),
+        (
+            Section,
+            "static_front_page",
+            r#"{"description":"","panel":"own_panel3"}"#,
+        ),
+    ] {
+        let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        registry.change("theme", (kind, id, &args)).unwrap();
+    }
+    registry
+}
+
 fn upload_url(file: &str) -> String {
     format!("http://127.0.0.1:8081/wp-content/uploads/2026/05/{file}")
 }
@@ -751,6 +920,11 @@ fn variant(name: &str) -> Fake {
                     ("size", Value::Int(7)),
                 ]),
             );
+            site
+        }
+        "c48own3" => {
+            let mut site = Fake::new("twentytwentyfive", "Twenty Twenty-Five");
+            site.registry = own3_registry();
             site
         }
         "c48opts" => {
@@ -899,7 +1073,7 @@ fn the_panes_of_the_variants_are_php_s() {
         let (name, opened) = f[0].split_once(':').unwrap_or((f[0], ""));
         let site = variant(name);
         let inputs = Inputs {
-            changeset: (!opened.is_empty()).then(|| nested_changeset()),
+            changeset: (!opened.is_empty()).then(nested_changeset),
             uuid: match opened {
                 "" => "%uuid%".into(),
                 _ => "aaaaaaaa-0000-4000-8000-000000000008".into(),
@@ -923,7 +1097,7 @@ fn the_panes_of_the_variants_are_php_s() {
         assert_eq!(sha256(&shown.script), f[1], "{}", f[0]);
         assert_eq!(sha256(&localized(&shown.enqueues)), f[2], "{}", f[0]);
     }
-    assert_eq!(golden.lines().count(), 26);
+    assert_eq!(golden.lines().count(), 27);
 }
 
 fn registry(entries: &[Row]) -> Registry {
@@ -964,93 +1138,70 @@ const SECTION: Row = (Section, "s1", r#"{"title":"S"}"#, &[]);
 const SETTING: Row = (Setting, "c1", "{}", &[]);
 const CONTROL: Row = (Control, "c1", r#"{"section":"s1"}"#, &[]);
 
-/// What the pane does not print as PHP prints it is not served.
+/// What cannot be shown is left out alone, and the rest of the screen is
+/// served.
 #[test]
-fn registrations_that_are_not_ported_are_not_served() {
+fn a_registration_that_cannot_be_shown_is_left_out() {
     let served = |extra: &[Row]| {
         let mut all = vec![SECTION, SETTING, CONTROL];
         all.extend_from_slice(extra);
-        script(&with(registry(&all)))
+        script(&with(registry(&all))).unwrap()
     };
-    assert!(served(&[]).is_some());
     let none: &'static [(&'static str, u32)] = &[];
-    for (name, extra) in [
+    let control = "c[\"c1\"] = ";
+    let plain = served(&[]);
+    assert!(plain.contains(control));
+    // An entry with the id of core's only presents core's.
+    for (extra, shown) in [
         (
-            "a setting of another type",
-            (Setting, "t", r#"{"type":"x"}"#, none),
-        ),
-        ("a setting of core's", (Setting, "blogname", "{}", none)),
-        ("the themes panel", (Panel, "themes", "{}", none)),
-        ("a section of core's", (Section, "colors", "{}", none)),
-        (
-            "a section in core's panel",
-            (Section, "w", r#"{"panel":"widgets"}"#, none),
-        ),
-        ("a control of core's", (Control, "blogname", "{}", none)),
-        (
-            "a control with an attribute named to break out",
-            (
-                Control,
-                "c1",
-                r#"{"section":"s1","input_attrs":{"a\" onfocus=\"x":"b"}}"#,
-                none,
-            ),
+            (Setting, "blogname", "{}", none),
+            "s[\"blogname\"] = {\"value\":\"HyScribe Default Install\"",
         ),
         (
-            "a control with an empty attribute name",
-            (
-                Control,
-                "c1",
-                r#"{"section":"s1","input_attrs":{"":"b"}}"#,
-                none,
-            ),
+            (Panel, "themes", r#"{"title":"T"}"#, none),
+            "\"title\":\"Twenty Twenty-Five\"",
         ),
         (
-            "a control with an attribute that is a list",
-            (
-                Control,
-                "c1",
-                r#"{"section":"s1","input_attrs":{"a":["b"]}}"#,
-                none,
-            ),
+            (Section, "colors", r#"{"title":"Paint"}"#, none),
+            "\"title\":\"Paint\"",
         ),
         (
-            "a control with input attributes that are text",
-            (Control, "c1", r#"{"section":"s1","input_attrs":"a"}"#, none),
-        ),
-        (
-            "a control of a setting not registered",
-            (Control, "c2", r#"{"section":"s1"}"#, none),
-        ),
-        (
-            "a control whose settings lack the default",
-            (
-                Control,
-                "c2",
-                r#"{"section":"s1","settings":{"x":"c1"}}"#,
-                none,
-            ),
-        ),
-        (
-            "a control with a list of settings",
-            (Control, "c2", r#"{"section":"s1","settings":["c1"]}"#, none),
-        ),
-        (
-            "a control without settings",
-            (Control, "c2", r#"{"section":"s1","settings":[]}"#, none),
+            (Control, "blogname", r#"{"label":"Name"}"#, none),
+            "\"label\":\"Name\"",
         ),
     ] {
-        assert!(served(&[extra]).is_none(), "{name}");
+        let page = served(&[extra]);
+        assert!(
+            page.contains(shown) && page.contains(control),
+            "{}",
+            extra.1
+        );
+        let script = |page: &str, line: &str| page.lines().filter(|l| l.starts_with(line)).count();
+        for line in ["s[\"blogname\"]", "c[\"blogname\"]"] {
+            assert_eq!(script(&page, line), 1, "{}", extra.1);
+        }
     }
+    // Attributes that could break out of the tag, that have no name or no
+    // text, and what is no list of attributes.
+    for args in [
+        r#"{"section":"s1","input_attrs":{"a\" onfocus=\"x":"b"}}"#,
+        r#"{"section":"s1","input_attrs":{"":"b"}}"#,
+        r#"{"section":"s1","input_attrs":{"a":["b"]}}"#,
+        r#"{"section":"s1","input_attrs":"a"}"#,
+    ] {
+        assert_eq!(served(&[(Control, "c1", args, none)]), plain, "{args}");
+    }
+    // A callback that does not answer prints nothing.
     let render: &'static [(&'static str, u32)] = &[("render_callback", 1)];
-    let mut broken = with(registry(&[
-        SECTION,
-        SETTING,
-        (Control, "c1", r#"{"section":"s1"}"#, render),
-    ]));
-    assert!(script(&broken).is_some());
+    let args = r#"{"section":"s1","type":"own"}"#;
+    let mut broken = with(registry(&[SECTION, SETTING, (Control, "c1", args, render)]));
+    assert!(script(&broken).unwrap().contains("Custom "));
     broken.fault = true;
-    assert!(script(&broken).is_none());
+    assert!(
+        script(&broken)
+            .unwrap()
+            .contains("customize-control-own\\\"\\u003E\\u003C/li\\u003E")
+    );
 }
 
 /// What the user or the theme does not allow is left out, as
@@ -1696,15 +1847,15 @@ fn the_previewed_site_answers_as_the_site_does() {
     assert!(previewed.has_pages());
 }
 
-/// A setting stored as an option the extension does not own leaves the
-/// theme's pane out, rather than showing or storing the option.
+/// A setting stored as an option the extension does not own is left out,
+/// neither shown nor stored.
 #[test]
 fn an_option_the_extension_does_not_own_is_left_out() {
     let rows: [Row; 1] = [(Setting, "default_role", r#"{"type":"option"}"#, &[])];
     let mut site = with(registry(&rows));
-    assert!(script(&site).is_some());
+    assert!(script(&site).unwrap().contains("default_role"));
     site.no_options = true;
-    assert!(script(&site).is_none());
+    assert!(!script(&site).unwrap().contains("default_role"));
 }
 
 /// A control's id is escaped where a theme's text enters its markup.
@@ -1718,7 +1869,7 @@ fn a_control_s_id_is_escaped_in_its_markup() {
         label: "L",
         description: "d",
         value: "",
-        link: "x",
+        link: Some("x"),
         attrs: &attrs,
     };
     for markup in [
@@ -1821,8 +1972,8 @@ fn an_address_s_attachment_is_looked_up_for_the_controls_that_do() {
     assert!(icon.contains("\"attachment\":null"), "{icon}");
 }
 
-/// A control's input attributes may be named by a number, and a name that is
-/// not text leaves the pane out.
+/// A control's input attributes may be named by a number, and one whose name
+/// is not text is left out.
 #[test]
 fn input_attributes_are_named_by_numbers_or_by_text() {
     let attrs = |name: Option<Key>| {
@@ -1834,12 +1985,11 @@ fn input_attributes_are_named_by_numbers_or_by_text() {
         registry
             .add("theme", (Control, "c1", &assoc(args), &[]))
             .unwrap();
-        script(&with(registry))
+        script(&with(registry)).unwrap()
     };
-    let plain = attrs(None).unwrap();
-    let numbered = attrs(Some(Key::Int(5))).unwrap();
-    assert_ne!(numbered, plain);
-    assert!(attrs(Some(Key::String(b"a\xff".to_vec()))).is_none());
+    let plain = attrs(None);
+    assert_ne!(attrs(Some(Key::Int(5))), plain);
+    assert_eq!(attrs(Some(Key::String(b"a\xff".to_vec()))), plain);
 }
 
 /// A setting inside a stored mod takes its default where the mod is not

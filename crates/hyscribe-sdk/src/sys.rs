@@ -1380,6 +1380,30 @@ pub mod customize {
         })
         .unwrap_or_default()
     }
+
+    pub fn register_type(
+        kind: CustomizeKind,
+        name: &str,
+        templates: &[String],
+    ) -> Result<(), SdkError> {
+        live("customize.register-type", |state| {
+            let own = (kind, name.into(), templates.to_vec());
+            state.customize_types.push(own);
+        })
+    }
+
+    pub fn register_type_like(kind: CustomizeKind, name: &str, core: &str) -> Result<(), SdkError> {
+        live("customize.register-type-like", |state| {
+            let like = (kind, name.into(), alloc::vec![core.into()]);
+            state.customize_types.push(like);
+        })
+    }
+
+    pub fn change(kind: CustomizeKind, id: &str, args: &str) -> Result<(), SdkError> {
+        live("customize.change", |state| {
+            state.presented.push((kind, id.into(), args.into()));
+        })
+    }
 }
 
 pub mod admin {

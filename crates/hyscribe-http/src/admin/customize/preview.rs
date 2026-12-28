@@ -200,6 +200,10 @@ impl Env for Previewed<'_> {
         self.inner.registered(kind)
     }
 
+    fn changed(&self, kind: CustomizeKind) -> Vec<Entry> {
+        self.inner.changed(kind)
+    }
+
     fn call(&self, entry: &Entry, role: &str, args: &[Value]) -> Option<Value> {
         self.inner.call(entry, role, args)
     }

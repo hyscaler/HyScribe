@@ -48,7 +48,9 @@
 /// (ADR 0041) `admin`'s `add-meta-box`, `remove-meta-box`, `add-help-tab` and
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
 /// `remove-post-type-support`, and `widgets.register-form`, and
-/// `plugin-templates.get-sidebar`. Its
+/// `plugin-templates.get-sidebar`, and
+/// (ADR 0037) `customize`'s `register-type`, `register-type-like` and
+/// `change`. Its
 /// manifest also names host patterns in `[http] hosts`, `[http]
 /// redirect_hosts`, `[comments] client` and `display`. An addition to this version is a
 /// function in an interface below and a line of the host's linker.
@@ -837,6 +839,25 @@ interface customize {
     add: func(kind: customize-kind, id: string, args: string, callbacks: list<tuple<string, u32>>) -> result<_, sdk-error>;
     /// `remove_panel()` and the others: false for none of that id.
     remove: func(kind: customize-kind, id: string) -> bool;
+
+    /// `register_panel_type()`, `register_section_type()` or
+    /// `register_control_type()` (0.10) of a type of the extension's own:
+    /// its JavaScript templates, a control's or a section's one, a panel's
+    /// `content_template()` and `render_template()`. They are printed as
+    /// data for the browser and refused with a `</script` in them.
+    register-type: func(kind: customize-kind, name: string, templates: list<string>) -> result<_, sdk-error>;
+    /// The same with the templates of core's type `core` (0.10), as a class
+    /// that extends core's inherits them: a panel's or a section's `default`,
+    /// a control's `color`, `media`, `upload`, `image` or `cropped_image`.
+    register-type-like: func(kind: customize-kind, name: string, core: string) -> result<_, sdk-error>;
+    /// Presents an entry that is there otherwise (0.10), core's or a theme's,
+    /// as `$wp_customize->get_control( $id )->label = $label` does: a JSON
+    /// object of a panel's `title`, `description` and `priority`, a section's
+    /// also `panel` and `description_hidden`, a setting's `transport`, or a
+    /// control's `label`, `description`, `priority`, `section` and `json`.
+    /// Any other key, such as a capability or a callback, is refused; an id
+    /// nothing has is left alone.
+    change: func(kind: customize-kind, id: string, args: string) -> result<_, sdk-error>;
 }
 
 /// What the host calls in a theme beside `guest`.

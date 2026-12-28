@@ -1406,6 +1406,37 @@ pub mod customize {
     pub fn remove(kind: CustomizeKind, id: &str) -> bool {
         wit::remove(kind, id)
     }
+
+    /// `$wp_customize->register_section_type()` or `register_control_type()`
+    /// of a type of the theme's own, with its JavaScript template
+    /// (`render_template()` or `content_template()`), empty for none
+    /// (SDK 0.10).
+    pub fn register_type(kind: CustomizeKind, name: &str, template: &str) -> Result<(), SdkError> {
+        wit::register_type(kind, name, &[String::from(template)])
+    }
+
+    /// `$wp_customize->register_panel_type()`, with its `content_template()`
+    /// and its `render_template()` (SDK 0.10).
+    pub fn register_panel_type(name: &str, content: &str, frame: &str) -> Result<(), SdkError> {
+        let templates = [String::from(content), String::from(frame)];
+        wit::register_type(CustomizeKind::Panel, name, &templates)
+    }
+
+    /// Registers a type whose class extends one of core's without templates
+    /// of its own: a panel or section like `default`, a control like
+    /// `color`, `media`, `upload`, `image` or `cropped_image` (SDK 0.10).
+    pub fn register_type_like(kind: CustomizeKind, name: &str, core: &str) -> Result<(), SdkError> {
+        wit::register_type_like(kind, name, core)
+    }
+
+    /// Presents a panel, section, setting or control that is there otherwise,
+    /// core's or the theme's (SDK 0.10), as PHP sets a property of it:
+    /// `$wp_customize->get_setting( 'blogname' )->transport = 'postMessage'`
+    /// is `change(CustomizeKind::Setting, "blogname",
+    /// r#"{"transport":"postMessage"}"#)`.
+    pub fn change(kind: CustomizeKind, id: &str, args: &str) -> Result<(), SdkError> {
+        wit::change(kind, id, args)
+    }
 }
 
 /// Admin pages and the settings API (SDK 0.4), registered in `init`: the

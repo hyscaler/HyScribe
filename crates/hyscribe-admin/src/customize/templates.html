@@ -54,7 +54,7 @@
 			<ul class="accordion-sub-container control-panel-content"></ul>
 		</li>
 				</script>
-				<script type="text/html" id="tmpl-customize-panel-nav_menus-content">
+		%own_panels%		<script type="text/html" id="tmpl-customize-panel-nav_menus-content">
 					<li class="panel-meta customize-info accordion-section <# if ( ! data.description ) { #> cannot-expand<# } #>">
 			<button type="button" class="customize-panel-back" tabindex="-1">
 				<span class="screen-reader-text">
@@ -323,7 +323,7 @@
 			</div>
 		</li>
 				</script>
-				<script type="text/html" id="tmpl-customize-control-color-content">
+		%own_sections%		<script type="text/html" id="tmpl-customize-control-color-content">
 					<#
 		var defaultValue = '#RRGGBB',
 			defaultValueAttr = '',
@@ -1013,7 +1013,7 @@
 			<# } #>
 		</div>
 				</script>
-				<script type="text/html" id="tmpl-customize-control-nav_menu-content">
+		%own_controls%		<script type="text/html" id="tmpl-customize-control-nav_menu-content">
 					<p class="new-menu-item-invitation">
 			Time to add some links! Click &#8220;Add Items&#8221; to start putting pages, categories, and custom links in your menu. Add as many things as you would like.		</p>
 		<div class="customize-control-nav_menu-buttons">

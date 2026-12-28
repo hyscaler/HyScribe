@@ -132,6 +132,43 @@ fn calls(_: Vec<Value>) -> Answer {
         &customize::add(CustomizeKind::Setting, "links", "{", &[]),
         &customize::remove(CustomizeKind::Control, "x"),
         &customize::remove(CustomizeKind::Panel, "y"),
+        &customize::register_type(CustomizeKind::Section, "own-more", "<li></li>"),
+        &customize::register_panel_type("own_panel", "a", "b"),
+        &customize::register_type(CustomizeKind::Panel, "own", "a"),
+        &customize::register_type(CustomizeKind::Control, "own", "<p></SCRIPT>"),
+        &customize::register_type(CustomizeKind::Control, "own", "<!-- <p>"),
+        &customize::register_type(CustomizeKind::Control, "o n", ""),
+        &customize::register_type(CustomizeKind::Control, "", ""),
+        &customize::register_type(CustomizeKind::Setting, "own", ""),
+        &customize::register_type_like(CustomizeKind::Control, "own-color", "color"),
+        &customize::change(
+            CustomizeKind::Setting,
+            "blogname",
+            r#"{"transport":"postMessage"}"#,
+        ),
+        &customize::change(
+            CustomizeKind::Setting,
+            "blogname",
+            r#"{"transport":"refresh","capability":"read"}"#,
+        ),
+        &customize::change(
+            CustomizeKind::Panel,
+            "p",
+            r#"{"title":"P","description":"d","priority":1}"#,
+        ),
+        &customize::change(
+            CustomizeKind::Section,
+            "s",
+            r#"{"title":"S","description":"","priority":2,"panel":"p","description_hidden":true}"#,
+        ),
+        &customize::change(
+            CustomizeKind::Control,
+            "c",
+            r#"{"label":"C","description":"","priority":3,"section":"s","json":{"palette":[]}}"#,
+        ),
+        &customize::change(CustomizeKind::Partial, "x", r#"{"title":"X"}"#),
+        &customize::change(CustomizeKind::Control, "c", "{"),
+        &customize::change(CustomizeKind::Control, "c", "1"),
         &theme::templates(&[]),
     ])))
 }
@@ -347,6 +384,9 @@ fn register(_: Vec<Value>) -> Answer {
         let sanitize = [("sanitize_callback", number(Cb::Sanitize))];
         customize::add(CustomizeKind::Setting, "hyscribe_typed", typed, &sanitize).map_err(why)?;
     }
+    if options::get("ext_note").map_err(why)? == Some(Value::Text("types".into())) {
+        types().map_err(why)?;
+    }
     // An option the manifest does not name is refused.
     let own = r#"{"type":"option","capability":"manage_options","default":null}"#;
     if customize::add(CustomizeKind::Setting, "default_role", own, &[]).is_ok() {
@@ -401,6 +441,29 @@ fn register(_: Vec<Value>) -> Answer {
         partials()?;
     }
     Ok(Value::Null)
+}
+
+/// A type of each kind of the theme's own, one like core's, a control of
+/// it, and core's site title presented otherwise.
+fn types() -> Result<(), SdkError> {
+    customize::register_panel_type("own-panel", "<li>panel</li>", "<li>frame</li>")?;
+    customize::register_type(CustomizeKind::Section, "own-section", "<li>section</li>")?;
+    customize::register_type(CustomizeKind::Control, "own-control", "<li>control</li>")?;
+    customize::register_type_like(CustomizeKind::Control, "own-color", "color")?;
+    let unlike = customize::register_type_like(CustomizeKind::Control, "own", "none");
+    let taken = customize::register_type(CustomizeKind::Control, "color", "");
+    if unlike.is_ok() || taken.is_ok() {
+        return Err(SdkError::Failed("a type that cannot be registered".into()));
+    }
+    let color = r##"{"section":"title_tagline","settings":"hyscribe_plain","class":"WP_Customize_Color_Control","type":"own-color","json":{"palette":["#000000"]}}"##;
+    customize::add(CustomizeKind::Control, "hyscribe_color", color, &[])?;
+    let later = r#"{"transport":"postMessage"}"#;
+    customize::change(CustomizeKind::Setting, "blogname", later)?;
+    customize::change(
+        CustomizeKind::Control,
+        "hyscribe_color",
+        r#"{"label":"Tint"}"#,
+    )
 }
 
 /// The partials of `reference/customize-refresh/refresh.php`.
@@ -541,7 +604,7 @@ fn listed(args: Vec<Value>) -> Answer {
 }
 
 /// `sanitize_option_ext_note`: a size it refuses, one it warns of, one it
-/// takes out of the option and one it fails at.
+/// takes out of the option and one it stops at.
 fn sized(args: Vec<Value>) -> Answer {
     let given = args.into_iter().next().unwrap_or(Value::Null);
     let held = match &given {
@@ -557,7 +620,7 @@ fn sized(args: Vec<Value>) -> Answer {
     } else if held.contains(r#""size":"warned""#) {
         told("That size is odd.", "warning")?;
     } else if held.contains(r#""size":"broken""#) {
-        return Err("a broken size".into());
+        panic!("a broken size");
     }
     Ok(Value::Json(held.replace(r#""size":"gone""#, "")))
 }

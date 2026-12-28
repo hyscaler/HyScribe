@@ -1365,6 +1365,15 @@ fn a_theme_sets_itself_up() {
     assert!(customize::remove(CustomizeKind::Setting, "links"));
     assert!(!customize::remove(CustomizeKind::Setting, "links"));
     assert!(!customize::remove(CustomizeKind::Panel, "links"));
+    let (section, control) = (CustomizeKind::Section, CustomizeKind::Control);
+    assert_eq!(customize::register_type(section, "more", "<li>"), Ok(()));
+    assert_eq!(customize::register_panel_type("own", "a", "b"), Ok(()));
+    assert_eq!(
+        customize::register_type_like(control, "tint", "color"),
+        Ok(())
+    );
+    let first = r#"{"priority":3}"#;
+    assert_eq!(customize::change(control, "blogname", first), Ok(()));
     host.state(|state| {
         assert_eq!(
             state.supports,
@@ -1389,6 +1398,18 @@ fn a_theme_sets_itself_up() {
             callbacks: Vec::new(),
         };
         assert_eq!(state.customized, [left]);
+        let types = [
+            (CustomizeKind::Section, "more".into(), vec!["<li>".into()]),
+            (
+                CustomizeKind::Panel,
+                "own".into(),
+                vec!["a".into(), "b".into()],
+            ),
+            (CustomizeKind::Control, "tint".into(), vec!["color".into()]),
+        ];
+        assert_eq!(state.customize_types, types);
+        let changed = (CustomizeKind::Control, "blogname".into(), first.into());
+        assert_eq!(state.presented, [changed]);
         state.fails.insert("theme-setup.remove-support");
         state.fails.insert("customize.remove");
     });

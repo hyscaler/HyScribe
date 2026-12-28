@@ -620,6 +620,30 @@ fn attachments_are_php_s() {
     }
 }
 
+/// A file whose name no header can hold fails the message.
+#[test]
+fn a_name_no_header_holds_is_not_sent() {
+    let named = |name: &str| {
+        let out = crate::Outgoing {
+            from: "wordpress@example.test".into(),
+            from_name: "WordPress".into(),
+            to: Vec::new(),
+            unsubscribe: None,
+            reply_to: Vec::new(),
+            subject: "Hello".into(),
+            body: "Hi there".into(),
+            html: false,
+            attachments: vec![crate::Attachment {
+                path: format!("uploads/a/{name}"),
+                bytes: Some(b"x"[..].into()),
+            }],
+        };
+        crate::transport::message(&out, "<1@example.test>").is_some()
+    };
+    assert!(named("cv.pdf"));
+    assert!(!named("c v.pdf"));
+}
+
 /// A file the message did not attach is never added by a filter, nor one
 /// attached more often than the message's own.
 #[test]

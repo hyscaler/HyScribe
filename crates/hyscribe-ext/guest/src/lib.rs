@@ -13113,13 +13113,26 @@ fn catalog_where(args: Vec<Value>) -> Answer {
                 &own(&[("nothing", "=", &high)], "ext_item"),
                 &own(&[("min_price", "~", &high)], "ext_item"),
                 &own(&[("min_price", "IN", &high)], "ext_item"),
+                &own(&[("min_price", "=", &Value::Json("{".into()))], "ext_item"),
                 &main_query::add_where_children("ext_none", "id", &range, "ext_item"),
             ])?;
         }
         // Six more conditions fit the query's 256, the seventh does not.
         "caps" => {
             let one = || main_query::add_where("ID", ">", &Value::Int(0));
-            ran(&[&one(), &one(), &one(), &one(), &one(), &one(), &one()])?;
+            let price = [("min_price", ">", &Value::Int(0))];
+            let child =
+                main_query::add_where_children("ext_lookup", "product_id", &price, "ext_item");
+            ran(&[
+                &one(),
+                &one(),
+                &one(),
+                &one(),
+                &one(),
+                &one(),
+                &one(),
+                &child,
+            ])?;
         }
         // A join that never comes: the query finds nothing.
         "dangling" => main_query::add_where("gone.x", "=", &Value::Int(1)).map_err(why)?,

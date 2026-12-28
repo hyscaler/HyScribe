@@ -4407,6 +4407,10 @@ async fn an_extension_s_mail_attaches_its_files() {
         message(&["uploads/own/a/full.bin", "uploads/own/a/1.txt"]),
         message(&["uploads/own/a/1.txt"; MAX_ATTACHMENTS]),
         message(&["uploads/own/a/1.txt"; MAX_ATTACHMENTS + 1]),
+        Message {
+            to: vec!["a@example.test,b@example.test".into()],
+            ..message(&[])
+        },
     ];
     // A page's extensions read the site's folder, an action's its own.
     let site = crate::tests::classic::site_on(&fixture_database(), "").await;
@@ -4435,7 +4439,8 @@ async fn an_extension_s_mail_attaches_its_files() {
                 .map(|message| live.mail(message))
                 .collect::<Vec<_>>()
         });
-        let wanted = [true, true, true, false, true, false].map(Ok);
+        let mut wanted = [true, true, true, false, true, false].map(Ok).to_vec();
+        wanted.push(Err(UNSERVED.to_string()));
         assert_eq!(answers.await, wanted);
         let got: Vec<Vec<_>> = std::mem::take(&mut *kept.0.lock().unwrap())
             .into_iter()

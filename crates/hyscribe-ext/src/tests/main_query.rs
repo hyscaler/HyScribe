@@ -65,6 +65,7 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
         invalid("ext_lookup has no column nothing"),
         invalid("an unknown comparison"),
         invalid("IN takes a list"),
+        invalid("a value that does not decode"),
         refused("Denied", "wp_ext_none is not a table [database] grants"),
     ];
     let posts_join = [
@@ -264,15 +265,15 @@ fn conditions_are_capped_for_a_query_and_for_a_request() -> Result<(), Fault> {
         request.main_query(BTreeMap::new(), BTreeSet::new());
     }
     let first = ran(&site);
-    // Each of the four runs: 250 clauses, then ten more refused; one of
-    // the seven conditions after them is refused too.
+    // Each of the four runs: 250 clauses, then ten more refused; of the
+    // eight conditions after them six fit.
     let query = "Err(SdkError::Invalid(\"at most 256 conditions are added to a query\"))";
     for run in 0..4 {
         let (set, add) = (&first[run * 2], &first[run * 2 + 1]);
         assert_eq!(clean(set), format!("ok {query}"), "{first:?}");
         assert_eq!(
             clean(add),
-            format!("ok ok ok ok ok ok {query}"),
+            format!("ok ok ok ok ok ok {query} {query}"),
             "{first:?}"
         );
     }

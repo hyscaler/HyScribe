@@ -16,6 +16,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::formatting::find;
 use hyscribe_html::{Attribute, TagProcessor, is_void};
@@ -56,8 +57,9 @@ pub struct Derived<'a> {
 
 /// The stores the directives read, and the closures in them.
 pub(crate) trait Stores {
-    /// Each store's state, as `wp_interactivity_state()` holds it.
-    fn state(&self) -> Vec<(Key, Value)>;
+    /// Each store's state, as `wp_interactivity_state()` holds it: shared, as
+    /// it is read again after each closure.
+    fn state(&self) -> Arc<Vec<(Key, Value)>>;
     /// The answer of a closure of [`Stores::state`]; none where PHP's throws.
     fn derived(&self, asked: &Derived<'_>) -> Option<Value>;
 }
@@ -149,7 +151,7 @@ pub(crate) fn process_directives_with(html: &[u8], stores: &dyn Stores) -> Direc
     let held = stores.state();
     let mut state = Directives {
         stores,
-        derives: Cell::new(derives(&held)),
+        derives: derives(&held),
         server: RefCell::new(held),
         element: Value::Null,
         derived: RefCell::default(),
@@ -181,9 +183,9 @@ struct Directives<'a> {
     stores: &'a dyn Stores,
     /// The state extensions seeded, by store namespace, as the last closure
     /// left it.
-    server: RefCell<Vec<(Key, Value)>>,
-    /// The state holds a closure, which may ask for the element.
-    derives: Cell<bool>,
+    server: RefCell<Arc<Vec<(Key, Value)>>>,
+    /// The state held a closure, which may ask for the element.
+    derives: bool,
     /// The element whose directives are processed, before they change it.
     element: Value,
     /// The closures that answered so far.
@@ -269,7 +271,7 @@ impl Directives<'_> {
     /// content leaves the cursor on the closer, where no other processor
     /// enters.
     fn enter(&mut self, p: &mut TagProcessor, directives: &[Directive]) -> Option<Vec<u8>> {
-        if self.derives.get() && !directives.is_empty() {
+        if self.derives && !directives.is_empty() {
             self.element = element(p);
             self.count(&self.element);
         }
@@ -748,6 +750,7 @@ impl Directives<'_> {
             open.cloned().unwrap_or_default()
         } else {
             self.count(contexts);
+            self.count(&self.element);
             let asked = Derived {
                 namespace,
                 path: &path,
@@ -755,9 +758,7 @@ impl Directives<'_> {
                 element: &self.element,
             };
             let answer = self.stores.derived(&asked).ok_or(Threw)?;
-            let held = self.stores.state();
-            self.derives.set(derives(&held));
-            self.server.replace(held);
+            self.server.replace(self.stores.state());
             answer
         };
         let known = (namespace.to_vec(), [b"state.", &path[..]].concat());

@@ -15,8 +15,8 @@ fn process_directives(html: &[u8]) -> Directed {
 struct Held(RefCell<Vec<(Key, Value)>>);
 
 impl Stores for Held {
-    fn state(&self) -> Vec<(Key, Value)> {
-        self.0.borrow().clone()
+    fn state(&self) -> Arc<Vec<(Key, Value)>> {
+        Arc::new(self.0.borrow().clone())
     }
 
     fn derived(&self, asked: &Derived<'_>) -> Option<Value> {
@@ -238,6 +238,27 @@ fn values_directives_copy_count_against_the_budget() {
         process_directives(markup.as_bytes()).html,
         markup.as_bytes()
     );
+}
+
+/// The element handed to a closure is copied for each run, and counts.
+#[test]
+fn what_closures_are_handed_counts_against_the_budget() {
+    let own = vec![(Key::String(b"own".to_vec()), closure())];
+    let store = merge_store(Vec::new(), "x/store", own);
+    let large = "a".repeat(1 << 20);
+    let run = |times: usize| {
+        let bound: Vec<_> = (0..times)
+            .map(|n| format!(r#" data-wp-bind--data-{n}="state.own.path""#))
+            .collect();
+        let markup = format!(
+            r#"<div data-wp-interactive="x/store"><b title="{large}"{}>x</b><i>y</i></div>"#,
+            bound.concat()
+        );
+        let html = process_directives_with(markup.as_bytes(), &Held(store.clone().into())).html;
+        html != markup.as_bytes()
+    };
+    assert!(run(30));
+    assert!(!run(66));
 }
 
 /// A directive reads its path in place, copying only the value it ends on,

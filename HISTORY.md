@@ -11,6 +11,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A Customizer changeset keeps and publishes only the new menu posts of the person saving it
 - `admin_action_{$action}` (SDK 0.10): the nonce and the capability a plugin checked let that plugin write and no other on the same action. Mails, files, accounts and sessions, its rows on its own database account, and HTTP requests other than `GET`, `HEAD` and `OPTIONS` wait for those checks too
 
+## 2026-12-28: Custom CSS in blocks needs the right to edit CSS
+
+- Fixed: a contributor or author could save custom CSS in a block's attributes (`style.css`, also of a state or a viewport) and have it printed on the page. It is taken out of the content of whoever lacks `edit_css`, as WordPress 7.0 and later do, and also out of two kinds of block WordPress misses (docs/COMPATIBILITY.md). CSS already saved stays until the post is saved again
+- Recorded from PHP: 34 contents of `reference/custom-css/golden.sh`
+
 ## 2026-12-27: Admin screens under an installed theme
 
 - Appearance > Widgets opens for a classic theme installed from a package: the block widgets editor, as WordPress 7.2 shows it, reading and saving the theme's sidebars through the REST API (`wp/v2/sidebars`, `wp/v2/widgets` and `wp/v2/widget-types/<id>/encode`). It answered 501. The preview of a legacy widget in it is not ported (ADR 0023's amendment, Proposed)

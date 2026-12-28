@@ -1945,6 +1945,54 @@ async fn every_cut(
     crate::tests::fails_at_each_step(setup, async |w, id| action(w, &ctx, id).await).await;
 }
 
+/// A post saved, updated or published without a term of an extension's
+/// taxonomy has its default term, or the database's error.
+#[tokio::test]
+async fn a_post_without_a_term_has_the_default_one() {
+    let args = br#"{"hierarchical":true,"default_term":{"name":"General"}}"#;
+    let own = hyscribe_model::hooks::RegisteredTaxonomy {
+        name: "ext_topic".into(),
+        object_types: vec!["post".into()],
+        args: hyscribe_phpser::json_decode(args).unwrap(),
+    };
+    let topic = Registered::of(&own);
+    let hooks = hyscribe_testkit::hooks::registered(Vec::new(), vec![own]);
+    let bare = async |w: &mut Write<'_>, ctx: &Context| {
+        let args = crate::terms::TermArgs::default();
+        let term = crate::terms::wp_insert_term(w, &topic, b"General", &args).await?;
+        let default = Value::Int(term.term_id.cast_signed());
+        crate::options::update_option(w, "default_term_ext_topic", &default, None).await?;
+        let id = wp_insert_post(w, ctx, oracle_post("draft")).await?;
+        wp_set_object_terms(w, id, &[], &topic, false).await?;
+        Ok(id)
+    };
+    let filed = async |w: &mut Write<'_>, id: u64| {
+        let default = site::option_int(w, "default_term_ext_topic").await?;
+        let terms = w.object_terms(id, "ext_topic").await?;
+        let terms: Vec<_> = terms.into_iter().map(|(term, _)| term).collect();
+        assert_eq!(terms, [default]);
+        Ok(())
+    };
+    hyscribe_model::hooks::within(Some(hooks), async {
+        every_cut(bare, async |w, ctx, _| {
+            let args = PostArgs {
+                tags_input: Some(Value::String(b"Tagged".to_vec())),
+                ..oracle_post("draft")
+            };
+            let id = wp_insert_post(w, ctx, args).await?;
+            assert_eq!(w.object_terms(id, "post_tag").await?.len(), 1);
+            filed(w, id).await
+        })
+        .await;
+        every_cut(bare, async |w, ctx, id| {
+            wp_publish_post(w, ctx, id, None).await?;
+            filed(w, id).await
+        })
+        .await;
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn database_errors_end_every_function() {
     let none = async |_: &mut Write<'_>, _: &Context| Ok(0);

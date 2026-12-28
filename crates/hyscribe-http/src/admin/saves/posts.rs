@@ -967,11 +967,12 @@ pub(super) async fn edit_post(
                         }
                         return Err(Error::Unported("another taxonomy of core's"));
                     };
-                    if post.post_type == "attachment" {
-                        return Err(Error::Unported("the terms of an attachment"));
-                    }
                     if caps.can(&screen.assign_terms, &[]) {
-                        own_terms.push((taken(screen), sent_terms(screen, given)?));
+                        // PHP's `array_map()` of a text is a fatal error.
+                        if screen.hierarchical && !matches!(given, Value::Array(_)) {
+                            return Err(Error::Unported("a text for the terms of a taxonomy"));
+                        }
+                        own_terms.push((taken(screen), sent_terms(screen, given)));
                     }
                     continue;
                 }
@@ -1337,14 +1338,9 @@ fn tag_names(names: &[u8]) -> Vec<Value> {
 
 /// The terms sent of an extension's taxonomy as `wp_insert_post()` sets them:
 /// the IDs of a hierarchical one, the names of a flat one, slashed.
-fn sent_terms(taxonomy: &TaxonomyScreen, given: &Value) -> Result<Value, Error> {
-    let list = match given {
-        Value::Array(list) => list,
-        // PHP's `array_map()` of a text is a fatal error.
-        _ if taxonomy.hierarchical => {
-            return Err(Error::Unported("a text for the terms of a taxonomy"));
-        }
-        names => return Ok(Value::String(addslashes(&names.to_php_string()))),
+fn sent_terms(taxonomy: &TaxonomyScreen, given: &Value) -> Value {
+    let Value::Array(list) = given else {
+        return Value::String(addslashes(&given.to_php_string()));
     };
     let terms = list.iter().map(|(key, term)| {
         let term = match taxonomy.hierarchical {
@@ -1353,9 +1349,7 @@ fn sent_terms(taxonomy: &TaxonomyScreen, given: &Value) -> Result<Value, Error> 
         };
         (key.clone(), term)
     });
-    Ok(Value::Array(
-        terms.filter(|(_, term)| !term.is_empty()).collect(),
-    ))
+    Value::Array(terms.filter(|(_, term)| !term.is_empty()).collect())
 }
 
 /// `array_map( 'absint', $terms )` of a hierarchical taxonomy's.
@@ -1380,7 +1374,7 @@ async fn bulk_own_terms(
         let linked = screen.object_types.iter().any(|name| name == post_type);
         if !linked || !screen.quick_edit {
             if let Some(sent) = lookup(sent, &screen.name).filter(|terms| !terms.is_empty()) {
-                own_terms.push((taken(screen), sent_terms(screen, sent)?));
+                own_terms.push((taken(screen), sent_terms(screen, sent)));
             }
             continue;
         }

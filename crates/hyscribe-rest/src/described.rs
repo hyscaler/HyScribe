@@ -181,8 +181,8 @@ fn post_type(context: &Context, regex: &str, (kind, like, history): (Kind, &str,
 /// or, where it has none, a page's.
 fn members(context: &Context, kind: Kind, names: &[&str], (post, page): (&Value, &Value)) -> Value {
     let described = |name: &str| {
-        if term_member(kind, name).is_some() {
-            return term_described(kind, name, post);
+        if let Some(member) = term_member(kind, name) {
+            return term_described(member, name, post);
         }
         if name == "meta" {
             return post.get_str("meta").cloned().map(|mut meta| {
@@ -205,10 +205,9 @@ fn members(context: &Context, kind: Kind, names: &[&str], (post, page): (&Value,
     Value::Array(members.collect())
 }
 
-/// The argument or property `name` of `kind`'s, of a taxonomy, as `post`
-/// describes that of core's taxonomy as nested as it is.
-fn term_described(kind: Kind, name: &str, post: &Value) -> Option<Value> {
-    let (taxonomy, base, like) = term_member(kind, name)?;
+/// The argument or property `name`, of the taxonomy of a [`term_member`], as
+/// `post` describes that of core's taxonomy as nested as it is.
+fn term_described((taxonomy, base, like): Member, name: &str, post: &Value) -> Option<Value> {
     let from = if like.1 == "category" {
         "category taxonomy"
     } else {
@@ -241,8 +240,10 @@ pub(crate) fn linked(regex: &str, described: Value) -> Value {
     let (listed, saved) = (args("0").unwrap_or_default(), args("1").unwrap_or_default());
     let member = |name: &str, of: &Value| {
         let described = of.get_str(name).cloned();
-        let described = described.or_else(|| term_described(kind, name, of))?;
-        Some((Key::String(name.as_bytes().to_vec()), described))
+        let described = described.or_else(|| {
+            term_member(kind, name).and_then(|member| term_described(member, name, of))
+        });
+        described.map(|described| (Key::String(name.as_bytes().to_vec()), described))
     };
     let filters: Vec<_> = kind
         .taxonomies()
@@ -305,12 +306,12 @@ pub(crate) fn linked(regex: &str, described: Value) -> Value {
     described
 }
 
-/// The taxonomy an argument or property `name` of `kind` is of, its REST
-/// base, and the base and name of core's taxonomy as nested as it is.
-fn term_member(
-    kind: Kind,
-    name: &str,
-) -> Option<(&'static str, &'static str, (&'static str, &'static str))> {
+/// A taxonomy, its REST base, and the base and name of core's taxonomy as
+/// nested as it is.
+type Member = (&'static str, &'static str, (&'static str, &'static str));
+
+/// The taxonomy an argument or property `name` of `kind` is of.
+fn term_member(kind: Kind, name: &str) -> Option<Member> {
     let named = name.strip_suffix("_exclude").unwrap_or(name);
     let mut taxonomies = kind.taxonomies().iter();
     let (taxonomy, base) = taxonomies.find(|(_, base)| *base == name || *base == named)?;

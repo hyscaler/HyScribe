@@ -1751,6 +1751,18 @@ fn taxonomies_on_core_s_types_answer_as_php() {
     assert_eq!(compared, 173);
 }
 
+/// A route described without arguments or a schema gains nothing of an
+/// extension's taxonomies.
+#[test]
+fn a_description_without_arguments_is_left() {
+    let site = core_taxes_site();
+    let bare = json(r#"{"endpoints":[{"methods":["GET"]}],"schema":{"type":"object"}}"#);
+    let linked = super::within(&site, || {
+        crate::described::linked("/wp/v2/posts", bare.clone())
+    });
+    assert_eq!(linked, bare);
+}
+
 /// The terms of an extension's taxonomy are saved with a post as the type's
 /// own are, by who may assign them.
 #[test]

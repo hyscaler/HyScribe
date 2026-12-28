@@ -1144,7 +1144,7 @@ pub(crate) fn adjacent_post_link(
         (true, true) => b"Previous Post",
         (true, false) => b"Next Post",
     };
-    let title = title_filters(title);
+    let title = title_filters(title, post.id.cast_signed());
     let date_format = context.site.option("date_format").unwrap_or_default();
     let date = date::format(
         &String::from_utf8_lossy(&date_format),

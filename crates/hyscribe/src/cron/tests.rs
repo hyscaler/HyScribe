@@ -40,6 +40,12 @@ impl hyscribe_mail::Hooks for Relay {
     }
 }
 
+/// The service's site over the default install.
+fn served(config: &Config, home: &Path) -> Arc<hyscribe_http::Site> {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    Arc::new(runtime.block_on(site(config, home)).unwrap())
+}
+
 /// A mailer that sends nothing and the relay that records what it was given.
 fn relay() -> (Arc<hyscribe_mail::Mailer>, Arc<Relay>) {
     let mail = hyscribe_config::Mail {
@@ -84,15 +90,16 @@ fn the_configuration_decides_whether_cron_runs() {
     // The service's task also stops for DISABLE_WP_CRON, which `cron run` ignores.
     let disabled = primary(&[("DISABLE_WP_CRON", "true")]);
     assert!(settings(&disabled, home).1.is_ok());
-    let (lines, task) = service(&disabled, home, relay().0);
+    let site = served(&primary(&[]), home);
+    let (lines, task) = service(&disabled, home, &site);
     let line = "cron: DISABLE_WP_CRON is set; run ./hyscribe cron run from the system's cron";
     assert_eq!((lines, task.is_none()), (vec![line.to_string()], true));
     let shadow = primary(&[("MODE", "shadow"), ("DISABLE_WP_CRON", "true")]);
-    let (lines, task) = service(&shadow, home, relay().0);
+    let (lines, task) = service(&shadow, home, &site);
     assert_eq!(lines, [SHADOW]);
     assert!(task.is_none());
-    let (_, task) = service(&primary(&[]), home, relay().0);
-    assert!(task.unwrap().mailer.is_some());
+    let task = service(&primary(&[]), home, &site).1.unwrap();
+    assert!(task.mailer.is_some() && task.site.is_some());
 }
 
 /// [`settings`] with the settings left out.
@@ -580,6 +587,32 @@ fn the_jobs_get_the_uploads_store_the_site_has() {
             Some("cron: STORAGE_ENDPOINT cannot be used")
         );
     });
+}
+
+/// `cron run` stops before the first event when the site its extensions
+/// read cannot be had: no database, no options or no uploads store.
+#[test]
+fn a_run_without_its_site_stops_before_the_first_event() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _cache = lock_cache();
+    let home = Path::new("/nonexistent");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let told = |config: &Config| runtime.block_on(site(config, home)).err().unwrap();
+    let down = told(&primary(&[("DB_PORT", "1")]));
+    assert!(
+        down.starts_with("cannot connect to the database: "),
+        "{down}"
+    );
+    saves_with(&["DROP TABLE wp_options".to_string()]);
+    let mut out = Vec::new();
+    let ran = run(&primary(&[]), home, &mut out).unwrap_err();
+    assert!(ran.starts_with("cannot read the site options: "), "{ran}");
+    assert_eq!(out, b"");
+    saves_with(&[]);
+    let refused = told(&in_a_bucket(Some("http://8.8.8.8")));
+    assert_eq!(refused, "STORAGE_ENDPOINT cannot be used");
 }
 
 /// An expired attachment in the trash is deleted by the daily job with its

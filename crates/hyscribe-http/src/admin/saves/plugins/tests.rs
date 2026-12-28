@@ -4038,7 +4038,7 @@ async fn singular_queries(site: &Arc<crate::Site>, writer: &Writer, cookies: &st
         let got = hyscribe_write::options::get_option(&mut write, "ext_vars").await;
         let got = String::from_utf8(got.unwrap().to_php_string()).unwrap();
         assert!(
-            got.ends_with(&format!(r#""flags":[{flags}]}}"#)),
+            got.contains(&format!(r#""flags":[{flags}],"global":["#)),
             "{uri} {got}"
         );
         (got, response.status())
@@ -6358,6 +6358,7 @@ mod save_reads;
 mod staff;
 mod switched;
 mod terms;
+mod titles;
 mod unrun;
 
 /// The Users screen's hooks and the `illegal_user_logins` filter of the test

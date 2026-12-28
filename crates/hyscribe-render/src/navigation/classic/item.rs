@@ -148,7 +148,7 @@ fn post_type(site: &dyn Site, name: &str, id: i64) -> Result<Target, Skip> {
     let found = u64::try_from(id).ok().and_then(|id| site.post(id));
     let found = found.filter(|post| post.status != "trash");
     let found = found.ok_or(Skip::Invalid)?;
-    let title = titled(title_filters(&found.title), id);
+    let title = titled(title_filters(&found.title, found.id.cast_signed()), id);
     Ok((title, Some(permalink(site, &found)), label))
 }
 

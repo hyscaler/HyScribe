@@ -1395,6 +1395,69 @@ async fn no_error_or_time_oracle_reads_past_a_scope() {
     assert!(kinds.iter().any(|kind| kind == b"DERIVED"), "{kinds:?}");
 }
 
+/// The rows `write`'s connection has read so far.
+async fn rows_read(write: &mut crate::Write<'_>) -> u64 {
+    use sqlx::Row as _;
+    let status = sqlx::raw_sql("SHOW SESSION STATUS LIKE 'Handler_read%'")
+        .fetch_all(write.tx.conn())
+        .await
+        .unwrap();
+    let number = |row: &sqlx::mysql::MySqlRow| -> u64 {
+        let value = row.try_get_unchecked::<Vec<u8>, _>(1).unwrap();
+        String::from_utf8(value).unwrap().parse().unwrap()
+    };
+    status.iter().map(number).sum()
+}
+
+/// A write by condition finds its rows by an index, on either engine,
+/// rather than read the whole table; and a condition the collation matches
+/// more rows by than the grant names still writes the granted rows alone.
+#[tokio::test]
+async fn a_write_by_condition_reads_few_rows() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    for (sql, written) in [
+        (
+            "UPDATE wp_options SET option_value = 'x' WHERE option_name = 'blogdescription' AND option_value = 'y'",
+            0,
+        ),
+        (
+            "UPDATE wp_options SET option_value = 'x' WHERE option_name = 'BLOGDESCRIPTION'",
+            1,
+        ),
+        (
+            "UPDATE wp_options SET option_value = 'x' WHERE option_value = 'y'",
+            0,
+        ),
+        (
+            "DELETE FROM wp_options WHERE option_name LIKE 'blog%' OR option_name = 'siteurl'",
+            1,
+        ),
+        (
+            "DELETE FROM wp_postmeta WHERE post_id = 900 AND meta_key = '_wp_PAGE_template'",
+            1,
+        ),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        for id in 900..1100 {
+            let rows = format!(
+                "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES \
+                 ({id}, '_wp_page_template', 'a'), ({id}, '_WP_page_template', 'b')"
+            );
+            let sent = sqlx::raw_sql(sqlx::AssertSqlSafe(rows));
+            sent.execute(write.tx.conn()).await.unwrap();
+        }
+        let before = rows_read(&mut write).await;
+        let answer = write
+            .extension(&scoped(sql).unwrap(), BOUNDS)
+            .await
+            .unwrap();
+        let read = rows_read(&mut write).await - before;
+        assert_eq!(answer.rows_affected, written, "{sql}");
+        assert!(read < 60, "{read} rows: {sql}");
+    }
+}
+
 /// ADR 0025's attack suite on the fixture: no form of a statement over the
 /// row scoped tables answers a secret (a password hash, an address, a key,
 /// the roles, a user's capabilities or sessions) or a row outside its

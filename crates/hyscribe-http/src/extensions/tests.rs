@@ -2743,6 +2743,8 @@ async fn the_locale_is_the_site_s_on_the_front_end() {
     assert_eq!(get("switch_to_locale", vec![Value::Int(1)]).await, no_page);
     let restored = get("restore_previous_locale", vec![text("x")]);
     assert_eq!(restored.await, no_page);
+    // Nor is there an address where nobody asked for a page.
+    assert_eq!(get("REQUEST_URI", vec![]).await, no_page);
     // Another language as the site's: its name is the locale, and
     // switching to English would load it, which is not served.
     let mut write = writer.begin().await.unwrap();
@@ -3658,6 +3660,117 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
     hyscribe_testkit::writes::check_writes(&fixture_database(), "cron-extension", setup, action)
         .await
         .unwrap();
+}
+
+/// What the functions a mail is made with answer in a cron event is PHP's,
+/// over the site as the event finds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_reads_the_site_as_php() {
+    use hyscribe_write::cron::Extensions;
+    let _turn = crate::admin::saves::tests::turn().await;
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let site = crate::tests::classic::site_on(&fixture_database(), "").await;
+    let site = crate::admin::tests::salted(Arc::try_unwrap(site).ok().unwrap());
+    let site = Arc::new(site);
+    let setup = async |conn: &mut hyscribe_db::Connection| {
+        let mut write = writer.begin_on(conn).await.unwrap();
+        update_option(&mut write, "ext_hooks", &text("cron-reads"), None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        Ok::<(), String>(())
+    };
+    let action = async |conn: &mut hyscribe_db::Connection, ()| {
+        let mut write = writer.begin_on(conn).await.unwrap();
+        let given = (hyscribe_config::Constants::default(), None, None);
+        let cron = cron_extensions(&mut write, runtime.clone(), given).await;
+        let cron = Cron {
+            active: vec![FILE.into()],
+            ..cron.unwrap()
+        };
+        let cron = cron.over(Some(site.clone()));
+        cron.fire(&mut write, "ext_event", Vec::new())
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        Ok(())
+    };
+    let golden = "cron-extension-reads";
+    hyscribe_testkit::writes::check_writes(&fixture_database(), golden, setup, action)
+        .await
+        .unwrap();
+}
+
+/// An event whose site cannot be read fails and is tried again, and none of
+/// its callbacks ran; where only its registrations are asked, there are none.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_waits_for_a_site_that_reads() {
+    use hyscribe_write::cron::Extensions;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let writer = Writer::open(&saves(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let mut write = writer.begin().await.unwrap();
+    let given = (hyscribe_config::Constants::default(), None, None);
+    let cron = cron_extensions(&mut write, runtime, given).await.unwrap();
+    let broken = crate::tests::missing_tables(Default::default()).await;
+    let cron = Cron {
+        active: vec![FILE.into()],
+        ..cron
+    };
+    let cron = cron.over(Some(broken));
+    let failed = cron.fire(&mut write, "ext_event", Vec::new()).await;
+    assert!(failed.is_err());
+    assert_eq!(write.option_value("ext_ran").await.unwrap(), None);
+    let registered = cron.registrations(&mut write).await;
+    assert!(registered.args.is_empty() && registered.types.is_empty());
+}
+
+/// A callback of an event reads what its action wrote before the action
+/// ends, as on PHP's one connection, and nobody else does.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_reads_what_its_action_wrote() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let writer = Writer::open(&saves(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let site = crate::tests::classic::site_on(&saves(), "").await;
+    let mut write = writer.begin().await.unwrap();
+    let given = (hyscribe_config::Constants::default(), None, None);
+    let cron = cron_extensions(&mut write, runtime, given).await.unwrap();
+    let cron = Cron {
+        active: vec![FILE.into()],
+        ..cron
+    };
+    let cron = cron.over(Some(site.clone()));
+    write.set_post_name(1, b"renamed").await.unwrap();
+    let mut acted = cron.acted(&mut write, None).await.unwrap().unwrap();
+    let now = acted.site.clone().unwrap();
+    let (found, seen) = std::sync::mpsc::channel();
+    let handle = Handle::current();
+    let run: Run = Box::new(move |_| {
+        let post = handle.block_on(now.db.post(1)).unwrap().unwrap();
+        found.send(post.name).unwrap();
+        None
+    });
+    acted.run(&mut write, run).await;
+    assert_eq!(seen.recv().unwrap(), b"renamed");
+    let outside = site.db.post(1).await.unwrap().unwrap();
+    assert_eq!(outside.name, b"hello-world");
 }
 
 /// The cron publishes the scheduled posts of an extension's types as PHP

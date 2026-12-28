@@ -317,6 +317,8 @@ pub(crate) struct Shared {
     settings_errors: Mutex<Vec<(usize, SettingsError)>>,
     /// What the extensions' `add_meta_boxes` callbacks added and removed.
     box_events: Mutex<Vec<(usize, BoxEvent)>>,
+    /// The privacy policy texts the extensions suggest (SDK 0.10).
+    policies: Mutex<Vec<(String, String)>>,
     /// The Help panel of the extension page being loaded (SDK 0.10).
     help: Mutex<Help>,
     /// The meta boxes the editor of the request prints, as resolved.
@@ -387,6 +389,9 @@ const MAX_SETTINGS_MESSAGE: usize = 4096;
 
 /// The most tabs of a Help panel an extension sets.
 const MAX_HELP_TABS: usize = 16;
+
+/// The most privacy policy texts a request takes.
+const MAX_POLICIES: usize = 64;
 
 /// The most bytes a dashboard widget, or a section or field of a core
 /// Settings screen, prints.
@@ -493,6 +498,7 @@ impl Request {
             rendering: AtomicBool::new(false),
             settings_errors: Mutex::default(),
             box_events: Mutex::default(),
+            policies: Mutex::default(),
             help: Mutex::default(),
             boxes_saving: Mutex::default(),
             boxes_resolved: Mutex::default(),
@@ -1392,6 +1398,14 @@ impl hyscribe_model::hooks::Dispatch for Request {
 
     fn term_count(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
         self.0.count_terms(taxonomy, callback, tt_ids)
+    }
+
+    fn personal_data(&self, list: &str, callback: &str, args: [Value; 2]) -> Option<Value> {
+        self.0.personal_data(list, callback, &args)
+    }
+
+    fn policy_content(&self) -> Vec<(String, String)> {
+        lock(&self.0.policies).clone()
     }
 
     fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
@@ -2358,6 +2372,47 @@ impl Shared {
         );
         *lock(&self.counting) = outer;
         matches!(answer, Called::Answered(_))
+    }
+
+    /// `call_user_func( $exporter['callback'], $email_address, $page )` of an
+    /// entry of the filter `list`: the first callback on the filter
+    /// `callback` of an extension with one on `list` too, so a person's
+    /// address goes only where the owner let personal data go.
+    fn personal_data(&self, list: &str, callback: &str, args: &[Value]) -> Option<Value> {
+        let extensions = self.extensions.list.iter().enumerate();
+        let mut found = Vec::new();
+        for (ext, extension) in extensions.filter(|(_, extension)| !extension.disabled()) {
+            let hooks = || {
+                extension
+                    .registered
+                    .hooks
+                    .iter()
+                    .filter(|hook| !hook.action)
+            };
+            if hooks().any(|hook| hook.hook == list) {
+                let named = hooks().filter(|hook| hook.hook == callback);
+                found.extend(named.map(|hook| (hook.priority, ext, hook.callback)));
+            }
+        }
+        let &(_, ext, number) = found.iter().min_by_key(|(priority, ..)| *priority)?;
+        let answer = self.call(ext, number, callback, args, Registered::Other);
+        Some(answer.unwrap_or_default())
+    }
+
+    /// `wp_add_privacy_policy_content( $name, $text )`, once for the same two.
+    pub(crate) fn add_policy_content(&self, name: String, text: String) -> Result<(), String> {
+        let mut policies = lock(&self.policies);
+        let added = (name, text);
+        if added.0.is_empty() || added.1.is_empty() || policies.contains(&added) {
+            return Ok(());
+        }
+        if policies.len() >= MAX_POLICIES {
+            return Err(format!(
+                "a request takes at most {MAX_POLICIES} policy texts"
+            ));
+        }
+        policies.push(added);
+        Ok(())
     }
 
     /// The `update_count_callback` running, if any.

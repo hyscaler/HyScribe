@@ -575,7 +575,7 @@ pub fn names(names: &str) -> std::collections::BTreeSet<String> {
 pub fn grants() -> Grants {
     Grants {
         filters: names(
-            "the_content pre_render_block ext_trap ext_loop ext_grow ext_late ext_order ext_options ext_cron ext_echo \
+            "the_content pre_render_block ext_trap ext_loop ext_grow ext_late ext_order the_title ext_export_orders ext_export_bad ext_export_last ext_erase_orders ext_erase_bad ext_erase_last ext_options ext_cron ext_echo \
              ext_meta ext_query ext_mail ext_auth ext_assets ext_interactivity script_module_data_ext/live ext_fire ext_chain ext_remove ext_current \
              ext_bad_json ext_error ext_stack ext_dive ext_refire ext_count ext_gone ext_nest ext_form ext_widget body_class \
              register_post_type_args register_ext_closed_post_type_args register_taxonomy_args register_ext_hidden_taxonomy_args \
@@ -625,7 +625,7 @@ pub fn grants() -> Grants {
              wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed script_loader_tag login_enqueue_scripts register_form login_form login_form_top login_form_middle \
              login_form_bottom lostpassword_form lostpassword_errors authenticate pre_comment_on_post \
              wp_authenticate_user wp_login_failed login_errors resetpass_form wp_handle_upload \
-             page_attributes_dropdown_pages_args redirect_post_location preview_post_link wp_link_query_args wp_revisions_to_keep wp_ext_record_revisions_to_keep post_password_required admin_action_ext_copy admin_action_ext_quiet admin_action_ext_unchecked admin_action_trash",
+             page_attributes_dropdown_pages_args redirect_post_location preview_post_link wp_link_query_args wp_revisions_to_keep wp_ext_record_revisions_to_keep post_password_required admin_action_ext_copy admin_action_ext_quiet admin_action_ext_unchecked admin_action_trash wp_privacy_personal_data_exporters wp_privacy_personal_data_erasers",
         ),
         shortcodes: names("ext ext_gone"),
         options: names(

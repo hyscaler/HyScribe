@@ -291,6 +291,17 @@ fn dashboard() -> Screen<'static> {
     }
 }
 
+/// A site that names no Site Editor file for its classic theme has no link
+/// to it.
+#[test]
+fn a_classic_theme_may_have_no_site_editor() {
+    let user = Caps(&["read", "switch_themes", "edit_theme_options"], 0, None);
+    assert_eq!(user.classic_editor(), None);
+    let menu = admin_menu(&user, &dashboard(), Look::Classic(false), "").unwrap();
+    assert!(menu.contains(">Themes </a>"), "{menu}");
+    assert!(!menu.contains("site-editor"), "{menu}");
+}
+
 /// The counts are PHP's: one comment, thousands, and the critical issues
 /// of the cached Site Health check, or none when it is missing or empty.
 #[test]

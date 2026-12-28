@@ -657,6 +657,12 @@ impl MenuUser for Admin<'_> {
             .map(|(_, page)| plugin_page(page))
             .collect()
     }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        let running = self.site.running.as_ref();
+        running
+            .map(|running| running.request.hidden_items())
+            .unwrap_or_default()
+    }
 }
 
 /// The `featuredImageId` of the media settings: the post's thumbnail, `-1`
@@ -1331,7 +1337,9 @@ impl PostsSite for Admin<'_> {
         self.site.added_image_sizes()
     }
     fn post_class(&self, class: &str, post: &Post) -> String {
-        let classes = hyscribe_render::post::post_class(&self.reads.reads, None, class, post);
+        let classes = hyscribe_render::global::with_post(post.id, || {
+            hyscribe_render::post::post_class(&self.reads.reads, None, class, post)
+        });
         String::from_utf8_lossy(&classes).into_owned()
     }
     fn post_terms(&self, post: &Post, taxonomy: &str) -> Vec<Term> {

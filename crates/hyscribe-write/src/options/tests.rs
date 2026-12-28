@@ -72,6 +72,45 @@ async fn adds_options() {
     .await;
 }
 
+/// An option an extension registered with a default has it while it is not
+/// stored: an update to it writes nothing, any other adds the row.
+#[tokio::test]
+async fn a_registered_default_is_the_missing_option_s_value() {
+    check(
+        "option-default",
+        async |_| (),
+        async |write, ()| {
+            let default = entries(&[("default", text("given"))]);
+            let names = ["oracle_missing", "oracle_changed", "oracle_stored"];
+            let settings = names.map(|name| (name.to_string(), default.clone()));
+            let request = hyscribe_testkit::hooks::settings(settings.to_vec());
+            let run = async {
+                let [missing, changed, stored] = names;
+                let read = get_option(write, missing).await.unwrap();
+                assert_eq!(read, text("given"));
+                let same = update_option(write, missing, &text("given"), None).await;
+                assert!(!same.unwrap());
+                let other = update_option(write, changed, &text("other"), None).await;
+                assert!(other.unwrap());
+                let added = add_option(write, stored, &text("given"), None).await;
+                assert!(added.unwrap());
+                let off = Some(Autoload::Off);
+                let later = update_option(write, stored, &text("later"), off).await;
+                assert!(later.unwrap());
+                let refused = add_option(write, stored, &text("refused"), None).await;
+                assert!(!refused.unwrap());
+                assert!(!delete_option(write, missing).await.unwrap());
+                assert_eq!(
+                    get_option(write, "oracle_none").await.unwrap(),
+                    Value::Bool(false)
+                );
+            };
+            hyscribe_model::hooks::within(Some(request), run).await;
+        },
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn updates_options() {
     let setup = async |write: &mut Write<'_>| {

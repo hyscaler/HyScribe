@@ -84,6 +84,8 @@ fn the_admin_bar_is_php_s() {
             None,
         );
         let php = hs_admin(&String::from_utf8(unhex(f[2])).unwrap());
+        // The recorded slice ends with the page template's own newline.
+        let ours = ours + "\n";
         if ours != php {
             failures.push(format!("{role} {}{}", f[1], first_difference(&php, &ours)));
         }
@@ -133,6 +135,9 @@ impl MenuUser for Fake {
         None
     }
     fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
+        Vec::new()
+    }
+    fn hidden_items(&self) -> Vec<(String, String)> {
         Vec::new()
     }
 }

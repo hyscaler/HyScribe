@@ -47,8 +47,9 @@ pub(super) struct Field<'a> {
     pub(super) description: &'a str,
     /// `(string) $this->value()`.
     pub(super) value: &'a str,
-    /// The id of the setting its `data-customize-setting-link` names.
-    pub(super) link: &'a str,
+    /// The id of its `default` setting, which its input is linked to, none
+    /// where it has none.
+    pub(super) link: Option<&'a str>,
     pub(super) attrs: &'a Attrs,
 }
 
@@ -85,7 +86,10 @@ impl Field<'_> {
     }
 
     fn link(&self) -> String {
-        format!("data-customize-setting-link=\"{}\"", attr(self.link))
+        match self.link {
+            Some(id) => format!("data-customize-setting-link=\"{}\"", attr(id)),
+            None => "data-customize-setting-key-link=\"default\"".to_string(),
+        }
     }
 
     /// The label and description that begin most templates, the label a
@@ -122,7 +126,12 @@ impl Field<'_> {
 
 /// A control with no server markup: its template draws it.
 pub(super) fn empty(field: &Field) -> String {
-    format!("{}</li>", field.open())
+    printed(field, "")
+}
+
+/// A control whose own `render_content()` printed `inside`.
+pub(super) fn printed(field: &Field, inside: &str) -> String {
+    format!("{}{inside}</li>", field.open())
 }
 
 /// The default case: an `<input>` of the control's type.

@@ -2486,7 +2486,7 @@ fn theme_install() {
         done.out.contains("\nIt asks for:\n  Options: ext_note\n  Actions: ")
             && done
                 .out
-                .contains("\n  Filters: body_class, customize_dynamic_partial_args, customize_partial_render, customize_partial_render_hyscribe_dynamic, customize_render_partials_response, customize_sanitize_hyscribe_text, customize_sanitize_hyscribe_typed, customize_validate_hyscribe_text, excerpt_more, ext_theme, ext_theme_head\n"),
+                .contains("\n  Filters: body_class, customize_dynamic_partial_args, customize_partial_render, customize_partial_render_hyscribe_dynamic, customize_render_partials_response, customize_sanitize_hyscribe_text, customize_sanitize_hyscribe_typed, customize_validate_hyscribe_text, excerpt_more, ext_theme, ext_theme_head, sanitize_option_ext_note\n"),
         "{}",
         done.out
     );

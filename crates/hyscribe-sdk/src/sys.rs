@@ -1380,6 +1380,30 @@ pub mod customize {
         })
         .unwrap_or_default()
     }
+
+    pub fn register_type(
+        kind: CustomizeKind,
+        name: &str,
+        templates: &[String],
+    ) -> Result<(), SdkError> {
+        live("customize.register-type", |state| {
+            let own = (kind, name.into(), templates.to_vec());
+            state.customize_types.push(own);
+        })
+    }
+
+    pub fn register_type_like(kind: CustomizeKind, name: &str, core: &str) -> Result<(), SdkError> {
+        live("customize.register-type-like", |state| {
+            let like = (kind, name.into(), alloc::vec![core.into()]);
+            state.customize_types.push(like);
+        })
+    }
+
+    pub fn change(kind: CustomizeKind, id: &str, args: &str) -> Result<(), SdkError> {
+        live("customize.change", |state| {
+            state.presented.push((kind, id.into(), args.into()));
+        })
+    }
 }
 
 pub mod admin {
@@ -1417,6 +1441,18 @@ pub mod admin {
 
     pub fn add_page(page: &Page) -> Result<(), SdkError> {
         registering("admin.add-page", |state| state.pages.push(page.clone()))
+    }
+
+    pub fn add_page_at(page: &Page, position: f64) -> Result<(), SdkError> {
+        registering("admin.add-page-at", |state| {
+            state.pages_at.push((page.clone(), position));
+        })
+    }
+
+    pub fn remove_submenu_page(menu: &str, item: &str) -> Result<(), SdkError> {
+        registering("admin.remove-submenu-page", |state| {
+            state.hidden_items.push((menu.into(), item.into()));
+        })
     }
 
     pub fn register_setting(

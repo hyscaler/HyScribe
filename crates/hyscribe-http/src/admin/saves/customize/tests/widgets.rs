@@ -129,8 +129,7 @@ async fn a_raw_widget_never_stores_markup_its_user_may_not_post() {
     assert!(unported(sent));
 }
 
-/// A widget whose class stored nothing yet gets its option, and one whose
-/// option is no array is left alone.
+/// A widget whose class stored nothing yet, or no array, gets its option.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_widget_goes_into_its_class_s_option() {
     let _saves = SAVES.lock().await;
@@ -145,5 +144,7 @@ async fn a_widget_goes_into_its_class_s_option() {
     assert_eq!(search.as_deref(), Some("a:1:{i:3;a:0:{}}"));
     let text = r#"{"widget_text[3]":{"value":[]}}"#;
     let sent = rig.send(&mut conn, 1, &publishing(223, text, &[])).await;
-    assert!(unported(sent));
+    sent.unwrap();
+    let text = stored(&rig.db, "widget_text").await;
+    assert_eq!(text.as_deref(), Some("a:1:{i:3;a:0:{}}"));
 }

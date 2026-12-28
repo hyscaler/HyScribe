@@ -9,6 +9,8 @@
 //! ported (a schedule, an autosave, a changeset another user holds the lock
 //! of) answers 501 before anything is written.
 
+use std::collections::HashMap;
+
 use hyscribe_admin::actions::{self, Asked};
 use hyscribe_auth::caps::post_type_cap;
 use hyscribe_db::Write;
@@ -19,10 +21,11 @@ use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_write::Error;
 use hyscribe_write::actions::{apply_filters, do_action, fired};
 use hyscribe_write::caps::Caps;
+use hyscribe_write::options;
 use hyscribe_write::posts::Context;
-use hyscribe_write::posts::changeset;
+use hyscribe_write::posts::changeset::{self, replaced};
 use hyscribe_write::posts::custom_css::update_custom_css;
-use hyscribe_write::themes::{remove_theme_mod, set_theme_mod};
+use hyscribe_write::themes::{get_theme_mod, remove_theme_mod, set_theme_mod};
 
 use super::dashboard::context;
 use super::posts::unfiltered_html;
@@ -30,7 +33,7 @@ use super::{Acting, Ajax, Saving, Stop, read, text};
 use crate::admin::customize::env::{support_in, supports_in};
 use crate::customize::chain::{Lookup, Setting, Site};
 use crate::customize::menus::{CREATED, Menus};
-use crate::customize::settings::{Attachment, Problem, Reads, Update};
+use crate::customize::settings::{Attachment, Problem, Reads, Update, split_id};
 
 mod menus;
 
@@ -51,7 +54,7 @@ pub(super) struct Reading<'a>(pub(super) &'a dyn Acting, pub(super) &'a Context)
 impl Reads for Reading<'_> {
     fn option(&self, name: &str) -> Value {
         let stored = self.0.option(name);
-        stored.map_or(Value::Bool(false), Value::String)
+        stored.map_or(Value::Bool(false), |raw| options::stored(&raw))
     }
     /// `current_theme_supports( ...$args )`, a feature alone or with a key
     /// of its arguments, as the header's text and video are.
@@ -797,6 +800,36 @@ fn sanitized(
     setting.sanitize(chain, &saved.id, &saved.value).value()
 }
 
+/// The stored values the settings kept inside one change, each update the
+/// next one's start: `$aggregated_multidimensionals`, by the kind and the
+/// base of a setting.
+type Roots = HashMap<(String, String), Value>;
+
+/// The [`Roots`] of `settings`, read before one of them is saved.
+async fn roots(
+    write: &mut Write<'_>,
+    chain: &Site<'_>,
+    theme: (&str, &str),
+    settings: &[Saved],
+) -> Result<Roots, Error> {
+    let mut roots = Roots::new();
+    for saved in settings {
+        let (base, keys) = split_id(&saved.id);
+        let kind = match chain.find(&saved.id).known() {
+            Some(setting @ (Setting::Theme(..) | Setting::Widget(_))) if !keys.is_empty() => {
+                setting.kind()
+            }
+            _ => continue,
+        };
+        let held = match kind.as_str() {
+            "option" => options::get_option(write, &base).await?,
+            _ => get_theme_mod(write, theme, &base).await?,
+        };
+        roots.insert((kind, base), held);
+    }
+    Ok(roots)
+}
+
 /// `_wp_customize_publish_changeset()` and `_publish_changeset_values()`
 /// over the JSON the changeset was written as: what the menus' settings did.
 async fn publish<'a>(
@@ -808,6 +841,7 @@ async fn publish<'a>(
 ) -> Result<Publishing<'a>, Error> {
     let settings = saved_settings(content, theme.0);
     let mut publishing = Publishing::new(write, (site, chain), theme, settings).await?;
+    let mut roots = roots(write, chain, theme, &publishing.settings).await?;
     do_action(write, "customize_save", vec![Value::Null]);
     let mut at = 0;
     while let Some(saved) = publishing.settings.get(at) {
@@ -818,7 +852,7 @@ async fn publish<'a>(
             continue;
         };
         let id = saved.id.clone();
-        let base = id.split_once('[').map_or(id.as_str(), |(base, _)| base);
+        let (base, keys) = split_id(&id);
         do_action(write, &format!("customize_save_{base}"), vec![Value::Null]);
         if let Some(Setting::Menus(menus)) = chain.find(&id).known() {
             let caps = Caps::load(write, user, None, site.constants()).await?;
@@ -840,11 +874,18 @@ async fn publish<'a>(
             }
             continue;
         }
+        let value = match roots.get_mut(&(kind.clone(), base.clone())) {
+            Some(root) if !keys.is_empty() => {
+                *root = replaced(std::mem::take(root), &keys, value);
+                root.clone()
+            }
+            _ => value,
+        };
         match kind.as_str() {
-            "option" => match id.strip_suffix(']').and_then(|id| id.split_once('[')) {
-                Some((name, key)) => changeset::store_entry(write, (name, key), value).await?,
-                None => changeset::store_option(write, &id, value).await?,
-            },
+            "option" => {
+                let autoload = chain.autoload(&base);
+                changeset::store_option(write, &base, (value, autoload)).await?;
+            }
             // `WP_Customize_Filter_Setting::update()` stores nothing.
             "nothing" => {}
             "remove_mod" => remove_theme_mod(write, theme, &id).await?,
@@ -860,7 +901,7 @@ async fn publish<'a>(
                 let css = if css == b"0" { Vec::new() } else { css };
                 update_custom_css(write, &ctx, theme, &css).await?;
             }
-            _ => set_theme_mod(write, theme, &id, value).await?,
+            _ => set_theme_mod(write, theme, &base, value).await?,
         }
     }
     changeset::saved_after(write).await?;

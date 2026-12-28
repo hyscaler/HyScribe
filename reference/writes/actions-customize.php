@@ -51,6 +51,32 @@ $cz_theme = function ( $wp_customize ) {
 		2
 	);
 	$wp_customize->add_setting( 'ext_note', array( 'type' => 'option', 'default' => 'none' ) );
+	add_filter(
+		'sanitize_option_ext_note',
+		function ( $value ) {
+			if ( ! is_array( $value ) || ! isset( $value['size'] ) ) {
+				return $value;
+			}
+			if ( 'refused' === $value['size'] ) {
+				add_settings_error( 'ext_note', 'ext_size', 'That size is refused.' );
+			} elseif ( 'warned' === $value['size'] ) {
+				add_settings_error( 'ext_note', 'ext_size', 'That size is odd.', 'warning' );
+			} elseif ( 'gone' === $value['size'] ) {
+				unset( $value['size'] );
+			}
+			return $value;
+		}
+	);
+};
+
+// The settings of a theme kept inside an option and a mod, as `$autoload` stores the option.
+$cz_nested = fn( $autoload = null ) => function ( $wp_customize ) use ( $autoload ) {
+	foreach ( array( 'ext_note[size]', 'ext_note[deep][b]', 'ext_note[deep][c]', 'ext_note[]' ) as $id ) {
+		$wp_customize->add_setting( $id, array( 'type' => 'option', 'default' => 5 ) + ( null === $autoload ? array() : array( 'autoload' => $autoload ) ) );
+	}
+	foreach ( array( 'hyscribe_group[a]', 'hyscribe_group[b][7]', 'hyscribe_group' ) as $id ) {
+		$wp_customize->add_setting( $id, array( 'default' => 'x', 'sanitize_callback' => fn( $value ) => is_string( $value ) ? trim( $value ) : $value ) );
+	}
 };
 
 // The answer with what depends on the run masked.
@@ -104,6 +130,7 @@ $cz_save = function ( $name, $uuid, $fields, $user = 1 ) use ( $cz_theme, $cz_ma
 	remove_filter( 'wp_doing_ajax', '__return_true' );
 	unset( $GLOBALS['wp_customize'] );
 	// The settings' callbacks are attached to hooks that outlive the manager: a second save in one process would run them twice.
+	remove_all_filters( 'sanitize_option_ext_note' );
 	foreach ( array( 'hyscribe_text' ) as $id ) {
 		foreach ( array( 'customize_validate_', 'customize_sanitize_', 'customize_sanitize_js_' ) as $hook ) {
 			remove_all_filters( $hook . $id );
@@ -177,6 +204,20 @@ $cz_widget = function ( $name, $n, $data, $more = array(), $nothing = false ) us
 };
 $cz_text = serialize( array( 'title' => 'Signed', 'text' => '<b>x</b>', 'filter' => true, 'visual' => true ) );
 
+// The settings of `$cz_nested` saved over `$note`, what the option holds, and `$group`, what the mod does.
+$cz_inside = function ( $name, $n, $data, $note = null, $group = null, $more = array(), $nothing = false, $autoload = null ) use ( $cz_case, $cz_nested ) {
+	$setup = function () use ( $cz_nested, $note, $group, $autoload ) {
+		if ( null !== $note ) {
+			update_option( 'ext_note', $note, true );
+		}
+		if ( null !== $group ) {
+			set_theme_mod( 'hyscribe_group', $group );
+		}
+		add_action( 'customize_register', $cz_nested( $autoload ) );
+	};
+	return array( 'setup' => $setup ) + $cz_case( $name, $n, $data, $more, 1, $nothing );
+};
+
 $cz_editor = null;
 
 return array(
@@ -195,6 +236,20 @@ return array(
 	'customize-site-icon'             => $cz_case( 'customize-site-icon', 5, array( 'site_icon' => array( 'value' => '7' ) ) ),
 	'customize-theme-setting'         => $cz_case( 'customize-theme-setting', 6, array( 'hyscribe_text' => array( 'value' => 'x' ) ) ),
 	'customize-theme-option'          => $cz_case( 'customize-theme-option', 7, array( 'ext_note' => array( 'value' => 'y' ) ) ),
+	// Settings kept inside an option or a mod: each update puts its value in what the one before left.
+	'customize-inside-option'         => $cz_inside( 'customize-inside-option', 130, array( 'ext_note[size]' => array( 'value' => '9' ), 'ext_note[deep][b]' => array( 'value' => array( 'x' => 1 ) ) ) ),
+	'customize-inside-option-stored'  => $cz_inside( 'customize-inside-option-stored', 131, array( 'ext_note[size]' => array( 'value' => '9' ), 'ext_note[deep][b]' => array( 'value' => 'new' ), 'ext_note[]' => array( 'value' => 'unnamed' ) ), array( 'kept' => 1, 'size' => 3, 'deep' => 'text' ) ),
+	'customize-inside-option-text'    => $cz_inside( 'customize-inside-option-text', 132, array( 'ext_note[deep][c]' => array( 'value' => false ) ), 'a text' ),
+	'customize-inside-option-same'    => $cz_inside( 'customize-inside-option-same', 133, array( 'ext_note[size]' => array( 'value' => 3 ) ), array( 'size' => 3 ) ),
+	'customize-inside-option-whole'   => $cz_inside( 'customize-inside-option-whole', 134, array( 'ext_note' => array( 'value' => array( 'other' => 1 ) ), 'ext_note[size]' => array( 'value' => '9' ) ), array( 'kept' => 1 ) ),
+	'customize-inside-option-lazy'    => $cz_inside( 'customize-inside-option-lazy', 135, array( 'ext_note[size]' => array( 'value' => '9' ) ), null, null, array(), false, false ),
+	'customize-inside-option-refused' => $cz_inside( 'customize-inside-option-refused', 136, array( 'ext_note[size]' => array( 'value' => 'refused' ), 'ext_note[deep][b]' => array( 'value' => 'x' ) ), array( 'kept' => 1 ), null, array(), true ),
+	'customize-inside-option-gone'    => $cz_inside( 'customize-inside-option-gone', 137, array( 'ext_note[size]' => array( 'value' => 'gone' ) ), null, null, array(), true ),
+	'customize-inside-option-warned'  => $cz_inside( 'customize-inside-option-warned', 138, array( 'ext_note[size]' => array( 'value' => 'warned' ) ) ),
+	'customize-inside-option-draft'   => $cz_inside( 'customize-inside-option-draft', 139, array( 'ext_note[size]' => array( 'value' => '9' ), 'hyscribe_group[a]' => array( 'value' => 'm' ) ), null, null, array( 'customize_changeset_status' => 'draft' ) ),
+	'customize-inside-mod'            => $cz_inside( 'customize-inside-mod', 140, array( 'hyscribe_group[a]' => array( 'value' => 'm' ), 'hyscribe_group[b][7]' => array( 'value' => 'n' ) ) ),
+	'customize-inside-mod-stored'     => $cz_inside( 'customize-inside-mod-stored', 141, array( 'hyscribe_group[a]' => array( 'value' => 'm' ), 'hyscribe_group[b][7]' => array( 'value' => 'n' ), 'blogname' => array( 'value' => 'With both' ) ), null, array( 'b' => array( 7 => 'old', 'k' => 1 ), 'z' => 2 ) ),
+	'customize-inside-unknown'        => $cz_inside( 'customize-inside-unknown', 142, array( 'ext_note[other]' => array( 'value' => 'x' ) ), null, null, array(), true ),
 	'customize-customized-field'      => $cz_case( 'customize-customized-field', 8, null, array( 'customized' => wp_json_encode( array( 'blogname' => 'From customized', 'hyscribe_text' => 'z' ) ) ) ),
 	'customize-invalid-value'         => $cz_case( 'customize-invalid-value', 9, array( 'hyscribe_text' => array( 'value' => 'bad' ), 'blogname' => array( 'value' => 'Kept out' ) ), array(), 1, true ),
 	'customize-unrecognized'          => $cz_case( 'customize-unrecognized', 10, array( 'no_such_setting' => array( 'value' => 'x' ) ), array(), 1, true ),

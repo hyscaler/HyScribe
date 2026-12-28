@@ -20,7 +20,7 @@ use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
-use crate::calls;
+use crate::calls::{self, registered_default};
 use crate::clock::{Spent, Times};
 use crate::depth;
 use crate::extension::{Answered, Args, Done, Previous, Rendered};
@@ -599,6 +599,20 @@ impl Request {
         all.swap_remove(0)
     }
 
+    /// What `run` answers, and the code and message of each settings error of
+    /// type `error` added while it ran, which the request does not keep.
+    pub fn keeping_settings_errors<R>(
+        &self,
+        run: impl FnOnce() -> R,
+    ) -> (R, Vec<(String, String)>) {
+        let kept = lock(&self.0.settings_errors).len();
+        let answer = run();
+        let added = lock(&self.0.settings_errors).split_off(kept);
+        let errors = added.into_iter().filter(|(_, error)| error.3 == "error");
+        let errors = errors.map(|(_, (_, code, message, _))| (code, message));
+        (answer, errors.collect())
+    }
+
     /// [`Request::filter`] of a filter core has callbacks on: before the
     /// callbacks of each priority, `core( Some( $priority ), $value )` runs
     /// core's up to it, then `core( None, $value )` the rest.
@@ -1124,6 +1138,18 @@ impl Request {
         pages.collect()
     }
 
+    /// `remove_submenu_page()` of the extensions: each menu and entry, but
+    /// an entry another extension added.
+    pub fn hidden_items(&self) -> Vec<(String, String)> {
+        let pages = self.pages();
+        let list = self.0.extensions.list.iter().enumerate();
+        let hidden = list.flat_map(|(ext, extension)| {
+            let items = extension.hidden_items().iter();
+            items.map(move |item| (ext, item.clone()))
+        });
+        without_others(hidden, &pages)
+    }
+
     /// What the admin page `slug` of extension `ext` prints where PHP runs
     /// `do_action( $page_hook )`: its callback's answer, as an action that
     /// prints prints it; none on a fault, after which PHP prints no more of
@@ -1373,6 +1399,20 @@ impl hyscribe_model::hooks::Dispatch for Request {
             args: own.args,
         });
         own.collect()
+    }
+
+    fn settings(&self) -> Vec<(String, Value)> {
+        let mut last: Vec<(String, Value)> = Vec::new();
+        for setting in Request::settings(self) {
+            match last
+                .iter_mut()
+                .find(|(option, _)| *option == setting.option)
+            {
+                Some((_, args)) => *args = setting.args,
+                None => last.push((setting.option, setting.args)),
+            }
+        }
+        last
     }
 
     fn theme_supports(&self, feature: &str) -> bool {
@@ -1718,6 +1758,13 @@ impl Shared {
         }
         lock(&self.current).pop();
         printed
+    }
+
+    /// The default an extension registered the option `name` with, of the
+    /// last that registered it.
+    pub(crate) fn option_default(&self, name: &str) -> Option<Value> {
+        let list = self.extensions.list.iter();
+        registered_default(list.flat_map(|extension| extension.settings()), name)
     }
 
     fn count_unrun(&self, hook: &str) {
@@ -2707,6 +2754,22 @@ fn core_caps(answer: Option<&Value>) -> bool {
     };
     let items = answer.and_then(Value::as_array);
     items.is_some_and(|items| items.iter().all(|(_, cap)| core(cap)))
+}
+
+/// The menu entries of `hidden` but those whose page an extension other than
+/// the one that hides it added.
+fn without_others(
+    hidden: impl Iterator<Item = (usize, (String, String))>,
+    pages: &[(usize, AdminPage)],
+) -> Vec<(String, String)> {
+    let others = |ext: usize, slug: &str| {
+        let mut pages = pages.iter();
+        pages.any(|(of, page)| *of != ext && page.slug == slug)
+    };
+    hidden
+        .filter(|(ext, (_, slug))| !others(*ext, slug))
+        .map(|(_, item)| item)
+        .collect()
 }
 
 /// Whether `hook` is a `get_the_author_{$field}` or `the_author_{$field}`

@@ -74,7 +74,7 @@ fn settings(site: &dyn WidgetsSite) -> Value {
 /// Puts the block editor of the sidebars in the Customizer, as
 /// `WP_Customize_Widgets::enqueue_scripts()` does after `admin_enqueue_scripts`.
 pub(crate) fn customize_widgets(site: &dyn PostsSite, assets: &mut Assets) {
-    let settings = get_block_editor_settings(site, legacy_settings(), Editor::Widgets);
+    let settings = get_block_editor_settings(site, legacy_settings(), Editor::CustomizeWidgets);
     let editor = format!(
         "wp.domReady( function() {{\n\t\t\t\t\t   wp.customizeWidgets.initialize( \"widgets-customizer\", {} );\n\t\t\t\t\t}} );",
         json(&settings)

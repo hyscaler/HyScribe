@@ -37,6 +37,7 @@ KEYS = {
     "copy_from": "`[roles] copy_from`",
     "core_post": "`[capabilities] core_posts` for a page",
     "core_setting": "`[admin] core_settings` for a core screen",
+    "hidden_item": "none for a menu it added, else `[admin] hidden_items`",
     "creates": "`[users] create`",
     "cron": "`[hooks] actions` or `sensitive`",
     "customers": "`[users] customers`",

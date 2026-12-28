@@ -264,15 +264,9 @@ fn plan(context: &Context, params: &Params) -> Result<Plan, RestError> {
                 break;
             }
         }
-        // Only core's settings registered with a default have one here: the
-        // options of the extensions have theirs from `get_option()`.
-        let default = schema
-            .get_str("default")
-            .filter(|default| **default != Value::Null)
-            .filter(|_| core().iter().any(|core| core.option == option));
         save.options.push(Setting {
             value,
-            default: default.cloned(),
+            default: core_default(&option, &schema),
             option,
         });
     }
@@ -281,6 +275,14 @@ fn plan(context: &Context, params: &Params) -> Result<Plan, RestError> {
         Write::Settings(Box::new(save)),
         Value::Null,
     ))
+}
+
+/// The default core registered `option` with: the options of the extensions
+/// have theirs from `get_option()`.
+fn core_default(option: &str, schema: &Value) -> Option<Value> {
+    let default = schema.get_str("default")?;
+    let registered = core().iter().any(|core| core.option == option);
+    (registered && *default != Value::Null).then(|| default.clone())
 }
 
 /// The answer once written: the settings as they are, or PHP's error for

@@ -122,9 +122,42 @@ fn a_schema_s_objects_are_closed() {
             r#"{"type":"array","items":{"type":"object","additionalProperties":false}}"#,
         ),
         (r#"{"type":"array"}"#, r#"{"type":"array"}"#),
+        (
+            r#"{"type":["string","null"]}"#,
+            r#"{"type":["string","null"]}"#,
+        ),
     ] {
         assert_eq!(closed(json(given)), json(expected), "{given}");
     }
+}
+
+/// An update takes each setting by its schema, but for its default.
+#[test]
+fn an_update_s_arguments_leave_out_the_default() {
+    let args_of = r#"{"type":"integer","default":3,"show_in_rest":true}"#;
+    let own = vec![("ext_a".to_string(), json(args_of))];
+    let all = hooks::scoped(&hyscribe_testkit::hooks::settings(own), args);
+    assert_eq!(all.len(), core().len() + 1);
+    assert_eq!(all[0].name, "ext_a");
+    assert_eq!(
+        all[0].schema,
+        json(r#"{"type":"integer","title":"","description":""}"#)
+    );
+    assert!(all[0].validate);
+}
+
+/// Only a setting of WordPress's with a default hands one to the write.
+#[test]
+fn core_s_defaults_go_with_the_write() {
+    let schema = json(r#"{"default":10}"#);
+    assert_eq!(
+        core_default("posts_per_page", &schema),
+        Some(Value::Int(10))
+    );
+    assert_eq!(core_default("ext_a", &schema), None);
+    let none = json(r#"{"default":null}"#);
+    assert_eq!(core_default("posts_per_page", &none), None);
+    assert_eq!(core_default("posts_per_page", &json("{}")), None);
 }
 
 /// A name is kept once for the process, up to its bound.

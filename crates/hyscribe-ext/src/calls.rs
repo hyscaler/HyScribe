@@ -3894,6 +3894,10 @@ const ANSWERED_ON: [&str; 2] = ["parse_request", "template_redirect"];
 /// with a body, and `shutdown` answers nothing, as the response is sent.
 const REDIRECTED_ON: [&str; 2] = ["wp_loaded", "wp"];
 
+/// The action every admin request fires before its screen, where a plugin
+/// keeps people out of the dashboard, on the own site only.
+const ADMIN_INIT: &str = "admin_init";
+
 /// The beginning of the hooks `admin-ajax.php` fires, whose callbacks
 /// answer with `wp_send_json()` and `wp_die()` (SDK 0.8).
 const AJAX: &str = "wp_ajax_";
@@ -4414,6 +4418,7 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         AJAX,
         LOAD,
         ADMIN_ACTION,
+        ADMIN_INIT,
     ];
     let (site, shared, me) = answering(state, &hooks)?;
     let action = shared.fired_by_host(|hook| hook.starts_with(ADMIN_ACTION));
@@ -4421,19 +4426,21 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         let why = "an admin action redirects once a nonce and a capability passed in the request";
         return Err(SdkError::Denied(why.into()));
     }
-    let approved = state.grants.redirects_to(&location);
+    let own = shared.fired_by_host(|hook| hook == ADMIN_INIT);
+    let approved = !own && state.grants.redirects_to(&location);
     answer_request(&shared, Reply::Redirect(location, status, by, approved))
 }
 
 /// `wp_die( $message, $title, array( 'response' => $status ) )` in an
 /// admin page's `load-{$page_hook}` (SDK 0.8) or an `admin_action_{$action}`
-/// (SDK 0.10): its page, the message markup; and in `pre_comment_on_post`
-/// (SDK 0.10): the comment's refusal.
+/// (SDK 0.10): its page, the message markup; in `admin_init`; and in
+/// `pre_comment_on_post` (SDK 0.10): the comment's refusal.
 fn wp_die(state: &State, (message, title, status): (String, String, u16)) -> Result<(), SdkError> {
     if !(100..600).contains(&status) {
         return Err(SdkError::Invalid("a status from 100 to 599".into()));
     }
-    let (_, shared, _) = answering(state, &[LOAD, ADMIN_ACTION, COMMENT_CHECK])?;
+    let hooks = [LOAD, ADMIN_ACTION, COMMENT_CHECK, ADMIN_INIT];
+    let (_, shared, _) = answering(state, &hooks)?;
     if status < 400 && shared.fired_by_host(|hook| hook == COMMENT_CHECK) {
         return Err(SdkError::Invalid(
             "a comment is refused with a status from 400 to 599".into(),
@@ -4489,9 +4496,15 @@ fn settings_errors(state: &State, setting: &str) -> Vec<u8> {
 }
 
 /// `wp_enqueue_media()` on an hs-admin screen (SDK 0.9), in
-/// `admin_enqueue_scripts` or a page's `load-{$page_hook}`.
+/// `admin_enqueue_scripts`, a page's `load-{$page_hook}` or its callback.
 fn enqueue_media(state: &State, post: Option<u64>) -> Result<(), SdkError> {
-    answering(state, &[ENQUEUE, LOAD])?;
+    let (_, shared, me) = state.live()?;
+    let own = shared.extensions.list.get(me);
+    let pages = own.map_or(&[][..], |own| own.pages());
+    let current = shared.current().unwrap_or_default();
+    if !pages.iter().any(|page| page.slug == current) {
+        answering(state, &[ENQUEUE, LOAD])?;
+    }
     let site = state.site();
     site.and_then(|site| site.enqueue_media(post).map_err(failed))
 }
@@ -5721,6 +5734,7 @@ const UNGRANTED: &[&str] = &[
     "is_plugin_active",
     "is_plugin_inactive",
     "wp_get_theme",
+    "wp_max_upload_size",
     "sanitize_text_field",
     "sanitize_email",
     "sanitize_title",

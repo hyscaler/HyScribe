@@ -6119,6 +6119,7 @@ pub(crate) mod private_views;
 mod query_kinds;
 mod rest_content;
 mod search_order;
+mod shop_admin;
 pub(crate) mod toolbar;
 mod user_actions;
 pub(crate) mod users_sitemap;

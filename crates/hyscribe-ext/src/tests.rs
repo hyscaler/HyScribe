@@ -1987,6 +1987,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "get_shortlink",
             "get_the_author_display_name",
             "get_the_author_user_description",
+            "load-ext_product_page_hyscribe-test-reviews",
             "load-options-permalink.php",
             "load-toplevel_page_hyscribe-test-file",
             "login_enqueue_scripts",
@@ -3186,10 +3187,10 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         init,
         &denied("parse_request or template_redirect or wp_ajax_* or load-*"),
         &denied(
-            "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_*",
+            "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_* or admin_init",
         ),
         &denied("template_redirect"),
-        &denied("load-* or admin_action_* or pre_comment_on_post"),
+        &denied("load-* or admin_action_* or pre_comment_on_post or admin_init"),
         r#"Err(SdkError::Invalid("a status from 100 to 599"))"#,
         &denied("admin_enqueue_scripts or load-*"),
         init,
@@ -3396,7 +3397,7 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let body = denied("parse_request or template_redirect or wp_ajax_* or load-*");
     let moved = denied(
-        "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_*",
+        "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_* or admin_init",
     );
     let expected = [
         ("wp_loaded", body.as_str(), "Ok(())"),
@@ -3570,7 +3571,7 @@ fn a_load_action_an_extension_fires_answers_nothing() -> Result<(), Fault> {
     let request = loaded.request(&site);
     let load = "load-toplevel_page_hyscribe-test-top";
     request.filter("ext_refire", text(load), &[]);
-    let why = "answered on load-* or admin_action_* or pre_comment_on_post only";
+    let why = "answered on load-* or admin_action_* or pre_comment_on_post or admin_init only";
     let reports = request.reports();
     let refused =
         |report: &Report| report.hook == load && format!("{:?}", report.fault).contains(why);

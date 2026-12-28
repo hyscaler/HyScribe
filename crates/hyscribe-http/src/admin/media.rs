@@ -19,7 +19,9 @@ use hyscribe_auth::caps::CapabilityData;
 use hyscribe_image::edit::Stopped;
 use hyscribe_image::history::parse;
 use hyscribe_model::Post;
-use hyscribe_phpser::{Key, Maybe, Value, absint, json_encode, maybe_unserialize, wp_basename};
+use hyscribe_phpser::{
+    Key, Maybe, Value, absint, json_encode, maybe_unserialize, urlencode, wp_basename,
+};
 use hyscribe_render::attachment::{
     attachment_link, attachment_url, constrain_dimensions, icon_name,
     image_constrain_size_for_edit, image_downsize, metadata,
@@ -245,6 +247,20 @@ fn query_attachments(admin: &Admin, asked: &Asked) -> Option<Response> {
     })
 }
 
+/// The sizes the media library shows of an image.
+pub(super) const SIZES: [&str; 3] = ["thumbnail", "medium", "large"];
+
+/// The post types of WordPress's own that no screen edits.
+const WITHOUT_SCREEN: [&str; 7] = [
+    "nav_menu_item",
+    "custom_css",
+    "customize_changeset",
+    "oembed_cache",
+    "user_request",
+    "wp_font_family",
+    "wp_font_face",
+];
+
 /// `landscape` or `portrait`.
 fn orientation(width: &Value, height: &Value) -> Value {
     let portrait = height.to_float() > width.to_float();
@@ -252,15 +268,31 @@ fn orientation(width: &Value, height: &Value) -> Value {
 }
 
 /// `get_edit_post_link( $post, 'raw' )`: null for a user who may not edit
-/// it; `None` for a post type whose screen is not `post.php`.
-fn edit_link(admin: &Admin, post: &Post) -> Option<Value> {
-    if !["post", "page", "attachment", "wp_block"].contains(&post.post_type.as_str()) {
-        return None;
+/// it and for a type nothing registers, empty for a type without a screen.
+fn edit_link(admin: &Admin, post: &Post) -> Value {
+    if !admin.can_for("edit_post", post.id) {
+        return Value::Null;
     }
-    Some(match admin.can_for("edit_post", post.id) {
-        true => text(admin.admin_url(&format!("post.php?post={}&action=edit", post.id))),
-        false => Value::Null,
-    })
+    let (id, kind) = (post.id, post.post_type.as_str());
+    let path = match kind {
+        "post" | "page" | "attachment" | "wp_block" => format!("post.php?post={id}&action=edit"),
+        "revision" => format!("revision.php?revision={id}"),
+        "wp_navigation" => format!("site-editor.php?p=/wp_navigation/{id}&canvas=edit"),
+        "wp_template" | "wp_template_part" => {
+            let stylesheet = PostsSite::option(admin, "stylesheet").unwrap_or_default();
+            let name = urlencode(&[&stylesheet[..], b"//", &post.name].concat());
+            let name = String::from_utf8_lossy(&name).into_owned();
+            format!("site-editor.php?p=/{kind}/{name}&canvas=edit")
+        }
+        "wp_global_styles" => "site-editor.php?canvas=edit&action=edit".into(),
+        _ if WITHOUT_SCREEN.contains(&kind) => return text(""),
+        _ => match admin.own_types().iter().find(|own| own.name == kind) {
+            Some(own) if own.show_ui => format!("post.php?post={id}&action=edit"),
+            Some(_) => return text(""),
+            None => return Value::Null,
+        },
+    };
+    text(admin.admin_url(&path))
 }
 
 /// `get_edit_user_link( $id )`: the profile for the user's own, empty for
@@ -318,14 +350,18 @@ fn featured_image(admin: &Admin, id: u64, size: &str) -> Option<Value> {
 }
 
 /// `wp_prepare_attachment_for_js( $post )` for the current user; `None`
-/// for what is not ported.
+/// where a read refuses it: the size of a file outside the uploads folder.
 pub(super) fn prepare_for_js(admin: &Admin, post: &Post) -> Option<Value> {
-    prepared_for_js(admin, post, &["thumbnail", "medium", "large"])
+    let meta = metadata(&admin.reads.reads, post.id).unwrap_or(Value::Null);
+    let file = PostsSite::meta(admin, post, "_wp_attached_file").unwrap_or_default();
+    file_size(admin, &meta, &file)?;
+    Some(prepared_for_js(admin, post, &SIZES))
 }
 
 /// [`prepare_for_js`] with the sizes `image_size_names_choose` leaves,
-/// which the site icon's cropper replaces.
-pub(super) fn prepared_for_js(admin: &Admin, post: &Post, names: &[&str]) -> Option<Value> {
+/// which the site icon's cropper replaces. A write answers with it, so it
+/// always answers: a size that cannot be known is left out.
+pub(super) fn prepared_for_js(admin: &Admin, post: &Post, names: &[&str]) -> Value {
     let reads = &admin.reads.reads;
     let id = post.id;
     let meta = metadata(reads, id).filter(|meta| !meta.is_empty());
@@ -395,8 +431,8 @@ pub(super) fn prepared_for_js(admin: &Admin, post: &Post, names: &[&str]) -> Opt
             ),
         ]),
     ));
-    let edit = edit_link(admin, post).unwrap_or(Value::Null);
-    data.push(("editLink", if editable { edit } else { Value::Bool(false) }));
+    let edit = editable.then(|| edit_link(admin, post));
+    data.push(("editLink", edit.unwrap_or(Value::Bool(false))));
     data.push(("meta", Value::Bool(false)));
     match PostsSite::userdata(admin, post.author) {
         Some(user) => {
@@ -419,10 +455,11 @@ pub(super) fn prepared_for_js(admin: &Admin, post: &Post, names: &[&str]) -> Opt
             false => parent.title.clone(),
         };
         data.push(("uploadedToTitle", text(title)));
-        data.push(("uploadedToLink", edit_link(admin, &parent)?));
+        data.push(("uploadedToLink", edit_link(admin, &parent)));
     }
     let empty = Value::Null;
-    let bytes = file_size(admin, meta.as_ref().unwrap_or(&empty), &file)?;
+    let bytes = file_size(admin, meta.as_ref().unwrap_or(&empty), &file);
+    let bytes = bytes.unwrap_or_default();
     if bytes != 0 {
         data.push(("filesizeInBytes", Value::Int(bytes)));
         data.push(("filesizeHumanReadable", text(size_format(bytes))));
@@ -466,11 +503,7 @@ pub(super) fn prepared_for_js(admin: &Admin, post: &Post, names: &[&str]) -> Opt
         ));
     }
     let data = Value::Array(data);
-    Some(hyscribe_model::hooks::apply_filters(
-        "wp_prepare_attachment_for_js",
-        data,
-        &[post, &meta],
-    ))
+    hyscribe_model::hooks::apply_filters("wp_prepare_attachment_for_js", data, &[post, &meta])
 }
 
 /// A song's or a video's length, tags and featured image, or its icon.

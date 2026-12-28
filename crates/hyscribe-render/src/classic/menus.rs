@@ -226,6 +226,7 @@ impl Classic {
                 search: get(&args, "search")
                     .filter(|search| !search.is_empty())
                     .map(|search| String::from_utf8_lossy(&search.to_php_string()).into_owned()),
+                name_like: None,
                 slugs: Vec::new(),
                 names: Vec::new(),
             },

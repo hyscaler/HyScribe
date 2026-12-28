@@ -80,11 +80,16 @@ struct Item {
     color_scheme: bool,
     deps: Vec<String>,
     ver: String,
+    /// A style's `$media`, `all` for the ones WordPress registers.
+    media: String,
     /// Registered with `in_footer`, so it prints with the footer scripts, not in the head.
     footer: bool,
     extra: Value,
     textdomain: bool,
 }
+
+/// The `$media` of a style registered without one.
+const ALL: &str = "all";
 
 fn registry() -> &'static HashMap<(bool, String), Arc<Item>> {
     static ITEMS: OnceLock<HashMap<(bool, String), Arc<Item>>> = OnceLock::new();
@@ -112,6 +117,7 @@ fn registry() -> &'static HashMap<(bool, String), Arc<Item>> {
                     color_scheme: field("src") == Value::Bool(true),
                     deps,
                     ver: text(&field("ver")),
+                    media: ALL.into(),
                     footer: field("args") == Value::Int(1),
                     extra: field("extra"),
                     textdomain: !field("textdomain").is_empty(),
@@ -136,6 +142,7 @@ fn made(src: &str, deps: &[String], ver: &str) -> Arc<Item> {
         color_scheme: false,
         deps: deps.to_vec(),
         ver: ver.to_string(),
+        media: ALL.into(),
         footer: false,
         extra: Value::Null,
         textdomain: false,
@@ -235,6 +242,7 @@ fn alias(footer: bool) -> Arc<Item> {
         color_scheme: false,
         deps: Vec::new(),
         ver: String::new(),
+        media: ALL.into(),
         footer,
         extra: Value::Null,
         textdomain: false,
@@ -317,6 +325,24 @@ impl Assets {
     pub fn register_style(&mut self, handle: &str, src: &str, ver: &str) {
         let item = made(src, &[], ver);
         self.styles.added.insert(handle.to_string(), item);
+    }
+
+    /// `wp_register_style( $handle, $src, $deps, $ver, $media )` of an
+    /// extension: none for a handle registered already, as in PHP, or one
+    /// that would need itself.
+    pub fn register_own_style(
+        &mut self,
+        (handle, src): (&str, &str),
+        (deps, ver): (&[String], &str),
+        media: &str,
+    ) {
+        if self.styles.registered(handle).is_none() && !self.styles.needs(deps, handle) {
+            let item = Arc::new(Item {
+                media: if media.is_empty() { ALL } else { media }.into(),
+                ..(*made(src, deps, ver)).clone()
+            });
+            self.styles.added.insert(handle.to_string(), item);
+        }
     }
 
     /// `wp_register_style( $handle, false, $deps, $ver )`: a style that is
@@ -948,9 +974,10 @@ impl Dependencies {
         };
         let href = self.versioned(urls, item, src, esc_url);
         let link = format!(
-            "<link rel='stylesheet' id='{}-css' href='{}' media='all' />\n",
+            "<link rel='stylesheet' id='{}-css' href='{}' media='{}' />\n",
             esc_attr(handle.as_bytes()),
-            String::from_utf8_lossy(&href)
+            String::from_utf8_lossy(&href),
+            esc_attr(item.media.as_bytes())
         );
         out.extend_from_slice(link.as_bytes());
         self.inline_style_tag(urls, handle, out);

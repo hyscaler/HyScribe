@@ -1654,8 +1654,9 @@ pub mod admin {
     }
 
     /// `wp_die( $message, $title, array( 'response' => $status ) )` in a
-    /// `load-{$page_hook}` action of one of its pages (SDK 0.8): core's
-    /// error page, `message` markup, `title` core's when empty. In the
+    /// `load-{$page_hook}` action of one of its pages (SDK 0.8) or on
+    /// `admin_init`: core's error page, `message` markup, `title` core's
+    /// when empty, and in an Ajax request `message` alone. In the
     /// `pre_comment_on_post` action (SDK 0.10) it refuses the comment, with a
     /// status from 400 to 599, `title` and the back link being core's.
     pub fn wp_die(message: &str, title: &str, status: u16) -> Result<(), SdkError> {
@@ -1688,15 +1689,17 @@ pub mod admin {
 
     /// `wp_enqueue_media( array( 'post' => $post ) )` (SDK 0.9) in an
     /// `admin_enqueue_scripts` or `load-{$page_hook}` callback on one of its
-    /// pages: the media modal for the page's own scripts, once a request.
+    /// pages, or in that page's callback: the media modal for the page's own scripts, once a request.
     /// A post the user may not edit is left out of its settings.
     pub fn enqueue_media(post: Option<u64>) -> Result<(), SdkError> {
         wit::enqueue_media(post)
     }
 
     /// `wp_safe_redirect( $location, $status )` and `exit` in a
-    /// `load-{$page_hook}` action of one of its pages (SDK 0.8): a location
-    /// off the site's host goes to the admin.
+    /// `load-{$page_hook}` action of one of its pages (SDK 0.8) or on
+    /// `admin_init`: a location off the site's host goes to the admin. The
+    /// Plugins, Themes and Permissions screens ignore `admin_init`'s for who
+    /// manages them.
     pub fn wp_safe_redirect(location: &str, status: u16) -> Result<(), SdkError> {
         crate::sys::rewrite::redirect(location, status, "WordPress")
     }
@@ -1882,8 +1885,8 @@ pub mod rewrite {
 
     /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and `exit`,
     /// on `parse_request` and `template_redirect`, and (SDK 0.9) on
-    /// `wp_loaded` and `wp`, where a form handler redirects, and in an Ajax
-    /// action.
+    /// `wp_loaded` and `wp`, where a form handler redirects, in an Ajax
+    /// action and on `admin_init`, there to the own site only.
     pub fn redirect(location: &str, status: u16, x_redirect_by: &str) -> Result<(), SdkError> {
         wit::redirect(location, status, x_redirect_by)
     }

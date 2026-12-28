@@ -2306,6 +2306,7 @@ fn basics_are_the_host_s() {
         ("is_plugin_active[Text(\"a/a.php\")]", Value::Bool(true)),
         ("is_plugin_inactive[Text(\"a/a.php\")]", Value::Bool(false)),
         ("wp_get_theme", Value::Json("{\"Name\":\"T\"}".into())),
+        ("wp_max_upload_size", Value::Int(1 << 20)),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -2317,6 +2318,7 @@ fn basics_are_the_host_s() {
     assert_eq!(site::is_plugin_inactive("a/a.php"), Ok(false));
     let theme = site::wp_get_theme();
     assert_eq!(theme, Ok(Value::Json("{\"Name\":\"T\"}".into())));
+    assert_eq!(site::wp_max_upload_size(), Ok(1 << 20));
 }
 
 /// The asset helpers of SDK 0.8 over what the plugin registered and

@@ -881,9 +881,11 @@ async fn uploads_stop_short() {
         "NEW.meta_key = '_wp_attachment_metadata'",
     ))
     .await;
-    for line in [&small, &raw] {
-        let (status, _) = sent_case(&site, line, admin).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{line}");
+    // The attachment is there by then, so it is the answer, as in PHP.
+    for (line, kept) in [(&small, StatusCode::OK), (&raw, StatusCode::CREATED)] {
+        let (status, page) = sent_case(&site, line, admin).await;
+        assert_eq!(status, kept, "{line} {page}");
+        assert!(!files(uploads.path()).is_empty(), "{line}");
         emptied(uploads.path());
     }
     run("DROP TRIGGER hyscribe_refuse").await;
@@ -908,10 +910,11 @@ async fn uploads_stop_short() {
     assert_eq!(status, StatusCode::OK);
     assert!(json.contains("\"uploadedTo\":1"), "{json}");
     emptied(uploads.path());
-    // A parent edited on a screen other than `post.php` is not ported.
+    // A parent edited in the site editor.
     run("UPDATE wp_posts SET post_type = 'wp_template' WHERE ID = 1").await;
-    let (status, _) = sent_case(&site, &private, admin).await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    let (status, json) = sent_case(&site, &private, admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(json.contains("site-editor?p="), "{json}");
     run("UPDATE wp_posts SET post_type = 'post' WHERE ID = 1").await;
     emptied(uploads.path());
     // The author's nickname, without a display name.

@@ -77,6 +77,8 @@ struct Fake {
     css: Option<&'static str>,
     /// Whether the extension owns no option.
     no_options: bool,
+    /// The menu locations the theme registers.
+    locations: Vec<&'static str>,
 }
 
 impl Fake {
@@ -102,6 +104,7 @@ impl Fake {
             unported_for: Vec::new(),
             css: Some(""),
             no_options: false,
+            locations: Vec::new(),
         }
     }
 
@@ -310,7 +313,9 @@ impl Env for Fake {
 
     // The recorded themes register no menu location.
     fn menus(&self, _: &HashMap<String, Value>, _: &Changes) -> Customized {
+        let named = |place: &&str| (place.to_string(), "Place".to_string());
         Customized {
+            registered: self.locations.iter().map(named).collect(),
             data: "the site's menus".into(),
             ..Customized::default()
         }
@@ -1852,6 +1857,22 @@ fn the_locations_are_counted() {
         let described = text_of(locations.json.get_str("description").unwrap());
         assert!(described.contains(said), "{described}");
     }
+}
+
+/// The widgets' controls are numbered after the last of the menus'.
+#[test]
+fn the_pane_knows_its_last_control() {
+    let mut site = variant("c48css");
+    site.locations = vec!["one", "two", "three"];
+    let shown = pane(&site, &inputs()).unwrap();
+    let (_, controls) = shown.script.split_once("(function ( c ){").unwrap();
+    assert!(controls.contains("nav_menu_locations[three]"), "{controls}");
+    let numbers = controls.split("\"instanceNumber\":").skip(1);
+    let numbers = numbers.map(|rest| {
+        let end = rest.find(|digit: char| !digit.is_ascii_digit());
+        rest[..end.unwrap()].parse::<i64>().unwrap()
+    });
+    assert_eq!(numbers.max(), Some(shown.controls));
 }
 
 /// A location registered without a name has no title over its menus.

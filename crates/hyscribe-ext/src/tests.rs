@@ -7202,6 +7202,53 @@ fn a_query_loop_s_filter_reads_what_is_granted() -> Result<(), Fault> {
     Ok(())
 }
 
+/// The link dialog's query names only the meta keys its manifest reads: what
+/// it lists would tell a value.
+#[test]
+fn a_link_query_s_filter_reads_what_is_granted() -> Result<(), Fault> {
+    const HOOK: &str = "wp_link_query_args";
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let given = json(r#"{"post_type":["post"]}"#);
+    // Another filter's answer is no query.
+    for (hook, key, reports) in [
+        (HOOK, "_ext", 0),
+        (HOOK, "_secret", 1),
+        ("wp_editor_settings", "_secret", 0),
+    ] {
+        let site = TestSite::new();
+        let asked = format!(r#""meta_query":[{{"key":"{key}","value":"1"}}]"#);
+        site.set_option("ext_classic", &format!(r#"{{"{hook}":{{{asked}}}}}"#));
+        let (host, folder) = (Host::new()?, tempfile::tempdir().unwrap());
+        let prepared = host.prepare(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "ext",
+            wasm: guest::component(),
+            grants: grants(),
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?;
+        let over: Arc<dyn Site> = site.clone();
+        let extension = Arc::new(prepared.start(Some(&over))?);
+        let extensions = Arc::new(Extensions::new(vec![extension]));
+        let request = Request::new(&host, &extensions, over);
+        request.action("init", &[]);
+        let answered = match reports {
+            0 => json(&format!(r#"{{"post_type":["post"],{asked}}}"#)),
+            _ => given.clone(),
+        };
+        assert_eq!(
+            request.filter(hook, given.clone(), &[]),
+            answered,
+            "{hook} {key}"
+        );
+        let told = request.reports();
+        assert_eq!(told.len(), reports, "{told:?}");
+        assert!(told.iter().all(|report| report.hook == HOOK), "{told:?}");
+    }
+    Ok(())
+}
+
 /// An entry's callback runs for the extension that is on the list's filter
 /// too, with the address and the page: a filter it holds alone, or a name no
 /// one holds, is no callback, and one that does not answer answers null.

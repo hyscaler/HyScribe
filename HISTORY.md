@@ -13,6 +13,16 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Fixed: a template tag that a theme package called on `init` (`esc_url`, `wp_kses_post`, `get_template_directory_uri`) made the host read the theme before it had registered everything, so the block patterns, pattern categories, block styles and theme supports added after that tag never showed, with no error. Everything a theme registers before its start ends now counts, whatever it calls in between
 - Such a tag no longer makes the host build the theme's styles and templates at all; one that renders blocks on `init` finds what was registered before it
+## 2026-12-28: Conditions another extension set
+
+- An extension that changes a meta argument or the order of the main query needs the grant of every meta key the query then names, those another extension set included. It could test the values of a key it may not read by setting `meta_value`, `meta_compare` or `orderby` over it ([ADR 0033](docs/adr/0033-main-query-hooks.md), proposed amendment)
+- An answer to `wp_link_query_args` names only meta keys the extension may read
+- An extension whose page has the name of a file of WordPress's admin no longer hides WordPress's entry of that name without `[admin] hidden_items`
+- A clause of a main query's `tax_query` by `term_taxonomy_id` finds terms of the taxonomy it names only, as the `query` call does. WordPress takes an ID of any taxonomy, which no grant would cover
+- A `rest_{$type}_query` callback follows the same rule: it could test the values of a meta key another extension's callback asked for
+- `rest_prepare_user` is told to an extension with `[users] profiles` only, without the user's roles, nickname, language and meta
+- An extension's `comments_clauses` applies to the lists of comments it renders itself while it runs; they showed what it keeps from visitors
+- Styles read with their variables resolved are bounded: values naming one another could use up the memory
 
 ## 2026-12-28: What extensions change around hs-admin's screens
 

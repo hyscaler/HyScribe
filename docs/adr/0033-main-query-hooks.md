@@ -66,6 +66,12 @@ The test extension and the plugin it stands in for make WooCommerce's changes in
 - A plugin may take either out. It sees which posts a loop lists under a condition it left alone, as whoever reads the page does, so a condition is no secret of the plugin that set it
 - A meta query matches its key byte for byte, in the main query, a query loop and the `query` and user query calls, as the grants name it. `WP_Meta_Query` compares by the database's collation
 
+## Amendment: conditions another plugin set (2026-12-28, Proposed)
+
+- `set` checked the grant of the var it was given alone. A plugin could so set `meta_value`, `meta_compare`, `orderby` or `order` over a `meta_key` another plugin had set and it may not read, and learn from the posts found what the key holds. The meta arguments and the order are now judged as in a query loop: with what the query holds once the var is set, unless the `set` changes nothing
+- `wp_link_query_args` takes a list of arguments as the query loop's filter does, and follows the same rule. It served meta keys without a grant
+- A clause by `term_taxonomy_id` finds only terms of the taxonomy it names, where `WP_Tax_Query` takes an ID of any taxonomy. The grant is for the taxonomy named
+
 ## Amendment: queries of comments (2026-12-28, Proposed)
 
 - `comments_clauses` and `comment_feed_where` run for the comments the front end and `wp/v2/comments` list or count. A callback leaves comments out with a typed condition, `comments.add-where`: a column, a comparison and bound values, as `main-query.add-where` takes them, at most 64 a query

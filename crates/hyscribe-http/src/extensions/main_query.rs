@@ -11,7 +11,7 @@ use hyscribe_admin::posts::{ListArgs, ScreenQuery};
 use hyscribe_db::DbError;
 use hyscribe_ext::sql::clauses::Clauses;
 use hyscribe_ext::{Changed, Request};
-use hyscribe_model::{Clause, Post, PostQuery, TermFilter};
+use hyscribe_model::{Clause, Post, PostQuery, TermFilter, TermQuery};
 use hyscribe_phpser::{Value, absint, lookup, php_trim};
 use hyscribe_write::Read;
 
@@ -677,9 +677,8 @@ fn apply(changed: &Changed, query: &mut PostQuery, (by_id, feed): (bool, bool)) 
     }
 }
 
-/// A `tax_query` clause on `query`: terms by `term_taxonomy_id` in any
-/// taxonomy, as `WP_Tax_Query` reads them; by ID or slug in the clause's,
-/// with a category's children.
+/// A `tax_query` clause on `query`: its terms in the clause's own taxonomy,
+/// with a category's children by ID or slug.
 async fn terms(site: &Site, clause: TaxClause, query: &mut PostQuery) -> Result<(), DbError> {
     let numbers = || {
         clause
@@ -691,7 +690,21 @@ async fn terms(site: &Site, clause: TaxClause, query: &mut PostQuery) -> Result<
     };
     let mut ids = match clause.field {
         Field::TermTaxonomyId => {
-            query.term_taxonomy_ids.push((numbers(), clause.exclude));
+            // PHP takes one of any taxonomy, which no grant would cover.
+            let taxonomy_ids = numbers();
+            let found = match taxonomy_ids.is_empty() {
+                true => Vec::new(),
+                false => {
+                    let own = TermQuery {
+                        taxonomy: clause.taxonomy,
+                        taxonomy_ids,
+                        ..TermQuery::default()
+                    };
+                    site.db.term_ids(&own).await?
+                }
+            };
+            let own = found.into_iter().map(|(_, id)| id).collect();
+            query.term_taxonomy_ids.push((own, clause.exclude));
             return Ok(());
         }
         Field::TermId => numbers(),

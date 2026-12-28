@@ -201,7 +201,7 @@ fn leave_out(args: Vec<Value>) -> Answer {
     let left = match state().as_str() {
         "keep-comments-one" if !of_kept => Ok(()),
         "keep-comments-one" => comments::add_where("comment_ID", "=", &0.into()),
-        "keep-comments" => comments::add_where(
+        "keep-comments" | "keep-comments-nested" => comments::add_where(
             "comment_type",
             "NOT IN",
             &Value::Json(r#"["review"]"#.into()),
@@ -369,6 +369,10 @@ fn group(args: Vec<Value>) -> Answer {
 
 /// `do_blocks()` in the footer, outside any block.
 fn blocks_out(_: Vec<Value>) -> Answer {
+    if state() == "keep-comments-nested" {
+        let html = blocks::do_blocks("<!-- wp:latest-comments /-->").map_err(why)?;
+        return Ok(Value::Text(String::from_utf8_lossy(&html).into_owned()));
+    }
     let text = "<!-- wp:paragraph --><p>a &amp; b</p><!-- /wp:paragraph --><!-- wp:site-title {\"level\":0} /--><!-- wp:group {\"layout\":{\"type\":\"constrained\"}} --><div class=\"wp-block-group\"><!-- wp:post-title /--><!-- wp:shortcode -->[no]<!-- /wp:shortcode --></div><!-- /wp:group -->";
     let html = blocks::do_blocks(text).map_err(why)?;
     let html = String::from_utf8_lossy(&html).replace('\n', " ");
@@ -499,7 +503,7 @@ fn start(state: &str) -> Result<(), SdkError> {
         "keep-unfed" => hooks::on_action("wp_head", Cb::Unfed, 1, 0)?,
         "keep-fonts" => hooks::on_filter("wp_theme_json_data_theme", Cb::Fonts, 10, 1)?,
         "keep-templates" => hooks::on_filter("get_block_templates", Cb::Templates, 10, 3)?,
-        "keep-blocks" => hooks::on_action("wp_footer", Cb::Blocks, 10, 0)?,
+        "keep-blocks" | "keep-comments-nested" => hooks::on_action("wp_footer", Cb::Blocks, 10, 0)?,
         "keep-group" => hooks::on_filter("render_block_core/group", Cb::Group, 10, 2)?,
         "keep-fire" => {
             hooks::on_action("keep_slot", Cb::Slot, 5, 1)?;

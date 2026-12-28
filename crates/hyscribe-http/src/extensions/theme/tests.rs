@@ -8845,6 +8845,70 @@ async fn patterns_of_a_theme_s_init_reach_the_rest_api() {
     assert!(patterns.contains(own), "{patterns}");
 }
 
+/// Tags and blocks a theme's `init` renders between its registrations leave
+/// none of the later ones out, and its blocks find the patterns before them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_registers_after_the_tags_its_init_calls() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let listed = [
+        "tags",
+        r#"pattern	hyscribe/a	{"title":"A","content":"<p>a</p>"}"#,
+        r#"rendered	hyscribe/first	<!-- wp:pattern {"slug":"hyscribe/a"} /-->"#,
+        r#"pattern	hyscribe/b	{"title":"B","content":"<p>b</p>"}"#,
+        r#"rendered	hyscribe/second	<!-- wp:pattern {"slug":"hyscribe/b"} /-->"#,
+        r#"category	hyscribe	{"label":"Own"}"#,
+        r#"style	core/button	{"name":"late","label":"Late"}"#,
+        "support	align-wide",
+    ];
+    let active = format!(
+        "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+         WHERE option_name IN ('template', 'stylesheet'); \
+         INSERT INTO wp_options (option_name, option_value, autoload) \
+         VALUES ('ext_note', 'patterns\n{}', 'auto')",
+        listed.join("\n")
+    );
+    let db = content_db(&active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = Arc::new(crate::admin::tests::salted(site).with_sessions(sessions));
+    let cookie = crate::tests::private_views::logged_in(&site, "admin").await;
+    let nonce = crate::admin::tests::session_nonce(&site, &cookie, "wp_rest").await;
+    let headers = [("cookie", cookie.as_str()), ("x-wp-nonce", nonce.as_str())];
+    let read = async |route: &str| {
+        let uri = format!("/?rest_route=/wp/v2/{route}");
+        asked(&site, &uri, &headers).await
+    };
+    let patterns = read("block-patterns/patterns&_fields=name,content").await;
+    for (name, content) in [("a", "a"), ("first", "a"), ("b", "b"), ("second", "b")] {
+        let own = format!("{{\"name\":\"hyscribe\\/{name}\",\"content\":\"<p>{content}<\\/p>\"}}");
+        assert!(patterns.contains(&own), "{own} in {patterns}");
+    }
+    let categories = read("block-patterns/categories&_fields=name,label").await;
+    assert!(categories.contains("{\"name\":\"hyscribe\",\"label\":\"Own\"}"));
+    let styles = read("block-types/core/button&_fields=styles").await;
+    assert!(styles.contains("\"late\""), "{styles}");
+    let themes = read("themes&status=active&_fields=theme_supports").await;
+    assert!(themes.contains("\"align-wide\":true"), "{themes}");
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
+    let site = Arc::new(Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
+    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    assert!(running.packaged.get().is_none(), "kept from the start");
+    let html = running.theme.do_blocks(b"<p>x</p>", Duration::from_secs(5));
+    assert_eq!(html.ok().unwrap(), b"<p>x</p>");
+    assert!(
+        running.packaged.get().is_some(),
+        "built again for each call"
+    );
+}
+
 /// What writes the site or the Customizer is asked of the request, and the
 /// theme's own state answers none of it.
 #[test]

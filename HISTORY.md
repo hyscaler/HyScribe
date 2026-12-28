@@ -9,6 +9,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A category's or a page's link reads each parent once in a request. Links under a chain of 1,000 categories took a statement for each parent of each link
 - A stylesheet an extension enqueues while a block theme's template renders prints among the blocks' styles, before core's, as WordPress prints it (`render-styles` rows of `reference/plugins/content-golden.sh`)
 - Measured in a release build over the fixture databases, before and after. A statement on a page view: 140 µs and 34 µs on MariaDB 11.8, 147 µs and 30 µs on MySQL 8.4, with 4 questions and 2 pings (2 questions, 2 failed prepares and 2 pings on MySQL) before and 1 question after. The host's reads for a product list of 60: 720 statements before and 121 after, 115 ms and 16 ms on MariaDB, 97 ms and 15 ms on MySQL. The links of 1,000 categories in one chain: 500,500 statements in 46 s before and 1,000 in 0.15 s after on MariaDB, 37 s and 0.16 s on MySQL
+## 2026-12-28: A theme package registers in any order
+
+- Fixed: a template tag that a theme package called on `init` (`esc_url`, `wp_kses_post`, `get_template_directory_uri`) made the host read the theme before it had registered everything, so the block patterns, pattern categories, block styles and theme supports added after that tag never showed, with no error. Everything a theme registers before its start ends now counts, whatever it calls in between
+- Such a tag no longer makes the host build the theme's styles and templates at all; one that renders blocks on `init` finds what was registered before it
 
 ## 2026-12-28: What extensions change around hs-admin's screens
 

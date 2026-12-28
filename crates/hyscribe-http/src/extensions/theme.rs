@@ -23,7 +23,7 @@ use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{Key, Value, wp_array_set};
 use hyscribe_render::attachment::post_status;
-use hyscribe_render::classic::{Classic, Mods, Scope, Sidebar, TEXT_TAGS, Unserved};
+use hyscribe_render::classic::{Classic, Mods, Scope, Sidebar, TEXT_TAGS, ThemeSource, Unserved};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
 use hyscribe_render::global::{global, kept};
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
@@ -730,6 +730,9 @@ struct State {
     embedded: Option<Embedded>,
     /// Whether the active theme is an extension, whose setup adds its features.
     classic: bool,
+    /// Whether [`super::after_setup_theme`]'s hooks run, the extensions
+    /// still registering.
+    starting: bool,
     /// Whether the request asks for the user's locale, `_locale=user`.
     user_locale: bool,
     /// Whether the request is for an hs-admin screen, not a form or Ajax.
@@ -1217,6 +1220,16 @@ impl Theme {
         lock(&self.0).classic = true;
     }
 
+    /// Whether the extensions' `after_setup_theme` to `init` still run.
+    pub(crate) fn starting(&self) -> bool {
+        lock(&self.0).starting
+    }
+
+    /// Marks the start of those hooks, or their end.
+    pub(crate) fn start(&self, starting: bool) {
+        lock(&self.0).starting = starting;
+    }
+
     /// The `$content_width` the theme set, 0 for none.
     pub(crate) fn content_width(&self) -> i64 {
         lock(&self.0).content_width.map_or(0, i64::from)
@@ -1388,8 +1401,8 @@ impl Theme {
         };
         self.reading(|site, reading| {
             let request = Request::default();
-            let theme = crate::active_theme(site, reading);
-            let mut rendering = Rendering::new(theme, reading, &request);
+            let theme = crate::ThemeNow::new(site, reading);
+            let mut rendering = Rendering::new(theme.theme(), reading, &request);
             let html = kept(|| rendering.do_blocks(content, bounds));
             html.map_err(str::to_owned).map_err(Unread::Failed)
         })
@@ -2117,7 +2130,7 @@ impl Theme {
                 mods.custom_background(reads, (color, image))
             };
             let scope = Scope {
-                theme: crate::active_theme(&shared.site, reads),
+                theme: &crate::ThemeNow::new(&shared.site, reads),
                 site: reads,
                 request: &shared.request,
                 supports: &supported,

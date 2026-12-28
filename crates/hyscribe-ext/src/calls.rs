@@ -4722,10 +4722,7 @@ fn own_store(state: &State, namespace: &str) -> bool {
         })
 }
 
-/// `wp_interactivity_state()` or `wp_interactivity_config()` (SDK 0.9): a
-/// store of the extension's own, never core's, merged with data of bounded
-/// size and depth, and answered as JSON.
-/// A namespace an extension keeps a store under.
+/// Refuses a namespace that is not one of the extension's own stores.
 fn checked_store(state: &State, namespace: &str) -> Result<(), SdkError> {
     if namespace.is_empty() {
         return Err(SdkError::Invalid("a store has a namespace".into()));
@@ -4782,6 +4779,9 @@ fn derive(
         .map_err(failed)
 }
 
+/// `wp_interactivity_state()` or `wp_interactivity_config()` (SDK 0.9): a
+/// store of the extension's own, never core's, merged with data of bounded
+/// size and depth, and answered as JSON.
 fn interactivity(
     state: &State,
     store: Store,

@@ -727,6 +727,18 @@ impl Site for TestSite {
                 fails(name)?;
                 Value::Bool(name == "is_home")
             }
+            ThemeCall::BlockPattern(name, _) | ThemeCall::UnregisterPattern(name, _)
+                if name.starts_with("twentytwentyfive/") =>
+            {
+                return Err("the theme's".into());
+            }
+            ThemeCall::BlockPattern(name, pattern) => {
+                let content = pattern.get_str("content").map(Value::to_php_string);
+                let content = content.unwrap_or_default();
+                self.note(format!("{name}: {}", String::from_utf8_lossy(&content)));
+                Value::Null
+            }
+            ThemeCall::UnregisterPattern(name, _) => Value::Bool(name.ends_with("gone")),
             ThemeCall::Print(name, _) | ThemeCall::Get(name, _) if name == "bytes" => bytes,
             ThemeCall::Print(name, index) if name == "dynamic_sidebar" => {
                 match index.first().map(Value::to_php_string).as_deref() {
@@ -7005,5 +7017,62 @@ fn a_hook_that_does_not_cross_is_counted_and_told_where_it_decides() -> Result<(
         cron.filter("ext_trap", text("x"), &[]);
     }
     assert_eq!(told("ext_echo", true), (0, 0));
+    Ok(())
+}
+
+/// A pattern taken out says whether one was registered.
+#[test]
+fn patterns_are_taken_out_once() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_hooks", "patterns");
+    request.action("init", &[]);
+    let told = [
+        vec!["true"; 11],
+        vec!["false"; 3],
+        vec!["true", "false", "false"],
+    ]
+    .concat();
+    let told = format!("hyscribe-test/answers: [{}]", told.join(","));
+    let logged = site.logged();
+    assert!(logged.contains(&told), "{logged:?}");
+    Ok(())
+}
+
+/// The answer to a query loop's filter is taken where the manifest grants
+/// what it names, and only that filter's is looked at.
+#[test]
+fn a_query_loop_s_filter_reads_what_is_granted() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_hooks", "loops");
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let vars = json(r#"{"post_type":"post"}"#);
+    let filtered = |ext: &str| {
+        let block = format!(r#"{{"name":"a/b","context":{{"query":{{"ext":"{ext}"}}}}}}"#);
+        request.filter(
+            "query_loop_block_query_vars",
+            vars.clone(),
+            &[json(&block), Value::Int(1)],
+        )
+    };
+    let any = json(r#"{"post_type":"post","post_status":"any"}"#);
+    assert_eq!(filtered("any"), any);
+    assert_eq!(request.reports(), []);
+    assert_eq!(filtered("secret"), vars);
+    assert_eq!(request.reports().len(), 1);
+    let secret = json(r#"{"meta_key":"_secret"}"#);
+    assert_eq!(
+        request.filter("render_block_data", secret.clone(), &[]),
+        secret
+    );
+    assert_eq!(request.reports().len(), 1);
+    // A derived state's callback runs beside the extension's own instance.
+    let element = json(r#"{"attributes":{"id":"a"}}"#);
+    let derived = callback("DerivedTag");
+    let answer = request.callback_nested("ext", derived, "x", &[Value::Null, element]);
+    assert_eq!(answer, Some(text("a")));
     Ok(())
 }

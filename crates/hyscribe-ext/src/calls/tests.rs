@@ -5951,7 +5951,24 @@ fn a_loop_s_changed_arguments_are_granted_and_bounded() {
     assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
     let meta = answered(r#"{"meta_query":[[{"key":"k"}]]}"#);
     assert!(matches!(meta, Err(SdkError::Denied(_))), "{meta:?}");
+    assert_eq!(answered(r#"{"meta_key":""}"#), Ok(()));
+    let named = answered(r#"{"meta_key":"k"}"#);
+    assert!(matches!(named, Err(SdkError::Denied(_))), "{named:?}");
     let ids = vec!["1"; crate::MAX_QUERY_LIST + 1].join(",");
     let long = answered(&format!(r#"{{"post__in":[{ids}]}}"#));
     assert!(matches!(long, Err(SdkError::Invalid(_))), "{long:?}");
+}
+
+/// A store's objects are arrays at every depth, but for an empty one.
+#[test]
+fn a_store_s_objects_are_arrays() {
+    let data = json_decode_objects(br#"{"a":{"7":{}}}"#).unwrap();
+    let empty = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: Vec::new(),
+    };
+    let inner = Value::Array(vec![(Key::Int(7), empty)]);
+    let stored = Value::Array(vec![(Key::String(b"a".to_vec()), inner)]);
+    assert_eq!(store_data(data), Some(stored));
+    assert_eq!(store_data(Value::Int(1)), None);
 }

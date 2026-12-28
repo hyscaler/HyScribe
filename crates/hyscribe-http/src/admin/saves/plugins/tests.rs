@@ -3221,6 +3221,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         subject: b"Hello".to_vec(),
         message: b"Hi there".to_vec(),
         headers: b"Cc: c@example.test\nReply-To: r@example.test\n".to_vec(),
+        attachments: Vec::new(),
     };
     assert_eq!(recorder.taken(), vec![mail; 6]);
     // `_locale=user` asks for the user's own locale, a visitor's the site's.

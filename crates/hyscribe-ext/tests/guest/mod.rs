@@ -605,7 +605,8 @@ pub fn grants() -> Grants {
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comments_open pings_open get_comments_number comment_id_fields \
              cancel_comment_reply_link posts_where posts_join posts_orderby posts_clauses ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers upload_dir wp_unique_filename \
              manage_ext_product_posts_columns manage_ext_coupon_posts_columns \
-             manage_edit-ext_product_sortable_columns list_table_primary_column post_row_actions \
+             manage_edit-ext_product_sortable_columns list_table_primary_column \
+             default_hidden_columns get_search_query post_row_actions \
              bulk_actions-edit-ext_product views_edit-ext_product disable_months_dropdown \
              excerpt_length excerpt_more the_content_more_link get_calendar get_the_archive_title get_the_archive_title_prefix default_wp_template_part_areas \
              use_block_editor_for_post_type use_block_editor_for_post \
@@ -656,7 +657,7 @@ pub fn grants() -> Grants {
         api_keys: false,
         mail: true,
         images: true,
-        filesystem: names("uploads/ext"),
+        filesystem: names("uploads/ext_uploads"),
         transients: names("ext_cache ext_tmp_*"),
         site_transients: names("ext_site*"),
         roles: names("ext_base ext_manager ext_fail ext_shop ext_customer"),

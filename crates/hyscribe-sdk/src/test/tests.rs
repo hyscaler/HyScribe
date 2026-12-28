@@ -649,7 +649,19 @@ fn main_query_calls_are_kept() {
         Ok(())
     );
     assert_eq!(main_query::set_orderby(&[("l.min_price", false)]), Ok(()));
+    let conditions = [("stock", "=", &text("out"))];
+    assert_eq!(
+        main_query::add_where_children("lookup", "product_id", &conditions, "part"),
+        Ok(())
+    );
     host.state(|state| {
+        let children = (
+            "lookup".into(),
+            "product_id".into(),
+            vec![("stock".into(), "=".into(), text("out"))],
+            "part".into(),
+        );
+        assert_eq!(state.main_query.children, [children]);
         let held = &state.main_query;
         assert_eq!(held.vars.get("posts_per_page"), Some(&Value::Int(4)));
         let join = (

@@ -69,3 +69,11 @@ With `change_posts`, `posts::update`, `trash`, `untrash` and `delete` take a pos
 - The extension can never act without a person, nor beyond that person's rights: a contributor's duplicate is a draft of theirs, an author's a post of theirs, an editor may copy others' posts and keep their author, an administrator may do all of it
 - A person's right is read live from the site at each call (roles, the post's author and status), so a role change takes effect on the next call
 - What the person could not open, the extension cannot copy
+
+## Amendment (2026-12-28, Proposed): a page needs a checked nonce
+
+A shop's setup form makes the pages the shop misses. `core_posts` gives pages to an activation and an upgrade only, and its words on the Permissions screen say so, so a form post is this ADR's case: `other_posts` names `page` and `post_writes` names `admin`.
+
+- Outside the REST API, a page is inserted only after the extension checked a nonce of the acting person's that the request sent. A nonce the extension made itself does not count. Without one the call answers `denied`
+- The person's capabilities are checked as for every insert, and the rows are those of `wc_create_page()` in PHP
+- Inserts of other types, and changes, keep their rule: the person must be signed in and hold the capability, and the nonce is the extension's to check

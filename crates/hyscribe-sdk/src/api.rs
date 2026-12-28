@@ -2976,7 +2976,9 @@ pub mod main_query {
         wit::get(name).map(Value::__from_wit)
     }
 
-    /// `$query->set( $name, $value )`, on `pre_get_posts`.
+    /// `$query->set( $name, $value )`, on `pre_get_posts`. On a list screen
+    /// of the extension's own post type, `s` set to `""` takes the search out
+    /// of the query, to be answered with `post__in` (SDK 0.10).
     pub fn set(name: &str, value: &Value) -> Result<(), SdkError> {
         wit::set(name, &value.__to_wit())
     }
@@ -3003,6 +3005,28 @@ pub mod main_query {
     /// `AND {column} {compare} {value}`, on `posts_where` or `posts_clauses`.
     pub fn add_where(column: &str, compare: &str, value: &Value) -> Result<(), SdkError> {
         wit::add_where(column, compare, &value.__to_wit())
+    }
+
+    /// `AND ID IN ( SELECT ... )`, on `posts_where` or `posts_clauses` (SDK
+    /// 0.10): the posts with a row of `table`, without the prefix, whose
+    /// column `on` holds post IDs, that meets every condition (a column, a
+    /// comparison and a value as [`add_where`] takes them), and the parents
+    /// of such published posts of the extension's own type `child`.
+    pub fn add_where_children(
+        table: &str,
+        on: &str,
+        conditions: &[(&str, &str, &Value)],
+        child: &str,
+    ) -> Result<(), SdkError> {
+        let conditions = conditions.iter().map(|(column, compare, value)| {
+            (
+                String::from(*column),
+                String::from(*compare),
+                value.__to_wit(),
+            )
+        });
+        let conditions: alloc::vec::Vec<_> = conditions.collect();
+        wit::add_where_children(table, on, &conditions, child)
     }
 
     /// `ORDER BY` in place of core's, on `posts_orderby` or

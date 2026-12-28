@@ -3462,7 +3462,9 @@ impl Grants {
         })
     }
 
-    /// `wp_mail()` with `attachments`, each a path under a granted folder.
+    /// `wp_mail()` with `attachments`, each a path under a granted folder
+    /// and a file in one of the extension's own `[uploads] folders`, at any
+    /// depth, named as [`kept_name`] allows.
     pub(crate) fn mail(&self, attachments: &[String]) -> Result<(), String> {
         allow(self.mail, || "mail is not in the manifest".into())?;
         let outside = attachments.iter().find(|path| {
@@ -3472,8 +3474,24 @@ impl Grants {
                         .is_some_and(|rest| rest.starts_with('/'))
                 })
         });
-        outside.map_or(Ok(()), |path| {
-            Err(format!("{path} is not in a folder the manifest grants"))
+        if let Some(path) = outside {
+            return Err(format!("{path} is not in a folder the manifest grants"));
+        }
+        let own = |path: &&String| {
+            let inside = |folder: &String| {
+                path.strip_prefix("uploads/")
+                    .and_then(|rest| rest.strip_prefix(folder.as_str()))
+                    .is_some_and(|rest| rest.starts_with('/'))
+            };
+            self.upload_folders.iter().any(inside)
+                && !path.contains("/.")
+                && path.rsplit('/').next().is_some_and(kept_name)
+        };
+        let other = attachments.iter().find(|path| !own(path));
+        other.map_or(Ok(()), |path| {
+            Err(format!(
+                "{path} is not a file of a folder the manifest's [uploads] folders names"
+            ))
         })
     }
 }

@@ -101,9 +101,14 @@ pub trait PostsSite: PageSite {
     fn list_posts(&self, query: &PostQuery) -> (Vec<Post>, u64);
     /// [`PostsSite::list_posts`] of the list screen for `args`, its query
     /// `page` as the extensions' hooks change it.
-    fn screen_posts(&self, args: &ListArgs, page: ScreenQuery) -> (Vec<Post>, u64) {
+    fn screen_posts(&self, args: &ListArgs, page: ScreenQuery) -> Screened {
         let _ = args;
-        self.list_posts(&page.query)
+        let (posts, found) = self.list_posts(&page.query);
+        Screened {
+            posts,
+            found,
+            answered: false,
+        }
     }
     /// `wp_count_posts( $post_type, 'readable' )`: the posts of each status,
     /// private ones only by `private_author` when given.
@@ -1925,6 +1930,8 @@ struct Listing {
     author_query: String,
     /// `$_GET['s']`, if given.
     search: Option<String>,
+    /// Whether an extension answers the search in the query's place.
+    answered: bool,
     /// `get_user_setting( 'posts_list_mode', 'list' )`.
     mode: String,
     /// The filters' choices: `m`, `post_format` and `cat`.
@@ -2286,7 +2293,10 @@ fn list_content(
     let mut out = format!(
         "<div class=\"wrap\">\n<h1 class=\"wp-heading-inline\">\n{}</h1>\n\n{add_new}{}\n<hr class=\"wp-header-end\">\n\n{}\n{}\n<form id=\"posts-filter\" method=\"get\">\n\n{}\n<input type=\"hidden\" name=\"post_status\" class=\"post_status_page\" value=\"{}\" />\n<input type=\"hidden\" name=\"post_type\" class=\"post_type_page\" value=\"{}\" />\n\n{}\n{}\n",
         esc_html(labels.name.as_bytes()),
-        query_subtitle(listing.search.as_deref().unwrap_or_default()),
+        query_subtitle(
+            listing.search.as_deref().unwrap_or_default(),
+            listing.answered,
+        ),
         listing.notice,
         view_items(&labels.filter_items_list, &links),
         ordered_search_box(
@@ -2444,19 +2454,31 @@ fn screen_options(
     )
 }
 
-/// `get_hidden_columns()`: the columns of screen `screen` the user hid,
-/// none by default.
+/// `get_hidden_columns()`: the columns of screen `screen` the user hid, or
+/// the ones the `default_hidden_columns` filters hide until they choose.
 pub(crate) fn hidden_columns(site: &dyn PostsSite, screen: &str) -> Vec<String> {
     let stored = site
         .user_option(&format!("manage{screen}columnshidden"))
         .unwrap_or_default();
-    match maybe_unserialize(&stored) {
-        Maybe::Value(Value::Array(items)) => items
-            .iter()
-            .filter_map(|(_, value)| value.as_bytes().map(text))
-            .collect(),
-        _ => Vec::new(),
-    }
+    let on = || {
+        let id = Value::String(screen.as_bytes().to_vec());
+        Value::Array(vec![(Key::String(b"id".to_vec()), id)])
+    };
+    let (hidden, defaults) = match maybe_unserialize(&stored) {
+        Maybe::Value(stored @ Value::Array(_)) => (stored, false),
+        _ => {
+            let none = Value::Array(Vec::new());
+            let hidden =
+                hooks::apply_filters_taking_any("default_hidden_columns", none, || vec![on()]);
+            (hidden, true)
+        }
+    };
+    let args = || vec![on(), Value::Bool(defaults)];
+    let hidden = hooks::apply_filters_taking_any("hidden_columns", hidden, args);
+    let names = hidden.as_array().unwrap_or_default().iter();
+    names
+        .filter_map(|(_, value)| value.as_bytes().map(text))
+        .collect()
 }
 
 /// The number per page the user chose as `option`, else `default`.
@@ -2927,6 +2949,16 @@ pub struct ScreenQuery {
     pub order: (String, String),
 }
 
+/// The posts of a list screen as the extensions' hooks leave its query.
+pub struct Screened {
+    /// The page's posts.
+    pub posts: Vec<Post>,
+    /// How many the query matches on every page.
+    pub found: u64,
+    /// Whether an extension took the search out of the query.
+    pub answered: bool,
+}
+
 /// The `orderby` and `order` vars `wp_edit_posts_query()` gives the query.
 fn order_vars(kind: &PostType, args: &ListArgs) -> (String, String) {
     let (orderby, tree) = list_orderby(kind, args);
@@ -3077,7 +3109,11 @@ pub fn edit(
         per_page,
         order: order_vars(kind, args),
     };
-    let (posts, found) = site.screen_posts(args, page);
+    let Screened {
+        posts,
+        found,
+        answered,
+    } = site.screen_posts(args, page);
     // A tree's pages are counted as listed.
     let total = if display { posts.len() as u64 } else { found };
     let pages = total.div_ceil(per_page);
@@ -3132,6 +3168,7 @@ pub fn edit(
         post_format: args.post_format.clone(),
         cat: args.cat.clone(),
         search: args.search.clone(),
+        answered,
         mode: view_mode(site, args.mode.as_deref(), args.settings.as_deref()),
         notice,
     };

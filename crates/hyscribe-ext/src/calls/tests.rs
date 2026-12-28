@@ -5250,6 +5250,46 @@ fn the_terms_of_another_extension_are_assigned_where_named() {
     assert_eq!(insert(&list(100)), Ok(7));
 }
 
+/// A page is made in a person's form post once the extension checked a nonce
+/// they sent; the REST API let its user in by then.
+#[test]
+fn a_page_is_made_after_the_person_s_nonce() {
+    let grants = crate::Grants {
+        other_posts: strings(["post", "page"]),
+        post_writes: strings(["rest", "page", "admin"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, request, _site) = live_over(grants, test_site.clone());
+    test_site.set_user(2);
+    test_site.set_caps(&["edit_posts", "edit_pages"]);
+    let insert = |post_type: &str| {
+        let postarr = format!(r#"{{"post_type":"{post_type}","post_title":"A"}}"#);
+        insert_post(store.data(), &postarr)
+    };
+    let made = |kind: &str| {
+        test_site.set_option("ext_serving", kind);
+        insert("page").map_err(|why| format!("{why:?}"))
+    };
+    for kind in ["page", "admin"] {
+        assert!(
+            made(kind)
+                .unwrap_err()
+                .contains("after a nonce they sent passed")
+        );
+    }
+    assert_eq!(insert("post"), Ok(7));
+    assert_eq!(made("rest"), Ok(7));
+    // Another extension's check and another person's nonce are not theirs.
+    request.0.vouch(1, 2);
+    request.0.vouch(0, 9);
+    assert!(made("admin").is_err());
+    request.0.vouch(0, 2);
+    for kind in ["page", "admin"] {
+        assert_eq!(made(kind), Ok(7));
+    }
+}
+
 /// A post of another type is changed for a signed in person in a request,
 /// only where its type is named to be changed and that person could change it.
 #[test]

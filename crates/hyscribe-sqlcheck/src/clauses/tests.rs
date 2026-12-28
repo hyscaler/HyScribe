@@ -446,3 +446,46 @@ fn comment_limits_are_bounded_and_tell_whether_they_hold() {
     assert!(!limits.is_empty());
     assert_eq!(limits.conditions().len(), MAX_CONDITIONS);
 }
+
+/// A condition over a table's rows, one an extension's grants let it read.
+#[test]
+fn conditions_on_children_are_bounded_and_checked() {
+    let equal = |column: &str, n: i64| {
+        let operand = Operand::One(Scalar::Int(n));
+        (column.to_owned(), Compare::Equal, operand)
+    };
+    let of = |conditions| Children::new(("lookup", "product_id"), conditions, "variation");
+    let two = of(vec![equal("a", 1), equal("b", 2), equal("A", 3)]).unwrap();
+    assert_eq!(two.child_type(), "variation");
+    assert_eq!(
+        two.join().derived("wp_").unwrap().text,
+        "SELECT `product_id` AS `hs_k`, `a` AS `hs_c0`, `b` AS `hs_c1` FROM `wp_lookup`"
+    );
+    let places: Vec<usize> = two.conditions().iter().map(|(at, ..)| *at).collect();
+    assert_eq!(places, [0, 1, 0]);
+    assert!(of(Vec::new()).is_err());
+    assert!(of(vec![equal("a b", 1)]).is_err());
+    assert!(of(vec![equal("a", 1); 16]).is_ok());
+    assert!(of(vec![equal("a", 1); 17]).is_err());
+
+    let mut spec = Spec::default();
+    let derived = checked(two.join()).unwrap();
+    for _ in 0..4 {
+        assert_eq!(spec.children(two.clone(), derived.clone()), Ok(()));
+    }
+    let more = spec.children(two.clone(), derived.clone());
+    let why = "a main query takes at most 4 conditions on children";
+    assert_eq!(more, Err(Refused::Invalid(why.into())));
+    assert!(!spec.is_empty());
+    let clauses = spec.clauses().unwrap();
+    assert_eq!(clauses.children(), vec![(two.clone(), derived); 4]);
+    assert_eq!(Spec::default().clauses().unwrap().children(), []);
+
+    let write = Prepared::raw("DELETE FROM `wp_lookup`").unwrap();
+    let write = policy(|policy| check(policy, &write)).unwrap();
+    let why = "a condition on children reads a derived table";
+    assert_eq!(
+        Spec::default().children(two, write),
+        Err(Refused::Invalid(why.into()))
+    );
+}

@@ -930,7 +930,11 @@ fn post_writes_name_requests() {
 
 #[test]
 fn mail_and_its_attachments() {
-    let grants = grants();
+    let granted = || Grants {
+        upload_folders: set(&["wpcf7_uploads"]),
+        ..grants()
+    };
+    let grants = granted();
     let files = |paths: &[&str]| {
         paths
             .iter()
@@ -955,6 +959,28 @@ fn mail_and_its_attachments() {
         assert_eq!(
             grants.mail(&files(&["uploads/wpcf7_uploads/ok.pdf", outside])),
             Err(format!("{outside} is not in a folder the manifest grants")),
+        );
+    }
+    // A folder mail may attach from, whose files are the extension's own only
+    // where it keeps them.
+    for not_own in [
+        "uploads/wpcf7_uploads/a1/.htaccess",
+        "uploads/wpcf7_uploads/.a1/cv.pdf",
+        "uploads/wpcf7_uploads/index.html",
+        "uploads/wpcf7_uploads/a b.pdf",
+        "uploads/2026/cv.pdf",
+        "uploads/wpcf7_uploads_old/cv.pdf",
+        "other/wpcf7_uploads/cv.pdf",
+    ] {
+        let mut grants = granted();
+        for folder in ["uploads/2026", "uploads/wpcf7_uploads_old", "other"] {
+            grants.filesystem.insert(folder.into());
+        }
+        assert_eq!(
+            grants.mail(&files(&["uploads/wpcf7_uploads/ok.pdf", not_own])),
+            Err(format!(
+                "{not_own} is not a file of a folder the manifest's [uploads] folders names"
+            )),
         );
     }
     let quiet = Grants::default();

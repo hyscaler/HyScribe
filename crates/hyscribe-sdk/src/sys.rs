@@ -2532,6 +2532,21 @@ pub mod main_query {
             state.main_query.orderby = Some(columns.to_vec());
         })
     }
+
+    pub fn add_where_children(
+        table: &str,
+        on: &str,
+        conditions: &[(String, String, Wire)],
+        child: &str,
+    ) -> Result<(), SdkError> {
+        live("main-query.add-where-children", |state| {
+            let conditions = conditions
+                .iter()
+                .map(|(column, compare, wire)| (column.clone(), compare.clone(), value(wire)));
+            let condition = (table.into(), on.into(), conditions.collect(), child.into());
+            state.main_query.children.push(condition);
+        })
+    }
 }
 
 pub mod random {

@@ -1,0 +1,40 @@
+one	wp_mail	["uploads/ext_uploads/cv.pdf"]
+one	pre_wp_mail	[["uploads/ext_uploads/cv.pdf"]]
+one	wp_mail_succeeded	["uploads/ext_uploads/cv.pdf"]
+one	message	multipart/mixed
+one	part	[["Content-Type: application/pdf; name=cv.pdf","Content-Transfer-Encoding: base64","Content-Disposition: attachment; filename=cv.pdf"],9]
+missing	wp_mail	["uploads/ext_uploads/cv.pdf","uploads/ext_uploads/none.pdf","uploads/ext_uploads/a.log"]
+missing	pre_wp_mail	[["uploads/ext_uploads/cv.pdf","uploads/ext_uploads/none.pdf","uploads/ext_uploads/a.log"]]
+missing	wp_mail_succeeded	["uploads/ext_uploads/cv.pdf","uploads/ext_uploads/none.pdf","uploads/ext_uploads/a.log"]
+missing	message	multipart/mixed
+missing	part	[["Content-Type: application/pdf; name=cv.pdf","Content-Transfer-Encoding: base64","Content-Disposition: attachment; filename=cv.pdf"],9]
+missing	part	[["Content-Type: text/plain; name=a.log","Content-Transfer-Encoding: base64","Content-Disposition: attachment; filename=a.log"],9]
+only-missing	wp_mail	["uploads/ext_uploads/none.pdf"]
+only-missing	pre_wp_mail	[["uploads/ext_uploads/none.pdf"]]
+only-missing	wp_mail_succeeded	["uploads/ext_uploads/none.pdf"]
+only-missing	message	text/plain
+twice	wp_mail	["uploads/ext_uploads/cv.pdf","uploads/ext_uploads/a.log","uploads/ext_uploads/cv.pdf"]
+twice	pre_wp_mail	[["uploads/ext_uploads/cv.pdf","uploads/ext_uploads/a.log","uploads/ext_uploads/cv.pdf"]]
+twice	wp_mail_succeeded	["uploads/ext_uploads/cv.pdf","uploads/ext_uploads/a.log","uploads/ext_uploads/cv.pdf"]
+twice	message	multipart/mixed
+twice	part	[["Content-Type: application/pdf; name=cv.pdf","Content-Transfer-Encoding: base64","Content-Disposition: attachment; filename=cv.pdf"],9]
+twice	part	[["Content-Type: text/plain; name=a.log","Content-Transfer-Encoding: base64","Content-Disposition: attachment; filename=a.log"],9]
+taken-off	wp_mail	["uploads/ext_uploads/cv.pdf","uploads/ext_uploads/a.log"]
+taken-off	pre_wp_mail	[["uploads/ext_uploads/a.log"]]
+taken-off	wp_mail_succeeded	["uploads/ext_uploads/a.log"]
+taken-off	message	multipart/mixed
+taken-off	part	[["Content-Type: text/plain; name=a.log","Content-Transfer-Encoding: base64","Content-Disposition: attachment; filename=a.log"],9]
+as-lines	wp_mail	["uploads/ext_uploads/cv.pdf","uploads/ext_uploads/a.log"]
+as-lines	pre_wp_mail	["uploads/ext_uploads/a.log\r\nuploads/ext_uploads/cv.pdf"]
+as-lines	wp_mail_succeeded	["uploads/ext_uploads/a.log","uploads/ext_uploads/cv.pdf"]
+as-lines	message	multipart/mixed
+as-lines	part	[["Content-Type: text/plain; name=a.log","Content-Transfer-Encoding: base64","Content-Disposition: attachment; filename=a.log"],9]
+as-lines	part	[["Content-Type: application/pdf; name=cv.pdf","Content-Transfer-Encoding: base64","Content-Disposition: attachment; filename=cv.pdf"],9]
+all-off	wp_mail	["uploads/ext_uploads/cv.pdf","uploads/ext_uploads/a.log"]
+all-off	pre_wp_mail	[[]]
+all-off	wp_mail_succeeded	[]
+all-off	message	text/plain
+text-off	wp_mail	["uploads/ext_uploads/cv.pdf","uploads/ext_uploads/a.log"]
+text-off	pre_wp_mail	[""]
+text-off	wp_mail_succeeded	[""]
+text-off	message	text/plain

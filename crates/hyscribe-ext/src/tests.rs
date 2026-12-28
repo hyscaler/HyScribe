@@ -2583,7 +2583,7 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
     let logged = site.logged();
     assert_eq!(
         logged.first().map(String::as_str),
-        Some(r#"mail ["a@example.com"] ["uploads/ext/a.pdf"]"#)
+        Some(r#"mail ["a@example.com"] ["uploads/ext_uploads/a.pdf"]"#)
     );
     let assets = [
         r#"asset ext Asset { kind: Script, handle: "ext-app", src: "js/app.js", deps: ["jquery"], version: Some("1.0"), placement: "true" }"#,
@@ -5102,23 +5102,25 @@ fn posts_are_written_in_the_requests_the_grant_names() -> Result<(), Fault> {
         (round(&request, "ext_posts"), shop)
     };
     let action = rounds(None);
-    // A page insert in a request is the person's own (ADR 0036): with nobody
-    // signed in it is refused as that, not as an activation's alone.
-    let page = (
-        r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#,
-        r#"Err(SdkError::Denied("the person acting may not create page posts"))"#,
-    );
+    // A page insert in a request is the person's own (ADR 0036): refused for
+    // what the person may not do, or before their nonce, not as an
+    // activation's alone.
+    let lifecycle = r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only"))"#;
+    let person = r#"Err(SdkError::Denied("the person acting may not create page posts"))"#;
+    let unsent =
+        r#"Err(SdkError::Denied("a page is made for a person after a nonce they sent passed"))"#;
     let untrashed = r#"Err(SdkError::Failed("a page is untrashed in activate and upgrade only"))"#;
     let update = r#"Ok(70) Ok(0) Err(SdkError::Denied("post type post is not in the manifest"))"#;
     for kind in ["rest", "page", "admin"] {
         let (round, shop) = rounds(Some(kind));
+        let page = if kind == "rest" { person } else { unsent };
         // Neither does post 1 or page 45, which nobody signed in may edit or
         // delete, answer otherwise than a post that is not there.
         let round = round
-            .replace(page.1, page.0)
+            .replace(page, lifecycle)
             .replacen("Ok(70) Ok(0) Ok(0)", update, 1);
         assert_eq!(round, action.0, "{kind}");
-        let shop = shop.replace(page.1, page.0);
+        let shop = shop.replace(page, lifecycle);
         let shop = format!(
             "{}{untrashed}",
             shop.strip_suffix("Ok(false)").unwrap_or(&shop)

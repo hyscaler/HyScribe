@@ -304,10 +304,17 @@ pub(super) fn insert(
     postarr_value: Value,
     post_type: &str,
 ) -> Result<u64, SdkError> {
-    let (site, shared, _) = state.live()?;
+    let (site, shared, me) = state.live()?;
     let site = site.as_ref();
     state.grants.other_post(post_type).map_err(denied)?;
     person(state, site)?;
+    // The REST API let its user in by a nonce or an application password.
+    let sent = site.serving() == Some("rest") || shared.vouched(me, site.current_user());
+    if post_type == "page" && !sent {
+        return Err(denied(
+            "a page is made for a person after a nonce they sent passed".into(),
+        ));
+    }
     let registered = type_of(&shared, post_type)?;
     insert_for(state, site, registered, postarr_value, post_type)
 }

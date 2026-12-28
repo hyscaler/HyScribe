@@ -4,11 +4,14 @@
 //! it: the message built and encoded by the library, the relay's
 //! certificate checked against the host's store for `SMTP_HOST`.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use hyscribe_config::{Smtp, SmtpTls};
-use lettre::message::header::{ContentTransferEncoding, ContentType, HeaderName, HeaderValue};
-use lettre::message::{Mailbox, SinglePart};
+use lettre::message::header::{
+    ContentDisposition, ContentTransferEncoding, ContentType, HeaderName, HeaderValue,
+};
+use lettre::message::{Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
@@ -123,7 +126,27 @@ pub(crate) fn message(out: &Outgoing, id: &str) -> Option<Message> {
         .header(kind)
         .header(ContentTransferEncoding::QuotedPrintable)
         .body(out.body.clone());
-    builder.singlepart(part).ok()
+    // PHPMailer attaches a file named twice once.
+    let mut paths = BTreeSet::new();
+    let files = out
+        .attachments
+        .iter()
+        .filter(|file| paths.insert(&file.path));
+    let files: Vec<_> = files.filter_map(|f| Some((f, f.bytes.as_ref()?))).collect();
+    if files.is_empty() {
+        return builder.singlepart(part).ok();
+    }
+    let mut parts = MultiPart::mixed().singlepart(part);
+    for (file, bytes) in files {
+        let kind = ContentType::parse(&format!("{}; name={}", file.kind(), file.name())).ok()?;
+        let attached = SinglePart::builder()
+            .header(kind)
+            .header(ContentTransferEncoding::Base64)
+            .header(ContentDisposition::attachment(file.name()))
+            .body(bytes.to_vec());
+        parts = parts.singlepart(attached);
+    }
+    builder.multipart(parts).ok()
 }
 
 /// `recipient` through the library's address parser.

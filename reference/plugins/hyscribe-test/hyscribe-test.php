@@ -1232,6 +1232,14 @@ add_action(
 				)
 			);
 		}
+		// A search of the products answered by their code, as WooCommerce's list
+		// finds products by SKU: the search leaves the query.
+		if ( 'ext_product' === $query->get( 'post_type' ) && '' !== $query->get( 's' ) ) {
+			global $wpdb;
+			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_ext_sku' AND meta_value LIKE %s", '%' . $wpdb->esc_like( $query->get( 's' ) ) . '%' ) );
+			$query->set( 'post__in', array_merge( array_map( 'intval', $ids ), array( 0 ) ) );
+			$query->set( 's', '' );
+		}
 		if ( 'ext_product' === $query->get( 'post_type' ) && ! empty( $_GET['ext_under'] ) ) {
 			$query->set(
 				'tax_query',
@@ -1245,6 +1253,44 @@ add_action(
 				)
 			);
 		}
+	}
+);
+
+add_filter(
+	'get_search_query',
+	function ( $words ) {
+		return hyscribe_test_lists() && 'ext_product' === ( $_GET['post_type'] ?? '' ) ? wp_unslash( $_GET['s'] ?? '' ) : $words;
+	}
+);
+
+add_filter(
+	'default_hidden_columns',
+	function ( $hidden, $screen ) {
+		return hyscribe_test_lists() && 'edit-ext_product' === $screen->id ? array( 'sku' ) : $hidden;
+	},
+	10,
+	2
+);
+
+// The products with the code asked for, their own or a published gadget's
+// under them, as WooCommerce's list finds products by a variation's stock.
+add_filter(
+	'posts_where',
+	function ( $where ) {
+		if ( hyscribe_test_lists() && is_admin() && ! empty( $_GET['ext_sku'] ) ) {
+			global $wpdb;
+			$where .= $wpdb->prepare(
+				" AND {$wpdb->posts}.ID IN (
+					SELECT CASE WHEN held.post_type = 'ext_gadget' THEN held.post_parent ELSE held.ID END
+					FROM {$wpdb->postmeta} code
+					INNER JOIN {$wpdb->posts} held ON held.ID = code.post_id
+					WHERE code.meta_key = '_ext_sku' AND code.meta_value = %s
+					AND ( held.post_type != 'ext_gadget' OR held.post_status = 'publish' )
+				)",
+				wp_unslash( $_GET['ext_sku'] )
+			);
+		}
+		return $where;
 	}
 );
 
@@ -3577,6 +3623,26 @@ function hyscribe_test_forms_load() {
 	}
 	if ( ! current_user_can( 'manage_options' ) ) {
 		wp_die( '<p>Sorry, you are not allowed to do that.</p>', '', array( 'response' => 403 ) );
+	}
+	if ( isset( $_POST['ext_pages'] ) ) {
+		// The shop page made where the option holds none that is published, as
+		// WooCommerce's wc_create_page() makes the pages a shop misses.
+		$held = get_post( (int) get_option( 'ext_shop_page' ) );
+		if ( ! get_option( 'ext_shop_page' ) || ! $held || 'publish' !== $held->post_status ) {
+			$id = wp_insert_post(
+				array(
+					'post_status'    => 'publish',
+					'post_type'      => 'page',
+					'post_author'    => 1,
+					'post_name'      => 'shop',
+					'post_title'     => 'Shop',
+					'post_content'   => '<!-- wp:paragraph --><p>Shop</p>',
+					'post_parent'    => 0,
+					'comment_status' => 'closed',
+				)
+			);
+			update_option( 'ext_shop_page', $id );
+		}
 	}
 	update_option( 'ext_form_note', isset( $_POST['ext_note'] ) ? wp_unslash( $_POST['ext_note'] ) : '' );
 	add_settings_error( 'ext_form_note', 'ext_saved', 'Note saved.', 'success' );

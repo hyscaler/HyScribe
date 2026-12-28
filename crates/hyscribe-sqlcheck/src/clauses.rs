@@ -16,6 +16,8 @@ use crate::{CheckedStatement, Kind, Prepared, Refused};
 pub const MAX_JOINS: usize = 8;
 /// The most conditions.
 pub const MAX_CONDITIONS: usize = 64;
+/// The most conditions on children, each a subquery of its own.
+pub const MAX_CHILDREN: usize = 4;
 /// The most columns an order sorts by.
 pub const MAX_SORTS: usize = 16;
 /// The most values of an `IN` list.
@@ -231,6 +233,60 @@ impl Compare {
     }
 }
 
+/// A condition over the rows of a table keyed by post ID, which a post meets
+/// itself or through a published child of one type: a product by its stock or
+/// a variation's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Children {
+    join: Join,
+    conditions: Vec<(usize, Compare, Operand)>,
+    child_type: String,
+}
+
+impl Children {
+    /// Rows of `table`, named without the prefix, whose column `on` holds
+    /// post IDs, that meet all of `conditions` on its columns: 1 to 16.
+    pub fn new(
+        (table, on): (&str, &str),
+        conditions: Vec<(String, Compare, Operand)>,
+        child_type: &str,
+    ) -> Result<Children, Refused> {
+        let mut columns: Vec<String> = Vec::new();
+        let mut placed = Vec::new();
+        for (column, compare, operand) in conditions {
+            let known = columns.iter().position(|c| c.eq_ignore_ascii_case(&column));
+            let at = known.unwrap_or(columns.len());
+            if known.is_none() {
+                columns.push(column);
+            }
+            placed.push((at, compare, operand));
+        }
+        if placed.len() > MAX_SORTS {
+            return invalid("a condition on children has 1 to 16 comparisons");
+        }
+        Ok(Children {
+            join: Join::new((table, "hs_m", on), &columns, JoinKind::Inner)?,
+            conditions: placed,
+            child_type: child_type.to_owned(),
+        })
+    }
+
+    /// The table as a join reads it, for the checker.
+    pub fn join(&self) -> &Join {
+        &self.join
+    }
+
+    /// The comparisons, each on the column of its place, `hs_c<n>`.
+    pub fn conditions(&self) -> &[(usize, Compare, Operand)] {
+        &self.conditions
+    }
+
+    /// The post type of the children that stand for their parent.
+    pub fn child_type(&self) -> &str {
+        &self.child_type
+    }
+}
+
 /// A value a condition compares with, bound.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Scalar {
@@ -307,6 +363,7 @@ pub struct Condition {
 pub struct Spec {
     joins: Vec<(usize, Join, CheckedStatement)>,
     conditions: Vec<(usize, Condition)>,
+    children: Vec<(Children, CheckedStatement)>,
     /// The columns sorted by, each with its owner.
     order: Vec<(usize, Column, bool)>,
 }
@@ -349,6 +406,23 @@ impl Spec {
         }
         self.early(owner, &condition.column)?;
         self.conditions.push((owner, condition));
+        Ok(())
+    }
+
+    /// Adds a condition on children with its derived table as the checker
+    /// passed it.
+    pub fn children(
+        &mut self,
+        children: Children,
+        derived: CheckedStatement,
+    ) -> Result<(), Refused> {
+        if self.children.len() >= MAX_CHILDREN {
+            return invalid("a main query takes at most 4 conditions on children");
+        }
+        if derived.kind() != Kind::Select {
+            return invalid("a condition on children reads a derived table");
+        }
+        self.children.push((children, derived));
         Ok(())
     }
 
@@ -403,7 +477,10 @@ impl Spec {
 
     /// Whether nothing was added.
     pub fn is_empty(&self) -> bool {
-        self.joins.is_empty() && self.conditions.is_empty() && self.order.is_empty()
+        self.joins.is_empty()
+            && self.conditions.is_empty()
+            && self.children.is_empty()
+            && self.order.is_empty()
     }
 
     /// The clauses the main query runs with; a column naming no join of
@@ -428,6 +505,7 @@ impl Spec {
                 .map(|(_, join, derived)| (join.kind, derived))
                 .collect(),
             conditions,
+            children: self.children,
             order,
         })
     }
@@ -448,6 +526,7 @@ pub enum Ref {
 pub struct Clauses {
     joins: Vec<(JoinKind, CheckedStatement)>,
     conditions: Vec<(Ref, Compare, Operand)>,
+    children: Vec<(Children, CheckedStatement)>,
     order: Option<Vec<(Ref, bool)>>,
 }
 
@@ -460,6 +539,11 @@ impl Clauses {
     /// The conditions, all of which a post meets.
     pub fn conditions(&self) -> &[(Ref, Compare, Operand)] {
         &self.conditions
+    }
+
+    /// The conditions on children, each with its derived table.
+    pub fn children(&self) -> &[(Children, CheckedStatement)] {
+        &self.children
     }
 
     /// The order in place of core's, when one was set.

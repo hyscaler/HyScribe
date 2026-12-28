@@ -148,3 +148,13 @@ An extension's newsletter lost its `List-Unsubscribe` and `List-Unsubscribe-Post
 - The last header of a name counts, as in the array `wp_mail()` builds. Names are compared without case: PHP sends two headers for two spellings, and RFC 2369 allows one
 - A long address is never encoded. PHPMailer over `mail()` writes a value past 47 characters as RFC 2047 words, which mail apps do not read as an address; over SMTP it does not
 - HyScribe does not sign with DKIM. The relay must sign both headers for one click unsubscribe to work (docs/operators/configuration.md)
+
+## Amendment (2026-12-28, Proposed): attachments
+
+A shop's invoice and a form's upload are attached to a message with the paths of `wp_mail()`'s `$attachments`. The transport sent none.
+
+- The permission is the one there is, `[capabilities] filesystem`, worded "Mail attachments from". It is read more narrowly than before: the folder must also be one the extension keeps its files in (`[uploads] folders`), so an approval of a folder it does not own attaches nothing
+- The host reads each file when the message is mailed: a regular file, opened without following a link, at most 10 files and 10 MiB a message. Past a bound the call answers `false`. The bytes count toward the 32 MiB of the queue and the 2 MiB of a cron event
+- A file that is not there is left out and the message is sent. `wp_mail()` catches PHPMailer's exception and goes on, so a missing file never makes the call answer `false`, as a row of ADR 0032 has it. A folder the owner refused makes it `denied`, like any call without its grant
+- The `wp_mail` filter may take an attachment off or reorder them. A path it adds is dropped: the extension that filters need not be the one that was granted the folder, and a message of the site's own carries no file
+- Not served: a name for the file other than its own, and `$embeds`

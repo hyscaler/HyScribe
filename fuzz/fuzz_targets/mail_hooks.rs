@@ -38,6 +38,7 @@ fuzz_target!(|data: &[u8]| {
         subject: b"Hi".to_vec(),
         message: text.to_vec(),
         headers: text.to_vec(),
+        attachments: Vec::new(),
     };
     scoped(&dispatch, || {
         let taken = ExtHooks.wp_mail(mail.clone());

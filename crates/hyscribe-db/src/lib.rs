@@ -2676,6 +2676,19 @@ fn conditions(sql: &mut Sql, clauses: Option<&Clauses>) {
         reference(sql, *column);
         compared(sql, *compare, operand);
     }
+    for (children, derived) in clauses.map_or(&[][..], Clauses::children) {
+        sql.push(" AND {prefix}posts.ID IN (SELECT CASE WHEN hs_p.post_type = ? THEN hs_p.post_parent ELSE hs_p.ID END FROM (");
+        sql.bind(Bind::Text(children.child_type().to_owned()));
+        sql.checked(derived);
+        sql.push(") AS hs_m INNER JOIN {prefix}posts hs_p ON hs_p.ID = hs_m.hs_k WHERE (hs_p.post_type != ? OR hs_p.post_status = 'publish')");
+        sql.bind(Bind::Text(children.child_type().to_owned()));
+        for (column, compare, operand) in children.conditions() {
+            sql.push(" AND hs_m.hs_c");
+            sql.number(*column);
+            compared(sql, *compare, operand);
+        }
+        sql.push(")");
+    }
 }
 
 /// `{compare} {operand}` after a column.

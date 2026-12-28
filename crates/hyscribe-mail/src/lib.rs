@@ -31,6 +31,7 @@
 //!   [`erasure_fulfilled`] and [`export_ready`], whose actions are not ported
 //!   (they answer 501)
 
+mod attachment;
 mod comments;
 mod decode;
 mod ext_hooks;
@@ -42,6 +43,7 @@ mod transport;
 mod unsubscribe;
 mod users;
 
+pub use attachment::Attachment;
 pub use comments::{Comment, Post, PostAuthor, notify_moderator, notify_postauthor};
 pub use decode::wp_specialchars_decode;
 pub use ext_hooks::ExtHooks;
@@ -69,6 +71,18 @@ pub struct Mail {
     pub message: Vec<u8>,
     /// Headers, one per `\n` terminated line; empty for `wp_mail()`'s own.
     pub headers: Vec<u8>,
+    /// The files attached, in order.
+    pub attachments: Vec<Attachment>,
+}
+
+impl Mail {
+    /// The bytes it holds.
+    pub fn size(&self) -> usize {
+        let parts = [&self.to, &self.subject, &self.message, &self.headers];
+        let files = self.attachments.iter().flat_map(|file| &file.bytes);
+        let files = files.map(|bytes| bytes.len());
+        parts.iter().map(|part| part.len()).chain(files).sum()
+    }
 }
 
 /// What every message reads of the site.
@@ -112,6 +126,7 @@ fn mail(to: &[u8], subject: Vec<u8>, message: Vec<u8>) -> Mail {
         subject,
         message,
         headers: Vec::new(),
+        attachments: Vec::new(),
     }
 }
 

@@ -1843,8 +1843,7 @@ async fn after_setup_theme_fires_for_the_extensions() {
 }
 
 /// `wp_mail()`'s lists joined as it splits its text arguments; a
-/// recipient with a comma, a header with a line break and attachments are
-/// not served.
+/// recipient with a comma and a header with a line break are not served.
 #[test]
 fn mail_arguments_are_joined_as_wp_mail_splits_them() {
     let message = Message {
@@ -1859,21 +1858,18 @@ fn mail_arguments_are_joined_as_wp_mail_splits_them() {
         subject: b"S".to_vec(),
         message: b"M".to_vec(),
         headers: b"Cc: c@x.test\nX-A: 1\n".to_vec(),
+        attachments: Vec::new(),
     };
-    assert_eq!(wp_mail_args(&message), Some(joined));
+    assert_eq!(wp_mail_args(&message, Vec::new()), Some(joined));
     let split = |change: fn(&mut Message)| {
         let mut message = message.clone();
         change(&mut message);
-        wp_mail_args(&message)
+        wp_mail_args(&message, Vec::new())
     };
     assert_eq!(split(|m| m.to.push("c@x.test, d@x.test".into())), None);
     assert_eq!(split(|m| m.headers.push("X-B: 1\r".into())), None);
     assert_eq!(
         split(|m| m.headers.push("X-B: 1\nBcc: e@x.test".into())),
-        None
-    );
-    assert_eq!(
-        split(|m| m.attachments.push("uploads/ext/a.pdf".into())),
         None
     );
 }
@@ -4229,6 +4225,7 @@ fn an_event_s_mail_outbox_holds_fifty_messages_and_two_mebibytes() {
         subject: b"S".to_vec(),
         message: vec![b'm'; size],
         headers: Vec::new(),
+        attachments: Vec::new(),
     };
     let outbox = Outbox::default();
     for _ in 0..50 {
@@ -4247,6 +4244,16 @@ fn an_event_s_mail_outbox_holds_fifty_messages_and_two_mebibytes() {
         Err("the event's mail is more than an event may send".into())
     );
     assert_eq!(outbox.keep(mail(room)), Ok(()));
+    // The files a message attaches are of its size.
+    assert_eq!(outbox.take().len(), 1);
+    let mut files = mail(room - 2);
+    files.attachments.push(hyscribe_mail::Attachment {
+        path: "uploads/a/1.txt".into(),
+        bytes: Some(b"abc"[..].into()),
+    });
+    assert!(outbox.keep(files.clone()).is_err());
+    files.message.pop();
+    assert_eq!(outbox.keep(files), Ok(()));
     // Once the event's mail has left, a message from a mail hook's callback
     // has no outbox to wait in.
     outbox.close();
@@ -4346,7 +4353,7 @@ async fn an_extension_s_mail_says_how_to_unsubscribe() {
         ],
         attachments: Vec::new(),
     };
-    let queued = wp_mail_args(&message).unwrap();
+    let queued = wp_mail_args(&message, Vec::new()).unwrap();
     let live = mailing(mailer()).await;
     assert_eq!(
         asked(&live, move |live| live.mail(&message)).await,
@@ -4358,6 +4365,96 @@ async fn an_extension_s_mail_says_how_to_unsubscribe() {
         one_click: true,
     });
     assert_eq!(*kept.0.lock().unwrap(), [wanted.clone(), wanted]);
+}
+
+/// A message attaches the files of the site's uploads folder, one that is
+/// not there or is a link without its bytes; past the bounds it is not sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_mail_attaches_its_files() {
+    #[derive(Default)]
+    struct Kept(std::sync::Mutex<Vec<Vec<hyscribe_mail::Attachment>>>);
+
+    impl hyscribe_mail::Hooks for Kept {
+        fn phpmailer_init(&self, message: &hyscribe_mail::Outgoing) -> Option<bool> {
+            self.0.lock().unwrap().push(message.attachments.clone());
+            Some(true)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("own/a");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("1.txt"), b"one").unwrap();
+    std::fs::write(folder.join("full.bin"), vec![b'f'; ATTACHED_BYTES as usize]).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc/hostname", folder.join("link.txt")).unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = Arc::new(crate::Uploads::new(dir.path().into(), 1 << 20, limits));
+    let kept = Arc::new(Kept::default());
+    let off = hyscribe_config::Mail::default();
+    let mailer = Arc::new(Mailer::new(&off, b"http://example.test", kept.clone()).0);
+    let message = |paths: &[&str]| Message {
+        to: vec!["a@example.test".into()],
+        subject: "Files".into(),
+        body: "Attached".into(),
+        headers: Vec::new(),
+        attachments: paths.iter().map(|path| (*path).into()).collect(),
+    };
+    let sent = [
+        message(&["uploads/own/a/1.txt", "uploads/own/a/none.txt"]),
+        message(&["uploads/own/a/link.txt", "own/a/1.txt"]),
+        message(&["uploads/own/a/full.bin"]),
+        message(&["uploads/own/a/full.bin", "uploads/own/a/1.txt"]),
+        message(&["uploads/own/a/1.txt"; MAX_ATTACHMENTS]),
+        message(&["uploads/own/a/1.txt"; MAX_ATTACHMENTS + 1]),
+    ];
+    // A page's extensions read the site's folder, an action's its own.
+    let site = crate::tests::classic::site_on(&fixture_database(), "").await;
+    let page = Theme::new(false);
+    let site = Arc::new(
+        Arc::into_inner(site)
+            .unwrap()
+            .with_uploads(crate::Uploads::new(
+                dir.path().into(),
+                1 << 20,
+                hyscribe_config::ImageLimits::default(),
+            )),
+    );
+    page.read_from(&site);
+    let placing = Posting {
+        uploads: Some(uploads),
+        ..posting()
+    };
+    for (theme, posting) in [(page, None), (Theme::new(true), Some(placing))] {
+        let (_, mut live) = scratch(theme, posting).await;
+        let own = Arc::get_mut(&mut live).unwrap();
+        own.5 = Some(Mailing::Now(mailer.clone(), Handle::current()));
+        let sent = sent.clone();
+        let answers = asked(&live, move |live| {
+            sent.iter()
+                .map(|message| live.mail(message))
+                .collect::<Vec<_>>()
+        });
+        let wanted = [true, true, true, false, true, false].map(Ok);
+        assert_eq!(answers.await, wanted);
+        let got: Vec<Vec<_>> = std::mem::take(&mut *kept.0.lock().unwrap())
+            .into_iter()
+            .map(|files| {
+                let sizes = files
+                    .iter()
+                    .map(|f| f.bytes.as_ref().map(|bytes| bytes.len()));
+                sizes.collect()
+            })
+            .collect();
+        let full = Some(ATTACHED_BYTES as usize);
+        let wanted = [
+            vec![Some(3), None],
+            vec![None, None],
+            vec![full],
+            vec![Some(3); MAX_ATTACHMENTS],
+        ];
+        assert_eq!(got, wanted);
+    }
 }
 
 /// A cron event's messages are submitted one after another, in their queued

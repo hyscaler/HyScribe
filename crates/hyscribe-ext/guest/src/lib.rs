@@ -273,6 +273,8 @@ hyscribe_sdk::callbacks! {
         ScriptsEleven => scripts_eleven,
         Catalog => catalog_query,
         CatalogWhere => catalog_where,
+        HiddenColumns => hidden_columns,
+        SearchLabel => search_label,
         CatalogJoin => catalog_join,
         CatalogOrder => catalog_order,
         CatalogClauses => catalog_clauses,
@@ -2081,6 +2083,19 @@ fn shop_page(slug: &str, title: &str, content: &str) -> Result<u64, SdkError> {
     ))
 }
 
+/// The shop page made where the option holds none that is published, as a
+/// store plugin's setup makes the pages a shop misses.
+fn missing_shop_page() -> Result<(), SdkError> {
+    if let Some(Value::Text(held)) = options::get("ext_shop_page")?
+        && let Value::Json(post) = context::get("get_post", &[Value::Int(int(&held) as i64)])?
+        && json_field(&post, "post_status").as_deref() == Some("publish")
+    {
+        return Ok(());
+    }
+    let id = shop_page("shop", "Shop", "<!-- wp:paragraph --><p>Shop</p>")?;
+    options::set("ext_shop_page", &Value::Int(id as i64), None).map(drop)
+}
+
 /// What a term write answered, as the PHP plugin keeps it: whether its term
 /// is `term`, or the error's code and whether the term it names is.
 fn term_kept(written: Result<(u64, u64), terms::TermError>, term: u64) -> String {
@@ -3187,6 +3202,9 @@ fn forms_load() -> Answer {
         admin::wp_die("<p>Sorry, you are not allowed to do that.</p>", "", 403).map_err(why)?;
         return Ok(Value::Null);
     }
+    if json_field(&post, "ext_pages").is_some() {
+        missing_shop_page().map_err(why)?;
+    }
     let note = json_field(&post, "ext_note").unwrap_or_default();
     options::set("ext_form_note", &Value::Text(note), None).map_err(why)?;
     admin::add_settings_error("ext_form_note", "ext_saved", "Note saved.", "success")
@@ -3532,7 +3550,65 @@ fn list_query() -> Answer {
     if let Some((name, clause)) = clause {
         main_query::set(name, &Value::Json(format!("[{clause}]"))).map_err(why)?;
     }
+    if post_type.text() == Some("ext_product") {
+        search_by_code()?;
+    }
     Ok(Value::Null)
+}
+
+/// A search of the products answered by their code, as a store's list finds
+/// its products by SKU: the search leaves the query for the posts found.
+fn search_by_code() -> Result<(), String> {
+    let Value::Text(words) = main_query::get("s").map_err(why)? else {
+        return Ok(());
+    };
+    if words.is_empty() {
+        return Ok(());
+    }
+    let table = db::table("postmeta").map_err(why)?;
+    let query = db::prepare(
+        &format!("SELECT post_id FROM {table} WHERE meta_key = '_ext_sku' AND meta_value LIKE %s"),
+        &[Value::Text(format!("%{}%", db::esc_like(&words)))],
+    );
+    let mut ids: Vec<String> = db::Db::default()
+        .get_col(query, 0)
+        .into_iter()
+        .filter_map(|id| String::from_utf8(id?).ok())
+        .collect();
+    ids.push("0".into());
+    let found = Value::Json(format!("[{}]", ids.join(",")));
+    main_query::set("post__in", &found).map_err(why)?;
+    main_query::set("s", &Value::Text(String::new())).map_err(why)
+}
+
+/// `posts_where` of the products' list: those with the code asked for,
+/// their own or a gadget's under them.
+fn list_where() -> Result<(), String> {
+    let Some(code) = asked("ext_sku")? else {
+        return Ok(());
+    };
+    let (key, code) = (Value::Text("_ext_sku".into()), Value::Text(code));
+    let conditions = [("meta_key", "=", &key), ("meta_value", "=", &code)];
+    main_query::add_where_children("postmeta", "post_id", &conditions, "ext_gadget").map_err(why)
+}
+
+/// `get_search_query` of the products' list: the words asked for, which its
+/// query no longer holds.
+fn search_label(args: Vec<Value>) -> Answer {
+    if lists_on() && asked("post_type")?.as_deref() == Some("ext_product") {
+        return Ok(Value::Text(asked("s")?.unwrap_or_default()));
+    }
+    unchanged(args)
+}
+
+/// `default_hidden_columns`: the products' code, until a user shows it.
+fn hidden_columns(args: Vec<Value>) -> Answer {
+    match args.get(1) {
+        Some(Value::Json(screen)) if lists_on() && screen == r#"{"id":"edit-ext_product"}"# => {
+            Ok(Value::Json("[\"sku\"]".into()))
+        }
+        _ => unchanged(args),
+    }
 }
 
 /// `disable_months_dropdown`: none over products.
@@ -10596,6 +10672,9 @@ fn change(id: u64, op: &str) -> Result<String, SdkError> {
 /// `status` posted and, with `author`, for that user; with `op`, a change of
 /// the post itself.
 fn ajax_duplicate(_: Vec<Value>) -> Answer {
+    if let Some(nonce) = posted("_ajax_nonce") {
+        auth::verify_nonce(&nonce, "ext_staff");
+    }
     let id = int(&posted("id").unwrap_or_default());
     let status = posted("status").unwrap_or("draft".into());
     let author = posted("author").map(|author| int(&author));
@@ -11222,7 +11301,7 @@ fn message(subject: &str, attachments: &[&str]) -> Message {
 
 fn mail_round(_: Vec<Value>) -> Answer {
     rounds(&[
-        &mail::send(&message("Hello", &["uploads/ext/a.pdf"])),
+        &mail::send(&message("Hello", &["uploads/ext_uploads/a.pdf"])),
         &mail::send(&message("Hello", &["uploads/other/a.pdf"])),
         &mail::send(&message("fail", &[])),
     ])
@@ -12820,6 +12899,9 @@ fn answer_vars() -> Answer {
 /// `posts_where`: the price filter's range, in `filter`.
 fn catalog_where(args: Vec<Value>) -> Answer {
     let value = args.into_iter().next().unwrap_or(Value::Null);
+    if lists_on() && context::is_admin().map_err(why)? {
+        return list_where().map(|()| value);
+    }
     match catalog().as_str() {
         "probe" => {
             let list = Value::Json("[1,2]".into());
@@ -12831,6 +12913,21 @@ fn catalog_where(args: Vec<Value>) -> Answer {
                 &main_query::add_where("ID", "IN", &Value::Int(1)),
                 &main_query::add_where("ID", "=", &Value::Json("{".into())),
                 &main_query::set("paged", &Value::Int(1)),
+            ])?;
+            let (low, high) = (Value::Float(1.5), Value::Int(9));
+            let range = [("min_price", ">=", &low), ("MIN_PRICE", "<", &high)];
+            let own = |conditions: &[(&str, &str, &Value)], child: &str| {
+                main_query::add_where_children("ext_lookup", "product_id", conditions, child)
+            };
+            ran(&[
+                &own(&range, "ext_item"),
+                &own(&range, "post"),
+                &own(&range, "ext_gadget"),
+                &own(&[], "ext_item"),
+                &own(&[("nothing", "=", &high)], "ext_item"),
+                &own(&[("min_price", "~", &high)], "ext_item"),
+                &own(&[("min_price", "IN", &high)], "ext_item"),
+                &main_query::add_where_children("ext_none", "id", &range, "ext_item"),
             ])?;
         }
         // Six more conditions fit the query's 256, the seventh does not.
@@ -13192,6 +13289,8 @@ impl Plugin for Guest {
             ("bulk_actions-edit-ext_product", Cb::BulkActions, 1),
             ("views_edit-ext_product", Cb::Views, 1),
             ("disable_months_dropdown", Cb::NoMonths, 2),
+            ("default_hidden_columns", Cb::HiddenColumns, 2),
+            ("get_search_query", Cb::SearchLabel, 1),
         ] {
             hooks::on_filter(hook, callback, 10, accepted).map_err(why)?;
         }
@@ -13370,6 +13469,7 @@ impl Plugin for Guest {
         let _ = lookup_join(true);
         let _ = main_query::add_where("ID", "=", &Value::Int(1));
         let _ = main_query::set_orderby(&[("ID", true)]);
+        let _ = main_query::add_where_children("ext_lookup", "product_id", &[], "ext_gadget");
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;

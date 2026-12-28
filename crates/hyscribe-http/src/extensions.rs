@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::io::Read as _;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -549,7 +550,7 @@ enum Mailing {
 /// request's extensions, within the relay's 60 a minute (ADR 0016).
 const OUTBOX_MESSAGES: usize = 50;
 
-/// The most bytes of subjects, bodies, recipients and headers one cron
+/// The most bytes of messages, their attachments among them, one cron
 /// event's outbox holds.
 const OUTBOX_BYTES: usize = 2 << 20;
 
@@ -571,8 +572,7 @@ impl Outbox {
         if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("the event's mail has already been sent".into());
         }
-        let size = [&mail.to, &mail.subject, &mail.message, &mail.headers];
-        let size: usize = size.iter().map(|part| part.len()).sum();
+        let size = mail.size();
         let mut held = lock(&self.held);
         if held.0.len() >= OUTBOX_MESSAGES || held.1 + size > OUTBOX_BYTES {
             return Err("the event's mail is more than an event may send".into());
@@ -1454,11 +1454,11 @@ async fn found_posts(
 /// `wp_mail()`'s arguments as one message: the recipients and headers of
 /// lists joined as `wp_mail()` splits them from text; `None` for a
 /// recipient with a comma or a header with a line break, which PHP takes
-/// whole, and for attachments, which the transport does not send.
-fn wp_mail_args(message: &Message) -> Option<Mail> {
+/// whole.
+fn wp_mail_args(message: &Message, attachments: Vec<hyscribe_mail::Attachment>) -> Option<Mail> {
     let split = message.to.iter().any(|to| to.contains(','));
     let broken = message.headers.iter().any(|h| h.contains(['\r', '\n']));
-    if split || broken || !message.attachments.is_empty() {
+    if split || broken {
         return None;
     }
     let headers: String = message.headers.iter().map(|h| format!("{h}\n")).collect();
@@ -1467,10 +1467,48 @@ fn wp_mail_args(message: &Message) -> Option<Mail> {
         subject: message.subject.clone().into_bytes(),
         message: message.body.clone().into_bytes(),
         headers: headers.into_bytes(),
+        attachments,
     })
 }
 
+/// The most files a message attaches, and their most bytes together.
+const MAX_ATTACHMENTS: usize = 10;
+const ATTACHED_BYTES: u64 = 10 << 20;
+
+/// `$attachments` as `opened` finds each, none past the bounds.
+fn attachments(
+    paths: &[String],
+    opened: impl Fn(&str) -> Option<hyscribe_ext::Opened>,
+) -> Option<Vec<hyscribe_mail::Attachment>> {
+    let mut left = ATTACHED_BYTES;
+    let mut read = |path: &String| {
+        let mut bytes = Vec::new();
+        // One byte past what is left, so a file still growing shows it.
+        let taken =
+            opened(path).and_then(|file| (&*file.file).take(left + 1).read_to_end(&mut bytes).ok());
+        left = left.checked_sub(bytes.len() as u64)?;
+        Some(hyscribe_mail::Attachment {
+            path: path.clone(),
+            bytes: taken.map(|_| bytes.into()),
+        })
+    };
+    if paths.len() > MAX_ATTACHMENTS {
+        return None;
+    }
+    paths.iter().map(&mut read).collect()
+}
+
 impl Live {
+    /// The file at `path`, `uploads/<folder>/...`, as [`Live::open_upload`]
+    /// opens it; none in an action without a site.
+    fn attached(&self, path: &str) -> Option<hyscribe_ext::Opened> {
+        let path = path.strip_prefix("uploads/")?;
+        match self.uploads() {
+            Ok(uploads) => uploads.open_served(path),
+            Err(_) => hyscribe_ext::Site::open_upload(self, path),
+        }
+    }
+
     /// On a page view's read session, which keeps what the request read; in
     /// a transaction or an action, which reads its own writes, on that.
     fn read<T: Send + 'static, E: std::fmt::Debug + 'static>(
@@ -2182,9 +2220,13 @@ impl hyscribe_ext::Site for Live {
     /// end, and answers it sent; the other actions' mail is not served.
     fn mail(&self, message: &Message) -> Result<bool, String> {
         self.held()?;
-        let (Some(mailing), Some(mail)) = (&self.5, wp_mail_args(message)) else {
+        let Some(mailing) = &self.5 else {
             return Err(UNSERVED.into());
         };
+        let Some(files) = attachments(&message.attachments, |path| self.attached(path)) else {
+            return Ok(false);
+        };
+        let mail = wp_mail_args(message, files).ok_or(UNSERVED.to_string())?;
         match mailing {
             Mailing::Now(mailer, handle) => {
                 let mailed = &self.7.6;
@@ -3053,6 +3095,10 @@ impl hyscribe_ext::Site for Live {
         value: &Value,
         vars: &std::collections::BTreeMap<String, Value>,
     ) -> Result<(), String> {
+        // Only the list screens of the extensions' own types run it in hs-admin.
+        if name == "s" && self.2.admin() {
+            return main_query::unsearched(value);
+        }
         main_query::served(name, value, vars, &self.2.posts_per_page())
     }
 

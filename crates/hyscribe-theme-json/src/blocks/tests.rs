@@ -82,3 +82,16 @@ fn styles_register_once() {
         .collect();
     assert_eq!(names, ["x", "y"]);
 }
+
+/// A type outside the table: its `selectors` over the older support over
+/// its class.
+#[test]
+fn the_selector_of_an_extension_s_type() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let old = json(r#"{"__experimentalSelector":".old"}"#);
+    let root = json(r#"{"root":".root"}"#);
+    let none = json("[]");
+    assert_eq!(css_selector("ext/box", &root, &old), ".root");
+    assert_eq!(css_selector("ext/box", &none, &old), ".old");
+    assert_eq!(css_selector("ext/box", &none, &none), ".wp-block-ext-box");
+}

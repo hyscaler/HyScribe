@@ -398,3 +398,24 @@ fn a_missing_theme_is_not_ported() {
         assert_eq!(serve_over(content, &case).status, 501, "{target}");
     }
 }
+
+/// A pattern registered again takes the place of the one of its name, and
+/// one of core's taken out is gone.
+#[test]
+fn registered_again_keeps_its_place() {
+    use super::patterns::{is_core_pattern, is_core_pattern_category, merged};
+    let item = |name: &str, title: &str| {
+        let text = |text: &str| Value::String(text.into());
+        let key = |name: &str| Key::String(name.into());
+        Value::Array(vec![(key("name"), text(name)), (key("title"), text(title))])
+    };
+    let core = ["a", "b", "c"].map(|name| (Key::Int(0), item(name, "core")));
+    let added = [item("b", "own"), item("d", "own"), item("d", "again")];
+    let all = merged((&core, &["a".to_string()]), added.iter());
+    let expected = [item("b", "own"), item("c", "core"), item("d", "again")];
+    assert_eq!(all, expected.iter().collect::<Vec<_>>());
+    assert!(is_core_pattern("core/query-standard-posts"));
+    assert!(!is_core_pattern("own/hero"));
+    assert!(is_core_pattern_category("text"));
+    assert!(!is_core_pattern_category("own"));
+}

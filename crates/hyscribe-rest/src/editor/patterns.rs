@@ -93,7 +93,7 @@ fn permission(context: &Context, what: &str) -> Result<(), RestError> {
 
 /// What core registers but for the names in `removed`, then `added` in turn:
 /// one of a name already there takes its place.
-fn merged<'v>(
+pub(super) fn merged<'v>(
     (core, removed): (&'v [(Key, Value)], &[String]),
     added: impl Iterator<Item = &'v Value>,
 ) -> Vec<&'v Value> {

@@ -582,8 +582,11 @@ fn a_setting_has_a_default_and_a_place_in_rest() {
         assert_eq!(register(args), Ok(()), "{args}");
     }
     let settings = &state.registered.settings;
-    assert_eq!(registered_default(settings, "ext_a"), Some(Value::Int(2)));
-    assert_eq!(registered_default(settings, "ext_b"), None);
+    assert_eq!(
+        registered_default(settings.iter(), "ext_a"),
+        Some(Value::Int(2))
+    );
+    assert_eq!(registered_default(settings.iter(), "ext_b"), None);
     let read = get_option(state, "ext_a").unwrap();
     assert_eq!(read.map(|read| lifted(read).unwrap()), Some(Value::Int(2)));
 }

@@ -643,14 +643,17 @@ fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError>
     };
     let value = value.or_else(|| match &state.phase {
         Phase::Live { shared, .. } => shared.upgrade()?.option_default(name),
-        Phase::Init => registered_default(&state.registered.settings, name),
+        Phase::Init => registered_default(state.registered.settings.iter(), name),
     });
     value.as_ref().map(crossed).transpose()
 }
 
 /// The default of the last of `settings` for the option `name`.
-pub(crate) fn registered_default(settings: &[Setting], name: &str) -> Option<Value> {
-    let last = settings.iter().rfind(|setting| setting.option == name)?;
+pub(crate) fn registered_default<'a>(
+    mut settings: impl DoubleEndedIterator<Item = &'a Setting>,
+    name: &str,
+) -> Option<Value> {
+    let last = settings.rfind(|setting| setting.option == name)?;
     last.args.get_str("default").cloned()
 }
 

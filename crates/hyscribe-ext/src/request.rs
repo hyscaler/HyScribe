@@ -1763,9 +1763,8 @@ impl Shared {
     /// The default an extension registered the option `name` with, of the
     /// last that registered it.
     pub(crate) fn option_default(&self, name: &str) -> Option<Value> {
-        let mut list = self.extensions.list.iter().rev();
-        let last = list.find(|ext| ext.settings().iter().any(|own| own.option == name))?;
-        registered_default(last.settings(), name)
+        let list = self.extensions.list.iter();
+        registered_default(list.flat_map(|extension| extension.settings()), name)
     }
 
     fn count_unrun(&self, hook: &str) {

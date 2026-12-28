@@ -11,12 +11,13 @@ use crate::core_blocks::QueryContext;
 use crate::site::{Request, Site};
 use crate::template::Renderer;
 use crate::theme::twentytwentyfive;
-use crate::types::PostType;
+use crate::types::{PostType, Taxonomy};
 
 /// A shop with sticky posts as stored, keeping the arguments it is asked.
 struct Shop {
     sticky: &'static str,
     types: Vec<PostType>,
+    taxonomies: Vec<Taxonomy>,
     asked: Mutex<Vec<String>>,
 }
 
@@ -31,6 +32,14 @@ impl Shop {
                 kind("ext_book", r#"{"public":true,"hierarchical":true}"#),
                 kind("ext_flat", r#"{"public":true}"#),
                 kind("ext_kept", r#"{"hierarchical":true}"#),
+            ],
+            taxonomies: vec![
+                Taxonomy::registered("ext_open", &[], &Value::Null),
+                Taxonomy::registered(
+                    "ext_shut",
+                    &[],
+                    &array(vec![("public", Value::Bool(false))]),
+                ),
             ],
             asked: Mutex::default(),
         }
@@ -64,6 +73,10 @@ impl Site for Shop {
 
     fn post_types(&self) -> &[PostType] {
         &self.types
+    }
+
+    fn taxonomies(&self) -> &[Taxonomy] {
+        &self.taxonomies
     }
 
     fn loop_query(&self, args: &Value) -> LoopFound {
@@ -186,14 +199,15 @@ fn terms_and_formats_are_php_s_clauses() {
         json(vars.get_str("tax_query").unwrap())
     };
     let ids = tax(
-        r#"{"categoryIds":[1,0],"tagIds":[2],"taxQuery":{"post_tag":[3],"none":[4],"category":[]}}"#,
+        r#"{"categoryIds":[1,0],"tagIds":[2],"taxQuery":{"post_tag":[3],"none":[4],"ext_shut":[5],"ext_open":[6],"category":[]}}"#,
     );
     assert_eq!(
         ids,
         concat!(
             r#"[{"taxonomy":"category","terms":[1],"include_children":false},"#,
             r#"{"taxonomy":"post_tag","terms":[2],"include_children":false},"#,
-            r#"{"taxonomy":"post_tag","terms":[3],"include_children":false}]"#
+            r#"{"taxonomy":"post_tag","terms":[3],"include_children":false},"#,
+            r#"{"taxonomy":"ext_open","terms":[6],"include_children":false}]"#
         )
     );
     let parts = tax(r#"{"taxQuery":{"exclude":{"category":[1]},"include":{"post_tag":[2]}}}"#);

@@ -168,3 +168,35 @@ async fn an_action_s_reads_are_made_in_its_write() {
         "the write whose action is answered has ended"
     );
 }
+
+/// What a request and its page keep is not answered for a table the open
+/// transaction wrote, nor does either keep what it read there.
+#[tokio::test]
+async fn a_request_keeps_nothing_of_a_transaction() {
+    use crate::kept::tests::{changes, keyed, request, state};
+    use crate::statement::tests::{BOUNDS, core_write};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (db, writer) = request().await;
+    keyed(&writer).await;
+    let before = state(&db).await;
+    let open = Open::begin(Arc::new(writer), Duration::from_secs(30)).await;
+    let open = open.unwrap().run(async |write| {
+        for (_, sql) in changes("mine") {
+            write.extension(&core_write(&sql), BOUNDS).await.unwrap();
+        }
+    });
+    let held = Arc::new(Held(std::sync::Mutex::new(open.await)));
+    assert_eq!(state(&db).await, before);
+    {
+        let _within = Within::new(held.clone());
+        for _ in 0..2 {
+            let within = state(&db).await;
+            for (at, _) in changes("") {
+                assert!(within[at].starts_with("mine"), "{at}: {within:?}");
+            }
+        }
+    }
+    assert_eq!(state(&db).await, before);
+    held.take().unwrap().rollback().await;
+    assert_eq!(state(&db).await, before);
+}

@@ -38,7 +38,7 @@ impl Renderer<'_> {
         let content = self.saved_markup(block);
         match id.filter(|_| enhanced_pagination) {
             Some(id) => {
-                self.assets.enqueue_style("wp-block-query");
+                self.enqueue_style("wp-block-query");
                 self.assets
                     .enqueue_module("@wordpress/block-library/query/view");
                 let id = id.to_php_string();

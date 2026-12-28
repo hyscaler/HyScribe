@@ -42,7 +42,7 @@ impl Renderer<'_> {
         let mut content = get_the_content(self, &post, None, false);
         // The password form's button, in a block theme.
         if self.context.password_required(&post) {
-            self.assets.enqueue_style("wp-block-button");
+            self.enqueue_style("wp-block-button");
         }
         // has_block( 'core/nextpage' ): page links for a post in pages.
         if contains(&post.content, b"<!-- wp:nextpage ") {

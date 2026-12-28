@@ -116,11 +116,17 @@ pub(crate) fn reading(sql: &Sql) -> Option<Inside> {
 }
 
 impl Db {
-    /// What the request keeps of `table`, which an open transaction that
-    /// wrote it does not read.
-    pub(crate) fn kept_of(&self, table: Table) -> Option<&Arc<Kept>> {
-        let kept = self.kept.as_ref();
-        kept.filter(|_| !reads_inside(table))
+    /// What the request keeps of `tables`: not read by an open transaction
+    /// that wrote one, nor while a commit to one may still land.
+    pub(crate) fn kept_of(&self, tables: &[Table]) -> Option<&Arc<Kept>> {
+        let kept = self.kept.as_ref()?;
+        let tables = Tables::of(tables);
+        if of(|| tables).is_some() {
+            return None;
+        }
+        // Another process may have written.
+        self.site.refresh();
+        (!self.site.waiting(tables)).then_some(kept)
     }
 }
 

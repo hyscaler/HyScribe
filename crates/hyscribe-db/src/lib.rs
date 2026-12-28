@@ -443,10 +443,19 @@ pub struct Db {
     urls: Vec<(&'static str, String)>,
     /// What one request keeps of its extensions' reads ([`Db::for_request`]).
     kept: Option<Arc<kept::Kept>>,
+    /// Whether the object cache answers too where `kept` is there, as it
+    /// always does where it is not.
+    shared: bool,
+    /// The connections of `pool` that requests may hold between statements.
+    holds: Arc<tokio::sync::Semaphore>,
     /// What the extensions leave out of the queries of comments made through
     /// this connection ([`Db::limited`]).
     limits: Option<Arc<CommentLimits>>,
 }
+
+/// How many of the read pool's 8 connections requests hold between their
+/// extensions' statements: the others are left to the core's reads.
+const HOLDS: usize = 3;
 
 impl Db {
     /// Connects with `config`, read only, as the read user if there is one.
@@ -462,6 +471,8 @@ impl Db {
             site: cache::Site::of(config),
             urls: Vec::new(),
             kept: None,
+            shared: false,
+            holds: Arc::new(tokio::sync::Semaphore::new(HOLDS)),
             limits: None,
         })
     }
@@ -504,7 +515,35 @@ impl Db {
     /// `unsecret`, from the object cache when it holds them.
     async fn read(&self, mut sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
         self.site.expand(&mut sql);
-        if self.kept.is_some() || inside::reading(&sql).is_some() {
+        if inside::reading(&sql).is_some() {
+            return self.fetch(sql, unsecret).await;
+        }
+        let kept = self.kept.as_ref().and_then(|_| {
+            let tables = cache::readable(&sql.text, &sql.binds)?;
+            let read: Vec<cache::Table> = tables.tables().collect();
+            self.kept_of(&read).map(|kept| (kept, tables))
+        });
+        let Some((kept, tables)) = kept else {
+            return self.uncollected(sql, unsecret).await;
+        };
+        let key = cache::Key::new(&sql.text, &sql.binds);
+        let at = self.site.generation(tables);
+        if let Some(records) = kept.answer(&key, at) {
+            #[cfg(test)]
+            tests::emitted(&sql.portable);
+            return Ok(records);
+        }
+        let records = self.uncollected(sql, unsecret).await?;
+        if !cache::holds_secret(&records) && !self.site.waiting(tables) {
+            kept.answered(key, at, &records);
+        }
+        Ok(records)
+    }
+
+    /// [`Db::read`] without what the request keeps.
+    async fn uncollected(&self, sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
+        let own = self.kept.is_some() && !self.shared;
+        if own || inside::reading(&sql).is_some() {
             return self.fetch(sql, unsecret).await;
         }
         let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
@@ -625,8 +664,11 @@ impl Db {
 
     /// One post by ID, whatever its type and status.
     pub async fn post(&self, id: u64) -> Result<Option<Post>, DbError> {
-        match self.kept_of(cache::Table::Posts) {
-            Some(kept) => kept.post(self, id).await,
+        match self.kept_of(&[cache::Table::Posts]) {
+            Some(kept) => match kept.post(self.generation(cache::Table::Posts), id) {
+                Some(post) => Ok(Some(post)),
+                None => self.post_by_id(id).await,
+            },
             None => self.post_by_id(id).await,
         }
     }
@@ -845,7 +887,7 @@ impl Db {
 
     /// One option by name, autoloaded or not.
     pub async fn option(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
-        match self.kept_of(cache::Table::Options) {
+        match self.kept_of(&[cache::Table::Options]) {
             Some(kept) => kept.option(self, name).await,
             None => self.option_by_name(name).await,
         }
@@ -869,13 +911,6 @@ impl Db {
         option: &str,
         timeout: &str,
     ) -> Result<write::OptionPair, DbError> {
-        match self.kept_of(cache::Table::Options) {
-            Some(kept) => kept.pair(self, option, timeout).await,
-            None => self.read_pair(option, timeout).await,
-        }
-    }
-
-    async fn read_pair(&self, option: &str, timeout: &str) -> Result<write::OptionPair, DbError> {
         let rows = Sql::new(write::OPTION_PAIR)
             .and(option)
             .and(timeout)
@@ -915,6 +950,10 @@ impl Db {
 
     /// `get_post_meta( $post_id, $key, true )`: the first value stored.
     pub async fn post_meta(&self, post_id: u64, key: &str) -> Result<Option<Vec<u8>>, DbError> {
+        if self.kept.is_some() {
+            let values = self.meta_values(Meta::Post, post_id, key).await?;
+            return Ok(values.into_iter().next().flatten());
+        }
         self.first_meta(
             "SELECT meta_key, meta_value FROM {prefix}postmeta WHERE post_id = ? AND meta_key = ? ORDER BY meta_id",
             post_id,
@@ -1038,9 +1077,7 @@ impl Db {
         c.finish(taxonomy).map(Some)
     }
 
-    /// `get_the_terms( $post_id, $taxonomy )`: ordered by name, as
-    /// `wp_get_object_terms()` orders them.
-    pub async fn post_terms(&self, post_id: u64, taxonomy: &str) -> Result<Vec<Term>, DbError> {
+    async fn read_post_terms(&self, post_id: u64, taxonomy: &str) -> Result<Vec<Term>, DbError> {
         let sql = Sql::new(concat!(
             "SELECT ",
             terms_from!(),
@@ -3924,9 +3961,23 @@ impl Sql {
         self,
         prefix: &Prefix,
     ) -> sqlx::query::Query<'static, Backend, <Backend as sqlx::Database>::Arguments> {
+        self.limited(prefix, None)
+    }
+
+    /// The query under the time limit `limit`, in seconds, at a server that
+    /// takes one.
+    fn limited(
+        self,
+        prefix: &Prefix,
+        limit: Option<f64>,
+    ) -> sqlx::query::Query<'static, Backend, <Backend as sqlx::Database>::Arguments> {
         #[cfg(test)]
         tests::emitted(&self.portable);
-        let mut query = sqlx::query(prefix.sql_from_fragments(self.text));
+        let text = statement::limited(self.text, limit);
+        let mut query = sqlx::query(prefix.sql_from_fragments(text));
+        if let Some(limit) = limit {
+            query = query.bind(limit);
+        }
         for value in self.binds {
             query = match value {
                 Bind::Text(text) => query.bind(text),
@@ -3961,6 +4012,7 @@ mod write;
 pub use accounts::{Accounts, Granted};
 pub use inside::{Holder, Job, Within, Wrote, reads_inside};
 pub use install::{Installer, Rows};
+pub use kept::Above;
 pub use open::Open;
 pub use statement::{Allowance, Column};
 pub use write::{

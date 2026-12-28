@@ -415,9 +415,9 @@ pub(crate) const USER_HAS_CAP: &str = "user_has_cap";
 /// `[uploads] folders`), whose answers each extension's folders bound.
 const UPLOAD_DIR: &str = "upload_dir";
 const UNIQUE_FILENAME: &str = "wp_unique_filename";
-/// The filter of a query loop's arguments, which its answer must keep to
-/// what the extension may read.
-const QUERY_LOOP_VARS: &str = "query_loop_block_query_vars";
+/// The filters of a query's arguments, whose answers keep to what the
+/// extension may read.
+const QUERY_ARGS: [&str; 2] = ["query_loop_block_query_vars", "wp_link_query_args"];
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -1695,8 +1695,9 @@ impl Shared {
                 Fired::Filter if hook == UPLOAD_DIR || hook == UNIQUE_FILENAME => {
                     self.keeps_to_folders(ext, hook, args, answer.as_ref())
                 }
-                Fired::Filter if hook == QUERY_LOOP_VARS => {
-                    self.may_query(ext, registered.callback, args.first(), answer.as_ref())
+                Fired::Filter if QUERY_ARGS.contains(&hook) => {
+                    let callback = (hook, registered.callback);
+                    self.may_query(ext, callback, args.first(), answer.as_ref())
                 }
                 Fired::Filter => true,
                 Fired::Action => false,
@@ -1777,13 +1778,13 @@ impl Shared {
         }
     }
 
-    /// Whether an answer of extension `ext` to the filter of a query loop's
+    /// Whether an answer of extension `ext` to a filter of a query's
     /// arguments names only what the extension may read; one that does not
     /// is reported.
     fn may_query(
         &self,
         ext: usize,
-        callback: u32,
+        (hook, callback): (&str, u32),
         given: Option<&Value>,
         answer: Option<&Value>,
     ) -> bool {
@@ -1796,7 +1797,7 @@ impl Shared {
         };
         if self.tells(extension) {
             let fault = Fault::Value(format!("{why:?}"));
-            self.report(extension, QUERY_LOOP_VARS, Some(callback), fault);
+            self.report(extension, hook, Some(callback), fault);
         }
         false
     }

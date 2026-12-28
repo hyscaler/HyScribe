@@ -1657,7 +1657,7 @@ fn query_taxonomies(
     })
 }
 
-/// The arguments of a query loop that read meta or sort by it.
+/// The arguments of a query that read meta or sort by it.
 const META_VARS: [&str; 7] = [
     "meta_query",
     "meta_key",
@@ -1668,20 +1668,27 @@ const META_VARS: [&str; 7] = [
     "order",
 ];
 
-/// Whether an extension may answer the filter of a query loop's arguments,
-/// handed `given`, with `answer`. The conditions of the block or of another
-/// extension are left as they were, or name only what this one may read: what
-/// a changed one finds, or an order by its values, tells what they hold. Its
-/// lists are bounded as those of `query` are.
+/// Whether an extension may answer the filter of a query's arguments,
+/// handed `given`, with `answer`: its conditions as [`conditions`] says, its
+/// lists bounded as those of `query` are.
 pub(crate) fn loop_vars(grants: &Grants, given: &Value, answer: &Value) -> Result<(), SdkError> {
     let Some(args) = answer.as_array() else {
         return Ok(());
     };
+    conditions(grants, given, answer)?;
+    query_lists(args)
+}
+
+/// Whether an extension may make the query vars `answer` of `given`. The
+/// conditions of the block or of another extension are left as they were, or
+/// name only what this one may read: what a changed one finds, or an order
+/// by its values, tells what they hold.
+fn conditions(grants: &Grants, given: &Value, answer: &Value) -> Result<(), SdkError> {
+    let args = answer.as_array().unwrap_or_default();
     let kept = |name: &str| given.get_str(name) == answer.get_str(name);
     if !META_VARS.iter().all(|name| kept(name)) {
         meta_keys(grants, args)?;
     }
-    query_lists(args)?;
     if kept("tax_query") {
         return Ok(());
     }

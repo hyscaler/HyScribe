@@ -12555,6 +12555,28 @@ fn catalog_query(_: Vec<Value>) -> Answer {
         ran(&[&kept, &main_query::set("ext_0", &Value::Int(2))])?;
         return first;
     }
+    if state == "others" {
+        let set = |name: &str, value: &str| main_query::set(name, &Value::Text(value.into()));
+        let taxes = |terms: &str| {
+            let clause = format!(r#"[{{"taxonomy":"ext_none","terms":{terms}}}]"#);
+            main_query::set("tax_query", &Value::Json(clause))
+        };
+        let own = Value::Json(r#"[{"key":"_ext"}]"#.into());
+        // What another extension asks for is left, never changed.
+        return ran(&[
+            &set("meta_value", "2"),
+            &set("meta_compare", "!="),
+            &set("orderby", "meta_value"),
+            &set("order", "ASC"),
+            &main_query::set("meta_query", &own),
+            &taxes("[2]"),
+            &set("meta_key", "_secret"),
+            &taxes("[1]"),
+            &main_query::set("post__in", &Value::Json("[1]".into())),
+            &set("meta_key", ""),
+            &set("orderby", "title"),
+        ]);
+    }
     if state == "only" {
         main_query::set("post__in", &Value::Json("[851]".into())).map_err(why)?;
         return Ok(Value::Null);

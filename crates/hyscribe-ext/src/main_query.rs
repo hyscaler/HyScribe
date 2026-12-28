@@ -139,6 +139,15 @@ fn typed(mut vars: BTreeMap<String, Value>) -> BTreeMap<String, Value> {
     vars
 }
 
+fn array(vars: BTreeMap<String, Value>) -> Value {
+    let entries = vars.into_iter();
+    Value::Array(
+        entries
+            .map(|(name, value)| (Key::String(name.into_bytes()), value))
+            .collect(),
+    )
+}
+
 fn int(value: u64) -> Value {
     Value::Int(i64::try_from(value).unwrap_or(i64::MAX))
 }
@@ -205,11 +214,14 @@ impl MainQuery {
 
     /// The query's vars as the hooks' argument: `$query->query_vars`.
     pub(crate) fn argument(&self) -> Value {
-        let entries = self
-            .current()
-            .into_iter()
-            .map(|(name, value)| (Key::String(name.into_bytes()), value));
-        Value::Array(entries.collect())
+        array(self.current())
+    }
+
+    /// The vars as they are once `name` is set to `value`.
+    pub(crate) fn with(&self, name: &str, value: &Value) -> Value {
+        let mut vars = self.current();
+        vars.insert(name.to_owned(), value.clone());
+        array(vars)
     }
 
     /// `posts_clauses`' value: each clause empty, as the typed clauses

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Conditions another extension set
+
+- An extension that changes a meta argument or the order of the main query needs the grant of every meta key the query then names, those another extension set included. It could test the values of a key it may not read by setting `meta_value`, `meta_compare` or `orderby` over it ([ADR 0033](docs/adr/0033-main-query-hooks.md), proposed amendment)
+- An answer to `wp_link_query_args` names only meta keys the extension may read
+- A clause of a main query's `tax_query` by `term_taxonomy_id` finds terms of the taxonomy it names only, as the `query` call does. WordPress takes an ID of any taxonomy, which no grant would cover
+
 ## 2026-12-28: Gaps in the host for extensions and installed themes
 
 - The block widgets editor shows the preview of a legacy widget, core's or an extension's (`POST wp/v2/widget-types/<id>/render`), to a user who may edit the theme's options, as WordPress 7.2 draws it: a page of its own with the theme's head and footer. It answered 501. A preview past 8 MiB answers an error instead of the page

@@ -856,10 +856,28 @@ fn a_callback_of_no_extension_answers_nothing() -> Result<(), Fault> {
     let request = loaded.request(&TestSite::new());
     assert_eq!(request.callback_nested("nobody", 1, "x", &[]), None);
     let vars = Value::Array(Vec::new());
-    assert!(request.0.may_query(0, 1, Some(&vars), Some(&vars)));
-    assert!(!request.0.may_query(9, 1, Some(&vars), Some(&vars)));
-    assert!(!request.0.may_query(0, 1, None, Some(&vars)));
-    assert!(!request.0.may_query(0, 1, Some(&vars), None));
+    assert!(request.0.may_query(
+        0,
+        ("query_loop_block_query_vars", 1),
+        Some(&vars),
+        Some(&vars)
+    ));
+    assert!(!request.0.may_query(
+        9,
+        ("query_loop_block_query_vars", 1),
+        Some(&vars),
+        Some(&vars)
+    ));
+    assert!(
+        !request
+            .0
+            .may_query(0, ("query_loop_block_query_vars", 1), None, Some(&vars))
+    );
+    assert!(
+        !request
+            .0
+            .may_query(0, ("query_loop_block_query_vars", 1), Some(&vars), None)
+    );
     assert_eq!(faults(&request), []);
     Ok(())
 }

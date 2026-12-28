@@ -1463,6 +1463,21 @@ async fn own_scheduled_and_filed_posts_are_php_s() {
     assert_eq!(answered, (6 * 23, 0));
 }
 
+/// The posts of taxonomies with a default term, which a published one with no
+/// other gets, and the terms themselves (`reference/rest/default-terms.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn posts_get_the_default_terms_php_gives() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/default-terms.tsv");
+    let state = include_str!("../../../../../reference/rest/default-terms.sql");
+    let plugins = tempfile::tempdir().unwrap();
+    let manifest = crate::admin::saves::plugins::tests::classic::core_types();
+    crate::extensions::tests::install_as(plugins.path(), &manifest);
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 26, 0));
+}
+
 /// A ticket of the test extension, 970, which each write of
 /// `reference/writes/actions-rest-own.php` starts from or beside, is written
 /// row for row as PHP writes it, and nothing when a statement fails part way.

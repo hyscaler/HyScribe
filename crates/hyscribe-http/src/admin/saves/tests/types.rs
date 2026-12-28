@@ -27,6 +27,7 @@ fn with_kind(mut own: OwnType) -> OwnType {
         hierarchical: false,
         object_types: vec![own.name.clone()],
         counter: None,
+        default_term: false,
     });
     own
 }
@@ -52,6 +53,7 @@ pub(in crate::admin) fn with_labels(mut own: OwnType) -> OwnType {
                 hierarchical: true,
                 object_types: vec![own.name.clone()],
                 counter: None,
+                default_term: false,
             });
         }
         let taxonomies = r#"["ext_ticket_kind","category","post_tag"]"#;

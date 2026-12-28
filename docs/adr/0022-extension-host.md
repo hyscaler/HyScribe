@@ -549,6 +549,12 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - A signed in person's browser can be made to send a request, so the host asks for a nonce it knows of: one of the acting user's that arrived in the request and that the same extension checked, or the REST API's own check. A nonce the extension made while it answers does not count, nor one checked for another user or by another extension
 - `[users] delete_customers = ["role"]` deletes such a user, an item apart: a shop that corrects addresses need not be able to delete people. The checks are the same with `delete_users`, and what the person wrote goes only to another user who exists
 
+## Amendment: default terms, and terms of taxonomies on core's types (2026-12-28, Proposed)
+
+- The `default_term` of a taxonomy an extension registers is found or created by the host once the extensions' `init` has ended, on any request, as PHP creates it on any load: no permission of its own, as the taxonomy is registered only under `[taxonomies] write`, which lets the extension insert the same term. A request that finds the term and the option only reads; one at a time writes; shadow mode never does
+- The `terms` interface serves a taxonomy linked to posts and pages. The link itself needs `[capabilities] post_types` to name them, so no manifest reaches more than before: inserting, renaming and deleting the terms of its own taxonomy
+- `terms::set_object_terms` still refuses a post that is not of the extension's own type: naming `post` in `post_types` was never described as a permission to change the posts of the site
+
 ## Amendment: taxonomies under a prefix (2026-12-26, Proposed)
 
 - `[taxonomies] write` takes a prefix ending in `_*`, for the taxonomies a site makes as it needs them. It is bounded in length, in number and by the 1024 taxonomies of an extension, and refused where a taxonomy of WordPress's starts with it. Reading or assigning another extension's terms still names each taxonomy

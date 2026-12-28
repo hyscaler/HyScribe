@@ -2106,6 +2106,10 @@ fn own_type(
     ))
 }
 
+/// Core's post types whose terms of an extension's taxonomy are written; the
+/// registration dropped one the manifest does not name.
+const CORE_LINKED: [&str; 2] = ["post", "page"];
+
 /// The taxonomy `name`, which the manifest grants and the extension
 /// registered, with the capability that assigns its terms.
 fn own_taxonomy(
@@ -2132,18 +2136,15 @@ fn own_taxonomy(
 
 /// A registered taxonomy as the term writes take it, and the capability
 /// that assigns its terms: one over post types extensions registered
-/// (`types`), its terms counted as core counts them or by a callback the
-/// extension added as an action (`hooks`), and without a default term, as
-/// only those are ported.
+/// (`types`), posts or pages, and its terms counted as core counts them or by
+/// a callback the extension added as an action (`hooks`), as only those are
+/// ported.
 fn ported(
     taxonomy: &Taxonomy,
     (types, hooks): (&[&str], &[Hook]),
 ) -> Result<(OwnTaxonomy, String), SdkError> {
     let args = taxonomy.args.as_array().unwrap_or_default();
     let unported = |what: &str| Err(SdkError::Failed(format!("{what} is not ported")));
-    if lookup(args, "default_term").is_some_and(|term| !term.is_empty()) {
-        return unported("a taxonomy with a default term");
-    }
     let own = own_taxonomy_of(taxonomy);
     let counter = own.counter.clone();
     // The callable's name is the action its callback is added on.
@@ -2151,12 +2152,9 @@ fn ported(
     if counter.as_deref().is_some_and(|name| !added(name)) {
         return unported("a count callback the extension did not add as an action");
     }
-    if !taxonomy
-        .object_types
-        .iter()
-        .all(|t| types.contains(&t.as_str()))
-    {
-        return unported("a taxonomy of post types no extension registered");
+    let written = |name: &str| types.contains(&name) || CORE_LINKED.contains(&name);
+    if !taxonomy.object_types.iter().all(|name| written(name)) {
+        return unported("a taxonomy of post types that are not posts, pages or an extension's");
     }
     let caps = lookup(args, "capabilities").and_then(Value::as_array);
     let assign = caps.and_then(|caps| lookup(caps, "assign_terms"));
@@ -2176,6 +2174,7 @@ pub(crate) fn own_taxonomy_of(taxonomy: &Taxonomy) -> OwnTaxonomy {
         hierarchical: lookup(args, "hierarchical").is_some_and(|value| !value.is_empty()),
         object_types: taxonomy.object_types.clone(),
         counter: counter.map(|name| String::from_utf8_lossy(&name).into_owned()),
+        default_term: lookup(args, "default_term").is_some_and(|term| !term.is_empty()),
     }
 }
 

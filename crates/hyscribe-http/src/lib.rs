@@ -1366,6 +1366,7 @@ async fn current(
                 let site = match setup {
                     Some(running) => {
                         extensions::after_setup_theme(&running.theme);
+                        let site = with_default_terms(site, &running).await;
                         switched(site, running).await
                     }
                     None => site,
@@ -1404,6 +1405,20 @@ async fn run_by(now: Site, running: &extensions::Running) -> Site {
     };
     now.build_rewriter();
     now
+}
+
+/// The site once the default terms of `running`'s taxonomies are there, read
+/// again where one was written.
+async fn with_default_terms(
+    site: State<Arc<Site>>,
+    running: &extensions::Running,
+) -> State<Arc<Site>> {
+    let Some(fresh) = extensions::default_terms(&site.0, running).await else {
+        return site;
+    };
+    let fresh = State(Arc::new(run_by(fresh, running).await));
+    running.theme.read_from(&fresh.0);
+    fresh
 }
 
 /// The site once `check_theme_switched()` followed up a switch to an

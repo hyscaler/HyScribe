@@ -295,7 +295,7 @@ add_action(
 			register_taxonomy( 'ext_cat', 'ext_item', array( 'hierarchical' => true ) );
 			register_taxonomy( 'ext_tally', 'ext_note', array( 'update_count_callback' => 'ext_tally_count' ) );
 			register_taxonomy( 'ext_tally_set', 'ext_note', array( 'update_count_callback' => 'ext_tally_set' ) );
-			register_taxonomy( 'ext_odd', 'ext_item', array( 'default_term' => 'none' ) );
+			register_taxonomy( 'ext_odd', 'ext_item', array( 'update_count_callback' => 'ext_none' ) );
 		}
 		if ( 'taxonomies' === get_option( 'ext_init' ) ) {
 			hyscribe_test_init_taxonomies();
@@ -7140,10 +7140,29 @@ $hyscribe_test_account_ajax = function () {
 add_action( 'wp_ajax_ext_account', $hyscribe_test_account_ajax );
 add_action( 'wp_ajax_nopriv_ext_account', $hyscribe_test_account_ajax );
 
+// What `op` does of the term `$id` of `ext_topic`, or of a new one.
+function hyscribe_test_change_term( $id, $op ) {
+	$name = $_POST['name'] ?? '';
+	switch ( $op ) {
+		case 'term-insert':
+			$done = wp_insert_term( $name, 'ext_topic', array( 'parent' => $id ) );
+			break;
+		case 'term-update':
+			$done = wp_update_term( $id, 'ext_topic', array( 'name' => $name ) );
+			break;
+		default:
+			$done = wp_delete_term( $id, 'ext_topic' );
+	}
+	return is_wp_error( $done ) ? $done->get_error_code() : ( $done ? 'done' : 'none' );
+}
+
 // The Ajax action ext_duplicate: what a duplicator does of a post for the
 // person using it, with the checks the host makes for the extension.
 $hyscribe_test_duplicate_ajax = function () {
 	$id = absint( $_POST['id'] ?? 0 );
+	if ( str_starts_with( $_POST['op'] ?? '', 'term-' ) ) {
+		wp_send_json( array( 'answer' => hyscribe_test_change_term( $id, $_POST['op'] ) ) );
+	}
 	if ( isset( $_POST['op'] ) ) {
 		wp_send_json( array( 'answer' => hyscribe_test_change( $id, $_POST['op'] ) ) );
 	}

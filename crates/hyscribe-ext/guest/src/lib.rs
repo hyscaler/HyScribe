@@ -10175,14 +10175,32 @@ fn change(id: u64, op: &str) -> Result<String, SdkError> {
     }
 }
 
+/// What `op` does of the term `id` of `ext_topic`, or of a new one.
+fn change_term(id: u64, op: &str) -> Result<String, SdkError> {
+    let name = posted("name").unwrap_or_default();
+    let done = match op {
+        "term-insert" => terms::insert("ext_topic", &name, &format!(r#"{{"parent":{id}}}"#))?,
+        "term-update" => {
+            let named = json::object(&[("name", &json::string(&name))]);
+            terms::update("ext_topic", id, &named)?
+        }
+        _ => {
+            let gone = terms::delete("ext_topic", id)?;
+            return Ok(if gone { "done" } else { "none" }.into());
+        }
+    };
+    Ok(done.map_or_else(|(code, _)| code, |_| "done".into()))
+}
+
 /// `wp_ajax_ext_duplicate`: a duplicator's copy of a post, `id`, in the
 /// `status` posted and, with `author`, for that user; with `op`, a change of
-/// the post itself.
+/// the post itself or of a term.
 fn ajax_duplicate(_: Vec<Value>) -> Answer {
     let id = int(&posted("id").unwrap_or_default());
     let status = posted("status").unwrap_or("draft".into());
     let author = posted("author").map(|author| int(&author));
     let answer = match posted("op") {
+        Some(op) if op.starts_with("term-") => change_term(id, &op),
         Some(op) => change(id, &op),
         None => duplicate(id, &status, author),
     };
@@ -12763,7 +12781,7 @@ impl Plugin for Guest {
             let set = r#"{"update_count_callback":"ext_tally_set"}"#;
             content::register_taxonomy("ext_tally_set", &["ext_note".into()], set).map_err(why)?;
             // One whose term writes are not ported, for its `tax_input`.
-            let odd = r#"{"default_term":"none"}"#;
+            let odd = r#"{"update_count_callback":"ext_none"}"#;
             content::register_taxonomy("ext_odd", &["ext_item".into()], odd).map_err(why)?;
         }
         if screens {

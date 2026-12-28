@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Default terms of extensions' taxonomies
+
+- The `default_term` of a taxonomy an extension registers is created as WordPress creates it: on any request that does not find it, by its slug and then its name, and its ID kept in `default_term_{$taxonomy}`. Before, only one that was there already was given to posts. A second request writes nothing
+- Posts of an extension's type that uses such a taxonomy are written over REST; they were answered 501
+- `terms::insert`, `terms::update` and `terms::delete` serve an extension's taxonomy that is registered for posts or pages, alone or with a type of its own; they answered `failed`
+- Recorded from PHP: 44 requests of `reference/default-terms/golden.sh`, each sent twice, and 156 of `reference/rest/default-terms.list`
+
 ## 2026-12-27: Admin screens under an installed theme
 
 - Appearance > Widgets opens for a classic theme installed from a package: the block widgets editor, as WordPress 7.2 shows it, reading and saving the theme's sidebars through the REST API (`wp/v2/sidebars`, `wp/v2/widgets` and `wp/v2/widget-types/<id>/encode`). It answered 501. The preview of a legacy widget in it is not ported (ADR 0023's amendment, Proposed)

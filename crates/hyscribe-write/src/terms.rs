@@ -19,10 +19,12 @@ use crate::options::{add_named, delete_named};
 use crate::steps::{Steps, step};
 use crate::{Error, name_filters};
 
+mod default;
 mod edit;
 mod fired;
 mod objects;
 
+pub use default::DefaultTerm;
 pub use edit::{Deletion, wp_delete_term, wp_insert_term, wp_update_term};
 pub(crate) use objects::count_on_transition;
 pub use objects::{

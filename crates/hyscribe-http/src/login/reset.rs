@@ -16,7 +16,7 @@ use hyscribe_write::users::{
     ResetKey, register_new_user, registration_failed, reset_password, retrieve_password,
 };
 
-use super::{LoginReads, PATH, redirected};
+use super::{LoginReads, Names, redirected};
 use crate::mail::EMAIL_FAILURE;
 use crate::redirect::wp_safe_redirect;
 
@@ -118,8 +118,8 @@ pub(super) fn lost_password(
     };
     let to = match redirect_to.and_then(Value::as_bytes) {
         Some(to) if !is_empty_string(to) => addslashes(to),
-        // Relative, as PHP's `wp-login.php?checkemail=confirm`.
-        _ => format!("{}?checkemail=confirm", PATH.trim_start_matches('/')).into_bytes(),
+        // PHP's `wp-login.php?checkemail=confirm`, beside the page asked for.
+        _ => format!("{}?checkemail=confirm", Names::new(reads.site).login_path()).into_bytes(),
     };
     let mail = reset_mail(reads, &key);
     let mailer = &reads.site.mailer;
@@ -202,8 +202,12 @@ pub(super) fn register(
     };
     let to = match redirect_to.and_then(Value::as_bytes) {
         Some(to) if !is_empty_string(to) => addslashes(to),
-        // Relative, as PHP's `wp-login.php?checkemail=registered`.
-        _ => format!("{}?checkemail=registered", PATH.trim_start_matches('/')).into_bytes(),
+        // PHP's `wp-login.php?checkemail=registered`, beside the page asked for.
+        _ => format!(
+            "{}?checkemail=registered",
+            Names::new(reads.site).login_path()
+        )
+        .into_bytes(),
     };
     let user = User {
         login: &key.login,

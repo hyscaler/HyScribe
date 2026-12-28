@@ -57,6 +57,11 @@ impl Checks {
         self.line.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> usize {
+        self.line().waiting
+    }
+
     /// A check's turn to run: at once under the cap, else once one ends
     /// within `WAIT`; none when the line is full or the wait is over.
     pub(crate) fn start(&self) -> Option<Check<'_>> {

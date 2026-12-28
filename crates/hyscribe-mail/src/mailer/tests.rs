@@ -931,6 +931,22 @@ fn reset_counts_last_an_hour_and_are_bounded() {
     assert_eq!(resets.allow(1, None, later + HOUR), Ok(()));
 }
 
+/// A host holds its whole /64, so its addresses share one limit.
+#[test]
+fn resets_count_an_ipv6_client_by_its_network() {
+    let mut resets = Resets::default();
+    let now = Instant::now();
+    let from = |ip: &str| Some(ip.parse::<IpAddr>().unwrap());
+    for n in 0..10 {
+        let address = from(&format!("2001:db8:0:1::{n}"));
+        assert_eq!(resets.allow(n, address, now), Ok(()));
+    }
+    let limit = "the client address's limit of 10 password resets an hour";
+    let same = from("2001:db8:0:1:ffff::1");
+    assert_eq!(resets.allow(10, same, now), Err(limit));
+    assert_eq!(resets.allow(10, from("2001:db8:0:2::1"), now), Ok(()));
+}
+
 #[test]
 fn the_hooks_default_to_their_value() {
     let atts = mail(b"a@example.test", b"Hi", b"");

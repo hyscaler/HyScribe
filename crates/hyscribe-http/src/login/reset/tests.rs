@@ -111,6 +111,23 @@ fn reset_cookies(cookies: &[String]) -> String {
     ours.collect::<Vec<_>>().join(" ")
 }
 
+/// With WordPress in a folder of its own, the sent form leads back to the
+/// login screen of that folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_password_form_stays_in_wordpress_s_folder() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = loaded("").await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut site = Arc::into_inner(site(&db, dir.path(), true).await).unwrap();
+    site.urls.retain(|(name, _)| *name != "siteurl");
+    Arc::make_mut(&mut site.options).insert("siteurl".into(), format!("{URL}/wp").into_bytes());
+    let uri = "/wp/hs-login?action=lostpassword";
+    let reply = send(&Arc::new(site), "POST", uri, "", "user_login=admin").await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    let to = reply.headers.get(header::LOCATION).unwrap();
+    assert_eq!(to, "/wp/hs-login?checkemail=confirm");
+}
+
 /// Every request of `reference/lost-password/golden.sh`, in order, answers
 /// as PHP's under HyScribe's URLs and cookie names: pages, redirects and
 /// the reset password cookie; the keys and passwords written are PHP's.

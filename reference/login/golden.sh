@@ -12,12 +12,18 @@
 # a must-use plugin too).
 # user-profile's nonce is replaced by %nonce:reset-password-for-user%, a logout
 # link's by %nonce:log-out%. Needs
-# the default install oracle running (db.sh up, then php.sh up). Failed logins
-# write nothing, so it only reads.
+# the default install oracle running (db.sh up, then php.sh up). The headers of
+# the pages that end cookies go to login-headers.tsv, each time and cookie value
+# masked:
+#   method<TAB>query<TAB>body<TAB>state<TAB>headers joined by ' || '
+# Failed logins write nothing; the last request logs in, so reset the database
+# after.
 set -euo pipefail
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
+SITE="${HYSCRIBE_PHP_HOME:-$BASE}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-admin/tests/golden/login.tsv"
+HEADERS_OUT="$ROOT/crates/hyscribe-admin/tests/golden/login-headers.tsv"
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 MU=/var/www/html/wp-content/mu-plugins
@@ -30,9 +36,10 @@ cleanup() {
 }
 trap cleanup EXIT
 "$ROOT/reference/admin-look/look.sh" add
-HASH=$(printf %s "$BASE" | md5sum | cut -d ' ' -f 1)
+HASH=$(printf %s "$SITE" | md5sum | cut -d ' ' -f 1)
 : > "$OUT"
-record() {
+: > "$HEADERS_OUT"
+request() {
   local method=$1 query=$2 body=$3 state=$4
   : > "$TMP"
   local args=(-s -D "$HEADERS" -o "$TMP")
@@ -43,12 +50,20 @@ record() {
   esac
   [ "$method" = POST ] && args+=(--data-raw "$body")
   curl "${args[@]}" "$BASE/wp-login.php${query:+?$query}" > /dev/null
-  local status
+}
+record() {
+  local method=$1 query=$2 body=$3 state=$4 status
+  request "$@"
   status=$(head -n 1 "$HEADERS" | cut -d ' ' -f 2)
   sed -i -E -e 's/("nonce":")[0-9a-f]{10}"/\1%nonce:reset-password-for-user%"/' -e 's/_wpnonce=[0-9a-f]{10}/_wpnonce=%nonce:log-out%/' "$TMP"
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$method" "$query" "$body" "$state" "$status" "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
 }
-ADMIN="$BASE/wp-admin"
+record_headers() {
+  request "$@"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$@" "$(tr -d '\r' < "$HEADERS" | grep -v -i -E '^(Date|Server|X-Powered-By|Content-Length|Connection|Keep-Alive):|^$' \
+    | sed -E -e 's/^(Set-Cookie: [^=]*)=[^;]*/\1=%v/' -e 's/expires=[^;]*/expires=%t/I' -e 's/Max-Age=[0-9]+/Max-Age=%n/I' | awk 'BEGIN { ORS = "" } { printf "%s%s", (NR > 1 ? " || " : ""), $0 }')" >> "$HEADERS_OUT"
+}
+ADMIN="$SITE/wp-admin"
 for query in '' 'action=login' 'action=bogus' 'loggedout=true' 'loggedout=0' 'reauth=1' 'interim-login=1' \
   'interim-login=1&loggedout=true' 'customize-login=1' 'registration=disabled' \
   "redirect_to=$ADMIN/edit.php%3Fpost_type%3Dpage%26x%3D%22%3E" 'redirect_to%5B%5D=x' \
@@ -92,4 +107,14 @@ record GET '' '' use_ssl
 "$DOCKER" exec "$NAME" sh -c "printf '%s\n' '<?php' \"add_filter( 'pre_option_blog_public', '__return_zero' );\" > $MU/hyscribe-private.php"
 record GET '' '' private
 record GET 'action=logout' '' private
-wc -l "$OUT"
+"$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-private.php"
+# The reset password cookie, and with reauth the login's, end with the form.
+for query in '' 'reauth=1'; do
+  record_headers GET "$query" '' 1
+done
+for query in '' 'interim-login=1' 'reauth=1'; do
+  record_headers GET "$query" '' resetpass
+done
+record_headers POST '' 'log=admin&pwd=wrong&testcookie=1' resetpass
+record_headers POST '' 'log=admin&pwd=reference-only-password&testcookie=1' resetpass
+wc -l "$OUT" "$HEADERS_OUT"

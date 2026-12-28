@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use hyscribe_config::SmtpTls;
+use hyscribe_config::proxies::counted_as;
 use hyscribe_kses::url_host;
 use lettre::Message;
 use tokio::sync::{mpsc, oneshot};
@@ -442,7 +443,7 @@ impl Resets {
             return Err("the account's limit of 3 password resets an hour");
         }
         if let Some(address) = address {
-            let times = self.addresses.entry(address).or_default();
+            let times = self.addresses.entry(counted_as(address)).or_default();
             if times.len() >= PER_ADDRESS {
                 return Err("the client address's limit of 10 password resets an hour");
             }

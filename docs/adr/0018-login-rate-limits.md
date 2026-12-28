@@ -22,7 +22,7 @@ Accepted on 2026-11-16 with its defaults (5 failures per address, 10 per account
 - A refused guess goes through the login screen as any other, but the password check answers "no match" without running the hash, so the page is PHP's wrong password page byte for byte
 - Addresses get refusals that double for repeated abuse, up to a day; accounts only get a refusal of one window, lifted for the last 8 addresses the account logged in from since the start, so the account limit slows a spread out attack without becoming a lockout where the owner usually logs in
 - One password check at a time per address: a concurrent guess is refused and counted, so a burst cannot pass the check before the first failure is recorded
-- At most as many password checks at once, site wide, as the machine has CPUs, whatever their addresses; a guess beyond the cap waits up to 2 seconds in a line of at most 8 per CPU, and past the wait or with the line full is answered as a wrong password without its hash checked, and not counted
+- At most as many password checks at once, site wide, as the machine has CPUs, whatever their addresses; a guess beyond the cap waits up to 2 seconds in a line of at most 8 per CPU, and past the wait or with the line full is answered as a wrong password without its hash checked, and not counted; the limits are asked again when the wait ends
 - Three `.env` keys set the limits (`LOGIN_LIMIT_ADDRESS`, `LOGIN_LIMIT_ACCOUNT`, `LOGIN_LIMIT_WINDOW`); each map is bounded at 65,536 entries, dropping spent entries and then the least recently active sixteenth when full, refusals last
 - The client address is the one comment flood checks use: the connection's, or the last `X-Forwarded-For` hop under `BEHIND_PROXY`; IPv6 addresses count by their /64
 

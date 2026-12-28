@@ -17,6 +17,13 @@ fn a_single_address_matches_only_itself() {
 }
 
 #[test]
+fn a_client_is_counted_by_its_network() {
+    assert_eq!(counted_as(ip("192.0.2.1")), ip("192.0.2.1"));
+    assert_eq!(counted_as(ip("::ffff:192.0.2.1")), ip("192.0.2.1"));
+    assert_eq!(counted_as(ip("2001:db8:1:2:3:4:5:6")), ip("2001:db8:1:2::"));
+}
+
+#[test]
 fn ranges_match_by_prefix() {
     let net = Cidr::parse("10.0.0.0/8").unwrap();
     assert!(net.contains(ip("10.255.0.1")));

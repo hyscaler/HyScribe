@@ -58,7 +58,7 @@ Accepted on 2026-11-16 with amendments: messages over the overall rate limit wai
 
 WordPress has none; HyScribe adds them because its mail goes through the owner's relay account, whose reputation and quota a flood would spend:
 
-- At most 3 password reset mails per account per hour, and 10 per client address per hour (the address as the comment flood check takes it). A reset mail over these is not sent and counts as a failed send, with `retrieve_password()`'s PHP answer for one; it is logged with the limit it hit
+- At most 3 password reset mails per account per hour, and 10 per client address per hour (the address as the comment flood check takes it, IPv6 by its /64). A reset mail over these is not sent and counts as a failed send, with `retrieve_password()`'s PHP answer for one; it is logged with the limit it hit
 - At most 60 messages a minute in all. A message over it is not dropped: it waits in a bounded queue and leaves when the minute allows. Only when the queue is full is a message refused, counted as a failed send and logged
 - A caller that waits for the result (a password reset, a privacy request) waits within the 30 second limit; a queued message that cannot leave in time is a failed send
 

@@ -298,6 +298,32 @@ async fn a_limited_account_logs_in_where_it_did_before() {
     assert_eq!(home.status, StatusCode::FOUND);
 }
 
+/// A guess that waited for its check while others failed is refused by the
+/// account's limit, though it arrived under it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guess_that_waited_is_limited_by_the_ones_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = login_site(Some(dir.path())).await;
+    let cpus = std::thread::available_parallelism().unwrap().get();
+    let held: Vec<_> = (0..cpus).map(|_| site.limiter.checks.start()).collect();
+    assert!(held.iter().all(Option::is_some));
+    let (waiting, start) = (Arc::clone(&site), std::time::Instant::now());
+    let guess = tokio::spawn(async move { post_from(&waiting, "203.0.113.1", "", RIGHT).await });
+    while site.limiter.checks.waiting() == 0 {
+        assert!(start.elapsed().as_secs() < 60, "never waited");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    for n in 0..10 {
+        let client = Some(IpAddr::from([198, 51, 100, n]));
+        site.limiter.record(client, &[(1, false)], now());
+    }
+    drop(held);
+    let limited = guess.await.unwrap();
+    assert_eq!(limited.status, StatusCode::OK);
+    let expected = golden_page("POST", WRONG, "1", &nonce(&limited.body));
+    assert_eq!(limited.body, expected);
+}
+
 /// `X-Forwarded-For` names the client only under `BEHIND_PROXY`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_forwarded_client_is_counted_only_behind_a_proxy() {
@@ -1380,4 +1406,99 @@ async fn a_password_form_waits_for_its_turn_and_permit() {
     drop(turn);
     let free = send_form("post_password=pw&redirect_to=%2F%3Fp%3D1").await;
     assert_eq!(free.status, StatusCode::FOUND);
+}
+
+/// The cookies the login form's page ends are the ones PHP ends, of those
+/// HyScribe sets: the reset password cookie, which holds a key, and with
+/// `reauth` the login's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_login_form_ends_the_cookies_php_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = login_site(Some(dir.path())).await;
+    let hash = md5(b"http://127.0.0.1:8081");
+    let test = "hyscribe_test_cookie=WP%20Cookie%20check";
+    let ended = |name: &str| {
+        let own = name
+            .replace("wordpress_", "hyscribe_")
+            .replace("wp-resetpass-", "hyscribe-resetpass-");
+        own.starts_with("hyscribe") && !own.contains("test_cookie")
+    };
+    let golden = include_str!("../../../hyscribe-admin/tests/golden/login-headers.tsv");
+    let (mut reset, mut login) = (0, 0);
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let form = f[4].starts_with("HTTP/1.1 200") && !f[2].contains("pwd=reference");
+        if !form || !["1", "resetpass"].contains(&f[3]) {
+            continue;
+        }
+        let cookie = match f[3] {
+            "resetpass" => format!("{test}; hyscribe-resetpass-{hash}=admin%3Akey"),
+            _ => test.to_string(),
+        };
+        // PHP ends each on every path it may have been set for.
+        let mut wanted: Vec<String> = f[4]
+            .split(" || ")
+            .filter_map(|header| header.strip_prefix("Set-Cookie: "))
+            .filter(|cookie| cookie.contains("Max-Age"))
+            .map(|cookie| cookie.split('=').next().unwrap())
+            .filter(|name| ended(name))
+            .map(|name| {
+                name.replace("wordpress_", "hyscribe_")
+                    .replace("wp-resetpass-", "hyscribe-resetpass-")
+            })
+            .collect();
+        wanted.sort();
+        wanted.dedup();
+        let uri = format!("/hs-login?{}", f[1]);
+        let reply = send(&site, f[0], &uri, &cookie, f[2]).await;
+        let sent = all(&reply.headers, header::SET_COOKIE);
+        let gone = sent.iter().filter(|cookie| cookie.contains("; Max-Age=0;"));
+        let mut found: Vec<String> = gone
+            .map(|cookie| cookie.split('=').next().unwrap().to_string())
+            .filter(|name| name != "wp_lang")
+            .collect();
+        found.sort();
+        assert_eq!(found, wanted, "{line}");
+        reset += usize::from(f[3] == "resetpass");
+        login += usize::from(f[1].contains("reauth"));
+        if f[3] == "resetpass" {
+            let cookie = sent.iter().find(|c| c.contains("resetpass")).unwrap();
+            assert!(cookie.starts_with(&format!("hyscribe-resetpass-{hash}=%20; expires=")));
+            assert!(cookie.ends_with("; Max-Age=0; path=/hs-login; HttpOnly; SameSite=Lax"));
+        }
+    }
+    assert_eq!((reset, login), (4, 2));
+    // A login that succeeds keeps it, as PHP's redirect does.
+    let cookie = format!("{test}; hyscribe-resetpass-{hash}=admin%3Akey");
+    let reply = send(&site, "POST", "/hs-login", &cookie, RIGHT).await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    let php = golden
+        .lines()
+        .find(|line| line.contains("pwd=reference") && line.contains("\tresetpass\t"));
+    let sent = all(&reply.headers, header::SET_COOKIE).concat();
+    assert!(!php.unwrap().contains("wp-resetpass") && !sent.contains("resetpass"));
+}
+
+/// On a site below a folder the reset password cookie goes to the login
+/// screen's own path, and its link back to the same screen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reset_link_stays_in_the_site_s_folder() {
+    let mut site = Arc::into_inner(login_site(None).await).unwrap();
+    site.urls.retain(|(name, _)| *name != "siteurl");
+    let siteurl = b"http://127.0.0.1:8081/blog";
+    Arc::make_mut(&mut site.options).insert("siteurl".into(), siteurl.to_vec());
+    let (site, hash) = (Arc::new(site), md5(siteurl));
+    let uri = "/blog/hs-login?action=rp&key=abc&login=admin";
+    let reply = send(&site, "GET", uri, "", "").await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.headers[header::LOCATION], "/blog/hs-login?action=rp");
+    let reset = format!("hyscribe-resetpass-{hash}=admin%3Aabc; path=/blog/hs-login; HttpOnly");
+    let sent = all(&reply.headers, header::SET_COOKIE);
+    assert!(sent.iter().any(|c| c.starts_with(&reset)), "{sent:?}");
+    // The form ends it on the same path.
+    let cookie = format!("hyscribe-resetpass-{hash}=admin%3Aabc");
+    let reply = send(&site, "GET", "/blog/hs-login", &cookie, "").await;
+    let sent = all(&reply.headers, header::SET_COOKIE);
+    let gone = sent.iter().find(|c| c.contains("resetpass")).unwrap();
+    assert!(gone.contains("; Max-Age=0; path=/blog/hs-login;"), "{gone}");
 }

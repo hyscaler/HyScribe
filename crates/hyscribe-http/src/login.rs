@@ -71,6 +71,11 @@ impl Names {
         "hyscribe_test_cookie".into()
     }
 
+    /// The login screen's path, the site's folder included.
+    fn login_path(&self) -> String {
+        format!("{}hs-login", self.site_path)
+    }
+
     /// `AUTH_COOKIE`, or `SECURE_AUTH_COOKIE` when `secure`.
     pub(crate) fn auth(&self, secure: bool) -> String {
         format!("hyscribe_{}{}", if secure { "sec_" } else { "" }, self.hash)
@@ -535,13 +540,17 @@ impl LoginSite for LoginReads<'_> {
     /// `wp_check_password()` on the guess's turn; without one, for a refused
     /// account or with no free check in time, a wrong password, unhashed.
     fn check_password(&self, user: &User, password: &[u8]) -> bool {
-        let limiter = &self.site.limiter;
-        if self.turn.borrow().is_none() || !limiter.allows(self.address(), user.id, self.now) {
+        if self.turn.borrow().is_none() {
             return false;
         }
-        let Some(_check) = limiter.checks.start() else {
-            self.capped.set(true);
-            return false;
+        let limiter = &self.site.limiter;
+        let _check = match limiter.check(self.address(), user.id, self.now) {
+            Ok(check) => check,
+            Err(limits::Unchecked::Limited) => return false,
+            Err(limits::Unchecked::Busy) => {
+                self.capped.set(true);
+                return false;
+            }
         };
         let matched = hyscribe_auth::check_password(password, &user.pass);
         self.checked.borrow_mut().push((user.id, matched));
@@ -794,7 +803,18 @@ fn answer(site: &Site, asked: &Asked, now: i64, handle: Handle) -> Response {
         }
     };
     let answer = match outcome {
-        Login::Page(page) => Some((StatusCode::OK, page)),
+        Login::Page(page) => {
+            let reauth = request.request("reauth").is_some_and(|v| !v.is_empty());
+            let mut ended = match reauth {
+                true => wp_clear_auth_cookie(&names, now),
+                false => Vec::new(),
+            };
+            if request.reset_cookie.is_some() {
+                ended.push(expired_reset(&names, now, https));
+            }
+            headers.extend(ended.into_iter().map(|c| (header::SET_COOKIE, c)));
+            Some((StatusCode::OK, page))
+        }
         // The admin's session expiry dialog is not ported yet.
         Login::LoggedIn { .. } if interim => Some((StatusCode::NOT_IMPLEMENTED, Vec::new())),
         Login::LoggedIn {
@@ -846,6 +866,12 @@ fn finished(
     }
 }
 
+/// The reset password cookie, which holds a key, expired.
+fn expired_reset(names: &Names, now: i64, secure: bool) -> String {
+    let gone = (now - YEAR, now);
+    set_cookie(&names.reset(), b" ", gone, &names.login_path(), secure)
+}
+
 /// A GET of an action other than logging in or out, or the reset password
 /// form posted; the reset password cookie goes to the login screen's path
 /// only.
@@ -860,7 +886,8 @@ fn other_action(
         .query
         .as_deref()
         .map_or(String::new(), |q| format!("?{q}"));
-    let uri = addslashes(format!("{PATH}{query}").as_bytes());
+    let path = names.login_path();
+    let uri = addslashes(format!("{path}{query}").as_bytes());
     let secure = is_ssl(reads.site);
     match actions::action(reads, request, &request.action(), (&uri, reads.now)) {
         Action::Page(page) => (StatusCode::OK, page),
@@ -868,11 +895,10 @@ fn other_action(
         Action::Redirect(to, reset) => {
             let cookie = match reset {
                 Reset::Keep => None,
-                Reset::Set(value) => Some(set_cookie(&names.reset(), &value, (0, 0), PATH, secure)),
-                Reset::Expire => {
-                    let gone = (reads.now - YEAR, reads.now);
-                    Some(set_cookie(&names.reset(), b" ", gone, PATH, secure))
+                Reset::Set(value) => {
+                    Some(set_cookie(&names.reset(), &value, (0, 0), &path, secure))
                 }
+                Reset::Expire => Some(expired_reset(names, reads.now, secure)),
             };
             headers.extend(cookie.map(|c| (header::SET_COOKIE, c)));
             let host = hyscribe_kses::url_host(reads.site.home.as_bytes()).unwrap_or_default();
@@ -941,7 +967,12 @@ pub(crate) fn wp_logout(reads: &LoginReads, names: &Names) -> Vec<String> {
         let _ = sessions.destroy(*user, token, reads.now);
     }
     hooks::do_action("wp_logout", &[user]);
-    let expired = (reads.now - YEAR, reads.now);
+    wp_clear_auth_cookie(names, reads.now)
+}
+
+/// `wp_clear_auth_cookie()`: the login's cookies, expired.
+fn wp_clear_auth_cookie(names: &Names, now: i64) -> Vec<String> {
+    let expired = (now - YEAR, now);
     let admin_path = format!("{}hs-admin", names.site_path);
     let auth = [names.auth(false), names.auth(true)];
     let auth = auth.map(|name| set_cookie(&name, b" ", expired, &admin_path, false));
@@ -967,7 +998,7 @@ fn wp_get_referer(reads: &LoginReads, asked: &Asked, request: &Request) -> Optio
         .query
         .as_deref()
         .map_or(String::new(), |q| format!("?{q}"));
-    let uri = format!("{PATH}{query}");
+    let uri = format!("{}{query}", Names::new(reads.site).login_path());
     let here = format!("{}{uri}", reads.site.home.trim_end_matches('/'));
     if raw == uri.as_bytes() || raw == here.as_bytes() {
         return None;

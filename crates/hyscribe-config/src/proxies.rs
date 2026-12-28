@@ -2,7 +2,7 @@
 
 //! `TRUSTED_PROXIES`: the peers `X-Forwarded-For` is believed from.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 /// The most entries a list may have.
 pub const MAX_PROXIES: usize = 256;
@@ -73,6 +73,15 @@ impl Cidr {
         // A mapped address also stays an IPv6 address, for an IPv6 range
         // wider than the mapped block.
         matches(ip.to_canonical()) || matches(ip)
+    }
+}
+
+/// The address a client is counted under by the limits: an IPv6 one by its
+/// /64, which a single host is commonly given whole.
+pub fn counted_as(client: IpAddr) -> IpAddr {
+    match client.to_canonical() {
+        IpAddr::V6(ip) => Ipv6Addr::from(u128::from(ip) & !(u128::MAX >> 64)).into(),
+        ip => ip,
     }
 }
 

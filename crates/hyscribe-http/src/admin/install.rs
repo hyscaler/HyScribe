@@ -357,13 +357,13 @@ fn shown_staged(
 /// client's turn, within the login limits, a wrong one counted as a failure.
 pub(super) fn password_matches(admin: &Admin, password: &[u8], client: Option<IpAddr>) -> bool {
     let (user, now, limiter) = (&admin.user, admin.reads.now, &admin.site.limiter);
-    if password.is_empty() || !limiter.allows(client, user.id, now) {
+    if password.is_empty() {
         return false;
     }
     let Some(_turn) = limiter.turn(client) else {
         return false;
     };
-    let Some(_check) = limiter.checks.start() else {
+    let Ok(_check) = limiter.check(client, user.id, now) else {
         return false;
     };
     let found = admin.site.db.credentials(UserField::Login, &user.login);

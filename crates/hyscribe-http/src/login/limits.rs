@@ -7,10 +7,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hyscribe_config::LoginLimits;
+use hyscribe_config::proxies::counted_as;
 
 pub(crate) mod checks;
 
@@ -116,14 +117,9 @@ fn slot<K: Hash + Eq + Copy, V: Default>(
     map.entry(key).or_default()
 }
 
-/// The address a client is counted under: an IPv6 one by its /64, which a
-/// single host is commonly given whole.
+/// The address a client is counted under; those with none share one.
 fn network(client: Option<IpAddr>) -> IpAddr {
-    match client.map(|ip| ip.to_canonical()) {
-        Some(IpAddr::V6(ip)) => Ipv6Addr::from(u128::from(ip) & !(u128::MAX >> 64)).into(),
-        Some(ip) => ip,
-        None => Ipv4Addr::UNSPECIFIED.into(),
-    }
+    client.map_or(Ipv4Addr::UNSPECIFIED.into(), counted_as)
 }
 
 /// The site's login limits and what they have counted.
@@ -133,6 +129,14 @@ pub(crate) struct Limiter {
     state: Mutex<State>,
     /// The password checks running at once, site wide.
     pub(crate) checks: checks::Checks,
+}
+
+/// Why a password is not checked.
+pub(crate) enum Unchecked {
+    /// Its address or account is refused.
+    Limited,
+    /// No check came free in time.
+    Busy,
 }
 
 /// A client's one password check at a time, until dropped.
@@ -187,6 +191,25 @@ impl Limiter {
         !refused(state.addresses.get(&key))
             && (!refused(state.accounts.get(&user))
                 || trusted.is_some_and(|trust| trust.addresses.contains(&key)))
+    }
+
+    /// A check of `user`'s password for `client`. The limits are asked again
+    /// after the wait: guesses sent at once all arrive before one has failed.
+    pub(crate) fn check(
+        &self,
+        client: Option<IpAddr>,
+        user: u64,
+        now: i64,
+    ) -> Result<checks::Check<'_>, Unchecked> {
+        if !self.allows(client, user, now) {
+            return Err(Unchecked::Limited);
+        }
+        let check = self.checks.start().ok_or(Unchecked::Busy)?;
+        if self.allows(client, user, now) {
+            Ok(check)
+        } else {
+            Err(Unchecked::Limited)
+        }
     }
 
     /// Whether `client` has created as many accounts in the last hour as

@@ -178,3 +178,14 @@ fn many_attributes_parse_in_linear_time() {
     let keys: Vec<Key> = lower.into_iter().map(|(key, _)| key).collect();
     assert_eq!(keys, [5, 2, 6].map(Key::Int));
 }
+
+/// The spaces after a closing tag are read once, however many opening tags
+/// look for the paragraph's end there.
+#[test]
+fn spaces_after_a_closing_tag_are_read_once() {
+    let many = 300_000;
+    let text = format!("{}[/a]{}x", "<p>[a]".repeat(many), " ".repeat(many));
+    assert!(shortcode_unautop(text.as_bytes(), &[b"a"]) == text.as_bytes());
+    let closed = b"<p>[a]<p>[a]x[/a] \n</p>";
+    assert_eq!(shortcode_unautop(closed, &[b"a"]), b"[a]<p>[a]x[/a]");
+}

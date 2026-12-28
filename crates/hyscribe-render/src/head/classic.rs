@@ -162,6 +162,9 @@ pub struct ClassicPage<'a> {
     pub content_styles: &'a [String],
     /// `_custom_background_cb()`'s style element, empty for none.
     pub background: &'a [u8],
+    /// Whether the active theme has a file of its own at a path, which a
+    /// child theme's parent may have instead.
+    pub own_file: &'a dyn Fn(&str) -> bool,
 }
 
 impl ClassicPage<'_> {
@@ -203,10 +206,26 @@ impl ClassicPage<'_> {
         core.push(Core::at(10, super::generator));
         core.push(Core::at(10, || head.canonical(true, None)));
         core.push(Core::at(10, || self.background.to_vec()));
+        core.push(Core::at(50, || self.font_faces()));
         core.push(Core::at(101, || {
             super::wp_custom_css_cb(self.site, self.stylesheet)
         }));
         do_action_printing("wp_head", &[], core)
+    }
+
+    /// `wp_print_font_faces()`: those of the `theme.json` settings, which an
+    /// extension's filter may give a theme without the file.
+    fn font_faces(&self) -> Vec<u8> {
+        let siteurl = siteurl(self.site);
+        let uri = |path: &str| {
+            let folder = match (self.own_file)(path) {
+                true => self.stylesheet,
+                false => self.theme.template_slug(),
+            };
+            format!("{siteurl}/wp-content/themes/{folder}/{path}")
+        };
+        let families = self.global.setting(&["typography", "fontFamilies"]);
+        super::font_faces(families, &uri)
     }
 
     /// `_wp_render_title_tag()`, for a theme that supports `title-tag`.

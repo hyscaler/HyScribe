@@ -26,6 +26,7 @@ use tokio::runtime::Handle;
 
 use crate::Site;
 use crate::extensions::Theme;
+use crate::extensions::comments::{limited, of_post};
 use crate::outbound::{Write, remote_get, write};
 
 /// A memo of reads keyed by post and name.
@@ -645,12 +646,14 @@ impl RenderSite for Reads<'_> {
 
     fn comments(&self, post_id: u64) -> Vec<Comment> {
         self.memo(&self.comments, post_id, || {
-            self.wait(self.site.db.comments(post_id))
+            let db = limited(self.site, of_post(post_id));
+            self.wait(db.comments(post_id))
         })
     }
 
     fn older_comments(&self, post_id: u64, date_gmt: &str) -> u64 {
-        self.wait(self.site.db.older_comments(post_id, date_gmt))
+        let db = limited(self.site, of_post(post_id));
+        self.wait(db.older_comments(post_id, date_gmt))
     }
 
     fn cloud_terms(&self, taxonomy: &str, limit: u64) -> Vec<Term> {
@@ -696,7 +699,9 @@ impl RenderSite for Reads<'_> {
     }
 
     fn recent_comments(&self, limit: u64) -> Vec<Comment> {
-        self.wait(self.site.db.recent_comments(limit))
+        let vars = [("number", Value::Int(limit.cast_signed()))];
+        let db = limited(self.site, vars);
+        self.wait(db.recent_comments(limit))
     }
 
     fn comment(&self, id: u64) -> Option<Comment> {
@@ -712,11 +717,13 @@ impl RenderSite for Reads<'_> {
     }
 
     fn held_comments(&self, post_id: u64, email: &[u8], only: Option<i64>) -> Vec<Comment> {
-        self.wait(self.site.db.held_comments(post_id, email, only))
+        let db = limited(self.site, of_post(post_id));
+        self.wait(db.held_comments(post_id, email, only))
     }
 
     fn user_held_comments(&self, post_id: u64, user: u64) -> Vec<Comment> {
-        self.wait(self.site.db.user_held_comments(post_id, user))
+        let db = limited(self.site, of_post(post_id));
+        self.wait(db.user_held_comments(post_id, user))
     }
 
     fn user(&self, id: u64) -> Option<User> {

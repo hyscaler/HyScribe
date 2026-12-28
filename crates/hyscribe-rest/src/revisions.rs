@@ -421,8 +421,26 @@ fn date(gmt: &str, local: &str) -> Value {
 }
 
 /// `prepare_item_for_response()` of a revision, with an autosave's
-/// `preview_link` when `parent` is given.
+/// `preview_link` when `parent` is given, through `rest_prepare_revision`
+/// and an autosave's `rest_prepare_autosave`.
 fn prepare(
+    context: &Context,
+    of: (&Params, Kind),
+    revision: &Post,
+    parent: Option<&Post>,
+    rendering: &mut Rendering,
+) -> Result<Response, RestError> {
+    let response = prepared_item(context, of, revision, parent, rendering)?;
+    let object = || crate::posts::without_password(revision);
+    let response = crate::filters::prepared(context, of.0, "revision", response, object);
+    Ok(match parent {
+        Some(_) => crate::filters::prepared(context, of.0, "autosave", response, object),
+        None => response,
+    })
+}
+
+/// [`prepare`] before its filters.
+fn prepared_item(
     context: &Context,
     (params, kind): (&Params, Kind),
     revision: &Post,
@@ -635,8 +653,7 @@ fn plan_autosave(context: &Context, params: &Params) -> Result<Plan, RestError> 
     planned_save(context, params, |save| Write::Autosave(Box::new(save)))
 }
 
-/// The autosave, or the post it updated, in the `edit` context, through
-/// `rest_prepare_revision` and `rest_prepare_autosave`.
+/// The autosave, or the post it updated, in the `edit` context.
 fn finish_autosave(
     context: &Context,
     params: &mut Params,
@@ -651,10 +668,5 @@ fn finish_autosave(
     let parent = get_parent(context, params, "id").map(|(_, parent)| parent);
     let parent = parent.unwrap_or_default();
     let autosave = context.site.post(id).unwrap_or_default();
-    let response = single(context, (params, kind), &autosave, Some(&parent));
-    let args: [&dyn std::any::Any; 2] = [&autosave, params];
-    response.map(|response| {
-        let response = crate::hooks::apply_filters("rest_prepare_revision", response, &args);
-        crate::hooks::apply_filters("rest_prepare_autosave", response, &args)
-    })
+    single(context, (params, kind), &autosave, Some(&parent))
 }

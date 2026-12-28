@@ -17,6 +17,7 @@ use hyscribe_render::link;
 use hyscribe_render::post::admin_title;
 
 use crate::fields::{fields_for_response, is_field_included, links_wanted};
+use crate::filters::entry;
 use crate::request::{Arg, Params, Sanitize, string_arg, typed};
 use crate::response::{Response, RestError, list, object, text};
 use crate::types::{can_edit_any, context_arg};
@@ -381,8 +382,16 @@ fn prepare(
             .resolved(&template.content)
             .and_then(|content| prepare_resolved(context, params, template, kind, &content))
     };
-    let hook = format!("rest_prepare_{}", kind.name());
-    response.map(|response| crate::hooks::apply_filters(&hook, response, &[template, params]))
+    let item = || Value::Object {
+        class: b"WP_Block_Template".to_vec(),
+        properties: vec![
+            entry("id", text(template.id.clone())),
+            entry("slug", text(template.slug.clone())),
+            entry("theme", text(template.theme.clone())),
+            entry("type", text(kind.name())),
+        ],
+    };
+    response.map(|response| crate::filters::prepared(context, params, kind.name(), response, item))
 }
 
 /// [`prepare`] of a template whose patterns are resolved in `content`.

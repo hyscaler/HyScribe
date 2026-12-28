@@ -469,7 +469,7 @@ impl Renderer<'_> {
     /// `render_block()` for one block.
     pub(crate) fn block(&mut self, block: &Block) -> Vec<u8> {
         let over = self.depth == MAX_RENDER_DEPTH || self.context.site.out_of_time();
-        if over || !self.composing.block() {
+        if over || !self.may_expand() || !self.composing.block() {
             return Vec::new();
         }
         let data_filtered = hooks::has_filter("render_block_data");

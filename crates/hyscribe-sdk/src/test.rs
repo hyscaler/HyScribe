@@ -354,6 +354,8 @@ pub struct State {
     pub dashboard_widgets: Vec<Widget>,
     /// `add_node()`s of the admin bar (SDK 0.9).
     pub bar_nodes: Vec<BarNode>,
+    /// What `blocks::do_blocks` answers, by the text it is given.
+    pub done_blocks: BTreeMap<String, Vec<u8>>,
     /// `add_meta_box()`s, in `init` or in a request (SDK 0.10).
     pub meta_boxes: Vec<MetaBox>,
     /// `remove_meta_box()`s: the ID, the post types and the context.
@@ -452,6 +454,8 @@ pub struct State {
     pub thumbnails: BTreeMap<u64, u64>,
     /// The main query `main-query` reads and changes.
     pub main_query: MainQuery,
+    /// Each condition of `comments.add-where`: column, comparison and value.
+    pub comment_wheres: Vec<(String, String, Value)>,
 }
 
 /// The main query as the `main-query` calls leave it.
@@ -589,6 +593,8 @@ pub struct BarNode {
     pub screens: String,
     /// The priority of the `admin_bar_menu` callback.
     pub priority: i32,
+    /// `meta['class']`.
+    pub class: String,
 }
 
 /// `add_settings_field()`.

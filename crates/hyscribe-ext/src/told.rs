@@ -300,6 +300,53 @@ pub(crate) fn answered(grants: &Grants, hook: &str, given: &Value, mut answer: V
     answer
 }
 
+/// Whether the query arguments `answer` ask only by the meta keys and the
+/// taxonomies `grants` read, but for those `given` asked by already.
+pub(crate) fn queries(
+    grants: &Grants,
+    given: Option<&Value>,
+    answer: &Value,
+) -> Result<(), String> {
+    let mut before = (Vec::new(), Vec::new());
+    let mut asked = (Vec::new(), Vec::new());
+    for (args, (keys, taxonomies)) in [(given, &mut before), (Some(answer), &mut asked)] {
+        let get = |name: &str| args.and_then(|args| args.get_str(name));
+        names(get("meta_key"), keys);
+        clauses(get("meta_query"), b"key", keys);
+        clauses(get("tax_query"), b"taxonomy", taxonomies);
+    }
+    let text = |name: &[u8]| String::from_utf8_lossy(name).into_owned();
+    let mut keys = asked.0.iter().filter(|key| !before.0.contains(key));
+    keys.try_for_each(|key| grants.meta_read(&text(key)))?;
+    let mut taxonomies = asked.1.iter().filter(|name| !before.1.contains(name));
+    taxonomies.try_for_each(|name| grants.read_taxonomy(&text(name)))
+}
+
+/// The names of `value`, one or a list.
+fn names(value: Option<&Value>, found: &mut Vec<Vec<u8>>) {
+    match value {
+        Some(Value::Array(names)) => {
+            found.extend(names.iter().map(|(_, name)| name.to_php_string()));
+        }
+        Some(name) if !name.is_empty() => {
+            found.push(hyscribe_phpser::php_trim(&name.to_php_string()).to_vec());
+        }
+        _ => {}
+    }
+}
+
+/// What the clauses of a `meta_query` or a `tax_query` name by `field`, at
+/// any depth.
+fn clauses(value: Option<&Value>, field: &[u8], found: &mut Vec<Vec<u8>>) {
+    for (key, value) in value.and_then(Value::as_array).unwrap_or_default() {
+        if matches!(key, Key::String(key) if key == field) {
+            names(Some(value), found);
+        } else {
+            clauses(Some(value), field, found);
+        }
+    }
+}
+
 /// A user, or the fields a user was given, without what `grants` do not
 /// read; with `meta`, its `meta_input`, whose every name is a meta key.
 fn user(grants: &Grants, value: Value, meta: bool) -> Value {

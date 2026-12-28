@@ -488,3 +488,41 @@ fn a_registration_is_told_as_its_name_is_granted() {
         assert_eq!(told(hook, name), heard, "{hook} {name}");
     }
 }
+
+/// A collection's filter asks by what is granted or was asked by already, at
+/// any depth of a query.
+#[test]
+fn a_query_asks_only_by_what_is_granted() {
+    let value = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    let grants = Grants {
+        meta: ["_stock".to_string()].into(),
+        read_taxonomies: ["product_visibility".to_string()].into(),
+        ..Grants::default()
+    };
+    let given = value(r#"{"meta_key":"asked","tax_query":[{"taxonomy":"held"}]}"#);
+    let asks = |answer: &str| queries(&grants, Some(&given), &value(answer)).is_ok();
+    for granted in [
+        "{}",
+        "[]",
+        "false",
+        r#"{"meta_key":""}"#,
+        r#"{"meta_key":" asked "}"#,
+        r#"{"meta_key":"_stock"}"#,
+        r#"{"meta_query":[{"key":["_stock","asked"]},[{"key":"_stock"}]]}"#,
+        r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"held"},"1":[{"taxonomy":"product_visibility"}]}}"#,
+    ] {
+        assert!(asks(granted), "{granted}");
+    }
+    for refused in [
+        r#"{"meta_key":"_secret"}"#,
+        r#"{"meta_key":["_stock","_secret"]}"#,
+        r#"{"meta_query":[{"key":"_stock"},[{"key":"_secret"}]]}"#,
+        r#"{"meta_query":[{"key":["_stock","_secret"]}]}"#,
+        r#"{"tax_query":[[{"taxonomy":"private"}]]}"#,
+        r#"{"meta_key":"held"}"#,
+        r#"{"tax_query":[{"taxonomy":"asked"}]}"#,
+    ] {
+        assert!(!asks(refused), "{refused}");
+    }
+    assert!(queries(&grants, None, &value(r#"{"meta_key":"asked"}"#)).is_err());
+}

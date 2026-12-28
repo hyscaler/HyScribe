@@ -423,7 +423,9 @@ fn content_filter(args: Vec<Value>) -> Answer {
 fn content_early(args: Vec<Value>) -> Answer {
     match (switched().as_deref(), args.first()) {
         // Off in the `context` state, whose excerpt runs the content filters.
-        (Some(on), Some(Value::Text(content))) if !["trap", "context", "rest-content"].contains(&on) => {
+        (Some(on), Some(Value::Text(content)))
+            if !["trap", "context", "rest-content"].contains(&on) =>
+        {
             // False when another call took them off already, as PHP answers.
             let _ = hooks::remove_core("the_content", "wptexturize", 10);
             let _ = hooks::remove_core("the_content", "wpautop", 10);

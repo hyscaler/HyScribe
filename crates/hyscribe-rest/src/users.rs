@@ -11,6 +11,7 @@ use hyscribe_render::date::{Zone, format, format_unix, strtotime};
 use hyscribe_render::user_avatar_url;
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
+use crate::filters::entry;
 use crate::request::{Arg, Params, Sanitize, collection_args, typed};
 use crate::response::{Response, RestError, int, list, object, paginate_at, text};
 use crate::schema::{parse_list, prepare_value};
@@ -375,21 +376,83 @@ fn prepared(context: &Context, params: &Params) -> UserQuery {
     }
 }
 
+/// The arguments `get_items()` hands `rest_user_query`, but for what the
+/// host decides alone: whose posts are published and what a search reads.
+fn query_args(params: &Params, offset: u64) -> Vec<(Key, Value)> {
+    let mapped = [
+        ("exclude", "exclude"),
+        ("include", "include"),
+        ("order", "order"),
+        ("per_page", "number"),
+        ("roles", "role__in"),
+        ("capabilities", "capability__in"),
+        ("slug", "nicename__in"),
+    ];
+    let given = |(name, var): &(&str, &str)| Some(entry(var, params.get(name)?.clone()));
+    let mut args: Vec<(Key, Value)> = mapped.iter().filter_map(given).collect();
+    args.push(entry("offset", int(offset)));
+    let orderby = match params.text("orderby").as_slice() {
+        b"id" => "ID",
+        b"include" => "include",
+        b"registered_date" => "registered",
+        b"slug" => "user_nicename",
+        b"include_slugs" => "nicename__in",
+        b"email" => "user_email",
+        b"url" => "user_url",
+        _ => "display_name",
+    };
+    args.push(entry("orderby", text(orderby)));
+    args
+}
+
+/// Puts what `rest_user_query` changed on `query`, and answers how many
+/// users to list from where; none for an argument that is not served.
+fn changed(
+    args: &crate::filters::Args,
+    query: &mut UserQuery,
+    (mut per_page, mut offset): (u64, u64),
+) -> Option<(u64, u64)> {
+    for name in args.changed() {
+        match name {
+            "include" => query.include = args.ids(name)?,
+            "exclude" => query.exclude = args.ids(name)?,
+            "order" => {
+                let by = query.order.0;
+                query.order = (by, args.descending()? && by != UserOrder::Nicenames);
+            }
+            "number" => per_page = args.per_page(name)?,
+            "offset" => offset = args.number(name)?,
+            _ => return None,
+        }
+    }
+    // `WP_User_Query` reads `exclude` only without an `include`.
+    if !query.include.is_empty() {
+        query.exclude.clear();
+    }
+    Some((per_page, offset))
+}
+
 /// `get_items()`.
 fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     let int = |name| params.get(name).map_or(0, Value::to_int);
-    let per_page = int("per_page").unsigned_abs().max(1);
+    let mut per_page = int("per_page").unsigned_abs().max(1);
     let asked = int("page").unsigned_abs();
     // The query reads the offset with `%d`, which casts a float that overflowed
     // as `(int)` does, not as `absint()` of 7.2 caps it.
-    let (offset, cast) = match params.get("offset") {
+    let (mut offset, mut cast) = match params.get("offset") {
         Some(offset) if !offset.is_empty() => (offset.to_int().unsigned_abs(), offset.to_int()),
         _ => {
             let cast = crate::request::page_offset_cast(asked, per_page);
             (cast.unsigned_abs(), cast)
         }
     };
-    let query = prepared(context, params);
+    let mut query = prepared(context, params);
+    let args = || query_args(params, offset);
+    if let Some(args) = crate::filters::query_args(context, params, "user", args)? {
+        (per_page, offset) = changed(&args, &mut query, (per_page, offset))
+            .ok_or_else(|| crate::filters::refused(context, "user"))?;
+        cast = i64::try_from(offset).unwrap_or(i64::MAX);
+    }
     let hidden = query.published.is_some() && authors_hidden(context);
     let total = if hidden {
         0
@@ -594,6 +657,20 @@ pub(crate) fn user_locale(context: &Context, user: u64) -> Value {
 
 /// `prepare_item_for_response()`.
 fn prepare(context: &Context, params: &Params, user: &User) -> Response {
+    let response = prepared_item(context, params, user);
+    let object = || Value::Object {
+        class: b"WP_User".to_vec(),
+        properties: vec![
+            entry("ID", int(user.id)),
+            entry("display_name", text(user.display_name.clone())),
+            entry("user_nicename", text(user.nicename.clone())),
+        ],
+    };
+    crate::filters::prepared(context, params, "user", response, object)
+}
+
+/// [`prepare`] before its filter.
+fn prepared_item(context: &Context, params: &Params, user: &User) -> Response {
     if context.head {
         return Response::new(Value::Array(Vec::new()), 200);
     }

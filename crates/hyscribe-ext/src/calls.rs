@@ -6,6 +6,7 @@
 //! and everything else in a request only.
 
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -40,7 +41,7 @@ use crate::images;
 use crate::lists::{self, Unlisted, UserList};
 use crate::manifest::replaced_folder;
 use crate::random;
-use crate::request::{Answer as Reply, Cookie, Fired, Shared, lock};
+use crate::request::{Answer as Reply, COMMENT_CLAUSES, Cookie, Fired, Shared, lock};
 use crate::supports::{self, Change};
 use crate::value::{Lifted, TEXT, TOO_LARGE, Uncrossed, lift, lift_all, lower, lower_within};
 use crate::{
@@ -500,9 +501,10 @@ fn remove(state: &mut State, (hook, callback, priority): (String, u32, i32)) -> 
 
 /// Core's `the_content`, `wp_head` and publish callbacks an extension may
 /// take off and put back, at PHP's priorities: none of them a check.
-const CORE_FILTERS: [(&str, &str, i32); 14] = [
+const CORE_FILTERS: [(&str, &str, i32); 15] = [
     ("wp_head", "_wp_render_title_tag", 1),
     ("wp_head", "_block_template_render_title_tag", 1),
+    ("wp_head", "feed_links_extra", 3),
     ("wp_head", "rel_canonical", 10),
     ("the_content", "do_blocks", 9),
     ("the_content", "wptexturize", 10),
@@ -588,9 +590,12 @@ fn chain(state: &mut State, hook: String) -> Result<(u64, Vec<Link>), SdkError> 
     Ok((token, links))
 }
 
+/// Runs a step of a chain, answering its first argument as filters leave it,
+/// or what its actions print.
 fn run_step(
     state: &State,
     (token, step, args): (u64, u32, Vec<Lifted>),
+    fired: Fired,
 ) -> Result<Lifted, SdkError> {
     let (_, shared, _) = state.live()?;
     let chain = state.chains.iter().find(|chain| chain.token == token);
@@ -598,8 +603,11 @@ fn run_step(
     let entries = chain.steps.get(step as usize);
     let entries = entries.ok_or(SdkError::Invalid("no such step".into()))?;
     let mut args = lifted_all(args)?;
-    shared.fire(&chain.hook, entries, &mut args, Fired::Step);
-    crossed(&args.into_iter().next().unwrap_or_default())
+    let printed = shared.fire(&chain.hook, entries, &mut args, fired);
+    crossed(&match fired {
+        Fired::PrintStep => Value::String(printed),
+        _ => args.into_iter().next().unwrap_or_default(),
+    })
 }
 
 /// The options and transients `init` reads, each kept once with its value for
@@ -4186,6 +4194,29 @@ fn answering<'a>(state: &'a State, hooks: &[&str]) -> Result<Live<'a>, SdkError>
     }
 }
 
+/// A condition on the query of comments whose filter runs.
+fn limit_comments(
+    state: &mut State,
+    (column, compare, value): (String, String, Lifted),
+) -> Result<(), SdkError> {
+    use hyscribe_sqlcheck::clauses::{CommentColumn, CommentLimits, Compare, Operand};
+    let prefix = table_prefix(state)?;
+    let value = lifted(value);
+    let (_, shared, _) = answering(state, &COMMENT_CLAUSES)?;
+    let mut limits = lock(&shared.comment_limits);
+    let added = value.and_then(|value| {
+        let column = CommentColumn::parse(&column, &prefix).map_err(refused)?;
+        let compare = Compare::parse(&compare).map_err(refused)?;
+        let operand = Operand::parse(compare, &value).map_err(refused)?;
+        limits.condition(column, compare, operand).map_err(refused)
+    });
+    // SQL that does not run finds no comment in PHP either.
+    if added.is_err() {
+        *limits = CommentLimits::nothing();
+    }
+    added
+}
+
 /// `answer` as the request's, unless one already ends it.
 fn answer_request(shared: &Shared, answer: Reply) -> Result<(), SdkError> {
     if shared.answer_with(answer) {
@@ -5145,6 +5176,9 @@ fn context_value(state: &mut State, name: String, args: Vec<Lifted>) -> Answer<L
         Some(asked) => list_users(state, asked)?,
         None => match (name.as_str(), args.as_slice()) {
             ("do_shortcode", [content]) => do_shortcode(state, content)?,
+            _ if ADDRESSES.contains(&name.as_str()) && matches!(state.phase, Phase::Init) => {
+                init_address(state, name, args)
+            }
             _ => context_get(state, name, args),
         },
     };
@@ -5155,22 +5189,41 @@ fn context_value(state: &mut State, name: String, args: Vec<Lifted>) -> Answer<L
 /// extension's, the caller's own in a further instance of it. The host's
 /// work is the call's time, what the extensions run in it their own.
 fn do_shortcode(state: &mut State, content: &Value) -> wasmtime::Result<Result<Value, SdkError>> {
-    let large = |text: &[u8]| text.len() > MAX_EXPANDED;
     let content = match content {
         Value::Array(_) => {
             return Ok(Err(SdkError::Invalid("do_shortcode takes text".into())));
         }
         content => content.to_php_string(),
     };
+    rendered(state, content, ContextCall::DoShortcode)
+}
+
+/// `do_blocks( $content )` (SDK 0.10) as a visitor's request renders it, for
+/// `[capabilities] render_blocks`.
+fn do_blocks(state: &mut State, content: Vec<u8>) -> wasmtime::Result<Result<Value, SdkError>> {
+    if let Err(why) = state.grants.render_blocks() {
+        return Ok(Err(denied(why)));
+    }
+    rendered(state, content, ContextCall::DoBlocks)
+}
+
+/// What the site renders of `content` as `asked`, within the call's time:
+/// what other extensions take of it is not this one's.
+fn rendered(
+    state: &mut State,
+    content: Vec<u8>,
+    asked: fn(Vec<u8>, std::time::Duration) -> ContextCall,
+) -> wasmtime::Result<Result<Value, SdkError>> {
+    let large = |text: &[u8]| text.len() > MAX_EXPANDED;
     if large(&content) {
-        let why = "at most 8 MiB of content is searched for shortcodes";
+        let why = "at most 8 MiB of content is rendered";
         return Ok(Err(SdkError::Invalid(why.into())));
     }
     let (site, shared) = match state.live() {
         Ok((site, shared, _)) => (site.clone(), shared),
         Err(why) => return Ok(Err(why)),
     };
-    let call = ContextCall::DoShortcode(content, state.all_left().wall);
+    let call = asked(content, state.all_left().wall);
     let (began, before) = (state.meter.now(), shared.spent());
     let expanded = site.context(&call, &no_posts).map_err(failed);
     let nested = shared.spent().less(before);
@@ -5181,7 +5234,7 @@ fn do_shortcode(state: &mut State, content: &Value) -> wasmtime::Result<Result<V
     }
     Ok(
         expanded.and_then(|expanded| match large(&expanded.to_php_string()) {
-            true => Err(SdkError::Failed("the shortcodes made over 8 MiB".into())),
+            true => Err(SdkError::Failed("the content made over 8 MiB".into())),
             false => Ok(expanded),
         }),
     )
@@ -5435,6 +5488,18 @@ fn readable_taxonomies(state: &State, answer: Value) -> Value {
 /// package's own folder, `<id>/`, where a renamed port's files are served
 /// rather than the original plugin's folder (owner, 2026-12-06).
 fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, SdkError> {
+    match own_call(state, name, args)? {
+        ControlFlow::Break(own) => Ok(own),
+        ControlFlow::Continue(call) => state.site()?.context(&call, &no_posts).map_err(failed),
+    }
+}
+
+/// The call of the site [`own_package`] makes, or what it answers without.
+fn own_call(
+    state: &State,
+    name: &str,
+    args: Vec<Value>,
+) -> Result<ControlFlow<Value, ContextCall>, SdkError> {
     let file = state.grants.plugin_file.clone();
     let file = file.ok_or(SdkError::Invalid(format!(
         "a theme has no plugin file for {name}"
@@ -5442,18 +5507,64 @@ fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, Sdk
     let path = match (name, args.as_slice()) {
         ("plugins_url", []) | ("plugin_dir_url", []) => Value::String(Vec::new()),
         ("plugins_url", [Value::String(path)]) => Value::String(path.clone()),
-        ("plugin_basename", []) => return Ok(Value::String(file.into_bytes())),
+        ("plugin_basename", []) => {
+            return Ok(ControlFlow::Break(Value::String(file.into_bytes())));
+        }
         ("plugin_dir_path", []) => {
-            return Ok(Value::String(
-                format!("/wp-content/plugins/{}/", state.slug).into_bytes(),
-            ));
+            let path = format!("/wp-content/plugins/{}/", state.slug);
+            return Ok(ControlFlow::Break(Value::String(path.into_bytes())));
         }
         _ => return Err(SdkError::Invalid(format!("{name} takes its path only"))),
     };
     let main = file.rsplit('/').next().unwrap_or_default();
     let own = format!("{}/{main}", state.slug).into_bytes();
     let call = ContextCall::Get(name.into(), vec![path, Value::String(own)]);
-    state.site()?.context(&call, &no_posts).map_err(failed)
+    Ok(ControlFlow::Continue(call))
+}
+
+/// The addresses `init` may ask for (0.10): the site's own, which say
+/// nothing of a request.
+const ADDRESSES: [&str; 18] = [
+    "site_url",
+    "network_site_url",
+    "home_url",
+    "network_home_url",
+    "admin_url",
+    "network_admin_url",
+    "self_admin_url",
+    "includes_url",
+    "content_url",
+    "rest_url",
+    "get_rest_url",
+    "wp_login_url",
+    "wp_registration_url",
+    "wp_lostpassword_url",
+    "plugins_url",
+    "plugin_dir_url",
+    "plugin_dir_path",
+    "plugin_basename",
+];
+
+/// An address `init` asks for, answered by the site the extension loads on
+/// and kept, so that a change to it loads the extension again.
+fn init_address(state: &mut State, name: String, args: Vec<Value>) -> Result<Value, SdkError> {
+    let call = match name.starts_with("plugin") {
+        true => match own_call(state, &name, args)? {
+            ControlFlow::Break(own) => return Ok(own),
+            ControlFlow::Continue(call) => call,
+        },
+        false => ContextCall::Get(name.clone(), args),
+    };
+    let site = state.init_site.as_ref();
+    let site = site.ok_or(SdkError::Failed("init loads on no site".into()))?;
+    let value = site.context(&call, &no_posts).map_err(failed)?;
+    within(
+        MAX_ARGS,
+        "an address",
+        &[&String::from_utf8_lossy(&value.to_php_string())],
+    )?;
+    keep_read(state, &name, InitRead::Address(call, value.clone()))?;
+    Ok(value)
 }
 
 /// What an author archive shows of a user, which `[users] profiles` grants.
@@ -5637,6 +5748,7 @@ const UNGRANTED: &[&str] = &[
     "wp_kses_allowed_html",
     "safecss_filter_attr",
     "wp_get_typography_font_size_value",
+    "wp_get_global_styles",
     "get_block_wrapper_attributes",
     "site_url",
     "network_site_url",
@@ -6088,7 +6200,22 @@ fn add_bar_node(
         capability,
         screens,
         priority,
+        class: String::new(),
     });
+    Ok(())
+}
+
+/// `add_node()`'s `meta` `class` (SDK 0.10) of an item the extension added.
+fn set_bar_node_class(state: &mut State, (id, class): (String, String)) -> Result<(), SdkError> {
+    within(MAX_NAME, "an item's class", &[&class])?;
+    if !state.admit(|grants| grants.bar_node(&id))? {
+        return state.dropped();
+    }
+    let mut nodes = state.registering()?.bar_nodes.iter_mut();
+    let Some(node) = nodes.find(|added| added.id == id) else {
+        return Err(SdkError::Invalid(format!("item {id} is not added")));
+    };
+    node.class = class;
     Ok(())
 }
 
@@ -6581,13 +6708,16 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "chain" => |mut cx: Cx<'_>, (hook,): (String,)| answer(chain(cx.data_mut(), hook)),
             func_wrap "remove-core" => |cx: Cx<'_>, args| answer(core_filter(cx.data(), args, true)),
             func_wrap "restore-core" => |cx: Cx<'_>, args| answer(core_filter(cx.data(), args, false)),
-            func_wrap "run-step" => |cx: Cx<'_>, args| answer(run_step(cx.data(), args)),
+            func_wrap "run-step" => |cx: Cx<'_>, args| answer(run_step(cx.data(), args, Fired::Step)),
             func_wrap "current" => |cx: Cx<'_>, (): ()| {
                 Ok((cx.data().live().ok().and_then(|(_, shared, _)| shared.current()),))
             },
             func_wrap "did-action" => |cx: Cx<'_>, (hook,): (String,)| {
                 Ok((cx.data().live().map_or(0, |(_, shared, me)| shared.did_action(me, &hook)),))
             },
+        }),
+        interface!(linker, "hooks", 9, {
+            func_wrap "print-step" => |cx: Cx<'_>, args| answer(run_step(cx.data(), args, Fired::PrintStep)),
         }),
         interface!(linker, "options", 0, {
             func_wrap "get" => |mut cx: Cx<'_>, (name,): (String,)| answer(get_option(cx.data_mut(), &name)),
@@ -6639,6 +6769,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             },
             func_wrap "compose-html" => |cx: Cx<'_>, args| answer(compose_html(cx.data(), args)),
             func_wrap "compose-inner" => |cx: Cx<'_>, args| answer(compose_inner(cx.data(), args)),
+            func_wrap "do-blocks" => |mut cx: Cx<'_>, (text,): (Vec<u8>,)| {
+                let html = do_blocks(cx.data_mut(), text)?;
+                answer(html.map(|html| html.to_php_string()))
+            },
             func_wrap "compose-blocks" => |cx: Cx<'_>, args| answer(compose_blocks(cx.data(), args)),
         }),
         interface!(linker, "assets", 0, {
@@ -6776,6 +6910,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-meta-box" => |mut cx: Cx<'_>, args| answer(add_meta_box(cx.data_mut(), args)),
             func_wrap "remove-meta-box" => |mut cx: Cx<'_>, args| answer(remove_meta_box(cx.data_mut(), args)),
             func_wrap "add-help-tab" => |cx: Cx<'_>, args| answer(add_help_tab(cx.data(), args)),
+            func_wrap "set-bar-node-class" => |mut cx: Cx<'_>, args| answer(set_bar_node_class(cx.data_mut(), args)),
             func_wrap "set-help-sidebar" => |cx: Cx<'_>, (content,): (String,)| {
                 answer(set_help(cx.data(), None, Some(content)))
             },
@@ -7051,6 +7186,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "unspam" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Unspam)),
             func_wrap "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Trash)),
             func_wrap "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Untrash)),
+            func_wrap "add-where" => |mut cx: Cx<'_>, args| answer(limit_comments(cx.data_mut(), args)),
         }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),

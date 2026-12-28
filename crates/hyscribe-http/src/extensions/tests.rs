@@ -9,6 +9,7 @@ use hyscribe_testkit::fixture_database;
 
 use super::*;
 
+mod keeps;
 mod transactions;
 
 /// The time a test's query has.

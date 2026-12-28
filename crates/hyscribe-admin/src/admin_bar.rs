@@ -88,6 +88,8 @@ pub struct ExtNode {
     pub href: String,
     /// The priority of the `admin_bar_menu` callback that adds it.
     pub priority: i32,
+    /// `meta['class']`.
+    pub class: String,
 }
 
 /// A node's `meta`.
@@ -160,7 +162,10 @@ impl Bar {
     fn extensions(&mut self, pending: &mut Vec<ExtNode>, before: i32) {
         let due = pending.partition_point(|node| node.priority < before);
         for node in pending.drain(..due) {
-            let meta = Meta::default();
+            let meta = Meta {
+                class: node.class,
+                ..Meta::default()
+            };
             self.add(&node.id, &node.parent, node.title, node.href, meta);
         }
     }

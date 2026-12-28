@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# The manifest of the extension that keeps things from visitors.
+
+[extension]
+kind = "plugin"
+id = "hyscribe-keeps"
+version = "0.1.0"
+sdk = "0.10"
+replaces = "hyscribe-keeps/hyscribe-keeps.php"
+replaces_versions = ">=0.1"
+compatibility = "full"
+license = "Apache-2.0 OR MIT"
+name = "HyScribe Keeps"
+description = "Keeps things from visitors for HyScribe's tests."
+author = "HyScribe"
+author_uri = "https://hyscribe.com/"
+plugin_uri = "https://hyscribe.com/plugins/hyscribe-keeps/"
+
+[capabilities]
+options = ["ext_hooks"]
+post_types = ["keep_item"]
+render_blocks = true
+
+[init]
+reads = true
+
+[meta]
+read = ["keep_from"]
+
+[taxonomies]
+read = ["category"]
+
+[request]
+cookies = ["keep_pref"]
+
+[admin]
+bar_nodes = ["keep-item"]
+
+[headers]
+send = ["Cache-Control", "X-Keep-wp", "X-Keep-redirect"]
+
+[hooks]
+actions = ["init", "wp", "template_redirect", "wp_head", "wp_footer", "keep_slot", "keep_slot_unheard"]
+filters = [
+  "rest_post_query", "rest_page_query", "rest_attachment_query", "rest_category_query", "rest_comment_query", "rest_user_query",
+  "rest_prepare_post", "rest_prepare_page", "rest_prepare_attachment", "rest_prepare_category", "rest_prepare_comment", "rest_prepare_user",
+  "comments_clauses", "comment_feed_where", "wp_theme_json_data_theme", "get_block_templates",
+  "render_block_core/group",
+]

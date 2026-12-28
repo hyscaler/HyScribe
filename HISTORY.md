@@ -2,6 +2,16 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: A plugin that keeps things from visitors
+
+- A plugin with a closed shop can keep its products out of the REST API: `rest_{$type}_query` and `rest_prepare_{$type}` run for posts, pages, attachments, extensions' types, terms, comments, users and revisions. Before, a closed shop's product pictures still showed by title in `wp/v2/media`
+- Comments are left out one by one with `comments::add_where` on `comments_clauses` and `comment_feed_where`: in a post's comments, the comment feeds, the latest comments block, the recent comments widget and the REST API, each list still as long as it may be
+- Both fail closed. An argument or column the host does not serve, or a callback that does not run to its end, shows nothing rather than everything, and no callback is handed addresses, login names or passwords. No permission was added for them: they only narrow, and what a callback reads keeps its own permission
+- A page's context answers on `template_redirect` when core is about to redirect, addresses answer in `init` and in `wp_theme_json_data_theme`, and `max-age` on a page that asked who visits is kept by that visitor's browser as `private`
+- What other extensions print on an action a plugin fires comes back in place with `hooks::print`
+- Added to the SDK: `wp_get_global_styles`, `is_comment_feed`, `do_blocks` outside a render callback, a class on a toolbar item, the `get_block_templates` filter and the removal of `feed_links_extra`. A theme's font faces print under classic themes, and a child theme's filter is handed its parent's `theme.json`
+- Recorded from PHP: `reference/keeps/golden.sh` and the values of `reference/theme-json/variables-golden.php`
+
 ## 2026-12-27: Admin screens under an installed theme
 
 - Appearance > Widgets opens for a classic theme installed from a package: the block widgets editor, as WordPress 7.2 shows it, reading and saving the theme's sidebars through the REST API (`wp/v2/sidebars`, `wp/v2/widgets` and `wp/v2/widget-types/<id>/encode`). It answered 501. The preview of a legacy widget in it is not ported (ADR 0023's amendment, Proposed)

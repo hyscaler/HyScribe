@@ -11,6 +11,7 @@ use hyscribe_phpser::{Key, Value, absint, lookup};
 
 use crate::attachment::post_status;
 use crate::blocks::Block;
+use crate::shortcodes::ShortcodeBounds;
 use crate::template::Renderer;
 
 /// How many blocks compose inside one another.
@@ -57,6 +58,26 @@ impl Composing {
 }
 
 impl Renderer<'_> {
+    /// `do_blocks( $content )` within `bounds` and those of a composition, or
+    /// which of them it passed.
+    pub(crate) fn do_blocks_within(
+        &mut self,
+        content: &[u8],
+        bounds: ShortcodeBounds,
+    ) -> Result<Vec<u8>, &'static str> {
+        self.shortcode_bounds = Some(bounds);
+        self.composing.nested += 1;
+        let html = self.render_top_level(content);
+        self.composing.nested -= 1;
+        match self.shortcode_bounds.take() {
+            _ if self.composing.blocks == 0 || html.len() > bounds.room => {
+                Err("the blocks made too much")
+            }
+            Some(left) if left.late() => Err("the blocks ran past the call's time"),
+            _ => Ok(html),
+        }
+    }
+
     /// The markup of `pieces` for `block`; past a bound the rest prints
     /// nothing.
     pub(crate) fn composed(&mut self, block: &Block, pieces: Vec<BlockPiece>) -> Vec<u8> {

@@ -85,16 +85,36 @@ pub(crate) fn finished(
     }
     let session = running.viewer.cookies();
     // A sign in or out is kept by no one, whatever the extension sent.
-    let private = !session.is_empty() || sending.personal && !kept(headers);
+    let signed = !session.is_empty();
     for cookie in session {
         // A cookie's value is encoded and its path from the site's address.
         let cookie = HeaderValue::try_from(cookie).unwrap_or(HeaderValue::from_static(""));
         headers.append(header::SET_COOKIE, cookie);
     }
-    if private {
+    if signed {
         nocache(headers);
+    } else if sending.personal && !kept(headers) {
+        match age(headers).filter(|_| !identified) {
+            // A browser keeps its visitor's own copy; a shared cache none.
+            Some(age) => {
+                let own = HeaderValue::try_from(format!("private, max-age={age}"));
+                let own = own.unwrap_or(HeaderValue::from_static("private"));
+                headers.insert(header::CACHE_CONTROL, own);
+                headers.remove(header::EXPIRES);
+                headers.remove(header::LAST_MODIFIED);
+            }
+            None => nocache(headers),
+        }
     }
     response
+}
+
+/// The seconds a `Cache-Control` of `max-age` alone lets an answer be kept.
+fn age(headers: &HeaderMap) -> Option<u64> {
+    let mut said = headers.get_all(header::CACHE_CONTROL).iter();
+    let value = said.next().filter(|_| said.next().is_none())?;
+    let value = value.to_str().ok()?.trim().to_ascii_lowercase();
+    value.strip_prefix("max-age=")?.parse().ok()
 }
 
 /// `header( "$name: $value" )`, but a caching header never opens an answer

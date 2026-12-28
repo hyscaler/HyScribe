@@ -11,6 +11,7 @@ use hyscribe_render::link::item_route;
 use hyscribe_render::{Closing, Discussed, comment_avatar_url, front_comment_text};
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
+use crate::filters::entry;
 use crate::request::{Arg, Params, Sanitize, arg, collection_args, string_arg, typed};
 use crate::response::{Response, RestError, int, list, object, paginate, text};
 use crate::schema::{Checked, parse_date, parse_list, prepare_value};
@@ -677,13 +678,6 @@ fn prepared(context: &Context, params: &Params) -> CommentQuery {
         _ => CommentOrder::DateGmt,
     };
     let descending = params.text("order") != b"asc";
-    // A date's ties go by ID in its direction, other columns' by the
-    // latest ID first: PHP looks for "ASC" in a clause the wrong way round.
-    // An order by ID, or the IDs listed, has no ties to break.
-    let tie = match order {
-        CommentOrder::Date | CommentOrder::DateGmt => descending,
-        _ => true,
-    };
     let search = String::from_utf8_lossy(&params.text("search")).into_owned();
     let email = params.text("author_email");
     let date = |name| {
@@ -706,25 +700,118 @@ fn prepared(context: &Context, params: &Params) -> CommentQuery {
         search: (!search.is_empty()).then_some(search),
         after: date("after"),
         before: date("before"),
-        // `FIELD()` is written without a direction.
-        order: [(order, descending && order != CommentOrder::Include)]
-            .into_iter()
-            .chain([(CommentOrder::Id, tie)])
-            .collect(),
+        order: ordered(order, descending),
         ..CommentQuery::default()
     }
+}
+
+/// The clauses of an order by `order`.
+fn ordered(order: CommentOrder, descending: bool) -> Vec<(CommentOrder, bool)> {
+    // A date's ties go by ID in its direction, other columns' by the
+    // latest ID first: PHP looks for "ASC" in a clause the wrong way round.
+    // An order by ID, or the IDs listed, has no ties to break.
+    let tie = match order {
+        CommentOrder::Date | CommentOrder::DateGmt => descending,
+        _ => true,
+    };
+    // `FIELD()` is written without a direction.
+    vec![
+        (order, descending && order != CommentOrder::Include),
+        (CommentOrder::Id, tie),
+    ]
+}
+
+/// The arguments `get_items()` hands `rest_comment_query`.
+fn query_args(params: &Params, (per_page, page): (u64, u64)) -> Vec<(Key, Value)> {
+    let mapped = [
+        ("author", "author__in"),
+        ("author_exclude", "author__not_in"),
+        ("exclude", "comment__not_in"),
+        ("include", "comment__in"),
+        ("offset", "offset"),
+        ("order", "order"),
+        ("parent", "parent__in"),
+        ("parent_exclude", "parent__not_in"),
+        ("per_page", "number"),
+        ("post", "post__in"),
+        ("search", "search"),
+        ("status", "status"),
+        ("type", "type"),
+    ];
+    let given = |(name, var): &(&str, &str)| Some(entry(var, params.get(name)?.clone()));
+    let mut args: Vec<(Key, Value)> = mapped.iter().filter_map(given).collect();
+    if params.get("search").is_none() {
+        args.push(entry("search", text("")));
+    }
+    let orderby = match params.text("orderby").as_slice() {
+        b"id" => b"comment_ID".to_vec(),
+        b"include" => b"comment__in".to_vec(),
+        b"post" => b"comment_post_ID".to_vec(),
+        b"parent" => b"comment_parent".to_vec(),
+        b"type" => b"comment_type".to_vec(),
+        by => [b"comment_", by].concat(),
+    };
+    args.push(entry("orderby", text(orderby)));
+    args.push(entry("no_found_rows", Value::Bool(false)));
+    args.push(entry("update_comment_post_cache", Value::Bool(true)));
+    let dates = ["before", "after"].map(|name| Some(entry(name, params.get(name)?.clone())));
+    let dates: Vec<(Key, Value)> = dates.into_iter().flatten().collect();
+    let dates = (!dates.is_empty()).then_some(Value::Array(dates));
+    args.push(entry("date_query", list(dates.into_iter().collect())));
+    if params.get("offset").is_none_or(Value::is_empty) {
+        args.retain(|(key, _)| *key != Key::String(b"offset".to_vec()));
+        args.push(entry(
+            "offset",
+            int(crate::request::page_offset(page, per_page)),
+        ));
+    }
+    args
+}
+
+/// Puts what `rest_comment_query` changed on `query`, and answers how many
+/// comments to list from where; none for an argument that is not served.
+fn changed(
+    args: &crate::filters::Args,
+    query: &mut CommentQuery,
+    (mut per_page, mut offset): (u64, u64),
+) -> Option<(u64, u64)> {
+    for name in args.changed() {
+        match name {
+            "comment__in" => query.include = args.ids(name)?,
+            "comment__not_in" => query.exclude = args.ids(name)?,
+            "post__in" => query.posts = args.ids(name)?,
+            "post__not_in" => query.excluded_posts = args.ids(name)?,
+            "author__in" => query.authors = args.ids(name)?,
+            "author__not_in" => query.excluded_authors = args.ids(name)?,
+            "parent__in" => query.parents = args.ids(name)?,
+            "parent__not_in" => query.excluded_parents = args.ids(name)?,
+            "parent" if query.parents.is_empty() => query.parents = vec![args.number(name)?],
+            "order" => query.order = ordered(query.order.first()?.0, args.descending()?),
+            "type__not_in" => query.excluded_types.extend(args.texts(name)?),
+            "number" => per_page = args.per_page(name)?,
+            "offset" => offset = args.number(name)?,
+            _ => return None,
+        }
+    }
+    Some((per_page, offset))
 }
 
 /// `get_items()`.
 fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     let int = |name| params.get(name).map_or(0, Value::to_int);
-    let per_page = int("per_page").unsigned_abs().max(1);
+    let mut per_page = int("per_page").unsigned_abs().max(1);
     let page = int("page").unsigned_abs();
-    let offset = match params.get("offset") {
+    let mut offset = match params.get("offset") {
         Some(offset) if !offset.is_empty() => offset.to_int().unsigned_abs(),
         _ => crate::request::page_offset(page, per_page),
     };
-    let query = prepared(context, params);
+    let mut query = prepared(context, params);
+    let args = || query_args(params, (per_page, page));
+    let args = crate::filters::query_args(context, params, "comment", args)?;
+    if let Some(args) = args {
+        (per_page, offset) = changed(&args, &mut query, (per_page, offset))
+            .ok_or_else(|| crate::filters::refused(context, "comment"))?;
+    }
     let total = context.site.count_comments(&query);
     let mut response = if context.head {
         Response::new(Value::Array(Vec::new()), 200)
@@ -738,7 +825,7 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
         let rows = if broken {
             Vec::new()
         } else {
-            context.site.comments(&CommentQuery {
+            context.site.listed_comments(&CommentQuery {
                 limit: Some(per_page),
                 offset,
                 ..query
@@ -843,6 +930,31 @@ fn status(approved: &str) -> &str {
 
 /// `prepare_item_for_response()`.
 fn prepare(context: &Context, params: &Params, row: &CommentRow) -> Response {
+    let response = prepared_item(context, params, row);
+    let object = || {
+        let comment = &row.comment;
+        let known = |n: u64| text(n.to_string());
+        Value::Object {
+            class: b"WP_Comment".to_vec(),
+            properties: vec![
+                entry("comment_ID", known(comment.id)),
+                entry("comment_post_ID", known(comment.post_id)),
+                entry("comment_author", text(comment.author.clone())),
+                entry("comment_date", text(comment.date.as_str())),
+                entry("comment_date_gmt", text(comment.date_gmt.as_str())),
+                entry("comment_content", text(comment.content.clone())),
+                entry("comment_approved", text(row.approved.as_str())),
+                entry("comment_type", text(comment.comment_type.clone())),
+                entry("comment_parent", known(comment.parent)),
+                entry("user_id", known(comment.user_id)),
+            ],
+        }
+    };
+    crate::filters::prepared(context, params, "comment", response, object)
+}
+
+/// [`prepare`] before its filter.
+fn prepared_item(context: &Context, params: &Params, row: &CommentRow) -> Response {
     if context.head {
         return Response::new(Value::Array(Vec::new()), 200);
     }

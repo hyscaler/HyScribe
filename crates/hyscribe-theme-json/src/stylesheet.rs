@@ -1405,6 +1405,22 @@ impl Tree<'_> {
         values.into_vec()
     }
 
+    /// `compute_preset_vars()` and `compute_theme_vars()` of the settings at
+    /// the top, by `var()`.
+    pub(crate) fn variables(&self) -> crate::variables::Values {
+        let settings = self.settings();
+        let origins = ["default", "blocks", "theme", "custom"];
+        let presets = PRESETS.iter().filter(|p| !p.css_vars.is_empty());
+        let presets = presets.flat_map(|preset| {
+            let values = self.values_by_slug(settings, preset, &origins).into_iter();
+            values.map(|(slug, value)| (preset.css_vars.replace("$slug", &slug), value))
+        });
+        let custom = flatten(php::get(settings, &["custom"]).unwrap_or(&Value::Null), "")
+            .into_iter()
+            .map(|(key, value)| (format!("--wp--custom--{key}"), value));
+        crate::variables::named(presets.chain(custom))
+    }
+
     /// `get_css_variables( $setting_nodes, $origins )`.
     fn css_variables(&self, origins: &[&str]) -> String {
         let mut css = String::new();

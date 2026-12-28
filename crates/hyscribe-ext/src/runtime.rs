@@ -178,6 +178,7 @@ fn fresh(extension: &Extension, site: &Arc<dyn Site>) -> bool {
         InitRead::Transient(name, shared, value) => {
             site.peek_transient(name, *shared).as_ref() == Ok(value)
         }
+        InitRead::Address(call, value) => site.context(call, &|_| false).as_ref() == Ok(value),
         InitRead::Writes(slug, count) => site.writes(slug) == *count,
     };
     extension.disabled() || extension.init_reads.iter().all(read)

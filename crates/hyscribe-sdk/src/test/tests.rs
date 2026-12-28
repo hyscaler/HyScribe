@@ -286,6 +286,66 @@ fn composes_a_block_and_asks_for_its_attributes() {
     assert_eq!(size(r#"{"size":1}"#, Some("true")), Ok(text("1px")));
 }
 
+/// A condition on the comments is kept as given, and what others print on an
+/// action is answered.
+#[test]
+fn limits_comments_and_prints_an_action() {
+    let host = host();
+    let types = Value::Json(r#"["review"]"#.into());
+    assert_eq!(
+        comments::add_where("comment_type", "NOT IN", &types),
+        Ok(())
+    );
+    host.state(|state| {
+        let kept = (
+            "comment_type".to_string(),
+            "NOT IN".to_string(),
+            types.clone(),
+        );
+        assert_eq!(state.comment_wheres, [kept]);
+        state.fails.insert("comments.add-where");
+    });
+    let refused = comments::add_where("comment_type", "=", &text("x"));
+    assert_eq!(refused, Err(failed("comments.add-where")));
+    host.add("demo_slot", 5, |_| text("<b>first</b>"));
+    host.add("demo_slot", 9, |_| text("last"));
+    assert_eq!(hooks::print::<Demo>("demo_slot", &[]), "<b>first</b>last");
+    assert_eq!(hooks::print::<Demo>("demo_unheard", &[]), "");
+}
+
+/// The styles are asked for by path and block, and blocks rendered at once.
+#[test]
+fn reads_the_styles_and_renders_blocks() {
+    let host = host();
+    let styles = [
+        ("Json(\"[]\"), Json(\"{}\")", 1),
+        (
+            "Json(\"[\\\"color\\\",\\\"text\\\"]\"), Json(\"{\\\"block_name\\\":\\\"core/code\\\",\\\"transforms\\\":[\\\"resolve-variables\\\"]}\")",
+            2,
+        ),
+    ];
+    host.state(|state| {
+        for (args, n) in styles {
+            let name = format!("wp_get_global_styles[{args}]");
+            state.values.insert(name, Value::Int(n));
+        }
+        state
+            .done_blocks
+            .insert("<!-- wp:x /-->".into(), b"<p>x</p>".to_vec());
+    });
+    let read = context::wp_get_global_styles;
+    assert_eq!(read(&[], None, false), Ok(Value::Int(1)));
+    let at = read(&["color", "text"], Some("core/code"), true);
+    assert_eq!(at, Ok(Value::Int(2)));
+    assert_eq!(
+        blocks::do_blocks("<!-- wp:x /-->"),
+        Ok(b"<p>x</p>".to_vec())
+    );
+    assert_eq!(blocks::do_blocks("else"), Ok(Vec::new()));
+    host.state(|state| state.fails.insert("blocks.do-blocks"));
+    assert_eq!(blocks::do_blocks("x"), Err(failed("blocks.do-blocks")));
+}
+
 #[test]
 fn fires_hooks_as_core_and_as_the_plugin() {
     let host = host();
@@ -2997,6 +3057,8 @@ fn dashboard_widgets_and_bar_nodes() {
         ),
     ];
     assert!(added.iter().all(Result::is_ok));
+    assert_eq!(admin::set_admin_bar_node_class("n", "open"), Ok(()));
+    assert_eq!(admin::set_admin_bar_node_class("other", "x"), Ok(()));
     host.state(|state| {
         let widget = crate::test::Widget {
             id: "w".into(),
@@ -3015,6 +3077,7 @@ fn dashboard_widgets_and_bar_nodes() {
             capability: "edit_posts".into(),
             screens: "front".into(),
             priority: 31,
+            class: "open".into(),
         };
         assert_eq!(state.bar_nodes, [node]);
     });

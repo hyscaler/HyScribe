@@ -28,6 +28,7 @@ mod spacing;
 mod stylesheet;
 mod theme_json;
 mod typography;
+mod variables;
 mod variations;
 mod viewport;
 
@@ -216,6 +217,17 @@ impl GlobalStyles {
     /// `wp_get_global_styles()`.
     pub fn styles(&self) -> &Value {
         php::get(&self.data, &["styles"]).unwrap_or(&Value::Null)
+    }
+
+    /// `wp_get_global_styles( $path, $context )` of the merged styles, with
+    /// the `resolve-variables` transform when `resolved`: all of them where
+    /// `path` leads nowhere.
+    pub fn styles_at(&self, path: &[String], resolved: bool) -> Value {
+        let mut styles = self.styles().clone();
+        if resolved {
+            variables::convert(&mut styles, &self.tree().variables());
+        }
+        variables::at(styles, path)
     }
 
     /// `( new WP_Theme_JSON( $config ) )->get_raw_data()` of the theme's

@@ -225,11 +225,11 @@ impl Classic {
             },
             "is_single" => match queried.filter(|_| !as_page) {
                 Some(post) => names_post(site, post, given, false),
-                None => false,
+                None => queried.is_none() && missing(request, false, given),
             },
             "is_page" => match queried.filter(|_| as_page) {
                 Some(post) => names_post(site, post, given, true),
-                None => false,
+                None => queried.is_none() && missing(request, true, given),
             },
             "is_attachment" => request.attachment,
             "is_archive" => request.archive.is_some(),
@@ -258,6 +258,7 @@ impl Classic {
             "is_paged" => paged(request),
             "is_preview" => request.preview,
             "is_feed" => request.feed,
+            "is_comment_feed" => comment_feed(request),
             "is_embed" => request.embed,
             "is_robots" => request.robots,
             "is_favicon" => request.favicon,
@@ -692,6 +693,25 @@ fn is_multi_author(site: &dyn Site, now: i64) -> bool {
         None => site.multi_author(),
     };
     apply_filters("is_multi_author", multi, &[])
+}
+
+/// `is_page()`, or `is_single()`, of a singular request that found no post,
+/// which names none.
+fn missing(request: &Request, page: bool, given: Option<&Value>) -> bool {
+    let asks = |name: &str| request.vars.get_str(name).is_some_and(|v| !v.is_empty());
+    let as_page = asks("page_id") || asks("pagename");
+    request.singular && as_page == page && given.is_none_or(Value::is_empty)
+}
+
+/// `is_comment_feed()`: a feed asked for its comments, or a singular one not
+/// asked for its posts.
+fn comment_feed(request: &Request) -> bool {
+    let var = |name: &str| request.vars.get_str(name).filter(|v| !v.is_empty());
+    let named = var("feed")
+        .is_some_and(|feed| crate::formatting::contains(&feed.to_php_string(), b"comments-"));
+    let asked = named || var("withcomments").is_some();
+    let of_post = request.singular && var("withoutcomments").is_none();
+    request.feed && !request.not_found && (asked || of_post)
 }
 
 #[cfg(test)]

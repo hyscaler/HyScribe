@@ -288,11 +288,10 @@ pub(super) fn post(
     rendering: &mut Rendering,
 ) -> Result<Response, RestError> {
     let response = prepared(context, params, kind, post, rendering)?;
-    let hook = format!("rest_prepare_{}", kind.name());
-    Ok(crate::hooks::apply_filters(
-        &hook,
-        response,
-        &[post, params],
+    let object = || super::without_password(post);
+    let name = kind.name();
+    Ok(crate::filters::prepared(
+        context, params, name, response, object,
     ))
 }
 

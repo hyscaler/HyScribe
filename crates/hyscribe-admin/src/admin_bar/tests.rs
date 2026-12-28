@@ -485,6 +485,35 @@ fn an_unregistered_icon_has_no_span() {
     assert_eq!(admin_bar_icon("Not valid"), "");
 }
 
+/// `meta['class']`: after `menupop` where the item has items, escaped.
+#[test]
+fn an_extension_item_has_its_class() {
+    let node = |id: &str, parent: &str, class: &str| ExtNode {
+        id: id.into(),
+        parent: parent.into(),
+        title: "T".into(),
+        href: String::new(),
+        priority: 60,
+        class: class.into(),
+    };
+    let site = Fake {
+        nodes: vec![
+            node("shop", "", " open \"now\" "),
+            node("child", "shop", "leaf"),
+            node("plain", "", ""),
+        ],
+        ..fake()
+    };
+    let bar = admin_bar(&site, &agent(b""), None);
+    for item in [
+        "id='wp-admin-bar-shop' class=\"menupop  open &quot;now&quot;\">",
+        "id='wp-admin-bar-child' class=\"leaf\">",
+        "id='wp-admin-bar-plain'>",
+    ] {
+        assert!(bar.contains(item), "{item}\n{bar}");
+    }
+}
+
 /// An extension's items go where their `admin_bar_menu` callbacks run among
 /// core's, by priority, those of one priority after core's, a child under its
 /// parent, and one whose parent is missing is not shown.
@@ -496,6 +525,7 @@ fn extension_items_are_added_by_priority() {
         title: format!("T {id}"),
         href: format!("/{id}/"),
         priority,
+        class: String::new(),
     };
     let site = Fake {
         nodes: vec![

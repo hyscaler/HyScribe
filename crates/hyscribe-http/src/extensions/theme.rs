@@ -265,8 +265,9 @@ const NO_SITE: &str = "the site is not read here";
 
 /// The conditional tags and values an extension's `context` reads (SDK
 /// 0.6), answered as a theme's tags are.
-const CONDITIONALS: [&str; 30] = [
+const CONDITIONALS: [&str; 31] = [
     "is_feed",
+    "is_comment_feed",
     "is_post_type_archive",
     "is_front_page",
     "is_home",
@@ -1190,6 +1191,21 @@ impl Theme {
         })
     }
 
+    /// `do_blocks( $content )` for a visitor, within the time `left`.
+    fn do_blocks(&self, content: &[u8], left: Duration) -> Result<Vec<u8>, Unread> {
+        let bounds = ShortcodeBounds {
+            room: MAX_EXPANDED,
+            until: Instant::now() + left,
+        };
+        self.reading(|site, reading| {
+            let request = Request::default();
+            let theme = crate::active_theme(site, reading);
+            let mut rendering = Rendering::new(theme, reading, &request);
+            let html = kept(|| rendering.do_blocks(content, bounds));
+            html.map_err(str::to_owned).map_err(Unread::Failed)
+        })
+    }
+
     /// An `attachments` call (SDK 0.8) for a visitor.
     pub(crate) fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread> {
         self.reading(|site, reading| attachments::answer((site, reading), call))
@@ -2047,6 +2063,7 @@ impl Theme {
             body_opened: lock(&page.progress).classic.body_opened(),
             content_styles: &content_styles,
             background: &background,
+            own_file: &|path| own_file(&page.site, &stylesheet, path),
         };
         let printed = if head {
             classic.wp_head()
@@ -2724,6 +2741,10 @@ impl Theme {
                 .do_shortcode(content, *left)
                 .map(Value::String)
                 .map_err(|(Unread::Failed(why) | Unread::Hidden(why))| why),
+            ContextCall::DoBlocks(content, left) => self
+                .do_blocks(content, *left)
+                .map(Value::String)
+                .map_err(|(Unread::Failed(why) | Unread::Hidden(why))| why),
             ContextCall::Conditional(name, args) if name == "current_theme_supports" => {
                 self.supports(args)
             }
@@ -2783,6 +2804,9 @@ impl Theme {
             ContextCall::Get(name, args) if name == "wp_get_typography_font_size_value" => {
                 self.font_size(args).map_err(String::from)
             }
+            ContextCall::Get(name, args) if name == "wp_get_global_styles" => {
+                self.global_styles(args)
+            }
             ContextCall::Get(name, args) if helpers::NAMES.contains(&name.as_str()) => {
                 let site = self.site().ok_or(NO_SITE)?;
                 helpers::answer(&site, name, args).map_err(String::from)
@@ -2794,6 +2818,40 @@ impl Theme {
             ContextCall::Get(name, args) => self.site_value(name, args, readable),
             ContextCall::Conditional(..) | ContextCall::Hash(..) => Err(UNSERVED.into()),
         }
+    }
+
+    /// `wp_get_global_styles( $path, $context )`: the site's styles over its
+    /// theme's; `origin` `base`, the theme's alone, is not served.
+    fn global_styles(&self, args: &[Value]) -> Result<Value, String> {
+        let entries = |at: usize| match args.get(at) {
+            None => Ok(&[][..]),
+            Some(value) => value.as_array().ok_or(UNSERVED),
+        };
+        let (path, context) = (entries(0)?, entries(1)?);
+        let given =
+            |name: &str| hyscribe_phpser::lookup(context, name).filter(|value| !value.is_empty());
+        if given("origin").and_then(Value::as_bytes) == Some(b"base") {
+            return Err(UNSERVED.into());
+        }
+        let text = |value: &Value| lossy(&value.to_php_string());
+        let block = given("block_name").map(|name| ["blocks".into(), text(name)]);
+        let path = path.iter().map(|(_, name)| text(name));
+        let path: Vec<String> = block.into_iter().flatten().chain(path).collect();
+        let transforms = given("transforms").and_then(Value::as_array);
+        let resolved = transforms.unwrap_or_default().iter();
+        let resolved = resolved
+            .into_iter()
+            .any(|(_, name)| name.as_bytes() == Some(b"resolve-variables"));
+        let page = lock(&self.0).page.clone();
+        let own = page.and_then(|page| page.head.as_ref().map(|(global, _)| global.clone()));
+        if let Some(global) = own {
+            return Ok(global.styles_at(&path, resolved));
+        }
+        let read = self.reading(|site, reading| {
+            let global = crate::active_theme(site, reading).global_styles();
+            Ok(global.styles_at(&path, resolved))
+        });
+        read.map_err(|(Unread::Failed(why) | Unread::Hidden(why))| why)
     }
 
     /// `wp_get_typography_font_size_value( $preset, $settings )` with the
@@ -3371,6 +3429,17 @@ fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, 
         stack.push((*needed, 0));
     }
     Ok(chain)
+}
+
+/// Whether the package of the theme `slug` serves a file of its own at
+/// `path`, a plain path.
+fn own_file(site: &Site, slug: &str, path: &str) -> bool {
+    let plain = path.split('/').all(|part| !matches!(part, "" | "." | ".."));
+    let running = site.running.as_ref().filter(|_| plain);
+    running.is_some_and(|running| {
+        let public = running.themes.join(slug).join("public");
+        public.join(path).is_file()
+    })
 }
 
 #[cfg(test)]

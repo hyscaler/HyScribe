@@ -4862,3 +4862,46 @@ fn a_rest_widget_is_rendered_in_its_sidebar() {
     assert_eq!(shown("nope-2", b"<i>"), Some(Vec::new()));
     assert_eq!(shown("text-2", b"%3$s"), None);
 }
+
+/// `is_comment_feed()` as `WP_Query` sets it, and `is_single()` and
+/// `is_page()` of a post that is not there.
+#[test]
+fn a_feed_of_comments_and_a_missing_post_are_known() {
+    let site = Fixture::default();
+    let asked = |vars: &[(&str, &str)], change: fn(&mut Request)| {
+        let entry = |(name, value): &(&str, &str)| (Key::String((*name).into()), text(value));
+        let mut request = Request {
+            vars: Value::Array(vars.iter().map(entry).collect()),
+            feed: true,
+            ..Request::default()
+        };
+        change(&mut request);
+        request
+    };
+    let is = |request: &Request, name: &str, args: &[Value]| {
+        conditional(&site, request, name, args).unwrap()
+    };
+    let comments = |vars: &[(&str, &str)], change| is(&asked(vars, change), "is_comment_feed", &[]);
+    let same: fn(&mut Request) = |_| {};
+    let single: fn(&mut Request) = |request| request.singular = true;
+    assert!(!comments(&[("feed", "rss2")], same));
+    assert!(comments(&[("feed", "comments-rss2")], same));
+    assert!(comments(&[("feed", "rss2"), ("withcomments", "1")], same));
+    assert!(!comments(&[("feed", "rss2"), ("withcomments", "")], same));
+    assert!(comments(&[("feed", "rss2")], single));
+    assert!(!comments(
+        &[("feed", "rss2"), ("withoutcomments", "1")],
+        single
+    ));
+    assert!(!comments(&[("feed", "comments-rss2")], |r| r.not_found = true));
+    assert!(!comments(&[("feed", "comments-rss2")], |r| r.feed = false));
+    for (var, page) in [("p", false), ("page_id", true), ("pagename", true)] {
+        let request = asked(&[(var, "9")], single);
+        assert_eq!(is(&request, "is_page", &[]), page, "{var}");
+        assert_eq!(is(&request, "is_single", &[]), !page, "{var}");
+        assert!(!is(&request, "is_page", &[text("9")]));
+        assert!(!is(&request, "is_single", &[text("9")]));
+        let archive = asked(&[(var, "9")], same);
+        assert!(!is(&archive, "is_page", &[]) && !is(&archive, "is_single", &[]));
+    }
+}

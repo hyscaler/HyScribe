@@ -887,7 +887,7 @@ impl Site for TestSite {
                 fails(&content)?;
                 text(&format!("{content} {}", tags.join(",")))
             }
-            ContextCall::DoShortcode(content, _) => {
+            ContextCall::DoShortcode(content, _) | ContextCall::DoBlocks(content, _) => {
                 let content = String::from_utf8_lossy(content);
                 fails(&content)?;
                 if content == "busy" {

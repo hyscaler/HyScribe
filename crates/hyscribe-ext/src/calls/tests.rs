@@ -4012,6 +4012,7 @@ fn widgets_and_items_are_refused_after_init() {
         10,
     );
     assert_eq!(add_bar_node(state, node), denied);
+    assert_eq!(set_bar_node_class(state, (text("n"), text("c"))), denied);
 }
 
 /// An extension adds at most 16 widgets and 32 admin bar items.
@@ -4148,6 +4149,27 @@ fn admin_bar_items_are_registered_within_bounds() {
     assert_eq!(add_bar_node(state, edge), invalid("item n is added"));
     assert_eq!(add_bar_node(state, node("gone", "", "both", 1)), Ok(()));
     assert_eq!(state.registered.bar_nodes.len(), 2);
+    let class = |id: &str, class: &str| (id.to_string(), class.to_string());
+    assert_eq!(set_bar_node_class(state, class("m", "open now")), Ok(()));
+    // One the site withheld is dropped as its item was.
+    assert_eq!(set_bar_node_class(state, class("gone", "x")), Ok(()));
+    let long = "c".repeat(MAX_NAME + 1);
+    assert!(matches!(
+        set_bar_node_class(state, class("n", &long)),
+        Err(SdkError::Invalid(_))
+    ));
+    let classes: Vec<_> = state
+        .registered
+        .bar_nodes
+        .iter()
+        .map(|n| &*n.class)
+        .collect();
+    assert_eq!(classes, ["", "open now"]);
+    state.registered.bar_nodes.clear();
+    assert_eq!(
+        set_bar_node_class(state, class("n", "x")),
+        invalid("item n is not added")
+    );
     assert_eq!(
         add_bar_node(state, node("other", "", "both", 1)),
         Err(SdkError::Denied(
@@ -5166,6 +5188,30 @@ fn shortcodes_are_bounded_and_timed() {
     assert!(matches!(init, Some(Err(_))));
 }
 
+/// `do_blocks()` needs `render_blocks`, and has the bounds of the shortcodes.
+#[test]
+fn blocks_are_rendered_for_a_grant_within_bounds() {
+    let budget = |ms| crate::limits::bounded(Duration::from_millis(ms));
+    let grants = crate::Grants::default();
+    let (mut store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    let denied = do_blocks(store.data_mut(), b"busy".to_vec()).ok();
+    assert!(matches!(denied, Some(Err(SdkError::Denied(why))) if why.contains("render_blocks")));
+    let grants = crate::Grants {
+        render_blocks: true,
+        ..crate::Grants::default()
+    };
+    let (mut store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    crate::host::begin(&mut store, budget(500));
+    let mut render = |text: &str| do_blocks(store.data_mut(), text.into()).ok();
+    let done = Value::String(b"done busy".to_vec());
+    assert_eq!(render("busy"), Some(Ok(done)));
+    let most = "a".repeat(MAX_EXPANDED);
+    let made = render(&most);
+    assert!(matches!(made, Some(Err(SdkError::Failed(why))) if why.contains("over 8 MiB")));
+    let read = render(&format!("{most}a"));
+    assert!(matches!(read, Some(Err(SdkError::Invalid(why))) if why.contains("at most 8 MiB")));
+}
+
 /// A call has no more than the request's other calls left it, those still
 /// running included.
 #[test]
@@ -5815,7 +5861,7 @@ fn chains_are_kept_once() {
     assert_eq!(chain(state, "ext_chain".into()), Ok((merged, links)));
     assert_eq!(state.chains.len(), 3);
     let arg = (crate::value::Kind::Text, 0, 0.0, "x".to_string());
-    let ran = run_step(state, (merged, 0, vec![arg])).unwrap();
+    let ran = run_step(state, (merged, 0, vec![arg]), Fired::Step).unwrap();
     assert_eq!(ran.3, "x1@ext-b2@ext-b");
 }
 
@@ -5922,4 +5968,15 @@ fn an_error_of_a_guest_is_cut_between_characters() {
         crate::request::cut(format!("x{}", "é".repeat(2048))).len(),
         4095
     );
+}
+
+/// Comments are limited in the filter of their query alone.
+#[test]
+fn comments_are_limited_in_their_query_s_filter_only() {
+    let (mut store, _request, _site) = live_store(crate::Grants::default());
+    let value = (crate::value::Kind::Text, 0, 0.0, "review".to_string());
+    let args = ("comment_type".to_string(), "=".to_string(), value);
+    let why = "answered on comments_clauses or comment_feed_where only";
+    let denied = Err(SdkError::Denied(why.into()));
+    assert_eq!(limit_comments(store.data_mut(), args), denied);
 }

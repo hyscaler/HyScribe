@@ -6417,19 +6417,22 @@ async fn styles_of_a_template_go_to_its_queue() {
             theme.register_asset("hyscribe-test", &style).unwrap();
         }
         theme.begin((&site, &request), &[], (&untitled(), None));
+        let mut reads = crate::reads::Reads::new(&site, tokio::runtime::Handle::current());
+        reads.with_theme(&theme);
+        let page: &dyn hyscribe_render::site::Site = &reads;
         let enqueue = |handle| theme.enqueue(AssetKind::Style, handle).unwrap();
         let queued = |handle: &str| {
             let is = AssetCall::Is(AssetKind::Style, handle.into(), "enqueued".into());
             theme.asset_call(&is) == Ok(Value::Bool(true))
         };
         enqueue("b");
-        assert!(theme.rendered_styles().is_empty());
-        theme.set_template(true);
+        assert!(page.rendered_styles().is_empty());
+        page.template_phase(true);
         for handle in ["a", "missing", "b"] {
             enqueue(handle);
         }
-        assert_eq!(theme.rendered_styles(), ["a", "b"]);
-        assert!(theme.rendered_styles().is_empty());
+        assert_eq!(page.rendered_styles(), ["a", "b"]);
+        assert!(page.rendered_styles().is_empty());
         let links = |links: Vec<Link>| {
             links
                 .into_iter()
@@ -6438,27 +6441,27 @@ async fn styles_of_a_template_go_to_its_queue() {
         };
         assert_eq!(links(theme.styles()), ["b"]);
         assert!(queued("a") && queued("base"));
-        theme.dequeue_rendered(&["a".into()]);
+        page.dequeue_rendered(&["a".into()]);
         assert!(!queued("a") && !queued("base") && queued("b"));
-        assert!(!theme.style_gone("a"));
+        assert!(!page.style_gone("a"));
         enqueue("a");
-        theme.set_template(false);
-        assert!(theme.rendered_styles().is_empty());
+        page.template_phase(false);
+        assert!(page.rendered_styles().is_empty());
         let dequeue = |handle: &str| {
             let gone = AssetCall::Dequeue(AssetKind::Style, handle.into());
             theme.asset_call(&gone).unwrap();
         };
         dequeue("a");
         dequeue("wp-block-heading");
-        assert!(theme.style_gone("a") && !theme.style_gone("b"));
+        assert!(page.style_gone("a") && !page.style_gone("b"));
         // Core's own styles are not the extensions' to take out.
-        assert!(!theme.style_gone("wp-block-heading"));
+        assert!(!page.style_gone("wp-block-heading"));
         enqueue("a");
-        assert!(!theme.style_gone("a"));
+        assert!(!page.style_gone("a"));
         assert_eq!(links(theme.styles_of("a")), ["base", "a"]);
         let print = ThemeCall::Print("wp_print_styles".into(), vec![text("base")]);
         theme.answer(&print).unwrap();
-        assert!(theme.style_gone("base") && !theme.style_gone("a"));
+        assert!(page.style_gone("base") && !page.style_gone("a"));
         assert_eq!(links(theme.styles_of("a")), ["a"]);
     })
     .await

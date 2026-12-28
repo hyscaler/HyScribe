@@ -2471,6 +2471,7 @@ fn host_helpers_are_the_host_s() {
     assert_eq!(answers, held.map(|(_, answer)| Ok(answer.to_string())));
     let empty = crate::wp::sanitize_title_as("<b>", "none", "save");
     assert_eq!(empty, Ok("none".into()));
+    assert!(crate::wp::sanitize_title_as("not held", "none", "save").is_err());
 }
 
 /// Policy texts (SDK 0.10) are kept as given, and an exporter or eraser is

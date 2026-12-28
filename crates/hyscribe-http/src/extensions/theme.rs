@@ -125,7 +125,7 @@ fn unread(why: impl std::fmt::Display) -> Unread {
 
 /// What a template tag answers outside a page's rendering, and an
 /// enqueue before it.
-const NO_PAGE: &str = "no page is being rendered";
+pub(super) const NO_PAGE: &str = "no page is being rendered";
 /// What `wp_enqueue_media()` answers off an hs-admin screen.
 const NO_SCREEN: &str = "the media modal is enqueued on an hs-admin screen only";
 

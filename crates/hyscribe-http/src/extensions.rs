@@ -2409,10 +2409,8 @@ impl hyscribe_ext::Site for Live {
                 // out of the page cache.
                 let held = lock(&self.7.0).0.clone();
                 let asked = held.server.iter().find(|(key, _)| key == name);
-                match asked {
-                    Some((_, uri)) => Ok(Value::String(uri.clone())),
-                    None => self.2.context(call, readable),
-                }
+                let uri = asked.map(|(_, uri)| Value::String(uri.clone()));
+                uri.ok_or(theme::NO_PAGE.to_string())
             }
             Get(name, args) if name == "wp_rand" => {
                 let bound = |at: usize, default| match args.get(at) {

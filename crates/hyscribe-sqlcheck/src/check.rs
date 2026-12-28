@@ -1357,11 +1357,11 @@ impl Walk<'_> {
     /// `<scope>` holds the table itself to the same rows, found by an index:
     /// the write scope and the conditions [`scope::copied`] takes. A row left
     /// out never has the extension's own condition run, whose time would tell.
-    fn chosen(&mut self, rel: &Rel, selection: &mut Option<Expr>) -> R<()> {
+    fn chosen(&mut self, rel: &Rel, selection: &mut Option<Expr>) {
         let scoped = rel.table.as_deref().and_then(|table| self.scoped(table));
-        let scoped = scoped.and_then(|scoped| Some((scoped, scope::id(scoped)?)));
+        let scoped = scoped.zip(scoped.and_then(scope::id));
         let Some((table, (scoped, id))) = rel.table.clone().zip(scoped) else {
-            return Ok(());
+            return;
         };
         let column = Expr::CompoundIdentifier(vec![
             Ident::with_quote('`', rel.name.as_str()),
@@ -1375,7 +1375,7 @@ impl Walk<'_> {
             .into_iter()
             .filter_map(|conjunct| scope::copied(conjunct, &rel.name, scoped, true))
             .collect();
-        let (own, values) = scope::rows(self.policy, scoped, copies)?;
+        let (own, values) = scope::rows(self.policy, scoped, copies);
         self.pending.extend(values);
         let subquery = scope::chosen(&table, &rel.name, column.clone(), selection.take());
         let within = Expr::In {
@@ -1390,7 +1390,6 @@ impl Walk<'_> {
             right: Box::new(within),
         });
         self.writing = true;
-        Ok(())
     }
 
     fn index_hint(&mut self, directive: &mut TableIndexDirective) -> R {
@@ -2254,7 +2253,7 @@ impl Walk<'_> {
             sets.push(sql);
         }
         if let (true, [rel]) = (self.checking(), rels.as_slice()) {
-            self.chosen(rel, selection)?;
+            self.chosen(rel, selection);
         }
         let mut sql = format!("UPDATE {tables} SET {}", sets.join(", "));
         sql += &self.tail(selection, order_by, limit)?;
@@ -2388,7 +2387,7 @@ impl Walk<'_> {
             }
         }
         if let (true, [rel]) = (self.checking() && !written.is_empty(), rels.as_slice()) {
-            self.chosen(rel, selection)?;
+            self.chosen(rel, selection);
         }
         Ok(sql + &self.tail(selection, order_by, limit)?)
     }

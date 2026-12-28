@@ -111,3 +111,20 @@ fn text_that_is_not_utf_8_stops_the_report() {
     let raw = datum(["g", "G", ""], "1", vec![pair("name", text(b"\xff"))]);
     assert!(report(&ABOUT, &grouped(&list(vec![raw]))).is_none());
 }
+
+/// Core's entry takes the place of one an earlier callback added under its
+/// key, as `$erasers['wordpress-comments'] = array( ... )` does.
+#[test]
+fn core_s_entry_replaces_one_of_its_key() {
+    let fields = [("eraser_friendly_name", "Core"), ("callback", "core")];
+    let (priority, add) = registered(10, "core", fields);
+    assert_eq!(priority, 10);
+    let both = add(Value::Array(vec![
+        entry("core", Value::Null),
+        entry("own", Value::Int(1)),
+    ]));
+    let entries = both.as_array().unwrap();
+    let name = |at: usize| entries[at].1.get_str("eraser_friendly_name").cloned();
+    assert_eq!((entries.len(), name(0)), (2, Some(text(b"Core"))));
+    assert_eq!(entries[1], entry("own", Value::Int(1)));
+}

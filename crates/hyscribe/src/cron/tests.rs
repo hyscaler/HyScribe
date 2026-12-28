@@ -589,6 +589,32 @@ fn the_jobs_get_the_uploads_store_the_site_has() {
     });
 }
 
+/// `cron run` stops before the first event when the site its extensions
+/// read cannot be had: no database, no options or no uploads store.
+#[test]
+fn a_run_without_its_site_stops_before_the_first_event() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _cache = lock_cache();
+    let home = Path::new("/nonexistent");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let told = |config: &Config| runtime.block_on(site(config, home)).err().unwrap();
+    let down = told(&primary(&[("DB_PORT", "1")]));
+    assert!(
+        down.starts_with("cannot connect to the database: "),
+        "{down}"
+    );
+    saves_with(&["DROP TABLE wp_options".to_string()]);
+    let mut out = Vec::new();
+    let ran = run(&primary(&[]), home, &mut out).unwrap_err();
+    assert!(ran.starts_with("cannot read the site options: "), "{ran}");
+    assert_eq!(out, b"");
+    saves_with(&[]);
+    let refused = told(&in_a_bucket(Some("http://8.8.8.8")));
+    assert_eq!(refused, "STORAGE_ENDPOINT cannot be used");
+}
+
 /// An expired attachment in the trash is deleted by the daily job with its
 /// files, and a comment in the trash with it; the next run finds nothing.
 #[test]

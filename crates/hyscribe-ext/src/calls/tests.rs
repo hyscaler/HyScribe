@@ -1772,6 +1772,10 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
     // Granted, but in `init`, which has no request.
     let none = || SdkError::Failed(IN_REQUEST.into());
     assert_eq!(handle_upload(state, "ok".into(), "logs"), Err(none()));
+    assert_eq!(
+        add_policy_content(state, ("A".into(), "a".into())),
+        Err(none())
+    );
     assert_eq!(media_handle_upload(state, "ok".into(), 0), Err(none()));
     assert_eq!(kept_list(state, "logs"), Err(none()));
     assert_eq!(kept_read(state, ("logs/a.csv".into(), 0, 1)), Err(none()));

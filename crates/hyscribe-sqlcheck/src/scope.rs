@@ -400,19 +400,15 @@ pub(crate) fn derived(
 }
 
 /// The condition of a write's [`derived`] table on `table` itself, and its
-/// values: its rows a write may change, and `copies`.
-pub(crate) fn rows(
-    policy: Policy<'_>,
-    table: &str,
-    copies: Vec<Copied>,
-) -> Result<(Expr, Vec<String>), Refused> {
-    let (query, values) = derived(policy, table, true, copies)?;
-    let condition = match *query.body {
-        SetExpr::Select(select) => select.selection,
-        _ => None,
-    };
+/// values: its rows a write may change, and `copies`. No row when it has none.
+pub(crate) fn rows(policy: Policy<'_>, table: &str, copies: Vec<Copied>) -> (Expr, Vec<String>) {
+    let (query, values) = derived(policy, table, true, copies).ok().unzip();
+    let condition = query
+        .as_ref()
+        .and_then(|query| query.body.as_select())
+        .and_then(|select| select.selection.clone());
     let nothing = Expr::Value(Value::Boolean(false).with_empty_span());
-    Ok((condition.unwrap_or(nothing), values))
+    (condition.unwrap_or(nothing), values.unwrap_or_default())
 }
 
 /// The columns of the scoped table `table` that hold numbers; its others

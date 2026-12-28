@@ -57,3 +57,10 @@ The test extension and the plugin it stands in for make WooCommerce's changes in
 - `set` of `tax_query` takes what the `query` call takes: clauses under `AND` or `OR`, at most four deep, by `term_id`, `term_taxonomy_id`, `slug` or `name`, with `IN`, `NOT IN`, `AND`, `EXISTS` or `NOT EXISTS`. The host reads and builds it with the same code, under the same bounds, and every taxonomy named at any depth needs the extension's grant. `meta_query` already took `OR`
 - An archive's own term is one more clause of the list under its `relation`, as `parse_tax_query()` adds it. Under `OR` a category's archive so lists the posts of the other clauses too. The type, the statuses and who may read a post are no part of the list, so `OR` widens none of them
 - A subselect in `add_where` stays unserved. A condition joins one column to bound values; a subselect needs a statement of its own with its table, columns, conditions and limits checked by ADR 0025, and a bound on what it costs for each row, which is a new design. A join of a granted table or a `post__in` of IDs read first answers the cases seen so far
+
+## Amendment: queries of comments (2026-12-28, Proposed)
+
+- `comments_clauses` and `comment_feed_where` run for the comments the front end and `wp/v2/comments` list or count. A callback leaves comments out with a typed condition, `comments.add-where`: a column, a comparison and bound values, as `main-query.add-where` takes them, at most 64 a query
+- The columns are the comment's ID, post, dates, karma, status, type, parent and user, and the type, status, author, parent and dates of the post it is on. The address, the name and the text of who wrote it are not among them, as a condition on one would tell what it holds by what is shown
+- Conditions are joined with `AND` and never replace the host's own, so a callback shows fewer comments and never one the visitor may not see. It needs no permission beyond the hook, which the manifest names
+- A condition that is refused, or a callback that does not run to its end, lists no comment: the callback may be the one that keeps them private

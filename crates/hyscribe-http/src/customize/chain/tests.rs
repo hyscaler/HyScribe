@@ -378,6 +378,25 @@ async fn a_theme_setting_that_sanitizes_to_nothing_is_null() {
     assert!(matches!(judged("refused"), Sanitized::Invalid(problems)
         if problems == [("ext_size".to_string(), "That size is refused.".to_string())]));
     assert!(matches!(judged("broken"), Sanitized::Null));
+    // Neither a value that is none nor a theme mod's reaches that filter.
+    let own = running.theme.setting(id).unwrap();
+    let held = hyscribe_phpser::json_decode(br#"{"past":{"size":"refused"}}"#).unwrap();
+    let none = own.post_value(&running.request, &|_| held.clone(), Value::Null);
+    assert!(matches!(none, Sanitized::Null));
+    let id = "ext_note[in][size]";
+    let entry = (
+        CustomizeKind::Setting,
+        id,
+        &Value::Array(Vec::new()),
+        [].as_slice(),
+    );
+    running
+        .theme
+        .customize_add("hyscribe-theme", entry)
+        .unwrap();
+    let kept = running.theme.setting(id).unwrap();
+    let kept = kept.post_value(&running.request, &|_| Value::Null, text("refused"));
+    assert!(matches!(kept, Sanitized::Value(value) if value == text("refused")));
     assert!(matches!(chain.find("default_role"), Lookup::Missing));
     assert!(matches!(chain.find("mailserver_pass"), Lookup::Missing));
 }

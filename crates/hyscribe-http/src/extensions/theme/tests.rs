@@ -8226,8 +8226,8 @@ async fn a_classic_comment_form_greets_the_user() {
 
 /// The extensions' asset calls on an hs-admin screen are kept and replayed
 /// on the screen's own queues (SDK 0.8): registrations, enqueues, inline
-/// code, script data and the helpers, styles and scripts apart; a style
-/// with a dependency, and a `wp_*_is()` question, are not served.
+/// code, script data and the helpers, styles and scripts apart, a style with
+/// what it depends on; a `wp_*_is()` question is not served.
 #[test]
 fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     let theme = Theme::new(true);
@@ -8239,9 +8239,8 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
         version: Some("1.0".into()),
         placement: placement.into(),
     };
-    let needs = asset(AssetKind::Style, "needs", "n.css", &["other"], "all");
-    assert_eq!(theme.register_asset("plug", &needs), Err(UNSERVED.into()));
     let kept = [
+        asset(AssetKind::Style, "needs", "n.css", &["plain"], "all"),
         asset(AssetKind::Style, "plain", "p.css", &[], "all"),
         asset(AssetKind::Script, "foot", "f.js", &["jquery"], "true"),
         asset(AssetKind::Script, "head", "", &[], "false"),
@@ -8249,7 +8248,7 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     for one in &kept {
         theme.register_asset("plug", one).unwrap();
     }
-    theme.enqueue(AssetKind::Style, "plain").unwrap();
+    theme.enqueue(AssetKind::Style, "needs").unwrap();
     theme.enqueue(AssetKind::Script, "foot").unwrap();
     theme.enqueue(AssetKind::Script, "head").unwrap();
     theme
@@ -8283,6 +8282,7 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     let mut styles = Assets::new();
     theme.admin_assets(&mut styles, true);
     assert_eq!(styles.is(false, "plain", "registered"), Some(true));
+    assert_eq!(styles.is(false, "needs", "enqueued"), Some(true));
     assert_eq!(styles.is(false, "plain", "enqueued"), Some(true));
     let mut scripts = Assets::new();
     theme.admin_assets(&mut scripts, false);

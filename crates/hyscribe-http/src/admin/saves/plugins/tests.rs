@@ -3270,6 +3270,7 @@ async fn basics_are_php_s(
     }
     let flags = [
         ("form", "content-type", "application/x-www-form-urlencoded"),
+        ("json", "content-type", "application/json"),
         (
             "cookie",
             "cookie",

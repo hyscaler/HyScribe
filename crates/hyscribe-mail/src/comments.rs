@@ -290,6 +290,7 @@ pub fn notify_postauthor(
         subject: wp_specialchars_decode(&subject, false),
         message,
         headers,
+        attachments: Vec::new(),
     })
 }
 

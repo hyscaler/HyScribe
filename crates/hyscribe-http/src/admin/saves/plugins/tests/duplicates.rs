@@ -17,7 +17,7 @@ use tower::ServiceExt;
 use super::headers::{active, second};
 use super::*;
 use crate::Site;
-use crate::admin::tests::{SAVES, page_of};
+use crate::admin::tests::{SAVES, nonce_of, page_of};
 
 const AJAX: &str = "/hs-admin/admin-ajax";
 
@@ -77,6 +77,7 @@ pub(super) async fn post(
 }
 
 pub(super) const COPIED: &str = include_str!("../../../../../../../reference/duplicate/rows.sql");
+const MADE: &str = include_str!("../../../../../../../reference/setup-pages/rows.sql");
 const CHANGED: &str = include_str!("../../../../../../../reference/duplicate/changes.sql");
 
 pub(super) async fn rows(config: &hyscribe_config::Database, sql: &'static str) -> String {
@@ -146,7 +147,15 @@ pub(super) async fn played(
     for line in golden.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         let [jar, form, status, answer, stored] = fields.try_into().unwrap();
-        let (ours, body) = post(site, &jars[jar], (action, form)).await;
+        // The host makes a page only once the plugin checked its person's nonce.
+        let user = LOGINS.iter().zip([1, 701, 702, 703, 704]);
+        let user = user.filter(|((of, _), _)| *of == jar && action == "ext_duplicate");
+        let mut sent = form.to_string();
+        for (_, user) in user {
+            let nonce = nonce_of(site, &jars[jar], user, "ext_staff").await;
+            sent += &format!(" & _ajax_nonce={nonce}");
+        }
+        let (ours, body) = post(site, &jars[jar], (action, &sent)).await;
         assert_eq!(
             (ours.as_str(), body.as_str()),
             (status, answer),
@@ -201,6 +210,45 @@ async fn a_product_of_another_extension_is_changed_as_php_changes_it() {
     let golden = include_str!("../../../../../tests/golden/extension-product-changes.tsv");
     let seen = played(&site, &config, &jars, ("ext_duplicate", golden, CHANGED)).await;
     assert_eq!(seen, 16);
+}
+
+/// The shop page an administrator's own form makes on the extension's screen,
+/// with PHP's rows (`reference/setup-pages/golden.sh`): once, again after it
+/// went to the trash, and never without the nonce.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_form_makes_the_missing_page_as_php() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins, config) = active(dir.path(), false).await;
+    super::headers::hooks(&config, "forms").await;
+    let uri = "/hs-admin/admin?page=hyscribe-test-top";
+    let golden = include_str!("../../../../../tests/golden/setup-pages.tsv");
+    for line in golden.lines() {
+        let [case, status, location, stored] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        if case == "trashed" {
+            let trash = "UPDATE wp_posts SET post_status = 'trash', post_name = 'shop__trashed' WHERE post_name = 'shop'";
+            raw_sql(&config, trash).await;
+            hyscribe_db::cache::flush(&config);
+        }
+        let nonce = match case {
+            "expired" => "0123456789".to_string(),
+            _ => nonce_of(&site, &cookies, 1, "ext-form").await,
+        };
+        let form = format!("ext_form=1&ext_pages=1&ext_note=n&_wpnonce={nonce}");
+        let response = posted(&site, uri, &cookies, form).await;
+        assert_eq!(response.status().as_str(), status, "{case}");
+        let to = response.headers().get(header::LOCATION);
+        let to = to.map_or("-", |to| to.to_str().unwrap());
+        assert_eq!(
+            to,
+            location.replace("/wp-admin/admin.php", "/hs-admin/admin"),
+            "{case}"
+        );
+        assert_eq!(rows(&config, MADE).await, stored, "{case}");
+    }
+    assert_eq!(golden.lines().count(), 4);
 }
 
 /// An Ajax request is served where `post_writes` names `page`, and not where

@@ -7,12 +7,13 @@
 //! Conditions and orders name the posts columns or the columns of the
 //! extension's own joins, and their values are bound.
 
+use hyscribe_sqlcheck::CheckedStatement;
 use hyscribe_sqlcheck::clauses::{
-    Column, Compare, Condition, Join, JoinKind, Operand, clause_count,
+    Children, Column, Compare, Condition, Join, JoinKind, Operand, clause_count,
 };
 
 use super::{
-    SdkError, State, answering, columns, conditions, crossed, granted, lifted, refused,
+    SdkError, State, answering, columns, conditions, crossed, granted, lifted, own_type, refused,
     table_prefix,
 };
 use crate::main_query::{
@@ -98,7 +99,7 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
         return Err(SdkError::Invalid(why.into()));
     }
     let value = lifted(value)?;
-    let site = state.site()?.clone();
+    let (site, shared, _) = answering(state, &[PRE_GET_POSTS])?;
     on(state, &[PRE_GET_POSTS], &mut |main, me| {
         if !main.room_for(me, name, MAX_VARS) {
             return Err(SdkError::Invalid("at most 64 vars are set".into()));
@@ -106,6 +107,10 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
         conditions(&state.grants, &main.argument(), &main.with(name, &value))?;
         site.main_query_var(name, &value, &main.current())
             .map_err(SdkError::Invalid)?;
+        // A list's search is answered by the extension whose type it lists.
+        if name == "s" {
+            own_type(state, (&shared, me), &main.listed())?;
+        }
         if matches!(name, "meta_query" | "tax_query") {
             let clauses = clause_count(&value);
             main.spend(clauses).map_err(spent)?;
@@ -113,6 +118,26 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
         main.set(me, name, value.clone());
         Ok(())
     })
+}
+
+/// `join`'s derived table, checked: a table the grant covers and columns it
+/// has.
+fn derived_table(state: &mut State, join: &Join) -> Result<CheckedStatement, SdkError> {
+    let prefix = table_prefix(state)?;
+    let found = columns(state, &format!("{prefix}{}", join.table()))?;
+    let known = |name: &str| {
+        found
+            .iter()
+            .any(|(column, _, _)| column.eq_ignore_ascii_case(name))
+    };
+    if let Some(missing) = join.read().find(|name| !known(name)) {
+        return Err(SdkError::Invalid(format!(
+            "{} has no column {missing}",
+            join.table()
+        )));
+    }
+    let (derived, _) = granted(state, || join.derived(&prefix).map_err(refused))?;
+    Ok(derived)
 }
 
 /// `posts_join`'s `JOIN`: a table the grant covers, its columns its own,
@@ -129,20 +154,7 @@ pub(super) fn add_join(
         JoinKind::Inner
     };
     let join = Join::new(names, read, kind).map_err(refused)?;
-    let prefix = table_prefix(state)?;
-    let found = columns(state, &format!("{prefix}{}", join.table()))?;
-    let known = |name: &str| {
-        found
-            .iter()
-            .any(|(column, _, _)| column.eq_ignore_ascii_case(name))
-    };
-    if let Some(missing) = join.read().find(|name| !known(name)) {
-        return Err(SdkError::Invalid(format!(
-            "{} has no column {missing}",
-            join.table()
-        )));
-    }
-    let (derived, _) = granted(state, || join.derived(&prefix).map_err(refused))?;
+    let derived = derived_table(state, &join)?;
     on(state, &[POSTS_JOIN, POSTS_CLAUSES], &mut |main, me| {
         let (join, derived) = (join.clone(), derived.clone());
         main.spec.join(me, join, derived).map_err(refused)
@@ -168,6 +180,32 @@ pub(super) fn add_where(
     on(state, &[POSTS_WHERE, POSTS_CLAUSES], &mut |main, me| {
         main.spend(1).map_err(spent)?;
         main.spec.condition(me, condition.clone()).map_err(refused)
+    })
+}
+
+/// `AND ID IN ( ... )` of the posts that meet `conditions` on the rows of
+/// `table` themselves or through a published child of `child_type`, a type
+/// the extension registered.
+pub(super) fn add_where_children(
+    state: &mut State,
+    (table, key): (&str, &str),
+    conditions: Vec<(String, String, Lifted)>,
+    child_type: &str,
+) -> Result<(), SdkError> {
+    let (_, shared, me) = answering(state, &[POSTS_WHERE, POSTS_CLAUSES])?;
+    own_type(state, (&shared, me), child_type)?;
+    let conditions = conditions.into_iter().map(|(column, compare, value)| {
+        let compare = Compare::parse(&compare).map_err(refused)?;
+        let operand = Operand::parse(compare, &lifted(value)?).map_err(refused)?;
+        Ok((column, compare, operand))
+    });
+    let conditions = conditions.collect::<Result<Vec<_>, SdkError>>()?;
+    let children = Children::new((table, key), conditions, child_type).map_err(refused)?;
+    let derived = derived_table(state, children.join())?;
+    on(state, &[POSTS_WHERE, POSTS_CLAUSES], &mut |main, _| {
+        main.spend(children.conditions().len()).map_err(spent)?;
+        let (children, derived) = (children.clone(), derived.clone());
+        main.spec.children(children, derived).map_err(refused)
     })
 }
 

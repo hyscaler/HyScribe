@@ -159,7 +159,7 @@ Nothing is allowed unless the manifest names it, and every SDK call is checked o
 | Table and key | What it allows |
 | --- | --- |
 | `[capabilities] options` | Option names it may read and write with `options::*` and `register_setting`. [Some options](../permissions.md#options), such as `blogname` and `home`, are read without a grant |
-| `[capabilities] post_types`, `mail`, `filesystem`, `hash_schemes` | Post types it registers and writes, `mail::send`, upload folders mail may attach, and its own `wp_hash()` schemes |
+| `[capabilities] post_types`, `mail`, `filesystem`, `hash_schemes` | Post types it registers and writes, `mail::send`, upload folders of its own mail may attach files from, and its own `wp_hash()` schemes |
 | `[hooks] actions`, `filters`, `shortcodes` | The hooks it may add callbacks to and the shortcodes it may register. Adding a hook the manifest does not list refuses the whole component at load |
 | `[hooks] sensitive` | Security sensitive hooks (logins, passwords, mail, uploads, what a user may do; [Hooks](../../EXTENSIONS.md) lists them), a grant of their own, shown apart |
 | `[rest] namespaces` | The REST namespaces it may register routes in, never core's (`wp/v2` and the rest) |

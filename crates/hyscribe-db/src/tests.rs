@@ -3597,6 +3597,136 @@ async fn main_posts_take_an_extension_s_clauses() {
     assert_eq!(ids(&on_posts(&[])).await, [2, 1]);
 }
 
+/// Clauses of the posts whose taxonomy row, or a published child's of
+/// `child_type`, is one of `ids`.
+fn under(ids: &[i64], child_type: &str) -> hyscribe_sqlcheck::clauses::Clauses {
+    use hyscribe_sqlcheck::clauses::{Children, Compare, Operand, Scalar, Spec};
+    let read = std::collections::BTreeSet::from(["term_relationships".to_owned()]);
+    let none = std::collections::BTreeSet::new();
+    let policy = hyscribe_sqlcheck::Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &read,
+        write: &none,
+        personal: false,
+        scopes: &hyscribe_sqlcheck::Scopes::default(),
+    };
+    let ids = ids.iter().map(|id| Scalar::Int(*id)).collect();
+    let conditions = vec![
+        (
+            "term_taxonomy_id".to_owned(),
+            Compare::In,
+            Operand::List(ids),
+        ),
+        (
+            "object_id".to_owned(),
+            Compare::Greater,
+            Operand::One(Scalar::Int(0)),
+        ),
+    ];
+    let table = ("term_relationships", "object_id");
+    let children = Children::new(table, conditions, child_type).unwrap();
+    let derived = children.join().derived("wp_").unwrap();
+    let derived = hyscribe_sqlcheck::check(policy, &derived).unwrap();
+    let mut spec = Spec::default();
+    spec.children(children, derived).unwrap();
+    spec.clauses().unwrap()
+}
+
+/// A post is found by its own row, and by a published child's of the type
+/// alone, however many children match.
+#[tokio::test]
+async fn main_posts_are_found_by_their_published_children() {
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let (db, writer) = saves().await;
+    let part = |id: u32, status: &str| {
+        let date = "2026-05-01 00:00:00";
+        format!(
+            "({id}, 1, '{date}', '{date}', '', '', '', '{status}', 'closed', 'closed', '', \
+             'u{id}', '', '', '{date}', '{date}', '', 2, '', 0, 'part', '', 0)"
+        )
+    };
+    let rows = [
+        part(990_021, "publish"),
+        part(990_022, "publish"),
+        part(990_023, "draft"),
+    ];
+    let statement = format!(
+        "INSERT INTO wp_posts VALUES {}; INSERT INTO wp_term_relationships VALUES \
+         (990021, 901, 0), (990022, 901, 0), (990023, 902, 0)",
+        rows.join(", ")
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+        .execute(&writer.pool)
+        .await
+        .unwrap();
+    let ids = async |clauses: hyscribe_sqlcheck::clauses::Clauses| {
+        let query = PostQuery {
+            post_types: vec!["post".into(), "page".into()],
+            limit: 10,
+            ..PostQuery::default()
+        };
+        let posts = db.main_posts(&query, Some(&clauses)).await.unwrap();
+        let found = db.count_main_posts(&query, Some(&clauses)).await.unwrap();
+        assert_eq!(found, posts.len() as u64);
+        let mut ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(ids(under(&[1], "part")).await, [1]);
+    assert_eq!(ids(under(&[901], "part")).await, [2]);
+    assert_eq!(ids(under(&[1, 901], "part")).await, [1, 2]);
+    assert_eq!(ids(under(&[902], "part")).await, Vec::<u64>::new());
+    assert_eq!(ids(under(&[901], "other")).await, Vec::<u64>::new());
+}
+
+/// A table read by the rows its grant names keeps their keys bound, in a join
+/// and in a condition on children.
+#[tokio::test]
+async fn main_posts_read_a_table_by_its_granted_rows() {
+    use hyscribe_sqlcheck::clauses::{Children, Compare, Join, Operand, Scalar, Spec};
+    let db = fixture().await;
+    let (read, none) = (["postmeta".to_owned()].into(), Default::default());
+    let scopes = hyscribe_sqlcheck::Scopes {
+        meta_read: ["_wp_page_template".to_owned()].into(),
+        ..Default::default()
+    };
+    let policy = hyscribe_sqlcheck::Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &read,
+        write: &none,
+        personal: false,
+        scopes: &scopes,
+    };
+    let checked =
+        |join: &Join| hyscribe_sqlcheck::check(policy, &join.derived("wp_").unwrap()).unwrap();
+    let query = PostQuery {
+        post_types: vec!["post".into(), "page".into()],
+        limit: 10,
+        ..PostQuery::default()
+    };
+    for (key, found) in [("_wp_page_template", &[2][..]), ("_edit_last", &[])] {
+        let of = Operand::One(Scalar::Text(key.into()));
+        let conditions = vec![("meta_key".to_owned(), Compare::Equal, of)];
+        let children = Children::new(("postmeta", "post_id"), conditions, "part").unwrap();
+        let read = ["meta_value".to_owned()];
+        let join = Join::new(("postmeta", "m", "post_id"), &read, JoinKind::Inner).unwrap();
+        let mut spec = Spec::default();
+        let derived = checked(&join);
+        assert!(!derived.params().is_empty());
+        spec.join(0, join, derived).unwrap();
+        let derived = checked(children.join());
+        spec.children(children, derived).unwrap();
+        let clauses = spec.clauses().unwrap();
+        let posts = db.main_posts(&query, Some(&clauses)).await.unwrap();
+        let ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
+        assert_eq!(ids, found, "{key}");
+        let count = db.count_main_posts(&query, Some(&clauses)).await.unwrap();
+        assert_eq!(count, found.len() as u64);
+    }
+}
+
 /// A `tax_query` by `term_taxonomy_id` reads the relationships alone.
 #[tokio::test]
 async fn term_taxonomy_ids_filter_posts() {

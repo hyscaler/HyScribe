@@ -431,7 +431,10 @@ interface mail {
         subject: string,
         body: string,
         headers: list<string>,
-        /// Files inside a folder the manifest grants.
+        /// Files of the extension's own `[uploads] folders`, each
+        /// `uploads/<folder>/...`, inside a folder `[capabilities]
+        /// filesystem` grants: at most 10 a message, of 10 MiB together. One
+        /// that is not there is left out, as PHP leaves it.
         attachments: list<string>,
     }
 
@@ -1767,7 +1770,9 @@ interface main-query {
     get: func(name: string) -> result<value, sdk-error>;
     /// `$query->set( $name, $value )` on `pre_get_posts`: `invalid` for a
     /// var the main query cannot run as PHP does, `denied` for a meta key
-    /// or taxonomy not granted; at most 64 vars.
+    /// or taxonomy not granted; at most 64 vars. On a list screen of the
+    /// extension's own post type, `s` set to '' takes the search out of the
+    /// query, for the extension to answer it with `post__in` (0.10).
     set: func(name: string, value: value) -> result<_, sdk-error>;
     /// `$query->is_home()` and the other conditional tags by name
     /// (`is_main_query`, `is_search`, `is_tax`...).
@@ -1783,6 +1788,13 @@ interface main-query {
     /// `posts_orderby`'s `ORDER BY` in place of core's, on it or
     /// `posts_clauses`: each column ascending when its flag is set.
     set-orderby: func(columns: list<tuple<string, bool>>) -> result<_, sdk-error>;
+    /// `posts_where`'s `AND ID IN ( SELECT ... )`, on it or `posts_clauses`
+    /// (0.10): the posts with a row of `table` (without the prefix, its
+    /// column `on` holding post IDs) that meets every one of `conditions`,
+    /// each a column of the table, a comparison and a value as `add-where`
+    /// takes them, and the parents of such posts of the type `child`, one
+    /// the extension registered, that are published. At most 4.
+    add-where-children: func(table: string, on: string, conditions: list<tuple<string, string, value>>, child: string) -> result<_, sdk-error>;
 }
 
 /// A file of a folder the manifest's `[capabilities] serve_folders` names,

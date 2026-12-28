@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: A shop's lists, setup pages and mail attachments
+
+- On the list of its own post type an extension answers the search itself: `main_query::set( "s", "" )` takes the words out and `post__in` gives what it found, as WooCommerce finds products by SKU. `default_hidden_columns`, `hidden_columns` and `get_search_query` run there
+- SDK 0.10 gains `main_query::add_where_children`: the posts that match a condition on a granted table, or whose published children do, so a filter by stock or shipping class needs no list of products first
+- A join over a table an extension reads by its granted rows, as `postmeta`, keeps the bound meta keys: the page answered 500 before
+- `mail::send` attaches files the extension keeps, under the permission mail attachments already had and only from the extension's own folders, at most 10 files and 10 MiB a message
+- An extension with `page` in `other_posts` makes pages in a person's own form post, now only after it checked the nonce they sent
+- Recorded from PHP: 32 list screens (`reference/admin-lists/golden.sh`), the attachments of 8 messages and the types of 119 file names (`reference/mail`), and a setup form's page (`reference/setup-pages/golden.sh`)
+
 ## 2026-12-28: What a shop's owner does in hs-admin
 
 - Fixed: an upload from the form of an extension's own post type answered 501 after the file and its attachment were written. The answer names where the post is edited, as `get_edit_post_link()` does for every type, and no refusal follows a write

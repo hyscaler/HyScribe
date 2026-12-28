@@ -243,7 +243,8 @@ pub struct Message {
     pub body: String,
     /// `$headers`.
     pub headers: Vec<String>,
-    /// `$attachments`: paths under a folder the manifest grants.
+    /// `$attachments`: files of the extension's own upload folders, each
+    /// `uploads/<folder>/...`, under a folder the manifest grants.
     pub attachments: Vec<String>,
 }
 

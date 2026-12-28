@@ -5,7 +5,8 @@
 -- extension stands in for registers, one published with a code and a price
 -- in a category and under a tag, one a draft with a price only, and two
 -- coupons, one with a description, a guide with a page under it, and the
--- tickets, a lease and a sealed post of the types of its own screens.
+-- tickets, a lease and a sealed post of the types of its own screens, and
+-- two gadgets under the draft product, one published, each with a code.
 -- delete: DELETE FROM wp_posts WHERE ID BETWEEN 970 AND 989;
 -- delete: DELETE FROM wp_postmeta WHERE meta_id BETWEEN 970 AND 989;
 -- delete: DELETE FROM wp_term_relationships WHERE object_id BETWEEN 970 AND 989;
@@ -51,9 +52,16 @@ INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, p
    '', 0, 'http://default-install.test/?post_type=ext_lease&#038;p=985', 0, 'ext_lease', '', 0),
   (986, 1, '2026-11-12 10:00:00', '2026-11-12 10:00:00', 'Its text.', 'Sealed', '', 'publish',
    'open', 'closed', '', 'sealed', '', '', '2026-11-12 10:00:00', '2026-11-12 10:00:00',
-   '', 0, 'http://default-install.test/?post_type=ext_closed&#038;p=986', 0, 'ext_closed', '', 0);
+   '', 0, 'http://default-install.test/?post_type=ext_closed&#038;p=986', 0, 'ext_closed', '', 0),
+  (987, 1, '2026-11-13 10:00:00', '2026-11-13 10:00:00', '', 'Red Hat, large', '', 'publish',
+   'closed', 'closed', '', 'red-hat-large', '', '', '2026-11-13 10:00:00', '2026-11-13 10:00:00',
+   '', 971, 'http://default-install.test/?post_type=ext_gadget&#038;p=987', 0, 'ext_gadget', '', 0),
+  (988, 1, '2026-11-14 10:00:00', '2026-11-14 10:00:00', '', 'Red Hat, small', '', 'draft',
+   'closed', 'closed', '', '', '', '', '2026-11-14 10:00:00', '2026-11-14 10:00:00',
+   '', 971, 'http://default-install.test/?post_type=ext_gadget&#038;p=988', 0, 'ext_gadget', '', 0);
 INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALUES
   (970, 970, 0), (970, 971, 0), (982, 972, 0);
 INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES
   (970, 970, '_ext_sku', 'SH-1'), (971, 970, '_ext_price', '19.99'), (972, 971, '_ext_price', '5'),
-  (975, 975, '_ext_amount', '10'), (976, 975, '_ext_kind', 'percent'), (977, 976, '_ext_amount', '0');
+  (975, 975, '_ext_amount', '10'), (976, 975, '_ext_kind', 'percent'), (977, 976, '_ext_amount', '0'),
+  (978, 987, '_ext_sku', 'HAT-L'), (979, 988, '_ext_sku', 'HAT-S');

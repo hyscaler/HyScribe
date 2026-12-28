@@ -21,6 +21,7 @@ fn mail() -> Mail {
         subject: b"Hello".to_vec(),
         message: b"Hi there".to_vec(),
         headers: b"Cc: c@example.test\nReply-To: r@example.test".to_vec(),
+        attachments: Vec::new(),
     }
 }
 
@@ -193,6 +194,7 @@ fn the_wp_mail_answer_is_read_back_as_wp_mail_reads_it() {
         subject: b"Edited".to_vec(),
         message: b"Body".to_vec(),
         headers: b"Cc: c@example.test\nBcc: d@example.test".to_vec(),
+        attachments: Vec::new(),
     };
     assert_eq!(edited, wanted);
     // A key that is not set, or null, keeps its value.
@@ -480,4 +482,190 @@ fn only_the_kinds_without_a_key_or_link_open_their_text_to_the_extensions() {
     ] {
         assert!(!ExtHooks.opens(kind), "{kind}");
     }
+}
+
+/// The hooks are handed the attachments, and the message has the parts, that
+/// PHP recorded (`reference/mail/attachments-golden.php`).
+#[test]
+fn attachments_are_php_s() {
+    let (pdf, log) = ("uploads/ext_uploads/cv.pdf", "uploads/ext_uploads/a.log");
+    let none = "uploads/ext_uploads/none.pdf";
+    let file = |path: &str| Attachment {
+        path: path.into(),
+        bytes: match path {
+            _ if path == pdf => Some(b"%PDF-1.4\n"[..].into()),
+            _ if path == log => Some(b"one\r\n\0two"[..].into()),
+            _ => None,
+        },
+    };
+    let paths = |paths: &[&str]| list(paths.iter().map(|path| text(path)).collect());
+    type Case<'a> = (&'a str, &'a [&'a str], Option<Value>);
+    let cases: [Case; 8] = [
+        ("one", &[pdf], None),
+        ("missing", &[pdf, none, log], None),
+        ("only-missing", &[none], None),
+        ("twice", &[pdf, log, pdf], None),
+        ("taken-off", &[pdf, log], Some(paths(&[log]))),
+        (
+            "as-lines",
+            &[pdf, log],
+            Some(text(&format!("{log}\r\n{pdf}"))),
+        ),
+        ("all-off", &[pdf, log], Some(paths(&[]))),
+        ("text-off", &[pdf, log], Some(text(""))),
+    ];
+    let golden = include_str!("../../tests/golden/attachments.tsv");
+    let golden: Vec<Vec<&str>> = golden.lines().map(|l| l.split('\t').collect()).collect();
+    assert!(
+        golden
+            .iter()
+            .all(|row| cases.iter().any(|case| case.0 == row[0]))
+    );
+    // PHP hands the later hooks an answer's lines as they are, ours as a list.
+    let shown = |value: &Value| match value {
+        Value::String(lines) if lines.is_empty() => Vec::new(),
+        Value::String(lines) => {
+            let lines = String::from_utf8(lines.clone()).unwrap();
+            lines.split("\r\n").map(str::to_string).collect()
+        }
+        value => {
+            let paths = value.as_array().unwrap().iter();
+            let paths = paths.map(|(_, path)| String::from_utf8(path.to_php_string()));
+            paths
+                .map(Result::unwrap)
+                .filter(|path| !path.is_empty())
+                .collect()
+        }
+    };
+    for (case, files, answer) in cases {
+        let php = |what: &str| -> Vec<Value> {
+            let rows = golden.iter().filter(|row| row[..2] == [case, what]);
+            let read = |row: &Vec<&str>| hyscribe_phpser::json_decode(row[2].as_bytes()).unwrap();
+            rows.map(read).collect()
+        };
+        let sent = Mail {
+            attachments: files.iter().map(|path| file(path)).collect(),
+            ..mail()
+        };
+        let field =
+            |value: &Value| shown(lookup(value.as_array().unwrap(), "attachments").unwrap());
+        assert_eq!(field(&atts(&sent)), shown(&php("wp_mail")[0]), "{case}");
+        let mut answered_with = atts(&sent);
+        if let (Value::Array(entries), Some(answer)) = (&mut answered_with, answer) {
+            let slot = entries
+                .iter_mut()
+                .find(|(k, _)| *k == Key::String(b"attachments".to_vec()));
+            slot.unwrap().1 = answer;
+        }
+        let (got, _) = recorded(&[("wp_mail", answered_with)], || ExtHooks.wp_mail(sent));
+        let before = php("pre_wp_mail").remove(0);
+        let before = &before.as_array().unwrap()[0].1;
+        assert_eq!(field(&atts(&got)), shown(before), "{case}");
+        let told = data(&got);
+        let told = &told
+            .iter()
+            .find(|(name, _)| *name == "attachments")
+            .unwrap()
+            .1;
+        assert_eq!(shown(told), shown(&php("wp_mail_succeeded")[0]), "{case}");
+
+        let out = crate::Outgoing {
+            from: "site@example.test".into(),
+            from_name: String::new(),
+            to: vec![crate::Recipient {
+                name: String::new(),
+                address: "a@example.test".into(),
+            }],
+            unsubscribe: None,
+            reply_to: Vec::new(),
+            subject: "Hello".into(),
+            body: "Hi there".into(),
+            html: false,
+            attachments: got.attachments,
+        };
+        let message = crate::transport::message(&out, "<1@example.test>").unwrap();
+        let message = String::from_utf8(message.formatted())
+            .unwrap()
+            .replace("\r\n ", " ");
+        let (head, body) = message.split_once("\r\n\r\n").unwrap();
+        let kind = golden
+            .iter()
+            .find(|row| row[..2] == [case, "message"])
+            .unwrap()[2];
+        assert!(
+            head.contains(&format!("Content-Type: {kind};")),
+            "{case}: {head}"
+        );
+        let Some((_, boundary)) = head.split_once("boundary=\"") else {
+            assert_eq!(php("part"), [], "{case}");
+            continue;
+        };
+        let boundary = format!("--{}", boundary.split('"').next().unwrap());
+        let parts: Vec<&str> = body.split(&boundary).collect();
+        assert!(
+            parts[1].ends_with("\r\n\r\nHi there\r\n"),
+            "{case}: {parts:?}"
+        );
+        let wanted = php("part");
+        assert_eq!(parts.len(), wanted.len() + 3, "{case}");
+        for (part, wanted) in parts[2..].iter().zip(&wanted) {
+            let (headers, _) = part.trim().split_once("\r\n\r\n").unwrap();
+            let mut headers: Vec<String> =
+                headers.split("\r\n").map(|h| h.replace('"', "")).collect();
+            let mut php = shown(&wanted.as_array().unwrap()[0].1);
+            headers.sort();
+            php.sort();
+            assert_eq!(headers, php, "{case}");
+        }
+    }
+}
+
+/// A file whose name no header can hold fails the message.
+#[test]
+fn a_name_no_header_holds_is_not_sent() {
+    let named = |name: &str| {
+        let out = crate::Outgoing {
+            from: "wordpress@example.test".into(),
+            from_name: "WordPress".into(),
+            to: vec![crate::Recipient {
+                name: String::new(),
+                address: "a@example.test".into(),
+            }],
+            unsubscribe: None,
+            reply_to: Vec::new(),
+            subject: "Hello".into(),
+            body: "Hi there".into(),
+            html: false,
+            attachments: vec![crate::Attachment {
+                path: format!("uploads/a/{name}"),
+                bytes: Some(b"x"[..].into()),
+            }],
+        };
+        crate::transport::message(&out, "<1@example.test>").is_some()
+    };
+    assert!(named("cv.pdf"));
+    assert!(!named("c v.pdf"));
+}
+
+/// A file the message did not attach is never added by a filter, nor one
+/// attached more often than the message's own.
+#[test]
+fn a_filter_adds_no_attachment() {
+    let own = |path: &str| Attachment {
+        path: path.into(),
+        bytes: Some(path.as_bytes().into()),
+    };
+    let was = Mail {
+        attachments: vec![own("uploads/a/1.txt"), own("uploads/a/2.txt")],
+        ..mail()
+    };
+    let named = |answer: Value| attached(Some(&answer), &was);
+    let lines = "/etc/passwd\nuploads/a/2.txt\nuploads/a/3.txt\n";
+    assert_eq!(named(text(lines)), [own("uploads/a/2.txt")]);
+    let many = list(vec![text("uploads/a/1.txt"); 9]);
+    assert_eq!(named(many).len(), 2);
+    assert_eq!(named(Value::Int(1)), []);
+    assert_eq!(attached(None, &was), was.attachments);
+    // What a message holds counts its files.
+    assert_eq!(was.size(), mail().size() + 30);
 }

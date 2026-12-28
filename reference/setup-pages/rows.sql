@@ -1,0 +1,4 @@
+SELECT CONCAT_WS('|', post_author, IF(post_date > UTC_TIMESTAMP() - INTERVAL 1 HOUR, 'now', post_date), IF(post_date = post_date_gmt AND post_modified = post_date AND post_modified_gmt = post_date, 'same', 'apart'), post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_content_filtered, post_parent, REPLACE(guid, CONCAT('=', ID), '=ID'), menu_order, post_type, post_mime_type, comment_count) FROM wp_posts WHERE post_title = 'Shop' ORDER BY ID;
+SELECT CONCAT(p.post_status, '.', m.meta_key, '=', m.meta_value) FROM wp_postmeta m JOIN wp_posts p ON p.ID = m.post_id WHERE p.post_title = 'Shop' ORDER BY m.meta_id;
+SELECT CONCAT('terms=', COUNT(*)) FROM wp_term_relationships r JOIN wp_posts p ON p.ID = r.object_id WHERE p.post_title = 'Shop';
+SELECT CONCAT('option=', p.post_status, ' ', p.post_name) FROM wp_options o JOIN wp_posts p ON p.ID = o.option_value WHERE o.option_name = 'ext_shop_page';

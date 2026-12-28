@@ -18,12 +18,12 @@ use lettre::Message;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use crate::Mail;
 use crate::ext_hooks::inside;
 use crate::headers::{breaks_line, parse};
 use crate::hooks::Hooks;
 use crate::transport::{LIMIT, Relay, message};
 use crate::unsubscribe::Unsubscribe;
+use crate::{Attachment, Mail};
 
 /// The one log line of a message: its kind, the recipient's domain, the
 /// outcome and the time taken since `started`; never a subject, body or address.
@@ -106,6 +106,8 @@ pub struct Outgoing {
     pub body: String,
     /// Whether the body is `text/html` rather than `text/plain`.
     pub html: bool,
+    /// The files attached.
+    pub attachments: Vec<Attachment>,
 }
 
 /// What `wp_mail_succeeded` or `wp_mail_failed` of a message nobody waits
@@ -131,8 +133,7 @@ struct Weight(Arc<AtomicUsize>, usize);
 
 impl Weight {
     fn of(atts: &Mail, held: &Arc<AtomicUsize>) -> Weight {
-        let parts = [&atts.to, &atts.subject, &atts.message, &atts.headers];
-        let bytes = parts.iter().map(|part| part.len()).sum();
+        let bytes = atts.size();
         held.fetch_add(bytes, Ordering::Relaxed);
         Weight(Arc::clone(held), bytes)
     }
@@ -430,6 +431,7 @@ impl Mailer {
             subject: text(&atts.subject),
             body: text(&atts.message),
             html,
+            attachments: atts.attachments.clone(),
         };
         let id = self.built.fetch_add(1, Ordering::Relaxed);
         let at = self.from.rsplit_once('@').map_or("", |(_, domain)| domain);

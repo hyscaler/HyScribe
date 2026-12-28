@@ -30,7 +30,7 @@ change_posts = ["post", "page"]
 post_writes = ["rest", "page", "admin"]
 mail = true
 images = true
-filesystem = ["uploads/ext"]
+filesystem = ["uploads/ext_uploads"]
 guest_nonces = ["ext_guest"]
 salt_hmac = true
 render_blocks = true
@@ -95,7 +95,7 @@ filters = [
   "ext_headers", "ext_part", "template_include", "wp_headers", "rest_exposed_cors_headers", "rest_allowed_cors_headers",
   "upload_dir", "wp_unique_filename",
   "manage_ext_product_posts_columns", "manage_ext_coupon_posts_columns",
-  "manage_edit-ext_product_sortable_columns", "list_table_primary_column", "post_row_actions",
+  "manage_edit-ext_product_sortable_columns", "list_table_primary_column", "default_hidden_columns", "get_search_query", "post_row_actions",
   "bulk_actions-edit-ext_product", "views_edit-ext_product", "disable_months_dropdown",
   "excerpt_length", "excerpt_more", "the_content_more_link", "get_calendar",
   "get_the_archive_title", "get_the_archive_title_prefix", "default_wp_template_part_areas",

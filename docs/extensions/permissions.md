@@ -278,7 +278,7 @@ No key: `string`, `object`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
-| `send` | `[capabilities] mail`, and `filesystem` for attachments | |
+| `send` | `[capabilities] mail`; `filesystem` and `[uploads] folders` for attachments | |
 
 ## `main_query`
 
@@ -286,8 +286,9 @@ No key: `get`, `is`, `add_where`, `set_orderby`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
-| `set` | `[meta] keys` or `read`; `[taxonomies] read` or `write` | |
+| `set` | `[meta] keys` or `read`; `[capabilities] post_types`; `[taxonomies] read` or `write` | |
 | `add_join` | `[database] own`, `read` or `write` | |
+| `add_where_children` | `[database] own`, `read` or `write`; `[capabilities] post_types` | |
 
 ## `meta`
 

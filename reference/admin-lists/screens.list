@@ -16,6 +16,13 @@ lists edit.php?post_type=ext_coupon&ext_kind=percent&filter_action=Filter
 lists edit.php?post_type=ext_coupon&ext_kind=fixed
 lists edit.php?post_type=ext_coupon&ext_kind=&s=save&post_status=publish&orderby=title&order=desc
 lists edit.php?post_type=ext_product&ext_under=summer
+lists edit.php?post_type=ext_product&s=SH-1
+lists edit.php?post_type=ext_product&s=SH-1&ext_plain=1
+lists edit.php?post_type=ext_product&s=Hat&orderby=title&order=asc
+lists edit.php?post_type=ext_product&s=SH&ext_under=summer
+lists edit.php?post_type=ext_product&ext_sku=SH-1
+lists edit.php?post_type=ext_product&ext_sku=HAT-L
+lists edit.php?post_type=ext_product&ext_sku=HAT-S
 screens edit.php?post_type=ext_ticket
 screens edit.php?post_type=ext_ticket&post_status=trash
 screens edit.php?post_type=ext_lease

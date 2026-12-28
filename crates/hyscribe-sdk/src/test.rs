@@ -472,6 +472,9 @@ pub struct State {
     pub comment_wheres: Vec<(String, String, Value)>,
 }
 
+/// A condition on a joined column: the column, a comparison and the value.
+pub type Condition = (String, String, Value);
+
 /// The main query as the `main-query` calls leave it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MainQuery {
@@ -482,7 +485,10 @@ pub struct MainQuery {
     /// Each join: table, alias, key column, columns and whether `LEFT`.
     pub joins: Vec<(String, String, String, Vec<String>, bool)>,
     /// Each condition: column, comparison and value.
-    pub wheres: Vec<(String, String, Value)>,
+    pub wheres: Vec<Condition>,
+    /// Each condition on children: table, key column, conditions and the
+    /// children's type.
+    pub children: Vec<(String, String, Vec<Condition>, String)>,
     /// The order set, if any.
     pub orderby: Option<Vec<(String, bool)>>,
 }

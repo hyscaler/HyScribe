@@ -11,7 +11,7 @@ use hyscribe_admin::posts::{ListArgs, ScreenQuery};
 use hyscribe_db::DbError;
 use hyscribe_ext::sql::clauses::Clauses;
 use hyscribe_ext::{Changed, Request};
-use hyscribe_model::{Clause, Post, PostQuery, TermFilter, TermQuery};
+use hyscribe_model::{Clause, OrderBy, Post, PostQuery, TermFilter, TermQuery};
 use hyscribe_phpser::{Value, absint, lookup, php_trim};
 use hyscribe_write::Read;
 
@@ -145,6 +145,15 @@ pub(super) fn served(
         "post__in" => ids(value).map(drop),
         name if UNSERVED.contains(&name) => Err(format!("{name} is not served on the main query")),
         _ => Ok(()),
+    }
+}
+
+/// Why `$query->set( 's', $value )` on a list screen is not served: only ''
+/// is, which takes the search out for the extension to answer.
+pub(super) fn unsearched(value: &Value) -> Result<(), String> {
+    match value {
+        Value::String(text) if text.is_empty() => Ok(()),
+        _ => Err("s is set to '' only, on a list screen of the extension's own type".into()),
     }
 }
 
@@ -649,6 +658,11 @@ async fn looked_up(
 /// resolved to an ID must meet both that restriction and `post__in`.
 fn apply(changed: &Changed, query: &mut PostQuery, (by_id, feed): (bool, bool)) {
     let get = |name: &str| changed.vars.get(name);
+    if get("s").is_some() {
+        query.search.clear();
+        query.sentence.clear();
+        query.order.retain(|(by, _)| *by != OrderBy::Relevance);
+    }
     let meta = super::query::meta(get).flatten();
     if let Some(meta) = &meta {
         query.meta = Some(meta.query.clone());

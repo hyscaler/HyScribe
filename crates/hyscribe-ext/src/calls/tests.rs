@@ -5259,6 +5259,46 @@ fn the_terms_of_another_extension_are_assigned_where_named() {
     assert_eq!(insert(&list(100)), Ok(7));
 }
 
+/// A page is made in a person's form post once the extension checked a nonce
+/// they sent; the REST API let its user in by then.
+#[test]
+fn a_page_is_made_after_the_person_s_nonce() {
+    let grants = crate::Grants {
+        other_posts: strings(["post", "page"]),
+        post_writes: strings(["rest", "page", "admin"]),
+        ..crate::Grants::default()
+    };
+    let test_site = crate::tests::TestSite::new();
+    let (store, request, _site) = live_over(grants, test_site.clone());
+    test_site.set_user(2);
+    test_site.set_caps(&["edit_posts", "edit_pages"]);
+    let insert = |post_type: &str| {
+        let postarr = format!(r#"{{"post_type":"{post_type}","post_title":"A"}}"#);
+        insert_post(store.data(), &postarr)
+    };
+    let made = |kind: &str| {
+        test_site.set_option("ext_serving", kind);
+        insert("page").map_err(|why| format!("{why:?}"))
+    };
+    for kind in ["page", "admin"] {
+        assert!(
+            made(kind)
+                .unwrap_err()
+                .contains("after a nonce they sent passed")
+        );
+    }
+    assert_eq!(insert("post"), Ok(7));
+    assert_eq!(made("rest"), Ok(7));
+    // Another extension's check and another person's nonce are not theirs.
+    request.0.vouch(1, 2);
+    request.0.vouch(0, 9);
+    assert!(made("admin").is_err());
+    request.0.vouch(0, 2);
+    for kind in ["page", "admin"] {
+        assert_eq!(made(kind), Ok(7));
+    }
+}
+
 /// A post of another type is changed for a signed in person in a request,
 /// only where its type is named to be changed and that person could change it.
 #[test]
@@ -5942,6 +5982,50 @@ fn a_conditional_tag_is_the_main_query_s_while_its_hooks_run() {
     assert_eq!((is("is_home"), is("is_search")), (Ok(false), Ok(true)));
     *request.0.main_query.lock().unwrap() = None;
     assert_eq!(is("is_home"), Ok(true));
+}
+
+/// The search leaves the list of a type the extension registered, never
+/// another's, also where the extension set the type to its own.
+#[test]
+fn a_list_s_search_is_its_own_extension_s() {
+    use crate::main_query::MainQuery;
+    let grants = crate::Grants {
+        post_types: strings(["ext_item"]),
+        ..crate::Grants::default()
+    };
+    let mut loaded = crate::tests::load(&["other"], crate::Limits::default()).unwrap();
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    let own = &mut Arc::get_mut(&mut extensions.list[0]).unwrap().registered;
+    let (name, args) = ("ext_item".to_string(), Value::Array(Vec::new()));
+    let item = crate::extension::Registered::PostType(name.clone(), args.clone());
+    own.order.push(item);
+    own.post_types.push((name, args));
+    let test_site = crate::tests::TestSite::new();
+    let request = loaded.request(&test_site);
+    let (mut store, _request, site) = live_over(grants, test_site.clone());
+    store.data_mut().phase = Phase::Live {
+        site,
+        shared: Arc::downgrade(&request.0),
+        me: 0,
+    };
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let set = |name: &str, value: &str| {
+        main_query::set(store.data(), name, crossed(&text(value)).unwrap())
+    };
+    let answered = SdkError::Denied("answered on pre_get_posts only".into());
+    assert_eq!(set("s", ""), Err(answered));
+    request.0.entered("pre_get_posts", true);
+    let list = |of: &str| {
+        let vars = [("post_type".to_string(), text(of)), ("s".into(), text("a"))];
+        let query = MainQuery::new(vars.into(), Default::default(), Default::default());
+        *request.0.main_query.lock().unwrap() = Some(query);
+    };
+    list("ext_item");
+    assert_eq!(set("s", ""), Ok(()));
+    list("ext_other");
+    assert_eq!(set("post_type", "ext_item"), Ok(()));
+    let other = "post type ext_other is not in the manifest";
+    assert_eq!(set("s", ""), Err(SdkError::Denied(other.into())));
 }
 
 /// A privacy policy text is suggested on `admin_init` or after it, once for

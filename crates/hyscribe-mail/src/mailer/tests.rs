@@ -176,6 +176,7 @@ fn mail(to: &[u8], subject: &[u8], headers: &[u8]) -> Mail {
         subject: subject.to_vec(),
         message: b"Line one\r\nline two\n".to_vec(),
         headers: headers.to_vec(),
+        attachments: Vec::new(),
     }
 }
 
@@ -284,6 +285,7 @@ async fn the_golden_messages_reach_the_relay() {
             subject: unescape(subject),
             message: unescape(message),
             headers: unescape(headers),
+            attachments: Vec::new(),
         };
         let delivered = mailer.wp_mail(mail.clone(), "golden", true).await;
         // A slashed address, as `wp_update_user()` passes one, is refused
@@ -577,6 +579,7 @@ async fn the_filters_run_in_wordpress_order() {
         subject: "Hi (filtered)".into(),
         body: "Line one\r\nline two\n".into(),
         html: false,
+        attachments: Vec::new(),
     };
     assert_eq!(out, wanted);
     let data = told.lock().unwrap().data[0].clone();

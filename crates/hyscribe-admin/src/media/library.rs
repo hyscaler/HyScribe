@@ -1191,7 +1191,7 @@ fn list(
                     BarSite::admin_url(site, "media-new.php").as_bytes(),
                 )),
             ),
-            ("subtitle", query_subtitle(search)),
+            ("subtitle", query_subtitle(search, false)),
             ("notice", notice.into()),
             ("switch", view_switch(mode, &uri)),
             ("types", type_options(site, &listing)),

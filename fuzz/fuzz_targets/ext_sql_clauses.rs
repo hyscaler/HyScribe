@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use hyscribe_sqlcheck::clauses::{
-    Column, Compare, Condition, Join, JoinKind, Operand, Spec, clause_count,
+    Children, Column, Compare, Condition, Join, JoinKind, Operand, Spec, clause_count,
 };
 use hyscribe_sqlcheck::{Float, Policy, Scopes, Value, check};
 use libfuzzer_sys::fuzz_target;
@@ -68,6 +68,13 @@ fuzz_target!(|bytes: &[u8]| {
         })
     });
     if let Ok(condition) = condition {
+        let children = vec![(column.clone(), condition.compare, condition.operand.clone())];
+        if let Ok(children) = Children::new((&table, &on), children, "part")
+            && let Ok(prepared) = children.join().derived("wp_")
+            && let Ok(derived) = check(policy, &prepared)
+        {
+            let _ = spec.children(children, derived);
+        }
         let _ = spec.condition(0, condition);
     }
     let _ = spec.clauses();

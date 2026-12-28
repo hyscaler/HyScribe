@@ -38,7 +38,7 @@ use hyscribe_admin::page::{
 };
 use hyscribe_admin::plugins::{Args as PluginArgs, Plugin, plugins};
 use hyscribe_admin::posts::{
-    Answer, BULK, ListArgs, PostType, PostsSite, ScreenQuery, edit, kept_ids, sorted_ids,
+    Answer, BULK, ListArgs, PostType, PostsSite, ScreenQuery, Screened, edit, kept_ids, sorted_ids,
 };
 use hyscribe_admin::profile::{
     EditArgs, ProfileSite, Refusal as ProfileRefusal, profile, user_edit,
@@ -1444,10 +1444,16 @@ impl PostsSite for Admin<'_> {
     fn list_posts(&self, query: &PostQuery) -> (Vec<Post>, u64) {
         self.selected(query, None)
     }
-    fn screen_posts(&self, args: &ListArgs, page: ScreenQuery) -> (Vec<Post>, u64) {
+    fn screen_posts(&self, args: &ListArgs, page: ScreenQuery) -> Screened {
+        let searched = !page.query.sentence.is_empty();
         let changed = crate::extensions::main_query::screen(self.site, args, page);
         let (query, clauses) = self.reads.reads.wait(changed);
-        self.selected(&query, clauses.as_ref())
+        let (posts, found) = self.selected(&query, clauses.as_ref());
+        Screened {
+            posts,
+            found,
+            answered: searched && query.sentence.is_empty(),
+        }
     }
     fn status_counts(&self, post_type: &str, private_author: Option<u64>) -> Vec<(String, u64)> {
         let counts = self.site.db.status_counts(post_type, private_author);

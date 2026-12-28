@@ -531,3 +531,31 @@ async fn a_taxonomy_is_hierarchical_flat_or_unknown() {
     let told = names.map(|name| hierarchical(&site, name));
     assert_eq!(told, [Some(true), Some(false), Some(false), None]);
 }
+
+/// `s` set on a list screen takes the search and its order out of the query,
+/// and takes no words of its own.
+#[test]
+fn a_list_s_search_is_taken_out_whole() {
+    use hyscribe_model::OrderBy;
+    assert_eq!(unsearched(&text("")), Ok(()));
+    for refused in [text("hat"), Value::Null, Value::Bool(false)] {
+        assert!(unsearched(&refused).is_err(), "{refused:?}");
+    }
+    let searched = PostQuery {
+        search: vec!["item".into()],
+        sentence: "item".into(),
+        order: vec![(OrderBy::Relevance, false), (OrderBy::Date, false)],
+        ..PostQuery::default()
+    };
+    let changed = Changed {
+        vars: BTreeMap::from([("s".to_owned(), text(""))]),
+        ..Changed::default()
+    };
+    let mut query = searched.clone();
+    apply(&changed, &mut query, (false, false));
+    assert!(query.search.is_empty() && query.sentence.is_empty());
+    assert_eq!(query.order, [(OrderBy::Date, false)]);
+    let mut query = searched.clone();
+    apply(&Changed::default(), &mut query, (false, false));
+    assert_eq!(query, searched);
+}

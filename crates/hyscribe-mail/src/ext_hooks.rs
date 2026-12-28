@@ -14,8 +14,9 @@
 //! calls `wp_mail()` from its own `wp_mail` filter cannot loop.
 //!
 //! Not served: `phpmailer_init`, which hands over PHPMailer's object (ADR
-//! 0022 refuses it), and attachments and embeds, which the transport does
-//! not send, so a filter that sets them gets them dropped.
+//! 0022 refuses it), embeds, and the attachments a filter adds: it may take
+//! some off the message's own, which the host read under the mailing
+//! extension's grants, and any other it names is dropped.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -27,7 +28,7 @@ use hyscribe_model::hooks::{
 };
 use hyscribe_phpser::{Key, Value, lookup, php_trim};
 
-use crate::{Hooks, Mail};
+use crate::{Attachment, Hooks, Mail};
 
 /// The most bytes of recipients, subject, body and headers an answer of a
 /// `wp_mail` filter may hold: the size of a cron event's outbox.
@@ -98,6 +99,12 @@ fn list(items: Vec<Value>) -> Value {
     )
 }
 
+/// `$attachments`: the paths as the message gave them.
+fn paths(mail: &Mail) -> Value {
+    let paths = mail.attachments.iter();
+    list(paths.map(|file| text(file.path.as_bytes())).collect())
+}
+
 fn named(entries: Vec<(&str, Value)>) -> Vec<(Key, Value)> {
     let key = |name: &str| Key::String(name.as_bytes().to_vec());
     entries
@@ -114,7 +121,7 @@ fn atts(mail: &Mail) -> Value {
         ("subject", text(&mail.subject)),
         ("message", text(&mail.message)),
         ("headers", text(&mail.headers)),
-        ("attachments", list(Vec::new())),
+        ("attachments", paths(mail)),
         ("embeds", list(Vec::new())),
     ]))
 }
@@ -161,7 +168,7 @@ fn data(mail: &Mail) -> Vec<(&'static str, Value)> {
         ("subject", text(&mail.subject)),
         ("message", text(&mail.message)),
         ("headers", others(&mail.headers)),
-        ("attachments", list(Vec::new())),
+        ("attachments", paths(mail)),
         ("embeds", list(Vec::new())),
     ]
 }
@@ -228,6 +235,23 @@ fn content_type(atts: &Value) -> Option<Vec<u8>> {
     Some(found.unwrap_or_else(|| b"text/plain".to_vec()))
 }
 
+/// The attachments of `was` that `answer`, a list of paths or their lines,
+/// names, in its order.
+fn attached(answer: Option<&Value>, was: &Mail) -> Vec<Attachment> {
+    let lines = match answer {
+        None => return was.attachments.clone(),
+        Some(Value::String(lines)) => str_replace(lines, b"\r\n", b"\n"),
+        Some(value) => joined(value, b'\n').unwrap_or_default(),
+    };
+    let named = |line: &[u8]| {
+        let mut files = was.attachments.iter();
+        files.find(|file| file.path.as_bytes() == line).cloned()
+    };
+    // A path said over and over is no larger a message.
+    let lines = lines.split(|&b| b == b'\n').filter_map(named);
+    lines.take(was.attachments.len()).collect()
+}
+
 /// The message `answer` of the `wp_mail` filter makes of `was`, as
 /// `wp_mail()` reads its array back: a key that is not set keeps its value,
 /// recipients and headers may be lists, a subject and a body are strings;
@@ -247,6 +271,7 @@ fn answered(answer: &Value, was: &Mail) -> Option<Mail> {
         subject: set("subject", &was.subject, None)?,
         message: set("message", &was.message, None)?,
         headers: set("headers", &was.headers, Some(b'\n'))?,
+        attachments: attached(field("attachments"), was),
     };
     let size = [
         &message.to,

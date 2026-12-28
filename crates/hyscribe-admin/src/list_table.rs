@@ -158,18 +158,21 @@ pub(crate) fn ordered_search_box(
     )
 }
 
-/// The heading's subtitle naming `get_search_query()` of `search`, the query
-/// var without line breaks; empty for none.
-pub(crate) fn query_subtitle(search: &str) -> String {
-    if search.is_empty() {
+/// The heading's subtitle naming `get_search_query()` of the search
+/// `requested`: the query var without line breaks, '' once an extension took
+/// it out of the query (`answered`). Empty for no search.
+pub(crate) fn query_subtitle(requested: &str, answered: bool) -> String {
+    if requested.is_empty() {
         return String::new();
     }
     // `parse_query()` empties a search over 1600 bytes.
-    let shown = if search.len() > 1600 {
+    let held = if answered || requested.len() > 1600 {
         String::new()
     } else {
-        esc_attr(search.replace(['\r', '\n'], "").as_bytes())
+        requested.replace(['\r', '\n'], "")
     };
+    let shown = hyscribe_model::hooks::apply_filters("get_search_query", held.into_bytes(), &[]);
+    let shown = esc_attr(&shown);
     format!("<span class=\"subtitle\">Search results for: <strong>{shown}</strong></span>")
 }
 

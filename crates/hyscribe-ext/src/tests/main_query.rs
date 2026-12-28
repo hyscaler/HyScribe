@@ -23,7 +23,10 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
     let site = TestSite::new();
     site.set_option("ext_catalog", "probe");
     let request = loaded.request(&site);
-    let vars = BTreeMap::from([("paged".to_owned(), Value::Int(2))]);
+    let vars = BTreeMap::from([
+        ("paged".to_owned(), Value::Int(2)),
+        ("post_type".to_owned(), Value::String(b"ext_item".to_vec())),
+    ]);
     let flags = BTreeSet::from(["is_home".to_owned(), "is_main_query".to_owned()]);
     let changed = request.main_query(vars, flags);
     let ran = ran(&site);
@@ -57,6 +60,17 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
         invalid("a value that does not decode"),
         refused("Denied", "answered on pre_get_posts only"),
     ];
+    let children = [
+        "Ok(())".to_owned(),
+        refused("Denied", "post type post is not in the manifest"),
+        invalid("a post type the extension registered"),
+        invalid("a join reads 1 to 16 columns, each once"),
+        invalid("ext_lookup has no column nothing"),
+        invalid("an unknown comparison"),
+        invalid("IN takes a list"),
+        invalid("a value that does not decode"),
+        refused("Denied", "wp_ext_none is not a table [database] grants"),
+    ];
     let posts_join = [
         "Ok(())".to_owned(),
         invalid("the alias names another join"),
@@ -75,6 +89,7 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
         pre_get_posts.join(" "),
         "60 Ok(())".to_owned(),
         posts_where.join(" "),
+        children.join(" "),
         posts_join.join(" "),
         posts_orderby.join(" "),
         "Ok(Int(3)) Ok(Text(\"\"))".to_owned(),
@@ -111,6 +126,19 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
             (Ref::Post("ID"), Compare::In, listed)
         ]
     );
+    let [(children, derived)] = clauses.children() else {
+        panic!("one condition on children");
+    };
+    assert_eq!(children.child_type(), "ext_item");
+    assert_eq!(
+        derived.sql(),
+        "SELECT `product_id` AS `hs_k`, `min_price` AS `hs_c0` FROM `wp_ext_lookup`"
+    );
+    let range = [
+        (0, Compare::GreaterOrEqual, Operand::One(Scalar::Float(1.5))),
+        (0, Compare::Less, Operand::One(Scalar::Int(9))),
+    ];
+    assert_eq!(children.conditions(), range);
     assert_eq!(
         clauses.order(),
         Some(&[(Ref::Joined(0, 1), false), (Ref::Post("ID"), true)][..])
@@ -240,15 +268,15 @@ fn conditions_are_capped_for_a_query_and_for_a_request() -> Result<(), Fault> {
         request.main_query(BTreeMap::new(), BTreeSet::new());
     }
     let first = ran(&site);
-    // Each of the four runs: 250 clauses, then ten more refused; one of
-    // the seven conditions after them is refused too.
+    // Each of the four runs: 250 clauses, then ten more refused; of the
+    // eight conditions after them six fit.
     let query = "Err(SdkError::Invalid(\"at most 256 conditions are added to a query\"))";
     for run in 0..4 {
         let (set, add) = (&first[run * 2], &first[run * 2 + 1]);
         assert_eq!(clean(set), format!("ok {query}"), "{first:?}");
         assert_eq!(
             clean(add),
-            format!("ok ok ok ok ok ok {query}"),
+            format!("ok ok ok ok ok ok {query} {query}"),
             "{first:?}"
         );
     }

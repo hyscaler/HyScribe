@@ -188,6 +188,12 @@ impl MainQuery {
         value.cloned().unwrap_or(Value::String(Vec::new()))
     }
 
+    /// The post type the query was made for, whatever a hook set since.
+    pub(crate) fn listed(&self) -> String {
+        let of = self.vars.get("post_type").map(Value::to_php_string);
+        String::from_utf8_lossy(&of.unwrap_or_default()).into_owned()
+    }
+
     /// `$query->set( $name, $value )` by the extension at place `me`.
     pub(crate) fn set(&mut self, me: usize, name: &str, value: Value) {
         self.owned.insert((me, name.to_owned()));

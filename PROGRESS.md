@@ -625,6 +625,8 @@ Done 2026-12-11 (WordPress 7.2 admin chrome, part two): `hyscribe_admin::icons` 
 
 Done 2026-12-26 (amendments of ADR 0022, 0025, 0033 and 0034): what a shop needs of the host. Extensions delete comments of their own types under `[comments] delete`; a role's users are shown to holders of the extension's own capability under `[users] served`, and the signed in user's address under `[users] own_email`; user lists compare granted meta (`reference/user-query/golden.sh`, 118 lists); WordPress's reads see an open transaction's writes; the lists of an extension's own post types run the main query's hooks (`reference/admin-lists/golden.sh`); `[taxonomies] write` takes a prefix. The `more` part of `reference/rest/extension.list` compares comments, the address and `wptexturize()` in a REST route with PHP.
 
+Done 2026-12-28 (amendments of ADR 0016, 0033 and 0036, Proposed): an extension's list screen answers its own search and hides columns at first, a query keeps the posts whose children match (`main_query::add_where_children`), `mail::send` attaches the extension's own files, and a setup form makes a page after its nonce was checked.
+
 ## Blockers
 
 None for M1.

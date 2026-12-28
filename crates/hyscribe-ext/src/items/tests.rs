@@ -37,7 +37,7 @@ fn every_grant_is_an_item() {
     for item in [
         "capabilities.options:ext",
         "capabilities.post_types:ext_item",
-        "capabilities.filesystem:uploads/ext",
+        "capabilities.filesystem:uploads/ext_uploads",
         "capabilities.serve_folders:ext_downloads",
         "capabilities.hash_schemes:ext_scheme",
         "capabilities.image_sizes:ext_wide",

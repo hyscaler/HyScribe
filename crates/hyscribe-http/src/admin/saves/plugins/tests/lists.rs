@@ -151,7 +151,7 @@ async fn the_extension_s_lists_are_php_s() {
         same(&compared(&php), &compared(&page_of(response).await), path);
         seen += 1;
     }
-    assert_eq!(seen, 25);
+    assert_eq!(seen, 32);
 
     // The list still prints PHP's controls for actions hs-admin refuses.
     let nonce = session_nonce(&site, &cookies, "inlineeditnonce").await;

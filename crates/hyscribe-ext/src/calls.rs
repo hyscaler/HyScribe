@@ -7455,6 +7455,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "set-orderby" => |mut cx: Cx<'_>, (columns,): (Vec<(String, bool)>,)| {
                 answer(main_query::set_orderby(cx.data_mut(), columns))
             },
+            func_wrap "add-where-children" => |mut cx: Cx<'_>, (table, on, conditions, child): (String, String, Vec<(String, String, Lifted)>, String)| {
+                answer(main_query::add_where_children(cx.data_mut(), (&table, &on), conditions, &child))
+            },
         }),
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),

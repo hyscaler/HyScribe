@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_model::hooks::{apply_filters, apply_filters_truthy};
-use hyscribe_phpser::{Key, Value, is_empty_string};
+use hyscribe_phpser::{Value, is_empty_string};
 use hyscribe_render::template_types::part_areas;
 use hyscribe_render::theme::Theme;
 use hyscribe_render::user_avatar_url;

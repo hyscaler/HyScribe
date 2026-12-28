@@ -768,10 +768,16 @@ interface theme-setup {
     add-editor-style: func(files: list<string>) -> result<_, sdk-error>;
     /// `$content_width`.
     set-content-width: func(width: u32) -> result<_, sdk-error>;
-    /// `register_block_style( $block_name, $style_properties )`, as JSON.
+    /// `register_block_style( $block_name, $style_properties )`, as JSON: a
+    /// style's `style_data` is refused.
     register-block-style: func(block: string, args: string) -> result<_, sdk-error>;
-    /// `register_block_pattern( $pattern_name, $pattern_properties )`, as JSON.
+    /// `register_block_pattern( $pattern_name, $pattern_properties )`, as JSON,
+    /// served since 0.10 on `init`: the content in `content`, not a
+    /// `filePath`. A name registered before, core's too, is replaced.
     register-block-pattern: func(name: string, args: string) -> result<_, sdk-error>;
+    /// `register_block_pattern_category( $category_name, $category_properties )`,
+    /// as JSON, on `init` (0.10).
+    register-block-pattern-category: func(name: string, args: string) -> result<_, sdk-error>;
     /// `get_theme_mod( $name, $default )` of its own `theme_mods_<stylesheet>`.
     get-mod: func(name: string, default: option<value>) -> result<option<value>, sdk-error>;
     /// `set_theme_mod( $name, $value )`.

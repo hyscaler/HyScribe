@@ -224,9 +224,13 @@ fn pattern(context: &Context, config: &mut Config) {
         view("All patterns", "all-patterns", None),
         view("Site patterns", "my-patterns", None),
     ];
-    let mut categories: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut categories: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     // `$categories[ $name ] = $label`: a repeated name keeps its place.
-    fn put(categories: &mut Vec<(Vec<u8>, Vec<u8>)>, slug: Vec<u8>, label: Vec<u8>) {
+    fn put(
+        categories: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        slug: Vec<u8>,
+        label: Option<Vec<u8>>,
+    ) {
         match categories.iter_mut().find(|(known, _)| *known == slug) {
             Some(known) => known.1 = label,
             None => categories.push((slug, label)),
@@ -235,26 +239,27 @@ fn pattern(context: &Context, config: &mut Config) {
     for (slug, label) in registered_categories(context) {
         put(&mut categories, slug, label);
     }
-    // No registered category is `uncategorized`.
-    put(
-        &mut categories,
-        b"uncategorized".to_vec(),
-        b"Uncategorized".to_vec(),
-    );
+    let mut labels = categories.iter();
+    if !labels.any(|(slug, label)| slug == b"uncategorized" && label.is_some()) {
+        let label = Some(b"Uncategorized".to_vec());
+        put(&mut categories, b"uncategorized".to_vec(), label);
+    }
     let user = TermQuery {
         taxonomy: "wp_pattern_category".into(),
         order: Some((TermOrder::Name, false)),
         ..TermQuery::default()
     };
     for term in context.site.terms(&user) {
-        put(&mut categories, term.slug, term.name);
+        put(&mut categories, term.slug, Some(term.name));
     }
-    categories.sort_by(|a, b| strnatcasecmp(&a.1, &b.1));
-    config.view_list.extend(
-        categories
-            .into_iter()
-            .map(|(slug, label)| view(label, slug, None)),
-    );
+    let label = |category: &(_, Option<Vec<u8>>)| category.1.clone().unwrap_or_default();
+    categories.sort_by(|a, b| strnatcasecmp(&label(a), &label(b)));
+    config
+        .view_list
+        .extend(categories.into_iter().map(|(slug, label)| match label {
+            Some(label) => view(label, slug, None),
+            None => Value::Array(vec![pair("slug", text(slug))]),
+        }));
 }
 
 /// `_wp_get_entity_view_config_posttype_wp_template_part()`.

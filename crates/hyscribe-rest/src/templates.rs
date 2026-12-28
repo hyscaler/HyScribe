@@ -22,7 +22,7 @@ use crate::response::{Response, RestError, list, object, text};
 use crate::types::{can_edit_any, context_arg};
 use crate::{Context, Endpoint};
 
-use content::resolve_patterns;
+use content::Resolver;
 pub(crate) use query::Template;
 use query::{Kind, Query, file_template, hierarchy, resolve, templates};
 pub(crate) use write::writing;
@@ -377,7 +377,8 @@ fn prepare(
         Ok(Response::new(Value::Array(Vec::new()), 200))
     } else {
         let siteurl = context.option("siteurl").unwrap_or_default();
-        resolve_patterns(context.site.theme(), &template.content, &siteurl)
+        Resolver::new(context.site.theme(), &siteurl)
+            .resolved(&template.content)
             .and_then(|content| prepare_resolved(context, params, template, kind, &content))
     };
     let hook = format!("rest_prepare_{}", kind.name());

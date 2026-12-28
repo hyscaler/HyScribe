@@ -620,6 +620,11 @@ impl MenuUser for Admin<'_> {
     fn classic_menus(&self) -> bool {
         hyscribe_admin::nav_menus::supported(self)
     }
+    fn classic_editor(&self) -> Option<&'static str> {
+        hyscribe_admin::site_editor::classic_file(hyscribe_admin::page::PageSite::active_theme(
+            self,
+        ))
+    }
     fn theme_supports(&self, feature: &str) -> bool {
         WidgetsSite::supports(self, feature)
     }
@@ -978,6 +983,9 @@ impl PageSite for Admin<'_> {
     fn block_assets_phase(&self, running: bool) {
         if let Some(extensions) = &self.site.running {
             extensions.theme.set_block_assets(running);
+            if !running {
+                extensions.theme.enqueue_block_styles();
+            }
         }
     }
     fn canvas_assets(&self, assets: &mut hyscribe_admin::assets::Assets) -> Vec<String> {
@@ -994,6 +1002,7 @@ impl PageSite for Admin<'_> {
         running.theme.set_block_assets(true);
         hyscribe_model::hooks::do_action("enqueue_block_assets", &[]);
         running.theme.set_block_assets(false);
+        running.theme.enqueue_block_styles();
         running.theme.admin_assets(assets, true);
         running.theme.admin_assets(assets, false);
         running.theme.close_canvas(page);
@@ -2623,10 +2632,6 @@ fn site_editor_with(
     preloads: &Preloads,
 ) -> Option<Answer> {
     use hyscribe_admin::site_editor::{context_post, preload_paths, site_editor_page};
-    // PHP serves a classic theme the editor's patterns and styles, not ported.
-    if !hyscribe_admin::page::PageSite::active_theme(admin).is_block_theme() {
-        return None;
-    }
     let styles = admin.styles?;
     let post = context_post(admin, query)?;
     let stylesheet = admin.site.option("stylesheet");
@@ -2636,7 +2641,7 @@ fn site_editor_with(
     Some(Answer::from_page(page))
 }
 
-fn screen(
+pub(crate) fn screen(
     admin: &Admin,
     path: &str,
     request_uri: &str,
@@ -2842,7 +2847,16 @@ fn screen(
                 Some(_) => return None,
             }
         }
-        "/hs-admin/site-editor" if !admin.can("edit_theme_options") => Answer::from_page(None),
+        // The menu holds another address where it links the patterns alone, so
+        // the screen's own check refuses.
+        "/hs-admin/site-editor" if !admin.can("edit_theme_options") => {
+            match MenuUser::classic_editor(admin) {
+                None | Some("site-editor.php") => Answer::from_page(None),
+                Some(_) => Answer::Denied(
+                    "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to edit theme options on this site.</p>",
+                ),
+            }
+        }
         "/hs-admin/site-editor" if admin.site.theme_fallback() => {
             return Some(died(
                 admin,

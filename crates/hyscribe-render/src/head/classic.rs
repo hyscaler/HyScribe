@@ -20,7 +20,7 @@ use super::footer::{
 };
 use super::{
     AUTO_SIZES_CSS, Assets, COMMON_CSS, COMMON_SRC, DocumentTitle, EMOJI_CSS, Head, Style,
-    block_style, inline_styles, normalize_relative_css_links, style_text, toolbar_styles,
+    block_style, inline_styles, normalize_relative_css_links, of_block, style_text, toolbar_styles,
 };
 use crate::site::{ClassicBar, Request, Site};
 use crate::template::Renderer;
@@ -75,6 +75,8 @@ pub struct Enqueued {
     /// them: their handles, and as printed.
     blocks: Vec<String>,
     core_blocks: Vec<u8>,
+    /// What follows them beside the block library.
+    extra: Vec<u8>,
     global: Vec<u8>,
     late: Vec<u8>,
 }
@@ -135,7 +137,7 @@ fn held(enqueued: &Mutex<Enqueued>) -> MutexGuard<'_, Enqueued> {
 
 /// A classic theme's page as its head and footer print it.
 pub struct ClassicPage<'a> {
-    /// The block theme loaded, whose context the posts' links take.
+    /// The active theme, whose patterns, parts and block styles its posts have.
     pub theme: &'a Theme,
     /// The global styles of the theme's `theme.json`.
     pub global: &'a GlobalStyles,
@@ -348,14 +350,23 @@ impl ClassicPage<'_> {
         // `wp_maybe_inline_styles()` does on `wp_footer`, on their own.
         let siteurl = siteurl(self.site);
         let order = core_style_handles().iter();
+        let registered = &self.theme.inline_block_styles;
         let mut styles: Vec<Style> = order
             .filter(|handle| enqueued.blocks.contains(handle))
-            .map(|handle| block_style(handle, &siteurl))
+            .map(|handle| {
+                let mut style = block_style(handle, &siteurl);
+                let own = registered
+                    .iter()
+                    .filter(|(block, _)| of_block(handle, block));
+                style.after.extend(own.map(|(_, css)| css.clone()));
+                style
+            })
             .collect();
         inline_styles(&mut styles);
         let core_blocks = styles.iter().flat_map(|style| style.print("")).collect();
         (enqueued.global, enqueued.late) = (global, late);
         enqueued.core_blocks = core_blocks;
+        enqueued.extra = library_extra(self.theme);
     }
 }
 
@@ -372,6 +383,25 @@ fn block_library() -> Vec<u8> {
     .concat()
 }
 
+/// What `wp_add_inline_style()` gives `wp-block-library`, which the buffer
+/// prints after the blocks' own: the styles `theme` registers for blocks that
+/// are not core's.
+fn library_extra(theme: &Theme) -> Vec<u8> {
+    let registered = theme.inline_block_styles.iter();
+    let foreign = registered.filter(|(block, _)| !block.starts_with("core/"));
+    let foreign: String = foreign.map(|(_, css)| format!("{css}\n")).collect();
+    if foreign.is_empty() {
+        return Vec::new();
+    }
+    let text = format!("\n{foreign}/*# sourceURL=wp-block-library-inline-css */\n");
+    [
+        &b"<style id=\"wp-block-library-inline-css-extra\">"[..],
+        &style_text(text.as_bytes()),
+        b"</style>\n",
+    ]
+    .concat()
+}
+
 /// The template output buffer's filter: the global styles the footer kept
 /// in the head's `hole`, and the late styles before the first `</head>`.
 pub fn hoist(page: &[u8], enqueued: &Mutex<Enqueued>, hole: &str) -> Vec<u8> {
@@ -382,10 +412,10 @@ pub fn hoist(page: &[u8], enqueued: &Mutex<Enqueued>, hole: &str) -> Vec<u8> {
     let mut out = page.get(..at).unwrap_or_default().to_vec();
     // The core blocks' styles follow the block library's, else the late ones.
     let mut late = Vec::new();
-    match library_end(&out).filter(|_| !enqueued.core_blocks.is_empty()) {
+    let blocks = [&enqueued.core_blocks[..], &enqueued.extra].concat();
+    match library_end(&out).filter(|_| !blocks.is_empty()) {
         Some(end) => {
-            let blocks = [&b"\n"[..], &enqueued.core_blocks].concat();
-            out.splice(end..end, blocks);
+            out.splice(end..end, [&b"\n"[..], &blocks].concat());
         }
         None => late.extend_from_slice(&enqueued.core_blocks),
     }

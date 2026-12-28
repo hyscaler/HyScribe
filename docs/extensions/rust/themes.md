@@ -11,7 +11,7 @@ Read this first, because a theme is the part of HyScribe that is furthest from "
 - A classic theme is a package (`.hyx`) holding a WebAssembly component and its `public/` files. It is unpacked into `hyscribe/themes/<slug>/` and activated, and it renders the front end.
 - `hyscribe theme install <file>` unpacks a theme package into `hyscribe/themes/<id>/` and keeps it under `hyscribe/packages/themes/`. Its signature `<file>.minisig` must verify against the registry's key list or a key in `EXTENSION_TRUSTED_KEYS`, the same rule a plugin's install follows; without one it installs only with `--unsigned`. Installing never activates, see [Installing, activating and switching](#installing-activating-and-switching).
 - A block theme is only files, but HyScribe serves a block theme only when it is built into the binary: Ipsum and the four default themes are. A block theme of your own can run today only in a HyScribe you build from source, see [A block theme, step by step](#a-block-theme-step-by-step).
-- The host serves the calls a classic theme needs for pages: the loop, the conditional tags, template tags, menus, widget areas, theme supports, styles and scripts. It serves theme mods, image sizes and block styles too. It does not yet serve block patterns registered from Rust, or all of the Customizer. [Limits and what is not served](#limits-and-what-is-not-served) lists them.
+- The host serves the calls a classic theme needs for pages: the loop, the conditional tags, template tags, menus, widget areas, theme supports, styles and scripts. It serves theme mods, image sizes, block styles, block patterns and their categories too. It does not yet serve all of the Customizer. [Limits and what is not served](#limits-and-what-is-not-served) lists them.
 
 ## Theme kinds
 
@@ -632,8 +632,8 @@ impl Theme for Child {
 | Content width | `theme::set_content_width` | Read back by `context::content_width` |
 | Styles and scripts | `assets::register`, `assets::enqueue`, `add_inline`, `add_data`, `localize` | Printed in WordPress's order |
 | Image sizes | `theme::add_image_size`, `set_post_thumbnail_size` | Used by uploads, the REST media routes and the media screen |
-| Block styles | `theme::register_block_style` | `wp/v2/block-types` and the block editor's script list them, at most 256 a request. `inline_style`, `style_handle` and `style_data` are not served yet |
-| Block patterns | `theme::register_block_pattern` | Not served yet: `SdkError::Failed("not served by this host yet")` |
+| Block styles | `theme::register_block_style` | `wp/v2/block-types` and the block editor's script list them, at most 256 a request. Under a theme package `inline_style` prints with the block's stylesheet and `style_handle` loads with the block (SDK 0.10); `style_data` is refused |
+| Block patterns and their categories (SDK 0.10) | `theme::register_block_pattern`, `theme::register_block_pattern_category` | In a callback of `init` only. The markup goes in `content`; a `filePath` is refused. At most 256 of each, and 4 MiB with the block styles |
 | Theme mods | `theme::get_mod`, `set_mod`, `remove_mod` | Served: `theme_mods_<stylesheet>`, as `get_theme_mod()` and its siblings read and write it |
 | Customizer | `customize::add`, `customize::remove` | Served (ADR 0037): the Customizer's screen, preview and saves read what the `customize_register` callbacks add; [not supported](../../operators/not-supported.md) lists what still answers 501 |
 
@@ -784,7 +784,7 @@ The command removes the theme's folder and its kept packages under `packages/the
 - Time: one call 50 ms and one request's calls 250 ms of the theme's own CPU time, by default; the manifest's `[limits]` can raise `call_ms` to 500 and `request_ms` to 2,000. Time spent in host calls (`the_content` of ten posts) is the host's, not the theme's. A call that overruns is a timeout, which counts towards disabling the theme
 - Memory: 16 MiB for an instance, up to 64 with `memory_mib`
 - A theme gets two instances per request: one runs `render`, the other answers the hooks the templates fire. State shared between a template and a callback goes through the host (options, the loop), not through memory of the instance
-- Not served by the running host: `remove_theme_support` of `custom-header`, `custom-header-uploads` and `custom-background`; `register_block_pattern` from Rust; a custom `Walker`; `register_widget()` classes. Each answers `Failed("not served by this host yet")` and logs it
+- Not served by the running host: `remove_theme_support` of `custom-header`, `custom-header-uploads` and `custom-background`; a block style's `style_data`; a custom `Walker`; `register_widget()` classes. Each answers `Failed("not served by this host yet")` and logs it
 - Not covered by the guide's themes: comments, archive titles and pagination, and a `theme.json` for a classic theme
 - A block theme of your own needs a build of HyScribe, and a package without a component cannot be loaded
 - The Customizer's theme browser, selective refresh, scheduled changesets and the preview of another theme (Appearance > Customize, Menus and Widgets are served)

@@ -5912,6 +5912,25 @@ async fn heads_print_as_php(
     heads_over(golden, content, (json, supports), (port, pages_reached)).await;
 }
 
+/// A package's theme that registers no block styles, in the place of the
+/// built in one's.
+fn bare_package() -> hyscribe_render::theme::Theme {
+    use hyscribe_render::theme::{Package, classic_global_styles, packaged};
+    let global = classic_global_styles((None, None), None, &|_| Value::Bool(false));
+    packaged(Package {
+        slug: "bare".into(),
+        template: "bare".into(),
+        style: String::new(),
+        global: Arc::new(global),
+        features: Vec::new(),
+        formats: Vec::new(),
+        templates: Vec::new(),
+        variations: Box::new(Default::default),
+        parts: Box::new(Default::default),
+        registers: Registers::default(),
+    })
+}
+
 /// The same over the posts `content` adds, a golden's `_blocks=1` pages
 /// printing the posts' content between the head and the footer.
 async fn heads_over(
@@ -5960,7 +5979,8 @@ async fn heads_over(
                 } else {
                     hyscribe_testkit::fixture_database()
                 };
-                let site = site_on(&config, fields[0]).await;
+                let mut site = site_on(&config, fields[0]).await;
+                Arc::get_mut(&mut site).unwrap().theme = Arc::new(bare_package());
                 sites.insert(fields[0].into(), site.clone());
                 site
             }
@@ -8540,6 +8560,42 @@ async fn block_styles_reach_the_editor_and_the_rest_api_as_php_s() {
     assert_eq!(ours.await.unwrap(), script);
 }
 
+/// The patterns and categories a theme package's `init` registers are in
+/// the REST API's lists after core's, in the place of core's of that name.
+#[tokio::test(flavor = "multi_thread")]
+async fn patterns_of_a_theme_s_init_reach_the_rest_api() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_note', \
+        'patterns\ncategory\thyscribe\t{\"label\":\"Own\"}\ncategory\ttext\t{\"label\":\"Words\"}\n\
+        pattern\thyscribe/a\t{\"title\":\"A\",\"categories\":[\"hyscribe\"],\"content\":\"<p>a</p>\"}', 'auto')";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = Arc::new(crate::admin::tests::salted(site).with_sessions(sessions));
+    let cookie = crate::tests::private_views::logged_in(&site, "admin").await;
+    let nonce = crate::admin::tests::session_nonce(&site, &cookie, "wp_rest").await;
+    let headers = [("cookie", cookie.as_str()), ("x-wp-nonce", nonce.as_str())];
+    let read = async |route: &str| {
+        let uri = format!("/?rest_route=/wp/v2/block-patterns/{route}");
+        asked(&site, &uri, &headers).await
+    };
+    let categories = read("categories&_fields=name,label").await;
+    assert!(
+        categories.ends_with(",{\"name\":\"hyscribe\",\"label\":\"Own\"}]"),
+        "{categories}"
+    );
+    assert_eq!(categories.matches("{\"name\":\"text\"").count(), 1);
+    assert!(categories.contains("{\"name\":\"text\",\"label\":\"Words\"}"));
+    let patterns = read("patterns&_fields=name,content,categories").await;
+    let own =
+        "{\"name\":\"hyscribe\\/a\",\"content\":\"<p>a<\\/p>\",\"categories\":[\"hyscribe\"]}";
+    assert!(patterns.contains(own), "{patterns}");
+}
+
 /// A block style the registry of PHP refuses, one that carries CSS, a name
 /// that is no block type's and one past the bound are errors.
 #[test]
@@ -8580,6 +8636,161 @@ fn block_styles_are_held_to_their_bounds() {
     let label = |at: usize| held[at].1.get_str("label").map(Value::to_php_string);
     assert_eq!(label(0), Some(b"s0".to_vec()));
     assert_eq!(label(255), Some(b"Again".to_vec()));
+}
+
+/// Under an extension theme a block style's CSS and handle are served, and
+/// patterns and their categories are taken as PHP's registries take them.
+#[test]
+fn an_extension_theme_registers_patterns_and_styles_with_css() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let theme = Theme::default();
+    let pattern =
+        |name: &str, args: &str| theme.answer(&ThemeCall::BlockPattern(name.into(), json(args)));
+    let category =
+        |name: &str, args: &str| theme.answer(&ThemeCall::PatternCategory(name.into(), json(args)));
+    let refused = |why: &str| Err(why.to_string());
+    let hero = "{\"name\":\"other\",\"title\":\"Hero\",\"content\":\"<p>a</p>\"}";
+    let elsewhere = "patterns are registered under a theme package only";
+    assert_eq!(pattern("t/hero", hero), refused(elsewhere));
+    assert_eq!(category("t", "{}"), refused(elsewhere));
+    lock(&theme.0).classic = true;
+
+    let strings = "a pattern's title and content are strings";
+    for args in [
+        "{}",
+        "{\"title\":\"a\"}",
+        "{\"content\":\"a\"}",
+        "{\"title\":1,\"content\":\"a\"}",
+        "{\"title\":\"a\",\"content\":null}",
+    ] {
+        assert_eq!(pattern("t/a", args), refused(strings), "{args}");
+    }
+    let file = "{\"title\":\"a\",\"content\":\"a\",\"filePath\":\"/etc/passwd\"}";
+    let path = "a pattern's filePath is not read: give its content";
+    assert_eq!(pattern("t/a", file), refused(path));
+    assert_eq!(pattern("t/hero", hero), Ok(Value::Null));
+    assert_eq!(pattern("t/two", hero), Ok(Value::Null));
+    let again = "{\"title\":\"Again\",\"content\":\"b\"}";
+    assert_eq!(pattern("t/hero", again), Ok(Value::Null));
+    assert_eq!(category("t", "{\"label\":\"T\"}"), Ok(Value::Null));
+    assert_eq!(
+        category("u", "{\"label\":\"U\",\"name\":\"v\"}"),
+        Ok(Value::Null)
+    );
+    assert_eq!(category("w", "[]"), Ok(Value::Null));
+
+    let style = |args: &str| theme.answer(&ThemeCall::BlockStyle("acme/box".into(), json(args)));
+    let boxed = "{\"name\":\"boxed\",\"inline_style\":\"a{}\",\"style_handle\":\"h\"}";
+    assert_eq!(style(boxed), Ok(Value::Null));
+    let data = "a block style's style_data is not served by this host yet";
+    assert_eq!(style("{\"name\":\"b\",\"style_data\":{}}"), refused(data));
+
+    let registers = theme.registers();
+    let held = |list: &[(String, Value)]| -> Vec<(String, String)> {
+        let entry = |(name, value): &(String, Value)| {
+            let value = String::from_utf8(hyscribe_phpser::json_encode(value).unwrap());
+            (name.clone(), value.unwrap())
+        };
+        list.iter().map(entry).collect()
+    };
+    let named = |name: &str, json: &str| (name.to_string(), json.to_string());
+    let expected = [
+        named(
+            "t/hero",
+            "{\"title\":\"Again\",\"content\":\"b\",\"name\":\"t\\/hero\"}",
+        ),
+        named(
+            "t/two",
+            "{\"name\":\"t\\/two\",\"title\":\"Hero\",\"content\":\"<p>a<\\/p>\"}",
+        ),
+    ];
+    assert_eq!(held(&registers.patterns), expected);
+    let expected = [
+        named("t", "{\"name\":\"t\",\"label\":\"T\"}"),
+        named("u", "{\"name\":\"v\",\"label\":\"U\"}"),
+        named("w", "{\"name\":\"w\"}"),
+    ];
+    assert_eq!(held(&registers.categories), expected);
+    let labelled =
+        "{\"name\":\"boxed\",\"inline_style\":\"a{}\",\"style_handle\":\"h\",\"label\":\"boxed\"}";
+    assert_eq!(held(&registers.block_styles), [named("acme/box", labelled)]);
+}
+
+/// The patterns, their categories and the block styles of a request are
+/// bounded in number, and together in size.
+#[test]
+fn a_theme_s_registrations_are_bounded() {
+    let theme = Theme::default();
+    lock(&theme.0).classic = true;
+    let sized = |size: usize| {
+        let content = Value::String(vec![b'a'; size]);
+        let mut args = Value::Array(Vec::new());
+        wp_array_set(&mut args, &["title"], Value::String(b"a".to_vec()));
+        wp_array_set(&mut args, &["content"], content);
+        args
+    };
+    let register =
+        |name: String, size: usize| theme.answer(&ThemeCall::BlockPattern(name, sized(size)));
+    for n in 0..256 {
+        assert_eq!(register(format!("t/{n}"), 0), Ok(Value::Null));
+        let category = ThemeCall::PatternCategory(format!("{n}"), Value::Null);
+        assert_eq!(theme.answer(&category), Ok(Value::Null));
+    }
+    let many = Err("a theme registers at most 256 block patterns".to_string());
+    assert_eq!(register("t/more".into(), 0), many);
+    assert_eq!(register("t/0".into(), 1), Ok(Value::Null));
+    let more = ThemeCall::PatternCategory("more".into(), Value::Null);
+    let many = Err("a theme registers at most 256 pattern categories".to_string());
+    assert_eq!(theme.answer(&more), many);
+
+    // `{"title":"a","content":"","name":"t\/0"}` around the content.
+    let around = 40;
+    let left = (4 << 20) - lock(&theme.0).registered_bytes;
+    let full = Err("a theme registers at most 4 MiB of patterns and block styles".to_string());
+    assert_eq!(register("t/0".into(), left - around + 1), full);
+    assert_eq!(register("t/0".into(), left - around), Ok(Value::Null));
+    assert_eq!(lock(&theme.0).registered_bytes, 4 << 20);
+    let style = hyscribe_phpser::json_decode(b"{\"name\":\"a\"}").unwrap();
+    assert_eq!(
+        theme.answer(&ThemeCall::BlockStyle("a/b".into(), style)),
+        full
+    );
+    assert_eq!(theme.answer(&more), full);
+}
+
+/// The editors load the stylesheets the registered block styles name, one
+/// no extension registered left out.
+#[test]
+fn the_editors_enqueue_the_block_styles_handles() {
+    let theme = Theme::default();
+    lock(&theme.0).classic = true;
+    let asset = Asset {
+        kind: AssetKind::Style,
+        handle: "quote".into(),
+        src: "q.css".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    theme.register_asset("plug", &asset).unwrap();
+    for (block, args) in [
+        ("core/a", "{\"name\":\"a\"}"),
+        ("core/a", "{\"name\":\"b\",\"style_handle\":\"\"}"),
+        ("core/a", "{\"name\":\"c\",\"style_handle\":\"none\"}"),
+        ("core/b", "{\"name\":\"d\",\"style_handle\":\"quote\"}"),
+    ] {
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let call = ThemeCall::BlockStyle(block.into(), args);
+        assert_eq!(theme.answer(&call), Ok(Value::Null));
+    }
+    let enqueued = |name: &str| {
+        let is = AssetCall::Is(AssetKind::Style, name.into(), "enqueued".into());
+        theme.asset_call(&is)
+    };
+    assert_eq!(enqueued("quote"), Ok(Value::Bool(false)));
+    theme.enqueue_block_styles();
+    assert_eq!(enqueued("quote"), Ok(Value::Bool(true)));
+    assert_eq!(enqueued("none"), Ok(Value::Bool(false)));
 }
 
 /// A page's style helpers answer as PHP does: a style of an extension is

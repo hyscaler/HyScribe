@@ -18,7 +18,10 @@
 # php.sh up, and take both down after. A case ending in -tt4, -tt3 or -ip7 is
 # recorded with Twenty Twenty-Four, Twenty Twenty-Three or Ipsum active
 # (reference/admin-menu/as-role.php); its first view writes that theme's
-# global styles post.
+# global styles post. With the argument `packages` it records instead
+# site-editor-packages.tsv, with each classic theme of
+# reference/package-themes active, whose golden.sh puts them in the container
+# and runs this.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
@@ -26,7 +29,7 @@ DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 MU=/var/www/html/wp-content/mu-plugins
-OUT="$ROOT/crates/hyscribe-admin/tests/golden/site-editor.tsv"
+OUT="$ROOT/crates/hyscribe-admin/tests/golden/site-editor${1:+-$1}.tsv"
 TMP=$(mktemp -d)
 cleanup() {
   rm -rf "$TMP"
@@ -48,11 +51,21 @@ SQL
 : > "$OUT"
 record() {
   local case=$1 query=$2 variant=${3:-}
-  status=$(curl -s -o "$TMP/page" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=$variant" "$BASE/wp-admin/site-editor.php$query")
+  status=$(curl -s -H "Host: ${HYSCRIBE_PHP_HOST:-127.0.0.1:8081}" -o "$TMP/page" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=$variant" "$BASE/wp-admin/site-editor.php$query")
   [ "$status" = 200 ] || { echo "PHP answered $status for $query" >&2; exit 1; }
   [ -z "${RAW:-}" ] || cp "$TMP/page" "$RAW/$case.html"
   php "$ROOT/reference/post-edit/editor-parts.php" "$TMP/page" "$TMP/nonces" "$case" ${RAW:+"$RAW"} >> "$OUT"
 }
+if [ "${1:-}" = packages ]; then
+  for variant in pkplain pkjson pkchild pkparts pkpkid pktt1; do
+    record "se-first-$variant" '' "$variant"
+    record "se-pattern-$variant" '?p=/pattern' "$variant"
+    record "se-styles-$variant" '?p=/styles&postType=wp_global_styles' "$variant"
+    record "se-page-2-$variant" '?p=/page/2&canvas=edit' "$variant"
+  done
+  wc -l "$OUT"
+  exit 0
+fi
 record se-first ''
 record se-again ''
 record se-page '?p=%2Fpage'

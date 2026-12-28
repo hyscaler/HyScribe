@@ -20,7 +20,8 @@ use crate::{Context, Endpoint};
 const ROUTE: &str = "/wp/v2/block-renderer/(?P<name>[a-z0-9-]+/[a-z0-9-]+)";
 
 /// The dynamic blocks rendered here as PHP renders them outside a page,
-/// which `reference/rest/renderer.list` and `rendered.list` record.
+/// which `renderer.list`, `rendered.list` and `package-editor.list` of
+/// `reference/rest` record.
 const RENDERED: &[&str] = &[
     "core/archives",
     "core/categories",
@@ -29,6 +30,7 @@ const RENDERED: &[&str] = &[
     "core/latest-posts",
     "core/loginout",
     "core/page-list",
+    "core/pattern",
     "core/post-author-name",
     "core/post-date",
     "core/post-excerpt",
@@ -38,6 +40,7 @@ const RENDERED: &[&str] = &[
     "core/search",
     "core/site-tagline",
     "core/site-title",
+    "core/template-part",
 ];
 
 pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {

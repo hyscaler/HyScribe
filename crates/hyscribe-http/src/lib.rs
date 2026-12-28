@@ -3151,18 +3151,18 @@ fn packaged_theme(
     let style = running.themes.join(&slug).join("public/style.css");
     let bytes = theme::headers::HEADER_BYTES as u64;
     let style = hyscribe_ext::installed::read_at_most(&style, bytes).unwrap_or_default();
-    let themes = running.themes.clone();
-    let of = (slug.clone(), template.clone());
+    let of = (slug.as_str(), template.as_str());
+    let variations = themed_files(&running.themes, of, variation_files);
+    let parts = themed_files(&running.themes, of, part_files);
     theme::packaged(theme::Package {
         style: lossy(&style),
         global,
         features,
         formats,
         templates: named.collect(),
-        variations: Box::new(move || {
-            let parent = (of.0 != of.1).then(|| variation_files(&themes, &of.1));
-            (variation_files(&themes, &of.0), parent.unwrap_or_default())
-        }),
+        variations,
+        parts,
+        registers: running.theme.registers(),
         slug,
         template,
     })
@@ -3176,36 +3176,79 @@ fn template_types(file: &hyscribe_ext::TemplateFile) -> Vec<String> {
     }
 }
 
-/// The most style variations read of a package, and the most bytes of each.
-const VARIATIONS: usize = 200;
-const VARIATION_BYTES: u64 = 1 << 20;
+/// The most style variations, and the most template parts, read of a
+/// package, and the most bytes of each.
+const THEME_FILES: usize = 200;
+const THEME_FILE_BYTES: u64 = 1 << 20;
 
-/// The JSON files of the package `slug`'s `styles` folder and the folders in
-/// it, by path from the themes folder, at most [`VARIATIONS`] of them.
-fn variation_files(themes: &std::path::Path, slug: &str) -> Vec<(String, Vec<u8>)> {
+/// The files of a package, each by its path or slug.
+type ThemeFiles = Vec<(String, Vec<u8>)>;
+
+/// The files ending in `extension` of the package `slug`'s `folder` and the
+/// folders in it, by path from that one, at most [`THEME_FILES`] of them.
+fn theme_files(
+    themes: &std::path::Path,
+    slug: &str,
+    (folder, extension): (&str, &str),
+) -> ThemeFiles {
     let mut found = Vec::new();
-    let root = themes.join(slug).join("public/styles");
-    let mut folders = vec![(root, format!("{slug}/styles"))];
+    let root = themes.join(slug).join("public").join(folder);
+    let mut folders = vec![(root, String::new())];
     while let Some((folder, at)) = folders.pop() {
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            let path = format!("{at}/{name}");
+            let path = format!("{at}{name}");
             // A link is neither: `file_type()` does not follow it.
             let kind = entry.file_type();
             if kind.as_ref().is_ok_and(std::fs::FileType::is_dir) {
-                folders.push((entry.path(), path));
-            } else if kind.is_ok_and(|kind| kind.is_file()) && name.ends_with(".json") {
-                if found.len() == VARIATIONS {
+                folders.push((entry.path(), format!("{path}/")));
+            } else if kind.is_ok_and(|kind| kind.is_file()) && name.ends_with(extension) {
+                if found.len() == THEME_FILES {
                     return found;
                 }
-                let read = hyscribe_ext::installed::read_at_most(&entry.path(), VARIATION_BYTES);
+                let read = hyscribe_ext::installed::read_at_most(&entry.path(), THEME_FILE_BYTES);
                 found.extend(read.ok().map(|bytes| (path, bytes)));
             }
         }
     }
     found
+}
+
+/// The style variations of the package `slug`, by path from the themes folder.
+fn variation_files(themes: &std::path::Path, slug: &str) -> ThemeFiles {
+    let files = theme_files(themes, slug, ("styles", ".json")).into_iter();
+    files
+        .map(|(path, bytes)| (format!("{slug}/styles/{path}"), bytes))
+        .collect()
+}
+
+/// The template parts of the package `slug`, by their slugs. One over the
+/// size is no part, as it would be cut short.
+fn part_files(themes: &std::path::Path, slug: &str) -> ThemeFiles {
+    let files = theme_files(themes, slug, ("parts", ".html")).into_iter();
+    files
+        .filter(|(_, bytes)| bytes.len() as u64 <= THEME_FILE_BYTES)
+        .filter_map(|(path, bytes)| {
+            let slug = path.strip_suffix(".html");
+            slug.map(|slug| (slug.to_string(), bytes))
+        })
+        .collect()
+}
+
+/// What reads the files of a package and of its parent, if it is a child of
+/// another, with `read`.
+fn themed_files(
+    themes: &std::path::Path,
+    (slug, template): (&str, &str),
+    read: fn(&std::path::Path, &str) -> ThemeFiles,
+) -> theme::ReadFiles {
+    let (themes, slug, template) = (themes.to_path_buf(), slug.to_string(), template.to_string());
+    Box::new(move || {
+        let parent = (slug != template).then(|| read(&themes, &template));
+        (read(&themes, &slug), parent.unwrap_or_default())
+    })
 }
 
 /// Whether an extension has a callback on `wp_theme_json_data_theme` or

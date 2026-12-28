@@ -3,7 +3,7 @@
 //! The legacy widget block and the classic core widgets it renders.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
-use hyscribe_model::hooks::{self, apply_filters_among};
+use hyscribe_model::hooks::{self, apply_filters_among, do_action_printing};
 use hyscribe_model::{PostQuery, Term};
 use hyscribe_phpser::{
     Key, Maybe, Value, base64_decode, hash_equals, is_empty_string, isset, maybe_unserialize,
@@ -935,6 +935,7 @@ impl Renderer<'_> {
         };
         let login = esc_url(&context.site_url(b"/wp-login.php"));
         let feed = |name| esc_url(&permalinks::feed_link(site, name));
+        let wp_meta = do_action_printing("wp_meta", &[], Vec::new());
         [
             &args.before_widget[..],
             &titled(args, &title),
@@ -946,7 +947,9 @@ impl Renderer<'_> {
             &feed("rss2"),
             b"\">Entries feed</a></li>\n\t\t\t<li><a href=\"",
             &feed("comments_rss2"),
-            b"\">Comments feed</a></li>\n\n\t\t\t<li><a href=\"https://wordpress.org/\">WordPress.org</a></li>\n\t\t</ul>\n\n\t\t",
+            b"\">Comments feed</a></li>\n\n\t\t\t<li><a href=\"https://wordpress.org/\">WordPress.org</a></li>",
+            &wp_meta,
+            b"\n\t\t</ul>\n\n\t\t",
             &args.after_widget,
         ]
         .concat()

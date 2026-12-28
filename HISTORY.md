@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Plugins on a user's capabilities and screens
+
+- `user_has_cap` fires where WordPress checks a user's capabilities, for the plugin's own capabilities: it gives and takes those and no other, runs only where one is asked for, never for a visitor, and refuses the check when it does not run to its end ([ADR 0022](docs/adr/0022-extension-host.md), proposed amendment). WordPress takes its answer for every capability
+- `login_message` (sensitive), `personal_options`, `wp_meta`, `clear_auth_cookie` and `removable_query_args` fire as in WordPress 7.2
+- The name of a WordPress role is no longer a capability a plugin can own, map or give, whatever its manifest names
+- Fixed: the posts and pages lists answered 501 with a notice's argument in the address, such as `message` or one a plugin names in `removable_query_args`
+- Fixed: `network_admin_email_updated` and `translation_updates` stayed in hs-admin's canonical addresses, and `wp_logout` fired before the login cookies were cleared
+- Recorded from PHP: 42 pages and answers and 45 capability checks of `reference/user-hooks/golden.sh`
+
 ## 2026-12-27: Plugins that decide who needs a post's password
 
 - Fixed: a plugin's `post_password_required` was asked where a page shows a post, but not where a comment is posted, so a post it had ask for a password still took comments, nor where the REST API gives a post's content and excerpt, its classes and its comments. It is asked in each, in the content abilities, in the embed's classes, before a post is made sticky, and in hs-admin's comment counts, comments list, dashboard and excerpts, as in WordPress

@@ -8,11 +8,9 @@ use axum::response::Response;
 use hyscribe_admin::actions::{self, Asked};
 use hyscribe_admin::admin_bar::{BarSite, Browser};
 use hyscribe_admin::nav_menus::{Done, Shown, metabox, quick_search, refused as refusal, view};
-use hyscribe_admin::page::{self, REMOVABLE};
+use hyscribe_admin::page;
 use hyscribe_db::{DbError, Write};
-use hyscribe_phpser::{
-    Key, Value, json_encode, nav_menu_data_sets, remove_query_arg, wp_expand_nav_menu_post_data,
-};
+use hyscribe_phpser::{Key, Value, json_encode, nav_menu_data_sets, wp_expand_nav_menu_post_data};
 use hyscribe_write::Error;
 use hyscribe_write::menus::delete_orphaned_menu_items;
 use tokio::runtime::Handle;
@@ -113,7 +111,7 @@ fn shown(admin: &Admin, site: &Site, request: &Request, done: Done) -> Response 
         Shown::View(view) => view,
     };
     let url = format!("{}{}", request.origin, request.uri);
-    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
+    let canonical = page::without_removable(url.as_bytes());
     let canonical = saves::text(&canonical);
     let frame = page::Request {
         canonical: &canonical,

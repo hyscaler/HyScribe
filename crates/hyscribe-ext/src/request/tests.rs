@@ -252,6 +252,87 @@ fn map_meta_cap_callbacks_map_to_core_s() {
     assert!(!core_caps(None));
 }
 
+/// What `has_cap()` fires `user_has_cap` with for user 1 and `cap`.
+fn asks_of(cap: &str) -> [Value; 3] {
+    let user = Value::Object {
+        class: b"WP_User".to_vec(),
+        properties: vec![(Key::String(b"ID".to_vec()), Value::Int(1))],
+    };
+    let mut named = vec![(Key::Int(0), Value::String(cap.as_bytes().to_vec()))];
+    named.push((Key::Int(1), Value::Int(1)));
+    [caps(&[cap]), Value::Array(named), user]
+}
+
+fn holding(caps: &[(&str, bool)]) -> Value {
+    let caps = caps.iter();
+    let caps = caps.map(|(cap, on)| (Key::String(cap.as_bytes().to_vec()), Value::Bool(*on)));
+    Value::Array(caps.collect())
+}
+
+/// A `user_has_cap` callback has a say in the checks of its extension's own
+/// capabilities, is not run for another, and changes no other; a disabled
+/// extension's has none.
+#[test]
+fn user_has_cap_callbacks_decide_own_capabilities() -> Result<(), Fault> {
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "user-hooks");
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&site);
+    let dispatch: &dyn hyscribe_model::hooks::Dispatch = &request;
+    let decides = |cap: &str| dispatch.decides_caps(&[cap.to_string()]);
+    assert!(decides("ext_lent"));
+    for other in ["manage_options", "administrator", "shop_own", "exist"] {
+        assert!(!decides(other), "{other}");
+    }
+    let held = holding(&[("edit_posts", true), ("ext_cap", true), ("read", true)]);
+    let ask = |cap: &str| request.filter(USER_HAS_CAP, held.clone(), &asks_of(cap));
+    let lent = [
+        ("edit_posts", true),
+        ("read", true),
+        ("ext_lent", true),
+        ("ext_open", false),
+        ("ext_cap", false),
+    ];
+    let mut got = ask("ext_lent").as_array().unwrap().to_vec();
+    got.sort_by_key(|(key, _)| {
+        lent.iter()
+            .position(|(cap, _)| *key == Key::String(cap.as_bytes().to_vec()))
+    });
+    assert_eq!(Value::Array(got), holding(&lent));
+    assert_eq!(ask("read"), held);
+    assert_eq!(request.unrun(USER_HAS_CAP), 0);
+    let disabled = &loaded.extensions.list[0].disabled;
+    disabled.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(!dispatch.decides_caps(&["ext_lent".to_string()]));
+    Ok(())
+}
+
+/// A callback that asks for its own capability while it is asked is entered
+/// again as far as there are instances, then counted as not run.
+#[test]
+fn user_has_cap_past_its_instances_is_not_answered() -> Result<(), Fault> {
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "user-hooks");
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&site);
+    let held = holding(&[("edit_posts", true)]);
+    let ask = || request.filter(USER_HAS_CAP, held.clone(), &asks_of("ext_lent"));
+    let own = request.0.slots[0].try_lock().unwrap();
+    assert_ne!(ask(), held);
+    assert_eq!(request.unrun(USER_HAS_CAP), 0);
+    let nested: Vec<_> = request
+        .0
+        .nested
+        .iter()
+        .map(|slots| slots[0].try_lock().unwrap())
+        .collect();
+    assert_eq!(ask(), held);
+    assert_eq!(request.unrun(USER_HAS_CAP), 1);
+    drop((own, nested));
+    assert_ne!(ask(), held);
+    Ok(())
+}
+
 /// An answer carries 12288 bytes of cookies and headers from all the
 /// extensions, whoever sent them; a cookie set again counts once.
 #[test]

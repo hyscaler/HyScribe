@@ -860,3 +860,21 @@ async fn wordpress_cookie_names_and_public_caching_stay_refused_on_wp_loaded_and
         }
     }
 }
+
+/// `wp-trackback.php` runs `wp()` too: a callback on `wp` that sends
+/// elsewhere ends it before a ping is read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirect_on_wp_ends_a_trackback() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, _plugins, _config) = active(dir.path(), true).await;
+    let ask = async |path: &str| asked_with(&site, "GET", path, &[]).await;
+    let (status, headers, _) = ask("/wp-trackback.php?p=1&ext_life=wp").await;
+    assert_eq!(status.as_u16(), 302);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.ends_with("/ext-life-moved"), "{to}");
+    // Without it, the post is where a request with no ping is sent.
+    let (_, headers, _) = ask("/wp-trackback.php?p=1").await;
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(!to.contains("ext-life-moved"), "{to}");
+}

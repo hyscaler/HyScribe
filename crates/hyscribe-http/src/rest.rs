@@ -499,7 +499,7 @@ fn answer(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respon
         ..Default::default()
     };
     let _ended = running.theme.ended();
-    running.theme.begin_request((shared, &request), None);
+    running.theme.begin_rest((shared, &request));
     let response = reply(shared, asked, now, handle);
     running.theme.end_request();
     response

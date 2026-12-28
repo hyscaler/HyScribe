@@ -251,6 +251,9 @@ impl Classic {
             "is_preview" => request.preview,
             "is_feed" => request.feed,
             "is_embed" => request.embed,
+            "is_robots" => request.robots,
+            "is_favicon" => request.favicon,
+            "is_trackback" => request.trackback,
             "is_privacy_policy" => {
                 let option = site.option("wp_page_for_privacy_policy");
                 let id = Value::String(option.unwrap_or_default()).to_int();

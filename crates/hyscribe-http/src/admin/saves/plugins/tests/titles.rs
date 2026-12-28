@@ -41,7 +41,7 @@ async fn the_title_is_filtered_wherever_php_shows_one() {
             panic!("{line}");
         };
         let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
-        let php: Vec<String> = php.lines().map(settled).collect();
+        let mut php: Vec<String> = php.lines().map(settled).collect();
         let uri = path.replace("/wp-admin/", "/hs-admin/").replace(".php", "");
         let cookies = if who == "visitor" {
             ""
@@ -50,7 +50,12 @@ async fn the_title_is_filtered_wherever_php_shows_one() {
         };
         let (status, _, page) = asked_with(&site, "GET", &uri, &[("cookie", cookies)]).await;
         assert_eq!(status, 200, "{path}");
-        let ours: Vec<String> = marked(&page).iter().map(|run| settled(run)).collect();
+        let mut ours: Vec<String> = marked(&page).iter().map(|run| settled(run)).collect();
+        // Posts of one second come in any order, which MySQL and MariaDB differ in.
+        if path.ends_with("/search") {
+            php.sort();
+            ours.sort();
+        }
         if ours != php {
             failures.push(format!("{path}\nPHP:  {php:#?}\nours: {ours:#?}"));
         }

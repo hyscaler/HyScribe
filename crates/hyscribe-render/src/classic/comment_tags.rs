@@ -15,10 +15,9 @@ use super::navigation::{
     Paging, arg, first_page, labelled, navigation_markup, own_paging, paginate_defaults,
     paginate_links, paginated, parsed,
 };
-use super::posts::pings_open;
-use super::tags::comments_open;
 use super::{Classic, Scope, Unserved};
 use crate::core_blocks::{number_format, previous_link, request_cpage};
+use crate::discussion::{comments_number, comments_open, pings_open};
 use crate::formatting::expand;
 use crate::permalinks::{Permalinks, permalink};
 use crate::post::the_title;
@@ -197,9 +196,7 @@ impl Classic {
         (zero, one, more): (Option<&Value>, Option<&Value>, Option<&Value>),
     ) -> Result<Vec<u8>, Unserved> {
         let post = self.needs_post(scope.request)?;
-        let count = post.comment_count.to_string().into_bytes();
-        let count = apply_filters("get_comments_number", count, &[&(post.id as i64)]);
-        let number = Value::String(count).to_int();
+        let number = comments_number(post).to_int();
         fn given(value: Option<&Value>) -> Option<&Value> {
             value.filter(|v| !matches!(v, Value::Bool(false)))
         }
@@ -228,9 +225,7 @@ impl Classic {
         let (site, request) = (scope.site, scope.request);
         let post = self.needs_post(request)?;
         let title = the_title(post);
-        let count = post.comment_count.to_string().into_bytes();
-        let count = apply_filters("get_comments_number", count, &[&(post.id as i64)]);
-        let number = Value::String(count).to_int();
+        let number = comments_number(post).to_int();
         let span = |text: &[u8]| {
             [
                 text,
@@ -251,7 +246,10 @@ impl Classic {
         let more = text(2, more_default);
         let none = text(4, span(b"Comments Off"));
         let class = args.get(3).map(Value::to_php_string).unwrap_or_default();
-        if number == 0 && !comments_open(site, request, post) && !pings_open(post) {
+        if number == 0
+            && !comments_open(site, request.now, post)
+            && !pings_open(site, request.now, post)
+        {
             let class = match class.is_empty() {
                 true => Vec::new(),
                 false => [&b" class=\""[..], esc_attr(&class).as_bytes(), b"\""].concat(),

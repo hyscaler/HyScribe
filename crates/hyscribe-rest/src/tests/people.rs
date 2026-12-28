@@ -328,7 +328,7 @@ fn private_comments_are_read_by_id_but_omitted_from_the_collection() {
 /// `create_item_permissions_check()` reads `(int) $request['post']`, the
 /// collection's list of posts as 1, so only post 1 decides whether a
 /// moderator may comment: not on a draft, in the trash, with comments
-/// closed, or with the clock read for old posts' comments.
+/// closed, or once older than comments stay open.
 #[test]
 fn comments_may_be_created_on_an_open_first_post() {
     let target = "/?rest_route=/wp/v2/comments&post=9001";
@@ -343,15 +343,23 @@ fn comments_may_be_created_on_an_open_first_post() {
                 .for_each(change);
         })
     };
+    // The tests' clock is at 0.
+    let old = |date: &'static str| {
+        variant(move |content| {
+            for name in ["close_comments_for_old_posts", "close_comments_days_old"] {
+                content.options.insert(name.into(), b"14".to_vec());
+            }
+            let first = content.posts.iter_mut().find(|post| post.id == 1);
+            first.unwrap().date_gmt = date.into();
+        })
+    };
+    let fourteen = old("1969-12-18 00:00:00");
+    assert_eq!(allow(fourteen, "administrator", target), "GET, POST");
     for closed in [
         first(|post| post.status = "draft".into()),
         first(|post| post.status = "trash".into()),
         first(|post| post.comment_status = "closed".into()),
-        variant(|content| {
-            for name in ["close_comments_for_old_posts", "close_comments_days_old"] {
-                content.options.insert(name.into(), b"14".to_vec());
-            }
-        }),
+        old("1969-12-17 23:59:59"),
     ] {
         assert_eq!(allow(closed, "administrator", target), "GET");
     }

@@ -8,7 +8,7 @@ use hyscribe_model::{Comment, CommentOrder, CommentQuery, CommentRow, Post};
 use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_render::link::item_route;
-use hyscribe_render::{comment_avatar_url, front_comment_text};
+use hyscribe_render::{Closing, Discussed, comment_avatar_url, front_comment_text};
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
 use crate::request::{Arg, Params, Sanitize, arg, collection_args, string_arg, typed};
@@ -270,8 +270,7 @@ fn can_read_post(context: &Context, params: &Params, post: &Post) -> bool {
         && (!matches!(params.get("post"), Some(Value::Array(_))) || posts.len() == 1))
         || params.get("id").is_some_and(|id| !id.is_empty());
     let unlocked = requested && can_access_password(context, params, post);
-    let asks = context.post_password_required(&post.password);
-    if asks && !unlocked {
+    if context.post_password_required(post, unlocked) {
         return context.can_for("edit_post", post.id);
     }
     // The post type's controller: the patterns' and global styles' own.
@@ -596,17 +595,15 @@ fn create_permission(context: &Context, params: &Params) -> Result<(), RestError
         let message = "Sorry, you are not allowed to read the post for this comment.";
         return Err(context.forbidden("rest_cannot_read_post", message));
     }
-    if post.comment_status != "open" {
+    let option = |name| context.option(name).unwrap_or_default();
+    let closing = Closing {
+        old_posts: &option("close_comments_for_old_posts"),
+        days_old: &option("close_comments_days_old"),
+        now: context.now,
+    };
+    if !closing.comments_open(Discussed::from(&post)) {
         let message = "Sorry, comments are closed for this item.";
         return Err(RestError::status("rest_comment_closed", message, 403));
-    }
-    // `_close_comments_for_old_post()` reads the clock, which is not ported.
-    let set = |name| !Value::String(context.option(name).unwrap_or_default()).is_empty();
-    if set("close_comments_for_old_posts")
-        && set("close_comments_days_old")
-        && post.post_type == "post"
-    {
-        return Err(RestError::not_ported());
     }
     Ok(())
 }

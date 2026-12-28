@@ -592,7 +592,7 @@ pub fn grants() -> Grants {
              plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta views_users user_row_actions illegal_user_logins ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
-             comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
+             comment_form_logged_in comment_form_submit_button comment_form_submit_field comments_open pings_open get_comments_number comment_id_fields \
              cancel_comment_reply_link posts_where posts_join posts_orderby posts_clauses ext_headers ext_part template_include wp_headers rest_exposed_cors_headers rest_allowed_cors_headers upload_dir wp_unique_filename \
              manage_ext_product_posts_columns manage_ext_coupon_posts_columns \
              manage_edit-ext_product_sortable_columns list_table_primary_column post_row_actions \
@@ -604,7 +604,7 @@ pub fn grants() -> Grants {
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head rest_api_init save_post_ext_item save_post edited_term admin_init add_meta_boxes add_meta_boxes_page wp_enqueue_scripts enqueue_block_assets ext_tally_count ext_tally_set publish_post publish_page \
              admin_enqueue_scripts enqueue_block_editor_assets admin_head admin_notices all_admin_notices admin_footer \
-             wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
+             wp_ajax_ext_locale wp_ajax_nopriv_ext_locale wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php load-toplevel_page_hyscribe-test-file \
              admin_print_styles-toplevel_page_hyscribe-test-top admin_print_scripts-toplevel_page_hyscribe-test-top \
              admin_head-toplevel_page_hyscribe-test-top admin_print_footer_scripts-toplevel_page_hyscribe-test-top \
@@ -614,14 +614,15 @@ pub fn grants() -> Grants {
              comment_form_logged_in_after comment_post wp_insert_comment wp_ajax_ext_context wp_ajax_nopriv_ext_context wp_ajax_ext_cookie wp_ajax_nopriv_ext_cookie send_headers wp_ajax_ext_duplicate wp_ajax_nopriv_ext_duplicate wp_ajax_ext_staff wp_ajax_nopriv_ext_staff wp_ajax_ext_may wp_ajax_nopriv_ext_may wp_ajax_ext_account wp_ajax_nopriv_ext_account restrict_manage_users pre_get_posts wp_footer wp_print_footer_scripts \
              manage_ext_product_posts_custom_column manage_ext_coupon_posts_custom_column \
              restrict_manage_posts quick_edit_custom_box bulk_edit_custom_box init wp_body_open \
-             wp_ajax_ext_hooks wp_ajax_nopriv_ext_hooks media_buttons dbx_post_advanced do_meta_boxes ext_label_box",
+             wp_ajax_ext_hooks wp_ajax_nopriv_ext_hooks media_buttons dbx_post_advanced do_meta_boxes ext_label_box \
+             comment_closed comment_on_trash comment_on_draft comment_on_password_protected",
         ),
         sensitive: names(
             "login_head login_footer map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data preprocess_comment \
              wp_mail pre_wp_mail wp_mail_from wp_mail_from_name wp_mail_content_type wp_mail_charset wp_mail_succeeded wp_mail_failed script_loader_tag login_enqueue_scripts register_form login_form login_form_top login_form_middle \
              login_form_bottom lostpassword_form lostpassword_errors authenticate pre_comment_on_post \
              wp_authenticate_user wp_login_failed login_errors resetpass_form wp_handle_upload \
-             page_attributes_dropdown_pages_args redirect_post_location preview_post_link wp_link_query_args wp_revisions_to_keep wp_ext_record_revisions_to_keep admin_action_ext_copy admin_action_ext_quiet admin_action_ext_unchecked admin_action_trash wp_privacy_personal_data_exporters wp_privacy_personal_data_erasers",
+             page_attributes_dropdown_pages_args redirect_post_location preview_post_link wp_link_query_args wp_revisions_to_keep wp_ext_record_revisions_to_keep post_password_required admin_action_ext_copy admin_action_ext_quiet admin_action_ext_unchecked admin_action_trash wp_privacy_personal_data_exporters wp_privacy_personal_data_erasers",
         ),
         shortcodes: names("ext ext_gone"),
         options: names(

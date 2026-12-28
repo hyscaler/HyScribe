@@ -19,6 +19,7 @@ use super::{Classic, Scope, Unserved};
 use crate::attachment::{attachment_is_image, image_src, metadata, post_status, post_thumbnail_id};
 use crate::content::{get_the_content, password_form, wp_link_pages};
 use crate::core_blocks::{adjacent_post, adjacent_post_link, taxonomy_exists};
+use crate::discussion::pings_open;
 use crate::formatting::{contains, explode};
 use crate::permalinks::permalink;
 use crate::post::{post_class, the_title, wp_post_fields};
@@ -75,12 +76,6 @@ pub(crate) fn visible(site: &dyn Site, post: &Post) -> bool {
     let public = ["post", "page", "attachment"].contains(&kind)
         || site.post_types().iter().any(|t| t.name == kind && t.public);
     public && (post_status(site, post) == "publish" || site.can_read_post(post.id))
-}
-
-/// `pings_open()` of `post`.
-pub(super) fn pings_open(post: &Post) -> bool {
-    let open = post.ping_status == "open";
-    apply_filters("pings_open", open, &[&(post.id as i64)])
 }
 
 /// A list as PHP's array of its items.
@@ -232,7 +227,7 @@ impl Classic {
                 let has = self.thumbnail_id(scope, &post) != 0;
                 apply_filters("has_post_thumbnail", has, &[&id])
             }
-            "pings_open" => pings_open(&post),
+            "pings_open" => pings_open(site, scope.request.now, &post),
             "has_excerpt" => !hyscribe_phpser::is_empty_string(&post.excerpt),
             _ => {
                 let stored = site.option("sticky_posts").and_then(|s| decode(&s).ok());

@@ -98,8 +98,11 @@ No key: `time`, `current_time`.
 | `insert` | `[comments] types` | |
 | `new` | `[comments] types` | |
 | `set_status` | `[comments] status` | |
-| `spam`, `unspam`, `trash`, `untrash` | `[comments] status` and `types`; `[capabilities] post_writes`; `trash` on a site without a trash also `[comments] delete` | |
 | `delete` | `[comments] delete` and `types`; `[capabilities] post_writes` | |
+| `spam` | `[comments] status` and `types`; `[capabilities] post_writes` | |
+| `unspam` | `[comments] status` and `types`; `[capabilities] post_writes` | |
+| `trash` | `[comments] status` and `types`; `[capabilities] post_writes`; `trash` on a site without a trash also `[comments] delete` | |
+| `untrash` | `[comments] status` and `types`; `[capabilities] post_writes` | |
 
 ## `constants`
 
@@ -119,7 +122,7 @@ No key: `time`, `current_time`.
 
 ## `context`
 
-No key: `is_front_page`, `is_home`, `is_single`, `is_page`, `is_archive`, `is_category`, `is_tag`, `is_author`, `is_search`, `is_404`, `is_paged`, `is_rtl`, `in_the_loop`, `is_feed`, `is_ssl`, `is_attachment`, `is_date`, `is_day`, `is_month`, `is_year`, `is_time`, `is_embed`, `is_preview`, `is_privacy_policy`, `is_tax`, `is_page_template`, `is_admin`, `is_blog_admin`, `is_network_admin`, `is_multisite`, `wp_doing_ajax`, `wp_doing_cron`, `is_user_logged_in`, `is_admin_bar_showing`, `is`, `current_theme_supports`, `is_singular`, `post_password_required`, `safecss_filter_attr`, `wp_get_typography_font_size_value`, `get_queried_object_id`, `get_queried_object`, `content_width`, `get_registered_nav_menus`, `get_the_id`, `request_uri`, `home_url`, `get_rest_url`, `get_locale`, `determine_locale`, `switch_to_locale`, `restore_previous_locale`.
+No key: `is_front_page`, `is_home`, `is_single`, `is_page`, `is_archive`, `is_category`, `is_tag`, `is_author`, `is_search`, `is_404`, `is_paged`, `is_rtl`, `in_the_loop`, `is_feed`, `is_ssl`, `is_attachment`, `is_date`, `is_day`, `is_month`, `is_year`, `is_time`, `is_embed`, `is_preview`, `is_privacy_policy`, `is_tax`, `is_page_template`, `is_admin`, `is_blog_admin`, `is_network_admin`, `is_multisite`, `wp_doing_ajax`, `wp_doing_cron`, `is_user_logged_in`, `is_admin_bar_showing`, `is_robots`, `is_favicon`, `is_trackback`, `is`, `current_theme_supports`, `is_singular`, `post_password_required`, `safecss_filter_attr`, `wp_get_typography_font_size_value`, `get_queried_object_id`, `get_queried_object`, `content_width`, `get_registered_nav_menus`, `get_the_id`, `request_uri`, `home_url`, `get_rest_url`, `get_locale`, `determine_locale`, `switch_to_locale`, `restore_previous_locale`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
@@ -451,7 +454,7 @@ No key: `have_posts`, `the_post`, `rewind_posts`, `wp_reset_postdata`, `in_the_l
 
 ## `theme`
 
-No key: `add_support`, `remove_support`, `register_nav_menus`, `register_sidebar`, `add_image_size`, `set_post_thumbnail_size`, `add_editor_style`, `set_content_width`, `register_block_style`, `register_block_pattern`, `get_mod`, `set_mod`, `remove_mod`.
+No key: `add_support`, `remove_support`, `register_nav_menus`, `register_sidebar`, `add_image_size`, `set_post_thumbnail_size`, `add_editor_style`, `set_content_width`, `register_block_style`, `register_block_pattern`, `register_block_pattern_category`, `get_mod`, `set_mod`, `remove_mod`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |
@@ -510,11 +513,11 @@ No key: `get_current_user_id`, `wp_rand`.
 | `user_can` | `[users] capabilities` | |
 | `wp_insert_user` | `[users] create` | |
 | `update_own_account` | `[users] own` | |
+| `update_customer` | `[users] customers` | |
+| `delete_customer` | `[users] delete_customers` | |
 | `wp_signon` | `[users] sign_in` | |
 | `start_session` | `[users] sessions` | |
 | `wp_logout` | `[users] log_out` | |
-| `update_customer` | `[users] customers` | |
-| `delete_customer` | `[users] delete_customers` | |
 | `update_user_meta` | `[users] meta` | |
 | `add_user_meta` | `[users] meta` | |
 | `delete_user_meta` | `[users] meta` | |

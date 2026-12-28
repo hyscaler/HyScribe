@@ -176,7 +176,13 @@ fn passwords_asked_for() {
             html.contains("Some text"),
             html.contains("Password protected")
         );
-        html.contains("Password protected")
+        let hidden = html.contains("Password protected");
+        let post = site.post(1).unwrap();
+        assert_eq!(rendering.password_required(&post), hidden);
+        let class = String::from_utf8(rendering.post_class(&post)).unwrap();
+        let state = ["post-password-protected", "post-password-required"][usize::from(hidden)];
+        assert!(class.split(' ').any(|own| own == state), "{class}");
+        hidden
     };
     assert!(hidden(Passwords::Asked, 1));
     assert!(hidden(Passwords::Editable, 2) && !hidden(Passwords::Editable, 1));

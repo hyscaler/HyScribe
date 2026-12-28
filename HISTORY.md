@@ -11,6 +11,36 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `sanitize_title`, `remove_accents`, `sanitize_user` and `wp_privacy_anonymize_data` (SDK 0.10)
 - In `pre_get_posts` and the main query's other hooks, `wp_hash()`, the request's address and the conditional tags answer. `current_theme_supports( 'block-templates' )` answers for every theme before the head
 - Recorded from PHP: 33 requests of `reference/privacy/golden.sh extension`, 17 pages of `reference/plugins/titles-golden.sh`, one cron event, and the main query's hooks again
+## 2026-12-27: Plugins that decide who needs a post's password
+
+- Fixed: a plugin's `post_password_required` was asked where a page shows a post, but not where a comment is posted, so a post it had ask for a password still took comments, nor where the REST API gives a post's content and excerpt, its classes and its comments. It is asked in each, in the content abilities, in the embed's classes, before a post is made sticky, and in hs-admin's comment counts, comments list, dashboard and excerpts, as in WordPress
+- The answer counts both ways, as in WordPress: a plugin may ask for a password where the post has none, and may let one go without. The REST API's own exception, for the password sent with the request or the `edit` context, comes after a plugin's callback at 10 and before one at 11 or later. A filter that does not run to its end has the post ask for its password everywhere
+- A refused comment fires `comment_closed`, `comment_on_trash`, `comment_on_draft` or `comment_on_password_protected`
+- Fixed: the content abilities said `protected` is false of a post whose password the visitor had given
+- Recorded from PHP: 104 answers of `reference/password-required/golden.sh`
+
+## 2026-12-27: Plugins that close comments
+
+- Fixed: `comments_open`, `pings_open` and `get_comments_number` reached a plugin only from a classic theme's template tags, so with HyScribe Comment Control set to close comments everywhere a block theme showed the form and took the comment. They fire wherever WordPress asks: the comment blocks, the head, the embed, the feeds, a comment posted with the form or through the REST API, and hs-admin
+- Fixed: with "Automatically close comments on old posts" on, a comment through the REST API answered 501. It is refused once the post is that old and taken before, as in WordPress, and old posts close to pings as well
+- Fixed: a count a plugin answers as a number shows as WordPress shows it, `1 response` rather than `One response`
+- A callback that does not run to its end closes the post to comments and pings; one that ends with an error of its own leaves the site's own setting in force
+- Recorded from PHP: 42 answers of `reference/discussion/golden.sh`
+
+## 2026-12-27: Extensions in hs-admin and the REST API
+
+- Fixed: `determine_locale()` was refused on hs-admin's screens, in its Ajax and for a request with `_locale=user`. It answers the user's own locale there, else the site's, and `_locale=user` counts only for a JSON request, as in WordPress
+- Fixed: an extension's admin page whose callback failed was an empty page. It shows WordPress's critical error message after the admin's header
+- Fixed: a block or a content filter that enqueues a script module, uses the interactivity stores or calls `have_posts()` or `wp_reset_postdata()` failed while the REST API rendered it
+- Recorded from PHP: 16 requests of `reference/admin-callbacks/golden.sh` and 8 of `reference/rest-content/golden.sh`
+
+## 2026-12-27: Requests for robots.txt, the favicon and trackbacks
+
+- A plugin reads `is_robots()`, `is_favicon()` and `is_trackback()` (`context::is_robots` and the others), true where WordPress answers true. HyScribe Maintenance Mode asks them on every page and logged an error each time
+- Fixed: on such a request `is_home()` and `is_front_page()` answered true and a missing post made `is_404()` true, and `template_redirect` callbacks after `redirect_canonical()` were told nothing of the request
+- `wp-trackback.php` fires `wp`, as in WordPress
+- Fixed: robots.txt was served for a query WordPress makes a 404 of its own (`?p=-1&robots=1`, `?monthnum=13&robots=1`), where it shows the page
+- Recorded from PHP: 35 requests of `reference/query-kinds/golden.sh`
 
 ## 2026-12-27: What a save's hooks read, a plugin's own admin actions, and lists of users by column
 

@@ -17,7 +17,7 @@ use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::{convert_chars, ent2ncr, sanitize_text_field, wptexturize};
 use hyscribe_render::kses::wp_kses_data;
 use hyscribe_render::post::post_format_string;
-use hyscribe_render::post::{admin_title, wp_post};
+use hyscribe_render::post::{admin_title, password_required_in_admin, wp_post};
 use hyscribe_render::{
     Walk, number_format, order_by, sticky_posts, user_avatar, walk, wp_trim_words,
 };
@@ -290,7 +290,7 @@ pub(crate) fn is_sticky(site: &dyn PostsSite, post: &Post) -> bool {
 fn no_title_excerpt(site: &dyn PostsSite, post: &Post, excerpt: bool) -> String {
     if excerpt
         || !admin_title(post).is_empty()
-        || !post.password.is_empty()
+        || password_required_in_admin(post)
         || !site.can_post("read_post", post)
     {
         return String::new();
@@ -625,7 +625,7 @@ fn column_title(
     out.push_str("</strong>\n");
     if excerpt && post.post_type != "page" && site.can_post("read_post", post) {
         let text = esc_html(&site.excerpt(post));
-        if post.password.is_empty() {
+        if !password_required_in_admin(post) {
             out.push_str(&text);
         } else {
             out.push_str(&format!(
@@ -915,11 +915,12 @@ fn column_default(site: &dyn PostsSite, kind: &PostType, post: &Post, key: &str)
 /// `comments_bubble()`: the approved and `pending` comment counts.
 pub(crate) fn comments_bubble(site: &dyn PostsSite, post: &Post, pending: u64) -> String {
     if !site.can_post("edit_post", post)
-        && (!post.password.is_empty() || !site.can_post("read_post", post))
+        && (password_required_in_admin(post) || !site.can_post("read_post", post))
     {
         return String::new();
     }
-    let approved = u64::try_from(post.comment_count).unwrap_or_default();
+    let approved = hyscribe_render::comments_number(post).to_int();
+    let approved = u64::try_from(approved).unwrap_or_default();
     let plural = |n: u64, one: &str, many: &str| {
         format!("{} {}", number_format(n), if n == 1 { one } else { many })
     };

@@ -11,6 +11,7 @@ use hyscribe_phpser::{Key, Value};
 use crate::blocks::Block;
 use crate::content::THE_CONTENT_PRIORITIES;
 pub use crate::core_blocks::Passwords;
+use crate::post::post_class_asking;
 pub use crate::shortcodes::ShortcodeBounds;
 use crate::site::{Request, Site};
 use crate::template::Renderer;
@@ -32,6 +33,19 @@ impl<'a> Rendering<'a> {
     /// Asks for the passwords `passwords` says from here on.
     pub fn ask(&mut self, passwords: Passwords) {
         self.renderer.context.passwords = passwords;
+    }
+
+    /// `post_password_required( $post )` of the passwords asked for.
+    pub fn password_required(&self, post: &Post) -> bool {
+        self.renderer.context.password_required(post)
+    }
+
+    /// `get_post_class( '', $post )` where the post asks as
+    /// [`Rendering::password_required`] says.
+    pub fn post_class(&self, post: &Post) -> Vec<u8> {
+        let context = &self.renderer.context;
+        let required = self.password_required(post);
+        post_class_asking(context.site, Some(context.request), "", post, required)
     }
 
     /// `apply_filters( 'the_content', $post->post_content )`.

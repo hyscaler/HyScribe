@@ -78,7 +78,7 @@ fn a_page_prints_what_its_callback_answers() -> Result<(), Fault> {
     let site = TestSite::new();
     site.set_option("ext_title", "Hello");
     let request = loaded.request(&site);
-    let printed = |slug| String::from_utf8(request.page(0, slug)).unwrap();
+    let printed = |slug| String::from_utf8(request.page(0, slug).unwrap()).unwrap();
     assert_eq!(
         printed("hyscribe-test-top"),
         concat!(
@@ -110,10 +110,10 @@ fn a_page_prints_what_its_callback_answers() -> Result<(), Fault> {
         printed("hyscribe-test-admin"),
         "<div class=\"wrap\"><h1>HyScribe Test Admin</h1><p id=\"ext-admin\">true</p></div>"
     );
-    assert!(request.page(1, "hyscribe-test").is_empty());
-    // Without its fields the callback answers an error: nothing prints.
+    assert!(request.page(1, "hyscribe-test").unwrap().is_empty());
+    // Without its fields the callback answers an error, which ends the page.
     site.set_option("ext_hooks", "fail");
-    assert_eq!(printed("hyscribe-test"), "");
+    assert_eq!(request.page(0, "hyscribe-test"), None);
     assert_eq!(request.reports().len(), 1);
     Ok(())
 }

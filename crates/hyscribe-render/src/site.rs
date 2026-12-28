@@ -607,6 +607,12 @@ pub struct Request {
     pub preview: bool,
     /// `is_embed()`
     pub embed: bool,
+    /// `is_robots()`
+    pub robots: bool,
+    /// `is_favicon()`
+    pub favicon: bool,
+    /// `is_trackback()`
+    pub trackback: bool,
     /// `is_feed()`: posts show in full, as a singular post does.
     pub feed: bool,
     /// The `page` query var, 0 or 1 on the first page.

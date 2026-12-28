@@ -10,6 +10,7 @@ use hyscribe_phpser::is_empty_string;
 use hyscribe_phpser::{Key, Maybe, Value, json_decode, maybe_unserialize, parse_str};
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::convert_chars;
+use hyscribe_render::post::password_required_in_admin;
 use hyscribe_render::{comment_avatar, number_format, wp_trim_words};
 
 use crate::admin_bar::{BarSite, Browser};
@@ -608,7 +609,7 @@ fn comment_row(
         .post
         .as_ref()
         .or(global)
-        .is_some_and(|post| !post.password.is_empty());
+        .is_some_and(password_required_in_admin);
     let excerpt = if protected {
         "Password protected".to_string()
     } else {

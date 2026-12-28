@@ -84,7 +84,7 @@ fn extension_pages_are_php_s() {
             _ => "HyScribe Test Settings",
         };
         let printed = printed(&site, slug, &uri);
-        let titles = (title, "", printed.as_bytes());
+        let titles = (title, "", Ok(printed.as_bytes()));
         let ours =
             extension_page(&site, (file, "", slug, &hook), titles, (&[], ""), &request).unwrap();
         let php = hs_admin_page(&String::from_utf8(unhex(page)).unwrap());
@@ -122,7 +122,7 @@ fn extension_help_is_php_s() {
         let request = request(&canonical, &uri, &BROWSER);
         let hook = plugin_page_hook(&site, file, slug).unwrap();
         let printed = printed(&site, slug, &uri);
-        let titles = ("HyScribe Test", "", printed.as_bytes());
+        let titles = ("HyScribe Test", "", Ok(printed.as_bytes()));
         let ours = extension_page(
             &site,
             (file, "", slug, &hook),
@@ -142,4 +142,25 @@ fn extension_help_is_php_s() {
         seen += 1;
     }
     assert_eq!(seen, 2);
+}
+
+/// A callback that failed ends the page with its message, with no footer
+/// after it.
+#[test]
+fn a_failed_callback_ends_the_page_with_its_message() {
+    let site = Role("x14page:administrator");
+    let uri = "/hs-admin/admin?page=hyscribe-test-top";
+    let canonical = format!("{SITE}{uri}");
+    let request = request(&canonical, uri, &BROWSER);
+    let hook = plugin_page_hook(&site, "admin.php", "hyscribe-test-top").unwrap();
+    let at = ("admin.php", "", "hyscribe-test-top", hook.as_str());
+    let shown = |printed| {
+        let titles = ("HyScribe Test", "", printed);
+        extension_page(&site, at, titles, (&[], ""), &request).unwrap()
+    };
+    let failed = shown(Err("<p>Failed.</p>"));
+    let end = "\t<div class=\"wp-die-message\"><p>Failed.</p></div></body>\n</html>\n\t";
+    assert!(failed.ends_with(end), "{failed}");
+    assert!(!failed.contains("id=\"wpfooter\""));
+    assert!(shown(Ok(b"")).contains("id=\"wpfooter\""));
 }

@@ -5,7 +5,9 @@
 
 use hyscribe_auth::postpass;
 use hyscribe_kses::esc_attr;
-use hyscribe_model::hooks::{CoreFilter, apply_filters, apply_filters_among_with};
+use hyscribe_model::hooks::{
+    CoreFilter, apply_filters, apply_filters_among_untyped_with, apply_filters_among_with, checked,
+};
 use hyscribe_model::{Post, PostQuery};
 use hyscribe_phpser::{Key, Value, decode, is_empty_string, php_trim};
 
@@ -156,13 +158,43 @@ fn taxonomies<'a>(site: &'a dyn Site, post_type: &str) -> impl Iterator<Item = &
     core.filter(move |name| post || named(name))
 }
 
+/// `apply_filters( 'post_password_required', $required, $post )`, where the
+/// REST API's callback, at 10 after the extensions', lets a post go without
+/// if `lifts` says so. A filter that did not run to its end has it ask.
+pub fn password_required(post: &Post, required: bool, lifts: Option<&dyn Fn() -> bool>) -> bool {
+    let lift = |lifts: &'_ dyn Fn() -> bool, asked: Value| match !asked.is_empty() && lifts() {
+        true => Value::Bool(false),
+        false => asked,
+    };
+    let core =
+        lifts.map(|lifts| -> CoreFilter<'_> { (11, Box::new(move |asked| lift(lifts, asked))) });
+    let hook = "post_password_required";
+    let (filtered, ran) = checked(hook, || {
+        apply_filters_among_untyped_with(
+            hook,
+            Value::Bool(required),
+            || vec![wp_post(post)],
+            core.into_iter().collect(),
+        )
+    });
+    ran.is_err() || !filtered.is_empty()
+}
+
+/// [`password_required`] in the admin, which reads no `wp-postpass_` cookie.
+pub fn password_required_in_admin(post: &Post) -> bool {
+    password_required(post, !is_empty_string(&post.password), None)
+}
+
 /// `get_post_class( $class, $post )`, joined by spaces, for `request` or
 /// the admin (`None`), where every post asks for its password.
 pub fn post_class(site: &dyn Site, request: Option<&Request>, class: &str, post: &Post) -> Vec<u8> {
     let cookie = request.and_then(|request| request.postpass.as_deref());
     let required = match request {
-        Some(_) => postpass::post_password_required(&post.password, cookie),
-        None => !is_empty_string(&post.password),
+        Some(_) => {
+            let required = postpass::post_password_required(&post.password, cookie);
+            password_required(post, required, None)
+        }
+        None => password_required_in_admin(post),
     };
     post_class_asking(site, request, class, post, required)
 }

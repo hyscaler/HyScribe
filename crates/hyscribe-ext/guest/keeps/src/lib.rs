@@ -194,6 +194,10 @@ fn leave_out(args: Vec<Value>) -> Answer {
     let of_kept = ["\"p\":871,", "\"post_id\":871}"]
         .iter()
         .any(|of| arg(&args, 1).contains(of));
+    let clauses = hooks::current().as_deref() == Some("comments_clauses");
+    if clauses && !arg(&args, 0).contains("\"where\":\"\"") {
+        return Err("no clauses".into());
+    }
     let left = match state().as_str() {
         "keep-comments-one" if !of_kept => Ok(()),
         "keep-comments-one" => comments::add_where("comment_ID", "=", &0.into()),

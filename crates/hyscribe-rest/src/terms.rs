@@ -804,6 +804,27 @@ mod tests {
         }
     }
 
+    /// Empty terms are left out as asked, and by default when the argument
+    /// is taken out, but never of a post's own terms.
+    #[test]
+    fn a_changed_hide_empty_is_the_query_s() {
+        let hides = |given: Option<Value>, objects: Vec<u64>| {
+            let given = given.map(|value| crate::filters::entry("hide_empty", value));
+            let args = crate::filters::Args::of(given.into_iter().collect(), &["hide_empty"]);
+            let mut query = TermQuery {
+                objects,
+                ..prepared(&params("/wp/v2/tags", &[]))
+            };
+            assert_eq!(changed(&args, &mut query, (10, 0)), Some((10, 0)));
+            query.nonempty
+        };
+        assert!(hides(Some(Value::Bool(true)), Vec::new()));
+        assert!(!hides(Some(Value::Bool(false)), Vec::new()));
+        assert!(hides(None, Vec::new()));
+        assert!(!hides(Some(Value::Bool(true)), vec![871]));
+        assert!(!hides(Some(Value::Bool(false)), vec![871]));
+    }
+
     /// `get_items()`'s orders: `include` and `include_slugs` only with the
     /// list they order by, else by name; the slugs ordered by are
     /// `sanitize_title_for_query()`'s, as `parse_orderby()` lists them.

@@ -10,10 +10,7 @@ fn array(json: &str) -> Vec<(Key, Value)> {
 }
 
 fn args(json: &str) -> Args {
-    Args {
-        all: array(json),
-        changed: Vec::new(),
-    }
+    Args::of(array(json), &[])
 }
 
 /// A list or a number that is not one is not read as another.

@@ -821,6 +821,17 @@ struct Keeps {
     given: std::sync::Mutex<Vec<Value>>,
 }
 
+impl Keeps {
+    fn on(hook: &'static str) -> Keeps {
+        Keeps {
+            hook,
+            items: std::sync::Mutex::default(),
+            requests: std::sync::Mutex::default(),
+            given: std::sync::Mutex::default(),
+        }
+    }
+}
+
 impl hyscribe_model::hooks::Dispatch for Keeps {
     fn attached(&self, hook: &str) -> bool {
         hook == self.hook
@@ -844,12 +855,7 @@ impl hyscribe_model::hooks::Dispatch for Keeps {
 #[test]
 fn filters_of_collections_and_templates_are_kept_to() {
     let asked = |hook, target: &str| {
-        let keeps = std::sync::Arc::new(Keeps {
-            hook,
-            items: std::sync::Mutex::default(),
-            requests: std::sync::Mutex::default(),
-            given: std::sync::Mutex::default(),
-        });
+        let keeps = std::sync::Arc::new(Keeps::on(hook));
         let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = keeps.clone();
         let served = hyscribe_model::hooks::scoped(&dispatch, || {
             get(content::default_install(), "administrator", target)
@@ -880,12 +886,7 @@ fn filters_of_collections_and_templates_are_kept_to() {
 /// person or a secret, which the answer keeps.
 #[test]
 fn a_filter_is_handed_nothing_personal() {
-    let keeps = std::sync::Arc::new(Keeps {
-        hook: "rest_prepare_user",
-        items: std::sync::Mutex::default(),
-        requests: std::sync::Mutex::default(),
-        given: std::sync::Mutex::default(),
-    });
+    let keeps = std::sync::Arc::new(Keeps::on("rest_prepare_user"));
     let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = keeps.clone();
     let target = "/?rest_route=/wp/v2/users/1&context=edit&password=secret&email=a&note=kept";
     let whole = get(content::default_install(), "administrator", target);

@@ -75,6 +75,13 @@ pub(crate) struct Args {
 }
 
 impl Args {
+    /// `all` with the arguments named in `changed` changed.
+    #[cfg(test)]
+    pub(crate) fn of(all: Vec<(Key, Value)>, changed: &[&str]) -> Args {
+        let changed = changed.iter().map(|name| name.to_string()).collect();
+        Args { all, changed }
+    }
+
     /// Every argument.
     pub(crate) fn all(&self) -> &[(Key, Value)] {
         &self.all

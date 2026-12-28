@@ -468,3 +468,32 @@ async fn a_grouped_tax_query_stands_beside_the_archive_s() {
     let many = format!(r#"[{{"relation":"OR","0":{},"1":{}}}]"#, ids(1), ids(300));
     assert_eq!(asked(&many).await.include, Some(Vec::new()));
 }
+
+/// A comment feed is named one, asked for with comments, or is a single
+/// item's without `withoutcomments`.
+#[test]
+fn a_comment_feed_is_told_by_its_vars() {
+    let told = |vars: &[(&str, &str)], feed: bool, singular: bool| {
+        let asked = vars.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+        comment_feed(&asked.collect(), feed, singular)
+    };
+    let named = [("feed", "comments-rss2")];
+    assert!(told(&named, true, false));
+    assert!(!told(&named, false, false));
+    assert!(!told(&[("feed", "rss2")], true, false));
+    assert!(told(
+        &[("feed", "rss2"), ("withcomments", "1")],
+        true,
+        false
+    ));
+    assert!(!told(&[("withcomments", "0")], true, false));
+    assert!(!told(&[("withcomments", "1")], false, true));
+    assert!(told(&[("feed", "rss2")], true, true));
+    assert!(!told(&[("withoutcomments", "1")], true, true));
+    assert!(told(&[("withoutcomments", "0")], true, true));
+    assert!(told(
+        &[("withoutcomments", "1"), ("withcomments", "1")],
+        true,
+        true
+    ));
+}

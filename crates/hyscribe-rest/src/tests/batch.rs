@@ -131,3 +131,51 @@ fn a_batch_resumes_write_after_write() {
     let body = String::from_utf8_lossy(&served.body).into_owned();
     assert_eq!(body.matches("empty_content").count(), 2, "{body}");
 }
+
+/// Each request of a batch is told a filter as itself, not as the batch.
+#[test]
+fn a_filter_is_told_the_request_of_a_batch() {
+    let body = r#"{"requests":[{"path":"/wp/v2/posts/1","body":{"title":"a"}},{"method":"PUT","path":"/wp/v2/posts/1","body":{"title":"b"}}]}"#;
+    let request = Request {
+        method: "POST",
+        route: b"/batch/v1",
+        uri: b"/",
+        get: &[],
+        post: &[],
+        cookie_user: 1,
+        origin: None,
+        nonce: Some(b"%nonce%"),
+        own_nonce: None,
+        method_override: None,
+        content_type: Some(b"application/json"),
+        body: body.as_bytes(),
+        remote_addr: b"",
+        postpass: None,
+        user_agent: None,
+        host: None,
+        now: 0,
+        client: None,
+    };
+    let oracle = Oracle::over(content::default_install(), false);
+    let keeps = std::sync::Arc::new(Keeps::on("rest_prepare_post"));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = keeps.clone();
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        let mut answered = answer(&oracle, &request);
+        while let Answer::Write(pending) = answered {
+            answered = written(&oracle, &request, *pending, Outcome::Written(1));
+        }
+    });
+    let requests = keeps.requests.lock().unwrap();
+    let told = requests.iter().map(|request| {
+        let Value::Object { properties, .. } = request else {
+            panic!("{request:?}");
+        };
+        let part = |name: &str| hyscribe_phpser::lookup(properties, name).unwrap().clone();
+        (part("method"), part("route"))
+    });
+    let route = || text("/wp/v2/posts/1");
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [(text("POST"), route()), (text("PUT"), route())]
+    );
+}

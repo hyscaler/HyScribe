@@ -718,3 +718,30 @@ fn prepared_item(context: &Context, params: &Params, user: &User) -> Response {
     }
     response
 }
+
+#[cfg(test)]
+mod tests {
+    use hyscribe_phpser::Value;
+
+    use super::*;
+
+    /// `nicename__in` orders as listed, whichever direction is asked for.
+    #[test]
+    fn a_changed_order_turns_all_but_the_listed_names() {
+        let turned = |by: UserOrder, order: &str| {
+            let order = Value::String(order.as_bytes().to_vec());
+            let all = vec![crate::filters::entry("order", order)];
+            let args = crate::filters::Args::of(all, &["order"]);
+            let mut query = UserQuery {
+                order: (by, false),
+                ..UserQuery::default()
+            };
+            assert_eq!(changed(&args, &mut query, (10, 0)), Some((10, 0)));
+            assert_eq!(query.order.0, by);
+            query.order.1
+        };
+        assert!(turned(UserOrder::Login, "desc"));
+        assert!(!turned(UserOrder::Login, "asc"));
+        assert!(!turned(UserOrder::Nicenames, "desc"));
+    }
+}

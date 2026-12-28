@@ -10,6 +10,7 @@
 use hyscribe_config::Constants;
 use hyscribe_db::{PostFields, Write};
 use hyscribe_phpser::{Key, Value};
+use hyscribe_render::custom_css::wp_strip_custom_css_from_blocks;
 use hyscribe_render::formatting::sanitize_title;
 
 use crate::options::{Meta, add_metadata, delete_metadata, get_metadata, update_metadata};
@@ -695,10 +696,14 @@ fn sanitize(mut args: PostArgs, ctx: &Context) -> PostArgs {
     args.excerpt = crate::convert_invalid_entities(&args.excerpt);
     if !ctx.unfiltered_html {
         let post_kses = |text: &[u8]| hyscribe_render::kses::wp_kses_post(text, &ctx.upload_host);
-        // content_save_pre: wp_filter_global_styles_post(), then kses.
+        // Custom CSS goes before `content_save_pre`'s filters, and once more after:
+        // the legacy kses parser drops null bytes, which can make a comment a block.
         let styles = |text: &[u8]| {
+            let stripped = wp_strip_custom_css_from_blocks(text);
+            let text = stripped.as_deref().unwrap_or(text);
             let filtered = styles().global_styles().filter_global_styles_post(text);
-            post_kses(filtered.as_deref().unwrap_or(text))
+            let kept = post_kses(filtered.as_deref().unwrap_or(text));
+            wp_strip_custom_css_from_blocks(&kept).unwrap_or(kept)
         };
         args.title = hyscribe_render::kses::wp_kses_data(&args.title);
         args.content = styles(&args.content);

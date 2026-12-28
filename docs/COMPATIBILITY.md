@@ -19,6 +19,7 @@ Security comes first ([ADR 0006](adr/0006-security-first.md)). Data compatibilit
 - Redirects of embed and RSS fetches that leave the allowed hosts are not followed; a global styles value with `{` or `}` is dropped as an unsafe one
 - Executing or serving uploaded files as anything other than static content (never allowed)
 - Hostile input PHP's stack answers with an error, or half done, is answered or refused whole: a REST answer whose `Link` header would hold a control character taken from a query parameter's name is sent without that header, where PHP's web server answers 500 (white space in it collapses to single spaces, as in PHP)
+- Custom CSS in the attributes of a block that WordPress renders but does not see as one while saving (white space other than a space before `wp:`, or a null byte that the legacy parser of kses takes out) is taken out of what a person without `edit_css` saves; PHP keeps it
 - Resource limits where PHP has none of its own: block markup nested more than 128 deep, or whose unclosed blocks would copy more than 64 MiB, parses to no blocks; `wp_kses()` drops a comment or declaration whose repeated filtering runs past its depth or work limit (never allowed)
 
 The page head names HyScribe in its generator tag (`<meta name="generator" content="HyScribe <version>" />`) instead of WordPress, and leaves out the RSD tag while XML-RPC is off. The REST API and oEmbed discovery tags and `Link` headers match PHP; the endpoints they point to arrive with the REST API (M5).

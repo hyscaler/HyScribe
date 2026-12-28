@@ -6,8 +6,10 @@
 
 use super::*;
 use hyscribe_db::{CommentFields, Connection, Writer};
+use hyscribe_model::hooks::{Dispatch, scoped};
 use hyscribe_testkit::{fixture_database, writes::check_writes};
 use std::result::Result as StdResult;
+use std::sync::Arc;
 
 use crate::terms::{Taxonomy, wp_set_object_terms};
 use crate::tests::{MISSING, ONE_AT_A_TIME, admin, connection, writer};
@@ -1485,6 +1487,60 @@ async fn global_styles_content_is_filtered() {
         br#"{"version":3,"styles":{"color":{"text":"red"}},"isGlobalStylesUserThemeJSON":true}"#;
     assert_eq!(stored.content, kept);
     assert_eq!(stored.content_filtered, b"");
+}
+
+/// An extension that took core's `__return_false` off
+/// `wp_kses_force_legacy_parser`.
+struct LegacyKses;
+
+impl Dispatch for LegacyKses {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn core_removed(&self, hook: &str, _: &str, _: i32) -> bool {
+        hook == "wp_kses_force_legacy_parser"
+    }
+}
+
+/// Custom CSS in block attributes goes from what a person without `edit_css`
+/// saves, as `content_save_pre` leaves it (`reference/custom-css/golden.sh`),
+/// and from the blocks WordPress misses (`kept`, and `null` under the legacy
+/// parser of kses).
+#[test]
+fn custom_css_of_blocks_needs_edit_css() {
+    let golden = include_str!("../../../hyscribe-render/tests/golden/custom-css-strip.tsv");
+    let css = |text: &[u8]| text.windows(5).any(|w| w == b"\"css\"");
+    let legacy: Arc<dyn Dispatch> = Arc::new(LegacyKses);
+    for line in golden.lines() {
+        let (mark, fields) = line.split_once('\t').unwrap();
+        let fields: Vec<Vec<u8>> = fields.split('\t').map(hyscribe_testkit::unhex).collect();
+        let args = || PostArgs {
+            content: fields[0].clone(),
+            content_filtered: fields[0].clone(),
+            ..PostArgs::default()
+        };
+        let trusted = Context {
+            unfiltered_html: true,
+            ..admin()
+        };
+        assert_eq!(sanitize(args(), &trusted).content, fields[0]);
+        let saved = match mark {
+            "null" => scoped(&legacy, || sanitize(args(), &admin())),
+            _ => sanitize(args(), &admin()),
+        };
+        assert_eq!(saved.content, saved.content_filtered);
+        match mark {
+            "same" => assert_eq!(saved.content, fields[2], "{line}"),
+            _ => assert!(css(&fields[2]) && !css(&saved.content), "{line}"),
+        }
+    }
 }
 
 #[tokio::test]

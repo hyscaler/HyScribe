@@ -106,3 +106,27 @@ fn the_same_custom_css_is_added_once() {
     renderer.render(format!("{block}{block}").as_bytes());
     assert_eq!(renderer.assets.custom_css.len(), 1);
 }
+
+/// Content saved without `edit_css` (`reference/custom-css/golden.sh`): what
+/// WordPress leaves, but for a block it does not see and still renders.
+#[test]
+fn saved_blocks_lose_their_custom_css() {
+    let golden = include_str!("../../tests/golden/custom-css-strip.tsv");
+    assert_eq!(golden.lines().count(), 34);
+    for line in golden.lines() {
+        let (mark, fields) = line.split_once('\t').unwrap();
+        let fields: Vec<Vec<u8>> = fields.split('\t').map(unhex).collect();
+        let (content, php) = (&fields[0], &fields[1]);
+        let ours = wp_strip_custom_css_from_blocks(content);
+        let shown = String::from_utf8_lossy(content);
+        if mark == "kept" {
+            assert_eq!(php, content, "{shown}");
+            continue;
+        }
+        assert_eq!(ours.is_some(), php != content, "{shown}");
+        assert_eq!(ours.as_ref().unwrap_or(content), php, "{shown}");
+    }
+    let tab = b"<!--\twp:site-title {\"style\":{\"css\":\"x\"}} /-->";
+    let ours = wp_strip_custom_css_from_blocks(tab);
+    assert_eq!(ours.unwrap(), b"<!--\twp:site-title /-->");
+}

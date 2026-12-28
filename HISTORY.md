@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Custom CSS in blocks needs the right to edit CSS
+
+- Fixed: a contributor or author could save custom CSS in a block's attributes (`style.css`, also of a state or a viewport) and have it printed on the page. It is taken out of the content of whoever lacks `edit_css` (with `DISALLOW_UNFILTERED_HTML` on, administrators too), as WordPress 7.0 and later do, and also out of two kinds of block WordPress misses (docs/COMPATIBILITY.md). CSS already saved stays until the post is saved again
+- Recorded from PHP: 34 contents of `reference/custom-css/golden.sh`
+
 ## 2026-12-27: v0.2.11
 
 - Security release: v0.2.10 with the fixes below and nothing else. The faults were confirmed on v0.2.10, and the code of earlier releases has the first two as well: metadata whose value is NULL, and a visitor's request that turned a plugin off

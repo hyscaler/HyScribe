@@ -213,6 +213,8 @@ pub struct State {
     /// `wp_interactivity_state()` and `wp_interactivity_config()` calls: the
     /// kind (`state` or `config`), the namespace and the data given.
     pub interactivity: Vec<(String, String, Option<String>)>,
+    /// `interactivity::derive()`: the store, the path and the callback.
+    pub derived: Vec<(String, String, u32)>,
     /// Inline scripts and styles: handle, data and whether before.
     pub inline: Vec<(AssetKind, String, String, bool)>,
     /// `wp_script_add_data()` and `wp_style_add_data()`: handle, key and value.

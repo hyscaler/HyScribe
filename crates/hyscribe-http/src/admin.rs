@@ -53,7 +53,7 @@ use hyscribe_admin::tools::{self, Requests, RequestsArgs, ToolsSite, privacy_req
 use hyscribe_admin::users::{
     DeleteArgs, ListedUser, UserArgs, UserQuery, UsersSite, delete_users, user_order, users,
 };
-use hyscribe_admin::widgets::{WidgetsSite, classic_screen, widgets};
+use hyscribe_admin::widgets::{WidgetsSite, blocks_screen, classic_screen, widgets};
 use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_with};
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
@@ -580,6 +580,34 @@ impl ActionSite for Admin<'_> {
     }
 }
 
+/// The post types the extensions registered, as hs-admin shows them.
+pub(crate) fn own_types(site: &Site) -> Vec<OwnType> {
+    let Some(running) = site.running.as_ref() else {
+        return Vec::new();
+    };
+    let taxonomies = running.request.taxonomies();
+    let types = running.request.post_types().into_iter();
+    types
+        .map(|(name, args)| {
+            let own = taxonomies
+                .iter()
+                .filter(|taxonomy| taxonomy.object_types.contains(&name))
+                .map(|taxonomy| OwnTaxonomy::registered(&taxonomy.name, &taxonomy.args))
+                .collect();
+            OwnType::registered(&name, &args, own)
+        })
+        .collect()
+}
+
+/// The taxonomies the extensions registered, as hs-admin shows them.
+pub(crate) fn own_taxonomies(site: &Site) -> Vec<TaxonomyScreen> {
+    let running = site.running.iter();
+    let registered = running.flat_map(|running| running.request.taxonomies());
+    registered
+        .map(|own| TaxonomyScreen::registered(&own.name, &own.object_types, &own.args))
+        .collect()
+}
+
 impl MenuUser for Admin<'_> {
     /// A capability of an extension's page may name several, joined by `|`:
     /// any one shows the page.
@@ -588,34 +616,10 @@ impl MenuUser for Admin<'_> {
         cap.split('|').any(has)
     }
     fn own_types(&self) -> Vec<OwnType> {
-        let Some(running) = self.site.running.as_ref() else {
-            return Vec::new();
-        };
-        let taxonomies = running.request.taxonomies();
-        let types = running.request.post_types();
-        types
-            .into_iter()
-            .map(|(name, args)| {
-                let own = taxonomies
-                    .iter()
-                    .filter(|taxonomy| taxonomy.object_types.contains(&name))
-                    .map(|taxonomy| OwnTaxonomy::registered(&taxonomy.name, &taxonomy.args))
-                    .collect();
-                OwnType::registered(&name, &args, own)
-            })
-            .collect()
+        own_types(self.site)
     }
     fn own_taxonomies(&self) -> Vec<TaxonomyScreen> {
-        let Some(running) = self.site.running.as_ref() else {
-            return Vec::new();
-        };
-        let registered = running.request.taxonomies();
-        registered
-            .iter()
-            .map(|taxonomy| {
-                TaxonomyScreen::registered(&taxonomy.name, &taxonomy.object_types, &taxonomy.args)
-            })
-            .collect()
+        own_taxonomies(self.site)
     }
     fn classic_widgets(&self) -> bool {
         classic_screen(self)
@@ -674,10 +678,41 @@ fn page_argument(screen: &str, query: &str) -> Option<String> {
     (screen == "options-general" || !back).then_some(page)
 }
 
+/// PHP's refusal of the admin page `slug` that nothing registered under
+/// `screen`; `None` for the old Header and Background screens of a theme that
+/// has them, which are not ported, and for a file no menu page goes through.
+fn unregistered(admin: &Admin, screen: &str, slug: &str) -> Option<Response> {
+    let parents = [
+        "admin",
+        "themes",
+        "plugins",
+        "users",
+        "tools",
+        "options-general",
+    ];
+    let old = ["custom-header", "custom-background"];
+    let known = screen == "themes" && old.contains(&slug) && admin.supports(slug);
+    let missing = parents.contains(&screen) && !slug.is_empty() && !known;
+    let message = "The requested page does not exist.";
+    missing.then(|| served(admin, Answer::Missing(message)))
+}
+
+/// The files of `wp-admin` that only redirect or refuse on a single site.
+fn plain_screen(admin: &Admin, screen: &str) -> Option<Response> {
+    let to = |path| Answer::Redirect(Urls::admin_url(admin, path));
+    let answer = match screen {
+        "media" => to("upload.php?error=deprecated"),
+        "moderation" => to("edit-comments.php?comment_status=moderated"),
+        "my-sites" | "ms-delete-site" => Answer::Died("Multisite support is not enabled."),
+        _ => return None,
+    };
+    Some(served(admin, answer))
+}
+
 /// An active extension's admin page asked with a `page` under
 /// `screen` (`admin`, or a core menu's file), as `admin.php` serves it:
 /// the access check first, then its callback if it is on the page's hook
-/// for the user; `None` for a page no active extension has.
+/// for the user; a page no active extension has as [`unregistered`] says.
 fn extension_screen(
     admin: &Admin,
     screen: &str,
@@ -687,9 +722,14 @@ fn extension_screen(
     use hyscribe_admin::extension_page::{extension_page, settings_fields};
     use hyscribe_admin::menu::{Look, Screen, admin_menu, admin_page_exists, plugin_page_hook};
     let slug = page_argument(screen, query)?;
-    let running = admin.site.running.as_ref()?;
-    let pages = running.request.pages();
-    let (ext, page) = pages.into_iter().find(|(_, page)| page.slug == slug)?;
+    let found = admin.site.running.as_ref().and_then(|running| {
+        let mut pages = running.request.pages().into_iter();
+        let found = pages.find(|(_, page)| page.slug == slug);
+        found.map(|(ext, page)| (running, ext, page))
+    });
+    let Some((running, ext, page)) = found else {
+        return unregistered(admin, screen, &slug);
+    };
     let pagenow = format!("{screen}.php");
     // `admin.php` sets `$typenow` from a `post_type` that exists, as under
     // the menu of an extension's post type; any other page is found by its
@@ -1682,6 +1722,10 @@ impl HealthSite for Admin<'_> {
             misses: stats.misses,
         }
     }
+    fn theme_folder(&self, slug: &str) -> Option<String> {
+        let folder = self.site.running.as_ref()?.themes.join(slug);
+        folder.is_dir().then(|| folder.display().to_string())
+    }
 }
 
 /// The `.env` file, the disk and the service of the `hyscribe/` folder the
@@ -2223,10 +2267,9 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     let mut vars = HashMap::new();
     // The extensions' taxonomies, which `WP_Query` filters by through their
     // query variable, or `taxonomy` with `term`.
-    let own: Vec<OwnTaxonomy> = admin
-        .own_types()
-        .into_iter()
-        .flat_map(|kind| kind.taxonomies)
+    let own: Vec<OwnTaxonomy> = hyscribe_model::hooks::taxonomies()
+        .iter()
+        .map(|own| OwnTaxonomy::registered(&own.name, &own.args))
         .collect();
     let mut chosen: Vec<(String, String)> = Vec::new();
     let mut notice = removable_query_args(false);
@@ -2463,7 +2506,8 @@ fn rest_preloads<'a>(
     request: &'a Request,
 ) -> impl Fn(&[(&'static str, String)]) -> Option<Value> + 'a {
     let host = request.origin.rsplit("//").next().unwrap_or_default();
-    move |paths| crate::rest::preloads(admin.reads, (admin.user.id, host), paths)
+    let agent = request.browser.user_agent;
+    move |paths| crate::rest::preloads(admin.reads, (admin.user.id, host, agent), paths)
 }
 
 /// [`block_editor`] with the preloads `preloads` answers.
@@ -2686,7 +2730,8 @@ pub(crate) fn screen(
         uri: request_uri,
         browser,
     };
-    if let Some(response) = extension_screen(admin, screen, query, &request) {
+    let extension = || extension_screen(admin, screen, query, &request);
+    if let Some(response) = plain_screen(admin, screen).or_else(extension) {
         return Some(response);
     }
     // The Settings screens are sent back with `settings-updated` or `updated` alone.
@@ -2753,6 +2798,12 @@ pub(crate) fn screen(
             return boot_with(admin, boot, &request, &preloads).map(|answer| served(admin, answer));
         }
         "/hs-admin/tools" => Answer::from_page(tools::tools(admin, &request)),
+        "/hs-admin/widgets" if blocks_screen(admin) => {
+            use hyscribe_admin::widgets::{block_widgets, preload_paths};
+            // The routes store what the theme's sidebars change.
+            let preloads = rest_preloads(admin, &request)(&preload_paths())?;
+            block_widgets(admin, &preloads, &request)
+        }
         "/hs-admin/widgets" => widgets(admin, query, &request)?,
         "/hs-admin/customize" => customize::customize(admin, query, &request)?,
         // Their actions are not ported.
@@ -2837,17 +2888,15 @@ pub(crate) fn screen(
         }
         "/hs-admin/site-health" if !admin.can("view_site_health_checks") => Answer::from_page(None),
         // The Status tab with HyScribe's own checks, and the Info tab of a
-        // bundled theme, whose features are known.
+        // theme the site has.
         "/hs-admin/site-health" => {
             let tab = only_argument(query, "tab")?;
-            let slug = admin.site.theme.slug().as_bytes();
-            let bundled = |name| PostsSite::option(admin, name).as_deref() == Some(slug);
+            let template = admin.active_theme().template_slug();
+            let whole = admin.site.option("template") == template && !admin.site.theme_fallback();
             // An empty tab is the Status tab, as the Info tab links it.
             match tab.as_deref() {
                 None | Some("") => Answer::from_page(status(admin, &request)),
-                Some("debug") if bundled("stylesheet") && bundled("template") => {
-                    Answer::from_page(info(admin, &request))
-                }
+                Some("debug") if whole => Answer::from_page(info(admin, &request)),
                 Some(_) => return None,
             }
         }

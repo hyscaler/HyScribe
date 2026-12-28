@@ -11,6 +11,16 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Fixed: `network_admin_email_updated` and `translation_updates` stayed in hs-admin's canonical addresses, and `wp_logout` fired before the login cookies were cleared
 - Recorded from PHP: 42 pages and answers and 45 capability checks of `reference/user-hooks/golden.sh`
 
+## 2026-12-27: Admin screens under an installed theme
+
+- Appearance > Widgets opens for a classic theme installed from a package: the block widgets editor, as WordPress 7.2 shows it, reading and saving the theme's sidebars through the REST API (`wp/v2/sidebars`, `wp/v2/widgets` and `wp/v2/widget-types/<id>/encode`). It answered 501. The preview of a legacy widget in it is not ported (ADR 0023's amendment, Proposed)
+- Site Health's Info tab is served with an installed theme, its features, folder and parent listed
+- Fixed: a theme's Customizer callback that escapes a text or asks for an address failed with "no page is being rendered", so its controls were missing. The same holds for the other tags that read no query: formatting, the login, archive and author links, and a post named by its ID
+- Fixed: a theme's `excerpt_more` and `body_class` callbacks answer in the REST API, the feeds and embeds, where they failed: the tags of the post (`get_the_ID()`, `get_permalink()`, `get_the_title()` and their kin) read the post being rendered, and an embed's conditional tags its query. An embed's `body_class` names the installed theme
+- Fixed: under a theme without a `theme.json`, the content the REST API renders keeps the group block's inner container, and the Search widget prints the older form for a theme without `html5` support for `search-form`, as PHP does
+- Fixed: the Customizer's preview frame has no toolbar and no edit links, and a preview opened outside the frame drops the frame's channel from its address; the block editor has the block styles sheet of a theme that supports `wp-block-styles`
+- Admin pages nothing registered answer 404 as in WordPress, and `media`, `moderation`, `my-sites` and `ms-delete-site` answer as WordPress's files do. They answered 501
+- Recorded from PHP: the excerpts Twenty Twenty-One ends outside its templates, the editor's page as each role, 256 requests of `reference/rest/block-widgets.list` with the options each write leaves, Site Health with three package themes, and nine paths of `reference/admin-page/plain.sh`
 ## 2026-12-27: Plugins that decide who needs a post's password
 
 - Fixed: a plugin's `post_password_required` was asked where a page shows a post, but not where a comment is posted, so a post it had ask for a password still took comments, nor where the REST API gives a post's content and excerpt, its classes and its comments. It is asked in each, in the content abilities, in the embed's classes, before a post is made sticky, and in hs-admin's comment counts, comments list, dashboard and excerpts, as in WordPress
@@ -41,6 +51,16 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `wp-trackback.php` fires `wp`, as in WordPress
 - Fixed: robots.txt was served for a query WordPress makes a 404 of its own (`?p=-1&robots=1`, `?monthnum=13&robots=1`), where it shows the page
 - Recorded from PHP: 35 requests of `reference/query-kinds/golden.sh`
+## 2026-12-28: Query loops, patterns and live state of an extension's blocks
+
+- An extension's block gives core's query loop blocks their query (SDK 0.10): the post template, the pagination, the total and the text for no results read the context it provides, as in WordPress. `query_loop_block_query_vars` runs with WordPress's arguments; its answer is held to what the visitor may see
+- A plugin registers block patterns and their categories, and takes out its own and core's (`block_patterns`, SDK 0.10). The names of the theme and of other extensions are refused, where PHP lets the last one win
+- Block types of extensions have their layout, position, state styles, duotone, custom CSS and dimensions applied as core's have
+- State derived for each element (`interactivity::derive`, SDK 0.10), as a PHP plugin does with a closure, and `{}` in a store stays an object
+- The variations of `core/post-terms` and `core/navigation-link` for an extension's taxonomies and post types are on `wp/v2/block-types`
+- Fixed: a page with core's accordion lists its derived state for the browser (`derivedStateClosures`), as WordPress 7.2 does
+- Fixed: `render_block` filters see the items of core's post and term templates, and `get_avatar_url()` of a user who does not exist answers the default avatar
+- Recorded from PHP: 12 pages of `reference/plugins/loops-golden.sh`, 54 requests of `reference/rest/own-patterns.list` and `own-variations.list`, and 2 more pages of `reference/plugins/interactivity-golden.sh`
 
 ## 2026-12-27: What a save's hooks read, a plugin's own admin actions, and lists of users by column
 
@@ -50,6 +70,15 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `date_i18n()` and `wp_date()` answer on a site in another language, with English names, as WordPress does without that language's files. They were refused
 - A list of users takes `fields`: a column's name or a list of them, `ID` among them, each within what the grants already show. A password hash and an activation key are never told
 - Recorded from PHP: 22 lists of users, four cases of terms and their save actions, one write action, 17 row actions and three saves
+## 2026-12-28: Taxonomies of extensions on posts and pages
+
+- A taxonomy an extension registers for `post` or `page` is served as WordPress serves it: its box in the classic editor with Add New and the most used terms, its column, Quick Edit and Bulk Edit in the lists, and its field, filters, links and description in the REST API, where the block editor's panel reads and saves it. Assigning a term needs the taxonomy's `assign_terms`, adding one its `edit_terms`. Before, its terms were left out of all of these, and a form that sent them was answered 501 or lost them
+- A saved post without a term is given the taxonomy's `default_term` where that term exists
+- The block editor opens for a post another person is editing and says who, leaving them the lock, and for the address with a `message` that an action sends back to; both were answered 501
+- A form may send `tags_input` and the fields of the old post formats (`_format_url`, `_format_quote` and others), each cleaned as WordPress cleans it; they were answered 501. A user who may not edit posts sets no tags by `tags_input`, which WordPress does not check
+- Fixed: deleting a post without a title or any content over REST says that it cannot be deleted, no longer that the database failed
+- Recorded from PHP: 96 requests of `reference/classic-editor/golden.sh posts`, 354 of `reference/rest/core-taxes.list` and 8 of `reference/post-edit/editor-golden.sh states`
+
 ## 2026-12-27: Posts and pages in the classic editor
 
 - A plugin that turns the block editor off for posts and pages (`use_block_editor_for_post_type`, `use_block_editor_for_post`) gives them WordPress's classic editor: new and existing ones, with categories, tags, formats, the sticky checkbox, page templates, the notices of the posts page and the privacy policy page, a draft of the Customizer's, and the help tabs. v0.2.11 opened the block editor in spite of the filter

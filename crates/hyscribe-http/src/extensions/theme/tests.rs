@@ -7632,8 +7632,8 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
         &format!("{avatar}?s=50&d=mm&r=g"),
         email,
         &unserved,
-        &unserved,
-        &unserved,
+        "https://secure.gravatar.com/avatar/?s=96&d=mm&r=g",
+        &format!("{avatar}?s=96&d=mm&r=g"),
         &unserved,
         &unserved,
         "Ok(())",
@@ -8650,16 +8650,24 @@ fn block_styles_are_held_to_their_bounds() {
 fn an_extension_theme_registers_patterns_and_styles_with_css() {
     let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
     let theme = Theme::default();
-    let pattern =
-        |name: &str, args: &str| theme.answer(&ThemeCall::BlockPattern(name.into(), json(args)));
-    let category =
-        |name: &str, args: &str| theme.answer(&ThemeCall::PatternCategory(name.into(), json(args)));
+    let pattern = |name: &str, args: &str| {
+        of(
+            "t",
+            &theme,
+            &ThemeCall::BlockPattern(name.into(), json(args)),
+        )
+    };
+    let category = |name: &str, args: &str| {
+        of(
+            "t",
+            &theme,
+            &ThemeCall::PatternCategory(name.into(), json(args)),
+        )
+    };
     let refused = |why: &str| Err(why.to_string());
     let hero = "{\"name\":\"other\",\"title\":\"Hero\",\"content\":\"<p>a</p>\"}";
-    let elsewhere = "patterns are registered under a theme package only";
-    assert_eq!(pattern("t/hero", hero), refused(elsewhere));
-    assert_eq!(category("t", "{}"), refused(elsewhere));
     lock(&theme.0).classic = true;
+    lock(&theme.0).themes = ["t".into(), String::new()];
 
     let strings = "a pattern's title and content are strings";
     for args in [
@@ -8722,12 +8730,123 @@ fn an_extension_theme_registers_patterns_and_styles_with_css() {
     assert_eq!(held(&registers.block_styles), [named("acme/box", labelled)]);
 }
 
+/// The answer to a pattern call of the extension `slug`.
+fn of(slug: &str, theme: &Theme, call: &ThemeCall) -> Result<Value, String> {
+    theme.pattern_call(slug, call).unwrap()
+}
+
+/// A plugin's patterns are its own: the theme's and another plugin's names
+/// are refused, core's are replaced and taken out, and a name taken out is
+/// free again.
+#[test]
+fn a_plugin_s_patterns_are_its_own() {
+    let theme = Theme::default();
+    lock(&theme.0).classic = true;
+    lock(&theme.0).themes = ["t".into(), String::new()];
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let hero = "{\"title\":\"Hero\",\"content\":\"a\"}";
+    let add = |slug: &str, name: &str| {
+        of(
+            slug,
+            &theme,
+            &ThemeCall::BlockPattern(name.into(), json(hero)),
+        )
+    };
+    let remove = |slug: &str, name: &str, category: bool| {
+        of(
+            slug,
+            &theme,
+            &ThemeCall::UnregisterPattern(name.into(), category),
+        )
+    };
+    let (yes, no) = (Ok(Value::Bool(true)), Ok(Value::Bool(false)));
+    let refused = |why: &str| Err(why.to_string());
+    assert_eq!(add("t", "t/hero"), Ok(Value::Null));
+    assert_eq!(add("a", "a/hero"), Ok(Value::Null));
+    let themes = refused("the block pattern t/hero is the theme's");
+    assert_eq!(add("a", "t/hero"), themes.clone().map(|()| Value::Null));
+    assert_eq!(remove("a", "t/hero", false), themes.map(|()| Value::Null));
+    let others = refused("the block pattern a/hero is a's");
+    assert_eq!(add("b", "a/hero"), others.clone().map(|()| Value::Null));
+    assert_eq!(remove("b", "a/hero", false), others.map(|()| Value::Null));
+    assert_eq!(lock(&theme.0).plugin_patterns.patterns.len(), 1);
+    assert_eq!(remove("a", "a/hero", false), yes);
+    assert_eq!(remove("a", "a/hero", false), no);
+    assert_eq!(add("b", "a/hero"), Ok(Value::Null));
+    // The theme takes out its own.
+    assert_eq!(remove("t", "t/hero", false), yes);
+    assert_eq!(remove("t", "t/hero", false), no);
+    // Core's once, and back under the plugin's name.
+    let standard = "core/query-standard-posts";
+    assert_eq!(remove("a", standard, false), yes);
+    assert_eq!(remove("a", standard, false), no);
+    assert_eq!(add("a", standard), Ok(Value::Null));
+    assert_eq!(remove("a", standard, false), yes);
+    assert_eq!(remove("a", "text", true), yes);
+    assert_eq!(remove("a", "text", true), no);
+    assert_eq!(remove("a", "none", true), no);
+    let own = ThemeCall::PatternCategory("own".into(), Value::Null);
+    assert_eq!(of("a", &theme, &own), Ok(Value::Null));
+    assert_eq!(remove("a", "own", true), yes);
+    assert!(lock(&theme.0).plugin_patterns.categories.is_empty());
+    assert_eq!(theme.pattern_call("a", &ThemeCall::HavePosts), None);
+    // Next to the one of the other plugin.
+    for n in 1..MOST_PATTERNS {
+        assert_eq!(add("a", &format!("a/{n}")), Ok(Value::Null));
+    }
+    let full = refused("a request registers at most 256 block patterns");
+    assert_eq!(add("a", "a/more"), full.map(|()| Value::Null));
+}
+
+/// A derived state is one closure at a path of its store, the last given
+/// its callback; a page holds and runs a bounded number of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn derived_states_are_bounded() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let derive = |path: &str, callback: u32| theme.derive(("a", callback), "a", path);
+        assert!(derive("x", 1).is_err());
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let run = |namespace: &str, path: &str| {
+            let none = Value::Null;
+            theme.derivation(&Derived {
+                namespace: namespace.as_bytes(),
+                path: path.as_bytes(),
+                contexts: &none,
+                element: &none,
+            })
+        };
+        assert_eq!(derive("x.y", 1), Ok(()));
+        assert_eq!(derive("x.y", 2), Ok(()));
+        assert_eq!(run("a", "x.y"), Some(("a".into(), 2)));
+        assert_eq!(run("a", "x"), None);
+        assert_eq!(run("b", "x.y"), None);
+        let state = theme.seeded().state;
+        let json = hyscribe_phpser::json_encode(&Value::Array(state)).unwrap();
+        assert_eq!(json, br#"{"a":{"x":{"y":{}}}}"#);
+        for n in 1..256 {
+            assert_eq!(derive(&format!("n{n}"), 0), Ok(()));
+        }
+        let full = Err("a page holds at most 256 derived states".to_string());
+        assert_eq!(derive("more", 0), full);
+        assert_eq!(derive("x.y", 3), Ok(()));
+        for _ in 3..10_000 {
+            assert!(run("a", "x.y").is_some());
+        }
+        assert_eq!(run("a", "x.y"), None);
+    })
+    .await
+    .unwrap();
+}
+
 /// The patterns, their categories and the block styles of a request are
 /// bounded in number, and together in size.
 #[test]
 fn a_theme_s_registrations_are_bounded() {
     let theme = Theme::default();
     lock(&theme.0).classic = true;
+    lock(&theme.0).themes = ["t".into(), String::new()];
     let sized = |size: usize| {
         let content = Value::String(vec![b'a'; size]);
         let mut args = Value::Array(Vec::new());
@@ -8736,23 +8855,23 @@ fn a_theme_s_registrations_are_bounded() {
         args
     };
     let register =
-        |name: String, size: usize| theme.answer(&ThemeCall::BlockPattern(name, sized(size)));
+        |name: String, size: usize| of("t", &theme, &ThemeCall::BlockPattern(name, sized(size)));
     for n in 0..256 {
         assert_eq!(register(format!("t/{n}"), 0), Ok(Value::Null));
         let category = ThemeCall::PatternCategory(format!("{n}"), Value::Null);
-        assert_eq!(theme.answer(&category), Ok(Value::Null));
+        assert_eq!(of("t", &theme, &category), Ok(Value::Null));
     }
-    let many = Err("a theme registers at most 256 block patterns".to_string());
+    let many = Err("a request registers at most 256 block patterns".to_string());
     assert_eq!(register("t/more".into(), 0), many);
     assert_eq!(register("t/0".into(), 1), Ok(Value::Null));
     let more = ThemeCall::PatternCategory("more".into(), Value::Null);
-    let many = Err("a theme registers at most 256 pattern categories".to_string());
-    assert_eq!(theme.answer(&more), many);
+    let many = Err("a request registers at most 256 pattern categories".to_string());
+    assert_eq!(of("t", &theme, &more), many);
 
     // `{"title":"a","content":"","name":"t\/0"}` around the content.
     let around = 40;
     let left = (4 << 20) - lock(&theme.0).registered_bytes;
-    let full = Err("a theme registers at most 4 MiB of patterns and block styles".to_string());
+    let full = Err("a request registers at most 4 MiB of patterns and block styles".to_string());
     assert_eq!(register("t/0".into(), left - around + 1), full);
     assert_eq!(register("t/0".into(), left - around), Ok(Value::Null));
     assert_eq!(lock(&theme.0).registered_bytes, 4 << 20);
@@ -8761,7 +8880,7 @@ fn a_theme_s_registrations_are_bounded() {
         theme.answer(&ThemeCall::BlockStyle("a/b".into(), style)),
         full
     );
-    assert_eq!(theme.answer(&more), full);
+    assert_eq!(of("t", &theme, &more), full);
 }
 
 /// The editors load the stylesheets the registered block styles name, one
@@ -9923,6 +10042,33 @@ async fn a_header_s_mods_that_cannot_be_read_are_not_served() {
     });
 }
 
+/// A tag that reads no query answers where no page renders, as in a theme's
+/// `customize_register` callback; one that does is refused there, and so is
+/// every tag before the request has its site.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_that_read_no_query_answer_without_a_page() {
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let (request, _, _) = page_of(&site, "/").await.unwrap();
+    let theme = Theme::new(true);
+    let escaped = print("esc_url", &["http://h/?a=1&b=2"]);
+    assert_eq!(theme.answer(&escaped), Err(NO_SITE.into()));
+    theme.read_from(&site);
+    let url = "http://h/?a=1&#038;b=2";
+    assert_eq!(theme.answer(&escaped), Ok(text(url)));
+    let home = get("home_url", &["/x"]);
+    let home_url = text(&format!("{}/x", site.home));
+    assert_eq!(theme.answer(&home), Ok(home_url));
+    let has = |name: &str| ThemeCall::Conditional(name.into(), Vec::new());
+    assert_eq!(theme.answer(&has("is_rtl")), Ok(Value::Bool(false)));
+    assert_eq!(theme.answer(&has("is_single")), Err(NO_PAGE.into()));
+    assert_eq!(theme.answer(&print("the_title", &[])), Err(NO_PAGE.into()));
+    assert_eq!(theme.answer(&ThemeCall::HavePosts), Err(NO_PAGE.into()));
+    // On a request whose page has not begun to print, too.
+    theme.begin_request((&site, &request), None);
+    assert_eq!(theme.answer(&escaped), Ok(text(url)));
+    assert_eq!(theme.answer(&print("the_title", &[])), Err(NO_PAGE.into()));
+}
+
 /// Styles that need each other print nothing, `wp_print_styles()` needs a
 /// page, and a `path` is not read on a site without packages' folders.
 #[tokio::test(flavor = "multi_thread")]
@@ -10026,4 +10172,169 @@ async fn the_frontpage_filters_see_what_the_classic_theme_has() {
     assert_eq!(given("frontpage_template_hierarchy"), Some(hierarchy));
     // The front page's was found, so no later type is asked for.
     assert_eq!(given("page_template_hierarchy"), None);
+}
+
+/// Where no PHP template renders, a tag of the post answers for the post a
+/// rendering has as its global one: over a REST request, over a feed or a
+/// block template, and with no page at all. A classic page's loop answers
+/// for itself, and a post that is gone or cannot be read is not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_post_being_rendered_answers_its_tags() {
+    use hyscribe_render::global::{Global, publishing};
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let (request, _, _) = page_of(&site, "/?p=1").await.unwrap();
+    let broken = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let mut broken = Arc::try_unwrap(broken).ok().unwrap();
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    let rendering = |post: u64, looping: bool| Global {
+        post: Some(post),
+        in_the_loop: looping,
+        in_the_content: false,
+    };
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let asked = |global: Option<Global>| {
+            let ask = || {
+                let calls = [
+                    get("get_the_ID", &[]),
+                    print("the_title", &[]),
+                    get("get_the_author", &[]),
+                    ThemeCall::InTheLoop,
+                ];
+                let told = calls.map(|call| String::from_utf8(told(&theme, call)).unwrap());
+                told.join(" | ")
+            };
+            match global {
+                Some(global) => publishing(global, ask),
+                None => ask(),
+            }
+        };
+        let no_page = format!("{:?}", Err::<Value, String>(NO_PAGE.into()));
+        let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into()));
+        let sample = "2 | Sample Page | admin | true";
+        theme.read_from(&site);
+        assert_eq!(asked(None), [no_page.as_str(); 4].join(" | "));
+        assert_eq!(asked(Some(rendering(2, true))), sample);
+        theme.begin_request((&site, &request), None);
+        assert_eq!(asked(Some(rendering(2, true))), sample);
+        let outside = "2 | Sample Page | admin | false";
+        assert_eq!(asked(Some(rendering(2, false))), outside);
+        let gone = format!("false | {unserved} |  | true");
+        assert_eq!(asked(Some(rendering(999, true))), gone);
+        let none = format!("false | {unserved} |  | false");
+        assert_eq!(asked(Some(Global::default())), none);
+        // A tag of the query is the request's, not the post's.
+        let single = ThemeCall::Conditional("is_single".into(), Vec::new());
+        let single = publishing(rendering(2, true), || theme.answer(&single));
+        assert_eq!(single, Ok(Value::Bool(true)));
+        let feed = Request {
+            feed: true,
+            ..request.clone()
+        };
+        theme.begin_blocks((&site, &feed));
+        assert_eq!(asked(Some(rendering(2, true))), sample);
+        assert!(theme.finish().is_ok());
+        // A template of the theme has the loop's post, whatever renders in it.
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        theme.answer(&ThemeCall::ThePost).unwrap();
+        let own = "1 | Hello world! | admin | true";
+        assert_eq!(asked(Some(rendering(2, false))), own);
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+        theme.begin_request((&broken, &request), None);
+        let read = publishing(rendering(2, true), || theme.answer(&get("get_the_ID", &[])));
+        assert!(read.is_err_and(|why| why.contains("missing_")));
+    })
+    .await
+    .unwrap();
+}
+
+/// The helpers that read no page answer where none renders, as on
+/// `customize_register`: formatting, the site's links, and a post by its ID.
+#[tokio::test(flavor = "multi_thread")]
+async fn helpers_answer_without_a_page() {
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let theme = Theme::new(true);
+    theme.read_from(&site);
+    let answers = [
+        get("wp_trim_words", &["one two three", "2", "."]),
+        get("wptexturize", &["\"a\""]),
+        ThemeCall::Get("number_format_i18n".into(), vec![Value::Int(1234)]),
+        get("make_clickable", &["http://h.test/"]),
+        ThemeCall::Get("get_the_title".into(), vec![Value::Int(1)]),
+        ThemeCall::Get("get_permalink".into(), vec![Value::Int(2)]),
+        ThemeCall::Get("get_author_posts_url".into(), vec![Value::Int(1)]),
+        get("wp_login_url", &[]),
+        ThemeCall::Conditional(
+            "post_type_supports".into(),
+            vec![text("page"), text("title")],
+        ),
+        print("the_privacy_policy_link", &[]),
+        print("wp_print_inline_script_tag", &["a();"]),
+    ]
+    .map(|call| String::from_utf8(told(&theme, call)).unwrap());
+    let home = &site.home;
+    let expected = [
+        "one two.",
+        "&#8220;a&#8221;",
+        "1,234",
+        "<a href=\"http://h.test/\" rel=\"nofollow\">http://h.test/</a>",
+        "Hello world!",
+        &format!("{home}/?page_id=2"),
+        &format!("{home}/?author=1"),
+        &format!("{home}/wp-login.php"),
+        "true",
+        "",
+        "<script>\na();\n</script>\n",
+    ];
+    assert_eq!(answers, expected);
+}
+
+/// The excerpts a theme's `excerpt_more` ends are PHP's where no template
+/// prints them: in the REST API, the feeds and an embed
+/// (`package-excerpts.tsv`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_ends_excerpts_outside_its_templates_as_php() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_note', 'excerpt', 'auto')";
+    let content = include_str!("../../../../../reference/package-themes/excerpts.sql");
+    let db = content_db(&format!("{content}{active}")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let golden = include_str!("../../../tests/golden/package-excerpts.tsv");
+    let mut rows = 0;
+    for line in golden.lines() {
+        let (uri, excerpts) = line.split_once('\t').unwrap();
+        let excerpts = hyscribe_phpser::json_decode(excerpts.as_bytes()).unwrap();
+        let page = crate::admin::tests::page_of(served(&site, uri).await).await;
+        let page = match hyscribe_phpser::json_decode(page.as_bytes()) {
+            Some(posts) => {
+                let posts = posts.as_array().unwrap().iter();
+                let shown = posts.map(|(_, post)| {
+                    let rendered = post
+                        .get_str("excerpt")
+                        .and_then(|made| made.get_str("rendered"));
+                    lossy(&rendered.unwrap().to_php_string())
+                });
+                shown.collect()
+            }
+            None => page,
+        };
+        for (_, excerpt) in excerpts.as_array().unwrap() {
+            let excerpt = lossy(&excerpt.to_php_string());
+            assert!(page.contains(&excerpt), "{uri}: {excerpt}\n{page}");
+            rows += 1;
+        }
+    }
+    assert_eq!(rows, 9);
+    // The embed's body names the theme and has the class it adds for its query.
+    let embed = crate::admin::tests::page_of(served(&site, "/?p=901&embed=true").await).await;
+    let body = embed.lines().find(|line| line.starts_with("<body"));
+    let body = body.unwrap();
+    assert!(body.contains(" wp-theme-hyscribe-theme "), "{body}");
+    assert!(body.ends_with(" singular\">"), "{body}");
 }

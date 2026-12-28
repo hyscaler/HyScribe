@@ -12,7 +12,7 @@ use hyscribe_render::site::Site as Reads;
 use hyscribe_render::theme::Theme;
 
 use super::posts::Oracle;
-use super::site;
+use super::{answer, site, written};
 use crate::request::{content_type, is_json_media_type};
 use crate::*;
 
@@ -67,6 +67,15 @@ impl Site for Changed {
     }
     fn nav_menus(&self) -> Vec<(String, String)> {
         self.oracle.nav_menus()
+    }
+    fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
+        self.oracle.sidebars()
+    }
+    fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>> {
+        self.oracle.retrieve_widgets()
+    }
+    fn widget_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String> {
+        self.oracle.widget_form(base, shown, agent)
     }
     fn wp_hash(&self, data: &[u8]) -> Option<String> {
         self.oracle.wp_hash(data)

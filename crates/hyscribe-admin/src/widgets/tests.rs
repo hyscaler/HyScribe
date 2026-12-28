@@ -43,9 +43,6 @@ pub(crate) fn option(variant: &str, name: &str) -> Option<Option<Vec<u8>>> {
         }
         ("w84xownold", "widget_my-pages") => b"a:1:{i:7;a:0:{}}",
         ("w84xold", "widget_text") => b"a:1:{i:2;a:0:{}}",
-        ("w84xsniff", "widget_text") => {
-            b"a:2:{i:2;a:1:{s:4:\"text\";s:8:\"<b>x</b>\";}s:12:\"_multiwidget\";i:1;}"
-        }
         ("w84xcontent", "widget_text") => {
             b"a:2:{i:2;a:3:{s:4:\"text\";s:15:\"<p>x</TEXTAREA>\";s:6:\"filter\";s:7:\"content\";s:6:\"visual\";N;}s:12:\"_multiwidget\";i:1;}"
         }
@@ -313,7 +310,6 @@ fn what_is_not_ported_answers_501() {
         ("w84xlist", ""),
         ("w84xstring", ""),
         ("w84xold", ""),
-        ("w84xsniff", text),
         ("w84xscalar", text),
         ("w84xnone", ""),
         ("w84xplaced", ""),
@@ -371,6 +367,47 @@ fn the_screen_s_other_states() {
     assert!(page("w84tt1", "", &phone).contains("id=\"jquery-touch-punch-js\""));
     let asked = "?editwidget=archives-1&addnew=1&num=2&base=nope";
     assert!(page("w84tt1", asked, &BROWSER).contains("value=\"archives-1\""));
+}
+
+/// A text widget saved before the visual editor is legacy where it has
+/// markup, or line breaks and no paragraphs of its own.
+#[test]
+fn legacy_texts_are_told_from_the_others() {
+    let text = |value: &str| Value::String(value.into());
+    let two = "a\nb";
+    for (fields, legacy) in [
+        (vec![("text", text("x"))], false),
+        (vec![("text", text("\nx\n"))], false),
+        (vec![("text", text(two))], true),
+        (
+            vec![("text", text(two)), ("filter", Value::Bool(true))],
+            false,
+        ),
+        (
+            vec![("text", text(two)), ("filter", text("content"))],
+            false,
+        ),
+        (vec![("text", text("<b>x</b>"))], true),
+        (
+            vec![("text", text("<b>x</b>")), ("filter", Value::Bool(true))],
+            true,
+        ),
+        (
+            vec![("text", text("<b>x</b>")), ("visual", Value::Bool(true))],
+            false,
+        ),
+        (
+            vec![("text", text("x")), ("visual", Value::Bool(false))],
+            true,
+        ),
+        (vec![("text", text(""))], false),
+        (vec![], false),
+    ] {
+        let fields = fields.into_iter();
+        let instance = fields.map(|(name, value)| (Key::String(name.into()), value));
+        let instance = Value::Array(instance.collect());
+        assert_eq!(is_legacy_text(&instance), legacy, "{instance:?}");
+    }
 }
 
 /// The helpers' edges: integer keys, a class not known, text not UTF-8,
@@ -524,7 +561,7 @@ fn an_extension_s_widgets_are_listed_after_core_s() {
         assert_eq!(kind("told").description, "&lt;b&gt;");
         assert_eq!(kind("told").name, "<i>My</i> & pages");
         assert_eq!(kind("pages").name, "Pages");
-        let listed = |role| all_widgets(&|name| Role(role).option(name));
+        let listed = |role| registered_widgets(&|name| Role(role).option(name));
         let bare = listed("w84tt1:administrator").unwrap();
         let count = |base: &str| bare.iter().filter(|w| w.base == base).count();
         assert_eq!(
@@ -586,4 +623,25 @@ fn a_widget_of_an_unknown_class_has_no_form() {
         let posted = [("sidebars_widgets[sidebar-1]".to_string(), Some(ghost))];
         assert!(customize::customized(&role, &posted, ("/hs-admin/customize", false)).is_none());
     });
+}
+
+/// The Customizer's list of widgets names each by its class and number, and
+/// tells a class without an instance apart.
+#[test]
+fn registered_widgets_are_listed_by_class_and_number() {
+    let text = |stored: &'static [u8]| {
+        registered_ids(&move |name| match name {
+            "widget_text" => Some(stored.to_vec()),
+            _ => Some(b"a:0:{}".to_vec()),
+        })
+    };
+    let listed = text(b"a:2:{i:7;a:0:{}s:12:\"_multiwidget\";i:1;}").unwrap();
+    let of = |class: &str| {
+        let found = listed.iter().filter(|((base, _), _)| base == class);
+        found
+            .map(|((_, number), first)| (number.as_str(), *first))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of("text"), [("7", false)]);
+    assert_eq!(of("search"), [("1", true)]);
 }

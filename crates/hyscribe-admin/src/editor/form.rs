@@ -8,9 +8,10 @@ use std::borrow::Cow;
 use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_model::hooks::{apply_filters, apply_filters_truthy};
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::{Key, Value, is_empty_string};
 use hyscribe_render::template_types::PART_AREAS;
 use hyscribe_render::theme::Theme;
+use hyscribe_render::user_avatar_url;
 
 use super::boxes::{Placed, available_script, sortables};
 use super::settings::Settings;
@@ -19,13 +20,13 @@ use crate::admin_bar::{BarSite, Browser};
 use crate::list_table::wp_referer_field;
 use crate::own_types::Labels;
 use crate::page::{json, object, text};
-use crate::posts::{PostType, PostsSite};
+use crate::posts::{PostType, PostsSite, lock_holder};
 
 /// The post being edited, as the view found it.
 pub struct Editing<'a> {
     /// The post, an auto-draft for `post-new.php`.
     pub post: &'a Post,
-    /// The edit lock the view set, `time:user`.
+    /// The edit lock the view set, `time:user`, unless another user holds it.
     pub lock: &'a str,
     /// The browser that asks.
     pub browser: &'a Browser<'a>,
@@ -50,7 +51,7 @@ pub(crate) fn part_areas() -> Value {
 
 /// `user_can_richedit()` in `browser`, for a user whose `rich_editing` is
 /// as stored; the browser as `vars.php` tells it.
-fn user_can_richedit(rich_editing: Option<Vec<u8>>, browser: &Browser) -> bool {
+pub(crate) fn user_can_richedit(rich_editing: Option<Vec<u8>>, browser: &Browser) -> bool {
     if rich_editing.as_deref() != Some(b"true") {
         return false;
     }
@@ -104,10 +105,25 @@ pub fn custom_settings(site: &dyn PostsSite, editing: &Editing) -> Settings {
         object(all.collect())
     };
     let id = post.id;
-    let lock = object(vec![
-        ("isLocked", Value::Bool(false)),
-        ("activePostLock", text(editing.lock)),
-    ]);
+    let lock = match lock_holder(site, post) {
+        Some(holder) => {
+            let mut user = vec![("name", Value::String(holder.display_name.clone()))];
+            let shown = site.option("show_avatars").unwrap_or_default();
+            if !is_empty_string(&shown) {
+                let option = |name: &str| site.option(name);
+                let avatar = user_avatar_url(&option, &holder, 128);
+                user.push(("avatar", avatar));
+            }
+            object(vec![
+                ("isLocked", Value::Bool(true)),
+                ("user", object(user)),
+            ])
+        }
+        None => object(vec![
+            ("isLocked", Value::Bool(false)),
+            ("activePostLock", text(editing.lock)),
+        ]),
+    };
     let utils = object(vec![
         ("nonce", text(&site.nonce(&format!("lock-post_{id}")))),
         (

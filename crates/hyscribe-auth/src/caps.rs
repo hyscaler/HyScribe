@@ -283,8 +283,8 @@ pub fn taxonomy_cap(taxonomy: &str, name: &str) -> Option<String> {
 /// request registered it, else `None`.
 pub fn own_taxonomy_caps(taxonomy: &str) -> Option<OwnCaps> {
     let own = hooks::taxonomies();
-    let (_, args) = own.into_iter().find(|(name, _)| name == taxonomy)?;
-    Some(OwnCaps::registered(&args))
+    let own = own.into_iter().find(|own| own.name == taxonomy)?;
+    Some(OwnCaps::registered(&own.args))
 }
 
 /// [`taxonomy_cap`] for a taxonomy core registers or an extension did.
@@ -330,7 +330,7 @@ pub fn roles_with(data: &dyn CapabilityData, prefix: &str, cap: &str) -> Vec<Str
 }
 
 /// A user's capabilities, as `WP_User` loads them for the site.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct User {
     id: u64,
     /// `caps`, `cap_key` and `roles`, as stored and derived.

@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
-use hyscribe_model::hooks::{BlockAssets, BlockPiece, ExtBlock, ExtWidget, Unrun};
+use hyscribe_model::hooks::{
+    BlockAssets, BlockPiece, ExtBlock, ExtWidget, RegisteredTaxonomy, Unrun,
+};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
@@ -405,6 +407,9 @@ pub(crate) const USER_HAS_CAP: &str = "user_has_cap";
 /// `[uploads] folders`), whose answers each extension's folders bound.
 const UPLOAD_DIR: &str = "upload_dir";
 const UNIQUE_FILENAME: &str = "wp_unique_filename";
+/// The filter of a query loop's arguments, which its answer must keep to
+/// what the extension may read.
+const QUERY_LOOP_VARS: &str = "query_loop_block_query_vars";
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -540,6 +545,22 @@ impl Request {
     pub fn callback(&self, slug: &str, callback: u32, hook: &str, args: &[Value]) -> Option<Value> {
         let ext = self.index(slug)?;
         self.0.call(ext, callback, hook, args, Registered::Other)
+    }
+
+    /// [`Request::callback`] in a further instance while the extension's own
+    /// is running, as markup a callback asked the host for is processed.
+    pub fn callback_nested(
+        &self,
+        slug: &str,
+        callback: u32,
+        hook: &str,
+        args: &[Value],
+    ) -> Option<Value> {
+        let ext = self.index(slug)?;
+        let called = self
+            .0
+            .call_nested((ext, callback), hook, args, Registered::Other);
+        called.answer()
     }
 
     /// Whether any extension has a callback on `hook`: the host's own
@@ -1334,9 +1355,14 @@ impl hyscribe_model::hooks::Dispatch for Request {
         Request::post_types(self)
     }
 
-    fn taxonomies(&self) -> Vec<(String, Value)> {
+    fn taxonomies(&self) -> Vec<RegisteredTaxonomy> {
         let own = Request::taxonomies(self).into_iter();
-        own.map(|own| (own.name, own.args)).collect()
+        let own = own.map(|own| RegisteredTaxonomy {
+            name: own.name,
+            object_types: own.object_types,
+            args: own.args,
+        });
+        own.collect()
     }
 
     fn theme_supports(&self, feature: &str) -> bool {
@@ -1644,6 +1670,9 @@ impl Shared {
                 Fired::Filter if hook == UPLOAD_DIR || hook == UNIQUE_FILENAME => {
                     self.keeps_to_folders(ext, hook, args, answer.as_ref())
                 }
+                Fired::Filter if hook == QUERY_LOOP_VARS => {
+                    self.may_query(ext, registered.callback, args.first(), answer.as_ref())
+                }
                 Fired::Filter => true,
                 Fired::Action => false,
                 Fired::Print => {
@@ -1717,6 +1746,30 @@ impl Shared {
             }
             _ => false,
         }
+    }
+
+    /// Whether an answer of extension `ext` to the filter of a query loop's
+    /// arguments names only what the extension may read; one that does not
+    /// is reported.
+    fn may_query(
+        &self,
+        ext: usize,
+        callback: u32,
+        given: Option<&Value>,
+        answer: Option<&Value>,
+    ) -> bool {
+        let extension = self.extensions.list.get(ext);
+        let (Some(extension), Some(given), Some(answer)) = (extension, given, answer) else {
+            return false;
+        };
+        let Err(why) = crate::calls::loop_vars(&extension.grants, given, answer) else {
+            return true;
+        };
+        if self.tells(extension) {
+            let fault = Fault::Value(format!("{why:?}"));
+            self.report(extension, QUERY_LOOP_VARS, Some(callback), fault);
+        }
+        false
     }
 
     /// Whether `cap` is a capability of extension `ext`'s own.

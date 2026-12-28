@@ -847,3 +847,19 @@ fn a_split_action_counts_from_the_start_even_without_a_listener() -> Result<(), 
     });
     Ok(())
 }
+
+/// Nothing is called for an extension that is not there, and an answer to
+/// a query loop's filter needs one, and what it was given.
+#[test]
+fn a_callback_of_no_extension_answers_nothing() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    assert_eq!(request.callback_nested("nobody", 1, "x", &[]), None);
+    let vars = Value::Array(Vec::new());
+    assert!(request.0.may_query(0, 1, Some(&vars), Some(&vars)));
+    assert!(!request.0.may_query(9, 1, Some(&vars), Some(&vars)));
+    assert!(!request.0.may_query(0, 1, None, Some(&vars)));
+    assert!(!request.0.may_query(0, 1, Some(&vars), None));
+    assert_eq!(faults(&request), []);
+    Ok(())
+}

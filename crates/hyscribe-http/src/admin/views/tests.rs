@@ -337,6 +337,8 @@ async fn the_block_editor_s_page_is_served() {
         let response = crate::admin::tests::send(&site, "GET", path, &cookies, None).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         let page = crate::admin::tests::page_of(response).await;
+        // The import map has the modules of what the administrator may do.
+        assert!(page.contains("\"@wordpress/core-actions/page\":"), "{path}");
         let ours = preloaded(&page);
         // The new page's ID is the scratch database's.
         let php: Vec<String> = php_paths(case)
@@ -357,6 +359,67 @@ async fn the_block_editor_s_page_is_served() {
         .await
         .unwrap();
     assert!(lock.is_some());
+}
+
+/// A post another user edits opens in the block editor, which says who edits
+/// it (`post-editor-states.tsv`), and they keep their lock.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_block_editor_of_a_locked_post_leaves_the_lock() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let users = include_str!("../../../../../reference/rest/users.sql");
+    let users = users.split("\n-- cleanup\n").next().unwrap();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    sqlx::raw_sql(users).execute(&mut conn).await.unwrap();
+    let lock = format!("{}:701", crate::now());
+    sqlx::query(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_edit_lock', ?)",
+    )
+    .bind(&lock)
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = crate::admin::tests::logged_in(&db.name, dir.path()).await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let site = std::sync::Arc::into_inner(site)
+        .unwrap()
+        .with_writer(writer);
+    let site = std::sync::Arc::new(site);
+    let path = "/hs-admin/post?post=1&action=edit&message=1";
+    let response = crate::admin::tests::send(&site, "GET", path, &cookies, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = crate::admin::tests::page_of(response).await;
+    let golden = include_str!("../../../../hyscribe-admin/tests/golden/post-editor-states.tsv");
+    let row = "edit-post-administrator-locked\tsettings.postLock\t";
+    let php = golden.lines().find_map(|line| line.strip_prefix(row));
+    let php = php.unwrap();
+    assert!(page.contains(&format!("\"postLock\":{php}")), "{php}");
+    let kept = "SELECT meta_value FROM wp_postmeta WHERE post_id = 1 AND meta_key = '_edit_lock'";
+    let kept: String = sqlx::query_scalar(kept).fetch_one(&mut conn).await.unwrap();
+    assert_eq!(kept, lock);
+    // A lock let go of is the viewer's.
+    let old = "UPDATE wp_postmeta SET meta_value = '1:701' WHERE meta_key = '_edit_lock'";
+    sqlx::query(old).execute(&mut conn).await.unwrap();
+    let response = crate::admin::tests::send(&site, "GET", path, &cookies, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let kept = "SELECT meta_value FROM wp_postmeta WHERE post_id = 1 AND meta_key = '_edit_lock'";
+    let kept: String = sqlx::query_scalar(kept).fetch_one(&mut conn).await.unwrap();
+    assert!(kept.ends_with(":1"), "{kept}");
 }
 
 /// The paths a served editor page preloads, as the oracle writes them.
@@ -490,6 +553,7 @@ async fn a_failed_begin_ends_the_editor_s_view() {
         &target,
         Some(("twentytwentyfive", "")),
         (None, true),
+        false,
     )
     .await;
     assert!(matches!(written, Err(Error::Db(_))));

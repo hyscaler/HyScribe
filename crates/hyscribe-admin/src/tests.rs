@@ -347,6 +347,7 @@ impl Role {
             "pkparts" => "hs-parts",
             "pkpkid" => "hs-parts-child",
             "pktt1" => "twentytwentyone",
+            "pkwidgets" => "hs-widgets",
             _ => return None,
         })
     }
@@ -1682,6 +1683,15 @@ impl PageSite for Role {
         String::from_utf8(stylesheet).unwrap()
     }
     fn installed_themes(&self) -> Vec<crate::appearance::InstalledTheme> {
+        if self.variant() == "e5pkchild" {
+            let theme = |slug: &str| crate::appearance::InstalledTheme {
+                slug: slug.into(),
+                style: packages::theme(slug).style_css().into(),
+                screenshot: None,
+                package: crate::plugins::Plugin::default(),
+            };
+            return vec![theme("hs-json-child"), theme("hs-json")];
+        }
         // `x30themes`: the installed themes of `x36`, with the browser switch.
         if !self.variant().starts_with("x36") && self.variant() != "x30themes" {
             return Vec::new();
@@ -2660,7 +2670,8 @@ impl crate::posts::PostsSite for Role {
         if name == "category_children" && self.variant() == "stale" {
             return Some(b"a:0:{}".to_vec());
         }
-        if name == "show_avatars" && ["noavatars", "u3noavatars"].contains(&self.variant())
+        if name == "show_avatars"
+            && ["noavatars", "u3noavatars", "e5lockplain"].contains(&self.variant())
             || name == "blog_public" && self.variant() == "layout"
         {
             return Some(b"0".to_vec());
@@ -2731,6 +2742,7 @@ impl crate::posts::PostsSite for Role {
             ("h9locks", 304, "_edit_lock") => b"9999999999",
             ("h9locks", 304, "_edit_last") => b"2",
             ("h9locks", 305, "_edit_lock") => b"9999999999:99",
+            ("e5lock" | "e5lockplain", _, "_edit_lock") => b"9999999999:701",
             ("s2published", 2, "_customize_changeset_uuid") => b"a b&c",
             _ => b"",
         };
@@ -2748,6 +2760,16 @@ impl crate::posts::PostsSite for Role {
     fn userdata(&self, id: u64) -> Option<hyscribe_model::User> {
         if self.ttd() {
             return crate::media::content::user(id);
+        }
+        if self.variant().starts_with("e5lock") {
+            // The holder of the locks, a user of `reference/rest/users.sql`.
+            return (id == 701).then(|| hyscribe_model::User {
+                id,
+                display_name: b"editor".to_vec(),
+                login: b"editor".to_vec(),
+                email: b"editor@example.test".to_vec(),
+                ..hyscribe_model::User::default()
+            });
         }
         let listed = || {
             let users = self.content_users(self.users_content());
@@ -2943,6 +2965,10 @@ impl crate::posts::PostsSite for Role {
 /// The oracle's database, and in the `o35` variants an installation in
 /// primary mode over HTTPS with limits of its own.
 impl crate::site_health::HealthSite for Role {
+    fn theme_folder(&self, slug: &str) -> Option<String> {
+        let packaged = slug.starts_with("hs-");
+        packaged.then(|| format!("/var/www/html/wp-content/themes/{slug}"))
+    }
     fn install(&self) -> crate::site_health::Install {
         crate::site_health::Install {
             binary: "/srv/hyscribe/hyscribe".into(),

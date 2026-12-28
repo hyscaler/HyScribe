@@ -29,6 +29,7 @@ const LISTED: [&str; 3] = ["post", "page", "attachment"];
 const PROTECTED: [&str; 3] = ["draft", "pending", "future"];
 
 /// A logged in user and their capabilities.
+#[derive(Clone)]
 pub(crate) struct Viewer {
     /// What the render and the queries see of them.
     pub(crate) seen: hyscribe_model::Viewer,

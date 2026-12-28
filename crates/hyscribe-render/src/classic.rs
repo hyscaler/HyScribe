@@ -44,6 +44,7 @@ mod text;
 pub use mods::Mods;
 pub use posts::split_term_ids;
 pub(crate) use posts::visible;
+pub(crate) use search_form::markup as search_form;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
 pub use text::{TEXT_TAGS, text_tag};
@@ -178,6 +179,13 @@ impl Classic {
         self.current = Some(current);
         self.global = current;
         self.set_up = true;
+    }
+
+    /// `setup_postdata()` of the request's first post, `in_the_loop` as the
+    /// rendering that has it as its global post says.
+    pub fn set_up_post(&mut self, in_the_loop: bool) {
+        self.set_up = true;
+        self.in_the_loop = in_the_loop;
     }
 
     /// `wp_reset_postdata()`: the global post is the main query's again,

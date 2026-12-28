@@ -330,7 +330,7 @@ async fn the_editor_s_preloads_render_in_the_admin() {
         let mut reads = crate::login::LoginReads::new(&site, Handle::current(), crate::now());
         reads.act_as(1, Vec::new());
         let paths = [("GET", "/wp/v2/posts/962?context=edit".to_string())];
-        crate::rest::preloads(&reads, (1, "127.0.0.1:8081"), &paths)
+        crate::rest::preloads(&reads, (1, "127.0.0.1:8081", b""), &paths)
     });
     let memo = hyscribe_phpser::json_encode(&memo.await.unwrap().unwrap()).unwrap();
     let memo = String::from_utf8(memo).unwrap();
@@ -355,7 +355,7 @@ async fn the_editor_s_preloads_name_the_theme_served() {
             "/wp/v2/settings",
         ];
         let paths = paths.map(|path| ("GET", path.to_string()));
-        crate::rest::preloads(&reads, (1, "127.0.0.1:8081"), &paths)
+        crate::rest::preloads(&reads, (1, "127.0.0.1:8081", b""), &paths)
     });
     let memo = hyscribe_phpser::json_encode(&memo.await.unwrap().unwrap()).unwrap();
     let memo = String::from_utf8(memo).unwrap();

@@ -36,7 +36,8 @@ macro_rules! fixture {
 }
 
 /// The fixtures' files a package serves from `public/`.
-const FILES: [(&str, &str, &[u8]); 18] = [
+const FILES: [(&str, &str, &[u8]); 19] = [
+    fixture!("hs-widgets", "style.css"),
     fixture!("hs-plain", "style.css"),
     fixture!("hs-plain", "screenshot.png"),
     fixture!("hs-plain", "editor.css"),
@@ -135,6 +136,15 @@ fn setup(theme: &str) -> Vec<ThemeCall> {
             calls
         }
         "hs-json" => supports(json),
+        "hs-widgets" => {
+            let own = include_bytes!(
+                "../../../../../reference/package-themes/themes/hs-widgets/sidebars.json"
+            );
+            let own = json_decode(own).unwrap();
+            let sidebars = own.as_array().unwrap().iter();
+            let sidebars = sidebars.map(|(_, sidebar)| ThemeCall::Sidebar(sidebar.clone()));
+            sidebars.collect()
+        }
         "hs-parts" => {
             let support = ThemeCall::AddSupport("block-template-parts".into(), Vec::new());
             std::iter::once(support).chain(registers(theme)).collect()
@@ -225,7 +235,9 @@ async fn serving(dir: &std::path::Path, theme: &str, state: &str) -> Site {
     // The fixture's own setup in place of the test theme's.
     let undone = ThemeCall::RemoveSupport("automatic-feed-links".into());
     for call in std::iter::once(undone).chain(setup(theme)) {
-        running.theme.answer(&call).unwrap();
+        let pattern = running.theme.pattern_call(theme, &call);
+        let answered = pattern.unwrap_or_else(|| running.theme.answer(&call));
+        answered.unwrap();
     }
     let mut site = Site {
         running: Some(running),
@@ -236,7 +248,8 @@ async fn serving(dir: &std::path::Path, theme: &str, state: &str) -> Site {
 }
 
 /// `body`, a list of themes, without those the oracle did not have: Twenty
-/// Twenty-Two, embedded here, and the themes of `registering`.
+/// Twenty-Two, embedded here, the fixture of the widgets' cases
+/// and the themes of `registering`.
 fn without_others(body: &[u8]) -> (Vec<u8>, usize) {
     let mut listed: Vec<Value> = json_decode(body)
         .unwrap()
@@ -247,7 +260,12 @@ fn without_others(body: &[u8]) -> (Vec<u8>, usize) {
         .collect();
     listed.retain(|theme| {
         let slug = theme.get_str("stylesheet").and_then(Value::as_bytes);
-        let others = [&b"twentytwentytwo"[..], b"hs-parts", b"hs-parts-child"];
+        let others = [
+            &b"twentytwentytwo"[..],
+            b"hs-widgets",
+            b"hs-parts",
+            b"hs-parts-child",
+        ];
         slug.is_none_or(|slug| !others.contains(&slug))
     });
     let count = listed.len();
@@ -392,6 +410,177 @@ async fn twenty_twenty_one_answers_as_php() {
     let state = include_str!("../../../../../reference/rest/package-twentytwentyone.sql");
     let left = &["/posts/1&context=edit", "/pages/2&context=edit"];
     replay("twentytwentyone", golden, state, left).await;
+}
+
+/// The options the widgets' writes change, as `reference/rest/block-widgets.php`
+/// reports them.
+async fn stored_widgets() -> Value {
+    let query = "SELECT option_name, option_value FROM wp_options WHERE option_name IN \
+        ('sidebars_widgets', 'widget_block', 'widget_text', 'widget_search', 'widget_nav_menu') \
+        ORDER BY option_name";
+    let query = sqlx::query_as::<_, (String, Vec<u8>)>(query);
+    let rows = query.fetch_all(&mut saves_conn().await).await.unwrap();
+    let list = |values: Vec<Value>| Value::Array((0..).map(Key::Int).zip(values).collect());
+    let row = |(name, value): (String, Vec<u8>)| {
+        list(vec![Value::String(name.into_bytes()), Value::String(value)])
+    };
+    list(rows.into_iter().map(row).collect())
+}
+
+/// The sidebars and widgets of a package theme read and written as each role,
+/// with what each write leaves stored (`reference/rest/block-widgets.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_widgets_are_read_and_written_as_php() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let golden =
+        include_str!("../../../../hyscribe-rest/tests/golden/block-widgets-hs-widgets.tsv");
+    let state = include_str!("../../../../../reference/rest/block-widgets.sql");
+    let packages = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let site_of = async || {
+        let site = serving(packages.path(), "hs-widgets", state).await;
+        let writer = hyscribe_db::Writer::open(&saves(), hyscribe_config::Mode::Primary).await;
+        let site = Arc::into_inner(on(Arc::new(site), false, dir.path())).unwrap();
+        let salts = ["AUTH_KEY", "AUTH_SALT", "LOGGED_IN_KEY", "LOGGED_IN_SALT"];
+        let salts = salts.into_iter().chain(["NONCE_KEY", "NONCE_SALT"]);
+        let salts = salts.map(|name| {
+            let value = match name {
+                "AUTH_KEY" => "test-",
+                "AUTH_SALT" => "salt",
+                other => other,
+            };
+            (name, Secret::new(value))
+        });
+        let site = Arc::new(
+            site.with_salts(salts.collect())
+                .with_writer(writer.unwrap()),
+        );
+        // The oracle sent every read once before it kept the state.
+        let read = axum::http::Request::builder()
+            .uri("/?rest_route=/wp/v2/sidebars")
+            .header(header::HOST, "127.0.0.1:8081");
+        assert_eq!(send(&site, read, "").await.status(), 200);
+        site
+    };
+    let mut site = site_of().await;
+    let mut logins = Vec::new();
+    for (who, login, id) in [
+        ("administrator", "admin", 1),
+        ("editor", "editor", 701),
+        ("author", "author", 702),
+        ("contributor", "contributor", 703),
+        ("subscriber", "subscriber", 704),
+    ] {
+        let (cookie, nonce) = log_in_as(&site, login, id).await;
+        let masks = sent_nonces(&site, id, &cookie, &nonce).await;
+        logins.push((who, cookie, nonce, masks));
+    }
+    let cases = rest_cases(golden);
+    let mut differ = Vec::new();
+    for case in &cases {
+        let sent = String::from_utf8(case.sent.clone()).unwrap();
+        let mut request = axum::http::Request::builder()
+            .method(case.method.as_str())
+            .uri(case.target.as_str())
+            .header(header::HOST, "127.0.0.1:8081");
+        let login = logins.iter().find(|(who, ..)| *who == case.who);
+        let mut masks = &Vec::new();
+        if let Some((_, cookie, nonce, own)) = login {
+            request = request
+                .header(header::COOKIE, cookie)
+                .header("x-wp-nonce", nonce);
+            masks = own;
+        }
+        if case.flag("json") {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+        }
+        let response = send(&site, request, &sent).await;
+        let what = format!("{} {} {} {sent}", case.who, case.method, case.target);
+        let (status, headers) = (response.status(), kept(response.headers(), masks));
+        let ours = unnonced(&body(response).await, masks);
+        let mut php = case.headers.clone();
+        php.sort();
+        let at = php
+            .iter()
+            .position(|line| line.starts_with("x-wp-stored: "));
+        let left = at.map(|at| php.remove(at));
+        if status.as_u16() != case.status {
+            differ.push(format!("{what}: {status} for {}: {ours}", case.status));
+        } else if headers != php {
+            differ.push(format!("{what}: {headers:?} for {php:?}"));
+        }
+        let made = case.target.contains("/batch/") && case.who == "administrator";
+        let mut text = String::from_utf8_lossy(&case.body)
+            .replace("/wp-admin\\/nav-menus.php", "/hs-admin\\/nav-menus");
+        // The oracle's own header, first in each answer of a batch or alone.
+        while let Some((before, rest)) = text.split_once("{\"X-WP-Stored\":\"") {
+            let (_, after) = rest.split_once('"').unwrap();
+            text = match after.strip_prefix(',') {
+                Some(after) => format!("{before}{{{after}"),
+                None => format!("{before}[]{}", after.strip_prefix('}').unwrap()),
+            };
+        }
+        if ours != text {
+            differ.push(difference(&what, &ours, &text));
+        }
+        if let Some(left) = left {
+            let left = left.strip_prefix("x-wp-stored: ").unwrap().as_bytes();
+            let left = json_decode(&hyscribe_phpser::base64_decode(left)).unwrap();
+            let stored = stored_widgets().await;
+            if made {
+                // PHP moves the widget a batch made to the inactive ones
+                // (core's ticket 53657); it stays in its sidebar here.
+                let json = String::from_utf8(json_encode(&stored).unwrap()).unwrap();
+                let kept = "s:13:\\\"custom_html-3\\\";i:4;s:7:\\\"block-7\\\";}";
+                assert!(json.contains(kept), "{json}");
+            } else if stored != left {
+                let json = |value: &Value| String::from_utf8(json_encode(value).unwrap()).unwrap();
+                differ.push(difference(
+                    &format!("{what} stored"),
+                    &json(&stored),
+                    &json(&left),
+                ));
+            }
+            // The next request starts from the state again.
+            site = site_of().await;
+        }
+    }
+    assert!(differ.is_empty(), "{}\n{}", differ.len(), differ.join("\n"));
+    assert_eq!(cases.len(), 256);
+    // The screen, its preloads the routes' answers.
+    let page = async |who: &str| {
+        let cookie = crate::tests::comment_form::cookies(&site, who).await;
+        let request = axum::http::Request::builder()
+            .uri("/hs-admin/widgets")
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, cookie);
+        let response = send(&site, request, "").await;
+        (response.status().as_u16(), body(response).await)
+    };
+    let (status, screen) = page("administrator").await;
+    assert_eq!(status, 200);
+    for part in [
+        "<div id=\"widgets-editor\" class=\"blocks-widgets-container\">",
+        "\"/wp/v2/sidebars?context=edit&per_page=-1\":{\"body\":[{\"id\":\"wp_inactive_widgets\"",
+        "\"/wp/v2/widgets?context=edit&per_page=-1&_embed=about\":{\"body\":[{\"id\":\"",
+    ] {
+        assert!(screen.contains(part), "{part}");
+    }
+    let (status, refused) = page("editor").await;
+    assert_eq!(status, 403);
+    assert!(refused.contains("Sorry, you are not allowed to access this page."));
+    // Without a writer nothing retrieves the sidebars' widgets.
+    let cookie = crate::tests::comment_form::cookies(&site, "administrator").await;
+    let shadow = Site {
+        writer: None,
+        ..Arc::into_inner(site).unwrap()
+    };
+    let request = axum::http::Request::builder()
+        .uri("/hs-admin/widgets")
+        .header(header::HOST, "127.0.0.1:8081")
+        .header(header::COOKIE, cookie);
+    let response = send(&Arc::new(shadow), request, "").await;
+    assert_eq!(response.status(), 501);
 }
 
 /// A page template without `Template Post Type` is for pages.
@@ -632,6 +821,13 @@ async fn the_block_editor_opens_and_saves_under_a_package() {
             assert_eq!((status, styles().await), (200, 1), "{theme} {uri}");
             assert!(page.contains("wp.editSite.initializeEditor("), "{uri}");
         }
+        let (status, info) = asked(&site, "/hs-admin/site-health?tab=debug", &cookies, None).await;
+        assert_eq!(status, 200, "{theme}");
+        let folder = dir.path().join("themes").join(theme);
+        let folder = folder.to_str().unwrap();
+        assert!(info.contains(&format!("<td>{folder}</td>")), "{theme}");
+        let child = info.contains("id=\"health-check-accordion-block-wp-parent-theme\"");
+        assert_eq!(child, theme == "hs-json-child");
         let mut nonce = String::new();
         for uri in ["/hs-admin/post-new", "/hs-admin/post?post=1&action=edit"] {
             let (status, page) = asked(&site, uri, &cookies, None).await;

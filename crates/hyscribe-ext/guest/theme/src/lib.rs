@@ -47,6 +47,8 @@ hyscribe_sdk::callbacks! {
         Counted => counted,
         Pane => pane,
         Frame => frame,
+        More => more,
+        Classes => classes,
         Patterns => patterns,
     }
 }
@@ -609,6 +611,40 @@ fn meta(_: Vec<Value>) -> Answer {
     Ok(Value::Text(printed))
 }
 
+/// `excerpt_more` while the site asks for it: the link Twenty Twenty-One
+/// ends an excerpt with, of the post being rendered.
+fn more(args: Vec<Value>) -> Answer {
+    let why = |e: SdkError| format!("{e:?}");
+    if options::get("ext_note").map_err(why)? != Some(Value::Text("excerpt".into())) {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let link = template::get("get_permalink", &[]).map_err(why)?;
+    let link = template::print("esc_url", &[link]).map_err(why)?;
+    let title = template::get("get_the_title", &[]).map_err(why)?;
+    Ok(Value::Text(format!(
+        "&hellip; <a class=\"more-link\" href=\"{}\">Continue reading <span class=\"screen-reader-text\">{}</span></a>",
+        String::from_utf8_lossy(&link),
+        title.text().unwrap_or_default()
+    )))
+}
+
+/// `body_class` while the site asks for it: the class Twenty Twenty-One
+/// adds by the page's query.
+fn classes(args: Vec<Value>) -> Answer {
+    let why = |e: SdkError| format!("{e:?}");
+    let given = args.into_iter().next().unwrap_or(Value::Null);
+    let asked = options::get("ext_note").map_err(why)? == Some(Value::Text("excerpt".into()));
+    match given {
+        Value::Json(list) if asked => {
+            let singular = template::is("is_singular", &[]).map_err(why)?;
+            let class = if singular { "singular" } else { "hfeed" };
+            let kept = list.trim_end_matches(']');
+            Ok(Value::Json(format!("{kept},\"{class}\"]")))
+        }
+        given => Ok(given),
+    }
+}
+
 /// The arguments of the three menus `front-page.php` prints.
 const MENUS: [&str; 3] = [
     r#"{"menu":"Ext Values","theme_location":"ext-none","container":"nav","container_aria_label":"Main","fallback_cb":false}"#,
@@ -658,6 +694,8 @@ impl Plugin for TestTheme {
         )
         .map_err(why)?;
         hooks::on_filter("customize_render_partials_response", Cb::Counted, 10, 3).map_err(why)?;
+        hooks::on_filter("excerpt_more", Cb::More, 10, 1).map_err(why)?;
+        hooks::on_filter("body_class", Cb::Classes, 10, 1).map_err(why)?;
         theme::templates(&[
             file("index.php", None, &[]),
             file("single.php", None, &[]),

@@ -224,16 +224,20 @@ impl PostType {
         }
     }
 
-    /// The taxonomies of its list and Quick Edit, in the order registered.
-    pub(crate) fn taxonomies(&self) -> Vec<OwnTaxonomy> {
-        match &self.own {
-            Some(own) => own.taxonomies.clone(),
-            None if *self == PAGE => Vec::new(),
-            None => ["category", "post_tag"]
-                .into_iter()
-                .filter_map(OwnTaxonomy::core)
-                .collect(),
+    /// The taxonomies of its list and Quick Edit, in the order registered:
+    /// on posts and pages core's, then the extensions'.
+    pub fn taxonomies(&self) -> Vec<OwnTaxonomy> {
+        if let Some(own) = &self.own {
+            return own.taxonomies.clone();
         }
+        let core = ["category", "post_tag"].into_iter();
+        let core = core.filter(|_| *self == POST).filter_map(OwnTaxonomy::core);
+        let own = hyscribe_model::hooks::taxonomies();
+        let own = own
+            .iter()
+            .filter(|own| own.object_types.iter().any(|name| *name == self.name))
+            .map(|own| OwnTaxonomy::registered(&own.name, &own.args));
+        core.chain(own).collect()
     }
 
     /// Whether the toolbar links to what its screens show.
@@ -1379,6 +1383,7 @@ fn inline_edit(
             } else {
                 format!("tax_input[{tax}][]")
             };
+            let assigns = site.can(&taxonomy.assign_terms);
             fill(
                 INLINE_TAXONOMY,
                 &[
@@ -1387,7 +1392,7 @@ fn inline_edit(
                     ("tax", tax),
                     (
                         "checklist",
-                        terms_checklist(site, (&taxonomy.name, &name), &[], true),
+                        terms_checklist(site, (&taxonomy.name, &name), &[], assigns),
                     ),
                 ],
             )

@@ -253,6 +253,9 @@ pub enum Write {
     /// `WP_Navigation_Fallback::get_fallback()`'s `wp_insert_post()` of the
     /// menu it makes, `None` where the read finds one.
     NavigationFallback(Option<Box<hyscribe_render::Classic>>),
+    /// The widgets' and sidebars' writes, `None` for a request that changes
+    /// nothing.
+    Widget(Option<Box<crate::widgets::write::WidgetWrite>>),
 }
 
 /// A write whose checks passed.
@@ -302,7 +305,7 @@ impl Plan {
         matches!(&self.write, Write::Settings(save) if save.options.is_empty())
             || matches!(
                 self.write,
-                Write::StylesPost(None) | Write::NavigationFallback(None)
+                Write::StylesPost(None) | Write::NavigationFallback(None) | Write::Widget(None)
             )
     }
 }
@@ -1077,11 +1080,9 @@ fn after_save(
     if kind == Kind::Block {
         save.pattern_categories = ids("wp_pattern_category", "wp_pattern_category");
     }
-    if let Kind::Own(_) = kind {
-        let given = kind.taxonomies().iter();
-        let given = given.filter_map(|(taxonomy, base)| Some((*taxonomy, ids(base, taxonomy)?)));
-        save.registered_terms = given.collect();
-    }
+    let given = kind.own_taxonomies().iter();
+    let given = given.filter_map(|(taxonomy, base)| Some((*taxonomy, ids(base, taxonomy)?)));
+    save.registered_terms = given.collect();
     save.meta = super::meta::updates(context, params, kind)?;
     // `set_post_thumbnail()` keeps an image `wp_get_attachment_image()`
     // shows and deletes the meta for any other post, as

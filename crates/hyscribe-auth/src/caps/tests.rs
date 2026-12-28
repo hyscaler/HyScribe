@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use hyscribe_model::hooks::scoped;
+use hyscribe_model::hooks::{RegisteredTaxonomy, scoped};
 use hyscribe_phpser::Value;
 use hyscribe_testkit::hooks::registered;
 use hyscribe_testkit::unhex;
@@ -88,6 +88,15 @@ struct Fixture {
 /// A name and its arguments as JSON, decoded.
 fn named(name: &str, args: &str) -> Vec<(String, Value)> {
     vec![(name.into(), json_decode(args.as_bytes()).unwrap())]
+}
+
+/// The taxonomy `ext_brand` of no type, registered with `args`.
+fn taxonomy(args: &str) -> Vec<RegisteredTaxonomy> {
+    vec![RegisteredTaxonomy {
+        name: "ext_brand".into(),
+        object_types: Vec::new(),
+        args: json_decode(args.as_bytes()).unwrap(),
+    }]
 }
 
 impl CapabilityData for Fixture {
@@ -614,7 +623,7 @@ fn an_extension_s_taxonomy_maps_its_term_capabilities() {
     let admin = User::load(&data, "wp_", 1);
     let may = |data: &Fixture, caps: &str, cap: &str, id| {
         let args = format!(r#"{{"capabilities":{caps}}}"#);
-        let request = registered(Vec::new(), named("ext_brand", &args));
+        let request = registered(Vec::new(), taxonomy(&args));
         scoped(&request, || admin.has_cap(data, cap, &[Value::Int(id)]))
     };
     let own = r#"{"delete_terms":"ext_nobody","assign_terms":null}"#;
@@ -638,7 +647,7 @@ fn an_extension_s_taxonomy_maps_its_term_capabilities() {
 #[test]
 fn a_taxonomy_s_capabilities_are_the_given_and_core_s() {
     let args = r#"{"capabilities":{"manage_terms":"a","delete_terms":"b"}}"#;
-    scoped(&registered(Vec::new(), named("ext_brand", args)), || {
+    scoped(&registered(Vec::new(), taxonomy(args)), || {
         for (name, cap) in [
             ("manage_terms", "a"),
             ("edit_terms", "manage_categories"),

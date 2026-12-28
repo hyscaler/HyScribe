@@ -1,32 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `WP_REST_Sidebars_Controller`, `WP_REST_Widgets_Controller` and
-//! `WP_REST_Widget_Types_Controller`: the sidebars, widgets and widget
-//! types as a block theme answers them, which registers no sidebars, so
-//! every widget is inactive. Their writes are not ported. Reading the
-//! sidebars or widgets runs `retrieve_widgets()`, which stores the widgets
-//! of a classic theme's sidebars as inactive; a site whose widgets it would
-//! store, or whose widget settings `WP_Widget::get_settings()` would, is
-//! answered 501 on those routes to a user who passes the permission check;
-//! one who does not gets PHP's 401 or 403, without PHP's store.
-//! Only the block widget's form and instance are ported. A HEAD request is
-//! answered as a GET, whose body is not sent.
+//! `WP_REST_Widget_Types_Controller`: the sidebars the active theme
+//! registered and the inactive one, their widgets and the widget types.
+//! Reading the sidebars or widgets runs `retrieve_widgets()`, which stores
+//! what the theme changed; a site that stores nothing, or whose widget
+//! settings `WP_Widget::get_settings()` would store, is answered 501 on
+//! those routes to a user who passes the permission check; one who does not
+//! gets PHP's 401 or 403, without PHP's store. The preview of a legacy
+//! widget (`/render`) is not ported. A HEAD request is answered as a GET,
+//! whose body is not sent.
 
 use std::sync::OnceLock;
 
-use hyscribe_kses::esc_textarea;
+use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value, add_query_arg, base64_encode, encode, json_decode};
-use hyscribe_render::RegisteredWidget as Registered;
+use hyscribe_render::classic::Sidebar;
+use hyscribe_render::formatting::html_entity_decode_quotes;
+use hyscribe_render::kses::wp_kses_data;
+use hyscribe_render::rest::Rendering;
+use hyscribe_render::{RegisteredWidget as Registered, core_widgets};
 
 use crate::fields::{
     Properties, fields_for_response, filter_by_context, is_field_included, links_wanted,
 };
-use crate::request::{Params, typed};
+use crate::posts::render_request;
+use crate::request::{Params, force_arg, typed};
 use crate::response::{Response, RestError, list, object, text};
 use crate::types::context_arg;
 use crate::{Context, Endpoint, self_link, unserialized};
 
 pub(crate) mod update;
+pub(crate) mod write;
 
 const SIDEBARS: &str = "/wp/v2/sidebars";
 const SIDEBAR: &str = "/wp/v2/sidebars/(?P<id>[\\w-]+)";
@@ -35,8 +40,9 @@ const WIDGET: &str = "/wp/v2/widgets/(?P<id>[\\w\\-]+)";
 const TYPES: &str = "/wp/v2/widget-types";
 const TYPE: &str = "/wp/v2/widget-types/(?P<id>[a-zA-Z0-9_-]+)";
 
-/// The inactive sidebar, the only one `wp_get_sidebar()` finds under a
-/// block theme.
+const ENCODE: &str = "/wp/v2/widget-types/(?P<id>[a-zA-Z0-9_-]+)/encode";
+
+/// The inactive sidebar, which no theme registers.
 const INACTIVE: &str = "wp_inactive_widgets";
 
 const SIDEBAR_PROPERTIES: &Properties = &[
@@ -76,33 +82,64 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
         permission: can_manage,
         callback: Some(callback),
     };
-    // Every write is checked as PHP checks it, then not ported.
-    let write = || Endpoint {
-        args: Vec::new(),
+    // Planned by the `write` module.
+    let write = |args| Endpoint {
+        args,
         permission: can_manage,
         callback: None,
     };
     let id = || typed("id", r#"{"type":"string"}"#);
     match regex {
-        SIDEBARS => Some(vec![read(vec![context_arg()], sidebars)]),
-        SIDEBAR => Some(vec![read(vec![id(), context_arg()], sidebar), write()]),
+        SIDEBARS => Some(vec![Endpoint {
+            permission: can_read,
+            ..read(vec![context_arg()], sidebars)
+        }]),
+        SIDEBAR => {
+            let widgets = typed(
+                "widgets",
+                r#"{"type":"array","items":{"type":["object","string"]}}"#,
+            );
+            Some(vec![
+                Endpoint {
+                    permission: can_read_sidebar,
+                    ..read(vec![id(), context_arg()], sidebar)
+                },
+                write(vec![widgets]),
+            ])
+        }
         WIDGETS => {
             let sidebar = typed("sidebar", r#"{"type":"string"}"#);
-            Some(vec![read(vec![context_arg(), sidebar], widgets), write()])
+            Some(vec![
+                Endpoint {
+                    permission: can_read,
+                    ..read(vec![context_arg(), sidebar], widgets)
+                },
+                write(write::args(true)),
+            ])
         }
-        WIDGET => Some(vec![read(vec![context_arg()], widget), write(), write()]),
+        WIDGET => Some(vec![
+            Endpoint {
+                permission: can_read_widget,
+                ..read(vec![context_arg()], widget)
+            },
+            write(write::args(false)),
+            write(vec![force_arg()]),
+        ]),
         TYPES => Some(vec![read(vec![context_arg()], widget_types)]),
         TYPE => Some(vec![Endpoint {
             args: vec![id(), context_arg()],
             permission: type_permission,
             callback: Some(widget_type),
         }]),
+        ENCODE => Some(vec![Endpoint {
+            permission: type_permission,
+            ..write(write::encode_args())
+        }]),
         _ => None,
     }
 }
 
-/// `do_permissions_check()` and `permissions_check()`: no sidebar a block
-/// theme has is shown in REST, so every route asks for this.
+/// `do_permissions_check()` and `permissions_check()`.
 fn can_manage(context: &Context, _: &Params) -> Result<(), RestError> {
     if context.can("edit_theme_options") {
         return Ok(());
@@ -111,31 +148,83 @@ fn can_manage(context: &Context, _: &Params) -> Result<(), RestError> {
     Err(context.forbidden("rest_cannot_manage_widgets", message))
 }
 
-/// Whether a request to the route `regex` would store the widgets, which
-/// is not ported: the sidebars' and widgets' permission checks all run
-/// `retrieve_widgets()`, for the `Allow` header too. Dispatch
+/// `check_read_permission()`: a sidebar registered with `show_in_rest`.
+fn shown(sidebar: &Sidebar) -> bool {
+    let key = Key::String(b"show_in_rest".to_vec());
+    let arg = sidebar.args.iter().find(|(name, _)| *name == key);
+    arg.is_some_and(|(_, shown)| !shown.is_empty())
+}
+
+/// The theme's sidebar `id`.
+fn of_theme(context: &Context, id: &[u8]) -> Option<Sidebar> {
+    let sidebars = context.site.sidebars().into_iter();
+    let mut sidebars = sidebars.filter(|sidebar| sidebar.id == id);
+    sidebars.next()
+}
+
+/// `get_items_permissions_check()`: anyone reads the sidebars shown in REST,
+/// all of which `retrieve_widgets()` lists.
+fn can_read(context: &Context, params: &Params) -> Result<(), RestError> {
+    match context.site.sidebars().iter().any(shown) {
+        true => Ok(()),
+        false => can_manage(context, params),
+    }
+}
+
+/// `get_item_permissions_check()` of a sidebar.
+fn can_read_sidebar(context: &Context, params: &Params) -> Result<(), RestError> {
+    match of_theme(context, &params.text("id")).is_some_and(|sidebar| shown(&sidebar)) {
+        true => Ok(()),
+        false => can_manage(context, params),
+    }
+}
+
+/// `get_item_permissions_check()` of a widget: one in a sidebar shown.
+fn can_read_widget(context: &Context, params: &Params) -> Result<(), RestError> {
+    if context.can("edit_theme_options") || can_read(context, params).is_err() {
+        return can_manage(context, params);
+    }
+    let sidebar = sidebar_of(&sidebars_widgets(context), &params.text("id"));
+    let sidebar = sidebar.and_then(|sidebar| of_theme(context, &sidebar));
+    match sidebar.is_some_and(|sidebar| shown(&sidebar)) {
+        true => Ok(()),
+        false => can_manage(context, params),
+    }
+}
+
+/// Whether a request to the route `regex` needs widgets that PHP would
+/// store and this site does not: the sidebars' and widgets' permission
+/// checks all run `retrieve_widgets()`, for the `Allow` header too. Dispatch
 /// answers a refusal before this, without PHP's store, and only a request
-/// that passes is answered 501 by it. Only one who may manage widgets is,
+/// that passes is answered 501 by it. Only one who may read widgets is,
 /// as a request that cannot is answered the same whatever the stored form.
 pub(crate) fn would_write(context: &Context, regex: &str) -> bool {
     [SIDEBARS, SIDEBAR, WIDGETS, WIDGET].contains(&regex)
-        && context.can("edit_theme_options")
+        && can_read(context, &Params::default()).is_ok()
         && retrieved(context).is_none()
 }
 
-/// `$wp_registered_widgets` of the core widgets, from the site's options.
+/// `$wp_registered_widgets`, from the site's options.
 fn registered(context: &Context) -> Option<Vec<Registered>> {
     hyscribe_render::registered_widgets(&|name| context.option(name))
 }
 
-/// The sidebars' widgets `retrieve_widgets()` leaves under a block theme,
-/// as `wp_get_sidebars_widgets()` then reads them: `None` where it would
-/// store them or restore the theme's widgets from before. With no sidebar
-/// registered it maps every sidebar's registered widgets to the inactive
-/// one and adds the widgets numbered from 2 that no sidebar lists, so it
-/// stores nothing only where they are stored that way already.
+/// The sidebars' widgets `retrieve_widgets()` leaves, as
+/// `wp_get_sidebars_widgets()` then reads them: `None` where it would store
+/// them and the site does not.
 fn retrieved(context: &Context) -> Option<Vec<(Key, Value)>> {
     let registered = registered(context)?;
+    let kept = context.site.sidebars().is_empty().then_some(registered);
+    let kept = kept.and_then(|registered| kept_inactive(context, &registered));
+    kept.or_else(|| context.site.retrieve_widgets())
+}
+
+/// The sidebars' widgets of a theme without sidebars that
+/// `retrieve_widgets()` leaves as they are: it maps every sidebar's
+/// registered widgets to the inactive one and adds the widgets numbered
+/// from 2 that no sidebar lists, so it stores nothing only where they are
+/// stored that way already.
+fn kept_inactive(context: &Context, registered: &[Registered]) -> Option<Vec<(Key, Value)>> {
     let stylesheet = context.option("stylesheet").unwrap_or_default();
     let mods = format!("theme_mods_{}", String::from_utf8_lossy(&stylesheet));
     let old = crate::navigation::option_entry(context, &mods, "sidebars_widgets");
@@ -179,57 +268,104 @@ fn sidebars_widgets(context: &Context) -> Vec<(Key, Value)> {
     retrieved(context).unwrap_or_default()
 }
 
+/// `wp_find_widgets_sidebar()`.
+fn sidebar_of(sidebars: &[(Key, Value)], id: &[u8]) -> Option<Vec<u8>> {
+    sidebars.iter().find_map(|(sidebar, ids)| {
+        let ids = ids.as_array().unwrap_or_default();
+        ids.iter()
+            .any(|(_, known)| known.to_php_string() == id)
+            .then(|| sidebar.to_php_string())
+    })
+}
+
+/// Whether the user reads the sidebar `id` in a list of them.
+fn reads(context: &Context, id: &[u8]) -> bool {
+    context.can("edit_theme_options") || of_theme(context, id).is_some_and(|known| shown(&known))
+}
+
 /// `get_items()` of the sidebars.
 fn sidebars(context: &Context, params: &Params) -> Result<Response, RestError> {
-    let sidebars = sidebars_widgets(context);
-    let data = sidebars
-        .iter()
-        .filter(|(id, _)| id.to_php_string() == INACTIVE.as_bytes())
-        .map(|(_, widgets)| prepare_sidebar(context, params, widgets).into_data());
-    Ok(Response::new(list(data.collect()), 200))
+    let mut data = Vec::new();
+    for (id, widgets) in sidebars_widgets(context) {
+        let id = id.to_php_string();
+        let found = found(context, &id).filter(|_| reads(context, &id));
+        data.extend(found.map(|sidebar| {
+            let sidebar = sidebar.as_ref();
+            prepare_sidebar(context, params, sidebar, &widgets).into_data()
+        }));
+    }
+    Ok(Response::new(list(data), 200))
 }
 
-/// `get_item()` of a sidebar: only the inactive one is there.
+/// `wp_get_sidebar()`: the theme's sidebar `id`, or the inactive one.
+fn found(context: &Context, id: &[u8]) -> Option<Option<Sidebar>> {
+    let sidebar = of_theme(context, id);
+    (sidebar.is_some() || id == INACTIVE.as_bytes()).then_some(sidebar)
+}
+
+/// `get_item()` of a sidebar.
 fn sidebar(context: &Context, params: &Params) -> Result<Response, RestError> {
-    if params.text("id") != INACTIVE.as_bytes() {
+    let id = params.text("id");
+    let Some(sidebar) = found(context, &id) else {
         let message = "No sidebar exists with that id.";
         return Err(RestError::status("rest_sidebar_not_found", message, 404));
-    }
+    };
     let sidebars = sidebars_widgets(context);
-    let found = sidebars
+    let widgets = sidebars
         .iter()
-        .find(|(id, _)| id.to_php_string() == INACTIVE.as_bytes());
-    let widgets = found.map_or(Value::Array(Vec::new()), |(_, widgets)| widgets.clone());
-    Ok(prepare_sidebar(context, params, &widgets))
+        .find(|(known, _)| known.to_php_string() == id);
+    let widgets = widgets.map_or(Value::Array(Vec::new()), |(_, widgets)| widgets.clone());
+    Ok(prepare_sidebar(context, params, sidebar.as_ref(), &widgets))
 }
 
-/// `prepare_item_for_response()` of the inactive sidebar listing `widgets`.
-fn prepare_sidebar(context: &Context, params: &Params, widgets: &Value) -> Response {
+/// `prepare_item_for_response()` of `sidebar`, or the inactive one, listing
+/// `widgets`.
+fn prepare_sidebar(
+    context: &Context,
+    params: &Params,
+    sidebar: Option<&Sidebar>,
+    widgets: &Value,
+) -> Response {
     let fields = fields_for_response(params, SIDEBAR_PROPERTIES);
-    // The retrieved widgets are all registered; where they are not asked
-    // for, `_fields` leaves them out.
-    let widgets = widgets.clone();
+    let registered = registered(context).unwrap_or_default();
+    let known = |id: &Value| {
+        let id = id.to_php_string();
+        registered.iter().any(|widget| widget.id == id)
+    };
+    // Where they are not asked for, `_fields` leaves them out.
+    let widgets = widgets.as_array().unwrap_or_default().iter();
+    let widgets = widgets.map(|(_, id)| id.clone()).filter(known);
+    let widgets = list(widgets.collect());
+    let given = |of: fn(&Sidebar) -> &Vec<u8>| text(sidebar.map(of).cloned().unwrap_or_default());
+    let id = sidebar.map_or(INACTIVE.as_bytes(), |sidebar| &sidebar.id);
+    let name = sidebar.map_or(&b"Inactive widgets"[..], |sidebar| &sidebar.name);
+    let described = Key::String(b"description".to_vec());
+    let description = sidebar
+        .and_then(|sidebar| sidebar.args.iter().find(|(name, _)| *name == described))
+        .map(|(_, description)| wp_kses_data(&description.to_php_string()));
+    let status = match sidebar {
+        Some(_) if !context.site.theme().is_block_theme() => "active",
+        _ => "inactive",
+    };
     let data = object([
-        ("id", text(INACTIVE)),
-        ("name", text("Inactive widgets")),
-        ("description", text("")),
-        ("class", text("")),
-        ("before_widget", text("")),
-        ("after_widget", text("")),
-        ("before_title", text("")),
-        ("after_title", text("")),
-        ("status", text("inactive")),
+        ("id", text(id)),
+        ("name", text(name)),
+        ("description", text(description.unwrap_or_default())),
+        ("class", given(|sidebar| &sidebar.class)),
+        ("before_widget", given(|sidebar| &sidebar.before_widget)),
+        ("after_widget", given(|sidebar| &sidebar.after_widget)),
+        ("before_title", given(|sidebar| &sidebar.before_title)),
+        ("after_title", given(|sidebar| &sidebar.after_title)),
+        ("status", text(status)),
         ("widgets", widgets),
     ]);
     let mut response = Response::new(data, 200);
     if links_wanted(&fields) {
         response.add_link("collection", context.rest_url(SIDEBARS));
-        self_link(context, &mut response, &format!("{SIDEBARS}/{INACTIVE}"));
+        let shown = String::from_utf8_lossy(id);
+        self_link(context, &mut response, &format!("{SIDEBARS}/{shown}"));
         let widgets = context.rest_url(WIDGETS);
-        let href = add_query_arg(
-            &[(b"sidebar", Some(INACTIVE.as_bytes()))],
-            widgets.as_bytes(),
-        );
+        let href = add_query_arg(&[(b"sidebar", Some(id))], widgets.as_bytes());
         let href = String::from_utf8_lossy(&href).into_owned();
         let embeddable = vec![("embeddable", Value::Bool(true))];
         response.add_link_with("https://api.w.org/widget", href, embeddable);
@@ -237,79 +373,95 @@ fn prepare_sidebar(context: &Context, params: &Params, widgets: &Value) -> Respo
     response
 }
 
-/// `get_items()` of the widgets: those of the inactive sidebar, if asked
-/// for.
+/// `get_items()` of the widgets: those of every sidebar the user reads, or of
+/// the one asked for.
 fn widgets(context: &Context, params: &Params) -> Result<Response, RestError> {
-    let sidebars = sidebars_widgets(context);
     let registered = registered(context).unwrap_or_default();
+    let request = render_request(context);
+    let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);
     let mut data = Vec::new();
-    for (sidebar, ids) in &sidebars {
+    for (sidebar, ids) in &sidebars_widgets(context) {
         let sidebar = sidebar.to_php_string();
-        if params
-            .get("sidebar")
-            .is_some_and(|asked| asked.to_php_string() != sidebar)
-        {
+        let asked = params.get("sidebar").map(Value::to_php_string);
+        if asked.is_some_and(|asked| asked != sidebar) || !reads(context, &sidebar) {
             continue;
         }
-        let ids = ids.as_array().unwrap_or_default().iter();
-        let widgets = ids.filter_map(|(_, id)| {
-            registered
-                .iter()
-                .find(|widget| widget.id == id.to_php_string())
-        });
-        for widget in widgets {
-            data.push(prepare_widget(context, params, widget, &sidebar)?.into_data());
+        for (_, id) in ids.as_array().unwrap_or_default() {
+            let id = id.to_php_string();
+            // `prepare_item_for_response()` fails for one not registered.
+            for widget in registered.iter().filter(|widget| widget.id == id) {
+                let of = (widget, &sidebar[..]);
+                data.push(prepare_widget(context, params, of, &mut rendering)?.into_data());
+            }
         }
     }
     Ok(Response::new(list(data), 200))
 }
 
-/// `get_item()` of a widget: one in a sidebar, all of which are inactive.
+/// `get_item()` of a widget: one in a sidebar.
 fn widget(context: &Context, params: &Params) -> Result<Response, RestError> {
     let id = params.text("id");
-    let sidebars = sidebars_widgets(context);
-    // `wp_find_widgets_sidebar()`.
-    let listed = sidebars.iter().find_map(|(sidebar, ids)| {
-        let ids = ids.as_array().unwrap_or_default();
-        ids.iter()
-            .any(|(_, known)| known.to_php_string() == id)
-            .then(|| sidebar.to_php_string())
-    });
-    let registered = registered(context).unwrap_or_default();
-    let found = registered.iter().find(|widget| widget.id == id);
-    // The retrieved sidebars list registered widgets alone.
-    if let (Some(sidebar), Some(widget)) = (listed, found) {
-        prepare_widget(context, params, widget, &sidebar)
-    } else {
-        let message = "No widget was found with that id.";
-        Err(RestError::status("rest_widget_not_found", message, 404))
-    }
+    let sidebar = sidebar_of(&sidebars_widgets(context), &id).ok_or_else(not_found)?;
+    prepared(context, params, (&id, &sidebar))
 }
 
-/// `prepare_item_for_response()` of `widget` in `sidebar`.
+fn not_found() -> RestError {
+    let message = "No widget was found with that id.";
+    RestError::status("rest_widget_not_found", message, 404)
+}
+
+/// `prepare_item_for_response()` of the widget `id` in `sidebar`.
+fn prepared(
+    context: &Context,
+    params: &Params,
+    (id, sidebar): (&[u8], &[u8]),
+) -> Result<Response, RestError> {
+    let registered = registered(context).unwrap_or_default();
+    let Some(widget) = registered.iter().find(|widget| widget.id == id) else {
+        let message = "The requested widget is invalid.";
+        return Err(RestError::status("rest_invalid_widget", message, 500));
+    };
+    let request = render_request(context);
+    let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);
+    prepare_widget(context, params, (widget, sidebar), &mut rendering)
+}
+
+/// `prepare_item_for_response()` of `widget` in `sidebar`, rendered with
+/// `rendering`.
 fn prepare_widget(
     context: &Context,
     params: &Params,
-    widget: &Registered,
-    sidebar: &[u8],
+    (widget, sidebar): (&Registered, &[u8]),
+    rendering: &mut Rendering<'_>,
 ) -> Result<Response, RestError> {
     let fields = fields_for_response(params, WIDGET_PROPERTIES);
-    // Either field asked for, `_fields` leaves the other out.
     let wanted = |field| is_field_included(field, &fields);
-    let (form, instance) = if wanted("rendered_form") || wanted("instance") {
-        block_widget(context, widget).ok_or_else(RestError::not_ported)?
-    } else {
-        (Value::Null, Value::Null)
-    };
+    let edits = params.context() == b"edit";
     // An inactive widget renders nothing.
-    let data = [
+    let theirs = of_theme(context, sidebar).filter(|_| wanted("rendered"));
+    let rendered = theirs.map_or(Some(Vec::new()), |theirs| {
+        rendering.sidebar_widget(&widget.id, &theirs)
+    });
+    let rendered = rendered.ok_or_else(RestError::not_ported)?;
+    let mut data = vec![
         ("id", Value::String(widget.id.clone())),
-        ("id_base", text(widget.base)),
+        ("id_base", text(widget.base.as_bytes())),
         ("sidebar", Value::String(sidebar.to_vec())),
-        ("rendered", text("")),
-        ("rendered_form", form),
-        ("instance", instance),
+        ("rendered", text(trimmed(&rendered))),
     ];
+    // Left out of any other context, whatever is asked for.
+    if edits && wanted("rendered_form") {
+        let number = String::from_utf8_lossy(&widget.number);
+        let instance = widget.instance.clone().unwrap_or(Value::Array(Vec::new()));
+        data.push((
+            "rendered_form",
+            form(context, (&widget.base, &number), &instance)?,
+        ));
+    }
+    if edits && wanted("instance") {
+        let instance = widget.instance.clone().unwrap_or_default();
+        data.push(("instance", encoded(context, &widget.base, instance)?));
+    }
     let data = data
         .into_iter()
         .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value))
@@ -317,41 +469,77 @@ fn prepare_widget(
     let data = filter_by_context(data, WIDGET_PROPERTIES, &params.context());
     let mut response = Response::new(Value::Array(data), 200);
     if links_wanted(&fields) {
-        let id = String::from_utf8_lossy(&widget.id);
-        self_link(context, &mut response, &format!("{WIDGETS}/{id}"));
-        response.add_link("collection", context.rest_url(WIDGETS));
-        let about = context.rest_url(&format!("{TYPES}/{}", widget.base));
-        response.add_link_with("about", about, vec![("embeddable", Value::Bool(true))]);
-        let sidebar = String::from_utf8_lossy(sidebar);
-        let rel = "https://api.w.org/sidebar";
-        response.add_link(rel, context.rest_url(&format!("{SIDEBARS}/{sidebar}/")));
+        link_widget(context, &mut response, (&widget.id, &widget.base), sidebar);
     }
     Ok(response)
 }
 
-/// A block widget's form, as `WP_Widget_Block::form()` prints it, and its
-/// instance encoded, hashed and raw; `None` for any other widget, or an
-/// instance that is not settings with content.
-fn block_widget(context: &Context, widget: &Registered) -> Option<(Value, Value)> {
-    let instance = widget.instance.clone().filter(|_| widget.base == "block")?;
-    let Some(Value::String(content)) = instance.get_str("content") else {
-        return None;
-    };
-    let number = String::from_utf8_lossy(&widget.number);
-    let form = [
-        format!("<p>\n\t\t\t<label for=\"widget-block-{number}-content\">\n\t\t\t\tBlock HTML:\t\t\t</label>\n\t\t\t<textarea id=\"widget-block-{number}-content\" name=\"widget-block[{number}][content]\" rows=\"6\" cols=\"50\" class=\"widefat code\">").as_bytes(),
-        &esc_textarea(content),
-        b"</textarea>\n\t\t</p>",
-    ]
-    .concat();
+/// `prepare_links()` of the widget `id` of the class `base` in `sidebar`.
+fn link_widget(
+    context: &Context,
+    response: &mut Response,
+    (id, base): (&[u8], &str),
+    sidebar: &[u8],
+) {
+    let id = String::from_utf8_lossy(id);
+    self_link(context, response, &format!("{WIDGETS}/{id}"));
+    response.add_link("collection", context.rest_url(WIDGETS));
+    let about = context.rest_url(&format!("{TYPES}/{base}"));
+    response.add_link_with("about", about, vec![("embeddable", Value::Bool(true))]);
+    let sidebar = String::from_utf8_lossy(sidebar);
+    let rel = "https://api.w.org/sidebar";
+    response.add_link(rel, context.rest_url(&format!("{SIDEBARS}/{sidebar}/")));
+}
+
+/// `trim()`.
+fn trimmed(text: &[u8]) -> &[u8] {
+    let space = |byte: &u8| b" \t\n\r\0\x0b".contains(byte);
+    let from = text.iter().position(|byte| !space(byte));
+    let to = text.iter().rposition(|byte| !space(byte));
+    from.zip(to)
+        .and_then(|(from, to)| text.get(from..=to))
+        .unwrap_or_default()
+}
+
+/// The form of the widget `base` numbered `number` with `instance`, trimmed;
+/// 501 for one the site does not print.
+fn form(
+    context: &Context,
+    (base, number): (&str, &str),
+    instance: &Value,
+) -> Result<Value, RestError> {
+    let agent = context.user_agent.unwrap_or_default();
+    let form = context.site.widget_form(base, (number, instance), agent);
+    let form = form.ok_or_else(RestError::not_ported)?;
+    Ok(text(trimmed(form.as_bytes())))
+}
+
+/// `$prepared['instance']`: `instance` of the class `base` encoded and
+/// hashed, with a core class's, all of which are shown in REST, as it is;
+/// 501 without the salts it is signed with.
+fn encoded(context: &Context, base: &str, instance: Value) -> Result<Value, RestError> {
     let serialized = encode(&instance);
-    let hash = context.site.wp_hash(&serialized)?;
-    let encoded = object([
+    let hash = context.site.wp_hash(&serialized);
+    let hash = hash.ok_or_else(RestError::not_ported)?;
+    let mut data = vec![
         ("encoded", text(base64_encode(&serialized))),
         ("hash", text(hash)),
-        ("raw", instance),
-    ]);
-    Some((Value::String(form), encoded))
+    ];
+    if core_widgets().any(|core| core == base) {
+        let raw = match instance.is_empty() {
+            true => Value::Object {
+                class: b"stdClass".to_vec(),
+                properties: Vec::new(),
+            },
+            false => instance,
+        };
+        data.push(("raw", raw));
+    }
+    let data = data.into_iter();
+    Ok(Value::Array(
+        data.map(|(name, value)| (Key::String(name.into()), value))
+            .collect(),
+    ))
 }
 
 /// The widget types, exported by `reference/wordpress/export.sh` in the
@@ -363,20 +551,43 @@ fn types() -> &'static [(Key, Value)] {
     data.as_array().unwrap_or_default()
 }
 
+/// `get_widgets()`: the exported types and those the extensions registered
+/// with a form, by their IDs.
+fn all_types() -> Vec<(Vec<u8>, Value)> {
+    let id = |widget: &Value| widget.get_str("id").map(Value::to_php_string);
+    let core = types().iter();
+    let mut all: Vec<(Vec<u8>, Value)> = core
+        .map(|(_, widget)| (id(widget).unwrap_or_default(), widget.clone()))
+        .collect();
+    for own in hooks::widget_forms() {
+        let id = own.id_base.into_bytes();
+        let decoded = |field: &str| text(html_entity_decode_quotes(field.as_bytes()));
+        let widget = object([
+            ("id", text(id.clone())),
+            ("name", decoded(&own.name)),
+            ("description", decoded(&own.description)),
+            ("is_multi", Value::Bool(true)),
+            ("classname", text(own.class_name)),
+        ]);
+        all.retain(|(known, _)| *known != id);
+        all.push((id, widget));
+    }
+    all.sort_by(|(a, _), (b, _)| a.cmp(b));
+    all
+}
+
 /// `get_items()` of the widget types.
 fn widget_types(context: &Context, params: &Params) -> Result<Response, RestError> {
-    let data = types()
-        .iter()
-        .map(|(_, widget)| prepare_type(context, params, widget).into_data());
+    let types = all_types().into_iter();
+    let data = types.map(|(_, widget)| prepare_type(context, params, &widget).into_data());
     Ok(Response::new(list(data.collect()), 200))
 }
 
 /// The widget type `params` asks for.
-fn requested_type(params: &Params) -> Option<&'static Value> {
-    let id = text(params.text("id"));
-    let found = types()
-        .iter()
-        .find(|(_, widget)| widget.get_str("id") == Some(&id));
+fn requested_type(params: &Params) -> Option<Value> {
+    let id = params.text("id");
+    let mut types = all_types().into_iter();
+    let found = types.find(|(known, _)| *known == id);
     found.map(|(_, widget)| widget)
 }
 
@@ -390,7 +601,7 @@ fn type_permission(context: &Context, params: &Params) -> Result<(), RestError> 
 
 /// `get_item()` of a widget type, which its permission check found.
 fn widget_type(context: &Context, params: &Params) -> Result<Response, RestError> {
-    let widget = requested_type(params).cloned().unwrap_or_default();
+    let widget = requested_type(params).unwrap_or_default();
     Ok(prepare_type(context, params, &widget))
 }
 

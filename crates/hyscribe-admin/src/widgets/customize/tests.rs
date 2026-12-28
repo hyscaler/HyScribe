@@ -41,7 +41,7 @@ fn an_instance_without_a_valid_value_keeps_what_is_stored() {
 /// Core's widgets are refreshed by themselves where the theme supports it.
 #[test]
 fn core_s_widgets_are_refreshed_by_themselves() {
-    let listed = |base: &str| Listed {
+    let listed = |base: &str| RegisteredWidget {
         id: format!("{base}-2").into_bytes(),
         base: base.into(),
         number: b"2".to_vec(),

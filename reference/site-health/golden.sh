@@ -6,7 +6,9 @@
 # as crates/hyscribe-admin/tests/golden/site-health.tsv:
 #   screen<TAB>role<TAB>hex(page)
 # (a role after a variant, as tt4:administrator, is that variant: tt4 and tt3 are another embedded
-# theme active, reference/admin-menu/as-role.php). A refusal is kept as 403<TAB>page. Masks as reference/profile/golden.sh.
+# theme active, kid5 the fixture child of one (reference/themes/fixtures), and pkplain, pkjson and
+# pkchild the themes of reference/package-themes, put in the container for the run,
+# reference/admin-menu/as-role.php). A refusal is kept as 403<TAB>page. Masks as reference/profile/golden.sh.
 # The update checks the tab runs write their transients: start from a fresh
 # db.sh up, then php.sh up, and take both down after.
 set -euo pipefail
@@ -16,15 +18,18 @@ BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-admin/tests/golden/site-health.tsv"
 MU=/var/www/html/wp-content/mu-plugins
+THEMES=/var/www/html/wp-content/themes
 TMP=$(mktemp)
 NONCES=$(mktemp)
 cleanup() {
   rm -f "$TMP" "$TMP.403" "$NONCES"
+  "$DOCKER" exec "$NAME" rm -rf "$THEMES/hs-plain" "$THEMES/hs-json" "$THEMES/hs-json-child"
   "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php" "$MU/hyscribe-variants.php"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
 "$ROOT/reference/admin-look/look.sh" add
+tar -C "$ROOT/reference/package-themes/themes" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$THEMES" --no-same-owner -xf -
 "$DOCKER" exec -i "$NAME" sh -c "mkdir -p $MU && cat > $MU/hyscribe-as-role.php" < "$ROOT/reference/admin-menu/as-role.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-variants.php" < "$ROOT/reference/site-health/variants.php"
 actions="log-out heartbeat-nonce wp_rest health-check-site-status health-check-site-status-result"
@@ -34,7 +39,7 @@ actions="log-out heartbeat-nonce wp_rest health-check-site-status health-check-s
 record() {
   : > "$TMP"
   variant=; [[ "$2" != *:* ]] || variant=${2%%:*}
-  status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=${2#*:}; hyscribe_variant=$variant" "$BASE/wp-admin/$1")
+  status=$(curl -s -H "Host: ${HYSCRIBE_PHP_HOST:-127.0.0.1:8081}" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=${2#*:}; hyscribe_variant=$variant" "$BASE/wp-admin/$1")
   case "$status" in
     200) ;;
     403) { printf '403\t'; cat "$TMP"; } > "$TMP.403" && mv "$TMP.403" "$TMP" ;;
@@ -58,6 +63,9 @@ done
 for variant in tt4 tt3 ip7; do
   record 'site-health.php?tab=debug' "$variant:administrator"
   record 'site-health.php' "$variant:administrator"
+done
+for variant in kid5 pkplain pkjson pkchild; do
+  record 'site-health.php?tab=debug' "$variant:administrator"
 done
 # The Status tab as the Info tab links it, with an empty tab.
 record 'site-health.php?tab' administrator

@@ -1119,6 +1119,16 @@ async fn batches_match_php() {
     );
 }
 
+/// The default install's sidebars and widgets, which PHP stores as it reads
+/// them for one who may, are read as PHP answers them where the site has a
+/// writer; without one they answer 501, as the golden's `refused` says.
+#[tokio::test(flavor = "multi_thread")]
+async fn default_widgets_match_php() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/widgets-default.tsv");
+    let golden = golden.replace("refused", "stored");
+    assert_eq!(writes_match_php(&golden, "", &[]).await, (6 * 6, 0));
+}
+
 /// The cases of `golden`, recorded over `state`, sent over HTTP as each
 /// identity: how many there are and how many answered 501, as those
 /// flagged `refused` and the bodies of `unported` must, to the identities
@@ -1276,12 +1286,12 @@ pub(super) async fn answers_from(
         let ours = logout_masked(&preview_masked(&now_masked(&ours, (start, now()))));
         let ours = links_as_php(ours);
         let php = String::from_utf8_lossy(&case.body).replace(CREDIT[0], CREDIT[1]);
-        let ours = match ttd {
-            Some(_) => Sha256::digest(&ours)
+        let ours = match ttd.is_some() || case.flag("hash") {
+            true => Sha256::digest(ours.replace(CREDIT[1], CREDIT[0]))
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect(),
-            None => ours,
+            false => ours,
         };
         let at = ours
             .bytes()
@@ -1336,6 +1346,31 @@ async fn own_terms_are_php_s() {
     assert_eq!(answered, (6 * 96, 0));
 }
 
+/// The taxonomies an extension registers for posts and pages, in their fields,
+/// links, filters, descriptions and saves (`reference/rest/core-taxes.list`).
+/// Children and several clauses of a filter are not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn taxonomies_on_core_s_types_are_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/core-taxes.tsv");
+    let state = include_str!("../../../../../reference/rest/core-taxes.sql");
+    let plugins = tempfile::tempdir().unwrap();
+    let manifest = crate::admin::saves::plugins::tests::classic::core_types();
+    crate::extensions::tests::install_as(plugins.path(), &manifest);
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let unported = [
+        "topics[terms]=9801&topics[include_children]=1 ",
+        "topics[terms]=9801,9802&topics[operator]=AND ",
+        "ext_mark[terms]=9803,9804&ext_mark[operator]=AND ",
+        "topics_exclude[terms]=9801&topics_exclude[include_children]=1 ",
+        "ext_mark=9804&topics=9801&tax_relation=OR ",
+    ]
+    .map(|filter| format!("/?rest_route=/wp/v2/posts&_fields=id&{filter}"));
+    let unported: Vec<(&str, &[&str])> = unported.iter().map(|of| (of.as_str(), &[][..])).collect();
+    let answered = answers_from(golden, state, &unported, over).await;
+    assert_eq!(answered, (6 * 59, 6 * 5));
+}
+
 /// Types and taxonomies the test extension registers twice, past the filters
 /// of their arguments and of the routes of their items, answer as PHP's
 /// (`reference/rest/own-again.list`).
@@ -1362,6 +1397,33 @@ async fn own_routes_are_described_as_php_s() {
     let over = (None, constants, Some(plugins.path()));
     let answered = answers_from(golden, state, &[], over).await;
     assert_eq!(answered, (6 * 27, 0));
+}
+
+/// The block patterns and categories the extension registers and takes out
+/// on `init`, on the REST API and where a page and a template part name them
+/// (`reference/rest/own-patterns.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn own_block_patterns_are_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-patterns.tsv");
+    let state = include_str!("../../../../../reference/rest/own-patterns.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 5, 0));
+}
+
+/// The variations of core's blocks for the extension's post types and
+/// taxonomies (`reference/rest/own-variations.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn own_types_have_variations_as_php_s() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/own-variations.tsv");
+    let state = include_str!("../../../../../reference/rest/own-variations.sql");
+    let plugins = crate::admin::saves::plugins::tests::approved();
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 4, 0));
 }
 
 /// The meta the test extension registers for its tickets, written over REST
@@ -1597,13 +1659,7 @@ async fn as_user<T: Send + 'static>(
         let mut reads = LoginReads::new(&site, handle, now());
         reads.act_as(user, Vec::new());
         let nonce = reads.nonce("wp_rest");
-        let rest = Rest {
-            reads,
-            site: &site,
-            user,
-            caps: OnceCell::new(),
-            plugins: None,
-        };
+        let rest = Rest::new(reads, &site, user, None);
         let (path, query) = target.split_once('?').unwrap_or((&target, ""));
         let get = parse_str(query.as_bytes()).as_array().unwrap().to_vec();
         let route = hyscribe_phpser::lookup(&get, "rest_route")

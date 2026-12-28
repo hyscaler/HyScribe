@@ -103,6 +103,16 @@ impl Sidebar {
             args: merged,
         })
     }
+
+    /// The markup its widgets are wrapped in.
+    pub(crate) fn wrappers(&self) -> Args {
+        Args {
+            before_widget: self.before_widget.clone(),
+            after_widget: self.after_widget.clone(),
+            before_title: self.before_title.clone(),
+            after_title: self.after_title.clone(),
+        }
+    }
 }
 
 /// A sidebar's index as the sidebar tags take it: `sidebar-<n>` for an
@@ -231,12 +241,7 @@ impl Classic {
         if let Some(refreshed) = &refreshed {
             out.extend(refreshed.comment("before").into_bytes());
         }
-        let mut args = Args {
-            before_widget: sidebar.before_widget.clone(),
-            after_widget: sidebar.after_widget.clone(),
-            before_title: sidebar.before_title.clone(),
-            after_title: sidebar.after_title.clone(),
-        };
+        let mut args = sidebar.wrappers();
         let post = self
             .post(scope.request)
             .cloned()

@@ -684,6 +684,10 @@ impl Classic {
         let Some(link) = scope.site.edit_post_link(post.id) else {
             return Ok(None);
         };
+        // The Customizer answers the filter with an empty string.
+        if scope.site.customize_preview() {
+            return Ok(Some(Vec::new()));
+        }
         let args: [&dyn std::any::Any; 2] = [&(post.id as i64), &"display".to_string()];
         Ok(Some(apply_filters("get_edit_post_link", link, &args)))
     }
@@ -699,7 +703,7 @@ impl Classic {
         {
             return Err(Unserved);
         }
-        let Some(url) = self.edit_link(scope)? else {
+        let Some(url) = self.edit_link(scope)?.filter(|url| !url.is_empty()) else {
             return Ok(Vec::new());
         };
         let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();

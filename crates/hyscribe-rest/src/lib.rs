@@ -58,6 +58,7 @@ use hyscribe_model::{Comment, CommentQuery, CommentRow, Post, Term, TermQuery, U
 use hyscribe_phpser::{
     JsonError, Key, Value, is_empty_string, json_decode, json_encode, json_encode_pretty, lookup,
 };
+use hyscribe_render::classic::Sidebar;
 use hyscribe_render::site::Site as Reads;
 use hyscribe_render::theme::Theme;
 
@@ -66,6 +67,7 @@ use response::{RestError, object, text};
 
 pub use comments::supports_notes;
 pub use comments::write::CommentSave;
+pub use editor::patterns::{is_core_pattern, is_core_pattern_category};
 pub use plugins::{PluginRoute, settable};
 pub use posts::meta::MetaWrite;
 pub use posts::write::{Edit, Modifier, Outcome, Plan, Save, Upload, Write};
@@ -75,6 +77,7 @@ pub use settings::{Setting, SettingsSave};
 pub use terms::write::TermSave;
 pub use users::write::{Preferences, UserSave};
 pub use widgets::update::{Updating, update_widget, widget_feed_url};
+pub use widgets::write::{WidgetSave, WidgetWrite};
 
 /// A classic theme installed as a package.
 pub struct PackagedTheme {
@@ -103,10 +106,25 @@ pub trait Site {
         (false, Vec::new())
     }
 
+    /// The variations of the core block `block` for the post types and
+    /// taxonomies extensions register, after its own.
+    fn extension_variations(&self, _block: &[u8]) -> Vec<Value> {
+        Vec::new()
+    }
+
     /// The classic themes installed as packages, beside the embedded themes.
     fn packaged_themes(&self) -> Vec<PackagedTheme>;
     /// `get_registered_nav_menus()`: each location with its description.
     fn nav_menus(&self) -> Vec<(String, String)>;
+    /// `$wp_registered_sidebars` of the active theme, in order.
+    fn sidebars(&self) -> Vec<Sidebar>;
+    /// `retrieve_widgets()`: what it leaves in the sidebars, stored where it
+    /// changes them; `None` where the site stores nothing.
+    fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>>;
+    /// The form of the widget of the class `base` with its number and
+    /// instance, as `wp_render_widget_control()` prints it for the browser
+    /// `agent`; `None` for one not ported.
+    fn widget_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String>;
     /// `rest_url( $path )`, `path` starting with `/`.
     fn rest_url(&self, path: &str) -> String;
     /// `wp_verify_nonce( $nonce, $action )` for the logged in cookie's
@@ -723,6 +741,7 @@ fn writing(regex: &str, index: usize) -> Option<posts::write::Writing> {
         .or_else(|| editor::global_styles::writing(regex, index))
         .or_else(|| editor::themes::writing(regex, index))
         .or_else(|| navigation::writing(regex, index))
+        .or_else(|| widgets::write::writing(regex, index))
 }
 
 /// `maybe_unserialize()` of a stored option or meta value: `false` where
@@ -886,7 +905,7 @@ pub fn entity_script_modules(site: &dyn Site, (user, now): (u64, i64)) -> Vec<St
 /// `response_to_data()` gives.
 pub fn preload(
     site: &dyn Site,
-    (user, host, now): (u64, &[u8], i64),
+    (user, host, agent, now): (u64, &[u8], &[u8], i64),
     method: &str,
     path: &[u8],
 ) -> Preloaded {
@@ -916,7 +935,7 @@ pub fn preload(
         remote_addr: b"",
         postpass: None,
         postpass_checks: Default::default(),
-        user_agent: None,
+        user_agent: Some(agent),
     };
     let response = match dispatch(&context, (method, route), (params, None), None) {
         Ok(response) if response.status == 200 => response,
@@ -1461,10 +1480,14 @@ fn finish(
 
 /// The description of the route `regex`, as `get_data_for_route()` gives
 /// it in the `help` context: core's exported by
-/// `reference/wordpress/export.sh`, an extension's made like them.
+/// `reference/wordpress/export.sh`, with the taxonomies extensions registered
+/// for posts and pages, an extension's made like them.
 pub(crate) fn describe(context: &Context, regex: &str) -> Value {
     let core = descriptions().get_str(regex).cloned();
-    let description = core.unwrap_or_else(|| described::own(context, regex));
+    let description = match core {
+        Some(core) => described::linked(regex, core),
+        None => described::own(context, regex),
+    };
     placed(description, b"%rest_url%", &|path| context.rest_url(path))
 }
 

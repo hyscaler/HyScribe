@@ -27,6 +27,9 @@ pub struct BlockType {
     /// `provides_context`: each context name and the attribute it takes
     /// its value from.
     pub provides_context: Vec<(String, String)>,
+    /// `selectors` of an extension's type; core's are in the global styles'
+    /// own table.
+    pub selectors: Value,
 }
 
 /// The core block types.
@@ -65,6 +68,7 @@ pub(crate) fn load(json: &[u8]) -> HashMap<Vec<u8>, BlockType> {
                     view_script_modules,
                     uses_context,
                     provides_context,
+                    selectors: Value::Null,
                 },
             ))
         })
@@ -96,8 +100,8 @@ fn pairs(value: Option<&Value>) -> Vec<(String, String)> {
 
 impl BlockType {
     /// The block type of a `block.json`, as `register_block_type_from_metadata()`
-    /// registers it: its `attributes`, `supports`, `usesContext` and
-    /// `providesContext`.
+    /// registers it: its `attributes`, `supports`, `selectors`,
+    /// `usesContext` and `providesContext`.
     pub fn from_metadata(metadata: &Value) -> BlockType {
         let attributes = match metadata.get_str("attributes") {
             Some(Value::Array(attributes)) => attributes.clone(),
@@ -109,6 +113,10 @@ impl BlockType {
             view_script_modules: Vec::new(),
             uses_context: strings(metadata.get_str("usesContext")),
             provides_context: pairs(metadata.get_str("providesContext")),
+            selectors: metadata
+                .get_str("selectors")
+                .cloned()
+                .unwrap_or(Value::Null),
         }
     }
 
@@ -129,6 +137,7 @@ impl BlockType {
             view_script_modules: self.view_script_modules.clone(),
             uses_context: self.uses_context.clone(),
             provides_context: self.provides_context.clone(),
+            selectors: self.selectors.clone(),
         }
     }
 

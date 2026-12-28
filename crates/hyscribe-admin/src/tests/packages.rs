@@ -77,10 +77,12 @@ pub(super) fn enqueue_block_styles(site: &super::Role, assets: &mut crate::asset
     }
 }
 
-/// The calls of a `supports.json` as `$_wp_theme_features` keeps them.
+/// The calls of a `supports.json` as `$_wp_theme_features` keeps them, a
+/// repeated `html5` adding its types to the first's.
 fn supports(json: &[u8]) -> Vec<(String, Value)> {
     let calls = json_decode(json).unwrap();
-    let calls = calls.as_array().unwrap().iter().map(|(_, call)| {
+    let mut features: Vec<(String, Value)> = Vec::new();
+    for (_, call) in calls.as_array().unwrap() {
         let call = call.as_array().unwrap();
         let args = call.iter().skip(1).map(|(_, arg)| arg.clone());
         let args: Vec<(Key, Value)> = (0..).map(Key::Int).zip(args).collect();
@@ -90,9 +92,21 @@ fn supports(json: &[u8]) -> Vec<(String, Value)> {
         } else {
             Value::Array(args)
         };
-        (feature, value)
-    });
-    calls.collect()
+        match features.iter_mut().find(|(known, _)| *known == feature) {
+            Some((_, Value::Array(kept))) => {
+                let (Value::Array(types), Some(Value::Array(more))) =
+                    (&mut kept[0].1, value.get(&Key::Int(0)))
+                else {
+                    panic!("{feature} is repeated without types");
+                };
+                let more = more.iter().map(|(_, kind)| kind.clone());
+                let next = types.len() as i64;
+                types.extend((next..).map(Key::Int).zip(more));
+            }
+            _ => features.push((feature, value)),
+        }
+    }
+    features
 }
 
 /// `add_editor_style( 'editor.css' )` of `hs-plain`.
@@ -104,38 +118,39 @@ pub(super) fn editor_style() -> (Vec<u8>, String) {
 fn built(slug: &str) -> Theme {
     let json = file!("hs-json/theme.json").as_slice();
     let added = |name: &str| (name.to_string(), Value::Bool(true));
-    let (style, files, features) = match slug {
+    // Core's own come first, as `$_wp_theme_features` lists them.
+    let mut features = vec![added("core-block-patterns"), added("widgets-block-editor")];
+    let (style, files) = match slug {
         "hs-plain" => {
-            let mut features = supports(file!("hs-plain/supports.json"));
+            features.extend(supports(file!("hs-plain/supports.json")));
             features.extend([added("editor-style"), added("menus")]);
-            (
-                file!("hs-plain/style.css").as_slice(),
-                (None, None),
-                features,
-            )
+            (file!("hs-plain/style.css").as_slice(), (None, None))
         }
         "hs-json" => {
-            let mut features = supports(file!("hs-json/supports.json"));
             features.push(added("block-templates"));
-            (
-                file!("hs-json/style.css").as_slice(),
-                (Some(json), None),
-                features,
-            )
+            features.extend(supports(file!("hs-json/supports.json")));
+            (file!("hs-json/style.css").as_slice(), (Some(json), None))
         }
-        "twentytwentyone" => (&b""[..], (None, None), twenty_one()),
+        "hs-widgets" => {
+            features.push(added("widgets"));
+            (file!("hs-widgets/style.css").as_slice(), (None, None))
+        }
+        "twentytwentyone" => {
+            features = twenty_one();
+            (&b""[..], (None, None))
+        }
         "hs-parts" | "hs-parts-child" => {
             let child = slug == "hs-parts-child";
-            let mut features = vec![added("block-template-parts")];
+            features = vec![added("block-template-parts")];
             features.extend(child.then(|| added("block-templates")));
             let json = registering!("hs-parts-child/theme.json").as_slice();
-            (&b""[..], (child.then_some(json), None), features)
+            (&b""[..], (child.then_some(json), None))
         }
         _ => {
-            let mut features = supports(file!("hs-json/supports.json"));
-            features.extend([added("align-wide"), added("block-templates")]);
+            features.extend([added("block-templates"), added("align-wide")]);
+            features.extend(supports(file!("hs-json/supports.json")));
             let files = (None, Some(json));
-            (file!("hs-json-child/style.css").as_slice(), files, features)
+            (file!("hs-json-child/style.css").as_slice(), files)
         }
     };
     let support = |feature: &str| {
@@ -207,11 +222,12 @@ fn own_parts() -> Vec<(String, Vec<u8>)> {
 
 /// The fixture `slug`, built once.
 pub(super) fn theme(slug: &str) -> &'static Theme {
-    static THEMES: [OnceLock<Theme>; 6] = [const { OnceLock::new() }; 6];
+    static THEMES: [OnceLock<Theme>; 7] = [const { OnceLock::new() }; 7];
     let at = [
         "hs-plain",
         "hs-json",
         "hs-json-child",
+        "hs-widgets",
         "hs-parts",
         "hs-parts-child",
         "twentytwentyone",

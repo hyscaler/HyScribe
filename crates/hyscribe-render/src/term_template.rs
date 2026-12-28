@@ -9,8 +9,8 @@ use hyscribe_phpser::{Key, Value, absint, isset};
 
 use crate::blocks::Block;
 use crate::categories::keep_used;
+use crate::compose::item_of;
 use crate::core_blocks::prepared;
-use crate::elements::elements_class;
 use crate::site::{Archive, Site};
 use crate::supports::get_block_wrapper_attributes;
 use crate::template::Renderer;
@@ -87,6 +87,7 @@ impl Renderer<'_> {
         );
         let outer = self.context.terms.term.take();
         let taxonomy = &args.taxonomy;
+        let item = item_of(block);
         let mut items = Vec::new();
         for term in &terms {
             self.context.terms.term = Some((taxonomy.clone(), term.id));
@@ -97,8 +98,8 @@ impl Renderer<'_> {
             items.extend(format!("<li class=\"{}\">", esc_attr(class.as_bytes())).into_bytes());
             // Each term renders as a `core/null` block with the template's
             // attributes, as the post template's posts do.
-            let content = self.saved_markup(block);
-            items.extend(elements_class(content, block));
+            let content = self.render_item(&item);
+            items.extend(content);
             items.extend_from_slice(b"</li>");
         }
         self.context.terms.term = outer;

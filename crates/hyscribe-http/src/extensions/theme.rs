@@ -23,17 +23,19 @@ use hyscribe_model::hooks::do_action;
 use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{Key, Value, wp_array_set};
 use hyscribe_render::attachment::post_status;
-use hyscribe_render::classic::{Classic, Mods, Scope, Sidebar, Unserved};
+use hyscribe_render::classic::{Classic, Mods, Scope, Sidebar, TEXT_TAGS, Unserved};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
+use hyscribe_render::global::{global, kept};
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
 use hyscribe_render::head::{DocumentTitle, PageModule};
-use hyscribe_render::merge_store;
 use hyscribe_render::rest::{Rendering, ShortcodeBounds};
 use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Site as _;
 use hyscribe_render::site::{ExtensionModules, Interactivity, Request};
-use hyscribe_render::theme::{GlobalStyles, POST_FORMATS, Registers};
-use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
+use hyscribe_render::theme::{GlobalStyles, POST_FORMATS, PluginPatterns, Registers};
+use hyscribe_render::{Derived, closure, merge_store};
+use hyscribe_render::{avatar_url, nobody_avatar_url, the_excerpt, user_avatar_url};
+use hyscribe_rest::{is_core_pattern, is_core_pattern_category};
 use tokio::runtime::Handle;
 
 use super::customize::{Entry, Registry, Setting};
@@ -126,6 +128,128 @@ fn unread(why: impl std::fmt::Display) -> Unread {
 /// What a template tag answers outside a page's rendering, and an
 /// enqueue before it.
 const NO_PAGE: &str = "no page is being rendered";
+/// The tags that read no query, answered on any request, also where no page
+/// renders: escaping, formatting, the site, and a post or user named by ID.
+/// [`TEXT_TAGS`] are answered there too.
+const ANYWHERE: [&str; 61] = [
+    "bloginfo",
+    "esc_attr",
+    "esc_html",
+    "esc_url",
+    "header_image",
+    "header_textcolor",
+    "language_attributes",
+    "the_custom_logo",
+    "the_privacy_policy_link",
+    "wp_kses",
+    "wp_kses_post",
+    "wp_print_inline_script_tag",
+    "wp_strip_all_tags",
+    "display_header_text",
+    "get_author_posts_url",
+    "get_avatar",
+    "get_bloginfo",
+    "get_categories",
+    "get_custom_header",
+    "get_custom_logo",
+    "get_day_link",
+    "get_header_image",
+    "get_header_textcolor",
+    "get_locale",
+    "get_month_link",
+    "get_page_template_slug",
+    "get_permalink",
+    "get_post_format",
+    "get_post_mime_type",
+    "get_post_thumbnail_id",
+    "get_rest_url",
+    "get_template_directory_uri",
+    "get_the_date",
+    "get_the_permalink",
+    "get_the_post_thumbnail",
+    "get_the_post_thumbnail_url",
+    "get_the_privacy_policy_link",
+    "get_the_title",
+    "get_year_link",
+    "home_url",
+    "make_clickable",
+    "wp_get_archives",
+    "wp_get_attachment_caption",
+    "wp_get_attachment_metadata",
+    "wp_get_list_item_separator",
+    "wp_get_post_parent_id",
+    "wp_login_url",
+    "wp_registration_url",
+    "$is_IE",
+    "has_custom_logo",
+    "has_header_image",
+    "has_nav_menu",
+    "has_post_thumbnail",
+    "is_active_sidebar",
+    "is_customize_preview",
+    "is_multi_author",
+    "is_nav_menu",
+    "is_rtl",
+    "is_user_logged_in",
+    "post_type_supports",
+    "wp_attachment_is_image",
+];
+
+/// Whether `name` is answered where no page renders.
+fn anywhere(name: &str) -> bool {
+    ANYWHERE.contains(&name) || TEXT_TAGS.contains(&name)
+}
+
+/// The tags of the global post alone, answered over the post a feed, a block
+/// template, an embed or a REST request is rendering while a callback runs.
+const OF_POST: [&str; 45] = [
+    "the_author_meta",
+    "the_author_posts_link",
+    "the_modified_date",
+    "the_modified_time",
+    "the_permalink",
+    "the_post_thumbnail",
+    "the_tags",
+    "the_time",
+    "the_title",
+    "comments_number",
+    "post_class",
+    "get_comments_number",
+    "get_comments_number_text",
+    "get_page_template_slug",
+    "get_permalink",
+    "get_post_class",
+    "get_post_field",
+    "get_post_format",
+    "get_post_mime_type",
+    "get_post_thumbnail_id",
+    "get_post_type",
+    "get_the_ID",
+    "get_the_author",
+    "get_the_author_meta",
+    "get_the_author_posts_link",
+    "get_the_category_list",
+    "get_the_content",
+    "get_the_date",
+    "get_the_modified_date",
+    "get_the_modified_time",
+    "get_the_permalink",
+    "get_the_post_thumbnail",
+    "get_the_post_thumbnail_caption",
+    "get_the_post_thumbnail_url",
+    "get_the_tag_list",
+    "get_the_time",
+    "get_the_title",
+    "the_ID",
+    "comments_open",
+    "has_category",
+    "has_excerpt",
+    "has_post_thumbnail",
+    "has_tag",
+    "is_sticky",
+    "post_password_required",
+];
+
 /// What `wp_enqueue_media()` answers off an hs-admin screen.
 const NO_SCREEN: &str = "the media modal is enqueued on an hs-admin screen only";
 
@@ -135,6 +259,15 @@ const MODULES: usize = 512;
 /// The most bytes of the Interactivity API's state and configuration a
 /// request holds, as JSON.
 const STORE_BYTES: usize = 256 << 10;
+
+/// A closure's store and its path there.
+type Place = (Vec<u8>, String);
+
+/// The most derived states a page's stores hold.
+const MAX_DERIVED: usize = 256;
+
+/// The most times a page runs them: a long list names some at each item.
+const MAX_DERIVATIONS: usize = 10_000;
 
 /// What a read of the site answers where no request serves it: the
 /// Plugins screen's actions.
@@ -261,7 +394,9 @@ fn registered_in(
     } else if registry.len() < MOST_PATTERNS {
         registry.push((name.into(), value));
     } else {
-        return Err(format!("a theme registers at most {MOST_PATTERNS} {what}"));
+        return Err(format!(
+            "a request registers at most {MOST_PATTERNS} {what}"
+        ));
     }
     Ok(Value::Null)
 }
@@ -278,11 +413,23 @@ fn text(text: &str) -> Value {
 }
 
 impl State {
-    /// The built in themes' patterns are their own: only under an extension
-    /// theme does the site show those registered.
-    fn takes_patterns(&self) -> Result<(), String> {
-        let no = || "patterns are registered under a theme package only".to_string();
-        self.classic.then_some(()).ok_or_else(no)
+    /// Whether the extension `slug` is the active theme.
+    fn is_theme(&self, slug: &str) -> bool {
+        self.classic && self.themes.iter().any(|theme| theme == slug)
+    }
+
+    /// Refuses a plugin the pattern `name` where it is the theme's or another
+    /// extension's: pages show those by name.
+    fn free_pattern(&self, site: Option<&Site>, slug: &str, name: &str) -> Result<(), String> {
+        let embedded = site.filter(|_| self.embedded.is_some());
+        let theme = self.patterns.iter().any(|(held, _)| held == name)
+            || embedded.is_some_and(|site| site.theme.pattern(name.as_bytes()).is_some());
+        let owner = self.pattern_owners.get(name);
+        match owner.filter(|owner| *owner != slug) {
+            _ if theme => Err(format!("the block pattern {name} is the theme's")),
+            Some(owner) => Err(format!("the block pattern {name} is {owner}'s")),
+            None => Ok(()),
+        }
     }
 
     /// Counts `value`, a registration, against [`REGISTERED_BYTES`]. What it
@@ -290,7 +437,7 @@ impl State {
     fn count_registered(&mut self, value: &Value) -> Result<(), String> {
         let size = hyscribe_phpser::json_encode(value).map_or(0, |json| json.len());
         if size > REGISTERED_BYTES - self.registered_bytes {
-            return Err("a theme registers at most 4 MiB of patterns and block styles".into());
+            return Err("a request registers at most 4 MiB of patterns and block styles".into());
         }
         self.registered_bytes += size;
         Ok(())
@@ -497,7 +644,11 @@ struct State {
     patterns: Vec<(String, Value)>,
     /// `WP_Block_Pattern_Categories_Registry`: the theme's, as `patterns`.
     pattern_categories: Vec<(String, Value)>,
-    /// The bytes of what the three hold, for [`REGISTERED_BYTES`].
+    /// What the plugins add to the two and take out, and whose each of their
+    /// patterns is.
+    plugin_patterns: Arc<PluginPatterns>,
+    pattern_owners: HashMap<String, String>,
+    /// The bytes of what these hold, for [`REGISTERED_BYTES`].
     registered_bytes: usize,
     /// The active theme's stylesheet and template, whose packages are
     /// served under `themes/`.
@@ -529,6 +680,11 @@ struct State {
     module_queue: Vec<String>,
     /// The Interactivity API's state and configuration the extensions seeded.
     stores: Interactivity,
+    /// The callbacks of the closures in the state: a store and path, then
+    /// the extension and its callback.
+    derived: Vec<(Place, (String, u32))>,
+    /// The closures the page ran.
+    derivations: usize,
     /// `wp_add_inline_style()`'s code, by handle, in the order added.
     inline: Vec<(String, String)>,
     /// `$_wp_default_headers`, by name in the order registered.
@@ -664,6 +820,43 @@ struct Progress {
     classic: Classic,
     /// The first database error a tag's reads met, which fails the page.
     error: Option<DbError>,
+}
+
+/// A page of `site` that begins, without a theme's files or head.
+fn opened(
+    (site, request): (&Arc<Site>, &Request),
+    handle: Handle,
+    (viewer, request_only): (Option<Arc<Viewer>>, bool),
+) -> Page {
+    let theme = (site.option("template"), site.option("stylesheet"));
+    let progress = Progress {
+        classic: Classic::new((&theme.0, &theme.1)),
+        error: None,
+    };
+    Page {
+        site: site.clone(),
+        request: request.clone(),
+        files: Vec::new(),
+        handle,
+        progress: Mutex::new(progress),
+        head: None,
+        enqueued: Mutex::default(),
+        block_assets: Mutex::default(),
+        printed: Mutex::default(),
+        hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
+        blocks: Mutex::new(false),
+        viewer,
+        request_only,
+        queried: true,
+        until: site.deadline(),
+    }
+}
+
+/// The global post of what is being rendered, if it has one, and whether in
+/// the loop, for one of [`OF_POST`].
+fn global_post(name: &str) -> Option<(Option<u64>, bool)> {
+    let global = global().filter(|_| OF_POST.contains(&name))?;
+    Some((global.post, global.in_the_loop))
 }
 
 /// Why a classic theme's page failed.
@@ -807,7 +1000,12 @@ impl Theme {
 
     /// `register_block_pattern( $name, $properties )`: PHP registers none
     /// without a title and content that are strings.
-    fn register_block_pattern(&self, name: &str, properties: &Value) -> Result<Value, String> {
+    fn register_block_pattern(
+        &self,
+        slug: &str,
+        name: &str,
+        properties: &Value,
+    ) -> Result<Value, String> {
         let string = |key: &str| matches!(properties.get_str(key), Some(Value::String(_)));
         if properties.get_str("filePath").is_some() {
             return Err("a pattern's filePath is not read: give its content".into());
@@ -816,14 +1014,74 @@ impl Theme {
             return Err("a pattern's title and content are strings".into());
         }
         let named = named_last(properties, name);
+        let site = self.site();
         let state = &mut *lock(&self.0);
-        state.takes_patterns()?;
+        if state.is_theme(slug) {
+            state.count_registered(&named)?;
+            return registered_in(&mut state.patterns, name, named, "block patterns");
+        }
+        state.free_pattern(site.as_deref(), slug, name)?;
         state.count_registered(&named)?;
-        registered_in(&mut state.patterns, name, named, "block patterns")
+        let plugins = Arc::make_mut(&mut state.plugin_patterns);
+        registered_in(&mut plugins.patterns, name, named, "block patterns")?;
+        state.pattern_owners.insert(name.into(), slug.into());
+        Ok(Value::Null)
+    }
+
+    /// `unregister_block_pattern( $name )`, or a category's.
+    fn unregister_pattern(&self, slug: &str, name: &str, category: bool) -> Result<Value, String> {
+        let site = self.site();
+        let state = &mut *lock(&self.0);
+        if !category && !state.is_theme(slug) {
+            state.free_pattern(site.as_deref(), slug, name)?;
+        }
+        let known = match category {
+            true => is_core_pattern_category(name),
+            false => is_core_pattern(name),
+        };
+        let plugins = Arc::make_mut(&mut state.plugin_patterns);
+        let (theirs, themes, removed) = if category {
+            let theirs = &mut plugins.categories;
+            (
+                theirs,
+                &mut state.pattern_categories,
+                &mut plugins.removed_categories,
+            )
+        } else {
+            (
+                &mut plugins.patterns,
+                &mut state.patterns,
+                &mut plugins.removed,
+            )
+        };
+        let held = |list: &mut Vec<(String, Value)>| {
+            let before = list.len();
+            list.retain(|(held, _)| held != name);
+            list.len() < before
+        };
+        let (theirs, themes) = (held(theirs), held(themes));
+        let known = known && !removed.iter().any(|gone| gone == name);
+        if known {
+            removed.push(name.into());
+        }
+        if !category {
+            state.pattern_owners.remove(name);
+        }
+        Ok(Value::Bool(theirs || themes || known))
+    }
+
+    /// The patterns the plugins add and take out.
+    pub(crate) fn plugin_patterns(&self) -> Arc<PluginPatterns> {
+        lock(&self.0).plugin_patterns.clone()
     }
 
     /// `register_block_pattern_category( $name, $properties )`.
-    fn register_pattern_category(&self, name: &str, properties: &Value) -> Result<Value, String> {
+    fn register_pattern_category(
+        &self,
+        slug: &str,
+        name: &str,
+        properties: &Value,
+    ) -> Result<Value, String> {
         let mut named = vec![(Key::String(b"name".to_vec()), text(name))];
         // `array_merge()`: a name among the properties replaces it.
         for (key, value) in properties.as_array().unwrap_or_default() {
@@ -834,10 +1092,34 @@ impl Theme {
         }
         let named = Value::Array(named);
         let state = &mut *lock(&self.0);
-        state.takes_patterns()?;
         state.count_registered(&named)?;
-        let categories = &mut state.pattern_categories;
+        let categories = if state.is_theme(slug) {
+            &mut state.pattern_categories
+        } else {
+            &mut Arc::make_mut(&mut state.plugin_patterns).categories
+        };
         registered_in(categories, name, named, "pattern categories")
+    }
+
+    /// A pattern or a category registered or taken out by the extension
+    /// `slug`; none for another call.
+    pub(crate) fn pattern_call(
+        &self,
+        slug: &str,
+        call: &ThemeCall,
+    ) -> Option<Result<Value, String>> {
+        Some(match call {
+            ThemeCall::BlockPattern(name, properties) => {
+                self.register_block_pattern(slug, name, properties)
+            }
+            ThemeCall::PatternCategory(name, properties) => {
+                self.register_pattern_category(slug, name, properties)
+            }
+            ThemeCall::UnregisterPattern(name, category) => {
+                self.unregister_pattern(slug, name, *category)
+            }
+            _ => return None,
+        })
     }
 
     /// What the active classic theme registered for the editors.
@@ -1009,7 +1291,7 @@ impl Theme {
             }
             let request = Request::default();
             let mut rendering = Rendering::new(&site.theme, reading, &request);
-            let rendered = hyscribe_render::global::kept(|| rendering.the_content(&post));
+            let rendered = kept(|| rendering.the_content(&post));
             Ok(Some(rendered))
         })
     }
@@ -1025,8 +1307,7 @@ impl Theme {
         self.reading(|site, reading| {
             let request = Request::default();
             let mut rendering = Rendering::new(&site.theme, reading, &request);
-            let expanded =
-                hyscribe_render::global::kept(|| rendering.do_shortcode(content, bounds));
+            let expanded = kept(|| rendering.do_shortcode(content, bounds));
             expanded.map_err(str::to_owned).map_err(Unread::Failed)
         })
     }
@@ -1393,7 +1674,10 @@ impl Theme {
     /// image sizes.
     pub(crate) fn answer(&self, call: &ThemeCall) -> Result<Value, String> {
         let page = lock(&self.0).page.clone();
-        let printing = matches!(call, ThemeCall::Print(..) | ThemeCall::Part(..));
+        let printing = match call {
+            ThemeCall::Print(name, _) => !anywhere(name) && global_post(name).is_none(),
+            call => matches!(call, ThemeCall::Part(..)),
+        };
         // The request's own page prints nothing: no template renders on it.
         if printing && page.is_some_and(|page| page.request_only) {
             return Err(NO_PAGE.into());
@@ -1416,12 +1700,6 @@ impl Theme {
             }
             ThemeCall::BlockStyle(block, properties) => {
                 self.register_block_style(block, properties)
-            }
-            ThemeCall::BlockPattern(name, properties) => {
-                self.register_block_pattern(name, properties)
-            }
-            ThemeCall::PatternCategory(name, properties) => {
-                self.register_pattern_category(name, properties)
             }
             ThemeCall::ContentWidth(width) => {
                 lock(&self.0).content_width = Some(*width);
@@ -1463,12 +1741,13 @@ impl Theme {
                 classic.reset_postdata(&shared.request);
                 Ok(Value::Null)
             }),
-            ThemeCall::InTheLoop => {
-                self.on_page(&|classic, _, _| Ok(Value::Bool(classic.in_the_loop())))
-            }
-            ThemeCall::Conditional(name, args) => {
-                self.tag(&|classic, scope| classic.is(scope, name, args).map(Value::Bool))
-            }
+            ThemeCall::InTheLoop => match self.looped("in_the_loop") {
+                Some(Ok(looping)) => Ok(looping),
+                _ => self.on_page(&|classic, _, _| Ok(Value::Bool(classic.in_the_loop()))),
+            },
+            ThemeCall::Conditional(name, args) => self.tag(name, &|classic, scope| {
+                classic.is(scope, name, args).map(Value::Bool)
+            }),
             ThemeCall::Print(name, args) if args.is_empty() && name == "wp_head" => {
                 self.printed(true)
             }
@@ -1476,11 +1755,11 @@ impl Theme {
                 self.printed(false)
             }
             ThemeCall::Print(name, args) if name == "wp_print_styles" => self.print_styles(args),
-            ThemeCall::Print(name, args) => {
-                self.tag(&|classic, scope| classic.print(scope, (name, args)).map(Value::String))
-            }
+            ThemeCall::Print(name, args) => self.tag(name, &|classic, scope| {
+                classic.print(scope, (name, args)).map(Value::String)
+            }),
             ThemeCall::Get(name, args) => {
-                self.tag(&|classic, scope| classic.get(scope, name, args))
+                self.tag(name, &|classic, scope| classic.get(scope, name, args))
             }
             ThemeCall::Part(kind, slug, name, args) => {
                 self.on_page(&|_, _, shared| Ok(part(&shared.files, (*kind, slug, name, args))))
@@ -1671,12 +1950,20 @@ impl Theme {
         tag: &dyn Fn(&mut Classic, &Reads<'_>, &Page) -> Result<Value, Unserved>,
     ) -> Result<Value, String> {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
+        self.over(&page, tag)
+    }
+
+    fn over(
+        &self,
+        page: &Page,
+        tag: &dyn Fn(&mut Classic, &Reads<'_>, &Page) -> Result<Value, Unserved>,
+    ) -> Result<Value, String> {
         let mut classic = lock(&page.progress).classic.clone();
         let mut reads = Reads::new(&page.site, page.handle.clone());
         reads.wait_until(page.until);
         reads.read_page_as(page.viewer.clone());
         reads.with_theme(self);
-        let answer = tag(&mut classic, &reads, &page);
+        let answer = tag(&mut classic, &reads, page);
         let failed = reads.finish().err();
         let mut progress = lock(&page.progress);
         progress.classic = classic;
@@ -1686,9 +1973,11 @@ impl Theme {
         answer.map_err(|Unserved| UNSERVED.to_string())
     }
 
-    /// A tag that prints or answers a value, over the page being rendered.
+    /// The tag `name`, which prints or answers a value, over the page being
+    /// rendered, or as [`Theme::beside`] has it.
     fn tag(
         &self,
+        name: &str,
         tag: &dyn Fn(&mut Classic, &Scope<'_>) -> Result<Value, Unserved>,
     ) -> Result<Value, String> {
         let (supports, menus, sidebars, (defaults, header, default_headers)) = {
@@ -1708,7 +1997,7 @@ impl Theme {
             )
         };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
-        self.on_page(&|classic, reads, shared| {
+        let over = |classic: &mut Classic, reads: &Reads<'_>, shared: &Page| {
             let has_template = |file: &str| shared.files.iter().any(|known| known.file == file);
             let background = || {
                 if !supported("custom-background") {
@@ -1741,7 +2030,45 @@ impl Theme {
                 self.header_video(&settings);
             }
             answer
-        })
+        };
+        match self.beside(name)? {
+            Some(page) => tokio::task::block_in_place(|| self.over(&page, &over)),
+            None => self.on_page(&over),
+        }
+    }
+
+    /// The page the tag `name` is answered over where no PHP template
+    /// renders: of the post being rendered for one of [`OF_POST`], or of no
+    /// post, without a page, for one that is answered [`anywhere`].
+    fn beside(&self, name: &str) -> Result<Option<Page>, String> {
+        let (page, viewer) = {
+            let state = lock(&self.0);
+            (state.page.clone(), state.viewer.clone())
+        };
+        if (page.as_ref()).is_some_and(|page| !page.request_only && !*lock(&page.blocks)) {
+            return Ok(None);
+        }
+        let post = global_post(name);
+        if post.is_none() && (page.is_some() || !anywhere(name)) {
+            return Ok(None);
+        }
+        let (site, handle) = self.mods_site()?;
+        let (mut request, viewer) = match page {
+            Some(page) => (page.request.clone(), page.viewer.clone()),
+            None => (Request::default(), viewer),
+        };
+        if let Some((id, _)) = post {
+            request.posts.clear();
+            if let Some(id) = id {
+                let read = tokio::task::block_in_place(|| handle.block_on(site.db.post(id)));
+                request.posts.extend(read.map_err(super::failed)?);
+            }
+        }
+        let page = opened((&site, &request), handle, (viewer, true));
+        if let Some((_, in_the_loop)) = post {
+            lock(&page.progress).classic.set_up_post(in_the_loop);
+        }
+        Ok(Some(page))
     }
 
     /// `wp_enqueue_script( 'wp-custom-header' )` and the `settings` of the
@@ -2150,6 +2477,46 @@ impl Theme {
             Store::Config => state.stores.config = merged,
         }
         Ok(answer)
+    }
+
+    /// Puts a closure of an extension at `path` of the state of `namespace`.
+    pub(crate) fn derive(
+        &self,
+        (slug, callback): (&str, u32),
+        namespace: &str,
+        path: &str,
+    ) -> Result<(), String> {
+        let place = (namespace.as_bytes().to_vec(), path.to_string());
+        let known = |held: &[(Place, _)]| held.iter().any(|(at, _)| *at == place);
+        {
+            let state = lock(&self.0);
+            if state.derived.len() >= MAX_DERIVED && !known(&state.derived) {
+                return Err(format!("a page holds at most {MAX_DERIVED} derived states"));
+            }
+        }
+        let nested = path.rsplit('.').fold(closure(), |inner, key| {
+            let key = Key::from_php_string(key.as_bytes().to_vec());
+            Value::Array(vec![(key, inner)])
+        });
+        self.seed(Store::State, namespace, Some(nested))?;
+        let mut state = lock(&self.0);
+        state.derived.retain(|(at, _)| *at != place);
+        state.derived.push((place, (slug.to_string(), callback)));
+        Ok(())
+    }
+
+    /// The callback that answers `asked`, within [`MAX_DERIVATIONS`] a page.
+    pub(crate) fn derivation(&self, asked: &Derived<'_>) -> Option<(String, u32)> {
+        let mut state = lock(&self.0);
+        if state.derivations >= MAX_DERIVATIONS {
+            return None;
+        }
+        state.derivations += 1;
+        let mut held = state.derived.iter();
+        let found = held.find(|((namespace, path), _)| {
+            namespace == asked.namespace && path.as_bytes() == asked.path
+        });
+        found.map(|(_, callback)| callback.clone())
     }
 
     /// What the extensions seeded the Interactivity API with, for the
@@ -2625,7 +2992,7 @@ impl Theme {
         {
             return Err(UNSERVED.into());
         }
-        self.tag(&|classic, scope| {
+        self.tag(name, &|classic, scope| {
             let kind = classic.type_of(scope, args.first().filter(|_| named));
             if !kind.is_some_and(|kind| readable(&kind)) {
                 return Err(Unserved);
@@ -2703,7 +3070,7 @@ impl Theme {
         if page.is_some_and(|page| !page.request_only) && !blocks {
             return None;
         }
-        let Some(global) = hyscribe_render::global::global() else {
+        let Some(global) = global() else {
             return blocks.then(|| Err(IN_BLOCKS.into()));
         };
         Some(Ok(match name {
@@ -2727,11 +3094,9 @@ impl Theme {
                 ("get_the_excerpt", [id]) => {
                     let id = u64::try_from(id.to_int()).map_err(|_| Unserved)?;
                     let post = reads.post(id).filter(|post| readable(&post.post_type));
-                    the_excerpt(
-                        crate::active_theme(&page.site, reads),
-                        reads,
-                        &post.ok_or(Unserved)?,
-                    )
+                    let post = post.ok_or(Unserved)?;
+                    let theme = crate::active_theme(&page.site, reads);
+                    kept(|| the_excerpt(theme, reads, &post))
                 }
                 // The `auth` scheme only: those of the login cookies and
                 // nonces are never an extension's (ADR 0022).
@@ -2750,9 +3115,12 @@ impl Theme {
                     let option = |name: &str| reads.option(name);
                     let url = match who {
                         Value::Int(id) => {
-                            let user = u64::try_from(*id).ok().and_then(|id| reads.user(id));
-                            let user = user.ok_or(Unserved)?;
-                            user_avatar_url(&option, &user, size)
+                            // `absint()`
+                            let id = id.unsigned_abs();
+                            match reads.user(id) {
+                                Some(user) => user_avatar_url(&option, &user, size),
+                                None => nobody_avatar_url(&option, id, size),
+                            }
                         }
                         Value::String(email) => avatar_url(&option, email, b"", size),
                         _ => return Err(Unserved),
@@ -2846,27 +3214,12 @@ impl Theme {
         (files, head): (&[TemplateFile], Option<(Arc<GlobalStyles>, DocumentTitle)>),
         (viewer, request_only, queried): (Option<Arc<Viewer>>, bool, bool),
     ) {
-        let theme = (site.option("template"), site.option("stylesheet"));
-        let progress = Progress {
-            classic: Classic::new((&theme.0, &theme.1)),
-            error: None,
-        };
+        let page = opened((site, request), Handle::current(), (viewer, request_only));
         let page = Arc::new(Page {
-            site: site.clone(),
-            request: request.clone(),
             files: files.to_vec(),
-            handle: Handle::current(),
-            progress: Mutex::new(progress),
             head,
-            enqueued: Mutex::default(),
-            block_assets: Mutex::default(),
-            printed: Mutex::default(),
-            hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
-            blocks: Mutex::new(false),
-            viewer,
-            request_only,
             queried,
-            until: site.deadline(),
+            ..page
         });
         let mut state = lock(&self.0);
         state.page = Some(page.clone());

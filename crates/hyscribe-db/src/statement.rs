@@ -32,12 +32,12 @@ const GRACE: Duration = Duration::from_millis(50);
 /// prepares no bare `?` there.
 const LIMITED: &str = "SET STATEMENT max_statement_time=?+0e0 FOR ";
 
-/// How long a session may lie idle between two statements and still be taken
-/// to be there: the pool's own are pinged past it.
+/// How long a request's session may lie idle between two statements and still
+/// be taken to be there: past it, it goes back to the pool, which pings it.
 const FRESH: Duration = Duration::from_secs(1);
 
-/// Whether a connection idle for `idle` may be gone by now.
-pub(crate) fn stale(idle: Duration) -> bool {
+/// Whether a session idle for `idle` may be gone by now.
+fn stale(idle: Duration) -> bool {
     FRESH.checked_sub(idle).is_none()
 }
 

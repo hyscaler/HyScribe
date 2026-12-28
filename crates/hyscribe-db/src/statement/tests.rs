@@ -621,7 +621,6 @@ async fn an_idle_session_is_not_trusted() {
     let id = answered(&db, "SELECT CONNECTION_ID()").await;
     let kill = sqlx::AssertSqlSafe(format!("KILL {id}"));
     sqlx::raw_sql(kill).execute(&site.pool).await.unwrap();
-    // The other connections are idle too by then.
     tokio::time::sleep(FRESH + Duration::from_millis(200)).await;
     assert_ne!(answered(&db, "SELECT CONNECTION_ID()").await, id);
     // One lost between two statements is not used again.

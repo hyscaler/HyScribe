@@ -850,3 +850,21 @@ async fn a_taxonomy_s_own_count_callback_runs_in_place_of_core_s() {
 fn nav_menu_counts_menu_items() {
     assert_eq!(Taxonomy::counted("nav_menu"), ["nav_menu_item"]);
 }
+
+/// The taxonomies of core that are neither the categories nor the tags are
+/// told with what their counts are of.
+#[test]
+fn core_s_other_taxonomies_are_told() {
+    let links = Registered::core("link_category").unwrap();
+    assert_eq!(links.name, "link_category");
+    assert_eq!(links.object_types, ["link"]);
+    assert_eq!(
+        (links.hierarchical, links.default_term, links.counter),
+        (false, false, None)
+    );
+    let formats = Registered::core("post_format").unwrap();
+    assert_eq!(formats.object_types, ["post"]);
+    for other in ["category", "post_tag", "ext_topic"] {
+        assert_eq!(Registered::core(other), None, "{other}");
+    }
+}

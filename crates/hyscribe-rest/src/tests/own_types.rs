@@ -1802,14 +1802,21 @@ fn posts_are_filtered_by_terms_as_php() {
 /// in a circle ends.
 #[test]
 fn the_terms_a_filter_reads_are_bounded() {
-    let listed = |edit: &dyn Fn(&mut content::Content)| {
+    let of = |id: u64, edit: &dyn Fn(&mut content::Content)| {
         let site = term_filters_site(edit);
-        let children = "categories[terms]=9831&categories[include_children]=1";
+        let children = format!("categories[terms]={id}&categories[include_children]=1");
         let target = format!("/?rest_route=/wp/v2/posts&_fields=id&{children}");
         let served = ask(&site, "visitor", "GET", &target);
         (served.status == 200).then(|| String::from_utf8(served.body).unwrap())
     };
+    let listed = |edit: &dyn Fn(&mut content::Content)| of(9831, edit);
     let found = Some(r#"[{"id":9871},{"id":9872}]"#.to_string());
+    // The terms at the top are under none, not under 0.
+    let unstored = |content: &mut content::Content| {
+        content.options.remove("category_children");
+    };
+    assert_eq!(listed(&unstored), found);
+    assert_eq!(of(0, &unstored).as_deref(), Some("[]"));
     let asked = |hierarchy: &str| {
         listed(&|content| {
             let stored = hierarchy.as_bytes().to_vec();

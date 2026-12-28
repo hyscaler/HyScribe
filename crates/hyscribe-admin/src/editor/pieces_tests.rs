@@ -761,3 +761,53 @@ fn a_block_style_says_whether_it_is_the_default() {
         assert_eq!(lines, [shown.as_str()], "{set}");
     }
 }
+
+/// The editor starts with the blocks of the post's own type and what that
+/// type locks of them.
+#[test]
+fn a_type_s_template_is_its_own() {
+    let site = Role("mixed:administrator");
+    let given = |kind: &str| {
+        let post = Post {
+            post_type: kind.into(),
+            ..Post::default()
+        };
+        let editing = form::Editing {
+            post: &post,
+            lock: "%time%:1",
+            browser: &BROWSER,
+            uri: "/hs-admin/post-new",
+        };
+        let settings = form::custom_settings(&site, &editing);
+        ["template", "templateLock"].map(|name| {
+            let value = settings.0.iter();
+            let mut value = value.filter(|(key, _)| key.to_php_string() == name.as_bytes());
+            value.next().map(|(_, value)| kept(&json_hex_tag(value)))
+        })
+    };
+    let given = |kind: &str| given(kind).map(Option::unwrap_or_default);
+    assert_eq!(
+        given("ext_sheet"),
+        [r#"[["core/paragraph"]]"#, r#""insert""#]
+    );
+    assert_eq!(given("ext_item"), [r#"[["core/list"]]"#, "false"]);
+    assert_eq!(given("ext_door"), ["", ""]);
+}
+
+/// The preloads ask for the items of the post's own type; a type without
+/// REST items has none, and PHP asks for the root.
+#[test]
+fn the_preloads_are_of_the_type_s_items() {
+    let own = Role("mixed:administrator").own_types();
+    let first = |kind: &str| {
+        let post = Post {
+            id: 9,
+            post_type: kind.into(),
+            ..Post::default()
+        };
+        page::preload_paths(&post, &own, 1, false, "x")[2].1.clone()
+    };
+    assert_eq!(first("ext_sheet"), "/wp/v2/ext_sheet/9?context=edit");
+    assert_eq!(first("post"), "/wp/v2/posts/9?context=edit");
+    assert_eq!(first("ext_item"), "/?context=edit");
+}

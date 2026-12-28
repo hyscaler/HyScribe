@@ -1268,6 +1268,8 @@ async fn writes_terms() {
             .unwrap(),
         2
     );
+    assert_eq!(write.term_object_count(1).await.unwrap(), 2);
+    assert_eq!(write.term_object_count(999_999).await.unwrap(), 0);
     assert_eq!(
         write
             .term_post_count(1, &["draft"], &["post", "page"])

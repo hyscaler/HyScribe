@@ -4,7 +4,7 @@
 //! `register_taxonomy()` creates and keeps in `default_term_<name>`.
 
 use hyscribe_db::{Db, DbError, Write};
-use hyscribe_model::{TermOrder, TermQuery};
+use hyscribe_model::TermQuery;
 use hyscribe_phpser::{Value, php_trim, stripslashes};
 use hyscribe_render::formatting::sanitize_title;
 
@@ -70,8 +70,6 @@ impl DefaultTerm {
             taxonomy: taxonomy.to_string(),
             slugs,
             names,
-            order: Some((TermOrder::TermId, false)),
-            limit: Some(1),
             ..TermQuery::default()
         };
         let slug = exists_slug(php_trim(&name)).map(String::into_bytes);
@@ -81,7 +79,8 @@ impl DefaultTerm {
             let by_name = first(Vec::new(), vec![sanitize_name(php_trim(&name))]);
             found = db.term_query(&by_name).await?;
         }
-        let found = found.first().map(|term| term.id.to_string().into_bytes());
+        let found = found.iter().map(|term| term.id).min();
+        let found = found.map(|id| id.to_string().into_bytes());
         Ok(found.as_deref() == Some(stored))
     }
 

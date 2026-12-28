@@ -116,6 +116,16 @@ fn the_classic_editor_s_arguments_change_no_refusal() {
     }
 }
 
+/// The notice a new post's address names is kept for the classic editor.
+#[test]
+fn a_new_post_keeps_the_notice_of_its_address() {
+    let args = NewPostArgs::parse("message=5&revision=3&other=1").unwrap();
+    assert_eq!(args.message.as_deref(), Some("5"));
+    assert_eq!(args.revision.as_deref(), Some("3"));
+    let none = NewPostArgs::parse("other=1").unwrap();
+    assert_eq!((none.message, none.revision), (None, None));
+}
+
 /// The fields a new post starts with: escaped, and none of a lone 0.
 #[test]
 fn a_new_post_takes_the_fields_of_its_address() {

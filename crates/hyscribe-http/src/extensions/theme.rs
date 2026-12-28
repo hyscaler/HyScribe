@@ -280,6 +280,8 @@ pub(crate) struct Theme(Mutex<State>);
 struct State {
     /// Whether the request is the admin's, where `is_admin()` is true.
     admin: bool,
+    /// Whether the admin's request is `admin-ajax.php`'s or `admin-post.php`'s.
+    form: bool,
     /// `add_theme_support()`'s features, in the order added.
     supports: Vec<String>,
     /// The active theme's stylesheet and template, whose packages are
@@ -594,6 +596,17 @@ impl Theme {
     /// Whether the request is the admin's, where `is_admin()` is true.
     pub(crate) fn admin(&self) -> bool {
         lock(&self.0).admin
+    }
+
+    /// The admin's request shows no screen.
+    pub(crate) fn takes_a_form(&self) {
+        lock(&self.0).form = true;
+    }
+
+    /// Whether the request is for one of hs-admin's screens.
+    pub(crate) fn screen(&self) -> bool {
+        let state = lock(&self.0);
+        state.admin && !state.form
     }
 
     /// The page's tags check `viewer`'s capabilities.

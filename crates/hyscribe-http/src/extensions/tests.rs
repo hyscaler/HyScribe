@@ -563,7 +563,7 @@ async fn a_request_writes_its_posts_as_its_user() {
         (Arc::new(live), viewer, held)
     };
     let (page, viewer, held) = made(false);
-    let (screen, ..) = made(true);
+    let (screen, person, _) = made(true);
     let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
     let own = OwnType {
         name: "ext_item".into(),
@@ -574,7 +574,12 @@ async fn a_request_writes_its_posts_as_its_user() {
     let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_name":"given"}"#);
     let new = NewPost::Own(own.clone(), Vec::new());
     assert_eq!(asked(&page, |live| live.serving()).await, Some("page"));
+    // A visitor's request to hs-admin is no screen, nor is a person's to a form.
+    assert_eq!(asked(&screen, |live| live.serving()).await, Some("page"));
+    person.log_in(7, false);
     assert_eq!(asked(&screen, |live| live.serving()).await, Some("admin"));
+    screen.2.takes_a_form();
+    assert_eq!(asked(&screen, |live| live.serving()).await, Some("page"));
     let kept = || held.1.load(std::sync::atomic::Ordering::Relaxed);
     assert!(!kept());
     // A visitor writes as user 0.
@@ -1606,6 +1611,21 @@ fn admin_requests_are_hs_admin_s_and_wp_admin_s_php_files() {
         "/?p=1",
     ] {
         assert!(!admin_request(path), "{path}");
+    }
+}
+
+#[test]
+fn ajax_and_form_posts_are_no_screens() {
+    for path in [
+        "/hs-admin/admin-ajax",
+        "/hs-admin/admin-ajax.php",
+        "/hs-admin/admin-post",
+        "/wp-admin/admin-post.php",
+    ] {
+        assert!(form_request(path), "{path}");
+    }
+    for path in ["/hs-admin/", "/hs-admin/admin", "/admin-ajax/x", "/"] {
+        assert!(!form_request(path), "{path}");
     }
 }
 

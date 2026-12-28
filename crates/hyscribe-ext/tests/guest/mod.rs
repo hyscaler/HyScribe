@@ -492,7 +492,7 @@ pub fn grants() -> Grants {
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_loaded wp shutdown wp_head save_post_ext_item wp_enqueue_scripts ext_tally_count ext_tally_set publish_post publish_page \
              admin_enqueue_scripts enqueue_block_editor_assets admin_head admin_notices all_admin_notices admin_footer \
-             wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo wp_ajax_ext_may wp_ajax_nopriv_ext_may \
+             wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo wp_ajax_ext_write wp_ajax_nopriv_ext_write wp_ajax_ext_may wp_ajax_nopriv_ext_may \
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_ext_files wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top load-options-permalink.php \
              admin_print_styles-toplevel_page_hyscribe-test-top admin_print_scripts-toplevel_page_hyscribe-test-top \
              admin_head-toplevel_page_hyscribe-test-top admin_print_footer_scripts-toplevel_page_hyscribe-test-top \

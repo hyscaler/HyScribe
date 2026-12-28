@@ -78,8 +78,8 @@ pub struct Grants {
     pub core_posts: BTreeSet<String>,
     /// `[capabilities] post_writes`: where it writes posts of its own types
     /// outside the Plugins screen's actions and the cron: `rest` (its REST
-    /// routes), `page` (page views, Ajax and form posts) and `admin` (its
-    /// hs-admin screens) (SDK 0.9).
+    /// routes), `page` (page views, Ajax and form posts) and `admin` (the
+    /// hs-admin screens of a signed in person) (SDK 0.9).
     pub post_writes: BTreeSet<String>,
     /// `[http] hosts`: the hosts it sends requests to, redirects included.
     pub hosts: BTreeSet<String>,
@@ -737,6 +737,15 @@ const UPLOAD_HANDLERS: [&str; 2] = ["users", "visitors"];
 /// What `[capabilities] post_writes` may name: the requests an extension's
 /// post writes are served in.
 const POST_WRITES: [&str; 3] = ["rest", "page", "admin"];
+
+/// What the approval screen says of a name of `[capabilities] post_writes`.
+pub(crate) fn post_writes_words(name: &str) -> &'static str {
+    match name {
+        "rest" => "its REST routes, a visitor's requests too",
+        "page" => "page views, Ajax requests and form posts, a visitor's too",
+        _ => "hs-admin screens, for the person signed in",
+    }
+}
 
 /// Whether `cap` is one of WordPress's own capabilities.
 pub(crate) fn core_capability(cap: &str) -> bool {

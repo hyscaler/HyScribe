@@ -4,6 +4,8 @@ Last updated: 2026-12-28
 
 ## Current phase
 
+**Where a plugin writes its posts (2026-12-28).** `[capabilities] post_writes` follows its words: `page` for page views, Ajax and form posts, `admin` for the hs-admin screens of a signed in person. The Permissions screen says so beside each.
+
 **Posts' passwords and plugins (2026-12-28).** No plugin reads a post's password in the fields of Quick Edit, Bulk Edit or the editor's form.
 
 **Meta keys (2026-12-28).** A post's, comment's or user's meta key is read exactly, as in PHP: one the database's collation takes for another is not read as it.

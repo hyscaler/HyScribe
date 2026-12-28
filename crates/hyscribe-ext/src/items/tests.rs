@@ -660,6 +660,19 @@ fn every_item_is_described() {
         said("http.hosts:api.test"),
         ("Sends requests to", "api.test".into())
     );
+    let writes = [
+        ("rest", "its REST routes, a visitor's requests too"),
+        (
+            "page",
+            "page views, Ajax requests and form posts, a visitor's too",
+        ),
+        ("admin", "hs-admin screens, for the person signed in"),
+    ];
+    for (kind, words) in writes {
+        let item = format!("capabilities.post_writes:{kind}");
+        let of = ("Requests it writes its posts in", words.to_string());
+        assert_eq!(said(&item), of);
+    }
     let kept = "Files it keeps from requests of";
     assert_eq!(
         said("uploads.handle:users"),

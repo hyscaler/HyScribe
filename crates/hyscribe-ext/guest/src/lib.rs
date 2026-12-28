@@ -177,6 +177,7 @@ hyscribe_sdk::callbacks! {
         AjaxPing => ajax_ping,
         AjaxRefuse => ajax_refuse,
         AjaxEcho => ajax_echo,
+        AjaxWrite => ajax_write,
         AjaxMay => ajax_may,
         AjaxNonce => ajax_nonce,
         AjaxDie => ajax_die,
@@ -2244,6 +2245,17 @@ fn ajax_may(_: Vec<Value>) -> Answer {
 
 fn ajax_echo(_: Vec<Value>) -> Answer {
     Ok(Value::Text("pong".into()))
+}
+
+/// `wp_ajax_ext_write`: whether a post of its own type is written there.
+fn ajax_write(_: Vec<Value>) -> Answer {
+    let said = match posts::insert(r#"{"post_type":"ext_item","post_title":"Ajax"}"#) {
+        Ok(_) => "written",
+        Err(SdkError::Denied(_)) => "denied",
+        Err(_) => "failed",
+    };
+    hyscribe_sdk::ajax::wp_die(said, 200).map_err(why)?;
+    Ok(Value::Null)
 }
 
 fn ajax_nonce(_: Vec<Value>) -> Answer {
@@ -8085,6 +8097,8 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_ping", Cb::AjaxRefuse),
             ("wp_ajax_ext_echo", Cb::AjaxEcho),
             ("wp_ajax_nopriv_ext_echo", Cb::AjaxEcho),
+            ("wp_ajax_ext_write", Cb::AjaxWrite),
+            ("wp_ajax_nopriv_ext_write", Cb::AjaxWrite),
             ("wp_ajax_ext_may", Cb::AjaxMay),
             ("wp_ajax_nopriv_ext_may", Cb::AjaxMay),
             ("wp_ajax_ext_nonce", Cb::AjaxNonce),

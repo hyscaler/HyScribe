@@ -1246,6 +1246,9 @@ async fn current(
                 ),
             );
             if let Some(running) = &running {
+                if extensions::form_request(path) {
+                    running.theme.takes_a_form();
+                }
                 let peer = peer.as_ref().map(|axum::Extension(Peer(ip))| *ip);
                 running
                     .viewer

@@ -27,7 +27,7 @@ fn personal() -> String {
 /// The scratch database with the shop's users of the golden and `more`, and
 /// the test extension active with `manifest`: the site, user 1's cookies,
 /// the plugins folder and the database.
-async fn shop(
+pub(super) async fn shop(
     dir: &Path,
     manifest: &str,
     more: &str,

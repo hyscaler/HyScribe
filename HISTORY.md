@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: The requests a plugin writes its posts in
+
+- Fixed: `[capabilities] post_writes` follows its words. `page` covers page views, Ajax and form posts, a visitor's too, and `admin` the hs-admin screens of a signed in person. Before, `admin` also covered Ajax and `admin-post`, a visitor's requests among them, and `page` did not. The Permissions screen says what each covers
+- A plugin that writes posts from Ajax or `admin-post` needs `page` in its manifest. HyScribe Contact Forms, which names `admin` alone, writes its posts on its own screens and goes on as before
+
 ## 2026-12-28: A post's password stays with core's forms
 
 - Fixed: a plugin approved to run in hs-admin could read the password a person gave a post in Quick Edit or Bulk Edit, in the request's fields. No plugin reads it there now; a form of the plugin's own keeps its fields

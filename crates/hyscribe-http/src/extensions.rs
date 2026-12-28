@@ -2212,7 +2212,7 @@ impl hyscribe_ext::Site for Live {
         }
         Some(if self.4.rest_reader().is_some() {
             "rest"
-        } else if self.2.admin() {
+        } else if self.2.screen() && self.current() != 0 {
             "admin"
         } else {
             "page"
@@ -3308,6 +3308,13 @@ pub(crate) fn admin_request(path: &str) -> bool {
     let wp_admin = path.strip_prefix("/wp-admin/");
     path.starts_with("/hs-admin/")
         || wp_admin.is_some_and(|file| file.is_empty() || file.ends_with(".php"))
+}
+
+/// Whether the admin's request to `path` answers a form or a script, and
+/// shows no screen.
+pub(crate) fn form_request(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or_default();
+    ["admin-ajax", "admin-post"].contains(&file.strip_suffix(".php").unwrap_or(file))
 }
 
 /// `after_setup_theme`, fired once the extensions are loaded as

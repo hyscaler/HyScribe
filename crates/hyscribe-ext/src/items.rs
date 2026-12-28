@@ -290,6 +290,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.sessions" => crate::grants::SESSIONS.into(),
         "users.log_out" => crate::grants::LOG_OUT.into(),
         "users.capabilities" => "what any user may do".into(),
+        "capabilities.post_writes" => crate::grants::post_writes_words(name).into(),
         "capabilities.salt_hmac" => crate::grants::SALT_HMAC.into(),
         "rest.own_nonce" => {
             let action = manifest.grants.nonce_action.as_deref().unwrap_or_default();

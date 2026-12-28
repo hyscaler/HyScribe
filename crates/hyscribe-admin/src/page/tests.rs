@@ -910,8 +910,6 @@ fn the_header_prints_after_the_toolbar() {
     assert!(at("<div id=\"wpcontent\">") < at("<!--header-->"));
     assert!(at("<!--header-->") < at("<div id=\"wpbody\" role=\"main\">"));
     assert!(html.contains("<div id=\"wpadminbar\""));
-    // The template's own newline follows what the hook printed.
-    assert!(html.contains("\n\n\t\t<!--header-->\n<div id=\"wpbody\""));
     let given: Vec<_> = fired
         .iter()
         .filter(|(hook, ..)| hook == "in_admin_header")

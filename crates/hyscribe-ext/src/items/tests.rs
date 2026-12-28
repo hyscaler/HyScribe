@@ -310,6 +310,7 @@ fn marked() -> Grants {
         dashboard_widgets: one(),
         bar_nodes: one(),
         core_settings: one(),
+        hidden_items: one(),
         meta_boxes: one(),
         plugin_file: None,
     }

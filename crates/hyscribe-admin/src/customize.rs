@@ -193,6 +193,10 @@ pub fn page(site: &dyn PostsSite, browser: &Browser, frame: &Frame) -> String {
     let mut media = String::new();
     // A plugin's callbacks were added before the manager's own.
     do_action("customize_controls_enqueue_scripts", &[]);
+    if frame.widgets.is_some() {
+        // `WP_Customize_Widgets::enqueue_scripts()` fires it for the panel.
+        do_action("admin_enqueue_scripts", &[&"widgets.php".to_string()]);
+    }
     site.extension_assets(&mut assets, true);
     site.extension_assets(&mut assets, false);
     let mut enqueues = frame.enqueues.to_vec();

@@ -655,6 +655,12 @@ impl MenuUser for Admin<'_> {
             .map(|(_, page)| plugin_page(page))
             .collect()
     }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        let running = self.site.running.as_ref();
+        running
+            .map(|running| running.request.hidden_items())
+            .unwrap_or_default()
+    }
 }
 
 /// The `featuredImageId` of the media settings: the post's thumbnail, `-1`

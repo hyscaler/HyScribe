@@ -3081,6 +3081,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         let headers = [
             ("json", "content-type", "application/json"),
             ("form", "content-type", "application/x-www-form-urlencoded"),
+            ("json", "content-type", "application/json"),
             (
                 "multipart",
                 "content-type",
@@ -6350,6 +6351,7 @@ mod clients;
 mod downloads;
 mod duplicates;
 mod form_checks;
+mod frame;
 mod headers;
 mod lists;
 mod own_caps;

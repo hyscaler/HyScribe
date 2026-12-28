@@ -342,3 +342,12 @@ Proposed 2026-12-25: a theme's permissions are decided as a plugin's, in `themes
 - **A warning beside the option.** An item `capabilities.options:<name>` that writes a core option giving control over the site has a warning line of its own, as the sensitive hooks have: under the group on the Permissions screen, and under the item in `hyscribe plugin grants`, `plugin install` and `plugin update`. It says what writing the option allows. The options are `default_role`, `users_can_register`, `active_plugins`, `siteurl`, `home`, `admin_email`, `new_admin_email`, `template`, `stylesheet`, `{prefix}user_roles`, `permalink_structure`, `upload_path` and `upload_url_path`, compared without case, by name or under a `*` prefix. The manifest check refuses the user roles and any prefix that reaches a core option already; the warning does not rely on that
 - **Nothing is asked again.** The warning is no part of an item, its words, the manifest's hash or `grants.txt`, so every decision made stands, and what is checked while undecided is as before. `options.read` has no warning, as reading changes nothing
 - **Registration dates.** `user_registered` belongs to `users.logins` in every path that tells it (ADR 0025's amendment of the same day). `users.profiles` keeps the words it had
+
+## Amendment 2026-12-28 (Proposed): menu entries an extension hides
+
+`[admin] hidden_items` (SDK 0.10) names the entries of WordPress's menus an extension takes out with `remove_submenu_page()`, each as `<menu>/<entry>`. The Permissions screen lists it as "WordPress's menu entries it hides".
+
+- It is a permission because an administrator who does not find a screen may believe it is gone. It is not a sensitive one: the entry leaves the menu alone, the screen's address and its checks stay
+- The entries of the Plugins menu are refused in the manifest, so an extension cannot hide where it is turned off
+- An extension's own menus need no permission, and another extension's entries stay
+- An entry the administrator refuses stays in the menu and the extension runs on, as with every registration withheld

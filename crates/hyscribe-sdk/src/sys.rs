@@ -1443,6 +1443,18 @@ pub mod admin {
         registering("admin.add-page", |state| state.pages.push(page.clone()))
     }
 
+    pub fn add_page_at(page: &Page, position: f64) -> Result<(), SdkError> {
+        registering("admin.add-page-at", |state| {
+            state.pages_at.push((page.clone(), position));
+        })
+    }
+
+    pub fn remove_submenu_page(menu: &str, item: &str) -> Result<(), SdkError> {
+        registering("admin.remove-submenu-page", |state| {
+            state.hidden_items.push((menu.into(), item.into()));
+        })
+    }
+
     pub fn register_setting(
         group: &str,
         option: &str,

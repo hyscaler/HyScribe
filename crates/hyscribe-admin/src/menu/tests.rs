@@ -572,6 +572,33 @@ fn links_name_screens_without_php() {
 /// A user with these capabilities and the active extensions' pages.
 struct Paged(&'static [&'static str], Vec<crate::menu::PluginPage>);
 
+/// [`Paged`] with the entries the extensions take out.
+struct Hiding(Paged, Vec<(String, String)>);
+
+impl MenuUser for Hiding {
+    fn own_taxonomies(&self) -> Vec<crate::own_taxonomies::TaxonomyScreen> {
+        self.0.own_taxonomies()
+    }
+    fn own_types(&self) -> Vec<OwnType> {
+        self.0.own_types()
+    }
+    fn can(&self, cap: &str) -> bool {
+        self.0.can(cap)
+    }
+    fn moderated_comments(&self) -> u64 {
+        self.0.moderated_comments()
+    }
+    fn transient(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.transient(name)
+    }
+    fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
+        self.0.plugin_pages()
+    }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        self.1.clone()
+    }
+}
+
 impl MenuUser for Paged {
     fn own_taxonomies(&self) -> Vec<crate::own_taxonomies::TaxonomyScreen> {
         Vec::new()
@@ -597,7 +624,7 @@ fn plugin(
     parent: Option<&str>,
     cap: &str,
     slug: &str,
-    position: Option<i32>,
+    position: Option<f64>,
 ) -> crate::menu::PluginPage {
     crate::menu::PluginPage {
         parent: parent.map(String::from),
@@ -630,22 +657,22 @@ fn extension_pages_take_php_s_places() {
     let user = Paged(
         &["read", "import", "export", "manage_options"],
         vec![
-            plugin(None, "read", "ext-a", Some(80)),
+            plugin(None, "read", "ext-a", Some(80.0)),
             crate::menu::PluginPage {
                 icon: "dashicons-x".into(),
-                ..plugin(None, "read", "ext-b", Some(3))
+                ..plugin(None, "read", "ext-b", Some(3.0))
             },
             plugin(None, "nope", "ext-locked", None),
             plugin(Some("ext-locked"), "read", "ext-open", None),
             plugin(None, "nope", "ext-hidden", None),
-            plugin(Some("options-general.php"), "read", "ext-first", Some(0)),
+            plugin(Some("options-general.php"), "read", "ext-first", Some(0.0)),
             plugin(Some("options-general.php"), "nope", "ext-denied", None),
             plugin(Some("tools.php"), "read", "ext-tool", None),
             // Taken places, each moved by its slug's and title's hash.
-            plugin(None, "read", "ext-g", Some(80)),
-            plugin(None, "read", "ext-f", Some(3)),
+            plugin(None, "read", "ext-g", Some(80.0)),
+            plugin(None, "read", "ext-f", Some(3.0)),
             plugin(None, "read", "ext-e", None),
-            plugin(None, "read", "ext-h", Some(101)),
+            plugin(None, "read", "ext-h", Some(101.0)),
         ],
     );
     let menu = admin_menu(&user, &dashboard(), Look::Block, "").unwrap();
@@ -744,6 +771,62 @@ fn a_page_named_like_a_file_is_an_extension_s() {
     };
     assert_eq!(url("ext-file.php"), Some("ext-file"));
     assert_eq!(url("ext-file.php-ext-sub.php"), Some("ext-sub"));
+}
+
+/// `remove_submenu_page()` leaves the menu without the entry and who may
+/// open its page as it was: a page of core's, an extension's own, and one
+/// the user may not open. Fractional positions sort as numbers in text do.
+#[test]
+fn a_hidden_entry_changes_only_the_menu() {
+    let pages = || {
+        vec![
+            plugin(None, "read", "ext-top", Some(58.5)),
+            plugin(None, "read", "ext-before", Some(58.25)),
+            plugin(Some("ext-top"), "read", "ext-shown", None),
+            plugin(Some("ext-top"), "read", "ext-gone", None),
+            plugin(Some("ext-top"), "nope", "ext-denied", None),
+            plugin(None, "read", "ext-alone", None),
+            plugin(Some("ext-alone"), "read", "ext-sub", None),
+        ]
+    };
+    let entries = [
+        ("ext-alone", "ext-alone"),
+        ("ext-alone", "ext-sub"),
+        ("ext-top", "ext-top"),
+        ("ext-top", "ext-gone"),
+        ("ext-top", "ext-denied"),
+        ("ext-top", "ext-none"),
+        ("ext-none", "ext-gone"),
+        ("options-general.php", "options-writing.php"),
+    ];
+    let hidden = entries.map(|(menu, item)| (menu.to_string(), item.to_string()));
+    let user = |caps| Hiding(Paged(caps, pages()), hidden.to_vec());
+    let admin = user(&["read", "manage_options"]);
+    let core = |pagenow: &'static str| Screen {
+        plugin_page: None,
+        ..asked(pagenow, "")
+    };
+    let menu = admin_menu(&admin, &dashboard(), Look::Block, "").unwrap();
+    let at = |text: &str| menu.find(text).unwrap_or_else(|| panic!("{text}"));
+    // As text, 5 comes before 25.
+    assert!(at("toplevel_page_ext-top") < at("toplevel_page_ext-before"));
+    assert!(menu.contains("<a href='admin?page=ext-shown'"));
+    assert!(!menu.contains("page=ext-top'") && !menu.contains("page=ext-gone'"));
+    assert!(menu.contains("options-reading") && !menu.contains("options-writing"));
+    // A menu without an entry left is a link to its own page.
+    let alone = menu.matches("page=ext-alone").count();
+    assert!(alone > 0 && !menu.contains("page=ext-sub"), "{alone}");
+    let opens =
+        |user: &Hiding, screen: &Screen| admin_menu(user, screen, Look::Block, "").is_some();
+    let reader = user(&["read"]);
+    for (user, writing) in [(&admin, true), (&reader, false)] {
+        assert!(opens(user, &asked("admin.php", "ext-gone")));
+        for page in ["ext-top", "ext-alone", "ext-sub"] {
+            assert!(opens(user, &asked("admin.php", page)), "{page}");
+        }
+        assert!(!opens(user, &asked("admin.php", "ext-denied")));
+        assert_eq!(opens(user, &core("options-writing.php")), writing);
+    }
 }
 
 #[test]
@@ -1064,7 +1147,7 @@ fn a_page_under_a_post_type_s_menu_is_reached_with_the_type() {
     // A top-level page the user lacks the capability for is no missing page.
     let top = Under(
         Shop(Vec::new()),
-        vec![plugin(None, "ext_denied", "ext-top", Some(80))],
+        vec![plugin(None, "ext_denied", "ext-top", Some(80.0))],
     );
     let on_top = |page| Screen {
         pagenow: "admin.php",

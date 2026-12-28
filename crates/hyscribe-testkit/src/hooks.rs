@@ -182,6 +182,31 @@ pub fn registered(
     Arc::new(Registered(post_types, taxonomies, None))
 }
 
+/// What a request's extensions registered as settings.
+struct Settings(Vec<Named>);
+
+impl Dispatch for Settings {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn settings(&self) -> Vec<Named> {
+        self.0.clone()
+    }
+}
+
+/// The dispatcher of a request whose extensions registered `settings`, each
+/// an option and its arguments.
+pub fn settings(settings: Vec<Named>) -> Arc<dyn Dispatch> {
+    Arc::new(Settings(settings))
+}
+
 /// The dispatcher of a request whose classic theme supports `feature` alone.
 pub fn theme(feature: Option<&'static str>) -> Arc<dyn Dispatch> {
     Arc::new(Registered(Vec::new(), Vec::new(), feature))
@@ -192,6 +217,20 @@ mod tests {
     use hyscribe_model::hooks::{apply_filters, do_action};
 
     use super::*;
+
+    #[test]
+    fn the_settings_registered_are_read() {
+        let named = vec![("ext_shown".to_string(), Value::Null)];
+        let request = settings(named.clone());
+        let read = scoped(&request, || {
+            do_action("init", &[]);
+            assert_eq!(apply_filters("the_title", 1_u64, &[]), 1);
+            hyscribe_model::hooks::settings()
+        });
+        assert_eq!(read, named);
+        assert_eq!(request.filter("x", Value::Null, &[]), Value::Null);
+        request.action("x", &[]);
+    }
 
     #[test]
     fn prints_for_the_actions_that_print() {

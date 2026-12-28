@@ -352,6 +352,10 @@ pub struct State {
     pub presented: Vec<(CustomizeKind, String, String)>,
     /// Admin pages, in the order added (SDK 0.4).
     pub pages: Vec<Page>,
+    /// `add_menu_page_at()`s: the page and its position (SDK 0.10).
+    pub pages_at: Vec<(Page, f64)>,
+    /// `remove_submenu_page()`s: the menu and the entry (SDK 0.10).
+    pub hidden_items: Vec<(String, String)>,
     /// `register_setting()`s.
     pub settings: Vec<Setting>,
     /// `add_settings_section()`s.

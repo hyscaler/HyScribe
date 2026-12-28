@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: What extensions change around hs-admin's screens
+
+- `in_admin_header` prints at the top of every screen, `block_editor_settings_all` filters the block editor's settings, and `get_the_ID()` answers for the post being edited in callbacks that run while its page is made. A stylesheet of an extension may need one of core's on an admin screen. In the Customizer of a theme with widgets, `admin_enqueue_scripts` fires with `widgets.php`, as PHP's Widgets panel fires it
+- SDK 0.10 gains `admin::add_menu_page_at`, whose position may be a fraction, and `admin::remove_submenu_page`, which hides an entry and never changes who may open its page; WordPress's own entries need the new permission `[admin] hidden_items`, never the Plugins menu's
+- `register_setting()` takes `default` and `show_in_rest`: `get_option()` answers the default of an option not stored, and `/wp/v2/settings` reads and writes the setting by its schema
+- Fixed: menus at fractional positions sort as PHP sorts them, 58.5 before 58.25
+- Recorded from PHP: 14 admin screens (`reference/plugins/frame-golden.sh`), 78 requests of `reference/rest/own-settings.list` and the writes of a setting with a default
+
 ## 2026-12-28: A theme's own Customizer controls
 
 - A theme's controls with several named settings, with none or without a `default` one are shown as PHP shows them, with their own types, the data their `to_json()` adds and the JavaScript templates of their types; so are own types of panels and sections, controls made of core's colour, media, upload, image and cropped image controls, and sections in core's panels. One such control, or a setting of the theme's own type, made the whole Customizer answer 501; now only an entry PHP would hide, or one that takes the place of core's, is left out

@@ -1506,6 +1506,36 @@ pub mod admin {
         )
     }
 
+    /// [`add_menu_page`] at a position that may be a fraction (SDK 0.10), as
+    /// `58.5`, which PHP takes for a menu between 58 and 59.
+    pub fn add_menu_page_at(
+        (page_title, menu_title): (&str, &str),
+        capability: &str,
+        menu_slug: &str,
+        callback: impl Into<u32>,
+        icon: &str,
+        position: f64,
+    ) -> Result<(), SdkError> {
+        let page = Page {
+            parent: None,
+            page_title: page_title.into(),
+            menu_title: menu_title.into(),
+            capability: capability.into(),
+            slug: menu_slug.into(),
+            callback: callback.into(),
+            icon: icon.into(),
+            position: None,
+        };
+        wit::add_page_at(&page, position)
+    }
+
+    /// `remove_submenu_page( $menu_slug, $submenu_slug )` (SDK 0.10) in
+    /// `init`: the entry leaves the menu, and whoever could open its page
+    /// still can. An entry of WordPress's needs `[admin] hidden_items`.
+    pub fn remove_submenu_page(menu_slug: &str, submenu_slug: &str) -> Result<(), SdkError> {
+        wit::remove_submenu_page(menu_slug, submenu_slug)
+    }
+
     fn add(
         parent: Option<&str>,
         (page_title, menu_title): (&str, &str),

@@ -49,6 +49,7 @@
 /// `set-help-sidebar`, and `content`'s `add-post-type-support` and
 /// `remove-post-type-support`, and `widgets.register-form`, and
 /// `plugin-templates.get-sidebar`, and
+/// `admin`'s `add-page-at` and `remove-submenu-page`, and
 /// (ADR 0037) `customize`'s `register-type`, `register-type-like` and
 /// `change`. Its
 /// manifest also names host patterns in `[http] hosts`, `[http]
@@ -676,6 +677,17 @@ interface admin {
     /// the user may not edit is left out. Needs no grant: it prints host
     /// markup on a page the extension already owns.
     enqueue-media: func(post: option<u64>) -> result<_, sdk-error>;
+
+    /// `add-page` at a `$position` that may be a fraction (0.10), as `58.5`
+    /// between two of core's menus; the page's own `position` is not read.
+    add-page-at: func(page: page, position: f64) -> result<_, sdk-error>;
+
+    /// `remove_submenu_page( $menu, $item )` (0.10): the entry leaves the
+    /// menu, and who may open its page stays as it was. In `init`, applied
+    /// once every page is added. Any entry of a menu of the extension's own
+    /// or that it added; one of core's as `<menu>/<item>` in the manifest's
+    /// `[admin] hidden_items`, but the Plugins menu's.
+    remove-submenu-page: func(menu: string, item: string) -> result<_, sdk-error>;
 }
 
 /// What an extension reads of the page a request renders, and the

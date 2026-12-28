@@ -6,6 +6,7 @@
 use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string};
+use hyscribe_render::global::{Global, publishing};
 use hyscribe_render::head::json_hex_tag;
 use hyscribe_render::link::item_route;
 use hyscribe_render::post::admin_title;
@@ -245,8 +246,22 @@ pub(crate) fn default_editor(rich: bool) -> &'static str {
 }
 
 /// The block editor's page of `editing`, with `preloads`, the memo
-/// [`preloaded`] gives; `None` for a user the menu turns away.
+/// [`preloaded`] gives; `None` for a user the menu turns away. The post is
+/// PHP's global `$post` while it is made, as `post.php` sets it.
 pub fn editor_page(
+    site: &dyn PostsSite,
+    editing: &Editing,
+    preloads: &Value,
+    request: &Request,
+) -> Option<String> {
+    let global = Global {
+        post: Some(editing.post.id),
+        ..Global::default()
+    };
+    publishing(global, || page_of(site, editing, preloads, request))
+}
+
+fn page_of(
     site: &dyn PostsSite,
     editing: &Editing,
     preloads: &Value,

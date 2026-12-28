@@ -623,7 +623,8 @@ fn keep_read(state: &mut State, name: &str, read: InitRead) -> Result<(), SdkErr
 
 /// `get_option( $name )`; in `init`, from the site the extension loads
 /// on, the read kept so a change to the option loads it again, or none
-/// where it loads on no site.
+/// where it loads on no site. A missing option has the default it was
+/// registered with, in `init` by the extension itself.
 fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError> {
     state.grants.option_read(name).map_err(denied)?;
     let value = match &state.phase {
@@ -640,7 +641,17 @@ fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError>
             value
         }
     };
+    let value = value.or_else(|| match &state.phase {
+        Phase::Live { shared, .. } => shared.upgrade()?.option_default(name),
+        Phase::Init => registered_default(&state.registered.settings, name),
+    });
     value.as_ref().map(crossed).transpose()
+}
+
+/// The default of the last of `settings` for the option `name`.
+pub(crate) fn registered_default(settings: &[Setting], name: &str) -> Option<Value> {
+    let last = settings.iter().rfind(|setting| setting.option == name)?;
+    last.args.get_str("default").cloned()
 }
 
 fn set_option(
@@ -5889,7 +5900,7 @@ fn admin_page(params: &[Val]) -> AdminPage {
         _ => None,
     };
     let position = match optional(7) {
-        Some(Val::S32(position)) => Some(*position),
+        Some(Val::S32(position)) => Some(f64::from(*position)),
         _ => None,
     };
     AdminPage {
@@ -5958,6 +5969,41 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
         return Err(SdkError::Invalid(format!("page {} is added", page.slug)));
     }
     registered.pages.push(page);
+    Ok(())
+}
+
+/// `add_menu_page()` or `add_submenu_page()` at a position that may be a
+/// fraction, as `58.5` between two of core's menus (SDK 0.10).
+fn add_page_at(state: &mut State, params: &[Val]) -> Result<(), SdkError> {
+    let position = match params.get(1) {
+        Some(Val::Float64(position)) if position.is_finite() => Some(*position),
+        _ => return Err(SdkError::Invalid("a position is a number".into())),
+    };
+    let page = admin_page(params);
+    add_page(state, AdminPage { position, ..page })
+}
+
+/// `remove_submenu_page()` (SDK 0.10): of the extension's own menus freely,
+/// of core's as the manifest names the entry; one its site withheld is left
+/// in the menu, and `init` goes on.
+fn remove_submenu_page(state: &mut State, (menu, item): (String, String)) -> Result<(), SdkError> {
+    within(MAX_TEXT, "a menu and its entry", &[&menu, &item])?;
+    let pages = |registered: &Registrations| {
+        let mut pages = registered.pages.iter();
+        pages.any(|page| page.slug == menu || page.slug == item)
+    };
+    if !pages(state.registering()?) && !state.admit(|grants| grants.hidden_item(&menu, &item))? {
+        return state.dropped();
+    }
+    let hidden = &mut room(
+        state,
+        &always,
+        |r| r.hidden_items.len(),
+        MAX_PAGES,
+        "hidden menu entries",
+    )?
+    .hidden_items;
+    hidden.push((menu, item));
     Ok(())
 }
 
@@ -6296,6 +6342,44 @@ fn own_settings(name: &str, what: &str) -> Result<(), SdkError> {
     }
 }
 
+/// The arguments of `register_setting()` the host reads. `show_in_rest` is
+/// true or false, or the name and the schema it has there.
+fn setting_args(args: &Value) -> Result<(), &'static str> {
+    let named = |args: &Value, names: &[&str]| {
+        let known = |(key, _): &(Key, Value)| {
+            let key = key.to_php_string();
+            names.iter().any(|name| name.as_bytes() == key)
+        };
+        args.as_array().is_some_and(|args| args.iter().all(known))
+    };
+    let known = ["type", "label", "description", "default", "show_in_rest"];
+    if !named(args, &known) {
+        return Err(
+            "a setting's arguments are its type, label, description, default and show_in_rest",
+        );
+    }
+    let rest = match args.get_str("show_in_rest") {
+        None | Some(Value::Bool(_)) => return Ok(()),
+        Some(rest) => rest,
+    };
+    let name = match rest.get_str("name") {
+        None => true,
+        Some(Value::String(name)) => {
+            let plain = |b: &u8| b.is_ascii_alphanumeric() || b"_-".contains(b);
+            (1..=64).contains(&name.len()) && name.iter().all(plain)
+        }
+        Some(_) => false,
+    };
+    let schema = rest.get_str("schema");
+    if named(rest, &["name", "schema"])
+        && name
+        && schema.is_none_or(|schema| schema.as_array().is_some())
+    {
+        return Ok(());
+    }
+    Err("a setting's show_in_rest is true, false, or a name and a schema")
+}
+
 fn register_setting(
     state: &mut State,
     (group, option, args, sanitize): (String, String, String, Option<u32>),
@@ -6307,12 +6391,7 @@ fn register_setting(
     }
     own_settings(&group, "settings group")?;
     let args = json(&args)?;
-    let known = |(key, _): &(Key, Value)| matches!(key, Key::String(key) if [&b"type"[..], b"label", b"description"].contains(&key.as_slice()));
-    if !args.as_array().is_some_and(|args| args.iter().all(known)) {
-        return Err(SdkError::Invalid(
-            "a setting's arguments are its type, label and description".into(),
-        ));
-    }
+    setting_args(&args).map_err(|why| SdkError::Invalid(why.into()))?;
     room(
         state,
         &always,
@@ -6330,7 +6409,11 @@ fn register_setting(
         priority: 10,
         accepted_args: 1,
     }));
-    registered.settings.push(Setting { group, option });
+    registered.settings.push(Setting {
+        group,
+        option,
+        args,
+    });
     Ok(())
 }
 
@@ -6971,6 +7054,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "wp-die" => |cx: Cx<'_>, args| answer(wp_die(cx.data(), args)),
         }),
         interface!(linker, "admin", 9, {
+            func_new "add-page-at" => dynamic(|state, params| {
+                result_val(add_page_at(state, params).map(|()| None))
+            }),
+            func_wrap "remove-submenu-page" => |mut cx: Cx<'_>, args| answer(remove_submenu_page(cx.data_mut(), args)),
             func_wrap "add-meta-box" => |mut cx: Cx<'_>, args| answer(add_meta_box(cx.data_mut(), args)),
             func_wrap "remove-meta-box" => |mut cx: Cx<'_>, args| answer(remove_meta_box(cx.data_mut(), args)),
             func_wrap "add-help-tab" => |cx: Cx<'_>, args| answer(add_help_tab(cx.data(), args)),

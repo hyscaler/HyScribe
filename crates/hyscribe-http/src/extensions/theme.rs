@@ -2224,9 +2224,6 @@ impl Theme {
     pub(crate) fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
         let mut state = lock(&self.0);
         if state.admin {
-            if asset.kind == AssetKind::Style && !asset.deps.is_empty() {
-                return Err(UNSERVED.into());
-            }
             let call = AdminAsset::Register(slug.into(), asset.clone());
             state.admin_assets.push(call);
             return Ok(());
@@ -2639,7 +2636,7 @@ impl Theme {
                     let src = asset_url(&state, slug, &asset.src);
                     let version = asset.version.as_deref().unwrap_or_default();
                     if asset.kind == AssetKind::Style {
-                        assets.register_style(&asset.handle, &src, version);
+                        assets.register_style_needing(&asset.handle, &src, &asset.deps, version);
                         continue;
                     }
                     assets.register_script(&asset.handle, &src, &asset.deps, version);

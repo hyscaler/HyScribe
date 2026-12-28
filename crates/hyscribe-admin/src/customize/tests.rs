@@ -87,8 +87,29 @@ fn the_frame_renders_each_enqueue_and_request_variant() {
     assert!(!fresh.contains("css/colors/"), "{fresh}");
     let bare = Frame {
         widgets: None,
+        own_templates: frame.own_templates.clone(),
         ..frame
     };
+    // The Widgets panel, of a theme with widgets, fires the admin's action.
+    let fired = |frame: &Frame| {
+        let shown = || page(&Role("h9ssl:administrator"), &Browser::default(), frame);
+        let (_, fired) = hyscribe_testkit::hooks::recorded(&[], shown);
+        let names = [
+            "customize_controls_enqueue_scripts",
+            "admin_enqueue_scripts",
+        ];
+        let fired = fired.into_iter();
+        let fired = fired.filter(|(hook, ..)| names.contains(&hook.as_str()));
+        fired
+            .map(|(hook, _, args)| (hook, args))
+            .collect::<Vec<_>>()
+    };
+    let own = ("customize_controls_enqueue_scripts".to_string(), Vec::new());
+    let screen = hyscribe_phpser::Value::String(b"widgets.php".to_vec());
+    let panel = ("admin_enqueue_scripts".to_string(), vec![screen]);
+    let with_panel = fired(&frame);
+    assert_eq!(with_panel, [own.clone(), panel]);
+    assert_eq!(fired(&bare), [own]);
     let bare = page(&Role("h9ssl:administrator"), &Browser::default(), &bare);
     assert!(!bare.contains("_wpCustomizeWidgetsSettings") && !bare.contains(IN_PANEL));
     assert_eq!(

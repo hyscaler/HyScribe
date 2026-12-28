@@ -20,7 +20,7 @@ use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
-use crate::calls;
+use crate::calls::{self, registered_default};
 use crate::clock::{Spent, Times};
 use crate::depth;
 use crate::extension::{Answered, Args, Done, Previous, Rendered};
@@ -1125,6 +1125,25 @@ impl Request {
         pages.collect()
     }
 
+    /// `remove_submenu_page()` of the extensions: each menu and entry, but
+    /// an entry another extension added.
+    pub fn hidden_items(&self) -> Vec<(String, String)> {
+        let pages = self.pages();
+        let list = self.0.extensions.list.iter().enumerate();
+        let hidden = list.flat_map(|(ext, extension)| {
+            let items = extension.hidden_items().iter();
+            items.map(move |item| (ext, item.clone()))
+        });
+        let others = |ext: usize, slug: &str| {
+            let mut pages = pages.iter();
+            pages.any(|(of, page)| *of != ext && page.slug == slug)
+        };
+        hidden
+            .filter(|(ext, (_, slug))| !others(*ext, slug))
+            .map(|(_, item)| item)
+            .collect()
+    }
+
     /// What the admin page `slug` of extension `ext` prints where PHP runs
     /// `do_action( $page_hook )`: its callback's answer, as an action that
     /// prints prints it; none on a fault, after which PHP prints no more of
@@ -1370,6 +1389,20 @@ impl hyscribe_model::hooks::Dispatch for Request {
             args: own.args,
         });
         own.collect()
+    }
+
+    fn settings(&self) -> Vec<(String, Value)> {
+        let mut last: Vec<(String, Value)> = Vec::new();
+        for setting in Request::settings(self) {
+            match last
+                .iter_mut()
+                .find(|(option, _)| *option == setting.option)
+            {
+                Some((_, args)) => *args = setting.args,
+                None => last.push((setting.option, setting.args)),
+            }
+        }
+        last
     }
 
     fn theme_supports(&self, feature: &str) -> bool {
@@ -1691,6 +1724,14 @@ impl Shared {
         }
         lock(&self.current).pop();
         printed
+    }
+
+    /// The default an extension registered the option `name` with, of the
+    /// last that registered it.
+    pub(crate) fn option_default(&self, name: &str) -> Option<Value> {
+        let mut list = self.extensions.list.iter().rev();
+        let last = list.find(|ext| ext.settings().iter().any(|own| own.option == name))?;
+        registered_default(last.settings(), name)
     }
 
     fn count_unrun(&self, hook: &str) {

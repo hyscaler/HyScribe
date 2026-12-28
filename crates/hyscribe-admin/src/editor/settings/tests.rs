@@ -152,3 +152,55 @@ fn an_extension_theme_s_editor_styles_join_the_settings() {
     assert_eq!(added.get_str("isGlobalStyles"), Some(&Value::Bool(false)));
     assert_eq!(given.len(), plain.len());
 }
+
+/// The settings `block_editor_settings_all` is handed and what it leaves,
+/// for `editor`.
+fn asked(answers: &[(&str, Value)], editor: Editor) -> (Value, hyscribe_testkit::hooks::Fired) {
+    let site = crate::tests::Role("default:administrator");
+    let mut custom = Settings(Vec::new());
+    custom.set("postLock", text("held"));
+    custom.set("postLockUtils", text("nonces"));
+    let ask = || get_block_editor_settings(&site, custom, editor);
+    let (settings, fired) = hyscribe_testkit::hooks::recorded(answers, ask);
+    let mut fired = fired.into_iter();
+    let given = fired.find(|(hook, ..)| hook == "block_editor_settings_all");
+    (settings, given.unwrap())
+}
+
+/// The filter is handed the settings, null for who holds the post and its
+/// nonces, and the context with the post's ID; those come back to what it
+/// answers, `canEditCSS` after it. An answer that is no array changes
+/// nothing.
+#[test]
+fn the_settings_go_through_their_filter() {
+    let post = Post {
+        id: 7,
+        ..Post::default()
+    };
+    let plain = asked(&[], Editor::Post(&post));
+    let (_, given, args) = &plain.1;
+    for held in WITHHELD {
+        assert_eq!(given.get_str(held), Some(&Value::Null), "{held}");
+        assert_ne!(plain.0.get_str(held), Some(&Value::Null), "{held}");
+    }
+    assert_eq!(given.get_str("canEditCSS"), None);
+    let context = |name: &str, post: Value| object(vec![("name", text(name)), ("post", post)]);
+    assert_eq!(args[..], [context("core/edit-post", Value::Int(7))]);
+    let site = asked(&[], Editor::Site(Some(&post))).1.2;
+    assert_eq!(site[..], [context("core/edit-site", Value::Int(7))]);
+    let site = asked(&[], Editor::Site(None)).1.2;
+    assert_eq!(site[..], [context("core/edit-site", Value::Null)]);
+    let widgets = asked(&[], Editor::Widgets).1.2;
+    assert_eq!(widgets[..], [context("core/edit-widgets", Value::Null)]);
+
+    let answer = object(vec![("a", text("b")), ("postLock", text("taken"))]);
+    let hook = "block_editor_settings_all";
+    let (settings, _) = asked(&[(hook, answer)], Editor::Post(&post));
+    assert_eq!(
+        keys(&settings),
+        ["a", "postLock", "postLockUtils", "canEditCSS"]
+    );
+    assert_eq!(settings.get_str("postLock"), Some(&text("held")));
+    let (settings, _) = asked(&[(hook, text("none"))], Editor::Post(&post));
+    assert_eq!(settings, plain.0);
+}

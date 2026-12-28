@@ -305,6 +305,9 @@ pub struct Grants {
     /// `[admin] core_settings`: the core Settings screens it adds sections
     /// and fields to (SDK 0.9), `permalink` alone.
     pub core_settings: BTreeSet<String>,
+    /// `[admin] hidden_items`: the entries of core's menus it takes out of
+    /// the menu, each `<menu>/<entry>` (SDK 0.10).
+    pub hidden_items: BTreeSet<String>,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
@@ -1926,6 +1929,10 @@ impl Grants {
                 "Core settings screens it adds to",
                 self.core_settings.iter().cloned().collect(),
             ),
+            (
+                "WordPress's menu entries it hides",
+                self.hidden_items.iter().cloned().collect(),
+            ),
         ];
         lists
             .into_iter()
@@ -3041,6 +3048,20 @@ impl Grants {
         if let Some(kind) = self.meta_boxes.iter().find(type_key) {
             return Err(format!("[admin] meta_boxes {kind} is not a post type"));
         }
+        // The Plugins menu is where an administrator refuses an extension.
+        let entry = |name: &&String| {
+            let known = |b: u8| b.is_ascii_alphanumeric() || b"_-.?=&".contains(&b);
+            let named = |part: &str| !part.is_empty() && part.bytes().all(known);
+            let parts = name
+                .split_once('/')
+                .filter(|(menu, _)| *menu != "plugins.php");
+            name.len() > 200 || !parts.is_some_and(|(menu, item)| named(menu) && named(item))
+        };
+        if let Some(name) = self.hidden_items.iter().find(entry) {
+            return Err(format!(
+                "[admin] hidden_items {name} is not an entry of a menu extensions hide"
+            ));
+        }
         let screen = |name: &&String| !CORE_SETTINGS_SCREENS.contains(&name.as_str());
         match self.core_settings.iter().find(screen) {
             Some(name) => Err(format!(
@@ -3075,6 +3096,14 @@ impl Grants {
     pub(crate) fn core_setting(&self, page: &str) -> Result<(), String> {
         allow(self.core_settings.contains(page), || {
             format!("settings screen {page} is not in the manifest's [admin] core_settings")
+        })
+    }
+
+    /// The entry `item` of core's menu `menu` the manifest hides.
+    pub(crate) fn hidden_item(&self, menu: &str, item: &str) -> Result<(), String> {
+        let name = format!("{menu}/{item}");
+        allow(self.hidden_items.contains(&name), || {
+            format!("menu entry {name} is not in the manifest's [admin] hidden_items")
         })
     }
 

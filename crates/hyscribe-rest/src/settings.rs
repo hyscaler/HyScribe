@@ -5,8 +5,9 @@
 //! the plan `hyscribe-http` writes with `sanitize_option()`,
 //! `update_option()` and `delete_option()`.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
+use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value, json_decode};
 
 use crate::posts::write::{Outcome, Plan, Write, Writing};
@@ -18,12 +19,160 @@ use crate::{Context, Endpoint};
 
 const SETTINGS: &[u8] = include_bytes!("../../../wordpress/wp-includes/rest-settings.json");
 
-/// Each setting by name: its option and schema.
-fn settings() -> &'static [(Key, Value)] {
-    static DATA: OnceLock<Value> = OnceLock::new();
-    DATA.get_or_init(|| json_decode(SETTINGS).unwrap_or(Value::Null))
-        .as_array()
-        .unwrap_or_default()
+/// The most names of extensions' settings kept for the process.
+const MAX_NAMES: usize = 4096;
+
+/// A setting of the route: its name there, its option and its schema.
+struct Shown {
+    name: &'static str,
+    option: String,
+    schema: Value,
+}
+
+/// WordPress's settings.
+fn core() -> &'static [Shown] {
+    static DATA: OnceLock<Vec<Shown>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let settings = json_decode(SETTINGS).unwrap_or(Value::Null);
+        let shown = settings.as_array().unwrap_or_default().iter();
+        let shown = shown.filter_map(|(name, setting)| {
+            Some(Shown {
+                name: kept_name(&text(&name.to_php_string()))?,
+                option: text(&setting.get_str("option")?.to_php_string()),
+                schema: setting.get_str("schema")?.clone(),
+            })
+        });
+        shown.collect()
+    })
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// `name` for as long as the process runs, each kept once; none past
+/// [`MAX_NAMES`].
+fn kept_name(name: &str) -> Option<&'static str> {
+    static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    kept(&mut names, name, MAX_NAMES)
+}
+
+fn kept(names: &mut Vec<&'static str>, name: &str, most: usize) -> Option<&'static str> {
+    if let Some(kept) = names.iter().find(|kept| **kept == name) {
+        return Some(kept);
+    }
+    if names.len() >= most {
+        return None;
+    }
+    let kept: &'static str = String::leak(name.to_string());
+    names.push(kept);
+    Some(kept)
+}
+
+/// `get_registered_options()`: those the extensions registered with
+/// `show_in_rest` on `init`, then WordPress's, registered after them. A
+/// later one of a name takes the place of the one before.
+fn settings() -> Vec<Shown> {
+    let own = hooks::settings().into_iter();
+    let own = own.filter(|(option, _)| !core().iter().any(|core| core.option == *option));
+    let own = own.filter_map(|(option, args)| shown(option, &args));
+    let core = core().iter().map(|core| Shown {
+        name: core.name,
+        option: core.option.clone(),
+        schema: core.schema.clone(),
+    });
+    let mut all: Vec<Shown> = Vec::new();
+    for setting in own.chain(core) {
+        match all.iter_mut().find(|shown| shown.name == setting.name) {
+            Some(shown) => *shown = setting,
+            None => all.push(setting),
+        }
+    }
+    all
+}
+
+/// The setting `option` as its `args` show it in REST.
+fn shown(option: String, args: &Value) -> Option<Shown> {
+    let rest = args
+        .get_str("show_in_rest")
+        .filter(|rest| !rest.is_empty())?;
+    let given = |key: &str| args.get_str(key).cloned();
+    let string = |text: &str| Value::String(text.into());
+    let mut schema = Vec::new();
+    let title = given("label").unwrap_or_else(|| string(""));
+    let description = given("description").unwrap_or_else(|| string(""));
+    put(
+        &mut schema,
+        "type",
+        given("type").unwrap_or_else(|| string("string")),
+    );
+    put(&mut schema, "title", title);
+    put(&mut schema, "description", description);
+    put(&mut schema, "default", given("default").unwrap_or_default());
+    let own = rest.get_str("schema").and_then(Value::as_array);
+    for (key, value) in own.unwrap_or_default() {
+        put(&mut schema, &text(&key.to_php_string()), value.clone());
+    }
+    let schema = Value::Array(schema);
+    let types = ["number", "integer", "string", "boolean", "array", "object"];
+    let kind = schema.get_str("type").and_then(Value::as_bytes)?;
+    if !types.iter().any(|known| known.as_bytes() == kind) {
+        return None;
+    }
+    let named = rest.get_str("name").filter(|name| !name.is_empty());
+    let name = named.map_or_else(|| option.clone(), |name| text(&name.to_php_string()));
+    Some(Shown {
+        name: kept_name(&name)?,
+        option,
+        schema: closed(schema),
+    })
+}
+
+/// `$schema[ $key ] = $value`.
+fn put(schema: &mut Vec<(Key, Value)>, key: &str, value: Value) {
+    let key = Key::String(key.as_bytes().to_vec());
+    match schema.iter_mut().find(|(known, _)| *known == key) {
+        Some((_, held)) => *held = value,
+        None => schema.push((key, value)),
+    }
+}
+
+/// `rest_default_additional_properties_to_false()`.
+fn closed(schema: Value) -> Value {
+    let of = |name: &str| match schema.get_str("type") {
+        Some(Value::String(kind)) => kind == name.as_bytes(),
+        Some(kinds) => {
+            let mut kinds = kinds.as_array().unwrap_or_default().iter();
+            kinds.any(|(_, kind)| kind.as_bytes() == Some(name.as_bytes()))
+        }
+        None => false,
+    };
+    let mut entries = schema.as_array().unwrap_or_default().to_vec();
+    if of("object") {
+        for key in ["properties", "patternProperties"] {
+            let Some(children) = schema.get_str(key).and_then(Value::as_array) else {
+                continue;
+            };
+            let children = children.iter().cloned();
+            let children = children
+                .map(|(name, child)| (name, closed(child)))
+                .collect();
+            put(&mut entries, key, Value::Array(children));
+        }
+        if matches!(
+            schema.get_str("additionalProperties"),
+            None | Some(Value::Null)
+        ) {
+            put(&mut entries, "additionalProperties", Value::Bool(false));
+        }
+    }
+    if of("array")
+        && let Some(items) = schema.get_str("items").cloned()
+    {
+        put(&mut entries, "items", closed(items));
+    }
+    Value::Array(entries)
 }
 
 /// The endpoints of the route `regex`, if ported.
@@ -44,39 +193,20 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
     })
 }
 
-/// A setting's option and schema.
-fn option_and_schema(setting: &Value) -> (String, Value) {
-    let option = setting.get_str("option").map(Value::to_php_string);
-    let option = String::from_utf8_lossy(&option.unwrap_or_default()).into_owned();
-    (
-        option,
-        setting.get_str("schema").cloned().unwrap_or_default(),
-    )
-}
-
 /// `get_endpoint_args_for_item_schema( WP_REST_Server::EDITABLE )`: each
 /// setting by its schema, without its default; null is taken as given.
 fn args() -> Vec<Arg> {
-    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
-    let names = NAMES.get_or_init(|| {
-        let names = settings().iter().map(|(name, _)| name.to_php_string());
-        names
-            .map(|name| String::from_utf8_lossy(&name).into_owned())
-            .collect()
-    });
-    let arg = |(name, (_, setting)): (&'static String, &'static (Key, Value))| {
-        let schema = option_and_schema(setting).1;
-        let entries = schema.as_array().unwrap_or_default().iter();
+    let arg = |setting: Shown| {
+        let entries = setting.schema.as_array().unwrap_or_default().iter();
         let kept = entries.filter(|(key, _)| key.to_php_string() != b"default");
-        let schema = Value::Array(kept.cloned().collect());
         Arg {
-            name: name.as_str(),
-            schema,
+            name: setting.name,
+            schema: Value::Array(kept.cloned().collect()),
             validate: true,
             sanitize: Sanitize::Nullable,
         }
     };
-    names.iter().zip(settings()).map(arg).collect()
+    settings().into_iter().map(arg).collect()
 }
 
 /// A setting an update writes.
@@ -110,9 +240,13 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
 /// the order they are registered, until one PHP refuses to reset.
 fn plan(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let mut save = SettingsSave::default();
-    for (name, setting) in settings() {
-        let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
-        if !params.has(&name) {
+    for Shown {
+        name,
+        option,
+        schema,
+    } in settings()
+    {
+        if !params.has(name) {
             continue;
         }
         // `rest_restrict_privacy_policy_page_setting_update()` (7.2): the
@@ -120,25 +254,26 @@ fn plan(context: &Context, params: &Params) -> Result<Plan, RestError> {
         if name == "page_for_privacy_policy" && !context.can("manage_privacy_options") {
             continue;
         }
-        let (option, schema) = option_and_schema(setting);
-        let value = params.get(&name).cloned();
+        let value = params.get(name).cloned();
         if value.is_none() {
             // `get_option( $option, false )`.
             let stored = context.site.option(&option);
             let stored = stored.map_or(Value::Bool(false), |stored| crate::unserialized(&stored));
             if validate_value_from_schema(&stored, &schema, "").is_err() {
-                save.invalid = Some(name);
+                save.invalid = Some(name.to_string());
                 break;
             }
         }
-        // Only the settings registered with a default have one here.
+        // Only core's settings registered with a default have one here: the
+        // options of the extensions have theirs from `get_option()`.
         let default = schema
             .get_str("default")
-            .filter(|default| **default != Value::Null);
+            .filter(|default| **default != Value::Null)
+            .filter(|_| core().iter().any(|core| core.option == option));
         save.options.push(Setting {
-            option,
             value,
             default: default.cloned(),
+            option,
         });
     }
     Ok(Plan::new(
@@ -190,8 +325,12 @@ fn item(context: &Context, _: &Params) -> Result<Response, RestError> {
 /// [`item`] with the values of `cached` for their options, as PHP's
 /// options cache holds them once written.
 fn cached_item(context: &Context, cached: &[(String, Value)]) -> Result<Response, RestError> {
-    let data = settings().iter().map(|(name, setting)| {
-        let (option, schema) = option_and_schema(setting);
+    let data = settings().into_iter().map(|setting| {
+        let Shown {
+            name,
+            option,
+            schema,
+        } = setting;
         let written = cached.iter().find(|(known, _)| *known == option);
         let stored = context.site.option(&option);
         let value = match (written, stored.as_deref()) {
@@ -200,8 +339,11 @@ fn cached_item(context: &Context, cached: &[(String, Value)]) -> Result<Response
             (None, None) => schema.get_str("default").cloned().unwrap_or_default(),
         };
         // `prepare_value()`: a value its schema does not take is null.
-        let param = String::from_utf8_lossy(&name.to_php_string()).into_owned();
-        (name.clone(), prepare_value(&value, &schema, &param))
+        let name_key = Key::String(name.as_bytes().to_vec());
+        (name_key, prepare_value(&value, &schema, name))
     });
     Ok(Response::new(Value::Array(data.collect()), 200))
 }
+
+#[cfg(test)]
+mod tests;

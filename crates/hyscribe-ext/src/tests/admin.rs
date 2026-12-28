@@ -111,6 +111,9 @@ fn a_page_prints_what_its_callback_answers() -> Result<(), Fault> {
         "<div class=\"wrap\"><h1>HyScribe Test Admin</h1><p id=\"ext-admin\">true</p></div>"
     );
     assert!(request.page(1, "hyscribe-test").unwrap().is_empty());
+    // A callback that prints nothing leaves the page empty.
+    site.set_option("ext_hooks", "page-silent");
+    assert_eq!(printed("hyscribe-test-admin"), "");
     // Without its fields the callback answers an error, which ends the page.
     site.set_option("ext_hooks", "fail");
     assert_eq!(request.page(0, "hyscribe-test"), None);

@@ -516,6 +516,7 @@ fn ran_for(taxonomy: &str, ids: &[u64]) -> Result<(), SdkError> {
 
 /// `ext_tally`'s `update_count_callback`: core's count of the posts.
 fn tally(args: Vec<Value>) -> Answer {
+    failing()?;
     i18n::translate("tallied");
     let ids = handed(&args);
     // The taxonomy object it was handed, as JSON.
@@ -9811,6 +9812,9 @@ fn more(_: Vec<Value>) -> Answer {
 /// The administrators' top level page: the settings group of another is
 /// refused it.
 fn admin_page(_: Vec<Value>) -> Answer {
+    if switched().as_deref() == Some("page-silent") {
+        return Ok(Value::Null);
+    }
     let refused = admin::settings_fields("ext_other").is_err();
     text(format!(
         "<div class=\"wrap\"><h1>HyScribe Test Admin</h1><p id=\"ext-admin\">{refused}</p></div>"

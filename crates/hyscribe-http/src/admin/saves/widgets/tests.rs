@@ -529,6 +529,33 @@ async fn the_customizer_s_forms_fail_whole() {
     }
 }
 
+/// A stored instance that is no array has no form HyScribe prints, on the
+/// Widgets screen and in the Customizer, and it stays as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_instance_that_is_no_array_has_no_form() {
+    let _saves = SAVES.lock().await;
+    let mut stage = Stage::new().await;
+    let stored = br#"a:2:{i:2;s:1:"x";s:12:"_multiwidget";i:1;}"#;
+    stage.fresh.insert("widget_archives".into(), stored.into());
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = themed(&stage, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
+    let site = Arc::new(crate::Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let unported = |answer: Result<Ajax, Error>| matches!(answer, Err(Error::Unported(said)) if said == "a widget form");
+    let form = "widget-id=archives-2&id_base=archives&sidebar=sidebar-1";
+    assert!(unported(acted_on(&site, &stage, ("-", form), save).await));
+    let form = "nonce=%nonce%&widget-id=archives-2";
+    let answer = acted_on(&site, &stage, ("-", form), customize).await;
+    assert!(unported(answer));
+    let kept = widgets(&stage.writer).await.remove("widget_archives");
+    assert_eq!(kept.as_deref(), Some(&stored[..]));
+}
+
 /// The Customizer's widget action does nothing for a request without the
 /// Customizer (PHP dies calling the manager it lacks), and its handler asks
 /// for the nonce and the capability itself.

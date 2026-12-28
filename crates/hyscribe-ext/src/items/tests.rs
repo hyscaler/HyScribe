@@ -457,6 +457,28 @@ fn a_customer_s_role_goes_with_the_role() {
     }
 }
 
+/// The users it is shown for a role and a capability go with either.
+#[test]
+fn the_users_of_a_role_go_with_the_role() {
+    let served = "users.served:ext_customer:ext_manage";
+    let requires = format!("sdk = \"0.10\"\nrequires = ['{served}']");
+    let text = GUEST.replacen("sdk = \"0.10\"", &requires, 1);
+    let required = Manifest::parse(text.as_bytes()).unwrap();
+    for needs in ["roles.names:ext_customer", "roles.capabilities:ext_manage"] {
+        let manifest = full(false);
+        let mut items = of(&manifest);
+        assert!(items.contains(served) && items.remove(needs), "{needs}");
+        let (grants, _) = granted(&manifest, &items).unwrap();
+        assert!(grants.served_users.is_empty(), "{needs}");
+        assert_eq!(
+            granted(&required, &items),
+            Err(format!(
+                "{served} is required but needs its role and its capability, which are not approved"
+            ))
+        );
+    }
+}
+
 /// A role it may not add is one it creates no account with; a subscriber's
 /// needs no other item.
 #[test]
@@ -1025,6 +1047,20 @@ fn the_options_that_control_a_site_are_warned_of() {
     }
 }
 
+/// An added action or filter names its hook; a shortcode has none, nor has
+/// an item without a name.
+#[test]
+fn an_added_item_names_its_hook() {
+    for (item, hook) in [
+        (format!("{ADDED_ACTION}:init"), Some("init")),
+        (format!("{ADDED_FILTER}:the_title"), Some("the_title")),
+        (format!("{ADDED_SHORTCODE}:ext"), None),
+        (ADDED_ACTION.to_string(), None),
+    ] {
+        assert_eq!(hook_of(&item), hook, "{item}");
+    }
+}
+
 /// The items shown unchecked until decided (ADR 0032's defaults): a copy
 /// of the administrator, or of any role holding a capability that manages
 /// the site, its users or its plugins, among them.
@@ -1170,6 +1206,14 @@ fn redirect_hosts_the_owner_names_need_their_own_flag() {
         owner_heading("http.hosts:files.example"),
         "Sends requests to"
     );
+    // A list named without a host, or one that only begins as this does.
+    for list in [
+        "http.redirect_hosts",
+        "http.redirect_hosts_of:files.example",
+    ] {
+        assert_eq!(owner_host(&manifest, list), None);
+        assert_eq!(owner_heading(list), "Sends requests to");
+    }
     for wrong in ["localhost", "10.0.0.1", "a.0x7f", "*.example.com", ""] {
         assert!(!allows(&manifest, &format!("http.redirect_hosts:{wrong}")));
     }

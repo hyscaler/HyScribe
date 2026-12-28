@@ -329,7 +329,7 @@ impl Dispatch for Promo {
 
 /// The retrieved install with an extension's widget, whose sidebars list it,
 /// a text widget and one no class has.
-fn listing() -> Oracle {
+pub(super) fn listing() -> Oracle {
     let settings = |value: &str| format!(r#"a:2:{{i:2;{value}s:12:\"_multiwidget\";i:1;}}"#);
     let promo = settings(r#"a:1:{s:5:\"title\";s:1:\"x\";}"#);
     let written = settings(r#"a:1:{s:4:\"text\";s:1:\"x\";}"#);
@@ -584,4 +584,110 @@ fn an_extension_s_class_is_a_widget_type() {
     let instance = get("widgets/promo-2?context=edit&_fields=instance");
     let instance = instance.get_str("instance").unwrap();
     assert!(instance.get_str("encoded").is_some() && instance.get_str("raw").is_none());
+}
+
+/// The error code of `served`, `None` for an answer that is none.
+fn code(served: &Served) -> Option<String> {
+    let data = hyscribe_phpser::json_decode(&served.body).unwrap();
+    let code = data.get_str("code")?.to_php_string();
+    Some(String::from_utf8(code).unwrap())
+}
+
+/// A widget is made from an instance the site signed, and one that is
+/// changed, unsigned or of no class is refused.
+#[test]
+fn a_widget_is_made_from_the_instance_the_site_signed() {
+    let site = listing();
+    let written = || Outcome::Written(2);
+    let instance = br#"a:1:{s:7:"content";s:1:"x";}"#;
+    let encoded = hyscribe_phpser::base64_encode(instance);
+    let hash = site.wp_hash(instance).unwrap();
+    let signed = |base: &str, hash: &str| {
+        format!(r#"{{"id_base":"{base}","instance":{{"encoded":"{encoded}","hash":"{hash}"}}}}"#)
+    };
+    let made = asked(
+        &site,
+        ("POST", "widgets"),
+        &signed("block", &hash),
+        (&site, written()),
+    );
+    let widget = hyscribe_phpser::json_decode(&made.body).unwrap();
+    assert_eq!(made.status, 201);
+    assert_eq!(widget.get_str("id"), Some(&text("block-2")));
+    assert_eq!(
+        widget.get_str("sidebar"),
+        Some(&text("wp_inactive_widgets"))
+    );
+    for body in [
+        signed("block", "x"),
+        signed("nope", &hash),
+        r#"{"sidebar":"sidebar-1"}"#.into(),
+        r#"{"id_base":"block","instance":{"hash":"x"}}"#.into(),
+    ] {
+        let served = asked(&site, ("POST", "widgets"), &body, (&site, written()));
+        assert_eq!(served.status, 400, "{body}");
+        assert_eq!(
+            code(&served).as_deref(),
+            Some("rest_invalid_widget"),
+            "{body}"
+        );
+    }
+    let raw = r#"{"id_base":"block","instance":{"raw":{"content":"x"}}}"#;
+    let made = asked(&site, ("POST", "widgets"), raw, (&site, written()));
+    assert_eq!(made.status, 201);
+    // A class's form is made of the instance alone where no form is sent.
+    let body = signed("block", &hash);
+    let encode = ("POST", "widget-types/block/encode");
+    let served = asked(&site, encode, &body, (&site, written()));
+    let shown = hyscribe_phpser::json_decode(&served.body).unwrap();
+    assert_eq!(served.status, 200);
+    let shown = shown.get_path(&["instance", "hash"]);
+    assert_eq!(shown, Some(&text(hash)));
+}
+
+/// A widget deleted for good is answered as it was, and a sidebar with the
+/// widgets it holds.
+#[test]
+fn a_deleted_widget_and_a_changed_sidebar_are_answered() {
+    let site = listing();
+    let ask = |method: &str, route: &str, body: &str| {
+        let served = asked(&site, (method, route), body, (&site, Outcome::Written(0)));
+        assert_eq!(served.status, 200, "{method} {route}");
+        hyscribe_phpser::json_decode(&served.body).unwrap()
+    };
+    let gone = ask("DELETE", "widgets/block-2", r#"{"force":true}"#);
+    assert_eq!(gone.get_str("deleted"), Some(&Value::Bool(true)));
+    let id = gone.get_path(&["previous", "id"]);
+    assert_eq!(id, Some(&text("block-2")));
+    let about = gone.get_path(&["_links", "about"]);
+    assert!(about.is_some(), "{gone:?}");
+    let alone = ask(
+        "DELETE",
+        "widgets/block-2?_fields=deleted",
+        r#"{"force":true}"#,
+    );
+    assert_eq!(alone, object([("deleted", Value::Bool(true))]));
+    let sidebar = ask(
+        "PUT",
+        "sidebars/wp_inactive_widgets",
+        r#"{"widgets":["block-2"]}"#,
+    );
+    assert_eq!(sidebar.get_str("id"), Some(&text("wp_inactive_widgets")));
+}
+
+/// A core widget without settings has an empty object for its raw instance.
+#[test]
+fn an_empty_instance_is_an_empty_object() {
+    let empty = r#"a:2:{i:2;a:0:{}s:12:\"_multiwidget\";i:1;}"#;
+    let rows = [WIDGETS_SQL, &option("widget_search", empty)].concat();
+    let listed = crate::response::list(vec![text("search-2")]);
+    let site = Oracle {
+        retrieved: Some(vec![(Key::String(b"wp_inactive_widgets".to_vec()), listed)]),
+        ..Oracle::over(with(&rows), false)
+    };
+    let route = "widgets/search-2?context=edit&_fields=instance";
+    let served = asked(&site, ("GET", route), "", (&site, Outcome::Written(0)));
+    let body = String::from_utf8(served.body).unwrap();
+    assert_eq!(served.status, 200);
+    assert!(body.contains(r#""raw":{}"#), "{body}");
 }

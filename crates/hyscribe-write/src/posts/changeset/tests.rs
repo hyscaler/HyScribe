@@ -247,6 +247,80 @@ async fn a_title_that_is_no_text_is_refused() {
     assert!(matches!(gone, Err(Error::Refused("invalid_post"))));
 }
 
+/// The auto-drafts made for a changeset become drafts with it; one deleted
+/// since is passed over.
+#[tokio::test]
+async fn a_changeset_keeps_the_posts_still_there() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (kept, gone) = rolled_back(async |w, ctx| {
+        let stub = async |w: &mut Write<'_>| create_post(w, ctx, UUID, ("page", b"Stub")).await;
+        let (gone, kept) = (stub(w).await?, stub(w).await?);
+        w.delete_post(gone).await?;
+        let id = insert(w, ctx, "draft", (UUID, b"", b"{}")).await?;
+        keep_created(w, ctx, id, &[gone, kept]).await?;
+        Ok((row(w, kept).await.status, w.post(gone).await?.is_none()))
+    })
+    .await
+    .unwrap();
+    assert_eq!((kept.as_str(), gone), ("draft", true));
+}
+
+/// The posts made for a changeset follow what it becomes: dated as its
+/// auto-draft is, left alone by a publish, and its drafts trashed with it.
+#[tokio::test]
+async fn created_posts_follow_their_changeset() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let date = "2020-01-02 03:04:05";
+    for (changeset, created, expected) in [
+        ("auto-draft", "auto-draft", ("auto-draft", true)),
+        ("publish", "auto-draft", ("auto-draft", false)),
+        ("trash", "draft", ("trash", false)),
+        ("trash", "auto-draft", ("auto-draft", false)),
+        ("draft", "publish", ("publish", false)),
+    ] {
+        let post = rolled_back(async |w, ctx| {
+            let stub = create_post(w, ctx, UUID, ("page", b"Stub")).await?;
+            let mut post = w.post(stub).await?.unwrap();
+            post.status = created.into();
+            w.update_post(stub, &post).await?;
+            let id = insert(w, ctx, "draft", (UUID, b"", b"{}")).await?;
+            let mut post = w.post(id).await?.unwrap();
+            post.status = changeset.into();
+            post.date = date.into();
+            w.update_post(id, &post).await?;
+            keep_created(w, ctx, id, &[stub]).await?;
+            Ok(w.post(stub).await?.unwrap())
+        })
+        .await
+        .unwrap();
+        let ours = (post.status.as_str(), post.date == date);
+        assert_eq!(ours, expected, "{created} of a {changeset}");
+    }
+}
+
+/// Every database call for the posts made for a changeset can fail.
+#[tokio::test]
+async fn database_errors_end_keeping_the_created_posts() {
+    for status in ["draft", "trash"] {
+        crate::tests::fails_at_each_step(
+            async |w| {
+                let ctx = admin();
+                let stub = create_post(w, &ctx, UUID, ("page", b"Stub")).await.unwrap();
+                let id = insert(w, &ctx, "draft", (UUID, b"", b"{}")).await.unwrap();
+                if status == "trash" {
+                    keep_created(w, &ctx, id, &[stub]).await.unwrap();
+                    let mut post = w.post(id).await.unwrap().unwrap();
+                    post.status = status.into();
+                    w.update_post(id, &post).await.unwrap();
+                }
+                (id, stub)
+            },
+            async |w, (id, stub)| keep_created(w, &admin(), id, &[stub]).await,
+        )
+        .await;
+    }
+}
+
 /// A database error at any statement ends the insert.
 #[tokio::test]
 async fn database_errors_end_an_insert() {

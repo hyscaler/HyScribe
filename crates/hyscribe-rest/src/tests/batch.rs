@@ -89,6 +89,34 @@ fn requests_not_ported_answer_the_batch_501() {
     assert!(body.contains("rest_cannot_create") && body.contains("rest_cannot_manage_widgets"));
 }
 
+/// A request whose permission check passes and whose write is not ported
+/// answers the batch 501, the write before it left unmade.
+#[test]
+fn a_write_not_ported_stops_the_batch_before_the_first_one() {
+    let site = super::widgets::listing();
+    let ask = |requests: &str| {
+        let case = RestCase {
+            who: "administrator".into(),
+            method: "POST".into(),
+            target: "/?rest_route=/batch/v1".into(),
+            flags: "json".into(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: format!(r#"{{"requests":[{requests}]}}"#).into_bytes(),
+        };
+        serve_with(&site, &case).status
+    };
+    let put = |form: &str| {
+        format!(
+            r#"{{"method":"PUT","path":"/wp/v2/widgets/block-2","body":{{"form_data":"{form}"}}}}"#
+        )
+    };
+    assert_eq!(ask(&put("delete_widget=")), 207);
+    let after = [put("delete_widget="), put("delete_widget=1")].join(",");
+    assert_eq!(ask(&after), 501);
+}
+
 /// A batch's writes are planned one at a time, each resumed with what the
 /// write before it came to, and the batch answered once the last is written.
 #[test]

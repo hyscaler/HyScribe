@@ -203,9 +203,10 @@ impl Visitors {
     /// as [`Record::parse`].
     pub fn parse(bytes: &[u8]) -> Option<Visitors> {
         let line = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
-        let mut fields = line.strip_prefix("visitors ")?.split(' ');
-        let count = seconds(fields.next()?).filter(|count| *count > 0)?;
-        let at = seconds(fields.next()?)?;
+        let (count, rest) = line.strip_prefix("visitors ")?.split_once(' ')?;
+        let count = seconds(count).filter(|count| *count > 0)?;
+        let mut fields = rest.split(' ');
+        let at = fields.next().and_then(seconds)?;
         let (kind, hook) = kind_and_hook(&mut fields)?;
         let last = Counted { at, kind, hook };
         fields.next().is_none().then_some(Visitors { count, last })

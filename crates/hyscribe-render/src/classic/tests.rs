@@ -4863,4 +4863,7 @@ fn a_rest_widget_is_rendered_in_its_sidebar() {
         |id: &str, before: &[u8]| rendering.sidebar_widget(id.as_bytes(), &sidebar(before));
     assert_eq!(shown("nope-2", b"<i>"), Some(Vec::new()));
     assert_eq!(shown("text-2", b"%3$s"), None);
+    let text = String::from_utf8(shown("text-2", b"<i>").unwrap()).unwrap();
+    assert!(text.starts_with("<i>") && text.ends_with("</i>"), "{text}");
+    assert!(text.contains("<div class=\"textwidget\">x</div>"), "{text}");
 }

@@ -91,9 +91,7 @@ impl Duotone {
         html: Vec<u8>,
         unique_id: &mut dyn FnMut(&str) -> String,
     ) -> Vec<u8> {
-        let Some(name) = block.name.as_deref() else {
-            return html;
-        };
+        let name = block.name.as_deref().unwrap_or_default();
         let supported = has_support(block_type, &["filter", "duotone"]);
         let Some(selector) = global.duotone_selector(name).filter(|_| supported) else {
             return html;

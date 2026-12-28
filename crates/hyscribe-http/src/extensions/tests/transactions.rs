@@ -400,7 +400,11 @@ fn no_open_transaction_holds_a_written_table() {
         beside: std::sync::Mutex::default(),
     };
     assert!(!lent(Opened::Closed).wrote(Tables::ALL));
-    assert!(lent(Opened::Lost).wrote(Tables::ALL));
+    // A lost one is handed to no read, and stays lost.
+    let lost = lent(Opened::Lost);
+    assert!(lost.take().is_none());
+    lost.give(None);
+    assert!(lost.wrote(Tables::ALL));
 }
 
 /// WordPress's own functions tell an extension what it wrote in its open

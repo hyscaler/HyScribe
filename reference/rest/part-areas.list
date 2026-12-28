@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Template part areas a plugin registers (default_wp_template_part_areas), on
+# the template part routes, in the rendered block, the active theme and
+# the site editor's views, over part-areas.sql, for
+# reference/rest/golden.sh.
+GET	/?rest_route=/wp/v2/template-parts&context=edit&_fields=id,area,title
+GET	/?rest_route=/wp/v2/template-parts&area=ext-aside&_fields=id,area
+GET	/?rest_route=/wp/v2/template-parts/twentytwentyfive//beside&context=edit
+GET	/?rest_route=/wp/v2/template-parts/twentytwentyfive//gone&_fields=id,area
+GET	/?rest_route=/wp/v2/template-parts/twentytwentyfive//footer&_fields=id,area
+GET	/?rest_route=/wp/v2/block-renderer/core/template-part&context=edit&attributes[slug]=beside
+GET	/?rest_route=/wp/v2/block-renderer/core/template-part&context=edit&attributes[slug]=beside&attributes[tagName]=section
+GET	/?rest_route=/wp/v2/block-renderer/core/template-part&context=edit&attributes[slug]=plain
+GET	/?rest_route=/wp/v2/block-renderer/core/template-part&context=edit&attributes[slug]=gone
+GET	/?rest_route=/wp/v2/themes/twentytwentyfive&_fields=default_template_part_areas
+GET	/?rest_route=/wp/v2/view-config&kind=postType&name=wp_template_part
+POST	/?rest_route=/wp/v2/template-parts	json,restore	{"slug":"mine","title":"Mine","area":"ext-aside","content":"x"}
+POST	/?rest_route=/wp/v2/template-parts	json,restore	{"slug":"lost","title":"Lost","area":"ext-gone","content":"x"}
+POST	/?rest_route=/wp/v2/template-parts/twentytwentyfive//header	json,restore	{"area":"ext-plain"}

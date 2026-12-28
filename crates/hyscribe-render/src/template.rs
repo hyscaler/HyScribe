@@ -32,7 +32,7 @@ use crate::shortcodes::Tags;
 use crate::site::{Request, Site};
 use crate::site_templates::{plugin_part, template_part};
 use crate::supports::get_block_wrapper_attributes;
-use crate::template_types::PART_AREAS;
+use crate::template_types::named_areas;
 use crate::theme::Theme;
 use crate::variations::variation_class;
 
@@ -970,7 +970,7 @@ impl Renderer<'_> {
         // Core renders the active theme's part with the area's tag by default.
         // WooCommerce's callback below uses div even for a saved override.
         let tag = match attr(block, "tagName").filter(|t| is_tag_name(t)) {
-            Some(tag) => tag,
+            Some(tag) => tag.to_vec(),
             None => area_tag(&area),
         };
         let wrapper = get_block_wrapper_attributes(
@@ -981,13 +981,13 @@ impl Renderer<'_> {
         );
         [
             b"<",
-            tag,
+            &tag[..],
             b" ",
             wrapper.as_bytes(),
             b">",
             &html,
             b"</",
-            tag,
+            &tag,
             b">",
         ]
         .concat()
@@ -1129,12 +1129,13 @@ impl Renderer<'_> {
     }
 }
 
-/// The tag `get_allowed_block_template_part_areas()` gives an area.
-fn area_tag(area: &[u8]) -> &'static [u8] {
-    let known = PART_AREAS
-        .iter()
-        .find(|known| known.area.as_bytes() == area);
-    known.map_or(b"div", |known| known.tag.as_bytes())
+/// The tag `get_allowed_block_template_part_areas()` gives an area; a `div`
+/// for one that is no element's name, which PHP would print as it is.
+fn area_tag(area: &[u8]) -> Vec<u8> {
+    let known = named_areas().into_iter().find(|known| known.area == area);
+    let tag = known.map(|known| known.text("area_tag"));
+    tag.filter(|tag| is_tag_name(tag))
+        .unwrap_or_else(|| b"div".to_vec())
 }
 
 /// What survives `tag_escape()` unchanged: lower case letters, digits,

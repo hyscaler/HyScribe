@@ -695,7 +695,7 @@ fn core_style_handles_follow_the_registry() {
 
 /// The theme of a package `kite`, a child of `string` when `child`, with
 /// `features` and `formats`.
-fn package(child: bool, features: &[(&str, &str)], formats: &[&'static str]) -> Theme {
+pub(crate) fn package(child: bool, features: &[(&str, &str)], formats: &[&'static str]) -> Theme {
     packaged(package_files(child, features, formats))
 }
 
@@ -954,6 +954,28 @@ fn thumbnails_are_for_the_post_types_a_package_names() {
     assert!(listed.thumbnails_for("page"));
     assert!(!listed.thumbnails_for("post"));
     assert!(twentytwentyfive().thumbnails_for("post"));
+}
+
+/// The areas an extension's filter answers are the template part block's
+/// variations, without the two core hides, and no other block's.
+#[test]
+fn filtered_areas_are_the_part_block_s_variations() {
+    let theme = twentytwentyfive();
+    let json = |text: &str| json_decode(text.as_bytes()).unwrap();
+    let core = json(r#"[{"name":"area_header"}]"#);
+    let areas = r#"[{"area":"uncategorized"},{"area":"header"},{"area":"side"},{"area":"navigation-overlay"}]"#;
+    let answers = [("default_wp_template_part_areas", json(areas))];
+    let shown = |block: &[u8]| {
+        let shown = || theme.block_variations(block, &core);
+        hyscribe_testkit::hooks::recorded(&answers, shown).0
+    };
+    let part = shown(b"core/template-part");
+    let names = part.as_array().unwrap().iter();
+    let names = names.map(|(_, area)| area.get_str("name").unwrap().to_php_string());
+    let mut names: Vec<Vec<u8>> = names.collect();
+    names.retain(|name| name.starts_with(b"area_"));
+    assert_eq!(names, [b"area_header".to_vec(), b"area_side".to_vec()]);
+    assert_eq!(shown(b"core/group"), core);
 }
 
 #[test]

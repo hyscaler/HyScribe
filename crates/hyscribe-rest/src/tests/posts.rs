@@ -74,6 +74,13 @@ impl Site for Oracle {
     fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>> {
         None
     }
+    fn widget_preview(
+        &self,
+        _: &hyscribe_render::site::Request,
+        _: (&[u8], Option<&Value>),
+    ) -> Option<Vec<u8>> {
+        None
+    }
     fn widget_form(&self, _: &str, _: (&str, &Value), _: &[u8]) -> Option<String> {
         None
     }

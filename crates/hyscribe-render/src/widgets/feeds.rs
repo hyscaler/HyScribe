@@ -33,11 +33,20 @@ const ICON_LINK: [&str; 4] = [
 /// as HTML5: a `nav` container named by the widget's title.
 const HTML5_WRAP: &str = "<ul id=\"%1$s\" class=\"%2$s\">%3$s</ul>";
 
+/// The name of a widget's navigation: its title without tags, else `unnamed`.
+fn navigation_label(title: &[u8], unnamed: &str) -> Vec<u8> {
+    let label = php_trim(&strip_tags(title)).to_vec();
+    if is_empty_string(&label) {
+        return unnamed.into();
+    }
+    label
+}
+
 impl Renderer<'_> {
     /// Whether `navigation_widgets_format` leaves the format at `html5`,
     /// which a theme that supports `html5` for `navigation-widgets` gets.
     fn html5_navigation(&self) -> bool {
-        let supported = self.context.site.html5_supports("navigation-widgets");
+        let supported = self.html5("navigation-widgets");
         let format = Value::String(if supported { "html5" } else { "xhtml" }.into());
         let format = apply_filters_among_untyped_with(
             "navigation_widgets_format",
@@ -46,6 +55,27 @@ impl Renderer<'_> {
             Vec::new(),
         );
         matches!(format, Value::String(format) if format == b"html5")
+    }
+
+    /// A widget's `list`, in a `nav` named by its title, or `unnamed`, in
+    /// the HTML5 format.
+    pub(super) fn navigation_list(
+        &self,
+        (title, unnamed): (&[u8], &str),
+        list: Vec<u8>,
+    ) -> Vec<u8> {
+        if !self.html5_navigation() {
+            return list;
+        }
+        let label = navigation_label(title, unnamed);
+        [
+            &b"<nav aria-label=\""[..],
+            esc_attr(&label).as_bytes(),
+            b"\">",
+            &list,
+            b"</nav>",
+        ]
+        .concat()
     }
 
     /// `WP_Widget_RSS::widget()`: the feed's title and icon link, then
@@ -93,22 +123,7 @@ impl Renderer<'_> {
         }
         let mut out = args.before_widget.clone();
         out.extend(titled(args, &title));
-        let html5 = self.html5_navigation();
-        if html5 {
-            let plain = php_trim(&strip_tags(&title)).to_vec();
-            let label = if is_empty_string(&plain) {
-                b"RSS Feed".to_vec()
-            } else {
-                plain
-            };
-            out.extend_from_slice(b"<nav aria-label=\"");
-            out.extend_from_slice(esc_attr(&label).as_bytes());
-            out.extend_from_slice(b"\">");
-        }
-        out.extend(self.rss_output(&feed, instance));
-        if html5 {
-            out.extend_from_slice(b"</nav>");
-        }
+        out.extend(self.navigation_list((&title, "RSS Feed"), self.rss_output(&feed, instance)));
         out.extend_from_slice(&args.after_widget);
         out
     }
@@ -259,12 +274,7 @@ impl Renderer<'_> {
             (key("menu"), wp_term("nav_menu", &menu)),
         ];
         if self.html5_navigation() {
-            let label = php_trim(&strip_tags(&title)).to_vec();
-            let label = if is_empty_string(&label) {
-                b"Menu".to_vec()
-            } else {
-                label
-            };
+            let label = navigation_label(&title, "Menu");
             given.extend([
                 (key("container"), text(b"nav")),
                 (key("container_aria_label"), text(&label)),

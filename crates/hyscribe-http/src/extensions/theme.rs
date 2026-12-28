@@ -27,7 +27,7 @@ use hyscribe_render::classic::{Classic, Mods, Scope, Sidebar, TEXT_TAGS, Unserve
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
 use hyscribe_render::global::{global, kept};
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
-use hyscribe_render::head::{DocumentTitle, PageModule};
+use hyscribe_render::head::{Context, DocumentTitle, PageModule, WidgetPreview};
 use hyscribe_render::rest::{Rendering, ShortcodeBounds};
 use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Site as _;
@@ -483,7 +483,8 @@ impl State {
                 Some(hyscribe_phpser::lookup(&args, kind).is_some_and(|value| !value.is_empty()))
             }
             "custom-background" => None,
-            "html5" if bare => None,
+            // `add_theme_support( 'html5' )` alone is these three.
+            "html5" if bare => Some(listed || HTML5_DEFAULTS.contains(&kind)),
             "html5" | "custom-logo" => Some(listed),
             "post-formats" => Some(listed && POST_FORMATS.contains(&kind)),
             _ => Some(true),
@@ -628,6 +629,9 @@ const STYLED: [&str; 3] = ["inline_style", "style_handle", "style_data"];
 /// The most patterns, and the most pattern categories, a request's theme
 /// registers.
 const MOST_PATTERNS: usize = 256;
+
+/// The kinds of `add_theme_support( 'html5' )` without a list.
+const HTML5_DEFAULTS: [&str; 3] = ["comment-list", "comment-form", "search-form"];
 
 /// The most bytes of markup and CSS a request's theme registers in patterns
 /// and block styles.
@@ -1685,7 +1689,7 @@ impl Theme {
                             types.extend(listed(call).unwrap_or_default());
                         }
                         _ => {
-                            types.extend(["comment-list", "comment-form", "search-form"].map(text))
+                            types.extend(HTML5_DEFAULTS.map(text));
                         }
                     }
                 }
@@ -2170,13 +2174,15 @@ impl Theme {
         Value::Bool(registered.len() < before)
     }
 
-    /// `wp_head()` or `wp_footer()` of the page, for a theme with a
-    /// `theme.json`; no lock is held while it runs.
-    fn printed(&self, head: bool) -> Result<Value, String> {
-        let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
-        let (global, title) = page.head.clone().ok_or(UNSERVED)?;
-        let (supports, background) = {
+    /// The custom background of a theme that supports one: whether it was
+    /// changed from the theme's, and what `_custom_background_cb()` prints.
+    /// A theme's own `wp-head-callback` is not run: its style prints nothing.
+    fn background(&self, site: &Arc<Site>, reads: &Reads<'_>) -> Result<(bool, Vec<u8>), String> {
+        let (defaults, own) = {
             let state = lock(&self.0);
+            if !state.supports.iter().any(|s| s == "custom-background") {
+                return Ok((false, Vec::new()));
+            }
             let keys = [
                 "default-color",
                 "default-image",
@@ -2187,25 +2193,62 @@ impl Theme {
                 "default-attachment",
             ];
             let callback = state.background_default("wp-head-callback");
-            // A theme's own `wp-head-callback` is not run: its style prints nothing.
             let own = !matches!(&callback, Value::String(name) if name.is_empty() || name == b"_custom_background_cb");
-            let defaults = keys.map(|key| state.background_default(key));
-            (state.supports.clone(), (defaults, own))
+            (keys.map(|key| state.background_default(key)), own)
         };
+        let [color, image, ..] = defaults.clone();
+        let mods = self.held(site, reads, false).ok_or(UNSERVED)?;
+        let unserved = |Unserved| UNSERVED.to_string();
+        let changed = mods
+            .custom_background(reads, (color, image))
+            .map_err(unserved)?;
+        let style = match own {
+            true => Vec::new(),
+            false => mods.background_style(reads, defaults).map_err(unserved)?,
+        };
+        Ok((changed, style))
+    }
+
+    /// [`preview_page`] with the extensions' calls answering over a page of
+    /// its own, without a main query, then over the request again. A read
+    /// that fails is kept by `reads`.
+    pub(crate) fn preview_widget(
+        &self,
+        (site, request, reads): (&Arc<Site>, &Request, &Reads<'_>),
+        global: Option<Arc<GlobalStyles>>,
+        widget: (&[u8], Option<&Value>),
+    ) -> Result<Vec<u8>, String> {
+        let before = lock(&self.0).page.clone();
+        self.open((site, request), (&[], None), (reads.reader(), false, false));
+        let supports = lock(&self.0).supports.clone();
+        let preview = self.background(site, reads).map(|background| {
+            let supported = Supported {
+                supports,
+                background,
+            };
+            preview_page((site, request, reads), global, &supported, widget)
+        });
+        let page = std::mem::replace(&mut lock(&self.0).page, before);
+        let failed = page.and_then(|page| lock(&page.progress).error.take());
+        failed.into_iter().for_each(|failed| reads.fail(failed));
+        preview
+    }
+
+    /// `wp_head()` or `wp_footer()` of the page, for a theme with a
+    /// `theme.json`; no lock is held while it runs.
+    fn printed(&self, head: bool) -> Result<Value, String> {
+        let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
+        let (global, title) = page.head.clone().ok_or(UNSERVED)?;
+        let supports = lock(&self.0).supports.clone();
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         let mut reads = Reads::new(&page.site, page.handle.clone());
         reads.wait_until(page.until);
         reads.read_page_as(page.viewer.clone());
         reads.with_theme(self);
-        let background = match head && supported("custom-background") {
-            false => Ok(Vec::new()),
-            true if background.1 => Ok(Vec::new()),
-            true => self
-                .held(&page.site, &reads, false)
-                .ok_or(Unserved)
-                .and_then(|mods| mods.background_style(&reads, background.0))
-                .map_err(|Unserved| UNSERVED.to_string()),
-        }?;
+        let background = match head {
+            false => Vec::new(),
+            true => self.background(&page.site, &reads)?.1,
+        };
         let stylesheet = page.site.option("stylesheet");
         let content_styles = lock(&page.progress).classic.block_styles().to_vec();
         let classic = ClassicPage {
@@ -3340,6 +3383,42 @@ impl Theme {
         let rendered = rendered.map_err(Failed::Theme)?;
         Ok(hoist(&rendered, &page.enqueued, &page.hole))
     }
+}
+
+/// What the active classic theme supports, and its custom background as
+/// [`Theme::background`] answers it.
+#[derive(Default)]
+pub(crate) struct Supported {
+    supports: Vec<String>,
+    background: (bool, Vec<u8>),
+}
+
+/// The page the REST API previews a widget of the class `base` with
+/// `instance` in, under a classic theme with its `global` styles or the
+/// active block theme.
+pub(crate) fn preview_page(
+    (site, request, reads): (&Site, &Request, &Reads<'_>),
+    global: Option<Arc<GlobalStyles>>,
+    supported: &Supported,
+    (base, instance): (&[u8], Option<&Value>),
+) -> Vec<u8> {
+    let theme = crate::active_theme(site, reads);
+    let title = DocumentTitle {
+        title: String::new(),
+        page: None,
+        context: Context::Site(site.name()),
+    };
+    let preview = WidgetPreview {
+        theme,
+        classic: global.as_deref(),
+        site: reads,
+        request,
+        title: &title,
+        supports: &|feature| supported.supports.iter().any(|s| s == feature),
+        active: (theme.template_slug(), theme.slug()),
+        background: (supported.background.0, &supported.background.1),
+    };
+    preview.page(base, instance)
 }
 
 /// Ends the request's page when dropped, so a panic between a page's

@@ -430,6 +430,18 @@ fn a_widget_s_form_deletes_changes_or_leaves_it() {
     assert_eq!(put(changed), (200, true));
 }
 
+/// A preview is the site's page for the widget and the instance it is sent.
+#[test]
+fn a_widget_is_previewed_with_its_instance() {
+    let site = listing();
+    let route = ("POST", "widget-types/block/render");
+    let sent = r#"{"instance":{"hash":"x"}}"#;
+    let served = asked(&site, route, sent, (&site, Outcome::Written(0)));
+    assert_eq!(served.status, 200);
+    let preview = br#"{"preview":"block {\"hash\":\"x\"}"}"#;
+    assert_eq!(served.body, preview);
+}
+
 /// An instance is signed only where the answer has it.
 #[test]
 fn an_instance_is_made_where_it_is_shown() {
@@ -497,6 +509,14 @@ fn widget_writes_not_ported_are_not_served() {
             "widget-types/text/encode",
             r#"{"id":"text","form_data":"widget-text[2][text]=x"}"#,
             501,
+        ),
+        // A site that draws no previews.
+        ("POST", "widget-types/text/render", "{}", 501),
+        (
+            "POST",
+            "widget-types/block/render",
+            r#"{"instance":7}"#,
+            400,
         ),
     ] {
         let served = asked(&site, (method, route), body, (&site, written()));

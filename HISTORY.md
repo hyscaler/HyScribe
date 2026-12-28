@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Gaps in the host for extensions and installed themes
+
+- The block widgets editor shows the preview of a legacy widget, core's or an extension's (`POST wp/v2/widget-types/<id>/render`), to a user who may edit the theme's options, as WordPress 7.2 draws it: a page of its own with the theme's head and footer. It answered 501. A preview past 8 MiB answers an error instead of the page
+- A plugin or theme reads the active theme's settings and styles with `site::wp_get_global_settings` and `site::wp_get_global_styles`, the site's own global styles over the theme's. No page shows less, so neither needs a permission
+- A plugin or theme registers template part areas with `default_wp_template_part_areas`: the editors, the REST API and the markup of a part follow it. The part block's own list of variations names the theme's parts and not those saved on the site, as before
+- The Customizer shows the Widgets panel for a theme whose sidebars the block editor edits, a block editor in each sidebar, and opens a changeset with their settings; it left the panel out and answered 501 for the changeset
+- A list widget (archives, categories, pages, meta, recent posts, recent comments, tag cloud) is wrapped in a named `nav` where the theme supports `navigation-widgets`, as Ipsum does, and the meta widget offers a logged in user the admin and logging out
+- A page of a classic theme with a `theme.json` no longer prints that file's `styles.css`, which WordPress 7.2 prints for a block theme only
+- Recorded from PHP: the Customizer's page over three states of the widgets (`reference/package-themes/customize-widgets.sh`), 27 requests of `reference/rest/widget-render.list` under six themes, 40 answers of `reference/global-styles/golden.sh` and 15 requests of `reference/rest/part-areas.list` and `part-areas-unsaved.list`
 ## 2026-12-28: Plugins on a user's capabilities and screens
 
 - `user_has_cap` fires where WordPress checks a user's capabilities, for the plugin's own capabilities: it gives and takes those and no other, runs only where one is asked for, never for a visitor, and refuses the check when it does not run to its end ([ADR 0022](docs/adr/0022-extension-host.md), proposed amendment). WordPress takes its answer for every capability

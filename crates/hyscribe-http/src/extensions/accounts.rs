@@ -124,6 +124,7 @@ fn finished(reads: LoginReads) -> Result<(), NotDone> {
 impl Live {
     /// The site and the visitor of a request still to be answered.
     fn visited(&self) -> Result<(Arc<Site>, Arc<Visit>), NotDone> {
+        self.held().map_err(NotDone::Denied)?;
         let visit = lock(&self.4.visit).clone();
         let visited = self.2.site().zip(visit);
         visited.ok_or(NotDone::Denied(NO_ANSWER.into()))

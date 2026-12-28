@@ -335,6 +335,9 @@ pub(crate) struct Shared {
     /// The place of each extension that checked a nonce the request sent,
     /// with the user whose it was.
     vouched: Mutex<BTreeSet<(usize, u64)>>,
+    /// The place of the extension that answers an `admin_action_` now, whose
+    /// checks alone let it write.
+    acting: Mutex<Option<usize>>,
     /// The bytes the extensions wrote to their kept files in this request.
     written: Mutex<u64>,
     /// The bytes read of files being uploaded.
@@ -498,6 +501,7 @@ impl Request {
             nonce_passed: AtomicBool::new(false),
             allowed: Mutex::default(),
             vouched: Mutex::default(),
+            acting: Mutex::default(),
             written: Mutex::default(),
             handled: Mutex::default(),
             account: Mutex::default(),
@@ -1610,7 +1614,9 @@ impl Shared {
         fired: Fired,
     ) -> Vec<u8> {
         let mut printed = Vec::new();
-        self.entered(hook, !matches!(fired, Fired::Step));
+        let by_host = !matches!(fired, Fired::Step);
+        let acts = by_host && hook.starts_with(crate::calls::ADMIN_ACTION);
+        self.entered(hook, by_host);
         let found = entries.iter().filter_map(|&entry| {
             let registered = self.extensions.hook(entry);
             registered.map(|registered| (entry.0, registered))
@@ -1638,6 +1644,11 @@ impl Shared {
             let given = clean.as_deref().unwrap_or(given);
             let call = (ext, registered.callback);
             let target = Registered::Hook(registered);
+            if acts {
+                *lock(&self.acting) = Some(ext);
+                let checked = self.checked(ext, self.site.current_user());
+                self.site.hold_writes(!checked);
+            }
             let called = if author_field_filter(hook) {
                 self.call_nested(call, hook, given, target)
             } else {
@@ -1674,6 +1685,10 @@ impl Shared {
             if let (Some(answer), true, Some(first)) = (answer, replaces, args.first_mut()) {
                 *first = answered(grants, hook, first, answer);
             }
+        }
+        if acts {
+            *lock(&self.acting) = None;
+            self.site.hold_writes(false);
         }
         lock(&self.current).pop();
         printed
@@ -2081,6 +2096,11 @@ impl Shared {
     /// sent, and a capability they have.
     pub(crate) fn checked(&self, ext: usize, user: u64) -> bool {
         self.vouched(ext, user) && lock(&self.allowed).contains(&ext)
+    }
+
+    /// Whether extension `ext` answers an `admin_action_` now.
+    pub(crate) fn acts(&self, ext: usize) -> bool {
+        *lock(&self.acting) == Some(ext)
     }
 
     /// Notes that extension `ext` checked a nonce of `user`'s that the

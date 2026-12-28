@@ -1523,6 +1523,14 @@ impl Live {
         ran.and_then(|()| lock(&slot).take().ok_or(GONE.to_string()))
     }
 
+    /// Refuses what an admin action changes before its own checks.
+    fn held(&self) -> Result<(), String> {
+        match self.4.unchecked.load(Ordering::Relaxed) {
+            true => Err(UNCHECKED.into()),
+            false => Ok(()),
+        }
+    }
+
     /// Runs `call` where this site's database calls run: in the write
     /// whose action the extension answers, if one is firing on this thread.
     fn run(&self, call: Call) -> Result<(), String> {
@@ -1536,9 +1544,9 @@ impl Live {
             Ok(()) => return answered.blocking_recv().unwrap_or(Err(GONE.into())),
             Err(job) => job,
         };
+        self.held()?;
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
-            Through::Own(..) if self.4.unchecked.load(Ordering::Relaxed) => Err(UNCHECKED.into()),
             Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let held = lock(&self.9).take();
@@ -1863,6 +1871,9 @@ impl hyscribe_ext::Site for Live {
         request: &Outgoing,
         allowed: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Incoming, String> {
+        if !matches!(&*request.method, "GET" | "HEAD" | "OPTIONS") {
+            self.held()?;
+        }
         let Some(Outbound(Some(client), home, handle)) = &self.1 else {
             return Err(NO_FETCHES.into());
         };
@@ -2169,6 +2180,7 @@ impl hyscribe_ext::Site for Live {
     /// is PHP's false. A cron event keeps its mail to send when its callbacks
     /// end, and answers it sent; the other actions' mail is not served.
     fn mail(&self, message: &Message) -> Result<bool, String> {
+        self.held()?;
         let (Some(mailing), Some(mail)) = (&self.5, wp_mail_args(message)) else {
             return Err(UNSERVED.into());
         };
@@ -2205,8 +2217,8 @@ impl hyscribe_ext::Site for Live {
         self.6.is_none() && site.is_some_and(holds)
     }
 
-    fn checked(&self) {
-        self.4.hold_writes(false);
+    fn hold_writes(&self, unchecked: bool) {
+        self.4.hold_writes(unchecked);
     }
 
     /// The current user's own capabilities, never more.
@@ -2847,8 +2859,11 @@ impl hyscribe_ext::Site for Live {
         bounds: Bounds,
     ) -> Result<Rows, Unanswered> {
         // Counted when the call ends, whichever way it does.
-        let _counted = (statement.kind() != Kind::Select || statement.locking())
-            .then(|| Counted(self.written(), slug.to_string()));
+        let counted = statement.kind() != Kind::Select || statement.locking();
+        let _counted = counted.then(|| Counted(self.written(), slug.to_string()));
+        if counted {
+            self.held().map_err(Unanswered::Failed)?;
+        }
         if let Some((reader, accounts, handle)) = self.read_session() {
             // A row scoped table's rows are the checker's alone to hold.
             let accounts = accounts.as_ref().filter(|_| !statement.scoped());
@@ -3083,6 +3098,9 @@ impl hyscribe_ext::Site for Live {
     /// own: an upload of `$_FILES` that arrived is kept from the request's
     /// held files.
     fn keep(&self, call: &KeptCall) -> Result<Kept, String> {
+        if !matches!(call, KeptCall::List(_) | KeptCall::Read(..)) {
+            self.held()?;
+        }
         let uploads = self.11.clone().ok_or("the site has no uploads folder")?;
         let none = Kept::default;
         match call {
@@ -3361,6 +3379,7 @@ impl Live {
     /// of a request or action that keeps files: a failure for one without
     /// an uploads folder or that cannot write.
     fn uploading(&self) -> Result<Uploading, Unkept> {
+        self.held().map_err(Unkept::Denied)?;
         let (site, handle) = self
             .2
             .site_handle()
@@ -3379,6 +3398,7 @@ impl Live {
     /// The uploads folder of a request or action that writes files, kept
     /// on this machine: a failure for a site without one or with a bucket.
     fn uploads_of(&self) -> Result<Arc<crate::Uploads>, Unkept> {
+        self.held().map_err(Unkept::Denied)?;
         let uploads = self
             .11
             .clone()

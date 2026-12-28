@@ -4268,11 +4268,11 @@ fn verified(state: &State, nonce: &str, action: &str) -> u8 {
     tick
 }
 
-/// Lets an `admin_action_` request write, once extension `me` checked a nonce
-/// it sent and a capability.
+/// Lets extension `me` write in the `admin_action_` it answers, once it
+/// checked a nonce the request sent and a capability.
 fn writes_checked(site: &dyn Site, shared: &Shared, me: usize) {
-    if shared.checked(me, site.current_user()) {
-        site.checked();
+    if shared.acts(me) && shared.checked(me, site.current_user()) {
+        site.hold_writes(false);
     }
 }
 

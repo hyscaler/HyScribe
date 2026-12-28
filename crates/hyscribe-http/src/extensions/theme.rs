@@ -1082,15 +1082,13 @@ impl Theme {
         name: &str,
         properties: &Value,
     ) -> Result<Value, String> {
-        let mut named = vec![(Key::String(b"name".to_vec()), text(name))];
         // `array_merge()`: a name among the properties replaces it.
-        for (key, value) in properties.as_array().unwrap_or_default() {
-            match named.iter_mut().find(|(known, _)| known == key) {
-                Some((_, held)) => *held = value.clone(),
-                None => named.push((key.clone(), value.clone())),
-            }
-        }
-        let named = Value::Array(named);
+        let own = properties.get_str("name").cloned();
+        let name_key = Key::String(b"name".to_vec());
+        let rest = properties.as_array().unwrap_or_default().iter();
+        let rest = rest.filter(|(key, _)| *key != name_key).cloned();
+        let first = (name_key.clone(), own.unwrap_or(text(name)));
+        let named = Value::Array(std::iter::once(first).chain(rest).collect());
         let state = &mut *lock(&self.0);
         state.count_registered(&named)?;
         let categories = if state.is_theme(slug) {

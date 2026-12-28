@@ -1398,6 +1398,7 @@ async fn run_by(now: Site, running: &extensions::Running) -> Site {
         None => Arc::clone(&now.theme),
     };
     let mut now = Site {
+        db: running.db.clone(),
         running: Some(running.clone()),
         theme,
         ..now

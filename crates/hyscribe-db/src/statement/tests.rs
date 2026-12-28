@@ -9,6 +9,8 @@ use hyscribe_config::Mode;
 use hyscribe_sqlcheck::{Policy, Prepared, Scopes, Value as Php, WHOLE_CORE, check, prepare};
 
 use super::*;
+use crate::HOLDS;
+use crate::cache::checks::{on, saves};
 use crate::tests::fixture_config;
 use crate::write::tests::ONE_AT_A_TIME;
 
@@ -37,6 +39,32 @@ fn checked(sql: &str, args: &[Php]) -> CheckedStatement {
         args => prepare(sql, args).unwrap(),
     };
     check(policy, &prepared).unwrap()
+}
+
+/// `sql` checked as an extension that may write every core table does.
+pub(crate) fn core_write(sql: &str) -> CheckedStatement {
+    let core: BTreeSet<String> = Table::ALL.map(|table| table.name().to_string()).into();
+    let own = BTreeSet::new();
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
+    let meta: BTreeSet<String> = names(&["ext_key", "nickname"]);
+    let options: BTreeSet<String> = names(&["blogname"]);
+    let scopes = Scopes {
+        options_read: options.clone(),
+        options_write: options,
+        meta_read: meta.clone(),
+        meta_write: meta,
+        users: hyscribe_sqlcheck::Shown::Me(1),
+        ..Scopes::default()
+    };
+    let policy = Policy {
+        prefix: "wp_",
+        own: &own,
+        read: &core,
+        write: &core,
+        personal: true,
+        scopes: &scopes,
+    };
+    check(policy, &Prepared::raw(sql).unwrap()).unwrap()
 }
 
 fn text_of(value: &str) -> Php {
@@ -321,7 +349,7 @@ async fn statements_run_in_the_action() {
 }
 
 /// A `TRUNCATE` runs on a connection of its own, outside the action; the
-/// session's time limit is lifted after every statement.
+/// session keeps no time limit of its statements.
 #[tokio::test]
 async fn a_truncate_runs_outside_the_action() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -343,7 +371,7 @@ async fn a_truncate_runs_outside_the_action() {
     let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
     let counted = write.extension(&count, BOUNDS).await.unwrap();
     assert_eq!(counted.rows, [[field("0")]]);
-    // MySQL has no such limit to lift.
+    // MySQL has no such limit.
     let limit = sqlx::query_scalar("SELECT @@SESSION.max_statement_time")
         .fetch_one(write.tx.conn())
         .await;
@@ -445,8 +473,252 @@ async fn the_server_is_told_with_its_connection() {
     let db = Db::connect(&fixture_config()).await.unwrap();
     let mut conn = db.pool.acquire().await.unwrap();
     let id = connection_id(&mut conn).await.unwrap();
-    let told = server(&mut conn).await.unwrap();
-    assert_eq!(told, (id, !hyscribe_testkit::mysql()));
+    let told = Server::of(&mut conn).await.unwrap();
+    assert_eq!((told.id, told.mariadb), (id, !hyscribe_testkit::mysql()));
+    let mariadb = Server { id, mariadb: true };
+    assert_eq!(mariadb.limit(Duration::from_millis(250)), Some(0.25));
+    // 0 would lift the limit.
+    assert_eq!(mariadb.limit(Duration::from_nanos(1)), Some(0.000_001));
+    let mysql = Server { id, mariadb: false };
+    assert_eq!(mysql.limit(Duration::from_millis(250)), None);
+}
+
+/// Text the checker would refuse, for what only the server can tell.
+fn raw(sql: &str) -> Parts<'_> {
+    Parts {
+        sql,
+        typed: None,
+        params: &[],
+        checked: None,
+    }
+}
+
+/// The first value `sql` answers on the session `db` runs statements on.
+async fn answered(db: &Db, sql: &str) -> String {
+    let answer = db.unchecked(raw(sql), BOUNDS).await.unwrap();
+    String::from_utf8(answer.rows[0][0].clone().unwrap()).unwrap()
+}
+
+/// The statements the server has run on the session of `db`.
+async fn questions(db: &Db) -> u64 {
+    let sql = "SHOW SESSION STATUS LIKE 'Questions'";
+    let answer = db.unchecked(raw(sql), BOUNDS).await.unwrap();
+    let count = answer.rows[0][1].clone().unwrap();
+    String::from_utf8(count).unwrap().parse().unwrap()
+}
+
+/// A request asks its server for nothing but its extensions' statements
+/// once the first has run, all of them on one session.
+#[tokio::test]
+async fn a_request_s_statements_ask_nothing_more() {
+    let db = Db::connect(&fixture_config()).await.unwrap().for_request();
+    let id = answered(&db, "SELECT CONNECTION_ID()").await;
+    let before = questions(&db).await;
+    let posts = checked("SELECT ID FROM wp_posts WHERE ID < %d", &[Php::Int(9)]);
+    for _ in 0..3 {
+        db.extension(&posts, BOUNDS).await.unwrap();
+    }
+    let mut allowance = Allowance {
+        time: Duration::from_secs(5),
+        until: None,
+    };
+    let one = PostQuery {
+        limit: 1,
+        ..PostQuery::default()
+    };
+    db.count_posts_by(&one, &mut allowance).await.unwrap();
+    db.timed(vec![Sql::new("SELECT 1 AS found")], BOUNDS.time)
+        .await
+        .unwrap();
+    assert_eq!(questions(&db).await - before, 6);
+    // A refusal of the server's leaves the session as it was.
+    let refused = db.unchecked(raw("SELECT nope"), BOUNDS).await;
+    assert!(matches!(refused, Err(Unanswered::Server(_))), "{refused:?}");
+    assert_eq!(answered(&db, "SELECT CONNECTION_ID()").await, id);
+    // `$wpdb` answers `FOUND_ROWS()` of the statement before.
+    let few = checked("SELECT SQL_CALC_FOUND_ROWS ID FROM wp_posts LIMIT 1", &[]);
+    db.extension(&few, BOUNDS).await.unwrap();
+    let found = checked("SELECT FOUND_ROWS()", &[]);
+    let found = db.extension(&found, BOUNDS).await.unwrap();
+    let all = answered(&db, "SELECT COUNT(*) FROM wp_posts").await;
+    assert_eq!(found.rows, [[field(&all)]]);
+    assert_ne!(all, "1");
+}
+
+/// An action asks for its connection once too.
+#[tokio::test]
+async fn an_action_s_statements_ask_nothing_more() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let posts = checked("SELECT ID FROM wp_posts WHERE ID < %d", &[Php::Int(9)]);
+    let mut asked = Vec::new();
+    for _ in 0..3 {
+        write.extension(&posts, BOUNDS).await.unwrap();
+        let status = sqlx::raw_sql("SHOW SESSION STATUS LIKE 'Questions'");
+        let row = status.fetch_one(write.tx.conn()).await.unwrap();
+        asked.push(row.get::<String, _>(1).parse::<u64>().unwrap());
+    }
+    // The statement and the question itself.
+    assert_eq!([asked[1] - asked[0], asked[2] - asked[1]], [2, 2]);
+}
+
+/// Another request's statements run on a session of their own, and a
+/// request that finds no place holds none.
+#[tokio::test]
+async fn requests_hold_sessions_apart() {
+    let site = Db::connect(&fixture_config()).await.unwrap();
+    let id = "SELECT CONNECTION_ID()";
+    let requests: Vec<Db> = (0..HOLDS + 1).map(|_| site.for_request()).collect();
+    let mut held = BTreeSet::new();
+    for request in &requests {
+        held.insert(answered(request, id).await);
+    }
+    assert_eq!(held.len(), HOLDS + 1);
+    let holding = |db: &Db| {
+        let kept = db.kept.as_ref().unwrap();
+        let session = kept.session();
+        let holding = session.is_some();
+        session.into_iter().for_each(|session| kept.hold(session));
+        holding
+    };
+    let holders: Vec<bool> = requests.iter().map(holding).collect();
+    assert_eq!(holders, [true, true, true, false]);
+    assert_eq!(site.holds.available_permits(), 0);
+    // A request that ends gives its place to the next.
+    drop(requests);
+    assert_eq!(site.holds.available_permits(), HOLDS);
+    let next = site.for_request();
+    answered(&next, id).await;
+    assert!(holding(&next));
+    // Outside a request a session goes back to the pool at once.
+    answered(&site, id).await;
+    assert_eq!(site.holds.available_permits(), HOLDS - 1);
+}
+
+/// Of two statements of a request at once each has its own session, and one
+/// of the two is held after.
+#[tokio::test]
+async fn statements_at_once_have_a_session_each() {
+    let db = Db::connect(&fixture_config()).await.unwrap().for_request();
+    let id = "SELECT CONNECTION_ID(), SLEEP(0.2)";
+    let (one, two) = tokio::join!(answered(&db, id), answered(&db, id));
+    assert_ne!(one, two);
+    assert_eq!(db.holds.available_permits(), HOLDS - 1);
+    let next = answered(&db, "SELECT CONNECTION_ID()").await;
+    assert!([one, two].contains(&next));
+}
+
+/// A session idle for long is asked whether it is there: the request's own
+/// goes back to the pool, whose next user pings it.
+#[tokio::test]
+async fn an_idle_session_is_not_trusted() {
+    assert!(!stale(Duration::ZERO) && !stale(FRESH));
+    assert!(stale(FRESH + Duration::from_nanos(1)));
+    let _one = ONE_AT_A_TIME.lock().await;
+    let site = Db::connect(&fixture_config()).await.unwrap();
+    let db = site.for_request();
+    let id = answered(&db, "SELECT CONNECTION_ID()").await;
+    let kill = sqlx::AssertSqlSafe(format!("KILL {id}"));
+    sqlx::raw_sql(kill).execute(&site.pool).await.unwrap();
+    // The other connections are idle too by then.
+    tokio::time::sleep(FRESH + Duration::from_millis(200)).await;
+    assert_ne!(answered(&db, "SELECT CONNECTION_ID()").await, id);
+    // One lost between two statements is not used again.
+    let lost = answered(&db, "SELECT CONNECTION_ID()").await;
+    let kill = sqlx::AssertSqlSafe(format!("KILL {lost}"));
+    sqlx::raw_sql(kill).execute(&site.pool).await.unwrap();
+    let failed = db.unchecked(raw("SELECT 1"), BOUNDS).await;
+    assert!(matches!(failed, Err(Unanswered::Failed(_))), "{failed:?}");
+    assert_ne!(answered(&db, "SELECT CONNECTION_ID()").await, lost);
+}
+
+/// The time limit is each statement's own: no session keeps one, not after
+/// an answer, an error, a statement cut at its time, one past the caps or
+/// one whose request went away, and the next still runs under its own.
+#[tokio::test]
+async fn no_session_keeps_a_time_limit() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 30).await;
+    let site = Db::connect(&fixture_config()).await.unwrap();
+    let db = site.for_request();
+    let short = Bounds {
+        time: Duration::from_millis(60),
+        ..BOUNDS
+    };
+    let slow = concat!(
+        "SELECT COUNT(*) FROM wp_hss_log a, wp_hss_log b, wp_hss_log c, wp_hss_log d, ",
+        "wp_hss_log e, wp_hss_log f WHERE a.n + b.n + c.n + d.n + e.n + f.n > 3"
+    );
+    let rows = "SELECT n FROM wp_hss_log";
+    for (sql, ends) in [
+        ("SELECT 1", ""),
+        ("SELECT nope", ""),
+        (slow, "time"),
+        (rows, "caps"),
+    ] {
+        let started = Instant::now();
+        let answer = db.unchecked(raw(sql), short).await;
+        assert!(started.elapsed() < Duration::from_secs(2), "{sql}");
+        let kept = db.kept.as_ref().unwrap();
+        match ends {
+            "time" => assert!(matches!(answer, Err(Unanswered::TimedOut)), "{answer:?}"),
+            "caps" => assert!(matches!(answer, Err(Unanswered::TooLarge)), "{answer:?}"),
+            _ => assert!(matches!(answer, Ok(_) | Err(Unanswered::Server(_)))),
+        }
+        // One that was cut is given back.
+        let held = kept.session();
+        assert_eq!(held.is_some(), ends.is_empty(), "{sql}");
+        held.into_iter().for_each(|session| kept.hold(session));
+        no_limit(&db).await;
+        answered(&db, "SELECT 1").await;
+    }
+    let gone = tokio::time::timeout(short.time / 4, db.unchecked(raw(slow), short)).await;
+    assert!(gone.is_err());
+    no_limit(&db).await;
+    let again = db.unchecked(raw(slow), short).await;
+    assert!(matches!(again, Err(Unanswered::TimedOut)), "{again:?}");
+    drop_log_table(&writer).await;
+}
+
+/// That neither the session the request `db` holds nor one of its pool has
+/// a time limit, the read guard on all of them.
+async fn no_limit(db: &Db) {
+    // A session given back is pinged first, behind its last statement.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let kept = db.kept.as_ref().unwrap();
+    let mut held = kept.session();
+    let mut idle: Vec<_> = std::iter::from_fn(|| db.pool.try_acquire()).collect();
+    assert!(held.is_some() || !idle.is_empty());
+    let held_one = held.iter_mut().map(|session| &mut session.conn);
+    for conn in held_one.chain(&mut idle) {
+        let limit = sqlx::query_scalar("SELECT @@SESSION.max_statement_time");
+        let limit = limit.fetch_one(&mut **conn).await;
+        assert!(limit.map_or(hyscribe_testkit::mysql(), |limit: f64| limit == 0.0));
+        let guard = sqlx::query_scalar("SELECT @@SESSION.transaction_read_only");
+        let guard: i64 = guard.fetch_one(&mut **conn).await.unwrap();
+        assert_eq!(guard, 1);
+    }
+    held.into_iter().for_each(|session| kept.hold(session));
+}
+
+/// A request's session writes nothing, whatever ran on it before.
+#[tokio::test]
+async fn a_held_session_stays_read_only() {
+    let db = Db::connect(&fixture_config()).await.unwrap().for_request();
+    for before in ["SELECT 1", "SELECT nope"] {
+        let _ = db.unchecked(raw(before), BOUNDS).await;
+        let write = "UPDATE wp_options SET option_value = '' WHERE option_name = 'hss'";
+        let refused = db.unchecked(raw(write), BOUNDS).await.unwrap_err();
+        let Unanswered::Server(why) = refused else {
+            panic!("{refused:?}");
+        };
+        assert!(
+            why.contains("READ ONLY") || why.contains("read-only"),
+            "{why}"
+        );
+    }
 }
 
 /// Selections fail with the connection: one the server ended before they
@@ -463,7 +735,7 @@ async fn selections_fail_without_a_connection() {
         .await
         .unwrap();
     let time = Duration::from_secs(1);
-    let gone = selected(&mut conn, &db.killer, Vec::new(), time).await;
+    let gone = Server::of(&mut conn).await;
     assert!(matches!(gone, Err((Unanswered::Failed(_), _))), "{gone:?}");
     drop(conn);
     db.pool.close().await;
@@ -1040,6 +1312,17 @@ async fn scope_costs() {
     drop(write);
 }
 
+/// The server's counts of questions, prepares and pings so far.
+async fn asked(pool: &sqlx::Pool<Backend>) -> [u64; 3] {
+    let sql = "SHOW GLOBAL STATUS WHERE Variable_name IN \
+               ('Questions', 'Com_stmt_prepare', 'Com_admin_commands')";
+    let rows = sqlx::raw_sql(sql).fetch_all(pool).await.unwrap();
+    ["Questions", "Com_stmt_prepare", "Com_admin_commands"].map(|name| {
+        let row = rows.iter().find(|row| row.get::<String, _>(0) == name);
+        row.unwrap().get::<String, _>(1).parse().unwrap()
+    })
+}
+
 /// What a statement costs on the fixture, for ADR 0025's record: the
 /// checker, the session round trips around a statement, and an answer at
 /// the default caps. `cargo test --release -p hyscribe-db -- --ignored
@@ -1077,6 +1360,32 @@ async fn statement_costs() {
     }
     println!("plain prepared statement: {:?}", started.elapsed() / runs);
     drop(write);
+    // What the server is asked and pinged for a statement on each path.
+    let (db, writer_again) = saves(on(1 << 20)).await;
+    let request = db.for_request();
+    for path in ["page view", "action"] {
+        let mut write = writer_again.begin().await.unwrap();
+        for round in ["first", "later"] {
+            let before = asked(&writer.pool).await;
+            let started = std::time::Instant::now();
+            for _ in 0..runs {
+                let answer = match path {
+                    "action" => write.extension(&statement, BOUNDS).await,
+                    _ => request.extension(&statement, BOUNDS).await,
+                };
+                answer.unwrap();
+            }
+            let took = started.elapsed() / runs;
+            let after = asked(&writer.pool).await;
+            let each = |i: usize| (after[i] - before[i]) as f64 / f64::from(runs);
+            println!(
+                "{path}, {round} {runs}: {took:?}, {:.2} questions, {:.2} prepares, {:.2} pings a statement",
+                each(0),
+                each(1),
+                each(2)
+            );
+        }
+    }
     // 10,000 rows of about 800 bytes: the default caps.
     sqlx::raw_sql(concat!(
         "ALTER TABLE wp_hss_log MODIFY message varchar(800) NOT NULL DEFAULT '', DROP KEY message; \

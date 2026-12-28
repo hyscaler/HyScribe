@@ -10,6 +10,7 @@ use hyscribe_config::{Database, SslMode};
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlSslMode};
 use sqlx::{Connection as _, Executor};
 
+use crate::statement::stale;
 use crate::{Bind, Sql, list};
 
 /// A part of a date [`Dialect::date_part`] extracts.
@@ -246,6 +247,16 @@ impl Dialect for MySql {
                         (Ok(_), Access::Write | Access::Account) => last_save_wins(conn).await,
                         (set, _) => set.map(|_| ()),
                     }
+                })
+            })
+            // Pinged when given back, a connection is not asked again at once.
+            .test_before_acquire(false)
+            .before_acquire(|conn, meta| {
+                Box::pin(async move {
+                    if stale(meta.idle_for) {
+                        conn.ping().await?;
+                    }
+                    Ok(true)
                 })
             })
             .after_release(|conn, _| {

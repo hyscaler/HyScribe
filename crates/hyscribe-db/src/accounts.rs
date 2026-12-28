@@ -7,7 +7,7 @@
 //! only and is new at every start and activation.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hyscribe_config::{Database, Secret};
 use sha2::{Digest, Sha256};
@@ -342,6 +342,9 @@ impl Accounts {
                     killer,
                     urls: Vec::new(),
                     kept: None,
+                    shared: false,
+                    // Of its pool of two, none.
+                    holds: Arc::new(tokio::sync::Semaphore::new(0)),
                 };
                 self.pools().insert(id.to_string(), db);
                 Ok(())

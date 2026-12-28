@@ -80,6 +80,17 @@ pub(crate) fn taxonomy_viewable(site: &dyn Site, taxonomy: &[u8]) -> bool {
         || own.any(|own| own.name.as_bytes() == taxonomy && own.queryable)
 }
 
+/// A term or a post on the way up from another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Above {
+    /// Its ID.
+    pub id: u64,
+    /// The term's slug or the post's name.
+    pub name: Vec<u8>,
+    /// The ID of its parent, 0 for none.
+    pub parent: u64,
+}
+
 /// The site's data, as blocks read it while rendering.
 pub trait Site {
     /// `get_option( $name )` as stored, `None` when the option is missing.
@@ -543,6 +554,22 @@ pub trait Site {
     /// Whether the extensions' callbacks on `enqueue_block_assets` are
     /// running, which puts the styles they enqueue in their own place.
     fn block_assets_phase(&self, _running: bool) {}
+
+    /// The term `id` of `taxonomy`, or the post `id` for none, and those above
+    /// it, nearest first, up to a missing one or one already listed.
+    fn above(&self, mut id: u64, taxonomy: Option<&str>) -> Vec<Above> {
+        let (mut chain, mut seen) = (Vec::new(), std::collections::HashSet::new());
+        while id != 0 && seen.insert(id) {
+            let found = match taxonomy {
+                Some(taxonomy) => (self.term(id, taxonomy)).map(|term| (term.slug, term.parent)),
+                None => self.post(id).map(|post| (post.name, post.parent)),
+            };
+            let Some((name, parent)) = found else { break };
+            chain.push(Above { id, name, parent });
+            id = parent;
+        }
+        chain
+    }
 
     /// `wp_enqueue_style()`, `wp_enqueue_script()` and
     /// `wp_enqueue_script_module()` of the handles and ids that the

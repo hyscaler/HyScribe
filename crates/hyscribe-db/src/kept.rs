@@ -1,29 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What a request keeps of the options, posts and metadata its extensions
-//! read, as PHP's object cache does within one request: the autoloaded
-//! options read once, an option, a post or an object's metadata once, the
-//! metadata of a query's posts together. An answer is kept under its table's
-//! generation (ADR 0026), so a write committed in this process, the request's
-//! own among them, is read again. Secrets and roles are never kept. A table's
-//! columns are read once too, as `$wpdb` keeps them.
+//! What a request keeps of what it reads, as PHP's object cache does within
+//! one request: the autoloaded options read once, a selection's answer once,
+//! the metadata and the terms of a query's posts together. An answer is kept
+//! under its tables' generations (ADR 0026), so a write committed in this
+//! process, the request's own among them, is read again. Secrets and roles
+//! are never kept. A table's columns are read once too, as `$wpdb` keeps them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use hyscribe_model::Post;
+use hyscribe_model::{Post, Term};
 
-use crate::cache::{Options, Table, Tables, lock, named};
+use crate::cache::{Key, Options, Table, Tables, lock, named};
 use crate::record::Record;
-use crate::statement::Column;
-use crate::write::{Meta, OptionPair};
+use crate::statement::{Column, Session};
+use crate::write::Meta;
 use crate::{Bind, Columns, Db, DbError, Metadata, Sql, list};
 
-/// The most bytes of options read by name, posts and metadata a request keeps.
+/// The most bytes of answers, posts, metadata and terms a request keeps.
 const MOST: usize = 16 << 20;
 
 /// What an entry takes beside its names and values.
 const ENTRY: usize = 64;
+
+/// The tables an object's terms are read from.
+const TERMS: [Table; 3] = [Table::Terms, Table::TermTaxonomy, Table::TermRelationships];
 
 /// The posts of one query whose metadata is read together, and how many
 /// such groups wait for a first read.
@@ -33,15 +35,23 @@ const GROUPS: usize = 32;
 /// An answer and the generation of its table before it was read.
 type At<T> = (u64, T);
 
+/// A term's slug or a post's name, and its parent; none for one missing.
+pub type Above = Option<(Vec<u8>, u64)>;
+
+/// An object's terms by name, each with its taxonomy.
+type ObjectTerms = Arc<Vec<(String, Term)>>;
+
 #[derive(Default)]
 struct Held {
     autoloaded: Option<At<Arc<Options>>>,
-    options: HashMap<String, At<Option<Vec<u8>>>>,
-    pairs: HashMap<String, At<OptionPair>>,
+    answers: HashMap<Key, At<Arc<[Record]>>>,
     meta: HashMap<(Table, u64), At<Arc<Metadata>>>,
-    posts: HashMap<u64, At<Option<Post>>>,
-    /// Posts queried whose metadata was not read yet.
-    queried: Vec<Vec<u64>>,
+    terms: HashMap<u64, At<ObjectTerms>>,
+    posts: HashMap<u64, At<Post>>,
+    /// By ID and taxonomy, a post's empty.
+    above: HashMap<(u64, String), At<Above>>,
+    /// Posts queried whose metadata was not read yet, and whose terms.
+    queried: [Vec<Vec<u64>>; 2],
     /// The columns of the tables an extension wrote to by array: only its
     /// activation, upgrade and removal change them, never on a request's store.
     columns: HashMap<String, Vec<Column>>,
@@ -56,10 +66,11 @@ impl Held {
             return false;
         }
         if self.bytes + bytes > MOST {
-            self.options.clear();
-            self.pairs.clear();
+            self.answers.clear();
             self.meta.clear();
+            self.terms.clear();
             self.posts.clear();
+            self.above.clear();
             self.bytes = 0;
         }
         self.bytes += bytes;
@@ -73,15 +84,21 @@ impl Held {
         }
     }
 
-    fn post(&mut self, at: u64, id: u64, post: Option<Post>) {
-        let texts = post.as_ref().map_or(0, |post| {
-            post.content.len() + post.title.len() + post.excerpt.len() + size_of::<Post>()
+    /// Takes the group `object` was queried in, whose rows of one kind are
+    /// then read together; the object alone when it was in none.
+    fn group(&mut self, kind: usize, object: u64) -> Vec<u64> {
+        let queried = self.queried.get_mut(kind);
+        let group = queried.and_then(|queried| {
+            let at = queried.iter().position(|group| group.contains(&object))?;
+            Some(queried.remove(at))
         });
-        self.keep(ENTRY + texts, |held| {
-            held.posts.insert(id, (at, post));
-        });
+        group.unwrap_or_else(|| vec![object])
     }
 }
+
+/// The groups of [`Held::queried`].
+const META: usize = 0;
+const TERM: usize = 1;
 
 /// The answer of `entry`, while its table is still at `generation`.
 fn fresh<T: Clone>(entry: Option<&At<T>>, generation: u64) -> Option<T> {
@@ -92,7 +109,14 @@ fn fresh<T: Clone>(entry: Option<&At<T>>, generation: u64) -> Option<T> {
 
 /// One request's answers, shared by the clones of its [`Db`].
 #[derive(Default)]
-pub(crate) struct Kept(Mutex<Held>);
+pub(crate) struct Kept {
+    held: Mutex<Held>,
+    /// The connection its extensions' statements run on, between two.
+    session: Arc<Mutex<Option<Session>>>,
+    /// What the reads of the page keep ([`Db::of_page`]), apart, as the
+    /// object cache may have answered them.
+    page: Option<Arc<Kept>>,
+}
 
 impl std::fmt::Debug for Kept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -101,96 +125,94 @@ impl std::fmt::Debug for Kept {
 }
 
 impl Kept {
+    /// The request's connection, for one statement; one idle for long is
+    /// given back to the pool.
+    pub(crate) fn session(&self) -> Option<Session> {
+        let session = lock(&self.session).take();
+        session.filter(Session::fresh)
+    }
+
+    /// Holds `session` for the request's next statement; of two that ran at
+    /// once, one.
+    pub(crate) fn hold(&self, session: Session) {
+        lock(&self.session).get_or_insert(session);
+    }
+
+    /// The answer kept for `key`, of tables at `generation`.
+    pub(crate) fn answer(&self, key: &Key, generation: u64) -> Option<Arc<[Record]>> {
+        fresh(lock(&self.held).answers.get(key), generation)
+    }
+
+    /// Keeps the answer of `key`, whose tables were at `at` before it.
+    pub(crate) fn answered(&self, key: Key, at: u64, records: &Arc<[Record]>) {
+        let bytes = ENTRY + key.weight() + Record::weight(records);
+        lock(&self.held).keep(bytes, |held| {
+            held.answers.insert(key, (at, Arc::clone(records)));
+        });
+    }
+
     /// The option `name`: from the autoloaded ones, else by name.
     pub(crate) async fn option(&self, db: &Db, name: &str) -> Result<Option<Vec<u8>>, DbError> {
         if named(name.as_bytes()) {
             return db.option_by_name(name).await;
         }
         let at = db.generation(Table::Options);
-        let held = {
-            let held = lock(&self.0);
-            let by_name = fresh(held.options.get(name), at);
-            (by_name, fresh(held.autoloaded.as_ref(), at))
-        };
+        let held = fresh(lock(&self.held).autoloaded.as_ref(), at);
         let autoloaded = match held {
-            (Some(answer), _) => return Ok(answer),
-            (None, Some(options)) => options,
-            (None, None) => {
-                let options = Arc::new(db.read_autoloaded().await?);
-                lock(&self.0).autoloaded = Some((at, Arc::clone(&options)));
+            Some(options) => options,
+            None => {
+                let options = match db.shared {
+                    true => db.autoload_options().await?,
+                    false => Arc::new(db.read_autoloaded().await?),
+                };
+                lock(&self.held).autoloaded = Some((at, Arc::clone(&options)));
                 options
             }
         };
-        if let Some(value) = autoloaded.get(name) {
-            return Ok(Some(value.clone()));
+        match autoloaded.get(name) {
+            Some(value) => Ok(Some(value.clone())),
+            None => db.option_by_name(name).await,
         }
-        let answer = db.option_by_name(name).await?;
-        let bytes = ENTRY + name.len() + answer.as_ref().map_or(0, Vec::len);
-        lock(&self.0).keep(bytes, |held| {
-            held.options.insert(name.to_string(), (at, answer.clone()));
-        });
-        Ok(answer)
-    }
-
-    /// The two options of a transient, read together.
-    pub(crate) async fn pair(
-        &self,
-        db: &Db,
-        option: &str,
-        timeout: &str,
-    ) -> Result<OptionPair, DbError> {
-        if named(option.as_bytes()) {
-            return db.read_pair(option, timeout).await;
-        }
-        let at = db.generation(Table::Options);
-        if let Some(pair) = fresh(lock(&self.0).pairs.get(option), at) {
-            return Ok(pair);
-        }
-        let pair = db.read_pair(option, timeout).await?;
-        let texts = [&pair.1, &pair.2].into_iter().flatten().map(Vec::len);
-        let bytes = 2 * ENTRY + option.len() + texts.sum::<usize>();
-        lock(&self.0).keep(bytes, |held| {
-            held.pairs.insert(option.to_string(), (at, pair.clone()));
-        });
-        Ok(pair)
     }
 
     /// The columns of `table`, which must be there.
     pub(crate) async fn columns(&self, db: &Db, table: &str) -> Result<Vec<Column>, DbError> {
-        if let Some(columns) = lock(&self.0).columns.get(table) {
+        if let Some(columns) = lock(&self.held).columns.get(table) {
             return Ok(columns.clone());
         }
         let columns = db.read_columns(table).await?;
         let listed = columns.clone();
-        lock(&self.0).columns.insert(table.to_string(), listed);
+        lock(&self.held).columns.insert(table.to_string(), listed);
         Ok(columns)
     }
 
-    /// The post `id`, once a query or a read by ID has answered it.
-    pub(crate) async fn post(&self, db: &Db, id: u64) -> Result<Option<Post>, DbError> {
-        let at = db.generation(Table::Posts);
-        if let Some(post) = fresh(lock(&self.0).posts.get(&id), at) {
-            return Ok(post);
-        }
-        let post = db.post_by_id(id).await?;
-        lock(&self.0).post(at, id, post.clone());
-        Ok(post)
+    /// The post `id`, when a query has answered it.
+    pub(crate) fn post(&self, at: u64, id: u64) -> Option<Post> {
+        fresh(lock(&self.held).posts.get(&id), at)
     }
 
-    /// Keeps the posts a query answered, read when their table was at `at`.
-    /// The first read of one's metadata reads them all, as
-    /// `update_meta_cache()` does.
+    /// Keeps the posts a query answered, read when their table was at `at`,
+    /// for the page too. The first read of one's metadata reads them all, as
+    /// `update_meta_cache()` does, and the first of its terms, as
+    /// `update_object_term_cache()` does.
     pub(crate) fn queried(&self, at: u64, posts: &[Post]) {
-        let ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
-        let mut held = lock(&self.0);
-        for post in posts {
-            held.post(at, post.id, Some(post.clone()));
+        if let Some(page) = &self.page {
+            page.queried(at, posts);
         }
-        let groups = ids.chunks(GROUP).filter(|group| group.len() > 1);
-        let groups = groups.map(<[u64]>::to_vec).take(GROUPS);
-        held.queried.extend(groups);
-        let over = held.queried.len().saturating_sub(GROUPS);
-        held.queried.drain(..over);
+        let ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
+        let mut held = lock(&self.held);
+        for post in posts {
+            let texts = post.content.len() + post.title.len() + post.excerpt.len();
+            held.keep(ENTRY + texts + size_of::<Post>(), |held| {
+                held.posts.insert(post.id, (at, post.clone()));
+            });
+        }
+        for queried in &mut held.queried {
+            let groups = ids.chunks(GROUP).filter(|group| group.len() > 1);
+            queried.extend(groups.map(<[u64]>::to_vec).take(GROUPS));
+            let over = queried.len().saturating_sub(GROUPS);
+            queried.drain(..over);
+        }
     }
 
     /// The metadata of `object` without its secrets, in row order.
@@ -203,20 +225,18 @@ impl Kept {
         let table = meta.table();
         let at = db.generation(table);
         let group = {
-            let mut held = lock(&self.0);
+            let mut held = lock(&self.held);
             if let Some(rows) = fresh(held.meta.get(&(table, object)), at) {
                 return Ok(rows);
             }
-            let mut queried = held.queried.iter();
-            let group = match table {
-                Table::Postmeta => queried.position(|group| group.contains(&object)),
-                _ => None,
-            };
-            group.map_or_else(|| vec![object], |group| held.queried.remove(group))
+            match table {
+                Table::Postmeta => held.group(META, object),
+                _ => vec![object],
+            }
         };
         let rows = db.objects_meta(meta, &group).await?;
         let mut answer = Arc::default();
-        let mut held = lock(&self.0);
+        let mut held = lock(&self.held);
         for (id, rows) in rows {
             let size = |(key, value): &(Vec<u8>, Option<Vec<u8>>)| {
                 ENTRY + key.len() + value.as_ref().map_or(0, Vec::len)
@@ -232,17 +252,126 @@ impl Kept {
         }
         Ok(answer)
     }
+
+    /// The terms of `object` in every taxonomy, by name.
+    async fn terms(&self, db: &Db, object: u64) -> Result<ObjectTerms, DbError> {
+        let at = db.site.generation(Tables::of(&TERMS));
+        let group = {
+            let mut held = lock(&self.held);
+            if let Some(terms) = fresh(held.terms.get(&object), at) {
+                return Ok(terms);
+            }
+            held.group(TERM, object)
+        };
+        let mut found: HashMap<u64, Vec<(String, Term)>> =
+            group.iter().map(|id| (*id, Vec::new())).collect();
+        for (id, taxonomy, term) in db.objects_terms(&group).await? {
+            found.entry(id).or_default().push((taxonomy, term));
+        }
+        let mut answer = Arc::default();
+        let mut held = lock(&self.held);
+        for (id, terms) in found {
+            let size = |(taxonomy, term): &(String, Term)| {
+                ENTRY + taxonomy.len() + term.name.len() + term.description.len()
+            };
+            let bytes = ENTRY + terms.iter().map(size).sum::<usize>();
+            let terms = Arc::new(terms);
+            if id == object {
+                answer = Arc::clone(&terms);
+            }
+            held.keep(bytes, |held| {
+                held.terms.insert(id, (at, terms));
+            });
+        }
+        Ok(answer)
+    }
 }
 
 impl Db {
-    /// This connection for the extensions of one request: their options and
-    /// metadata are read once and kept until it ends, and nothing is
-    /// answered from the object cache other requests share.
+    /// This connection for the extensions of one request: what they read is
+    /// read once and kept until it ends, and nothing is answered from the
+    /// object cache other requests share.
     pub fn for_request(&self) -> Db {
+        let page = Arc::new(Kept::default());
         Db {
-            kept: Some(Arc::default()),
+            kept: Some(Arc::new(Kept {
+                session: Arc::clone(&page.session),
+                page: Some(page),
+                ..Kept::default()
+            })),
+            shared: false,
             ..self.clone()
         }
+    }
+
+    /// The connection for the page of the request whose extensions read
+    /// through this one ([`Db::for_request`]): it keeps what it reads too,
+    /// and the object cache answers it as it answers any page.
+    #[must_use]
+    pub fn of_page(&self) -> Db {
+        let kept = self.kept.as_ref().and_then(|kept| kept.page.clone());
+        Db {
+            shared: kept.is_some(),
+            kept,
+            ..self.clone()
+        }
+    }
+
+    /// `get_the_terms( $post_id, $taxonomy )`: ordered by name, as
+    /// `wp_get_object_terms()` orders them. In a request the terms of every
+    /// taxonomy are read with the first.
+    pub async fn post_terms(&self, post_id: u64, taxonomy: &str) -> Result<Vec<Term>, DbError> {
+        let Some(kept) = self.kept_of(&TERMS) else {
+            return self.read_post_terms(post_id, taxonomy).await;
+        };
+        let terms = kept.terms(self, post_id).await?;
+        let of = terms.iter().filter(|(of, _)| of == taxonomy);
+        Ok(of.map(|(_, term)| term.clone()).collect())
+    }
+
+    /// The term `id` of `taxonomy`, or the post `id` for none, and those above
+    /// it, nearest first, up to a missing one, one of a loop or one `known`.
+    /// A request reads each once, however many links have it in their path.
+    pub async fn above(
+        &self,
+        mut id: u64,
+        taxonomy: Option<&str>,
+        known: impl Fn(u64) -> bool,
+    ) -> Result<Vec<(u64, Above)>, DbError> {
+        let tables = match taxonomy {
+            Some(_) => &[Table::Terms, Table::TermTaxonomy][..],
+            None => &[Table::Posts],
+        };
+        let kept = self.kept_of(tables);
+        let at = self.site.generation(Tables::of(tables));
+        let (mut chain, mut seen) = (Vec::new(), HashSet::new());
+        while id != 0 && !known(id) && seen.insert(id) {
+            let key = (id, taxonomy.unwrap_or_default().to_string());
+            let held = kept.and_then(|kept| fresh(lock(&kept.held).above.get(&key), at));
+            let found = match held {
+                Some(found) => found,
+                None => {
+                    let found = match taxonomy {
+                        Some(taxonomy) => {
+                            let term = self.term(id, taxonomy).await?;
+                            term.map(|term| (term.slug, term.parent))
+                        }
+                        None => self.post(id).await?.map(|post| (post.name, post.parent)),
+                    };
+                    if let Some(kept) = kept {
+                        let bytes = 2 * ENTRY + found.as_ref().map_or(0, |(name, _)| name.len());
+                        lock(&kept.held).keep(bytes, |held| {
+                            held.above.insert(key, (at, found.clone()));
+                        });
+                    }
+                    found
+                }
+            };
+            let next = found.as_ref().map_or(0, |(_, parent)| *parent);
+            chain.push((id, found));
+            id = next;
+        }
+        Ok(chain)
     }
 
     pub(crate) fn generation(&self, table: Table) -> u64 {
@@ -260,7 +389,7 @@ impl Db {
             let rows = rows.iter().filter(|(name, _)| name == key.as_bytes());
             rows.map(|(_, value)| value.clone()).collect()
         };
-        match self.kept_of(meta.table()) {
+        match self.kept_of(&[meta.table()]) {
             Some(kept) if !named(key.as_bytes()) => {
                 kept.meta(self, meta, object).await.map(|rows| of(&rows))
             }
@@ -278,7 +407,7 @@ impl Db {
         let mut sql = Sql::new(select);
         list(&mut sql, ids.iter().map(|id| Bind::Int(*id)));
         sql.push(order);
-        let rows = self.fetch(sql, true).await?;
+        let rows = self.uncollected(sql, true).await?;
         let row = |row: &Record| {
             let mut c = Columns::new(row);
             let id = c.integer::<u64>("object_id");

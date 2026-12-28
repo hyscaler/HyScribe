@@ -7209,10 +7209,15 @@ fn a_link_query_s_filter_reads_what_is_granted() -> Result<(), Fault> {
     const HOOK: &str = "wp_link_query_args";
     let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
     let given = json(r#"{"post_type":["post"]}"#);
-    for (key, reports) in [("_ext", 0), ("_secret", 1)] {
+    // Another filter's answer is no query.
+    for (hook, key, reports) in [
+        (HOOK, "_ext", 0),
+        (HOOK, "_secret", 1),
+        ("wp_editor_settings", "_secret", 0),
+    ] {
         let site = TestSite::new();
         let asked = format!(r#""meta_query":[{{"key":"{key}","value":"1"}}]"#);
-        site.set_option("ext_classic", &format!(r#"{{"{HOOK}":{{{asked}}}}}"#));
+        site.set_option("ext_classic", &format!(r#"{{"{hook}":{{{asked}}}}}"#));
         let (host, folder) = (Host::new()?, tempfile::tempdir().unwrap());
         let prepared = host.prepare(Package {
             kind: manifest::Kind::Plugin,
@@ -7232,7 +7237,11 @@ fn a_link_query_s_filter_reads_what_is_granted() -> Result<(), Fault> {
             0 => json(&format!(r#"{{"post_type":["post"],{asked}}}"#)),
             _ => given.clone(),
         };
-        assert_eq!(request.filter(HOOK, given.clone(), &[]), answered, "{key}");
+        assert_eq!(
+            request.filter(hook, given.clone(), &[]),
+            answered,
+            "{hook} {key}"
+        );
         let told = request.reports();
         assert_eq!(told.len(), reports, "{told:?}");
         assert!(told.iter().all(|report| report.hook == HOOK), "{told:?}");

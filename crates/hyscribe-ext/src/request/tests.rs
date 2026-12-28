@@ -882,6 +882,29 @@ fn a_callback_of_no_extension_answers_nothing() -> Result<(), Fault> {
     Ok(())
 }
 
+/// An answer to a collection's filter that asks by what is not granted counts
+/// as a callback that did not run, which refuses the collection.
+#[test]
+fn a_collection_asked_by_what_is_not_granted_is_refused() -> Result<(), Fault> {
+    const HOOK: &str = "rest_post_query";
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let given = [json(r#"{"order":"desc"}"#)];
+    let may = |ext: usize, given: &[Value], answer: Option<&str>| {
+        let answer = answer.map(json);
+        request.0.may_collect(ext, HOOK, given, answer.as_ref())
+    };
+    assert!(may(0, &given, Some(r#"{"meta_key":"_ext"}"#)));
+    assert!(!may(0, &given, None));
+    assert!(!may(0, &[], Some("{}")));
+    assert!(!may(9, &given, Some("{}")));
+    assert_eq!((request.unrun(HOOK), request.reports().len()), (0, 0));
+    assert!(!may(0, &given, Some(r#"{"meta_key":"_secret"}"#)));
+    assert_eq!((request.unrun(HOOK), request.reports().len()), (1, 1));
+    Ok(())
+}
+
 /// An extension hides its own entries and core's, never another's page.
 #[test]
 fn another_extension_s_entry_is_not_hidden() {

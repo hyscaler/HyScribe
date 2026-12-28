@@ -476,6 +476,7 @@ async fn a_term_taxonomy_id_is_of_the_taxonomy_named() {
     let site = crate::tests::oracle_site().await;
     for (taxonomy, terms, operator, expected) in [
         ("category", "[1]", "IN", (vec![1], false)),
+        ("category", "[999]", "IN", (vec![], false)),
         ("post_tag", "[1]", "IN", (vec![], false)),
         ("post_tag", "[1]", "NOT IN", (vec![], true)),
         ("category", "[]", "IN", (vec![], false)),

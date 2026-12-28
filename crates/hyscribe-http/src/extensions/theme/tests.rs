@@ -8743,6 +8743,12 @@ fn a_plugin_s_patterns_are_its_own() {
     assert_eq!(remove("a", "own", true), yes);
     assert!(lock(&theme.0).plugin_patterns.categories.is_empty());
     assert_eq!(theme.pattern_call("a", &ThemeCall::HavePosts), None);
+    // Next to the one of the other plugin.
+    for n in 1..MOST_PATTERNS {
+        assert_eq!(add("a", &format!("a/{n}")), Ok(Value::Null));
+    }
+    let full = refused("a request registers at most 256 block patterns");
+    assert_eq!(add("a", "a/more"), full.map(|()| Value::Null));
 }
 
 /// A derived state is one closure at a path of its store, the last given

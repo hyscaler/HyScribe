@@ -225,7 +225,9 @@ async fn serving(dir: &std::path::Path, theme: &str, state: &str) -> Site {
     // The fixture's own setup in place of the test theme's.
     let undone = ThemeCall::RemoveSupport("automatic-feed-links".into());
     for call in std::iter::once(undone).chain(setup(theme)) {
-        running.theme.answer(&call).unwrap();
+        let pattern = running.theme.pattern_call(theme, &call);
+        let answered = pattern.unwrap_or_else(|| running.theme.answer(&call));
+        answered.unwrap();
     }
     let mut site = Site {
         running: Some(running),

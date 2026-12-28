@@ -366,11 +366,12 @@ impl RenderSite for Reads<'_> {
 
     fn extension_derived(&self, asked: &hyscribe_render::Derived<'_>) -> Option<Value> {
         let running = self.site.running.as_ref()?;
-        let (slug, callback) = self.extension_theme()?.derivation(asked)?;
+        let theme = self.theme.unwrap_or(&running.theme);
+        let (slug, callback) = theme.derivation(asked)?;
         let own = Key::from_php_string(asked.namespace.to_vec());
         let own = asked.contexts.get(&own).cloned();
         let args = [
-            own.unwrap_or_else(|| Value::Array(Vec::new())),
+            own.unwrap_or(Value::Array(Vec::new())),
             asked.element.clone(),
             asked.contexts.clone(),
         ];
@@ -651,7 +652,8 @@ impl RenderSite for Reads<'_> {
         let week = RenderSite::option(self, "start_of_week").unwrap_or_default();
         let options = (&stored, Value::String(week).to_int());
         let viewer = RenderSite::viewer(self);
-        let found = loops::found(self.site, &viewer, options, args, self.until);
+        let mut read = hyscribe_write::Read::Shadow(&self.site.db);
+        let found = loops::found((self.site, &mut read), &viewer, options, args, self.until);
         let found = self.wait(found);
         self.prime(&found.posts);
         self.keep(&found.posts);

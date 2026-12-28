@@ -263,3 +263,49 @@ fn only_changed_arguments_are_looked_up() {
     assert_eq!(found(&context, 2), Some(3));
     assert_eq!(*site.asked.lock().unwrap(), [r#"["block",2]"#]);
 }
+
+/// An extension that keeps what its callback is handed.
+struct Kept(Mutex<Vec<Value>>);
+
+impl Dispatch for Kept {
+    fn attached(&self, hook: &str) -> bool {
+        hook == QUERY_VARS
+    }
+
+    fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+        self.0.lock().unwrap().extend_from_slice(args);
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The callback is handed the block of the loop that asks, with its
+/// attributes and the context it uses.
+#[test]
+fn the_callback_is_handed_the_block() {
+    let (theme, site) = (twentytwentyfive(), Shop::new(STUCK));
+    let request = Request::default();
+    let kept = Arc::new(Kept(Mutex::default()));
+    let dispatch: Arc<dyn Dispatch> = kept.clone();
+    let markup = r#"<!-- wp:query {"queryId":4,"query":{"perPage":2,"inherit":false}} --><!-- wp:post-template {"className":"own"} --><!-- wp:post-title /--><!-- /wp:post-template --><!-- /wp:query -->"#;
+    scoped(&dispatch, || {
+        Renderer::new(&theme, &site, &request).render(markup.as_bytes())
+    });
+    let kept = kept.0.lock().unwrap();
+    let [block, Value::Int(1)] = &kept[..] else {
+        panic!("{kept:?}")
+    };
+    let name = |path: &[&str]| json(block.get_path(path).unwrap());
+    assert_eq!(name(&["name"]), r#""core\/post-template""#);
+    assert_eq!(name(&["attributes", "className"]), r#""own""#);
+    assert_eq!(
+        name(&["parsed_block", "innerBlocks", "0", "blockName"]),
+        r#""core\/post-title""#
+    );
+    assert_eq!(
+        name(&["context", "query"]),
+        r#"{"perPage":2,"inherit":false}"#
+    );
+    assert_eq!(name(&["context", "queryId"]), "4");
+}

@@ -27,7 +27,7 @@ type Options<'a> = (&'a [Vec<u8>; 3], i64);
 
 /// What `args` find for `viewer`.
 pub(crate) async fn found(
-    site: &Site,
+    (site, read): (&Site, &mut Read<'_, '_>),
     viewer: &Viewer,
     options: Options<'_>,
     args: &Value,
@@ -45,8 +45,7 @@ pub(crate) async fn found(
     if let Some(tax) = asked.tax.take() {
         let held = asked.query.terms.iter().map(|filter| filter.terms.len());
         let mut left = query::MAX_TERMS.saturating_sub(held.sum());
-        let mut read = Read::Shadow(&site.db);
-        match query::terms::looked_up(&mut read, &tax, &mut left).await? {
+        match query::terms::looked_up(read, &tax, &mut left).await? {
             Some(tests) => asked.query.tax = tests,
             None => return Ok(LoopFound::default()),
         }
@@ -55,7 +54,7 @@ pub(crate) async fn found(
         time: QUERY_TIME,
         until,
     };
-    let posts = site.db.posts_by(&asked.query, &mut allowance).await?;
+    let posts = read.posts_by(&asked.query, &mut allowance).await?;
     // `found_posts` is set before the sticky posts are added.
     let stuck = &asked.query.sticky;
     let empty = if posts.iter().any(|post| !stuck.contains(&post.id)) {
@@ -67,14 +66,14 @@ pub(crate) async fn found(
             sticky: Vec::new(),
             ..asked.query.clone()
         };
-        let unstuck = site.db.posts_by(&unstuck, &mut allowance).await?;
+        let unstuck = read.posts_by(&unstuck, &mut allowance).await?;
         unstuck.is_empty()
     };
     let counted = asked.counted && !empty;
     let (total, pages) = match asked.per_page {
         _ if !counted => (0, 0),
         Some(per_page) => {
-            let total = site.db.count_posts_by(&asked.query, &mut allowance).await?;
+            let total = read.count_posts_by(&asked.query, &mut allowance).await?;
             (total, total.div_ceil(u64::from(per_page).max(1)))
         }
         None => (u64::try_from(posts.len()).unwrap_or(u64::MAX), 0),

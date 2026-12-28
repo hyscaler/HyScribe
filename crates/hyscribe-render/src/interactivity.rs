@@ -819,11 +819,11 @@ fn length(value: &Value) -> Option<usize> {
 fn element(p: &mut TagProcessor) -> Value {
     let names = p.get_attribute_names_with_prefix(b"").unwrap_or_default();
     let attributes = names.into_iter().filter_map(|name| {
-        let value = match p.get_attribute(&name)? {
+        let value = p.get_attribute(&name).map(|value| match value {
             Attribute::True => Value::Bool(true),
             Attribute::Value(value) => Value::String(value),
-        };
-        Some((Key::from_php_string(name), value))
+        });
+        value.map(|value| (Key::from_php_string(name), value))
     });
     let attributes = Value::Array(attributes.collect());
     Value::Array(vec![(Key::String(b"attributes".to_vec()), attributes)])

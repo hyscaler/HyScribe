@@ -6785,6 +6785,41 @@ async fn a_changed_query_keeps_to_what_the_visitor_may_see() {
     }
 }
 
+/// A derived state is none without an extension running, at a path that has
+/// no callback and where its extension is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_derived_state_needs_its_extension() {
+    use hyscribe_render::site::{Request, Site as _};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, _dirs, site) = plugin_site("DO 0;").await;
+    let running = crate::extensions::request(&site, false).unwrap();
+    let theme = running.theme.clone();
+    theme.begin_blocks((&site, &Request::default()));
+    theme.derive(("nobody", 1), "ext", "open").unwrap();
+    let served = crate::Site {
+        running: Some(running),
+        ..(*site).clone()
+    };
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let derived = |site: &crate::Site, path: &str| {
+            let empty = Value::Array(Vec::new());
+            let reads = crate::reads::Reads::new(site, handle.clone());
+            reads.extension_derived(&hyscribe_render::Derived {
+                namespace: b"ext",
+                path: path.as_bytes(),
+                contexts: &empty,
+                element: &empty,
+            })
+        };
+        assert_eq!(derived(&site, "open"), None);
+        assert_eq!(derived(&served, "closed"), None);
+        assert_eq!(derived(&served, "open"), None);
+    })
+    .await
+    .unwrap();
+}
+
 /// The test extension's blocks are handed the context, the attributes and
 /// the parsed inner blocks PHP hands the plugin's, inside a query loop, in
 /// post content and in the REST API; its hooked block is put after each post

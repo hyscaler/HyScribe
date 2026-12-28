@@ -1678,12 +1678,14 @@ pub(crate) fn loop_vars(grants: &Grants, given: &Value, answer: &Value) -> Resul
             );
             Ok(())
         },
-    )?;
-    query_taxonomies(args, &|taxonomy| {
-        if named.iter().any(|given| given == taxonomy.as_bytes()) {
-            return Ok(());
-        }
-        grants.read_taxonomy(taxonomy).map_err(denied)
+    )
+    .and_then(|()| {
+        query_taxonomies(args, &|taxonomy| {
+            if named.iter().any(|given| given == taxonomy.as_bytes()) {
+                return Ok(());
+            }
+            grants.read_taxonomy(taxonomy).map_err(denied)
+        })
     })
 }
 
@@ -5104,8 +5106,8 @@ fn on_init(state: &State) -> Result<(), SdkError> {
 
 /// A pattern or a category taken out: whether one was registered.
 fn unregister_pattern(state: &State, name: String, category: bool) -> Result<bool, SdkError> {
-    on_init(state)?;
     within(MAX_NAME, "a name", &[&name])?;
+    on_init(state)?;
     let gone = theme_call(state, ThemeCall::UnregisterPattern(name, category))?;
     Ok(gone == Value::Bool(true))
 }

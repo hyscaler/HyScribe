@@ -107,3 +107,66 @@ fn sticky_posts_and_lists_of_ids() {
     assert_eq!(query.include, Some(vec![4, 5]));
     assert_eq!(query.exclude, [0; 0]);
 }
+
+/// What a query finds, whether a statement fails, in its place, or the time
+/// is up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_query_is_looked_up() {
+    let config = hyscribe_testkit::fixture_database();
+    let group = r#"{"public":true,"hierarchical":true}"#;
+    let group = json_decode(group.as_bytes()).unwrap();
+    let group = hyscribe_render::types::Taxonomy::registered("ext_group", &["post".into()], &group);
+    let rewriter = crate::rewrite::Rewriter::of_types(kinds(), vec![group]);
+    let site = crate::tests::site_over(rewriter, config.clone()).await;
+    let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let viewer = Viewer::default();
+    // The post 1 is the one sticky post there is.
+    let stored = [b"5".to_vec(), Vec::new(), b"a:1:{i:0;i:1;}".to_vec()];
+    let ids: Vec<String> = (1..=query::MAX_TERMS).map(|id| id.to_string()).collect();
+    let ids = ids.join(",");
+    let terms = r#"[{"taxonomy":"category","terms":[1]}]"#;
+    for (args, listed, total, per_page, pages) in [
+        (r#"{"post_type":"post"}"#.to_string(), 1, 1, 5, 1),
+        (r#"{"post_type":"page","posts_per_page":-1}"#.into(), 1, 1, -1, 0),
+        (r#"{"post_type":"post","no_found_rows":true}"#.into(), 1, 0, 5, 0),
+        // The sticky post alone is no post found.
+        (r#"{"post_type":"post","offset":1}"#.into(), 1, 0, 5, 0),
+        (r#"{"post_type":"post","s":"zzz","ignore_sticky_posts":1}"#.into(), 0, 0, 5, 0),
+        (format!(r#"{{"post_type":"post","cat":1,"tax_query":{terms}}}"#), 1, 1, 5, 1),
+        (
+            r#"{"post_type":"post","ignore_sticky_posts":1,"tax_query":[{"taxonomy":"ext_group","terms":[1]}]}"#.into(),
+            0, 0, 5, 0,
+        ),
+        (
+            r#"{"post_type":"post","ignore_sticky_posts":1,"tax_query":[{"taxonomy":"post_tag","terms":[1]}]}"#.into(),
+            0, 0, 5, 0,
+        ),
+        // More terms than a query looks up find nothing.
+        (format!(r#"{{"post_type":"post","category__in":[{ids}],"tax_query":{terms}}}"#), 0, 0, 0, 0),
+        (r#"{"post_type":"order"}"#.into(), 0, 0, 0, 0),
+    ] {
+        let value = json_decode(args.as_bytes()).unwrap();
+        let expected = (listed, total, per_page, pages);
+        let past = Instant::now().checked_sub(QUERY_TIME);
+        let mut late = Read::Shadow(&site.db);
+        let late = found((&site, &mut late), &viewer, (&stored, 1), &value, past).await;
+        let mut failed = 0;
+        for budget in 0.. {
+            let mut write = writer.begin().await.unwrap();
+            write.fail_after(budget);
+            let mut read = Read::Action(&mut write);
+            let Ok(found) = found((&site, &mut read), &viewer, (&stored, 1), &value, None).await
+            else {
+                failed += 1;
+                continue;
+            };
+            let found = (found.posts.len(), found.found, found.per_page, found.pages);
+            assert_eq!(found, expected, "{args}");
+            break;
+        }
+        assert_eq!(late.is_err(), failed > 0, "{args}");
+    }
+}

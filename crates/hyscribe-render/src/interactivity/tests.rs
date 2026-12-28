@@ -392,3 +392,29 @@ fn derived_state_is_run_for_each_element() {
             .any(|part| part == br#"class="open""#)
     );
 }
+
+/// `isOpen` is a closure in the accordion's store alone, which answers no
+/// other; an attribute without a value is true.
+#[test]
+fn a_store_s_own_is_open_is_a_plain_value() {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let store = merge_store(
+        Vec::new(),
+        "x/store",
+        vec![
+            (key("isOpen"), Value::String(b"plain".to_vec())),
+            (key("own"), closure()),
+        ],
+    );
+    let store = merge_store(store, "core/accordion", vec![(key("own"), closure())]);
+    let markup = br#"<div data-wp-interactive="x/store"><b data-wp-text="state.isOpen">z</b><i id data-wp-text="state.own.id">z</i></div><div data-wp-interactive="core/accordion"><u data-wp-text="state.own.path">z</u></div>"#;
+    let directed = process_directives_with(markup, &Held(store.into()));
+    assert_eq!(
+        String::from_utf8(directed.html).unwrap(),
+        r#"<div data-wp-interactive="x/store"><b data-wp-text="state.isOpen">plain</b><i id data-wp-text="state.own.id"></i></div><div data-wp-interactive="core/accordion"><u data-wp-text="state.own.path"></u></div>"#
+    );
+    assert_eq!(
+        directed.derived,
+        [(b"x/store".to_vec(), b"state.own".to_vec())]
+    );
+}

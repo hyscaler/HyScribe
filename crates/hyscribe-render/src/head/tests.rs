@@ -2166,3 +2166,18 @@ fn a_stylesheet_without_an_address_prints_its_code_alone() {
         assert_eq!(printed, text(decoded(2).as_ref()));
     }
 }
+
+/// `derivedStateClosures`: each path once, in the order it answered, under
+/// its store.
+#[test]
+fn derived_states_are_listed_once_under_their_store() {
+    let mut assets = Assets::default();
+    for (store, path) in [("a", "x"), ("b", "x"), ("a", "y.z"), ("a", "x"), ("b", "w")] {
+        assets.derived_state((store.into(), path.into()));
+    }
+    let listed = hyscribe_phpser::json_encode(&Value::Array(assets.derived)).unwrap();
+    assert_eq!(
+        String::from_utf8(listed).unwrap(),
+        r#"{"a":["x","y.z"],"b":["x","w"]}"#
+    );
+}

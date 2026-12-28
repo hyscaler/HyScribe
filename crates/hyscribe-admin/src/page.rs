@@ -683,7 +683,7 @@ pub(crate) fn page_with_menu(
     let bar = || admin_bar(site, browser, page.view).into_bytes();
     let header = do_action_printing("in_admin_header", &[], vec![Core::at(0, bar)]);
     html.push_str(&String::from_utf8_lossy(&header));
-    html.push_str("<div id=\"wpbody\" role=\"main\">\n\n<div id=\"wpbody-content\">\n");
+    html.push_str("\n<div id=\"wpbody\" role=\"main\">\n\n<div id=\"wpbody-content\">\n");
     let late = extras.late.map(|late| late());
     let (options, content) = late
         .as_ref()

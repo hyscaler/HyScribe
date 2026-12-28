@@ -432,7 +432,7 @@ impl Renderer<'_> {
 
     /// `render_block()` for one block.
     pub(crate) fn block(&mut self, block: &Block) -> Vec<u8> {
-        if self.depth == MAX_RENDER_DEPTH {
+        if self.depth == MAX_RENDER_DEPTH || self.context.site.out_of_time() {
             return Vec::new();
         }
         self.depth += 1;

@@ -1227,6 +1227,8 @@ impl Live {
         };
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
+            // An extension must not keep what it made of a page cut short.
+            Through::Own(..) if self.2.page_expired() => Err(DbError::out_of_time().to_string()),
             Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let held = lock(&self.9).take();

@@ -218,3 +218,18 @@ fn secrets_are_ten_letters_and_digits_and_differ() {
     let failing = |_: usize, _: bool| Err(std::io::Error::other("no source"));
     assert_eq!(filter_with(&site, html.to_vec(), b"u", failing), None);
 }
+
+/// A URL longer than a request line has no provider, as each pattern is
+/// tried at each of its schemes.
+#[test]
+fn a_url_past_the_limit_has_no_provider() {
+    let site = Embeds::new();
+    let url = |length: usize| {
+        let mut url = b"https://youtu.be/".to_vec();
+        url.resize(length, b'a');
+        url
+    };
+    assert!(get_provider(&site, &url(MAX_URL)).is_some());
+    assert!(get_provider(&site, &url(MAX_URL + 1)).is_none());
+    assert!(get_provider(&site, b"xhttp://youtu.be/a").is_some());
+}

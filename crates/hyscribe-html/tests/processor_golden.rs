@@ -148,3 +148,19 @@ fn ignored_tokens_take_no_stack() {
         assert_eq!(walked, ("count:3".into(), "~".into()), "{markup:?}");
     }
 }
+
+/// Closers of nothing under many open elements stop, where each would look
+/// through all of them.
+#[test]
+fn closers_under_many_open_elements_stop() {
+    let deep = |closers| [b"<i>".repeat(9_000), b"</div>".repeat(closers)].concat();
+    let error = |closers| {
+        let html = deep(closers);
+        let mut p = HtmlProcessor::create_fragment(&html);
+        while p.next_token() {}
+        p.get_last_error().cloned()
+    };
+    assert_eq!(error(10), None);
+    let stopped = ProcessorError::Unsupported("Too many open elements.".into());
+    assert_eq!(error(100_000), Some(stopped));
+}

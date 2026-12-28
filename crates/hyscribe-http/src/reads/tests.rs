@@ -138,3 +138,30 @@ async fn the_additional_css_post_follows_the_mod() {
     .await
     .unwrap();
 }
+
+/// Past the request's time a read asks the database nothing, rendering
+/// stops and the page fails, so that nothing cut short is served or cached.
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_stop_with_the_request() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let site = Site::load(db, None, None).await.unwrap();
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = Reads::new(&site, handle);
+        assert!(RenderSite::post(&reads, 1).is_some());
+        reads.wait_until(site.deadline());
+        assert!(!RenderSite::out_of_time(&reads));
+        assert!(RenderSite::post(&reads, 2).is_some());
+        assert!(!reads.met_error());
+        let asked = site.waits.load(std::sync::atomic::Ordering::Relaxed);
+        reads.wait_until(Instant::now());
+        assert!(reads.met_error());
+        assert!(RenderSite::post(&reads, 3).is_none());
+        assert_eq!(site.waits.load(std::sync::atomic::Ordering::Relaxed), asked);
+        assert!(RenderSite::out_of_time(&reads));
+        let failed = reads.finish().unwrap_err();
+        assert_eq!(failed.to_string(), "the request ran out of time");
+    })
+    .await
+    .unwrap();
+}

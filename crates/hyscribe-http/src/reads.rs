@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
+use std::time::Instant;
 
 use hyscribe_db::DbError;
 use hyscribe_model::block_templates::RegisteredTemplate;
@@ -33,6 +34,8 @@ pub(crate) struct Reads<'a> {
     site: &'a Site,
     handle: Handle,
     error: RefCell<Option<DbError>>,
+    /// When the request's time is up, for what a request renders.
+    until: Option<Instant>,
     options: RefCell<HashMap<String, Option<Vec<u8>>>>,
     posts: RefCell<HashMap<u64, Option<Post>>>,
     users: RefCell<HashMap<u64, Option<User>>>,
@@ -63,6 +66,7 @@ impl<'a> Reads<'a> {
             site,
             handle,
             error: RefCell::new(None),
+            until: None,
             options: RefCell::default(),
             posts: RefCell::default(),
             users: RefCell::default(),
@@ -92,6 +96,24 @@ impl<'a> Reads<'a> {
         self.theme.or_else(running)
     }
 
+    /// Reads for an answer waited for until `until`: past it every read fails
+    /// and rendering stops.
+    pub(crate) fn wait_until(&mut self, until: Instant) {
+        self.until = Some(until);
+    }
+
+    /// Whether the request's time is up, which fails the page as a database
+    /// error does: what was cut short is never served or cached.
+    fn expired(&self) -> bool {
+        let expired = self.until.is_some_and(|until| Instant::now() >= until);
+        if expired {
+            self.error
+                .borrow_mut()
+                .get_or_insert_with(DbError::out_of_time);
+        }
+        expired
+    }
+
     /// Reads as `viewer`, for capability checks.
     pub(crate) fn read_as(&mut self, viewer: Option<std::sync::Arc<crate::viewer::Viewer>>) {
         self.viewer = viewer;
@@ -114,24 +136,31 @@ impl<'a> Reads<'a> {
         self.viewer = viewer;
     }
 
-    /// Whether a read met a database error, its answer then only its
-    /// type's default: what must not be written on is checked with this.
+    /// Whether a read met a database error or the request's time is up, an
+    /// answer then only its type's default: what must not be written on is
+    /// checked with this.
     pub(crate) fn met_error(&self) -> bool {
+        self.expired();
         self.error.borrow().is_some()
     }
 
-    /// The first database error a read met, if any.
+    /// The first database error a read met, or that the request's time is up.
     pub(crate) fn finish(self) -> Result<(), DbError> {
+        self.expired();
         self.error.into_inner().map_or(Ok(()), Err)
     }
 
-    /// The query's result, or its type's default after an error.
     /// `future` run to its end on the runtime.
     pub(crate) fn block_on<T>(&self, future: impl Future<Output = T>) -> T {
         self.handle.block_on(future)
     }
 
+    /// The query's result, or its type's default after an error or past the
+    /// request's time.
     pub(crate) fn wait<T: Default>(&self, query: impl Future<Output = Result<T, DbError>>) -> T {
+        if self.expired() {
+            return T::default();
+        }
         #[cfg(test)]
         self.site
             .waits
@@ -231,6 +260,10 @@ impl Reads<'_> {
 }
 
 impl RenderSite for Reads<'_> {
+    fn out_of_time(&self) -> bool {
+        self.expired()
+    }
+
     fn remote_get(&self, url: &[u8], get: &Get) -> Option<Result<Response, Vec<u8>>> {
         remote_get(self.site, self, url, get)
     }

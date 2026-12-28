@@ -29,7 +29,7 @@ pub(super) fn calendar(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let has = |tag: &[u8]| structure.windows(tag.len()).any(|w| w == tag);
     let chosen = match (block.attribute("month"), block.attribute("year")) {
         (Some(m), Some(y)) if has(b"%monthnum%") && has(b"%year%") => {
-            Some((m.to_int(), y.to_int()))
+            Some((bounded(m), bounded(y)))
         }
         _ => None,
     };
@@ -56,17 +56,17 @@ pub(crate) fn request_calendar(context: &Context<'_>) -> String {
     get_calendar(context, year, month)
 }
 
+/// A number of a visitor or an author, near enough for date arithmetic.
+fn bounded(value: &Value) -> i64 {
+    value.to_int().clamp(-1_000_000, 1_000_000)
+}
+
 /// The month `get_calendar()` shows: the request's `monthnum` and
 /// `year`, or the block's `chosen` month and year in their place; else
 /// the month of week `w` of `m`'s year; else `m`'s; else now's.
 fn shown_month(context: &Context<'_>, chosen: Option<(i64, i64)>) -> (i64, i64) {
     let request = context.request;
-    let var = |name| {
-        request
-            .vars
-            .get_str(name)
-            .map_or(0, hyscribe_phpser::Value::to_int)
-    };
+    let var = |name| request.vars.get_str(name).map_or(0, bounded);
     let (month, year) = chosen.unwrap_or_else(|| (var("monthnum").abs(), var("year").abs()));
     if month != 0 && year != 0 {
         return (year, month);
@@ -83,7 +83,7 @@ fn shown_month(context: &Context<'_>, chosen: Option<(i64, i64)>) -> (i64, i64) 
     let digits = |range: std::ops::Range<usize>| {
         Value::String(m.get(range).unwrap_or_default().to_vec()).to_int()
     };
-    let w = request.get.get_str("w").map_or(0, Value::to_int);
+    let w = request.get.get_str("w").map_or(0, bounded);
     if w != 0 {
         // MySQL's DATE_ADD() from 1 January of `m`'s year.
         let year = digits(0..4.min(m.len()));

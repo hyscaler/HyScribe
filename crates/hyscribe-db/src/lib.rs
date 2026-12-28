@@ -66,6 +66,13 @@ impl PrefixSql for Prefix {
 #[derive(Clone, Debug)]
 pub struct DbError(String);
 
+impl DbError {
+    /// A read not made, as the request it is for ran out of time.
+    pub fn out_of_time() -> DbError {
+        DbError("the request ran out of time".into())
+    }
+}
+
 impl fmt::Display for DbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

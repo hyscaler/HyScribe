@@ -159,3 +159,22 @@ fn defaults_fill_what_the_attributes_do_not_name() {
     assert_eq!(out[1], ("b".to_string(), Value::String(b"2".to_vec())));
     assert_eq!(out[2].1, Value::String(b"6".to_vec()));
 }
+
+/// As many attributes as a post holds parse in linear time, each name kept
+/// once and the words under the next free number.
+#[test]
+fn many_attributes_parse_in_linear_time() {
+    let many = 200_000;
+    let named: String = (0..many).map(|n| format!("a{n}=x ")).collect();
+    let words = "w ".repeat(many);
+    let atts = shortcode_parse_atts(format!("{named}A0=y 7=z {words}").as_bytes());
+    assert_eq!(atts.len(), 2 * many + 1);
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    assert_eq!(atts[0], (Key::String(b"a0".to_vec()), text(b"y")));
+    assert_eq!(atts[many], (Key::Int(7), text(b"z")));
+    assert_eq!(atts[many + 1], (Key::Int(8), text(b"w")));
+    assert_eq!(atts.last(), Some(&(Key::Int(7 + many as i64), text(b"w"))));
+    let lower = shortcode_parse_atts(b"5=a 2=b w 6=c");
+    let keys: Vec<Key> = lower.into_iter().map(|(key, _)| key).collect();
+    assert_eq!(keys, [5, 2, 6].map(Key::Int));
+}

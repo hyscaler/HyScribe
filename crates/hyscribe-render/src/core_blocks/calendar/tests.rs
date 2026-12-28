@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use hyscribe_model::{CalendarMonth, Post, PostQuery, Term};
-use hyscribe_phpser::{json_decode, parse_str};
+use hyscribe_phpser::{Key, Value, json_decode, parse_str};
 use hyscribe_testkit::unhex;
 
 use crate::blocks::parse_blocks;
@@ -214,4 +214,45 @@ fn published_posts_option() {
         calendar.contains("<caption>January 1970</caption>") && !calendar.contains("<a "),
         "{calendar}"
     );
+}
+
+/// Numbers no calendar has, from a visitor's query or a block's attributes,
+/// show a month still: at most 31 days, and no overflow on the way.
+#[test]
+fn a_month_far_away_is_a_month() {
+    let theme = twentytwentyfive();
+    let site = Dated {
+        site: DefaultInstall { home: Vec::new() },
+        structure: b"/%year%/%monthnum%/".to_vec(),
+        start_of_week: b"1".to_vec(),
+        dates: vec!["2026-01-05 00:00:00".to_string()],
+    };
+    let huge = [i64::MIN, i64::MIN + 1, -1, 14, i64::MAX - 1, i64::MAX];
+    let days = |request: &Request, attrs: &[(Key, Value)]| {
+        let context = Renderer::new(&theme, &site, request).context;
+        let shown = render(&context, "core/calendar", attrs, b"").unwrap();
+        String::from_utf8(shown).unwrap().matches("<td>").count()
+    };
+    let name = |name: &str| Key::String(name.as_bytes().to_vec());
+    for a in huge {
+        for b in huge {
+            let query = parse_str(format!("year={a}&monthnum={b}").as_bytes());
+            let asked = Request {
+                vars: query,
+                ..Request::default()
+            };
+            let own = [
+                (name("month"), Value::Int(a)),
+                (name("year"), Value::Int(b)),
+            ];
+            for found in [days(&asked, &[]), days(&Request::default(), &own)] {
+                assert!((28..=31).contains(&found), "{a} {b}: {found}");
+            }
+        }
+        let week = Request {
+            get: parse_str(format!("w={a}").as_bytes()),
+            ..Request::default()
+        };
+        assert!((28..=31).contains(&days(&week, &[])), "{a}");
+    }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use hyscribe_config::Database;
 use hyscribe_write::themes::write_theme_mods;
@@ -4773,5 +4774,29 @@ fn enqueue_media_keeps_the_first_post_and_enqueues_only_once() {
         assert_eq!(theme.enqueue_media(Some(9)), Ok(()));
         assert_eq!(theme.media(), Some(post));
         assert_eq!(lock(&theme.0).admin_assets.len(), count);
+    }
+}
+
+/// A classic theme's tags stop with the request, which fails the page.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_past_the_request_s_time_fail_the_page() {
+    for (limit, ends) in [(Duration::from_secs(30), true), (Duration::ZERO, false)] {
+        let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+            .ok()
+            .unwrap();
+        let site = Arc::new(site.with_time_limit(limit));
+        let request = Request {
+            posts: site.db.post(1).await.unwrap().into_iter().collect(),
+            ..Request::default()
+        };
+        let ended = tokio::task::spawn_blocking(move || {
+            let theme = Theme::default();
+            theme.classic();
+            theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+            let _ = theme.answer(&ThemeCall::ThePost);
+            let _ = theme.answer(&print("the_content", &[]));
+            theme.end(Ok(Vec::new())).is_ok()
+        });
+        assert_eq!(ended.await.unwrap(), ends, "{limit:?}");
     }
 }

@@ -32,6 +32,8 @@ pub(crate) struct Embeds {
     /// A revision's ID and its parent's.
     pub(crate) revision: Option<(u64, u64)>,
     pub(crate) cache: crate::embed::OembedCache,
+    /// Whether the request's time is up.
+    pub(crate) late: bool,
 }
 
 impl Embeds {
@@ -51,6 +53,7 @@ impl Embeds {
             cached: false,
             revision: None,
             cache: Default::default(),
+            late: false,
             allowed: EmbedHosts {
                 providers: true,
                 hosts: vec![
@@ -73,6 +76,10 @@ impl Embeds {
 }
 
 impl Site for Embeds {
+    fn out_of_time(&self) -> bool {
+        self.late
+    }
+
     fn oembed_cache(&self) -> Option<&crate::embed::OembedCache> {
         self.cached.then_some(&self.cache)
     }
@@ -655,5 +662,119 @@ fn handlers_take_web_addresses_alone() {
         b"http://x.test/a.txt",
     ] {
         assert!(handler(url).is_none());
+    }
+}
+
+/// The patterns find a URL as PCRE does wherever a match before it ended.
+#[test]
+fn urls_are_found_between_matches() {
+    let found = |text: &str, matcher| {
+        let mut urls = Vec::new();
+        let out = super::each(text.as_bytes(), matcher, &mut |url| {
+            urls.push(String::from_utf8(url.to_vec()).unwrap());
+            b"[]".to_vec()
+        });
+        (urls.join(" "), String::from_utf8(out).unwrap())
+    };
+    let all = |urls: &str, out: &str| (urls.to_string(), out.to_string());
+    let line = |text: &str| found(text, super::alone);
+    assert_eq!(line("http://a"), all("http://a", "[]"));
+    assert_eq!(line(" \t http://a \n x"), all("http://a", " \t [] \n x"));
+    assert_eq!(
+        line("http://a\nhttps://b\n"),
+        all("http://a https://b", "[]\n[]\n")
+    );
+    assert_eq!(line("x http://a"), all("", "x http://a"));
+    assert_eq!(line("x\n \n http://a"), all("http://a", "x\n \n []"));
+    assert_eq!(line("http://a http://b"), all("", "http://a http://b"));
+    assert_eq!(line("xhttp://a"), all("", "xhttp://a"));
+    assert_eq!(line("http://\nhttp://a"), all("http://a", "http://\n[]"));
+    let text = |text: &str| found(text, super::paragraph);
+    for open in ["<p>", "<P>", "<p >", "<p a> \n", "<b <p a>", "<p <b>"] {
+        let content = format!("{open}http://a </P>x");
+        let (urls, out) = text(&content);
+        assert_eq!(
+            (urls.as_str(), out),
+            ("http://a", format!("{open}[] </P>x"))
+        );
+    }
+    for none in [
+        "<pre>http://a</p>",
+        "p>http://a</p>",
+        ">http://a</p>",
+        "<p>x</p>>http://a</p>",
+        "<p>x>http://a</p>",
+        "<p http://a</p>",
+        "<p>http://a",
+        "<p>http://a x</p>",
+        "<p>http://</p>",
+        "http://a</p>",
+    ] {
+        assert_eq!(text(none), all("", none));
+    }
+    let two = "<p>http://a</p><p>http://b</p>";
+    assert_eq!(text(two), all("http://a http://b", "<p>[]</p><p>[]</p>"));
+}
+
+/// What an author's post can repeat costs linear time to look through.
+#[test]
+fn hostile_content_is_searched_for_urls_in_linear_time() {
+    let many = 300_000;
+    for part in [
+        " ",
+        "\n",
+        "<p ",
+        "\nhttp://",
+        "http://",
+        "<p>http://a ",
+        "http://a\nx",
+    ] {
+        let text = part.repeat(many);
+        for matcher in [super::alone, super::paragraph] {
+            let out = super::each(text.as_bytes(), matcher, &mut |url| url.to_vec());
+            assert!(out == text.as_bytes(), "{part:?}");
+        }
+    }
+    assert_eq!(
+        super::youtube_id("http://youtube.com/".repeat(many).as_bytes()),
+        None
+    );
+    for part in ["<blockquote ", "x", "<blockquote"] {
+        assert!(
+            !super::embedded_quote(part.repeat(many).as_bytes()),
+            "{part}"
+        );
+    }
+    let quote = "<blockquote <blockquote ><blockquote><blockquote wp-embedded-content";
+    assert!(super::embedded_quote(quote.as_bytes()));
+    let named: Vec<_> = (0..many)
+        .map(|n| (Key::String(format!("a{n}").into_bytes()), Value::Int(1)))
+        .collect();
+    assert_eq!(super::cache_key(b"u", &named).0.width, 500);
+}
+
+/// A page nobody waits for any more asks no provider and renders no block.
+#[test]
+fn nothing_is_fetched_or_rendered_past_the_request_s_time() {
+    let theme = twentytwentyfive();
+    let request = Request {
+        post: Some(1),
+        ..Request::default()
+    };
+    let url = b"http://pages.test:8080/oembed/rich.html";
+    for late in [false, true] {
+        let site = Embeds {
+            late,
+            ..Embeds::new()
+        };
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        assert_eq!(renderer.autoembed(url) == url, late);
+        assert_eq!(site.asked.borrow().is_empty(), late);
+        assert_eq!(site.meta.borrow().is_empty(), late);
+        let block = b"<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->";
+        assert_eq!(renderer.render(block).is_empty(), late);
+        let image = b"<iframe src=\"https://a.test/\" width=\"600\" height=\"400\"></iframe>";
+        let filtered = crate::content_tags::filter(&site, image, false);
+        assert_eq!(filtered == image, late);
     }
 }

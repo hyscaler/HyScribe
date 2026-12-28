@@ -958,6 +958,11 @@ impl Site {
         .await
     }
 
+    /// When an answer that starts now is no longer waited for.
+    pub(crate) fn deadline(&self) -> std::time::Instant {
+        std::time::Instant::now() + self.time_limit
+    }
+
     /// What `read` gives on a blocking thread, whatever the permalinks, or
     /// the first database error a read met; `lost` if the task is lost.
     async fn read_through<T: Send + 'static>(
@@ -2629,6 +2634,7 @@ fn render_page(
     viewer: Option<Arc<viewer::Viewer>>,
 ) -> Result<String, extensions::Failed> {
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
+    reads.wait_until(site.deadline());
     reads.read_as(viewer.clone());
     reads.prime(&request.posts);
     // A visitor's main query gives the posts as stored; a user's may be a

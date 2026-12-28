@@ -2636,6 +2636,34 @@ async fn a_page_view_reads_on_the_read_session() {
     );
 }
 
+/// An extension keeps nothing of a page cut short: past the page's time its
+/// writes are refused, a request's own calls going on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_out_of_time_writes_nothing() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await)
+        .ok()
+        .unwrap();
+    let late = Arc::new(site.with_time_limit(std::time::Duration::ZERO));
+    let request = hyscribe_render::site::Request::default();
+    for (own, kept) in [
+        (true, Ok(true)),
+        (false, Err(DbError::out_of_time().to_string())),
+    ] {
+        let theme = Theme::new(false);
+        match own {
+            true => theme.begin_request((&late, &request), None),
+            false => theme.begin_blocks((&late, &request)),
+        }
+        let (_, live) = scratch(theme, None).await;
+        let set = asked(&live, |live| {
+            live.set_transient("ext_page", text("cut"), 60, false)
+        });
+        assert_eq!(set.await, kept);
+        live.2.end_request();
+    }
+}
+
 /// A statement that writes counts as a write of its extension, one that only
 /// reads does not, and a table change counts for every extension.
 #[tokio::test(flavor = "multi_thread")]

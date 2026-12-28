@@ -420,6 +420,7 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
     );
     let post = asked.method == Method::POST;
     let mut reads = LoginReads::new(site, handle.clone(), now);
+    reads.reads.wait_until(site.deadline());
     let logged_in = cookie(&cookies, &Names::new(site).logged_in());
     let (user, token) = reads.logged_in_user(logged_in, post).unwrap_or_default();
     reads.act_as(user, token.clone());
@@ -551,6 +552,7 @@ pub(crate) fn preloads(
     reads.act_as(user, admin.session_token().to_vec());
     reads.render_as(user);
     reads.reads.in_admin();
+    reads.reads.wait_until(admin.site.deadline());
     let rest = Rest {
         reads,
         site: admin.site,

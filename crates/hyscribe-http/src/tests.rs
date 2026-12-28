@@ -3376,6 +3376,26 @@ fn repeated_categories_count_once() {
     assert_eq!(filters[0].terms, [5, 6]);
 }
 
+/// `category_name=a+a`, which asks for posts in each, asks the database for a
+/// category once, however long the address.
+#[test]
+fn a_category_asked_for_again_filters_once() {
+    let term = |id, slug: &[u8]| Term {
+        id,
+        slug: slug.to_vec(),
+        ..Term::default()
+    };
+    let found = [
+        ("category".to_string(), term(1, b"a")),
+        ("category".to_string(), term(2, b"b")),
+    ];
+    let name = format!("b+{}", "a+".repeat(20_000));
+    let query = HashMap::from([("category_name".to_string(), format!("{name}b"))]);
+    let filters = query::tax_query(&query).resolve(&found, b"").filters;
+    let terms: Vec<&[u64]> = filters.iter().map(|filter| &filter.terms[..]).collect();
+    assert_eq!(terms, [&[2][..], &[1]]);
+}
+
 /// Many tags take linear time to keep each once.
 #[test]
 fn long_tag_lists_count_each_once() {
@@ -4732,6 +4752,21 @@ async fn a_page_view_writes_the_default_fallback() {
     let site = Arc::new(site.with_writer(writer.unwrap()));
     let posts = "SELECT CONCAT_WS('|', post_author, post_status, post_title, post_name, \
         post_content) FROM wp_posts WHERE post_type = 'wp_navigation'";
+    // A view out of time read no menus, which is not that there are none.
+    let late = Arc::clone(&site);
+    tokio::task::spawn_blocking(move || {
+        use hyscribe_render::site::Site as _;
+        let mut reads = reads::Reads::new(&late, tokio::runtime::Handle::current());
+        reads.wait_until(std::time::Instant::now());
+        reads.insert_navigation_fallback(b"Main", b"navigation", b"");
+    })
+    .await
+    .unwrap();
+    let written: Vec<String> = sqlx::query_scalar(posts)
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+    assert!(written.is_empty(), "{written:?}");
     for visit in 0..2 {
         let reply = request(&site, "GET", "/").await;
         assert_eq!(reply.status, StatusCode::OK);
@@ -6418,5 +6453,38 @@ fn a_pretty_link_drops_the_argument_that_asked_by_id() {
         let plain = format!("http://example.test/?{var}=1");
         let kept = post_location(&plain, &post, Some(&asked));
         assert_eq!(kept, format!("{plain}&x=2"), "{post_type}");
+    }
+}
+
+/// A page, a feed and a REST answer all stop with their request, and what
+/// they made then is no answer: the page cache keeps none of it, as it does
+/// a whole answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn rendering_past_the_time_limit_fails_the_answer() {
+    const FAILED: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
+    let (none, enough) = (Duration::ZERO, Duration::from_secs(30));
+    let home = fixture_site(None).await.home.clone();
+    for (first, answered, second, then) in [
+        (none, FAILED, enough, StatusCode::OK),
+        (enough, StatusCode::OK, none, StatusCode::OK),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = page_cache::PageCache::open(dir.path(), &home, 600, 1 << 24).unwrap();
+        let cache = Arc::new(cache);
+        for (limit, status) in [(first, answered), (second, then)] {
+            let site = Arc::try_unwrap(fixture_site(None).await).ok().unwrap();
+            let site = Arc::new(site.with_time_limit(limit));
+            // The routes alone, without the 503 of `time_limited`.
+            let app = Router::new().fallback(page).with_state(site);
+            let app = cached(app, (Some(Arc::clone(&cache)), None));
+            for path in ["/", "/?feed=rss2", "/?rest_route=/wp/v2/posts"] {
+                let request = Request::get(path).body(Body::empty()).unwrap();
+                let response = app.clone().oneshot(request).await.unwrap();
+                // The REST API's answers are never kept.
+                let rest = path.contains("rest_route") && limit == none;
+                let expected = if rest { FAILED } else { status };
+                assert_eq!(response.status(), expected, "{path} {limit:?}");
+            }
+        }
     }
 }

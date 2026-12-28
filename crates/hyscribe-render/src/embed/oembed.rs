@@ -12,6 +12,7 @@ use hyscribe_phpser::{
     Pattern, Value, add_query_arg, is_empty_string, json_decode, php_trim, urlencode,
 };
 
+use super::scheme;
 use crate::kses::{AllowedHtml, wp_kses, wp_kses_hair};
 use crate::outbound::{Get, NOT_ALLOWED, Redirects, Response, Size};
 use crate::site::Site;
@@ -132,13 +133,21 @@ pub(super) fn wp_oembed_get(site: &dyn Site, url: &[u8], args: Size) -> Got {
     }
 }
 
+/// The longest URL matched with the providers' patterns, whose cost grows
+/// with its square: Apache takes no longer request line.
+const MAX_URL: usize = 8_190;
+
 /// `get_provider( $url, array( 'discover' => false ) )`: the endpoint of
 /// the first provider whose pattern `url` matches, in JSON.
 fn get_provider(site: &dyn Site, url: &[u8]) -> Option<Vec<u8>> {
+    if url.len() > MAX_URL {
+        return None;
+    }
     let provider = PROVIDERS.iter().find(|provider| {
         (0..url.len()).any(|at| {
             let rest = url.get(at..).unwrap_or_default();
-            provider.pattern.captures(rest).is_some()
+            // Every pattern starts with `https?://`.
+            scheme(rest).is_some() && provider.pattern.captures(rest).is_some()
         })
     })?;
     let home = String::from_utf8_lossy(&urlencode(&site.home_url())).into_owned();

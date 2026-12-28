@@ -389,3 +389,31 @@ fn a_filter_words_the_wrong_password_error() {
         "{html}"
     );
 }
+
+/// The delimiters go, lone and unended ones as the lazy pattern takes them,
+/// in linear time when a post has many of one kind only.
+#[test]
+fn more_delimiters_go_in_linear_time() {
+    let clean = |part: &str| {
+        let all = format!("{part}<!-- wp:more -->");
+        String::from_utf8(remove_more_delimiters(all.as_bytes(), part.as_bytes())).unwrap()
+    };
+    assert_eq!(
+        clean("a<!-- wp:more {\"x\":1} -->b<!-- /wp:more -->c"),
+        "abc"
+    );
+    assert_eq!(clean("a<!-- /wp:more -->b<!-- wp:more -->c"), "abc");
+    assert_eq!(clean("a<!-- wp:more --><!-- wp:more"), "a<!-- wp:more");
+    assert_eq!(clean("none"), "none");
+    assert_eq!(
+        remove_more_delimiters(b"x", b"<!-- /wp:more -->"),
+        b"<!-- /wp:more -->"
+    );
+    let many = 300_000;
+    for delimiter in ["<!-- wp:more -->x", "<!-- /wp:more -->x"] {
+        assert!(
+            clean(&delimiter.repeat(many)) == "x".repeat(many),
+            "{delimiter}"
+        );
+    }
+}

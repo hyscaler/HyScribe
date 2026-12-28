@@ -28,9 +28,10 @@ use hyscribe_phpser::{Key, Value, is_empty_string, md5, urlencode};
 
 use crate::attachment::prepend::{AUDIO, VIDEO_TYPES};
 use crate::autop::replace_in_html_tags;
+use crate::formatting::{Next, contains};
 use crate::outbound::Size;
 use crate::shortcode::{escape_brackets_in_elements, replace_shortcodes, shortcode_parse_atts};
-use crate::shortcodes::{given, set_key};
+use crate::shortcodes::given;
 use crate::site::Site;
 use crate::template::{Renderer, replace};
 
@@ -90,9 +91,8 @@ pub(crate) fn oembed_html(
     got.flatten()
 }
 
-/// A pattern's match at a position: the ends of its leading part, its URL
-/// and the whole.
-type Found = Option<(usize, usize, usize)>;
+/// A pattern's match around a URL: the ends of the URL and of the whole.
+type Found = Option<(usize, usize)>;
 
 /// PCRE's `\s`.
 pub(crate) fn is_space(byte: u8) -> bool {
@@ -113,29 +113,38 @@ fn scheme(text: &[u8]) -> Option<usize> {
 /// The end of `https?://[^\s<>"]+` at `at` in `text`, ignoring case.
 fn url_end(text: &[u8], at: usize) -> Option<usize> {
     let rest = text.get(at..).unwrap_or_default();
-    let scheme = scheme(rest)?;
-    let length = rest
-        .get(scheme..)
-        .unwrap_or_default()
-        .iter()
-        .take_while(|&&b| !is_space(b) && !matches!(b, b'<' | b'>' | b'"'))
-        .count();
-    (length > 0).then_some(at + scheme + length)
+    scheme(rest).and_then(|scheme| {
+        let length = rest
+            .get(scheme..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|&&b| !is_space(b) && !matches!(b, b'<' | b'>' | b'"'))
+            .count();
+        (length > 0).then_some(at + scheme + length)
+    })
 }
 
-/// The run of `\s` from `at`.
+/// The end of the run of `\s` from `at`.
 fn spaces(text: &[u8], at: usize) -> usize {
     let run = text.get(at..).unwrap_or_default();
     at + run.iter().take_while(|&&b| is_space(b)).count()
 }
 
-/// `|^(\s*)(https?://[^\s<>"]+)(\s*)$|im` at `start`, a line's start: the
-/// ends of the leading space, the URL and the match.
-fn alone(text: &[u8], start: usize) -> Found {
-    let before = start.checked_sub(1).and_then(|before| text.get(before));
-    let line = before.is_none_or(|&b| b == b'\n');
-    let lead = spaces(text, start);
-    let url = url_end(text, lead).filter(|_| line)?;
+/// The start of the run of `\s` that ends at `at`, from `from` on.
+fn spaces_before(text: &[u8], from: usize, at: usize) -> usize {
+    let run = text.get(from..at).unwrap_or_default();
+    at - run.iter().rev().take_while(|&&b| is_space(b)).count()
+}
+
+/// `|^(\s*)(https?://[^\s<>"]+)(\s*)$|im` of the URL at `lead`, matching
+/// from `from` on.
+fn alone(text: &[u8], from: usize, lead: usize) -> Found {
+    let start = spaces_before(text, from, lead);
+    let before = text.get(start.saturating_sub(1)..lead).unwrap_or_default();
+    if start > 0 && !before.contains(&b'\n') {
+        return None;
+    }
+    let url = url_end(text, lead)?;
     let trail = spaces(text, url);
     // `$` holds at the end or before a newline; the greedy run gives back
     // what follows its last newline otherwise.
@@ -146,31 +155,30 @@ fn alone(text: &[u8], start: usize) -> Found {
             url + run.iter().rposition(|&b| b == b'\n')?
         }
     };
-    Some((lead, url, end))
+    Some((url, end))
 }
 
-/// `|(<p(?: [^>]*)?>\s*)(https?://[^\s<>"]+)(\s*<\/p>)|i` at `start`.
-fn paragraph(text: &[u8], start: usize) -> Found {
-    let rest = text.get(start..).unwrap_or_default();
-    if !rest.get(..2)?.eq_ignore_ascii_case(b"<p") {
+/// `|(<p(?: [^>]*)?>\s*)(https?://[^\s<>"]+)(\s*<\/p>)|i` of the URL at
+/// `lead`, matching from `from` on.
+fn paragraph(text: &[u8], from: usize, lead: usize) -> Found {
+    let open = spaces_before(text, from, lead).checked_sub(1)?;
+    let tag = text.get(from..open)?;
+    if text.get(open) != Some(&b'>') {
         return None;
     }
-    let open = match rest.get(2)? {
-        b'>' => start + 3,
-        b' ' => {
-            let attributes = rest.get(3..).unwrap_or_default();
-            start + 4 + attributes.iter().position(|&b| b == b'>')?
-        }
-        _ => return None,
-    };
-    let lead = spaces(text, open);
+    let tag = tag.rsplit(|&b| b == b'>').next().unwrap_or_default();
+    let plain = tag
+        .last_chunk::<2>()
+        .is_some_and(|end| end.eq_ignore_ascii_case(b"<p"));
+    if !plain && !tag.windows(3).any(|w| w.eq_ignore_ascii_case(b"<p ")) {
+        return None;
+    }
     let url = url_end(text, lead)?;
     let close = spaces(text, url);
-    let end = text.get(close..).unwrap_or_default();
-    let closed = end
-        .get(..4)
+    let closed = text
+        .get(close..close + 4)
         .is_some_and(|tag| tag.eq_ignore_ascii_case(b"</p>"));
-    closed.then_some((lead, url, close + 4))
+    closed.then_some((url, close + 4))
 }
 
 /// The video ID `#https?://(www.)?youtube\.com/(?:v|embed)/([^/]+)#i`
@@ -189,10 +197,10 @@ fn youtube_id(url: &[u8]) -> Option<&[u8]> {
                 .get(..12)
                 .filter(|h| h.eq_ignore_ascii_case(b"youtube.com/"))?;
             let path = rest.get(host.len()..).unwrap_or_default();
-            let lower = path.to_ascii_lowercase();
-            let skip = [&b"v/"[..], b"embed/"]
-                .into_iter()
-                .find(|p| lower.starts_with(p))?;
+            let skip = [&b"v/"[..], b"embed/"].into_iter().find(|p| {
+                path.get(..p.len())
+                    .is_some_and(|w| w.eq_ignore_ascii_case(p))
+            })?;
             let id = path.get(skip.len()..).unwrap_or_default();
             let id = id.split(|&b| b == b'/').next().unwrap_or_default();
             (!id.is_empty()).then_some(id)
@@ -202,13 +210,22 @@ fn youtube_id(url: &[u8]) -> Option<&[u8]> {
 
 /// `/<blockquote\s[^>]*?wp-embedded-content/`
 fn embedded_quote(html: &[u8]) -> bool {
-    html.windows(11).enumerate().any(|(at, w)| {
-        let tag = html.get(at + 12..).unwrap_or_default();
+    // An opening without the class needs no other search before its `>`.
+    let mut quotes = Next::new(html, b"<blockquote");
+    let mut from = 0;
+    while let Some(at) = quotes.from(from) {
+        from = at + 11;
+        let tag = html.get(from..).unwrap_or_default();
+        if !tag.first().is_some_and(|&b| is_space(b)) {
+            continue;
+        }
         let inside = tag.split(|&b| b == b'>').next().unwrap_or_default();
-        w == b"<blockquote"
-            && html.get(at + 11).is_some_and(|&b| is_space(b))
-            && inside.windows(19).any(|w| w == b"wp-embedded-content")
-    })
+        if contains(inside, b"wp-embedded-content") {
+            return true;
+        }
+        from += inside.len();
+    }
+    false
 }
 
 /// What embeds a URL without asking a provider, `get_embed_handler_html()`.
@@ -247,7 +264,8 @@ fn cache_key(url: &[u8], attr: &[(Key, Value)]) -> (Size, String) {
         (Key::String(b"width".to_vec()), Value::Int(DEFAULTS.width)),
         (Key::String(b"height".to_vec()), Value::Int(DEFAULTS.height)),
     ];
-    // `array_merge()` sets named arguments and adds the others.
+    // `array_merge()` sets named arguments and adds the others; `attr` has
+    // each name once, so only a side can be there already.
     let mut unnamed = 0;
     for (key, value) in attr {
         let key = match key {
@@ -257,7 +275,10 @@ fn cache_key(url: &[u8], attr: &[(Key, Value)]) -> (Size, String) {
             }
             named => named.clone(),
         };
-        set_key(&mut args, key, value.clone());
+        match args.iter_mut().take(2).find(|(side, _)| *side == key) {
+            Some(side) => side.1 = value.clone(),
+            None => args.push((key, value.clone())),
+        }
     }
     let side = |name| given(&args, name).map_or(0, Value::to_int);
     let size = Size {
@@ -327,21 +348,25 @@ pub fn embeds_own_site(site: &dyn Site, post: u64, content: &[u8]) -> bool {
 /// What stands for a line feed inside a tag while the lines are read.
 const BREAK: &[u8] = b"<!-- wp-line-break -->";
 
-/// `preg_replace_callback()` of a pattern `matcher` finds at a position,
-/// its URL given to `callback`.
+/// `preg_replace_callback()` of a pattern `matcher` finds around a URL,
+/// which is given to `callback`.
 fn each(
     text: &[u8],
-    matcher: fn(&[u8], usize) -> Found,
+    matcher: fn(&[u8], usize, usize) -> Found,
     callback: &mut dyn FnMut(&[u8]) -> Vec<u8>,
 ) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
-    let mut copied = 0;
-    // A match ends past its URL, so the next search starts later.
-    while let Some((lead, url, end)) = (copied..text.len()).find_map(|at| matcher(text, at)) {
+    let (mut copied, mut lead) = (0, 0);
+    while let Some(rest) = text.get(lead..).filter(|rest| !rest.is_empty()) {
+        let found = scheme(rest).and_then(|_| matcher(text, copied, lead));
+        let Some((url, end)) = found else {
+            lead += 1;
+            continue;
+        };
         out.extend(text.get(copied..lead).unwrap_or_default());
         out.extend(callback(text.get(lead..url).unwrap_or_default()));
         out.extend(text.get(url..end).unwrap_or_default());
-        copied = end;
+        (copied, lead) = (end, end);
     }
     out.extend(text.get(copied..).unwrap_or_default());
     out
@@ -408,7 +433,7 @@ impl Renderer<'_> {
         if !is_empty_string(&cache) {
             return Ok(self.embed_html(cache, &url, size, post));
         }
-        if own(site, &url) {
+        if own(site, &url) || site.out_of_time() {
             return Err(url);
         }
         // A redirect off the allowed hosts is kept in memory only, as PHP

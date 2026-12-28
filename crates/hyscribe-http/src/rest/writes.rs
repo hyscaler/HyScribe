@@ -125,6 +125,7 @@ pub(super) fn finished(
                 let reloaded = handle.block_on(site.reloaded());
                 let fresh = reloaded.as_ref().unwrap_or(site);
                 let mut reads = LoginReads::new(fresh, handle.clone(), now);
+                reads.reads.wait_until(fresh.deadline());
                 reads.act_as(user, token.clone());
                 // A batch goes on to the extensions' routes it has left.
                 let plugins = site.running.as_ref().map(|running| Routes {

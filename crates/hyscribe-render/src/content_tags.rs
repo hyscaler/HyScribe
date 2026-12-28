@@ -50,6 +50,10 @@ pub(crate) fn filter_content_tags(
         if !done.insert(tag) {
             continue;
         }
+        // Each tag that changes is replaced in all of the content.
+        if site.out_of_time() {
+            break;
+        }
         let filtered = if img {
             image(site, loading, tag, filter)
         } else {
@@ -76,19 +80,19 @@ fn tags(content: &[u8]) -> Vec<(&[u8], bool)> {
         let space = rest
             .get(after - 1)
             .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'));
-        let close = rest
-            .get(after..)
-            .and_then(|r| r.iter().position(|b| *b == b'>'));
+        let (Some(name), true) = (name, space) else {
+            at = start + 1;
+            continue;
+        };
         // The pattern needs a character before `>`; `<img >` has nothing to
-        // filter either way.
-        match (name, space, close) {
-            (Some(name), true, Some(len)) => {
-                let end = start + 1 + after + len + 1;
-                found.push((content.get(start..end).unwrap_or_default(), name == b"img"));
-                at = end;
-            }
-            _ => at = start + 1,
-        }
+        // filter either way. No `>` after this tag is none after the next.
+        let inside = rest.get(after..).unwrap_or_default();
+        let Some(len) = inside.iter().position(|b| *b == b'>') else {
+            break;
+        };
+        let end = start + 1 + after + len + 1;
+        found.push((content.get(start..end).unwrap_or_default(), name == b"img"));
+        at = end;
     }
     found
 }

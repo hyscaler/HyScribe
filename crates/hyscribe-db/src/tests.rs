@@ -3810,6 +3810,83 @@ async fn a_meta_key_is_read_exactly() {
     assert_eq!(all, [own, Some(b"next".to_vec())]);
 }
 
+/// A meta query takes the rows of its own key alone: not those of a key the
+/// collation takes for it by case, an ignored character or a space at its end.
+#[tokio::test]
+async fn a_meta_query_matches_its_key_exactly() {
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    crate::cache::flush(&config);
+    let db = Db::connect(&config).await.unwrap();
+    let writer = crate::Writer::open(&config, hyscribe_config::Mode::Primary);
+    let writer = writer.await.unwrap().unwrap();
+    let clause = |test| {
+        let one = MetaClause {
+            key: "_k\u{e9}".into(),
+            test,
+            cast: MetaCast::Char,
+        };
+        move |any| {
+            Some(MetaQuery {
+                any,
+                clauses: vec![Clause::One(one.clone())],
+            })
+        }
+    };
+    let posts = async |test| {
+        let query = PostQuery {
+            post_types: vec!["post".into(), "page".into()],
+            meta: clause(test)(false),
+            order: vec![(OrderBy::Meta(0), true)],
+            limit: 10,
+            ..PostQuery::default()
+        };
+        let found = db.posts(&query).await.unwrap();
+        found.iter().map(|post| post.id).collect::<Vec<_>>()
+    };
+    let users = async |any| {
+        let query = UserQuery {
+            caps_key: "wp_capabilities".into(),
+            meta: clause(MetaTest::Exists)(any),
+            ..UserQuery::default()
+        };
+        db.user_query(&query).await.unwrap().len()
+    };
+    let mut write = writer.begin().await.unwrap();
+    for meta in [crate::Meta::Post, crate::Meta::User] {
+        for key in ["\u{200b}_k\u{e9}", "_K\u{e9}", "_ke", "_k\u{e9} "] {
+            write.add_meta(meta, 1, key, Some(b"1")).await.unwrap();
+        }
+    }
+    write.commit().await.unwrap();
+    let equal = || MetaTest::Is(MetaCompare::Equal, "1".into());
+    assert_eq!(posts(MetaTest::Exists).await, []);
+    assert_eq!(posts(equal()).await, []);
+    assert_eq!(posts(MetaTest::Missing).await.len(), 2);
+    assert_eq!((users(false).await, users(true).await), (0, 0));
+    let mut write = writer.begin().await.unwrap();
+    for (meta, id, value) in [
+        (crate::Meta::Post, 1, "3"),
+        (crate::Meta::Post, 2, "2"),
+        (crate::Meta::User, 1, "1"),
+    ] {
+        let value = Some(value.as_bytes());
+        write.add_meta(meta, id, "_k\u{e9}", value).await.unwrap();
+    }
+    write.commit().await.unwrap();
+    // Sorted by the values of the key itself.
+    assert_eq!(posts(MetaTest::Exists).await, [2, 1]);
+    assert_eq!(posts(equal()).await, []);
+    assert_eq!(posts(MetaTest::Missing).await, []);
+    assert_eq!((users(false).await, users(true).await), (1, 1));
+}
+
 /// The autoload flag of an option that exists, and none for one that does not.
 #[tokio::test]
 async fn option_autoload_reads_the_flag() {

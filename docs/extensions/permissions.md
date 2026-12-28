@@ -433,7 +433,7 @@ No key: `remove`.
 
 ## `site`
 
-No key: `is_plugin_active`, `is_plugin_inactive`, `wp_get_theme`, `wp_get_global_settings`, `wp_get_global_styles`, `wp_get_global_styles_resolved`.
+No key: `is_plugin_active`, `is_plugin_inactive`, `wp_max_upload_size`, `wp_get_theme`, `wp_get_global_settings`, `wp_get_global_styles`, `wp_get_global_styles_resolved`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |

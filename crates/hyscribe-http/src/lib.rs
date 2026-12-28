@@ -2236,7 +2236,11 @@ async fn outcome(
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }
     };
-    let outcome = robots(site, query, sitemaps::serve(site, query, outcome).await?);
+    let outcome = robots(
+        site,
+        (query, asked.uri.0.query()),
+        sitemaps::serve(site, query, outcome).await?,
+    );
     let sent = match &outcome {
         Outcome::Redirect(_) | Outcome::Xml(_) => false,
         Outcome::Feed(_, feed) => feed.redirect.is_none(),
@@ -2313,9 +2317,7 @@ impl Asked<'_> {
     fn kinds(&self, request: Request) -> Request {
         let uri = self.uri.0;
         let kind = quiet(self.query, uri.query());
-        let cleared = bad_p(self.query, uri.query())
-            || query::date_query(self.query).invalid
-            || asks_404(self.query);
+        let cleared = cleared(self.query, uri.query());
         let robots = !cleared && asks_robots(self.query);
         let favicon = matches!(kind, Some(Quiet::Favicon));
         let served = robots || favicon;
@@ -2555,6 +2557,12 @@ fn preview(
     }
 }
 
+/// Whether `WP_Query::parse_query()` makes the query a 404 of its own, which
+/// clears what it asked for: a bad `p`, a date that is none or `error=404`.
+fn cleared(query: &HashMap<String, String>, raw_query: Option<&str>) -> bool {
+    bad_p(query, raw_query) || query::date_query(query).invalid || asks_404(query)
+}
+
 /// A negative or array `p`.
 fn bad_p(query: &HashMap<String, String>, raw_query: Option<&str>) -> bool {
     let negative = query
@@ -2578,7 +2586,7 @@ enum Quiet {
 /// favicon only without robots.txt, and neither when the query itself is
 /// `error=404` (that var, a negative or array `p`, or an invalid date).
 fn quiet(query: &HashMap<String, String>, raw_query: Option<&str>) -> Option<Quiet> {
-    if bad_p(query, raw_query) || query::date_query(query).invalid || asks_404(query) {
+    if cleared(query, raw_query) {
         return None;
     }
     let get = parse_str(raw_query.unwrap_or_default().as_bytes());
@@ -2673,8 +2681,12 @@ fn asks_robots(query: &HashMap<String, String>) -> bool {
 
 /// `outcome`, or for `robots`, robots.txt: the template loader serves it
 /// in place of any page or feed that does not redirect, after sitemaps.
-fn robots(site: &Site, query: &HashMap<String, String>, outcome: Outcome) -> Outcome {
-    let asked = asks_robots(query) && !asks_404(query);
+fn robots(
+    site: &Site,
+    (query, raw_query): (&HashMap<String, String>, Option<&str>),
+    outcome: Outcome,
+) -> Outcome {
+    let asked = asks_robots(query) && !cleared(query, raw_query);
     match outcome {
         Outcome::Page(_) | Outcome::Feed(..) | Outcome::Favicon | Outcome::Trackback(..)
             if asked && !sitemaps::redirects(&outcome) =>

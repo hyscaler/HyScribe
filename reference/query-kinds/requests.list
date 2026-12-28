@@ -21,6 +21,10 @@
 -	/?favicon=1&error=404
 -	/?tb=1&error=404
 -	/?p=-1&favicon=1
+-	/?p=-1&robots=1
+-	/?p=-1&tb=1
+-	/?monthnum=13&robots=1
+-	/?monthnum=13&favicon=1
 -	/wp-trackback.php?p=1
 -	/wp-trackback.php?p=999999
 -	/wp-trackback.php?p=1&robots=1

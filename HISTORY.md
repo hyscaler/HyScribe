@@ -30,7 +30,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A plugin reads `is_robots()`, `is_favicon()` and `is_trackback()` (`context::is_robots` and the others), true where WordPress answers true. HyScribe Maintenance Mode asks them on every page and logged an error each time
 - Fixed: on such a request `is_home()` and `is_front_page()` answered true and a missing post made `is_404()` true, and `template_redirect` callbacks after `redirect_canonical()` were told nothing of the request
 - `wp-trackback.php` fires `wp`, as in WordPress
-- Recorded from PHP: 31 requests of `reference/query-kinds/golden.sh`
+- Fixed: robots.txt was served for a query WordPress makes a 404 of its own (`?p=-1&robots=1`, `?monthnum=13&robots=1`), where it shows the page
+- Recorded from PHP: 35 requests of `reference/query-kinds/golden.sh`
+
 ## 2026-12-27: What a save's hooks read, a plugin's own admin actions, and lists of users by column
 
 - WordPress's functions answer an extension inside the hooks of a save as PHP does: from what the save has written so far. They answered from before it. Nothing read there is kept by a cache

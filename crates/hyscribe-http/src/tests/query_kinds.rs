@@ -49,5 +49,5 @@ async fn the_extension_knows_robots_favicon_and_trackback_requests() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(golden.lines().count(), 31);
+    assert_eq!(golden.lines().count(), 35);
 }

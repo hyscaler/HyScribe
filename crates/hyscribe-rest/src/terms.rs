@@ -772,11 +772,11 @@ mod tests {
     }
 
     /// `get_term_children()` walks the stored hierarchy: a child listed
-    /// under itself is not walked again.
+    /// under itself is found once.
     #[test]
     fn children_are_found_at_any_depth() {
         let hierarchy = [(1, vec![2, 3]), (3, vec![4, 3]), (4, vec![5])];
-        assert_eq!(children(&hierarchy, 1), [2, 3, 4, 3, 5]);
+        assert_eq!(children(&hierarchy, 1), [2, 3, 4, 5]);
         assert_eq!(children(&hierarchy, 5), Vec::<u64>::new());
         let term = |id, count| Term {
             id,

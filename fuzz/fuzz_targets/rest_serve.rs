@@ -100,6 +100,9 @@ impl Site for Fuzzed<'_> {
     fn count_terms(&self, _: &TermQuery) -> u64 {
         0
     }
+    fn term_taxonomy_ids(&self, _: &TermQuery) -> Vec<u64> {
+        Vec::new()
+    }
     fn term_link(&self, taxonomy: &str, _: &Term) -> String {
         format!("http://example.test/?taxonomy={taxonomy}")
     }

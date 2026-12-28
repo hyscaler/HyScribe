@@ -168,6 +168,16 @@ pub fn custom_settings(site: &dyn PostsSite, editing: &Editing) -> Settings {
     ] {
         settings.set(key, value);
     }
+    let own = site.own_types();
+    let own = own.iter().find(|own| own.name == post.post_type);
+    if let Some(own) = own.filter(|own| !own.template.is_empty()) {
+        settings.set("template", own.template.clone());
+        let lock = Some(&own.template_lock).filter(|lock| !lock.is_empty());
+        settings.set(
+            "templateLock",
+            lock.map_or(Value::Bool(false), Value::clone),
+        );
+    }
     if theme.is_block_theme() {
         settings.set("defaultTemplatePartAreas", part_areas());
     }
@@ -279,19 +289,22 @@ pub(crate) fn heading(labels: &Labels, post: &Post) -> String {
     }
 }
 
-/// The initial edits of a new post: its empty title, content and excerpt,
-/// as far as its type supports them.
+/// The initial edits of an auto-draft: its title, content and excerpt, as far
+/// as its type supports them.
 pub(crate) fn initial_edits(kind: &PostType, post: &Post) -> Value {
     if post.status != "auto-draft" {
         return Value::Array(Vec::new());
     }
     let edits = [
-        ("title", "title"),
-        ("editor", "content"),
-        ("excerpt", "excerpt"),
+        ("title", "title", &post.title),
+        ("editor", "content", &post.content),
+        ("excerpt", "excerpt", &post.excerpt),
     ];
-    let edits = edits.iter().filter(|(feature, _)| kind.supports(feature));
-    object(edits.map(|(_, field)| (*field, text(""))).collect())
+    let edits = edits
+        .into_iter()
+        .filter(|(feature, ..)| kind.supports(feature));
+    let edits = edits.map(|(_, field, value)| (field, Value::String(value.clone())));
+    object(edits.collect())
 }
 
 /// The page's `block-editor` markup, with the meta boxes area of a post

@@ -80,6 +80,8 @@ struct Editor<'a> {
     labels: Labels,
     /// Whether it is an auto-draft.
     new: bool,
+    /// Whether `post-new.php` just made it.
+    made: bool,
     /// Whether the user may publish posts of the type.
     publishes: bool,
     permalink: String,
@@ -165,7 +167,8 @@ pub fn classic_editor(
 ) -> Option<String> {
     let kind = PostType::named(post.post_type.as_bytes(), site.own_types())?;
     let mut post = post.clone();
-    if post.status == "auto-draft" {
+    // An auto-draft opened again: a new one's title is not the stored one.
+    if post.status == "auto-draft" && !opened.new {
         post.title.clear();
     }
     let post = &post;
@@ -193,6 +196,7 @@ pub fn classic_editor(
             ),
         labels: kind.labels(),
         new: post.status == "auto-draft",
+        made: opened.new,
         publishes: site.can(&kind.cap("publish_posts")),
         hook_post: hook_post(post),
         posts_page,
@@ -217,6 +221,15 @@ fn option_id(site: &dyn ClassicSite, name: &str) -> u64 {
 }
 
 impl Editor<'_> {
+    /// A field of the post for its input: `post.php` reads the post as
+    /// `sanitize_post( $post, 'edit' )` escapes it, `post-new.php` as it is.
+    fn field(&self, value: &[u8]) -> Vec<u8> {
+        match self.made {
+            true => value.to_vec(),
+            false => esc_textarea(value),
+        }
+    }
+
     /// What the extensions print on `do_action( $hook, $post )`.
     fn printed(&self, hook: &str) -> String {
         printed(hook, std::slice::from_ref(&self.hook_post))
@@ -500,7 +513,7 @@ impl Editor<'_> {
                 ("form_top", self.printed("edit_form_top")),
                 ("columns", columns.to_string()),
                 ("placeholder", text(&placeholder.to_php_string())),
-                ("title", esc_attr(&esc_textarea(&post.title))),
+                ("title", esc_attr(&self.field(&post.title))),
                 (
                     "before_permalink",
                     self.printed("edit_form_before_permalink"),

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The block editor's pages of an extension's post types that
+# reference/post-edit/editor-golden.sh templates records as the administrator:
+#   case<TAB>page<TAB>the plugin's option ext_classic
+new-template	post-new.php?post_type=ext_ticket	{"register_ext_ticket_post_type_args":{"template":[["core/heading",{"level":2,"placeholder":"A name <b>and</b> more"}],["core/columns",[],[["core/column",[],[["core/paragraph"]]]]]]}}
+edit-template	post.php?post=9801&action=edit	{"register_ext_ticket_post_type_args":{"template":[["core/heading",{"level":2,"placeholder":"A name <b>and</b> more"}],["core/columns",[],[["core/column",[],[["core/paragraph"]]]]]],"template_lock":"all"}}
+new-insert	post-new.php?post_type=ext_ticket	{"register_ext_ticket_post_type_args":{"template":[["core/heading",{"level":2,"placeholder":"A name <b>and</b> more"}],["core/columns",[],[["core/column",[],[["core/paragraph"]]]]]],"template_lock":"insert"}}
+new-content-only	post-new.php?post_type=ext_ticket	{"register_ext_ticket_post_type_args":{"template":[["core/paragraph"]],"template_lock":"contentOnly"}}
+new-unlocked	post-new.php?post_type=ext_ticket	{"register_ext_ticket_post_type_args":{"template":[["core/paragraph"]],"template_lock":false}}
+new-lock-alone	post-new.php?post_type=ext_ticket	{"register_ext_ticket_post_type_args":{"template_lock":"all"}}
+new-empty-template	post-new.php?post_type=ext_ticket	{"register_ext_ticket_post_type_args":{"template":[],"template_lock":"all"}}
+new-no-editor	post-new.php?post_type=ext_ticket	{"use_block_editor_for_post":true,"register_ext_ticket_post_type_args":{"supports":["title","excerpt"]}}
+new-no-items	post-new.php?post_type=ext_ticket	{"use_block_editor_for_post":true,"register_ext_ticket_post_type_args":{"show_in_rest":false}}
+new-lease	post-new.php?post_type=ext_lease	{"use_block_editor_for_post":true}
+edit-lease	post.php?post=9811&action=edit	{"use_block_editor_for_post":true}
+edit-no-items	post.php?post=9801&action=edit	{"use_block_editor_for_post":1,"register_ext_ticket_post_type_args":{"show_in_rest":false,"template":[["core/paragraph"]]}}
+new-arguments	post-new.php?post_type=ext_ticket&post_title=A+%3Cb%3Ebold%3C%2Fb%3E+%26amp%3B+%22name%22&content=%3Cp%3EOne+%26+two%3C%2Fp%3E%0AThree%27s&excerpt=Sum+%3Ci%3E1%3C%2Fi%3E&other=1&message=6	{"use_block_editor_for_post_type":true}
+edit-new-arguments	post.php?post=9832&action=edit	{"use_block_editor_for_post_type":true}
+new-arguments-post	post-new.php?post_title=A+%3Cb%3Ebold%3C%2Fb%3E+%26amp%3B+%22name%22&content=%3Cp%3EOne+%26+two%3C%2Fp%3E%0AThree%27s&excerpt=Sum+%3Ci%3E1%3C%2Fi%3E	{"use_block_editor_for_post_type":true}
+new-arguments-page	post-new.php?post_type=page&post_title=%22A%22&excerpt=None&content=0	{"use_block_editor_for_post_type":true}

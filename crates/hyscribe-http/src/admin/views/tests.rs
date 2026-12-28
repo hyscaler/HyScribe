@@ -270,9 +270,9 @@ async fn the_block_editor_s_view_writes_before_its_page() {
                     Some(answered) => {
                         let preloads =
                             |_: &[(&'static str, String)]| answered.then_some(Value::Null);
-                        super::super::block_editor_with(admin, &request, &preloads)
+                        super::super::block_editor_with(admin, &request, None, &preloads)
                     }
-                    None => super::super::block_editor(admin, &request),
+                    None => super::super::block_editor(admin, &request, None),
                 };
                 answer.map_or_else(super::super::not_ported, |answer| {
                     super::super::served(admin, answer)
@@ -508,6 +508,101 @@ async fn the_editor_of_an_extension_s_type_is_served() {
     assert_eq!(new, "ext_ticket auto-draft");
     let response = get("/hs-admin/post-new?post_type=ext_closed").await;
     assert_ne!(response.status(), StatusCode::OK);
+}
+
+/// The block editor of an extension's post type with a `template` and its
+/// lock, and of one an extension's filter gives it although the type has no
+/// REST items or no `editor`, is PHP's (`post-editor-templates.tsv`): the post
+/// it opens, the blocks it starts with, its initial edits and its preloads.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_starts_with_the_template_of_a_type() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let run = |sql: String| hyscribe_testkit::writes::run_sql(&db, sql);
+    let state = include_str!("../../../../../reference/rest/own-terms.sql");
+    let state = state.split("\n-- cleanup\n").next().unwrap();
+    run(state.into()).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = crate::admin::tests::logged_in(&db.name, dir.path()).await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let plugins = tempfile::tempdir().unwrap();
+    let closed = "\"register_ext_closed_post_type_args\",";
+    let manifest = crate::extensions::tests::MANIFEST.replace(
+        closed,
+        &format!("{closed} \"register_ext_ticket_post_type_args\","),
+    );
+    crate::extensions::tests::install_as(plugins.path(), &manifest);
+    let site = std::sync::Arc::into_inner(site).unwrap();
+    let site = site.with_writer(writer);
+    let site = std::sync::Arc::new(site.with_extensions(plugins.path(), plugins.path()));
+    let golden = include_str!("../../../../hyscribe-admin/tests/golden/post-editor-templates.tsv");
+    let cases = include_str!("../../../../../reference/post-edit/templates.list");
+    let mut wrong = Vec::new();
+    let mut seen = 0;
+    for line in cases.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [case, target, spec] = fields[..] else {
+            panic!("{line}");
+        };
+        run(format!(
+            "DELETE FROM wp_options WHERE option_name = 'ext_classic'; \
+             INSERT INTO wp_options (option_name, option_value, autoload) \
+             VALUES ('ext_classic', '{spec}', 'on');"
+        ))
+        .await
+        .unwrap();
+        let request = axum::http::Request::builder()
+            .uri(format!("/hs-admin/{}", target.replace(".php", "")))
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, &cookies);
+        let request = request.body(axum::body::Body::empty()).unwrap();
+        let live = crate::live(std::sync::Arc::clone(&site));
+        let response = live.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{case}");
+        let page = crate::admin::tests::page_of(response).await;
+        let part = |name: &str| {
+            let row = format!("{case}\t{name}\t");
+            golden.lines().find_map(|line| line.strip_prefix(&row))
+        };
+        let (_, editor) = page.split_once("initializeEditor( 'editor', ").unwrap();
+        let (editor, _) = editor.split_once(" ) );").unwrap();
+        let (kind, id) = part("post").unwrap().split_once(' ').unwrap();
+        let mut shown = vec![editor.starts_with(&format!("\"{kind}\", {id}, "))];
+        shown.push(editor.ends_with(&format!(", {}", part("edits").unwrap())));
+        shown.push(match part("settings.template") {
+            Some(template) => {
+                let lock = part("settings.templateLock").unwrap();
+                editor.contains(&format!(
+                    "\"template\":{template},\"templateLock\":{lock},\"defaultTemplatePartAreas\":"
+                ))
+            }
+            None => !editor.contains("\"template\":") && !editor.contains("\"templateLock\":"),
+        });
+        let tokens: Vec<&str> = part("preloads").unwrap().split(' ').collect();
+        let php: Vec<String> = tokens.chunks(2).map(|pair| pair.join(" ")).collect();
+        let ours = preloaded(&page);
+        if shown.contains(&false) || ours != php {
+            wrong.push(format!(
+                "{case}: {shown:?}\n  php  {php:?}\n  ours {ours:?}\n  {} {}",
+                editor.chars().take(60).collect::<String>(),
+                part("post").unwrap()
+            ));
+        }
+        seen += 1;
+    }
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(seen, 16);
 }
 
 /// The editor's view writes only once the preloads it does not write are
@@ -1409,7 +1504,7 @@ async fn a_customizer_s_view_fails_with_its_lock() {
     assert!(lock.ends_with(b":1"), "{lock:?}");
 }
 
-/// The editor of a type whose terms the writes do not take is refused
+/// The editor of a type with a `query_var` the writes do not take is refused
 /// before its view writes a new post.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_editor_of_a_type_the_writes_do_not_take_is_refused() {
@@ -1423,7 +1518,10 @@ async fn the_editor_of_a_type_the_writes_do_not_take_is_refused() {
         .unwrap();
     let active = "UPDATE wp_options SET option_value = \
         'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
-        WHERE option_name = 'active_plugins'";
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+        ('ext_screens', 'terms', 'on'), ('ext_classic', \
+        '{\"register_ext_closed_post_type_args\":{\"query_var\":\"shut\"}}', 'on');";
     hyscribe_testkit::writes::run_sql(&db, active.into())
         .await
         .unwrap();
@@ -1446,11 +1544,11 @@ async fn the_editor_of_a_type_the_writes_do_not_take_is_refused() {
         let user = reads.reads.wait(site.db.user(1)).unwrap();
         let mut admin = Admin::new(&reads, &site, user);
         let block = View {
-            editor: Some(Target::New("ext_item".into())),
+            editor: Some(Target::New("ext_closed".into())),
             ..view(false, false)
         };
         let classic = View {
-            new_classic: Some("ext_item".into()),
+            new_classic: Some("ext_closed".into()),
             ..view(false, false)
         };
         for view in [block, classic] {

@@ -484,19 +484,19 @@ pub(crate) fn core_types() -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_screens_of_posts_and_pages_are_php_s() {
     let of = |case: &str, _: &str| !SAVED(case) && !TAXES(case);
-    assert_eq!(compared(POSTS, of).await, 115);
+    assert_eq!(compared(POSTS, of).await, 119);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_form_of_posts_and_pages_saves_as_php_s() {
     let of = |case: &str, target: &str| SAVED(case) && !AJAX(target) && !TAXES(case);
-    assert_eq!(compared(POSTS, of).await, 195);
+    assert_eq!(compared(POSTS, of).await, 207);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_ajax_saves_of_posts_and_pages_are_php_s() {
     let of = |case: &str, target: &str| SAVED(case) && AJAX(target) && !TAXES(case);
-    assert_eq!(compared(POSTS, of).await, 42);
+    assert_eq!(compared(POSTS, of).await, 43);
 }
 
 #[tokio::test(flavor = "multi_thread")]

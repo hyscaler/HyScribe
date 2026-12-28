@@ -11644,6 +11644,7 @@ fn classic_init() -> Result<(), SdkError> {
             "media_buttons" | "dbx_post_advanced" | "do_meta_boxes" => {
                 hooks::on_action(&hook, Cb::Classic, 10, 3)?;
             }
+            hook if hook.starts_with("register_") => {}
             _ => hooks::on_filter(&hook, Cb::Classic, 10, 4)?,
         }
     }
@@ -12789,6 +12790,12 @@ impl Plugin for Guest {
         }
         if matches!(options::get("ext_media"), Ok(Some(_))) {
             media_meta().map_err(why)?;
+        }
+        // Before the types whose arguments they filter.
+        for (hook, _) in classic_spec() {
+            if hook.starts_with("register_") {
+                hooks::on_filter(&hook, Cb::Classic, 10, 4).map_err(why)?;
+            }
         }
         match options::get("ext_screens") {
             Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,

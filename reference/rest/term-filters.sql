@@ -16,6 +16,7 @@ INSERT INTO `wp_terms` VALUES (9801,'Bug','bug',0),(9802,'Question','question',0
 INSERT INTO `wp_term_taxonomy` VALUES (9801,9801,'ext_ticket_kind','A fault.',0,2),(9802,9802,'ext_ticket_kind','',0,0),(9803,9803,'ext_ticket_kind','',0,0),(9811,9811,'ext_label','',0,0),(9812,9812,'ext_label','By the sea.',9811,1),(9813,9813,'ext_label','',0,0),(9821,9821,'ext_hidden','',0,0),(9831,9831,'category','',0,1),(9832,9832,'category','',9831,1),(9833,9833,'category','',9832,1),(9841,9841,'ext_topic','',0,1),(9842,9842,'ext_topic','',9841,1),(9843,9843,'ext_topic','',9841,1),(9851,9851,'post_tag','',0,2),(9852,9852,'post_tag','',0,1),(9861,9861,'post_format','',0,1);
 INSERT INTO `wp_term_relationships` VALUES (9801,9801,0),(9801,9812,0),(9802,9801,0),(9803,9802,0),(9815,1,0),(9871,9831,0),(9871,9832,0),(9871,9851,0),(9871,9852,0),(9871,9841,0),(9872,9833,0),(9872,9851,0),(9872,9842,0),(9873,1,0),(9873,9861,0),(9874,9841,0),(9874,9842,0),(9874,9843,0),(9875,9843,0),(9801,9841,0),(9802,9842,0);
 INSERT INTO `wp_postmeta` VALUES (9801,9801,'footnotes','[{"id":"a","content":"Kept."}]'),(9802,9806,'_wp_trash_meta_status','publish'),(9803,9806,'_wp_trash_meta_time','1793188800');
+UPDATE wp_posts SET post_date = '2026-10-28 09:00:00', post_date_gmt = '2026-10-28 09:00:00' WHERE ID = 9802;
 -- cleanup
 DELETE FROM wp_posts WHERE ID >= 9801;
 DELETE FROM wp_terms WHERE term_id >= 9801;

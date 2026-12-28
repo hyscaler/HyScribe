@@ -32,6 +32,9 @@ pub use objects::{
     wp_set_post_terms, wp_update_post_term_count,
 };
 
+/// The categories of links, which are no posts: its counts count every object.
+pub(crate) const LINK_CATEGORY: &str = "link_category";
+
 /// A core taxonomy whose terms these functions write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Taxonomy {
@@ -87,6 +90,7 @@ impl Taxonomy {
             "wp_pattern_category" => &["wp_block"],
             "wp_template_part_area" => &["wp_template_part"],
             "nav_menu" => &["nav_menu_item"],
+            LINK_CATEGORY => &["link"],
             _ => &["post"],
         };
         let own = hyscribe_model::hooks::post_types().into_iter();
@@ -130,6 +134,26 @@ impl Registered {
             default_term: given("default_term").is_some(),
             counter: counter.filter(|name| name != "_update_post_term_count"),
         }
+    }
+
+    /// The core taxonomy `name` that is neither the categories nor the tags,
+    /// for the terms a form sends of it by name.
+    pub fn core(name: &str) -> Option<Registered> {
+        let others = [
+            "nav_menu",
+            LINK_CATEGORY,
+            "post_format",
+            "wp_theme",
+            "wp_template_part_area",
+            "wp_pattern_category",
+        ];
+        others.contains(&name).then(|| Registered {
+            name: name.to_string(),
+            hierarchical: false,
+            object_types: Taxonomy::counted(name),
+            default_term: false,
+            counter: None,
+        })
     }
 
     /// The taxonomies the request's extensions registered for `post_type`,

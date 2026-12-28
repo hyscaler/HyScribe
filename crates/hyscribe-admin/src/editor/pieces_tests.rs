@@ -388,12 +388,11 @@ fn editor_targets() {
     let new = |kind: &str| Some(Opens::Blocks(Target::New(kind.into())));
     assert_eq!(target(&site, "post-new.php", ""), new("post"));
     assert_eq!(target(&site, "post-new.php", "post_type=page"), new("page"));
+    assert_eq!(target(&site, "post-new.php", "x=page"), new("post"));
     for refused in [
         "post_type=attachment",
         "post_type=nope",
-        "x=1",
-        "x=page",
-        "post_type=page&x=post",
+        "post_type=page&post=1",
         "post_type[]=x",
     ] {
         assert_eq!(target(&site, "post-new.php", refused), None, "{refused}");
@@ -683,12 +682,12 @@ fn an_extension_s_types_are_refused_as_in_php() {
     assert_eq!(item, classic("ext_item"));
     let sheet = target(&mixed, "post-new.php", "post_type=ext_sheet");
     assert_eq!(sheet, blocks("ext_sheet"));
-    // A filter that asks for blocks where the type has none is not served.
+    // A filter that asks for blocks has them for a type without REST items.
     let forced = editing_with(
         vec![("use_block_editor_for_post", Value::Bool(true))],
         || target(&mixed, "post-new.php", "post_type=ext_item"),
     );
-    assert_eq!(forced, None);
+    assert_eq!(forced, blocks("ext_item"));
     // One that asks for none has the classic editor, and an argument the
     // editors do not read has neither.
     let plain = editing_with(

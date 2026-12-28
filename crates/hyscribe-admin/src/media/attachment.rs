@@ -25,7 +25,6 @@ use crate::admin_bar::{BarSite, BarView};
 use crate::assets::cookie_path;
 use crate::comments::{CommentsSite, comment_reply};
 use crate::dashboard::{Widget, listed, postbox, postbox_labels, sorted};
-use crate::editor::CLASSIC_EDITOR;
 use crate::editor::form::rich_editing;
 use crate::list_table::{fill, wp_referer_field};
 use crate::menu::Screen;
@@ -109,6 +108,10 @@ impl Kind {
 pub trait AttachmentSite: MediaSite + CommentsSite + ProfileSite {}
 
 impl<T: MediaSite + CommentsSite + ProfileSite> AttachmentSite for T {}
+
+/// The arguments the Classic Editor plugin adds to its links, which core
+/// reads nothing of.
+const CLASSIC_EDITOR: [&str; 2] = ["classic-editor", "classic-editor__forget"];
 
 /// The screen's arguments: `post.php`'s post and the notice a save sends
 /// back to it, and the referer the browser sent.

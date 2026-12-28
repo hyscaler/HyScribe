@@ -15,7 +15,8 @@ pub mod settings;
 pub mod variations;
 
 use hyscribe_auth::caps::post_type_exists;
-use hyscribe_model::hooks;
+use hyscribe_kses::esc_html;
+use hyscribe_model::{Post, hooks};
 use hyscribe_phpser::Value;
 
 use crate::admin_bar::BarSite;
@@ -31,7 +32,7 @@ pub enum Target {
     /// `post-new.php`'s new post of a type.
     New(String),
     /// `post.php?action=edit`'s post.
-    Edit(Box<hyscribe_model::Post>),
+    Edit(Box<Post>),
 }
 
 /// The editor a post opens in.
@@ -43,26 +44,91 @@ pub enum Opens {
     Classic(Target),
 }
 
-/// The arguments the Classic Editor plugin adds to its links, which core
-/// reads nothing of.
-pub(crate) const CLASSIC_EDITOR: [&str; 2] = ["classic-editor", "classic-editor__forget"];
+/// The arguments WordPress reads on every admin screen, or on this one, whose
+/// answers `post-new.php` has none of here. It ignores every other.
+const UNPORTED: [&str; 14] = [
+    "_wp_http_referer",
+    "_wp_original_http_referer",
+    "action",
+    "customize_changeset_uuid",
+    "customize_theme",
+    "default_password_nag",
+    "import",
+    "meta-box-loader",
+    "noheader",
+    "page",
+    "post",
+    "taxonomy",
+    "wp_customize",
+    "wp_scrape_key",
+];
+
+/// What `post-new.php` reads of its query.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NewPostArgs {
+    /// `post_type`, `post` when not given.
+    pub post_type: String,
+    /// `message`, a notice the classic editor shows.
+    pub message: Option<String>,
+    /// `revision`, the one its notice names.
+    pub revision: Option<String>,
+    /// `esc_html()` of `post_title`, `content` and `excerpt`.
+    fields: [Vec<u8>; 3],
+}
+
+impl NewPostArgs {
+    /// Those of `query`: `None` where it has a list or an argument of
+    /// [`UNPORTED`].
+    pub fn parse(query: &str) -> Option<NewPostArgs> {
+        let mut args = NewPostArgs {
+            post_type: "post".into(),
+            ..NewPostArgs::default()
+        };
+        let [title, content, excerpt] = &mut args.fields;
+        for (key, value) in query_strings(query)? {
+            let field = match key.as_str() {
+                "post_title" => &mut *title,
+                "content" => &mut *content,
+                "excerpt" => &mut *excerpt,
+                "post_type" => {
+                    args.post_type = value;
+                    continue;
+                }
+                "message" => {
+                    args.message = Some(value);
+                    continue;
+                }
+                "revision" => {
+                    args.revision = Some(value);
+                    continue;
+                }
+                key if UNPORTED.contains(&key) => return None,
+                _ => continue,
+            };
+            // `! empty()`: a lone 0 is no text.
+            if value != "0" {
+                *field = esc_html(value.as_bytes()).into_bytes();
+            }
+        }
+        Some(args)
+    }
+
+    /// `get_default_post_to_edit()`'s `post`, whose row is stored without
+    /// these.
+    pub fn fill(&self, post: &mut Post) {
+        [post.title, post.content, post.excerpt] = self.fields.clone();
+    }
+}
 
 /// The editor's page `post-new.php` or `post.php` (`screen`) with `query`
 /// asks for: `None` for a refusal or what is not ported.
 pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Opens> {
     if screen == "post-new.php" {
-        if post_new(site, query).is_some() {
+        let args = NewPostArgs::parse(query)?;
+        if post_new(site, &args).is_some() {
             return None;
         }
-        // `post_new()` passes other arguments unchecked, as not ported.
-        let mut kind = "post".to_string();
-        for (key, value) in query_strings(query)? {
-            match key.as_str() {
-                "post_type" => kind = value,
-                _ if CLASSIC_EDITOR.contains(&key.as_str()) => {}
-                _ => return None,
-            }
-        }
+        let kind = args.post_type;
         return Some(match block_editor(site, &kind, 0)? {
             true => Opens::Blocks(Target::New(kind)),
             false => Opens::Classic(Target::New(kind)),
@@ -84,9 +150,7 @@ pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Op
 /// Whether `post.php` and `post-new.php` show the block editor for the post
 /// `id` (none yet for a new one) of `kind`, or the classic one, as the type
 /// and an extension's filters leave it. `None` for what is not ported: a
-/// `replace_editor` true, which leaves the screen to the extension, and the
-/// block editor of a type without REST items or `editor`, or whose new posts
-/// start with a `template`.
+/// `replace_editor` true, which leaves the screen to the extension.
 fn block_editor(site: &dyn PostsSite, kind: &str, id: u64) -> Option<bool> {
     let own = site.own_types();
     let own: Option<&OwnType> = own.iter().find(|own| own.name == kind && own.show_ui);
@@ -102,10 +166,7 @@ fn block_editor(site: &dyn PostsSite, kind: &str, id: u64) -> Option<bool> {
     let post = Value::Int(i64::try_from(id).unwrap_or_default());
     let by_post =
         hooks::apply_filters_taking_any("use_block_editor_for_post", by_type, || vec![post]);
-    if by_post.is_empty() {
-        return Some(false);
-    }
-    (supported && own.is_none_or(|own| !own.template)).then_some(true)
+    Some(!by_post.is_empty())
 }
 
 /// Whether an extension's `replace_editor` filter takes the editor of the
@@ -132,18 +193,11 @@ pub fn use_block_editor_for_post_type(kind: &str) -> bool {
     !by_post_type(kind).is_empty()
 }
 
-/// `post-new.php` with the query `query`: the redirect of attachments to Add
-/// New Media and PHP's refusals; `None` for the editor's page, core's other
-/// post types and arguments not ported.
-pub fn post_new(site: &dyn PostsSite, query: &str) -> Option<Answer> {
-    let mut post_type = "post".to_string();
-    for (key, value) in query_strings(query)? {
-        match key.as_str() {
-            "post_type" => post_type = value,
-            _ if CLASSIC_EDITOR.contains(&key.as_str()) => {}
-            _ => return None,
-        }
-    }
+/// `post-new.php` with `args`: the redirect of attachments to Add
+/// New Media and PHP's refusals; `None` for the editor's page and core's
+/// other post types.
+pub fn post_new(site: &dyn PostsSite, args: &NewPostArgs) -> Option<Answer> {
+    let post_type = args.post_type.clone();
     let own = site.own_types();
     let own = own.iter().find(|own| own.name == post_type);
     let ported = ["post", "page", "attachment"].contains(&post_type.as_str()) || own.is_some();

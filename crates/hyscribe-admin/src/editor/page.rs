@@ -23,8 +23,13 @@ use crate::posts::PostsSite;
 /// The fields of the REST index the editor's site entity reads, in its order.
 pub(crate) const INDEX_FIELDS: &str = "description,generate_animated_image_subsizes,gmt_offset,home,image_max_bit_depth,image_sizes,image_size_threshold,image_strip_meta,name,site_icon,site_icon_url,site_logo,timezone_string,url,page_for_posts,page_on_front,show_on_front";
 
-/// `rest_get_route_for_post_type_items()` of the post types the page names.
+/// `rest_get_route_for_post_type_items()` of the post types the page names:
+/// empty for one of `own` without REST items.
 fn items_route(post_type: &str, own: &[OwnType]) -> String {
+    let hidden = |own: &OwnType| own.name == post_type && !own.show_in_rest;
+    if own.iter().any(hidden) {
+        return String::new();
+    }
     let route = match post_type {
         "attachment" => "/wp/v2/media",
         "page" => "/wp/v2/pages",
@@ -59,9 +64,14 @@ pub fn preload_paths(
     if !post.name.is_empty() {
         lookup = format!("{lookup}-{}", String::from_utf8_lossy(&post.name));
     }
+    // `block_editor_rest_api_preload()` starts every path at the root.
+    let rooted = |path: String| match path.starts_with('/') {
+        true => path,
+        false => format!("/{path}"),
+    };
     let context = if edit_theme { "edit" } else { "view" };
-    let get = |path: String| ("GET", path);
-    let options = |path: &str| ("OPTIONS", path.to_string());
+    let get = |path: String| ("GET", rooted(path));
+    let options = |path: &str| ("OPTIONS", rooted(path.to_string()));
     vec![
         get("/wp/v2/types?context=view".into()),
         get("/wp/v2/taxonomies?context=view".into()),

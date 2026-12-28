@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: What a new post starts with
+
+- The block editor opens for an extension's post type that has a `template` and a `template_lock`, with the blocks and the lock its type gives. It was answered 501
+- Where `use_block_editor_for_post` gives the block editor to a type without REST items or without `editor`, it opens as WordPress opens it. For a type without REST items the page has no route to load the post from, in WordPress as here, so the editor stays empty
+- `post-new` starts a post with the `post_title`, `content` and `excerpt` of its address, in both editors, as WordPress does for a "share this" link, and ignores the arguments WordPress ignores. Any argument but `post_type` was answered 501
+- An auto-draft opened again in the block editor starts with its own title and text, as in WordPress, where it started empty
+- A form of the classic editor, Quick Edit and Bulk Edit may send the terms of core's other taxonomies in `tax_input` (menus, link categories, post formats, themes, template part areas and pattern categories): the terms are set where the user may assign them, else left out. The save was answered 501
+- Recorded from PHP: 16 pages of `reference/post-edit/templates.list`, and four pages and 13 saves added to `reference/classic-editor/posts.list`
+
 ## 2026-12-28: Posts by several terms over REST
 
 - `GET wp/v2/posts`, `wp/v2/pages` and the items of an extension's type take `include_children` and `operator=AND` in the filters by categories, tags and the taxonomies of extensions, and `tax_relation=OR` between them; they were answered 501. As in WordPress a term asked for beside its parent with both of the first two finds nothing, and a post format joins the clauses under `OR`

@@ -56,6 +56,15 @@ impl Composing {
     }
 }
 
+/// `block` as each of its items renders: under a name no type is registered
+/// with, so without block supports.
+pub(crate) fn item_of(block: &Block) -> Block {
+    Block {
+        name: Some(ITEM.into()),
+        ..block.clone()
+    }
+}
+
 impl Renderer<'_> {
     /// The markup of `pieces` for `block`; past a bound the rest prints
     /// nothing.
@@ -64,10 +73,7 @@ impl Renderer<'_> {
         if pieces.is_empty() || self.composing.nested == MAX_NESTED {
             return out;
         }
-        let item = Block {
-            name: Some(ITEM.into()),
-            ..block.clone()
-        };
+        let item = item_of(block);
         self.composing.nested += 1;
         for piece in pieces {
             // An item and a text count too, as they may hold no block.
@@ -113,30 +119,30 @@ impl Renderer<'_> {
         self.provided.extend(named);
         let root = self.root_from.replace(provided);
         let in_item = self.item_from.take();
-        let query = self.context.query.take();
         let outer = self.context.post_id;
         self.context.post_id = post.or(outer);
         let parent = (ITEM.to_string(), item.attrs.clone().unwrap_or_default());
         let parents = std::mem::replace(&mut self.block_parents, vec![parent.clone()]);
         let pre = std::mem::replace(&mut self.pre_parents, vec![parent]);
-        let html = crate::global::publishing(self.global(), || {
-            self.dequeuing(|r| {
-                let html = r.saved_markup(item);
-                // The item has no parent, so no `parentLayout` either.
-                let layout = r.parent_layout.take();
-                let html = r.output_filtered(item, html);
-                r.parent_layout = layout;
-                html
-            })
-        });
+        let html =
+            crate::global::publishing(self.global(), || self.dequeuing(|r| r.render_item(item)));
         self.pre_parents = pre;
         self.block_parents = parents;
         self.context.post_id = outer;
-        self.context.query = query;
         self.item_from = in_item;
         self.root_from = root;
         self.provided.truncate(provided);
         self.hidden.truncate(hidden);
+        html
+    }
+
+    /// `WP_Block::render( array( 'dynamic' => false ) )` of an item: it has no
+    /// parent, so no `parentLayout` either.
+    pub(crate) fn render_item(&mut self, item: &Block) -> Vec<u8> {
+        let html = self.saved_markup(item);
+        let layout = self.parent_layout.take();
+        let html = self.output_filtered(item, html);
+        self.parent_layout = layout;
         html
     }
 

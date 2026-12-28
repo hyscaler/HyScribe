@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
-use hyscribe_model::hooks::{BlockAssets, BlockPiece, ExtBlock, ExtWidget, Unrun};
+use hyscribe_model::hooks::{
+    BlockAssets, BlockPiece, ExtBlock, ExtWidget, RegisteredTaxonomy, Unrun,
+};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
@@ -315,6 +317,8 @@ pub(crate) struct Shared {
     settings_errors: Mutex<Vec<(usize, SettingsError)>>,
     /// What the extensions' `add_meta_boxes` callbacks added and removed.
     box_events: Mutex<Vec<(usize, BoxEvent)>>,
+    /// The privacy policy texts the extensions suggest (SDK 0.10).
+    policies: Mutex<Vec<(String, String)>>,
     /// The Help panel of the extension page being loaded (SDK 0.10).
     help: Mutex<Help>,
     /// The meta boxes the editor of the request prints, as resolved.
@@ -333,6 +337,9 @@ pub(crate) struct Shared {
     /// The place of each extension that checked a nonce the request sent,
     /// with the user whose it was.
     vouched: Mutex<BTreeSet<(usize, u64)>>,
+    /// The place of the extension that answers an `admin_action_` now, whose
+    /// checks alone let it write.
+    acting: Mutex<Option<usize>>,
     /// The bytes the extensions wrote to their kept files in this request.
     written: Mutex<u64>,
     /// The bytes read of files being uploaded.
@@ -383,6 +390,9 @@ const MAX_SETTINGS_MESSAGE: usize = 4096;
 /// The most tabs of a Help panel an extension sets.
 const MAX_HELP_TABS: usize = 16;
 
+/// The most privacy policy texts a request takes.
+const MAX_POLICIES: usize = 64;
+
 /// The most bytes a dashboard widget, or a section or field of a core
 /// Settings screen, prints.
 const MAX_OUTPUT: usize = 256 << 10;
@@ -402,6 +412,9 @@ const MAP_META_CAP: &str = "map_meta_cap";
 /// `[uploads] folders`), whose answers each extension's folders bound.
 const UPLOAD_DIR: &str = "upload_dir";
 const UNIQUE_FILENAME: &str = "wp_unique_filename";
+/// The filter of a query loop's arguments, which its answer must keep to
+/// what the extension may read.
+const QUERY_LOOP_VARS: &str = "query_loop_block_query_vars";
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -485,6 +498,7 @@ impl Request {
             rendering: AtomicBool::new(false),
             settings_errors: Mutex::default(),
             box_events: Mutex::default(),
+            policies: Mutex::default(),
             help: Mutex::default(),
             boxes_saving: Mutex::default(),
             boxes_resolved: Mutex::default(),
@@ -493,6 +507,7 @@ impl Request {
             nonce_passed: AtomicBool::new(false),
             allowed: Mutex::default(),
             vouched: Mutex::default(),
+            acting: Mutex::default(),
             written: Mutex::default(),
             handled: Mutex::default(),
             account: Mutex::default(),
@@ -537,6 +552,22 @@ impl Request {
     pub fn callback(&self, slug: &str, callback: u32, hook: &str, args: &[Value]) -> Option<Value> {
         let ext = self.index(slug)?;
         self.0.call(ext, callback, hook, args, Registered::Other)
+    }
+
+    /// [`Request::callback`] in a further instance while the extension's own
+    /// is running, as markup a callback asked the host for is processed.
+    pub fn callback_nested(
+        &self,
+        slug: &str,
+        callback: u32,
+        hook: &str,
+        args: &[Value],
+    ) -> Option<Value> {
+        let ext = self.index(slug)?;
+        let called = self
+            .0
+            .call_nested((ext, callback), hook, args, Registered::Other);
+        called.answer()
     }
 
     /// Whether any extension has a callback on `hook`: the host's own
@@ -1327,9 +1358,14 @@ impl hyscribe_model::hooks::Dispatch for Request {
         Request::post_types(self)
     }
 
-    fn taxonomies(&self) -> Vec<(String, Value)> {
+    fn taxonomies(&self) -> Vec<RegisteredTaxonomy> {
         let own = Request::taxonomies(self).into_iter();
-        own.map(|own| (own.name, own.args)).collect()
+        let own = own.map(|own| RegisteredTaxonomy {
+            name: own.name,
+            object_types: own.object_types,
+            args: own.args,
+        });
+        own.collect()
     }
 
     fn theme_supports(&self, feature: &str) -> bool {
@@ -1362,6 +1398,14 @@ impl hyscribe_model::hooks::Dispatch for Request {
 
     fn term_count(&self, taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
         self.0.count_terms(taxonomy, callback, tt_ids)
+    }
+
+    fn personal_data(&self, list: &str, callback: &str, args: [Value; 2]) -> Option<Value> {
+        self.0.personal_data(list, callback, &args)
+    }
+
+    fn policy_content(&self) -> Vec<(String, String)> {
+        lock(&self.0.policies).clone()
     }
 
     fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
@@ -1584,7 +1628,9 @@ impl Shared {
         fired: Fired,
     ) -> Vec<u8> {
         let mut printed = Vec::new();
-        self.entered(hook, !matches!(fired, Fired::Step));
+        let by_host = !matches!(fired, Fired::Step);
+        let acts = by_host && hook.starts_with(crate::calls::ADMIN_ACTION);
+        self.entered(hook, by_host);
         let found = entries.iter().filter_map(|&entry| {
             let registered = self.extensions.hook(entry);
             registered.map(|registered| (entry.0, registered))
@@ -1612,6 +1658,11 @@ impl Shared {
             let given = clean.as_deref().unwrap_or(given);
             let call = (ext, registered.callback);
             let target = Registered::Hook(registered);
+            if acts {
+                *lock(&self.acting) = Some(ext);
+                let checked = self.checked(ext, self.site.current_user());
+                self.site.hold_writes(!checked);
+            }
             let called = if author_field_filter(hook) {
                 self.call_nested(call, hook, given, target)
             } else {
@@ -1632,6 +1683,9 @@ impl Shared {
                 Fired::Filter if hook == UPLOAD_DIR || hook == UNIQUE_FILENAME => {
                     self.keeps_to_folders(ext, hook, args, answer.as_ref())
                 }
+                Fired::Filter if hook == QUERY_LOOP_VARS => {
+                    self.may_query(ext, registered.callback, args.first(), answer.as_ref())
+                }
                 Fired::Filter => true,
                 Fired::Action => false,
                 Fired::Print => {
@@ -1645,6 +1699,10 @@ impl Shared {
             if let (Some(answer), true, Some(first)) = (answer, replaces, args.first_mut()) {
                 *first = answered(grants, hook, first, answer);
             }
+        }
+        if acts {
+            *lock(&self.acting) = None;
+            self.site.hold_writes(false);
         }
         lock(&self.current).pop();
         printed
@@ -1705,6 +1763,30 @@ impl Shared {
             }
             _ => false,
         }
+    }
+
+    /// Whether an answer of extension `ext` to the filter of a query loop's
+    /// arguments names only what the extension may read; one that does not
+    /// is reported.
+    fn may_query(
+        &self,
+        ext: usize,
+        callback: u32,
+        given: Option<&Value>,
+        answer: Option<&Value>,
+    ) -> bool {
+        let extension = self.extensions.list.get(ext);
+        let (Some(extension), Some(given), Some(answer)) = (extension, given, answer) else {
+            return false;
+        };
+        let Err(why) = crate::calls::loop_vars(&extension.grants, given, answer) else {
+            return true;
+        };
+        if self.tells(extension) {
+            let fault = Fault::Value(format!("{why:?}"));
+            self.report(extension, QUERY_LOOP_VARS, Some(callback), fault);
+        }
+        false
     }
 
     /// Whether `cap` is a capability of extension `ext`'s own.
@@ -2030,6 +2112,11 @@ impl Shared {
         self.vouched(ext, user) && lock(&self.allowed).contains(&ext)
     }
 
+    /// Whether extension `ext` answers an `admin_action_` now.
+    pub(crate) fn acts(&self, ext: usize) -> bool {
+        *lock(&self.acting) == Some(ext)
+    }
+
     /// Notes that extension `ext` checked a nonce of `user`'s that the
     /// request sent.
     pub(crate) fn vouch(&self, ext: usize, user: u64) {
@@ -2286,6 +2373,47 @@ impl Shared {
         );
         *lock(&self.counting) = outer;
         matches!(answer, Called::Answered(_))
+    }
+
+    /// `call_user_func( $exporter['callback'], $email_address, $page )` of an
+    /// entry of the filter `list`: the first callback on the filter
+    /// `callback` of an extension with one on `list` too, so a person's
+    /// address goes only where the owner let personal data go.
+    fn personal_data(&self, list: &str, callback: &str, args: &[Value]) -> Option<Value> {
+        let extensions = self.extensions.list.iter().enumerate();
+        let mut found = Vec::new();
+        for (ext, extension) in extensions.filter(|(_, extension)| !extension.disabled()) {
+            let hooks = || {
+                extension
+                    .registered
+                    .hooks
+                    .iter()
+                    .filter(|hook| !hook.action)
+            };
+            if hooks().any(|hook| hook.hook == list) {
+                let named = hooks().filter(|hook| hook.hook == callback);
+                found.extend(named.map(|hook| (hook.priority, ext, hook.callback)));
+            }
+        }
+        let &(_, ext, number) = found.iter().min_by_key(|(priority, ..)| *priority)?;
+        let answer = self.call(ext, number, callback, args, Registered::Other);
+        Some(answer.unwrap_or_default())
+    }
+
+    /// `wp_add_privacy_policy_content( $name, $text )`, once for the same two.
+    pub(crate) fn add_policy_content(&self, name: String, text: String) -> Result<(), String> {
+        let mut policies = lock(&self.policies);
+        let added = (name, text);
+        if added.0.is_empty() || added.1.is_empty() || policies.contains(&added) {
+            return Ok(());
+        }
+        if policies.len() >= MAX_POLICIES {
+            return Err(format!(
+                "a request takes at most {MAX_POLICIES} policy texts"
+            ));
+        }
+        policies.push(added);
+        Ok(())
     }
 
     /// The `update_count_callback` running, if any.

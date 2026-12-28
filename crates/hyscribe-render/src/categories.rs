@@ -118,6 +118,7 @@ impl Renderer<'_> {
     pub(crate) fn categories(&mut self, block: &Block) -> Vec<u8> {
         self.categories_blocks += 1;
         let parsed = block.attrs.as_deref().unwrap_or_default();
+        self.read_query(block);
         let attributes = prepared("core/categories", parsed);
         let on = |name| attributes.get_str(name).is_some_and(|v| !v.is_empty());
         let taxonomy = attributes

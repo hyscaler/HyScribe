@@ -578,6 +578,34 @@ impl ActionSite for Admin<'_> {
     }
 }
 
+/// The post types the extensions registered, as hs-admin shows them.
+pub(crate) fn own_types(site: &Site) -> Vec<OwnType> {
+    let Some(running) = site.running.as_ref() else {
+        return Vec::new();
+    };
+    let taxonomies = running.request.taxonomies();
+    let types = running.request.post_types().into_iter();
+    types
+        .map(|(name, args)| {
+            let own = taxonomies
+                .iter()
+                .filter(|taxonomy| taxonomy.object_types.contains(&name))
+                .map(|taxonomy| OwnTaxonomy::registered(&taxonomy.name, &taxonomy.args))
+                .collect();
+            OwnType::registered(&name, &args, own)
+        })
+        .collect()
+}
+
+/// The taxonomies the extensions registered, as hs-admin shows them.
+pub(crate) fn own_taxonomies(site: &Site) -> Vec<TaxonomyScreen> {
+    let running = site.running.iter();
+    let registered = running.flat_map(|running| running.request.taxonomies());
+    registered
+        .map(|own| TaxonomyScreen::registered(&own.name, &own.object_types, &own.args))
+        .collect()
+}
+
 impl MenuUser for Admin<'_> {
     /// A capability of an extension's page may name several, joined by `|`:
     /// any one shows the page.
@@ -586,34 +614,10 @@ impl MenuUser for Admin<'_> {
         cap.split('|').any(has)
     }
     fn own_types(&self) -> Vec<OwnType> {
-        let Some(running) = self.site.running.as_ref() else {
-            return Vec::new();
-        };
-        let taxonomies = running.request.taxonomies();
-        let types = running.request.post_types();
-        types
-            .into_iter()
-            .map(|(name, args)| {
-                let own = taxonomies
-                    .iter()
-                    .filter(|taxonomy| taxonomy.object_types.contains(&name))
-                    .map(|taxonomy| OwnTaxonomy::registered(&taxonomy.name, &taxonomy.args))
-                    .collect();
-                OwnType::registered(&name, &args, own)
-            })
-            .collect()
+        own_types(self.site)
     }
     fn own_taxonomies(&self) -> Vec<TaxonomyScreen> {
-        let Some(running) = self.site.running.as_ref() else {
-            return Vec::new();
-        };
-        let registered = running.request.taxonomies();
-        registered
-            .iter()
-            .map(|taxonomy| {
-                TaxonomyScreen::registered(&taxonomy.name, &taxonomy.object_types, &taxonomy.args)
-            })
-            .collect()
+        own_taxonomies(self.site)
     }
     fn classic_widgets(&self) -> bool {
         classic_screen(self)
@@ -857,9 +861,7 @@ fn extension_action(admin: &Admin, screen: &str, asked: &Asked) -> Option<Respon
     if admin_menu(admin, &opened, Look::Block, "").is_none() {
         return Some(served(admin, Answer::from_page(None)));
     }
-    running.viewer.hold_writes(true);
     let answered = loaded(admin, &running.request, &hook);
-    running.viewer.hold_writes(false);
     let blank = || response(StatusCode::OK, screen_headers(), Vec::new());
     answered.or_else(|| (!lists).then(blank))
 }
@@ -2262,10 +2264,9 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     let mut vars = HashMap::new();
     // The extensions' taxonomies, which `WP_Query` filters by through their
     // query variable, or `taxonomy` with `term`.
-    let own: Vec<OwnTaxonomy> = admin
-        .own_types()
-        .into_iter()
-        .flat_map(|kind| kind.taxonomies)
+    let own: Vec<OwnTaxonomy> = hyscribe_model::hooks::taxonomies()
+        .iter()
+        .map(|own| OwnTaxonomy::registered(&own.name, &own.args))
         .collect();
     let mut chosen: Vec<(String, String)> = Vec::new();
     for (key, value) in args.as_array().unwrap_or_default() {

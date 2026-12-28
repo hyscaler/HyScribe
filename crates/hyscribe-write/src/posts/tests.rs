@@ -1945,6 +1945,117 @@ async fn every_cut(
     crate::tests::fails_at_each_step(setup, async |w, id| action(w, &ctx, id).await).await;
 }
 
+/// A post saved, updated or published without a term of an extension's
+/// taxonomy has its default term, or the database's error.
+#[tokio::test]
+async fn a_post_without_a_term_has_the_default_one() {
+    let args = br#"{"hierarchical":true,"default_term":{"name":"General"}}"#;
+    let own = hyscribe_model::hooks::RegisteredTaxonomy {
+        name: "ext_topic".into(),
+        object_types: vec!["post".into()],
+        args: hyscribe_phpser::json_decode(args).unwrap(),
+    };
+    let topic = Registered::of(&own);
+    let hooks = hyscribe_testkit::hooks::registered(Vec::new(), vec![own]);
+    let bare = async |w: &mut Write<'_>, ctx: &Context| {
+        let args = crate::terms::TermArgs::default();
+        let term = crate::terms::wp_insert_term(w, &topic, b"General", &args).await?;
+        let default = Value::Int(term.term_id.cast_signed());
+        crate::options::update_option(w, "default_term_ext_topic", &default, None).await?;
+        let id = wp_insert_post(w, ctx, oracle_post("draft")).await?;
+        wp_set_object_terms(w, id, &[], &topic, false).await?;
+        Ok(id)
+    };
+    let filed = async |w: &mut Write<'_>, id: u64| {
+        let default = site::option_int(w, "default_term_ext_topic").await?;
+        let terms = w.object_terms(id, "ext_topic").await?;
+        let terms: Vec<_> = terms.into_iter().map(|(term, _)| term).collect();
+        assert_eq!(terms, [default]);
+        Ok(())
+    };
+    hyscribe_model::hooks::within(Some(hooks), async {
+        every_cut(bare, async |w, ctx, _| {
+            let args = PostArgs {
+                tags_input: Some(Value::String(b"Tagged".to_vec())),
+                ..oracle_post("draft")
+            };
+            let id = wp_insert_post(w, ctx, args).await?;
+            assert_eq!(w.object_terms(id, "post_tag").await?.len(), 1);
+            filed(w, id).await
+        })
+        .await;
+        every_cut(bare, async |w, ctx, id| {
+            wp_publish_post(w, ctx, id, None).await?;
+            filed(w, id).await
+        })
+        .await;
+    })
+    .await;
+}
+
+/// The default term is for a post with none: a chosen term or one it has
+/// stays, and an empty choice counts as none.
+#[tokio::test]
+async fn a_chosen_term_keeps_the_default_one_away() {
+    let args =
+        br#"{"default_term":{"name":"General"},"update_count_callback":"_update_post_term_count"}"#;
+    let own = |name: &str, args: &[u8]| hyscribe_model::hooks::RegisteredTaxonomy {
+        name: name.into(),
+        object_types: vec!["post".into()],
+        args: hyscribe_phpser::json_decode(args).unwrap(),
+    };
+    let topic = Registered::of(&own("ext_topic", args));
+    assert_eq!(topic.counter, None);
+    let counted = own("ext_topic", br#"{"update_count_callback":"ext_count"}"#);
+    assert_eq!(
+        Registered::of(&counted).counter.as_deref(),
+        Some("ext_count")
+    );
+    let hooks = hyscribe_testkit::hooks::registered(Vec::new(), vec![own("ext_topic", args)]);
+    let ctx = admin();
+    let test = crate::tests::rolled_back(async |w| {
+        let args = crate::terms::TermArgs::default();
+        let mut made = Vec::new();
+        for name in [&b"General"[..], b"Red"] {
+            let term = crate::terms::wp_insert_term(w, &topic, name, &args).await;
+            made.push(term.unwrap().term_id);
+        }
+        let [general, red] = made[..] else {
+            panic!("{made:?}");
+        };
+        let default = Value::Int(general.cast_signed());
+        crate::options::update_option(w, "default_term_ext_topic", &default, None)
+            .await
+            .unwrap();
+        let of = async |w: &mut Write<'_>, id: u64| -> Vec<u64> {
+            let terms = w.object_terms(id, "ext_topic").await.unwrap();
+            terms.into_iter().map(|(term, _)| term).collect()
+        };
+        let chosen = |ids: &[u64]| {
+            let ids = (0..)
+                .zip(ids)
+                .map(|(at, id)| (Key::Int(at), Value::Int(id.cast_signed())));
+            vec![(topic.clone(), Value::Array(ids.collect()))]
+        };
+        let draft = |terms| PostArgs {
+            registered_terms: terms,
+            ..oracle_post("draft")
+        };
+        let none = wp_insert_post(w, &ctx, draft(chosen(&[]))).await.unwrap();
+        assert_eq!(of(w, none).await, [general]);
+        let id = wp_insert_post(w, &ctx, draft(chosen(&[red])))
+            .await
+            .unwrap();
+        assert_eq!(of(w, id).await, [red]);
+        let change = |args: &mut PostArgs| args.title = b"Changed".to_vec();
+        wp_update_post(w, &ctx, id, &change).await.unwrap();
+        assert_eq!(of(w, id).await, [red]);
+        wp_publish_post(w, &ctx, id, None).await.unwrap();
+        assert_eq!(of(w, id).await, [red]);
+    });
+    hyscribe_model::hooks::within(Some(hooks), test).await;
+}
+
 #[tokio::test]
 async fn database_errors_end_every_function() {
     let none = async |_: &mut Write<'_>, _: &Context| Ok(0);

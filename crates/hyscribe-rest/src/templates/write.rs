@@ -233,7 +233,8 @@ fn answerable(
         &title.unwrap_or_default(),
     );
     let siteurl = context.option("siteurl").unwrap_or_default();
-    Resolver::new(context.site.theme(), &siteurl).resolved(&content)?;
+    let plugins = context.site.reads().plugin_patterns();
+    Resolver::new((context.site.theme(), &plugins), &siteurl).resolved(&content)?;
     let slug = save.slug.clone().unwrap_or_default();
     let untitled = is_empty_string(&title) || title == slug;
     let described = description.is_some_and(|description| !is_empty_string(&description));

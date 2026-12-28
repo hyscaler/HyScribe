@@ -550,8 +550,8 @@ impl Site for TestSite {
         user == 3 && self.user_can(capability, &[])
     }
 
-    fn checked(&self) {
-        self.note("checked".into());
+    fn hold_writes(&self, unchecked: bool) {
+        self.note(format!("held {unchecked}"));
     }
 
     /// `edit_posts` and any capabilities set by [`TestSite::set_caps`],
@@ -642,6 +642,12 @@ impl Site for TestSite {
         Ok(data.unwrap_or(Value::Array(Vec::new())))
     }
 
+    fn derive(&self, slug: &str, namespace: &str, path: &str, callback: u32) -> Result<(), String> {
+        fails(path)?;
+        self.note(format!("derive {slug} {namespace} {path} {callback}"));
+        Ok(())
+    }
+
     fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         fails(handle)?;
         self.note(format!("enqueue {kind:?} {handle}"));
@@ -725,6 +731,18 @@ impl Site for TestSite {
                 fails(name)?;
                 Value::Bool(name == "is_home")
             }
+            ThemeCall::BlockPattern(name, _) | ThemeCall::UnregisterPattern(name, _)
+                if name.starts_with("twentytwentyfive/") =>
+            {
+                return Err("the theme's".into());
+            }
+            ThemeCall::BlockPattern(name, pattern) => {
+                let content = pattern.get_str("content").map(Value::to_php_string);
+                let content = content.unwrap_or_default();
+                self.note(format!("{name}: {}", String::from_utf8_lossy(&content)));
+                Value::Null
+            }
+            ThemeCall::UnregisterPattern(name, _) => Value::Bool(name.ends_with("gone")),
             ThemeCall::Print(name, _) | ThemeCall::Get(name, _) if name == "bytes" => bytes,
             ThemeCall::Print(name, index) if name == "dynamic_sidebar" => {
                 match index.first().map(Value::to_php_string).as_deref() {
@@ -1816,6 +1834,18 @@ fn interactivity_stores_are_the_extension_s_own() -> Result<(), Fault> {
         "true".into(),
         "true".into(),
         r#"Err(SdkError::Failed("the database went away"))"#.into(),
+        r#"Ok("{\"a\":{},\"b\":[],\"7\":[{},{\"c\":{}}]}")"#.into(),
+        r#"Ok("[]")"#.into(),
+        "Ok(())".into(),
+        denied("other/a"),
+        "Err(SdkError::Invalid(\"a path is at most 32 keys joined by dots, 256 bytes in all\"))"
+            .into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        "true".into(),
+        r#"Err(SdkError::Failed("the database went away"))"#.into(),
     ];
     assert_eq!(round(&request, "ext_interactivity"), wanted.join(" "));
     let logged = site.logged();
@@ -1825,6 +1855,8 @@ fn interactivity_stores_are_the_extension_s_own() -> Result<(), Fault> {
     ] {
         assert!(logged.contains(&line.to_string()), "{logged:?}");
     }
+    let derived = format!("derive ext ext/a b.c {}", callback("DerivedTag"));
+    assert!(logged.contains(&derived), "{logged:?}");
     Ok(())
 }
 
@@ -1943,6 +1975,12 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "edited_term",
             "embed_defaults",
             "emoji_svg_url",
+            "ext_erase_bad",
+            "ext_erase_last",
+            "ext_erase_orders",
+            "ext_export_bad",
+            "ext_export_last",
+            "ext_export_orders",
             "ext_gone",
             "ext_label_box",
             "frontpage_template",
@@ -1997,6 +2035,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "term_search_min_chars",
             "the_editor",
             "the_editor_content",
+            "the_title",
             "tiny_mce_before_init",
             "tiny_mce_plugins",
             "use_block_editor_for_post",
@@ -2025,6 +2064,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "wp_mail_from_name",
             "wp_mail_succeeded",
             "wp_print_footer_scripts",
+            "wp_privacy_personal_data_erasers",
+            "wp_privacy_personal_data_exporters",
             "wp_resource_hints",
             "wp_revisions_to_keep",
             "wp_theme_json_data_theme",
@@ -2209,6 +2250,11 @@ fn registers_in_init_only() -> Result<(), Fault> {
                 skips_inner: true
             },
             Block {
+                path: "blocks/loop".into(),
+                render: Some(callback("QueryLoop")),
+                skips_inner: false
+            },
+            Block {
                 path: "blocks/live".into(),
                 render: Some(callback("Live")),
                 skips_inner: false
@@ -2336,10 +2382,10 @@ fn core_callbacks_are_taken_off_by_the_listed_few() -> Result<(), Fault> {
         invalid("wpautop", 11, "the_content"),
         invalid("unknown", 10, "the_content"),
         invalid("wpautop", 10, "ext_core"),
-        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+        r#"Err(SdkError::Denied("comment_text is not in the manifest"))"#.to_string(),
         "Ok(true)".to_string(),
         "Ok(false)".to_string(),
-        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+        r#"Err(SdkError::Denied("comment_text is not in the manifest"))"#.to_string(),
         // One WordPress no longer adds: nothing to take off, nothing ported to put back.
         "Ok(false)".to_string(),
         "Ok(false)".to_string(),
@@ -2857,7 +2903,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         None
     );
     assert_eq!(
-        request.block(0, 7, [Value::Null, Value::Null, Value::Null]),
+        request.block(0, 8, [Value::Null, Value::Null, Value::Null]),
         None
     );
     assert_eq!(
@@ -3455,7 +3501,9 @@ fn an_admin_action_redirects_after_its_checks() -> Result<(), Fault> {
         });
         let request = loaded.request(&site);
         request.action(action, &[]);
-        let told = held(&site.log).iter().any(|line| line == "checked");
+        // Let go once by the checks, and again as the action ends.
+        let log = held(&site.log);
+        let told = log.iter().filter(|line| *line == "held false").count() == 2;
         (request.answer(), told)
     };
     let unchecked = "admin_action_ext_unchecked";
@@ -3484,6 +3532,34 @@ fn an_admin_action_redirects_after_its_checks() -> Result<(), Fault> {
     assert!(told);
     let (answer, told) = ask(copy, &link, &[]);
     assert!(matches!(answer, Some(Answer::Died(_, _, 403))) && !told);
+    Ok(())
+}
+
+/// The checks of one extension let no other write on the same action, and a
+/// check outside one lets go of nothing.
+#[test]
+fn an_admin_action_waits_for_each_extension_s_checks() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let holds = |fire: &dyn Fn(&Request)| {
+        let site = TestSite::new();
+        *held(&site.caps) = vec!["read".to_string()];
+        let fields = [("only", "first"), ("_wpnonce", "nonce-ext-unchecked")]
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), text(value)));
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            request: Value::Array(fields.to_vec()),
+            ..Superglobals::default()
+        });
+        fire(&loaded.request(&site));
+        assert!(site.option("ext_unchecked").is_some());
+        let log = held(&site.log);
+        let holds = log.iter().filter_map(|line| line.strip_prefix("held "));
+        holds.collect::<Vec<_>>().join(" ")
+    };
+    let action = "admin_action_ext_unchecked";
+    let each = holds(&|request| request.action(action, &[]));
+    assert_eq!(each, "true false true false");
+    let fired = holds(&|request| drop(request.filter("ext_refire", text(action), &[])));
+    assert_eq!(fired, "");
     Ok(())
 }
 
@@ -3550,7 +3626,11 @@ fn the_request_lists_what_the_running_extensions_registered() -> Result<(), Faul
     assert!(!own.is_empty());
     let named: Vec<_> = own
         .iter()
-        .map(|t| (t.name.clone(), t.args.clone()))
+        .map(|t| hyscribe_model::hooks::RegisteredTaxonomy {
+            name: t.name.clone(),
+            object_types: t.object_types.clone(),
+            args: t.args.clone(),
+        })
         .collect();
     assert_eq!(Dispatch::taxonomies(&request), named);
     assert_eq!(request.post_meta_keys().len(), 1);
@@ -7043,5 +7123,107 @@ fn a_hook_that_does_not_cross_is_counted_and_told_where_it_decides() -> Result<(
         cron.filter("ext_trap", text("x"), &[]);
     }
     assert_eq!(told("ext_echo", true), (0, 0));
+    Ok(())
+}
+
+/// A pattern taken out says whether one was registered.
+#[test]
+fn patterns_are_taken_out_once() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_hooks", "patterns");
+    request.action("init", &[]);
+    let told = [
+        vec!["true"; 11],
+        vec!["false"; 3],
+        vec!["true", "false", "false"],
+    ]
+    .concat();
+    let told = format!("hyscribe-test/answers: [{}]", told.join(","));
+    let logged = site.logged();
+    assert!(logged.contains(&told), "{logged:?}");
+    Ok(())
+}
+
+/// The answer to a query loop's filter is taken where the manifest grants
+/// what it names, and only that filter's is looked at.
+#[test]
+fn a_query_loop_s_filter_reads_what_is_granted() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    site.set_option("ext_hooks", "loops");
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let vars = json(r#"{"post_type":"post"}"#);
+    let filtered = |ext: &str| {
+        let block = format!(r#"{{"name":"a/b","context":{{"query":{{"ext":"{ext}"}}}}}}"#);
+        request.filter(
+            "query_loop_block_query_vars",
+            vars.clone(),
+            &[json(&block), Value::Int(1)],
+        )
+    };
+    let any = json(r#"{"post_type":"post","post_status":"any"}"#);
+    assert_eq!(filtered("any"), any);
+    assert_eq!(request.reports(), []);
+    assert_eq!(filtered("secret"), vars);
+    assert_eq!(request.reports().len(), 1);
+    let secret = json(r#"{"meta_key":"_secret"}"#);
+    assert_eq!(
+        request.filter("render_block_data", secret.clone(), &[]),
+        secret
+    );
+    assert_eq!(request.reports().len(), 1);
+    // A derived state's callback runs beside the extension's own instance.
+    let element = json(r#"{"attributes":{"id":"a"}}"#);
+    let derived = callback("DerivedTag");
+    let answer = request.callback_nested("ext", derived, "x", &[Value::Null, element]);
+    assert_eq!(answer, Some(text("a")));
+    Ok(())
+}
+
+/// An entry's callback runs for the extension that is on the list's filter
+/// too, with the address and the page: a filter it holds alone, or a name no
+/// one holds, is no callback, and one that does not answer answers null.
+#[test]
+fn personal_data_is_asked_of_an_extension_on_the_list() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    const LIST: &str = "wp_privacy_personal_data_exporters";
+    let page = || [text("a@b.test"), Value::Int(2)];
+    let loaded = load(&["ext"], Limits::default())?;
+    let plain = loaded.request(&TestSite::new());
+    assert_eq!(plain.personal_data(LIST, "ext_echo", page()), None);
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "personal");
+    let (host, folder) = (Host::new()?, tempfile::tempdir().unwrap());
+    let prepared = host.prepare(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.10",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let over: Arc<dyn Site> = site.clone();
+    let extension = Arc::new(prepared.start(Some(&over))?);
+    let extensions = Arc::new(Extensions::new(vec![extension]));
+    let request = Request::new(&host, &extensions, over);
+    assert_eq!(
+        request.personal_data(LIST, "ext_echo", page()),
+        Some(text("a@b.test"))
+    );
+    assert_eq!(request.personal_data(LIST, "ext_export_gone", page()), None);
+    // An action of the name is no filter.
+    assert_eq!(request.personal_data(LIST, "ext_action", page()), None);
+    assert_eq!(
+        request.personal_data("admin_init", "ext_echo", page()),
+        None
+    );
+    assert_eq!(
+        request.personal_data(LIST, "ext_trap", page()),
+        Some(Value::Null)
+    );
     Ok(())
 }

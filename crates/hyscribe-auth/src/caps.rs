@@ -282,8 +282,8 @@ pub fn taxonomy_cap(taxonomy: &str, name: &str) -> Option<String> {
 /// request registered it, else `None`.
 pub fn own_taxonomy_caps(taxonomy: &str) -> Option<OwnCaps> {
     let own = hyscribe_model::hooks::taxonomies();
-    let (_, args) = own.into_iter().find(|(name, _)| name == taxonomy)?;
-    Some(OwnCaps::registered(&args))
+    let own = own.into_iter().find(|own| own.name == taxonomy)?;
+    Some(OwnCaps::registered(&own.args))
 }
 
 /// [`taxonomy_cap`] for a taxonomy core registers or an extension did.

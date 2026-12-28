@@ -8,9 +8,12 @@ use hyscribe_admin::actions::{Asked, action};
 use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_admin::posts::Answer;
 use hyscribe_admin::revisions::RevisionArgs;
+use hyscribe_auth::caps::taxonomy_cap;
 use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Meta, PostFields, UserFields, Write};
-use hyscribe_phpser::{Key, Value, absint, add_query_arg, addslashes, lookup, remove_query_arg};
+use hyscribe_phpser::{
+    Key, Value, absint, add_query_arg, addslashes, lookup, remove_query_arg, wp_slash,
+};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_write::actions::{apply_filters, fired};
 use hyscribe_write::caps::Caps;
@@ -25,40 +28,11 @@ use hyscribe_write::posts::{
 use hyscribe_write::terms::{Registered, Taxonomy, TermList, TermRef, wp_set_post_terms};
 use hyscribe_write::{Error, wp_timezone};
 
+use super::terms::taken;
 use super::{Acting, Ajax, Saving, Stop, classic, id_of, read, referer, text};
 
-/// What the lists' forms never send and `edit_post()` or `wp_insert_post()`
-/// act on: custom fields, post format fields, the edit screen's buttons.
-const UNSENT: [&str; 25] = [
-    "tags_input",
-    "_thumbnail_id",
-    "file",
-    "context",
-    "trackback_url",
-    "post_author_override",
-    "saveasdraft",
-    "saveasprivate",
-    "publish",
-    "advanced",
-    "pending",
-    "visibility",
-    "meta",
-    "deletemeta",
-    "metakeyselect",
-    "metakeyinput",
-    "_format_url",
-    "_format_link_url",
-    "_format_quote_source_url",
-    "_format_quote",
-    "_format_quote_source_name",
-    "_format_image",
-    "_format_gallery",
-    "_format_audio_embed",
-    "_format_video_embed",
-];
-
 /// The fields read as text, where PHP fails on an array.
-pub(super) const TEXTS: [&str; 21] = [
+const TEXTS: [&str; 26] = [
     "post_title",
     "post_name",
     "post_date",
@@ -80,15 +54,18 @@ pub(super) const TEXTS: [&str; 21] = [
     "hh",
     "mn",
     "ss",
+    "content",
+    "excerpt",
+    "trackback_url",
+    "metakeyselect",
+    "metakeyinput",
 ];
 
-/// Refuses as not ported a request with a field of [`UNSENT`], or an array
-/// for a field of [`TEXTS`].
-fn sent_by_the_lists(fields: &Data) -> Result<(), Error> {
-    let unsent = UNSENT.iter().any(|name| fields.get(name).is_some());
+/// Refuses as not ported an array for a field of [`TEXTS`].
+pub(super) fn sent_as_text(fields: &Data) -> Result<(), Error> {
     let array = |name: &&str| matches!(fields.get(name), Some(Value::Array(_)));
-    match unsent || TEXTS.iter().any(array) {
-        true => Err(Error::Unported("a field the lists do not send")),
+    match TEXTS.iter().any(array) {
+        true => Err(Error::Unported("an array for a field that is text")),
         false => Ok(()),
     }
 }
@@ -551,7 +528,7 @@ impl Data {
     }
 
     /// `$data[ $name ]` as a string, if set: one of [`TEXTS`], which
-    /// [`sent_by_the_lists`] keeps from being an array.
+    /// [`sent_as_text`] keeps from being an array.
     pub(super) fn text(&self, name: &str) -> Option<Vec<u8>> {
         self.get(name).map(Value::to_php_string)
     }
@@ -560,11 +537,6 @@ impl Data {
     fn pressed(&self, name: &str) -> bool {
         self.get(name)
             .is_some_and(|value| value.as_bytes() != Some(b""))
-    }
-
-    /// The names of the fields, those set to null too.
-    pub(super) fn names(&self) -> impl Iterator<Item = Vec<u8>> {
-        self.0.iter().map(|(name, _)| name.to_php_string())
     }
 
     /// The comments and pings not sent as open, closed.
@@ -836,6 +808,7 @@ async fn update(
     let author = data.get("post_author").map_or(0, Value::to_int);
     let (parent, order) = (int("post_parent"), int("menu_order"));
     let edit_date = data.filled("edit_date");
+    let tags = data.get("tags_input").cloned().map(wp_slash);
     let lossy = |value: &Option<Vec<u8>>| value.as_deref().map(text);
     let (date, date_gmt, status, comments, pings) = (
         lossy(&date),
@@ -883,6 +856,7 @@ async fn update(
             args.category.clone_from(&category);
         }
         args.edit_date = edit_date;
+        args.tags_input.clone_from(&tags);
     };
     match given {
         Some((kind, registered_terms, thumbnail)) => {
@@ -972,6 +946,8 @@ pub(super) async fn edit_post(
     if let Some(format) = data.get("post_format") {
         set_post_format(write, id, &format.to_php_string()).await?;
     }
+    let ctx = context(asked, site, (&caps, &post.post_type));
+    classic::change_format_fields(write, (&ctx, id), &data).await?;
     classic::change_fields(write, (&caps, id, site), &data).await?;
     let mut terms = Vec::new();
     let mut own_terms = Vec::new();
@@ -982,38 +958,21 @@ pub(super) async fn edit_post(
                 b"category" => Taxonomy::Category,
                 b"post_tag" => Taxonomy::PostTag,
                 _ => {
-                    let own = own_type.as_ref().and_then(|kind| kind.taxonomy(&name));
-                    let screen = own.and_then(|own| {
-                        site.registered_taxonomies()
-                            .into_iter()
-                            .find(|screen| screen.name == own.name)
-                    });
-                    let (Some(own), Some(screen)) = (own, screen) else {
-                        return Err(Error::Unported(
-                            "a taxonomy but categories, tags and the type's own",
-                        ));
+                    let screens = site.registered_taxonomies();
+                    let screen = screens.iter().find(|own| own.name.as_bytes() == name);
+                    let Some(screen) = screen else {
+                        // `get_taxonomy()` finds none of a name no one registered.
+                        if taxonomy_cap(&text(&name), "assign_terms").is_none() {
+                            continue;
+                        }
+                        return Err(Error::Unported("another taxonomy of core's"));
                     };
-                    // `current_user_can( $taxonomy->cap->assign_terms )`.
                     if caps.can(&screen.assign_terms, &[]) {
-                        let terms = match given {
-                            // `array_filter()`, then IDs of a hierarchical taxonomy
-                            // and names of a flat one, as `wp_set_post_terms()` reads.
-                            Value::Array(list) => Value::Array(
-                                list.iter()
-                                    .filter(|(_, term)| !term.is_empty())
-                                    .map(|(key, term)| {
-                                        let term = if screen.hierarchical {
-                                            Value::Int(term.to_int())
-                                        } else {
-                                            term.clone()
-                                        };
-                                        (key.clone(), term)
-                                    })
-                                    .collect(),
-                            ),
-                            names => Value::String(addslashes(&names.to_php_string())),
-                        };
-                        own_terms.push((own.clone(), terms));
+                        // PHP's `array_map()` of a text is a fatal error.
+                        if screen.hierarchical && !matches!(given, Value::Array(_)) {
+                            return Err(Error::Unported("a text for the terms of a taxonomy"));
+                        }
+                        own_terms.push((taken(screen), sent_terms(screen, given)));
                     }
                     continue;
                 }
@@ -1028,8 +987,11 @@ pub(super) async fn edit_post(
             terms.push((taxonomy, values));
         }
     }
+    let mut data = data;
+    // PHP asks no capability for the tags of `tags_input`.
     if !caps.can("edit_posts", &[]) {
         terms.clear();
+        data.unset("tags_input");
     }
     if post.post_type == "attachment" {
         super::media::edit_fields(write, (id, post), &data).await?;
@@ -1037,7 +999,6 @@ pub(super) async fn edit_post(
     classic::add_field(write, (&caps, id, site), asked.post).await?;
     let me = i64::try_from(asked.user).unwrap_or_default();
     update_post_meta(write, id, "_edit_last", Value::Int(me)).await?;
-    let ctx = context(asked, site, (&caps, &post.post_type));
     let listed = site.page_template_slugs(&post.post_type);
     let image = data.get("_thumbnail_id").map(Value::to_int);
     let attachment = post.post_type == "attachment";
@@ -1082,7 +1043,7 @@ pub(super) fn inline_save<'a>(
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
         let mut data = Data(asked.post.to_vec());
-        sent_by_the_lists(&data)?;
+        sent_as_text(&data)?;
         let id = id_of(data.get("post_ID"));
         let screen = data.get("screen").and_then(Value::as_bytes);
         let post = existing(write, id).await?;
@@ -1233,28 +1194,9 @@ async fn attachment_status(write: &mut Write<'_>, id: u64) -> Result<String, Err
     }
 }
 
-/// The fields `edit_post()` reads that are not ported: a request sending one
-/// is refused, as it would be saved otherwise than PHP saves it.
-const UNPORTED_FIELDS: [&str; 14] = [
-    "meta",
-    "deletemeta",
-    "addmeta",
-    "metakeyselect",
-    "metakeyinput",
-    "trackback_url",
-    "saveasdraft",
-    "saveasprivate",
-    "publish",
-    "advanced",
-    "pending",
-    "visibility",
-    "tags_input",
-    "_thumbnail_id",
-];
-
-/// `post.php?action=editpost`: an attachment as its edit screen sends it, a
-/// post or page as the block editor's meta boxes do (the request of
-/// `meta-box-loader`), or a post as the classic editor does: `edit_post()`,
+/// `post.php?action=editpost`: an attachment as its edit screen sends it, or
+/// a post as the classic editor or the block editor's meta boxes (the request
+/// of `meta-box-loader`) do: `edit_post()`,
 /// then `redirect_post()` back to the screen.
 pub(super) fn editpost<'a>(
     write: &'a mut Write<'_>,
@@ -1265,9 +1207,8 @@ pub(super) fn editpost<'a>(
         let mut data = Data(asked.post.to_vec());
         let id = id_of(data.get("post_ID"));
         let post = existing(write, id).await?;
-        let loader = asked.get("meta-box-loader").is_some();
-        match (post.post_type.as_str(), loader) {
-            ("attachment", _) => {
+        match post.post_type.as_str() {
+            "attachment" => {
                 let sent = |name: &Key| {
                     let name = name.to_php_string();
                     name.starts_with(b"id3_")
@@ -1282,25 +1223,9 @@ pub(super) fn editpost<'a>(
                     .into());
                 }
             }
-            ("post" | "page", true) => {
-                let sent = data.0.iter().map(|(name, _)| name.to_php_string());
-                let unported = |name: Vec<u8>| {
-                    UNPORTED_FIELDS.iter().any(|field| field.as_bytes() == name)
-                        || name.starts_with(b"_format_")
-                        || name.starts_with(b"id3_")
-                        || name == b"attachments"
-                };
-                if sent.into_iter().any(unported)
-                    || TEXTS
-                        .iter()
-                        .any(|name| matches!(data.get(name), Some(Value::Array(_))))
-                {
-                    return Err(Error::Unported("a field the editor's meta boxes send").into());
-                }
-            }
             _ => {
                 classic::editable(site, &post)?;
-                classic::sent_by_the_form(&data)?;
+                sent_as_text(&data)?;
             }
         }
         let caps = Caps::load(write, asked.user, Some(id), site.constants()).await?;
@@ -1411,29 +1336,48 @@ fn tag_names(names: &[u8]) -> Vec<Value> {
         .collect()
 }
 
+/// The terms sent of an extension's taxonomy as `wp_insert_post()` sets them:
+/// the IDs of a hierarchical one, the names of a flat one, slashed.
+fn sent_terms(taxonomy: &TaxonomyScreen, given: &Value) -> Value {
+    let Value::Array(list) = given else {
+        return Value::String(addslashes(&given.to_php_string()));
+    };
+    let terms = list.iter().map(|(key, term)| {
+        let term = match taxonomy.hierarchical {
+            true => Value::Int(term.to_int()),
+            false => wp_slash(term.clone()),
+        };
+        (key.clone(), term)
+    });
+    Value::Array(terms.filter(|(_, term)| !term.is_empty()).collect())
+}
+
 /// `array_map( 'absint', $terms )` of a hierarchical taxonomy's.
 fn term_ids(terms: &Value) -> Vec<Value> {
     let ids = terms.as_array().unwrap_or_default().iter();
     ids.map(|(_, id)| Value::Int(id.to_int().abs())).collect()
 }
 
-/// The terms Bulk Edit saves on post `id` of each of its type's own
-/// taxonomies its form shows and the user may assign: those it has, then
-/// the ones added. Terms of a taxonomy its type does not have are not ported.
+/// The terms Bulk Edit saves on post `id` of `post_type`: of each taxonomy an
+/// extension registered for it with a Quick Edit field those it has, then the
+/// ones `added`, and of any other those `sent`, where the user may assign them.
 async fn bulk_own_terms(
     write: &mut Write<'_>,
-    (id, caps, kind): (u64, &Caps, Option<&PostType>),
-    (screens, added): (&[TaxonomyScreen], &[(&str, Vec<Value>)]),
+    (id, caps, post_type): (u64, &Caps, &str),
+    screens: &[TaxonomyScreen],
+    added: &[(&str, Vec<Value>)],
+    sent: &[(Key, Value)],
 ) -> Result<Vec<(Registered, Value)>, Error> {
-    let of = |name: &str| kind.and_then(|kind| kind.taxonomy(name.as_bytes()));
-    if added.iter().any(|(name, _)| of(name).is_none()) {
-        return Err(Error::Unported("terms of another type's taxonomy"));
-    }
     let mut own_terms = Vec::new();
-    for screen in screens.iter().filter(|screen| screen.quick_edit) {
-        let Some(own) = of(&screen.name).filter(|_| caps.can(&screen.assign_terms, &[])) else {
+    let assigned = |screen: &&TaxonomyScreen| caps.can(&screen.assign_terms, &[]);
+    for screen in screens.iter().filter(assigned) {
+        let linked = screen.object_types.iter().any(|name| name == post_type);
+        if !linked || !screen.quick_edit {
+            if let Some(sent) = lookup(sent, &screen.name).filter(|terms| !terms.is_empty()) {
+                own_terms.push((taken(screen), sent_terms(screen, sent)));
+            }
             continue;
-        };
+        }
         let mut terms = Vec::new();
         for (term, _) in write.object_terms(id, &screen.name).await? {
             if screen.hierarchical {
@@ -1448,7 +1392,7 @@ async fn bulk_own_terms(
         // `array_filter()`: neither an empty name nor the form's 0.
         let kept = terms.into_iter().filter(|term| !term.is_empty());
         let list = (0..).zip(kept).map(|(at, term)| (Key::Int(at), term));
-        own_terms.push((own.clone(), Value::Array(list.collect())));
+        own_terms.push((taken(screen), Value::Array(list.collect())));
     }
     Ok(own_terms)
 }
@@ -1461,7 +1405,10 @@ async fn bulk_edit_posts(
     (list_caps, list_type): (&Caps, &str),
 ) -> Result<[usize; 3], Error> {
     let mut shared = request(asked);
-    sent_by_the_lists(&shared)?;
+    sent_as_text(&shared)?;
+    if shared.get("_thumbnail_id").is_some() {
+        return Err(Error::Unported("a featured image for several posts"));
+    }
     // A `-1`, No Change, is unset with the other fields below.
     let status = shared.get("_status").cloned();
     shared.set("post_status", status.unwrap_or(Value::Null));
@@ -1514,9 +1461,10 @@ async fn bulk_edit_posts(
                 (b"post_tag", Value::String(names)) => new_tags = tag_names(names),
                 (b"post_format", Value::String(_)) => {}
                 (name, terms) => {
-                    let own = screens
-                        .iter()
-                        .find(|own| own.quick_edit && own.name.as_bytes() == name);
+                    let own = screens.iter().find(|own| own.name.as_bytes() == name);
+                    if own.is_none() && taxonomy_cap(&text(name), "assign_terms").is_none() {
+                        continue;
+                    }
                     let new = match (own, terms) {
                         (Some(own), Value::Array(_)) if own.hierarchical => term_ids(terms),
                         (Some(own), Value::String(names)) if !own.hierarchical => tag_names(names),
@@ -1565,8 +1513,10 @@ async fn bulk_edit_posts(
             locked_count += 1;
             continue;
         }
-        let own_terms =
-            bulk_own_terms(write, (id, &caps, own_type.as_ref()), (&screens, &new_own)).await?;
+        let sent = shared.get("tax_input").and_then(Value::as_array);
+        let sent = sent.unwrap_or_default();
+        let of = (id, &caps, post.post_type.as_str());
+        let own_terms = bulk_own_terms(write, of, &screens, &new_own, sent).await?;
         let mut data = shared.clone();
         let mut terms = Vec::new();
         let own_args = types.iter().find(|own| own.name == post.post_type);
@@ -1665,9 +1615,13 @@ async fn bulk_edit_posts(
         }
         let ctx = context(asked, site, (&caps, &post.post_type));
         let listed = site.page_template_slugs(&post.post_type);
-        let own = own_type
+        let kind = own_type
             .as_ref()
-            .map(|kind| (Typed::Own(kind), own_terms, None));
+            .map_or(Typed::Core(&post.post_type), Typed::Own);
+        let own = Some((kind, own_terms, None));
+        if !caps.can("edit_posts", &[]) {
+            data.unset("tags_input");
+        }
         let edit = Edit {
             data,
             autosave: false,

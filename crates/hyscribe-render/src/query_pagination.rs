@@ -31,13 +31,15 @@ impl Renderer<'_> {
     }
 
     /// `render_block_core_query_pagination_previous()`.
-    pub(crate) fn query_pagination_previous(&self, block: &Block) -> Vec<u8> {
+    pub(crate) fn query_pagination_previous(&mut self, block: &Block) -> Vec<u8> {
+        self.read_query(block);
         let content = self.previous_link(block);
         self.enhanced_link(content, b"wp-block-query-pagination-previous", b"previous")
     }
 
     /// `render_block_core_query_pagination_next()`.
-    pub(crate) fn query_pagination_next(&self, block: &Block) -> Vec<u8> {
+    pub(crate) fn query_pagination_next(&mut self, block: &Block) -> Vec<u8> {
+        self.read_query(block);
         let content = self.next_link(block);
         self.enhanced_link(content, b"wp-block-query-pagination-next", b"next")
     }
@@ -128,15 +130,19 @@ impl Renderer<'_> {
         // Past the query's `pages`, or on its last page, there is no next.
         let (key, page) = own_page(&self.context);
         let pages = self.query_pages();
+        if pages != 0 && pages <= page {
+            return Vec::new();
+        }
         let max = own_counts(&self.context, page).2;
-        if pages != 0 && pages <= page || max == 0 || max == page {
+        if max == 0 || max == page {
             return Vec::new();
         }
         link(&own_link(request, &key, page + 1), &wrapper, &label)
     }
 
     /// `render_block_core_query_pagination_numbers()`.
-    pub(crate) fn query_pagination_numbers(&self, block: &Block) -> Vec<u8> {
+    pub(crate) fn query_pagination_numbers(&mut self, block: &Block) -> Vec<u8> {
+        self.read_query(block);
         let name = "core/query-pagination-numbers";
         let parsed = block.attrs.as_deref().unwrap_or_default();
         let mid_size = prepared(name, parsed)

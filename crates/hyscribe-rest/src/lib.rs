@@ -67,6 +67,7 @@ use response::{RestError, object, text};
 
 pub use comments::supports_notes;
 pub use comments::write::CommentSave;
+pub use editor::patterns::{is_core_pattern, is_core_pattern_category};
 pub use plugins::{PluginRoute, settable};
 pub use posts::meta::MetaWrite;
 pub use posts::write::{Edit, Modifier, Outcome, Plan, Save, Upload, Write};
@@ -103,6 +104,12 @@ pub trait Site {
     /// theme's.
     fn extension_block_styles(&self) -> (bool, Vec<(String, Value)>) {
         (false, Vec::new())
+    }
+
+    /// The variations of the core block `block` for the post types and
+    /// taxonomies extensions register, after its own.
+    fn extension_variations(&self, _block: &[u8]) -> Vec<Value> {
+        Vec::new()
     }
 
     /// The classic themes installed as packages, beside the embedded themes.
@@ -1473,10 +1480,14 @@ fn finish(
 
 /// The description of the route `regex`, as `get_data_for_route()` gives
 /// it in the `help` context: core's exported by
-/// `reference/wordpress/export.sh`, an extension's made like them.
+/// `reference/wordpress/export.sh`, with the taxonomies extensions registered
+/// for posts and pages, an extension's made like them.
 pub(crate) fn describe(context: &Context, regex: &str) -> Value {
     let core = descriptions().get_str(regex).cloned();
-    let description = core.unwrap_or_else(|| described::own(context, regex));
+    let description = match core {
+        Some(core) => described::linked(regex, core),
+        None => described::own(context, regex),
+    };
     placed(description, b"%rest_url%", &|path| context.rest_url(path))
 }
 

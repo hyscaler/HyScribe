@@ -2670,7 +2670,8 @@ impl crate::posts::PostsSite for Role {
         if name == "category_children" && self.variant() == "stale" {
             return Some(b"a:0:{}".to_vec());
         }
-        if name == "show_avatars" && ["noavatars", "u3noavatars"].contains(&self.variant())
+        if name == "show_avatars"
+            && ["noavatars", "u3noavatars", "e5lockplain"].contains(&self.variant())
             || name == "blog_public" && self.variant() == "layout"
         {
             return Some(b"0".to_vec());
@@ -2741,6 +2742,7 @@ impl crate::posts::PostsSite for Role {
             ("h9locks", 304, "_edit_lock") => b"9999999999",
             ("h9locks", 304, "_edit_last") => b"2",
             ("h9locks", 305, "_edit_lock") => b"9999999999:99",
+            ("e5lock" | "e5lockplain", _, "_edit_lock") => b"9999999999:701",
             ("s2published", 2, "_customize_changeset_uuid") => b"a b&c",
             _ => b"",
         };
@@ -2758,6 +2760,16 @@ impl crate::posts::PostsSite for Role {
     fn userdata(&self, id: u64) -> Option<hyscribe_model::User> {
         if self.ttd() {
             return crate::media::content::user(id);
+        }
+        if self.variant().starts_with("e5lock") {
+            // The holder of the locks, a user of `reference/rest/users.sql`.
+            return (id == 701).then(|| hyscribe_model::User {
+                id,
+                display_name: b"editor".to_vec(),
+                login: b"editor".to_vec(),
+                email: b"editor@example.test".to_vec(),
+                ..hyscribe_model::User::default()
+            });
         }
         let listed = || {
             let users = self.content_users(self.users_content());

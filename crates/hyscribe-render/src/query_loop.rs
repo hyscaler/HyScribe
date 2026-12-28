@@ -14,10 +14,12 @@ use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, TermFilter};
 use hyscribe_phpser::{Key, Value, absint, decode, isset, php_trim, stripslashes, urldecode};
 
 use crate::blocks::Block;
-use crate::core_blocks::{Context, QueryContext, prepared};
-use crate::elements::elements_class;
+use crate::compose::item_of;
+use crate::core_blocks::{Context, prepared};
 use crate::formatting::sanitize_title;
 use crate::post::post_class_asking;
+use crate::query_vars::{FORMATS, changed};
+use crate::site::{Site, taxonomy_viewable};
 use crate::supports::get_block_wrapper_attributes;
 use crate::template::Renderer;
 
@@ -33,17 +35,7 @@ impl Renderer<'_> {
             .cloned();
         let enhanced_pagination =
             attributes.get_str("enhancedPagination") == Some(&Value::Bool(true));
-        let context = QueryContext {
-            id: id.clone(),
-            query: attributes.get_str("query").cloned().unwrap_or(Value::Null),
-            display_layout: attributes.get_str("displayLayout").cloned(),
-            enhanced_pagination,
-        };
-        let outer = self.context.query.replace(context);
-        let (item, root) = (self.item_from.take(), self.root_from.take());
         let content = self.saved_markup(block);
-        (self.item_from, self.root_from) = (item, root);
-        self.context.query = outer;
         match id.filter(|_| enhanced_pagination) {
             Some(id) => {
                 self.assets.enqueue_style("wp-block-query");
@@ -65,6 +57,7 @@ impl Renderer<'_> {
 
     /// `render_block_core_post_template()` on the first page.
     pub(crate) fn post_template(&mut self, block: &Block) -> Vec<u8> {
+        self.read_query(block);
         let query = self.context.query.clone().unwrap_or_default();
         let posts = query_posts(&self.context);
         if posts.is_empty() {
@@ -120,6 +113,7 @@ impl Renderer<'_> {
             .query
             .get_str("inherit")
             .is_some_and(|v| !v.is_empty());
+        let item = item_of(block);
         let mut items = Vec::new();
         for post in &posts {
             self.context.post_id = Some(post.id);
@@ -138,10 +132,10 @@ impl Renderer<'_> {
             items.extend_from_slice(format!("<li{key} class=\"{}\">", esc_attr(&class)).as_bytes());
             // Each post renders as a `core/null` block with the template's
             // attributes, whose `render_block` filters see its class.
-            let item = self.item_from.replace(self.provided.len());
-            let content = self.saved_markup(block);
-            self.item_from = item;
-            items.extend(elements_class(content, block));
+            let from = self.item_from.replace(self.provided.len());
+            let content = self.render_item(&item);
+            self.item_from = from;
+            items.extend(content);
             items.extend_from_slice(b"</li>");
         }
         self.context.post_id = outer;
@@ -164,9 +158,12 @@ pub(crate) fn query_posts(context: &Context<'_>) -> Vec<Post> {
         context.request.posts.clone()
     } else {
         let (_, page) = own_page(context);
-        context
-            .site
-            .query(&query_vars(context, own_query(context), page))
+        let own = || {
+            context
+                .site
+                .query(&query_vars(context, own_query(context), page))
+        };
+        changed(context, page).map_or_else(own, |found| found.posts)
     }
 }
 
@@ -191,6 +188,9 @@ pub(crate) fn own_page(context: &Context<'_>) -> (Vec<u8>, i64) {
 /// A query of its own at `page`: `found_posts`, `posts_per_page` and
 /// `max_num_pages`, with `found_posts` 0 when the page has no posts.
 pub(crate) fn own_counts(context: &Context<'_>, page: i64) -> (u64, i64, i64) {
+    if let Some(own) = changed(context, page) {
+        return (own.found, own.per_page, own.pages);
+    }
     let vars = query_vars(context, own_query(context), page);
     // `found_posts` is set before the sticky posts are added.
     let unstuck = PostQuery {
@@ -222,7 +222,7 @@ pub(crate) fn own_query<'a>(context: &'a Context<'_>) -> &'a Value {
     context.query.as_ref().map_or(&Value::Null, |q| &q.query)
 }
 
-/// `build_query_vars_from_query_block( $block, $page )`.
+/// `build_query_vars_from_query_block( $block, $page )` without its filter.
 pub(crate) fn query_vars(context: &Context<'_>, query: &Value, page: i64) -> PostQuery {
     let site = context.site;
     let field = |name| query.get_str(name).filter(|v| **v != Value::Null);
@@ -280,9 +280,14 @@ pub(crate) fn query_vars(context: &Context<'_>, query: &Value, page: i64) -> Pos
         let start = skipped.saturating_add(i64::try_from(offset).unwrap_or(i64::MAX));
         vars.offset = u32::try_from(start.unsigned_abs()).unwrap_or(u32::MAX);
     }
-    vars.terms = term_filters(query);
+    vars.terms = term_filters(site, query);
     vars.formats = field("format").and_then(format_filter);
-    if vars.post_types == ["page"] {
+    let own = vars.post_types.first();
+    let own = site
+        .post_types()
+        .iter()
+        .find(|kind| own == Some(&kind.name));
+    if vars.post_types == ["page"] || own.is_some_and(|kind| kind.hierarchical) {
         // `array_unique( array_map( 'intval', $parents ) )`, then absint().
         vars.parents = field("parents")
             .filter(|v| !v.is_empty())
@@ -321,7 +326,9 @@ pub(crate) fn query_vars(context: &Context<'_>, query: &Value, page: i64) -> Pos
             || vars.terms.iter().all(|filter| filter.exclude),
             |_| !vars.terms.is_empty(),
         );
-    if home && !ignore_sticky {
+    // An archive's type makes the query its archive, not the home list.
+    let archive = own.is_some_and(|kind| kind.archive.is_some());
+    if home && !archive && !ignore_sticky {
         vars.sticky = sticky();
     }
     vars
@@ -330,18 +337,6 @@ pub(crate) fn query_vars(context: &Context<'_>, query: &Value, page: i64) -> Pos
 /// The post format filter of `format`: `standard`, then the formats of
 /// `get_post_format_slugs()`, others left out.
 fn format_filter(format: &Value) -> Option<FormatFilter> {
-    const FORMATS: [&[u8]; 10] = [
-        b"standard",
-        b"aside",
-        b"chat",
-        b"gallery",
-        b"link",
-        b"image",
-        b"quote",
-        b"status",
-        b"video",
-        b"audio",
-    ];
     let mut formats: Vec<Vec<u8>> = format
         .as_array()?
         .iter()
@@ -552,13 +547,10 @@ fn authors(author: &Value) -> Vec<u64> {
     }
 }
 
-/// The taxonomies a default install registers as viewable.
-const VIEWABLE_TAXONOMIES: [&[u8]; 3] = [b"category", b"post_tag", b"post_format"];
-
 /// The `tax_query` of `categoryIds`, `tagIds` and `taxQuery`, in either
 /// format of `taxQuery`: `{"category":[4]}`, or `{"include":{...},
 /// "exclude":{...}}`.
-fn term_filters(query: &Value) -> Vec<TermFilter> {
+fn term_filters(site: &dyn Site, query: &Value) -> Vec<TermFilter> {
     let filled = |name| query.get_str(name).filter(|v| !v.is_empty());
     let clause = |taxonomy: &[u8], terms: &Value, exclude| TermFilter {
         taxonomy: String::from_utf8_lossy(taxonomy).into_owned(),
@@ -579,7 +571,7 @@ fn term_filters(query: &Value) -> Vec<TermFilter> {
         terms
             .iter()
             .filter(|(taxonomy, terms)| {
-                !terms.is_empty() && VIEWABLE_TAXONOMIES.contains(&&taxonomy.to_php_string()[..])
+                !terms.is_empty() && taxonomy_viewable(site, &taxonomy.to_php_string())
             })
             .map(|(taxonomy, terms)| clause(&taxonomy.to_php_string(), terms, exclude))
             .collect::<Vec<_>>()

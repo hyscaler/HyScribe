@@ -340,8 +340,8 @@ async fn the_extension_s_boxes_print_and_save_as_php_s() {
     assert_eq!(sticky[0][0].as_deref(), Some("a:0:{}"));
     kept(&config, 982).await;
 
-    // Checks come first, as PHP's: a bad loader nonce or post nonce, and the
-    // fields the block editor's boxes never send, write nothing.
+    // Checks come first, as PHP's: a bad loader nonce or post nonce, and an
+    // array for a text, write nothing.
     crate::admin::media::tests::as_role(&config, "administrator").await;
     raw_sql(&config, "DELETE FROM wp_postmeta WHERE post_id = 1").await;
     let update = session_nonce(&site, &cookies, "update-post_1").await;
@@ -355,20 +355,25 @@ async fn the_extension_s_boxes_print_and_save_as_php_s() {
         "/hs-admin/post?post=1&action=edit&meta-box-loader=1&meta-box-loader-nonce={loader}"
     );
     let classic = "/hs-admin/post?post=1&action=edit";
-    let other = format!("{body}&trackback_url=http%3A%2F%2Fexample.com");
     let stale = body.replace(&update, "0123456789");
     let mut statuses = Vec::new();
     for (uri, form) in [
         (bad, body.clone()),
-        (good.as_str(), other),
-        (good.as_str(), format!("{body}&tags_input=ext")),
-        (good.as_str(), format!("{body}&_thumbnail_id=5")),
+        (good.as_str(), format!("{body}&content[]=x")),
         (good.as_str(), stale),
     ] {
         statuses.push(posted(&site, uri, &cookies, form).await.status().as_u16());
     }
-    assert_eq!(statuses, [403, 501, 501, 501, 403]);
+    assert_eq!(statuses, [403, 501, 403]);
     assert!(kept(&config, 1).await.is_empty());
+    // A box may send tags, as `edit_post()` takes them.
+    let tagged = format!("{body}&tags_input=ext");
+    assert_eq!(posted(&site, &good, &cookies, tagged).await.status(), 302);
+    let tags = "SELECT t.name FROM wp_terms AS t JOIN wp_term_taxonomy AS x USING (term_id) \
+                JOIN wp_term_relationships AS r USING (term_taxonomy_id) \
+                WHERE r.object_id = 1 AND x.taxonomy = 'post_tag'";
+    let tags = rows_of(&config, tags).await;
+    assert_eq!(tags[0][0].as_deref(), Some("ext"));
     // Without the loader the request is the classic form's, whose box has no
     // nonce here.
     let response = posted(&site, classic, &cookies, body).await;

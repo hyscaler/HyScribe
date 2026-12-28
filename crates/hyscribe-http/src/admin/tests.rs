@@ -2597,9 +2597,12 @@ async fn the_posts_list_takes_the_children_of_a_hierarchical_taxonomy_only() {
             terms.sort_unstable();
             terms
         };
-        assert_eq!(chosen("ext_cat", "top"), [9801, 9802]);
-        assert_eq!(chosen("ext_cat", "low"), [9802]);
-        assert_eq!(chosen("ext_kind", "kind"), [9803]);
+        let running = site.running.as_ref().unwrap();
+        hyscribe_model::hooks::scoped(&crate::extensions::dispatch(running), || {
+            assert_eq!(chosen("ext_cat", "top"), [9801, 9802]);
+            assert_eq!(chosen("ext_cat", "low"), [9802]);
+            assert_eq!(chosen("ext_kind", "kind"), [9803]);
+        });
     })
     .await
     .unwrap();

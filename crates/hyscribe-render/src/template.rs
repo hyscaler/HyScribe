@@ -23,7 +23,7 @@ use crate::excerpt::visible;
 use crate::ext_blocks::parent_entry;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_smilies, wptexturize};
 use crate::head::Assets;
-use crate::interactivity::process_directives_with;
+use crate::interactivity::{Derived, Stores, process_directives_with};
 use crate::layout::{LayoutBlock, render_layout, restore_group_inner_container};
 use crate::media::{Filter, Loading};
 use crate::registry::{BlockType, block_type};
@@ -450,6 +450,24 @@ impl<'a> Renderer<'a> {
     }
 }
 
+/// Whether a core block uses the query around it.
+fn reads_query(name: &str) -> bool {
+    block_type(name).is_some_and(|ty| ty.uses_context.iter().any(|name| name == "query"))
+}
+
+/// The stores of the site's extensions.
+struct Seeded<'a>(&'a dyn Site);
+
+impl Stores for Seeded<'_> {
+    fn state(&self) -> Vec<(Key, Value)> {
+        self.0.extension_interactivity().state
+    }
+
+    fn derived(&self, asked: &Derived<'_>) -> Option<Value> {
+        self.0.extension_derived(asked)
+    }
+}
+
 impl Renderer<'_> {
     /// `do_blocks()`.
     pub(crate) fn render(&mut self, markup: &[u8]) -> Vec<u8> {
@@ -537,20 +555,13 @@ impl Renderer<'_> {
     /// block's or an extension's does: `supports.interactivity` true, or its
     /// `interactive` set.
     fn interactive(&mut self, block: &Block) -> bool {
-        let supported = |t: &BlockType| {
-            t.supports.get_str("interactivity") == Some(&Value::Bool(true))
-                || t.supports
+        self.type_of(block).is_some_and(|ty| {
+            ty.supports.get_str("interactivity") == Some(&Value::Bool(true))
+                || ty
+                    .supports
                     .get_path(&["interactivity", "interactive"])
-                    .map(Value::is_empty)
-                    == Some(false)
-        };
-        let name = block.name.as_deref();
-        if name.and_then(block_type).is_some_and(supported) {
-            return true;
-        }
-        let own = name.filter(|name| !name.starts_with("core/"));
-        own.and_then(|name| self.ext_type(name))
-            .is_some_and(|ty| supported(&ty.block))
+                    .is_some_and(|set| !set.is_empty())
+        })
     }
 
     pub(crate) fn render_block(&mut self, block: &Block) -> Vec<u8> {
@@ -567,6 +578,12 @@ impl Renderer<'_> {
             Some(name) if !name.starts_with("core/") => self.extension_block(block, name),
             _ => None,
         };
+        let before = self.provided.len();
+        let core = block.name.as_deref().and_then(block_type);
+        if let Some(ty) = core.filter(|ty| !ty.provides_context.is_empty()) {
+            let attributes = ty.prepare(block.attrs.as_deref().unwrap_or_default());
+            self.provide(ty, &Value::Array(attributes));
+        }
         let html = match block.name.as_deref() {
             Some(_) if ext.is_some() => ext.take().unwrap_or_default(),
             Some("core/template-part") => self.template_part(block),
@@ -654,6 +671,9 @@ impl Renderer<'_> {
                 if let Some(module) = core_blocks::view_module(name, parsed, &computed, &content) {
                     self.assets.enqueue_module(module);
                 }
+                if reads_query(name) {
+                    self.read_query(block);
+                }
                 let rendered =
                     core_blocks::render_bound(&self.context, name, parsed, &computed, &content)
                         .unwrap_or(content);
@@ -664,6 +684,7 @@ impl Renderer<'_> {
             }
             None => self.saved_markup(block),
         };
+        self.provided.truncate(before);
         self.parent_layout = parent;
         let theme = self.context.theme;
         for handle in block
@@ -687,15 +708,16 @@ impl Renderer<'_> {
         if let Some(name) = block.name.as_deref().filter(|n| !n.starts_with("core/")) {
             self.enqueue_ext_assets(name);
         }
-        let types = block.name.as_deref().and_then(block_type);
-        for id in types.map_or(&[][..], |t| &t.view_script_modules) {
+        for id in core.map_or(&[][..], |t| &t.view_script_modules) {
             self.assets.enqueue_module(id);
         }
         let html = self.output_filtered(block, html);
         if root_interactive {
             self.in_interactive = false;
-            let seeded = self.context.site.extension_interactivity();
-            let directed = process_directives_with(&html, &seeded.state);
+            let directed = process_directives_with(&html, &Seeded(self.context.site));
+            for closure in directed.derived {
+                self.assets.derived_state(closure);
+            }
             if directed.router_region {
                 self.add_router();
             }
@@ -750,18 +772,21 @@ impl Renderer<'_> {
     /// Core's `render_block` callbacks: the block supports'.
     fn supports(&mut self, block: &Block, html: Vec<u8>) -> Vec<u8> {
         let html = elements_class(html, block);
-        let html = self.layout(block, html);
-        let html = self.position(block, html);
-        let html = crate::dimensions::dimensions(html, block);
-        let html = self.duotone(block, html);
+        let Some(block_type) = self.type_of(block) else {
+            let html = self.fit_text(block, html);
+            let html = variation_class(html, block);
+            return self.custom_css_class(block, html);
+        };
+        let html = self.layout(block, &block_type, html);
+        let html = self.position(block, &block_type, html);
+        let html = crate::dimensions::dimensions(html, block, &block_type);
+        let html = self.duotone(block, &block_type, html);
         let html = self.fit_text(block, html);
         // The block visibility support hides a block set not to show.
-        let types = block.name.as_deref().and_then(block_type);
-        let hidden = types.is_some() && !visible(block);
-        let html = if hidden { Vec::new() } else { html };
+        let html = if visible(block) { html } else { Vec::new() };
         let html = variation_class(html, block);
         let html = self.custom_css_class(block, html);
-        let html = self.states(block, html);
+        let html = self.states(block, &block_type, html);
         self.navigation_containers(block, html)
     }
 
@@ -843,14 +868,8 @@ impl Renderer<'_> {
 
     /// The layout support's `render_block` filter, whose rules go to the
     /// block supports store.
-    fn layout(&mut self, block: &Block, html: Vec<u8>) -> Vec<u8> {
-        let Some((name, block_type)) = block
-            .name
-            .as_deref()
-            .and_then(|name| Some((name, block_type(name)?)))
-        else {
-            return html;
-        };
+    fn layout(&mut self, block: &Block, block_type: &BlockType, html: Vec<u8>) -> Vec<u8> {
+        let name = block.name.as_deref().unwrap_or_default();
         let attributes = Value::Array(block.attrs.clone().unwrap_or_default());
         let first_chunk = match block.inner_content.as_slice() {
             [Some(first), _, ..] => Some(first.as_slice()),
@@ -870,13 +889,8 @@ impl Renderer<'_> {
     }
 
     /// The block states support's `render_block` filter.
-    fn states(&mut self, block: &Block, html: Vec<u8>) -> Vec<u8> {
-        let (Some(name), Some(block_type)) = (
-            block.name.as_deref(),
-            block.name.as_deref().and_then(block_type),
-        ) else {
-            return html;
-        };
+    fn states(&mut self, block: &Block, block_type: &BlockType, html: Vec<u8>) -> Vec<u8> {
+        let name = block.name.as_deref().unwrap_or_default();
         let attributes = Value::Array(block.attrs.clone().unwrap_or_default());
         let (html, rules) = crate::states::render(
             html,
@@ -890,10 +904,7 @@ impl Renderer<'_> {
     }
 
     /// The position support's `render_block` filter.
-    fn position(&mut self, block: &Block, html: Vec<u8>) -> Vec<u8> {
-        let Some(block_type) = block.name.as_deref().and_then(block_type) else {
-            return html;
-        };
+    fn position(&mut self, block: &Block, block_type: &BlockType, html: Vec<u8>) -> Vec<u8> {
         let attributes = Value::Array(block.attrs.clone().unwrap_or_default());
         let global = &self.context.theme.global;
         let mut counter = self.unique_id;
@@ -1031,9 +1042,13 @@ impl Renderer<'_> {
     /// pass [`MOST_INSERTED`].
     fn pattern(&mut self, block: &Block) -> Vec<u8> {
         let theme = self.context.theme;
-        let Some((slug, content)) =
-            attr(block, "slug").and_then(|slug| Some((slug, theme.pattern(slug)?)))
-        else {
+        let Some(slug) = attr(block, "slug") else {
+            return Vec::new();
+        };
+        let plugins = self.context.site.plugin_patterns();
+        let entry = theme.pattern_entry(slug).or_else(|| plugins.pattern(slug));
+        let content = entry.and_then(|entry| entry.get_str("content"));
+        let Some(content) = theme.pattern(slug).or(content.and_then(Value::as_bytes)) else {
             return Vec::new();
         };
         let siteurl = self.context.site.option("siteurl").unwrap_or_default();
@@ -1046,7 +1061,7 @@ impl Renderer<'_> {
         };
         self.patterns_left = left;
         self.open_patterns.push(slug.to_vec());
-        let registered = registered_pattern(theme.pattern_entry(slug), slug, content);
+        let registered = registered_pattern(entry, slug, content);
         let content = &apply_block_hooks_to_content(
             content,
             &registered,

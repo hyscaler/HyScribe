@@ -1629,6 +1629,49 @@ pub mod admin {
     }
 }
 
+pub mod block_patterns {
+    //! `block-patterns`: `block_patterns` and `pattern_categories` hold what
+    //! is registered.
+
+    use super::live;
+    use crate::SdkError;
+
+    fn put(list: &mut Vec<(String, String)>, name: &str, args: &str) {
+        list.retain(|(held, _)| held != name);
+        list.push((name.into(), args.into()));
+    }
+
+    fn take(list: &mut Vec<(String, String)>, name: &str) -> bool {
+        let before = list.len();
+        list.retain(|(held, _)| held != name);
+        list.len() < before
+    }
+
+    pub fn register(name: &str, args: &str) -> Result<(), SdkError> {
+        live("block-patterns.register", |state| {
+            put(&mut state.block_patterns, name, args)
+        })
+    }
+
+    pub fn unregister(name: &str) -> Result<bool, SdkError> {
+        live("block-patterns.unregister", |state| {
+            take(&mut state.block_patterns, name)
+        })
+    }
+
+    pub fn register_category(name: &str, args: &str) -> Result<(), SdkError> {
+        live("block-patterns.register-category", |state| {
+            put(&mut state.pattern_categories, name, args)
+        })
+    }
+
+    pub fn unregister_category(name: &str) -> Result<bool, SdkError> {
+        live("block-patterns.unregister-category", |state| {
+            take(&mut state.pattern_categories, name)
+        })
+    }
+}
+
 pub mod interactivity {
     //! `interactivity`.
 
@@ -1654,6 +1697,14 @@ pub mod interactivity {
 
     pub fn config(namespace: &str, data: Option<&str>) -> Result<String, SdkError> {
         kept("config", namespace, data)
+    }
+
+    pub fn derive(namespace: &str, path: &str, callback: u32) -> Result<(), SdkError> {
+        live("interactivity.derive", |state| {
+            state
+                .derived
+                .push((namespace.into(), path.into(), callback));
+        })
     }
 }
 
@@ -2975,5 +3026,20 @@ pub mod core_indexes {
 
     pub fn drop(index: &str) -> Result<bool, SdkError> {
         live("core-indexes.drop", |state| state.indexes.remove(index))
+    }
+}
+
+pub mod privacy {
+    //! `privacy`, kept in `policies`.
+
+    use super::live;
+    use super::types::SdkError;
+
+    pub fn add_policy_content(plugin_name: &str, policy_text: &str) -> Result<(), SdkError> {
+        live("privacy.add-policy-content", |state| {
+            state
+                .policies
+                .push((plugin_name.into(), policy_text.into()))
+        })
     }
 }

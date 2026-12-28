@@ -2426,6 +2426,16 @@ fn host_helpers_are_the_host_s() {
     let held = [
         ("sanitize_text_field[Text(\" a \")]", "a"),
         ("sanitize_email[Text(\"a b@x.test\")]", "ab@x.test"),
+        ("sanitize_title[Text(\"A B\"), Text(\"save\")]", "a-b"),
+        ("sanitize_title[Text(\"C\"), Text(\"query\")]", "c"),
+        ("sanitize_title[Text(\"<b>\"), Text(\"save\")]", ""),
+        ("remove_accents[Text(\"é\")]", "e"),
+        ("sanitize_user[Text(\"a+\")]", "a+"),
+        ("sanitize_user[Text(\"a+\"), Bool(true)]", "a"),
+        (
+            "wp_privacy_anonymize_data[Text(\"ip\"), Text(\"192.0.2.9\")]",
+            "192.0.2.0",
+        ),
         ("esc_js[Text(\"'\")]", "\\'"),
         ("wp_kses_post[Text(\"<b>\")]", "<b></b>"),
         ("wp_kses[Text(\"<i>\"), Text(\"{}\")]", "kept"),
@@ -2445,6 +2455,13 @@ fn host_helpers_are_the_host_s() {
     let answers = [
         crate::wp::sanitize_text_field(" a "),
         crate::wp::sanitize_email("a b@x.test"),
+        crate::wp::sanitize_title("A B"),
+        crate::wp::sanitize_title_as("C", "none", "query"),
+        crate::wp::sanitize_title_as("<b>", "", "save"),
+        crate::wp::remove_accents("é"),
+        crate::wp::sanitize_user("a+", false),
+        crate::wp::sanitize_user("a+", true),
+        crate::wp::wp_privacy_anonymize_data("ip", "192.0.2.9"),
         crate::wp::esc_js("'"),
         crate::wp::wp_kses_post("<b>"),
         crate::wp::wp_kses("<i>", "{}"),
@@ -2452,6 +2469,44 @@ fn host_helpers_are_the_host_s() {
         crate::wp::remove_query_arg(&["a"], "/x?a=1"),
     ];
     assert_eq!(answers, held.map(|(_, answer)| Ok(answer.to_string())));
+    let empty = crate::wp::sanitize_title_as("<b>", "none", "save");
+    assert_eq!(empty, Ok("none".into()));
+    assert!(crate::wp::sanitize_title_as("not held", "none", "save").is_err());
+}
+
+/// Policy texts (SDK 0.10) are kept as given, and an exporter or eraser is
+/// added to the list it is given, after core's.
+#[test]
+fn personal_data_entries_and_policy_texts() {
+    use crate::privacy::{add_policy_content, with_eraser, with_exporter};
+    let host = host();
+    assert_eq!(add_policy_content("Shop", "<p>We keep orders.</p>"), Ok(()));
+    host.state(|state| {
+        let kept = ("Shop".to_string(), "<p>We keep orders.</p>".to_string());
+        assert_eq!(state.policies, [kept]);
+    });
+    let entry =
+        "\"shop\":{\"exporter_friendly_name\":\"The \\\"shop\\\"\",\"callback\":\"shop_export\"}";
+    let core = r#"{"wordpress-user":{"callback":"x"}}"#;
+    let with = |list: Value| with_exporter(list, "shop", "The \"shop\"", "shop_export");
+    let both = r#"{"wordpress-user":{"callback":"x"},"#;
+    assert_eq!(
+        with(Value::Json(core.into())),
+        Value::Json(alloc::format!("{both}{entry}}}"))
+    );
+    for empty in ["[]", "{}", " { } "] {
+        assert_eq!(
+            with(Value::Json(empty.into())),
+            Value::Json(alloc::format!("{{{entry}}}")),
+            "{empty}"
+        );
+    }
+    assert_eq!(with(Value::Null), with(Value::Json("[]".into())));
+    let eraser = r#"{"shop":{"eraser_friendly_name":"Shop","callback":"shop_erase"}}"#;
+    assert_eq!(
+        with_eraser(Value::Null, "shop", "Shop", "shop_erase"),
+        Value::Json(eraser.into())
+    );
 }
 
 /// The nonce helpers over the current user's nonces and the host's checks.
@@ -3087,6 +3142,28 @@ fn help_is_kept_in_requests_only() {
     });
 }
 
+/// A plugin's patterns and categories are kept by the test host, the last of
+/// a name kept, until taken out.
+#[test]
+fn block_patterns_are_registered_and_taken_out() {
+    use crate::block_patterns as patterns;
+    let host = host();
+    for args in ["{}", "{\"title\":\"Hero\"}"] {
+        assert_eq!(patterns::register("demo/hero", args), Ok(()));
+        assert_eq!(patterns::register_category("demo", args), Ok(()));
+    }
+    host.state(|state| {
+        let hero = "{\"title\":\"Hero\"}".to_string();
+        assert_eq!(state.block_patterns, [("demo/hero".into(), hero.clone())]);
+        assert_eq!(state.pattern_categories, [("demo".into(), hero)]);
+    });
+    assert_eq!(patterns::unregister("demo/none"), Ok(false));
+    assert_eq!(patterns::unregister("demo/hero"), Ok(true));
+    assert_eq!(patterns::unregister("demo/hero"), Ok(false));
+    assert_eq!(patterns::unregister_category("demo"), Ok(true));
+    assert_eq!(patterns::unregister_category("demo"), Ok(false));
+}
+
 /// The Interactivity API's state and configuration are kept by the test
 /// host as sent, and a read answers an empty list.
 #[test]
@@ -3118,6 +3195,10 @@ fn interactivity_calls_reach_the_host() {
                 seen("config", Some("{}"))
             ]
         );
+    });
+    assert_eq!(interactivity::derive("demo/cart", "a.b", 4u32), Ok(()));
+    host.state(|state| {
+        assert_eq!(state.derived, [("demo/cart".into(), "a.b".into(), 4)]);
     });
     host.state(|state| state.fails.insert("interactivity.config"));
     assert_eq!(

@@ -130,6 +130,18 @@ fn root_selector(block: &BlockType) -> String {
     }
 }
 
+/// `wp_get_block_css_selector( $block_type )` of a type outside the table,
+/// an extension's, by its `selectors` and `supports`.
+pub fn css_selector(name: &str, selectors: &Value, supports: &Value) -> String {
+    let mut metadata = php::array();
+    php::set(&mut metadata, &["selectors"], selectors.clone());
+    php::set(&mut metadata, &["supports"], supports.clone());
+    root_selector(&BlockType {
+        name: name.to_owned(),
+        metadata,
+    })
+}
+
 /// `wp_get_block_css_selector( $block_type, $feature )` for a block without
 /// `selectors`: the feature's `__experimentalSelector`, scoped to the block.
 fn experimental_selector(block: &BlockType, feature: &str) -> Option<String> {

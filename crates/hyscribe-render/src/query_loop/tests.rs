@@ -88,7 +88,8 @@ fn sticky_posts_are_selected_or_left_out() {
     );
 }
 
-/// A site with the post types of an extension, keeping the types it is asked for.
+/// A site with the post types of an extension, keeping the types and parents
+/// it is asked for.
 struct Typed {
     base: DefaultInstall,
     types: Vec<crate::types::PostType>,
@@ -118,7 +119,11 @@ impl crate::site::Site for Typed {
 
     fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
         let mut asked = self.asked.lock().unwrap();
-        asked.push(query.post_types.join(","));
+        asked.push(format!(
+            "{} {:?}",
+            query.post_types.join(","),
+            query.parents
+        ));
         Vec::new()
     }
 
@@ -128,7 +133,8 @@ impl crate::site::Site for Typed {
 }
 
 /// A query block lists the posts of a type that `is_post_type_viewable()`,
-/// and the site's posts for any other, as `build_query_vars_from_query_block()`.
+/// and the site's posts for any other, a hierarchical one's by parent, as
+/// `build_query_vars_from_query_block()`.
 #[test]
 fn a_query_lists_an_extension_s_viewable_type() {
     let theme = twentytwentyfive();
@@ -142,18 +148,20 @@ fn a_query_lists_an_extension_s_viewable_type() {
         types: vec![
             kind("ext_shown", br#"{"public":true}"#),
             kind("ext_kept", br#"{"public":false}"#),
+            kind("ext_tree", br#"{"public":true,"hierarchical":true}"#),
         ],
         asked: std::sync::Mutex::default(),
     };
     let request = Request::default();
     for (asked, listed) in [
-        ("ext_shown", "ext_shown"),
-        ("ext_kept", "post"),
-        ("ext_none", "post"),
-        ("page", "page"),
+        ("ext_shown", "ext_shown []"),
+        ("ext_kept", "post []"),
+        ("ext_none", "post []"),
+        ("ext_tree", "ext_tree [4]"),
+        ("page", "page [4]"),
     ] {
         let markup = format!(
-            r#"<!-- wp:query {{"query":{{"perPage":3,"postType":"{asked}","inherit":false}}}} --><div><!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --></div><!-- /wp:query -->"#
+            r#"<!-- wp:query {{"query":{{"perPage":3,"postType":"{asked}","parents":[4],"inherit":false}}}} --><div><!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --></div><!-- /wp:query -->"#
         );
         render_content(&theme, &site, &request, markup.as_bytes());
         let asked_for = std::mem::take(&mut *site.asked.lock().unwrap());

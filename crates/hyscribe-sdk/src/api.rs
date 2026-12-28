@@ -702,6 +702,39 @@ pub mod assets {
     }
 }
 
+/// The block patterns a plugin registers and takes out in a callback of
+/// `init` (SDK 0.10), shown in the editors' inserter and where a template or
+/// a text names one.
+pub mod block_patterns {
+    use super::SdkError;
+    use crate::sys::block_patterns as wit;
+
+    /// `register_block_pattern( $pattern_name, $pattern_properties )`, as
+    /// JSON, its markup in `content`. A name of the theme's or of another
+    /// extension's is refused; core's is replaced.
+    pub fn register(name: &str, args: &str) -> Result<(), SdkError> {
+        wit::register(name, args)
+    }
+
+    /// `unregister_block_pattern( $pattern_name )` of its own or core's:
+    /// false for none of the name.
+    pub fn unregister(name: &str) -> Result<bool, SdkError> {
+        wit::unregister(name)
+    }
+
+    /// `register_block_pattern_category( $category_name, $category_properties )`,
+    /// as JSON.
+    pub fn register_category(name: &str, args: &str) -> Result<(), SdkError> {
+        wit::register_category(name, args)
+    }
+
+    /// `unregister_block_pattern_category( $category_name )`: false for none
+    /// of the name.
+    pub fn unregister_category(name: &str) -> Result<bool, SdkError> {
+        wit::unregister_category(name)
+    }
+}
+
 /// `wp_interactivity_state()`, `wp_interactivity_config()` and
 /// `wp_interactivity_data_wp_context()` (SDK 0.9).
 pub mod interactivity {
@@ -716,8 +749,8 @@ pub mod interactivity {
     /// state as `array_replace_recursive()` merges it, and the answer is the
     /// state as JSON; without `data` it is the state as it is. The store is
     /// named for the extension or for the plugin it replaces; another, and
-    /// every `core` store, is refused. A derived state PHP gives as a closure
-    /// is sent as its value.
+    /// every `core` store, is refused. `{}` stays an object, and `[]` is a list. A
+    /// derived state PHP gives as a closure is [`derive`]'s.
     pub fn state(namespace: &str, data: Option<&str>) -> Result<String, SdkError> {
         wit::state(namespace, data)
     }
@@ -725,6 +758,16 @@ pub mod interactivity {
     /// `wp_interactivity_config( $store_namespace, $config )`, the same way.
     pub fn config(namespace: &str, data: Option<&str>) -> Result<String, SdkError> {
         wit::config(namespace, data)
+    }
+
+    /// Derived state (SDK 0.10), as a PHP plugin puts a closure at `path`
+    /// (keys joined by dots) of the store's state: `callback`, a filter, is
+    /// run at each element whose directives name the path. It is handed, as
+    /// JSON, the element's context of the store
+    /// (`wp_interactivity_get_context()`), the element with its `attributes`
+    /// (`wp_interactivity_get_element()`), and every store's context.
+    pub fn derive(namespace: &str, path: &str, callback: impl Into<u32>) -> Result<(), SdkError> {
+        wit::derive(namespace, path, callback.into())
     }
 
     /// `wp_interactivity_data_wp_context( $context, $store_namespace )`:
@@ -2866,6 +2909,59 @@ pub mod main_query {
             .map(|(column, ascending)| (String::from(*column), *ascending))
             .collect();
         wit::set_orderby(&columns)
+    }
+}
+
+/// Personal data (SDK 0.10): the exporters and erasers of the Export and
+/// Erase Personal Data screens, and the privacy policy guide.
+pub mod privacy {
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::json::{object, string};
+    use crate::sys::privacy as wit;
+
+    /// `wp_add_privacy_policy_content( $plugin_name, $policy_text )`, on
+    /// `admin_init`: a section of the privacy policy guide, `policy_text`
+    /// markup held to a post's.
+    pub fn add_policy_content(plugin_name: &str, policy_text: &str) -> Result<(), SdkError> {
+        wit::add_policy_content(plugin_name, policy_text)
+    }
+
+    /// `$exporters[ $key ]` added to the value of the filter
+    /// `wp_privacy_personal_data_exporters`: `callback` names a filter of the
+    /// extension's own, whose callback is given the address, then the page,
+    /// and answers `{"data": [...], "done": true}`.
+    pub fn with_exporter(exporters: Value, key: &str, name: &str, callback: &str) -> Value {
+        with(exporters, key, ("exporter_friendly_name", name), callback)
+    }
+
+    /// `$erasers[ $key ]` added to the value of the filter
+    /// `wp_privacy_personal_data_erasers`, as [`with_exporter`]: it answers
+    /// `items_removed`, `items_retained`, `messages` and `done`.
+    pub fn with_eraser(erasers: Value, key: &str, name: &str, callback: &str) -> Value {
+        with(erasers, key, ("eraser_friendly_name", name), callback)
+    }
+
+    fn with(list: Value, key: &str, (label, name): (&str, &str), callback: &str) -> Value {
+        let list = match &list {
+            Value::Json(list) => list.trim(),
+            _ => "",
+        };
+        let held = list
+            .strip_prefix('{')
+            .and_then(|list| list.strip_suffix('}'));
+        let held = held.map(str::trim).filter(|held| !held.is_empty());
+        let (name, callback) = (string(name), string(callback));
+        let entry = object(&[(label, name.as_str()), ("callback", callback.as_str())]);
+        let entry = format!("{}:{entry}", string(key));
+        let entries: String = match held {
+            Some(held) => format!("{held},{entry}"),
+            None => entry,
+        };
+        Value::Json(format!("{{{entries}}}"))
     }
 }
 

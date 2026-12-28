@@ -56,7 +56,8 @@ $masks = array(
 	'/<a href="[^"]*edit-comments\.php\?s=[^"]*">[^<]*<\/a>/' => '',
 	'/(name="cur_\w\w" value=")\d+/'                        => '$1%now%',
 );
-if ( str_contains( $page, 'Publish <b>immediately</b>' ) ) {
+// The pages list's last row is a draft without a date, so its form has now.
+if ( str_contains( $page, 'Publish <b>immediately</b>' ) || str_starts_with( $argv[2], 'taxes-list-pages' ) ) {
 	$masks['/(name="(?:hidden_)?(?:mm|jj|aa|hh|mn|ss)" value=")\d+/'] = '$1%now%';
 	$masks['/(<option value="\d\d" data-text="\w+" ) selected=\'selected\'/'] = '$1';
 }

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use hyscribe_model::hooks::{Dispatch, scoped};
+use hyscribe_model::hooks::{Dispatch, RegisteredTaxonomy, scoped};
 use hyscribe_phpser::Value;
 
 /// A hook fired: its name, its value (null for an action) and arguments.
@@ -147,7 +147,7 @@ pub type Named = (String, Value);
 
 /// The post types and taxonomies a request's extensions registered and the
 /// feature its theme supports, with no callback on any hook.
-struct Registered(Vec<Named>, Vec<Named>, Option<&'static str>);
+struct Registered(Vec<Named>, Vec<RegisteredTaxonomy>, Option<&'static str>);
 
 impl Dispatch for Registered {
     fn attached(&self, _: &str) -> bool {
@@ -164,7 +164,7 @@ impl Dispatch for Registered {
         self.0.clone()
     }
 
-    fn taxonomies(&self) -> Vec<Named> {
+    fn taxonomies(&self) -> Vec<RegisteredTaxonomy> {
         self.1.clone()
     }
 
@@ -175,7 +175,10 @@ impl Dispatch for Registered {
 
 /// The dispatcher of a request whose extensions registered `post_types` and
 /// `taxonomies`, which every capability check within it reads.
-pub fn registered(post_types: Vec<Named>, taxonomies: Vec<Named>) -> Arc<dyn Dispatch> {
+pub fn registered(
+    post_types: Vec<Named>,
+    taxonomies: Vec<RegisteredTaxonomy>,
+) -> Arc<dyn Dispatch> {
     Arc::new(Registered(post_types, taxonomies, None))
 }
 
@@ -213,7 +216,11 @@ mod tests {
     #[test]
     fn registrations_are_the_thread_s() {
         let types = vec![("ext_ticket".to_string(), Value::Int(1))];
-        let taxonomies = vec![("ext_kind".to_string(), Value::Int(2))];
+        let taxonomies = vec![RegisteredTaxonomy {
+            name: "ext_kind".into(),
+            object_types: vec!["post".into()],
+            args: Value::Int(2),
+        }];
         let request = registered(types.clone(), taxonomies.clone());
         scoped(&request, || {
             assert_eq!(hyscribe_model::hooks::post_types(), types);

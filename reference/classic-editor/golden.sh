@@ -62,8 +62,8 @@ trap cleanup EXIT
 echo "<?php remove_action( 'init', 'wp_cron' );" | "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-no-cron.php"
 
 actions="log-out heartbeat-nonce wp_rest screen-options-nonce closedpostboxes meta-box-order samplepermalink preview-post-link"
-actions="$actions add-category add-post_tag add-ext_product_cat add-ext_cat_plain add-ext_cat_off add-meta add-comment get-comments replyto-comment unfiltered-html-comment"
-actions="$actions change-meta set-attachment-thumbnail fetch-list-WP_Post_Comments_List_Table internal-linking media-form media-send-to-editor inlineeditnonce lock-post_1001 lock-post_1008 autosave revisions-ajax-nonce restore-post_1015 restore-post_1016 restore-post_1018 restore-post_1025 add-post"
+actions="$actions add-category add-post_tag add-ext_product_cat add-ext_cat_plain add-ext_cat_off add-ext_topic add-ext_mark add-ext_kept add-ext_shelf bulk-posts bulk-pages add-meta add-comment get-comments replyto-comment unfiltered-html-comment"
+actions="$actions change-meta set-attachment-thumbnail fetch-list-WP_Post_Comments_List_Table internal-linking media-form media-send-to-editor inlineeditnonce lock-post_1001 lock-post_1008 autosave revisions-ajax-nonce restore-post_1015 restore-post_1016 restore-post_1018 restore-post_1025 add-post trash-post_2 trash-post_3"
 for box in side normal late adv normal_core do dbx low page_side; do actions="$actions ext_box_ext_box_$box"; done
 for id in 1 $(seq 1001 1030); do
   for action in update-post trash-post untrash-post delete-post lock-post set_post_thumbnail post_preview delete-comment approve-comment; do
@@ -89,6 +89,7 @@ while IFS=$'\t' read -r -u 3 case role options setup method target body; do
     @*) words[${case#@}]=$role; continue ;;
   esac
   [[ "$case" == "$ONLY"* ]] || continue
+  for word in "${!words[@]}"; do setup="${setup//"{$word}"/${words[$word]}}"; done
   {
     cat "$FIXTURE" "${CONTENT[@]}"
     printf "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';\n"

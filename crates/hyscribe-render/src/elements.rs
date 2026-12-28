@@ -9,7 +9,6 @@ use hyscribe_phpser::{Key, Value, isset, lookup};
 
 use crate::blocks::Block;
 use crate::layout::Rule;
-use crate::registry::block_type;
 use crate::style::parse_block_styles;
 use crate::supports::skips_serialization;
 use crate::template::Renderer;
@@ -63,15 +62,7 @@ impl Renderer<'_> {
     /// filter: the block with the class added to `className`, when an
     /// element it serializes has a color.
     pub(crate) fn elements(&mut self, block: &Block) -> Option<Block> {
-        let name = block.name.as_deref()?;
-        let own;
-        let block_type = match block_type(name) {
-            Some(known) => known,
-            None => {
-                own = self.ext_type(name)?;
-                &own.block
-            }
-        };
+        let block_type = self.type_of(block)?;
         let elements = block
             .attrs
             .as_deref()
@@ -80,7 +71,7 @@ impl Renderer<'_> {
             .filter(|elements| !elements.is_empty())?;
         let shown: Vec<&Element> = ELEMENTS
             .iter()
-            .filter(|e| !skips_serialization(block_type, "color", Some(e.name)))
+            .filter(|e| !skips_serialization(&block_type, "color", Some(e.name)))
             .collect();
         if !shown.iter().any(|e| colored(e.name, elements)) {
             return None;

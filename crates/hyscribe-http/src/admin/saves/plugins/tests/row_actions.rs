@@ -8,8 +8,9 @@
 
 use axum::http::StatusCode;
 
-use super::asked_live;
 use super::duplicates::{COPIED, open, rows};
+use super::headers::second;
+use super::{MANIFEST, asked_live, raw_sql};
 use crate::admin::tests::{SAVES, nonce_of, page_of, session_nonce};
 
 /// The golden's people, by the IDs of `reference/rest/users.sql`.
@@ -116,4 +117,65 @@ async fn a_row_action_acts_after_both_checks_only() {
     assert_eq!(other.status(), StatusCode::OK);
     let unknown = asked_live(&site, "/hs-admin/admin?action=ext_none", admin, None).await;
     assert_ne!(unknown.status(), StatusCode::OK);
+}
+
+/// The checks of one extension open no write to the next one on the same
+/// action, which has checked nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_checks_are_its_own() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, plugins, config, jars) = open(dir.path()).await;
+    second(plugins.path(), &config, (MANIFEST, false)).await;
+    let admin = &jars["administrator"];
+    let nonce = session_nonce(&site, admin, "ext-unchecked").await;
+    let asked = format!("/hs-admin/admin?action=ext_unchecked&only=first&_wpnonce={nonce}");
+    let page = page_of(asked_live(&site, &asked, admin, None).await).await;
+    let left = "SELECT option_value FROM wp_options WHERE option_name = 'ext_unchecked'";
+    assert_eq!(rows(&config, left).await, "first", "{page}");
+    assert!(page.contains(crate::extensions::UNCHECKED), "{page}");
+}
+
+/// What an action changes other than through a write of the site waits for
+/// its checks too: a mail, a file, a request sent, a row of a table of the
+/// extension's own on its own account, and the person's session.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unchecked_action_has_no_effect() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins, config, jars) = open(dir.path()).await;
+    let log = "DROP TABLE IF EXISTS wp_ext_log; CREATE TABLE wp_ext_log (id bigint unsigned \
+        NOT NULL AUTO_INCREMENT PRIMARY KEY, created datetime NOT NULL, level varchar(20) \
+        NOT NULL, message longtext NOT NULL)";
+    raw_sql(&config, log).await;
+    let root = hyscribe_config::Database {
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        ..config.clone()
+    };
+    let writer = hyscribe_db::Writer::open(&root, hyscribe_config::Mode::Primary);
+    let writer = writer.await.unwrap().unwrap();
+    let accounts = writer.accounts(&root).await.unwrap();
+    // The account is of the extensions active as the site loads.
+    let site = site.reloaded().await.unwrap();
+    let (site, unmade) = site.with_accounts(Some(accounts)).await;
+    assert_eq!(unmade, "");
+    let site = std::sync::Arc::new(site);
+    let admin = &jars["administrator"];
+    let nonce = session_nonce(&site, admin, "ext-unchecked").await;
+    let logged = "SELECT COUNT(*) FROM wp_ext_log WHERE message = 'unchecked'";
+    let asked = format!("/hs-admin/admin?action=ext_unchecked&effects=1&_wpnonce={nonce}");
+    let page = page_of(asked_live(&site, &asked, admin, None).await).await;
+    let held: Vec<&str> = page
+        .lines()
+        .filter(|line| line.contains(crate::extensions::UNCHECKED))
+        .collect();
+    assert_eq!(held.len(), 7, "{page}");
+    assert_eq!(rows(&config, logged).await, "0", "{page}");
+    // Checked, each does what it does on any screen.
+    let page = page_of(asked_live(&site, &format!("{asked}&only=both"), admin, None).await).await;
+    assert!(!page.contains(crate::extensions::UNCHECKED), "{page}");
+    assert!(page.contains("logout Ok(true)"), "{page}");
+    assert_eq!(rows(&config, logged).await, "1", "{page}");
+    raw_sql(&config, "DROP TABLE wp_ext_log").await;
 }

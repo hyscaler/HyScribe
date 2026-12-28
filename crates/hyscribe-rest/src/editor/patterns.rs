@@ -9,7 +9,7 @@ use hyscribe_phpser::{Key, Value};
 use crate::fields::{Properties, fields_for_response, is_field_included};
 use crate::request::Params;
 use crate::response::{Response, RestError, list, text};
-use hyscribe_render::theme::{Theme, under_site};
+use hyscribe_render::theme::{PluginPatterns, Theme, under_site};
 
 use crate::templates::content::Resolver;
 use crate::types::can_edit_any;
@@ -91,12 +91,19 @@ fn permission(context: &Context, what: &str) -> Result<(), RestError> {
     Err(context.forbidden("rest_cannot_view", &message))
 }
 
-/// What core registers, then the theme, whose own of a name core has takes
-/// its place.
-fn merged<'v>(core: &'v [(Key, Value)], theme: &'v [(Key, Value)]) -> Vec<&'v Value> {
+/// What core registers but for the names in `removed`, then `added` in turn:
+/// one of a name already there takes its place.
+pub(super) fn merged<'v>(
+    (core, removed): (&'v [(Key, Value)], &[String]),
+    added: impl Iterator<Item = &'v Value>,
+) -> Vec<&'v Value> {
     let name = |item: &'v Value| item.get_str("name").and_then(Value::as_bytes);
-    let mut all: Vec<&Value> = core.iter().map(|(_, item)| item).collect();
-    for (_, item) in theme {
+    let kept = |item: &&'v Value| {
+        let name = name(item);
+        !removed.iter().any(|gone| name == Some(gone.as_bytes()))
+    };
+    let mut all: Vec<&Value> = core.iter().map(|(_, item)| item).filter(kept).collect();
+    for item in added {
         match all.iter_mut().find(|known| name(known) == name(item)) {
             Some(known) => *known = item,
             None => all.push(item),
@@ -105,14 +112,40 @@ fn merged<'v>(core: &'v [(Key, Value)], theme: &'v [(Key, Value)]) -> Vec<&'v Va
     all
 }
 
-/// `get_items()` of the categories core and then the theme register.
+/// The categories registered: core's, the plugins' and those of the theme,
+/// whose `functions.php` is loaded after the plugins.
+fn all_categories<'v>(theme: &'v Theme, plugins: &'v PluginPatterns) -> Vec<&'v Value> {
+    let theme = theme.registered("pattern_categories").iter();
+    let own = plugins.categories.iter().map(|(_, item)| item);
+    let core = (core("pattern_categories"), &plugins.removed_categories[..]);
+    merged(core, own.chain(theme.map(|(_, item)| item)))
+}
+
+/// Whether core registers a pattern of this name.
+pub fn is_core_pattern(name: &str) -> bool {
+    named_in(core("patterns"), name)
+}
+
+/// Whether core registers a pattern category of this name.
+pub fn is_core_pattern_category(name: &str) -> bool {
+    named_in(core("pattern_categories"), name)
+}
+
+fn named_in(registered: &[(Key, Value)], name: &str) -> bool {
+    let mut items = registered
+        .iter()
+        .filter_map(|(_, item)| item.get_str("name"));
+    items.any(|known| known.as_bytes() == Some(name.as_bytes()))
+}
+
+/// `get_items()` of the categories registered.
 fn categories(context: &Context, params: &Params) -> Result<Response, RestError> {
     if context.head {
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
     let wanted = fields_for_response(params, PROPERTIES);
-    let theme = context.site.theme().registered("pattern_categories");
-    let data = merged(core("pattern_categories"), theme)
+    let plugins = context.site.reads().plugin_patterns();
+    let data = all_categories(context.site.theme(), &plugins)
         .into_iter()
         .map(|category| {
             let kept: Vec<(Key, Value)> = PROPERTIES
@@ -132,14 +165,14 @@ fn categories(context: &Context, params: &Params) -> Result<Response, RestError>
 }
 
 /// `WP_Block_Pattern_Categories_Registry::get_all_registered()`: the name
-/// and label of each category core and then the theme register.
+/// and label of each category registered.
 pub(crate) fn registered_categories(context: &Context) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
-    let theme = context.site.theme().registered("pattern_categories");
+    let plugins = context.site.reads().plugin_patterns();
     let bytes = |category: &Value, key: &str| {
         let value = category.get_str(key).and_then(Value::as_bytes);
         value.map(<[u8]>::to_vec)
     };
-    merged(core("pattern_categories"), theme)
+    all_categories(context.site.theme(), &plugins)
         .into_iter()
         .filter_map(|category| {
             let label = bytes(category, "label");
@@ -167,7 +200,7 @@ pub(super) fn migrated(categories: &Value) -> Value {
     )
 }
 
-/// `get_items()`: the patterns core and then the theme register.
+/// `get_items()`: the patterns core, the theme and the plugins register.
 fn patterns(context: &Context, params: &Params) -> Result<Response, RestError> {
     if !served(context) {
         return Err(RestError::not_ported());
@@ -181,21 +214,31 @@ fn patterns(context: &Context, params: &Params) -> Result<Response, RestError> {
         true => core("patterns"),
         false => &[],
     };
-    let registered = merged(core, theme.registered("patterns"));
+    let plugins = context.site.reads().plugin_patterns();
+    let theirs = theme.registered("patterns").iter().map(|(_, item)| item);
+    let own = plugins.patterns.iter().map(|(_, item)| item);
+    // Core registers a block theme's before any plugin's callback, a theme
+    // package its own after them.
+    let added: Vec<&Value> = match theme.is_block_theme() {
+        true => theirs.chain(own).collect(),
+        false => own.chain(theirs).collect(),
+    };
+    let registered = merged((core, &plugins.removed), added.into_iter());
     let siteurl = context.option("siteurl").unwrap_or_default();
-    prepared(theme, &registered, &wanted, &siteurl).map(|data| Response::new(list(data), 200))
+    prepared((theme, &plugins), &registered, &wanted, &siteurl)
+        .map(|data| Response::new(list(data), 200))
 }
 
 /// `prepare_item_for_response()` of each registered pattern, with its pattern
 /// blocks resolved.
 pub(super) fn prepared(
-    theme: &Theme,
+    (theme, plugins): (&Theme, &PluginPatterns),
     registered: &[&Value],
     wanted: &[Vec<u8>],
     siteurl: &[u8],
 ) -> Result<Vec<Value>, RestError> {
     let mut data = Vec::new();
-    let mut resolver = Resolver::new(theme, siteurl);
+    let mut resolver = Resolver::new((theme, plugins), siteurl);
     for item in registered.iter().copied() {
         // A theme's patterns keep their content in the export of its files.
         let name = item.get_str("name").and_then(Value::as_bytes);

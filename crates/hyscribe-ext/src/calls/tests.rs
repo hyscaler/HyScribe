@@ -5660,6 +5660,27 @@ fn a_policy_text_is_suggested_after_admin_init() {
     assert_eq!(request.policy_content().len(), 1);
 }
 
+/// On `admin_init` a redirect stays on the site: a host the site approved
+/// counts on the other hooks that redirect only.
+#[test]
+fn admin_init_redirects_to_no_approved_host() {
+    let grants = crate::Grants {
+        redirect_hosts: ["pay.example".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    for (hook, approved) in [("admin_init", false), ("load-tools_page_ext", true)] {
+        let (store, request, _site) = live_store(grants.clone());
+        request.0.entered(hook, true);
+        let (to, by) = ("https://pay.example/x".to_string(), "Ext".to_string());
+        assert_eq!(
+            redirect(store.data(), (to.clone(), 302, by.clone())),
+            Ok(())
+        );
+        let answer = crate::request::Answer::Redirect(to, 302, by, approved);
+        assert_eq!(request.answer(), Some(answer), "{hook}");
+    }
+}
+
 /// A Help tab or sidebar is set in the load action of the extension's own
 /// page only, never in `init`.
 #[test]

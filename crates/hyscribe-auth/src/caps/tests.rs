@@ -351,6 +351,166 @@ fn map_meta_cap_is_filtered() {
     assert!(!admin.has_cap(&data, "ext_edit", &[Value::Int(7)]));
 }
 
+/// What an extension's `user_has_cap` callback sees and answers.
+type Seen = std::sync::Mutex<Vec<Vec<Value>>>;
+
+/// A `user_has_cap` callback at 10 that answers `answer` over what it is
+/// handed, or in its place where it is no array, for the checks of `own`.
+struct Granting {
+    answer: Value,
+    own: Option<&'static str>,
+    ran: bool,
+    seen: Seen,
+}
+
+impl hooks::Dispatch for Granting {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "user_has_cap"
+    }
+    fn decides_caps(&self, caps: &[String]) -> bool {
+        self.own.is_none_or(|own| caps.iter().any(|cap| cap == own))
+    }
+    fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+        let mut given = vec![value.clone()];
+        given.extend_from_slice(args);
+        self.seen.lock().unwrap().push(given);
+        match (value, &self.answer) {
+            (Value::Array(mut all), Value::Array(answer)) => {
+                merge(&mut all, answer);
+                Value::Array(all)
+            }
+            (_, answer) => answer.clone(),
+        }
+    }
+    fn filtering(
+        &self,
+        hook: &str,
+        value: Value,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        let value = core(Some(10), value);
+        core(None, self.filter(hook, value, args))
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+    fn unrun(&self, _: &str) -> u64 {
+        let calls = self.seen.lock().unwrap().len();
+        u64::try_from(calls).unwrap() * u64::from(!self.ran)
+    }
+}
+
+fn granting(answer: Value, own: Option<&'static str>, ran: bool) -> std::sync::Arc<Granting> {
+    std::sync::Arc::new(Granting {
+        answer,
+        own,
+        ran,
+        seen: Seen::default(),
+    })
+}
+
+fn within<R>(granting: &std::sync::Arc<Granting>, run: impl FnOnce() -> R) -> R {
+    let dispatch: std::sync::Arc<dyn hooks::Dispatch> = granting.clone();
+    scoped(&dispatch, run)
+}
+
+/// `reference/user-hooks/golden.php`: what `user_has_cap` is handed, after
+/// core's own callbacks at 1, and what each answer decides. A check that
+/// asks for `do_not_allow` is refused before it, which PHP refuses after.
+#[test]
+fn user_has_cap_is_filtered_as_in_php() {
+    let golden = include_str!("../../tests/golden/user-has-cap.tsv");
+    let decode = |hex: &str| hyscribe_phpser::unserialize(&unhex(hex)).unwrap();
+    let mut data = fixture();
+    data.posts = vec![CapPost {
+        id: 1,
+        author: 1,
+        status: "publish".into(),
+        post_type: "post".into(),
+        parent: 0,
+    }];
+    let mut checked = 0;
+    for line in golden.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields[0] == "user" {
+            let id = fields[1].parse().unwrap();
+            data.users.retain(|(user, _)| *user != id);
+            data.users.push((id, unhex(fields[2])));
+        }
+        let &["has", id, cap, args, answer, given, has] = &fields[..] else {
+            continue;
+        };
+        let user = User::load(&data, "wp_", id.parse().unwrap());
+        let args = decode(args);
+        let args: Vec<Value> = args
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, v)| v.clone())
+            .collect();
+        let granting = granting(decode(answer), None, true);
+        let got = within(&granting, || user.has_cap(&data, cap, &args));
+        assert_eq!(got, has == "1", "{id} {cap} {answer}");
+        let seen = granting.seen.lock().unwrap().pop();
+        if cap == "do_not_allow" {
+            assert_eq!(seen, None);
+            continue;
+        }
+        let mut seen = seen.unwrap();
+        let Some(Value::Object { class, properties }) = seen.pop() else {
+            panic!("no user");
+        };
+        assert_eq!(class, b"WP_User");
+        seen.push(Value::Array(properties));
+        let seen = Value::Array((0..).map(Key::Int).zip(seen).collect());
+        assert_eq!(seen, decode(given), "{id} {cap}");
+        checked += 1;
+    }
+    assert_eq!(checked, 42);
+}
+
+/// A callback that did not run to its end refuses the check it has a say in,
+/// whatever the user holds, and no other.
+#[test]
+fn a_user_has_cap_callback_that_did_not_run_refuses() {
+    let mut data = fixture();
+    let caps = br#"a:2:{s:7:"ext_own";b:1;s:4:"read";b:1;}"#;
+    data.users.push((90_000, caps.to_vec()));
+    let user = User::load(&data, "wp_", 90_000);
+    let failing = granting(Value::Array(Vec::new()), Some("ext_own"), false);
+    within(&failing, || {
+        assert!(!user.has_cap(&data, "ext_own", &[]));
+        assert!(user.has_cap(&data, "read", &[]));
+    });
+    assert_eq!(failing.seen.lock().unwrap().len(), 1);
+    assert!(user.has_cap(&data, "ext_own", &[]));
+}
+
+/// A visitor is never raised, and `do_not_allow` never given.
+#[test]
+fn user_has_cap_gives_a_visitor_nothing() {
+    let data = fixture();
+    let all = json_decode(br#"{"ext_own":true,"do_not_allow":true}"#).unwrap();
+    let granting = granting(all, None, true);
+    within(&granting, || {
+        assert!(!User::load(&data, "wp_", 0).has_cap(&data, "ext_own", &[]));
+        assert!(!User::load(&data, "wp_", 1).has_cap(&data, "delete_site", &[]));
+    });
+    assert!(granting.seen.lock().unwrap().is_empty());
+}
+
+/// Core's own callbacks give `install_languages` for any of three.
+#[test]
+fn core_s_grants_follow_what_a_user_holds() {
+    for by in ["update_core", "install_plugins", "install_themes"] {
+        let held = vec![(Key::String(by.as_bytes().to_vec()), Value::Bool(true))];
+        assert!(core_grants(&held, "install_languages"), "{by}");
+        let all = with_core_grants(Value::Array(held));
+        assert!(holds(all.as_array().unwrap(), "install_languages"), "{by}");
+    }
+    assert!(!core_grants(&[], "install_languages"));
+    assert_eq!(with_core_grants(Value::Null), Value::Null);
+}
+
 /// A denied capability stays denied for a user granted `do_not_allow`, or
 /// any other name, as PHP unsets `do_not_allow` before checking.
 #[test]

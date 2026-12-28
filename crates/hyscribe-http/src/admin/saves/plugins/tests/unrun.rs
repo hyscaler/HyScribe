@@ -395,3 +395,35 @@ async fn the_administrator_turns_a_failing_plugin_off() {
     let (status, _) = checked.rest(false, ("GET", "/wp/v2/posts", "")).await;
     assert_eq!(status, 200);
 }
+
+/// A `user_has_cap` callback that traps or never ends refuses its own
+/// capability to one who holds it, and no other: the site's screens open.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unchecked_capability_is_refused() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let checked = Checked::new(dir.path()).await;
+    let caps = "UPDATE wp_usermeta SET meta_value = \
+        'a:2:{s:13:\"administrator\";b:1;s:7:\"ext_cap\";b:1;}' \
+        WHERE user_id = 1 AND meta_key = 'wp_capabilities'";
+    raw_sql(&checked.config, caps).await;
+    hyscribe_db::cache::flush(&checked.config);
+    let may = async || {
+        let form = "action=ext_may&id=7&caps=ext_cap,manage_options".to_string();
+        let answer = posted(
+            &checked.site,
+            "/hs-admin/admin-ajax",
+            &checked.cookies,
+            form,
+        )
+        .await;
+        page_of(answer).await
+    };
+    for (callback, has) in [("error", true), ("trap", false), ("spin", false)] {
+        checked.on(callback, "user_has_cap").await;
+        let expected = format!(r#"{{"ext_cap":{has},"manage_options":true}}"#);
+        assert_eq!(may().await, expected, "{callback}");
+        let screen = live(&checked.site, "/hs-admin/plugins", &checked.cookies).await;
+        assert_eq!(screen.status(), 200, "{callback}");
+    }
+}

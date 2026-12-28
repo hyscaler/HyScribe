@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Maybe, Value, isset, json_decode, lookup, maybe_unserialize};
 
 /// What `map_meta_cap()` reads of the post types, taxonomies and statuses.
@@ -281,7 +282,7 @@ pub fn taxonomy_cap(taxonomy: &str, name: &str) -> Option<String> {
 /// The capabilities of the taxonomy `taxonomy` when an extension of the
 /// request registered it, else `None`.
 pub fn own_taxonomy_caps(taxonomy: &str) -> Option<OwnCaps> {
-    let own = hyscribe_model::hooks::taxonomies();
+    let own = hooks::taxonomies();
     let own = own.into_iter().find(|own| own.name == taxonomy)?;
     Some(OwnCaps::registered(&own.args))
 }
@@ -332,6 +333,10 @@ pub fn roles_with(data: &dyn CapabilityData, prefix: &str, cap: &str) -> Vec<Str
 #[derive(Clone, Default)]
 pub struct User {
     id: u64,
+    /// `caps`, `cap_key` and `roles`, as stored and derived.
+    caps: Vec<(Key, Value)>,
+    cap_key: String,
+    roles: Vec<Value>,
     allcaps: Vec<(Key, Value)>,
     post_types: HashMap<String, TypeCaps>,
     post_type_meta_caps: HashMap<String, String>,
@@ -347,11 +352,13 @@ impl User {
             return User::default();
         }
         let roles = stored(data.option(&format!("{prefix}user_roles")));
-        let caps = match stored(data.user_meta(id, &format!("{prefix}capabilities"))) {
+        let cap_key = format!("{prefix}capabilities");
+        let caps = match stored(data.user_meta(id, &cap_key)) {
             Value::Array(caps) => caps,
             _ => Vec::new(),
         };
         let mut allcaps = Vec::new();
+        let mut held = Vec::new();
         for (key, _) in &caps {
             // `is_role()`: a role WordPress names.
             let Some(role) = roles.get(key).filter(|role| isset(role.get_str("name"))) else {
@@ -362,14 +369,18 @@ impl User {
                 .and_then(Value::as_array)
                 .unwrap_or_default();
             merge(&mut allcaps, granted);
+            held.push(Value::String(key.to_php_string()));
         }
         merge(&mut allcaps, &caps);
         let mut user = User {
             id,
+            caps,
+            cap_key,
+            roles: held,
             allcaps,
             ..User::default()
         };
-        for (name, args) in hyscribe_model::hooks::post_types() {
+        for (name, args) in hooks::post_types() {
             user.register_post_type(&name, TypeCaps::registered(&args));
         }
         user
@@ -417,28 +428,108 @@ impl User {
         let cap = if numeric { level.as_str() } else { cap };
         let caps = map_meta_cap(data, self, cap, args);
         let user_id = i64::try_from(self.id).unwrap_or(0);
-        let given = args.iter().zip(0..);
-        let given = Value::Array(given.map(|(arg, n)| (Key::Int(n), arg.clone())).collect());
+        let given = list(args.iter().cloned());
         let filtered: [&dyn std::any::Any; 3] = [&cap.to_string(), &user_id, &given];
-        let caps = hyscribe_model::hooks::apply_filters("map_meta_cap", caps, &filtered);
-        let stored =
-            |name: &str| lookup(&self.allcaps, name).is_some_and(|value| !value.is_empty());
-        // The `user_has_cap` filters core adds, each giving a capability
-        // when the user has the ones it depends on. `install_languages`
-        // is one of them, but file modifications are never granted here,
-        // so no check asks for it.
-        let plugins = stored("activate_plugins");
-        let themes = stored("switch_themes");
-        let health = stored("install_plugins");
-        let granted = |name: &str| match name {
-            "resume_plugins" => plugins || stored(name),
-            "resume_themes" => themes || stored(name),
-            "view_site_health_checks" => health || stored(name),
-            "exist" => true,
-            _ => stored(name),
-        };
-        caps.iter().all(|cap| cap != "do_not_allow" && granted(cap))
+        let caps = hooks::apply_filters("map_meta_cap", caps, &filtered);
+        // No answer of the filter gives it.
+        if caps.iter().any(|cap| cap == "do_not_allow") {
+            return false;
+        }
+        // A visitor holds nothing, and no filter raises one.
+        if self.id != 0 && hooks::decides_caps(&caps) {
+            return self.user_has_cap(cap, &caps, args);
+        }
+        caps.iter()
+            .all(|cap| cap == "exist" || core_grants(&self.allcaps, cap))
     }
+
+    /// The end of [`User::has_cap`] where an extension's `user_has_cap`
+    /// callback has a say: one that did not run to its end refuses.
+    fn user_has_cap(&self, cap: &str, caps: &[String], args: &[Value]) -> bool {
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        let id = Value::Int(i64::try_from(self.id).unwrap_or(0));
+        let given = || {
+            let named = [text(cap), id.clone()];
+            vec![
+                list(caps.iter().map(|cap| text(cap))),
+                list(named.into_iter().chain(args.iter().cloned())),
+                self.object(id.clone()),
+            ]
+        };
+        let core: hooks::CoreFilter<'_> = (1, Box::new(with_core_grants));
+        let allcaps = Value::Array(self.allcaps.clone());
+        let (allcaps, ran) = hooks::checked("user_has_cap", || {
+            hooks::apply_filters_among_untyped_with("user_has_cap", allcaps, given, vec![core])
+        });
+        let allcaps = allcaps.as_array().unwrap_or_default();
+        ran.is_ok() && caps.iter().all(|cap| cap == "exist" || holds(allcaps, cap))
+    }
+
+    /// The `WP_User` a `user_has_cap` callback is handed: what it is
+    /// allowed, and nothing of who it is but the ID.
+    fn object(&self, id: Value) -> Value {
+        let fields = [
+            ("ID", id),
+            ("caps", Value::Array(self.caps.clone())),
+            ("cap_key", Value::String(self.cap_key.as_bytes().to_vec())),
+            ("roles", list(self.roles.iter().cloned())),
+            ("allcaps", Value::Array(self.allcaps.clone())),
+        ];
+        let fields = fields.into_iter();
+        Value::Object {
+            class: b"WP_User".to_vec(),
+            properties: fields
+                .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value))
+                .collect(),
+        }
+    }
+}
+
+/// The capabilities core's own `user_has_cap` callbacks give, each with
+/// those that give it: a user holding any of them has it.
+const CORE_GRANTS: [(&str, &[&str]); 4] = [
+    (
+        "install_languages",
+        &["update_core", "install_plugins", "install_themes"],
+    ),
+    ("resume_plugins", &["activate_plugins"]),
+    ("resume_themes", &["switch_themes"]),
+    ("view_site_health_checks", &["install_plugins"]),
+];
+
+/// `! empty( $allcaps[ $cap ] )`.
+fn holds(allcaps: &[(Key, Value)], cap: &str) -> bool {
+    lookup(allcaps, cap).is_some_and(|value| !value.is_empty())
+}
+
+/// [`holds`] once core's callbacks have run.
+fn core_grants(allcaps: &[(Key, Value)], cap: &str) -> bool {
+    let mut grants = CORE_GRANTS.iter().filter(|(granted, _)| *granted == cap);
+    holds(allcaps, cap) || grants.any(|(_, by)| by.iter().any(|by| holds(allcaps, by)))
+}
+
+/// `$allcaps` as core's callbacks leave it.
+fn with_core_grants(allcaps: Value) -> Value {
+    let Value::Array(mut allcaps) = allcaps else {
+        return allcaps;
+    };
+    for (cap, by) in CORE_GRANTS {
+        if by.iter().any(|by| holds(&allcaps, by)) {
+            let granted = (Key::String(cap.as_bytes().to_vec()), Value::Bool(true));
+            merge(&mut allcaps, &[granted]);
+        }
+    }
+    Value::Array(allcaps)
+}
+
+/// A PHP list of `items`.
+fn list(items: impl Iterator<Item = Value>) -> Value {
+    Value::Array(
+        items
+            .zip(0..)
+            .map(|(item, n)| (Key::Int(n), item))
+            .collect(),
+    )
 }
 
 /// `array_merge()` of capability arrays: string keys replaced in place.

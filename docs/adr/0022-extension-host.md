@@ -679,3 +679,30 @@ Status: Accepted, 2026-12-27. It changes "What a sensitive hook answers" of the 
 ### Tests
 
 - `admin/saves/plugins/tests/unrun.rs` over HTTP with the test extension, whose `ext_hooks` puts a callback that traps, spins or errs on any hook; `a_callback_that_did_not_run_is_counted` and `a_visitor_s_requests_do_not_flood_the_log` over the runtime; and one test beside each place that asks
+
+## Amendment (Proposed): what a user holds, and the login message (2026-12-28)
+
+`user_has_cap` was on the list of sensitive hooks and no code fired it. `login_message` was not fired either.
+
+### Decision
+
+- **`user_has_cap` decides the extension's own capabilities, as `map_meta_cap` does.** `User::has_cap()` fires it with `$allcaps`, `$caps`, `$args` and `$user` after core's callbacks at 1. A callback runs only where the check asks for a capability under its `[roles] capabilities` that is not WordPress's, and only those entries of its answer are taken. The ceiling is the one of `roles::add_cap`: the extension can already give its own capabilities to any role, so the filter gives nothing it could not store
+- **A role's name is not a capability of its own.** The checks that install and delete plugins from hs-admin ask for `administrator` beside `install_plugins`. A manifest that names `administrator`, or a prefix that covers it, no longer owns it, for `user_has_cap`, `auth::map_meta_cap` and `roles::add_cap` alike
+- **A callback that did not run refuses**, unlike `map_meta_cap`'s: only the extension's own capabilities are asked of it, so the screens that repair and deactivate it stay open. A callback that asks for its own capability is entered again in a further instance, three deep, then refused
+- **Not for a visitor.** A visitor holds nothing, so an answer could only raise one. WordPress runs the filter for user 0 too
+- **Cost.** `decides_caps` looks at the names a check asks for before `$allcaps` is copied: with no extension on the hook, or for core's capabilities, a check does no more than before
+- **`login_message` is sensitive, made so with SDK 0.10**, as `login_head` is: its answer is printed on the login screen as it is, where a script would read the password. The older manifests' rule applies
+
+### Consequences
+
+- A plugin that takes a core capability away through `user_has_cap` (read only modes, "admins may not install") has no effect here. Serving that would let a plugin lock the administrator out, and needs a decision of its own
+- An extension given `user_has_cap` learns the roles and capabilities of the users its own capabilities are checked for
+
+### Alternatives
+
+- Firing it for every check and dropping what it may not change: hundreds of calls a page for no effect
+- Leaving core's answer after a fault: a user the plugin meant to refuse would hold the capability
+
+### Tests
+
+- `reference/user-hooks/golden.sh` records PHP's arguments and answers; `caps/tests.rs`, `request/tests.rs`, `told/tests.rs`, and `user_hooks.rs` and `unrun.rs` over HTTP with the test extension

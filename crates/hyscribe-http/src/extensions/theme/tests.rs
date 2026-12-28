@@ -4854,7 +4854,7 @@ async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
     hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
     let site = Arc::try_unwrap(site).ok().unwrap();
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     let site = Arc::new(Site {
         running: Some(running.clone()),
         ..site
@@ -5239,7 +5239,7 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
     hyscribe_db::cache::flush(&db);
     let dir = tempfile::tempdir().unwrap();
     let (site, folder) = with_test_theme(&db, dir.path()).await;
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     assert_eq!(format!("{running:?}"), "Running");
     let response = served(&site, "/").await;
     assert_eq!(response.status(), 200);
@@ -8517,7 +8517,7 @@ async fn block_styles_reach_the_editor_and_the_rest_api_as_php_s() {
     }
     assert_eq!(blocks, 4);
     let site = Arc::try_unwrap(site).ok().unwrap();
-    let running = crate::extensions::request(&site, true).unwrap();
+    let running = crate::extensions::request(&site, "/hs-admin/").unwrap();
     let site = Arc::new(Site {
         running: Some(running.clone()),
         ..site
@@ -8919,7 +8919,7 @@ async fn a_theme_s_customizer_registrations_are_collected() {
     let db = content_db(active).await;
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
-    let running = crate::extensions::request(&site, true).unwrap();
+    let running = crate::extensions::request(&site, "/hs-admin/").unwrap();
     let calls = crate::extensions::dispatch(&running);
     let fired = hyscribe_model::hooks::within(Some(calls), async {
         crate::extensions::customize_register();
@@ -9103,7 +9103,7 @@ async fn the_toolbar_shows_to_a_viewer_who_has_it() {
         assert!(!shown(&theme));
         theme.end_request();
         theme.begin_request((&site, &request), Some(viewer));
-        theme.doing_ajax();
+        lock(&theme.0).ajax = true;
         assert!(!shown(&theme));
         let admin = Theme::default();
         lock(&admin.0).admin = true;
@@ -9111,6 +9111,23 @@ async fn the_toolbar_shows_to_a_viewer_who_has_it() {
     })
     .await
     .unwrap();
+}
+
+/// `wp_doing_ajax()` is true from the start of an `admin-ajax.php` request,
+/// as PHP defines `DOING_AJAX` first, and of no other.
+#[test]
+fn an_ajax_request_is_one_from_its_start() {
+    let ajax = ContextCall::Conditional("wp_doing_ajax".into(), Vec::new());
+    for (path, doing) in [
+        ("/hs-admin/admin-ajax", true),
+        ("/wp-admin/admin-ajax.php", true),
+        ("/hs-admin/admin-post", false),
+        ("/hs-admin/", false),
+        ("/admin-ajax", false),
+    ] {
+        let answer = Theme::at(path).context(&ajax, &|_| false);
+        assert_eq!(answer, Ok(Value::Bool(doing)), "{path}");
+    }
 }
 
 /// `get_registered_nav_menus()` lists the locations the theme registered,
@@ -9341,7 +9358,7 @@ async fn a_classic_theme_asks_the_theme_json_hooks_as_php_does() {
         hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
     hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     let styles = async || {
         let (site, running) = (site.clone(), running.clone());
         let handle = tokio::runtime::Handle::current();
@@ -9392,7 +9409,7 @@ async fn site_running(
         hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
     hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
     let (site, _) = with_test_theme(&db, dir).await;
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     (site, running)
 }
 
@@ -9577,7 +9594,7 @@ async fn the_editor_is_given_the_theme_s_editor_styles() {
     std::fs::create_dir_all(folder.join("public")).unwrap();
     std::fs::write(folder.join("public/own.css"), "p{color:red}").unwrap();
     let site = Arc::try_unwrap(site).ok().unwrap();
-    let running = crate::extensions::request(&site, true).unwrap();
+    let running = crate::extensions::request(&site, "/hs-admin/").unwrap();
     running.theme.support("editor-styles");
     let named = ThemeCall::EditorStyle(vec!["own.css".into()]);
     running.theme.answer(&named).unwrap();
@@ -9623,7 +9640,7 @@ async fn a_page_s_reads_ask_the_running_theme_for_html5() {
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
     let mut site = Arc::try_unwrap(site).ok().unwrap();
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     running.theme.classic();
     let added = html5(&["navigation-widgets"]);
     running.theme.answer(&added).unwrap();
@@ -9772,7 +9789,7 @@ async fn the_frontpage_filters_see_what_the_classic_theme_has() {
     let dir = tempfile::tempdir().unwrap();
     let (site, _) = with_test_theme(&db, dir.path()).await;
     let mut site = Arc::try_unwrap(site).ok().unwrap();
-    site.running = crate::extensions::request(&site, false);
+    site.running = crate::extensions::request(&site, "/");
     let site = Arc::new(site);
     let (request, candidates, title) = page_of(&site, "/").await.unwrap();
     let (page, fired) = tokio::task::spawn_blocking(move || {

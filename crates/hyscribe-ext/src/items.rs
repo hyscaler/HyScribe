@@ -391,6 +391,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         "users.log_out" => crate::grants::LOG_OUT.into(),
         "headers.range" => crate::grants::RANGE.into(),
         "users.capabilities" => "what any user may do".into(),
+        "capabilities.post_writes" => crate::grants::post_writes_words(name).into(),
         "capabilities.other_posts" => crate::grants::other_posts_words(name),
         "capabilities.change_posts" => crate::grants::change_posts_words(name),
         "taxonomies.assign" => crate::grants::assign_words(name),
@@ -441,7 +442,9 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         },
         "uploads.write" => crate::grants::public_words(name),
         "admin.meta_boxes" => {
-            format!("boxes in the editor of {name}, and the fields they post back to its save")
+            format!(
+                "boxes in the editor of {name}, and the whole form its save sends: in the classic editor the title, text and custom fields too"
+            )
         }
         "uploads.handle" => match name {
             "users" => "files sent by signed in users who may upload files".into(),

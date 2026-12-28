@@ -3424,9 +3424,9 @@ fn meta_box_save(reads: &LoginReads<'_>, asking: &Asking) -> Option<String> {
     if get.get_str("meta-box-loader").is_some() {
         return Some(post.map(|post| post.post_type).unwrap_or_default());
     }
-    let core = ["post", "page", "attachment"];
-    let own = post.filter(|post| !core.contains(&post.post_type.as_str()));
-    own.map(|post| post.post_type)
+    // An attachment's screen has no box of an extension's.
+    post.map(|post| post.post_type)
+        .filter(|post_type| post_type != "attachment")
 }
 
 fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Response {
@@ -3458,8 +3458,8 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
             running.request.saving_meta_boxes(&post_type);
         }
         let mut globals = crate::extensions::globals(site, held, (uri, form), files);
-        let passwords = crate::extensions::admin_passwords(asking.uri.path());
-        crate::extensions::withhold(&mut globals, passwords);
+        let withheld = crate::extensions::admin_withheld(asking.uri.path(), &globals.request);
+        crate::extensions::withhold(&mut globals, &withheld);
         running.superglobals.set((globals, uploads));
     }
     if upgrade::is(uri.path()) {

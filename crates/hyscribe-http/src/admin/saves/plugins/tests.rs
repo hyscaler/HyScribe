@@ -4429,7 +4429,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
     // which a request with its extensions makes after those, fails the call
     // and the list.
     let now = site.reloaded().await.unwrap();
-    let running = crate::extensions::request(&now, false);
+    let running = crate::extensions::request(&now, "/");
     let per_request = crate::Site { running, ..now };
     raw_sql(&config, "RENAME TABLE wp_terms TO wp_terms_gone").await;
     assert_eq!(live(&site, "/", "").await.status(), 500);
@@ -4613,7 +4613,7 @@ async fn a_post_that_cannot_be_read_fails_the_request_that_reaches_it() {
         // A view of the site lets its extension register for the state.
         assert_eq!(live(&site, "/", "").await.status(), 200);
         let now = site.reloaded().await.unwrap();
-        let running = crate::extensions::request(&now, false);
+        let running = crate::extensions::request(&now, "/");
         let mut per_request = crate::Site { running, ..now };
         per_request.build_rewriter();
         let per_request = Arc::new(per_request);
@@ -5861,7 +5861,7 @@ async fn the_extension_s_statements_run_end_to_end() {
     );
     let filter = async |hook: &'static str, query: &str, args: Vec<Value>| {
         let now = site.reloaded().await.unwrap();
-        let running = crate::extensions::request(&now, false).unwrap();
+        let running = crate::extensions::request(&now, "/").unwrap();
         let query = Value::String(query.as_bytes().to_vec());
         let answered =
             tokio::task::spawn_blocking(move || running.request.filter(hook, query, &args));
@@ -6114,7 +6114,7 @@ async fn the_extension_s_account_holds_its_grants() {
         |action| format!("{SITE}/hs-admin/plugins?{action}=true&plugin_status=all&paged=1&s=");
     let sql = async |site: &std::sync::Arc<crate::Site>, query: &str| {
         let now = site.reloaded().await.unwrap();
-        let running = crate::extensions::request(&now, false).unwrap();
+        let running = crate::extensions::request(&now, "/").unwrap();
         let query = Value::String(query.as_bytes().to_vec());
         let answered =
             tokio::task::spawn_blocking(move || running.request.filter("ext_sql", query, &[]));
@@ -6202,7 +6202,7 @@ async fn the_extension_s_account_holds_its_grants() {
     // timeout and a return that leaves one open.
     for how in ["keep", "error", "trap", "loop", "left"] {
         let now = site.reloaded().await.unwrap();
-        let running = crate::extensions::request(&now, false).unwrap();
+        let running = crate::extensions::request(&now, "/").unwrap();
         let ended = tokio::task::spawn_blocking(move || {
             let how = [Value::String(how.into())];
             let query = Value::String("transaction".into());

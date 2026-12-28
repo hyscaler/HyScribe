@@ -202,3 +202,24 @@ async fn a_product_of_another_extension_is_changed_as_php_changes_it() {
     let seen = played(&site, &config, &jars, ("ext_duplicate", golden, CHANGED)).await;
     assert_eq!(seen, 16);
 }
+
+/// An Ajax request is served where `post_writes` names `page`, and not where
+/// it names the hs-admin screens alone, whoever sends it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ajax_request_writes_posts_as_a_page_does() {
+    let _saves = SAVES.lock().await;
+    let people = include_str!("../../../../../../../reference/rest/users.sql");
+    let content = include_str!("../../../../../../../reference/duplicate/content.sql");
+    let content = format!("{people}\n{content}");
+    for (kind, answer) in [("admin", "denied"), ("page", "done")] {
+        let dir = tempfile::tempdir().unwrap();
+        let named = format!("post_writes = [\"{kind}\"]");
+        let every = r#"post_writes = ["rest", "page", "admin"]"#;
+        let manifest = MANIFEST.replacen(every, &named, 1);
+        let (site, admin, _plugins, _) =
+            super::user_lists::shop(dir.path(), &manifest, &content).await;
+        let (status, said) = post(&site, &admin, ("ext_duplicate", "id=8001")).await;
+        assert_eq!(status, 200);
+        assert_eq!(said, format!("{{\"answer\":\"{answer}\"}}"), "{kind}");
+    }
+}

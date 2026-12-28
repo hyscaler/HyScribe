@@ -11308,8 +11308,12 @@ fn label_box(args: Vec<Value>) -> Answer {
 
 /// The meta boxes in the `on` state of `ext_boxes` (SDK 0.10): two in each
 /// context of the post editor, those of `init` and those its
-/// `add_meta_boxes` callbacks add.
+/// `add_meta_boxes` callbacks add. In the `form` state it adds none and only
+/// reads the form posted.
 fn meta_boxes_init() -> Result<(), SdkError> {
+    if matches!(options::get("ext_boxes"), Ok(Some(Value::Text(mode))) if mode == "form") {
+        return hooks::on_action("admin_init", Cb::BoxesForm, 10, 0);
+    }
     let posts = ["post".to_string()];
     let both = [
         "post".to_string(),

@@ -14,9 +14,12 @@ use hyscribe_db::{Meta, PostFields, Write};
 use hyscribe_kses::str_replace;
 use hyscribe_phpser::{Key, Value, addslashes, lookup, php_trim, stripslashes, wp_slash};
 use hyscribe_render::date::{Zone, format_unix};
+use hyscribe_render::kses::wp_filter_post_meta_footnotes;
 use hyscribe_write::Error;
 use hyscribe_write::caps::Caps;
-use hyscribe_write::options::{self, add_metadata, delete_metadata_by_mid, update_metadata_by_mid};
+use hyscribe_write::options::{
+    self, add_metadata, delete_metadata_by_mid, unslash, update_metadata_by_mid,
+};
 use hyscribe_write::posts::{PostArgs, Revisioned, wp_create_editor_autosave};
 use hyscribe_write::wp_timezone;
 
@@ -59,6 +62,25 @@ fn may(caps: &Caps, cap: &str, id: u64, key: &[u8]) -> bool {
     !is_protected_meta(key) && caps.can(cap, &args)
 }
 
+/// `sanitize_meta()` of the value `given` of the entry `key`, not slashed:
+/// the footnotes of a user without `unfiltered_html` are filtered.
+fn sanitized(
+    (caps, site): (&Caps, &dyn Acting),
+    key: &[u8],
+    given: &Value,
+) -> Result<Value, Error> {
+    if key != b"footnotes" || caps.can("unfiltered_html", &[]) {
+        return Ok(given.clone());
+    }
+    let host = hyscribe_render::link::host(site.admin_url("").as_bytes());
+    let filtered = match given {
+        Value::Array(_) => None,
+        given => wp_filter_post_meta_footnotes(&given.to_php_string(), &host),
+    };
+    let filtered = filtered.map(Value::String);
+    filtered.ok_or(Error::Unported("footnotes that are no text"))
+}
+
 /// The key of the post `id`'s entry `row`, if that is one the user has
 /// `cap` on.
 async fn entry(
@@ -79,7 +101,7 @@ async fn entry(
 /// and `$_POST['deletemeta']`.
 pub(super) async fn change_fields(
     write: &mut Write<'_>,
-    (caps, id): (&Caps, u64),
+    (caps, id, site): (&Caps, u64, &dyn Acting),
     data: &Data,
 ) -> Result<(), Error> {
     if let Some(Value::Array(rows)) = data.get("meta") {
@@ -91,8 +113,9 @@ pub(super) async fn change_fields(
             if let Some(row) = entry(write, (caps, id), ("edit_post_meta", row)).await?
                 && may(caps, "edit_post_meta", id, key)
             {
+                let value = sanitized((caps, site), key, value)?;
                 let row = (row, id);
-                update_metadata_by_mid(write, Meta::Post, row, &text(key), value.clone()).await?;
+                update_metadata_by_mid(write, Meta::Post, row, &text(key), value).await?;
             }
         }
     }
@@ -109,7 +132,7 @@ pub(super) async fn change_fields(
 /// `add_meta( $id )`: the ID of the custom field `$_POST` adds, if any.
 pub(super) async fn add_field(
     write: &mut Write<'_>,
-    (caps, id): (&Caps, u64),
+    (caps, id, site): (&Caps, u64, &dyn Acting),
     post: &[(Key, Value)],
 ) -> Result<Option<u64>, Error> {
     let field = |name| {
@@ -127,6 +150,7 @@ pub(super) async fn add_field(
         Some(sent @ Value::Array(_)) => wp_slash(sent.clone()),
         _ => Value::String(field("metavalue")),
     };
+    let value = wp_slash(sanitized((caps, site), &key, &unslash(&value))?);
     let key = text(&slashed);
     Ok(add_metadata(write, Meta::Post, id, &key, &value, false).await?)
 }
@@ -203,7 +227,7 @@ pub(super) fn ajax_add_field<'a>(
             let stop = edited.map_or_else(|err| Some(Stop::from(err)), died);
             stop.map_or(Ok(()), Err)?;
         }
-        let Some(row) = add_field(write, (&caps, id), asked.post).await? else {
+        let Some(row) = add_field(write, (&caps, id, site), asked.post).await? else {
             return Ok(said("Please provide a custom field value."));
         };
         let (post, key, stored) = write.meta_row(Meta::Post, row).await?.unwrap_or_default();
@@ -246,8 +270,9 @@ async fn changed_field(
         return Ok(said("-1"));
     }
     if old != key || stored.as_deref() != value.as_bytes() {
+        let value = sanitized((&caps, site), key, value)?;
         let row = (row, post);
-        update_metadata_by_mid(write, Meta::Post, row, &text(key), value.clone()).await?;
+        update_metadata_by_mid(write, Meta::Post, row, &text(key), value).await?;
     }
     Ok(Ajax::Field(Field {
         id: row,

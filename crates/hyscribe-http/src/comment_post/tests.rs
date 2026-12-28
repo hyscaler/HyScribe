@@ -864,7 +864,7 @@ async fn a_posted_review_is_kept_as_php_s_plugin_keeps_it() {
     let (site, writer) = reviewing(dir.path()).await;
     let form = "comment_post_ID=1&author=Ann+O%27Neil&email=ann%40example.test&url=\
                 &comment=It%27s+a+good+one.&rating=4";
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     let site = Site {
         running: Some(running.clone()),
         ..Arc::into_inner(site).unwrap()
@@ -980,7 +980,7 @@ async fn a_comment_s_bytes_skip_no_extension() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let (site, writer) = reviewing(dir.path()).await;
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     let site = Site {
         running: Some(running.clone()),
         ..Arc::into_inner(site).unwrap()

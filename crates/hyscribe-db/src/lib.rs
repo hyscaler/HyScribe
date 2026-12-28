@@ -895,7 +895,7 @@ impl Db {
     /// `get_post_meta( $post_id, $key, true )`: the first value stored.
     pub async fn post_meta(&self, post_id: u64, key: &str) -> Result<Option<Vec<u8>>, DbError> {
         self.first_meta(
-            "SELECT meta_value FROM {prefix}postmeta WHERE post_id = ? AND meta_key = ? ORDER BY meta_id LIMIT 1",
+            "SELECT meta_key, meta_value FROM {prefix}postmeta WHERE post_id = ? AND meta_key = ? ORDER BY meta_id",
             post_id,
             key,
         )
@@ -985,20 +985,8 @@ impl Db {
         post_id: u64,
         key: &str,
     ) -> Result<Vec<Option<Vec<u8>>>, DbError> {
-        let rows = Sql::new(
-            "SELECT meta_value FROM {prefix}postmeta WHERE post_id = ? AND meta_key = ? ORDER BY meta_id",
-        )
-        .and(post_id)
-        .and(key)
-        .all(self)
-        .await?;
-        rows.iter()
-            .map(|row| {
-                let mut c = Columns::new(row);
-                let value = c.nullable("meta_value");
-                c.finish(value)
-            })
-            .collect()
+        let sql = "SELECT meta_key, meta_value FROM {prefix}postmeta WHERE post_id = ? AND meta_key = ? ORDER BY meta_id";
+        self.exact_values(sql, post_id, key).await
     }
 
     /// `get_term( $id, $taxonomy )`.
@@ -1772,7 +1760,7 @@ impl Db {
     /// `get_comment_meta( $id, $key, true )`: the first value stored.
     pub async fn comment_meta(&self, id: u64, key: &str) -> Result<Option<Vec<u8>>, DbError> {
         self.first_meta(
-            "SELECT meta_value FROM {prefix}commentmeta WHERE comment_id = ? AND meta_key = ? ORDER BY meta_id LIMIT 1",
+            "SELECT meta_key, meta_value FROM {prefix}commentmeta WHERE comment_id = ? AND meta_key = ? ORDER BY meta_id",
             id,
             key,
         )
@@ -2100,7 +2088,7 @@ impl Db {
     /// `get_user_meta( $user_id, $key, true )`: the first value stored.
     pub async fn user_meta(&self, user_id: u64, key: &str) -> Result<Option<Vec<u8>>, DbError> {
         self.first_meta(
-            "SELECT meta_value FROM {prefix}usermeta WHERE user_id = ? AND meta_key = ? ORDER BY umeta_id LIMIT 1",
+            "SELECT meta_key, meta_value FROM {prefix}usermeta WHERE user_id = ? AND meta_key = ? ORDER BY umeta_id",
             user_id,
             key,
         )
@@ -2115,14 +2103,20 @@ impl Db {
         id: u64,
         key: &str,
     ) -> Result<Option<Vec<u8>>, DbError> {
-        let row = Sql::new(sql).and(id).and(key).optional(self).await?;
-        row.map(|row| {
-            let mut c = Columns::new(&row);
-            let value = c.nullable("meta_value");
-            c.finish(value)
-        })
-        .transpose()
-        .map(Option::flatten)
+        let values = self.exact_values(sql, id, key).await?;
+        Ok(values.into_iter().next().flatten())
+    }
+
+    /// The values of `sql`'s object `id` whose key is `key` byte for byte:
+    /// the collation also finds one of another case or with ignored bytes.
+    async fn exact_values(
+        &self,
+        sql: &'static str,
+        id: u64,
+        key: &str,
+    ) -> Result<Vec<Option<Vec<u8>>>, DbError> {
+        let rows = Sql::new(sql).and(id).and(key).all(self).await?;
+        exact_meta(&rows, key)
     }
 
     /// The table prefix, which some meta keys begin with.
@@ -3371,6 +3365,21 @@ fn options(records: &[Record]) -> Result<cache::Options, DbError> {
         c.finish(option)
     });
     options.collect()
+}
+
+/// The `meta_value` of each of `rows` whose `meta_key` is `key` exactly.
+fn exact_meta(rows: &[Record], key: &str) -> Result<Vec<Option<Vec<u8>>>, DbError> {
+    let mut values = Vec::new();
+    for row in rows {
+        let mut c = Columns::new(row);
+        let own = c.nullable("meta_key").as_deref() == Some(key.as_bytes());
+        let value = c.nullable("meta_value");
+        let value = c.finish(value)?;
+        if own {
+            values.push(value);
+        }
+    }
+    Ok(values)
 }
 
 /// `values` bound as a comma separated list, closing the parenthesis.

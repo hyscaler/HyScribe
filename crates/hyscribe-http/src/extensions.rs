@@ -774,13 +774,29 @@ const SECRET_FIELDS: [&[u8]; 13] = [
 /// asked again before a permission is approved, and a user's new one.
 const ADMIN_PASSWORDS: [&[u8]; 4] = [b"pwd", b"pass1", b"pass2", b"pass1-text"];
 
-/// The passwords no extension reads in the form or the query of the hs-admin
-/// request for `path`. `admin-ajax` takes none for core, and an extension's
-/// own login form posts its fields there.
-pub(crate) fn admin_passwords(path: &str) -> &'static [&'static [u8]] {
+/// The fields a post's own password is in: the classic editor's, which posts
+/// the one it has too, and Quick Edit's.
+const POST_PASSWORDS: [&[u8]; 2] = [b"post_password", b"hidden_post_password"];
+
+/// The post the classic editor autosaves in the heartbeat's data, whose form
+/// `[admin] meta_boxes` alone gives when it is saved.
+const AUTOSAVED: &[u8] = b"wp_autosave";
+
+/// The fields no extension reads in the form or the query of the hs-admin
+/// request for `path` of the fields `request`: the passwords, and on
+/// `admin-ajax` a post's and the autosaved post in core's own actions, as an
+/// extension's form posts its fields there too.
+pub(crate) fn admin_withheld(path: &str, request: &Value) -> Vec<&'static [u8]> {
+    let action = || request.get_str("action").map(Value::to_php_string);
+    let core =
+        |action: Vec<u8>| hyscribe_admin::actions::core_ajax(&String::from_utf8_lossy(&action));
     match path {
-        "/hs-admin/admin-ajax" => &[],
-        _ => &ADMIN_PASSWORDS,
+        "/hs-admin/admin-ajax" if action().is_some_and(core) => {
+            [&POST_PASSWORDS[..], &[AUTOSAVED]].concat()
+        }
+        "/hs-admin/admin-ajax" => Vec::new(),
+        "/hs-admin/post" | "/hs-admin/edit" => [&ADMIN_PASSWORDS[..], &POST_PASSWORDS].concat(),
+        _ => ADMIN_PASSWORDS.to_vec(),
     }
 }
 
@@ -2680,14 +2696,16 @@ impl hyscribe_ext::Site for Live {
         self.6.is_none()
     }
 
-    /// The kind of request a post write is served in, none in an action.
+    /// The kind of request a post write is served in, none in an action. A
+    /// visitor sees no screen: a request for one is a page view until its
+    /// user is known.
     fn serving(&self) -> Option<&'static str> {
         if self.6.is_some() {
             return None;
         }
         Some(if self.4.rest_reader().is_some() {
             "rest"
-        } else if self.2.admin() {
+        } else if self.2.screen() && self.current() != 0 {
             "admin"
         } else {
             "page"
@@ -3642,13 +3660,12 @@ impl std::fmt::Debug for Running {
     }
 }
 
-/// The extensions of a page view on `site`, if any are active; `admin` for
-/// a request to the admin.
-pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
+/// The extensions of a request for `path` on `site`, if any are active.
+pub(crate) fn request(site: &Site, path: &str) -> Option<Running> {
     let runtime = site.extensions.as_ref();
     runtime.and_then(|runtime| {
         let outbound = Outbound(site.fetch.clone(), site.home.clone(), Handle::current());
-        let theme = Arc::new(Theme::new(admin));
+        let theme = Arc::new(Theme::at(path));
         theme.for_site(site);
         theme.in_folders(runtime.plugins(), runtime.themes());
         let fields = Arc::new(Fields::default());

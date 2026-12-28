@@ -4,6 +4,8 @@ Last updated: 2026-12-28
 
 ## Current phase
 
+**Meta keys (2026-12-28).** A post's, comment's or user's meta key is read exactly, as in PHP: one the database's collation takes for another is not read as it.
+
 **Custom CSS in blocks (2026-12-28).** Custom CSS in a block's attributes is taken out of what a person without `edit_css` saves, as WordPress does, checked against 34 contents recorded from PHP 7.2.
 
 **Additional CSS (2026-12-25).** Pages print the site's Additional CSS as PHP does: in the global styles of a block theme, in a `wp-custom-css` style tag for a classic one; a theme switch no longer refuses a site that has a `custom_css` post. Matched against 38 recorded pages of PHP 7.2.

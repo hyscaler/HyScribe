@@ -5797,6 +5797,7 @@ async fn requests_wait_for_their_turn() {
 pub(crate) mod classic;
 pub(crate) mod comment_form;
 pub(crate) mod old_slug;
+mod own_meta_keys;
 pub(crate) mod postpass;
 mod private_comments;
 pub(crate) mod private_views;

@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: A meta key is read exactly
+
+- Fixed: a key the database's collation takes for another, such as one of another case, was read as that one. A custom field an author stored through PHP WordPress on the same database could so stand for a field of WordPress's own, the cached markup of an embed among them. A meta key is read exactly now, as `get_metadata()` does. HyScribe itself lets nobody without a plugin store such a field
+
 ## 2026-12-28: Custom CSS in blocks needs the right to edit CSS
 
 - Fixed: a contributor or author could save custom CSS in a block's attributes (`style.css`, also of a state or a viewport) and have it printed on the page. It is taken out of the content of whoever lacks `edit_css` (with `DISALLOW_UNFILTERED_HTML` on, administrators too), as WordPress 7.0 and later do, and also out of two kinds of block WordPress misses (docs/COMPATIBILITY.md). CSS already saved stays until the post is saved again

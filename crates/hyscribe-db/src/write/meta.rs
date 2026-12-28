@@ -5,7 +5,7 @@
 
 use super::{Named, Table, Write};
 
-use crate::{Columns, DbError, Sql, ids_or_none, list};
+use crate::{Columns, DbError, Sql, exact_meta, ids_or_none, list};
 
 /// What a meta row belongs to, which names its table.
 #[derive(Clone, Copy, Debug)]
@@ -114,13 +114,12 @@ macro_rules! statements {
                 $id
             ),
             value: concat!(
-                "SELECT meta_value FROM {prefix}",
+                "SELECT meta_key, meta_value FROM {prefix}",
                 $name,
                 " WHERE ",
                 $object,
                 " = ? AND meta_key = ? ORDER BY ",
-                $id,
-                " LIMIT 1"
+                $id
             ),
         }
     };
@@ -252,14 +251,8 @@ impl Write<'_> {
         key: &str,
     ) -> Result<Option<Vec<u8>>, DbError> {
         let query = self.sql(meta.statements().value).bind(object).bind(key);
-        let row = self.optional(query).await?;
-        row.map(|row| {
-            let mut c = Columns::new(&row);
-            let value = c.nullable("meta_value");
-            c.finish(value)
-        })
-        .transpose()
-        .map(Option::flatten)
+        let values = exact_meta(&self.rows(query).await?, key)?;
+        Ok(values.into_iter().next().flatten())
     }
 
     /// Every meta row of `object`, as deleting the object finds them.

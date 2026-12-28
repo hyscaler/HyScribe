@@ -3379,6 +3379,56 @@ async fn null_meta_is_read_as_php_reads_it() {
     }
 }
 
+/// A key the collation takes for another, by case or a character it ignores,
+/// is a key of its own, as in `get_metadata()`.
+#[tokio::test]
+async fn a_meta_key_is_read_exactly() {
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    crate::cache::flush(&config);
+    let db = Db::connect(&config).await.unwrap();
+    let writer = crate::Writer::open(&config, hyscribe_config::Mode::Primary);
+    let writer = writer.await.unwrap().unwrap();
+    let kinds = [
+        crate::Meta::Post,
+        crate::Meta::User,
+        crate::Meta::Term,
+        crate::Meta::Comment,
+    ];
+    let mut write = writer.begin().await.unwrap();
+    for meta in kinds {
+        for (key, value) in [("\u{200b}_k", "hidden"), ("_K", "case")] {
+            let added = write.add_meta(meta, 1, key, Some(value.as_bytes())).await;
+            added.unwrap();
+        }
+        assert_eq!(write.meta_value(meta, 1, "_k").await.unwrap(), None);
+    }
+    write.commit().await.unwrap();
+    assert_eq!(db.post_meta(1, "_k").await.unwrap(), None);
+    assert_eq!(db.user_meta(1, "_k").await.unwrap(), None);
+    assert_eq!(db.comment_meta(1, "_k").await.unwrap(), None);
+    assert!(db.post_meta_all(1, "_k").await.unwrap().is_empty());
+    let mut write = writer.begin().await.unwrap();
+    let own = Some(b"own".to_vec());
+    for meta in kinds {
+        write.add_meta(meta, 1, "_k", own.as_deref()).await.unwrap();
+        write.add_meta(meta, 1, "_k", Some(b"next")).await.unwrap();
+        assert_eq!(write.meta_value(meta, 1, "_k").await.unwrap(), own);
+    }
+    write.commit().await.unwrap();
+    assert_eq!(db.post_meta(1, "_k").await.unwrap(), own);
+    assert_eq!(db.user_meta(1, "_k").await.unwrap(), own);
+    assert_eq!(db.comment_meta(1, "_k").await.unwrap(), own);
+    let all = db.post_meta_all(1, "_k").await.unwrap();
+    assert_eq!(all, [own, Some(b"next".to_vec())]);
+}
+
 /// The autoload flag of an option that exists, and none for one that does not.
 #[tokio::test]
 async fn option_autoload_reads_the_flag() {

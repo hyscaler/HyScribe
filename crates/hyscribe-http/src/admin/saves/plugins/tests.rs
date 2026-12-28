@@ -6825,7 +6825,7 @@ async fn a_derived_state_needs_its_extension() {
     use hyscribe_render::site::{Request, Site as _};
     let _saves = crate::admin::tests::SAVES.lock().await;
     let (_, _dirs, site) = plugin_site("DO 0;").await;
-    let running = crate::extensions::request(&site, false).unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
     let theme = running.theme.clone();
     theme.begin_blocks((&site, &Request::default()));
     theme.derive(("nobody", 1), "ext", "open").unwrap();

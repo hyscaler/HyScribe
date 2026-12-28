@@ -4729,6 +4729,54 @@ async fn content_reads_fail_without_a_site_or_its_database() {
     assert!(url.is_err_and(|why| why.contains("missing_")));
 }
 
+/// An extension that prints the custom logo in the footer.
+struct FooterLogo(Arc<Theme>);
+
+impl hyscribe_model::hooks::Dispatch for FooterLogo {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_footer"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, _: &[Value]) {
+        if hook == "wp_footer" {
+            let logo = ThemeCall::Print("the_custom_logo".into(), Vec::new());
+            assert!(self.0.answer(&logo).is_err());
+        }
+    }
+}
+
+/// A database error an extension's call meets while a widget is previewed
+/// fails the request, and the preview's page does not outlive it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_fails_with_its_first_database_error() {
+    let (site, request) = hello_page("/").await;
+    let (broken, _) = hello_page("/").await;
+    let mut broken = Arc::try_unwrap(broken).ok().unwrap();
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    let handle = tokio::runtime::Handle::current();
+    let previewed = tokio::task::spawn_blocking(move || {
+        let theme = Arc::new(Theme::default());
+        let reads = crate::reads::Reads::new(&site, handle);
+        let page = (&broken, &request, &reads);
+        let logo: Arc<dyn hyscribe_model::hooks::Dispatch> =
+            Arc::new(FooterLogo(Arc::clone(&theme)));
+        let preview = || theme.preview_widget(page, None, (b"search", None));
+        let preview = hyscribe_model::hooks::scoped(&logo, preview);
+        assert!(preview.is_ok());
+        assert!(lock(&theme.0).page.is_none());
+        reads.finish()
+    });
+    let failed = previewed.await.unwrap().unwrap_err();
+    assert!(failed.to_string().contains("missing_"), "{failed}");
+}
+
 /// A tag's database error fails the page, as a theme's fault does, and
 /// a tag that is not served says so.
 #[tokio::test(flavor = "multi_thread")]
@@ -5512,6 +5560,9 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
     let stored = "a%3A1%3A%7Bs%3A16%3A%22background_color%22%3Bs%3A6%3A%22ff0000%22%3B%7D";
     let tinted = format!("theme_mods_t={stored}&template=t&stylesheet=t");
     let tinted = site_on(&fixture, &tinted).await;
+    let stored = "a%3A1%3A%7Bs%3A16%3A%22background_color%22%3Bs%3A3%3A%22a%3Cb%22%3B%7D";
+    let opened = format!("theme_mods_t={stored}&template=t&stylesheet=t");
+    let opened = site_on(&fixture, &opened).await;
     let legacy = "current_theme=Hello&mods_Hello=x&template=t&stylesheet=t";
     let legacy = site_on(&fixture, legacy).await;
     let bare = site_on(&fixture, "template=t&stylesheet=t").await;
@@ -5547,7 +5598,18 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
         assert!(!printed(head(&tinted, own)));
         let core = vec![("wp-head-callback", text("_custom_background_cb"))];
         assert!(printed(head(&tinted, core)));
-        assert_eq!(head(&legacy, plain), Err(UNSERVED.into()));
+        assert_eq!(head(&legacy, plain.clone()), Err(UNSERVED.into()));
+        // A color that would open a tag, which the preview refuses as well.
+        assert_eq!(head(&opened, plain.clone()), Err(UNSERVED.into()));
+        let theme = Theme::default();
+        let support = vec![array(&plain)];
+        let support = ThemeCall::AddSupport("custom-background".into(), support);
+        assert_eq!(theme.answer(&support), Ok(Value::Null));
+        let handle = tokio::runtime::Handle::current();
+        let reads = crate::reads::Reads::new(&opened, handle);
+        let page = (&opened, &request, &reads);
+        let preview = theme.preview_widget(page, None, (b"search", None));
+        assert_eq!(preview, Err(UNSERVED.into()));
         let pattern = vec![("default-color", text("%3$s"))];
         assert_eq!(head(&bare, pattern.clone()), Err(UNSERVED.into()));
         // The footer has no background to work out.

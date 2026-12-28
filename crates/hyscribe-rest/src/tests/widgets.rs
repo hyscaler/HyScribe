@@ -498,6 +498,8 @@ fn widget_writes_not_ported_are_not_served() {
             r#"{"id":"text","form_data":"widget-text[2][text]=x"}"#,
             501,
         ),
+        // A site that draws no previews.
+        ("POST", "widget-types/text/render", "{}", 501),
     ] {
         let served = asked(&site, (method, route), body, (&site, written()));
         assert_eq!(served.status, status, "{method} {route} {body}");

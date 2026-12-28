@@ -906,3 +906,15 @@ fn errors_added_while_it_runs_are_taken() -> Result<(), Fault> {
     assert_eq!(kept.len(), 1);
     Ok(())
 }
+
+/// `get_option()` reads the default of any extension's registration.
+#[test]
+fn the_default_of_a_registered_option_is_found() -> Result<(), Fault> {
+    let request = load(&["ext"], Limits::default())?.request(&TestSite::new());
+    let default = |name: &str| request.0.option_default(name);
+    assert_eq!(default("ext_shown"), Some(Value::Int(7)));
+    let own = Value::String(b"unshown".to_vec());
+    assert_eq!(default("ext_unshown"), Some(own));
+    assert_eq!(default("ext_none"), None);
+    Ok(())
+}

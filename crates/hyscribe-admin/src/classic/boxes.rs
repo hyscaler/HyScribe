@@ -9,7 +9,7 @@ use hyscribe_model::{Post, PostQuery, Term};
 use hyscribe_phpser::{Value, is_empty_string, php_trim};
 use hyscribe_render::date::{self, Zone, stored_unix};
 use hyscribe_render::post::post_format_string;
-use hyscribe_render::{comments_open_at, dropdown_pages, user_avatar};
+use hyscribe_render::{Closing, Discussed, dropdown_pages, user_avatar};
 
 use super::fields::fields_box;
 use super::submit::submit_box;
@@ -227,16 +227,14 @@ fn normal(editor: &Editor, core: &mut Core, (hidden, trash_notice): (&[String], 
         add("postcustom", "Custom Fields", fields_box(site, post.id));
     }
     let option = |name| site.option(name).unwrap_or_default();
-    let close = (
-        &*option("close_comments_for_old_posts"),
-        &*option("close_comments_days_old"),
-    );
-    let open = |status: &str| {
-        let of = (status, &*post.post_type, &*post.date_gmt);
-        comments_open_at(close, of, site.clock().1)
+    let closing = Closing {
+        old_posts: &option("close_comments_for_old_posts"),
+        days_old: &option("close_comments_days_old"),
+        now: site.clock().1,
     };
-    let discussed = open(&post.comment_status) || open(&post.ping_status);
-    let discussed = discussed || kind.supports("comments");
+    let of = Discussed::from(post);
+    let open = closing.comments_open(of) || closing.pings_open(of);
+    let discussed = open || kind.supports("comments");
     if discussed {
         add("commentstatusdiv", "Discussion", discussion_box(post));
     }

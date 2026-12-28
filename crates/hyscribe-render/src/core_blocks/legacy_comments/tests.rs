@@ -100,3 +100,18 @@ fn a_short_ping_is_the_authors_link_alone() {
     assert!(item("comment", true).contains("<article"));
     assert!(item("", true).contains("<article"));
 }
+
+/// A count a filter answers as the number 1 is not PHP's `'1'`.
+#[test]
+fn the_heading_counts_the_responses() {
+    let post = |comment_count| Post {
+        comment_count,
+        title: b"T".to_vec(),
+        ..Post::default()
+    };
+    assert_eq!(title(&post(1)), "One response to &#8220;T&#8221;");
+    assert_eq!(title(&post(2)), "2 responses to &#8220;T&#8221;");
+    let answers = [("get_comments_number", Value::Int(1))];
+    let (heading, _) = hyscribe_testkit::hooks::recorded(&answers, || title(&post(2)));
+    assert_eq!(heading, "1 response to &#8220;T&#8221;");
+}

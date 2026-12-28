@@ -10,7 +10,7 @@ use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
 use hyscribe_render::formatting::{antispambot, convert_chars, wptexturize};
 use hyscribe_render::permalinks::Permalinks;
-use hyscribe_render::post::{admin_title, sanitize_html_class};
+use hyscribe_render::post::{admin_title, password_required_in_admin, sanitize_html_class};
 use hyscribe_render::{
     admin_comment_text, comment_author_of, comment_author_url, comment_avatar, number_format,
 };
@@ -466,7 +466,7 @@ impl Listing<'_> {
         let visible = match &row.post {
             Some(post) => {
                 site.can_post("edit_post", post)
-                    || post.password.is_empty() && site.can_post("read_post", post)
+                    || !password_required_in_admin(post) && site.can_post("read_post", post)
             }
             None => site.can("edit_posts"),
         };

@@ -33,6 +33,11 @@ pub fn page_with_back_link(public: bool, title: &str, message: &str) -> Vec<u8> 
     die(public, title, message, back)
 }
 
+/// What `wp_die( $message )` prints once `admin_head` has run.
+pub fn rest_of_page(message: &str) -> String {
+    format!("\t<div class=\"wp-die-message\">{message}</div></body>\n</html>\n\t")
+}
+
 /// The page with `after` past the message's `div`.
 fn die(public: bool, title: &str, message: &str, after: &str) -> Vec<u8> {
     let (head, rest) = PAGE.split_once("%robots%").unwrap_or_default();

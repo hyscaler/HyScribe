@@ -8,23 +8,31 @@ use hyscribe_kses::esc_attr;
 
 use crate::list_table::wp_nonce_field;
 use crate::menu::Screen;
-use crate::page::{HelpTab, Page, PageSite, Request, admin_page};
+use crate::page::{Extras, HelpTab, Page, PageSite, Request, admin_page_with};
 
 /// The page asked as `page` under `pagenow`, with the post type `typenow` of
 /// the menu it is under if any, whose hook is `hook`: `title`
 /// its page title, `head` what the admin header prints before the page
 /// (`options-head.php`'s notices under Settings), `printed` what its
-/// callback printed, `help` the Help panel's tabs and sidebar its
+/// callback printed, or the message of its fatal error, which ends the page
+/// there, `help` the Help panel's tabs and sidebar its
 /// `load-{$page_hook}` callbacks set (SDK 0.10); `None` when
 /// `user_can_access_admin_page()` turns the user away.
 pub fn extension_page(
     site: &dyn PageSite,
     (pagenow, typenow, page, hook): (&str, &str, &str, &str),
-    (title, head, printed): (&str, &str, &[u8]),
+    (title, head, printed): (&str, &str, Result<&[u8], &str>),
     (help, sidebar): (&[HelpTab], &str),
     request: &Request,
 ) -> Option<String> {
-    let content = format!("{head}{}", String::from_utf8_lossy(printed));
+    let content = match printed {
+        Ok(printed) => format!("{head}{}", String::from_utf8_lossy(printed)),
+        Err(message) => format!("{head}{}", crate::die::rest_of_page(message)),
+    };
+    let extras = Extras {
+        ends: printed.is_err(),
+        ..Extras::default()
+    };
     let page = Page {
         screen: Screen {
             pagenow,
@@ -53,7 +61,7 @@ pub fn extension_page(
         origin: request.origin,
         view: None,
     };
-    admin_page(site, &page, request.browser)
+    admin_page_with(site, &page, request.browser, &extras)
 }
 
 /// `settings_fields( $group )` on the page `request_uri` asked for.

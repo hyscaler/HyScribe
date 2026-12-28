@@ -1042,11 +1042,7 @@ fn protection(
     }
     if sticky && id != 0 {
         let post = context.site.post(id);
-        let protected = post
-            .as_ref()
-            .is_some_and(|post| context.post_password_required(&post.password));
-        let args: [&dyn std::any::Any; 1] = [&post];
-        if crate::hooks::apply_filters_truthy("post_password_required", protected, &args) {
+        if post.is_some_and(|post| context.post_password_required(&post, false)) {
             let message = "A password protected post can not be set to sticky.";
             return Err(invalid("rest_invalid_field", message));
         }

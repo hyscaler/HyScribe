@@ -608,9 +608,16 @@ impl Context<'_> {
             .get_or_init(|| own_types::Catalog::over(self.site))
     }
 
-    /// `post_password_required()` before its filter for a post with
-    /// `password`, each distinct password hashed once for the request.
-    pub(crate) fn post_password_required(&self, password: &[u8]) -> bool {
+    /// `post_password_required( $post )`, where the request's own callback
+    /// lets the post go without if `lifts`; each distinct password is hashed
+    /// once for the request.
+    pub(crate) fn post_password_required(&self, post: &Post, lifts: bool) -> bool {
+        let required = self.cookie_required(&post.password);
+        hyscribe_render::post::password_required(post, required, Some(&|| lifts))
+    }
+
+    /// Whether the `wp-postpass_` cookie fails to open a post with `password`.
+    fn cookie_required(&self, password: &[u8]) -> bool {
         let mut checks = self
             .postpass_checks
             .lock()

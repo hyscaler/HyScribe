@@ -16,6 +16,7 @@ use super::footer::emoji_detection_script;
 use super::{EMOJI_CSS, Head, Style, block_style, inline_script, script_source, tag};
 use crate::autop::wpautop;
 use crate::core_blocks::{comments_open, number_format};
+use crate::discussion::{comments_hash, comments_number};
 use crate::excerpt::Added;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, untrailingslashit, wptexturize};
 use crate::permalinks::{self, Permalinks};
@@ -176,9 +177,10 @@ fn content(renderer: &mut Renderer, blog: &Blog, post: &Post) -> Vec<u8> {
     ]
     .concat();
     // print_embed_comments_button()
-    let count = post.comment_count;
-    if count > 0 || comments_open(&renderer.context, post) {
-        let hash: &[u8] = if count > 0 { b"#comments" } else { b"#respond" };
+    let number = comments_number(post);
+    if !number.is_empty() || comments_open(&renderer.context, post) {
+        let hash = comments_hash(&number);
+        let count = number.to_int();
         let noun = if count == 1 { "Comment" } else { "Comments" };
         out.extend(
             [

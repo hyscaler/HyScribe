@@ -283,6 +283,8 @@ thread_local! {
     pub(crate) static OWN_TYPES: Cell<&'static [hyscribe_render::types::PostType]> = const { Cell::new(&[]) };
     /// The taxonomies the test's thread has extensions register.
     pub(crate) static OWN_TAXONOMIES: Cell<&'static [hyscribe_render::types::Taxonomy]> = const { Cell::new(&[]) };
+    /// Whether the test's thread renders for a user who may edit every post.
+    pub(crate) static EDITS: Cell<bool> = const { Cell::new(false) };
     pub(crate) static REGISTERED_PARTS: RefCell<Vec<RegisteredPart>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -297,6 +299,10 @@ impl hyscribe_render::site::Hooks for Declined {
 }
 
 impl Site for Fixture {
+    fn can_edit_post(&self, _: u64) -> bool {
+        EDITS.get()
+    }
+
     fn taxonomies(&self) -> &[hyscribe_render::types::Taxonomy] {
         OWN_TAXONOMIES.get()
     }

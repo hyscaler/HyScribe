@@ -1092,22 +1092,23 @@ impl Request {
 
     /// What the admin page `slug` of extension `ext` prints where PHP runs
     /// `do_action( $page_hook )`: its callback's answer, as an action that
-    /// prints prints it; nothing on a fault.
-    pub fn page(&self, ext: usize, slug: &str) -> Vec<u8> {
+    /// prints prints it; none on a fault, after which PHP prints no more of
+    /// the page.
+    pub fn page(&self, ext: usize, slug: &str) -> Option<Vec<u8>> {
         let extension = self.0.extensions.list.get(ext);
         let page =
             extension.and_then(|extension| extension.pages().iter().find(|page| page.slug == slug));
         let Some(page) = page else {
-            return Vec::new();
+            return Some(Vec::new());
         };
         let args = [Value::String(Vec::new())];
-        match self
+        let answer = self
             .0
-            .call(ext, page.callback, slug, &args, Registered::Other)
-        {
-            Some(Value::String(printed)) => printed,
+            .call(ext, page.callback, slug, &args, Registered::Other)?;
+        Some(match answer {
+            Value::String(printed) => printed,
             _ => Vec::new(),
-        }
+        })
     }
 
     /// The active extensions' dashboard widgets (SDK 0.9): each with its

@@ -1459,7 +1459,10 @@ fn a_file_named_page_answers_its_export_from_the_load_action() {
     );
     let page =
         "<div class=\"wrap\"><h1>HyScribe Test File</h1><p id=\"ext-file\">ext-file</p></div>";
-    assert_eq!(request.page(0, "hyscribe-test-file.php"), page.as_bytes());
+    assert_eq!(
+        request.page(0, "hyscribe-test-file.php").as_deref(),
+        Some(page.as_bytes())
+    );
 }
 
 /// Each item of the admin surfaces refused alone leaves the others and the

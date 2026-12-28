@@ -1144,14 +1144,7 @@ impl Request {
             let items = extension.hidden_items().iter();
             items.map(move |item| (ext, item.clone()))
         });
-        let others = |ext: usize, slug: &str| {
-            let mut pages = pages.iter();
-            pages.any(|(of, page)| *of != ext && page.slug == slug)
-        };
-        hidden
-            .filter(|(ext, (_, slug))| !others(*ext, slug))
-            .map(|(_, item)| item)
-            .collect()
+        without_others(hidden, &pages)
     }
 
     /// What the admin page `slug` of extension `ext` prints where PHP runs
@@ -2728,6 +2721,22 @@ fn core_caps(answer: Option<&Value>) -> bool {
     };
     let items = answer.and_then(Value::as_array);
     items.is_some_and(|items| items.iter().all(|(_, cap)| core(cap)))
+}
+
+/// The menu entries of `hidden` but those whose page an extension other than
+/// the one that hides it added.
+fn without_others(
+    hidden: impl Iterator<Item = (usize, (String, String))>,
+    pages: &[(usize, AdminPage)],
+) -> Vec<(String, String)> {
+    let others = |ext: usize, slug: &str| {
+        let mut pages = pages.iter();
+        pages.any(|(of, page)| *of != ext && page.slug == slug)
+    };
+    hidden
+        .filter(|(ext, (_, slug))| !others(*ext, slug))
+        .map(|(_, item)| item)
+        .collect()
 }
 
 /// Whether `hook` is a `get_the_author_{$field}` or `the_author_{$field}`

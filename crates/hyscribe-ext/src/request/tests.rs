@@ -782,3 +782,23 @@ fn a_callback_of_no_extension_answers_nothing() -> Result<(), Fault> {
     assert_eq!(faults(&request), []);
     Ok(())
 }
+
+/// An extension hides its own entries and core's, never another's page.
+#[test]
+fn another_extension_s_entry_is_not_hidden() {
+    let page = |slug: &str| AdminPage {
+        parent: Some("own".into()),
+        page_title: String::new(),
+        menu_title: String::new(),
+        capability: "read".into(),
+        slug: slug.into(),
+        callback: 0,
+        icon: String::new(),
+        position: None,
+    };
+    let pages = [(0, page("own-a")), (1, page("theirs"))];
+    let item = |slug: &str| ("own".to_string(), slug.to_string());
+    let hidden = [(0, item("own-a")), (0, item("theirs")), (0, item("core"))];
+    let kept = without_others(hidden.into_iter(), &pages);
+    assert_eq!(kept, [item("own-a"), item("core")]);
+}

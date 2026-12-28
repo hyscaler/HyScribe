@@ -22,7 +22,7 @@
 # The database is reset with a fresh db.sh up after. With
 # HYSCRIBE_ORACLE_LOCK set, the PHP part waits for that lock (flock), as
 # the oracle container is shared. Takes the same HYSCRIBE_DB_CONTAINER,
-# HYSCRIBE_REF_NETWORK and HYSCRIBE_DB_PORT as db.sh and php.sh, and
+# HYSCRIBE_REF_NETWORK, HYSCRIBE_DB_PORT and HYSCRIBE_DB_ENGINE as db.sh and php.sh, and
 # HYSCRIBE_TEST_DB_PORT for the test (the same port); HYSCRIBE_PHP_CONTAINER
 # and HYSCRIBE_PHP_PORT as php.sh, the port also the site's address that
 # HyScribe writes.
@@ -62,6 +62,9 @@ DOCKER="${DOCKER:-docker}"
 CARGO="${CARGO:-cargo}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
+# db.sh's engine: MySQL's image has its own client only.
+CLIENT=mariadb DUMP=mariadb-dump
+[ "${HYSCRIBE_DB_ENGINE:-mariadb}" != mysql ] || CLIENT=mysql DUMP=mysqldump
 export HYSCRIBE_PHP_PORT="${HYSCRIBE_PHP_PORT:-8081}"
 BASE="http://127.0.0.1:$HYSCRIBE_PHP_PORT"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -143,9 +146,9 @@ if ! "$CARGO" test -p hyscribe --test switch_back -- --ignored --nocapture > "$O
   exit 1
 fi
 # The rules as HyScribe left them, which PHP's first request regenerates if empty.
-"$DOCKER" exec "$DB" mariadb -uroot -preference-only -N -B -r "$DBNAME" \
+"$DOCKER" exec "$DB" "$CLIENT" -uroot -preference-only -N -B -r "$DBNAME" \
   -e "SELECT option_value FROM wp_options WHERE option_name = 'rewrite_rules'" | head -c -1 > "$OUT/rewrite_rules.txt"
-"$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only "$DBNAME" > "$OUT/hyscribe.sql"
+"$DOCKER" exec "$DB" "$DUMP" -uroot -preference-only "$DBNAME" > "$OUT/hyscribe.sql"
 chmod -R a+rX "$OUT/uploads"
 if [ "$STORAGE" = s3 ]; then
   bucket list > "$OUT/bucket.tsv"

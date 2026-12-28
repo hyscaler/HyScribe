@@ -1,0 +1,24 @@
+# case<TAB>state<TAB>jar<TAB>path<TAB>start<TAB>end: the page's text from start up to end is kept.
+login	user-hooks	-	/wp-login.php	</h1>	<form
+login-off	off	-	/wp-login.php	</h1>	<form
+login-lost	user-hooks	-	/wp-login.php?action=lostpassword	</h1>	<form
+login-out	user-hooks	-	/wp-login.php?loggedout=true	</h1>	<form
+login-interim	user-hooks	-	/wp-login.php?interim-login=1	</h1>	<form
+login-reauth	user-hooks	-	/wp-login.php?reauth=1	</h1>	<form
+profile	user-hooks	administrator	/wp-admin/profile.php	<tr class="show-admin-bar	<h2>Name</h2>
+profile-off	off	administrator	/wp-admin/profile.php	<tr class="show-admin-bar	<h2>Name</h2>
+profile-author	user-hooks	author	/wp-admin/profile.php	<tr class="show-admin-bar	<h2>Name</h2>
+user-edit	user-hooks	administrator	/wp-admin/user-edit.php?user_id=701	<tr class="show-admin-bar	<h2>Name</h2>
+meta	user-hooks	-	/?page_id=9701	class="widget widget_meta"	</ul>
+meta-off	off	-	/?page_id=9701	class="widget widget_meta"	</ul>
+canonical	user-hooks	administrator	/wp-admin/edit.php?message=1&ext_note=2&mode=list&updated=4	<link id="wp-admin-canonical"	</script>
+canonical-off	off	administrator	/wp-admin/edit.php?message=1&mode=list&updated=4	<link id="wp-admin-canonical"	</script>
+canonical-none	user-hooks-none	administrator	/wp-admin/edit.php?message=1&mode=list&updated=4	<link id="wp-admin-canonical"	</script>
+canonical-core	off	administrator	/wp-admin/index.php?translation_updates=1&network_admin_email_updated=2&kept=3	<link id="wp-admin-canonical"	</script>
+sort	user-hooks	administrator	/wp-admin/edit.php?message=1&ext_note=2&mode=list&updated=4	<th scope="col" id='title'	</th>
+sort-none	user-hooks-none	administrator	/wp-admin/edit.php?message=1&mode=list&updated=4	<th scope="col" id='title'	</th>
+grid	user-hooks	administrator	/wp-admin/upload.php?mode=grid&error=1&ext_note=2&kept=3&message=4	<link id="wp-admin-canonical"	</script>
+grid-none	user-hooks-none	administrator	/wp-admin/upload.php?mode=grid&error=1&ext_note=2&kept=3&message=4	<link id="wp-admin-canonical"	</script>
+paged	user-hooks	administrator	/wp-admin/edit.php?post_type=page&ext_note=2&message=3	<span class='pagination-links'>	</div>
+paged-none	user-hooks-none	administrator	/wp-admin/edit.php?post_type=page&message=3	<span class='pagination-links'>	</div>
+paged-off	off	administrator	/wp-admin/edit.php?post_type=page&message=3	<span class='pagination-links'>	</div>

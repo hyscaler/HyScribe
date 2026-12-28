@@ -948,8 +948,8 @@ fn grid(
     notice: &str,
     removed: &[&[u8]],
 ) -> Answer {
-    // Only `error` is removable here, as `upload.php` filters the list.
-    let mut removable = vec![&b"error"[..]];
+    let answered = crate::page::removable_query_args(true);
+    let mut removable: Vec<&[u8]> = answered.iter().map(Vec::as_slice).collect();
     removable.extend_from_slice(removed);
     let url = format!("{}{}", request.origin, request.uri);
     let canonical = crate::text(&remove_query_arg(&removable, url.as_bytes()));
@@ -1023,6 +1023,7 @@ fn grid(
     };
     let extras = crate::page::Extras {
         assets: Some(&more),
+        grid: true,
         ..crate::page::Extras::default()
     };
     crate::page::admin_page_with(site, &page, request.browser, &extras).map_or(

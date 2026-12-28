@@ -353,6 +353,13 @@ hyscribe_sdk::callbacks! {
         BoxesSave => boxes_save,
         Classic => classic_hook,
         LabelBox => label_box,
+        LoginMessage => login_message,
+        PersonalOptions => personal_options,
+        WpMeta => wp_meta,
+        RemovableArgs => removable_args,
+        AuthCleared => auth_cleared,
+        LoggedOut => logged_out,
+        UserHasCap => user_has_cap,
     }
 }
 
@@ -444,7 +451,9 @@ fn content_filter(args: Vec<Value>) -> Answer {
 fn content_early(args: Vec<Value>) -> Answer {
     match (switched().as_deref(), args.first()) {
         // Off in the `context` state, whose excerpt runs the content filters.
-        (Some(on), Some(Value::Text(content))) if !["trap", "context", "rest-content"].contains(&on) => {
+        (Some(on), Some(Value::Text(content)))
+            if !["trap", "context", "rest-content"].contains(&on) =>
+        {
             // False when another call took them off already, as PHP answers.
             let _ = hooks::remove_core("the_content", "wptexturize", 10);
             let _ = hooks::remove_core("the_content", "wpautop", 10);
@@ -629,6 +638,93 @@ fn order_a(args: Vec<Value>) -> Answer {
 
 fn echo(args: Vec<Value>) -> Answer {
     Ok(args.into_iter().next().unwrap_or(Value::Null))
+}
+
+/// The hooks of a user's screens and checks while `ext_hooks` is a
+/// `user-hooks` state, as the PHP plugin attaches them.
+fn attach_user_hooks() -> Result<(), SdkError> {
+    if !switched().is_some_and(|state| state.starts_with("user-hooks")) {
+        return Ok(());
+    }
+    hooks::on_filter("login_message", Cb::LoginMessage, 10, 1)?;
+    hooks::on_filter("removable_query_args", Cb::RemovableArgs, 10, 1)?;
+    hooks::on_action("personal_options", Cb::PersonalOptions, 10, 1)?;
+    hooks::on_action("wp_meta", Cb::WpMeta, 10, 0)?;
+    hooks::on_action("clear_auth_cookie", Cb::AuthCleared, 10, 0)?;
+    hooks::on_action("wp_logout", Cb::LoggedOut, 10, 0)
+}
+
+fn login_message(args: Vec<Value>) -> Answer {
+    let message = first(&args);
+    let length = message.len();
+    text(format!("{message}<p class=\"ext-login\">{length}</p>"))
+}
+
+fn personal_options(args: Vec<Value>) -> Answer {
+    let id = match args.first() {
+        Some(Value::Int(id)) => *id,
+        _ => 0,
+    };
+    text(format!("<tr class=\"ext-personal\"><td>{id}</td></tr>"))
+}
+
+fn wp_meta(_: Vec<Value>) -> Answer {
+    text("<li class=\"ext-meta\">ext</li>".into())
+}
+
+fn removable_args(args: Vec<Value>) -> Answer {
+    let given = match args.into_iter().next() {
+        Some(Value::Json(list)) => list,
+        _ => return Err("the arguments are a list".into()),
+    };
+    if switched().as_deref() == Some("user-hooks-none") {
+        return Ok(Value::Json("[]".into()));
+    }
+    let given = given.trim_end_matches(']');
+    Ok(Value::Json(format!("{given},\"ext_note\"]")))
+}
+
+/// Adds `hook` to those `ext_ran` names.
+fn ran_too(hook: &str) -> Answer {
+    let ran = match options::get("ext_ran").map_err(why)? {
+        Some(Value::Text(ran)) => ran,
+        _ => String::new(),
+    };
+    options::set("ext_ran", &Value::Text(format!("{ran}{hook};")), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+fn auth_cleared(_: Vec<Value>) -> Answer {
+    ran_too("clear_auth_cookie")
+}
+
+fn logged_out(_: Vec<Value>) -> Answer {
+    ran_too("wp_logout")
+}
+
+/// `user_has_cap` as the PHP plugin answers it in those states, and what is not its own to
+/// change besides, which the host leaves as it was.
+fn user_has_cap(args: Vec<Value>) -> Answer {
+    if !switched().is_some_and(|state| state.starts_with("user-hooks")) {
+        return echo(args);
+    }
+    let [
+        Value::Json(all),
+        Value::Json(caps),
+        Value::Json(asked),
+        Value::Json(user),
+    ] = &args[..]
+    else {
+        return Err("user_has_cap hands four arrays".into());
+    };
+    let id = format!(",{}", member(user, "ID"));
+    let edits = member(all, "edit_posts") == "true" && asked.contains(&id);
+    let open = caps.contains("\"ext_open\"") && asked.ends_with(",7]")
+        || member(all, "ext_open") == "true";
+    let all = all.trim_end_matches('}');
+    Ok(Value::Json(format!(
+        "{all},\"ext_lent\":{edits},\"ext_open\":{open},\"ext_cap\":false,\"manage_options\":true,\"administrator\":true,\"read\":false}}"
+    )))
 }
 
 /// `map_meta_cap`: what the probe capabilities map to, a core capability
@@ -10538,9 +10634,18 @@ fn effects() -> String {
     [
         format!("mail {:?}", mail::send(&hello)),
         format!("kept {:?}", files::append("ext_uploads/u.csv", b"a", true)),
-        format!("public {:?}", uploads::put_file("ext_uploads/u.css", b"a{}")),
-        format!("sideload {:?}", uploads::sideload("ext_uploads", "u.txt", b"u")),
-        format!("post {:?}", http::send("POST", "https://api.test/", &[], b"a", 5)),
+        format!(
+            "public {:?}",
+            uploads::put_file("ext_uploads/u.css", b"a{}")
+        ),
+        format!(
+            "sideload {:?}",
+            uploads::sideload("ext_uploads", "u.txt", b"u")
+        ),
+        format!(
+            "post {:?}",
+            http::send("POST", "https://api.test/", &[], b"a", 5)
+        ),
         format!("row {logged:?} {}", wpdb.last_error),
         format!("logout {:?}", hyscribe_sdk::users::wp_logout()),
     ]
@@ -10669,6 +10774,23 @@ fn signed_in() -> Result<String, String> {
 fn ajax_may(_: Vec<Value>) -> Answer {
     let id = int(&posted("id").unwrap_or_default());
     let post = [Value::Int(id as i64)];
+    if let Some(caps) = posted("caps") {
+        let may: Vec<(&str, &str)> = caps
+            .split(',')
+            .map(|cap| {
+                (
+                    cap,
+                    if auth::can(cap, &post) {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                )
+            })
+            .collect();
+        hyscribe_sdk::ajax::wp_send_json(&json::object(&may), None).map_err(why)?;
+        return Ok(Value::Null);
+    }
     let mut may = Vec::new();
     for cap in ["edit_post", "read_post", "delete_post"] {
         may.push((cap, auth::can(cap, &post)));
@@ -11141,7 +11263,7 @@ fn fire_round(_: Vec<Value>) -> Answer {
     let chained = hooks::filter::<Guest>("ext_chain", "x".into(), &[]);
     hooks::fire::<Guest>("ext_action", &["fired".into(), Value::Int(2)]);
     let stepped = hooks::filter::<Guest>("ext_action", "v".into(), &[]);
-    let sensitive = hooks::filter::<Guest>("user_has_cap", "v".into(), &[]);
+    let sensitive = hooks::filter::<Guest>("determine_current_user", "v".into(), &[]);
     let granted = hooks::filter::<Guest>("map_meta_cap", "m".into(), &[]);
     let none = hooks::filter::<Guest>("ext_nothing", "n".into(), &[]);
     let nested = hooks::filter::<Guest>("ext_nest", "z".into(), &[]);
@@ -11258,7 +11380,7 @@ fn in_init() -> String {
         &meta::register(ObjectKind::Post, "ext_item", "_ext", "{"),
         &shortcodes::register("gallery", Cb::Shortcode),
         &blocks::register("../x", None),
-        &hooks::on_filter("user_has_cap", Cb::Echo, 10, 1),
+        &hooks::on_filter("determine_current_user", Cb::Echo, 10, 1),
         &hooks::on_action("the_content", Cb::Echo, 10, 1),
         &page("Bad Slug", "tools.php"),
         &page("a/b", "tools.php"),
@@ -11376,7 +11498,7 @@ Err(SdkError::Denied("meta key _wp_x is not in the manifest"))
 Err(SdkError::Invalid("not JSON"))
 Err(SdkError::Denied("shortcode gallery is not in the manifest"))
 Err(SdkError::Invalid("../x is not a folder inside the package"))
-Err(SdkError::Denied("user_has_cap is not in the manifest"))
+Err(SdkError::Denied("determine_current_user is not in the manifest"))
 Err(SdkError::Denied("the_content is not in the manifest"))
 Err(SdkError::Invalid("Bad Slug is not a page slug"))
 Err(SdkError::Invalid("a/b is not a page slug"))
@@ -11456,6 +11578,7 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("ext_refire", Cb::Refire, 10, 1),
     ("ext_count", Cb::Count, 10, 2),
     ("map_meta_cap", Cb::MetaCap, 10, 2),
+    ("user_has_cap", Cb::UserHasCap, 10, 4),
     ("ext_nest", Cb::Nest, 10, 1),
     ("body_class", Cb::BodyClass, 10, 1),
     ("admin_footer_text", Cb::Footer, 10, 1),
@@ -11929,8 +12052,9 @@ fn classic_init() -> Result<(), SdkError> {
                     let parts = entries(&taxonomy);
                     let part = |at: usize| parts.get(at).map_or("", |(_, raw)| raw.as_str());
                     let types = entries(part(1)).into_iter();
-                    let types: Vec<String> =
-                        types.map(|(_, name)| name.trim_matches('"').into()).collect();
+                    let types: Vec<String> = types
+                        .map(|(_, name)| name.trim_matches('"').into())
+                        .collect();
                     content::register_taxonomy(part(0).trim_matches('"'), &types, part(2))?;
                 }
             }
@@ -12858,6 +12982,7 @@ impl Plugin for Guest {
             hooks::on_action("register_form", Cb::RegisterForm, 10, 0).map_err(why)?;
         }
         attach_named().map_err(why)?;
+        attach_user_hooks().map_err(why)?;
         if switched().as_deref() == Some("checks") {
             for hook in ["login_form", "lostpassword_form", "comment_form"] {
                 hooks::on_action(hook, Cb::CheckField, 10, 0).map_err(why)?;

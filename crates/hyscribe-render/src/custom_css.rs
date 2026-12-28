@@ -4,13 +4,15 @@
 //! the `render_block_data` filter that gives a block with custom CSS (its
 //! own, per pseudo-class and per viewport state) a class and an inline
 //! stylesheet, and `wp_render_custom_css_class_name()`, the `render_block`
-//! filter that puts the class on the block.
+//! filter that puts the class on the block. Also
+//! `wp_strip_custom_css_from_blocks()`, which takes that CSS out of what a
+//! person without `edit_css` saves.
 
 use hyscribe_html::TagProcessor;
 use hyscribe_phpser::{Key, Value, php_trim};
 use hyscribe_theme_json::{GlobalStyles, block_pseudo_selectors, process_blocks_custom_css};
 
-use crate::blocks::Block;
+use crate::blocks::{Block, Kind, next_delimiter, parsed_attributes, serialize_block_attributes};
 use crate::layout::unique_id;
 use crate::registry::BlockType;
 use crate::template::Renderer;
@@ -173,6 +175,69 @@ fn add_class_name(attrs: &mut Vec<(Key, Value)>, class: &str) {
         Some((_, value)) => *value = Value::String(class.as_bytes().to_vec()),
         None => attrs.push((key, Value::String(class.as_bytes().to_vec()))),
     }
+}
+
+/// `wp_strip_custom_css_from_style_array()`: `style` without its `css` and
+/// its states' (`:hover`, `@mobile`), a state left empty gone. Whether any was
+/// there.
+fn strip_style(style: &mut Vec<(Key, Value)>) -> bool {
+    let before = style.len();
+    style.retain(|(key, _)| *key != Key::String(b"css".to_vec()));
+    let mut stripped = style.len() != before;
+    style.retain_mut(|(key, value)| {
+        let (Key::String(key), Value::Array(state)) = (key, value) else {
+            return true;
+        };
+        if !matches!(key.first(), Some(b':' | b'@')) {
+            return true;
+        }
+        stripped |= strip_style(state) || state.is_empty();
+        !state.is_empty()
+    });
+    stripped
+}
+
+/// `wp_strip_custom_css_from_blocks()`: `content` with no custom CSS in any
+/// block's attributes, the rest byte for byte. `None` when it has none. Reads
+/// every delimiter the renderer does, also those `has_blocks()` misses.
+pub fn wp_strip_custom_css_from_blocks(content: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let (mut kept, mut at) = (0, 0);
+    while let Some(delimiter) = next_delimiter(content, at) {
+        at = delimiter.start + delimiter.length;
+        let Some((json_at, length)) = delimiter.json.filter(|_| delimiter.kind != Kind::Closer)
+        else {
+            continue;
+        };
+        let Some(mut attrs) = parsed_attributes(content, &delimiter) else {
+            continue;
+        };
+        let key = Key::String(b"style".to_vec());
+        let Some(style) = attrs.iter().position(|(k, _)| *k == key) else {
+            continue;
+        };
+        let Some((_, Value::Array(entries))) = attrs.get_mut(style) else {
+            continue;
+        };
+        if !strip_style(entries) {
+            continue;
+        }
+        if entries.is_empty() {
+            attrs.remove(style);
+        }
+        out.extend_from_slice(content.get(kept..json_at).unwrap_or_default());
+        kept = json_at + length;
+        match attrs.is_empty() {
+            // The space after the JSON goes with it.
+            true => kept += 1,
+            false => out.extend(serialize_block_attributes(&attrs)),
+        }
+    }
+    if kept == 0 {
+        return None;
+    }
+    out.extend_from_slice(content.get(kept..).unwrap_or_default());
+    Some(out)
 }
 
 impl Renderer<'_> {

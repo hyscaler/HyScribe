@@ -220,6 +220,18 @@ fn types_are_bounded_and_registered_again_in_place() {
         json_encode(&registered.taxonomies[5].args),
         Some(br#"{"public":false}"#.to_vec())
     );
+    // The two registered again above count, and the last one past the bound
+    // changes nothing.
+    for _ in 2..MAX_AGAIN {
+        assert_eq!(tax(state, "t5", "{}"), Ok(()));
+    }
+    let why = format!(
+        "an extension registers types and taxonomies again, and changes features, at most {MAX_AGAIN} times"
+    );
+    let past = tax(state, "t5", r#"{"public":true}"#);
+    assert_eq!(past, Err(SdkError::Invalid(why)));
+    let kept = json_encode(&state.registered.taxonomies[5].args);
+    assert_eq!(kept, Some(b"[]".to_vec()));
 }
 
 /// The arguments of a type or taxonomy are bounded where they are
@@ -1151,9 +1163,12 @@ fn a_person_s_own_address_is_kept_from_shared_caches() {
         let site = crate::tests::TestSite::new();
         site.set_user(user);
         let (store, request, _) = live_over(grants, site);
-        let asked = context_get(store.data(), "wp_get_current_user".into(), Vec::new());
-        assert!(asked.is_ok(), "{asked:?}");
+        let asked = || context_get(store.data(), "wp_get_current_user".into(), Vec::new());
+        assert!(asked().is_ok(), "{:?}", asked());
         assert_eq!(request.sending().personal, personal, "{own_email} {user}");
+        drop(request);
+        let ended = SdkError::Failed("the request ended".into());
+        assert_eq!(asked(), Err(ended));
     }
 }
 
@@ -3739,6 +3754,30 @@ fn a_setting_stored_as_an_option_is_the_extension_s_own() {
     assert!(customize(state, other(CustomizeKind::Control, r#"{"type":"option"}"#)).is_ok());
 }
 
+/// A pattern and a category of them reach the site while `init` runs, and in
+/// no hook fired inside it or after it.
+#[test]
+fn patterns_are_registered_while_init_runs() {
+    let site = crate::tests::TestSite::new();
+    let (store, request, _site) = live_over(crate::Grants::default(), site.clone());
+    let reached = || {
+        let logged = site.logged();
+        logged
+            .iter()
+            .filter(|line| line.contains("Pattern"))
+            .count()
+    };
+    for call in [ThemeCall::BlockPattern, ThemeCall::PatternCategory] {
+        let before = reached();
+        for (hook, taken) in [("wp_loaded", 0), ("init", 1), ("ext_inside", 1)] {
+            request.0.entered(hook, true);
+            let answer = pattern(store.data(), "x".into(), "{}", call);
+            assert_eq!(answer.is_ok(), hook == "init", "{hook}: {answer:?}");
+            assert_eq!(reached() - before, taken, "{hook}");
+        }
+    }
+}
+
 #[test]
 fn refused_setup_calls_leave_the_last_registration_free() {
     use crate::value::Kind;
@@ -4458,6 +4497,31 @@ fn a_comment_status_write_requires_the_live_request() {
     );
 }
 
+/// A comment is deleted or marked, and a file being uploaded read, in the
+/// live request alone.
+#[test]
+fn comments_and_uploads_are_handled_in_the_live_request_alone() {
+    let grants = crate::Grants {
+        comment_status: true,
+        comment_delete: true,
+        comment_types: strings(["ext_note"]),
+        upload_contents: true,
+        ..crate::Grants::default()
+    };
+    let site = crate::tests::TestSite::new();
+    site.set_option("ext_handled", "3");
+    let (store, request, _site) = live_over(grants, site.clone());
+    let state = store.data();
+    assert_eq!(read_handled(state, (1, 8)), Ok(b"aa".to_vec()));
+    drop(request);
+    let before = site.logged().len();
+    let ended = SdkError::Failed("the request ended".into());
+    assert_eq!(read_handled(state, (1, 8)), Err(ended.clone()));
+    assert_eq!(delete_comment(state, (3, true)), Err(ended.clone()));
+    assert_eq!(mark_comment(state, 3, Mark::Spam), Err(ended));
+    assert_eq!(site.logged().len(), before);
+}
+
 /// An insert of a post of another type, for the person acting: refused for
 /// a visitor, in an action and without the grant, and held to what the
 /// person may do.
@@ -4832,6 +4896,49 @@ fn a_post_is_written_by_the_registration_of_its_type() {
     };
     assert_eq!(insert("product"), Ok(7));
     assert!(matches!(insert("review"), Err(SdkError::Invalid(_))));
+}
+
+/// `wp_update_post()` of a type of its own takes no author or terms, which
+/// are given for another type's post alone.
+#[test]
+fn a_post_of_its_own_type_is_updated_without_an_author_or_terms() {
+    let grants = crate::Grants {
+        post_types: strings(["ext_item"]),
+        ..crate::Grants::default()
+    };
+    let mut loaded = crate::tests::load(&["other"], crate::Limits::default()).unwrap();
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    let own = &mut Arc::get_mut(&mut extensions.list[0]).unwrap().registered;
+    let (name, args) = ("ext_item".to_string(), Value::Array(Vec::new()));
+    let item = crate::extension::Registered::PostType(name.clone(), args.clone());
+    own.order.push(item);
+    own.post_types.push((name, args));
+    let test_site = crate::tests::TestSite::new();
+    let request = loaded.request(&test_site);
+    let (mut store, _request, site) = live_over(grants, test_site.clone());
+    store.data_mut().phase = Phase::Live {
+        site,
+        shared: Arc::downgrade(&request.0),
+        me: 0,
+    };
+    let update = |postarr: &str| update_post(store.data(), postarr);
+    for (field, postarr) in [
+        ("post_author", r#"{"ID":7,"post_author":2}"#),
+        ("tax_input", r#"{"ID":7,"tax_input":{"ext_kind":[1]}}"#),
+    ] {
+        let why = format!("{field} is not served");
+        assert_eq!(update(postarr), Err(SdkError::Invalid(why)));
+    }
+    let written = || {
+        let logged = test_site.logged().into_iter();
+        logged
+            .filter(|line| line.starts_with("update "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(written(), Vec::<String>::new());
+    assert_eq!(update(r#"{"ID":7,"post_title":"T"}"#), Ok(70));
+    let kept = r#"update {"ID":7,"post_title":"T"} of ext_item ["ext_kind", "ext_cat", "ext_odd"]"#;
+    assert_eq!(written(), [kept]);
 }
 
 /// A search that names no type fails with the reading of the types there are,

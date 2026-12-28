@@ -12,8 +12,9 @@ use hyscribe_phpser::Value;
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps;
 use hyscribe_write::users::{wp_delete_user, wp_update_user};
+use tokio::runtime::Handle;
 
-use super::{Live, finished, user_fields};
+use super::{Live, Site, user_fields};
 use crate::extensions::{Posting, Work, refused};
 use crate::mail::{Outbox, queue_changes};
 
@@ -88,8 +89,8 @@ async fn sole_role(write: &mut Write<'_>, id: u64) -> Result<Option<String>, DbE
 }
 
 impl Live {
-    /// Who is acting on user `id`'s account, never on their own.
-    fn staff(&self, id: u64) -> Result<Posting, NotDone> {
+    /// The site and who is acting on user `id`'s account, never on their own.
+    fn staff(&self, id: u64) -> Result<(Arc<Site>, Posting), NotDone> {
         let site = self.settled()?.0;
         let user = self.current();
         if user == 0 || user == id {
@@ -98,7 +99,8 @@ impl Live {
             ));
         }
         self.writes_user().map_err(NotDone::Failed)?;
-        Ok(Posting::of(&site, user, self.2.admin()))
+        let posting = Posting::of(&site, user, self.2.admin());
+        Ok((site, posting))
     }
 
     /// `wp_update_user()` of user `id`'s address and password, the notices
@@ -109,8 +111,7 @@ impl Live {
         fields: &[(String, String)],
         roles: &BTreeSet<String>,
     ) -> Result<Result<u64, String>, NotDone> {
-        let posting = self.staff(id)?;
-        let (site, visit) = self.visited()?;
+        let (site, posting) = self.staff(id)?;
         let outbox = Outbox::new(Arc::clone(&site.mailer));
         let (data, roles) = (user_fields(id, None, fields), roles.clone());
         let update: Work<Refused<Result<_, String>>, _> = Box::new(move |write| {
@@ -136,9 +137,7 @@ impl Live {
             if *password_changed {
                 self.end_sessions(id);
             }
-            let reads = self.reads(&site, &visit);
-            reads.reads.block_on(outbox.send());
-            finished(reads)?;
+            Handle::current().block_on(outbox.send());
         }
         Ok(updated.map(|_| id))
     }
@@ -150,7 +149,7 @@ impl Live {
         reassign: Option<u64>,
         roles: &BTreeSet<String>,
     ) -> Result<bool, NotDone> {
-        let posting = self.staff(id)?;
+        let posting = self.staff(id)?.1;
         let roles = roles.clone();
         let delete: Work<Refused<bool>, hyscribe_write::Error> = Box::new(move |write| {
             Box::pin(async move {

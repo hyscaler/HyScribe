@@ -1544,7 +1544,6 @@ async fn quick_edit_edges() {
     for more in [
         "screen=edit-attachment",
         "post_ID=999",
-        "tax_input[post_format]=aside&tax_input[link_category]=x",
         "tax_input[category]=1",
         "tax_input[post_tag][]=a",
         "post_title[]=x",
@@ -1692,7 +1691,7 @@ async fn bulk_edit_edges() {
     };
     for more in [
         "post[]=1&tax_input[category]=1",
-        "post[]=1&tax_input[nav_menu]=x",
+        "post[]=1&tax_input[nav_menu][]=x",
         "post[]=1&aa=x&edit_date=1",
     ] {
         let (answer, _) = bulk_edit(1, &[], more).await;

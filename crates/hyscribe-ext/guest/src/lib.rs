@@ -10711,9 +10711,26 @@ fn change(id: u64, op: &str) -> Result<String, SdkError> {
     }
 }
 
+/// What `op` does of the term `id` of `ext_topic`, or of a new one.
+fn change_term(id: u64, op: &str) -> Result<String, SdkError> {
+    let name = posted("name").unwrap_or_default();
+    let done = match op {
+        "term-insert" => terms::insert("ext_topic", &name, &format!(r#"{{"parent":{id}}}"#))?,
+        "term-update" => {
+            let named = json::object(&[("name", &json::string(&name))]);
+            terms::update("ext_topic", id, &named)?
+        }
+        _ => {
+            let gone = terms::delete("ext_topic", id)?;
+            return Ok(if gone { "done" } else { "none" }.into());
+        }
+    };
+    Ok(done.map_or_else(|(code, _)| code, |_| "done".into()))
+}
+
 /// `wp_ajax_ext_duplicate`: a duplicator's copy of a post, `id`, in the
 /// `status` posted and, with `author`, for that user; with `op`, a change of
-/// the post itself.
+/// the post itself or of a term.
 fn ajax_duplicate(_: Vec<Value>) -> Answer {
     if let Some(nonce) = posted("_ajax_nonce") {
         auth::verify_nonce(&nonce, "ext_staff");
@@ -10722,6 +10739,7 @@ fn ajax_duplicate(_: Vec<Value>) -> Answer {
     let status = posted("status").unwrap_or("draft".into());
     let author = posted("author").map(|author| int(&author));
     let answer = match posted("op") {
+        Some(op) if op.starts_with("term-") => change_term(id, &op),
         Some(op) => change(id, &op),
         None => duplicate(id, &status, author),
     };
@@ -12256,6 +12274,7 @@ fn classic_init() -> Result<(), SdkError> {
             "media_buttons" | "dbx_post_advanced" | "do_meta_boxes" => {
                 hooks::on_action(&hook, Cb::Classic, 10, 3)?;
             }
+            hook if hook.starts_with("register_") => {}
             _ => hooks::on_filter(&hook, Cb::Classic, 10, 4)?,
         }
     }
@@ -13725,7 +13744,7 @@ impl Plugin for Guest {
             let set = r#"{"update_count_callback":"ext_tally_set"}"#;
             content::register_taxonomy("ext_tally_set", &["ext_note".into()], set).map_err(why)?;
             // One whose term writes are not ported, for its `tax_input`.
-            let odd = r#"{"default_term":"none"}"#;
+            let odd = r#"{"update_count_callback":"ext_none"}"#;
             content::register_taxonomy("ext_odd", &["ext_item".into()], odd).map_err(why)?;
         }
         if screens {
@@ -13733,6 +13752,12 @@ impl Plugin for Guest {
         }
         if matches!(options::get("ext_media"), Ok(Some(_))) {
             media_meta().map_err(why)?;
+        }
+        // Before the types whose arguments they filter.
+        for (hook, _) in classic_spec() {
+            if hook.starts_with("register_") {
+                hooks::on_filter(&hook, Cb::Classic, 10, 4).map_err(why)?;
+            }
         }
         match options::get("ext_screens") {
             Ok(Some(Value::Text(state))) if state == "rest" => rest_types().map_err(why)?,

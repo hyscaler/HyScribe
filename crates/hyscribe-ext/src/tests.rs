@@ -2187,7 +2187,10 @@ fn registers_in_init_only() -> Result<(), Fault> {
             Taxonomy {
                 name: "ext_odd".into(),
                 object_types: vec!["ext_item".into()],
-                args: Value::Array(vec![(Key::String("default_term".into()), text("none"))]),
+                args: Value::Array(vec![(
+                    Key::String("update_count_callback".into()),
+                    text("ext_none")
+                )]),
             }
         ]
     );

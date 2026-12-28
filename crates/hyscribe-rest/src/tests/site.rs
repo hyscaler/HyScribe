@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
-use hyscribe_model::{Comment, OrderBy, Post, PostQuery, Term, User};
+use hyscribe_model::{Clause, Comment, Group, OrderBy, Post, PostQuery, Term, TermTest, User};
 use hyscribe_phpser::Value;
 use hyscribe_render::site::Site;
 
@@ -115,6 +115,8 @@ struct Data {
     /// Every value of a key, in stored order.
     meta_all: HashMap<(u64, Vec<u8>), Vec<Vec<u8>>>,
     terms: HashMap<(u64, Vec<u8>), Vec<Term>>,
+    /// The `term_taxonomy_id`s of each post, with their taxonomies.
+    related: HashMap<u64, Vec<(u64, Vec<u8>)>>,
 }
 
 fn data(dump: &'static Dump) -> Data {
@@ -148,8 +150,11 @@ fn data(dump: &'static Dump) -> Data {
         })
         .collect();
     let mut terms: HashMap<(u64, Vec<u8>), Vec<Term>> = HashMap::new();
+    let mut related: HashMap<u64, Vec<(u64, Vec<u8>)>> = HashMap::new();
     for row in dump.table("wp_term_relationships") {
         if let Some((taxonomy, term)) = taxonomies.get(&number(&row[1])) {
+            let id = (number(&row[1]), taxonomy.clone());
+            related.entry(number(&row[0])).or_default().push(id);
             terms
                 .entry((number(&row[0]), taxonomy.clone()))
                 .or_default()
@@ -166,6 +171,7 @@ fn data(dump: &'static Dump) -> Data {
         meta,
         meta_all,
         terms,
+        related,
     }
 }
 
@@ -472,6 +478,26 @@ fn column<'a>(post: &'a Post, name: &str) -> &'a [u8] {
     }
 }
 
+/// Whether a post of the terms `related` meets the `WP_Tax_Query` `group`.
+fn related_as(related: &[(u64, Vec<u8>)], group: &Group<TermTest>) -> bool {
+    let has = |id: &u64| related.iter().any(|(known, _)| known == id);
+    let met = |clause: &Clause<TermTest>| match clause {
+        Clause::Group(group) => related_as(related, group),
+        Clause::One(TermTest::In(ids)) => ids.iter().any(has),
+        Clause::One(TermTest::NotIn(ids)) => !ids.iter().any(has),
+        Clause::One(TermTest::All(ids)) => ids.iter().all(has),
+        Clause::One(TermTest::Exists(taxonomy, exists)) => {
+            related.iter().any(|(_, of)| of == taxonomy.as_bytes()) == *exists
+        }
+    };
+    let mut clauses = group.clauses.iter();
+    if group.any {
+        clauses.any(met)
+    } else {
+        clauses.all(met)
+    }
+}
+
 /// Whether `post` meets `query`'s `WHERE`.
 fn matches(site: &Fixture, query: &PostQuery, post: &Post) -> bool {
     let types = query.post_types.is_empty() || query.post_types.contains(&post.post_type);
@@ -517,9 +543,15 @@ fn matches(site: &Fixture, query: &PostQuery, post: &Post) -> bool {
         let terms = site.post_terms(post.id, &filter.taxonomy);
         terms.iter().any(|t| filter.terms.contains(&t.id)) != filter.exclude
     });
+    let related = site.data().related.get(&post.id);
+    let related = related.map_or(&[][..], Vec::as_slice);
     types
         && status
         && terms
+        && query
+            .tax
+            .as_ref()
+            .is_none_or(|group| related_as(related, group))
         && query
             .include
             .as_ref()

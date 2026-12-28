@@ -118,6 +118,21 @@ fn the_publish_box_names_what_core_knows() {
     assert!(shown.contains(">Delete permanently</a>"));
 }
 
+/// The editor and the excerpt's box hold what the post does.
+#[test]
+fn the_form_holds_the_content_and_the_excerpt() {
+    let post = Post {
+        content: b"Its <b>words</b>".to_vec(),
+        excerpt: b"In \"short\"".to_vec(),
+        ..ticket("draft")
+    };
+    let shown = page(&Role("e5own:administrator"), &post, &Opened::default());
+    let excerpt = part(&shown, "id=\"excerpt\">", "</textarea>");
+    assert_eq!(excerpt, "In &quot;short&quot;");
+    let content = part(&shown, "id=\"content\">", "</textarea>");
+    assert_eq!(content, "Its &lt;b&gt;words&lt;/b&gt;");
+}
+
 /// A draft dated this very second is published, one of the next is scheduled.
 #[test]
 fn a_draft_is_scheduled_only_past_now() {

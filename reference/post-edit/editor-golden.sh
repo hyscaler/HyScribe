@@ -25,6 +25,11 @@
 # same plugin registers, over reference/rest/own-terms.sql, which it adds and
 # deletes, with their capabilities given to holders of edit_others_posts, as
 # post-editor-own.tsv; a refusal is one row, `refused`, its status and page.
+# With the argument `templates` it records of those types, as
+# post-editor-templates.tsv, the editor of one registered with a `template` and
+# a `template_lock`, and of one a filter gives the block editor although it has
+# no REST items or no `editor`: the parts `post`, `edits`, `preloads` and the
+# settings `template` and `templateLock` only.
 # With the argument `packages` it records the editor with each classic theme of
 # reference/package-themes active, which that folder's golden.sh puts in the
 # container first and runs it for, as post-editor-packages.tsv.
@@ -46,7 +51,7 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
 TMP=$(mktemp -d)
 cleanup() {
   rm -rf "$TMP"
-  [ "$OWN" != own ] || sed -n '/^-- cleanup$/,$p' "$CONTENT" | sql
+  [ "$OWN" != own ] && [ "$OWN" != templates ] || sed -n '/^-- cleanup$/,$p' "$CONTENT" | sql
   "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-boxes.php" "$MU/hyscribe-own.php" "$MU/hyscribe-test"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
@@ -129,6 +134,22 @@ add_filter(
 PHP
   sed '/^-- cleanup$/,$d' "$CONTENT" | sql
   sleep 3
+  if [ "$OWN" = templates ]; then
+    # The plugin's option `ext_classic`, which filters what it registers.
+    filtered() {
+      echo "DELETE FROM wp_options WHERE option_name = 'ext_classic'; INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_classic', '$2', 'on');" | sql
+      record "$1" "$3" administrator "$DESKTOP"
+    }
+    sed '/^#/d' "$ROOT/reference/post-edit/templates.list" > "$TMP/templates"
+    while IFS=$'\t' read -r -u 3 case target spec; do
+      filtered "$case" "$spec" "$target"
+    done 3< "$TMP/templates"
+    echo "DELETE FROM wp_options WHERE option_name = 'ext_classic';" | sql
+    awk -F '\t' '$2 ~ /^(post|edits|preloads|refused|settings\.template(Lock)?)$/' "$OUT" > "$TMP/kept"
+    cp "$TMP/kept" "$OUT"
+    wc -l "$OUT"
+    exit 0
+  fi
   for role in administrator editor; do
     record "new-ticket-$role" 'post-new.php?post_type=ext_ticket' "$role" "$DESKTOP"
     record "edit-ticket-$role" 'post.php?post=9801&action=edit' "$role" "$DESKTOP"

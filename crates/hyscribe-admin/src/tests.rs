@@ -1197,10 +1197,10 @@ impl MenuUser for Role {
         }
         if self.variant() == "mixed" {
             // One type with the block editor, one with the classic one.
-            let sheet = r#"{"public":true,"show_in_rest":true,"supports":["title","editor"]}"#;
+            let sheet = r#"{"public":true,"show_in_rest":true,"supports":["title","editor"],"template":[["core/paragraph"]],"template_lock":"insert"}"#;
             let types = [
                 ("ext_sheet", sheet),
-                ("ext_item", r#"{"public":true}"#),
+                ("ext_item", r#"{"public":true,"template":[["core/list"]]}"#),
                 (
                     "ext_door",
                     r#"{"show_ui":true,"publicly_queryable":true,"supports":["title","comments"]}"#,

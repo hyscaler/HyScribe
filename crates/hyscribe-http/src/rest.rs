@@ -450,6 +450,11 @@ impl hyscribe_rest::Site for Rest<'_> {
         self.reads.reads.wait(self.site.db.term_query_count(query))
     }
 
+    fn term_taxonomy_ids(&self, query: &TermQuery) -> Vec<u64> {
+        let found = self.reads.reads.wait(self.site.db.term_ids(query));
+        found.into_iter().map(|(_, id)| id).collect()
+    }
+
     fn term_link(&self, taxonomy: &str, term: &Term) -> String {
         let link = hyscribe_render::permalinks::term_link(&self.reads.reads, taxonomy, term);
         String::from_utf8_lossy(&link).into_owned()

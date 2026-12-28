@@ -67,6 +67,9 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn count_terms(&self, query: &TermQuery) -> u64 {
         self.rest.count_terms(query)
     }
+    fn term_taxonomy_ids(&self, query: &TermQuery) -> Vec<u64> {
+        self.rest.term_taxonomy_ids(query)
+    }
     fn term_link(&self, taxonomy: &str, term: &Term) -> String {
         self.rest.term_link(taxonomy, term)
     }
@@ -337,7 +340,7 @@ async fn index_matches_php() {
 }
 
 /// Writes answer 501, as do the arguments whose schemas use keywords not
-/// ported (`format`), and term limits with children.
+/// ported (`format`).
 #[tokio::test]
 async fn posts_match_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/posts.tsv");
@@ -351,11 +354,6 @@ async fn posts_match_php() {
                 "visitor",
                 "DELETE",
                 "/?rest_route=/wp/v2/menu-items/1&force=1",
-            ),
-            (
-                "visitor",
-                "GET",
-                "/?rest_route=/wp/v2/posts&categories[terms]=1&categories[include_children]=1",
             ),
             (
                 "editor",

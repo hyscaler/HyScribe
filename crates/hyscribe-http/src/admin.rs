@@ -24,6 +24,7 @@ use hyscribe_admin::comments::{
 use hyscribe_admin::dashboard::{
     CommentCounts, DashboardSite, ExtWidget, RecentComment, comment_status, dashboard,
 };
+use hyscribe_admin::editor::NewPostArgs;
 use hyscribe_admin::editor::page::preload_paths;
 use hyscribe_admin::login::{READ_ONLY, Site as LoginSite};
 use hyscribe_admin::media::{
@@ -2649,16 +2650,25 @@ pub(crate) fn site_icon(reads: &LoginReads, size: i64) -> Option<Vec<u8>> {
 
 /// The screen at `path` for `admin`, `None` for one not ported yet.
 /// The block editor's page of the post the view wrote its edit lock for,
-/// once every preload is answered; `None` before.
-fn block_editor(admin: &Admin, request: &Request) -> Option<Answer> {
-    block_editor_with(admin, request, &rest_preloads(admin, request))
+/// once every preload is answered; `None` before. A `new` one has the fields
+/// its address names.
+fn block_editor(admin: &Admin, request: &Request, new: Option<&NewPostArgs>) -> Option<Answer> {
+    block_editor_with(admin, request, new, &rest_preloads(admin, request))
 }
 
 /// The classic editor's page of the post the view opened, or the denial of a
 /// user the menu turns away; `None` before.
-fn classic_page(admin: &Admin, opened: &Opened, request: &Request) -> Option<Answer> {
-    let post = admin.classic.as_ref()?;
-    let page = editing(post.id, || classic_editor(admin, post, opened, request));
+fn classic_page(
+    admin: &Admin,
+    opened: &Opened,
+    request: &Request,
+    new: Option<&NewPostArgs>,
+) -> Option<Answer> {
+    let mut post = admin.classic.clone()?;
+    if let Some(new) = new {
+        new.fill(&mut post);
+    }
+    let page = editing(post.id, || classic_editor(admin, &post, opened, request));
     Some(Answer::from_page(page))
 }
 
@@ -2686,9 +2696,17 @@ fn rest_preloads<'a>(
 }
 
 /// [`block_editor`] with the preloads `preloads` answers.
-fn block_editor_with(admin: &Admin, request: &Request, preloads: &Preloads) -> Option<Answer> {
+fn block_editor_with(
+    admin: &Admin,
+    request: &Request,
+    new: Option<&NewPostArgs>,
+    preloads: &Preloads,
+) -> Option<Answer> {
     let (id, styles, lock) = admin.edited.as_ref()?;
-    let post = admin.full_post(*id)?;
+    let mut post = admin.full_post(*id)?;
+    if let Some(new) = new {
+        new.fill(&mut post);
+    }
     let stylesheet = admin.site.editor_stylesheet();
     let edit_theme = admin.can("edit_theme_options");
     let paths = preload_paths(&post, &admin.own_types(), *styles, edit_theme, &stylesheet);
@@ -3031,18 +3049,20 @@ pub(crate) fn screen(
                 saves::id_of(Some(&Value::String(args.post.clone().into()))),
                 || attachment_edit(admin, &args, &request),
             )
-            .or_else(|| classic_page(admin, &opened, &request))
-            .or_else(|| block_editor(admin, &request))?
+            .or_else(|| classic_page(admin, &opened, &request, None))
+            .or_else(|| block_editor(admin, &request, None))?
         }
         "/hs-admin/post-new" => {
+            let args = NewPostArgs::parse(query)?;
             let opened = Opened {
                 new: true,
+                message: args.message.as_deref(),
+                revision: args.revision.as_deref(),
                 referer: admin.referer.as_deref(),
-                ..Opened::default()
             };
-            hyscribe_admin::editor::post_new(admin, query)
-                .or_else(|| classic_page(admin, &opened, &request))
-                .or_else(|| block_editor(admin, &request))?
+            hyscribe_admin::editor::post_new(admin, &args)
+                .or_else(|| classic_page(admin, &opened, &request, Some(&args)))
+                .or_else(|| block_editor(admin, &request, Some(&args)))?
         }
         "/hs-admin/revision" => hyscribe_admin::revisions::revision(admin, query, &request)?,
         // Nobody may update here (the updates are HyScribe's releases;

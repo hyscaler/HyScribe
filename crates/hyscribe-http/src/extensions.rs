@@ -58,8 +58,8 @@ use hyscribe_write::roles::{
     add_role, add_role_from, editable_roles, remove_role, set_cap, sync_role,
 };
 use hyscribe_write::terms::{
-    Deletion, Registered, Taxonomy, TermArgs, TermError, TermRef, wp_delete_term, wp_insert_term,
-    wp_set_object_terms, wp_update_post_term_count, wp_update_term,
+    DefaultTerm, Deletion, Registered, Taxonomy, TermArgs, TermError, TermRef, wp_delete_term,
+    wp_insert_term, wp_set_object_terms, wp_update_post_term_count, wp_update_term,
 };
 use hyscribe_write::users::{UserData, update_login, wp_update_user};
 
@@ -1122,7 +1122,7 @@ fn registered(own: &OwnTaxonomy) -> Registered {
         name: own.name.clone(),
         hierarchical: own.hierarchical,
         object_types: own.object_types.clone(),
-        default_term: false,
+        default_term: own.default_term,
         counter: own.counter.clone(),
     }
 }
@@ -3945,6 +3945,52 @@ pub(crate) fn upgrade(site: &Site) {
             }
         });
     });
+}
+
+/// One request at a time creates default terms, so two never both create one.
+static CREATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The `default_term` of each taxonomy the request's extensions registered,
+/// which `register_taxonomy()` creates on any request that finds none: the
+/// site read again where one was written, each taxonomy's in an action of its
+/// own. A request that finds them kept only reads, and one that fails is
+/// tried again by the next. Nothing in shadow mode.
+pub(crate) async fn default_terms(site: &Site, running: &Running) -> Option<Site> {
+    let writer = site.writer.as_deref()?;
+    let mut wrote = false;
+    for own in Dispatch::taxonomies(&*running.request) {
+        let Some(default) = DefaultTerm::of(&own.args) else {
+            continue;
+        };
+        let stored = site.options.get(&format!("default_term_{}", own.name));
+        let kept = default.is_kept(&site.db, &own.name, stored.map(Vec::as_slice));
+        // A database that fails is the page's to answer for.
+        if kept.await.unwrap_or(true) {
+            continue;
+        }
+        let taxonomy = Registered::of(&own);
+        let kept = keep_default(writer, &default, &taxonomy);
+        match tokio::task::block_in_place(|| Handle::current().block_on(kept)) {
+            Ok(()) => wrote = true,
+            Err(why) => eprintln!("taxonomy {}: its default term: {why:?}", own.name),
+        }
+    }
+    if !wrote {
+        return None;
+    }
+    site.reloaded().await.ok()
+}
+
+/// `default` of `taxonomy` found or created, and committed.
+async fn keep_default(
+    writer: &Writer,
+    default: &DefaultTerm,
+    taxonomy: &Registered,
+) -> Result<(), TermError> {
+    let _one = CREATING.lock().await;
+    let mut write = writer.begin().await?;
+    default.keep(&mut write, taxonomy).await?;
+    Ok(write.commit().await?)
 }
 
 /// Runs one extension's `upgrade` in the action `write`, the extensions

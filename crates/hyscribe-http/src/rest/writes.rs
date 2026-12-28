@@ -174,8 +174,7 @@ pub(super) fn context(site: &Site, plan: &Plan, now: i64) -> Context {
 }
 
 /// The post types the request's extensions registered, as their posts' writes
-/// take them; one the writes do not take keeps why. A type whose taxonomy
-/// has a default term is not ported, as PHP gives that term to its posts.
+/// take them; one the writes do not take keeps why.
 pub(crate) fn own_types(site: &Site) -> Vec<(String, Result<PostType, Error>)> {
     let running = site.running.as_ref();
     running.map_or_else(Vec::new, |running| types_of(&running.request))
@@ -183,21 +182,11 @@ pub(crate) fn own_types(site: &Site) -> Vec<(String, Result<PostType, Error>)> {
 
 /// [`own_types`] of `request`'s extensions.
 pub(crate) fn types_of(request: &hyscribe_ext::Request) -> Vec<(String, Result<PostType, Error>)> {
-    let taxonomies = request.taxonomies();
-    let defaults = |name: &String| {
-        taxonomies.iter().any(|taxonomy| {
-            let default = taxonomy.args.get_str("default_term");
-            taxonomy.object_types.contains(name) && default.is_some_and(|term| !term.is_empty())
-        })
-    };
     let types = request.own_types().into_iter();
     types
         .map(|own| {
-            let taken = match defaults(&own.name) {
-                true => Err(Error::Unported("a taxonomy with a default term")),
-                false => taken(&own),
-            };
-            (own.name, taken)
+            let post_type = taken(&own);
+            (own.name, post_type)
         })
         .collect()
 }

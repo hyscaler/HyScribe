@@ -155,6 +155,13 @@ keep-args {}	/index.php?rest_route=/wp/v2/posts&include=871,872&orderby=include
 keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870
 keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870&categories_exclude=1
 keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870&tax_relation=AND
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories%5Bterms%5D=870&categories%5Binclude_children%5D=1
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories%5Bterms%5D=870,1&categories%5Boperator%5D=AND
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories_exclude%5Bterms%5D=870&categories_exclude%5Binclude_children%5D=1
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870,870&tags%5Bterms%5D=870&tags%5Binclude_children%5D=1
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870&categories_exclude=1&tax_relation=OR
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870&format=standard&tax_relation=OR
+keep-args {"tax_query":[]}	/index.php?rest_route=/wp/v2/posts&categories%5Bterms%5D=870,1&categories%5Boperator%5D=AND
 keep-args {}	/index.php?rest_route=/wp/v2/posts&format=standard
 keep-args {}	/index.php?rest_route=/wp/v2/posts&format=aside
 keep-args {}	/index.php?rest_route=/wp/v2/posts&format[]=standard&format[]=aside

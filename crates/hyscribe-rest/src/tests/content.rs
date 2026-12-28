@@ -351,6 +351,11 @@ impl Content {
         self.selected(query).len() as u64
     }
 
+    pub(super) fn term_taxonomy_ids(&self, query: &TermQuery) -> Vec<u64> {
+        let rows = self.selected(query);
+        rows.iter().map(|row| row.taxonomy_id).collect()
+    }
+
     /// `get_term_link()`, plain or under `/%postname%/`.
     pub(super) fn term_link(&self, taxonomy: &str, term: &Term, pretty: bool) -> String {
         let site = super::SITE;

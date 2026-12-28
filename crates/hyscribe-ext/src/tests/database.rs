@@ -590,7 +590,7 @@ fn term_writes_and_pages_outside_the_lifecycle() -> Result<(), Fault> {
     ];
     assert_eq!(shop_round(&request), expected.join(" "));
     let logged = site.logged();
-    let own = r#"OwnTaxonomy { name: "ext_cat", hierarchical: true, object_types: ["ext_item"], counter: None }"#;
+    let own = r#"OwnTaxonomy { name: "ext_cat", hierarchical: true, object_types: ["ext_item"], counter: None, default_term: false }"#;
     let calls = [
         format!(r#"Insert({own}, [116, 97, 107, 101, 110], Array([]))"#),
         format!("Update({own}, 9, Array([]))"),
@@ -917,7 +917,7 @@ fn a_count_callback_counts_the_terms_it_was_handed() -> Result<(), Fault> {
     let request = loaded.request(&site);
     let own = |counter: &str, name: &str| {
         format!(
-            r#"OwnTaxonomy {{ name: "{name}", hierarchical: false, object_types: ["ext_note"], counter: Some("{counter}") }}"#
+            r#"OwnTaxonomy {{ name: "{name}", hierarchical: false, object_types: ["ext_note"], counter: Some("{counter}"), default_term: false }}"#
         )
     };
     assert!(request.term_count("ext_tally", "ext_tally_count", &[5, 6]));
@@ -1049,7 +1049,7 @@ fn tax_input_of_an_unported_taxonomy_fails_the_insert() -> Result<(), Fault> {
     let answered = String::from_utf8_lossy(&answered.to_php_string()).into_owned();
     assert_eq!(
         answered,
-        r#"Err(SdkError::Failed("a taxonomy with a default term is not ported"))"#
+        r#"Err(SdkError::Failed("a count callback the extension did not add as an action is not ported"))"#
     );
     Ok(())
 }

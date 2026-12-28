@@ -9,7 +9,9 @@ use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
 use super::edit::insert;
 use super::fired::{id_string, id_strings, related, wp_taxonomy};
-use super::{Registered, Taxonomy, TaxonomyRef, TermArgs, TermError, TermIds, existing};
+use super::{
+    LINK_CATEGORY, Registered, Taxonomy, TaxonomyRef, TermArgs, TermError, TermIds, existing,
+};
 use crate::actions::{apply_filters, count_callback, do_action, fired};
 use crate::steps::{Steps, step};
 
@@ -148,7 +150,8 @@ pub async fn wp_update_post_term_count(
     post_count(write, tt_ids, taxonomy.into()).await
 }
 
-/// `_update_post_term_count( $tt_ids, $taxonomy )`, with its actions.
+/// `_update_post_term_count( $tt_ids, $taxonomy )`, or
+/// `_update_generic_term_count()` of the links' categories, with its actions.
 async fn post_count(
     write: &mut Write<'_>,
     tt_ids: &[u64],
@@ -156,11 +159,18 @@ async fn post_count(
 ) -> Result<(), DbError> {
     let types = taxonomy.counted();
     let types: Vec<&str> = types.iter().map(String::as_str).collect();
-    let statuses = counted_statuses(write, taxonomy);
+    let generic = taxonomy.name() == LINK_CATEGORY;
+    let statuses = match generic {
+        true => Vec::new(),
+        false => counted_statuses(write, taxonomy),
+    };
     let statuses: Vec<&str> = statuses.iter().map(String::as_str).collect();
     let name = || Value::String(taxonomy.name().as_bytes().to_vec());
     for &tt_id in tt_ids {
-        let count = write.term_post_count(tt_id, &statuses, &types).await?;
+        let count = match generic {
+            true => write.term_object_count(tt_id).await?,
+            false => write.term_post_count(tt_id, &statuses, &types).await?,
+        };
         let told = vec![id_value(tt_id), name(), id_value(count)];
         do_action(write, "update_term_count", told);
         let edited = vec![id_value(tt_id), name(), Value::Array(Vec::new())];

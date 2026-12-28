@@ -37,16 +37,25 @@ fn kept(value: &[u8]) -> String {
 /// The site and browser of a case, named after its role or browser, and
 /// `-tt4` or `-tt3` for another embedded theme active, `-boxes` for the
 /// plugin's meta boxes, `-boxesorder` for those the user ordered and closed
-/// and `-own` for the plugin's post types, and `-pkplain`, `-pkjson` or
+/// and `-own` for the plugin's post types, `-locked` for a post another user
+/// edits, and `-plain` that without avatars, and `-pkplain`, `-pkjson` or
 /// `-pkchild` for a classic theme's package.
 fn site_of(case: &str) -> (Role, &'static Browser<'static>) {
-    let (case, theme) = match case.rsplit_once('-') {
+    let states = ["message", "revision"].into_iter();
+    let plain = states.fold(case, |case, state| {
+        case.strip_suffix(&format!("-{state}")).unwrap_or(case)
+    });
+    let (case, theme) = match plain.rsplit_once('-') {
+        Some((case, "locked")) => (case, "lock"),
+        _ if plain.ends_with("-locked-plain") => {
+            (plain.trim_end_matches("-locked-plain"), "lockplain")
+        }
         Some((
             case,
             theme @ ("tt4" | "tt3" | "boxes" | "boxesorder" | "own" | "pkplain" | "pkjson"
             | "pkchild" | "pktt1"),
         )) => (case, theme),
-        _ => (case, ""),
+        _ => (plain, ""),
     };
     let (role, browser) = match case.rsplit('-').next().unwrap_or_default() {
         "chrome" => ("administrator", &CHROME),
@@ -59,18 +68,25 @@ fn site_of(case: &str) -> (Role, &'static Browser<'static>) {
 }
 
 /// `$_SERVER['REQUEST_URI']` of the view of `post`.
-fn uri_of(post: &Post) -> String {
+fn uri_of(case: &str, post: &Post) -> String {
+    let state = match case {
+        "edit-post-administrator-message" => "&message=6",
+        "edit-post-author-message" => "&message=10",
+        "edit-page-editor-message" | "edit-post-author-locked" => "&message=1",
+        "edit-post-administrator-revision" => "&message=5&revision=3",
+        _ => "",
+    };
     match (post.status.as_str(), post.post_type.as_str()) {
         ("auto-draft", "post") => "/hs-admin/post-new".into(),
         ("auto-draft", kind) => format!("/hs-admin/post-new?post_type={kind}"),
-        _ => format!("/hs-admin/post?post={}&action=edit", post.id),
+        _ => format!("/hs-admin/post?post={}&action=edit{state}", post.id),
     }
 }
 
 /// The parts of one case, as HyScribe builds them.
 fn editor_parts(case: &str, post: &Post) -> Vec<(String, String)> {
     let (site, browser) = site_of(case);
-    let uri = uri_of(post);
+    let uri = uri_of(case, post);
     let editing = form::Editing {
         post,
         lock: "%time%:1",
@@ -143,6 +159,12 @@ fn golden_cases() -> Vec<(String, Parts)> {
         .into_iter()
         .map(|(case, parts)| (case.into(), parts));
     let packages = packages.filter(|(case, _): &(String, _)| !case.ends_with("-pktt1"));
+    let states = cases_of(include_str!("../../tests/golden/post-editor-states.tsv"));
+    let states = states.into_iter().map(|(case, mut parts)| {
+        parts.retain(|(part, _)| part != "lock");
+        (case.to_string(), parts)
+    });
+    let core = core.chain(states);
     core.chain(own.map(|(case, parts)| (format!("{case}-own"), parts)))
         .chain(packages)
         .collect()
@@ -230,7 +252,7 @@ fn editor_pieces_are_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(cases.len(), 16 + 7 + 8 + 3 * 4);
+    assert_eq!(cases.len(), 16 + 8 + 7 + 8 + 3 * 4);
 }
 
 /// The page of each case of `post-editor.tsv`, its preloads' data left
@@ -242,7 +264,7 @@ fn editor_pages_are_php_s() {
         let part = |name: &str| php.iter().find(|(p, _)| p == name).unwrap().1.clone();
         let post = post_of(case, &php[0].1);
         let (site, browser) = site_of(case);
-        let uri = uri_of(&post);
+        let uri = uri_of(case, &post);
         let editing = form::Editing {
             post: &post,
             lock: "%time%:1",
@@ -250,6 +272,9 @@ fn editor_pages_are_php_s() {
             uri: &uri,
         };
         let canonical = format!("{}{uri}", crate::tests::SITE);
+        let canonical =
+            hyscribe_phpser::remove_query_arg(&crate::page::REMOVABLE, canonical.as_bytes());
+        let canonical = String::from_utf8(canonical).unwrap();
         let request = crate::tests::request(&canonical, &uri, browser);
         let ours = page::editor_page(&site, &editing, &Value::Null, &request).unwrap();
         let ours = ours.replace(
@@ -384,11 +409,9 @@ fn editor_targets() {
     }
     let edit = target(&site, "post.php", "post=1&action=edit");
     assert!(matches!(edit, Some(Opens::Blocks(Target::Edit(post))) if post.id == 1));
-    for refused in [
-        "post=1&action=edit&message=1",
-        "post=999&action=edit",
-        "post=-1&action=edit",
-    ] {
+    let sent_back = target(&site, "post.php", "post=1&action=edit&message=1");
+    assert!(matches!(sent_back, Some(Opens::Blocks(Target::Edit(post))) if post.id == 1));
+    for refused in ["post=999&action=edit", "post=-1&action=edit"] {
         assert_eq!(target(&site, "post.php", refused), None, "{refused}");
     }
     assert_eq!(target(&subscriber, "post.php", "post=1&action=edit"), None);
@@ -396,9 +419,8 @@ fn editor_targets() {
     for refused in ["post=816&action=edit", "post=801&action=edit"] {
         assert_eq!(target(&locks, "post.php", refused), None, "{refused}");
     }
-    // Another user's fresh lock: PHP's locked dialog, which takes no lock,
-    // is not ported; a stale lock is taken over.
-    assert_eq!(target(&locks, "post.php", "post=1&action=edit"), None);
+    // A post another user edits opens too, with who holds it.
+    assert!(target(&locks, "post.php", "post=1&action=edit").is_some());
     let stale = Role("a8lockold:administrator");
     assert!(target(&stale, "post.php", "post=1&action=edit").is_some());
 }
@@ -415,7 +437,7 @@ fn a_draft_s_page() {
         title: b"Hello world!".to_vec(),
         ..Post::default()
     };
-    let uri = uri_of(&draft);
+    let uri = uri_of("", &draft);
     let editing = form::Editing {
         post: &draft,
         lock: "%time%:1",
@@ -689,7 +711,7 @@ fn an_extension_s_block_styles_follow_the_theme_s() {
             status: "draft".into(),
             ..Post::default()
         };
-        let uri = uri_of(&post);
+        let uri = uri_of("", &post);
         let browser = &CHROME;
         let editing = form::Editing {
             post: &post,

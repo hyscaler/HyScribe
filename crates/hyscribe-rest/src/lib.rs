@@ -1480,10 +1480,14 @@ fn finish(
 
 /// The description of the route `regex`, as `get_data_for_route()` gives
 /// it in the `help` context: core's exported by
-/// `reference/wordpress/export.sh`, an extension's made like them.
+/// `reference/wordpress/export.sh`, with the taxonomies extensions registered
+/// for posts and pages, an extension's made like them.
 pub(crate) fn describe(context: &Context, regex: &str) -> Value {
     let core = descriptions().get_str(regex).cloned();
-    let description = core.unwrap_or_else(|| described::own(context, regex));
+    let description = match core {
+        Some(core) => described::linked(regex, core),
+        None => described::own(context, regex),
+    };
     placed(description, b"%rest_url%", &|path| context.rest_url(path))
 }
 

@@ -738,7 +738,8 @@ function hyscribe_test_box( $post, $box ) {
 // <id> <where> <priority>` adds a meta box when `do_meta_boxes` is of the
 // context (`-` of any), and the priority `gone` takes it out. `@supports`
 // are features of the type `ext_record`, and `@taxonomy` the arguments of
-// its taxonomy `ext_label`, whose own meta box `ext_label_box` prints.
+// its taxonomy `ext_label`, whose own meta box `ext_label_box` prints. `@core`
+// is a list of taxonomies: the name, its post types and its arguments.
 function hyscribe_test_told( $arg ) {
 	if ( is_object( $arg ) ) {
 		return (string) ( $arg->ID ?? $arg->name );
@@ -798,12 +799,16 @@ function ext_label_box( $post, $box ) {
 	echo '<p>' . esc_html( $box['title'] ) . ' of post ' . $post->ID . ': ' . $box['id'] . ' ' . $box['args']['taxonomy'] . '</p><input type="text" name="tax_input[ext_label]" value="" />';
 }
 foreach ( (array) json_decode( (string) get_option( 'ext_classic' ), true ) as $hyscribe_test_hook => $hyscribe_test_spec ) {
-	if ( '@supports' === $hyscribe_test_hook || '@taxonomy' === $hyscribe_test_hook ) {
+	if ( str_starts_with( $hyscribe_test_hook, '@' ) ) {
 		add_action(
 			'init',
 			function () use ( $hyscribe_test_hook, $hyscribe_test_spec ) {
 				if ( '@supports' === $hyscribe_test_hook ) {
 					add_post_type_support( 'ext_record', $hyscribe_test_spec );
+				} elseif ( '@core' === $hyscribe_test_hook ) {
+					foreach ( $hyscribe_test_spec as $taxonomy ) {
+						register_taxonomy( ...$taxonomy );
+					}
 				} else {
 					register_taxonomy( 'ext_label', 'ext_record', $hyscribe_test_spec );
 				}

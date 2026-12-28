@@ -83,7 +83,7 @@ Every write on `development` at `f522d449` was read against PHP WordPress 7.1.3:
 | S-1 | Medium | hs-admin `post-new` | Any argument but `post_type` passed `post_new()` unchecked and named the post type, so `GET /hs-admin/post-new?x=page` wrote an auto-draft and an edit lock for any logged in user, a subscriber included, and from another site's page | Fixed |
 | S-2 | Medium | HTTP server | No limit on the time to send a body once the headers were in: 1,024 clients sending a byte now and then held every connection | Fixed: 60 seconds, then 408 |
 | S-3 | Low | hs-admin `options.php` | `action=dismiss` reached the pending admin email dismissal past its nonce check, deleting `adminhash` and `new_admin_email` from a GET | Fixed: answers 501 |
-| S-4 | Low | hs-admin block editor | The editor's view wrote its edit lock over another user's fresh one, where PHP shows the locked dialog and writes nothing | Fixed: answers 501 (dialog not ported) |
+| S-4 | Low | hs-admin block editor | The editor's view wrote its edit lock over another user's fresh one, where PHP shows the locked dialog and writes nothing | Fixed: the editor opens saying who edits the post, as PHP's does, and the lock stays theirs |
 | S-5 | Low | REST `/users/me` | An `id` in the body named the user written in place of the current user | Fixed |
 | S-6 | Low | Comments | A disallowed word sent a comment to the trash with `EMPTY_TRASH_DAYS` at 0, a state PHP never writes there (ADR 0003) | Fixed: spam |
 | S-7 | Low | Login | A login left a pending reset key valid, which `wp_signon()` clears | Fixed |

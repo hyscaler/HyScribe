@@ -10936,10 +10936,10 @@ fn in_init() -> String {
         &rest::route("ext/v1", "/x", &["TRACE"], Cb::Route, Cb::Permission, "{}"),
         &rest::route("wp/v2", "/x", &["GET"], Cb::Route, Cb::Permission, "{}"),
         &rest::route("ext/v1", "/x", &["GET"], Cb::Route, Cb::Permission, "{"),
-        &content::register_post_type("page", "{}"),
+        &content::register_post_type("attachment", "{}"),
         &content::register_post_type("ext_item", "{"),
         &content::register_taxonomy("category", &[], "{}"),
-        &content::register_taxonomy("ext_kind", &["page".into()], "{}"),
+        &content::register_taxonomy("ext_kind", &["attachment".into()], "{}"),
         &content::register_taxonomy("ext_kind", &["ext_item".into()], "{"),
         &content::register_post_status("publish", "{}"),
         &content::register_post_status("ext_hold", "{"),
@@ -11054,10 +11054,10 @@ Err(SdkError::Invalid("methods are GET, POST, PUT, PATCH or DELETE"))
 Err(SdkError::Invalid("methods are GET, POST, PUT, PATCH or DELETE"))
 Err(SdkError::Denied("REST namespace wp/v2 is not in the manifest"))
 Err(SdkError::Invalid("not JSON"))
-Err(SdkError::Denied("post type page is not in the manifest"))
+Err(SdkError::Denied("post type attachment is not in the manifest"))
 Err(SdkError::Invalid("not JSON"))
 Err(SdkError::Denied("taxonomy category is not in the manifest"))
-Err(SdkError::Denied("post type page is not in the manifest"))
+Err(SdkError::Denied("post type attachment is not in the manifest"))
 Err(SdkError::Invalid("not JSON"))
 Err(SdkError::Denied("post status publish is not in the manifest"))
 Err(SdkError::Invalid("not JSON"))
@@ -11598,8 +11598,8 @@ fn member_end(part: &str) -> usize {
     end.map_or(0, |(at, _)| at + 1)
 }
 
-/// The classic editor's hooks the option names, then the type's features
-/// and the taxonomy with a meta box of its own.
+/// The classic editor's hooks the option names, then the type's features,
+/// the taxonomy with a meta box of its own and those of core's posts and pages.
 fn classic_init() -> Result<(), SdkError> {
     for (hook, spec) in classic_spec() {
         match hook.as_str() {
@@ -11612,6 +11612,16 @@ fn classic_init() -> Result<(), SdkError> {
             "@taxonomy" => {
                 hooks::on_action("ext_label_box", Cb::LabelBox, 10, 2)?;
                 content::register_taxonomy("ext_label", &["ext_record".to_string()], &spec)?;
+            }
+            "@core" => {
+                for (_, taxonomy) in entries(&spec) {
+                    let parts = entries(&taxonomy);
+                    let part = |at: usize| parts.get(at).map_or("", |(_, raw)| raw.as_str());
+                    let types = entries(part(1)).into_iter();
+                    let types: Vec<String> =
+                        types.map(|(_, name)| name.trim_matches('"').into()).collect();
+                    content::register_taxonomy(part(0).trim_matches('"'), &types, part(2))?;
+                }
             }
             "media_buttons" | "dbx_post_advanced" | "do_meta_boxes" => {
                 hooks::on_action(&hook, Cb::Classic, 10, 3)?;

@@ -150,8 +150,8 @@ pub trait Dispatch: Send + Sync {
     fn post_types(&self) -> Vec<(String, Value)> {
         Vec::new()
     }
-    /// The taxonomies extensions registered, each with its arguments.
-    fn taxonomies(&self) -> Vec<(String, Value)> {
+    /// The taxonomies extensions registered.
+    fn taxonomies(&self) -> Vec<RegisteredTaxonomy> {
         Vec::new()
     }
     /// `current_theme_supports( $feature )` of a classic theme.
@@ -316,9 +316,19 @@ pub fn post_types() -> Vec<(String, Value)> {
     current().map_or_else(Vec::new, |dispatch| dispatch.post_types())
 }
 
-/// The taxonomies the extensions of this thread's request registered, each
-/// with its arguments.
-pub fn taxonomies() -> Vec<(String, Value)> {
+/// A taxonomy an extension registered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RegisteredTaxonomy {
+    /// `$taxonomy`.
+    pub name: String,
+    /// `$object_type`, core's posts and pages among them.
+    pub object_types: Vec<String>,
+    /// `$args`.
+    pub args: Value,
+}
+
+/// The taxonomies the extensions of this thread's request registered.
+pub fn taxonomies() -> Vec<RegisteredTaxonomy> {
     current().map_or_else(Vec::new, |dispatch| dispatch.taxonomies())
 }
 

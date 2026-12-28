@@ -82,6 +82,11 @@ fn timed(php: &str, ours: &str) -> String {
     out
 }
 
+/// `text` as the goldens hold a page.
+fn hex(text: &str) -> String {
+    text.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The parts of a page `mask.php` keeps of the cases named so.
 const PARTS: [(&str, &[(&str, &str)]); 5] = [
     ("mce-", &[EDITOR, FOOTER]),
@@ -139,7 +144,8 @@ fn kept(page: &str, case: &str) -> String {
         (Some(from), Some(to)) if !whole => page.get(from..to).unwrap(),
         _ => page,
     };
-    if !page.contains("Publish <b>immediately</b>") {
+    // The pages list's form has the time now, as `mask.php` says.
+    if !page.contains("Publish <b>immediately</b>") && !case.starts_with("taxes-list-pages") {
         return page.to_string();
     }
     let mut out = String::new();
@@ -176,6 +182,15 @@ async fn checked(chosen: impl Fn(&str, &str) -> bool) -> usize {
 /// the default install, its content, its options and its SQL. A few that
 /// differ end it.
 async fn compared(oracle: Oracle<'_>, chosen: impl Fn(&str, &str) -> bool) -> usize {
+    compared_as(oracle, MANIFEST, chosen).await
+}
+
+/// [`compared`] with the test extension's manifest replaced by `manifest`.
+async fn compared_as(
+    oracle: Oracle<'_>,
+    manifest: &str,
+    chosen: impl Fn(&str, &str) -> bool,
+) -> usize {
     let (cases, answers) = (oracle.cases, oracle.answers);
     let _saves = SAVES.lock().await;
     let config = hyscribe_config::Database {
@@ -192,8 +207,8 @@ async fn compared(oracle: Oracle<'_>, chosen: impl Fn(&str, &str) -> bool) -> us
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, _plugins) =
-        served(hyscribe_testkit::saves::name(), writer, dir.path()).await;
+    let name = hyscribe_testkit::saves::name();
+    let (site, cookies, _plugins) = served_with(name, writer, dir.path(), manifest).await;
     let answers: BTreeMap<&str, Vec<&str>> = answers
         .lines()
         .map(|line| line.split_once('\t').unwrap())
@@ -220,6 +235,12 @@ async fn compared(oracle: Oracle<'_>, chosen: impl Fn(&str, &str) -> bool) -> us
         seen += 1;
         load().await;
         raw_sql(&config, oracle.content).await;
+        let worded = |text: &str| {
+            let words = words.iter();
+            words.fold(text.to_string(), |text, (word, with)| {
+                text.replace(word, with)
+            })
+        };
         let mut sql = String::from(
             "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';\n",
         );
@@ -228,7 +249,7 @@ async fn compared(oracle: Oracle<'_>, chosen: impl Fn(&str, &str) -> bool) -> us
             writeln!(sql, "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('{name}', '{value}', 'auto');").unwrap();
         }
         if *setup != "-" {
-            writeln!(sql, "{setup};").unwrap();
+            writeln!(sql, "{};", worded(setup)).unwrap();
         }
         raw_sql(&config, &sql).await;
         if options.starts_with("ext_screens") && ["administrator", "editor"].contains(role) {
@@ -243,11 +264,7 @@ async fn compared(oracle: Oracle<'_>, chosen: impl Fn(&str, &str) -> bool) -> us
         } else {
             as_role(&config, role).await;
         }
-        let body = words
-            .iter()
-            .fold((*body).to_string(), |body, (word, text)| {
-                body.replace(word, text)
-            });
+        let body = worded(body);
         // The form as hs-admin prints it sends its own address.
         let body = body.replace("%2Fwp-admin%2Fpost.php", "%2Fhs-admin%2Fpost");
         let body = nonced(&site, &cookies, &body).await;
@@ -287,6 +304,15 @@ async fn compared(oracle: Oracle<'_>, chosen: impl Fn(&str, &str) -> bool) -> us
         let [status, location, cookie, page] = answers[case][..] else {
             panic!("{case}");
         };
+        // PHP's critical error page: a request it fails on is not ported.
+        if page.contains(&hex("troubleshooting HyScribe")) {
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::NOT_IMPLEMENTED,
+                "{case}"
+            );
+            continue;
+        }
         let mut differs = String::new();
         let mut note = |what: &str, php: &str, ours: &str| {
             if let Some(found) = difference(php, ours) {
@@ -433,21 +459,62 @@ async fn the_classic_form_saves_as_php_s() {
     assert_eq!(checked(of).await, 95);
 }
 
+/// The cases of the taxonomies the plugin registers for posts and pages.
+const TAXES: fn(&str) -> bool = |case| case.contains("taxes-");
+
+/// The test extension's manifest with posts and pages among its own types,
+/// whose taxonomies `register_taxonomy()` then takes.
+pub(crate) fn core_types() -> String {
+    let manifest = MANIFEST
+        .replace(
+            "post_types = [\"ext_item\",",
+            "post_types = [\"post\", \"page\", \"ext_item\",",
+        )
+        .replace(
+            "write = [\"ext_pa_*\",",
+            "write = [\"ext_topic\", \"ext_mark\", \"ext_plain\", \"ext_kept\", \"ext_held\", \"ext_shelf\", \"ext_pa_*\",",
+        )
+        .replace("other_posts = [\"post\", \"page\"]\n", "")
+        .replace("change_posts = [\"post\", \"page\"]\n", "");
+    assert!(!manifest.contains("other_posts") && manifest.contains("\"page\", \"ext_item\""));
+    assert!(manifest.contains("\"ext_topic\""));
+    manifest
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_screens_of_posts_and_pages_are_php_s() {
-    assert_eq!(compared(POSTS, |case, _| !SAVED(case)).await, 115);
+    let of = |case: &str, _: &str| !SAVED(case) && !TAXES(case);
+    assert_eq!(compared(POSTS, of).await, 115);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_classic_form_of_posts_and_pages_saves_as_php_s() {
-    let of = |case: &str, target: &str| SAVED(case) && !AJAX(target);
-    assert_eq!(compared(POSTS, of).await, 181);
+    let of = |case: &str, target: &str| SAVED(case) && !AJAX(target) && !TAXES(case);
+    assert_eq!(compared(POSTS, of).await, 195);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_ajax_saves_of_posts_and_pages_are_php_s() {
-    let of = |case: &str, target: &str| SAVED(case) && AJAX(target);
-    assert_eq!(compared(POSTS, of).await, 41);
+    let of = |case: &str, target: &str| SAVED(case) && AJAX(target) && !TAXES(case);
+    assert_eq!(compared(POSTS, of).await, 42);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_screens_of_taxonomies_on_core_s_types_are_php_s() {
+    let of = |case: &str, _: &str| !SAVED(case) && TAXES(case);
+    assert_eq!(compared_as(POSTS, &core_types(), of).await, 27);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_forms_save_taxonomies_on_core_s_types_as_php_s() {
+    let of = |case: &str, target: &str| SAVED(case) && !AJAX(target) && TAXES(case);
+    assert_eq!(compared_as(POSTS, &core_types(), of).await, 32);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ajax_actions_of_taxonomies_on_core_s_types_are_php_s() {
+    let of = |case: &str, target: &str| SAVED(case) && AJAX(target) && TAXES(case);
+    assert_eq!(compared_as(POSTS, &core_types(), of).await, 22);
 }
 
 /// A case of the plugin's answers `classic`, asked with `body`.
@@ -500,13 +567,9 @@ async fn the_classic_editor_s_hooks_widen_nothing() {
             dialog,
         ),
     ];
-    let none: String = b"false\n".iter().map(|b| format!("{b:02x}")).collect();
+    let none: String = hex("false\n");
     let plain = r#"[{"ID":1002,"title":"Parent record","permalink":"http:\/\/127.0.0.1:8081\/?ext_record=parent-record","info":"Record"},{"ID":7,"title":"&lt;b&gt;","permalink":"","info":"&lt;i&gt;"}]"#;
-    let plain: String = plain
-        .bytes()
-        .chain(*b"\n")
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let plain = hex(&format!("{plain}\n"));
     let answers = [
         "redirect-away\t302\thttp://127.0.0.1:8081/wp-admin/post.php?post=1001&action=edit&message=1\twp-saving-post=1001-saved\t".to_string(),
         "preview-away\t302\thttp://127.0.0.1:8081/?post_type=ext_record&p=1003&preview=true\t\t".into(),

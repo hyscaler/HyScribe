@@ -2266,10 +2266,9 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     let mut vars = HashMap::new();
     // The extensions' taxonomies, which `WP_Query` filters by through their
     // query variable, or `taxonomy` with `term`.
-    let own: Vec<OwnTaxonomy> = admin
-        .own_types()
-        .into_iter()
-        .flat_map(|kind| kind.taxonomies)
+    let own: Vec<OwnTaxonomy> = hyscribe_model::hooks::taxonomies()
+        .iter()
+        .map(|own| OwnTaxonomy::registered(&own.name, &own.args))
         .collect();
     let mut chosen: Vec<(String, String)> = Vec::new();
     for (key, value) in args.as_array().unwrap_or_default() {

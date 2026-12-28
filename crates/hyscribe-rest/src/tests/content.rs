@@ -384,10 +384,15 @@ impl Content {
                 format!("{site}/{base}/{}/", slugs.join("/"))
             }
             // A taxonomy without rewrite rules.
-            _ => format!(
-                "{site}/?taxonomy={taxonomy}&term={}",
-                String::from_utf8_lossy(&term.slug)
-            ),
+            _ => {
+                let slug = String::from_utf8_lossy(&term.slug);
+                let mut own = super::site::OWN_TAXONOMIES.get().iter();
+                let own = own.find(|own| own.name == taxonomy);
+                match own.and_then(|own| own.query_var.as_deref()) {
+                    Some(var) => format!("{site}/?{var}={slug}"),
+                    None => format!("{site}/?taxonomy={taxonomy}&term={slug}"),
+                }
+            }
         }
     }
 }

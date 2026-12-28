@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
-use hyscribe_model::hooks::{BlockAssets, BlockPiece, ExtBlock, ExtWidget, Unrun};
+use hyscribe_model::hooks::{
+    BlockAssets, BlockPiece, ExtBlock, ExtWidget, RegisteredTaxonomy, Unrun,
+};
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
@@ -1346,9 +1348,14 @@ impl hyscribe_model::hooks::Dispatch for Request {
         Request::post_types(self)
     }
 
-    fn taxonomies(&self) -> Vec<(String, Value)> {
+    fn taxonomies(&self) -> Vec<RegisteredTaxonomy> {
         let own = Request::taxonomies(self).into_iter();
-        own.map(|own| (own.name, own.args)).collect()
+        let own = own.map(|own| RegisteredTaxonomy {
+            name: own.name,
+            object_types: own.object_types,
+            args: own.args,
+        });
+        own.collect()
     }
 
     fn theme_supports(&self, feature: &str) -> bool {

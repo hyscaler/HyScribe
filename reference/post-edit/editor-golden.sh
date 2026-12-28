@@ -28,6 +28,10 @@
 # With the argument `packages` it records the editor with each classic theme of
 # reference/package-themes active, which that folder's golden.sh puts in the
 # container first and runs it for, as post-editor-packages.tsv.
+# With the argument `states` it records as post-editor-states.tsv the editor
+# with the arguments an action sends back, and of a post another person has
+# open, 701 of reference/rest/users.sql, with avatars and without; the row
+# `lock` is the user the post's lock names after the view.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
@@ -79,6 +83,28 @@ if [ "$OWN" = packages ]; then
     record "edit-post-author-$variant" 'post.php?post=1&action=edit' author "$DESKTOP" "$variant"
     record "edit-page-editor-$variant" 'post.php?post=2&action=edit' editor "$DESKTOP" "$variant"
   done
+  wc -l "$OUT"
+  exit 0
+fi
+if [ "$OWN" = states ]; then
+  sql < "$ROOT/reference/rest/users.sql"
+  shown() {
+    record "$@"
+    printf '%s\tlock\t%s\n' "$1" "$(echo "SELECT SUBSTRING_INDEX(meta_value, ':', -1) FROM wp_postmeta WHERE meta_key = '_edit_lock' AND post_id = $id" | "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only -N wordpress)" >> "$OUT"
+  }
+  shown edit-post-administrator-message 'post.php?post=1&action=edit&message=6' administrator "$DESKTOP"
+  shown edit-post-author-message 'post.php?post=1&action=edit&message=10' author "$DESKTOP"
+  shown edit-page-editor-message 'post.php?post=2&action=edit&message=1' editor "$DESKTOP"
+  shown edit-post-administrator-revision 'post.php?post=1&action=edit&message=5&revision=3' administrator "$DESKTOP"
+  for held in 1 2; do
+    sql <<< "DELETE FROM wp_postmeta WHERE meta_key = '_edit_lock' AND post_id = $held; INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES ($held, '_edit_lock', CONCAT(UNIX_TIMESTAMP() + 100000, ':701'));"
+  done
+  shown edit-post-administrator-locked 'post.php?post=1&action=edit' administrator "$DESKTOP"
+  shown edit-post-author-locked 'post.php?post=1&action=edit&message=1' author "$DESKTOP"
+  shown edit-page-editor-locked 'post.php?post=2&action=edit' editor "$DESKTOP"
+  sql <<< "UPDATE wp_options SET option_value = '' WHERE option_name = 'show_avatars';"
+  shown edit-post-administrator-locked-plain 'post.php?post=1&action=edit' administrator "$DESKTOP"
+  sql <<< "UPDATE wp_options SET option_value = '1' WHERE option_name = 'show_avatars'; DELETE FROM wp_users WHERE ID BETWEEN 701 AND 704; DELETE FROM wp_usermeta WHERE user_id BETWEEN 701 AND 704; DELETE FROM wp_postmeta WHERE meta_key = '_edit_lock';"
   wc -l "$OUT"
   exit 0
 fi

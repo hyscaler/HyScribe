@@ -187,7 +187,8 @@ fn turn(admin: &Admin, asked: &Asked, (action, field): (&str, &str)) -> Result<T
 
 /// The `entry` of the list at `key`, the `index`th, once it is one.
 fn called(key: &Key, entry: &Value, index: usize, export: bool) -> Result<Called, Stop> {
-    let key = lossy(&key.to_php_string());
+    // The screen prints an error as markup, which WordPress leaves to the key.
+    let key = esc_html(&key.to_php_string());
     let stop = |message: String| Err(Stop::Error(message));
     if entry.as_array().is_none() {
         return stop(match export {
@@ -218,14 +219,10 @@ fn called(key: &Key, entry: &Value, index: usize, export: bool) -> Result<Called
     }
 }
 
-fn lossy(text: &[u8]) -> String {
-    String::from_utf8_lossy(text).into_owned()
-}
-
 /// `call_user_func( $callback, $email_address, $page )` of an extension's,
 /// one of the filter `list`.
 fn answer_of(list: &str, turn: &Turn) -> Option<Value> {
-    let callback = lossy(&turn.called.callback);
+    let callback = String::from_utf8_lossy(&turn.called.callback);
     let page = Value::Int(turn.page.try_into().unwrap_or(i64::MAX));
     personal_data(list, &callback, [text(turn.email.as_slice()), page])
 }

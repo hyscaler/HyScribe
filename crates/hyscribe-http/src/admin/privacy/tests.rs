@@ -772,3 +772,20 @@ async fn an_export_that_cannot_be_encoded_is_not_written() {
     );
     assert!(exports(dir.path()).is_empty());
 }
+
+/// The key a plugin files its exporter under is text in the error the screen
+/// prints as markup.
+#[test]
+fn an_exporter_s_key_is_escaped() {
+    let key = Key::String(b"<img src=x onerror=alert(1)>".to_vec());
+    for entry in [Value::Null, Value::Array(Vec::new())] {
+        let Err(Stop::Error(message)) = called(&key, &entry, 1, true) else {
+            panic!("an entry that is no exporter");
+        };
+        assert!(
+            message.contains("&lt;img src=x onerror=alert(1)&gt;"),
+            "{message}"
+        );
+        assert!(!message.contains('<'), "{message}");
+    }
+}

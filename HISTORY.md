@@ -14,6 +14,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-28: Custom CSS in blocks needs the right to edit CSS
 
 - Fixed: a contributor or author could save custom CSS in a block's attributes (`style.css`, also of a state or a viewport) and have it printed on the page. It is taken out of the content of whoever lacks `edit_css`, as WordPress 7.0 and later do, and also out of two kinds of block WordPress misses (docs/COMPATIBILITY.md). CSS already saved stays until the post is saved again
+- The name a plugin files a personal data exporter under is escaped in the error the export screen shows
 - Recorded from PHP: 34 contents of `reference/custom-css/golden.sh`
 
 ## 2026-12-27: Admin screens under an installed theme

@@ -4868,11 +4868,21 @@ pub(crate) async fn with_test_theme(
     db: &Database,
     dir: &std::path::Path,
 ) -> (Arc<Site>, std::path::PathBuf) {
+    with_theme_manifest(db, dir, TEST_THEME).await
+}
+
+const TEST_THEME: &str = include_str!("../../../../hyscribe-ext/guest/theme/hyscribe.ext.toml");
+
+/// [`with_test_theme`] under another `manifest` of the theme's.
+async fn with_theme_manifest(
+    db: &Database,
+    dir: &std::path::Path,
+    manifest: &str,
+) -> (Arc<Site>, std::path::PathBuf) {
     let (plugins, themes) = (dir.join("plugins"), dir.join("themes"));
     let folder = themes.join("hyscribe-theme");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::create_dir_all(&plugins).unwrap();
-    let manifest = include_str!("../../../../hyscribe-ext/guest/theme/hyscribe.ext.toml");
     std::fs::write(folder.join(hyscribe_ext::manifest::FILE), manifest).unwrap();
     let component = crate::extensions::tests::guest::theme();
     std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), component).unwrap();
@@ -8886,7 +8896,9 @@ async fn a_theme_registers_after_the_tags_its_init_calls() {
     );
     let db = content_db(&active).await;
     let dir = tempfile::tempdir().unwrap();
-    let (site, _) = with_test_theme(&db, dir.path()).await;
+    // An instrumented build renders the patterns on `init` in more than 50 ms.
+    let manifest = format!("{TEST_THEME}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n");
+    let (site, _) = with_theme_manifest(&db, dir.path(), &manifest).await;
     let site = Arc::try_unwrap(site).ok().unwrap();
     let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
     let site = Arc::new(crate::admin::tests::salted(site).with_sessions(sessions));

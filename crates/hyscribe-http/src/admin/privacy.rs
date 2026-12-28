@@ -12,16 +12,19 @@
 use axum::http::StatusCode;
 use axum::response::Response;
 use hyscribe_admin::actions::Asked;
-use hyscribe_admin::tools::personal_data::{About, datum, grouped, list, pair, report};
+use hyscribe_admin::tools::personal_data::{
+    About, ERASERS, EXPORTERS, datum, erasers, exporters, grouped, list, pair, report,
+};
 use hyscribe_db::{Meta, Write, Writer};
 use hyscribe_kses::{esc_html, esc_url};
 use hyscribe_model::UserField;
-use hyscribe_model::hooks::do_action;
+use hyscribe_model::hooks::{do_action, personal_data};
 use hyscribe_model::{CommentOrder, CommentQuery, CommentRow, OrderBy, PostQuery};
 use hyscribe_phpser::{Key, Maybe, Value, json_encode, maybe_unserialize, php_trim};
 use hyscribe_render::attachment::{attachment_url, upload_baseurl};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_render::formatting::is_email;
+use hyscribe_render::kses::wp_kses_data;
 use hyscribe_write::posts::Context;
 use hyscribe_write::privacy;
 
@@ -53,16 +56,25 @@ impl From<&str> for Stop {
 
 /// A page of an exporter: its items, and whether it was the last.
 struct Exported {
-    data: Vec<Value>,
-    done: bool,
+    data: Value,
+    done: Value,
+}
+
+impl Exported {
+    fn new(data: Vec<Value>, done: bool) -> Exported {
+        Exported {
+            data: list(data),
+            done: Value::Bool(done),
+        }
+    }
 }
 
 /// A page of an eraser, as it answers.
 struct Erased {
-    removed: bool,
-    retained: bool,
-    messages: Vec<Value>,
-    done: bool,
+    removed: Value,
+    retained: Value,
+    messages: Value,
+    done: Value,
 }
 
 /// What the action asks for once checked: the request, its address, the
@@ -74,6 +86,15 @@ struct Turn {
     email: Vec<u8>,
     index: usize,
     page: u64,
+    called: Called,
+    /// Whether it is the last of the list.
+    last: bool,
+}
+
+/// An exporter or eraser as its list holds it.
+struct Called {
+    name: String,
+    callback: Vec<u8>,
 }
 
 /// `wp_send_json_success( $data )`, or `wp_send_json_error( $data )`.
@@ -109,13 +130,9 @@ pub(super) fn erase(admin: &Admin, asked: &Asked) -> Response {
 }
 
 /// The checks of both actions after the nonce: a request of `action` whose
-/// address is one, then the places `field` and `page` name, the first of
-/// `count` exporters or erasers.
-fn turn(
-    admin: &Admin,
-    asked: &Asked,
-    (action, field, count): (&str, &str, usize),
-) -> Result<Turn, Stop> {
+/// address is one, then the places `field` and `page` name, the first in
+/// the exporters or erasers.
+fn turn(admin: &Admin, asked: &Asked, (action, field): (&str, &str)) -> Result<Turn, Stop> {
     let export = field == "exporter";
     let id = asked.post("id").map_or(0, Value::to_int).unsigned_abs();
     let reads = &admin.reads.reads;
@@ -143,12 +160,16 @@ fn turn(
             false => "Eraser index cannot be less than one.",
         }));
     }
-    if index > count {
+    let all = match export {
+        true => exporters(),
+        false => erasers(),
+    };
+    let Some((key, entry)) = all.get(index - 1) else {
         return Err(Stop::from(match export {
             true => "Exporter index is out of range.",
             false => "Eraser index is out of range.",
         }));
-    }
+    };
     let page = u64::try_from(page).unwrap_or_default();
     if page < 1 {
         return Err(Stop::from("Page index cannot be less than one."));
@@ -159,38 +180,96 @@ fn turn(
         email,
         index,
         page,
+        called: called(key, entry, index, export)?,
+        last: index == all.len(),
     })
 }
 
-/// The exporters, in the order `wp_privacy_personal_data_exporters` gives
-/// them.
-const EXPORTERS: usize = 3;
-
-/// The erasers, as `wp_privacy_personal_data_erasers` gives them.
-const ERASERS: usize = 1;
-
-/// The page `turn` asks of its exporter.
-fn exported(admin: &Admin, turn: &Turn) -> Exported {
-    match turn.index {
-        1 => user(admin, &turn.email),
-        2 => comments(admin, turn),
-        _ => media(admin, turn),
+/// The `entry` of the list at `key`, the `index`th, once it is one.
+fn called(key: &Key, entry: &Value, index: usize, export: bool) -> Result<Called, Stop> {
+    // The screen prints an error as markup, which WordPress leaves to the key.
+    let key = esc_html(&key.to_php_string());
+    let stop = |message: String| Err(Stop::Error(message));
+    if entry.as_array().is_none() {
+        return stop(match export {
+            true => format!("Expected an array describing the exporter at index {key}."),
+            false => format!("Expected an array describing the eraser at index {index}."),
+        });
+    }
+    let name = entry.get_str(match export {
+        true => "exporter_friendly_name",
+        false => "eraser_friendly_name",
+    });
+    let Some(name) = name else {
+        return stop(match export {
+            true => format!("Exporter array at index {key} does not include a friendly name."),
+            false => format!("Eraser array at index {index} does not include a friendly name."),
+        });
+    };
+    let name = esc_html(&name.to_php_string());
+    match entry.get_str("callback") {
+        Some(callback) => Ok(Called {
+            callback: callback.to_php_string(),
+            name,
+        }),
+        None => stop(match export {
+            true => format!("Exporter does not include a callback: {name}."),
+            false => format!("Eraser does not include a callback: {name}."),
+        }),
     }
 }
 
+/// `call_user_func( $callback, $email_address, $page )` of an extension's,
+/// one of the filter `list`.
+fn answer_of(list: &str, turn: &Turn) -> Option<Value> {
+    let callback = String::from_utf8_lossy(&turn.called.callback);
+    let page = Value::Int(turn.page.try_into().unwrap_or(i64::MAX));
+    personal_data(list, &callback, [text(turn.email.as_slice()), page])
+}
+
+/// The page `turn` asks of its exporter.
+fn exported(admin: &Admin, turn: &Turn) -> Result<Exported, Stop> {
+    match turn.called.callback.as_slice() {
+        b"wp_user_personal_data_exporter" => return Ok(user(admin, &turn.email)),
+        b"wp_comments_personal_data_exporter" => return Ok(comments(admin, turn)),
+        b"wp_media_personal_data_exporter" => return Ok(media(admin, turn)),
+        _ => {}
+    }
+    let name = &turn.called.name;
+    let stop = |message: String| Stop::Error(message);
+    let page = answer_of(EXPORTERS, turn).ok_or_else(|| {
+        stop(format!(
+            "Exporter callback is not a valid callback: {name}."
+        ))
+    })?;
+    let expected = |what: &str| stop(format!("Expected {what} from exporter: {name}."));
+    if page.as_array().is_none() {
+        return Err(expected("response as an array"));
+    }
+    let data = page.get_str("data");
+    let data = data.ok_or_else(|| expected("data in response array"))?;
+    if data.as_array().is_none() {
+        return Err(expected("data array in response array"));
+    }
+    let done = page.get_str("done");
+    Ok(Exported {
+        data: data.clone(),
+        done: done
+            .ok_or_else(|| expected("done (boolean) in response array"))?
+            .clone(),
+    })
+}
+
 fn export_page(admin: &Admin, writer: &Writer, asked: &Asked) -> Result<Value, Stop> {
-    let turn = turn(
-        admin,
-        asked,
-        ("export_personal_data", "exporter", EXPORTERS),
-    )?;
-    let page = exported(admin, &turn);
+    let turn = turn(admin, asked, ("export_personal_data", "exporter"))?;
+    let page = exported(admin, &turn)?;
     read(admin)?;
     let mail = asked.post("sendAsEmail").and_then(Value::as_bytes) == Some(b"true");
-    let data = list(page.data);
-    let mut response = vec![("data", data.clone()), ("done", Value::Bool(page.done))];
+    let done = !page.done.is_empty();
+    let data = page.data;
+    let mut response = vec![("data", data.clone()), ("done", page.done)];
     let first = turn.index == 1 && turn.page == 1;
-    let last = turn.index == EXPORTERS && page.done;
+    let last = turn.last && done;
     let given = data.as_array().unwrap_or_default().to_vec();
     let id = turn.request;
     let kept = written(admin, writer, async |write| {
@@ -366,7 +445,7 @@ fn user_of(admin: &Admin, email: &[u8]) -> Option<hyscribe_model::User> {
 fn user(admin: &Admin, email: &[u8]) -> Exported {
     let mut data = Vec::new();
     let Some(user) = user_of(admin, email) else {
-        return Exported { data, done: true };
+        return Exported::new(data, true);
     };
     let (db, reads) = (&admin.site.db, &admin.reads.reads);
     let meta = |key: &str| reads.wait(db.user_meta(user.id, key));
@@ -416,7 +495,7 @@ fn user(admin: &Admin, email: &[u8]) -> Exported {
     for (key, session) in kept.chain(own.unwrap_or_default()) {
         data.push(session_token(user.id, &key, &session));
     }
-    Exported { data, done: true }
+    Exported::new(data, true)
 }
 
 /// A session of the user `id` as the exporter gives it.
@@ -486,17 +565,13 @@ fn comments(admin: &Admin, turn: &Turn) -> Exported {
         let group = ["comments", "Comments", "User&#8217;s comment data."];
         datum(group, &format!("comment-{}", comment.id), parts)
     });
-    let data = data.collect();
-    Exported { data, done }
+    Exported::new(data.collect(), done)
 }
 
 /// `wp_media_personal_data_exporter()`.
 fn media(admin: &Admin, turn: &Turn) -> Exported {
     let Some(user) = user_of(admin, &turn.email) else {
-        return Exported {
-            data: Vec::new(),
-            done: true,
-        };
+        return Exported::new(Vec::new(), true);
     };
     let skipped = (turn.page - 1).saturating_mul(ATTACHMENTS.into());
     let query = PostQuery {
@@ -519,11 +594,50 @@ fn media(admin: &Admin, turn: &Turn) -> Exported {
     });
     let data = data.collect();
     let done = found.div_ceil(ATTACHMENTS.into()) <= turn.page;
-    Exported { data, done }
+    Exported::new(data, done)
 }
 
-/// The page `turn` asks of its eraser, its writes in an action of its own.
+/// The page `turn` asks of its eraser. An extension's runs as the
+/// administrator of the request, held to its own grants.
 fn erased(admin: &Admin, writer: &Writer, turn: &Turn) -> Result<Erased, Stop> {
+    if turn.called.callback == b"wp_comments_personal_data_eraser" {
+        return erased_comments(admin, writer, turn);
+    }
+    let (name, index) = (&turn.called.name, turn.index);
+    let page = answer_of(ERASERS, turn)
+        .ok_or_else(|| Stop::Error(format!("Eraser callback is not valid: {name}.")))?;
+    if page.as_array().is_none() {
+        let message = format!("Did not receive array from {name} eraser (index {index}).");
+        return Err(Stop::Error(message));
+    }
+    let part = |key: &str, what: &str| {
+        let message =
+            format!("Expected {what} in response array from {name} eraser (index {index}).");
+        page.get_str(key).cloned().ok_or(Stop::Error(message))
+    };
+    let removed = part("items_removed", "items_removed key")?;
+    let retained = part("items_retained", "items_retained key")?;
+    let messages = part("messages", "messages key")?;
+    let Some(told) = messages.as_array() else {
+        return Err(Stop::Error(format!(
+            "Expected messages key to reference an array in response array from {name} eraser (index {index})."
+        )));
+    };
+    // The screen prints each as markup.
+    let told = told.iter().map(|(key, message)| {
+        let message = wp_kses_data(&message.to_php_string());
+        (key.clone(), Value::String(message))
+    });
+    Ok(Erased {
+        removed,
+        retained,
+        messages: Value::Array(told.collect()),
+        done: part("done", "done flag")?,
+    })
+}
+
+/// `wp_comments_personal_data_eraser()`, its writes in an action of its own.
+fn erased_comments(admin: &Admin, writer: &Writer, turn: &Turn) -> Result<Erased, Stop> {
     // From the first comment on every page: the ones the page before erased
     // no longer have the address. PHP skips as many again, and so leaves
     // the person's comments past the first page as they are.
@@ -538,26 +652,26 @@ fn erased(admin: &Admin, writer: &Writer, turn: &Turn) -> Result<Erased, Stop> {
         privacy::erase_comments(write, &rows).await
     })?;
     Ok(Erased {
-        removed: changed > 0,
-        retained: changed != count,
-        messages: Vec::new(),
+        removed: Value::Bool(changed > 0),
+        retained: Value::Bool(changed != count),
+        messages: list(Vec::new()),
         // A page of nothing but addresses the collation takes for this one
         // would come again.
-        done: last || count == 0,
+        done: Value::Bool(last || count == 0),
     })
 }
 
 fn erase_page(admin: &Admin, writer: &Writer, asked: &Asked) -> Result<Value, Stop> {
-    let turn = turn(admin, asked, ("remove_personal_data", "eraser", ERASERS))?;
+    let turn = turn(admin, asked, ("remove_personal_data", "eraser"))?;
     let page = erased(admin, writer, &turn)?;
-    if turn.index == ERASERS && page.done {
+    if turn.last && !page.done.is_empty() {
         complete_erasure(admin, writer, &turn)?;
     }
     Ok(object(vec![
-        ("items_removed", Value::Bool(page.removed)),
-        ("items_retained", Value::Bool(page.retained)),
-        ("messages", list(page.messages)),
-        ("done", Value::Bool(page.done)),
+        ("items_removed", page.removed),
+        ("items_retained", page.retained),
+        ("messages", page.messages),
+        ("done", page.done),
     ]))
 }
 

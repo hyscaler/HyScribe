@@ -171,8 +171,14 @@ fn prepare(context: &Context, params: &Params, block: &Value, partials: bool) ->
         .filter(|(key, _)| included(&key.to_php_string()))
         .map(|(key, value)| {
             if key.to_php_string() == b"variations" {
-                let theme = context.site.theme();
-                return (key.clone(), theme.block_variations(name, value));
+                let core = context.site.theme().block_variations(name, value);
+                let added = context.site.extension_variations(name);
+                if added.is_empty() {
+                    return (key.clone(), core);
+                }
+                let core = core.as_array().unwrap_or_default().iter();
+                let core = core.map(|(_, variation)| variation.clone());
+                return (key.clone(), list(core.chain(added).collect()));
             }
             if matches!(key.to_php_string().as_slice(), b"attributes" | b"supports") {
                 let changed = context.site.theme().registered("block_types");

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::Response;
+use hyscribe_admin::editor::variations::variations_of;
 use hyscribe_admin::login::Site as LoginSite;
 use hyscribe_auth::caps::{CapabilityData, User as Capabilities};
 use hyscribe_fetch::{Args, Error as FetchError, Fetched};
@@ -259,6 +260,17 @@ impl hyscribe_rest::Site for Rest<'_> {
         running.map_or_else(Default::default, |running| {
             running.theme.registered_block_styles()
         })
+    }
+
+    fn extension_variations(&self, block: &[u8]) -> Vec<Value> {
+        let (types, taxonomies) = (
+            crate::admin::own_types(self.site),
+            crate::admin::own_taxonomies(self.site),
+        );
+        let own = variations_of(&types, &taxonomies).into_iter().flatten();
+        own.filter(|(name, _)| name.as_bytes() == block)
+            .flat_map(|(_, variations)| variations)
+            .collect()
     }
 
     fn registered(&self) -> Vec<hyscribe_rest::Registered> {

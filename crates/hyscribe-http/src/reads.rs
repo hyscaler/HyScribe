@@ -18,15 +18,15 @@ use hyscribe_model::{
     CalendarMonth, Comment, DateCount, Period, Post, PostQuery, StatusFilter, Term, TermOfObject,
     TermQuery, User,
 };
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Key, Value};
 use hyscribe_render::outbound::{Get, Response};
 use hyscribe_render::site::{ClassicBar, LoggedIn, Request, Site as RenderSite};
 use hyscribe_write::posts::custom_css_none_kept;
 use tokio::runtime::Handle;
 
 use crate::Site;
-use crate::extensions::Theme;
 use crate::extensions::comments::{limited, of_post};
+use crate::extensions::{Theme, loops};
 use crate::outbound::{Write, remote_get, write};
 
 /// A memo of reads keyed by post and name.
@@ -365,6 +365,23 @@ impl RenderSite for Reads<'_> {
         theme.map_or_else(Default::default, Theme::seeded)
     }
 
+    fn extension_derived(&self, asked: &hyscribe_render::Derived<'_>) -> Option<Value> {
+        let running = self.site.running.as_ref()?;
+        let theme = self.theme.unwrap_or(&running.theme);
+        let (slug, callback) = theme.derivation(asked)?;
+        let own = Key::from_php_string(asked.namespace.to_vec());
+        let own = asked.contexts.get(&own).cloned();
+        let args = [
+            own.unwrap_or(Value::Array(Vec::new())),
+            asked.element.clone(),
+            asked.contexts.clone(),
+        ];
+        let hook = "wp_interactivity_state";
+        running
+            .request
+            .callback_nested(&slug, callback, hook, &args)
+    }
+
     fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
         self.site.added_image_sizes()
     }
@@ -623,6 +640,25 @@ impl RenderSite for Reads<'_> {
         self.prime(&posts);
         self.keep(&posts);
         posts
+    }
+
+    fn plugin_patterns(&self) -> Arc<hyscribe_render::theme::PluginPatterns> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Arc::default, |running| running.theme.plugin_patterns())
+    }
+
+    fn loop_query(&self, args: &Value) -> hyscribe_render::site::LoopFound {
+        let named = ["posts_per_page", "category_children", "sticky_posts"];
+        let stored = named.map(|name| RenderSite::option(self, name).unwrap_or_default());
+        let week = RenderSite::option(self, "start_of_week").unwrap_or_default();
+        let options = (&stored, Value::String(week).to_int());
+        let viewer = RenderSite::viewer(self);
+        let mut read = hyscribe_write::Read::Shadow(&self.site.db);
+        let found = loops::found((self.site, &mut read), &viewer, options, args, self.until);
+        let found = self.wait(found);
+        self.prime(&found.posts);
+        self.keep(&found.posts);
+        found
     }
 
     fn count_posts(&self, query: &PostQuery) -> u64 {

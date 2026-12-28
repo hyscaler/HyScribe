@@ -14,7 +14,7 @@
 //! the markup as it is: [`Directed::router_region`] tells the caller, which
 //! adds what the first one of a page brings.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use crate::formatting::find;
@@ -22,18 +22,44 @@ use hyscribe_html::{Attribute, TagProcessor, is_void};
 use hyscribe_kses::esc_html;
 use hyscribe_phpser::{Key, Value, is_empty_string, json_decode, json_encode, php_trim};
 
-/// The server state of the accordion as `wp_interactivity_state()` holds
-/// it, closures evaluated against the namespace's `context`: the item's
-/// `isOpen` is its `openByDefault`. Other namespaces hold no closures here.
-fn derived_state(namespace: &[u8], context: &Value) -> Option<Value> {
-    if namespace != b"core/accordion" {
-        return None;
+/// A derived state closure in a store: WordPress prints it as `{}`.
+pub fn closure() -> Value {
+    Value::Object {
+        class: b"Closure".to_vec(),
+        properties: Vec::new(),
     }
-    let open = context
-        .get_str("openByDefault")
-        .cloned()
-        .unwrap_or(Value::Null);
-    Some(Value::Array(vec![(Key::String(b"isOpen".to_vec()), open)]))
+}
+
+/// Whether a closure is among `entries` or in one of them.
+fn derives(entries: &[(Key, Value)]) -> bool {
+    let within = |value: &Value| value.as_array().is_some_and(derives);
+    entries
+        .iter()
+        .any(|(_, value)| is_closure(value) || within(value))
+}
+
+fn is_closure(value: &Value) -> bool {
+    matches!(value, Value::Object { class, .. } if class == b"Closure")
+}
+
+/// What a derived state closure is run for.
+pub struct Derived<'a> {
+    /// The store's namespace.
+    pub namespace: &'a [u8],
+    /// The closure's place in the store, dotted, without `state.`.
+    pub path: &'a [u8],
+    /// `wp_interactivity_get_context()` of every namespace, by name.
+    pub contexts: &'a Value,
+    /// `wp_interactivity_get_element()`: `attributes` by name.
+    pub element: &'a Value,
+}
+
+/// The stores the directives read, and the closures in them.
+pub(crate) trait Stores {
+    /// Each store's state, as `wp_interactivity_state()` holds it.
+    fn state(&self) -> Vec<(Key, Value)>;
+    /// The answer of a closure of [`Stores::state`]; none where PHP's throws.
+    fn derived(&self, asked: &Derived<'_>) -> Option<Value>;
 }
 
 /// `wp_interactivity_state( $namespace, $state )` or
@@ -105,19 +131,28 @@ pub(crate) struct Directed {
     /// a request makes WordPress add the router's state, styles and footer
     /// markup, even when the markup then proves unbalanced.
     pub(crate) router_region: bool,
+    /// The closures that answered, as `derivedStateClosures` lists them: a
+    /// store's namespace and the path, `state.` first.
+    pub(crate) derived: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
-/// `process_directives()` with the state `server` holds, the stores
-/// extensions seeded, beside the accordion's.
-pub(crate) fn process_directives_with(html: &[u8], server: &[(Key, Value)]) -> Directed {
+/// `process_directives()` over the stores extensions seeded, beside the
+/// accordion's.
+pub(crate) fn process_directives_with(html: &[u8], stores: &dyn Stores) -> Directed {
     if find(html, 0, b"data-wp-").is_none() {
         return Directed {
             html: html.to_vec(),
             router_region: false,
+            derived: Vec::new(),
         };
     }
+    let held = stores.state();
     let mut state = Directives {
-        server,
+        stores,
+        derives: Cell::new(derives(&held)),
+        server: RefCell::new(held),
+        element: Value::Null,
+        derived: RefCell::default(),
         namespaces: Vec::new(),
         contexts: Vec::new(),
         copied: Cell::new(0),
@@ -128,6 +163,7 @@ pub(crate) fn process_directives_with(html: &[u8], server: &[(Key, Value)]) -> D
     Directed {
         html: processed.unwrap_or_else(|| html.to_vec()),
         router_region: state.router_region,
+        derived: state.derived.into_inner(),
     }
 }
 
@@ -142,8 +178,16 @@ const MAX_NESTED: usize = 64;
 const MAX_COPIED_BYTES: usize = 64 << 20;
 
 struct Directives<'a> {
-    /// The state extensions seeded, by store namespace.
-    server: &'a [(Key, Value)],
+    stores: &'a dyn Stores,
+    /// The state extensions seeded, by store namespace, as the last closure
+    /// left it.
+    server: RefCell<Vec<(Key, Value)>>,
+    /// The state holds a closure, which may ask for the element.
+    derives: Cell<bool>,
+    /// The element whose directives are processed, before they change it.
+    element: Value,
+    /// The closures that answered so far.
+    derived: RefCell<Vec<(Vec<u8>, Vec<u8>)>>,
     /// The namespace stack; PHP pushes `false` where there is none.
     namespaces: Vec<Option<Vec<u8>>>,
     contexts: Vec<Value>,
@@ -225,6 +269,10 @@ impl Directives<'_> {
     /// content leaves the cursor on the closer, where no other processor
     /// enters.
     fn enter(&mut self, p: &mut TagProcessor, directives: &[Directive]) -> Option<Vec<u8>> {
+        if self.derives.get() && !directives.is_empty() {
+            self.element = element(p);
+            self.count(&self.element);
+        }
         for directive in directives {
             let content = match directive {
                 Directive::Text => self.text(p),
@@ -352,7 +400,7 @@ impl Directives<'_> {
                 continue;
             }
             let result = match self.evaluate(&entry) {
-                Value::Array(_) => Value::Null,
+                Value::Array(_) | Value::Object { .. } => Value::Null,
                 number @ (Value::Int(_) | Value::Float(_)) => {
                     json_encode(&number).map_or(Value::Null, Value::String)
                 }
@@ -647,46 +695,20 @@ impl Directives<'_> {
             Some(rest) => (true, rest),
             None => (false, path.as_slice()),
         };
-        let key = Key::from_php_string(namespace.clone());
-        let empty = Value::Array(Vec::new());
-        let context = self
-            .contexts
-            .last()
-            .and_then(|context| context.get(&key))
-            .unwrap_or(&empty);
-        let derived = derived_state(namespace, context);
-        let seeded = self.server.iter().find(|(name, _)| *name == key);
-        let state = derived.as_ref().or(seeded.map(|(_, state)| state));
-        let state = state.unwrap_or(&empty);
-        // The path walks `['state' => ..., 'context' => ...]` in place; only
-        // the value it ends on is copied.
-        let mut segments = path.split(|&b| b == b'.');
-        let mut current = match segments.next() {
-            Some(b"state") => Some(state),
-            Some(b"context") => Some(context),
-            _ => None,
-        };
-        let mut length = None;
-        while let (Some(value), Some(segment)) = (current, segments.next()) {
-            if segment == b"length" {
-                length = match value {
-                    Value::Array(entries) if is_list(entries) => Some(entries.len()),
-                    Value::String(text) => Some(text.len()),
-                    _ => None,
-                };
-                if length.is_some() {
-                    break;
-                }
+        let segments: Vec<&[u8]> = path.split(|&b| b == b'.').collect();
+        let current = match segments.split_first() {
+            Some((&b"state", rest)) => match self.state(namespace, rest) {
+                Ok(value) => value,
+                // PHP's catch answers before the negation.
+                Err(Threw) => return Value::Null,
+            },
+            Some((&b"context", rest)) => {
+                let contexts = self.contexts.last();
+                let own =
+                    contexts.and_then(|held| held.get(&Key::from_php_string(namespace.clone())));
+                self.walked(own, rest)
             }
-            current = value.get(&Key::from_php_string(segment.to_vec()));
-        }
-        let current = match (length, current) {
-            (Some(length), _) => Value::Int(i64::try_from(length).unwrap_or(i64::MAX)),
-            (None, Some(value)) => {
-                self.count(value);
-                value.clone()
-            }
-            (None, None) => Value::Null,
+            _ => Value::Null,
         };
         if negate {
             Value::Bool(current.is_empty())
@@ -694,6 +716,117 @@ impl Directives<'_> {
             current
         }
     }
+
+    /// The value at `path` of the state of `namespace`, a closure on the way
+    /// run and the rest of the path read in its answer.
+    fn state(&self, namespace: &[u8], path: &[&[u8]]) -> Result<Value, Threw> {
+        let accordion = namespace == b"core/accordion";
+        let place = {
+            let server = self.server.borrow();
+            let key = Key::from_php_string(namespace.to_vec());
+            let state = server.iter().find(|(name, _)| *name == key);
+            let state = state.map(|(_, state)| state);
+            match path.first() {
+                Some(&b"isOpen") if accordion => Some(1),
+                _ if accordion => None,
+                _ => state.and_then(|state| closure_place(state, path)),
+            }
+            .ok_or_else(|| self.walked(state.filter(|_| !accordion), path))
+        };
+        let place = match place {
+            Ok(place) => place,
+            Err(value) => return Ok(value),
+        };
+        let (to, rest) = path.split_at_checked(place).unwrap_or((path, &[]));
+        let path = to.join(&b'.');
+        let none = Value::Array(Vec::new());
+        let contexts = self.contexts.last().unwrap_or(&none);
+        let answer = if accordion {
+            // The item's `isOpen` is its context's `openByDefault`.
+            let own = contexts.get_str("core/accordion");
+            let open = own.and_then(|own| own.get_str("openByDefault"));
+            open.cloned().unwrap_or_default()
+        } else {
+            self.count(contexts);
+            let asked = Derived {
+                namespace,
+                path: &path,
+                contexts,
+                element: &self.element,
+            };
+            let answer = self.stores.derived(&asked).ok_or(Threw)?;
+            let held = self.stores.state();
+            self.derives.set(derives(&held));
+            self.server.replace(held);
+            answer
+        };
+        let known = (namespace.to_vec(), [b"state.", &path[..]].concat());
+        let mut derived = self.derived.borrow_mut();
+        if !derived.contains(&known) {
+            derived.push(known);
+        }
+        Ok(self.walked(Some(&answer), rest))
+    }
+
+    /// The value `path` leads to from `from`, walked in place; only the value
+    /// it ends on is copied.
+    fn walked(&self, from: Option<&Value>, path: &[&[u8]]) -> Value {
+        let empty = Value::Array(Vec::new());
+        let mut current = Some(from.unwrap_or(&empty));
+        for segment in path {
+            let Some(value) = current else {
+                break;
+            };
+            if let Some(length) = length(value).filter(|_| segment == b"length") {
+                return Value::Int(i64::try_from(length).unwrap_or(i64::MAX));
+            }
+            current = value.get(&Key::from_php_string(segment.to_vec()));
+        }
+        let Some(value) = current else {
+            return Value::Null;
+        };
+        self.count(value);
+        value.clone()
+    }
+}
+
+/// A closure threw, or an extension's did not answer.
+struct Threw;
+
+/// How many segments of `path` lead from `state` to the first closure on it.
+fn closure_place(state: &Value, path: &[&[u8]]) -> Option<usize> {
+    let mut current = state;
+    for (at, segment) in path.iter().enumerate() {
+        current = current.get(&Key::from_php_string(segment.to_vec()))?;
+        if is_closure(current) {
+            return Some(at + 1);
+        }
+    }
+    None
+}
+
+/// JavaScript's `length` of a list or a string.
+fn length(value: &Value) -> Option<usize> {
+    match value {
+        Value::Array(entries) if is_list(entries) => Some(entries.len()),
+        Value::String(text) => Some(text.len()),
+        _ => None,
+    }
+}
+
+/// `$current_element`: the tag's attributes by name, true for one with no
+/// value.
+fn element(p: &mut TagProcessor) -> Value {
+    let names = p.get_attribute_names_with_prefix(b"").unwrap_or_default();
+    let attributes = names.into_iter().filter_map(|name| {
+        let value = p.get_attribute(&name).map(|value| match value {
+            Attribute::True => Value::Bool(true),
+            Attribute::Value(value) => Value::String(value),
+        });
+        value.map(|value| (Key::from_php_string(name), value))
+    });
+    let attributes = Value::Array(attributes.collect());
+    Value::Array(vec![(Key::String(b"attributes".to_vec()), attributes)])
 }
 
 /// What `data-wp-each` did with a tag.

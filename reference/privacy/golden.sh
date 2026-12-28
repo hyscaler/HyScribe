@@ -15,6 +15,11 @@
 # addresses, wp_privacy_anonymize_ip() into
 # crates/hyscribe-write/tests/golden/anonymize-ip.tsv:
 #   address<TAB>anonymized, or `error` where PHP stops
+# With `extension` as its argument, the plugin the test extension stands in
+# for is active in its `personal` state (reference/plugins/hyscribe-test):
+# the requests of extension.list go into privacy-extension.tsv, its `page`
+# rows an admin page and what personal data has on it, a line each: the
+# counts of exporters and erasers and the policy guide's sections.
 # Needs reference/default-install/php.sh up over a fresh db.sh up; it logs in
 # and leaves its rows, so reset the database after.
 set -euo pipefail
@@ -24,14 +29,23 @@ DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:${HYSCRIBE_PHP_PORT:-8081}}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/reference/privacy"
+MODE="${1:-core}"
+LIST="$HERE/cases.list"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/privacy.tsv"
 RAW="$ROOT/target/pages/privacy.tsv"
+if [ "$MODE" = extension ]; then
+  LIST="$HERE/extension.list"
+  OUT="$ROOT/crates/hyscribe-http/tests/golden/privacy-extension.tsv"
+  RAW="$ROOT/target/pages/privacy-extension.tsv"
+fi
+PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
 MU=/var/www/html/wp-content/mu-plugins
 HOST='Host: 127.0.0.1:8081'
 TMP=$(mktemp -d)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
 cleanup() {
   rm -rf "$TMP"
+  "$DOCKER" exec "$NAME" rm -rf "$PLUGIN"
   "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-capture.php" /tmp/hyscribe-mails /tmp/hyscribe-seen \
     /var/www/html/wp-content/uploads/wp-personal-data-exports
 }
@@ -39,6 +53,11 @@ trap cleanup EXIT
 "$DOCKER" exec "$NAME" sh -c "mkdir -p $MU /var/www/html/wp-content/uploads && chown www-data /var/www/html/wp-content/uploads"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-capture.php" < "$HERE/capture.php"
 cat "$ROOT/reference/rest/users.sql" "$HERE/content.sql" | sql
+if [ "$MODE" = extension ]; then
+  "$DOCKER" exec "$NAME" mkdir -p "$PLUGIN"
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGIN/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
+  printf "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins'; INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'personal', 'auto');\n" | sql
+fi
 curl -s -o /dev/null -H "$HOST" "$BASE/"
 for who in administrator editor subscriber keeper; do
   login=$who
@@ -59,6 +78,13 @@ kept() {
 }
 while IFS=$'\t' read -r who flags body; do
   case $who in '#'*|'') continue ;; esac
+  if [ "$flags" = page ]; then
+    curl -s -o "$TMP/body" -H "$HOST" -H "Cookie: $(cat "$TMP/$who.jar")" "$BASE/wp-admin/$body"
+    answer=$(php -r 'preg_match_all( "#data-(?:exporters|erasers)-count=\"[0-9]+\"|<h4 class=\"privacy-settings-accordion-heading\">.*?</button>\s*</div>\s*</div>#s", file_get_contents( $argv[1] ), $m );
+      echo implode( "\n", array_filter( $m[0], fn( $part ) => ! str_contains( $part, "accordion-block-1\"" ) ) );' "$TMP/body" | xxd -p | tr -d '\n')
+    printf '%s\t%s\t%s\t200\t0\t%s\t\n' "$who" "$flags" "$body" "$answer" | tee -a "$RAW" >> "$OUT"
+    continue
+  fi
   kind=$(sed -E 's/^action=(wp-privacy-[a-z]+-personal-data).*/\1/' <<< "$body")
   id=$(grep -oE '&id=[^&]*' <<< "$body" | cut -d= -f2 || true)
   cookie=$(cat "$TMP/$who.jar")
@@ -80,8 +106,9 @@ while IFS=$'\t' read -r who flags body; do
   printf '%s\t%s\t%s\t%s\t%s\t' "$who" "$flags" "$body" "$status" "$date" | tee -a "$RAW" >> "$OUT"
   printf '%s\t%s\n' "$(kept "$answer")" "$(kept "$did")" >> "$OUT"
   printf '%s\t%s\n' "$answer" "$did" >> "$RAW"
-done < "$HERE/cases.list"
+done < "$LIST"
 wc -l "$OUT"
+[ "$MODE" = core ] || exit 0
 "$DOCKER" exec -i "$NAME" sh -c 'cat > /tmp/ip.list' < "$HERE/ip.list"
 "$DOCKER" exec "$NAME" php -d display_errors=0 -r 'require "/var/www/html/wp-load.php";
   foreach ( file( "/tmp/ip.list", FILE_IGNORE_NEW_LINES ) as $ip ) {

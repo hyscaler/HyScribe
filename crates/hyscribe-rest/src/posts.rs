@@ -110,6 +110,85 @@ thread_local! {
     static CURRENT: std::cell::RefCell<Vec<&'static Own>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The taxonomies extensions registered for posts or for pages, after core's:
+/// kept for the process as [`Own`] is.
+#[derive(Debug)]
+struct Linked {
+    kind: Kind,
+    /// Core's taxonomies of the type, then the extensions'.
+    taxonomies: &'static [(&'static str, &'static str)],
+    excludes: &'static [(&'static str, &'static str)],
+    properties: &'static crate::fields::Properties,
+}
+
+static LINKED: std::sync::Mutex<Vec<&'static Linked>> = std::sync::Mutex::new(Vec::new());
+
+thread_local! {
+    /// The [`Linked`] of the request this thread serves.
+    static LINKS: std::cell::RefCell<Vec<&'static Linked>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl Linked {
+    /// The `taxonomies` of extensions beside `kind`'s own, as (name, REST
+    /// base): none without any or past the bounds of what is kept.
+    fn of(kind: Kind, mut taxonomies: Vec<(String, String)>) -> Option<&'static Linked> {
+        // PHP says so of a base that is a field's already; the field stays here.
+        let core = prepare::core_properties(kind);
+        taxonomies.retain(|(name, base)| {
+            !crate::taxonomies::registered(name) && !core.iter().any(|(field, _)| field == base)
+        });
+        if taxonomies.is_empty() {
+            return None;
+        }
+        let mut known = LINKED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let same = |linked: &&&Linked| linked.kind == kind && linked.lists(&taxonomies);
+        if let Some(linked) = known.iter().find(same) {
+            return Some(linked);
+        }
+        let of_type = known.iter().filter(|linked| linked.kind == kind).count();
+        let bytes = taxonomies
+            .iter()
+            .map(|(name, base)| name.len() + base.len());
+        if !room((of_type, known.len()), bytes.sum()) {
+            return None;
+        }
+        let shown: &'static [&'static str] = &["view", "edit"];
+        let mut all = kind.core_taxonomies().to_vec();
+        let mut properties = core.to_vec();
+        let mut excludes = Vec::new();
+        for (name, base) in &taxonomies {
+            let base = kept(base);
+            all.push((kept(name), base));
+            properties.push((base, shown));
+            excludes.push((base, kept(&format!("{base}_exclude"))));
+        }
+        let linked: &'static Linked = Box::leak(Box::new(Linked {
+            kind,
+            taxonomies: Box::leak(all.into_boxed_slice()),
+            excludes: Box::leak(excludes.into_boxed_slice()),
+            properties: Box::leak(properties.into_boxed_slice()),
+        }));
+        known.push(linked);
+        Some(linked)
+    }
+
+    /// Whether `taxonomies` are the extensions', in order.
+    fn lists(&self, taxonomies: &[(String, String)]) -> bool {
+        let given = taxonomies
+            .iter()
+            .map(|(name, base)| (name.as_str(), base.as_str()));
+        let core = self.kind.core_taxonomies().len();
+        self.taxonomies.iter().skip(core).copied().eq(given)
+    }
+}
+
+/// The [`Linked`] of `kind` in this request.
+fn linked(kind: Kind) -> Option<&'static Linked> {
+    LINKS.with_borrow(|links| links.iter().copied().find(|linked| linked.kind == kind))
+}
+
 /// The routes of a post type's revisions and autosaves, as the posts' are,
 /// each with what the type supports to have it.
 const HISTORY: [(&str, &str); 4] = [
@@ -280,6 +359,9 @@ fn own_types(context: &Context) -> Vec<&'static Own> {
         found.push(own);
     }
     CURRENT.with_borrow_mut(|current| current.clone_from(&found));
+    let links = [Kind::Post, Kind::Page].into_iter();
+    let links = links.filter_map(|kind| Linked::of(kind, catalog.rest_taxonomies(kind.name())));
+    LINKS.with_borrow_mut(|current| *current = links.collect());
     found
 }
 
@@ -383,7 +465,11 @@ impl Kind {
                 let named = own.excludes.iter().find(|(of, _)| *of == base);
                 named.map_or("", |(_, exclude)| exclude)
             }
-            _ => args::exclude_name(base),
+            _ => {
+                let own = linked(self).map_or(&[][..], |linked| linked.excludes);
+                let named = own.iter().find(|(of, _)| *of == base);
+                named.map_or_else(|| args::exclude_name(base), |(_, exclude)| exclude)
+            }
         }
     }
 
@@ -395,6 +481,22 @@ impl Kind {
 
     /// The REST taxonomies of the type: their names and REST bases.
     pub(crate) fn taxonomies(self) -> &'static [(&'static str, &'static str)] {
+        linked(self).map_or_else(|| self.core_taxonomies(), |linked| linked.taxonomies)
+    }
+
+    /// Those of [`Kind::taxonomies`] extensions registered.
+    pub(crate) fn own_taxonomies(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Kind::Own(own) => own.taxonomies,
+            _ => linked(self).map_or(&[], |linked| {
+                let core = self.core_taxonomies().len();
+                linked.taxonomies.get(core..).unwrap_or_default()
+            }),
+        }
+    }
+
+    /// The taxonomies the type has without the extensions of core's types.
+    fn core_taxonomies(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Kind::Post => &[("category", "categories"), ("post_tag", "tags")],
             Kind::Block => &[("wp_pattern_category", "wp_pattern_category")],
@@ -1259,4 +1361,56 @@ pub(crate) fn revisions(context: &Context, post: &Post) -> (u64, Option<u64>) {
 pub(crate) fn meta(context: &Context, id: u64, key: &str) -> Option<Value> {
     let stored = context.site.post_meta(id, key)?;
     Some(decode(&stored).unwrap_or(Value::String(stored)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A taxonomy named as core's or by the name of a field links nothing, one
+    /// registration is kept once, and one past the bounds not at all.
+    #[test]
+    fn linked_taxonomies_are_kept_once_within_bounds() {
+        let named = |of: &[(&str, &str)]| -> Vec<(String, String)> {
+            of.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect()
+        };
+        let of = |own: &[(&str, &str)]| Linked::of(Kind::Page, named(own));
+        assert!(of(&[]).is_none());
+        assert!(of(&[("category", "categories"), ("ext_a", "title")]).is_none());
+        let kept = of(&[("ext_a", "title"), ("ext_b", "shelves")]).unwrap();
+        assert_eq!(kept.taxonomies, [("ext_b", "shelves")]);
+        assert_eq!(kept.excludes, [("shelves", "shelves_exclude")]);
+        assert!(std::ptr::eq(kept, of(&[("ext_b", "shelves")]).unwrap()));
+        assert!(!std::ptr::eq(kept, of(&[("ext_b", "racks")]).unwrap()));
+        let post = Linked::of(Kind::Post, named(&[("ext_b", "shelves")])).unwrap();
+        assert_eq!(post.taxonomies.len(), 3);
+        // The name and the base count together.
+        let long = "x".repeat(MAX_REGISTRATION - 4);
+        assert!(of(&[("ext_b", &long)]).is_none());
+        assert!(of(&[("ext_b", &long.replacen('x', "", 1))]).is_some());
+    }
+
+    /// The bound of what is kept counts the registrations of one type.
+    #[test]
+    fn the_taxonomies_linked_to_a_type_are_bounded() {
+        let of = |n: usize| {
+            let base = format!("bound-{n}");
+            Linked::of(Kind::Navigation, vec![("ext_bound".into(), base)])
+        };
+        assert!((0..MAX_KEPT.0).all(|n| of(n).is_some()));
+        assert!(of(MAX_KEPT.0).is_none());
+        assert!(of(0).is_some());
+    }
+
+    /// The taxonomies of an extension's own type are its own, each with the
+    /// argument that leaves its terms out.
+    #[test]
+    fn the_taxonomies_of_an_own_type_are_its_own() {
+        let taxonomies = vec![("ext_c".into(), "crates".into())];
+        let own = Own::of("ext_crated", &Value::Array(Vec::new()), taxonomies).unwrap();
+        let kind = Kind::Own(own);
+        assert_eq!(kind.own_taxonomies(), [("ext_c", "crates")]);
+        assert_eq!(kind.exclude("crates"), "crates_exclude");
+        assert_eq!(kind.exclude("racks"), "");
+    }
 }

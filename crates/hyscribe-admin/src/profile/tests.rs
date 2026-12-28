@@ -318,6 +318,38 @@ fn view_user_needs_author_archives() {
     assert!(!page("u3noarchives:administrator").contains("View User"));
 }
 
+/// `personal_options` prints a row at the end of the Personal Options table,
+/// told the user as its ID.
+#[test]
+fn personal_options_print_in_their_table() {
+    let role = Role("u3:administrator");
+    let site = role.site();
+    let path = "/hs-admin/user-edit?user_id=601";
+    let canonical = format!("{site}{path}");
+    let request = request_at(&site, &canonical, path, &BROWSER);
+    let args = EditArgs {
+        user_id: Some("601".into()),
+        ..EditArgs::default()
+    };
+    let row = "<tr><td>Ext</td></tr>";
+    let page = |prints: &[(&str, &str)]| {
+        let run = || user_edit(&role, &args, &request);
+        let (answer, fired) = hyscribe_testkit::hooks::recorded_printing(&[], prints, run);
+        let Some(Answer::Page(page)) = answer else {
+            panic!("no page");
+        };
+        (page, fired)
+    };
+    let (plain, _) = page(&[]);
+    let (shown, fired) = page(&[("personal_options", row)]);
+    assert_eq!(shown.replacen(row, "", 1), plain);
+    let (_, after) = shown.split_once(row).unwrap();
+    assert!(after.starts_with("\n\t\t\t\t</table>\n\t\t\t\t\n\t\t\t\t<h2>Name</h2>"));
+    let told: Vec<_> = fired.iter().filter(|f| f.0 == "personal_options").collect();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].2, [Value::Int(601)]);
+}
+
 /// `show_user_profile` and `edit_user_profile` print where `user-edit.php`
 /// fires them, after the application passwords and before the additional
 /// capabilities; the page is otherwise the recorded one. One's own profile

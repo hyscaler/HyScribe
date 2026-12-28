@@ -1077,6 +1077,10 @@ fn avatar_urls_are_gravatars() {
     let expected = format!("https://secure.gravatar.com/avatar/{hash}?s=24&d=mm&r=g");
     assert_eq!(url, Value::String(expected.into_bytes()));
     // The editor's discussion settings' avatar, as `post-editor.tsv` has it.
+    assert_eq!(
+        nobody_avatar_url(&options, 99, 24),
+        avatar_url(&options, b"", b"", 24)
+    );
     let forced = forced_avatar_url(&options, 96);
     let expected = "https://secure.gravatar.com/avatar/?s=96&d=mm&f=y&r=g";
     assert_eq!(forced, Value::String(expected.into()));

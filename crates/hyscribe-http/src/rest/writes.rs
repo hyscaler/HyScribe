@@ -8,8 +8,8 @@
 
 use std::sync::Arc;
 
-use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_db::{DbError, Meta, Write};
+use hyscribe_model::hooks::Dispatch;
 use hyscribe_phpser::Value;
 use hyscribe_phpser::{addslashes, wp_slash};
 use hyscribe_render::date::Zone;
@@ -206,13 +206,8 @@ pub(crate) fn types_of(request: &hyscribe_ext::Request) -> Vec<(String, Result<P
 /// terms take them.
 fn own_taxonomies(site: &Site) -> Vec<Registered> {
     let running = site.running.iter();
-    let taxonomies = running.flat_map(|running| running.request.taxonomies());
-    taxonomies
-        .map(|own| {
-            let screen = TaxonomyScreen::registered(&own.name, &own.object_types, &own.args);
-            crate::admin::saves::terms::taken(&screen)
-        })
-        .collect()
+    let taxonomies = running.flat_map(|running| Dispatch::taxonomies(&*running.request));
+    taxonomies.map(|own| Registered::of(&own)).collect()
 }
 
 /// A type an extension registered with the statuses core gives any post.
@@ -250,10 +245,15 @@ async fn removed(
         Some(post) => own_type(acting, &post.post_type)?,
         None => None,
     };
-    match (own, removal) {
+    let removed = match (own, removal) {
         (Some(own), removal) => wp_remove_registered_post(write, ctx, id, removal, own).await,
         (None, Removal::Trash) => wp_trash_post(write, ctx, id).await,
         (None, _) => wp_delete_post(write, ctx, id, true).await,
+    };
+    match removed {
+        // `wp_trash_post()` is false where `wp_update_post()` refuses the post.
+        Err(Error::Refused("empty_content")) => Ok(false),
+        removed => removed,
     }
 }
 
@@ -316,7 +316,9 @@ async fn written(
             let own = own_type(acting, &save.post_type)?;
             let slug = slug(write, save, own).await?;
             match plan.write {
-                hyscribe_rest::Write::Save(_) => saved(write, save, slug, (ctx, own)).await,
+                hyscribe_rest::Write::Save(_) => {
+                    saved(write, save, slug, (ctx, own, acting.2)).await
+                }
                 _ => autosaved(write, save, slug, (ctx, own)).await,
             }
         }
@@ -780,7 +782,7 @@ async fn saved(
     write: &mut Write<'_>,
     save: &Save,
     slug: Option<Vec<u8>>,
-    (ctx, own): (&Context, Option<&PostType>),
+    (ctx, own, taxonomies): (&Context, Option<&PostType>, &[Registered]),
 ) -> Result<Outcome, Error> {
     // The controller fires the after hooks, which save the revision, at the end.
     let change = |args: &mut PostArgs| fields(save, slug.as_ref(), args);
@@ -843,7 +845,10 @@ async fn saved(
     }
     for (taxonomy, ids) in &save.registered_terms {
         let terms: Vec<TermRef> = ids.iter().map(|&id| TermRef::Id(id)).collect();
-        let registered = own.and_then(|own| own.taxonomy(taxonomy.as_bytes()));
+        let registered = match own {
+            Some(own) => own.taxonomy(taxonomy.as_bytes()),
+            None => taxonomies.iter().find(|own| own.name == *taxonomy),
+        };
         let taxonomy = match (registered, *taxonomy) {
             (Some(registered), _) => TaxonomyRef::Registered(registered),
             (None, "category") => TaxonomyRef::Core(Taxonomy::Category),

@@ -70,6 +70,15 @@ No key: `current_user`, `can`, `create_nonce`, `verify_nonce`.
 | `set_guest_nonce_subject` | `[capabilities] guest_nonces` | |
 | `map_meta_cap` | `[roles] capabilities` | `init` |
 
+## `block_patterns`
+
+| Call | Manifest key | Only in |
+| --- | --- | --- |
+| `register` | none | `init` |
+| `unregister` | none | `init` |
+| `register_category` | none | `init` |
+| `unregister_category` | none | `init` |
+
 ## `block_templates`
 
 | Call | Manifest key | Only in |
@@ -257,7 +266,7 @@ No key: `Editor::of_attachment`, `Editor::of_file`, `Editor::resize`, `Editor::c
 
 ## `interactivity`
 
-No key: `state`, `config`, `data_wp_context`.
+No key: `state`, `config`, `derive`, `data_wp_context`.
 
 ## `json`
 
@@ -326,6 +335,10 @@ No key: `print`, `Raw::is_empty`, `render`, `splice`, `esc_html`, `check_port`.
 | `trash` | `[capabilities] change_posts` and `other_posts` for a type it did not register; `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
 | `untrash` | `[capabilities] change_posts` and `other_posts` for a type it did not register; `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
 | `delete` | `[capabilities] change_posts` and `other_posts` for a type it did not register; `[capabilities] core_posts` for a page; `[capabilities] post_types`; `[capabilities] post_writes` | |
+
+## `privacy`
+
+No key: `add_policy_content`, `with_exporter`, `with_eraser`.
 
 ## `query`
 
@@ -534,4 +547,4 @@ No key: `dynamic_sidebar`, `registered_sidebars`, `field_id`, `field_name`.
 
 ## `wp`
 
-No key: `absint`, `sanitize_key`, `sanitize_text_field`, `sanitize_email`, `esc_js`, `wp_kses_post`, `wp_kses`, `wp_nonce_url`, `wp_nonce_field`, `wp_referer_field`, `check_admin_referer`, `add_query_arg`, `remove_query_arg`.
+No key: `absint`, `sanitize_key`, `sanitize_text_field`, `sanitize_email`, `sanitize_title`, `sanitize_title_as`, `remove_accents`, `sanitize_user`, `wp_privacy_anonymize_data`, `esc_js`, `wp_kses_post`, `wp_kses`, `wp_nonce_url`, `wp_nonce_field`, `wp_referer_field`, `check_admin_referer`, `add_query_arg`, `remove_query_arg`.

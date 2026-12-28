@@ -137,6 +137,8 @@
  *   `mail-big` and `mail-fault` probe its bounds, which PHP has none of);
  *   while it is `mail-hooks` or a variant (`reference/mail/hooks-golden.sh`), the
  *   event mails one message with every hook of `wp_mail()` logging its arguments
+ *   while it is `cron-reads`, the event keeps what the functions a mail is made
+ *   with answer (`reference/writes/golden.sh cron-extension-reads`)
  * - the query var `ext_file` sends a file of the uploads folder `ext_downloads`
  *   as a shop's download handler does (`reference/downloads/golden.sh`)
  * - while `ext_hooks` is `uploads`, activation copies `assets/placeholder.png`
@@ -236,6 +238,23 @@ add_action(
 				$sent[] = wp_mail( "n$n@example.test", "Event $n", "Body $n" ) ? 'Ok(true)' : 'Ok(false)';
 			}
 			$ran = implode( "\n", $sent );
+		} elseif ( 'cron-reads' === get_option( 'ext_hooks' ) ) {
+			$ran = implode(
+				"\n",
+				array(
+					'cron ' . var_export( wp_doing_cron(), true ),
+					'admin ' . var_export( is_admin(), true ),
+					'rtl ' . var_export( is_rtl(), true ),
+					'user ' . var_export( is_user_logged_in(), true ),
+					'templates ' . var_export( current_theme_supports( 'block-templates' ), true ),
+					'name ' . get_bloginfo( 'name' ),
+					'language ' . get_bloginfo( 'language' ),
+					'text ' . sanitize_text_field( " a <b>x</b>\n" ),
+					'link ' . get_permalink( 1 ),
+					'hash ' . strlen( wp_hash( 'a' ) ),
+					'avatar ' . get_avatar_url( 'someone@example.com' ),
+				)
+			);
 		}
 		update_option( 'ext_ran', $ran );
 	}
@@ -738,7 +757,8 @@ function hyscribe_test_box( $post, $box ) {
 // <id> <where> <priority>` adds a meta box when `do_meta_boxes` is of the
 // context (`-` of any), and the priority `gone` takes it out. `@supports`
 // are features of the type `ext_record`, and `@taxonomy` the arguments of
-// its taxonomy `ext_label`, whose own meta box `ext_label_box` prints.
+// its taxonomy `ext_label`, whose own meta box `ext_label_box` prints. `@core`
+// is a list of taxonomies: the name, its post types and its arguments.
 function hyscribe_test_told( $arg ) {
 	if ( is_object( $arg ) ) {
 		return (string) ( $arg->ID ?? $arg->name );
@@ -798,12 +818,16 @@ function ext_label_box( $post, $box ) {
 	echo '<p>' . esc_html( $box['title'] ) . ' of post ' . $post->ID . ': ' . $box['id'] . ' ' . $box['args']['taxonomy'] . '</p><input type="text" name="tax_input[ext_label]" value="" />';
 }
 foreach ( (array) json_decode( (string) get_option( 'ext_classic' ), true ) as $hyscribe_test_hook => $hyscribe_test_spec ) {
-	if ( '@supports' === $hyscribe_test_hook || '@taxonomy' === $hyscribe_test_hook ) {
+	if ( str_starts_with( $hyscribe_test_hook, '@' ) ) {
 		add_action(
 			'init',
 			function () use ( $hyscribe_test_hook, $hyscribe_test_spec ) {
 				if ( '@supports' === $hyscribe_test_hook ) {
 					add_post_type_support( 'ext_record', $hyscribe_test_spec );
+				} elseif ( '@core' === $hyscribe_test_hook ) {
+					foreach ( $hyscribe_test_spec as $taxonomy ) {
+						register_taxonomy( ...$taxonomy );
+					}
 				} else {
 					register_taxonomy( 'ext_label', 'ext_record', $hyscribe_test_spec );
 				}
@@ -7291,6 +7315,12 @@ function hyscribe_test_mark( $id, $op ) {
 $hyscribe_test_may_ajax = function () {
 	$id  = absint( $_POST['id'] ?? 0 );
 	$may = array();
+	if ( isset( $_POST['caps'] ) ) {
+		foreach ( explode( ',', $_POST['caps'] ) as $cap ) {
+			$may[ $cap ] = current_user_can( $cap, $id );
+		}
+		wp_send_json( $may );
+	}
 	foreach ( array( 'edit_post', 'read_post', 'delete_post' ) as $cap ) {
 		$may[ $cap ] = current_user_can( $cap, $id );
 	}
@@ -7621,7 +7651,14 @@ add_action(
 						$held[] = $tag;
 					}
 				}
-				header( 'X-Mq-Vars: ' . wp_json_encode( array( 'vars' => $got, 'flags' => $held ) ) );
+				// The same tags and three values as functions, which answer before the page.
+				$global = array( 'uri=' . $_SERVER['REQUEST_URI'], 'rtl=' . (int) is_rtl(), 'hash=' . strlen( wp_hash( 'a' ) ) );
+				foreach ( $tags as $tag ) {
+					if ( $tag() ) {
+						$global[] = $tag;
+					}
+				}
+				header( 'X-Mq-Vars: ' . wp_json_encode( array( 'vars' => $got, 'flags' => $held, 'global' => $global ) ) );
 				break;
 			case 'price':
 			case 'price-desc':
@@ -7795,7 +7832,7 @@ add_filter(
 // While `ext_hooks` is `interactivity`: a block that seeds state and prints
 // the directives the host processes.
 if ( 'interactivity' === get_option( 'ext_hooks' ) ) {
-	$hyscribe_test_live = function () {
+	$hyscribe_test_live = function ( $attributes ) {
 		wp_interactivity_state(
 			'hyscribe-test/cart',
 			array(
@@ -7808,6 +7845,58 @@ if ( 'interactivity' === get_option( 'ext_hooks' ) ) {
 			)
 		);
 		wp_interactivity_state( 'hyscribe-test/cart', array( 'count' => 3, 'items' => array( 1 => array( 'name' => 'Cup' ) ), 'color' => 'red' ) );
+		if ( ! empty( $attributes['derived'] ) ) {
+			// Derived state, a closure for each element that names it.
+			wp_interactivity_state(
+				'hyscribe-test/cart',
+				array(
+					'tag'     => function () {
+						return wp_interactivity_get_element()['attributes']['id'];
+					},
+					'isCup'   => function () {
+						$context = wp_interactivity_get_context();
+						return isset( $context['item'] ) && 'Cup' === $context['item']['name'];
+					},
+					'heading' => function () {
+						$state = wp_interactivity_state();
+						return $state['label'] . ' (' . $state['count'] . ')';
+					},
+					'fails'   => function () {
+						throw new Exception( 'No answer' );
+					},
+					'far'     => function () {
+						return wp_interactivity_get_context( 'hyscribe-test/other' )['n'];
+					},
+					'names'   => function () {
+						return array( 'One', 'Two' );
+					},
+					'unread'  => function () {
+						return 1;
+					},
+					'sum'     => array(
+						'kept'  => 'k',
+						'total' => function () {
+							return array( 'value' => 5, 'list' => array( 1, 2 ) );
+						},
+					),
+					'box'     => new stdClass(),
+					'none'    => array(),
+				)
+			);
+			$context = wp_interactivity_data_wp_context( array( 'open' => false ), 'hyscribe-test/cart' );
+			return '<section class="ext-live" data-wp-interactive="hyscribe-test/cart" ' . $context . ' data-wp-context---other="hyscribe-test/other::{&quot;n&quot;:&quot;far&quot;}">'
+				. '<p id="first" data-wp-text="state.tag">x</p>'
+				. '<p id="second" data-wp-text="state.tag" data-wp-class--cup="state.isCup">x</p>'
+				. '<h2 data-wp-text="state.heading">x</h2>'
+				. '<b data-wp-bind--hidden="!state.fails" data-wp-bind--title="state.fails">x</b>'
+				. '<b data-wp-bind--hidden="!state.box" data-wp-bind--title="state.box">x</b>'
+				. '<b data-wp-bind--hidden="!state.none">x</b>'
+				. '<i data-wp-text="state.sum.total.value">x</i><i data-wp-text="state.sum.total.list.length">x</i><i data-wp-text="state.sum.kept">x</i>'
+				. '<i data-wp-text="state.far">x</i>'
+				. '<ul><template data-wp-each--item="state.items"><li data-wp-text="context.item.name" data-wp-class--cup="state.isCup">n</li></template></ul>'
+				. '<ol><template data-wp-each="state.names"><li data-wp-text="context.item">n</li></template></ol>'
+				. '</section>';
+		}
 		$context = wp_interactivity_data_wp_context( array( 'open' => false, 'note' => 'a"b\'c<d&e' ), 'hyscribe-test/cart' );
 		return '<section class="ext-live" data-wp-interactive="hyscribe-test/cart" ' . $context . '>'
 			. '<span data-wp-text="state.label">x</span>'
@@ -7927,7 +8016,8 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 // for each post it lists, as WooCommerce's product template does, then the
 // blocks of a text of its own, with what the block supports and the style
 // helpers answer it; the card, and the filters of a block's data and output.
-if ( 'compose' === get_option( 'ext_hooks' ) ) {
+// `loops` adds the block that gives a query, below.
+if ( in_array( get_option( 'ext_hooks' ), array( 'compose', 'loops' ), true ) ) {
 	$hyscribe_test_shown = function ( $value ) {
 		return esc_html( null === $value ? 'null' : ( is_bool( $value ) ? var_export( $value, true ) : (string) $value ) );
 	};
@@ -7954,7 +8044,7 @@ if ( 'compose' === get_option( 'ext_hooks' ) ) {
 					array(
 						'postType' => get_post_type( $id ),
 						'postId'   => $id,
-					)
+					) + ( $attributes['give'] ?? array() )
 				) )->render( array( 'dynamic' => false ) );
 			}
 			$out .= '<section>' . $html . '</section>';
@@ -8028,6 +8118,94 @@ if ( 'compose' === get_option( 'ext_hooks' ) ) {
 	}
 }
 
+// While `ext_hooks` is `loops`: a block that gives its inner blocks a query,
+// as WooCommerce's product collection does, and the filter of the query's
+// arguments, which the query's `ext` says how to change. The block prints
+// what the filter was handed since the last one.
+if ( 'loops' === get_option( 'ext_hooks' ) ) {
+	$hyscribe_test_vars = array();
+	$hyscribe_test_loop = function ( $attributes, $content ) use ( &$hyscribe_test_vars ) {
+		$handed             = implode( "\n", $hyscribe_test_vars );
+		$hyscribe_test_vars = array();
+		return '<!--each--><div ' . get_block_wrapper_attributes() . '>' . $content . '</div><pre>' . esc_html( $handed ) . '</pre><!--/each-->';
+	};
+	$hyscribe_test_register_loop = function () use ( $hyscribe_test_loop ) {
+		register_block_type( __DIR__ . '/blocks/loop', array( 'render_callback' => $hyscribe_test_loop ) );
+	};
+	if ( did_action( 'init' ) ) {
+		$hyscribe_test_register_loop();
+	} else {
+		add_action( 'init', $hyscribe_test_register_loop );
+	}
+	add_filter(
+		'query_loop_block_query_vars',
+		function ( $query, $block, $page ) use ( &$hyscribe_test_vars ) {
+			$hyscribe_test_vars[] = $block->name . ' ' . $page . ' ' . wp_json_encode( $block->context ) . ' ' . wp_json_encode( $query );
+			switch ( $block->context['query']['ext'] ?? '' ) {
+				case 'ids':
+					$query['post__in'] = array( 7723, 1, 7722, 7724, 7725 );
+					$query['orderby']  = 'post__in';
+					break;
+				case 'meta':
+					$query['meta_query'] = array( array( 'key' => '_ext', 'value' => '1' ) );
+					break;
+				case 'tag':
+					$query['tax_query'] = array( array( 'taxonomy' => 'post_tag', 'field' => 'slug', 'terms' => array( 'ext-blue' ) ) );
+					break;
+				case 'all':
+					$query['posts_per_page'] = -1;
+					break;
+				case 'uncounted':
+					$query['no_found_rows'] = true;
+					break;
+				case 'product':
+					$query['post_type'] = 'ext_product';
+					break;
+				case 'empty':
+					return array();
+				case 'nothing':
+					return null;
+			}
+			return $query;
+		},
+		10,
+		3
+	);
+}
+
+// While `ext_hooks` is `patterns`: block patterns and categories of its own,
+// one of them in another, one of core's in another's place, and some of
+// core's taken out, then one of what the calls answered.
+if ( 'patterns' === get_option( 'ext_hooks' ) ) {
+	add_action(
+		'init',
+		function () {
+			$button  = '<!-- wp:paragraph -->\n<p>Buy now</p>\n<!-- /wp:paragraph -->';
+			$button  = str_replace( '\n', "\n", $button );
+			$answers = array(
+				register_block_pattern_category( 'ext-shop', array( 'label' => 'Shop & more', 'description' => 'Of the shop.' ) ),
+				register_block_pattern_category( 'ext-gone', array( 'label' => 'Gone' ) ),
+				register_block_pattern_category( 'featured', array( 'label' => 'Ext featured' ) ),
+				register_block_pattern( 'hyscribe-test/buy', array( 'title' => 'Buy', 'content' => $button, 'categories' => array( 'ext-shop', 'buttons' ), 'keywords' => array( 'shop' ), 'blockTypes' => array( 'core/paragraph' ), 'postTypes' => array( 'page' ), 'templateTypes' => array( 'single' ), 'viewportWidth' => 700, 'inserter' => false, 'description' => 'A <b>button</b>.', 'source' => 'plugin' ) ),
+				register_block_pattern( 'hyscribe-test/page', array( 'title' => 'Page', 'content' => '<!-- wp:group --><div class="wp-block-group"><!-- wp:pattern {"slug":"hyscribe-test/buy"} /--><!-- wp:pattern {"slug":"hyscribe-test/page"} /--></div><!-- /wp:group -->' ) ),
+				register_block_pattern( 'hyscribe-test/gone', array( 'title' => 'Gone', 'content' => 'x' ) ),
+				register_block_pattern( 'hyscribe-test/twice', array( 'title' => 'First', 'content' => 'x' ) ),
+				register_block_pattern( 'hyscribe-test/twice', array( 'title' => 'Second', 'content' => $button ) ),
+				register_block_pattern( 'core/query-small-posts', array( 'title' => 'Ext small', 'content' => $button ) ),
+				@register_block_pattern( 'hyscribe-test/bad', array( 'title' => 'Bad' ) ),
+				unregister_block_pattern( 'hyscribe-test/gone' ),
+				unregister_block_pattern( 'core/query-grid-posts' ),
+				@unregister_block_pattern( 'core/query-grid-posts' ),
+				@unregister_block_pattern( 'hyscribe-test/none' ),
+				unregister_block_pattern_category( 'ext-gone' ),
+				unregister_block_pattern_category( 'gallery' ),
+				@unregister_block_pattern_category( 'gallery' ),
+			);
+			register_block_pattern( 'hyscribe-test/answers', array( 'title' => 'Answers', 'content' => wp_json_encode( $answers ) ) );
+		}
+	);
+}
+
 // The recurrences the manifest's `[hooks] schedules` adds (SDK 0.9).
 add_filter(
 	'cron_schedules',
@@ -8043,3 +8221,274 @@ add_filter(
 		return $schedules;
 	}
 );
+
+// The hooks of a user's screens and checks, in the user-hooks states; with
+// user-hooks-none no query argument is removable.
+if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'user-hooks' ) ) {
+	add_filter(
+		'login_message',
+		function ( $message ) {
+			return $message . '<p class="ext-login">' . strlen( $message ) . '</p>';
+		}
+	);
+	add_action(
+		'personal_options',
+		function ( $user ) {
+			echo '<tr class="ext-personal"><td>' . (int) $user->ID . '</td></tr>';
+		}
+	);
+	add_action(
+		'wp_meta',
+		function () {
+			echo '<li class="ext-meta">ext</li>';
+		}
+	);
+	add_filter(
+		'removable_query_args',
+		function ( $args ) {
+			if ( 'user-hooks-none' === get_option( 'ext_hooks' ) ) {
+				return array();
+			}
+			$args[] = 'ext_note';
+			return $args;
+		}
+	);
+	foreach ( array( 'clear_auth_cookie', 'wp_logout' ) as $hook ) {
+		add_action(
+			$hook,
+			function () use ( $hook ) {
+				update_option( 'ext_ran', get_option( 'ext_ran', '' ) . $hook . ';' );
+			}
+		);
+	}
+	// Whoever edits posts holds ext_lent, the post 7 is open to anyone, and no one
+	// keeps ext_cap.
+	add_filter(
+		'user_has_cap',
+		function ( $allcaps, $caps, $args, $user ) {
+			$allcaps['ext_lent'] = ! empty( $allcaps['edit_posts'] ) && $user->ID === $args[1];
+			if ( in_array( 'ext_open', $caps, true ) && 7 === ( $args[2] ?? 0 ) ) {
+				$allcaps['ext_open'] = true;
+			}
+			unset( $allcaps['ext_cap'] );
+			return $allcaps;
+		},
+		10,
+		4
+	);
+}
+
+// While `ext_hooks` is `titles`: every title WordPress shows through
+// the_title gains the ID it is given.
+if ( 'titles' === get_option( 'ext_hooks' ) ) {
+	add_filter(
+		'the_title',
+		function ( $title, $id = 'none' ) {
+			return $title . ' [t:' . $id . ']';
+		},
+		10,
+		2
+	);
+}
+
+// While `ext_hooks` is `personal`: the plugin's exporters and erasers of
+// personal data, two of each that answer, one of pages, among entries and
+// answers that are not as WordPress asks, and its privacy policy text.
+if ( 'personal' === get_option( 'ext_hooks' ) ) {
+	add_filter(
+		'wp_privacy_personal_data_exporters',
+		function ( $exporters ) {
+			return array_merge(
+				$exporters,
+				array(
+					'ext-orders'  => array(
+						'exporter_friendly_name' => 'Orders <b>',
+						'callback'               => 'ext_export_orders',
+					),
+					'ext-text'    => 'not an entry',
+					'ext-unnamed' => array( 'callback' => 'ext_export_orders' ),
+					'ext-idle'    => array( 'exporter_friendly_name' => 'Idle <b>' ),
+					'ext-gone'    => array(
+						'exporter_friendly_name' => 'Gone <b>',
+						'callback'               => 'ext_export_gone',
+					),
+					'ext-bad'     => array(
+						'exporter_friendly_name' => 'Bad <b>',
+						'callback'               => 'ext_export_bad',
+					),
+					'ext-last'    => array(
+						'exporter_friendly_name' => 'Last',
+						'callback'               => 'ext_export_last',
+					),
+				)
+			);
+		}
+	);
+	add_filter(
+		'wp_privacy_personal_data_erasers',
+		function ( $erasers ) {
+			return array_merge(
+				$erasers,
+				array(
+					'ext-orders'  => array(
+						'eraser_friendly_name' => 'Orders <b>',
+						'callback'             => 'ext_erase_orders',
+					),
+					'ext-text'    => 'not an entry',
+					'ext-unnamed' => array( 'callback' => 'ext_erase_orders' ),
+					'ext-idle'    => array( 'eraser_friendly_name' => 'Idle <b>' ),
+					'ext-gone'    => array(
+						'eraser_friendly_name' => 'Gone <b>',
+						'callback'             => 'ext_erase_gone',
+					),
+					'ext-bad'     => array(
+						'eraser_friendly_name' => 'Bad <b>',
+						'callback'             => 'ext_erase_bad',
+					),
+					'ext-last'    => array(
+						'eraser_friendly_name' => 'Last',
+						'callback'             => 'ext_erase_last',
+					),
+				)
+			);
+		}
+	);
+	add_action(
+		'admin_init',
+		function () {
+			wp_add_privacy_policy_content( 'Orders <b>', '<h2>Orders</h2><p class="privacy-policy-tutorial">We keep <em>orders</em>.</p>' );
+			wp_add_privacy_policy_content( 'Orders <b>', '<h2>Orders</h2><p class="privacy-policy-tutorial">We keep <em>orders</em>.</p>' );
+			wp_add_privacy_policy_content( 'No text', '' );
+			wp_add_privacy_policy_content( 'Second', '<p>More.</p>' );
+		}
+	);
+
+	function ext_export_orders( $email, $page ) {
+		$group = array(
+			'group_id'          => 'ext-orders',
+			'group_label'       => 'Orders & more',
+			'group_description' => 'What was ordered.',
+		);
+		if ( 1 === $page ) {
+			$order = array(
+				'item_id' => 'order-1',
+				'data'    => array(
+					array(
+						'name'  => 'Number',
+						'value' => "1 of $email",
+					),
+					array(
+						'name'  => 'Note',
+						'value' => '<a href="https://example.test/">a link</a> <em>and</em> text',
+					),
+				),
+			);
+			return array(
+				'data' => array( $group + $order ),
+				'done' => false,
+			);
+		}
+		$said  = array(
+			'email'     => wp_privacy_anonymize_data( 'email', $email ),
+			'url'       => wp_privacy_anonymize_data( 'url', 'https://example.test/' ),
+			'ip'        => wp_privacy_anonymize_data( 'ip', '203.0.113.9' ),
+			'date'      => wp_privacy_anonymize_data( 'date', '2026-01-02 03:04:05' ),
+			'text'      => wp_privacy_anonymize_data( 'text', 'Some text' ),
+			'longtext'  => wp_privacy_anonymize_data( 'longtext', 'Some text' ),
+			'other'     => wp_privacy_anonymize_data( 'other', 'Some text' ),
+			'title'     => sanitize_title( "Héllo Wörld & <b>More</b> 50% \u{2013} ok" ),
+			'query'     => sanitize_title( 'Héllo Wörld', '', 'query' ),
+			'fallback'  => sanitize_title( '<b></b>', 'none' ),
+			'accents'   => remove_accents( 'Ærøskøbing Straße' ),
+			'user'      => sanitize_user( 'Jö <b>é</b> &amp; %41x  y!' ),
+			'strict'    => sanitize_user( 'Jö <b>é</b> &amp; %41x  y!', true ),
+		);
+		$pairs = array();
+		foreach ( $said as $name => $value ) {
+			$pairs[] = array(
+				'name'  => $name,
+				'value' => $value,
+			);
+		}
+		return array(
+			'data' => array(
+				$group + array(
+					'item_id' => 'order-1',
+					'data'    => array(
+						array(
+							'name'  => 'Paid',
+							'value' => 'yes',
+						),
+					),
+				),
+				$group + array(
+					'item_id' => 'order-2',
+					'data'    => $pairs,
+				),
+			),
+			'done' => true,
+		);
+	}
+
+	function ext_export_bad( $email, $page ) {
+		$answers = array(
+			1 => 'text',
+			2 => array( 'done' => true ),
+			3 => array(
+				'data' => 'text',
+				'done' => true,
+			),
+			4 => array( 'data' => array() ),
+		);
+		return $answers[ $page ];
+	}
+
+	function ext_export_last() {
+		return array(
+			'data' => array(),
+			'done' => true,
+		);
+	}
+
+	function ext_erase_orders( $email, $page ) {
+		update_option( 'ext_ran', "erased $email $page" );
+		return array(
+			'items_removed'  => 1 === $page,
+			'items_retained' => 2 === $page,
+			'messages'       => 1 === $page ? array() : array( 'Order 2 is <em>kept</em> for taxes.' ),
+			'done'           => 2 === $page,
+		);
+	}
+
+	function ext_erase_bad( $email, $page ) {
+		$answer = array(
+			'items_removed'  => false,
+			'items_retained' => false,
+			'messages'       => array(),
+			'done'           => true,
+		);
+		if ( 1 === $page ) {
+			return 'text';
+		}
+		if ( 5 === $page ) {
+			return array( 'messages' => 'text' ) + $answer;
+		}
+		$missing = array(
+			2 => 'items_removed',
+			3 => 'items_retained',
+			4 => 'messages',
+			6 => 'done',
+		);
+		unset( $answer[ $missing[ $page ] ] );
+		return $answer;
+	}
+
+	function ext_erase_last() {
+		return array(
+			'items_removed'  => false,
+			'items_retained' => false,
+			'messages'       => array(),
+			'done'           => true,
+		);
+	}
+}

@@ -1187,6 +1187,7 @@ const SENSITIVE: &[&str] = &[
     "login_enqueue_scripts",
     "login_errors",
     "login_footer",
+    "login_message",
     "lostpassword_errors",
     "lostpassword_form",
     "lostpassword_post",
@@ -1244,6 +1245,8 @@ const SENSITIVE: &[&str] = &[
     "wp_mail_succeeded",
     "wp_set_password",
     "wp_untrash_post_status",
+    "wp_privacy_personal_data_erasers",
+    "wp_privacy_personal_data_exporters",
 ];
 
 /// The hooks made sensitive with an SDK, by name: an extension of an
@@ -1251,7 +1254,7 @@ const SENSITIVE: &[&str] = &[
 /// ([`Grants::made_sensitive`]).
 const MADE_SENSITIVE: [(&str, &[&str]); 2] =
     [("0.9", &MADE_SENSITIVE_9), ("0.10", &MADE_SENSITIVE_10)];
-const MADE_SENSITIVE_10: [&str; 24] = [
+const MADE_SENSITIVE_10: [&str; 27] = [
     "customize_changeset_save_data",
     "login_enqueue_scripts",
     "login_errors",
@@ -1259,6 +1262,7 @@ const MADE_SENSITIVE_10: [&str; 24] = [
     "login_form_bottom",
     "login_form_middle",
     "login_form_top",
+    "login_message",
     "lostpassword_form",
     "lostpassword_post",
     "page_attributes_dropdown_pages_args",
@@ -1276,6 +1280,8 @@ const MADE_SENSITIVE_10: [&str; 24] = [
     "wp_link_query_args",
     "wp_login_failed",
     "wp_untrash_post_status",
+    "wp_privacy_personal_data_erasers",
+    "wp_privacy_personal_data_exporters",
 ];
 const MADE_SENSITIVE_9: [&str; 9] = [
     "heartbeat_received",
@@ -2676,9 +2682,10 @@ impl Grants {
     }
 
     /// Whether `cap` is the extension's own: under `[roles] capabilities`
-    /// by name or by its prefix (`wpcf7_*`), and not one of WordPress's.
+    /// by name or by its prefix (`wpcf7_*`), and neither one of WordPress's
+    /// nor a role of its own, which a check may ask for as a capability.
     pub(crate) fn own_capability(&self, cap: &str) -> bool {
-        named(&self.capabilities, cap) && !core_capability(cap)
+        named(&self.capabilities, cap) && !core_capability(cap) && !CORE_ROLES.contains(&cap)
     }
 
     /// `cap` given to or taken from `role`: its own capabilities on any

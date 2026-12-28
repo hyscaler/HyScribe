@@ -34,7 +34,7 @@ mod viewport;
 
 use hyscribe_phpser::Value;
 
-pub use blocks::BlockType;
+pub use blocks::{BlockType, css_selector};
 pub use kebab::kebab_case;
 pub use resolver::{THEME_SUPPORTS, ThemeSupport};
 pub use variations::instance_class;

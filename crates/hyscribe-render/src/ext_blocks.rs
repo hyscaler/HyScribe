@@ -11,6 +11,8 @@ use hyscribe_phpser::{Key, Value};
 
 use crate::block_hooks::from_php;
 use crate::blocks::Block;
+use crate::core_blocks::{QueryContext, prepared};
+use crate::query_vars::QUERY_VARS;
 use crate::registry::BlockType;
 use crate::template::Renderer;
 
@@ -27,6 +29,23 @@ pub(crate) struct ExtType {
     pub(crate) skips_inner: bool,
     /// What it enqueues when it renders.
     pub(crate) assets: BlockAssets,
+}
+
+/// A registered block type, core's or an extension's.
+pub(crate) enum AnyType {
+    Core(&'static BlockType),
+    Own(Rc<ExtType>),
+}
+
+impl std::ops::Deref for AnyType {
+    type Target = BlockType;
+
+    fn deref(&self) -> &BlockType {
+        match self {
+            AnyType::Core(ty) => ty,
+            AnyType::Own(ty) => &ty.block,
+        }
+    }
 }
 
 fn context_value<'a>(context: &'a [(Key, Value)], name: &str) -> Option<&'a Value> {
@@ -77,6 +96,18 @@ pub(crate) fn parent_entry(block: &Block) -> (String, Vec<(Key, Value)>) {
     (block.name.clone().unwrap_or_default(), attributes)
 }
 
+/// `$block` as it crosses: a `WP_Block`'s name, attributes, context, parsed
+/// block and inner HTML.
+fn wp_block(name: &str, attributes: Value, context: Vec<(Key, Value)>, block: &Block) -> Value {
+    Value::Array(vec![
+        (key("name"), text(name)),
+        (key("attributes"), attributes),
+        (key("context"), Value::Array(context)),
+        (key("parsed_block"), crossing(block).to_php()),
+        (key("inner_html"), Value::String(block.inner_html.clone())),
+    ])
+}
+
 /// `$parent_block`: the entry's name and attributes, `null` for a root block.
 fn parent_value(parent: Option<&(String, Vec<(Key, Value)>)>) -> Value {
     match parent {
@@ -109,6 +140,7 @@ pub(crate) fn filtered_metadata(metadata: Value) -> Value {
     let settings: Vec<(Key, Value)> = [
         field("attributes", "attributes"),
         field("supports", "supports"),
+        field("selectors", "selectors"),
         field("usesContext", "uses_context"),
         field("providesContext", "provides_context"),
     ]
@@ -133,6 +165,7 @@ pub(crate) fn filtered_metadata(metadata: Value) -> Value {
     for (setting, name) in [
         ("attributes", "attributes"),
         ("supports", "supports"),
+        ("selectors", "selectors"),
         ("uses_context", "usesContext"),
         ("provides_context", "providesContext"),
     ] {
@@ -186,6 +219,15 @@ impl Renderer<'_> {
         made
     }
 
+    /// The type a block is registered as.
+    pub(crate) fn type_of(&mut self, block: &Block) -> Option<AnyType> {
+        let name = block.name.as_deref()?;
+        match crate::registry::block_type(name) {
+            Some(ty) => Some(AnyType::Core(ty)),
+            None => self.ext_type(name).map(AnyType::Own),
+        }
+    }
+
     /// What an extension's block type enqueues once it has rendered, as
     /// `WP_Block::render()` does it.
     pub(crate) fn enqueue_ext_assets(&mut self, name: &str) {
@@ -211,9 +253,70 @@ impl Renderer<'_> {
             .get_or_insert_with(|| hooks::has_filter("render_block_context"))
     }
 
-    /// The context blocks below this point can read, by name: the post, the
-    /// query a `core/query` block provides, then what blocks of extensions
-    /// provide.
+    /// The entries of `provided` the blocks here have: from the item or the
+    /// root block they are in.
+    fn in_reach(&self) -> &[(String, Value)] {
+        let from = self.item_from.max(self.root_from).unwrap_or_default();
+        self.provided.get(from..).unwrap_or_default()
+    }
+
+    /// `$name` of the context the blocks around provide, the nearest's.
+    fn provided_value(&self, name: &str) -> Option<&Value> {
+        let mut near = self.in_reach().iter().rev();
+        near.find(|(given, _)| given == name).map(|(_, v)| v)
+    }
+
+    /// Adds what a block of type `ty` provides its inner blocks.
+    pub(crate) fn provide(&mut self, ty: &BlockType, attributes: &Value) {
+        for (name, attribute) in &ty.provides_context {
+            if let Some(value) = attributes.get_str(attribute) {
+                self.provided.push((name.clone(), value.clone()));
+            }
+        }
+    }
+
+    /// Reads the query the context gives `block`, one of the query loop's:
+    /// `core/query`'s or that of an extension's block.
+    pub(crate) fn read_query(&mut self, block: &Block) {
+        let set = |name| self.provided_value(name).filter(|v| **v != Value::Null);
+        let mut query = QueryContext {
+            id: set("queryId").cloned(),
+            query: set("query").cloned().unwrap_or(Value::Null),
+            display_layout: set("displayLayout").cloned(),
+            enhanced_pagination: set("enhancedPagination").is_some_and(|v| !v.is_empty()),
+            block: None,
+        };
+        if hooks::has_filter(QUERY_VARS) {
+            query.block = Some(self.block_arg(block));
+        }
+        self.context.query = Some(query);
+    }
+
+    /// The `$block` a filter is handed for a block of core.
+    fn block_arg(&mut self, block: &Block) -> Value {
+        let name = block.name.clone().unwrap_or_default();
+        let context = match &self.filtered {
+            Some(context) => context.clone(),
+            None => {
+                let uses = self.uses_of(block);
+                self.own_context(&uses)
+            }
+        };
+        let attributes = prepared(&name, block.attrs.as_deref().unwrap_or_default());
+        wp_block(&name, attributes, context, block)
+    }
+
+    /// `$block->context` of a block no filter answered for.
+    fn own_context(&self, uses: &[String]) -> Vec<(Key, Value)> {
+        let mut context = self.block_context(uses);
+        if self.in_item() {
+            self.with_post(&mut context);
+        }
+        context
+    }
+
+    /// The context blocks below this point can read, by name: the post, then
+    /// what the blocks around provide.
     fn available_context(&self) -> Vec<(Key, Value)> {
         let mut available: Vec<(Key, Value)> = Vec::new();
         let mut put = |name: &str, value: Value| {
@@ -232,19 +335,7 @@ impl Renderer<'_> {
                 put("postType", text(&post.post_type));
             }
         }
-        let (own, from) = match self.item_from.max(self.root_from) {
-            Some(from) => (None, from),
-            None => (self.context.query.as_ref(), 0),
-        };
-        if let Some(query) = own {
-            put("queryId", query.id.clone().unwrap_or(Value::Null));
-            put("query", query.query.clone());
-            if let Some(layout) = &query.display_layout {
-                put("displayLayout", layout.clone());
-            }
-            put("enhancedPagination", Value::Bool(query.enhanced_pagination));
-        }
-        for (name, value) in self.provided.get(from..).unwrap_or_default() {
+        for (name, value) in self.in_reach() {
             put(name, value.clone());
         }
         available
@@ -278,14 +369,10 @@ impl Renderer<'_> {
         }
     }
 
-    /// The `uses_context` of a block type, an extension's or core's.
-    fn uses_of(&mut self, name: &str) -> Vec<String> {
-        match self.ext_type(name) {
-            Some(ty) => ty.block.uses_context.clone(),
-            None => crate::registry::block_type(name)
-                .map(|ty| ty.uses_context.clone())
-                .unwrap_or_default(),
-        }
+    /// The `uses_context` of a block's type.
+    fn uses_of(&mut self, block: &Block) -> Vec<String> {
+        let ty = self.type_of(block);
+        ty.map(|ty| ty.uses_context.clone()).unwrap_or_default()
     }
 
     /// Whether a block is rendered in an item of a post template, whose
@@ -334,8 +421,7 @@ impl Renderer<'_> {
     /// block's context, and what the blocks below it have available, with
     /// the keys the block uses restored where the filter took them out.
     pub(crate) fn render_filtered(&mut self, block: &Block) -> Vec<u8> {
-        let name = block.name.clone().unwrap_or_default();
-        let uses = self.uses_of(&name);
+        let uses = self.uses_of(block);
         let root = self.block_parents.is_empty();
         let input = self.filter_input(&uses);
         let answered = self.filter_context(input, block);
@@ -402,38 +488,22 @@ impl Renderer<'_> {
         let attributes = Value::Array(ty.block.prepare(parsed));
         let context = match self.filtered.take() {
             Some(context) => context,
-            None => {
-                let mut context = self.block_context(&ty.block.uses_context);
-                if self.in_item() {
-                    self.with_post(&mut context);
-                }
-                context
-            }
+            None => self.own_context(&ty.block.uses_context),
         };
-        let before = self.provided.len();
-        for (name, attribute) in &ty.block.provides_context {
-            if let Some(value) = attributes.get_str(attribute) {
-                self.provided.push((name.clone(), value.clone()));
-            }
-        }
         let skipped = ty.dynamic && ty.skips_inner;
         let content = if skipped {
             Vec::new()
         } else {
-            self.saved_markup(block)
+            let before = self.provided.len();
+            self.provide(&ty.block, &attributes);
+            let content = self.saved_markup(block);
+            self.provided.truncate(before);
+            content
         };
-        self.provided.truncate(before);
         if !ty.dynamic {
             return Some(content);
         }
-        let given = crossing(block);
-        let arg = Value::Array(vec![
-            (key("name"), text(&ty.name)),
-            (key("attributes"), attributes.clone()),
-            (key("context"), Value::Array(context)),
-            (key("parsed_block"), given.to_php()),
-            (key("inner_html"), Value::String(block.inner_html.clone())),
-        ]);
+        let arg = wp_block(&ty.name, attributes.clone(), context, block);
         let args = [attributes, Value::String(content), arg];
         let answer =
             crate::supports::rendering((&ty.name, &ty.block), parsed, self.own_styles(), || {

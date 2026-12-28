@@ -33,7 +33,9 @@ use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::nav_menus::MenusSite;
 use hyscribe_admin::own_taxonomies::TaxonomyScreen;
 use hyscribe_admin::own_types::{OwnTaxonomy, OwnType};
-use hyscribe_admin::page::{PageSite, REMOVABLE, Request, query_strings};
+use hyscribe_admin::page::{
+    PageSite, REMOVABLE, Request, query_strings, removable_query_args, without_removable,
+};
 use hyscribe_admin::plugins::{Args as PluginArgs, Plugin, plugins};
 use hyscribe_admin::posts::{
     Answer, BULK, ListArgs, PostType, PostsSite, ScreenQuery, edit, kept_ids, sorted_ids,
@@ -56,8 +58,8 @@ use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_w
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
 use hyscribe_phpser::{
-    Key, Value, addslashes, is_empty_string, json_encode, lookup, parse_str, remove_query_arg,
-    stripslashes, urlencode,
+    Key, Value, addslashes, is_empty_string, json_encode, lookup, parse_str, stripslashes,
+    urlencode,
 };
 use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
@@ -578,6 +580,34 @@ impl ActionSite for Admin<'_> {
     }
 }
 
+/// The post types the extensions registered, as hs-admin shows them.
+pub(crate) fn own_types(site: &Site) -> Vec<OwnType> {
+    let Some(running) = site.running.as_ref() else {
+        return Vec::new();
+    };
+    let taxonomies = running.request.taxonomies();
+    let types = running.request.post_types().into_iter();
+    types
+        .map(|(name, args)| {
+            let own = taxonomies
+                .iter()
+                .filter(|taxonomy| taxonomy.object_types.contains(&name))
+                .map(|taxonomy| OwnTaxonomy::registered(&taxonomy.name, &taxonomy.args))
+                .collect();
+            OwnType::registered(&name, &args, own)
+        })
+        .collect()
+}
+
+/// The taxonomies the extensions registered, as hs-admin shows them.
+pub(crate) fn own_taxonomies(site: &Site) -> Vec<TaxonomyScreen> {
+    let running = site.running.iter();
+    let registered = running.flat_map(|running| running.request.taxonomies());
+    registered
+        .map(|own| TaxonomyScreen::registered(&own.name, &own.object_types, &own.args))
+        .collect()
+}
+
 impl MenuUser for Admin<'_> {
     /// A capability of an extension's page may name several, joined by `|`:
     /// any one shows the page.
@@ -586,34 +616,10 @@ impl MenuUser for Admin<'_> {
         cap.split('|').any(has)
     }
     fn own_types(&self) -> Vec<OwnType> {
-        let Some(running) = self.site.running.as_ref() else {
-            return Vec::new();
-        };
-        let taxonomies = running.request.taxonomies();
-        let types = running.request.post_types();
-        types
-            .into_iter()
-            .map(|(name, args)| {
-                let own = taxonomies
-                    .iter()
-                    .filter(|taxonomy| taxonomy.object_types.contains(&name))
-                    .map(|taxonomy| OwnTaxonomy::registered(&taxonomy.name, &taxonomy.args))
-                    .collect();
-                OwnType::registered(&name, &args, own)
-            })
-            .collect()
+        own_types(self.site)
     }
     fn own_taxonomies(&self) -> Vec<TaxonomyScreen> {
-        let Some(running) = self.site.running.as_ref() else {
-            return Vec::new();
-        };
-        let registered = running.request.taxonomies();
-        registered
-            .iter()
-            .map(|taxonomy| {
-                TaxonomyScreen::registered(&taxonomy.name, &taxonomy.object_types, &taxonomy.args)
-            })
-            .collect()
+        own_taxonomies(self.site)
     }
     fn classic_widgets(&self) -> bool {
         classic_screen(self)
@@ -811,8 +817,7 @@ fn posted(
     (url, origin, browser): (&str, &str, &Browser),
 ) -> Option<Response> {
     let screen = path.strip_prefix("/hs-admin/").unwrap_or_default();
-    let canonical =
-        String::from_utf8_lossy(&remove_query_arg(&REMOVABLE, url.as_bytes())).into_owned();
+    let canonical = saves::text(&without_removable(url.as_bytes()));
     let raw = String::from_utf8_lossy(&stripslashes(request_uri.as_bytes())).into_owned();
     let query = raw.split_once('?').map_or("", |(_, query)| query);
     let request = Request {
@@ -857,9 +862,7 @@ fn extension_action(admin: &Admin, screen: &str, asked: &Asked) -> Option<Respon
     if admin_menu(admin, &opened, Look::Block, "").is_none() {
         return Some(served(admin, Answer::from_page(None)));
     }
-    running.viewer.hold_writes(true);
     let answered = loaded(admin, &running.request, &hook);
-    running.viewer.hold_writes(false);
     let blank = || response(StatusCode::OK, screen_headers(), Vec::new());
     answered.or_else(|| (!lists).then(blank))
 }
@@ -2263,12 +2266,13 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
     let mut vars = HashMap::new();
     // The extensions' taxonomies, which `WP_Query` filters by through their
     // query variable, or `taxonomy` with `term`.
-    let own: Vec<OwnTaxonomy> = admin
-        .own_types()
-        .into_iter()
-        .flat_map(|kind| kind.taxonomies)
+    let own: Vec<OwnTaxonomy> = hyscribe_model::hooks::taxonomies()
+        .iter()
+        .map(|own| OwnTaxonomy::registered(&own.name, &own.args))
         .collect();
     let mut chosen: Vec<(String, String)> = Vec::new();
+    let mut notice = removable_query_args(false);
+    notice.extend(REMOVABLE.map(<[u8]>::to_vec));
     for (key, value) in args.as_array().unwrap_or_default() {
         if !matches!(key, Key::String(key) if key == b"paged") {
             named += 1;
@@ -2385,7 +2389,7 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                 ]
                 .contains(&key.as_slice()) => {}
             // Only an extension's list has arguments core does not read, which
-            // its hooks may.
+            // its hooks may; any list has those of a notice.
             (Key::String(key), _)
                 if !crate::rewrite::is_query_var(&String::from_utf8_lossy(key))
                     && !admin
@@ -2394,7 +2398,7 @@ fn list_args(admin: &Admin, request_uri: &str) -> Option<ListArgs> {
                         .type_query_vars()
                         .any(|var| var.as_bytes() == key) =>
             {
-                added = true;
+                added |= !notice.iter().any(|arg| arg == key);
             }
             _ => return None,
         }
@@ -2700,8 +2704,7 @@ pub(crate) fn screen(
     if admin.site.constants.media_trash && media.contains(&screen) {
         return None;
     }
-    let canonical =
-        String::from_utf8_lossy(&remove_query_arg(&REMOVABLE, url.as_bytes())).into_owned();
+    let canonical = saves::text(&without_removable(url.as_bytes()));
     let raw = String::from_utf8_lossy(&stripslashes(request_uri.as_bytes())).into_owned();
     let query = raw.split_once('?').map_or("", |(_, query)| query);
     // `wp_set_up_cross_origin_isolation()`, on the screen's `load-` action.
@@ -3638,8 +3641,7 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let text = saves::text;
                 let url = text(&[scheme, &here].concat());
                 let origin = text(&[scheme, host].concat());
-                let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
-                let canonical = String::from_utf8_lossy(&canonical).into_owned();
+                let canonical = text(&without_removable(url.as_bytes()));
                 let request = Request {
                     canonical: &canonical,
                     origin: &origin,

@@ -213,6 +213,8 @@ pub struct State {
     /// `wp_interactivity_state()` and `wp_interactivity_config()` calls: the
     /// kind (`state` or `config`), the namespace and the data given.
     pub interactivity: Vec<(String, String, Option<String>)>,
+    /// `interactivity::derive()`: the store, the path and the callback.
+    pub derived: Vec<(String, String, u32)>,
     /// Inline scripts and styles: handle, data and whether before.
     pub inline: Vec<(AssetKind, String, String, bool)>,
     /// `wp_script_add_data()` and `wp_style_add_data()`: handle, key and value.
@@ -360,6 +362,8 @@ pub struct State {
     pub meta_boxes: Vec<MetaBox>,
     /// `remove_meta_box()`s: the ID, the post types and the context.
     pub removed_meta_boxes: Vec<(String, Vec<String>, String)>,
+    /// `wp_add_privacy_policy_content()`s: the name and the text (SDK 0.10).
+    pub policies: Vec<(String, String)>,
     /// `add_help_tab()`s of the page being loaded (SDK 0.10).
     pub help_tabs: Vec<HelpTab>,
     /// `set_help_sidebar()`'s markup, if called.

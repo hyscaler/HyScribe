@@ -1009,6 +1009,8 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(count_posts(state, ("t".into(), vec![1])), Err(none()));
     assert_eq!(set_count(state, ("t".into(), 1, 1)), Err(none()));
     assert_eq!(cookie(state, "k"), Err(none()));
+    let place = (String::from("ext/a"), String::from("b"), 1);
+    assert_eq!(derive(state, place), Err(none()));
     let get = |name: &str, args: Vec<Lifted>| {
         lifted_all(args).and_then(|args| context_get(state, name.into(), args))
     };
@@ -1772,6 +1774,10 @@ fn a_requests_files_are_kept_as_the_manifest_and_site_say() {
     // Granted, but in `init`, which has no request.
     let none = || SdkError::Failed(IN_REQUEST.into());
     assert_eq!(handle_upload(state, "ok".into(), "logs"), Err(none()));
+    assert_eq!(
+        add_policy_content(state, ("A".into(), "a".into())),
+        Err(none())
+    );
     assert_eq!(media_handle_upload(state, "ok".into(), 0), Err(none()));
     assert_eq!(kept_list(state, "logs"), Err(none()));
     assert_eq!(kept_read(state, ("logs/a.csv".into(), 0, 1)), Err(none()));
@@ -3768,6 +3774,13 @@ fn refused_setup_calls_leave_the_last_registration_free() {
         let refused = pattern(state, "x".into(), "{}", call);
         assert_eq!(refused, Err(SdkError::Invalid(elsewhere.into())));
     }
+    for category in [false, true] {
+        let refused = unregister_pattern(state, "x".into(), category);
+        assert_eq!(refused, Err(SdkError::Invalid(elsewhere.into())));
+        let long = unregister_pattern(state, "x".repeat(MAX_NAME + 1), category);
+        let why = format!("a name is at most {MAX_NAME} bytes");
+        assert_eq!(long, Err(SdkError::Invalid(why)));
+    }
     assert!(theme_image_size(state, ("x".into(), 1, 1, invalid.clone())).is_err());
     assert!(supported(state, "x".into(), vec![invalid]).is_err());
     let arg = |size| (Kind::Text, 0, 0.0, "a".repeat(size));
@@ -5629,6 +5642,72 @@ fn meta_boxes_are_refused_outside_their_hooks() {
     );
 }
 
+/// While the main query's hooks run, a global conditional tag is the
+/// query's; the site answers before and after.
+#[test]
+fn a_conditional_tag_is_the_main_query_s_while_its_hooks_run() {
+    use crate::main_query::MainQuery;
+    let (store, request, _site) = live_store(crate::Grants::default());
+    let is = |name: &str| context_is(store.data(), name.into(), Vec::new());
+    assert_eq!((is("is_home"), is("is_search")), (Ok(true), Ok(false)));
+    let flags = ["is_search".to_string()].into();
+    let query = MainQuery::new(Default::default(), flags, Default::default());
+    *request.0.main_query.lock().unwrap() = Some(query);
+    assert_eq!((is("is_home"), is("is_search")), (Ok(false), Ok(true)));
+    *request.0.main_query.lock().unwrap() = None;
+    assert_eq!(is("is_home"), Ok(true));
+}
+
+/// A privacy policy text is suggested on `admin_init` or after it, once for
+/// the same name and text, neither empty, within the bounds.
+#[test]
+fn a_policy_text_is_suggested_from_admin_init_on() {
+    use hyscribe_model::hooks::Dispatch as _;
+    let (store, request, _site) = live_store(crate::Grants::default());
+    let state = store.data();
+    let add = |name: &str, text: &str| add_policy_content(state, (name.into(), text.into()));
+    let early = Err(SdkError::Denied(
+        "a policy text is suggested in hs-admin, from admin_init on".into(),
+    ));
+    assert_eq!(add("A", "a"), early);
+    request.0.entered("admin_menu", true);
+    assert_eq!(add("A", "a"), early);
+    request.0.entered("admin_init", true);
+    for (name, text) in [("A", "a"), ("A", "a"), ("", "b"), ("B", ""), ("A", "b")] {
+        assert_eq!(add(name, text), Ok(()));
+    }
+    let two = |name: &str, text: &str| (name.to_string(), text.to_string());
+    assert_eq!(request.policy_content(), [two("A", "a"), two("A", "b")]);
+    let long = Err(SdkError::Invalid(
+        "a policy text has a name of at most 1024 bytes and is at most 64 KiB".into(),
+    ));
+    let (name, text) = ("n".repeat(MAX_TITLE), "t".repeat(MAX_POLICY));
+    assert_eq!(add(&name, &text), Ok(()));
+    assert_eq!(add(&format!("{name}n"), "t"), long);
+    assert_eq!(add("N", &format!("{text}t")), long);
+    for n in 3..64 {
+        assert_eq!(add("Many", &n.to_string()), Ok(()));
+    }
+    let full = "a request takes at most 64 policy texts";
+    assert_eq!(add("Many", "more"), Err(SdkError::Invalid(full.into())));
+    // One it holds already is no more.
+    assert_eq!(add("A", "a"), Ok(()));
+    assert_eq!(request.policy_content().len(), 64);
+}
+
+/// After `admin_init` ran, a policy text is taken in any later action.
+#[test]
+fn a_policy_text_is_suggested_after_admin_init() {
+    use hyscribe_model::hooks::{Dispatch, count_unattached, scoped};
+    let (store, request, _site) = live_store(crate::Grants::default());
+    let request = Arc::new(request);
+    let dispatch: Arc<dyn Dispatch> = request.clone();
+    scoped(&dispatch, || count_unattached("admin_init", Vec::new));
+    let added = add_policy_content(store.data(), ("A".into(), "a".into()));
+    assert_eq!(added, Ok(()));
+    assert_eq!(request.policy_content().len(), 1);
+}
+
 /// A Help tab or sidebar is set in the load action of the extension's own
 /// page only, never in `init`.
 #[test]
@@ -6024,4 +6103,44 @@ fn comments_are_limited_in_their_query_s_filter_only() {
     let why = "answered on comments_clauses or comment_feed_where only";
     let denied = Err(SdkError::Denied(why.into()));
     assert_eq!(limit_comments(store.data_mut(), args), denied);
+}
+
+/// An answer to a query loop's filter names the meta keys and taxonomies its
+/// manifest reads or the block's own, in lists as long as a query's.
+#[test]
+fn a_loop_s_changed_arguments_are_granted_and_bounded() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let given = json(r#"{"tax_query":{"relation":"AND","0":[{"taxonomy":"given"}]}}"#);
+    let grants = crate::Grants::default();
+    let answered = |answer: &str| loop_vars(&grants, &given, &json(answer));
+    assert_eq!(answered("5"), Ok(()));
+    assert_eq!(answered(r#"{"post_type":"post","post__in":[1]}"#), Ok(()));
+    assert_eq!(
+        answered(r#"{"tax_query":[{"taxonomy":"given","terms":[1]}]}"#),
+        Ok(())
+    );
+    let other = answered(r#"{"tax_query":[{"taxonomy":"other","terms":[1]}]}"#);
+    assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
+    let meta = answered(r#"{"meta_query":[[{"key":"k"}]]}"#);
+    assert!(matches!(meta, Err(SdkError::Denied(_))), "{meta:?}");
+    assert_eq!(answered(r#"{"meta_key":""}"#), Ok(()));
+    let named = answered(r#"{"meta_key":"k"}"#);
+    assert!(matches!(named, Err(SdkError::Denied(_))), "{named:?}");
+    let ids = vec!["1"; crate::MAX_QUERY_LIST + 1].join(",");
+    let long = answered(&format!(r#"{{"post__in":[{ids}]}}"#));
+    assert!(matches!(long, Err(SdkError::Invalid(_))), "{long:?}");
+}
+
+/// A store's objects are arrays at every depth, but for an empty one.
+#[test]
+fn a_store_s_objects_are_arrays() {
+    let data = json_decode_objects(br#"{"a":{"7":{}}}"#).unwrap();
+    let empty = Value::Object {
+        class: b"stdClass".to_vec(),
+        properties: Vec::new(),
+    };
+    let inner = Value::Array(vec![(Key::Int(7), empty)]);
+    let stored = Value::Array(vec![(Key::String(b"a".to_vec()), inner)]);
+    assert_eq!(store_data(data), Some(stored));
+    assert_eq!(store_data(Value::Int(1)), None);
 }

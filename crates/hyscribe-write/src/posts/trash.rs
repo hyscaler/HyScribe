@@ -451,8 +451,8 @@ pub(crate) async fn delete(
     if to_trash && matches!(kind, Kind::Post | Kind::Page) && post.status != "trash" {
         return Box::pin(trash(write, ctx, id, None)).await;
     }
-    let own = registered.map_or(&[][..], PostType::taxonomies);
-    delete_one(write, ctx, (id, kind), own).await?;
+    let own = super::own_taxonomies(registered, &post.post_type);
+    delete_one(write, ctx, (id, kind), &own).await?;
     Ok(true)
 }
 

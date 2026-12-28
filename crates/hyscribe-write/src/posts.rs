@@ -7,16 +7,21 @@
 //! default install never reaches, answer [`Error::Unported`], and the
 //! caller's action rolls back.
 
+use std::borrow::Cow;
+
 use hyscribe_config::Constants;
 use hyscribe_db::{PostFields, Write};
 use hyscribe_kses::sanitize_key;
 use hyscribe_phpser::{Key, Value};
+use hyscribe_render::custom_css::wp_strip_custom_css_from_blocks;
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::post::POST_FORMATS;
 
+use crate::caps::Caps;
 use crate::options::{Meta, add_metadata, delete_metadata, get_metadata, update_metadata};
 use crate::terms::{
-    Registered, Taxonomy, TermError, TermList, TermRef, wp_set_post_categories, wp_set_post_terms,
+    Registered, Taxonomy, TaxonomyRef, TermError, TermList, TermRef, wp_set_post_categories,
+    wp_set_post_terms,
 };
 use crate::{Error, cron};
 
@@ -142,6 +147,9 @@ pub struct PostArgs {
     /// takes them, slashed; the caller passes only taxonomies whose terms
     /// the user may assign.
     pub tax_input: Vec<(Taxonomy, Vec<u8>)>,
+    /// `tags_input`, for a type with core's tags: a text or a list, slashed;
+    /// the caller passes it only for a user who may assign them.
+    pub tags_input: Option<Value>,
     /// `tax_input` of the taxonomies an extension registered: a text, or a
     /// list of IDs and texts, slashed; the caller passes only those the
     /// user may assign.
@@ -280,6 +288,79 @@ fn term_ref(term: &Value) -> TermRef<'_> {
         Value::Int(id) => TermRef::Id(id.cast_unsigned()),
         term => TermRef::Text(term.as_bytes().unwrap_or_default()),
     }
+}
+
+/// `wp_set_post_terms( $id, $given, $taxonomy )` of a text or a list.
+async fn set_given_terms(
+    write: &mut Write<'_>,
+    id: u64,
+    given: &Value,
+    taxonomy: TaxonomyRef<'_>,
+) -> Result<()> {
+    let (list, text) = match given {
+        Value::Array(list) => (
+            list.iter().map(|(_, term)| term_ref(term)).collect(),
+            Vec::new(),
+        ),
+        _ => (Vec::<TermRef<'_>>::new(), given.to_php_string()),
+    };
+    let terms = match given {
+        Value::Array(_) => TermList::List(&list),
+        _ => TermList::Text(&text),
+    };
+    wp_set_post_terms(write, id, terms, taxonomy, false).await?;
+    Ok(())
+}
+
+/// The taxonomies extensions registered for a post of `post_type`:
+/// `registered`'s own, or those linked to a type of core's.
+fn own_taxonomies<'a>(registered: Option<&'a PostType>, post_type: &str) -> Cow<'a, [Registered]> {
+    match registered {
+        Some(registered) => Cow::Borrowed(registered.taxonomies()),
+        None => Cow::Owned(Registered::linked(post_type)),
+    }
+}
+
+/// `default_term_<name>` of `taxonomy`, for a post without a term of it.
+async fn default_term(
+    write: &mut Write<'_>,
+    id: u64,
+    taxonomy: &Registered,
+) -> Result<Option<u64>> {
+    if !taxonomy.default_term || !write.object_terms(id, &taxonomy.name).await?.is_empty() {
+        return Ok(None);
+    }
+    let default = site::option_int(write, &format!("default_term_{}", taxonomy.name)).await?;
+    Ok((default != 0).then_some(default))
+}
+
+/// The terms `wp_insert_post()` sets of the extensions' taxonomies `own`:
+/// those `given`, and the default term where a post has none and `ctx`'s
+/// user may assign it. An empty choice keeps the terms of such a taxonomy.
+async fn filed(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, mut given): (u64, Vec<(Registered, Value)>),
+    own: &[Registered],
+) -> Result<Vec<(Registered, Value)>> {
+    for taxonomy in own.iter().filter(|own| own.default_term) {
+        let chosen =
+            |(own, terms): &(Registered, Value)| own.name != taxonomy.name || !terms.is_empty();
+        given.retain(chosen);
+        if given.iter().any(|(own, _)| own.name == taxonomy.name) {
+            continue;
+        }
+        let Some(default) = default_term(write, id, taxonomy).await? else {
+            continue;
+        };
+        let assign = hyscribe_auth::caps::taxonomy_cap_of(&taxonomy.name, "assign_terms");
+        let caps = Caps::load(write, ctx.user, None, ctx.constants).await?;
+        if assign.is_some_and(|cap| caps.can(&cap, &[])) {
+            let default = Value::Int(default.cast_signed());
+            given.push((taxonomy.clone(), Value::Array(vec![(Key::Int(0), default)])));
+        }
+    }
+    Ok(given)
 }
 
 /// PHP's truthiness of a string: neither empty nor `"0"`.
@@ -444,6 +525,7 @@ async fn update_args(
         page_template: Vec::new(),
         listed_templates: None,
         tax_input: Vec::new(),
+        tags_input: None,
         registered_terms: Vec::new(),
         meta_input: Vec::new(),
         thumbnail: None,
@@ -673,6 +755,8 @@ pub enum Edited<'a> {
     NewOf(&'a PostType),
     /// `post.php?action=edit` of a post.
     Existing(u64),
+    /// The same of a post another user holds the lock of, which they keep.
+    Held(u64),
 }
 
 /// What a view of the block editor writes, in PHP's order: a new post's
@@ -688,28 +772,24 @@ pub async fn block_editor_view(
     theme: Option<(&str, &str)>,
 ) -> Result<(u64, u64)> {
     // The theme pattern cache transient PHP also writes is skipped.
+    let held = matches!(edited, Edited::Held(_));
     let id = match edited {
         Edited::New(post_type, formats) => {
             get_default_post_to_edit(write, ctx, (post_type, formats)).await?
         }
         Edited::NewOf(post_type) => default_registered_post(write, ctx, post_type).await?,
-        Edited::Existing(id) => id,
+        Edited::Existing(id) | Edited::Held(id) => id,
     };
     let styles = match theme {
         Some((stylesheet, _)) => get_user_global_styles_post_id(write, ctx, stylesheet).await?,
         None => 0,
     };
-    // `wp_set_post_lock()`.
-    let lock = Value::String(format!("{}:{}", ctx.now, ctx.user).into_bytes());
-    update_metadata(
-        write,
-        Meta::Post,
-        id,
-        "_edit_lock",
-        &lock,
-        &Value::String(Vec::new()),
-    )
-    .await?;
+    if !held {
+        // `wp_set_post_lock()`.
+        let lock = Value::String(format!("{}:{}", ctx.now, ctx.user).into_bytes());
+        let any = Value::String(Vec::new());
+        update_metadata(write, Meta::Post, id, "_edit_lock", &lock, &any).await?;
+    }
     if let Some((stylesheet, name)) = theme {
         custom_css_post_lookup(write, stylesheet, name).await?;
     }
@@ -784,17 +864,23 @@ pub async fn wp_publish_post(
     if post.status == "publish" {
         return Ok(());
     }
-    // Of the taxonomies ported, only categories have a default term.
     let kind = Kind::of_registered(&post.post_type, registered)?;
     if kind == Kind::Attachment {
         return Err(Error::Unported("publishing an attachment"));
     }
+    let own = own_taxonomies(registered, &post.post_type);
     let filed = kind.taxonomies().contains(&Taxonomy::Category);
     if filed && write.object_terms(id, "category").await?.is_empty() {
         let default = site::option_int(write, "default_category").await?;
         if default != 0 {
             let terms = TermList::List(&[TermRef::Id(default)]);
             wp_set_post_terms(write, id, terms, Taxonomy::Category, false).await?;
+        }
+    }
+    for taxonomy in own.iter() {
+        if let Some(default) = default_term(write, id, taxonomy).await? {
+            let terms = TermList::List(&[TermRef::Id(default)]);
+            wp_set_post_terms(write, id, terms, taxonomy, false).await?;
         }
     }
     write.set_post_status(id, "publish").await?;
@@ -808,7 +894,7 @@ pub async fn wp_publish_post(
         kind,
         ("publish", &post.status),
         (id, &value),
-        registered.map_or(&[], PostType::taxonomies),
+        &own,
     )
     .await?;
     fired::post_action(write, "edit_post", (id, &value), &[]);
@@ -833,10 +919,15 @@ pub(crate) fn sanitize(mut args: PostArgs, ctx: &Context) -> PostArgs {
     args.excerpt = crate::convert_invalid_entities(&args.excerpt);
     if !ctx.unfiltered_html {
         let post_kses = |text: &[u8]| hyscribe_render::kses::wp_kses_post(text, &ctx.upload_host);
-        // content_save_pre: wp_filter_global_styles_post(), then kses.
+        // content_save_pre, custom CSS first for want of `edit_css`. It goes once
+        // more at the end: the legacy kses parser drops null bytes, which can
+        // make a block of a comment. WordPress keeps that block's CSS.
         let styles = |text: &[u8]| {
+            let stripped = wp_strip_custom_css_from_blocks(text);
+            let text = stripped.as_deref().unwrap_or(text);
             let filtered = styles().global_styles().filter_global_styles_post(text);
-            post_kses(filtered.as_deref().unwrap_or(text))
+            let kept = post_kses(filtered.as_deref().unwrap_or(text));
+            wp_strip_custom_css_from_blocks(&kept).unwrap_or(kept)
         };
         args.title = hyscribe_render::kses::wp_kses_data(&args.title);
         args.content = styles(&args.content);
@@ -1143,22 +1234,20 @@ async fn store(
         let terms: Vec<TermRef<'_>> = category.iter().map(|&term| TermRef::Id(term)).collect();
         wp_set_post_categories(write, id, &terms, false).await?;
     }
+    let tagged = kind.taxonomies().contains(&Taxonomy::PostTag);
+    if let Some(tags) = args.tags_input.as_ref().filter(|_| tagged) {
+        set_given_terms(write, id, tags, Taxonomy::PostTag.into()).await?;
+    }
     for (taxonomy, terms) in &args.tax_input {
         wp_set_post_terms(write, id, TermList::Text(terms), *taxonomy, false).await?;
     }
-    for (taxonomy, terms) in &args.registered_terms {
-        let (list, text) = match terms {
-            Value::Array(list) => (
-                list.iter().map(|(_, term)| term_ref(term)).collect(),
-                Vec::new(),
-            ),
-            _ => (Vec::<TermRef<'_>>::new(), terms.to_php_string()),
-        };
-        let terms = match terms {
-            Value::Array(_) => TermList::List(&list),
-            _ => TermList::Text(&text),
-        };
-        wp_set_post_terms(write, id, terms, taxonomy, false).await?;
+    let own = own_taxonomies(registered.as_ref(), &fields.post_type);
+    let mut given_terms = args.registered_terms;
+    if fields.status != "auto-draft" {
+        given_terms = filed(write, ctx, (id, given_terms), &own).await?;
+    }
+    for (taxonomy, terms) in &given_terms {
+        set_given_terms(write, id, terms, taxonomy.into()).await?;
     }
     let given = args.meta_input.iter().map(|(key, value)| (*key, value));
     let more = meta.iter().map(|(key, value)| (key.as_str(), value));
@@ -1228,8 +1317,7 @@ async fn store(
     }
     let status = (fields.status.as_str(), previous.as_str());
     let post = fired::saved_post(write, id, (status, &fields.post_type), template).await?;
-    let own = registered.as_ref().map_or(&[][..], PostType::taxonomies);
-    hooks::transition(write, ctx, kind, status, (id, &post), own).await?;
+    hooks::transition(write, ctx, kind, status, (id, &post), &own).await?;
     let update = before.is_some();
     if let Some(before) = &before {
         fired::post_action(write, "edit_post", (id, &post), &[]);

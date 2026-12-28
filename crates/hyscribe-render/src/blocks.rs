@@ -219,6 +219,18 @@ pub fn parse_blocks(document: &[u8]) -> Vec<Block> {
     parser.output
 }
 
+/// The decoded attributes of the JSON of `delimiter`, one of `doc`'s: none
+/// when it has none, `None` when it is not valid (PHP's `null`).
+pub(crate) fn parsed_attributes(doc: &[u8], delimiter: &Delimiter) -> Option<Vec<(Key, Value)>> {
+    let Some((at, length)) = delimiter.json else {
+        return Some(Vec::new());
+    };
+    match json_decode_substituting(doc.get(at..at + length).unwrap_or_default()) {
+        Ok(Value::Array(entries)) => Some(entries),
+        _ => None,
+    }
+}
+
 struct Frame {
     block: Block,
     token_start: usize,
@@ -254,7 +266,10 @@ impl Parser<'_> {
         let leading = (start > self.offset).then_some(self.offset);
         match delimiter.kind {
             Kind::Void => {
-                let block = Block::named(delimiter.name.clone(), self.attributes(&delimiter));
+                let block = Block::named(
+                    delimiter.name.clone(),
+                    parsed_attributes(self.doc, &delimiter),
+                );
                 let doc = self.doc;
                 match self.stack.last_mut() {
                     None => {
@@ -271,7 +286,10 @@ impl Parser<'_> {
             }
             Kind::Opener if depth == MAX_BLOCK_DEPTH => self.give_up(),
             Kind::Opener => {
-                let block = Block::named(delimiter.name.clone(), self.attributes(&delimiter));
+                let block = Block::named(
+                    delimiter.name.clone(),
+                    parsed_attributes(self.doc, &delimiter),
+                );
                 self.stack.push(Frame {
                     block,
                     token_start: start,
@@ -283,18 +301,6 @@ impl Parser<'_> {
                 true
             }
             Kind::Closer => self.close(start, length),
-        }
-    }
-
-    /// The decoded attributes of the delimiter's JSON: none when it has
-    /// none, `None` when it is not valid (PHP's `null`).
-    fn attributes(&self, delimiter: &Delimiter) -> Option<Vec<(Key, Value)>> {
-        let Some((at, length)) = delimiter.json else {
-            return Some(Vec::new());
-        };
-        match json_decode_substituting(self.slice(at, at + length)) {
-            Ok(Value::Array(entries)) => Some(entries),
-            _ => None,
         }
     }
 
@@ -422,7 +428,7 @@ pub(crate) struct Delimiter {
     pub(crate) kind: Kind,
     /// Where the comment starts and how long it is.
     pub(crate) start: usize,
-    length: usize,
+    pub(crate) length: usize,
     /// `namespace/name`, the namespace `core` when it has none.
     pub(crate) name: String,
     /// Where the attributes' JSON starts and how long it is.

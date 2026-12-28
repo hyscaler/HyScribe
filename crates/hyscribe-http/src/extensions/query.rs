@@ -740,7 +740,7 @@ fn archive(cat: Option<&Value>, tag: Option<&Value>, hierarchy: &Value) -> Optio
 }
 
 /// The post types a query reads: `post` for none.
-fn post_types(asked: Option<&Value>) -> Vec<String> {
+pub(super) fn post_types(asked: Option<&Value>) -> Vec<String> {
     let mut types: Vec<String> = match asked.filter(|asked| !asked.is_empty()) {
         Some(Value::Array(types)) => types
             .iter()
@@ -756,7 +756,7 @@ fn post_types(asked: Option<&Value>) -> Vec<String> {
 
 /// `post_status` as `parse_query()` cleans it: a list of keys, or a comma
 /// separated string of the characters it keeps.
-fn asked_statuses(status: &Value) -> Option<Vec<String>> {
+pub(super) fn asked_statuses(status: &Value) -> Option<Vec<String>> {
     match status {
         Value::Array(statuses) => statuses
             .iter()

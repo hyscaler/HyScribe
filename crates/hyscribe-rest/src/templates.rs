@@ -9,12 +9,11 @@ pub(crate) mod content;
 pub(super) mod query;
 mod write;
 
-use hyscribe_model::Post;
 use hyscribe_model::block_templates::by_slug;
 use hyscribe_phpser::{Key, Value, is_empty_string};
 use hyscribe_render::date::{Zone, format};
 use hyscribe_render::link;
-use hyscribe_render::post::admin_title;
+use hyscribe_render::post::title_filters;
 
 use crate::fields::{fields_for_response, is_field_included, links_wanted};
 use crate::filters::entry;
@@ -378,7 +377,8 @@ fn prepare(
         Ok(Response::new(Value::Array(Vec::new()), 200))
     } else {
         let siteurl = context.option("siteurl").unwrap_or_default();
-        Resolver::new(context.site.theme(), &siteurl)
+        let plugins = context.site.reads().plugin_patterns();
+        Resolver::new((context.site.theme(), &plugins), &siteurl)
             .resolved(&template.content)
             .and_then(|content| prepare_resolved(context, params, template, kind, &content))
     };
@@ -440,10 +440,7 @@ fn prepare_resolved(
             text(if template.wp_id == 0 {
                 template.title.clone()
             } else {
-                admin_title(&Post {
-                    title: template.title.clone(),
-                    ..Post::default()
-                })
+                title_filters(&template.title, template.wp_id.cast_signed())
             })
         };
         object(

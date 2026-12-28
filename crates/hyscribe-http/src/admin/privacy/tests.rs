@@ -12,7 +12,7 @@ use axum::http::header;
 use sqlx::{Connection as _, Row as _};
 
 use super::*;
-use crate::admin::tests::{SAVES, page_of, send, sha256};
+use crate::admin::tests::{SAVES, page_of, sha256};
 use crate::login::LoginReads;
 use crate::mail::tests::Recorder;
 use crate::tests::PINNED_NOW;
@@ -93,6 +93,30 @@ async fn nonce(site: &Arc<Site>, cookie: &str, action: String, now: i64) -> Stri
         hyscribe_admin::login::Site::nonce(&reads, &action)
     });
     made.await.unwrap()
+}
+
+/// `method` on `uri` with `cookie` and the form `form`, as served with
+/// extensions.
+async fn send(
+    site: &Arc<Site>,
+    method: &str,
+    uri: &str,
+    cookie: &str,
+    form: Option<(&str, &str)>,
+) -> Response {
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, "127.0.0.1:8081")
+        .header(header::COOKIE, cookie);
+    let request = match form {
+        Some((kind, _)) => request.header(header::CONTENT_TYPE, kind),
+        None => request,
+    };
+    let body = form.map_or_else(String::new, |(_, body)| body.to_string());
+    let request = request.body(axum::body::Body::from(body)).unwrap();
+    let answer = tower::ServiceExt::oneshot(crate::live(Arc::clone(site)), request);
+    answer.await.unwrap()
 }
 
 /// The status and body `admin-ajax` answers `body` with at `now`, its
@@ -268,7 +292,74 @@ async fn requests_are_carried_out_as_php_does() {
     let _saves = SAVES.lock().await;
     let db = database().await;
     let dir = tempfile::tempdir().unwrap();
+    let made = writing(&db, dir.path()).await;
+    let golden = include_str!("../../../tests/golden/privacy.tsv");
+    carried_out(&db, dir.path(), made, golden, "privacy").await;
+    assert_eq!(golden.lines().count(), 55);
+}
+
+/// The same for `extension.list`, with the test extension's exporters and
+/// erasers after core's: their pages, their place in the file, entries and
+/// answers that are not as WordPress asks, and what they show in the admin.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_exporters_and_erasers_answer_as_php() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    execute(
+        &db,
+        "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}'
+           WHERE option_name = 'active_plugins';
+         INSERT INTO wp_options (option_name, option_value, autoload)
+           VALUES ('ext_hooks', 'personal', 'auto');",
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = crate::admin::saves::plugins::tests::approved();
     let (site, mails) = writing(&db, dir.path()).await;
+    let site = Arc::into_inner(site).unwrap();
+    let site = Arc::new(site.with_extensions(plugins.path(), plugins.path()));
+    let golden = include_str!("../../../tests/golden/privacy-extension.tsv");
+    let made = (site, mails);
+    carried_out(&db, dir.path(), made, golden, "privacy-extension").await;
+    assert_eq!(golden.lines().count(), 33);
+}
+
+/// What an admin page has of personal data, as `golden.sh` keeps it: the
+/// counts of exporters and erasers, and the policy guide's sections but
+/// core's.
+fn page_parts(page: &str) -> String {
+    const HEADING: &str = "<h4 class=\"privacy-settings-accordion-heading\">";
+    let mut parts = Vec::new();
+    for count in ["data-exporters-count=\"", "data-erasers-count=\""] {
+        let found = page.split(count).skip(1);
+        parts.extend(found.map(|rest| format!("{count}{}\"", rest.split('"').next().unwrap())));
+    }
+    let core = "privacy-settings-accordion-block-1\"";
+    let sections = page
+        .split(HEADING)
+        .skip(1)
+        .filter(|part| !part.contains(core));
+    for section in sections {
+        let Some((start, rest)) = section.split_once("</button>\n\t\t\t\t</div>") else {
+            continue;
+        };
+        let last = rest.split_once("</div>").unwrap().0;
+        parts.push(format!(
+            "{HEADING}{start}</button>\n\t\t\t\t</div>{last}</div>"
+        ));
+    }
+    parts.join("\n")
+}
+
+/// Every row of `golden`, the requests of `<name>.tsv`, in order, against
+/// `made`'s site over `db`, its uploads in `dir`.
+async fn carried_out(
+    db: &hyscribe_config::Database,
+    dir: &std::path::Path,
+    (site, mails): (Arc<Site>, Arc<Recorder>),
+    golden: &str,
+    name: &str,
+) {
     let mut jars = vec![("visitor", String::new())];
     for (who, login) in [
         ("administrator", "admin"),
@@ -279,10 +370,9 @@ async fn requests_are_carried_out_as_php_does() {
         jars.push((who, logged_in(&site, login).await));
     }
     let state = include_str!("../../../../../reference/privacy/state.sql");
-    let golden = include_str!("../../../tests/golden/privacy.tsv");
     // PHP's long fields, when recorded here, to show where ours differ.
-    let raw = std::fs::read_to_string("../../target/pages/privacy.tsv").unwrap_or_default();
-    let (mut before, mut seen) = (rows(&db, state).await, Vec::new());
+    let raw = std::fs::read_to_string(format!("../../target/pages/{name}.tsv")).unwrap_or_default();
+    let (mut before, mut seen) = (rows(db, state).await, Vec::new());
     let mut failures = Vec::new();
     for (at, line) in golden.lines().enumerate() {
         let [who, flags, body, status, time, answer, did] =
@@ -292,15 +382,26 @@ async fn requests_are_carried_out_as_php_does() {
         };
         let now: i64 = time.parse().unwrap();
         let (_, cookie) = jars.iter().find(|(known, _)| *known == who).unwrap();
+        if flags == "page" {
+            // PHP's first view of the list fails the requests that expired.
+            let failed = "UPDATE wp_posts SET post_status = 'request-failed', post_password = '',
+                post_modified = UTC_TIMESTAMP() WHERE ID IN (7704, 7712)";
+            execute(db, failed).await;
+            let uri = format!("/hs-admin/{}", body.replacen(".php", "", 1));
+            let page = page_of(send(&site, "GET", &uri, cookie, None).await).await;
+            let php = String::from_utf8(hyscribe_testkit::unhex(answer)).unwrap();
+            assert_eq!(page_parts(&page), php, "{uri}: {page:.900}");
+            continue;
+        }
         mails.fail(flags == "nomail");
         let (ours, page) = asked(&site, cookie, body, now).await;
-        let after = rows(&db, state).await;
+        let after = rows(db, state).await;
         let mut done = only(&before, &after, '-') + &only(&after, &before, '+');
         for mail in mails.taken() {
             let fields = [&mail.to, &mail.subject, &mail.message].map(|field| text_of(field));
             done.push_str(&masked(&format!("mail|{}\n", fields.join("|"))));
         }
-        done.push_str(&files(dir.path(), &mut seen, now));
+        done.push_str(&files(dir, &mut seen, now));
         before = after;
         if body.contains("id=7712&eraser=1&page=2") {
             let php = String::from_utf8(hyscribe_testkit::unhex(did)).unwrap();
@@ -331,7 +432,6 @@ async fn requests_are_carried_out_as_php_does() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(golden.lines().count(), 55);
 }
 
 /// The pages of the export of the request `id`, and the last one's answer.
@@ -671,4 +771,21 @@ async fn an_export_that_cannot_be_encoded_is_not_written() {
         "{\"success\":false,\"data\":\"Unable to encode the personal data for export.\"}"
     );
     assert!(exports(dir.path()).is_empty());
+}
+
+/// The key a plugin files its exporter under is text in the error the screen
+/// prints as markup.
+#[test]
+fn an_exporter_s_key_is_escaped() {
+    let key = Key::String(b"<img src=x onerror=alert(1)>".to_vec());
+    for entry in [Value::Null, Value::Array(Vec::new())] {
+        let Err(Stop::Error(message)) = called(&key, &entry, 1, true) else {
+            panic!("an entry that is no exporter");
+        };
+        assert!(
+            message.contains("&lt;img src=x onerror=alert(1)&gt;"),
+            "{message}"
+        );
+        assert!(!message.contains('<'), "{message}");
+    }
 }

@@ -38,6 +38,11 @@ pub trait Dispatch: Send + Sync {
     fn unrun(&self, _hook: &str) -> u64 {
         0
     }
+    /// Whether a `user_has_cap` callback has a say in a check that asks for
+    /// `caps`: only then is it fired.
+    fn decides_caps(&self, _caps: &[String]) -> bool {
+        self.attached("user_has_cap")
+    }
     /// Counts the callbacks on `hook` as not run: what it is fired with does
     /// not cross, or the host does not fire it though it `decides`.
     fn uncrossed(&self, _hook: &str, _decides: bool) {}
@@ -92,6 +97,18 @@ pub trait Dispatch: Send + Sync {
     /// whether it ran.
     fn term_count(&self, _taxonomy: &str, _callback: &str, _tt_ids: &[u64]) -> bool {
         false
+    }
+    /// The exporter or eraser an entry of the filter `list` names as its
+    /// `callback`: the filter of that name of an extension with a callback
+    /// on `list` too, called with the address and the page. None when there
+    /// is none, `null` when it does not answer.
+    fn personal_data(&self, _list: &str, _callback: &str, _args: [Value; 2]) -> Option<Value> {
+        None
+    }
+    /// `wp_add_privacy_policy_content()` of the request so far: each name
+    /// and text, in the order added.
+    fn policy_content(&self) -> Vec<(String, String)> {
+        Vec::new()
     }
     /// The shortcode tags extensions added and still have, in the order added.
     fn shortcode_tags(&self) -> Vec<String> {
@@ -150,8 +167,8 @@ pub trait Dispatch: Send + Sync {
     fn post_types(&self) -> Vec<(String, Value)> {
         Vec::new()
     }
-    /// The taxonomies extensions registered, each with its arguments.
-    fn taxonomies(&self) -> Vec<(String, Value)> {
+    /// The taxonomies extensions registered.
+    fn taxonomies(&self) -> Vec<RegisteredTaxonomy> {
         Vec::new()
     }
     /// `current_theme_supports( $feature )` of a classic theme.
@@ -316,9 +333,25 @@ pub fn post_types() -> Vec<(String, Value)> {
     current().map_or_else(Vec::new, |dispatch| dispatch.post_types())
 }
 
-/// The taxonomies the extensions of this thread's request registered, each
-/// with its arguments.
-pub fn taxonomies() -> Vec<(String, Value)> {
+/// Whether an extension of this thread's request has a say in a check that
+/// asks for `caps`, as [`Dispatch::decides_caps`] says.
+pub fn decides_caps(caps: &[String]) -> bool {
+    current().is_some_and(|dispatch| dispatch.decides_caps(caps))
+}
+
+/// A taxonomy an extension registered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RegisteredTaxonomy {
+    /// `$taxonomy`.
+    pub name: String,
+    /// `$object_type`, core's posts and pages among them.
+    pub object_types: Vec<String>,
+    /// `$args`.
+    pub args: Value,
+}
+
+/// The taxonomies the extensions of this thread's request registered.
+pub fn taxonomies() -> Vec<RegisteredTaxonomy> {
     current().map_or_else(Vec::new, |dispatch| dispatch.taxonomies())
 }
 
@@ -677,6 +710,17 @@ pub fn update_widget(id_base: &str, instances: [Value; 2]) -> Option<Value> {
 /// taxonomy IDs `tt_ids`: whether it ran.
 pub fn term_count(taxonomy: &str, callback: &str, tt_ids: &[u64]) -> bool {
     current().is_some_and(|dispatch| dispatch.term_count(taxonomy, callback, tt_ids))
+}
+
+/// An extension's exporter or eraser `callback` of the filter `list` for an
+/// address and a page: none when no extension serves it.
+pub fn personal_data(list: &str, callback: &str, args: [Value; 2]) -> Option<Value> {
+    current().and_then(|dispatch| dispatch.personal_data(list, callback, args))
+}
+
+/// The names and texts the extensions suggest for the privacy policy.
+pub fn policy_content() -> Vec<(String, String)> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.policy_content())
 }
 
 /// The `wp_die()` an extension's callback ended the request with, taken:

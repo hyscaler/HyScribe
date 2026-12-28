@@ -399,6 +399,18 @@ pub(crate) fn derived(
     Ok((query(&sql)?, template.values))
 }
 
+/// The condition of a write's [`derived`] table on `table` itself, and its
+/// values: its rows a write may change, and `copies`. No row when it has none.
+pub(crate) fn rows(policy: Policy<'_>, table: &str, copies: Vec<Copied>) -> (Expr, Vec<String>) {
+    let (query, values) = derived(policy, table, true, copies).ok().unzip();
+    let condition = query
+        .as_ref()
+        .and_then(|query| query.body.as_select())
+        .and_then(|select| select.selection.clone());
+    let nothing = Expr::Value(Value::Boolean(false).with_empty_span());
+    (condition.unwrap_or(nothing), values.unwrap_or_default())
+}
+
 /// The columns of the scoped table `table` that hold numbers; its others
 /// hold text or dates.
 fn numeric(column: &str) -> bool {
@@ -442,9 +454,11 @@ pub(crate) type Copied = (String, Vec<String>);
 /// visible as `name`, takes it into its derived table: a comparison of one
 /// of its columns (`name.column`, or `column` when the table is `alone` in
 /// its `FROM` list) by `=`, `<`, `<=`, `>`, `>=`, `IN`, `BETWEEN`, `IS NULL`
-/// or `IS NOT NULL` with constants alone, its column unqualified. A text
-/// column takes only text or `NULL`: a number would have the server convert
-/// every row's text, which fails in a strict write on text it cannot read.
+/// or `IS NOT NULL` with constants alone, its name or key by `LIKE` a
+/// pattern whose one `%` ends it, or such comparisons joined by `OR`, its
+/// column unqualified. A text column takes only text or `NULL`: a number
+/// would have the server convert every row's text, which fails in a strict
+/// write on text it cannot read.
 pub(crate) fn copied(conjunct: &Expr, name: &str, table: &str, alone: bool) -> Option<Copied> {
     let column = |expr: &Expr| -> Option<&'static str> {
         match unnested(expr) {
@@ -474,6 +488,31 @@ pub(crate) fn copied(conjunct: &Expr, name: &str, table: &str, alone: bool) -> O
         }
     };
     let sql = match unnested(conjunct) {
+        Expr::BinaryOp {
+            left,
+            op: BinaryOperator::Or,
+            right,
+        } => {
+            let (left, first) = copied(left, name, table, alone)?;
+            let (right, second) = copied(right, name, table, alone)?;
+            return Some((format!("({left} OR {right})"), [first, second].concat()));
+        }
+        // More than one `%` would take a time the dropped rows' text sets.
+        Expr::Like {
+            negated: false,
+            any: false,
+            expr,
+            pattern,
+            escape_char: None,
+        } => {
+            let column = column(expr)?;
+            let mark = constant(pattern, column)?;
+            let start = values.first()?.strip_suffix('%')?;
+            if key(table) != Some(column) || start.contains('%') {
+                return None;
+            }
+            format!("(`{column}` LIKE {mark})")
+        }
         Expr::BinaryOp { left, op, right } => {
             let op = match op {
                 BinaryOperator::Eq => "=",

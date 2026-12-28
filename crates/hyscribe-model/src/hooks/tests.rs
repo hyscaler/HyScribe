@@ -705,6 +705,17 @@ fn filters_with_core_callbacks_run_the_extensions_among_them() {
     )));
 }
 
+/// Without an extension that answers them, a page of personal data is no
+/// one's and the policy guide gains nothing.
+#[test]
+fn personal_data_is_no_one_s_by_default() {
+    let asked = || personal_data("list", "callback", [Value::Null, Value::Int(1)]);
+    assert_eq!((asked(), policy_content()), (None, Vec::new()));
+    let (_, dispatch) = fixed(Value::Null);
+    let told = scoped(&dispatch, || (asked(), policy_content()));
+    assert_eq!(told, (None, Vec::new()));
+}
+
 /// One extension's shortcode `ext`, answering its arguments.
 struct Shortcodes;
 
@@ -785,6 +796,15 @@ fn a_dispatcher_runs_no_blocks_by_default() {
     );
 }
 
+/// The taxonomy of [`Blocks`].
+fn kind() -> RegisteredTaxonomy {
+    RegisteredTaxonomy {
+        name: "ext_kind".into(),
+        object_types: vec!["post".into()],
+        args: Value::Int(2),
+    }
+}
+
 /// An extension with one block type, one hooked block and a render
 /// callback, and a filter that answers `null`.
 struct Blocks;
@@ -829,8 +849,8 @@ impl Dispatch for Blocks {
         vec![("ext_ticket".into(), Value::Int(1))]
     }
 
-    fn taxonomies(&self) -> Vec<(String, Value)> {
-        vec![("ext_kind".into(), Value::Int(2))]
+    fn taxonomies(&self) -> Vec<RegisteredTaxonomy> {
+        vec![kind()]
     }
 
     fn theme_supports(&self, feature: &str) -> bool {
@@ -908,7 +928,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
         assert_eq!(kept, Some(Value::Int(1)));
         assert_eq!(block_names(), ["ext/card"]);
         assert_eq!(post_types(), [("ext_ticket".into(), Value::Int(1))]);
-        assert_eq!(taxonomies(), [("ext_kind".into(), Value::Int(2))]);
+        assert_eq!(taxonomies(), [kind()]);
         assert!(theme_supports("custom-logo") && !theme_supports("custom-header"));
         let both = [Value::Null, Value::Null];
         assert_eq!(
@@ -1288,4 +1308,27 @@ fn a_hook_that_does_not_cross_has_not_run() {
     });
     let due = never.0.lock().unwrap().clone();
     assert_eq!(due, ["argument", "value", "action", "flag"]);
+}
+
+/// Without a word of its own a dispatcher decides a check of capabilities
+/// where a callback listens; without a dispatcher nobody does.
+#[test]
+fn capabilities_are_decided_where_a_callback_listens() {
+    struct Listening(&'static str);
+    impl Dispatch for Listening {
+        fn attached(&self, hook: &str) -> bool {
+            hook == self.0
+        }
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let decided = |hook| {
+        let dispatch: Arc<dyn Dispatch> = Arc::new(Listening(hook));
+        scoped(&dispatch, || decides_caps(&["ext_own".to_string()]))
+    };
+    assert!(decided("user_has_cap"));
+    assert!(!decided("map_meta_cap"));
+    assert!(!decides_caps(&["ext_own".to_string()]));
 }

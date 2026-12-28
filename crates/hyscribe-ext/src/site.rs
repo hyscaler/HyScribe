@@ -465,6 +465,9 @@ pub enum ThemeCall {
     BlockPattern(String, Value),
     /// `register_block_pattern_category( $category_name, $category_properties )`.
     PatternCategory(String, Value),
+    /// `unregister_block_pattern( $name )`, or a category's when true:
+    /// answers a boolean.
+    UnregisterPattern(String, bool),
     /// `get_theme_mod( $name, $default )`: answers the value, null for none.
     GetMod(String, Option<Value>),
     /// `set_theme_mod( $name, $value )`: answers a boolean.
@@ -670,9 +673,9 @@ pub trait Site: Send + Sync {
     /// `current_user_can( $capability, ...$args )`: the user's own
     /// capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool;
-    /// A nonce and a capability passed in this request: an admin action
-    /// (`admin_action_{$action}`) may write from here on.
-    fn checked(&self);
+    /// Whether the request's writes wait for the nonce and the capability
+    /// the extension answering an `admin_action_{$action}` is to check.
+    fn hold_writes(&self, unchecked: bool);
     /// `wp_create_nonce( $action )`, made for `guest` in place of a
     /// visitor's user 0 where the extension named one for the action, as a
     /// `nonce_user_logged_out` filter answers; a logged in user's own ID
@@ -737,6 +740,9 @@ pub trait Site: Send + Sync {
         namespace: &str,
         data: Option<Value>,
     ) -> Result<Value, String>;
+    /// Puts the callback `callback` of the extension `slug` at `path` of the
+    /// state of `namespace` (SDK 0.10), as PHP keeps a closure there.
+    fn derive(&self, slug: &str, namespace: &str, path: &str, callback: u32) -> Result<(), String>;
     /// An asset helper of SDK 0.8, answered as a PHP value.
     fn asset_call(&self, call: &AssetCall) -> Result<Value, String>;
     /// `wp_enqueue_media( array( 'post' => $post ) )` on an hs-admin screen

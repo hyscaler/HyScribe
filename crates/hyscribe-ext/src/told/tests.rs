@@ -526,3 +526,40 @@ fn a_query_asks_only_by_what_is_granted() {
     }
     assert!(queries(&grants, None, &value(r#"{"meta_key":"asked"}"#)).is_err());
 }
+
+/// An answer to `user_has_cap` gives and takes the extension's own
+/// capabilities alone: not WordPress's, not another's, and not a role's name,
+/// which installing a plugin asks for too.
+#[test]
+fn a_user_is_given_the_extension_s_own_capabilities_alone() {
+    let grants = Grants {
+        capabilities: ["ext_*", "administrator", "manage_options"]
+            .map(String::from)
+            .into(),
+        ..Grants::default()
+    };
+    let held = |caps: &[(&str, bool)]| {
+        let caps = caps.iter();
+        let caps = caps.map(|(cap, on)| (Key::String(cap.as_bytes().to_vec()), Value::Bool(*on)));
+        Value::Array(caps.collect())
+    };
+    let given = held(&[("edit_posts", true), ("ext_a", true), ("shop_own", true)]);
+    let answer = held(&[
+        ("edit_posts", false),
+        ("manage_options", true),
+        ("administrator", true),
+        ("level_10", true),
+        ("shop_own", false),
+        ("shop_more", true),
+        ("do_not_allow", true),
+        ("ext_b", true),
+    ]);
+    assert_eq!(
+        answered(&grants, "user_has_cap", &given, answer),
+        held(&[("edit_posts", true), ("shop_own", true), ("ext_b", true)])
+    );
+    assert_eq!(
+        answered(&grants, "user_has_cap", &given, Value::Null),
+        held(&[("edit_posts", true), ("shop_own", true)])
+    );
+}

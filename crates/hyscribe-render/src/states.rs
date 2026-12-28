@@ -8,8 +8,8 @@
 use hyscribe_html::TagProcessor;
 use hyscribe_phpser::{Key, Value, php_trim};
 use hyscribe_theme_json::{
-    GlobalStyles, block_pseudo_selectors, element_pseudo_selectors, elements, kebab_case,
-    state_text_clip_escape, state_text_fill_reset,
+    GlobalStyles, block_pseudo_selectors, css_selector, element_pseudo_selectors, elements,
+    kebab_case, state_text_clip_escape, state_text_fill_reset,
 };
 
 use crate::dimensions::explicit;
@@ -477,9 +477,14 @@ pub(crate) fn render(
     if html.is_empty() {
         return (html, Vec::new());
     }
-    let (root_selector, selectors) = global
-        .block_selectors(block_name)
-        .unwrap_or(("", &Value::Null));
+    let own;
+    let (root_selector, selectors) = match global.block_selectors(block_name) {
+        Some(known) => known,
+        None => {
+            own = css_selector(block_name, &block_type.selectors, &block_type.supports);
+            (own.as_str(), &block_type.selectors)
+        }
+    };
     let scope = Scope {
         block_type,
         selectors,

@@ -1352,24 +1352,42 @@ impl Walk<'_> {
 
     /// The rows a single-table `UPDATE` or `DELETE` of a row scoped table
     /// writes, chosen first from its materialized write scope: `selection`
-    /// becomes `<rel>.<id> IN (SELECT <rel>.<id> FROM <table> AS <rel> WHERE
-    /// <selection>)`, its inner table the scope's derived table, so the
-    /// extension's condition only ever runs on the scope's rows.
+    /// becomes `<scope> AND <rel>.<id> IN (SELECT <rel>.<id> FROM <table> AS
+    /// <rel> WHERE <selection>)`, its inner table the scope's derived table.
+    /// `<scope>` holds the table itself to the same rows, found by an index:
+    /// the write scope and the conditions [`scope::copied`] takes. A row left
+    /// out never has the extension's own condition run, whose time would tell.
     fn chosen(&mut self, rel: &Rel, selection: &mut Option<Expr>) {
         let scoped = rel.table.as_deref().and_then(|table| self.scoped(table));
-        let Some((table, id)) = rel.table.clone().zip(scoped.and_then(scope::id)) else {
+        let scoped = scoped.zip(scoped.and_then(scope::id));
+        let Some((table, (scoped, id))) = rel.table.clone().zip(scoped) else {
             return;
         };
         let column = Expr::CompoundIdentifier(vec![
             Ident::with_quote('`', rel.name.as_str()),
             Ident::with_quote('`', id),
         ]);
+        let mut conjuncts = Vec::new();
+        selection
+            .iter()
+            .for_each(|expr| conjunctions(expr, &mut conjuncts));
+        let copies = conjuncts
+            .into_iter()
+            .filter_map(|conjunct| scope::copied(conjunct, &rel.name, scoped, true))
+            .collect();
+        let (own, values) = scope::rows(self.policy, scoped, copies);
+        self.pending.extend(values);
         let subquery = scope::chosen(&table, &rel.name, column.clone(), selection.take());
-        *selection = Some(Expr::In {
+        let within = Expr::In {
             expr: Box::new(column),
             target: InTarget::Subquery(Box::new(subquery)),
             negated: false,
             global: false,
+        };
+        *selection = Some(Expr::BinaryOp {
+            left: Box::new(own),
+            op: BinaryOperator::And,
+            right: Box::new(within),
         });
         self.writing = true;
     }

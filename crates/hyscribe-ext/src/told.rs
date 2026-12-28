@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use hyscribe_phpser::{Key, Value};
 
 use crate::Grants;
+use crate::request::USER_HAS_CAP;
 use crate::resolved::registration_filter;
 
 /// The actions handed a login first, `register_post` its address too and
@@ -266,13 +267,28 @@ fn without_ip(value: &Value) -> Value {
 /// The filter whose answer says what type of comment is stored.
 const PREPROCESS_COMMENT: &str = "preprocess_comment";
 
+/// The capabilities `given` with those of the extension's own as `answer`
+/// has them, or none of them where it is no array: WordPress's and every
+/// other stay as they were.
+fn own_caps(grants: &Grants, given: &Value, answer: &Value) -> Value {
+    let own = |key: &Key| grants.own_capability(&String::from_utf8_lossy(&key.to_php_string()));
+    let (given, answer) = (entries_of(given), entries_of(answer));
+    let mut caps: Vec<_> = given.iter().filter(|(key, _)| !own(key)).cloned().collect();
+    caps.extend(answer.iter().filter(|(key, _)| own(key)).cloned());
+    Value::Array(caps)
+}
+
 /// What the extension holding `grants` answered the filter `hook` handed
 /// `given`: whole, but for a `preprocess_comment` that gives the comment
 /// another type, which stays as it was unless `[comments] types` names the
 /// new one, for the commenter's address, which stays as it was unless
 /// `[comments] client` shows it to the extension, and for a post's password
-/// it was not handed, put back.
+/// it was not handed, put back. An answer to `user_has_cap` gives and takes
+/// the extension's own capabilities alone.
 pub(crate) fn answered(grants: &Grants, hook: &str, given: &Value, mut answer: Value) -> Value {
+    if hook == USER_HAS_CAP {
+        return own_caps(grants, given, &answer);
+    }
     if !grants.database.personal {
         with_password(given, &mut answer);
     }

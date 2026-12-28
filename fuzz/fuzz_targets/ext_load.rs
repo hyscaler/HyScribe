@@ -24,7 +24,7 @@ use libfuzzer_sys::fuzz_target;
 struct Empty;
 
 impl Site for Empty {
-    fn checked(&self) {}
+    fn hold_writes(&self, _: bool) {}
     fn user_holds(&self, _: u64, _: &str) -> bool {
         false
     }
@@ -258,6 +258,9 @@ impl Site for Empty {
         Err("read only".into())
     }
     fn interactivity(&self, _: Store, _: &str, _: Option<Value>) -> Result<Value, String> {
+        Err("read only".into())
+    }
+    fn derive(&self, _: &str, _: &str, _: &str, _: u32) -> Result<(), String> {
         Err("read only".into())
     }
     fn list_users(&self, _: &UserList, _: &Grants) -> Result<Option<Value>, String> {

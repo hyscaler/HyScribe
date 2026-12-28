@@ -10338,16 +10338,25 @@ fn a_canvas_leaves_out_what_the_screen_dequeued() {
     theme.admin_assets(&mut screen, true);
     assert_eq!(screen.is(false, "kept", "registered"), Some(true));
     assert_eq!(screen.is(false, "kept", "enqueued"), Some(false));
-    screen.enqueue_style("kept");
+    let script = Asset {
+        kind: AssetKind::Script,
+        handle: "app".into(),
+        ..asset
+    };
+    theme.register_asset("plug", &script).unwrap();
+    theme.enqueue(AssetKind::Script, "app").unwrap();
     let page = theme.open_canvas();
     theme.enqueue(AssetKind::Style, "kept").unwrap();
     let mut canvas = Assets::new();
     theme.admin_assets(&mut canvas, true);
     assert_eq!(canvas.is(false, "kept", "enqueued"), Some(true));
     theme.close_canvas(page);
-    // The screen's calls were taken before, so none is made again.
-    theme.admin_assets(&mut screen, true);
-    assert_eq!(screen.is(false, "kept", "enqueued"), Some(true));
+    // The screen's own calls are back: its scripts, and no style again.
+    let mut footer = Assets::new();
+    theme.admin_assets(&mut footer, true);
+    theme.admin_assets(&mut footer, false);
+    assert_eq!(footer.is(false, "kept", "registered"), Some(false));
+    assert_eq!(footer.is(true, "app", "enqueued"), Some(true));
 }
 
 /// The template filters of a classic theme's front page are handed the

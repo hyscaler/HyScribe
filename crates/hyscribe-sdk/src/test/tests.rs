@@ -1502,6 +1502,31 @@ fn the_lifecycle_and_the_wire() {
 /// each kin under its menu, and the sections printed from the host's
 /// pieces with the plugin's own callbacks run here.
 #[test]
+fn menus_between_two_and_hidden_entries() {
+    let host = host();
+    host.state(|state| state.registering = true);
+    let cb = Cb::Append;
+    let added = admin::add_menu_page_at(("Page", "Menu"), "read", "own", cb, "dashicons-x", 58.5);
+    assert_eq!(added, Ok(()));
+    assert_eq!(admin::remove_submenu_page("own", "one"), Ok(()));
+    host.state(|state| {
+        let page = Page {
+            parent: None,
+            page_title: "Page".into(),
+            menu_title: "Menu".into(),
+            capability: "read".into(),
+            slug: "own".into(),
+            callback: Cb::Append as u32,
+            icon: "dashicons-x".into(),
+            position: None,
+        };
+        assert_eq!(state.pages_at, [(page, 58.5)]);
+        assert_eq!(state.hidden_items, [("own".into(), "one".into())]);
+        state.registering = false;
+    });
+}
+
+#[test]
 fn admin_pages_and_settings() {
     let host = host();
     let denied = Err(SdkError::Denied("registered in init only".into()));

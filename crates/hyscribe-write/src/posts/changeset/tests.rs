@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use hyscribe_model::hooks::{Dispatch, within};
+use hyscribe_phpser::Key;
 
 use super::*;
 use crate::posts::tests::{Keeping, rolled_back};
@@ -327,7 +328,8 @@ async fn a_published_changeset_is_trashed_with_its_meta() {
 async fn an_option_is_stored_and_the_gmt_clock_is_a_date() {
     let _one = ONE_AT_A_TIME.lock().await;
     let (stored, gmt) = rolled_back(async |w, ctx| {
-        store_option(w, "blogdescription", Value::String(b"A tagline".to_vec())).await?;
+        let new = (Value::String(b"A tagline".to_vec()), Autoload::On);
+        store_option(w, "blogdescription", new).await?;
         let stored = crate::options::get_option(w, "blogdescription").await?;
         Ok((stored, gmt_now(w, ctx).await?))
     })
@@ -351,9 +353,11 @@ async fn database_errors_end_every_changeset_step() {
         async |w, id| {
             stored(w, id).await?;
             update(w, &admin(), id, Some("publish"), (b"Title", b"{}")).await?;
-            store_option(w, "blogname", Value::String(b"Name".to_vec())).await?;
+            let name = (Value::String(b"Name".to_vec()), Autoload::On);
+            store_option(w, "blogname", name).await?;
             // One that is no address reads the stored one instead.
-            store_option(w, "admin_email", Value::String(b"none".to_vec())).await
+            let none = (Value::String(b"none".to_vec()), Autoload::On);
+            store_option(w, "admin_email", none).await
         },
     )
     .await;
@@ -368,7 +372,7 @@ async fn an_option_setting_that_was_not_checked_is_kept() {
         let before = crate::options::get_option(w, "blogdescription").await?;
         let checks = hyscribe_testkit::hooks::unrun(&["pre_update_option"], None);
         let new = Value::String(b"A tagline".to_vec());
-        let store = store_option(w, "blogdescription", new);
+        let store = store_option(w, "blogdescription", (new, Autoload::On));
         hyscribe_model::hooks::within(Some(checks), store).await?;
         Ok((
             before,
@@ -384,4 +388,28 @@ async fn an_option_setting_that_was_not_checked_is_kept() {
 #[tokio::test]
 async fn database_errors_end_what_follows_a_publish() {
     crate::tests::fails_at_each_step(async |_| (), async |w, ()| saved_after(w).await).await;
+}
+
+/// A value put at its keys makes the arrays on its way, whatever was there,
+/// and keeps the rest of the root.
+#[test]
+fn a_value_is_replaced_inside_its_root() {
+    let array = |entries: &[(&str, Value)]| {
+        let entries = entries.iter();
+        let entries =
+            entries.map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value.clone()));
+        Value::Array(entries.collect())
+    };
+    let new = || Value::String(b"new".to_vec());
+    let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
+    let root = array(&[("kept", Value::Int(1)), ("a", Value::Int(2))]);
+    assert_eq!(
+        replaced(root, &keys(&["a", "b"]), new()),
+        array(&[("kept", Value::Int(1)), ("a", array(&[("b", new())]))])
+    );
+    assert_eq!(
+        replaced(Value::Bool(false), &keys(&["a"]), new()),
+        array(&[("a", new())])
+    );
+    assert_eq!(replaced(Value::Int(1), &[], new()), new());
 }

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: A theme's settings inside an option
+
+- A Customizer setting whose id is a key of an array (`generate_settings[container_width]`, of an option the extension owns or a theme mod) is shown, previewed, checked and saved as `WP_Customize_Setting` does with it: the settings of one save share the array, an option that is no array becomes one, the `sanitize_option_{$option}` filters are asked about the whole option before the save, and the option keeps the `autoload` its setting names. Saving or previewing one answered 501
+- Fixed: the Customizer showed such a setting's default where its option was stored
+- Recorded from PHP: 13 saves of `reference/writes/actions-customize.php` and the screen of a changeset that holds such values
+
 ## 2026-12-27: Admin screens under an installed theme
 
 - Appearance > Widgets opens for a classic theme installed from a package: the block widgets editor, as WordPress 7.2 shows it, reading and saving the theme's sidebars through the REST API (`wp/v2/sidebars`, `wp/v2/widgets` and `wp/v2/widget-types/<id>/encode`). It answered 501. The preview of a legacy widget in it is not ported (ADR 0023's amendment, Proposed)

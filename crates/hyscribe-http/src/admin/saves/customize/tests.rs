@@ -318,6 +318,171 @@ async fn every_save_is_php_s() {
     }
 }
 
+/// The settings the oracle's `$cz_nested` registers, on a request of its own.
+fn inside(rig: &Rig, autoload: &str) {
+    use hyscribe_ext::CustomizeKind::Setting;
+    let running = rig.site.running.as_ref().unwrap();
+    let option = format!(r#"{{"type":"option","default":5{autoload}}}"#);
+    let settings = [
+        ("ext_note[size]", option.as_str()),
+        ("ext_note[deep][b]", &option),
+        ("ext_note[deep][c]", &option),
+        ("ext_note[]", &option),
+        ("hyscribe_group[a]", "{}"),
+        ("hyscribe_group[b][7]", "{}"),
+        ("hyscribe_group", "{}"),
+    ];
+    for (id, args) in settings {
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let entry = (Setting, id, &args, [].as_slice());
+        let added = running.theme.customize_add("hyscribe-theme", entry);
+        added.unwrap();
+    }
+}
+
+/// Settings kept inside an option or a theme mod are saved as PHP saves
+/// them: each value put where its keys say in what the one before left,
+/// over what is no array, once `sanitize_option()` took the whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_save_inside_a_value_is_php_s() {
+    let _saves = SAVES.lock().await;
+    let note = |value: &str| {
+        format!(
+            "INSERT INTO wp_options (option_name, option_value, autoload) \
+             VALUES ('ext_note', '{value}', 'on')"
+        )
+    };
+    let none = String::new;
+    // (case, its number, the SQL before it, what is saved, the settings' autoload)
+    let cases: Vec<(&str, u32, String, &str, &str)> = vec![
+        (
+            "option",
+            130,
+            none(),
+            r#"{"ext_note[size]":{"value":"9"},"ext_note[deep][b]":{"value":{"x":1}}}"#,
+            "",
+        ),
+        (
+            "option-stored",
+            131,
+            note(r#"a:3:{s:4:"kept";i:1;s:4:"size";i:3;s:4:"deep";s:4:"text";}"#),
+            r#"{"ext_note[size]":{"value":"9"},"ext_note[deep][b]":{"value":"new"},"ext_note[]":{"value":"unnamed"}}"#,
+            r#","autoload":null"#,
+        ),
+        (
+            "option-text",
+            132,
+            note("a text"),
+            r#"{"ext_note[deep][c]":{"value":false}}"#,
+            r#","autoload":"yes""#,
+        ),
+        (
+            "option-same",
+            133,
+            note(r#"a:1:{s:4:"size";i:3;}"#),
+            r#"{"ext_note[size]":{"value":3}}"#,
+            r#","autoload":true"#,
+        ),
+        (
+            "option-whole",
+            134,
+            note(r#"a:1:{s:4:"kept";i:1;}"#),
+            r#"{"ext_note":{"value":{"other":1}},"ext_note[size]":{"value":"9"}}"#,
+            r#","autoload":"on""#,
+        ),
+        (
+            "option-lazy",
+            135,
+            none(),
+            r#"{"ext_note[size]":{"value":"9"}}"#,
+            r#","autoload":false"#,
+        ),
+        (
+            "option-refused",
+            136,
+            note(r#"a:1:{s:4:"kept";i:1;}"#),
+            r#"{"ext_note[size]":{"value":"refused"},"ext_note[deep][b]":{"value":"x"}}"#,
+            "",
+        ),
+        (
+            "option-gone",
+            137,
+            none(),
+            r#"{"ext_note[size]":{"value":"gone"}}"#,
+            "",
+        ),
+        (
+            "option-warned",
+            138,
+            none(),
+            r#"{"ext_note[size]":{"value":"warned"}}"#,
+            "",
+        ),
+        (
+            "option-draft",
+            139,
+            none(),
+            r#"{"ext_note[size]":{"value":"9"},"hyscribe_group[a]":{"value":"m"}}"#,
+            "",
+        ),
+        (
+            "mod",
+            140,
+            none(),
+            r#"{"hyscribe_group[a]":{"value":"m"},"hyscribe_group[b][7]":{"value":"n"}}"#,
+            "",
+        ),
+        (
+            "mod-stored",
+            141,
+            "INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+             ('theme_mods_hyscribe-theme', \
+             'a:1:{s:14:\"hyscribe_group\";a:2:{s:1:\"b\";a:2:{i:7;s:3:\"old\";s:1:\"k\";i:1;}s:1:\"z\";i:2;}}', \
+             'on')"
+                .into(),
+            r#"{"hyscribe_group[a]":{"value":"m"},"hyscribe_group[b][7]":{"value":"n"},"blogname":{"value":"With both"}}"#,
+            "",
+        ),
+        (
+            "unknown",
+            142,
+            none(),
+            r#"{"ext_note[other]":{"value":"x"}}"#,
+            "",
+        ),
+    ];
+    for (name, n, before, data, autoload) in cases {
+        let rig = Rig::new("").await;
+        inside(&rig, autoload);
+        let case = format!("customize-inside-{name}");
+        let status = if name.ends_with("draft") {
+            "draft"
+        } else {
+            "publish"
+        };
+        let post = saving(n, Some(status), data, &[]);
+        let setup = async |conn: &mut Connection| {
+            if !before.is_empty() {
+                sqlx::raw_sql(sqlx::AssertSqlSafe(before.as_str()))
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|err| err.to_string())?;
+            }
+            Ok(())
+        };
+        let action = async |conn: &mut Connection, ()| {
+            let sent = rig
+                .send(conn, 1, &post)
+                .await
+                .map_err(|err| format!("{err:?}"))?;
+            assert_eq!(masked(&sent), php_answer(&case), "{case}");
+            Ok(())
+        };
+        let report = check_writes(&rig.db, &case, setup, action).await;
+        report.unwrap();
+    }
+}
+
 /// A save that leaves the changeset a draft, a pending one or an auto-draft,
 /// or goes on from one, leaves the rows and sends the answer PHP does.
 #[tokio::test(flavor = "multi_thread")]
@@ -1169,8 +1334,8 @@ fn notices_are_joined_by_code() {
     assert_eq!(String::from_utf8(json).unwrap(), expected);
 }
 
-/// The settings a theme registers other than as an option or a theme mod,
-/// or with a name PHP builds on demand, are left to a later port.
+/// The settings a theme registers other than as an option or a theme mod are
+/// left to a later port.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_theme_s_other_settings_are_left_out() {
     use hyscribe_ext::CustomizeKind::Setting;
@@ -1182,7 +1347,6 @@ async fn a_theme_s_other_settings_are_left_out() {
         ("meta_x", "user_meta"),
         ("css_x", "custom_css"),
         ("menu_x", "nav_menu"),
-        ("bracket[1]", "theme_mod"),
     ] {
         let args = format!(r#"{{"type":"{kind}"}}"#);
         let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();

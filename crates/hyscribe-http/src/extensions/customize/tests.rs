@@ -206,3 +206,25 @@ fn a_setting_names_the_features_it_needs() {
     assert_eq!(needs("one"), ["custom-logo"]);
     assert_eq!(needs("two"), ["custom-logo", "widgets"]);
 }
+
+/// The `autoload` a setting names, which its option is stored with.
+#[test]
+fn a_setting_names_how_its_option_loads() {
+    let mut registry = Registry::default();
+    let forms = [
+        ("null", Value::Null, None),
+        ("true", Value::Bool(true), Some(Autoload::On)),
+        ("false", Value::Bool(false), Some(Autoload::Off)),
+        ("on", text("on"), Some(Autoload::On)),
+        ("yes", text("yes"), Some(Autoload::On)),
+        ("off", text("off"), Some(Autoload::Off)),
+        ("no", text("no"), Some(Autoload::Off)),
+        ("other", text("maybe"), Some(Autoload::Auto)),
+    ];
+    for (id, given, wanted) in forms {
+        add(&mut registry, Setting, id, &args(&[("autoload", given)]));
+        assert_eq!(registry.setting(id).unwrap().autoload(), wanted, "{id}");
+    }
+    add(&mut registry, Setting, "none", &args(&[]));
+    assert_eq!(registry.setting("none").unwrap().autoload(), None);
+}

@@ -9,6 +9,10 @@
 
 use hyscribe_ext::{CustomizeKind, Request};
 use hyscribe_phpser::{Key, Value};
+use hyscribe_write::options::Autoload;
+use hyscribe_write::posts::changeset::replaced;
+
+use crate::customize::settings::{Sanitized, nested, split_id};
 
 /// The entries one request keeps, across the five kinds.
 const MAX_ENTRIES: usize = 1000;
@@ -260,6 +264,55 @@ impl Setting {
             (value, &args),
             &Value::Null,
         )
+    }
+
+    /// `$setting->sanitize( $value )` outside a save: an option's value is
+    /// also taken through `sanitize_option()` of its option, `stored` as the
+    /// site has it, whose settings errors make it invalid.
+    pub(crate) fn post_value(
+        &self,
+        request: &Request,
+        stored: &dyn Fn(&str) -> Value,
+        value: Value,
+    ) -> Sanitized {
+        let answer = |value| match value {
+            Value::Null => Sanitized::Null,
+            value => Sanitized::Value(value),
+        };
+        let value = self.sanitize(request, value);
+        let (base, keys) = split_id(&self.0.id);
+        let hook = format!("sanitize_option_{base}");
+        if value == Value::Null || self.kind() != "option" || !request.attached(&hook) {
+            return answer(value);
+        }
+        let root = match keys.is_empty() {
+            true => value,
+            false => replaced(stored(&base), &keys, value),
+        };
+        let args = [Value::String(base.into_bytes()), root.clone()];
+        let before = request.unrun(&hook);
+        let (root, errors) = request.keeping_settings_errors(|| request.filter(&hook, root, &args));
+        if request.unrun(&hook) != before {
+            return Sanitized::Null;
+        }
+        match errors.is_empty() {
+            true => answer(nested(root, &keys).unwrap_or_default()),
+            false => Sanitized::Invalid(errors),
+        }
+    }
+
+    /// The `autoload` the setting was made with, which its option is stored
+    /// with; none where none is given.
+    pub(crate) fn autoload(&self) -> Option<Autoload> {
+        let given = self.0.args.get_str("autoload")?;
+        match given {
+            Value::Null => None,
+            Value::Bool(true) => Some(Autoload::On),
+            Value::Bool(false) => Some(Autoload::Off),
+            Value::String(text) if text == b"on" || text == b"yes" => Some(Autoload::On),
+            Value::String(text) if text == b"off" || text == b"no" => Some(Autoload::Off),
+            _ => Some(Autoload::Auto),
+        }
     }
 
     /// `$setting->js_value()` of `value`: the `customize_sanitize_js_{id}`

@@ -361,6 +361,23 @@ async fn a_theme_setting_that_sanitizes_to_nothing_is_null() {
         stylesheet: "hyscribe-theme",
     };
     assert!(matches!(chain.find("ext_note"), Lookup::Known(_)));
+    // One inside it is judged by what `sanitize_option()` leaves of the whole.
+    let id = "ext_note[size]";
+    let args = hyscribe_phpser::json_decode(br#"{"type":"option"}"#).unwrap();
+    let entry = (CustomizeKind::Setting, id, &args, [].as_slice());
+    running
+        .theme
+        .customize_add("hyscribe-theme", entry)
+        .unwrap();
+    let Lookup::Known(setting) = chain.find(id) else {
+        panic!("not found");
+    };
+    let judged = |value: &str| setting.post_value(&chain, id, &text(value));
+    assert!(matches!(judged("9"), Sanitized::Value(value) if value == text("9")));
+    assert!(matches!(judged("gone"), Sanitized::Null));
+    assert!(matches!(judged("broken"), Sanitized::Null));
+    assert!(matches!(judged("refused"), Sanitized::Invalid(problems)
+        if problems == [("ext_size".to_string(), "That size is refused.".to_string())]));
     assert!(matches!(chain.find("default_role"), Lookup::Missing));
     assert!(matches!(chain.find("mailserver_pass"), Lookup::Missing));
 }

@@ -15,6 +15,7 @@ use hyscribe_render::formatting::html_entity_decode_quotes;
 use super::controls::{self, Attrs, Field};
 use super::env::Env;
 use super::model::{int, object, s, text};
+use crate::customize::settings::{nested, split_id};
 use crate::extensions::customize::Entry;
 
 /// One entry of the pane, where `WP_Customize_Manager` sorts it.
@@ -123,31 +124,6 @@ struct Setting {
     value: Value,
 }
 
-/// A setting's base and the keys between brackets of its id, as
-/// `WP_Customize_Setting` takes them apart.
-fn split_id(id: &str) -> (String, Vec<String>) {
-    let flat = id.replace(']', "");
-    let mut parts = flat.split('[').map(str::to_string);
-    let base = parts.next().unwrap_or_default();
-    (base, parts.collect())
-}
-
-/// `multidimensional_get()`: the value at `keys` of a stored array, none
-/// where a step is not set.
-fn nested(root: Option<Value>, keys: &[String]) -> Option<Value> {
-    let mut node = root?;
-    for key in keys {
-        node = match &node {
-            Value::Array(_) => node
-                .get_str(key)
-                .filter(|next| **next != Value::Null)?
-                .clone(),
-            _ => return None,
-        };
-    }
-    Some(node)
-}
-
 /// `$wp_customize->settings()` of the theme that the user may change.
 fn settings(env: &dyn Env, own: &mut Own) -> Option<(Vec<Setting>, Vec<String>)> {
     let mut held = Vec::new();
@@ -183,11 +159,7 @@ fn settings(env: &dyn Env, own: &mut Own) -> Option<(Vec<Setting>, Vec<String>)>
         } else {
             env.theme_mod(&base)
         };
-        let value = if keys.is_empty() {
-            root.unwrap_or(default)
-        } else {
-            nested(root, &keys).unwrap_or(default)
-        };
+        let value = root.and_then(|root| nested(root, &keys)).unwrap_or(default);
         let shown = match env.js_value(&entry, value.clone()) {
             Value::String(bytes) => Value::String(html_entity_decode_quotes(&bytes)),
             other => other,

@@ -22,6 +22,7 @@ fn theme_grants() -> Grants {
             "customize_render_partials_response",
             "excerpt_more",
             "body_class",
+            "sanitize_option_ext_note",
         ]
         .map(String::from)
         .into(),

@@ -11,7 +11,8 @@
 # target/pages/customize/<n>.html, the test compares the parts of a
 # differing one (the settings and each control's markup) when it finds the
 # page there. customize-panes.tsv holds, for each variant's administrator page
-# without arguments, the SHA-256 of the pane's script and of the data its
+# without arguments and that of a changeset over a theme's settings
+# (<variant>:changeset), the SHA-256 of the pane's script and of the data its
 # controls localize, which the tests of the other themes' variants compare.
 # The variants c48icon, c48tt1med, c48tt1gone, c48tt1bgdef and c48tt1bgdoc have
 # the attachments of media.sql (added for the request and deleted after, as
@@ -24,7 +25,8 @@
 # its panel), and no variant has menus (menus-golden.sh does). Run reference/themes/pin.sh twentytwentyone before
 # php.sh up, which must answer as http://127.0.0.1:8081
 # (HYSCRIBE_PHP_HOME) whatever its port; start from a fresh db.sh up and
-# take both down after.
+# take both down after. Variants named as arguments are recorded alone, as
+# those of Twenty Twenty-Five can be without the pinned theme.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
@@ -36,10 +38,11 @@ PAGES="$ROOT/target/pages/customize"
 MU=/var/www/html/wp-content/mu-plugins
 DB="${HYSCRIBE_DB_CONTAINER:-hyscribe-default-install-db}"
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
+only=("$@")
 TMP=$(mktemp)
 NONCES=$(mktemp)
 cleanup() {
-  rm -f "$TMP" "$NONCES"
+  rm -rf "$TMP" "$NONCES" "${WAS:-}"
   "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php" "$MU/hyscribe-own.php" "$MU/hyscribe-variants.php" "$MU/../hyscribe-own-registrations.php"
   media_remove
   css_remove
@@ -73,17 +76,31 @@ actions="$attachment_actions save-customize_twentytwentyfive preview-customize_t
   $actions > "$NONCES"
 mkdir -p "$PAGES"
 rm -f "$PAGES"/*.html
+# With variants named, the rows of the others stay as they were recorded.
+WAS=$(mktemp -d)
+cp "$OUT" "$PANES" "$WAS/"
+kept() { [ "${#only[@]}" -gt 0 ] && ! printf '%s\n' "${only[@]}" | grep -qx "$1"; }
 : > "$OUT"
 : > "$PANES"
 n=0
 while IFS=$'\t' read -r variant role query referer; do
   case "$variant" in '#'*|'') continue ;; esac
   n=$((n + 1))
+  pane=$variant
+  case "$variant${query:-}" in *'?'*|c48cs) pane= ;; esac
+  # A changeset's page is that of a theme's registrations, named for both.
+  case "$variant${query:-}" in c48own*changeset_uuid=*) pane=$variant:changeset ;; esac
+  asked="$variant	$role	$(printf '%s' "${query:-}" | xxd -p | tr -d '\n')	$(printf '%s' "${referer:-}" | xxd -p | tr -d '\n')	"
+  if kept "$variant"; then
+    grep -F "$asked" "$WAS/customize.tsv" >> "$OUT"
+    [ -z "$pane" ] || [ "$role" != administrator ] || grep "^$pane	" "$WAS/customize-panes.tsv" >> "$PANES"
+    continue
+  fi
   # Only the stored media variants have the attachments: the media library's data counts them.
   case "$variant" in c48icon|c48tt1med|c48tt1gone|c48tt1bgdef|c48tt1bgdoc) media_add ;; esac
   [ "$variant" != c48tt1med ] || media_page=$n
   [ "$variant" != c48tt1upcur ] || upload_page=$n
-  case "$variant" in c48cs) cs_add ;; esac
+  case "$variant${query:-}" in c48cs|c48cs'?'*|c48own*changeset_uuid=*) cs_add ;; esac
   case "$variant" in c48tt1up*) uploads_add ;; esac
   case "$variant" in c48css) css_mods ;; c48css*|c48tt1css) css_add ;; esac
   cookies="hyscribe_role=$role; hyscribe_variant=$variant"
@@ -93,17 +110,17 @@ while IFS=$'\t' read -r variant role query referer; do
   status=$(curl -s -o "$TMP" -w '%{http_code}' --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" "${args[@]}" \
     -b "$cookies" "http://127.0.0.1:8081/wp-admin/customize.php${query:-}")
   page=$(php "$(dirname "$0")/mask.php" "$TMP" "$NONCES" "${query:-}" "$status" "$PAGES/$n.html")
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$variant" "$role" "$(printf '%s' "${query:-}" | xxd -p | tr -d '\n')" \
-    "$(printf '%s' "${referer:-}" | xxd -p | tr -d '\n')" "$status" "$page" >> "$OUT"
-  if [ "$status" = 200 ] && [ -z "${query:-}" ] && [ "$role" = administrator ] && [ "$variant" != c48cs ]; then
-    printf '%s\t%s\n' "$variant" "$(php "$(dirname "$0")/pane.php" "$PAGES/$n.html")" >> "$PANES"
+  printf '%s%s\t%s\n' "$asked" "$status" "$page" >> "$OUT"
+  if [ "$status" = 200 ] && [ -n "$pane" ] && [ "$role" = administrator ]; then
+    printf '%s\t%s\n' "$pane" "$(php "$(dirname "$0")/pane.php" "$PAGES/$n.html")" >> "$PANES"
   fi
   case "$variant" in c48icon|c48tt1med|c48tt1gone|c48tt1bgdef|c48tt1bgdoc) media_remove ;; esac
   case "$variant" in c48css*|c48tt1css) css_remove ;; esac
-  case "$variant" in c48cs) cs_remove ;; esac
+  case "$variant${query:-}" in c48cs|c48cs'?'*|c48own*changeset_uuid=*) cs_remove ;; esac
   case "$variant" in c48tt1up*) uploads_remove ;; esac
 done < "$(dirname "$0")/requests.list"
 # The attachments of the stored media variant's page, as its controls hold them.
+[ "${#only[@]}" -eq 0 ] || exit 0
 ATT="$ROOT/crates/hyscribe-http/tests/golden/customize-attachments.json"
 php "$(dirname "$0")/attachments.php" "$PAGES/$media_page.html" "$PAGES/$upload_page.html" > "$ATT"
 wc -l "$OUT" "$PANES" "$ATT"

@@ -586,6 +586,20 @@ impl Request {
         all.swap_remove(0)
     }
 
+    /// What `run` answers, and the code and message of each settings error of
+    /// type `error` added while it ran, which the request does not keep.
+    pub fn keeping_settings_errors<R>(
+        &self,
+        run: impl FnOnce() -> R,
+    ) -> (R, Vec<(String, String)>) {
+        let kept = lock(&self.0.settings_errors).len();
+        let answer = run();
+        let added = lock(&self.0.settings_errors).split_off(kept);
+        let errors = added.into_iter().filter(|(_, error)| error.3 == "error");
+        let errors = errors.map(|(_, (_, code, message, _))| (code, message));
+        (answer, errors.collect())
+    }
+
     /// [`Request::filter`] of a filter core has callbacks on: before the
     /// callbacks of each priority, `core( Some( $priority ), $value )` runs
     /// core's up to it, then `core( None, $value )` the rest.

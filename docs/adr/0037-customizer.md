@@ -86,3 +86,8 @@ Scheduled changesets, a changeset of another user (PHP lets anyone who may custo
 - A previewed menu carries the arguments it was printed with and their HMAC, and a widget its ID, so that the frame asks for that one part again. Arguments whose HMAC does not match, or a menu call the frame may not repeat, render nothing. A widget's partial renders in its sidebar only when that sidebar lists it, and its setting's capability is checked as any partial's
 - `customize_controls_enqueue_scripts` fires on the Customizer's screen and `customize_preview_init` in its preview, both without PHP's manager, under the extension's own grants. `is_customize_preview()` is true for a classic theme in a preview and nowhere else
 - A widget of an extension keeps its place in a sidebar's setting and is rendered and refreshed in the preview. One registered with its form is edited in the panel as core's are: `update-widget` runs its `update()` and `form()` under its own grants and limits and signs the instance they make. One without a form is left out of the panel, as a widget no class registers is
+
+## Amendment, 2026-12-28 (Proposed): settings inside an option
+
+- A theme's setting may be one key of an array, of an option its manifest owns or of a theme mod. The ownership is judged on the option itself, so no key reaches an option of WordPress's
+- The settings of one save that share an array are laid over the stored one in turn and it is written once for each, as PHP does; an array nothing has is made, and a value that is no array becomes one

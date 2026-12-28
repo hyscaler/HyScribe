@@ -18,6 +18,7 @@ use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
 use hyscribe_render::attachment::upload_baseurl;
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::site::Site as _;
+use hyscribe_write::options;
 
 use super::super::Admin;
 use super::menus::{Changes, previewing};
@@ -188,7 +189,7 @@ pub(crate) fn post_value(
         }
     };
     let valid = found.validate(&site, id, value).is_empty();
-    let sanitized = match found.sanitize(&site, id, value) {
+    let sanitized = match found.post_value(&site, id, value) {
         Sanitized::Value(value) => valid.then_some(value),
         _ => None,
     };
@@ -342,7 +343,8 @@ pub(super) fn merged(feature: &str, given: Option<&Value>) -> Value {
 
 impl Reads for Admin<'_> {
     fn option(&self, name: &str) -> Value {
-        PostsSite::option(self, name).map_or(Value::Bool(false), Value::String)
+        let stored = PostsSite::option(self, name);
+        stored.map_or(Value::Bool(false), |raw| options::stored(&raw))
     }
 
     fn supports(&self, args: &[&str]) -> bool {

@@ -19,7 +19,7 @@ use core::hint::black_box;
 use hyscribe_sdk::assets::{self, Asset, AssetKind};
 use hyscribe_sdk::customize::{self, CustomizeKind};
 use hyscribe_sdk::theme::{self, TemplateFile};
-use hyscribe_sdk::{Plugin, SdkError, Theme, Value, hooks, options, template};
+use hyscribe_sdk::{Plugin, SdkError, Theme, Value, admin, hooks, options, template};
 
 hyscribe_sdk::callbacks! {
     enum Cb {
@@ -50,6 +50,7 @@ hyscribe_sdk::callbacks! {
         More => more,
         Classes => classes,
         Patterns => patterns,
+        Sized => sized,
     }
 }
 
@@ -539,6 +540,28 @@ fn listed(args: Vec<Value>) -> Answer {
     Ok(Value::Text(rounds(&[&args])))
 }
 
+/// `sanitize_option_ext_note`: a size it refuses, one it warns of, one it
+/// takes out of the option and one it fails at.
+fn sized(args: Vec<Value>) -> Answer {
+    let given = args.into_iter().next().unwrap_or(Value::Null);
+    let held = match &given {
+        Value::Json(json) => json.clone(),
+        _ => return Ok(given),
+    };
+    let told = |message: &str, kind: &str| {
+        admin::add_settings_error("ext_note", "ext_size", message, kind)
+            .map_err(|e| format!("{e:?}"))
+    };
+    if held.contains(r#""size":"refused""#) {
+        told("That size is refused.", "error")?;
+    } else if held.contains(r#""size":"warned""#) {
+        told("That size is odd.", "warning")?;
+    } else if held.contains(r#""size":"broken""#) {
+        return Err("a broken size".into());
+    }
+    Ok(Value::Json(held.replace(r#""size":"gone""#, "")))
+}
+
 /// A sanitize filter at priority 5, before the setting's own callback.
 fn before(args: Vec<Value>) -> Answer {
     marked(&args, "5")
@@ -696,6 +719,7 @@ impl Plugin for TestTheme {
         hooks::on_filter("customize_render_partials_response", Cb::Counted, 10, 3).map_err(why)?;
         hooks::on_filter("excerpt_more", Cb::More, 10, 1).map_err(why)?;
         hooks::on_filter("body_class", Cb::Classes, 10, 1).map_err(why)?;
+        hooks::on_filter("sanitize_option_ext_note", Cb::Sized, 10, 1).map_err(why)?;
         theme::templates(&[
             file("index.php", None, &[]),
             file("single.php", None, &[]),

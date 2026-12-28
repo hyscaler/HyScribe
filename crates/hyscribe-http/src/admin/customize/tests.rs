@@ -305,6 +305,17 @@ impl Env for Fake {
     }
 
     fn posted(&self, id: &str, value: &Value) -> Posted {
+        if self.own2 {
+            let store = match id.starts_with("own_opts[") {
+                true => Store::Option,
+                false => Store::Mod,
+            };
+            return Posted::Known {
+                store,
+                name: id.into(),
+                value: Some(value.clone()),
+            };
+        }
         post_value(self, None, self.theme, (id, value))
     }
 
@@ -373,6 +384,28 @@ fn inputs() -> Inputs {
 
 fn sha256(text: &str) -> String {
     super::super::tests::sha256(text)
+}
+
+/// The changeset 928 of `reference/customize/changesets.sql`, which holds
+/// values kept inside an option and a mod.
+fn nested_changeset() -> Changeset {
+    let values = [
+        ("own_group[title]", "Changed"),
+        ("own_group[none]", "given"),
+        ("own_opts[color]", "pink"),
+    ];
+    Changeset {
+        id: 928,
+        status: "draft".into(),
+        date: "2026-05-06 07:08:16".into(),
+        time: 1_778_051_296,
+        values: values
+            .map(|(id, value)| (id.to_string(), text(value)))
+            .to_vec(),
+        editable: true,
+        lock_user: None,
+        autosaved: false,
+    }
 }
 
 /// The data the controls localize, as `reference/customize/pane.php` hashes it.
@@ -863,8 +896,17 @@ fn the_panes_of_the_variants_are_php_s() {
     let golden = include_str!("../../../tests/golden/customize-panes.tsv");
     for line in golden.lines() {
         let f: Vec<&str> = line.split('\t').collect();
-        let site = variant(f[0]);
-        let shown = pane(&site, &inputs()).unwrap();
+        let (name, opened) = f[0].split_once(':').unwrap_or((f[0], ""));
+        let site = variant(name);
+        let inputs = Inputs {
+            changeset: (!opened.is_empty()).then(|| nested_changeset()),
+            uuid: match opened {
+                "" => "%uuid%".into(),
+                _ => "aaaaaaaa-0000-4000-8000-000000000008".into(),
+            },
+            ..inputs()
+        };
+        let shown = pane(&site, &inputs).unwrap();
         if sha256(&shown.script) != f[1] {
             let kept = format!(
                 "{}/../../target/pages/customize-hyscribe",
@@ -881,7 +923,7 @@ fn the_panes_of_the_variants_are_php_s() {
         assert_eq!(sha256(&shown.script), f[1], "{}", f[0]);
         assert_eq!(sha256(&localized(&shown.enqueues)), f[2], "{}", f[0]);
     }
-    assert_eq!(golden.lines().count(), 25);
+    assert_eq!(golden.lines().count(), 26);
 }
 
 fn registry(entries: &[Row]) -> Registry {

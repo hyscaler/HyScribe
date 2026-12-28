@@ -489,6 +489,68 @@ fn a_registration_is_told_as_its_name_is_granted() {
     }
 }
 
+/// A collection's filter leaves what was asked by already as it was, or asks
+/// only by what is granted, at any depth of a query.
+#[test]
+fn a_query_asks_only_by_what_is_granted() {
+    let value = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    let grants = Grants {
+        meta: ["_stock".to_string()].into(),
+        read_taxonomies: ["product_visibility".to_string()].into(),
+        ..Grants::default()
+    };
+    let given = r#""meta_key":"asked","tax_query":[{"taxonomy":"held"}]"#;
+    let asks = |answer: &str| {
+        let given = value(&format!("{{{given}}}"));
+        crate::calls::conditions(&grants, &given, &value(answer)).is_ok()
+    };
+    let held = |more: &str| format!("{{{given}{more}}}");
+    let tax = r#""tax_query":[{"taxonomy":"held"}]"#;
+    for granted in [
+        "{}",
+        "[]",
+        "false",
+        r#"{"meta_key":""}"#,
+        r#"{"meta_key":"_stock"}"#,
+        r#"{"meta_query":[{"key":["_stock"]},[{"key":"_stock"}]]}"#,
+        r#"{"tax_query":[[{"taxonomy":"product_visibility"}]]}"#,
+        &held(r#","post__in":[1]"#),
+        &format!(r#"{{"meta_key":"_stock","orderby":"meta_value",{tax}}}"#),
+    ] {
+        assert!(asks(granted), "{granted}");
+    }
+    for refused in [
+        r#"{"meta_key":"_secret"}"#,
+        r#"{"meta_key":["_stock","_secret"]}"#,
+        r#"{"meta_query":[{"key":"_stock"},[{"key":"_secret"}]]}"#,
+        r#"{"meta_query":[{"key":["_stock","_secret"]}]}"#,
+        r#"{"tax_query":[[{"taxonomy":"private"}]]}"#,
+        r#"{"meta_key":"held"}"#,
+        r#"{"tax_query":[{"taxonomy":"asked"}]}"#,
+        r#"{"tax_query":{"relation":"OR","0":{"taxonomy":"held"},"1":{"taxonomy":"product_visibility"}}}"#,
+        &held(r#","meta_value":"1""#),
+        &held(r#","meta_compare":">""#),
+        &held(r#","meta_type":"NUMERIC""#),
+        &held(r#","orderby":"meta_value""#),
+        &held(r#","order":"asc""#),
+        &held(r#","meta_query":[{"key":"_stock"}]"#),
+    ] {
+        assert!(!asks(refused), "{refused}");
+    }
+}
+
+/// A user the REST API answers is told to a filter only where the manifest
+/// reads the profiles.
+#[test]
+fn a_rest_user_is_told_under_profiles_only() {
+    let args = [Value::Null];
+    let mut grants = Grants::default();
+    assert!(told(&grants, "rest_prepare_user", &args).is_none());
+    assert!(told(&grants, "rest_prepare_post", &args).is_some());
+    grants.profiles = true;
+    assert!(told(&grants, "rest_prepare_user", &args).is_some());
+}
+
 /// An answer to `user_has_cap` gives and takes the extension's own
 /// capabilities alone: not WordPress's, not another's, and not a role's name,
 /// which installing a plugin asks for too.

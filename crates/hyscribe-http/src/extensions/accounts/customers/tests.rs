@@ -10,7 +10,7 @@ use super::super::{NO_ANSWER, UNSETTLED, lock};
 use super::*;
 use crate::admin::tests::SAVES;
 use crate::extensions::READ_ONLY;
-use crate::extensions::tests::{asked, saves};
+use crate::extensions::tests::{asked, failing, saves};
 
 const MOVED: &[(&str, &str)] = &[("user_email", "new@shop.test")];
 
@@ -267,6 +267,36 @@ async fn a_customer_s_change_is_bounded_and_fails_whole() {
     assert_eq!(past, Err(NotDone::Failed(full.into())));
     *lock(&shop.viewer.visit) = None;
     assert_eq!(shop.change(ann, MOVED).await, denied(NO_ANSWER));
+}
+
+/// A change or a deletion that fails at any of its statements is an error
+/// and leaves the account as it was, its sessions open.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_is_changed_or_deleted_whole() {
+    let _saves = SAVES.lock().await;
+    let (mut shop, ann) = staffed().await;
+    let bob = shop.create("bob").await.unwrap().unwrap();
+    assert_eq!(shop.sign("ann", "ann").await, Ok(ann));
+    let writer = shop.site.writer.clone().unwrap();
+    let roles = || BTreeSet::from(["customer".to_string()]);
+    let email = async |write: &mut Write<'_>| {
+        let user = write.user(ann).await.unwrap();
+        user.map(|(_, user)| String::from_utf8(user.email).unwrap())
+    };
+    shop.viewer.log_in(1, true);
+    let change = move |live: &Live| live.change_customer(ann, &fields(MOVED), &roles());
+    let (failed, changed, now) = failing(&writer, &mut shop.live, change, &email).await;
+    assert_eq!(changed, Ok(ann));
+    assert_eq!(now.as_deref(), Some("new@shop.test"));
+    assert!(failed.len() > 8, "{failed:?}");
+    assert_eq!(shop.mails.taken().len(), 1);
+    assert_eq!(shop.sessions(ann), 1);
+    let delete = move |live: &Live| live.remove_customer(ann, Some(bob), &roles());
+    let (failed, deleted, now) = failing(&writer, &mut shop.live, delete, &email).await;
+    assert_eq!((deleted, now), (true, None));
+    assert!(failed.len() > 8, "{failed:?}");
+    assert!(failed.iter().all(|err| matches!(err, NotDone::Failed(_))));
+    assert_eq!(shop.sessions(ann), 0);
 }
 
 /// A site that writes nothing keeps its customers as they are.

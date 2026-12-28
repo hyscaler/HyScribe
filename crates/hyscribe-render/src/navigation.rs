@@ -1445,13 +1445,10 @@ fn string(text: &str) -> Value {
 /// `get_post_ancestors()`: the IDs above `post`, nearest first, a missing
 /// parent's included, stopping at a loop back to `post` or to one listed.
 pub(crate) fn post_ancestors(site: &dyn Site, post: &Post) -> Vec<u64> {
-    let mut ancestors = Vec::new();
-    let mut parent = post.parent;
-    while parent != 0 && parent != post.id && !ancestors.contains(&parent) {
-        ancestors.push(parent);
-        parent = site.post(parent).map_or(0, |post| post.parent);
-    }
-    ancestors
+    let above = site.above(post.parent, None).into_iter();
+    let parents = std::iter::once(post.parent).chain(above.map(|page| page.parent));
+    let mut seen = std::collections::HashSet::from([0, post.id]);
+    parents.take_while(|parent| seen.insert(*parent)).collect()
 }
 
 /// `html` with `fetchpriority="low"` on each of its images.

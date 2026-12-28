@@ -293,8 +293,8 @@ impl Write<'_> {
         key: &str,
     ) -> Result<Option<Vec<u8>>, DbError> {
         let query = self.sql(meta.statements().value).bind(object).bind(key);
-        let values = exact_meta(&self.rows(query).await?, key)?;
-        Ok(values.into_iter().next().flatten())
+        let values = exact_meta(&self.rows(query).await?, key);
+        values.map(|values| values.into_iter().next().flatten())
     }
 
     /// `get_metadata_by_mid()`'s row: its object, key and value, a NULL key

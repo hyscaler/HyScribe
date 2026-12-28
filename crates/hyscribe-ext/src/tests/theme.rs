@@ -22,6 +22,7 @@ fn theme_grants() -> Grants {
             "customize_render_partials_response",
             "excerpt_more",
             "body_class",
+            "sanitize_option_ext_note",
         ]
         .map(String::from)
         .into(),
@@ -38,6 +39,7 @@ fn theme_grants() -> Grants {
         ]
         .map(String::from)
         .into(),
+        options: ["ext_note".to_string()].into(),
         ..Grants::default()
     }
 }
@@ -89,7 +91,15 @@ Err(SdkError::Invalid(\"block patterns and their categories are registered on in
 Ok(None) Ok(true) Ok(Some(Text(\"red\"))) Ok(Some(Int(3))) \
 Err(SdkError::Failed(\"a value that does not cross\")) Err(SdkError::Invalid(\"a value that does not decode\")) \
 Err(SdkError::Invalid(\"a value that does not decode\")) Ok(true) Ok(false) Ok(()) Err(SdkError::Invalid(\"not JSON\")) \
-true false Err(SdkError::Denied(\"registered in init only\"))";
+true false Ok(()) Ok(()) Err(SdkError::Invalid(\"own takes 2 templates\")) \
+Err(SdkError::Invalid(\"a template of own would end its script element\")) \
+Err(SdkError::Invalid(\"a template of own would end its script element\")) \
+Err(SdkError::Invalid(\"o n is not a type of letters, digits, - and _\")) \
+Err(SdkError::Invalid(\" is not a type of letters, digits, - and _\")) \
+Err(SdkError::Invalid(\"only panels, sections and controls have types\")) Ok(()) Ok(()) \
+Err(SdkError::Denied(\"capability of blogname is not its presentation\")) Ok(()) Ok(()) Ok(()) \
+Err(SdkError::Denied(\"title of x is not its presentation\")) Err(SdkError::Invalid(\"not JSON\")) \
+Err(SdkError::Invalid(\"the changes are not a JSON object\")) Err(SdkError::Denied(\"registered in init only\"))";
 
 #[test]
 fn a_theme_calls_its_world_in_a_request() -> Result<(), Fault> {
@@ -126,7 +136,7 @@ fn a_theme_calls_its_world_in_a_request() -> Result<(), Fault> {
         .iter()
         .filter_map(|line| line.strip_prefix("theme hyscribe-theme "))
         .collect();
-    assert_eq!(calls.len(), 38, "{calls:#?}");
+    assert_eq!(calls.len(), 45, "{calls:#?}");
     assert_eq!(
         calls.get(..5),
         Some(
@@ -152,6 +162,9 @@ fn a_theme_calls_its_world_in_a_request() -> Result<(), Fault> {
         "ContentWidth(800)",
         "Customize(Section, \"links\", Array([]), [(\"active_callback\", 1)])",
         "Uncustomize(Panel, \"y\")",
+        "CustomizeType(Section, \"own-more\", Own([\"<li></li>\"]))",
+        "CustomizeType(Panel, \"own_panel\", Own([\"a\", \"b\"]))",
+        "CustomizeType(Control, \"own-color\", Core(\"color\"))",
     ] {
         assert!(calls.contains(&call), "{call} in {calls:#?}");
     }

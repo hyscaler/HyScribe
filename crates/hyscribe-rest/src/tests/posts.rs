@@ -74,6 +74,13 @@ impl Site for Oracle {
     fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>> {
         None
     }
+    fn widget_preview(
+        &self,
+        _: &hyscribe_render::site::Request,
+        _: (&[u8], Option<&Value>),
+    ) -> Option<Vec<u8>> {
+        None
+    }
     fn widget_form(&self, _: &str, _: (&str, &Value), _: &[u8]) -> Option<String> {
         None
     }
@@ -132,6 +139,12 @@ impl Site for Oracle {
     }
     fn comments(&self, _: &hyscribe_model::CommentQuery) -> Vec<hyscribe_model::CommentRow> {
         Vec::new()
+    }
+    fn listed_comments(
+        &self,
+        query: &hyscribe_model::CommentQuery,
+    ) -> Vec<hyscribe_model::CommentRow> {
+        self.comments(query)
     }
     fn count_comments(&self, _: &hyscribe_model::CommentQuery) -> u64 {
         0

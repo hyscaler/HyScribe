@@ -3,10 +3,12 @@
 //! `prepare_tax_query()`: the terms a collection of posts asks for or leaves
 //! out, of each taxonomy of its type.
 
-use hyscribe_model::{Clause, Group, PostQuery, TermFilter, TermOrder, TermQuery, TermTest};
-use hyscribe_phpser::Value;
+use hyscribe_model::{Clause, Group, PostQuery, TermFilter, TermQuery, TermTest};
+use hyscribe_phpser::{Key, Value};
 
-use super::Kind;
+use super::{Kind, strings};
+use crate::filters::entry;
+use crate::response::{int, list, object, text};
 use crate::terms::{children, hierarchical, hierarchy};
 use crate::{Context, Params, RestError};
 
@@ -14,7 +16,16 @@ use crate::{Context, Params, RestError};
 /// well under the values one query binds.
 const MAX_TERMS: usize = 5_000;
 
-/// One taxonomy's terms to include or leave out.
+/// One taxonomy's terms to include or leave out, as the request sent them.
+struct Sent {
+    taxonomy: &'static str,
+    terms: Vec<u64>,
+    children: bool,
+    all: bool,
+    exclude: bool,
+}
+
+/// One taxonomy's terms to include or leave out, each once.
 struct Asked {
     filter: TermFilter,
     /// `include_children`, of a hierarchical taxonomy.
@@ -53,6 +64,29 @@ pub(super) fn filter(
 }
 
 fn asked(params: &Params, kind: Kind) -> Vec<Asked> {
+    let filter = |sent: Sent| {
+        let mut terms: Vec<u64> = Vec::new();
+        for id in sent.terms {
+            if !terms.contains(&id) {
+                terms.push(id);
+            }
+        }
+        Asked {
+            children: sent.children && hierarchical(sent.taxonomy),
+            all: sent.all,
+            filter: TermFilter {
+                taxonomy: sent.taxonomy.into(),
+                terms,
+                exclude: sent.exclude,
+            },
+        }
+    };
+    sent(params, kind).into_iter().map(filter).collect()
+}
+
+/// The filters of the request that name terms, as `prepare_tax_query()`
+/// reads them.
+fn sent(params: &Params, kind: Kind) -> Vec<Sent> {
     let mut filters = Vec::new();
     for (taxonomy, base) in kind.taxonomies() {
         for (name, exclude) in [(*base, false), (kind.exclude(base), true)] {
@@ -65,27 +99,86 @@ fn asked(params: &Params, kind: Kind) -> Vec<Asked> {
             } else {
                 field("terms")
             };
-            let mut ids: Vec<u64> = Vec::new();
-            for (_, id) in terms.and_then(Value::as_array).unwrap_or_default() {
-                let id = id.to_int().unsigned_abs();
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-            if !ids.is_empty() {
-                filters.push(Asked {
-                    children: field("include_children").is_some() && hierarchical(taxonomy),
+            let ids = terms.and_then(Value::as_array).unwrap_or_default().iter();
+            let terms: Vec<u64> = ids.map(|(_, id)| id.to_int().unsigned_abs()).collect();
+            if !terms.is_empty() {
+                filters.push(Sent {
+                    taxonomy,
+                    terms,
+                    children: field("include_children").is_some(),
                     all: field("operator").is_some_and(|op| op.as_bytes() == Some(b"AND")),
-                    filter: TermFilter {
-                        taxonomy: (*taxonomy).into(),
-                        terms: ids,
-                        exclude,
-                    },
+                    exclude,
                 });
             }
         }
     }
     filters
+}
+
+/// The `tax_query` of `prepare_tax_query()` with `format`'s clauses.
+pub(super) fn args(
+    params: &Params,
+    kind: Kind,
+    format: Option<&Value>,
+) -> Option<Vec<(Key, Value)>> {
+    let relation = params
+        .get("tax_relation")
+        .filter(|relation| !relation.is_empty());
+    let mut clauses: Vec<Value> = Vec::new();
+    for sent in sent(params, kind) {
+        let operator = match (sent.exclude, sent.all) {
+            (true, _) => "NOT IN",
+            (false, true) => "AND",
+            (false, false) => "IN",
+        };
+        clauses.push(object([
+            ("taxonomy", text(sent.taxonomy)),
+            ("field", text("term_id")),
+            ("terms", list(sent.terms.into_iter().map(int).collect())),
+            ("include_children", Value::Bool(sent.children)),
+            ("operator", text(operator)),
+        ]));
+    }
+    let numbered = |clauses: Vec<Value>| (0..).map(Key::Int).zip(clauses);
+    let formats = format.map(|_| {
+        // `unset()` leaves the others their keys.
+        let (standard, named): (Vec<_>, Vec<_>) = (0..)
+            .zip(strings(params, "format"))
+            .partition(|(_, format)| format == b"standard");
+        let of = |operator: &str| {
+            vec![
+                entry("taxonomy", text("post_format")),
+                entry("field", text("slug")),
+                entry("operator", text(operator)),
+            ]
+        };
+        let mut wanted = Vec::new();
+        if !standard.is_empty() {
+            wanted.push(Value::Array(of("NOT EXISTS")));
+        }
+        if !named.is_empty() {
+            let terms = named
+                .iter()
+                .map(|(at, format)| (Key::Int(*at), text([b"post-format-", &format[..]].concat())));
+            let mut clause = of("IN");
+            clause.insert(2, entry("terms", Value::Array(terms.collect())));
+            wanted.push(Value::Array(clause));
+        }
+        let mut formats = vec![entry("relation", text("OR"))];
+        formats.extend(numbered(wanted));
+        formats
+    });
+    let relation = relation.map(|relation| entry("relation", relation.clone()));
+    if relation.is_none() && clauses.is_empty() {
+        return formats;
+    }
+    if let Some(formats) = formats {
+        clauses.push(Value::Array(vec![
+            entry("relation", text("AND")),
+            (Key::Int(0), Value::Array(formats)),
+        ]));
+    }
+    Some(relation.into_iter().chain(numbered(clauses)).collect())
 }
 
 /// `WP_Tax_Query::get_sql_for_clause()` of `asked`: none for one that adds
@@ -129,15 +222,14 @@ fn test(context: &Context, asked: Asked, left: &mut usize) -> Result<Option<Term
 /// The hierarchy of `taxonomy` that `_get_term_hierarchy()` reads from its
 /// terms where the option does not hold it, and which only PHP then stores.
 fn unstored(context: &Context, taxonomy: &str) -> Result<Vec<(u64, Vec<u64>)>, RestError> {
-    let terms = context.site.terms(&TermQuery {
+    let every = TermQuery {
         taxonomy: taxonomy.into(),
-        order: Some((TermOrder::TermId, false)),
-        limit: Some(MAX_TERMS as u64 + 1),
         ..TermQuery::default()
-    });
-    if terms.len() > MAX_TERMS {
+    };
+    if context.site.count_terms(&every) > MAX_TERMS as u64 {
         return Err(RestError::not_ported());
     }
+    let terms = context.site.terms(&every);
     let mut tree: Vec<(u64, Vec<u64>)> = Vec::new();
     for term in terms.iter().filter(|term| term.parent > 0) {
         match tree.iter_mut().find(|(parent, _)| *parent == term.parent) {

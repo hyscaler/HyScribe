@@ -856,10 +856,106 @@ fn a_callback_of_no_extension_answers_nothing() -> Result<(), Fault> {
     let request = loaded.request(&TestSite::new());
     assert_eq!(request.callback_nested("nobody", 1, "x", &[]), None);
     let vars = Value::Array(Vec::new());
-    assert!(request.0.may_query(0, 1, Some(&vars), Some(&vars)));
-    assert!(!request.0.may_query(9, 1, Some(&vars), Some(&vars)));
-    assert!(!request.0.may_query(0, 1, None, Some(&vars)));
-    assert!(!request.0.may_query(0, 1, Some(&vars), None));
+    assert!(request.0.may_query(
+        0,
+        ("query_loop_block_query_vars", 1),
+        Some(&vars),
+        Some(&vars)
+    ));
+    assert!(!request.0.may_query(
+        9,
+        ("query_loop_block_query_vars", 1),
+        Some(&vars),
+        Some(&vars)
+    ));
+    assert!(
+        !request
+            .0
+            .may_query(0, ("query_loop_block_query_vars", 1), None, Some(&vars))
+    );
+    assert!(
+        !request
+            .0
+            .may_query(0, ("query_loop_block_query_vars", 1), Some(&vars), None)
+    );
     assert_eq!(faults(&request), []);
+    Ok(())
+}
+
+/// An answer to a collection's filter that asks by what is not granted counts
+/// as a callback that did not run, which refuses the collection.
+#[test]
+fn a_collection_asked_by_what_is_not_granted_is_refused() -> Result<(), Fault> {
+    const HOOK: &str = "rest_post_query";
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let given = [json(r#"{"order":"desc"}"#)];
+    let may = |ext: usize, given: &[Value], answer: Option<&str>| {
+        let answer = answer.map(json);
+        request.0.may_collect(ext, HOOK, given, answer.as_ref())
+    };
+    assert!(may(0, &given, Some(r#"{"meta_key":"_ext"}"#)));
+    assert!(!may(0, &given, None));
+    assert!(!may(0, &[], Some("{}")));
+    assert!(!may(9, &given, Some("{}")));
+    assert_eq!((request.unrun(HOOK), request.reports().len()), (0, 0));
+    assert!(!may(0, &given, Some(r#"{"meta_key":"_secret"}"#)));
+    assert_eq!((request.unrun(HOOK), request.reports().len()), (1, 1));
+    Ok(())
+}
+
+/// An extension hides its own entries and core's, never another's page.
+#[test]
+fn another_extension_s_entry_is_not_hidden() {
+    let page = |slug: &str| AdminPage {
+        parent: Some("own".into()),
+        page_title: String::new(),
+        menu_title: String::new(),
+        capability: "read".into(),
+        slug: slug.into(),
+        callback: 0,
+        icon: String::new(),
+        position: None,
+    };
+    let pages = [(0, page("own-a")), (1, page("theirs"))];
+    let item = |slug: &str| ("own".to_string(), slug.to_string());
+    let hidden = [(0, item("own-a")), (0, item("theirs")), (0, item("core"))];
+    let kept = without_others(hidden.into_iter(), &pages);
+    assert_eq!(kept, [item("own-a"), item("core")]);
+}
+
+/// The errors a filter adds are handed over and leave the request's own
+/// as they were; a notice that is no error is dropped.
+#[test]
+fn errors_added_while_it_runs_are_taken() -> Result<(), Fault> {
+    let request = load(&["ext"], Limits::default())?.request(&TestSite::new());
+    let add = |code: &str, kind: &str| {
+        let error = ["ext_title", code, "m", kind].map(String::from);
+        let [setting, code, message, kind] = error;
+        lock(&request.0.settings_errors).push((0, (setting, code, message, kind)));
+    };
+    add("before", "error");
+    let (answer, errors) = request.keeping_settings_errors(|| {
+        add("bad", "error");
+        add("fine", "success");
+        7
+    });
+    assert_eq!(answer, 7);
+    assert_eq!(errors, [("bad".to_string(), "m".to_string())]);
+    let kept = request.0.settings_errors(0, "");
+    assert_eq!(kept.len(), 1);
+    Ok(())
+}
+
+/// `get_option()` reads the default of any extension's registration.
+#[test]
+fn the_default_of_a_registered_option_is_found() -> Result<(), Fault> {
+    let request = load(&["ext"], Limits::default())?.request(&TestSite::new());
+    let default = |name: &str| request.0.option_default(name);
+    assert_eq!(default("ext_shown"), Some(Value::Int(7)));
+    let own = Value::String(b"unshown".to_vec());
+    assert_eq!(default("ext_unshown"), Some(own));
+    assert_eq!(default("ext_none"), None);
     Ok(())
 }

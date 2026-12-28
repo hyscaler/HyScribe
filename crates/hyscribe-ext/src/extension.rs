@@ -332,7 +332,7 @@ pub struct TemplateFile {
 }
 
 /// `add_menu_page()` or `add_submenu_page()` (SDK 0.4).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AdminPage {
     /// The parent's file or slug; none for a top level page.
     pub parent: Option<String>,
@@ -349,7 +349,7 @@ pub struct AdminPage {
     /// A top level page's `$icon_url`: a `dashicons-*` class, or empty.
     pub icon: String,
     /// `$position`.
-    pub position: Option<i32>,
+    pub position: Option<f64>,
 }
 
 /// `wp_add_dashboard_widget()` (SDK 0.9), shown on the Dashboard to the users
@@ -438,16 +438,20 @@ pub struct BarNode {
     pub screens: String,
     /// The priority of the `admin_bar_menu` callback that adds it.
     pub priority: i32,
+    /// `meta['class']` (SDK 0.10), empty for none.
+    pub class: String,
 }
 
 /// `register_setting()`: its sanitize callback is a filter on
 /// `sanitize_option_{$option}`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Setting {
     /// `$option_group`, which `options.php` saves.
     pub group: String,
     /// `$option_name`, one the manifest grants.
     pub option: String,
+    /// `$args`, but its `sanitize_callback`.
+    pub args: Value,
 }
 
 /// `add_settings_section()`.
@@ -480,6 +484,8 @@ pub(crate) struct Registrations {
     pub(crate) dashboard_widgets: Vec<DashboardWidget>,
     pub(crate) meta_box_events: Vec<BoxEvent>,
     pub(crate) bar_nodes: Vec<BarNode>,
+    /// `remove_submenu_page()`: the menu and the entry (SDK 0.10).
+    pub(crate) hidden_items: Vec<(String, String)>,
     pub(crate) settings: Vec<Setting>,
     pub(crate) sections: Vec<Section>,
     pub(crate) fields: Vec<Field>,
@@ -971,6 +977,11 @@ impl Extension {
     /// Its admin bar items, in the order added.
     pub fn bar_nodes(&self) -> &[BarNode] {
         &self.registered.bar_nodes
+    }
+
+    /// The menu entries it takes out of the menu.
+    pub fn hidden_items(&self) -> &[(String, String)] {
+        &self.registered.hidden_items
     }
 
     /// Its settings, in the order registered.

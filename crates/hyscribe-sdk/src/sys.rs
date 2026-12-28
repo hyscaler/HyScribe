@@ -199,6 +199,10 @@ pub mod hooks {
         Ok(answer.__to_wit())
     }
 
+    pub fn print_step(token: u64, step: u32, args: &[Wire]) -> Result<Wire, SdkError> {
+        run_step(token, step, args)
+    }
+
     pub fn current() -> Option<String> {
         with(|state| state.current.last().cloned())
     }
@@ -549,6 +553,13 @@ pub mod blocks {
 
     pub fn compose_blocks(text: &str) -> Result<(), SdkError> {
         composed(Piece::Blocks(text.into()))
+    }
+
+    pub fn do_blocks(text: &[u8]) -> Result<Vec<u8>, SdkError> {
+        let text = String::from_utf8_lossy(text).into_owned();
+        live("blocks.do-blocks", |state| {
+            state.done_blocks.get(&text).cloned().unwrap_or_default()
+        })
     }
 
     fn composed(piece: Piece) -> Result<(), SdkError> {
@@ -1380,6 +1391,30 @@ pub mod customize {
         })
         .unwrap_or_default()
     }
+
+    pub fn register_type(
+        kind: CustomizeKind,
+        name: &str,
+        templates: &[String],
+    ) -> Result<(), SdkError> {
+        live("customize.register-type", |state| {
+            let own = (kind, name.into(), templates.to_vec());
+            state.customize_types.push(own);
+        })
+    }
+
+    pub fn register_type_like(kind: CustomizeKind, name: &str, core: &str) -> Result<(), SdkError> {
+        live("customize.register-type-like", |state| {
+            let like = (kind, name.into(), alloc::vec![core.into()]);
+            state.customize_types.push(like);
+        })
+    }
+
+    pub fn change(kind: CustomizeKind, id: &str, args: &str) -> Result<(), SdkError> {
+        live("customize.change", |state| {
+            state.presented.push((kind, id.into(), args.into()));
+        })
+    }
 }
 
 pub mod admin {
@@ -1417,6 +1452,18 @@ pub mod admin {
 
     pub fn add_page(page: &Page) -> Result<(), SdkError> {
         registering("admin.add-page", |state| state.pages.push(page.clone()))
+    }
+
+    pub fn add_page_at(page: &Page, position: f64) -> Result<(), SdkError> {
+        registering("admin.add-page-at", |state| {
+            state.pages_at.push((page.clone(), position));
+        })
+    }
+
+    pub fn remove_submenu_page(menu: &str, item: &str) -> Result<(), SdkError> {
+        registering("admin.remove-submenu-page", |state| {
+            state.hidden_items.push((menu.into(), item.into()));
+        })
     }
 
     pub fn register_setting(
@@ -1562,7 +1609,16 @@ pub mod admin {
                 capability: capability.into(),
                 screens: screens.into(),
                 priority,
+                class: String::new(),
             });
+        })
+    }
+
+    pub fn set_bar_node_class(id: &str, class: &str) -> Result<(), SdkError> {
+        registering("admin.set-bar-node-class", |state| {
+            for node in state.bar_nodes.iter_mut().filter(|node| node.id == id) {
+                node.class = class.into();
+            }
         })
     }
 
@@ -2783,8 +2839,15 @@ pub mod comments {
     use alloc::format;
     use alloc::string::String;
 
-    use super::live;
-    use super::types::SdkError;
+    use super::types::{SdkError, Value as Wire};
+    use super::{live, value};
+
+    pub fn add_where(column: &str, compare: &str, wire: &Wire) -> Result<(), SdkError> {
+        live("comments.add-where", |state| {
+            let condition = (column.into(), compare.into(), value(wire));
+            state.comment_wheres.push(condition);
+        })
+    }
 
     fn kept(done: String) -> Result<u64, SdkError> {
         live("comments", |state| {

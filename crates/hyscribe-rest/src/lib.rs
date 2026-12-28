@@ -17,6 +17,7 @@ mod editor;
 mod embed;
 mod entities;
 mod fields;
+mod filters;
 mod hooks;
 mod icons;
 mod index;
@@ -125,6 +126,14 @@ pub trait Site {
     /// instance, as `wp_render_widget_control()` prints it for the browser
     /// `agent`; `None` for one not ported.
     fn widget_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String>;
+    /// The page the widget of the class `base` with `instance`, the legacy
+    /// widget block's attribute, is previewed in for `request`; `None` where
+    /// the site does not render one.
+    fn widget_preview(
+        &self,
+        request: &hyscribe_render::site::Request,
+        widget: (&[u8], Option<&Value>),
+    ) -> Option<Vec<u8>>;
     /// `rest_url( $path )`, `path` starting with `/`.
     fn rest_url(&self, path: &str) -> String;
     /// `wp_verify_nonce( $nonce, $action )` for the logged in cookie's
@@ -153,6 +162,19 @@ pub trait Site {
     fn table_prefix(&self) -> String;
     /// The comments `WP_Comment_Query` selects with `query`, in its order.
     fn comments(&self, query: &CommentQuery) -> Vec<CommentRow>;
+    /// The comments of a collection: those of [`Site::comments`] the
+    /// extensions' `comments_clauses` leaves in.
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow>;
+    /// Puts the arguments `args` of a `WP_Query` that `changed` names on
+    /// `query`, the order again from them; false for one that is not served.
+    fn change_posts(
+        &self,
+        _: &[(Key, Value)],
+        _: &[&str],
+        _: &mut hyscribe_model::PostQuery,
+    ) -> bool {
+        false
+    }
     /// How many comments `query` selects, without its limit and offset.
     fn count_comments(&self, query: &CommentQuery) -> u64;
     /// `get_comment_link( $comment )`.
@@ -235,6 +257,11 @@ pub trait Site {
     /// uploads folder): `Some(None)` for what is missing or not an image,
     /// `None` where the site does not read its uploads.
     fn image_size(&self, _file: &str) -> Option<Option<(u32, u32)>> {
+        None
+    }
+    /// `wp_filesize()` of the uploads file `file`: `Some(None)` for what is
+    /// not readable, `None` where the site does not read it.
+    fn file_size(&self, _file: &str) -> Option<Option<u64>> {
         None
     }
     /// `wp_hash( $data )`, `None` without the salts it signs with.
@@ -1362,6 +1389,7 @@ fn dispatch(
     resumed: Option<(Pending, Outcome)>,
 ) -> Result<Response, Halt> {
     params.method = method.to_string();
+    params.path = route.to_vec();
     // The registrations of this request, never a previous one's.
     posts::own_kinds(context);
     terms::read_own(context);

@@ -26,7 +26,9 @@ use hyscribe_model::{
     UserField,
 };
 use hyscribe_sqlcheck::CheckedStatement;
-use hyscribe_sqlcheck::clauses::{Clauses, Compare, JoinKind, Operand, Ref, Scalar};
+use hyscribe_sqlcheck::clauses::{
+    Clauses, CommentColumn, CommentLimits, Compare, JoinKind, Operand, Ref, Scalar,
+};
 
 pub use dialect::Connection;
 use dialect::{Access, DatePart, Dialect};
@@ -441,7 +443,19 @@ pub struct Db {
     urls: Vec<(&'static str, String)>,
     /// What one request keeps of its extensions' reads ([`Db::for_request`]).
     kept: Option<Arc<kept::Kept>>,
+    /// Whether the object cache answers too where `kept` is there, as it
+    /// always does where it is not.
+    shared: bool,
+    /// The connections of `pool` that requests may hold between statements.
+    holds: Arc<tokio::sync::Semaphore>,
+    /// What the extensions leave out of the queries of comments made through
+    /// this connection ([`Db::limited`]).
+    limits: Option<Arc<CommentLimits>>,
 }
+
+/// How many of the read pool's 8 connections requests hold between their
+/// extensions' statements: the others are left to the core's reads.
+const HOLDS: usize = 3;
 
 impl Db {
     /// Connects with `config`, read only, as the read user if there is one.
@@ -457,7 +471,25 @@ impl Db {
             site: cache::Site::of(config),
             urls: Vec::new(),
             kept: None,
+            shared: false,
+            holds: Arc::new(tokio::sync::Semaphore::new(HOLDS)),
+            limits: None,
         })
+    }
+
+    /// The connection whose queries of comments leave out what `limits` do.
+    pub fn limited(&self, limits: CommentLimits) -> Db {
+        Db {
+            limits: (!limits.is_empty()).then(|| Arc::new(limits)),
+            ..self.clone()
+        }
+    }
+
+    /// The conditions of [`Db::limited`] on a query of comments.
+    pub(crate) fn limit_comments(&self, sql: &mut Sql) {
+        if let Some(limits) = &self.limits {
+            comment_limits(sql, limits);
+        }
     }
 
     /// The read connection with the configuration's `home` and `siteurl`, by
@@ -483,7 +515,35 @@ impl Db {
     /// `unsecret`, from the object cache when it holds them.
     async fn read(&self, mut sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
         self.site.expand(&mut sql);
-        if self.kept.is_some() || inside::reading(&sql).is_some() {
+        if inside::reading(&sql).is_some() {
+            return self.fetch(sql, unsecret).await;
+        }
+        let kept = self.kept.as_ref().and_then(|_| {
+            let tables = cache::readable(&sql.text, &sql.binds)?;
+            let read: Vec<cache::Table> = tables.tables().collect();
+            self.kept_of(&read).map(|kept| (kept, tables))
+        });
+        let Some((kept, tables)) = kept else {
+            return self.uncollected(sql, unsecret).await;
+        };
+        let key = cache::Key::new(&sql.text, &sql.binds);
+        let at = self.site.generation(tables);
+        if let Some(records) = kept.answer(&key, at) {
+            #[cfg(test)]
+            tests::emitted(&sql.portable);
+            return Ok(records);
+        }
+        let records = self.uncollected(sql, unsecret).await?;
+        if !cache::holds_secret(&records) && !self.site.waiting(tables) {
+            kept.answered(key, at, &records);
+        }
+        Ok(records)
+    }
+
+    /// [`Db::read`] without what the request keeps.
+    async fn uncollected(&self, sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
+        let own = self.kept.is_some() && !self.shared;
+        if own || inside::reading(&sql).is_some() {
             return self.fetch(sql, unsecret).await;
         }
         let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
@@ -604,8 +664,11 @@ impl Db {
 
     /// One post by ID, whatever its type and status.
     pub async fn post(&self, id: u64) -> Result<Option<Post>, DbError> {
-        match self.kept_of(cache::Table::Posts) {
-            Some(kept) => kept.post(self, id).await,
+        match self.kept_of(&[cache::Table::Posts]) {
+            Some(kept) => match kept.post(self.generation(cache::Table::Posts), id) {
+                Some(post) => Ok(Some(post)),
+                None => self.post_by_id(id).await,
+            },
             None => self.post_by_id(id).await,
         }
     }
@@ -824,7 +887,7 @@ impl Db {
 
     /// One option by name, autoloaded or not.
     pub async fn option(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
-        match self.kept_of(cache::Table::Options) {
+        match self.kept_of(&[cache::Table::Options]) {
             Some(kept) => kept.option(self, name).await,
             None => self.option_by_name(name).await,
         }
@@ -848,13 +911,6 @@ impl Db {
         option: &str,
         timeout: &str,
     ) -> Result<write::OptionPair, DbError> {
-        match self.kept_of(cache::Table::Options) {
-            Some(kept) => kept.pair(self, option, timeout).await,
-            None => self.read_pair(option, timeout).await,
-        }
-    }
-
-    async fn read_pair(&self, option: &str, timeout: &str) -> Result<write::OptionPair, DbError> {
         let rows = Sql::new(write::OPTION_PAIR)
             .and(option)
             .and(timeout)
@@ -894,6 +950,10 @@ impl Db {
 
     /// `get_post_meta( $post_id, $key, true )`: the first value stored.
     pub async fn post_meta(&self, post_id: u64, key: &str) -> Result<Option<Vec<u8>>, DbError> {
+        if self.kept.is_some() {
+            let values = self.meta_values(Meta::Post, post_id, key).await?;
+            return Ok(values.into_iter().next().flatten());
+        }
         self.first_meta(
             "SELECT meta_key, meta_value FROM {prefix}postmeta WHERE post_id = ? AND meta_key = ? ORDER BY meta_id",
             post_id,
@@ -1017,9 +1077,7 @@ impl Db {
         c.finish(taxonomy).map(Some)
     }
 
-    /// `get_the_terms( $post_id, $taxonomy )`: ordered by name, as
-    /// `wp_get_object_terms()` orders them.
-    pub async fn post_terms(&self, post_id: u64, taxonomy: &str) -> Result<Vec<Term>, DbError> {
+    async fn read_post_terms(&self, post_id: u64, taxonomy: &str) -> Result<Vec<Term>, DbError> {
         let sql = Sql::new(concat!(
             "SELECT ",
             terms_from!(),
@@ -1283,10 +1341,11 @@ impl Db {
     pub async fn comments(&self, post_id: u64) -> Result<Vec<Comment>, DbError> {
         let mut sql = select_comments(
             " FROM {prefix}comments \
-             WHERE comment_post_ID = ? AND comment_approved = '1' AND comment_type NOT IN ({hidden}) \
-             ORDER BY comment_date_gmt ASC, comment_ID ASC",
+             WHERE comment_post_ID = ? AND comment_approved = '1' AND comment_type NOT IN ({hidden})",
         );
         sql.bind(Bind::Int(post_id));
+        self.limit_comments(&mut sql);
+        sql.push(" ORDER BY comment_date_gmt ASC, comment_ID ASC");
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
     }
@@ -1311,6 +1370,7 @@ impl Db {
             sql.push(" AND comment_ID = ?");
             sql.bind(Bind::Signed(only));
         }
+        self.limit_comments(&mut sql);
         sql.push(" ORDER BY comment_date_gmt ASC, comment_ID ASC");
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
@@ -1327,10 +1387,12 @@ impl Db {
         let mut sql = select_comments(
             " FROM {prefix}comments \
              WHERE comment_post_ID = ? AND comment_approved = '0' AND comment_type NOT IN ({hidden}) \
-             AND user_id = ? ORDER BY comment_date_gmt ASC, comment_ID ASC",
+             AND user_id = ?",
         );
         sql.bind(Bind::Int(post_id));
         sql.bind(Bind::Int(user));
+        self.limit_comments(&mut sql);
+        sql.push(" ORDER BY comment_date_gmt ASC, comment_ID ASC");
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
     }
@@ -1344,6 +1406,7 @@ impl Db {
         );
         sql.bind(Bind::Int(post_id));
         sql.bind(Bind::Text(date_gmt.into()));
+        self.limit_comments(&mut sql);
         let row = self.one(sql).await?;
         integer(&row, "found").map_err(db_error)
     }
@@ -1359,11 +1422,12 @@ impl Db {
             " FROM {prefix}comments JOIN {prefix}posts ON comment_post_ID = ID \
              WHERE (? IS NULL AND (post_status = 'publish' \
              OR (post_status = 'inherit' AND post_type = 'attachment')) OR comment_post_ID = ?) \
-             AND comment_approved = '1' AND comment_type NOT IN ({hidden}) \
-             ORDER BY comment_date_gmt DESC LIMIT ?",
+             AND comment_approved = '1' AND comment_type NOT IN ({hidden})",
         );
         sql.bind(Bind::Maybe(post));
         sql.bind(Bind::Maybe(post));
+        self.limit_comments(&mut sql);
+        sql.push(" ORDER BY comment_date_gmt DESC LIMIT ?");
         sql.bind(Bind::Int(limit));
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
@@ -1375,9 +1439,10 @@ impl Db {
         let mut sql = select_comments(
             " FROM {prefix}comments JOIN {prefix}posts ON comment_post_ID = ID \
              WHERE post_status = 'publish' AND comment_approved = '1' \
-             AND comment_type NOT IN ({hidden}) \
-             ORDER BY comment_date_gmt DESC, comment_ID DESC LIMIT ?",
+             AND comment_type NOT IN ({hidden})",
         );
+        self.limit_comments(&mut sql);
+        sql.push(" ORDER BY comment_date_gmt DESC, comment_ID DESC LIMIT ?");
         sql.bind(Bind::Int(limit));
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
@@ -1395,7 +1460,9 @@ impl Db {
              AND comment_post_ID IN (SELECT ID FROM {prefix}posts WHERE ",
         );
         post_criteria(&mut sql, query);
-        sql.push(") ORDER BY comment_date_gmt DESC LIMIT ?");
+        sql.push(")");
+        self.limit_comments(&mut sql);
+        sql.push(" ORDER BY comment_date_gmt DESC LIMIT ?");
         sql.bind(Bind::Int(limit));
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
@@ -2644,24 +2711,62 @@ fn conditions(sql: &mut Sql, clauses: Option<&Clauses>) {
     for (column, compare, operand) in clauses.map_or(&[][..], Clauses::conditions) {
         sql.push(" AND ");
         reference(sql, *column);
-        sql.push(match compare {
-            Compare::Equal => " = ?",
-            Compare::NotEqual => " != ?",
-            Compare::Less => " < ?",
-            Compare::LessOrEqual => " <= ?",
-            Compare::Greater => " > ?",
-            Compare::GreaterOrEqual => " >= ?",
-            Compare::In => " IN (",
-            Compare::NotIn => " NOT IN (",
-            Compare::Like => " LIKE ?",
-            Compare::NotLike => " NOT LIKE ?",
-            Compare::IsNull => " IS NULL",
-            Compare::IsNotNull => " IS NOT NULL",
-        });
-        match operand {
-            Operand::Nothing => {}
-            Operand::One(value) => sql.bind(scalar(value)),
-            Operand::List(items) => list(sql, items.iter().map(scalar)),
+        compared(sql, *compare, operand);
+    }
+}
+
+/// `{compare} {operand}` after a column.
+fn compared(sql: &mut Sql, compare: Compare, operand: &Operand) {
+    sql.push(match compare {
+        Compare::Equal => " = ?",
+        Compare::NotEqual => " != ?",
+        Compare::Less => " < ?",
+        Compare::LessOrEqual => " <= ?",
+        Compare::Greater => " > ?",
+        Compare::GreaterOrEqual => " >= ?",
+        Compare::In => " IN (",
+        Compare::NotIn => " NOT IN (",
+        Compare::Like => " LIKE ?",
+        Compare::NotLike => " NOT LIKE ?",
+        Compare::IsNull => " IS NULL",
+        Compare::IsNotNull => " IS NOT NULL",
+    });
+    match operand {
+        Operand::Nothing => {}
+        Operand::One(value) => sql.bind(scalar(value)),
+        Operand::List(items) => list(sql, items.iter().map(scalar)),
+    }
+}
+
+/// `AND` each condition of `limits`. One on the post holds for a comment whose
+/// post meets it; one that leaves posts out keeps a comment of no post.
+fn comment_limits(sql: &mut Sql, limits: &CommentLimits) {
+    if limits.is_nothing() {
+        sql.push(" AND 1 = 0");
+    }
+    for (column, compare, operand) in limits.conditions() {
+        match column {
+            CommentColumn::Comment(name) => {
+                sql.push(" AND {prefix}comments.");
+                sql.push(name);
+                compared(sql, *compare, operand);
+            }
+            CommentColumn::Post(name) => {
+                let left_out = match compare {
+                    Compare::NotEqual => Some(Compare::Equal),
+                    Compare::NotIn => Some(Compare::In),
+                    Compare::NotLike => Some(Compare::Like),
+                    _ => None,
+                };
+                sql.push(match left_out {
+                    Some(_) => " AND NOT EXISTS (",
+                    None => " AND EXISTS (",
+                });
+                sql.push("SELECT 1 FROM {prefix}posts hs_p WHERE hs_p.ID = {prefix}comments.comment_post_ID AND hs_p.");
+                sql.push(name);
+                compared(sql, left_out.unwrap_or(*compare), operand);
+                sql.push(")");
+            }
         }
     }
 }
@@ -2690,10 +2795,12 @@ fn meta_test(sql: &mut Sql, from: &'static str, clause: &MetaClause) {
     sql.push(")");
 }
 
-/// `from`, of the meta rows `mq` that `clause` takes.
+/// `from`, of the meta rows `mq` that `clause` takes: those of its key byte
+/// for byte, where the collation `from` finds them by takes more.
 fn meta_rows(sql: &mut Sql, from: &'static str, clause: &MetaClause) {
-    sql.push(from);
-    sql.bind(Bind::Text(clause.key.clone()));
+    bound(sql, from, clause.key.clone());
+    let exact = " AND CAST(CONVERT(mq.meta_key USING utf8mb4) AS BINARY) = CAST(? AS BINARY)";
+    bound(sql, exact, clause.key.clone());
     match &clause.test {
         MetaTest::Exists | MetaTest::Missing => {}
         MetaTest::Is(MetaCompare::Regexp, value) => {
@@ -2871,9 +2978,9 @@ fn core_order(sql: &mut Sql, query: &PostQuery) {
             ),
             OrderBy::Meta(at) | OrderBy::MetaNumber(at) => {
                 let number = matches!(column, OrderBy::MetaNumber(_));
-                if let Some(clause) = meta.get(at) {
-                    meta_order(sql, clause, number);
-                }
+                // `kept` left out a clause that is not there.
+                let clause = meta.get(at).into_iter();
+                clause.for_each(|clause| meta_order(sql, clause, number));
             }
             column => match order_column(column) {
                 Some(column) => sql.push(column),
@@ -3854,9 +3961,23 @@ impl Sql {
         self,
         prefix: &Prefix,
     ) -> sqlx::query::Query<'static, Backend, <Backend as sqlx::Database>::Arguments> {
+        self.limited(prefix, None)
+    }
+
+    /// The query under the time limit `limit`, in seconds, at a server that
+    /// takes one.
+    fn limited(
+        self,
+        prefix: &Prefix,
+        limit: Option<f64>,
+    ) -> sqlx::query::Query<'static, Backend, <Backend as sqlx::Database>::Arguments> {
         #[cfg(test)]
         tests::emitted(&self.portable);
-        let mut query = sqlx::query(prefix.sql_from_fragments(self.text));
+        let text = statement::limited(self.text, limit);
+        let mut query = sqlx::query(prefix.sql_from_fragments(text));
+        if let Some(limit) = limit {
+            query = query.bind(limit);
+        }
         for value in self.binds {
             query = match value {
                 Bind::Text(text) => query.bind(text),
@@ -3891,6 +4012,7 @@ mod write;
 pub use accounts::{Accounts, Granted};
 pub use inside::{Holder, Job, Within, Wrote, reads_inside};
 pub use install::{Installer, Rows};
+pub use kept::Above;
 pub use open::Open;
 pub use statement::{Allowance, Column};
 pub use write::{

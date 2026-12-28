@@ -89,6 +89,34 @@ fn requests_not_ported_answer_the_batch_501() {
     assert!(body.contains("rest_cannot_create") && body.contains("rest_cannot_manage_widgets"));
 }
 
+/// A request whose permission check passes and whose write is not ported
+/// answers the batch 501, the write before it left unmade.
+#[test]
+fn a_write_not_ported_stops_the_batch_before_the_first_one() {
+    let site = super::widgets::listing();
+    let ask = |requests: &str| {
+        let case = RestCase {
+            who: "administrator".into(),
+            method: "POST".into(),
+            target: "/?rest_route=/batch/v1".into(),
+            flags: "json".into(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: format!(r#"{{"requests":[{requests}]}}"#).into_bytes(),
+        };
+        serve_with(&site, &case).status
+    };
+    let put = |form: &str| {
+        format!(
+            r#"{{"method":"PUT","path":"/wp/v2/widgets/block-2","body":{{"form_data":"{form}"}}}}"#
+        )
+    };
+    assert_eq!(ask(&put("delete_widget=")), 207);
+    let after = [put("delete_widget="), put("delete_widget=1")].join(",");
+    assert_eq!(ask(&after), 501);
+}
+
 /// A batch's writes are planned one at a time, each resumed with what the
 /// write before it came to, and the batch answered once the last is written.
 #[test]
@@ -130,4 +158,52 @@ fn a_batch_resumes_write_after_write() {
     assert_eq!((writes, served.status), (2, 207));
     let body = String::from_utf8_lossy(&served.body).into_owned();
     assert_eq!(body.matches("empty_content").count(), 2, "{body}");
+}
+
+/// Each request of a batch is told a filter as itself, not as the batch.
+#[test]
+fn a_filter_is_told_the_request_of_a_batch() {
+    let body = r#"{"requests":[{"path":"/wp/v2/posts/1","body":{"title":"a"}},{"method":"PUT","path":"/wp/v2/posts/1","body":{"title":"b"}}]}"#;
+    let request = Request {
+        method: "POST",
+        route: b"/batch/v1",
+        uri: b"/",
+        get: &[],
+        post: &[],
+        cookie_user: 1,
+        origin: None,
+        nonce: Some(b"%nonce%"),
+        own_nonce: None,
+        method_override: None,
+        content_type: Some(b"application/json"),
+        body: body.as_bytes(),
+        remote_addr: b"",
+        postpass: None,
+        user_agent: None,
+        host: None,
+        now: 0,
+        client: None,
+    };
+    let oracle = Oracle::over(content::default_install(), false);
+    let keeps = std::sync::Arc::new(Keeps::on("rest_prepare_post"));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = keeps.clone();
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        let mut answered = answer(&oracle, &request);
+        while let Answer::Write(pending) = answered {
+            answered = written(&oracle, &request, *pending, Outcome::Written(1));
+        }
+    });
+    let requests = keeps.requests.lock().unwrap();
+    let told = requests.iter().map(|request| {
+        let Value::Object { properties, .. } = request else {
+            panic!("{request:?}");
+        };
+        let part = |name: &str| hyscribe_phpser::lookup(properties, name).unwrap().clone();
+        (part("method"), part("route"))
+    });
+    let route = || text("/wp/v2/posts/1");
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [(text("POST"), route()), (text("PUT"), route())]
+    );
 }

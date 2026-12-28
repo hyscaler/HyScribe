@@ -47,6 +47,9 @@
  *   calls answer in an action, while it is `addresses`, the site's; while it is `hash`, activation signs with
  *   the plugin's own scheme, which stores the site's `secret_key`; while
  *   it is `usermeta-write`, activation writes user meta of its own
+ * - while `ext_hooks` is `frame`, menus stand at fractional positions, menu
+ *   entries are taken out, its pages print a header and take a stylesheet that
+ *   needs core's, and the block editor's settings name the edited post
  * - while `ext_hooks` is `recurrence`, activation schedules one event of each
  *   recurrence `cron_schedules` adds (SDK 0.9, `[hooks] schedules`) and one
  *   of a recurrence nobody added, and keeps what `wp_get_schedules()` knows
@@ -2603,6 +2606,58 @@ if ( 'blockassets' === get_option( 'ext_hooks' ) ) {
 	);
 }
 
+// While `ext_hooks` is `renderstyles`: stylesheets enqueued as the page's
+// template renders, one of them again on `wp_enqueue_scripts`, and one for a
+// block that renders nothing.
+if ( 'renderstyles' === get_option( 'ext_hooks' ) ) {
+	function hyscribe_test_render_style( $handle, $deps = array() ) {
+		wp_enqueue_style( $handle, plugins_url( "css/$handle.css", __FILE__ ), $deps, '1.0' );
+	}
+	add_filter(
+		'render_block_data',
+		function ( $block ) {
+			if ( 'core/post-title' === $block['blockName'] ) {
+				hyscribe_test_render_style( 'ext-rs-data' );
+			}
+			return $block;
+		}
+	);
+	add_filter(
+		'render_block',
+		function ( $content, $block ) {
+			wp_register_style( 'ext-rs-base', plugins_url( 'css/ext-rs-base.css', __FILE__ ), array(), '1.0' );
+			switch ( $block['blockName'] ) {
+				case 'core/post-title':
+					hyscribe_test_render_style( 'ext-rs-title', array( 'ext-rs-base' ) );
+					break;
+				case 'core/post-content':
+					hyscribe_test_render_style( 'ext-rs-after', array( 'ext-rs-base' ) );
+					break;
+				case 'core/post-featured-image':
+					hyscribe_test_render_style( 'ext-rs-empty' );
+					break;
+			}
+			return $content;
+		},
+		10,
+		2
+	);
+	add_filter(
+		'the_content',
+		function ( $content ) {
+			hyscribe_test_render_style( 'ext-rs-content' );
+			return $content;
+		}
+	);
+	add_action(
+		'wp_enqueue_scripts',
+		function () {
+			hyscribe_test_render_style( 'ext-rs-head', array( 'ext-rs-content' ) );
+			hyscribe_test_render_style( 'ext-rs-title', array( 'ext-rs-base' ) );
+		}
+	);
+}
+
 // `[ext]`: its attributes, content and tag as JSON; with `ctx`, the
 // global post and loop where it renders, and the request's URI.
 add_shortcode(
@@ -2764,6 +2819,28 @@ add_filter(
 	'get_the_archive_title_prefix',
 	function ( $prefix ) use ( $hyscribe_test_template ) {
 		return $hyscribe_test_template() && '' !== $prefix ? $prefix . '!' : $prefix;
+	}
+);
+// While `ext_hooks` is `areas`: two template part areas, one without a tag.
+add_filter(
+	'default_wp_template_part_areas',
+	function ( $areas ) {
+		if ( 'areas' === get_option( 'ext_hooks' ) ) {
+			$areas[] = array(
+				'area'        => 'ext-aside',
+				'label'       => 'Ext aside',
+				'description' => 'Beside the content.',
+				'icon'        => 'sidebar',
+				'area_tag'    => 'aside',
+			);
+			$areas[] = array(
+				'area'        => 'ext-plain',
+				'label'       => 'Ext plain',
+				'description' => '',
+				'icon'        => 'layout',
+			);
+		}
+		return $areas;
 	}
 );
 foreach (
@@ -3479,6 +3556,21 @@ add_action(
 					echo '<div class="wrap"><h1>HyScribe Test Reports</h1><p id="ext-reports">ext-reports</p></div>';
 				}
 			);
+		}
+		// While `ext_hooks` is `frame`: menus at fractional positions, and
+		// entries of its own menu and of core's taken out.
+		if ( 'frame' === get_option( 'ext_hooks' ) ) {
+			$frame = function () {
+				echo '<div class="wrap"><h1>Ext Frame</h1><p id="ext-frame">ext-frame</p></div>';
+			};
+			add_menu_page( 'Ext Frame', 'Ext Frame', 'read', 'ext-frame', $frame, '', 58.5 );
+			add_menu_page( 'Ext Frame Two', 'Ext Frame Two', 'read', 'ext-frame-two', $frame, '', 58.25 );
+			add_submenu_page( 'ext-frame', 'Ext Frame Tools', 'Frame Tools', 'manage_options', 'ext-frame-tools', $frame );
+			add_submenu_page( 'ext-frame', 'Ext Frame More', 'Frame More', 'read', 'ext-frame-more', $frame );
+			foreach ( array( 'ext-frame', 'ext-frame-more', 'ext-frame-none' ) as $item ) {
+				remove_submenu_page( 'ext-frame', $item );
+			}
+			remove_submenu_page( 'options-general.php', 'options-writing.php' );
 		}
 		// While `ext_hooks` is `file`: a top level page whose slug is a file
 		// name, with a submenu page, for the capability its user has.
@@ -6264,6 +6356,79 @@ add_action(
 		}
 	}
 );
+// While `ext_hooks` is `frame` (SDK 0.10): a stylesheet that needs one of
+// core's, output at the top of every screen, and the block editor's settings
+// with the post as the template tags and the context have it.
+add_action(
+	'init',
+	function () {
+		if ( 'frame' !== get_option( 'ext_hooks' ) ) {
+			return;
+		}
+		add_action(
+			'admin_enqueue_scripts',
+			function () {
+				wp_enqueue_style( 'ext-admin', plugins_url( 'css/admin.css', __FILE__ ), array( 'wp-components' ), '1.0', 'all' );
+			}
+		);
+		add_action(
+			'in_admin_header',
+			function () {
+				echo '<div id="ext-header">ext-header</div>';
+			}
+		);
+		add_filter(
+			'block_editor_settings_all',
+			function ( $settings, $context ) {
+				$own = array(
+					'extFrame'        => $context->name . ' ' . (int) get_the_ID() . ' ' . ( get_the_ID() === $context->post->ID ? 'true' : 'false' ),
+					'bodyPlaceholder' => 'Ext',
+				);
+				return $own + $settings;
+			},
+			10,
+			2
+		);
+	}
+);
+// Settings of its own with a default that the REST API shows (SDK 0.10).
+add_action(
+	'init',
+	function () {
+		register_setting(
+			'hyscribe_rest',
+			'ext_shown',
+			array(
+				'type'         => 'integer',
+				'label'        => 'Shown',
+				'description'  => 'How many.',
+				'default'      => 7,
+				'show_in_rest' => true,
+			)
+		);
+		register_setting(
+			'hyscribe_rest',
+			'ext_layout',
+			array(
+				'type'         => 'object',
+				'default'      => array( 'cols' => 2 ),
+				'show_in_rest' => array(
+					'name'   => 'ext_layout_rest',
+					'schema' => array(
+						'properties' => array(
+							'cols' => array(
+								'type'    => 'integer',
+								'minimum' => 1,
+							),
+							'wide' => array( 'type' => 'boolean' ),
+						),
+					),
+				),
+			)
+		);
+		register_setting( 'hyscribe_rest', 'ext_unshown', array( 'default' => 'unshown' ) );
+	}
+);
 // The block editors' assets of its own (SDK 0.9), enqueued in
 // enqueue_block_editor_assets before the screen's admin_enqueue_scripts.
 add_action(
@@ -7236,6 +7401,99 @@ add_action(
 	}
 );
 add_action( 'admin_action_ext_quiet', '__return_null' );
+
+// The shop's admin in the states of `ext_hooks` that start with `store`, over
+// the types of `ext_catalog`: a type with no screens, a reviews page under
+// the products' menu whose bulk action its load action answers and which
+// enqueues while it prints, assets versioned by the post being edited, and
+// an admin_init that sends the user out or stops.
+if ( 0 === strpos( (string) get_option( 'ext_hooks' ), 'store' ) ) {
+	add_action(
+		'init',
+		function () {
+			register_post_type(
+				'ext_closed',
+				array(
+					'public'  => true,
+					'show_ui' => false,
+				)
+			);
+		}
+	);
+	add_action(
+		'admin_menu',
+		function () {
+			add_submenu_page( 'edit.php?post_type=ext_product', 'Reviews', 'Reviews', 'moderate_comments', 'hyscribe-test-reviews', 'hyscribe_test_store_page' );
+		}
+	);
+	add_action(
+		'load-ext_product_page_hyscribe-test-reviews',
+		function () {
+			if ( ! isset( $_REQUEST['action'] ) ) {
+				return;
+			}
+			if ( ! wp_verify_nonce( $_REQUEST['_wpnonce'] ?? '', 'bulk-reviews' ) ) {
+				wp_die( 'The link you followed has expired.', '', 403 );
+			}
+			wp_safe_redirect( admin_url( 'edit.php?post_type=ext_product&page=hyscribe-test-reviews&done=' . $_REQUEST['action'] ) );
+			exit;
+		}
+	);
+	add_action(
+		'admin_init',
+		function () {
+			$on = get_option( 'ext_hooks' );
+			if ( 'store-all' === $on || ( 'store-out' === $on && ! current_user_can( 'edit_posts' ) ) ) {
+				wp_safe_redirect( home_url( '/?ext-account' ) );
+				exit;
+			}
+			if ( 'store-away' === $on ) {
+				wp_safe_redirect( 'https://evil.test/x' );
+				exit;
+			}
+			if ( 'store-die' === $on ) {
+				wp_die( '<p>Closed.</p>', 'Closed', 403 );
+			}
+		}
+	);
+	add_action(
+		'admin_enqueue_scripts',
+		function () {
+			$version = 'p' . (int) get_the_ID();
+			$url     = plugins_url( 'css/admin.css', __FILE__ );
+			wp_register_style( 'ext-base', $url, array(), $version, 'all' );
+			wp_register_style( 'ext-early', $url, array( 'ext-base' ), $version, 'print' );
+			wp_enqueue_style( 'ext-early' );
+			wp_register_script( 'ext-early', $url, array(), $version, true );
+			wp_enqueue_script( 'ext-early' );
+		}
+	);
+}
+
+function hyscribe_test_store_page() {
+	$url = plugins_url( 'css/admin.css', __FILE__ );
+	wp_register_style( 'ext-late', $url, array(), '1.0', 'screen and (min-width:9px)' );
+	wp_enqueue_style( 'ext-late' );
+	wp_register_script( 'ext-late', $url, array(), '1.0', false );
+	wp_enqueue_script( 'ext-late' );
+	if ( isset( $_GET['media'] ) ) {
+		wp_enqueue_media();
+	}
+	echo '<div class="wrap"><h1>Reviews</h1>';
+	wp_nonce_field( 'bulk-reviews' );
+	foreach ( array( 'hirt', 'S', '%', '', 'none' ) as $name ) {
+		$terms = get_terms(
+			array(
+				'taxonomy'   => 'ext_product_cat',
+				'hide_empty' => false,
+				'fields'     => 'ids',
+				'name__like' => $name,
+			)
+		);
+		echo '<p class="ext-found" title=\'' . wp_json_encode( $terms ) . '\'></p>';
+	}
+	echo '<i id="max">' . (int) wp_max_upload_size() . '</i></div>';
+}
 
 // The Ajax action ext_staff: what a shop's staff does of a review, with the
 // checks the host makes for the extension.

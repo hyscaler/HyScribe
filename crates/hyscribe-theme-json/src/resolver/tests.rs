@@ -40,7 +40,7 @@ fn matches_user_global_styles() {
             styles.settings().clone(),
             styles.styles().clone(),
             string(&styles.stylesheet()),
-            string(&styles.inline_css(&|_| false)),
+            string(&styles.inline_css_with(&|_| false, "")),
             php::get(&blocks, &["blocks"]).unwrap().clone(),
         ];
         Value::Array(
@@ -292,4 +292,22 @@ fn the_theme_json_data_filters_replace_a_layer() {
         });
     assert_eq!(fired.len(), 1);
     assert_eq!(classic, after);
+}
+
+/// Each call for a child theme is also handed its parent's own data.
+#[test]
+fn a_child_theme_s_filter_is_handed_its_parent_s_file() {
+    let fixture = fixture();
+    let parent = br#"{"version":3,"settings":{"typography":{"fontFamilies":[{"slug":"own"}]}}}"#;
+    let sources = Sources {
+        parent_theme: Some(parent),
+        ..fixture.sources()
+    };
+    let mut blocks = Blocks::new(sources.blocks, sources.block_styles);
+    let hook = ("wp_theme_json_data_theme", Value::Null);
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[hook], || {
+        theme_data(&sources, (&|_| Value::Bool(false), true), &mut blocks)
+    });
+    let handed: Vec<_> = fired.iter().map(|call| call.2.clone()).collect();
+    assert_eq!(handed, [vec![decode(parent)], vec![decode(parent)]]);
 }

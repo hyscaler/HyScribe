@@ -403,6 +403,10 @@ fn shortcodes_stop_at_their_bounds() {
     assert_eq!(expand(&one.repeat(3), made.len() + 1, minute), large);
     let late = Err("the shortcodes ran past the call's time");
     assert_eq!(expand(one, 1 << 20, Duration::ZERO), late);
+    let until = Instant::now() + minute;
+    let bounds = ShortcodeBounds { room: 99, until };
+    let block = b"<!-- wp:html --><b>x</b><!-- /wp:html -->";
+    assert_eq!(rendering.do_blocks(block, bounds), Ok(b"<b>x</b>".to_vec()));
 
     // The second stays as written.
     let mut renderer = Renderer::new(&theme, &site, &request);

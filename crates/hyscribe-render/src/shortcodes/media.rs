@@ -267,8 +267,8 @@ impl Renderer<'_> {
         let library = hooks.media_shortcode_library(name, "mediaelement".into());
         let mediaelement = library == "mediaelement";
         if mediaelement {
-            self.assets.enqueue_style("mediaelement");
-            self.assets.enqueue_style("wp-mediaelement");
+            self.enqueue_style("mediaelement");
+            self.enqueue_style("wp-mediaelement");
             self.assets.enqueue_script("wp-mediaelement");
             if kind == Kind::Video {
                 self.assets.enqueue_script("mediaelement-vimeo");

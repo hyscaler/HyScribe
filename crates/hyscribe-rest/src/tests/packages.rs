@@ -207,6 +207,38 @@ fn a_package_s_routes_answer_as_php() {
     assert!(seen > 100, "{seen}");
 }
 
+/// A classic theme's patterns are listed after core's, or alone where it took
+/// `core-block-patterns` off.
+#[test]
+fn a_package_lists_core_s_patterns_while_it_supports_them() {
+    let active = "INSERT INTO `wp_options` VALUES (9901,'template','twentytwentyone','yes'),\
+        (9902,'stylesheet','twentytwentyone','yes');\n";
+    let content: &'static Content = Box::leak(Box::new(default_install_with(active)));
+    let listed = |features: Vec<(String, Value)>| {
+        let own = json_decode(br#"{"name":"own/a","title":"A","content":"<p>a</p>"}"#).unwrap();
+        let registers = Registers {
+            patterns: vec![("own/a".into(), own)],
+            ..Registers::default()
+        };
+        let served = package("twentytwentyone", features, &[], registers);
+        let site = Oracle {
+            package: Some(Box::leak(Box::new(served))),
+            ..Oracle::over(content, false)
+        };
+        let (status, body) = asked(&site, "GET", "block-patterns/patterns&_fields=name");
+        assert_eq!(status, 200, "{body}");
+        let patterns = json_decode(body.as_bytes()).unwrap();
+        let patterns = patterns.as_array().unwrap().iter();
+        let names = patterns.map(|(_, pattern)| pattern.get_str("name").unwrap().to_php_string());
+        names.collect::<Vec<_>>()
+    };
+    let own = b"own/a".to_vec();
+    assert_eq!(listed(Vec::new()), [own.as_slice()]);
+    let both = listed(vec![("core-block-patterns".into(), Value::Bool(true))]);
+    assert!(both.len() > 1 && both[0].starts_with(b"core/"), "{both:?}");
+    assert_eq!(both.last(), Some(&own));
+}
+
 /// A location has the menu the theme's mods assign it, a link to one that
 /// exists, and PHP's error for one not registered.
 #[test]

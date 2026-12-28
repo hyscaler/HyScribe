@@ -105,6 +105,13 @@ impl Tables {
     /// No table.
     pub const NONE: Tables = Tables(0);
 
+    /// The set of `tables`.
+    pub(crate) fn of(tables: &[Table]) -> Tables {
+        tables
+            .iter()
+            .fold(Tables::NONE, |set, table| set.with(*table))
+    }
+
     /// The set with `table` added.
     pub fn with(self, table: Table) -> Tables {
         Tables(self.0 | table.bit())
@@ -309,7 +316,7 @@ impl Key {
         }
     }
 
-    fn weight(&self) -> usize {
+    pub(crate) fn weight(&self) -> usize {
         let bound = self.binds.iter().map(|bind| {
             BOUND
                 + match bind {
@@ -416,7 +423,7 @@ pub(crate) fn readable(sql: &str, binds: &[Bind]) -> Option<Tables> {
 
 /// Whether an answer holds a secret: a column named as one, or a row whose
 /// meta key or option name is one, whatever the statement looked like.
-fn holds_secret(records: &[Record]) -> bool {
+pub(crate) fn holds_secret(records: &[Record]) -> bool {
     records.iter().any(secret_row)
 }
 
@@ -974,7 +981,7 @@ impl Site {
         self.waiting(Tables::ALL)
     }
 
-    fn waiting(&self, tables: Tables) -> bool {
+    pub(crate) fn waiting(&self, tables: Tables) -> bool {
         let now = millis((self.settings().wall)());
         let mut held = self.until.iter().zip(Table::ALL);
         let held =

@@ -30,6 +30,9 @@
 //   c48tt1gone    the same where the attachments are gone or elsewhere
 //   c48icon       a block theme with a stored site icon
 //   c48tt1core    a custom background with core's own callback named
+//   c48own3       a theme's own types of panels, sections and controls with their
+//                 templates and data, controls of several settings or none, and
+//                 core's entries presented otherwise
 //   c48own2       a theme's settings with bracket ids, a script value callback
 //                 and controls with input attributes
 //   c48own        what a theme registers: a panel, sections, settings, controls
@@ -178,7 +181,7 @@ if ( 'c48opts' === $hyscribe_variant ) {
 	add_filter( 'pre_option_show_on_front', fn() => 'page' );
 	add_filter( 'pre_option_page_on_front', fn() => '2' );
 }
-if ( in_array( $hyscribe_variant, array( 'c48own', 'c48own2' ), true ) ) {
+if ( in_array( $hyscribe_variant, array( 'c48own', 'c48own2', 'c48own3' ), true ) ) {
 	// As a theme's functions.php adds it: after the manager's own callback.
 	add_action(
 		'after_setup_theme',

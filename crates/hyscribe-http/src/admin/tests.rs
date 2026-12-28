@@ -1065,7 +1065,7 @@ async fn the_customizer_s_refusals() {
 /// `page` as `reference/customize/mask.php` masks PHP's: its nonces and time
 /// as `masked_nonces` has them, a changeset UUID PHP made, the server's date
 /// and its clock.
-fn customize_masked(page: &str, query: &str) -> String {
+pub(crate) fn customize_masked(page: &str, query: &str) -> String {
     let mut page = masked_nonces(page);
     let key = "\"initialServerDate\":\"";
     let now = page
@@ -1149,32 +1149,35 @@ async fn customizer_row(site: &Arc<Site>, cookies: &str, n: usize, f: &[&str]) {
         .unwrap();
     assert_eq!(response.status().as_u16(), 200, "{query} {referer}");
     let page = customize_masked(&page_of(response).await, &query);
-    if sha256(&page) != f[5].strip_prefix("sha256:").unwrap() {
-        let kept = format!(
-            "{}/../../target/pages/customize/{}.html",
-            env!("CARGO_MANIFEST_DIR"),
-            n + 1
-        );
-        let php = std::fs::read_to_string(&kept).unwrap_or_default();
-        let mine = format!(
-            "{}/../../target/pages/customize-hyscribe",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        std::fs::create_dir_all(&mine).unwrap();
-        std::fs::write(format!("{mine}/{}.html", n + 1), &page).unwrap();
-        let at = page.bytes().zip(php.bytes()).position(|(a, b)| a != b);
-        let around = |text: &str, at: usize| {
-            text.get(at.saturating_sub(120)..(at + 240).min(text.len()))
-                .unwrap_or_default()
-                .to_string()
-        };
-        let at = at.unwrap_or_default();
-        panic!(
-            "{query} differs from {kept} at byte {at}\nHyScribe: {}\nPHP: {}",
-            around(&page, at),
-            around(&php, at)
-        );
+    let php = f[5].strip_prefix("sha256:").unwrap();
+    if let Some(differs) = page_differs(("customize", &(n + 1).to_string()), &page, php) {
+        panic!("{query}: {differs}");
     }
+}
+
+/// Where `page` first differs from PHP's of the hash `php`, kept as `name`
+/// in `target/pages/<folder>` by the golden's script; ours is kept beside it.
+pub(crate) fn page_differs((folder, name): (&str, &str), page: &str, php: &str) -> Option<String> {
+    if sha256(page) == php {
+        return None;
+    }
+    let pages = format!("{}/../../target/pages", env!("CARGO_MANIFEST_DIR"));
+    let kept = format!("{pages}/{folder}/{name}.html");
+    let php = std::fs::read_to_string(&kept).unwrap_or_default();
+    let mine = format!("{pages}/{folder}-hyscribe");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(format!("{mine}/{name}.html"), page).unwrap();
+    let at = page.bytes().zip(php.bytes()).position(|(a, b)| a != b);
+    let at = at.unwrap_or_default();
+    let around = |text: &str| {
+        let shown = at.saturating_sub(120)..(at + 240).min(text.len());
+        text.get(shown).unwrap_or_default().to_string()
+    };
+    Some(format!(
+        "differs from {kept} at byte {at}\nHyScribe: {}\nPHP: {}",
+        around(page),
+        around(&php)
+    ))
 }
 
 /// `php` and `page` are the same but for their preloads, of which `page`
@@ -2365,6 +2368,10 @@ async fn dashboard_data() {
                     .post_class("iedit", &sticky)
                     .contains(" status-sticky ")
             );
+            // A callback finds the row's post, as the list sets it.
+            let asks: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(AsksPost);
+            let class = hyscribe_model::hooks::scoped(&asks, || admin.post_class("", &sticky));
+            assert_eq!(class, "1241");
             let slugs: Vec<Vec<u8>> = admin
                 .post_terms(&sticky, "category")
                 .into_iter()
@@ -2609,6 +2616,23 @@ async fn the_posts_list_takes_the_children_of_a_hierarchical_taxonomy_only() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
+}
+
+/// Answers the global post for a post's classes.
+struct AsksPost;
+
+impl hyscribe_model::hooks::Dispatch for AsksPost {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "post_class"
+    }
+
+    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+        let post = hyscribe_render::global::global().and_then(|global| global.post);
+        let post = post.unwrap().to_string();
+        Value::Array(vec![(Key::Int(0), Value::String(post.into_bytes()))])
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
 }
 
 /// `method` on `uri` with `cookie` and a body of `content_type`.
@@ -5279,6 +5303,36 @@ async fn a_theme_s_registrations_reach_the_customizer() {
     assert!(has(
         "c[\"hyscribe_text\"] = {\"settings\":{\"default\":\"hyscribe_text\"},\"type\":\"text\""
     ));
+}
+
+/// What a theme changes of core's entries and the templates of its own types
+/// reach the page, each type's between core's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_s_types_and_changes_reach_the_customizer() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let note = "INSERT INTO wp_options (option_name, option_value, autoload) \
+        VALUES ('ext_note', 'types', 'on');";
+    let (site, cookies, _) = themed_site(dir.path(), note).await;
+    let response = get(&site, "/hs-admin/customize", "127.0.0.1:8081", &cookies).await;
+    let page = page_of(response).await;
+    for part in [
+        "id=\"tmpl-customize-panel-own-panel-content\">\n\t\t\t<li>panel</li>\t\t</script>",
+        "id=\"tmpl-customize-panel-own-panel\">\n\t\t\t<li>frame</li>\t\t</script>",
+        "id=\"tmpl-customize-section-own-section\">\n\t\t\t<li>section</li>\t\t</script>",
+        "id=\"tmpl-customize-control-own-control-content\">\n\t\t\t<li>control</li>\t\t</script>",
+        "id=\"tmpl-customize-control-own-color-content\">",
+        "\"type\":\"own-color\"",
+        "\"palette\":[\"#000000\"]",
+        "\"label\":\"Tint\"",
+    ] {
+        assert!(page.contains(part), "{part}");
+    }
+    let mut lines = page.lines().map(str::trim_start);
+    let title = lines
+        .find(|line| line.starts_with("s[\"blogname\"]"))
+        .unwrap();
+    assert!(title.contains("\"transport\":\"postMessage\""), "{title}");
 }
 
 /// The SQL of a changeset post of `author` that holds `data`.

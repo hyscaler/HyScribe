@@ -6,6 +6,7 @@
 //! markup with their inner blocks put back in place.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use hyscribe_html::{Attribute, TagProcessor};
 use hyscribe_kses::{esc_html, esc_url};
@@ -32,7 +33,7 @@ use crate::shortcodes::Tags;
 use crate::site::{Request, Site};
 use crate::site_templates::{plugin_part, template_part};
 use crate::supports::get_block_wrapper_attributes;
-use crate::template_types::PART_AREAS;
+use crate::template_types::named_areas;
 use crate::theme::Theme;
 use crate::variations::variation_class;
 
@@ -71,12 +72,15 @@ pub fn render_template(
         return (Vec::new(), assets);
     }
     let mut renderer = Renderer::new(theme, site, request);
+    site.template_phase(true);
     // `get_the_block_template_html()` runs the embeds and the shortcodes
     // before `do_blocks()`.
     let embedded = renderer.embeds(template);
     let embedded = shortcode_unautop(&embedded, &Tags::now().all());
     let embedded = renderer.do_shortcode(&embedded);
     let rendered = renderer.render(&embedded);
+    renderer.queue_rendered();
+    site.template_phase(false);
     // `wp_enqueue_scripts` and `wp_footer` after the template rendered.
     renderer.assets.rules.extend(renderer.duotone.rules());
     renderer.assets.global_presets = renderer.duotone.global_styles();
@@ -459,7 +463,7 @@ fn reads_query(name: &str) -> bool {
 struct Seeded<'a>(&'a dyn Site);
 
 impl Stores for Seeded<'_> {
-    fn state(&self) -> Vec<(Key, Value)> {
+    fn state(&self) -> Arc<Vec<(Key, Value)>> {
         self.0.extension_interactivity().state
     }
 
@@ -487,7 +491,7 @@ impl Renderer<'_> {
     /// `render_block()` for one block.
     pub(crate) fn block(&mut self, block: &Block) -> Vec<u8> {
         let over = self.depth == MAX_RENDER_DEPTH || self.context.site.out_of_time();
-        if over || !self.composing.block() {
+        if over || !self.may_expand() || !self.composing.block() {
             return Vec::new();
         }
         let data_filtered = hooks::has_filter("render_block_data");
@@ -524,16 +528,32 @@ impl Renderer<'_> {
         html
     }
 
+    /// Queues the styles the extensions enqueued since the last call.
+    fn queue_rendered(&mut self) {
+        for handle in self.context.site.rendered_styles() {
+            self.assets.enqueue_style(&handle);
+        }
+    }
+
+    /// `wp_enqueue_style( $handle )`, after what the extensions enqueued.
+    pub(crate) fn enqueue_style(&mut self, handle: &str) {
+        self.queue_rendered();
+        self.assets.enqueue_style(handle);
+    }
+
     /// Runs `render`: a block that renders nothing dequeues what it and its
     /// inner blocks enqueued.
     pub(crate) fn dequeuing(&mut self, render: impl FnOnce(&mut Self) -> Vec<u8>) -> Vec<u8> {
+        self.queue_rendered();
         let styles = self.assets.styles.len();
         let scripts = self.assets.scripts.len();
         let ext_scripts = self.assets.ext_scripts.len();
         let modules = self.assets.modules.len();
         let html = render(self);
+        self.queue_rendered();
         if php_trim(&html).is_empty() {
-            self.assets.styles.truncate(styles);
+            let gone = self.assets.styles.split_off(styles);
+            self.context.site.dequeue_rendered(&gone);
             self.assets.scripts.truncate(scripts);
             self.assets.ext_scripts.truncate(ext_scripts);
             self.assets.modules.truncate(modules);
@@ -694,15 +714,15 @@ impl Renderer<'_> {
             .into_iter()
             .flatten()
         {
-            self.assets.enqueue_style(handle);
+            self.enqueue_style(handle);
         }
         // `enqueue_legacy_post_comments_block_styles()`, which the legacy
         // comments block calls once its own styles are in.
         if let Some(name) = block.name.as_deref() {
             let parsed = block.attrs.as_deref().unwrap_or_default();
             if core_blocks::legacy_comments_ran(&self.context, name, parsed).is_some() {
-                self.assets.enqueue_style("wp-block-buttons");
-                self.assets.enqueue_style("wp-block-button");
+                self.enqueue_style("wp-block-buttons");
+                self.enqueue_style("wp-block-button");
             }
         }
         if let Some(name) = block.name.as_deref().filter(|n| !n.starts_with("core/")) {
@@ -766,7 +786,7 @@ impl Renderer<'_> {
         let url = crate::feed::self_link(self.context.site, self.context.request);
         let url = vec![(Key::String(b"url".to_vec()), Value::String(url))];
         self.assets.interactivity_state("core/router", url);
-        self.assets.enqueue_style(crate::head::ROUTER_STYLE);
+        self.enqueue_style(crate::head::ROUTER_STYLE);
     }
 
     /// Core's `render_block` callbacks: the block supports'.
@@ -970,7 +990,7 @@ impl Renderer<'_> {
         // Core renders the active theme's part with the area's tag by default.
         // WooCommerce's callback below uses div even for a saved override.
         let tag = match attr(block, "tagName").filter(|t| is_tag_name(t)) {
-            Some(tag) => tag,
+            Some(tag) => tag.to_vec(),
             None => area_tag(&area),
         };
         let wrapper = get_block_wrapper_attributes(
@@ -981,13 +1001,13 @@ impl Renderer<'_> {
         );
         [
             b"<",
-            tag,
+            &tag[..],
             b" ",
             wrapper.as_bytes(),
             b">",
             &html,
             b"</",
-            tag,
+            &tag,
             b">",
         ]
         .concat()
@@ -1129,12 +1149,13 @@ impl Renderer<'_> {
     }
 }
 
-/// The tag `get_allowed_block_template_part_areas()` gives an area.
-fn area_tag(area: &[u8]) -> &'static [u8] {
-    let known = PART_AREAS
-        .iter()
-        .find(|known| known.area.as_bytes() == area);
-    known.map_or(b"div", |known| known.tag.as_bytes())
+/// The tag `get_allowed_block_template_part_areas()` gives an area; a `div`
+/// for one that is no element's name, which PHP would print as it is.
+fn area_tag(area: &[u8]) -> Vec<u8> {
+    let known = named_areas().into_iter().find(|known| known.area == area);
+    let tag = known.map(|known| known.text("area_tag"));
+    tag.filter(|tag| is_tag_name(tag))
+        .unwrap_or_else(|| b"div".to_vec())
 }
 
 /// What survives `tag_escape()` unchanged: lower case letters, digits,

@@ -80,6 +80,17 @@ pub(crate) fn taxonomy_viewable(site: &dyn Site, taxonomy: &[u8]) -> bool {
         || own.any(|own| own.name.as_bytes() == taxonomy && own.queryable)
 }
 
+/// A term or a post on the way up from another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Above {
+    /// Its ID.
+    pub id: u64,
+    /// The term's slug or the post's name.
+    pub name: Vec<u8>,
+    /// The ID of its parent, 0 for none.
+    pub parent: u64,
+}
+
 /// The site's data, as blocks read it while rendering.
 pub trait Site {
     /// `get_option( $name )` as stored, `None` when the option is missing.
@@ -112,8 +123,8 @@ pub trait Site {
         false
     }
 
-    /// `current_theme_supports( 'html5', $kind )`: no embedded theme
-    /// supports a kind the widgets read.
+    /// `current_theme_supports( 'html5', $kind )` of an extension's theme;
+    /// an embedded theme lists its own kinds.
     fn html5_supports(&self, _kind: &str) -> bool {
         false
     }
@@ -544,6 +555,41 @@ pub trait Site {
     /// running, which puts the styles they enqueue in their own place.
     fn block_assets_phase(&self, _running: bool) {}
 
+    /// The term `id` of `taxonomy`, or the post `id` for none, and those above
+    /// it, nearest first, up to a missing one or one already listed.
+    fn above(&self, mut id: u64, taxonomy: Option<&str>) -> Vec<Above> {
+        let (mut chain, mut seen) = (Vec::new(), std::collections::HashSet::new());
+        while id != 0 && seen.insert(id) {
+            let found = match taxonomy {
+                Some(taxonomy) => (self.term(id, taxonomy)).map(|term| (term.slug, term.parent)),
+                None => self.post(id).map(|post| (post.name, post.parent)),
+            };
+            let Some((name, parent)) = found else { break };
+            chain.push(Above { id, name, parent });
+            id = parent;
+        }
+        chain
+    }
+
+    /// Whether a block theme's template is rendering, which gives the styles
+    /// the extensions enqueue their place among the blocks'.
+    fn template_phase(&self, _running: bool) {}
+
+    /// The handles of the styles the extensions enqueued in the template
+    /// since the last call, in order; none by default.
+    fn rendered_styles(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// `wp_dequeue_style()` of what a block that rendered nothing enqueued.
+    fn dequeue_rendered(&self, _handles: &[String]) {}
+
+    /// Whether an extension took its style `handle` out of the queue again,
+    /// or printed it already.
+    fn style_gone(&self, _handle: &str) -> bool {
+        false
+    }
+
     /// `wp_enqueue_style()`, `wp_enqueue_script()` and
     /// `wp_enqueue_script_module()` of the handles and ids that the
     /// extensions' blocks brought as they rendered.
@@ -563,13 +609,14 @@ pub trait Site {
 }
 
 /// What extensions seeded the Interactivity API with, by store: each store
-/// as `wp_interactivity_state()` or `wp_interactivity_config()` holds it.
+/// as `wp_interactivity_state()` or `wp_interactivity_config()` holds it,
+/// shared until an extension changes one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Interactivity {
     /// `wp_interactivity_state()`'s stores.
-    pub state: Vec<(Key, Value)>,
+    pub state: Arc<Vec<(Key, Value)>>,
     /// `wp_interactivity_config()`'s stores.
-    pub config: Vec<(Key, Value)>,
+    pub config: Arc<Vec<(Key, Value)>>,
 }
 
 /// A script module an extension registered (`wp_register_script_module()`).

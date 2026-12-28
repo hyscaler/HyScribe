@@ -106,6 +106,7 @@ hyscribe_sdk::callbacks! {
         TmplCalendar => template_calendar,
         TmplTitle => template_title,
         TmplPrefix => template_prefix,
+        PartAreas => part_areas,
         BodyOpen => body_open,
         FootMark => foot_mark,
         LoginHead => login_head,
@@ -204,6 +205,9 @@ hyscribe_sdk::callbacks! {
         HandledUpload => handled_upload,
         UniqueFilename => unique_filename,
         AdminHead => admin_head,
+        InHeader => in_header,
+        FramePage => frame_page,
+        FrameEditor => frame_editor,
         Load => load_page,
         AdminNotices => admin_notices,
         AllAdminNotices => all_admin_notices,
@@ -319,6 +323,9 @@ hyscribe_sdk::callbacks! {
         PermalinkSave => permalink_save,
         FilePage => file_page,
         FileLoad => file_load,
+        StorePage => store_page,
+        StoreLoad => store_load,
+        StoreOut => store_out,
         Interactivity => interactivity_round,
         ModuleData => module_data,
         Live => live,
@@ -436,6 +443,7 @@ fn content_filter(args: Vec<Value>) -> Answer {
         };
         return text(format!("{content}{}", rest_content().map_err(why)?));
     }
+    render_style("ext-rs-content", &[])?;
     let feed = switched().as_deref() == Some("context") && matches!(context::is_feed(), Ok(true));
     let feed = if feed { "<!-- ext-feed -->" } else { "" };
     match args.first() {
@@ -515,6 +523,7 @@ fn ran_for(taxonomy: &str, ids: &[u64]) -> Result<(), SdkError> {
 
 /// `ext_tally`'s `update_count_callback`: core's count of the posts.
 fn tally(args: Vec<Value>) -> Answer {
+    failing()?;
     i18n::translate("tallied");
     let ids = handed(&args);
     // The taxonomy object it was handed, as JSON.
@@ -2750,6 +2759,25 @@ fn block_late() -> Result<(), SdkError> {
     assets::enqueue(AssetKind::Style, "ext-ba-late")
 }
 
+/// The `renderstyles` state: the stylesheet `handle`, with what it needs,
+/// registered and enqueued where the page's template renders.
+fn render_style(handle: &str, deps: &[&str]) -> Result<(), String> {
+    if switched().as_deref() != Some("renderstyles") {
+        return Ok(());
+    }
+    let style = |handle: &str, deps: &[&str]| {
+        assets::register(&Asset {
+            deps: deps.iter().map(|dep| (*dep).into()).collect(),
+            ..block_style(handle, &format!("css/{handle}.css"))
+        })
+    };
+    for dep in deps.iter().filter(|dep| **dep == "ext-rs-base") {
+        style(dep, &[]).map_err(why)?;
+    }
+    style(handle, deps).map_err(why)?;
+    assets::enqueue(AssetKind::Style, handle).map_err(why)
+}
+
 /// `pre_render_block` while `ext_hooks` is `blockassets`: the block
 /// `hyscribe-test/assets` labelled `replaced` is answered with a line
 /// naming its parent block.
@@ -2792,6 +2820,11 @@ fn scripts(_: Vec<Value>) -> Answer {
             return seeded().map(|()| Value::Null).map_err(why);
         }
         Some("blockassets") => return block_late().map(|()| Value::Null).map_err(why),
+        Some("renderstyles") => {
+            render_style("ext-rs-head", &["ext-rs-content"])?;
+            render_style("ext-rs-title", &["ext-rs-base"])?;
+            return Ok(Value::Null);
+        }
         _ => return Ok(Value::Null),
     }
     let register = |handle: &str, src: &str, deps: &[&str], version: Option<&str>, footer: bool| {
@@ -2883,6 +2916,53 @@ fn scripts(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// While `ext_hooks` is `frame` as it loads (SDK 0.10): menus between two of
+/// core's, entries taken out of its own menu and of core's, output at the
+/// top of every screen and settings of the block editor's.
+fn frame() -> Result<(), SdkError> {
+    let (top, cb) = ("ext-frame", Cb::FramePage);
+    admin::add_menu_page_at(("Ext Frame", "Ext Frame"), "read", top, cb, "", 58.5)?;
+    let two = "Ext Frame Two";
+    admin::add_menu_page_at((two, two), "read", "ext-frame-two", cb, "", 58.25)?;
+    let tools = "ext-frame-tools";
+    let page = "Ext Frame Tools";
+    admin::add_submenu_page(top, page, "Frame Tools", "manage_options", tools, cb, None)?;
+    let more = "ext-frame-more";
+    admin::add_submenu_page(top, "Ext Frame More", "Frame More", "read", more, cb, None)?;
+    for item in [top, more, "ext-frame-none"] {
+        admin::remove_submenu_page(top, item)?;
+    }
+    admin::remove_submenu_page("options-general.php", "options-writing.php")?;
+    hooks::on_action("in_admin_header", Cb::InHeader, 10, 0)?;
+    hooks::on_filter("block_editor_settings_all", Cb::FrameEditor, 10, 2)
+}
+
+/// `in_admin_header`: what a theme's own top bar prints.
+fn in_header(_: Vec<Value>) -> Answer {
+    text("<div id=\"ext-header\">ext-header</div>".into())
+}
+
+/// The pages of [`frame`].
+fn frame_page(_: Vec<Value>) -> Answer {
+    text("<div class=\"wrap\"><h1>Ext Frame</h1><p id=\"ext-frame\">ext-frame</p></div>".into())
+}
+
+/// `block_editor_settings_all`: the post as the template tags and as the
+/// context have it, in a setting of its own, and a changed placeholder.
+fn frame_editor(args: Vec<Value>) -> Answer {
+    let [Value::Json(settings), Value::Json(context)] = &args[..] else {
+        return Err("no settings or no context".into());
+    };
+    let id = context::get_the_id().map_err(why)?.unwrap_or_default();
+    let post = context.contains(&format!("\"post\":{id}"));
+    let name = json_field(context, "name").unwrap_or_default();
+    let body = settings.strip_prefix('{').unwrap_or_default();
+    let own = format!("\"extFrame\":\"{name} {id} {post}\",\"bodyPlaceholder\":\"Ext\",");
+    let old = "\"bodyPlaceholder\"";
+    let body = body.replacen(old, "\"extPlaceholder\"", 1);
+    Ok(Value::Json(format!("{{{own}{body}")))
+}
+
 /// Whether the admin hooks are on: `ext_hooks` is `admin` (SDK 0.8).
 fn admin_on() -> bool {
     switched().as_deref() == Some("admin")
@@ -2890,6 +2970,10 @@ fn admin_on() -> bool {
 
 /// `admin_enqueue_scripts`: a stylesheet and a footer script of its own.
 fn admin_enqueue(_: Vec<Value>) -> Answer {
+    if store_on() {
+        store_enqueue().map_err(why)?;
+        return Ok(Value::Null);
+    }
     // The first call sets the post, even if the second names another.
     if let Some(on) = switched().filter(|on| on.starts_with("media")) {
         let post = (on == "media-post").then_some(1);
@@ -2897,7 +2981,8 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
         admin::enqueue_media(Some(2)).map_err(why)?;
         return Ok(Value::Null);
     }
-    if !admin_on() {
+    let framed = switched().as_deref() == Some("frame");
+    if !admin_on() && !framed {
         return Ok(Value::Null);
     }
     let asset = |kind, handle: &str, src: &str, deps: &[&str], placement: &str| Asset {
@@ -2913,10 +2998,13 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
             AssetKind::Style,
             "ext-admin",
             "css/admin.css",
-            &[],
+            if framed { &["wp-components"] } else { &[] },
             "all",
         ))?;
         assets::enqueue(AssetKind::Style, "ext-admin")?;
+        if framed {
+            return Ok(());
+        }
         assets::register(&asset(
             AssetKind::Script,
             "ext-admin",
@@ -4032,6 +4120,12 @@ fn with_more(json: &str, name: &str, more: &str) -> String {
 
 /// `render_block`: a post title's block, as JSON, after it.
 fn block(args: Vec<Value>) -> Answer {
+    match member(&json_of(args.get(1)), "blockName") {
+        "\"core\\/post-title\"" => render_style("ext-rs-title", &["ext-rs-base"])?,
+        "\"core\\/post-content\"" => render_style("ext-rs-after", &["ext-rs-base"])?,
+        "\"core\\/post-featured-image\"" => render_style("ext-rs-empty", &[])?,
+        _ => {}
+    }
     valued(args, |content, args| {
         let block = json_of(args.first());
         if member(&block, "blockName") == "\"core\\/post-title\"" {
@@ -4355,6 +4449,9 @@ fn composed_card(args: &[Value]) -> Answer {
 /// `render_block_data` of the `compose` state: a block labelled `data` is
 /// told its parent, one of the class `swap` is a heading instead.
 fn block_data(args: Vec<Value>) -> Answer {
+    if member(&json_of(args.first()), "blockName") == "\"core\\/post-title\"" {
+        render_style("ext-rs-data", &[])?;
+    }
     if !composing() {
         return unchanged(args);
     }
@@ -5031,6 +5128,19 @@ fn template_prefix(args: Vec<Value>) -> Answer {
     valued_when(template_on(), args, |prefix, _| match prefix {
         Value::Text(prefix) if !prefix.is_empty() => text(format!("{prefix}!")),
         prefix => Ok(prefix),
+    })
+}
+
+/// `default_wp_template_part_areas`: two more while `ext_hooks` is `areas`,
+/// one without a tag.
+fn part_areas(args: Vec<Value>) -> Answer {
+    let on = switched().as_deref() == Some("areas");
+    valued_when(on, args, |areas, _| {
+        let areas = json_of(Some(&areas));
+        let listed = areas.strip_suffix(']').unwrap_or("[");
+        Ok(Value::Json(format!(
+            r#"{listed},{{"area":"ext-aside","label":"Ext aside","description":"Beside the content.","icon":"sidebar","area_tag":"aside"}},{{"area":"ext-plain","label":"Ext plain","description":"","icon":"layout"}}]"#
+        )))
     })
 }
 
@@ -9797,6 +9907,9 @@ fn more(_: Vec<Value>) -> Answer {
 /// The administrators' top level page: the settings group of another is
 /// refused it.
 fn admin_page(_: Vec<Value>) -> Answer {
+    if switched().as_deref() == Some("page-silent") {
+        return Ok(Value::Null);
+    }
     let refused = admin::settings_fields("ext_other").is_err();
     text(format!(
         "<div class=\"wrap\"><h1>HyScribe Test Admin</h1><p id=\"ext-admin\">{refused}</p></div>"
@@ -11398,7 +11511,7 @@ fn in_init() -> String {
         &admin::add_menu_page("T", "T", "read", "ext-x", Cb::TopPage, "x.svg", None),
         &admin::register_setting("hyscribe_test", "siteurl", "{}", None),
         &admin::register_setting("general", "ext", "{}", None),
-        &admin::register_setting("hyscribe_test", "ext", "{\"default\":1}", None),
+        &admin::register_setting("hyscribe_test", "ext", "{\"prepare_callback\":1}", None),
         &admin::register_setting("hyscribe_test", "ext", "[", None),
         &admin::register_setting("hyscribe_test", "ext", "[1]", None),
         &admin::register_setting("hyscribe_test", "ext", "1", None),
@@ -11516,10 +11629,10 @@ Err(SdkError::Invalid("a page has a capability"))
 Err(SdkError::Invalid("an icon is a dashicons class, or none"))
 Err(SdkError::Denied("option siteurl is not in the manifest"))
 Err(SdkError::Invalid("general is not a settings group of its own"))
-Err(SdkError::Invalid("a setting's arguments are its type, label and description"))
+Err(SdkError::Invalid("a setting's arguments are its type, label, description, default and show_in_rest"))
 Err(SdkError::Invalid("not JSON"))
-Err(SdkError::Invalid("a setting's arguments are its type, label and description"))
-Err(SdkError::Invalid("a setting's arguments are its type, label and description"))
+Err(SdkError::Invalid("a setting's arguments are its type, label, description, default and show_in_rest"))
+Err(SdkError::Invalid("a setting's arguments are its type, label, description, default and show_in_rest"))
 Err(SdkError::Invalid("reading is not a settings page of its own"))
 Err(SdkError::Invalid(" is not a settings page of its own"))
 Err(SdkError::Invalid("a field's arguments are an object"))
@@ -11663,6 +11776,7 @@ const FILTERS: &[(&str, Cb, i32, u32)] = &[
     ("get_calendar", Cb::TmplCalendar, 10, 2),
     ("get_the_archive_title", Cb::TmplTitle, 10, 3),
     ("get_the_archive_title_prefix", Cb::TmplPrefix, 10, 1),
+    ("default_wp_template_part_areas", Cb::PartAreas, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.
@@ -12413,6 +12527,17 @@ fn file_load(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// Settings of its own with a default that the REST API shows (SDK 0.10):
+/// one by its option's name, one by a name and a schema.
+fn shown_settings() -> Result<(), SdkError> {
+    let group = "hyscribe_rest";
+    let shown = r#"{"type":"integer","label":"Shown","description":"How many.","default":7,"show_in_rest":true}"#;
+    admin::register_setting(group, "ext_shown", shown, None)?;
+    let layout = r#"{"type":"object","default":{"cols":2},"show_in_rest":{"name":"ext_layout_rest","schema":{"properties":{"cols":{"type":"integer","minimum":1},"wide":{"type":"boolean"}}}}}"#;
+    admin::register_setting(group, "ext_layout", layout, None)?;
+    admin::register_setting(group, "ext_unshown", r#"{"default":"unshown"}"#, None)
+}
+
 fn admin_pages() -> Result<(), SdkError> {
     let top = "hyscribe-test-top";
     admin::add_menu_page(
@@ -12477,6 +12602,129 @@ fn admin_pages() -> Result<(), SdkError> {
         class,
     )?;
     admin::add_settings_section("hyscribe_test_empty", "Empty", None, page)
+}
+
+/// Whether `ext_hooks` is one of the shop's admin states, over the types of
+/// `ext_catalog`: `store`, or `store-<what admin_init does>`.
+fn store_on() -> bool {
+    switched().is_some_and(|on| on.starts_with("store"))
+}
+
+/// The shop's admin: a reviews page under the products' menu, a type with
+/// no screens and an `admin_init` of its own.
+fn store_admin() -> Result<(), SdkError> {
+    content::register_post_type("ext_closed", r#"{"public":true,"show_ui":false}"#)?;
+    admin::add_submenu_page(
+        "edit.php?post_type=ext_product",
+        "Reviews",
+        "Reviews",
+        "moderate_comments",
+        "hyscribe-test-reviews",
+        Cb::StorePage,
+        None,
+    )?;
+    hooks::on_action(
+        "load-ext_product_page_hyscribe-test-reviews",
+        Cb::StoreLoad,
+        10,
+        0,
+    )?;
+    hooks::on_action("admin_init", Cb::StoreOut, 10, 0)
+}
+
+/// The page's own bulk action, behind its nonce, then back to the page.
+fn store_load(_: Vec<Value>) -> Answer {
+    let request = superglobals::request().map_err(why)?;
+    let Some(action) = posted_in(&request, "action") else {
+        return Ok(Value::Null);
+    };
+    let nonce = posted_in(&request, "_wpnonce").unwrap_or_default();
+    if auth::verify_nonce(&nonce, "bulk-reviews") == 0 {
+        admin::wp_die("The link you followed has expired.", "", 403).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    let back = format!("edit.php?post_type=ext_product&page=hyscribe-test-reviews&done={action}");
+    let back = urls::admin_url(&back, None).map_err(why)?;
+    admin::wp_safe_redirect(&back, 302).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `admin_init`: out of the admin, as a shop sends its customers.
+fn store_out(_: Vec<Value>) -> Answer {
+    let on = switched().unwrap_or_default();
+    let run = || match on.as_str() {
+        "store-out" if !auth::can("edit_posts", &[]) => {
+            admin::wp_safe_redirect(&urls::home_url("/?ext-account", None)?, 302)
+        }
+        "store-all" => admin::wp_safe_redirect(&urls::home_url("/?ext-account", None)?, 302),
+        "store-away" => admin::wp_safe_redirect("https://evil.test/x", 302),
+        "store-die" => admin::wp_die("<p>Closed.</p>", "Closed", 403),
+        _ => Ok(()),
+    };
+    run().map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// A style for print over another and a footer script, their version the
+/// post being edited.
+fn store_enqueue() -> Result<(), SdkError> {
+    // A screen that edits no post has none to answer.
+    let post = context::get_the_id().unwrap_or(None).unwrap_or(0);
+    let asset = |kind, handle: &str, deps: &[&str], placement: &str| Asset {
+        kind,
+        handle: handle.into(),
+        src: "css/admin.css".into(),
+        deps: deps.iter().map(|dep| (*dep).into()).collect(),
+        version: Some(format!("p{post}")),
+        placement: placement.into(),
+    };
+    assets::register(&asset(AssetKind::Style, "ext-base", &[], "all"))?;
+    assets::register(&asset(
+        AssetKind::Style,
+        "ext-early",
+        &["ext-base"],
+        "print",
+    ))?;
+    assets::enqueue(AssetKind::Style, "ext-early")?;
+    assets::register(&asset(AssetKind::Script, "ext-early", &[], "true"))?;
+    assets::enqueue(AssetKind::Script, "ext-early")
+}
+
+/// The reviews page, which enqueues while it prints.
+fn store_page(_: Vec<Value>) -> Answer {
+    let run = || -> Result<String, SdkError> {
+        let asset = |kind, placement: &str| Asset {
+            kind,
+            handle: "ext-late".into(),
+            src: "css/admin.css".into(),
+            deps: Vec::new(),
+            version: Some("1.0".into()),
+            placement: placement.into(),
+        };
+        assets::register(&asset(AssetKind::Style, "screen and (min-width:9px)"))?;
+        assets::enqueue(AssetKind::Style, "ext-late")?;
+        assets::register(&asset(AssetKind::Script, "false"))?;
+        assets::enqueue(AssetKind::Script, "ext-late")?;
+        if posted_in(&superglobals::get()?, "media").is_some() {
+            admin::enqueue_media(None)?;
+        }
+        let mut found = String::new();
+        for name in ["hirt", "S", "%", "", "none"] {
+            let terms = reads::get_terms(&format!(
+                r#"{{"taxonomy":"ext_product_cat","hide_empty":false,"fields":"ids","number":100,"name__like":"{name}"}}"#
+            ))?;
+            let Value::Json(terms) = terms else {
+                continue;
+            };
+            found.push_str(&format!("<p class=\"ext-found\" title='{terms}'></p>"));
+        }
+        let field = hyscribe_sdk::wp::wp_nonce_field("bulk-reviews", "_wpnonce", true)?;
+        let max = hyscribe_sdk::site::wp_max_upload_size()?;
+        Ok(format!(
+            "<div class=\"wrap\"><h1>Reviews</h1>{field}{found}<i id=\"max\">{max}</i></div>"
+        ))
+    };
+    text(run().map_err(why)?)
 }
 
 /// The catalogue state `ext_catalog` names: the main query changes
@@ -12554,6 +12802,28 @@ fn catalog_query(_: Vec<Value>) -> Answer {
         let kept = (0..64).filter(|&i| set(i)).count();
         ran(&[&kept, &main_query::set("ext_0", &Value::Int(2))])?;
         return first;
+    }
+    if state == "others" {
+        let set = |name: &str, value: &str| main_query::set(name, &Value::Text(value.into()));
+        let taxes = |terms: &str| {
+            let clause = format!(r#"[{{"taxonomy":"ext_none","terms":{terms}}}]"#);
+            main_query::set("tax_query", &Value::Json(clause))
+        };
+        let own = Value::Json(r#"[{"key":"_ext"}]"#.into());
+        // What another extension asks for is left, never changed.
+        return ran(&[
+            &set("meta_value", "2"),
+            &set("meta_compare", "!="),
+            &set("orderby", "meta_value"),
+            &set("order", "ASC"),
+            &main_query::set("meta_query", &own),
+            &taxes("[2]"),
+            &set("meta_key", "_secret"),
+            &taxes("[1]"),
+            &main_query::set("post__in", &Value::Json("[1]".into())),
+            &set("meta_key", ""),
+            &set("orderby", "title"),
+        ]);
     }
     if state == "only" {
         main_query::set("post__in", &Value::Json("[851]".into())).map_err(why)?;
@@ -12986,6 +13256,9 @@ impl Plugin for Guest {
             hooks::on_action("register_form", Cb::RegisterForm, 10, 0).map_err(why)?;
         }
         attach_named().map_err(why)?;
+        if switched().as_deref() == Some("frame") {
+            frame().map_err(why)?;
+        }
         attach_user_hooks().map_err(why)?;
         if switched().as_deref() == Some("checks") {
             for hook in ["login_form", "lostpassword_form", "comment_form"] {
@@ -13224,6 +13497,9 @@ impl Plugin for Guest {
         let screens = matches!(options::get("ext_term_screens"), Ok(Some(_)));
         if catalog {
             shop(screens).map_err(why)?;
+            if store_on() {
+                store_admin().map_err(why)?;
+            }
         } else {
             content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
             // A store's own categories, which its term writes reach.
@@ -13334,6 +13610,7 @@ impl Plugin for Guest {
         let name = "hooked_block_hyscribe-test/hooked";
         hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
         admin_pages().map_err(why)?;
+        shown_settings().map_err(why)?;
         if matches!(options::get("ext_screens"), Ok(Some(_))) {
             report_page().map_err(why)?;
         }

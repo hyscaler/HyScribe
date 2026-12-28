@@ -4288,6 +4288,8 @@ fn a_feature_s_calls_merge_as_core_merges_them() {
         let answer = supported(feature, calls);
         assert_eq!(answer.as_deref(), Some(expected), "{feature} {calls:?}");
     };
+    // A header a theme does not support has no arguments to merge.
+    assert_eq!(supported("custom-header", &[]), None);
     is("post-thumbnails", &["[]"], "true");
     is(
         "post-thumbnails",
@@ -4727,6 +4729,88 @@ async fn content_reads_fail_without_a_site_or_its_database() {
     assert!(failed(theme.attachment(&AttachmentCall::Url(1))));
     let url = theme.url_to_postid("/sample-page/");
     assert!(url.is_err_and(|why| why.contains("missing_")));
+}
+
+/// An extension that prints a tag in the footer, and what each call answered.
+struct FooterTag(Arc<Theme>, &'static str, Mutex<Vec<Result<Value, String>>>);
+
+impl hyscribe_model::hooks::Dispatch for FooterTag {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_footer"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, _: &[Value]) {
+        if hook == "wp_footer" {
+            let answer = self.0.answer(&ThemeCall::Print(self.1.into(), Vec::new()));
+            lock(&self.2).push(answer);
+        }
+    }
+}
+
+/// A database error an extension's call meets while a widget is previewed
+/// fails the request, and the preview's page does not outlive it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_fails_with_its_first_database_error() {
+    let (site, request) = hello_page("/").await;
+    let (broken, _) = hello_page("/").await;
+    let mut broken = Arc::try_unwrap(broken).ok().unwrap();
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    let handle = tokio::runtime::Handle::current();
+    let previewed = tokio::task::spawn_blocking(move || {
+        let theme = Arc::new(Theme::default());
+        let reads = crate::reads::Reads::new(&site, handle);
+        let page = (&broken, &request, &reads);
+        let logo = Arc::new(FooterTag(
+            Arc::clone(&theme),
+            "the_custom_logo",
+            Mutex::default(),
+        ));
+        let footer: Arc<dyn hyscribe_model::hooks::Dispatch> = logo.clone();
+        let preview = || theme.preview_widget(page, None, (b"search", None));
+        let preview = hyscribe_model::hooks::scoped(&footer, preview);
+        assert!(preview.is_ok());
+        assert!(matches!(&lock(&logo.2)[..], [Err(_)]));
+        assert!(lock(&theme.0).page.is_none());
+        reads.finish()
+    });
+    let failed = previewed.await.unwrap().unwrap_err();
+    assert!(failed.to_string().contains("missing_"), "{failed}");
+}
+
+/// An extension's call in a widget's preview sees who asked for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_s_calls_see_who_asked_for_it() {
+    let (site, request) = hello_page("/").await;
+    let viewer = crate::viewer::of_user(&site, 1).await.unwrap();
+    let handle = tokio::runtime::Handle::current();
+    let printed = tokio::task::spawn_blocking(move || {
+        [None, Some(viewer)].map(|viewer| {
+            let theme = Arc::new(Theme::default());
+            let mut reads = crate::reads::Reads::new(&site, handle.clone());
+            reads.read_page_as(viewer);
+            let page = (&site, &request, &reads);
+            let link = Arc::new(FooterTag(
+                Arc::clone(&theme),
+                "wp_loginout",
+                Mutex::default(),
+            ));
+            let footer: Arc<dyn hyscribe_model::hooks::Dispatch> = link.clone();
+            let preview = || theme.preview_widget(page, None, (b"search", None));
+            hyscribe_model::hooks::scoped(&footer, preview).unwrap();
+            let link = lock(&link.2)[0].clone().unwrap();
+            String::from_utf8(link.to_php_string()).unwrap()
+        })
+    });
+    let [visitor, administrator] = printed.await.unwrap();
+    assert!(visitor.contains("Log in"), "{visitor}");
+    assert!(administrator.contains("Log out"), "{administrator}");
 }
 
 /// A tag's database error fails the page, as a theme's fault does, and
@@ -5512,6 +5596,9 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
     let stored = "a%3A1%3A%7Bs%3A16%3A%22background_color%22%3Bs%3A6%3A%22ff0000%22%3B%7D";
     let tinted = format!("theme_mods_t={stored}&template=t&stylesheet=t");
     let tinted = site_on(&fixture, &tinted).await;
+    let stored = "a%3A1%3A%7Bs%3A16%3A%22background_color%22%3Bs%3A3%3A%22a%3Cb%22%3B%7D";
+    let opened = format!("theme_mods_t={stored}&template=t&stylesheet=t");
+    let opened = site_on(&fixture, &opened).await;
     let legacy = "current_theme=Hello&mods_Hello=x&template=t&stylesheet=t";
     let legacy = site_on(&fixture, legacy).await;
     let bare = site_on(&fixture, "template=t&stylesheet=t").await;
@@ -5547,7 +5634,30 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
         assert!(!printed(head(&tinted, own)));
         let core = vec![("wp-head-callback", text("_custom_background_cb"))];
         assert!(printed(head(&tinted, core)));
-        assert_eq!(head(&legacy, plain), Err(UNSERVED.into()));
+        assert_eq!(head(&legacy, plain.clone()), Err(UNSERVED.into()));
+        // A color that would open a tag, which the preview refuses as well.
+        assert_eq!(head(&opened, plain.clone()), Err(UNSERVED.into()));
+        let theme = Theme::default();
+        let support = vec![array(&plain)];
+        let support = ThemeCall::AddSupport("custom-background".into(), support);
+        assert_eq!(theme.answer(&support), Ok(Value::Null));
+        let handle = tokio::runtime::Handle::current();
+        let reads = crate::reads::Reads::new(&opened, handle);
+        let page = (&opened, &request, &reads);
+        let preview = theme.preview_widget(page, None, (b"search", None));
+        assert_eq!(preview, Err(UNSERVED.into()));
+        // The mod is a theme's that supports the background.
+        for (support, shown) in [("title-tag", false), ("custom-background", true)] {
+            let theme = Theme::default();
+            let support = ThemeCall::AddSupport(support.into(), Vec::new());
+            assert_eq!(theme.answer(&support), Ok(Value::Null));
+            let handle = tokio::runtime::Handle::current();
+            let reads = crate::reads::Reads::new(&tinted, handle);
+            let page = (&tinted, &request, &reads);
+            let preview = theme.preview_widget(page, None, (b"search", None));
+            let preview = String::from_utf8(preview.unwrap()).unwrap();
+            assert_eq!(preview.contains("custom-background"), shown, "{preview}");
+        }
         let pattern = vec![("default-color", text("%3$s"))];
         assert_eq!(head(&bare, pattern.clone()), Err(UNSERVED.into()));
         // The footer has no background to work out.
@@ -6282,6 +6392,77 @@ async fn wp_print_styles_with_handles_prints_as_php_prints_them() {
         assert!(theme.styles().is_empty());
         let none = ThemeCall::Print("wp_print_styles".into(), Vec::new());
         assert_eq!(theme.answer(&none), Err(UNSERVED.to_string()));
+    })
+    .await
+    .unwrap();
+}
+
+/// Styles enqueued while a block theme's template renders are handed to it in
+/// order and not to the head; one dequeued, printed already or enqueued by a
+/// block that renders nothing is out of the queue until it is enqueued again.
+#[tokio::test(flavor = "multi_thread")]
+async fn styles_of_a_template_go_to_its_queue() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        for (handle, deps) in [("base", vec![]), ("a", vec!["base"]), ("b", vec![])] {
+            let style = Asset {
+                kind: AssetKind::Style,
+                handle: handle.into(),
+                src: format!("{handle}.css"),
+                deps: deps.into_iter().map(String::from).collect(),
+                version: None,
+                placement: "all".into(),
+            };
+            theme.register_asset("hyscribe-test", &style).unwrap();
+        }
+        theme.begin((&site, &request), &[], (&untitled(), None));
+        let mut reads = crate::reads::Reads::new(&site, tokio::runtime::Handle::current());
+        reads.with_theme(&theme);
+        let page: &dyn hyscribe_render::site::Site = &reads;
+        let enqueue = |handle| theme.enqueue(AssetKind::Style, handle).unwrap();
+        let queued = |handle: &str| {
+            let is = AssetCall::Is(AssetKind::Style, handle.into(), "enqueued".into());
+            theme.asset_call(&is) == Ok(Value::Bool(true))
+        };
+        enqueue("b");
+        assert!(page.rendered_styles().is_empty());
+        page.template_phase(true);
+        for handle in ["a", "missing", "b"] {
+            enqueue(handle);
+        }
+        assert_eq!(page.rendered_styles(), ["a", "b"]);
+        assert!(page.rendered_styles().is_empty());
+        let links = |links: Vec<Link>| {
+            links
+                .into_iter()
+                .map(|link| link.handle)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(links(theme.styles()), ["b"]);
+        assert!(queued("a") && queued("base"));
+        page.dequeue_rendered(&["a".into()]);
+        assert!(!queued("a") && !queued("base") && queued("b"));
+        assert!(!page.style_gone("a"));
+        enqueue("a");
+        page.template_phase(false);
+        assert!(page.rendered_styles().is_empty());
+        let dequeue = |handle: &str| {
+            let gone = AssetCall::Dequeue(AssetKind::Style, handle.into());
+            theme.asset_call(&gone).unwrap();
+        };
+        dequeue("a");
+        dequeue("wp-block-heading");
+        assert!(page.style_gone("a") && !page.style_gone("b"));
+        // Core's own styles are not the extensions' to take out.
+        assert!(!page.style_gone("wp-block-heading"));
+        enqueue("a");
+        assert!(!page.style_gone("a"));
+        assert_eq!(links(theme.styles_of("a")), ["base", "a"]);
+        let print = ThemeCall::Print("wp_print_styles".into(), vec![text("base")]);
+        theme.answer(&print).unwrap();
+        assert!(page.style_gone("base") && !page.style_gone("a"));
+        assert_eq!(links(theme.styles_of("a")), ["a"]);
     })
     .await
     .unwrap();
@@ -7907,10 +8088,11 @@ fn theme_supports_follow_the_setup() {
         let added = ThemeCall::AddSupport(feature.into(), args);
         assert_eq!(theme.answer(&added), Ok(Value::Null));
     };
-    // Without its types `html5` takes core's defaults, which are not kept.
+    // Without its types `html5` takes core's defaults.
     add("html5", Vec::new());
     assert_eq!(supports(&theme, &["html5"]), yes);
-    assert_eq!(supports(&theme, &["html5", "script"]), unserved);
+    assert_eq!(supports(&theme, &["html5", "script"]), no);
+    assert_eq!(supports(&theme, &["html5", "search-form"]), yes);
     // Thumbnails for some post types, then for all.
     add("post-thumbnails", list(&["page"]));
     assert_eq!(supports(&theme, &["post-thumbnails", "page"]), yes);
@@ -8226,8 +8408,8 @@ async fn a_classic_comment_form_greets_the_user() {
 
 /// The extensions' asset calls on an hs-admin screen are kept and replayed
 /// on the screen's own queues (SDK 0.8): registrations, enqueues, inline
-/// code, script data and the helpers, styles and scripts apart; a style
-/// with a dependency, and a `wp_*_is()` question, are not served.
+/// code, script data and the helpers, styles and scripts apart, each once, a
+/// style with what it depends on; a `wp_*_is()` question is not served.
 #[test]
 fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     let theme = Theme::new(true);
@@ -8239,9 +8421,8 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
         version: Some("1.0".into()),
         placement: placement.into(),
     };
-    let needs = asset(AssetKind::Style, "needs", "n.css", &["other"], "all");
-    assert_eq!(theme.register_asset("plug", &needs), Err(UNSERVED.into()));
     let kept = [
+        asset(AssetKind::Style, "needs", "n.css", &["plain"], "all"),
         asset(AssetKind::Style, "plain", "p.css", &[], "all"),
         asset(AssetKind::Script, "foot", "f.js", &["jquery"], "true"),
         asset(AssetKind::Script, "head", "", &[], "false"),
@@ -8249,7 +8430,7 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     for one in &kept {
         theme.register_asset("plug", one).unwrap();
     }
-    theme.enqueue(AssetKind::Style, "plain").unwrap();
+    theme.enqueue(AssetKind::Style, "needs").unwrap();
     theme.enqueue(AssetKind::Script, "foot").unwrap();
     theme.enqueue(AssetKind::Script, "head").unwrap();
     theme
@@ -8283,7 +8464,14 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     let mut styles = Assets::new();
     theme.admin_assets(&mut styles, true);
     assert_eq!(styles.is(false, "plain", "registered"), Some(true));
+    assert_eq!(styles.is(false, "needs", "enqueued"), Some(true));
     assert_eq!(styles.is(false, "plain", "enqueued"), Some(true));
+    // The next replay takes only what was called since.
+    let mut later = Assets::new();
+    theme.enqueue(AssetKind::Style, "needs").unwrap();
+    theme.admin_assets(&mut later, true);
+    assert_eq!(later.is(false, "plain", "registered"), Some(false));
+    assert_eq!(later.is(false, "needs", "enqueued"), Some(true));
     let mut scripts = Assets::new();
     theme.admin_assets(&mut scripts, false);
     assert_eq!(scripts.is(true, "foot", "registered"), Some(true));
@@ -8663,6 +8851,87 @@ async fn patterns_of_a_theme_s_init_reach_the_rest_api() {
     assert!(patterns.contains(own), "{patterns}");
 }
 
+/// Tags and blocks a theme's `init` renders between its registrations leave
+/// none of the later ones out, and its blocks find the patterns before them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_registers_after_the_tags_its_init_calls() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let listed = [
+        "tags",
+        r#"pattern	hyscribe/a	{"title":"A","content":"<p>a</p>"}"#,
+        r#"rendered	hyscribe/first	<!-- wp:pattern {"slug":"hyscribe/a"} /-->"#,
+        r#"pattern	hyscribe/b	{"title":"B","content":"<p>b</p>"}"#,
+        r#"rendered	hyscribe/second	<!-- wp:pattern {"slug":"hyscribe/b"} /-->"#,
+        r#"category	hyscribe	{"label":"Own"}"#,
+        r#"style	core/button	{"name":"late","label":"Late"}"#,
+        "support	align-wide",
+    ];
+    let active = format!(
+        "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+         WHERE option_name IN ('template', 'stylesheet'); \
+         INSERT INTO wp_options (option_name, option_value, autoload) \
+         VALUES ('ext_note', 'patterns\n{}', 'auto')",
+        listed.join("\n")
+    );
+    let db = content_db(&active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = Arc::new(crate::admin::tests::salted(site).with_sessions(sessions));
+    let cookie = crate::tests::private_views::logged_in(&site, "admin").await;
+    let nonce = crate::admin::tests::session_nonce(&site, &cookie, "wp_rest").await;
+    let headers = [("cookie", cookie.as_str()), ("x-wp-nonce", nonce.as_str())];
+    let read = async |route: &str| {
+        let uri = format!("/?rest_route=/wp/v2/{route}");
+        asked(&site, &uri, &headers).await
+    };
+    let patterns = read("block-patterns/patterns&_fields=name,content").await;
+    for (name, content) in [("a", "a"), ("first", "a"), ("b", "b"), ("second", "b")] {
+        let own = format!("{{\"name\":\"hyscribe\\/{name}\",\"content\":\"<p>{content}<\\/p>\"}}");
+        assert!(patterns.contains(&own), "{own} in {patterns}");
+    }
+    let categories = read("block-patterns/categories&_fields=name,label").await;
+    assert!(categories.contains("{\"name\":\"hyscribe\",\"label\":\"Own\"}"));
+    let styles = read("block-types/core/button&_fields=styles").await;
+    assert!(styles.contains("\"late\""), "{styles}");
+    let themes = read("themes&status=active&_fields=theme_supports").await;
+    assert!(themes.contains("\"align-wide\":true"), "{themes}");
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, "/").unwrap();
+    let site = Arc::new(Site {
+        running: Some(running.clone()),
+        ..site
+    });
+    running.theme.read_from(&site);
+    let setup = async { crate::extensions::after_setup_theme(&running.theme) };
+    hyscribe_model::hooks::within(Some(crate::extensions::dispatch(&running)), setup).await;
+    assert!(running.packaged.get().is_none(), "kept from the start");
+    let html = running.theme.do_blocks(b"<p>x</p>", Duration::from_secs(5));
+    assert_eq!(html.ok().unwrap(), b"<p>x</p>");
+    assert!(
+        running.packaged.get().is_some(),
+        "built again for each call"
+    );
+}
+
+/// What writes the site or the Customizer is asked of the request, and the
+/// theme's own state answers none of it.
+#[test]
+fn a_theme_s_state_answers_no_write() {
+    use hyscribe_ext::CustomizeKind::Section;
+    let theme = Theme::default();
+    let writes = [
+        ThemeCall::SetMod("ext".into(), Value::Int(1)),
+        ThemeCall::RemoveMod("ext".into()),
+        ThemeCall::Customize(Section, "ext".into(), Value::Null, Vec::new()),
+        ThemeCall::Uncustomize(Section, "ext".into()),
+    ];
+    for call in &writes {
+        assert_eq!(theme.answer(call), Err(UNSERVED.into()), "{call:?}");
+    }
+}
+
 /// A block style the registry of PHP refuses, one that carries CSS, a name
 /// that is no block type's and one past the bound are errors.
 #[test]
@@ -8883,8 +9152,10 @@ async fn derived_states_are_bounded() {
         assert_eq!(run("a", "x.y"), Some(("a".into(), 2)));
         assert_eq!(run("a", "x"), None);
         assert_eq!(run("b", "x.y"), None);
+        // Read after each closure of a page: the same state, not a copy.
         let state = theme.seeded().state;
-        let json = hyscribe_phpser::json_encode(&Value::Array(state)).unwrap();
+        assert!(Arc::ptr_eq(&state, &theme.seeded().state));
+        let json = hyscribe_phpser::json_encode(&Value::Array(state.to_vec())).unwrap();
         assert_eq!(json, br#"{"a":{"x":{"y":{}}}}"#);
         for n in 1..256 {
             assert_eq!(derive(&format!("n{n}"), 0), Ok(()));
@@ -8942,6 +9213,9 @@ fn a_theme_s_registrations_are_bounded() {
         full
     );
     assert_eq!(of("t", &theme, &more), full);
+    // A plugin's patterns count in the same size.
+    let own = ThemeCall::BlockPattern("plug/one".into(), sized(0));
+    assert_eq!(of("plug", &theme, &own), full);
 }
 
 /// The editors load the stylesheets the registered block styles name, one
@@ -9069,7 +9343,7 @@ async fn context_helpers_need_a_site() {
         // On a classic page the page's own global settings.
         for fluid in [false, true] {
             let json =
-                format!(r#"{{"version":3,"settings":{{"typography":{{"fluid":{fluid}}}}}}}"#);
+                format!(r##"{{"version":3,"settings":{{"typography":{{"fluid":{fluid},"fontFamilies":[{{"name":"K","slug":"k","fontFamily":"K, serif","fontFace":[{{"fontFamily":"K","src":["file:./fonts/k.woff2"]}}]}}]}}}}}}"##);
             let global = hyscribe_render::theme::classic_global_styles(
                 (Some(json.as_bytes()), None),
                 None,
@@ -9078,10 +9352,36 @@ async fn context_helpers_need_a_site() {
             let head = (&untitled(), Some(Arc::new(global)));
             theme.begin((&site, &request), &hello_files(), head);
             assert_eq!(size(&[preset]) == Ok(text("20px")), !fluid);
+            let head = told(&theme, ThemeCall::Print("wp_head".into(), Vec::new()));
+            let head = String::from_utf8(head).unwrap();
+            assert!(head.contains("/fonts/k.woff2"), "{head}");
         }
     })
     .await
     .unwrap();
+}
+
+/// A theme's own file is one inside its package's `public/`, named plainly.
+#[test]
+fn a_theme_s_own_file_is_in_its_package() {
+    let themes = tempfile::tempdir().unwrap();
+    let fonts = themes.path().join("shop/public/fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("a.woff2"), "a").unwrap();
+    std::fs::write(themes.path().join("shop/hidden.woff2"), "a").unwrap();
+    let own = |slug: &str, path: &str| own_file(themes.path(), slug, path);
+    assert!(own("shop", "fonts/a.woff2"));
+    for path in [
+        "fonts",
+        "fonts/b.woff2",
+        "../hidden.woff2",
+        "fonts//a.woff2",
+        "./fonts/a.woff2",
+        "",
+    ] {
+        assert!(!own("shop", path), "{path}");
+    }
+    assert!(!own("other", "fonts/a.woff2"));
 }
 
 /// A child theme's component holds its parent's code: the files the child's
@@ -9470,6 +9770,15 @@ fn html5_kinds_are_the_themes_own() {
     assert!(!theme.supports_kind("html5", "navigation-widgets"));
     theme.answer(&html5(&["navigation-widgets"])).unwrap();
     assert!(theme.supports_kind("html5", "navigation-widgets"));
+    assert!(!theme.supports_kind("html5", "script"));
+    assert!(!theme.supports_kind("html5", "search-form"));
+    // Without a list core adds the three it began with.
+    theme
+        .answer(&ThemeCall::AddSupport("html5".into(), Vec::new()))
+        .unwrap();
+    for kind in ["navigation-widgets", "search-form", "comment-list"] {
+        assert!(theme.supports_kind("html5", kind), "{kind}");
+    }
     assert!(!theme.supports_kind("html5", "script"));
 }
 
@@ -10188,18 +10497,29 @@ fn a_canvas_leaves_out_what_the_screen_dequeued() {
     theme.enqueue(AssetKind::Style, "kept").unwrap();
     let dequeue = AssetCall::Dequeue(AssetKind::Style, "kept".into());
     theme.asset_call(&dequeue).unwrap();
-    let enqueued = |theme: &Theme| {
-        let mut assets = Assets::new();
-        theme.admin_assets(&mut assets, true);
-        assert_eq!(assets.is(false, "kept", "registered"), Some(true));
-        assets.is(false, "kept", "enqueued")
+    let mut screen = Assets::new();
+    theme.admin_assets(&mut screen, true);
+    assert_eq!(screen.is(false, "kept", "registered"), Some(true));
+    assert_eq!(screen.is(false, "kept", "enqueued"), Some(false));
+    let script = Asset {
+        kind: AssetKind::Script,
+        handle: "app".into(),
+        ..asset
     };
-    assert_eq!(enqueued(&theme), Some(false));
+    theme.register_asset("plug", &script).unwrap();
+    theme.enqueue(AssetKind::Script, "app").unwrap();
     let page = theme.open_canvas();
     theme.enqueue(AssetKind::Style, "kept").unwrap();
-    assert_eq!(enqueued(&theme), Some(true));
+    let mut canvas = Assets::new();
+    theme.admin_assets(&mut canvas, true);
+    assert_eq!(canvas.is(false, "kept", "enqueued"), Some(true));
     theme.close_canvas(page);
-    assert_eq!(enqueued(&theme), Some(false));
+    // The screen's own calls are back: its scripts, and no style again.
+    let mut footer = Assets::new();
+    theme.admin_assets(&mut footer, true);
+    theme.admin_assets(&mut footer, false);
+    assert_eq!(footer.is(false, "kept", "registered"), Some(false));
+    assert_eq!(footer.is(true, "app", "enqueued"), Some(true));
 }
 
 /// The template filters of a classic theme's front page are handed the

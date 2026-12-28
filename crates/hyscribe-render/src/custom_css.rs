@@ -260,6 +260,7 @@ impl Renderer<'_> {
             &self.context.theme.global,
         )?;
         if !self.assets.custom_css.contains(&generated.css) {
+            self.assets.custom_css_first |= self.assets.variations.is_empty();
             self.assets.custom_css.push(generated.css);
         }
         let mut block = block.clone();

@@ -57,8 +57,8 @@ impl Site for Posts {
     fn extension_interactivity(&self) -> crate::site::Interactivity {
         let label = Value::Array(vec![(Key::String(b"label".to_vec()), text("Seeded"))]);
         crate::site::Interactivity {
-            state: vec![(Key::String(b"ext/live".to_vec()), label)],
-            config: Vec::new(),
+            state: vec![(Key::String(b"ext/live".to_vec()), label)].into(),
+            config: std::sync::Arc::default(),
         }
     }
 

@@ -61,7 +61,10 @@ pub(super) fn panel(env: &dyn Env, shown: &Customized, posted: &Posted) -> Panel
             },
         });
         controls += 1;
-        panel.controls.push(area(&section, shelf, controls));
+        panel.controls.push(match shown.blocks {
+            true => editor(&section, shelf, controls),
+            false => area(&section, shelf, controls),
+        });
         for form in &shelf.forms {
             controls += 1;
             panel.controls.push(widget(&section, shelf, form, controls));
@@ -169,6 +172,20 @@ pub(super) fn control(
         id: id.to_string(),
         json: object(entries),
     }
+}
+
+/// `WP_Sidebar_Block_Editor_Control`: the place of a sidebar's block editor.
+fn editor(section: &str, shelf: &Shelf, instance: i64) -> Item {
+    control(
+        (
+            &format!("sidebars_widgets[{}]", shelf.id),
+            "sidebar_block_editor",
+            section,
+        ),
+        (10, instance),
+        (&shelf.name, true, ""),
+        Vec::new(),
+    )
 }
 
 /// `WP_Widget_Area_Customize_Control`: the buttons after a sidebar's widgets.

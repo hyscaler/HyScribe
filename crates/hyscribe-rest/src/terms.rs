@@ -9,10 +9,11 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 
 use hyscribe_model::{Post, Term, TermOrder, TermQuery};
-use hyscribe_phpser::{Maybe, Pattern, Value, add_query_arg, encode, maybe_unserialize};
+use hyscribe_phpser::{Key, Maybe, Pattern, Value, add_query_arg, encode, maybe_unserialize};
 use hyscribe_render::formatting::{sanitize_title, sanitize_title_for_query};
 
 use crate::fields::{Properties, fields_for_response, item_response, links_wanted};
+use crate::filters::entry;
 use crate::own_types::items_route;
 use crate::request::{Arg, Params, collection_args, typed};
 use crate::response::{Response, RestError, int, list, paginate_at, text};
@@ -499,6 +500,69 @@ fn prepared(params: &Params) -> TermQuery {
     }
 }
 
+/// The arguments `get_items()` hands `rest_{$taxonomy}_query`.
+fn query_args(params: &Params, taxonomy: &str, offset: u64) -> Vec<(Key, Value)> {
+    let mapped = [
+        ("exclude", "exclude"),
+        ("include", "include"),
+        ("order", "order"),
+        ("orderby", "orderby"),
+        ("post", "post"),
+        ("hide_empty", "hide_empty"),
+        ("per_page", "number"),
+        ("search", "search"),
+        ("slug", "slug"),
+    ];
+    let given = |(name, var): &(&str, &str)| Some(entry(var, params.get(name)?.clone()));
+    let mut args = vec![entry("taxonomy", text(taxonomy))];
+    args.extend(mapped.iter().filter_map(given));
+    if params.text("orderby") == b"include_slugs" {
+        for (_, by) in args
+            .iter_mut()
+            .filter(|(key, _)| *key == Key::String(b"orderby".to_vec()))
+        {
+            *by = text("slug__in");
+        }
+    }
+    args.push(entry("offset", int(offset)));
+    let parent = params.get("parent").filter(|_| hierarchical(taxonomy));
+    let parent = parent.filter(|parent| !parent.is_empty() || **parent == Value::Int(0));
+    args.extend(parent.map(|parent| entry("parent", parent.clone())));
+    args
+}
+
+/// Puts what `rest_{$taxonomy}_query` changed on `query`, and answers how
+/// many terms to list from where; none for an argument that is not served.
+fn changed(
+    args: &crate::filters::Args,
+    query: &mut TermQuery,
+    (mut per_page, mut offset): (u64, u64),
+) -> Option<(u64, u64)> {
+    for name in args.changed() {
+        match name {
+            "include" => query.include = args.ids(name)?,
+            "exclude" => query.exclude = args.ids(name)?,
+            "hide_empty" => {
+                let hides = args.get(name).is_none_or(|hides| !hides.is_empty());
+                query.nonempty = query.objects.is_empty() && hides;
+            }
+            "parent" => query.parent = Some(args.number(name)?),
+            "order" => {
+                let descending = args.descending()?;
+                query.order = query.order.map(|(by, _)| (by, descending));
+            }
+            "number" => per_page = args.per_page(name)?,
+            "offset" => offset = args.number(name)?,
+            _ => return None,
+        }
+    }
+    // `get_terms()` reads `exclude` only without an `include`.
+    if !query.include.is_empty() {
+        query.exclude.clear();
+    }
+    Some((per_page, offset))
+}
+
 /// `get_items()`.
 fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     let int = |name| {
@@ -506,11 +570,11 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
             .get(name)
             .map_or(0, |value| value.to_int().unsigned_abs())
     };
-    let per_page = int("per_page").max(1);
-    let query = prepared(params);
+    let mut per_page = int("per_page").max(1);
+    let mut query = prepared(params);
     let hierarchical = hierarchical(&query.taxonomy);
     // Only a flat taxonomy's collection registers `offset`.
-    let (offset, cast) = match int("offset") {
+    let (mut offset, mut cast) = match int("offset") {
         offset if offset > 0 && !hierarchical => {
             (offset, i64::try_from(offset).unwrap_or(i64::MAX))
         }
@@ -519,6 +583,13 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
             crate::request::page_offset_cast(int("page"), per_page),
         ),
     };
+    let name = taxonomy(params);
+    let args = || query_args(params, name, offset);
+    if let Some(args) = crate::filters::query_args(context, params, name, args)? {
+        (per_page, offset) = changed(&args, &mut query, (per_page, offset))
+            .ok_or_else(|| crate::filters::refused(context, name))?;
+        cast = i64::try_from(offset).unwrap_or(i64::MAX);
+    }
     let tree = hierarchical && (query.nonempty || query.parent.is_some_and(|parent| parent > 0));
     // `_get_term_hierarchy()` writes the hierarchy when it is not stored.
     let hierarchy = match hierarchy(context, &query.taxonomy) {
@@ -646,6 +717,14 @@ pub(crate) fn terms_route(taxonomy: &str) -> String {
 
 /// `prepare_item_for_response()`.
 fn prepare(context: &Context, params: &Params, term: &Term) -> Response {
+    let response = prepared_item(context, params, term);
+    let taxonomy = taxonomy(params);
+    let object = || hyscribe_render::term_template::wp_term(taxonomy, term);
+    crate::filters::prepared(context, params, taxonomy, response, object)
+}
+
+/// [`prepare`] before its filter.
+fn prepared_item(context: &Context, params: &Params, term: &Term) -> Response {
     if context.head {
         return Response::new(Value::Array(Vec::new()), 200);
     }
@@ -728,6 +807,27 @@ mod tests {
             get: get.collect(),
             ..Params::default()
         }
+    }
+
+    /// Empty terms are left out as asked, and by default when the argument
+    /// is taken out, but never of a post's own terms.
+    #[test]
+    fn a_changed_hide_empty_is_the_query_s() {
+        let hides = |given: Option<Value>, objects: Vec<u64>| {
+            let given = given.map(|value| crate::filters::entry("hide_empty", value));
+            let args = crate::filters::Args::of(given.into_iter().collect(), &["hide_empty"]);
+            let mut query = TermQuery {
+                objects,
+                ..prepared(&params("/wp/v2/tags", &[]))
+            };
+            assert_eq!(changed(&args, &mut query, (10, 0)), Some((10, 0)));
+            query.nonempty
+        };
+        assert!(hides(Some(Value::Bool(true)), Vec::new()));
+        assert!(!hides(Some(Value::Bool(false)), Vec::new()));
+        assert!(hides(None, Vec::new()));
+        assert!(!hides(Some(Value::Bool(true)), vec![871]));
+        assert!(!hides(Some(Value::Bool(false)), vec![871]));
     }
 
     /// `get_items()`'s orders: `include` and `include_slugs` only with the

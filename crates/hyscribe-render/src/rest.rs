@@ -12,6 +12,7 @@ use crate::blocks::Block;
 use crate::classic::Sidebar;
 use crate::content::THE_CONTENT_PRIORITIES;
 pub use crate::core_blocks::Passwords;
+use crate::global::with_post;
 use crate::post::post_class_asking;
 pub use crate::shortcodes::ShortcodeBounds;
 use crate::site::{Request, Site};
@@ -47,7 +48,9 @@ impl<'a> Rendering<'a> {
     pub fn post_class(&self, post: &Post) -> Vec<u8> {
         let context = &self.renderer.context;
         let required = self.password_required(post);
-        post_class_asking(context.site, Some(context.request), "", post, required)
+        with_post(post.id, || {
+            post_class_asking(context.site, Some(context.request), "", post, required)
+        })
     }
 
     /// `apply_filters( 'the_content', $post->post_content )`.
@@ -65,6 +68,15 @@ impl<'a> Rendering<'a> {
         bounds: ShortcodeBounds,
     ) -> Result<Vec<u8>, &'static str> {
         self.renderer.do_shortcode_within(content, bounds)
+    }
+
+    /// `do_blocks( $content )` within `bounds`, or which of them it passed.
+    pub fn do_blocks(
+        &mut self,
+        content: &[u8],
+        bounds: ShortcodeBounds,
+    ) -> Result<Vec<u8>, &'static str> {
+        self.renderer.do_blocks_within(content, bounds)
     }
 
     /// `render_block()` of the block `name` with `attributes` and nothing

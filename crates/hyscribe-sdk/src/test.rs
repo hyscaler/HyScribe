@@ -344,8 +344,18 @@ pub struct State {
     pub mods: BTreeMap<String, Value>,
     /// What `$wp_customize` holds.
     pub customized: Vec<Customized>,
+    /// The types `customize` registered: the kind, the name and the
+    /// templates, or the name of core's type it is like.
+    pub customize_types: Vec<(CustomizeKind, String, Vec<String>)>,
+    /// What `customize::change` presented otherwise: the kind, the id and
+    /// the properties as JSON.
+    pub presented: Vec<(CustomizeKind, String, String)>,
     /// Admin pages, in the order added (SDK 0.4).
     pub pages: Vec<Page>,
+    /// `add_menu_page_at()`s: the page and its position (SDK 0.10).
+    pub pages_at: Vec<(Page, f64)>,
+    /// `remove_submenu_page()`s: the menu and the entry (SDK 0.10).
+    pub hidden_items: Vec<(String, String)>,
     /// `register_setting()`s.
     pub settings: Vec<Setting>,
     /// `add_settings_section()`s.
@@ -356,6 +366,8 @@ pub struct State {
     pub dashboard_widgets: Vec<Widget>,
     /// `add_node()`s of the admin bar (SDK 0.9).
     pub bar_nodes: Vec<BarNode>,
+    /// What `blocks::do_blocks` answers, by the text it is given.
+    pub done_blocks: BTreeMap<String, Vec<u8>>,
     /// `add_meta_box()`s, in `init` or in a request (SDK 0.10).
     pub meta_boxes: Vec<MetaBox>,
     /// `remove_meta_box()`s: the ID, the post types and the context.
@@ -456,6 +468,8 @@ pub struct State {
     pub thumbnails: BTreeMap<u64, u64>,
     /// The main query `main-query` reads and changes.
     pub main_query: MainQuery,
+    /// Each condition of `comments.add-where`: column, comparison and value.
+    pub comment_wheres: Vec<(String, String, Value)>,
 }
 
 /// The main query as the `main-query` calls leave it.
@@ -593,6 +607,8 @@ pub struct BarNode {
     pub screens: String,
     /// The priority of the `admin_bar_menu` callback.
     pub priority: i32,
+    /// `meta['class']`.
+    pub class: String,
 }
 
 /// `add_settings_field()`.

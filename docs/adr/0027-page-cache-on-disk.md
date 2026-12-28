@@ -108,3 +108,9 @@ Writes made outside HyScribe cannot be seen. The safe default: the cache is on b
 - A shared cache (`CDN_CACHE_TTL`) is never told to keep a search: its operator would have no bound on the number of different searches it holds, and HyScribe cannot purge it
 - A search with any other query var (`/?s=a&p=1`), a second `s`, a longer term or a later page is rendered as before
 - Measured with the ignored test `search_cost`: see HISTORY.md of this date
+
+## Amendment: a visitor's own copy (2026-12-28, Proposed)
+
+- An answer for which an extension read a cookie, a request header or the client's address, and on which it sends `Cache-Control: max-age=N` alone, leaves with `private, max-age=N` instead of `nocache_headers()`. The visitor's own browser keeps it for as long as the extension says, and nothing shared does
+- It holds for a visitor with no login or commenter's cookie only, so what a person signed in sees is never kept past their logout. Any other directive beside `max-age`, or a second `Cache-Control`, is answered with `nocache_headers()` as before
+- This cache and `CDN_CACHE_TTL` keep no such answer, as it carries a caching header of its own

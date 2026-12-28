@@ -2999,6 +2999,70 @@ async fn the_extension_s_page_serves_posted_forms_as_php() {
     assert_eq!(seen, 7);
 }
 
+/// The default install with `state` and the test extension active.
+async fn activated(dir: &Path, state: &str) -> (std::sync::Arc<crate::Site>, tempfile::TempDir) {
+    let config = crate::rest::tests::writes::saves();
+    crate::rest::tests::writes::fresh_with(state).await;
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary);
+    let writer = writer.await.unwrap();
+    let manifest = crate::extensions::tests::wide_manifest();
+    let name = hyscribe_testkit::saves::name();
+    let (site, cookies, plugins) = served_with(name, writer, dir, &manifest).await;
+    let action = format!("activate-plugin_{FILE}");
+    let nonce = crate::admin::tests::session_nonce(&site, &cookies, &action).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    (site, plugins)
+}
+
+/// The block widgets editor's preview of the widget the test extension
+/// registers, and of core's with it active, as PHP answers with the plugin it
+/// stands in for (`reference/rest/widget-render.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_widget_is_previewed_as_php() {
+    use crate::rest::tests::roles::replay;
+    use crate::rest::tests::widget_preview::{cases_but, salted};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins) = activated(dir.path(), "").await;
+    let site = salted(std::sync::Arc::try_unwrap(site).ok().unwrap());
+    let golden = include_str!("../../../../../hyscribe-rest/tests/golden/widget-render.tsv");
+    let cases = cases_but(golden, &["media_video"]);
+    assert_eq!(cases.len(), 58);
+    replay(&site, &cases, "").await;
+}
+
+/// The template part areas the test extension registers, on the REST routes
+/// and in the rendered block (`reference/rest/part-areas.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_template_part_areas_are_php_s() {
+    use crate::rest::tests::roles::replay;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let on = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'areas', 'on');";
+    let state = include_str!("../../../../../../reference/rest/part-areas.sql");
+    let restore = "DELETE FROM wp_posts WHERE ID > 713; DELETE FROM wp_term_relationships WHERE object_id > 713; ALTER TABLE wp_posts AUTO_INCREMENT = 714;";
+    for (state, count, golden) in [
+        (
+            "",
+            6,
+            include_str!("../../../../../hyscribe-rest/tests/golden/part-areas-unsaved.tsv"),
+        ),
+        (
+            state,
+            84,
+            include_str!("../../../../../hyscribe-rest/tests/golden/part-areas.tsv"),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (site, _plugins) = activated(dir.path(), &format!("{on}{state}")).await;
+        let cases = hyscribe_testkit::rest_cases(golden);
+        assert_eq!(cases.len(), count);
+        replay(&site, &cases, restore).await;
+    }
+}
+
 /// The test extension's REST routes (SDK 0.5) answer as the plugin it
 /// stands in for answers them (`reference/rest/extension.list`), user 1
 /// taking each role in turn: the routes, their arguments, permissions, an
@@ -3081,6 +3145,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         let headers = [
             ("json", "content-type", "application/json"),
             ("form", "content-type", "application/x-www-form-urlencoded"),
+            ("json", "content-type", "application/json"),
             (
                 "multipart",
                 "content-type",
@@ -3269,6 +3334,7 @@ async fn basics_are_php_s(
     }
     let flags = [
         ("form", "content-type", "application/x-www-form-urlencoded"),
+        ("json", "content-type", "application/json"),
         (
             "cookie",
             "cookie",
@@ -4005,7 +4071,9 @@ async fn singular_reads_without_hooks(site: &Arc<crate::Site>) {
         ("error".into(), "404".into()),
     ]);
     let hits = site.db.cache_stats().hits;
-    let outcome = crate::route(site, (&uri, &uri), &vars, None).await.unwrap();
+    let outcome = crate::found(site, (&uri, &uri), &vars, None, &mut None)
+        .await
+        .unwrap();
     assert!(matches!(outcome, crate::Outcome::Feed(page, _) if page.request.posts.is_empty()));
     assert_eq!(site.db.cache_stats().hits, hits);
 }
@@ -4631,7 +4699,7 @@ async fn a_post_that_cannot_be_read_fails_the_request_that_reaches_it() {
         let uri: axum::http::Uri = format!("/?{query}").parse().unwrap();
         break_post(&config, broken).await;
         per_request.db.flush();
-        let routed = crate::route(&per_request, (&uri, &uri), &asked, None).await;
+        let routed = crate::found(&per_request, (&uri, &uri), &asked, None, &mut None).await;
         mend_posts(&config).await;
         answers.push((query, routed.err().map(|err| err.to_string())));
     }
@@ -5239,15 +5307,24 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
         contexts += 1;
     }
     assert_eq!(contexts, 6);
-    let mut write = writer.begin().await.unwrap();
-    let scripts = Value::String(b"scripts".to_vec());
-    update_option(&mut write, "ext_hooks", &scripts, None)
-        .await
-        .unwrap();
-    write.commit().await.unwrap();
-    for (path, php) in php_content("styles") {
-        let page = page_of(live(&site, &path, "").await).await;
-        assert_eq!(style_tags(&page), php, "{path}");
+    // The stylesheets of `wp_enqueue_scripts`, then those enqueued as the
+    // template renders, which are among the blocks'.
+    for (state, kind, count) in [
+        ("scripts", "styles", 2),
+        ("renderstyles", "render-styles", 4),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        let state = Value::String(state.as_bytes().to_vec());
+        update_option(&mut write, "ext_hooks", &state, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let pages = php_content(kind);
+        assert_eq!(pages.len(), count);
+        for (path, php) in pages {
+            let page = page_of(live(&site, &path, "").await).await;
+            assert_eq!(style_tags(&page), php, "{kind} {path}");
+        }
     }
 }
 
@@ -6351,6 +6428,7 @@ mod default_terms;
 mod downloads;
 mod duplicates;
 mod form_checks;
+mod frame;
 mod headers;
 mod lists;
 mod own_caps;

@@ -17,6 +17,7 @@ use std::time::Duration;
 use crate::cache::{Changes, Site, Table, Tables, lock};
 use crate::dialect::{Access, Dialect};
 use crate::record::Record;
+use crate::statement::Server;
 use crate::{
     Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, Wrote, db_error, ids_or_none, list,
 };
@@ -279,6 +280,8 @@ pub struct Write<'w> {
     /// The core tables it wrote, without those an extension's statement on
     /// a table of its own leaves alone.
     pub(crate) core: Wrote,
+    /// The server the transaction is open at, once a limited statement asked.
+    pub(crate) server: Option<Server>,
 }
 
 /// An action's transaction: its own, from the pool, or a savepoint in the
@@ -450,21 +453,17 @@ async fn first_write(
     use sqlx::Execute as _;
     let arguments = query.take_arguments().ok().flatten().unwrap_or_default();
     let sql = query.sql();
+    let savepoints = (1..=depth).map(|depth| format!("; SAVEPOINT hyscribe_{depth}"));
+    let begin = format!("START TRANSACTION{}", savepoints.collect::<String>());
     for _ in 1..FIRST_WRITES {
         let query = sqlx::query_with(sql.clone(), arguments.clone());
         match query.execute(&mut *conn).await {
             Err(err) if crate::statement::deadlocked(&err) => {}
             done => return done,
         }
-        sqlx::raw_sql("START TRANSACTION")
+        sqlx::raw_sql(sqlx::AssertSqlSafe(begin.as_str()))
             .execute(&mut *conn)
             .await?;
-        for depth in 1..=depth {
-            let name = format!("SAVEPOINT hyscribe_{depth}");
-            sqlx::raw_sql(sqlx::AssertSqlSafe(name))
-                .execute(&mut *conn)
-                .await?;
-        }
     }
     sqlx::query_with(sql, arguments).execute(conn).await
 }
@@ -503,6 +502,7 @@ impl<'w> Write<'w> {
                 core: Wrote::default(),
                 posts: Cached::new(),
                 savepoints: Vec::new(),
+                server: None,
             }),
             _ => Err(DbError(format!(
                 "the database's db_version ({}) is not one this release writes to ({} or {}), \

@@ -137,6 +137,8 @@ impl AttachmentArgs {
                 "message" => message = Some(value),
                 "revision" => revision = Some(value),
                 "action" => edit = value == "edit",
+                // The post's own type decides, whatever the address says.
+                "post_type" => {}
                 _ if CLASSIC_EDITOR.contains(&key.as_str()) => {}
                 _ => return None,
             }

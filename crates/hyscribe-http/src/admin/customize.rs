@@ -18,6 +18,7 @@ use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::nav_menus::customize::{available, found};
 use hyscribe_admin::page::{Request, without_removable};
 use hyscribe_admin::posts::{Answer, PostsSite};
+use hyscribe_ext::CustomizeKind::{Control, Panel, Section};
 use hyscribe_kses::sanitize_key;
 use hyscribe_phpser::{Value, parse_str, remove_query_arg};
 use hyscribe_render::date::format_unix;
@@ -145,7 +146,16 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
             .as_ref()
             .map(|(data, templates)| (data.as_str(), templates.as_str())),
         menus: (&pane.menus, &pane.menu_templates),
+        own_templates: admin
+            .site
+            .running
+            .as_ref()
+            .map_or_else(Default::default, |running| {
+                [Panel, Section, Control].map(|kind| running.theme.customize_templates(kind))
+            }),
+        controls: pane.controls,
         header_templates: pane.header_templates,
+        address: (request.canonical, request.origin),
         pane: &pane.script,
     };
     Some(Answer::Page(page(admin, browser, &frame)))

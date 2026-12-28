@@ -5,7 +5,7 @@
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, parse_url};
 use hyscribe_model::hooks::{
-    CoreFilter, apply_filters, apply_filters_among, do_action, do_action_printing,
+    Core, CoreFilter, apply_filters, apply_filters_among, do_action, do_action_printing,
 };
 use hyscribe_phpser::{
     Key, Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, parse_str,
@@ -183,8 +183,9 @@ pub trait PageSite: BarSite + Urls {
     fn own_editor(&self, _kind: &str) -> Option<(String, bool)> {
         None
     }
-    /// What the extensions' `admin_enqueue_scripts` callbacks registered
-    /// and enqueued, added to `assets`: their styles, or their scripts.
+    /// What the extensions registered and enqueued since the last call, in
+    /// their `admin_enqueue_scripts` callbacks or later on the page, added to
+    /// `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
     /// `wp_enqueue_registered_block_scripts_and_styles()` in a block editor:
     /// enqueues what the extensions' block types name for it.
@@ -523,8 +524,10 @@ pub struct Extras<'a> {
     /// run, as the screen's own file builds them after `admin-header.php`,
     /// in place of the page's.
     pub late: Option<&'a dyn Fn() -> (String, String)>,
-    /// Whether the page ends with its content, a fatal error's message.
-    pub ends: bool,
+    /// `do_action( $page_hook )` of a plugin's page, run once the header and
+    /// its notices are out: what it printed, after the page's content, and
+    /// whether the page ends there, with a fatal error's message.
+    pub callback: Option<&'a dyn Fn() -> (String, bool)>,
     /// Whether the page is the media grid, as [`removable_query_args`] asks.
     pub grid: bool,
 }
@@ -632,6 +635,7 @@ pub(crate) fn page_with_menu(
     } else {
         site.extension_media(&mut assets, browser)
     };
+    let asked = enqueued || !media.is_empty();
     for (handle, script) in page.script_after {
         let after = Value::Array(vec![(Key::Int(0), text(script))]);
         assets.set_script_data(handle, "after", after);
@@ -715,8 +719,11 @@ pub(crate) fn page_with_menu(
     ));
     html.push_str(&menu);
     html.push_str("<div id=\"wpcontent\">\n\n\t\t");
-    html.push_str(&admin_bar(site, browser, page.view));
-    html.push_str("<div id=\"wpbody\" role=\"main\">\n\n<div id=\"wpbody-content\">\n");
+    // `wp_admin_bar_render()` hooks `in_admin_header` at 0.
+    let bar = || admin_bar(site, browser, page.view).into_bytes();
+    let header = do_action_printing("in_admin_header", &[], vec![Core::at(0, bar)]);
+    html.push_str(&String::from_utf8_lossy(&header));
+    html.push_str("\n<div id=\"wpbody\" role=\"main\">\n\n<div id=\"wpbody-content\">\n");
     let late = extras.late.map(|late| late());
     let (options, content) = late
         .as_ref()
@@ -732,9 +739,18 @@ pub(crate) fn page_with_menu(
         )));
     }
     html.push_str(content);
-    if extras.ends {
-        return clean_links(&html);
+    if let Some(callback) = extras.callback {
+        let (printed, ends) = callback();
+        html.push_str(&printed);
+        if ends {
+            return clean_links(&html);
+        }
     }
+    // `wp_enqueue_media()` of a page's callback or of `admin_footer`'s.
+    let media = |assets: &mut Assets| match asked {
+        true => media.clone(),
+        false => site.extension_media(assets, browser),
+    };
     html.push_str(&footer(site, (page, extras), (&mut assets, &media)));
     clean_links(&html)
 }
@@ -781,6 +797,21 @@ fn admin_prefetch(site: &dyn PageSite, page: &Page, assets: &Assets) -> Vec<u8> 
     assets.prefetch(site, (&[], &EDITOR_PREFETCH_STYLES), &next)
 }
 
+/// `wp_common_block_scripts_and_styles()` of a block editor's screen, on
+/// `admin_enqueue_scripts`.
+pub(crate) fn block_assets(assets: &mut Assets, site: &dyn PageSite) {
+    site.enqueue_block_types();
+    if site.active_theme().support("wp-block-styles").is_some() {
+        assets.enqueue_style("wp-block-library-theme");
+    }
+    if !site.active_theme().has_theme_json() {
+        assets.enqueue_style("classic-theme-styles");
+    }
+    site.block_assets_phase(true);
+    do_action("enqueue_block_assets", &[]);
+    site.block_assets_phase(false);
+}
+
 /// `admin_enqueue_scripts`: what every screen enqueues, with this
 /// request's data.
 fn enqueue(
@@ -807,17 +838,7 @@ fn enqueue(
     // `admin-header.php` does `admin_enqueue_scripts`.
     if block_editor {
         do_action("enqueue_block_editor_assets", &[]);
-        // `wp_common_block_scripts_and_styles()` on `admin_enqueue_scripts`.
-        site.enqueue_block_types();
-        if site.active_theme().support("wp-block-styles").is_some() {
-            assets.enqueue_style("wp-block-library-theme");
-        }
-        if !site.active_theme().has_theme_json() {
-            assets.enqueue_style("classic-theme-styles");
-        }
-        site.block_assets_phase(true);
-        do_action("enqueue_block_assets", &[]);
-        site.block_assets_phase(false);
+        block_assets(assets, site);
     }
     assets.enqueue_style("wp-commands");
     // The extensions' callbacks run after those of `default-filters.php`
@@ -872,15 +893,6 @@ fn enqueue(
         assets.set_color_scheme(Some(url));
     }
     let secure_site = Urls::site_url(site).starts_with("https://");
-    // `wp_set_client_side_media_processing_flag()`, `admin_init`'s: in a
-    // secure context, and under isolation for Chromium 137 and later.
-    if crate::isolation::client_side_media(page.origin.starts_with("https://"), page.origin) {
-        let mut flags = vec!["window.__clientSideMediaProcessing = true;".to_string()];
-        if crate::isolation::supported(browser.user_agent) {
-            flags.push("window.__documentIsolationPolicy = true;".into());
-        }
-        assets.set_script_data("wp-block-editor", "before", list(flags));
-    }
     let user_id = site.user_id();
     let secure = if secure_site { "1" } else { "" };
     let settings = object(vec![
@@ -900,6 +912,31 @@ fn enqueue(
         "data",
         text(&format!("var heartbeatSettings = {};", json(&heartbeat))),
     );
+    editors_data(assets, site, (look, back), (page.origin, browser));
+}
+
+/// The data of the block editor's packages and the command palette, which an
+/// admin screen adds to their scripts.
+pub(crate) fn editors_data(
+    assets: &mut Assets,
+    site: &dyn PageSite,
+    (look, back): (Look, &str),
+    (origin, browser): (&str, &Browser),
+) {
+    let list = |entries: Vec<String>| {
+        let entries = entries.into_iter().map(|entry| text(&entry));
+        Value::Array((0..).map(Key::Int).zip(entries).collect())
+    };
+    let user_id = site.user_id();
+    // `wp_set_client_side_media_processing_flag()`, `admin_init`'s: in a
+    // secure context, and under isolation for Chromium 137 and later.
+    if crate::isolation::client_side_media(origin.starts_with("https://"), origin) {
+        let mut flags = vec!["window.__clientSideMediaProcessing = true;".to_string()];
+        if crate::isolation::supported(browser.user_agent) {
+            flags.push("window.__documentIsolationPolicy = true;".into());
+        }
+        assets.set_script_data("wp-block-editor", "before", list(flags));
+    }
     assets.set_script_data(
         "wp-data",
         "after",
@@ -979,7 +1016,7 @@ pub fn chromium_version(user_agent: &[u8]) -> Option<i64> {
 }
 
 /// The emoji styles `wp_enqueue_emoji_styles()` adds inline.
-const EMOJI_STYLES: &str = "\n\timg.wp-smiley, img.emoji {\n\t\tdisplay: inline !important;\n\t\tborder: none !important;\n\t\tbox-shadow: none !important;\n\t\theight: 1em !important;\n\t\twidth: 1em !important;\n\t\tmargin: 0 0.07em !important;\n\t\tvertical-align: -0.1em !important;\n\t\tbackground: none !important;\n\t\tpadding: 0 !important;\n\t}";
+pub(crate) const EMOJI_STYLES: &str = "\n\timg.wp-smiley, img.emoji {\n\t\tdisplay: inline !important;\n\t\tborder: none !important;\n\t\tbox-shadow: none !important;\n\t\theight: 1em !important;\n\t\twidth: 1em !important;\n\t\tmargin: 0 0.07em !important;\n\t\tvertical-align: -0.1em !important;\n\t\tbackground: none !important;\n\t\tpadding: 0 !important;\n\t}";
 
 /// From the doctype to the head's first script, as `_wp_admin_html_begin()`
 /// and `admin-header.php` print them.
@@ -1194,7 +1231,7 @@ fn screen_meta(page: &Page, screen_options: &str) -> String {
 fn footer(
     site: &dyn PageSite,
     (page, extras): (&Page, &Extras),
-    (assets, media): (&mut Assets, &str),
+    (assets, media): (&mut Assets, &dyn Fn(&mut Assets) -> String),
 ) -> String {
     let urls: &dyn Urls = site;
     let thanks = format!(
@@ -1214,7 +1251,7 @@ fn footer(
     let footer = do_action_printing("admin_footer", &[&Vec::<u8>::new()], Vec::new());
     out.push_str(&String::from_utf8_lossy(&footer));
     out.push_str(page.admin_footer);
-    out.push_str(media);
+    out.push_str(&media(assets));
     let login = site.login_url();
     let same_domain = login.starts_with(page.origin);
     let src = String::from_utf8_lossy(&add_query_arg(
@@ -1251,6 +1288,9 @@ fn footer(
         out.push('\t');
     }
     let siteurl = urls.site_url();
+    // What the extensions enqueued since the head printed.
+    site.extension_assets(assets, true);
+    site.extension_assets(assets, false);
     for script in page.late_scripts {
         assets.enqueue_script(script);
     }

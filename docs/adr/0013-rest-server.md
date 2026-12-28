@@ -70,3 +70,10 @@ Proposed with the routes the admin and editors still met as 501; the namespace i
 ## Amendment: the root index (2026-12-16)
 
 The root index is served. Its `namespaces` are the core namespaces and those extensions register, and its `routes` are the core routes the router serves (`routes::served`, the table the dispatcher reads, so the two cannot drift) described as the namespace indexes describe them, then the extensions' routes. The routes HyScribe answers 501 are left out of the root index and of the namespace indexes, so a listed route works. `authentication` stays empty on HTTPS because the application passwords' authorization screen is not served. Oracle: `reference/rest/index.list` and `namespaces.list`, whose `listed` cases are compared with PHP's answer less the routes not served.
+
+## Amendment: the filters of collections and items (2026-12-28, Proposed)
+
+- `rest_{$type}_query` and `rest_prepare_{$type}` run for posts of every type, terms, comments, users and revisions, under PHP's names. They are ordinary hooks: a query filter changes what the host looks for and not what the visitor may see, as statuses, passwords and rights stay the host's own conditions
+- An argument that is not served refuses the collection, and so does a callback that does not run to its end. Passing either over would show what a plugin meant to keep back
+- The meta arguments and the `tax_query` a callback changes may name only what its manifest reads, what the request or another callback asked for included, as the number of items found tells what a key holds
+- What is personal or secret in an item or a request is taken out before a callback is handed it and put back after, so a prepare filter needs no permission for it. A user is the exception: `rest_prepare_user` is told to an extension with `[users] profiles`, as every other hook that hands a user, and the user's roles, nickname, language and meta stay out

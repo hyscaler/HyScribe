@@ -15,7 +15,7 @@
 # is one (added for the run and removed after), with the plugin the test
 # extension stands in for (reference/plugins/hyscribe-test) beside it in a
 # folder of its own, which only such a plugin loads; with HYSCRIBE_THEME=<stylesheet> every request carries
-# X-HyScribe-Theme (reference/rest/theme.php, for theme.list, serves it as that active theme), %theme% in a
+# X-HyScribe-Theme (the list's own plugin, or reference/rest/theme.php, serves it as that active theme), %theme% in a
 # target is the stylesheet, <list name>-<stylesheet>.list beside the list adds that theme's requests, and the answers
 # are <list name>-<stylesheet>.tsv (start from a fresh db.sh up: the requests are sent once first, as
 # the theme's pattern caches are written); without it, %theme% is the database's active stylesheet; on the Theme Test Data fixture
@@ -70,7 +70,7 @@ TMP=$(mktemp -d)
 STATE="${1:-}"; PLUGIN="${STATE%.list}.php"; STATE="${STATE%.list}.sql"
 if [ -n "${HYSCRIBE_THEME:-}" ] && [ -f "${STATE%.sql}-$HYSCRIBE_THEME.sql" ]; then STATE="${STATE%.sql}-$HYSCRIBE_THEME.sql"; fi
 [ -f "$STATE" ] || STATE=/dev/null
-[ -z "${HYSCRIBE_THEME:-}" ] || PLUGIN="$ROOT/reference/rest/theme.php"
+[ -z "${HYSCRIBE_THEME:-}" ] || [ -f "$PLUGIN" ] || PLUGIN="$ROOT/reference/rest/theme.php"
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only "${HYSCRIBE_PHP_DB:-wordpress}" "$@"; }
 cleanup() {
   rm -rf "$TMP"

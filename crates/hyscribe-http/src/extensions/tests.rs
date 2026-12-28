@@ -9,6 +9,7 @@ use hyscribe_testkit::fixture_database;
 
 use super::*;
 
+mod keeps;
 mod transactions;
 
 /// The time a test's query has.
@@ -126,7 +127,9 @@ pub(crate) async fn content_reads(content: &str) -> Database {
 }
 
 /// `WP_Query`'s answer to each case of `reference/post-query/golden.sh`: the
-/// posts in order, how many and the pages, over either database.
+/// posts in order, how many and the pages, over either database; but a meta
+/// key is matched exactly (docs/COMPATIBILITY.md), so `PRICE` is not `price`
+/// and finds the sticky post alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn posts_are_listed_as_wp_query_lists_them() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -150,6 +153,10 @@ async fn posts_are_listed_as_wp_query_lists_them() {
     let mut wrong = Vec::new();
     for line in golden.lines() {
         let (args, php) = line.split_once('\t').unwrap();
+        let expected = match args {
+            r#"{"meta_key":"PRICE"}"# => r#"{"ids":[905],"found":0,"pages":0}"#,
+            _ => php,
+        };
         let asked = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
         let mut read = Read::Shadow(&db);
         let time = std::time::Duration::from_secs(60);
@@ -164,7 +171,7 @@ async fn posts_are_listed_as_wp_query_lists_them() {
             let (total, pages) = (found.total, found.max_pages);
             format!(r#"{{"ids":{ids:?},"found":{total},"pages":{pages}}}"#).replace(' ', "")
         });
-        if ours.as_deref() != Some(php) {
+        if ours.as_deref() != Some(expected) {
             wrong.push(format!("{args}\n  PHP {php}\n  ours {ours:?}"));
         }
     }
@@ -1093,6 +1100,10 @@ async fn auth_answers_for_the_rest_request_s_user() {
         (live.current_user(), live.user_can("read", &[])),
         (0, false)
     );
+    // Only an address is answered without a site.
+    let named = hyscribe_ext::ContextCall::Get("get_bloginfo".into(), Vec::new());
+    let unread = Err("the site is not read here".into());
+    assert_eq!(live.context(&named, &|_| true), unread);
     viewer.set(
         7,
         Arc::new(|cap: &str, args: &[Value]| cap == "read" && args.is_empty()),
@@ -2014,6 +2025,55 @@ pub(super) async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writ
         uploads,
     );
     (writer, Arc::new(live))
+}
+
+/// `call` in an action whose write fails after no statement, then after one,
+/// and so on until it succeeds and is committed: each error, its answer and
+/// what `stored` then reads, which no failure changed.
+pub(super) async fn failing<T, E, S>(
+    writer: &Writer,
+    live: &mut Arc<Live>,
+    call: impl FnOnce(&Live) -> Result<T, E> + Clone + Send + 'static,
+    stored: &impl AsyncFn(&mut Write<'_>) -> S,
+) -> (Vec<E>, T, S)
+where
+    T: Send + 'static,
+    E: Send + 'static,
+    S: PartialEq + std::fmt::Debug,
+{
+    let before = stored(&mut writer.begin().await.unwrap()).await;
+    let mut errors = Vec::new();
+    loop {
+        let (sender, mut jobs) = mpsc::channel(1);
+        let action = Arc::get_mut(live).unwrap();
+        action.0 = Through::Action(sender.clone(), Arc::default());
+        // Each is a request of its own, which counts its writes anew.
+        action.7 = Arc::default();
+        let mut write = writer.begin().await.unwrap();
+        write.fail_after(errors.len());
+        let answer = async {
+            let answer = asked(live, call.clone()).await;
+            sender.send(Sent::Done).await.ok().unwrap();
+            answer
+        };
+        let run = async {
+            while let Some(Sent::Job(job)) = jobs.recv().await {
+                job(&mut write).await;
+            }
+        };
+        let (answer, ()) = tokio::join!(answer, run);
+        match answer {
+            Ok(answer) => {
+                write.commit().await.unwrap();
+                let now = stored(&mut writer.begin().await.unwrap()).await;
+                return (errors, answer, now);
+            }
+            Err(err) => errors.push(err),
+        }
+        drop(write);
+        let now = stored(&mut writer.begin().await.unwrap()).await;
+        assert_eq!(now, before, "after {} statements", errors.len());
+    }
 }
 
 /// `call` on a blocking thread, as an extension's host calls run.
@@ -3062,6 +3122,75 @@ async fn staff_are_shown_the_users_they_serve() {
         hyscribe_db::cache::flush(&saves());
         assert_eq!(shows("ext_manage", None).await, own, "{held}");
     }
+}
+
+/// Whom a person serves is an error, and no answer of none, where the role
+/// or its users cannot be read, or a list compares meta as none is served.
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_are_told_of_a_read_that_fails() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let shop = include_str!("../../../../reference/user-query/content.sql");
+    theme::tests::content_db(shop).await;
+    let site = crate::tests::classic::site_on(&saves(), "").await;
+    let viewer = Viewer::showing(Shown::default());
+    viewer.set(906, Arc::new(|cap: &str, _: &[Value]| cap == "ext_manage"));
+    let live = Arc::new(reading(viewer, None, None).await);
+    live.2.read_from(&site);
+    let names = |name: &str| BTreeSet::from([name.to_string()]);
+    let grants = Grants {
+        roles: names("customer"),
+        capabilities: names("ext_manage"),
+        served_users: names("customer:ext_manage"),
+        ..Grants::default()
+    };
+    let list = UserList {
+        query: hyscribe_model::UserQuery::default(),
+        counted: true,
+        fields: hyscribe_ext::lists::UserFields::All,
+        login: false,
+        email: false,
+        time: std::time::Duration::from_secs(5),
+        meta: None,
+    };
+    let told = async |meta: Option<&str>| {
+        let meta = meta.map(|meta| hyscribe_phpser::json_decode(meta.as_bytes()).unwrap());
+        let (list, grants) = (
+            UserList {
+                meta,
+                ..list.clone()
+            },
+            grants.clone(),
+        );
+        asked(&live, move |live| {
+            let shown = live.shows_user_meta(901, &grants);
+            (shown, live.list_users(&list, &grants))
+        })
+        .await
+    };
+    let renamed = async |from: &str, to: &str| {
+        let sql = format!("RENAME TABLE {from} TO {to}");
+        let done = hyscribe_testkit::writes::run_sql(&saves(), sql).await;
+        done.unwrap();
+        hyscribe_db::cache::flush(&saves());
+    };
+    for table in ["wp_options", "wp_users"] {
+        renamed(table, "wp_away").await;
+        let (shown, listed) = told(None).await;
+        renamed("wp_away", table).await;
+        for why in [shown.unwrap_err(), listed.unwrap_err()] {
+            assert!(why.contains(table), "{why}");
+        }
+    }
+    let equal = r#"[{"key":"ext_tier","value":"none"}]"#;
+    for (meta, found) in [(None, true), (Some(equal), false)] {
+        let (shown, listed) = told(meta).await;
+        assert_eq!(shown, Ok(true));
+        let listed = listed.unwrap().unwrap();
+        let results = listed.get_str("results").and_then(Value::as_array).unwrap();
+        assert_eq!(!results.is_empty(), found);
+    }
+    let more = r#"[{"key":"ext_tier","value":"1","compare":">"}]"#;
+    assert_eq!(told(Some(more)).await.1, Err(UNSERVED.into()));
 }
 
 /// `wp_get_current_user()`'s roles are those the user holds that the site
@@ -5310,6 +5439,44 @@ async fn a_comment_s_status_fails_with_its_reads() {
     }
     let changed = asked(&live, |live| live.set_comment_status(1, "spam")).await;
     assert_eq!(changed, Ok(true));
+}
+
+/// A change of a comment that fails at any of its statements is an error and
+/// leaves the comment as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_is_changed_whole() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, mut live) = scratch(Theme::new(false), Some(posting())).await;
+    let data = r#"{"comment_post_ID":1,"comment_type":"review","comment_content":"x"}"#;
+    let data = hyscribe_phpser::json_decode(data.as_bytes()).unwrap();
+    let made = asked(&live, move |live| live.insert_comment(&data, false)).await;
+    let id = made.unwrap().unwrap();
+    let kinds = || BTreeSet::from(["review".to_string()]);
+    let mark = |mark| move || CommentChange::Mark(mark, kinds(), kinds());
+    let delete = move || CommentChange::Delete(true, kinds());
+    type Change = Box<dyn Fn() -> CommentChange + Send + Sync>;
+    let changes: [(Change, Option<&str>); 6] = [
+        (Box::new(|| CommentChange::Status("hold".into())), Some("0")),
+        (Box::new(mark(Mark::Spam)), Some("spam")),
+        (Box::new(mark(Mark::Unspam)), Some("0")),
+        (Box::new(mark(Mark::Trash)), Some("trash")),
+        (Box::new(mark(Mark::Untrash)), Some("0")),
+        (Box::new(delete), None),
+    ];
+    for (at, (change, left)) in changes.into_iter().enumerate() {
+        let change = Arc::new(change);
+        let call = move |live: &Live| live.change_comment(id, change());
+        let status = async |write: &mut Write<'_>| {
+            let comment = write.comment(id).await.unwrap();
+            comment.map(|comment| comment.approved)
+        };
+        let (failed, changed, now) = failing(&writer, &mut live, call, &status).await;
+        assert_eq!(changed, Some(true), "{at}");
+        assert_eq!(now.as_deref(), left, "{at}");
+        assert!(failed.len() > 3, "{at}: {failed:?}");
+        let all = failed.iter().all(|err| matches!(err, Unkept::Failed(_)));
+        assert!(all, "{at}: {failed:?}");
+    }
 }
 
 /// A public file whose folder became a link is not deleted, and the

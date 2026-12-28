@@ -11,6 +11,8 @@ use hyscribe_phpser::{Key, Value, wp_array_set};
 use hyscribe_render::formatting::html_entity_decode_quotes;
 use hyscribe_render::head::json_hex_tag;
 
+use hyscribe_ext::CustomizeKind;
+
 use super::controls::{self, Attrs, Field};
 use super::env::{Env, Fetched};
 use super::menus;
@@ -18,6 +20,7 @@ use super::own;
 use super::preview::{Preview, Previewed};
 use super::widgets::{self, Panel};
 use crate::customize::settings::{self, Core, Kind as Storage, Reads as _};
+use crate::extensions::customize::Entry;
 
 /// What a request gives the pane.
 pub(super) struct Inputs {
@@ -55,6 +58,8 @@ pub(super) struct Pane {
     /// with.
     pub(super) menus: String,
     pub(super) menu_templates: Templates,
+    /// The number of the last control made.
+    pub(super) controls: i64,
     /// Whether the header image templates are printed.
     pub(super) header_templates: bool,
     /// `get_option( 'blogname' )`, as the changeset previews it.
@@ -107,18 +112,22 @@ impl Kind {
 struct Control {
     id: &'static str,
     kind: Kind,
-    section: &'static str,
+    section: String,
     priority: i64,
-    label: &'static str,
+    label: String,
     description: String,
     settings: Vec<(&'static str, String)>,
     choices: &'static [(&'static str, &'static str)],
     instance: usize,
     active: bool,
+    /// What a theme adds to its `to_json()`.
+    extra: Value,
 }
 
 struct Section {
     id: &'static str,
+    /// The panel it is in, empty for none.
+    panel: String,
     priority: i64,
     title: String,
     description: String,
@@ -205,6 +214,7 @@ fn sections(env: &dyn Env, video: bool) -> Vec<Section> {
     css.push_str("<p class=\"section-description-buttons\"><button type=\"button\" class=\"button-link section-description-close\">Close</button></p>");
     let plain = |id, priority, title: &str, instance| Section {
         id,
+        panel: String::new(),
         priority,
         title: title.into(),
         description: String::new(),
@@ -266,9 +276,9 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
     let mut all: Vec<Control> = Vec::new();
     let mut add = |id,
                    kind,
-                   section,
+                   section: &'static str,
                    priority,
-                   label,
+                   label: &'static str,
                    description: String,
                    settings: Vec<(&'static str, String)>,
                    choices,
@@ -277,14 +287,15 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
         all.push(Control {
             id,
             kind,
-            section,
+            section: String::from(section),
             priority,
-            label,
+            label: String::from(label),
             description,
             settings,
             choices,
             instance,
             active,
+            extra: Value::Null,
         });
     };
     let one = |id: &str| vec![("default", id.to_string())];
@@ -584,13 +595,13 @@ fn section_json(
         ("id", s(section.id)),
         ("description", s(&section.description)),
         ("priority", int(section.priority)),
-        ("panel", s(panel.unwrap_or(""))),
+        ("panel", s(panel.unwrap_or(&section.panel))),
         ("type", s(kind)),
         (
             "description_hidden",
             Value::Bool(section.hidden_description),
         ),
-        ("title", s(&section.title)),
+        ("title", s(&own::decoded(&section.title))),
         ("content", s("")),
         ("active", Value::Bool(section.active)),
         ("instanceNumber", int(section.instance as i64)),
@@ -615,7 +626,8 @@ fn button_labels(kind: Kind, mime: &str) -> Value {
     let logo = kind == Kind::Cropped;
     for (key, label) in BUTTONS {
         let label = match (mime, logo) {
-            ("video", _) => label.replace("image", "video"),
+            ("video" | "audio", _) => label.replace("image", mime),
+            ("", _) => label.replace("image", "file"),
             (_, true) => label.replace("image", "logo"),
             _ => label.to_string(),
         };
@@ -625,6 +637,37 @@ fn button_labels(kind: Kind, mime: &str) -> Value {
         }
     }
     object(entries)
+}
+
+/// What `WP_Customize_Media_Control::to_json()` of a theme's control adds
+/// before the attachment.
+pub(super) fn media(
+    env: &dyn Env,
+    entries: &mut Vec<(&'static str, Value)>,
+    mime: &str,
+    labels: Option<&Value>,
+) {
+    if let Some((_, label)) = entries.iter_mut().find(|(name, _)| *name == "label") {
+        *label = s(&own::decoded(&text(label)));
+    }
+    entries.push(("mime_type", s(mime)));
+    let mut buttons = button_labels(Kind::Media, mime.split('/').next().unwrap_or_default());
+    lay(&mut buttons, labels.unwrap_or(&Value::Null));
+    entries.push(("button_labels", buttons));
+    entries.push(("canUpload", Value::Bool(env.can("upload_files"))));
+}
+
+/// The attachment of a theme's media control; `url` where its setting keeps
+/// an address, as an upload's does. One whose model is not ported is left
+/// out.
+pub(super) fn attached(
+    env: &dyn Env,
+    entries: &mut Vec<(&'static str, Value)>,
+    values: (&Value, &Value),
+    url: bool,
+) {
+    let kind = if url { Kind::Background } else { Kind::Media };
+    attachment(env, entries, values, kind).unwrap_or(());
 }
 
 const IMAGE_EXTENSIONS: [&str; 12] = [
@@ -821,10 +864,10 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
     let field = Field {
         id: control.id,
         kind: control.kind.name(),
-        label: control.label,
+        label: &control.label,
         description: &control.description,
         value: &shown,
-        link: first.id,
+        link: Some(first.id),
         attrs: &Attrs::default(),
     };
     let content = match control.kind {
@@ -854,9 +897,9 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
         ("type", s(control.kind.name())),
         ("priority", int(control.priority)),
         ("active", Value::Bool(control.active)),
-        ("section", s(control.section)),
+        ("section", s(&control.section)),
         ("content", s(&content)),
-        ("label", s(control.label)),
+        ("label", s(&control.label)),
         ("description", s(&control.description)),
         ("instanceNumber", int(control.instance as i64)),
     ];
@@ -916,7 +959,82 @@ fn control_json(env: &dyn Env, (control, first): (&Control, &Core), video: bool)
         }
         _ => {}
     }
-    Some(object(entries))
+    let mut entries = object(entries);
+    lay(&mut entries, &control.extra);
+    Some(entries)
+}
+
+/// Lays the entries of `extra` over `json`, as `$this->json[ $key ]` is set
+/// after the parent's `to_json()`.
+pub(super) fn lay(json: &mut Value, extra: &Value) {
+    for (key, value) in extra.as_array().into_iter().flatten() {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        wp_array_set(json, &[&key], value.clone());
+    }
+}
+
+/// What a theme set of core's entry `id` of `kind`: the property `name`, and
+/// nothing where it gave none.
+struct Changes(Vec<Entry>);
+
+impl Changes {
+    /// Those of core's entries of `kind`: what a theme registers under an id
+    /// of core's presents core's entry, which stays the one that is saved.
+    fn of(env: &dyn Env, kind: CustomizeKind) -> Changes {
+        let mut all = env.registered(kind);
+        all.extend(env.changed(kind));
+        Changes(all)
+    }
+
+    fn get(&self, id: &str, name: &str) -> Option<&Value> {
+        let of_id = self.0.iter().rev().filter(|entry| entry.id == id);
+        let mut set = of_id.filter_map(|entry| entry.args.get_str(name));
+        set.next().filter(|value| **value != Value::Null)
+    }
+
+    fn text(&self, id: &str, name: &str, held: &mut String) {
+        if let Some(value) = self.get(id, name) {
+            *held = text(value);
+        }
+    }
+
+    fn number(&self, id: &str, name: &str, held: &mut i64) {
+        if let Some(value) = self.get(id, name) {
+            *held = value.to_int();
+        }
+    }
+
+    fn sections(&self, sections: &mut [Section]) {
+        for section in sections {
+            let id = section.id;
+            self.text(id, "title", &mut section.title);
+            self.text(id, "description", &mut section.description);
+            self.text(id, "panel", &mut section.panel);
+            self.number(id, "priority", &mut section.priority);
+            if let Some(hidden) = self.get(id, "description_hidden") {
+                section.hidden_description = !hidden.is_empty();
+            }
+        }
+    }
+
+    fn controls(&self, controls: &mut [Control]) {
+        for control in controls {
+            let id = control.id;
+            self.text(id, "label", &mut control.label);
+            self.text(id, "description", &mut control.description);
+            self.text(id, "section", &mut control.section);
+            self.number(id, "priority", &mut control.priority);
+            if let Some(extra) = self.get(id, "json") {
+                control.extra = extra.clone();
+            }
+        }
+    }
+
+    fn transport(&self, env: &dyn Env, core: &Core) -> Value {
+        let mut transport = core.transport(env).to_string();
+        self.text(core.id, "transport", &mut transport);
+        s(&transport)
+    }
 }
 
 /// `customize_pane_settings()`'s script for the site, or none where it
@@ -964,10 +1082,13 @@ fn shown(
         return None;
     }
     let mut sections = sections(env, video);
+    Changes::of(env, CustomizeKind::Section).sections(&mut sections);
     for section in &mut sections {
         section.instance += first.sections.len();
     }
     let mut all = controls(env, video, &stylesheet);
+    Changes::of(env, CustomizeKind::Control).controls(&mut all);
+    let changes = Changes(env.changed(CustomizeKind::Setting));
     for control in &mut all {
         control.instance += first.controls.len();
     }
@@ -1005,7 +1126,7 @@ fn shown(
             core.id.to_string(),
             object(vec![
                 ("value", js_value(core, current)),
-                ("transport", s(core.transport(env))),
+                ("transport", changes.transport(env, core)),
                 ("dirty", Value::Bool(env.dirty(core.id))),
                 ("type", s(core.kind_name())),
             ]),
@@ -1016,15 +1137,45 @@ fn shown(
             custom_css.clone(),
             object(vec![
                 ("value", js_value(core, Value::String(post))),
-                ("transport", s(core.transport(env))),
+                ("transport", changes.transport(env, core)),
                 ("dirty", Value::Bool(env.dirty(&custom_css))),
                 ("type", s(core.kind_name())),
             ]),
         ));
     }
+    let theme_name = env.theme_name();
+    let core_settings = settings::CORE.iter().filter(|core| available(env, core));
+    let core_settings = core_settings.map(|core| own::Setting {
+        id: core.id.to_string(),
+        value: value(env, core),
+        default: core.default_value(env),
+    });
     let own = own::collect(
         env,
         &own::Core {
+            setting_ids: settings::CORE
+                .iter()
+                .map(|core| core.id.to_string())
+                .chain([custom_css.clone()])
+                .chain(settings_json.iter().map(|(id, _)| id.clone()))
+                .collect(),
+            settings: core_settings.collect(),
+            panel_titles: [
+                ("themes", theme_name.clone()),
+                ("nav_menus", "Menus".into()),
+            ]
+            .into_iter()
+            .chain(first.panels.iter().map(|item| {
+                let title = item.json.get_str("title").map(text);
+                (item.id.as_str(), title.unwrap_or_default())
+            }))
+            .collect(),
+            shown_sections: sections
+                .iter()
+                .filter(|section| section_ready(section))
+                .map(|section| section.id)
+                .chain(first.sections.iter().map(|placed| placed.item.id.as_str()))
+                .collect(),
             panels: 1 + first.panels.len().cast_signed() as i64,
             sections: sections
                 .iter()
@@ -1048,12 +1199,23 @@ fn shown(
                 .chain(first.controls.iter().map(|item| item.id.as_str()))
                 .collect(),
         },
-    )?;
+    );
+    // A core control a theme moved to a section that is not there is not shown.
+    shown.retain(|(control, _)| {
+        sections.iter().any(|section| section.id == control.section)
+            || own.section_ids.contains(&control.section)
+    });
     let menus = menus::panel(env, menus, &own.last);
+    let last_control = own.last.controls + menus.controls.len() as i64;
     settings_json.extend(own.settings);
     settings_json.extend(menus.settings);
     let mut sorted: Vec<(i64, i64, String, Value)> = Vec::new();
     let mut enqueues: Vec<Enqueue> = Vec::new();
+    let title_of = |panel: &str| {
+        let mut titles = own.panel_titles.iter();
+        let found = titles.find(|(id, _)| id == panel);
+        found.map(|(_, title)| title.clone())
+    };
     for (control, core) in &shown {
         sorted.push((
             control.priority,
@@ -1062,6 +1224,11 @@ fn shown(
             control_json(env, (control, core), video)?,
         ));
         enqueues.extend(enqueued(env, control, &stylesheet));
+    }
+    for enqueue in own.enqueues {
+        if !enqueues.contains(&enqueue) {
+            enqueues.push(enqueue);
+        }
     }
     sorted.extend(
         first
@@ -1079,35 +1246,37 @@ fn shown(
     let header_templates = shown
         .iter()
         .any(|(control, _)| control.kind == Kind::Header);
-    let theme_name = env.theme_name();
     let title = esc_html(theme_name.as_bytes());
     let action = format!("Customizing &#9656; {title}");
-    let mut top: Vec<(i64, i64, Value)> = sections
-        .iter()
-        .filter(|section| section_ready(section))
-        .map(|section| {
-            (
-                section.priority,
-                section.instance as i64,
-                section_json(section, (None, "default"), "Customizing", Vec::new()),
-            )
-        })
-        .collect();
+    let core_sections = sections.iter().filter(|section| section_ready(section));
+    let core_sections = core_sections.map(|section| {
+        let action = own::action(title_of(&section.panel).as_deref());
+        own::Placed {
+            panel: section.panel.clone(),
+            item: own::Item {
+                priority: section.priority,
+                instance: section.instance as i64,
+                id: section.id.to_string(),
+                json: section_json(section, (None, "default"), &action, Vec::new()),
+            },
+        }
+    });
+    let core_sections: Vec<own::Placed> = core_sections.collect();
     let themes = 1 + first.panels.len();
     let installed = 1 + first.sections.len();
-    let placed = first.sections.into_iter().chain(own.sections);
-    let placed = placed.chain(menus.sections);
+    let placed = core_sections.into_iter().chain(first.sections);
+    let placed = placed.chain(own.sections).chain(menus.sections);
     let (nested, plain): (Vec<_>, Vec<_>) = placed.partition(|placed| !placed.panel.is_empty());
-    top.extend(
-        plain
-            .into_iter()
-            .map(|placed| (placed.item.priority, placed.item.instance, placed.item.json)),
-    );
+    let mut top: Vec<(i64, i64, Value)> = plain
+        .into_iter()
+        .map(|placed| (placed.item.priority, placed.item.instance, placed.item.json))
+        .collect();
     top.sort_by_key(|(priority, instance, _)| (*priority, *instance));
     let mut sections_json: Vec<Value> = top.into_iter().map(|(_, _, json)| json).collect();
     let installed = section_json(
         &Section {
             id: "installed_themes",
+            panel: String::new(),
             priority: 0,
             title: "Installed themes".into(),
             description: String::new(),
@@ -1145,11 +1314,10 @@ fn shown(
     for (_, _, id, json) in panels {
         if id == "themes" {
             sections_json.push(installed.clone());
-        } else {
-            let mut inside: Vec<_> = nested.iter().filter(|placed| placed.panel == id).collect();
-            inside.sort_by_key(|placed| (placed.item.priority, placed.item.instance));
-            sections_json.extend(inside.into_iter().map(|placed| placed.item.json.clone()));
         }
+        let mut inside: Vec<_> = nested.iter().filter(|placed| placed.panel == id).collect();
+        inside.sort_by_key(|placed| (placed.item.priority, placed.item.instance));
+        sections_json.extend(inside.into_iter().map(|placed| placed.item.json.clone()));
         panels_json.push((id, json));
     }
     let sections_object = Value::Array(
@@ -1192,6 +1360,7 @@ fn shown(
     Some(Pane {
         script,
         enqueues,
+        controls: last_control,
         header_templates,
         title: String::new(),
         widgets: None,

@@ -835,8 +835,11 @@ impl Site for TestSite {
                 let kinds = ["post", "secret"].into_iter().filter(|kind| readable(kind));
                 Value::Array(kinds.map(|kind| (Key::Int(0), text(kind))).collect())
             }
-            // A token's HMAC, as hex.
-            ContextCall::Get(name, _) if name == "hmac_sha256_salt" => text(&"0a".repeat(32)),
+            // A token's HMAC, as hex, of a call that may read no post.
+            ContextCall::Get(name, _) if name == "hmac_sha256_salt" => {
+                assert!(!["post", "page"].into_iter().any(readable));
+                text(&"0a".repeat(32))
+            }
             ContextCall::Get(name, _) if name == "get_the_excerpt" => {
                 let types = ["post", "ext_item", "secret"].map(|t| format!("{t}:{}", readable(t)));
                 text(&types.join(" "))
@@ -905,7 +908,7 @@ impl Site for TestSite {
                 fails(&content)?;
                 text(&format!("{content} {}", tags.join(",")))
             }
-            ContextCall::DoShortcode(content, _) => {
+            ContextCall::DoShortcode(content, _) | ContextCall::DoBlocks(content, _) => {
                 let content = String::from_utf8_lossy(content);
                 fails(&content)?;
                 if content == "busy" {
@@ -1964,6 +1967,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "ajax_term_search_results",
             "attachment_link",
             "authenticate",
+            "block_editor_settings_all",
             "block_type_metadata",
             "block_type_metadata_settings",
             "clear_auth_cookie",
@@ -1988,6 +1992,8 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "get_shortlink",
             "get_the_author_display_name",
             "get_the_author_user_description",
+            "in_admin_header",
+            "load-ext_product_page_hyscribe-test-reviews",
             "load-options-permalink.php",
             "load-toplevel_page_hyscribe-test-file",
             "login_enqueue_scripts",
@@ -3195,10 +3201,10 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         init,
         &denied("parse_request or template_redirect or wp_ajax_* or load-*"),
         &denied(
-            "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_*",
+            "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_* or admin_init",
         ),
         &denied("template_redirect"),
-        &denied("load-* or admin_action_* or pre_comment_on_post"),
+        &denied("load-* or admin_action_* or pre_comment_on_post or admin_init"),
         r#"Err(SdkError::Invalid("a status from 100 to 599"))"#,
         &denied("admin_enqueue_scripts or load-*"),
         init,
@@ -3405,7 +3411,7 @@ fn the_request_s_lifecycle_hooks_are_heard_and_redirect_before_the_page() -> Res
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let body = denied("parse_request or template_redirect or wp_ajax_* or load-*");
     let moved = denied(
-        "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_*",
+        "wp_loaded or parse_request or wp or template_redirect or wp_ajax_* or load-* or admin_action_* or admin_init",
     );
     let expected = [
         ("wp_loaded", body.as_str(), "Ok(())"),
@@ -3579,7 +3585,7 @@ fn a_load_action_an_extension_fires_answers_nothing() -> Result<(), Fault> {
     let request = loaded.request(&site);
     let load = "load-toplevel_page_hyscribe-test-top";
     request.filter("ext_refire", text(load), &[]);
-    let why = "answered on load-* or admin_action_* or pre_comment_on_post only";
+    let why = "answered on load-* or admin_action_* or pre_comment_on_post or admin_init only";
     let reports = request.reports();
     let refused =
         |report: &Report| report.hook == load && format!("{:?}", report.fault).contains(why);
@@ -7175,6 +7181,17 @@ fn a_query_loop_s_filter_reads_what_is_granted() -> Result<(), Fault> {
     assert_eq!(request.reports(), []);
     assert_eq!(filtered("secret"), vars);
     assert_eq!(request.reports().len(), 1);
+    // What another put there is left alone, whatever else is changed.
+    let others = r#""meta_key":"_secret","tax_query":[{"taxonomy":"secret","terms":[1]}]"#;
+    let left = request.filter(
+        "query_loop_block_query_vars",
+        json(&format!("{{{others}}}")),
+        &[
+            json(r#"{"name":"a/b","context":{"query":{"ext":"any"}}}"#),
+            Value::Int(1),
+        ],
+    );
+    assert_eq!(left, json(&format!(r#"{{{others},"post_status":"any"}}"#)));
     let secret = json(r#"{"meta_key":"_secret"}"#);
     assert_eq!(
         request.filter("render_block_data", secret.clone(), &[]),
@@ -7186,6 +7203,53 @@ fn a_query_loop_s_filter_reads_what_is_granted() -> Result<(), Fault> {
     let derived = callback("DerivedTag");
     let answer = request.callback_nested("ext", derived, "x", &[Value::Null, element]);
     assert_eq!(answer, Some(text("a")));
+    Ok(())
+}
+
+/// The link dialog's query names only the meta keys its manifest reads: what
+/// it lists would tell a value.
+#[test]
+fn a_link_query_s_filter_reads_what_is_granted() -> Result<(), Fault> {
+    const HOOK: &str = "wp_link_query_args";
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let given = json(r#"{"post_type":["post"]}"#);
+    // Another filter's answer is no query.
+    for (hook, key, reports) in [
+        (HOOK, "_ext", 0),
+        (HOOK, "_secret", 1),
+        ("wp_editor_settings", "_secret", 0),
+    ] {
+        let site = TestSite::new();
+        let asked = format!(r#""meta_query":[{{"key":"{key}","value":"1"}}]"#);
+        site.set_option("ext_classic", &format!(r#"{{"{hook}":{{{asked}}}}}"#));
+        let (host, folder) = (Host::new()?, tempfile::tempdir().unwrap());
+        let prepared = host.prepare(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.10",
+            slug: "ext",
+            wasm: guest::component(),
+            grants: grants(),
+            limits: Limits::default(),
+            folder: folder.path(),
+        })?;
+        let over: Arc<dyn Site> = site.clone();
+        let extension = Arc::new(prepared.start(Some(&over))?);
+        let extensions = Arc::new(Extensions::new(vec![extension]));
+        let request = Request::new(&host, &extensions, over);
+        request.action("init", &[]);
+        let answered = match reports {
+            0 => json(&format!(r#"{{"post_type":["post"],{asked}}}"#)),
+            _ => given.clone(),
+        };
+        assert_eq!(
+            request.filter(hook, given.clone(), &[]),
+            answered,
+            "{hook} {key}"
+        );
+        let told = request.reports();
+        assert_eq!(told.len(), reports, "{told:?}");
+        assert!(told.iter().all(|report| report.hook == HOOK), "{told:?}");
+    }
     Ok(())
 }
 

@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# state<TAB>request, as a visitor
+# (`rest_prepare_attachment` runs twice in PHP, and a fresh answer to the first is a fatal
+# error there, so the states that replace an answer leave the media out)
+-	/index.php?rest_route=/wp/v2/posts
+-	/index.php?rest_route=/wp/v2/media
+-	/index.php?rest_route=/wp/v2/pages
+-	/index.php?rest_route=/wp/v2/categories
+-	/index.php?rest_route=/wp/v2/comments
+-	/index.php?rest_route=/wp/v2/users
+keep-notin	/index.php?rest_route=/wp/v2/posts
+keep-notin	/index.php?rest_route=/wp/v2/media
+keep-notin	/index.php?rest_route=/wp/v2/pages
+keep-notin	/index.php?rest_route=/wp/v2/categories
+keep-notin	/index.php?rest_route=/wp/v2/comments
+keep-notin	/index.php?rest_route=/wp/v2/users
+keep-parent	/index.php?rest_route=/wp/v2/posts
+keep-parent	/index.php?rest_route=/wp/v2/media
+keep-parent	/index.php?rest_route=/wp/v2/pages
+keep-parent	/index.php?rest_route=/wp/v2/categories
+keep-parent	/index.php?rest_route=/wp/v2/comments
+keep-parent	/index.php?rest_route=/wp/v2/users
+keep-in	/index.php?rest_route=/wp/v2/posts
+keep-in	/index.php?rest_route=/wp/v2/media
+keep-in	/index.php?rest_route=/wp/v2/pages
+keep-in	/index.php?rest_route=/wp/v2/categories
+keep-in	/index.php?rest_route=/wp/v2/comments
+keep-in	/index.php?rest_route=/wp/v2/users
+keep-tax	/index.php?rest_route=/wp/v2/posts
+keep-tax	/index.php?rest_route=/wp/v2/media
+keep-tax	/index.php?rest_route=/wp/v2/pages
+keep-tax	/index.php?rest_route=/wp/v2/categories
+keep-tax	/index.php?rest_route=/wp/v2/comments
+keep-tax	/index.php?rest_route=/wp/v2/users
+keep-meta	/index.php?rest_route=/wp/v2/posts
+keep-meta	/index.php?rest_route=/wp/v2/media
+keep-meta	/index.php?rest_route=/wp/v2/pages
+keep-meta	/index.php?rest_route=/wp/v2/categories
+keep-meta	/index.php?rest_route=/wp/v2/comments
+keep-meta	/index.php?rest_route=/wp/v2/users
+keep-size	/index.php?rest_route=/wp/v2/posts
+keep-size	/index.php?rest_route=/wp/v2/media
+keep-size	/index.php?rest_route=/wp/v2/pages
+keep-size	/index.php?rest_route=/wp/v2/categories
+keep-size	/index.php?rest_route=/wp/v2/comments
+keep-size	/index.php?rest_route=/wp/v2/users
+keep-order	/index.php?rest_route=/wp/v2/posts
+keep-order	/index.php?rest_route=/wp/v2/media
+keep-order	/index.php?rest_route=/wp/v2/pages
+keep-order	/index.php?rest_route=/wp/v2/categories
+keep-order	/index.php?rest_route=/wp/v2/comments
+keep-order	/index.php?rest_route=/wp/v2/users
+keep-notin	/index.php?rest_route=/wp/v2/media&parent=871
+keep-notin	/index.php?rest_route=/wp/v2/posts&include=871,872
+keep-notin	/index.php?rest_route=/wp/v2/categories&per_page=1&page=2
+keep-notin	/index.php?rest_route=/wp/v2/comments&post=871
+keep-notin	/index.php?rest_route=/wp/v2/media/874
+keep-notin	/index.php?rest_route=/wp/v2/posts/871
+keep-size	/index.php?rest_route=/wp/v2/posts&page=2
+keep-size	/index.php?rest_route=/wp/v2/media&page=3
+keep-strip	/index.php?rest_route=/wp/v2/media
+keep-strip	/index.php?rest_route=/wp/v2/posts
+keep-strip	/index.php?rest_route=/wp/v2/categories
+keep-strip	/index.php?rest_route=/wp/v2/comments
+keep-status	/index.php?rest_route=/wp/v2/posts
+keep-status	/index.php?rest_route=/wp/v2/categories
+keep-status	/index.php?rest_route=/wp/v2/comments
+keep-fresh	/index.php?rest_route=/wp/v2/posts
+keep-fresh	/index.php?rest_route=/wp/v2/categories
+keep-fresh	/index.php?rest_route=/wp/v2/comments
+keep-error	/index.php?rest_route=/wp/v2/posts
+keep-error	/index.php?rest_route=/wp/v2/categories
+keep-error	/index.php?rest_route=/wp/v2/comments
+keep-strip	/index.php?rest_route=/wp/v2/media/874
+keep-strip	/index.php?rest_route=/wp/v2/posts/871
+keep-strip	/index.php?rest_route=/wp/v2/categories/870
+keep-strip	/index.php?rest_route=/wp/v2/comments/874
+keep-strip	/index.php?rest_route=/wp/v2/posts/871&_embed=1
+keep-status	/index.php?rest_route=/wp/v2/posts/871
+keep-status	/index.php?rest_route=/wp/v2/categories/870
+keep-status	/index.php?rest_route=/wp/v2/comments/874
+keep-status	/index.php?rest_route=/wp/v2/posts/871&_embed=1
+keep-fresh	/index.php?rest_route=/wp/v2/posts/871
+keep-fresh	/index.php?rest_route=/wp/v2/categories/870
+keep-fresh	/index.php?rest_route=/wp/v2/comments/874
+keep-fresh	/index.php?rest_route=/wp/v2/posts/871&_embed=1
+-	/index.php?rest_route=/wp/v2/comments&per_page=2
+-	/index.php?rest_route=/wp/v2/comments&per_page=2&page=2
+-	/index.php?rest_route=/wp/v2/comments&post=871
+-	/?feed=comments-rss2
+-	/?p=871&feed=rss2
+-	/?page_id=873
+-	/?p=871
+keep-comments	/index.php?rest_route=/wp/v2/comments&per_page=2
+keep-comments	/index.php?rest_route=/wp/v2/comments&per_page=2&page=2
+keep-comments	/index.php?rest_route=/wp/v2/comments&post=871
+keep-comments	/?feed=comments-rss2
+keep-comments	/?p=871&feed=rss2
+keep-comments	/?page_id=873
+keep-comments	/?p=871
+keep-comments-pages	/index.php?rest_route=/wp/v2/comments&per_page=2
+keep-comments-pages	/index.php?rest_route=/wp/v2/comments&per_page=2&page=2
+keep-comments-pages	/index.php?rest_route=/wp/v2/comments&post=871
+keep-comments-pages	/?feed=comments-rss2
+keep-comments-pages	/?p=871&feed=rss2
+keep-comments-pages	/?page_id=873
+keep-comments-pages	/?p=871
+keep-redirect	/?p=873
+keep-redirect	/?page_id=871
+keep-redirect	/?page_id=873
+keep-redirect	/?p=871
+keep-redirect	/?attachment_id=872
+keep-redirect	/?p=871&page=7
+keep-redirect	/?feed=rss
+keep-redirect	/?p=871&feed=rss
+keep-redirect	/?m=20261399
+keep-redirect	/?p=99999
+keep-redirect	/?cat=870
+keep-redirect	/?cat=870&paged=9
+keep-redirect	/?s=Kept
+keep-redirect	/index.php?p=871
+keep-redirect	/?name=kept
+keep-redirect	/?page_id=873&feed=rss2
+keep-redirect	/?attachment_id=874
+keep-redirect	/?page_id=873&paged=2
+keep-redirect	/
+keep-redirect	/?p=
+keep-address	/index.php?rest_route=/wp/v2/types/keep_item
+keep-address	/?p=872
+keep-fire	/?p=872
+keep-redirect	/?feed=comments-rss2
+keep-redirect	/?p=871&feed=rss2
+keep-redirect	/?p=871&feed=rss2&withoutcomments=1
+keep-redirect	/?feed=rss2&withcomments=1
+keep-redirect	/?feed=rss2
+keep-redirect	/?p=999&feed=rss2
+keep-styles	/?p=871
+-	/?cat=870
+keep-unfed	/?p=871
+keep-unfed	/?cat=870
+keep-fonts	/?p=871
+keep-templates	/?p=871
+keep-templates	/?page_id=873
+keep-templates	/?cat=870
+keep-templates	/?m=202611
+keep-templates	/?p=999
+keep-blocks	/?p=871
+keep-args {}	/index.php?rest_route=/wp/v2/posts
+keep-args {}	/index.php?rest_route=/wp/v2/posts&sticky=1
+keep-args {}	/index.php?rest_route=/wp/v2/posts&sticky=1&include=872
+keep-args {}	/index.php?rest_route=/wp/v2/posts&sticky=1&include=871
+keep-args {}	/index.php?rest_route=/wp/v2/posts&sticky=0
+keep-args {}	/index.php?rest_route=/wp/v2/posts&sticky=0&exclude=871
+keep-args {}	/index.php?rest_route=/wp/v2/posts&include=871,872&orderby=include
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870&categories_exclude=1
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870&tax_relation=AND
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories%5Bterms%5D=870&categories%5Binclude_children%5D=1
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories%5Bterms%5D=870,1&categories%5Boperator%5D=AND
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories_exclude%5Bterms%5D=870&categories_exclude%5Binclude_children%5D=1
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870,870&tags%5Bterms%5D=870&tags%5Binclude_children%5D=1
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870&categories_exclude=1&tax_relation=OR
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870&format=standard&tax_relation=OR
+keep-args {"tax_query":[]}	/index.php?rest_route=/wp/v2/posts&categories%5Bterms%5D=870,1&categories%5Boperator%5D=AND
+keep-args {}	/index.php?rest_route=/wp/v2/posts&format=standard
+keep-args {}	/index.php?rest_route=/wp/v2/posts&format=aside
+keep-args {}	/index.php?rest_route=/wp/v2/posts&format[]=standard&format[]=aside
+keep-args {}	/index.php?rest_route=/wp/v2/posts&categories=870&format=standard
+keep-args {}	/index.php?rest_route=/wp/v2/posts&author=1&author_exclude=2&offset=1&orderby=title&order=asc
+keep-args {}	/index.php?rest_route=/wp/v2/posts&slug=open-post&search=words&orderby=relevance
+keep-args {}	/index.php?rest_route=/wp/v2/posts&search=Kept+product&search_semantics=exact
+keep-args {}	/index.php?rest_route=/wp/v2/posts&ignore_sticky=0
+keep-args {}	/index.php?rest_route=/wp/v2/pages&parent=0&parent_exclude=3&menu_order=0
+keep-args {}	/index.php?rest_route=/wp/v2/media&parent=871&page=1&per_page=5
+keep-args {}	/index.php?rest_route=/wp/v2/categories
+keep-args {}	/index.php?rest_route=/wp/v2/categories&parent=0
+keep-args {}	/index.php?rest_route=/wp/v2/categories&parent=870
+keep-args {}	/index.php?rest_route=/wp/v2/categories&slug=kept-shelf&orderby=include_slugs
+keep-args {}	/index.php?rest_route=/wp/v2/categories&post=871&hide_empty=1&search=Kept&exclude=1
+keep-args {}	/index.php?rest_route=/wp/v2/categories&per_page=1&page=2
+keep-args {}	/index.php?rest_route=/wp/v2/tags&offset=1
+keep-args {}	/index.php?rest_route=/wp/v2/comments
+keep-args {}	/index.php?rest_route=/wp/v2/comments&orderby=id&order=asc
+keep-args {}	/index.php?rest_route=/wp/v2/comments&orderby=include&include=872,871
+keep-args {}	/index.php?rest_route=/wp/v2/comments&orderby=post
+keep-args {}	/index.php?rest_route=/wp/v2/comments&orderby=parent
+keep-args {}	/index.php?rest_route=/wp/v2/comments&orderby=type
+keep-args {}	/index.php?rest_route=/wp/v2/comments&orderby=date
+keep-args {}	/index.php?rest_route=/wp/v2/comments&offset=1&per_page=2
+keep-args {}	/index.php?rest_route=/wp/v2/comments&page=2&per_page=2
+keep-args {}	/index.php?rest_route=/wp/v2/comments&search=word&parent=0&parent_exclude=9&post=871
+keep-args {}	/index.php?rest_route=/wp/v2/comments&after=2026-11-07T10:30:00
+keep-args {}	/index.php?rest_route=/wp/v2/comments&before=2026-11-07T13:30:00&after=2026-11-07T10:30:00
+keep-args {}	/index.php?rest_route=/wp/v2/users&slug=admin&offset=0&per_page=3
+keep-args {}	/index.php?rest_route=/wp/v2/users&include=1&orderby=include
+keep-args {}	/index.php?rest_route=/wp/v2/users&orderby=include_slugs&slug=admin
+keep-args {}	/index.php?rest_route=/wp/v2/users&orderby=slug
+keep-args {}	/index.php?rest_route=/wp/v2/users&orderby=id&exclude=2
+keep-args-admin {}	/index.php?rest_route=/wp/v2/comments&author=1&author_exclude=2&status=all&type=review
+keep-args-admin {}	/index.php?rest_route=/wp/v2/users&orderby=email
+keep-args-admin {}	/index.php?rest_route=/wp/v2/users&orderby=url
+keep-args-admin {}	/index.php?rest_route=/wp/v2/users&orderby=registered_date&order=desc
+keep-args-admin {}	/index.php?rest_route=/wp/v2/users&roles=administrator
+keep-args-admin {}	/index.php?rest_route=/wp/v2/users&capabilities=edit_posts
+keep-args {"post__in":[871]}	/index.php?rest_route=/wp/v2/posts
+keep-args {"post__in":[]}	/index.php?rest_route=/wp/v2/posts
+keep-args {"post__in":[]}	/index.php?rest_route=/wp/v2/posts&include=872
+keep-args {"post_parent__in":[7]}	/index.php?rest_route=/wp/v2/posts
+keep-args {"post_parent__in":[871,872]}	/index.php?rest_route=/wp/v2/media
+keep-args {"post_parent__in":[],"post_parent__not_in":[871]}	/index.php?rest_route=/wp/v2/media&parent=871
+keep-args {"post_parent__in":[871]}	/index.php?rest_route=/wp/v2/media&parent_exclude=871
+keep-args {"author__in":[1]}	/index.php?rest_route=/wp/v2/posts
+keep-args {"author__in":[9]}	/index.php?rest_route=/wp/v2/posts
+keep-args {"author__not_in":[1]}	/index.php?rest_route=/wp/v2/posts
+keep-args {"post_name__in":["open-post"]}	/index.php?rest_route=/wp/v2/posts
+keep-args {"menu_order":5}	/index.php?rest_route=/wp/v2/pages
+keep-args {"menu_order":0}	/index.php?rest_route=/wp/v2/pages
+keep-args {"date_query":[{"after":"2026-11-01 12:00:00"}]}	/index.php?rest_route=/wp/v2/posts
+keep-args {"tax_query":[]}	/index.php?rest_route=/wp/v2/posts&categories=870
+keep-args {"posts_per_page":2}	/index.php?rest_route=/wp/v2/posts
+keep-args {"posts_per_page":2,"paged":2}	/index.php?rest_route=/wp/v2/posts
+keep-args {"offset":0}	/index.php?rest_route=/wp/v2/posts&page=2&per_page=1
+keep-args {"offset":1}	/index.php?rest_route=/wp/v2/posts
+keep-args {"ignore_sticky_posts":false}	/index.php?rest_route=/wp/v2/posts
+keep-args {"ignore_sticky_posts":false}	/index.php?rest_route=/wp/v2/posts&page=2&per_page=2
+keep-args {"orderby":"ID","order":"asc"}	/index.php?rest_route=/wp/v2/posts
+keep-args {"order":"asc"}	/index.php?rest_route=/wp/v2/posts&orderby=slug
+keep-args {"order":"asc"}	/index.php?rest_route=/wp/v2/posts&orderby=id
+keep-args {"order":"asc"}	/index.php?rest_route=/wp/v2/posts&include=871,872&orderby=include
+keep-args {"order":"asc"}	/index.php?rest_route=/wp/v2/posts&slug=open-post,kept-product&orderby=include_slugs
+keep-args {"order":"asc"}	/index.php?rest_route=/wp/v2/posts&search=words
+keep-args {"post__not_in":[871]}	/index.php?rest_route=/wp/v2/posts&search=words&orderby=relevance
+keep-args {"include":[870]}	/index.php?rest_route=/wp/v2/categories
+keep-args {"include":[1,870]}	/index.php?rest_route=/wp/v2/categories&exclude=1
+keep-args {"exclude":[1]}	/index.php?rest_route=/wp/v2/categories
+keep-args {"hide_empty":true}	/index.php?rest_route=/wp/v2/categories
+keep-args {"hide_empty":true}	/index.php?rest_route=/wp/v2/categories&post=871
+keep-args {"parent":0}	/index.php?rest_route=/wp/v2/categories
+keep-args {"parent":870}	/index.php?rest_route=/wp/v2/categories
+keep-args {"order":"desc"}	/index.php?rest_route=/wp/v2/categories
+keep-args {"number":1,"offset":1}	/index.php?rest_route=/wp/v2/categories
+keep-args {"comment__in":[871,872]}	/index.php?rest_route=/wp/v2/comments
+keep-args {"comment__not_in":[871]}	/index.php?rest_route=/wp/v2/comments
+keep-args {"post__in":[871]}	/index.php?rest_route=/wp/v2/comments
+keep-args {"post__not_in":[871]}	/index.php?rest_route=/wp/v2/comments
+keep-args {"author__in":[1]}	/index.php?rest_route=/wp/v2/comments
+keep-args {"author__not_in":[1]}	/index.php?rest_route=/wp/v2/comments
+keep-args {"parent__in":[871]}	/index.php?rest_route=/wp/v2/comments
+keep-args {"parent__not_in":[0]}	/index.php?rest_route=/wp/v2/comments
+keep-args {"parent":0}	/index.php?rest_route=/wp/v2/comments
+keep-args {"order":"asc"}	/index.php?rest_route=/wp/v2/comments
+keep-args {"order":"asc"}	/index.php?rest_route=/wp/v2/comments&orderby=post
+keep-args {"type__not_in":["review"]}	/index.php?rest_route=/wp/v2/comments
+keep-args {"type__not_in":"review"}	/index.php?rest_route=/wp/v2/comments
+keep-args {"number":2}	/index.php?rest_route=/wp/v2/comments
+keep-args {"offset":1}	/index.php?rest_route=/wp/v2/comments&per_page=2
+keep-args {"include":[1]}	/index.php?rest_route=/wp/v2/users
+keep-args {"include":[1]}	/index.php?rest_route=/wp/v2/users&exclude=1
+keep-args {"exclude":[1]}	/index.php?rest_route=/wp/v2/users
+keep-args {"order":"desc"}	/index.php?rest_route=/wp/v2/users
+keep-args {"order":"desc"}	/index.php?rest_route=/wp/v2/users&orderby=include_slugs&slug=admin
+keep-args {"number":1}	/index.php?rest_route=/wp/v2/users
+keep-args {"offset":1}	/index.php?rest_route=/wp/v2/users
+keep-args {}	/index.php?rest_route=/wp/v2/posts&menu_order=3&parent=1&parent_exclude=2
+keep-asked	/index.php?rest_route=/wp/v2/posts&per_page=1&note=a
+keep-asked	/index.php?rest_route=/wp/v2/posts/871&note=a
+keep-asked	/index.php?rest_route=/wp/v2/posts/871/&_fields=id,title
+keep-asked	/index.php?rest_route=/wp/v2/pages/873&context=view
+keep-asked	/index.php?rest_route=/wp/v2/media&per_page=1&orderby=id
+keep-asked	/index.php?rest_route=/wp/v2/categories/1&_fields%5B%5D=id
+keep-asked	/index.php?rest_route=/wp/v2/comments&post=871&order=asc
+keep-asked	/index.php?rest_route=/wp/v2/users/1
+keep-asked	/index.php?rest_route=/wp/v2/users&note%5B%5D=a&note%5Bk%5D=b
+-	/?feed=rss2&p=871
+-	/?feed=rss2&page_id=873
+keep-comments	/?feed=rss2&p=871
+keep-comments	/?feed=rss2&page_id=873
+keep-comments-pages	/?feed=rss2&p=871
+keep-comments-pages	/?feed=rss2&page_id=873

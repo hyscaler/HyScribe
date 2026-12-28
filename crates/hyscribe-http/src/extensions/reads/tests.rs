@@ -377,6 +377,11 @@ async fn users_are_found_by_slug_login_and_email() {
         told(&public, "get_user_by", "[\"nicename\", \"reader\"]"),
         unserved()
     );
+    // An ID is a number here, not its text.
+    let id = |id: &str| told(&public, "get_user_by", &format!("[\"ID\", {id}]"));
+    assert!(id("802").unwrap().starts_with(reader));
+    assert_eq!(id("0"), Ok("false".to_string()));
+    assert_eq!(id("\"802\""), unserved());
     // An empty value finds no one before its field is looked at.
     assert_eq!(
         told(&public, "get_user_by", "[\"nicename\", \" \"]"),
@@ -664,6 +669,7 @@ async fn terms_are_found_by_text_and_by_place_in_the_tree() {
     assert_eq!(ids(",\"search\":\"%\""), found("[]"));
     assert_eq!(ids(",\"search\":\"zzz\""), found("[]"));
     assert_eq!(ids(",\"search\":\"0\""), all);
+    assert_eq!(ids(",\"name__like\":\"0\""), all);
     assert_eq!(ids(",\"search\":\"\""), all);
     assert_eq!(ids(",\"search\":null"), all);
     // Slugs are sanitized, names compared as they are.
@@ -950,5 +956,184 @@ async fn terms_are_not_found_by_what_is_no_text() {
         ("meta_key", Value::String(b"a".to_vec())),
     ] {
         assert_eq!(asked(name, value), Err(UNSERVED.into()), "{name}");
+    }
+}
+
+/// A chain of `count` categories and as many pages, each the parent of the
+/// next, the first of each under the last when `looped`.
+fn chains(count: u64, looped: bool) -> String {
+    let above = |n: u64, from: u64| match n {
+        1 if looped => from + count,
+        1 => 0,
+        n => from + n - 1,
+    };
+    let rows = |row: &dyn Fn(u64) -> String| (1..=count).map(row).collect::<Vec<_>>().join(", ");
+    let terms = rows(&|n| format!("({}, 'Chain {n}', 'c{n}', 0)", 500_000 + n));
+    let parents = |n| above(n, 500_000);
+    let kinds = rows(&|n| {
+        let id = 500_000 + n;
+        format!("({id}, {id}, 'category', '', {}, 0)", parents(n))
+    });
+    let pages = rows(&|n| {
+        let (id, parent) = (600_000 + n, above(n, 600_000));
+        format!(
+            "({id}, 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00', '', 'Page {n}', '', \
+             'publish', 'closed', 'closed', 'p{n}', '', '', '2026-01-01 00:00:00', \
+             '2026-01-01 00:00:00', '', {parent}, 'page')"
+        )
+    });
+    format!(
+        "INSERT INTO wp_terms (term_id, name, slug, term_group) VALUES {terms};\n\
+         INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, parent, \
+         count) VALUES {kinds};\n\
+         INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+         post_title, post_excerpt, post_status, comment_status, ping_status, post_name, to_ping, \
+         pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, post_type) \
+         VALUES {pages};\n"
+    )
+}
+
+/// A request's reads over `content`, and the site they read.
+async fn requested(content: &str) -> (Theme, Arc<Site>) {
+    let db = crate::extensions::tests::content_reads(content).await;
+    let site = site_on(&db, "permalink_structure=/%25postname%25/").await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let page = site.db.for_request().of_page();
+    let site = Arc::new(Site { db: page, ..site });
+    let theme = Theme::default();
+    theme.read_from(&site);
+    (theme, site)
+}
+
+/// How many statements the server ran on every connection.
+async fn statements() -> u64 {
+    use sqlx::{ConnectOptions, Row};
+    let config = hyscribe_testkit::fixture_database();
+    let at = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&config.host)
+        .port(config.port)
+        .username(&config.user)
+        .password(config.password.expose());
+    let mut conn = at.connect().await.unwrap();
+    let status = sqlx::raw_sql("SHOW GLOBAL STATUS LIKE 'Com_stmt_execute'");
+    let row = status.fetch_one(&mut conn).await.unwrap();
+    row.get::<String, _>(1).parse().unwrap()
+}
+
+/// The path of slugs from `from` down to `to`, `prefix` before each.
+fn path(prefix: &str, numbers: impl Iterator<Item = u64>) -> String {
+    let names = numbers.map(|n| format!("{prefix}{n}"));
+    names.collect::<Vec<_>>().join("\\/")
+}
+
+/// The links of a chain of parents, and of a loop of them, which ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn links_name_each_parent_once_and_a_loop_of_them_ends() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    const COUNT: u64 = 40;
+    for looped in [false, true] {
+        let (theme, _site) = requested(&chains(COUNT, looped)).await;
+        for n in 1..=COUNT {
+            // Up a loop, all the others come before it, each once.
+            let first = if looped { n + 1 } else { COUNT + 1 };
+            let numbers = || (first..=COUNT).chain(1..=n);
+            let category = path("c", numbers());
+            let link = told(
+                &theme,
+                "get_term_link",
+                &format!("[{}, \"category\"]", 500_000 + n),
+            );
+            let expected = format!("\"http:\\/\\/127.0.0.1:8081\\/category\\/{category}\\/\"");
+            assert_eq!(link.unwrap(), expected);
+            let page = path("p", numbers());
+            let link = told(&theme, "get_permalink", &format!("[{}]", 600_000 + n));
+            let expected = format!("\"http:\\/\\/127.0.0.1:8081\\/{page}\\/\"");
+            assert_eq!(link.unwrap(), expected);
+        }
+    }
+}
+
+/// What a product list of 60 costs an extension through `context.get`, and
+/// the links of 1,000 categories in one chain: `cargo test --release -p
+/// hyscribe-http --lib -- --ignored --nocapture request_costs`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement"]
+async fn request_costs() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    // 60 posts of no parent, copied from the pages.
+    let columns = "post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, \
+        post_status, comment_status, ping_status, post_name, to_ping, pinged, post_modified, \
+        post_modified_gmt, post_content_filtered";
+    let posts = format!(
+        "INSERT INTO wp_posts (ID, {columns}) SELECT ID + 100000, {columns} FROM wp_posts \
+         WHERE ID BETWEEN 600001 AND 600060;\n"
+    );
+    let content = [chains(1_000, false), posts].concat();
+    let (theme, _site) = requested(&content).await;
+    let timed = async |what: &str, calls: &[(&str, String)]| {
+        let before = statements().await;
+        let started = std::time::Instant::now();
+        for (name, args) in calls {
+            told(&theme, name, args).unwrap();
+        }
+        let took = started.elapsed();
+        let ran = statements().await - before;
+        eprintln!("{what}: {} calls, {ran} statements, {took:?}", calls.len());
+    };
+    let product = |id: u64| {
+        let fields = ["post_title", "post_name", "post_excerpt", "post_date"];
+        let fields = fields.map(|field| ("get_post_field", format!("[\"{field}\", {id}]")));
+        let terms = ["category", "post_tag", "post_format"];
+        let terms = terms.map(|of| ("get_the_terms", format!("[{id}, \"{of}\"]")));
+        let link = [
+            ("get_permalink", format!("[{id}]")),
+            ("get_term_link", "[1, \"category\"]".to_string()),
+        ];
+        [&fields[..], &terms, &link].concat()
+    };
+    let list: Vec<_> = (700_001..=700_060).flat_map(product).collect();
+    timed("a list of 60", &list).await;
+    timed("the same list again", &list).await;
+    let links = |from: u64, name: &'static str, rest: &str| {
+        let args = |n| (name, format!("[{}{rest}]", from + n));
+        (1..=1_000).map(args).collect::<Vec<_>>()
+    };
+    timed(
+        "1,000 categories",
+        &links(500_000, "get_term_link", ", \"category\""),
+    )
+    .await;
+    timed("1,000 pages", &links(600_000, "get_permalink", "")).await;
+    page_costs().await;
+}
+
+/// What the front page, whose menu lists the 1,000 pages in one chain, and
+/// 100 of the categories in the REST API cost without an extension.
+async fn page_costs() {
+    let config = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let site = site_on(&config, "permalink_structure=/%25postname%25/").await;
+    for path in [
+        "/",
+        "/?page_id=601000",
+        "/?rest_route=/wp/v2/categories&per_page=100&orderby=id&order=desc",
+    ] {
+        let before = statements().await;
+        let started = std::time::Instant::now();
+        let request = axum::http::Request::builder()
+            .uri(path)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let reply = tower::ServiceExt::oneshot(crate::router(site.clone()), request).await;
+        let (parts, body) = reply.unwrap().into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        let took = started.elapsed();
+        let (ran, bytes) = (statements().await - before, body.len());
+        let status = parts.status;
+        eprintln!("{path}: 1 calls, {status}, {bytes} bytes, {ran} statements, {took:?}");
     }
 }

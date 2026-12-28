@@ -123,3 +123,36 @@ async fn a_strict_referrer_policy_stands() {
         assert_eq!(policies, [answered], "{sent:?}");
     }
 }
+
+/// A lone `max-age` alone is a visitor's own to keep.
+#[test]
+fn an_age_is_read_alone() {
+    let age_of = |values: &[&str]| {
+        let pairs: Vec<_> = values
+            .iter()
+            .map(|value| ("cache-control", *value))
+            .collect();
+        let mut map = HeaderMap::new();
+        for (name, value) in pairs {
+            map.append(name, HeaderValue::from_str(value).unwrap());
+        }
+        age(&map)
+    };
+    assert_eq!(age_of(&["max-age=300"]), Some(300));
+    assert_eq!(age_of(&[" Max-Age=0 "]), Some(0));
+    for other in [
+        &[][..],
+        &["max-age=300", "public"],
+        &["public, max-age=300"],
+        &["max-age=300, public"],
+        &["max-age=-1"],
+        &["max-age="],
+        &["s-maxage=300"],
+        &["no-store"],
+    ] {
+        assert_eq!(age_of(other), None, "{other:?}");
+    }
+    let bytes = HeaderValue::from_bytes(b"max-age=3\xff").unwrap();
+    let map = HeaderMap::from_iter([(header::CACHE_CONTROL, bytes)]);
+    assert_eq!(age(&map), None);
+}

@@ -10,10 +10,11 @@ use std::sync::Arc;
 
 use hyscribe_model::Post;
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate, by_slug, part_of};
+use hyscribe_model::hooks::has_filter;
 use hyscribe_phpser::{Key, Value, absint, is_empty_string};
 use hyscribe_render::formatting::sanitize_title_for_query;
-use hyscribe_render::site_templates::names_term;
-use hyscribe_render::template_types::{PART_AREAS, theme_default_type};
+use hyscribe_render::site_templates::{FOUND, filter_found, names_term};
+use hyscribe_render::template_types::{allowed_area, theme_default_type};
 use hyscribe_render::theme::Theme;
 
 use super::content::{extension_hooked, hooked};
@@ -74,6 +75,79 @@ pub(crate) struct Template {
 }
 
 impl Template {
+    /// The `WP_Block_Template` as a filter is handed it.
+    fn object(&self) -> Value {
+        let text = |text: &[u8]| Value::String(text.to_vec());
+        let maybe = |held: &Option<Vec<u8>>| held.as_deref().map_or(Value::Null, text);
+        let time = |held: &Option<String>| {
+            let held = held.as_deref();
+            held.map_or(Value::Null, |held| text(held.as_bytes()))
+        };
+        let types = self.post_types.as_ref().map_or(Value::Null, |types| {
+            let types = types.iter().cloned().enumerate();
+            Value::Array(types.map(|(n, name)| (Key::Int(n as i64), name)).collect())
+        });
+        let fields = [
+            ("type", text(self.kind.name().as_bytes())),
+            ("theme", text(&self.theme)),
+            ("slug", text(&self.slug)),
+            ("id", text(&self.id)),
+            ("title", text(&self.title)),
+            ("content", text(&self.content)),
+            ("description", text(&self.description)),
+            ("source", text(self.source.as_bytes())),
+            ("origin", maybe(&self.origin)),
+            ("wp_id", Value::Int(self.wp_id.cast_signed())),
+            ("status", text(self.status.as_bytes())),
+            ("has_theme_file", Value::Bool(self.has_theme_file)),
+            ("is_custom", Value::Bool(self.is_custom)),
+            ("author", Value::Int(self.author.cast_signed())),
+            ("plugin", maybe(&self.plugin)),
+            ("post_types", types),
+            ("area", maybe(&self.area)),
+            ("modified", time(&self.modified)),
+            ("date", time(&self.date)),
+        ];
+        let fields = fields.into_iter();
+        Value::Array(fields.map(|(name, value)| (named(name), value)).collect())
+    }
+
+    /// The template a filter's answer holds, a field it leaves out as a new
+    /// `WP_Block_Template` has it.
+    fn of(object: &Value, kind: Kind) -> Template {
+        let held = |name: &str| object.get_str(name).filter(|value| **value != Value::Null);
+        let text = |name: &str| string(held(name));
+        let maybe = |name: &str| held(name).map(Value::to_php_string);
+        let time = |name: &str| maybe(name).map(|time| String::from_utf8_lossy(&time).into_owned());
+        let flag = |name: &str| held(name).is_some_and(|value| !value.is_empty());
+        let types = held("post_types").and_then(Value::as_array);
+        Template {
+            id: text("id"),
+            theme: text("theme"),
+            content: text("content"),
+            slug: text("slug"),
+            source: match text("source").as_slice() {
+                b"custom" => "custom",
+                b"plugin" => "plugin",
+                _ => "theme",
+            },
+            origin: maybe("origin"),
+            kind,
+            description: text("description"),
+            title: text("title"),
+            status: String::from_utf8_lossy(&text("status")).into_owned(),
+            wp_id: held("wp_id").map_or(0, absint),
+            has_theme_file: flag("has_theme_file"),
+            is_custom: held("is_custom").is_none_or(|value| !value.is_empty()),
+            author: held("author").map_or(0, absint),
+            post_types: types.map(|types| types.iter().map(|(_, name)| name.clone()).collect()),
+            area: maybe("area"),
+            modified: time("modified"),
+            date: time("date"),
+            plugin: maybe("plugin"),
+        }
+    }
+
     /// A custom template for `post_type`: one without post types is for
     /// every type.
     pub(crate) fn custom_for(&self, post_type: &[u8]) -> bool {
@@ -149,15 +223,12 @@ fn file(context: &Context, kind: Kind, slug: &[u8]) -> Option<File> {
         Kind::Part => {
             let part = theme_entry(theme, "templateParts", &slug);
             let area = field(&part, "area");
-            let area = PART_AREAS
-                .iter()
-                .find(|known| known.area.as_bytes() == area)
-                .map_or("uncategorized", |known| known.area);
+            let area = allowed_area(&area);
             File {
                 slug,
                 title: field(&part, "title"),
                 post_types: None,
-                area: Some(area.as_bytes().to_vec()),
+                area: Some(area),
             }
         }
     })
@@ -478,7 +549,48 @@ pub(crate) fn templates(
         .filter(|post_type| !is_empty_string(post_type));
     let built: Result<Vec<Template>, RestError> =
         posts.map(|post| from_post(context, &post)).collect();
-    built.map(|built| files_after(context, query, kind, built, post_type.as_ref()))
+    built.map(|built| {
+        let found = files_after(context, query, kind, built, post_type.as_ref());
+        filtered(query, kind, found)
+    })
+}
+
+fn named(name: &str) -> Key {
+    Key::String(name.as_bytes().to_vec())
+}
+
+/// `found` as `get_block_templates` leaves it.
+pub(super) fn filtered(query: &Query, kind: Kind, found: Vec<Template>) -> Vec<Template> {
+    if !has_filter(FOUND) {
+        return found;
+    }
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    let slugs = query.slug_in.iter().map(|slug| text(slug)).enumerate();
+    let slugs: Vec<(Key, Value)> = slugs.map(|(n, slug)| (Key::Int(n as i64), slug)).collect();
+    let asked = [
+        (
+            "slug__in",
+            (!slugs.is_empty()).then_some(Value::Array(slugs)),
+        ),
+        ("wp_id", query.wp_id.clone()),
+        ("area", query.area.as_deref().map(text)),
+        ("post_type", query.post_type.as_deref().map(text)),
+    ];
+    let asked = asked.into_iter();
+    let asked = asked.filter_map(|(name, value)| Some((named(name), value?)));
+    let saved = found.iter().filter(|template| template.source == "custom");
+    let saved = saved.map(|template| template.slug.clone()).collect();
+    let saved = query.wp_id.is_none().then_some(saved);
+    let handed: Vec<Value> = found.iter().map(Template::object).collect();
+    let kept = filter_found(handed.clone(), asked.collect(), saved, kind.name());
+    kept.into_iter()
+        .map(|template| {
+            // One left as it was keeps what did not cross.
+            let same = handed.iter().position(|held| *held == template);
+            let held = same.and_then(|at| found.get(at)).cloned();
+            held.unwrap_or_else(|| Template::of(&template, kind))
+        })
+        .collect()
 }
 
 /// The templates of posts `built` for a post type if asked, and the theme

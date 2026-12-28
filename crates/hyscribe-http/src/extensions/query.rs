@@ -332,6 +332,106 @@ pub(crate) fn link_query(
     Some(asked.query)
 }
 
+/// The arguments of a REST collection's query as `rest_{$post_type}_query`
+/// left them.
+pub(crate) struct Listed<'a> {
+    /// Every argument.
+    pub(crate) args: &'a [(Key, Value)],
+    /// The names of those changed.
+    pub(crate) changed: &'a [&'a str],
+    /// The `sticky_posts` option.
+    pub(crate) sticky: Vec<u64>,
+    pub(crate) start_of_week: i64,
+}
+
+/// Puts what `listed` changed on the collection's `query`, the order again
+/// from its arguments, and answers its `tax_query` if that changed; none
+/// for an argument that is not served.
+pub(crate) fn change_listed(
+    query: &mut PostQuery,
+    listed: &Listed<'_>,
+    registered: terms::Registered<'_>,
+) -> Option<Option<Group<terms::Asked>>> {
+    let get = |name: &str| lookup(listed.args, name);
+    let mut tax = None;
+    let meta = meta(|name| lookup(listed.args, name))?;
+    for name in listed.changed {
+        let value = get(name);
+        match *name {
+            "post__in" => {
+                query.include = Some(id_list(value)?).filter(|ids| !ids.is_empty());
+            }
+            "post__not_in" => query.exclude = id_list(value)?,
+            "post_parent__in" => query.parents = id_list(value)?,
+            "post_parent__not_in" => query.excluded_parents = id_list(value)?,
+            "author__in" => query.authors = id_list(value)?,
+            "author__not_in" => query.excluded_authors = id_list(value)?,
+            "post_name__in" => query.names = names(value)?,
+            "menu_order" => {
+                query.menu_order = value.filter(|n| n.is_numeric()).map(Value::to_int);
+            }
+            "date_query" => query.dates = dates::date_query(value, listed.start_of_week)?,
+            "tax_query" => {
+                tax = terms::tax_query(value, registered)?;
+                query.terms.clear();
+                query.formats = None;
+                query.tax = None;
+            }
+            "posts_per_page" => {
+                let asked = value.filter(|n| n.is_numeric())?.to_int();
+                query.limit = u32::try_from(asked)
+                    .ok()
+                    .filter(|n| (1..=100).contains(n))?;
+            }
+            "ignore_sticky_posts"
+            | "paged"
+            | "offset"
+            | "order"
+            | "orderby"
+            | "meta_query"
+            | "meta_key"
+            | "meta_value"
+            | "meta_compare"
+            | "meta_type" => {}
+            _ => return None,
+        }
+    }
+    // `WP_Query` reads these only without the lists that say which it finds.
+    if query.include.is_some() {
+        query.exclude.clear();
+    }
+    if !query.parents.is_empty() {
+        query.excluded_parents.clear();
+    }
+    let page = get("paged").map_or(1, absint).max(1);
+    let offset = match get("offset").filter(|offset| offset.is_numeric()) {
+        Some(offset) => absint(offset),
+        None => (page - 1).saturating_mul(query.limit.into()),
+    };
+    query.offset = u32::try_from(offset).unwrap_or(u32::MAX);
+    let post = query.post_types == ["post"];
+    let ignored = get("ignore_sticky_posts").is_none_or(|ignore| !ignore.is_empty());
+    let home = post && !ignored && page == 1 && query.search.is_empty();
+    query.sticky = if home {
+        listed.sticky.clone()
+    } else {
+        Vec::new()
+    };
+    let by = get("orderby").map(|by| match by.as_bytes() {
+        Some(b"id") => Value::String(b"ID".to_vec()),
+        Some(b"include") => Value::String(b"post__in".to_vec()),
+        Some(b"slug") => Value::String(b"post_name".to_vec()),
+        Some(b"include_slugs") => Value::String(b"post_name__in".to_vec()),
+        _ => by.clone(),
+    });
+    query.order = order(by.as_ref(), get("order"), query, meta.as_ref())?;
+    if !query.search.is_empty() {
+        relevance(query, by.as_ref())?;
+    }
+    query.meta = meta.map(|meta| meta.query);
+    Some(tax)
+}
+
 /// [`terms::Asked::archive`] of a clause at the top of a `tax_query`; a
 /// nested query makes no archive.
 fn archive_of(clause: &Clause<terms::Asked>) -> Option<bool> {

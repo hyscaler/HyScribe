@@ -10,13 +10,13 @@ use super::{FORM_SCRIPTS, FORM_STYLES, HELP_CUSTOM_HTML, LATE_SCRIPTS, WidgetsSi
 use crate::admin_bar::BarSite;
 use crate::assets::Assets;
 use crate::editor::form::block_scripts;
-use crate::editor::page::editor_assets;
+use crate::editor::page::{block_editor_data, editor_assets};
 use crate::editor::settings::{Editor, Settings, get_block_editor_settings};
 use crate::list_table::NONCE;
 use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media};
 use crate::menu::Screen;
 use crate::page::{Extras, HelpTab, Page, Request, admin_page_with, json, text, wp_admin_notice};
-use crate::posts::Answer;
+use crate::posts::{Answer, PostsSite};
 
 /// The widgets the legacy widget block does not offer, each of which has a
 /// block of its own.
@@ -53,17 +53,56 @@ pub fn preload_paths() -> Vec<(&'static str, String)> {
     paths.map(|(method, path)| (method, path.into())).into()
 }
 
-/// The editor's settings, `get_legacy_widget_block_editor_settings()` among
-/// them.
-fn settings(site: &dyn WidgetsSite) -> Value {
+/// `get_legacy_widget_block_editor_settings()`.
+fn legacy_settings() -> Settings {
     let hidden = (0..).map(Key::Int).zip(HIDDEN.map(text));
     let hidden = Value::Array(hidden.collect());
     let hidden = apply_filters("widget_types_to_hide_from_legacy_widget_block", hidden, &[]);
     let mut custom = Settings::default();
     custom.set("widgetTypesToHideFromLegacyWidgetBlock", hidden);
+    custom
+}
+
+/// The editor's settings.
+fn settings(site: &dyn WidgetsSite) -> Value {
+    let mut custom = legacy_settings();
     // `get_block_editor_settings()` sets the styles again, in this place.
     custom.set("styles", Value::Null);
     get_block_editor_settings(site, custom, Editor::Widgets)
+}
+
+/// Puts the block editor of the sidebars in the Customizer, as
+/// `WP_Customize_Widgets::enqueue_scripts()` does after `admin_enqueue_scripts`.
+pub(crate) fn customize_widgets(site: &dyn PostsSite, assets: &mut Assets) {
+    let settings = get_block_editor_settings(site, legacy_settings(), Editor::CustomizeWidgets);
+    let editor = format!(
+        "wp.domReady( function() {{\n\t\t\t\t\t   wp.customizeWidgets.initialize( \"widgets-customizer\", {} );\n\t\t\t\t\t}} );",
+        json(&settings)
+    );
+    assets.add_inline_script("wp-customize-widgets", "after", &editor);
+    let [categories, definitions, bindings] = block_scripts(site).into_owned();
+    for script in [&definitions, &bindings, &categories] {
+        assets.add_inline_script("wp-blocks", "after", script);
+    }
+    block_editor_data(site, assets);
+    for script in [
+        "wp-customize-widgets",
+        "wp-block-styles",
+        "wp-block-directory",
+        "wp-format-library",
+    ] {
+        assets.enqueue_script(script);
+    }
+    for style in [
+        "wp-customize-widgets",
+        "wp-block-directory",
+        "wp-format-library",
+        "global-styles-css-custom-properties",
+    ] {
+        assets.enqueue_style(style);
+    }
+    do_action("enqueue_block_editor_assets", &[]);
+    site.enqueue_block_types();
 }
 
 /// The editor's place, and its message where JavaScript is off.

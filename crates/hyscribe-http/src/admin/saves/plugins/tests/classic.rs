@@ -745,7 +745,23 @@ async fn footnotes_in_a_custom_field_are_filtered() {
     let filtered = r#"[{"id":"ab1","content":"A \"b\""}]"#;
     assert_eq!(kept, vec![Some(filtered.to_string()); 4]);
     // Footnotes that are no text are no field's value.
-    let array = format!("{ajax}&post_id=1&metakeyinput=footnotes&metavalue[]=1");
-    let refused = posted(&site, "/hs-admin/admin-ajax.php", &cookies, array).await;
-    assert_eq!(refused.status(), 501);
+    for (uri, body) in [
+        (
+            "admin-ajax.php",
+            format!("{ajax}&post_id=1&metakeyinput=footnotes&metavalue[]=1"),
+        ),
+        (
+            "admin-ajax.php",
+            format!("{ajax}&meta[900][key]=footnotes&meta[900][value][]=1"),
+        ),
+        (
+            "post.php",
+            format!("{form}&meta[901][key]=footnotes&meta[901][value][]=1"),
+        ),
+    ] {
+        let refused = posted(&site, &format!("/hs-admin/{uri}"), &cookies, body).await;
+        assert_eq!(refused.status(), 501, "{uri}");
+    }
+    let stored = "SELECT meta_value FROM wp_postmeta WHERE post_id = 1 AND meta_key = 'footnotes'";
+    assert_eq!(rows_of(&config, stored).await.concat(), kept);
 }

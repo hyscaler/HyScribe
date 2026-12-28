@@ -65,6 +65,7 @@ use hyscribe_phpser::{
 use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
 use hyscribe_render::formatting::sanitize_title;
+use hyscribe_render::global::{Global, publishing};
 use hyscribe_render::permalinks::{self, home_path};
 use hyscribe_render::post::password_required_in_admin;
 use hyscribe_render::site::{Archive, Site as RenderSite, Taxonomy};
@@ -658,6 +659,12 @@ impl MenuUser for Admin<'_> {
             .map(|(_, page)| plugin_page(page))
             .collect()
     }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        let running = self.site.running.as_ref();
+        running
+            .map(|running| running.request.hidden_items())
+            .unwrap_or_default()
+    }
 }
 
 /// The `featuredImageId` of the media settings: the post's thumbnail, `-1`
@@ -690,6 +697,10 @@ fn unregistered(admin: &Admin, screen: &str, slug: &str) -> Option<Response> {
         "users",
         "tools",
         "options-general",
+        "edit",
+        "upload",
+        "edit-comments",
+        "index",
     ];
     let old = ["custom-header", "custom-background"];
     let known = screen == "themes" && old.contains(&slug) && admin.supports(slug);
@@ -780,14 +791,20 @@ fn extension_screen(
         (group, fields.into_bytes())
     });
     running.fields.set(fields.collect());
-    let printed = running.request.page(ext, &slug);
-    let printed = printed.as_deref().ok_or(crate::CRITICAL_MAILED);
+    let callback = || {
+        let printed = running.request.page(ext, &slug);
+        printed.ok_or_else(|| crate::CRITICAL_MAILED.to_string())
+    };
     // `admin-header.php` requires `options-head.php` under Settings.
     let head = match screen {
         "options-general" => hyscribe_admin::settings::options_head(admin, "", request.uri),
         _ => String::new(),
     };
-    let titles = (page.page_title.as_str(), head.as_str(), printed);
+    let titles = (
+        page.page_title.as_str(),
+        head.as_str(),
+        &callback as &dyn Fn() -> Result<Vec<u8>, String>,
+    );
     let (tabs, sidebar) = running.request.help();
     let tabs: Vec<hyscribe_admin::page::HelpTab> = tabs
         .iter()
@@ -873,7 +890,48 @@ fn extension_action(admin: &Admin, screen: &str, asked: &Asked) -> Option<Respon
 /// `wp_safe_redirect()` ends the request there.
 fn loaded(admin: &Admin, request: &hyscribe_ext::Request, action: &str) -> Option<Response> {
     tokio::task::block_in_place(|| request.action(action, &[]));
-    let answer = request.answer()?;
+    answered(admin, request.answer()?)
+}
+
+/// The screens no extension's `admin_init` keeps the user from who may turn
+/// that extension off there, each with the capability it asks.
+const KEPT_OPEN: [(&str, &str); 4] = [
+    ("plugins", "activate_plugins"),
+    ("plugin-permissions", "activate_plugins"),
+    ("themes", "switch_themes"),
+    ("theme-permissions", "switch_themes"),
+];
+
+/// What an extension's `admin_init` ends the request for the screen `name`
+/// with, as a plugin keeps customers out of the dashboard; `None` where the
+/// menu turns the user away first, as `admin.php` does, and on a screen of
+/// [`KEPT_OPEN`].
+fn initialised(admin: &Admin, name: &str, asked: &Asked) -> Option<Response> {
+    use hyscribe_admin::menu::{Look, Screen, admin_menu};
+    let answer = admin.site.running.as_ref()?.request.answer()?;
+    let text = |name| asked.request(name).and_then(Value::as_bytes);
+    let text = |name| text(name).and_then(|kind| std::str::from_utf8(kind).ok());
+    let kind =
+        text("post_type").filter(|kind| hyscribe_admin::actions::post_type_known(admin, kind));
+    let page = asked.get("page").and_then(Value::as_bytes);
+    let page = page.map(String::from_utf8_lossy);
+    let opened = Screen {
+        pagenow: &format!("{}.php", if name.is_empty() { "index" } else { name }),
+        typenow: kind.unwrap_or_default(),
+        taxonomy: text("taxonomy").unwrap_or_default(),
+        parent_file: None,
+        submenu_file: None,
+        plugin_page: page.as_deref(),
+    };
+    let kept = |(screen, cap): &(&str, &str)| *screen == name && admin.can(cap);
+    if KEPT_OPEN.iter().any(kept) || admin_menu(admin, &opened, Look::Block, "").is_none() {
+        return None;
+    }
+    answered(admin, answer)
+}
+
+/// The response of an extension's `answer` to an admin request.
+fn answered(admin: &Admin, answer: hyscribe_ext::Answer) -> Option<Response> {
     let hyscribe_ext::Answer::Died(message, title, status) = answer else {
         let file = matches!(
             answer,
@@ -929,6 +987,7 @@ impl BarSite for Admin<'_> {
                 title: node.title,
                 href: node.href,
                 priority: node.priority,
+                class: node.class,
             })
             .collect();
         shown.sort_by_key(|node| node.priority);
@@ -1332,7 +1391,9 @@ impl PostsSite for Admin<'_> {
         self.site.added_image_sizes()
     }
     fn post_class(&self, class: &str, post: &Post) -> String {
-        let classes = hyscribe_render::post::post_class(&self.reads.reads, None, class, post);
+        let classes = hyscribe_render::global::with_post(post.id, || {
+            hyscribe_render::post::post_class(&self.reads.reads, None, class, post)
+        });
         String::from_utf8_lossy(&classes).into_owned()
     }
     fn post_terms(&self, post: &Post, taxonomy: &str) -> Vec<Term> {
@@ -2500,9 +2561,18 @@ fn classic_page(
     if let Some(new) = new {
         new.fill(&mut post);
     }
-    Some(Answer::from_page(classic_editor(
-        admin, &post, opened, request,
-    )))
+    let page = editing(post.id, || classic_editor(admin, &post, opened, request));
+    Some(Answer::from_page(page))
+}
+
+/// `page` made with the global `$post` of an editing screen, which its hooks
+/// read from `admin_enqueue_scripts` on: a new post's is its draft.
+fn editing<R>(post: u64, page: impl FnOnce() -> R) -> R {
+    let global = Global {
+        post: Some(post),
+        ..Global::default()
+    };
+    publishing(global, page)
 }
 
 /// What answers the editors' preloads, `None` where one is not ported.
@@ -2540,7 +2610,9 @@ fn block_editor_with(
         browser: request.browser,
         uri: request.uri,
     };
-    let page = hyscribe_admin::editor::page::editor_page(admin, &editing, &preloads, request);
+    let page = self::editing(*id, || {
+        hyscribe_admin::editor::page::editor_page(admin, &editing, &preloads, request)
+    });
     Some(Answer::from_page(page))
 }
 
@@ -2872,9 +2944,12 @@ pub(crate) fn screen(
                 revision: args.revision.as_deref(),
                 referer: args.referer.as_deref(),
             };
-            attachment_edit(admin, &args, &request)
-                .or_else(|| classic_page(admin, &opened, &request, None))
-                .or_else(|| block_editor(admin, &request, None))?
+            editing(
+                saves::id_of(Some(&Value::String(args.post.clone().into()))),
+                || attachment_edit(admin, &args, &request),
+            )
+            .or_else(|| classic_page(admin, &opened, &request, None))
+            .or_else(|| block_editor(admin, &request, None))?
         }
         "/hs-admin/post-new" => {
             let args = NewPostArgs::parse(query)?;
@@ -3422,6 +3497,9 @@ fn ajax_answer(
             let user = reads.reads.wait(site.db.user(id)).unwrap_or_default();
             let mut admin = Admin::new(reads, site, user);
             admin.grace = expiration < reads.now;
+            if let Some(answer) = ajax_initialised(site) {
+                return answer;
+            }
             if let Some(answer) = extension_ajax(site, &asked, true) {
                 return answer;
             }
@@ -3479,6 +3557,9 @@ fn ajax_answer(
             if let Some(running) = &site.running {
                 tokio::task::block_in_place(|| running.request.action("admin_init", &[]));
             }
+            if let Some(answer) = ajax_initialised(site) {
+                return answer;
+            }
             if let Some(answer) = extension_ajax(site, &asked, false) {
                 return answer;
             }
@@ -3495,6 +3576,18 @@ fn ajax_answer(
         }
     };
     refused(reads.public(), refusal)
+}
+
+/// What an extension's `admin_init` ends an `admin-ajax.php` request with:
+/// its redirect, or its `wp_die()`, which prints the message alone there.
+fn ajax_initialised(site: &Site) -> Option<Response> {
+    match site.running.as_ref()?.request.answer()? {
+        hyscribe_ext::Answer::Died(message, _, status) => {
+            let status = StatusCode::from_u16(status).unwrap_or_default();
+            Some(ajax_text(status, HTML, message.into_bytes()))
+        }
+        answer => crate::front::response(site, answer, nocache(), &HeaderMap::new()),
+    }
 }
 
 /// The type of the post whose meta box fields the request saves, as the
@@ -3597,10 +3690,15 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let asked = action_request(site, asking, &get, raw_uri.as_bytes(), (id, now));
                 let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 let logged_in = cookie(&cookies, &names.logged_in());
+                if let Some(answer) = initialised(&admin, name, &asked) {
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
                 let installs = name == "update" && site.browser_install.is_some();
                 let deletion = site
                     .browser_install
                     .as_deref()
+                    .filter(|_| asked.get("page").is_none())
                     .zip(delete::asked_for(&admin, name, &asked));
                 let decides = match name {
                     "plugin-permissions" => Some(hyscribe_ext::manifest::Kind::Plugin),

@@ -2108,6 +2108,13 @@ async fn a_chosen_term_keeps_the_default_one_away() {
         assert_eq!(of(w, id).await, [red]);
         wp_publish_post(w, &ctx, id, None).await.unwrap();
         assert_eq!(of(w, id).await, [red]);
+        // A user who may not assign the taxonomy's terms gives none.
+        let nobody = Context {
+            user: MISSING,
+            ..ctx.clone()
+        };
+        let bare = wp_insert_post(w, &nobody, draft(chosen(&[]))).await;
+        assert_eq!(of(w, bare.unwrap()).await, [0; 0]);
     });
     hyscribe_model::hooks::within(Some(hooks), test).await;
 }

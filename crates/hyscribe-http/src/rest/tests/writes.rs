@@ -25,7 +25,7 @@ use crate::admin::saves::tests::types::marks;
 use sha2::{Digest, Sha256};
 
 /// The scratch database the writing tests reload.
-pub(super) fn saves() -> Database {
+pub(crate) fn saves() -> Database {
     Database {
         name: hyscribe_testkit::saves::name().into(),
         ..fixture_database()
@@ -58,7 +58,7 @@ async fn stored(sql: &'static str, id: u64) -> String {
 }
 
 /// [`fresh`] with a list's `state`, its statements before `-- cleanup`.
-pub(super) async fn fresh_with(state: &str) {
+pub(crate) async fn fresh_with(state: &str) {
     load_default_install(&saves()).await.unwrap();
     let mut conn = saves_conn().await;
     let users = include_str!("../../../../../reference/rest/users.sql");
@@ -163,7 +163,7 @@ fn links_as_php(body: String) -> String {
 
 /// `body`'s log out links' nonces as `%logout_nonce%`, as the golden keeps
 /// them.
-fn logout_masked(body: &str) -> String {
+pub(super) fn logout_masked(body: &str) -> String {
     let mut parts = body.split("action=logout&");
     let mut out = parts.next().unwrap_or_default().to_string();
     for part in parts {

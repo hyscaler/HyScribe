@@ -1583,6 +1583,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         core: crate::Wrote::default(),
         posts: Default::default(),
         held: false,
+        server: None,
     };
     // Each statement runs: the error one leaves would stop the next.
     macro_rules! alone {
@@ -1986,6 +1987,60 @@ async fn a_first_write_that_deadlocks_runs_again() {
     write.rollback_to().await.unwrap();
     write.commit().await.unwrap();
     assert_eq!(saved_option(&writer, "blogname").await, "other");
+}
+
+/// A first write that deadlocks each time runs five times, and is answered
+/// with the deadlock when the fifth does too, or when no new transaction
+/// starts.
+#[tokio::test]
+async fn a_first_write_that_keeps_deadlocking_ends() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    let mut conn = writer.pool.acquire().await.unwrap();
+    let run = async |conn: &mut crate::Connection, sql: &'static str| {
+        sqlx::raw_sql(sql).execute(conn).await.map(drop)
+    };
+    let drop_it = "DROP PROCEDURE IF EXISTS hs_deadlocks";
+    run(&mut conn, drop_it).await.unwrap();
+    let deadlocks = "CREATE PROCEDURE hs_deadlocks(IN most INT) BEGIN \
+         SET @hs_runs = @hs_runs + 1; \
+         IF @hs_runs <= most THEN \
+         SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO = 1213, MESSAGE_TEXT = 'Deadlock found'; \
+         END IF; END";
+    run(&mut conn, deadlocks).await.unwrap();
+    let mut ended = Vec::new();
+    for (before, most, after) in [
+        ("DO 0", 4, "ROLLBACK"),
+        ("DO 0", 5, "ROLLBACK"),
+        // No transaction starts within a distributed one.
+        ("XA START 'hs'", 1, "XA END 'hs'; XA ROLLBACK 'hs'"),
+    ] {
+        run(&mut conn, "SET @hs_runs = 0").await.unwrap();
+        run(&mut conn, before).await.unwrap();
+        let call = sqlx::query("CALL hs_deadlocks(?)").bind(most);
+        let done = super::first_write(&mut conn, call, 1).await;
+        let runs = sqlx::query_scalar::<_, i64>("SELECT CAST(@hs_runs AS SIGNED)");
+        let runs = runs.fetch_one(&mut *conn).await.unwrap();
+        // Only a transaction started again has the savepoint.
+        let savepoint = run(&mut conn, "ROLLBACK TO SAVEPOINT hyscribe_1").await;
+        let why = done.map_err(|err| err.to_string());
+        ended.push((why.map(drop), runs, savepoint.is_ok()));
+        run(&mut conn, after).await.unwrap();
+    }
+    run(&mut conn, drop_it).await.unwrap();
+    let told = |at: usize, why: &str| {
+        let (done, _, _) = &ended[at];
+        done.as_ref().is_err_and(|err| err.contains(why))
+    };
+    assert_eq!(ended[0], (Ok(()), 5, true));
+    assert!(told(1, "Deadlock found"), "{ended:?}");
+    assert_eq!((ended[1].1, ended[1].2), (5, true));
+    assert!(told(2, "XAER_RMFAIL"), "{ended:?}");
+    assert_eq!((ended[2].1, ended[2].2), (1, false));
 }
 
 /// Any other error of a first write is answered as it is: a new transaction

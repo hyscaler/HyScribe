@@ -199,6 +199,27 @@ fn a_theme_without_theme_json_has_base_layout_styles() {
     assert!(with_json.contains(".is-layout-flow > .alignleft"));
 }
 
+/// A style's variables have the values of the presets and of the custom
+/// settings, where they are asked for.
+#[test]
+fn styles_are_read_with_their_variables_values() {
+    let fixture = fixture();
+    let own = br##"{"version":3,"settings":{"custom":{"shop":{"gap":"3px"}},"color":{"palette":[{"slug":"ink","name":"Ink","color":"#012"}]}},"styles":{"color":{"text":"var(--wp--preset--color--ink)"},"spacing":{"margin":{"top":"var(--wp--custom--shop--gap)"}}}}"##;
+    let sources = Sources {
+        theme: Some(own),
+        theme_styles: &[],
+        ..fixture.sources()
+    };
+    let styles = GlobalStyles::resolve(&sources);
+    let at = |styles: &Value, path: &[&str]| php::get(styles, path).map(Value::to_php_string);
+    let resolved = styles.resolved_styles();
+    assert_eq!(at(&resolved, &["color", "text"]), Some(b"#012".to_vec()));
+    let gap = at(&resolved, &["spacing", "margin", "top"]);
+    assert_eq!(gap, Some(b"3px".to_vec()));
+    let kept = Some(b"var(--wp--preset--color--ink)".to_vec());
+    assert_eq!(at(styles.styles(), &["color", "text"]), kept);
+}
+
 /// A theme that supports `disable-layout-styles` has no layout styles, with
 /// the other root rules kept.
 #[test]
@@ -555,10 +576,12 @@ fn additional_css_goes_before_the_global_custom_css() {
         ..fixture.sources()
     };
     let styles = GlobalStyles::resolve(&sources);
-    let none = styles.inline_css(&|_| false);
+    let none = styles.inline_css_with(&|_| false, "");
     let with = styles.inline_css_with(&|_| false, "a{b:c}");
     let (main, custom) = none.rsplit_once("p{color:red}").unwrap();
     assert!(custom.is_empty());
+    // A classic theme prints neither.
+    assert_eq!(styles.inline_css(&|_| false), main);
     assert_eq!(with, format!("{main}\na{{b:c}}p{{color:red}}"));
     let bare = GlobalStyles::resolve(&fixture.sources());
     assert_eq!(

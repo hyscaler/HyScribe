@@ -888,18 +888,13 @@ pub fn author_feed_link(site: &dyn Site, id: i64, feed: &str) -> Vec<u8> {
 /// The slugs of `term` and the terms above it, from the top. A loop in
 /// the parents ends the walk.
 fn term_slugs(site: &dyn Site, taxonomy: &str, term: &Term) -> Vec<String> {
-    let mut slugs = vec![String::from_utf8_lossy(&term.slug).into_owned()];
-    let mut seen = vec![term.id];
-    let mut parent = term.parent;
-    while parent != 0
-        && let Some(term) = site
-            .term(parent, taxonomy)
-            .filter(|t| !seen.contains(&t.id))
-    {
-        slugs.insert(0, String::from_utf8_lossy(&term.slug).into_owned());
-        seen.push(term.id);
-        parent = term.parent;
-    }
+    let above = site.above(term.parent, Some(taxonomy)).into_iter();
+    let above = above.take_while(|above| above.id != term.id);
+    let slugs = std::iter::once(term.slug.clone()).chain(above.map(|above| above.name));
+    let mut slugs: Vec<String> = slugs
+        .map(|slug| String::from_utf8_lossy(&slug).into_owned())
+        .collect();
+    slugs.reverse();
     slugs
 }
 
@@ -933,19 +928,13 @@ fn category_path(site: &dyn Site, post: &Post) -> String {
 /// `get_page_uri()`: the page's name after those of its ancestors that
 /// have one. A loop in the parents ends the walk.
 fn page_uri(site: &dyn Site, post: &Post) -> String {
-    let mut uri = String::from_utf8_lossy(&post.name).into_owned();
-    let mut seen = vec![post.id];
-    let mut parent = post.parent;
-    while parent != 0
-        && let Some(page) = site.post(parent).filter(|p| !seen.contains(&p.id))
-    {
-        if !page.name.is_empty() {
-            uri = format!("{}/{uri}", String::from_utf8_lossy(&page.name));
-        }
-        seen.push(page.id);
-        parent = page.parent;
-    }
-    uri
+    let above = site.above(post.parent, None).into_iter();
+    let above = above.take_while(|page| page.id != post.id);
+    let named = above.map(|page| page.name).filter(|name| !name.is_empty());
+    let mut names: Vec<Vec<u8>> = named.collect();
+    names.reverse();
+    names.push(post.name.clone());
+    String::from_utf8_lossy(&names.join(&b'/')).into_owned()
 }
 
 /// `home_url( $path )`, for a path.

@@ -79,6 +79,9 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
         hyscribe_rest::Site::comments(&self.rest, query)
     }
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
+        self.rest.listed_comments(query)
+    }
     fn count_comments(&self, query: &CommentQuery) -> u64 {
         self.rest.count_comments(query)
     }
@@ -157,6 +160,13 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn widget_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String> {
         self.rest.widget_form(base, shown, agent)
     }
+    fn widget_preview(
+        &self,
+        request: &hyscribe_render::site::Request,
+        widget: (&[u8], Option<&Value>),
+    ) -> Option<Vec<u8>> {
+        self.rest.widget_preview(request, widget)
+    }
     fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         self.rest.sidebars()
     }
@@ -185,6 +195,15 @@ async fn site(database: &str, pretty: bool) -> Site {
 
 /// `case` served by HyScribe's API over `site`.
 pub(super) fn serve_case(site: &Site, handle: &Handle, case: &RestCase) -> hyscribe_rest::Served {
+    serve_case_by((site, None), handle, case)
+}
+
+/// [`serve_case`] with the routes of the extensions running, if any.
+pub(super) fn serve_case_by(
+    (site, plugins): (&Site, Option<Routes<'_>>),
+    handle: &Handle,
+    case: &RestCase,
+) -> hyscribe_rest::Served {
     let (path, query) = case.target.split_once('?').unwrap_or((&case.target, ""));
     let get = parse_str(query.as_bytes())
         .as_array()
@@ -199,12 +218,13 @@ pub(super) fn serve_case(site: &Site, handle: &Handle, case: &RestCase) -> hyscr
         .find(|(role, _)| *role == case.who)
         .copied()
         .unwrap_or(("", 0));
-    let rest = Rest::new(
+    let mut rest = Rest::new(
         LoginReads::new(site, handle.clone(), now()),
         site,
         user,
-        None,
+        plugins,
     );
+    rest.reads.render_as(user);
     let as_role = AsRole { rest, role };
     let request = hyscribe_rest::Request {
         method: &case.method,

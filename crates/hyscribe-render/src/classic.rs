@@ -45,6 +45,7 @@ pub use mods::Mods;
 pub use posts::split_term_ids;
 pub(crate) use posts::visible;
 pub(crate) use search_form::markup as search_form;
+pub(crate) use session::{loginout, register_link};
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
 pub use text::{TEXT_TAGS, text_tag};
@@ -53,12 +54,25 @@ pub use text::{TEXT_TAGS, text_tag};
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unserved;
 
+/// The theme the template tags render with, which a host may build once a
+/// tag asks.
+pub trait ThemeSource {
+    /// The theme.
+    fn theme(&self) -> &Theme;
+}
+
+impl ThemeSource for Theme {
+    fn theme(&self) -> &Theme {
+        self
+    }
+}
+
 /// What the template tags read: the block theme whose context posts take,
 /// the site, the page's request, `current_theme_supports()` and what the
 /// classic theme registered.
 pub struct Scope<'a> {
     /// The block theme loaded.
-    pub theme: &'a Theme,
+    pub theme: &'a dyn ThemeSource,
     /// The site's reads.
     pub site: &'a dyn Site,
     /// The page's request.
@@ -225,11 +239,11 @@ impl Classic {
             },
             "is_single" => match queried.filter(|_| !as_page) {
                 Some(post) => names_post(site, post, given, false),
-                None => false,
+                None => queried.is_none() && missing(request, false, given),
             },
             "is_page" => match queried.filter(|_| as_page) {
                 Some(post) => names_post(site, post, given, true),
-                None => false,
+                None => queried.is_none() && missing(request, true, given),
             },
             "is_attachment" => request.attachment,
             "is_archive" => request.archive.is_some(),
@@ -258,6 +272,7 @@ impl Classic {
             "is_paged" => paged(request),
             "is_preview" => request.preview,
             "is_feed" => request.feed,
+            "is_comment_feed" => comment_feed(request),
             "is_embed" => request.embed,
             "is_robots" => request.robots,
             "is_favicon" => request.favicon,
@@ -368,7 +383,7 @@ impl Classic {
                     NavMenu::Printed(markup) => Ok(Value::String(markup)),
                     NavMenu::False => Ok(Value::Bool(false)),
                     NavMenu::PageMenu(array) => {
-                        let context = Renderer::new(scope.theme, site, request).context;
+                        let context = Renderer::new(scope.theme.theme(), site, request).context;
                         wp_page_menu(&context, &array)
                             .map(Value::String)
                             .ok_or(Unserved)
@@ -692,6 +707,25 @@ fn is_multi_author(site: &dyn Site, now: i64) -> bool {
         None => site.multi_author(),
     };
     apply_filters("is_multi_author", multi, &[])
+}
+
+/// `is_page()`, or `is_single()`, of a singular request that found no post,
+/// which names none.
+fn missing(request: &Request, page: bool, given: Option<&Value>) -> bool {
+    let asks = |name: &str| request.vars.get_str(name).is_some_and(|v| !v.is_empty());
+    let as_page = asks("page_id") || asks("pagename");
+    request.singular && as_page == page && given.is_none_or(Value::is_empty)
+}
+
+/// `is_comment_feed()`: a feed asked for its comments, or a singular one not
+/// asked for its posts.
+fn comment_feed(request: &Request) -> bool {
+    let var = |name: &str| request.vars.get_str(name).filter(|v| !v.is_empty());
+    let named = var("feed")
+        .is_some_and(|feed| crate::formatting::contains(&feed.to_php_string(), b"comments-"));
+    let asked = named || var("withcomments").is_some();
+    let of_post = request.singular && var("withoutcomments").is_none();
+    request.feed && !request.not_found && (asked || of_post)
 }
 
 #[cfg(test)]

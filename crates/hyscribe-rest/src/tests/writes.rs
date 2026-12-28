@@ -74,6 +74,13 @@ impl Site for Changed {
     fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>> {
         self.oracle.retrieve_widgets()
     }
+    fn widget_preview(
+        &self,
+        request: &hyscribe_render::site::Request,
+        widget: (&[u8], Option<&Value>),
+    ) -> Option<Vec<u8>> {
+        self.oracle.widget_preview(request, widget)
+    }
     fn widget_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String> {
         self.oracle.widget_form(base, shown, agent)
     }
@@ -141,6 +148,9 @@ impl Site for Changed {
         let mut rows = self.oracle.comments(query);
         rows.extend(added.cloned());
         rows
+    }
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
+        self.comments(query)
     }
     fn count_comments(&self, query: &CommentQuery) -> u64 {
         self.comments(query).len() as u64

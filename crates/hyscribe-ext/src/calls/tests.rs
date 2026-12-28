@@ -135,7 +135,7 @@ fn a_page_s_position_is_read() {
     let page = admin_page(&[record]);
     assert_eq!(
         (page.parent.as_deref(), page.position),
-        (Some("tools.php"), Some(5))
+        (Some("tools.php"), Some(5.0))
     );
     assert_eq!(admin_page(&[]).position, None);
 }
@@ -220,6 +220,18 @@ fn types_are_bounded_and_registered_again_in_place() {
         json_encode(&registered.taxonomies[5].args),
         Some(br#"{"public":false}"#.to_vec())
     );
+    // The two registered again above count, and the last one past the bound
+    // changes nothing.
+    for _ in 2..MAX_AGAIN {
+        assert_eq!(tax(state, "t5", "{}"), Ok(()));
+    }
+    let why = format!(
+        "an extension registers types and taxonomies again, and changes features, at most {MAX_AGAIN} times"
+    );
+    let past = tax(state, "t5", r#"{"public":true}"#);
+    assert_eq!(past, Err(SdkError::Invalid(why)));
+    let kept = json_encode(&state.registered.taxonomies[5].args);
+    assert_eq!(kept, Some(b"[]".to_vec()));
 }
 
 /// The arguments of a type or taxonomy are bounded where they are
@@ -419,6 +431,185 @@ fn a_page_s_icon_is_a_plain_class() {
         assert_eq!(add_page(state, page("c", icon)), refused, "{icon}");
     }
     assert_eq!(state.registered.pages.len(), 2);
+}
+
+/// `add_menu_page()` takes a position between two of core's, any finite
+/// number, which stands for the page's own.
+#[test]
+fn a_page_s_position_may_be_a_fraction() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let field = |name: &str, value| (name.to_string(), value);
+    let string = |text: &str| Val::String(text.into());
+    let page = |slug: &str| {
+        Val::Record(vec![
+            field("parent", Val::Option(None)),
+            field("page-title", string("P")),
+            field("menu-title", string("P")),
+            field("capability", string("read")),
+            field("slug", string(slug)),
+            field("callback", Val::U32(1)),
+            field("icon", string("")),
+            field("position", Val::Option(Some(Box::new(Val::S32(3))))),
+        ])
+    };
+    assert_eq!(add_page_at(state, &[page("a"), Val::Float64(58.5)]), Ok(()));
+    assert_eq!(add_page(state, admin_page(&[page("b")])), Ok(()));
+    let refused = Err(SdkError::Invalid("a position is a number".into()));
+    for position in [f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            add_page_at(state, &[page("c"), Val::Float64(position)]),
+            refused
+        );
+    }
+    assert_eq!(add_page_at(state, &[page("c")]), refused);
+    let held = state.registered.pages.iter();
+    let held: Vec<_> = held
+        .map(|page| (page.slug.as_str(), page.position))
+        .collect();
+    assert_eq!(held, [("a", Some(58.5)), ("b", Some(3.0))]);
+}
+
+/// `remove_submenu_page()` takes any entry of a menu the extension added,
+/// and one of core's as the manifest names it; one the site withheld is
+/// left and `init` goes on.
+#[test]
+fn a_menu_entry_is_hidden_as_the_manifest_names_it() {
+    let hiding = |item: &str| crate::Grants {
+        hidden_items: [item.to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let granted = hiding("tools.php/import.php");
+    let declared = crate::Grants {
+        hidden_items: ["tools.php/import.php", "tools.php/export.php"]
+            .map(String::from)
+            .into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(granted, declared);
+    let state = store.data_mut();
+    let item = |menu: &str, item: &str| (menu.to_string(), item.to_string());
+    let page = |slug: &str, parent: Option<&str>| AdminPage {
+        parent: parent.map(String::from),
+        page_title: "P".into(),
+        menu_title: "P".into(),
+        capability: "read".into(),
+        slug: slug.into(),
+        callback: 1,
+        icon: String::new(),
+        position: None,
+    };
+    let own = item("own", "own");
+    assert!(matches!(
+        remove_submenu_page(state, own.clone()),
+        Err(SdkError::Denied(_))
+    ));
+    assert_eq!(add_page(state, page("own", None)), Ok(()));
+    assert_eq!(add_page(state, page("under", Some("tools.php"))), Ok(()));
+    let kept = [
+        own,
+        item("tools.php", "under"),
+        item("tools.php", "import.php"),
+    ];
+    for entry in &kept {
+        assert_eq!(remove_submenu_page(state, entry.clone()), Ok(()));
+    }
+    assert_eq!(
+        remove_submenu_page(state, item("tools.php", "export.php")),
+        Ok(())
+    );
+    for other in ["erase.php", "another"] {
+        let refused = remove_submenu_page(state, item("tools.php", other));
+        assert!(matches!(refused, Err(SdkError::Denied(_))), "{other}");
+    }
+    // A page named as core's file does not make core's entry its own.
+    let taken = ["export-personal-data.php", "plugin-install.php"];
+    for (slug, menu) in taken.into_iter().zip(["tools.php", "plugins.php"]) {
+        assert_eq!(add_page(state, page(slug, Some(menu))), Ok(()));
+        let refused = remove_submenu_page(state, item(menu, slug));
+        assert!(matches!(refused, Err(SdkError::Denied(_))), "{slug}");
+    }
+    let long = "a".repeat(MAX_TEXT + 1);
+    let refused = remove_submenu_page(state, item("own", &long));
+    assert!(matches!(refused, Err(SdkError::Invalid(_))));
+    assert_eq!(state.registered.hidden_items, kept);
+    for n in kept.len()..MAX_PAGES {
+        assert_eq!(
+            remove_submenu_page(state, item("own", &n.to_string())),
+            Ok(())
+        );
+    }
+    assert_eq!(
+        remove_submenu_page(state, item("own", "past")),
+        too_many(MAX_PAGES, "hidden menu entries")
+    );
+    let (mut store, _request, _) = live_store(crate::Grants::default());
+    let late = remove_submenu_page(store.data_mut(), item("own", "own"));
+    assert_eq!(late, Err(SdkError::Denied(IN_INIT.into())));
+}
+
+/// `register_setting()` takes the arguments the host reads, and
+/// `get_option()` answers the default the option was last registered with.
+#[test]
+fn a_setting_has_a_default_and_a_place_in_rest() {
+    let grants = crate::Grants {
+        options: ["ext_a".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(grants.clone(), grants);
+    let state = store.data_mut();
+    let mut register = |args: &str| {
+        let setting = (
+            "ext".to_string(),
+            "ext_a".to_string(),
+            args.to_string(),
+            None,
+        );
+        register_setting(state, setting)
+    };
+    let unknown =
+        "a setting's arguments are its type, label, description, default and show_in_rest";
+    for args in [r#"{"group":"x"}"#, "1", r#"["string"]"#] {
+        assert_eq!(
+            register(args),
+            Err(SdkError::Invalid(unknown.into())),
+            "{args}"
+        );
+    }
+    let shown = "a setting's show_in_rest is true, false, or a name and a schema";
+    for rest in [
+        "1",
+        "\"yes\"",
+        r#"{"prepare_callback":"x"}"#,
+        r#"{"name":""}"#,
+        r#"{"name":"a/b"}"#,
+        r#"{"name":5}"#,
+        r#"{"schema":true}"#,
+        &format!(r#"{{"name":"{}"}}"#, "a".repeat(65)),
+    ] {
+        let args = format!(r#"{{"show_in_rest":{rest}}}"#);
+        assert_eq!(
+            register(&args),
+            Err(SdkError::Invalid(shown.into())),
+            "{rest}"
+        );
+    }
+    for args in [
+        "{}",
+        r#"{"show_in_rest":false}"#,
+        r#"{"show_in_rest":{"name":"ext-A_1","schema":{"minimum":1}},"default":1}"#,
+        r#"{"type":"integer","label":"A","description":"a","default":2,"show_in_rest":true}"#,
+    ] {
+        assert_eq!(register(args), Ok(()), "{args}");
+    }
+    let settings = &state.registered.settings;
+    assert_eq!(
+        registered_default(settings.iter(), "ext_a"),
+        Some(Value::Int(2))
+    );
+    assert_eq!(registered_default(settings.iter(), "ext_b"), None);
+    let read = get_option(state, "ext_a").unwrap();
+    assert_eq!(read.map(|read| lifted(read).unwrap()), Some(Value::Int(2)));
 }
 
 /// A page goes under a core menu, a menu the extension added, or the menu of
@@ -1153,9 +1344,12 @@ fn a_person_s_own_address_is_kept_from_shared_caches() {
         let site = crate::tests::TestSite::new();
         site.set_user(user);
         let (store, request, _) = live_over(grants, site);
-        let asked = context_get(store.data(), "wp_get_current_user".into(), Vec::new());
-        assert!(asked.is_ok(), "{asked:?}");
+        let asked = || context_get(store.data(), "wp_get_current_user".into(), Vec::new());
+        assert!(asked().is_ok(), "{:?}", asked());
         assert_eq!(request.sending().personal, personal, "{own_email} {user}");
+        drop(request);
+        let ended = SdkError::Failed("the request ended".into());
+        assert_eq!(asked(), Err(ended));
     }
 }
 
@@ -3764,6 +3958,30 @@ fn a_setting_stored_as_an_option_is_the_extension_s_own() {
     assert!(customize(state, other(CustomizeKind::Control, r#"{"type":"option"}"#)).is_ok());
 }
 
+/// A pattern and a category of them reach the site while `init` runs, and in
+/// no hook fired inside it or after it.
+#[test]
+fn patterns_are_registered_while_init_runs() {
+    let site = crate::tests::TestSite::new();
+    let (store, request, _site) = live_over(crate::Grants::default(), site.clone());
+    let reached = || {
+        let logged = site.logged();
+        logged
+            .iter()
+            .filter(|line| line.contains("Pattern"))
+            .count()
+    };
+    for call in [ThemeCall::BlockPattern, ThemeCall::PatternCategory] {
+        let before = reached();
+        for (hook, taken) in [("wp_loaded", 0), ("init", 1), ("ext_inside", 1)] {
+            request.0.entered(hook, true);
+            let answer = pattern(store.data(), "x".into(), "{}", call);
+            assert_eq!(answer.is_ok(), hook == "init", "{hook}: {answer:?}");
+            assert_eq!(reached() - before, taken, "{hook}");
+        }
+    }
+}
+
 #[test]
 fn refused_setup_calls_leave_the_last_registration_free() {
     use crate::value::Kind;
@@ -4044,6 +4262,7 @@ fn widgets_and_items_are_refused_after_init() {
         10,
     );
     assert_eq!(add_bar_node(state, node), denied);
+    assert_eq!(set_bar_node_class(state, (text("n"), text("c"))), denied);
 }
 
 /// An extension adds at most 16 widgets and 32 admin bar items.
@@ -4180,6 +4399,29 @@ fn admin_bar_items_are_registered_within_bounds() {
     assert_eq!(add_bar_node(state, edge), invalid("item n is added"));
     assert_eq!(add_bar_node(state, node("gone", "", "both", 1)), Ok(()));
     assert_eq!(state.registered.bar_nodes.len(), 2);
+    let class = |id: &str, class: &str| (id.to_string(), class.to_string());
+    assert_eq!(set_bar_node_class(state, class("m", "open now")), Ok(()));
+    // One the site withheld is dropped as its item was.
+    assert_eq!(set_bar_node_class(state, class("gone", "x")), Ok(()));
+    let other = set_bar_node_class(state, class("other", "x"));
+    assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
+    let long = "c".repeat(MAX_NAME + 1);
+    assert!(matches!(
+        set_bar_node_class(state, class("n", &long)),
+        Err(SdkError::Invalid(_))
+    ));
+    let classes: Vec<_> = state
+        .registered
+        .bar_nodes
+        .iter()
+        .map(|n| &*n.class)
+        .collect();
+    assert_eq!(classes, ["", "open now"]);
+    state.registered.bar_nodes.clear();
+    assert_eq!(
+        set_bar_node_class(state, class("n", "x")),
+        invalid("item n is not added")
+    );
     assert_eq!(
         add_bar_node(state, node("other", "", "both", 1)),
         Err(SdkError::Denied(
@@ -4489,6 +4731,31 @@ fn a_comment_status_write_requires_the_live_request() {
         set_comment_status(state, (3, "approve".into())),
         Err(SdkError::Failed("the request ended".into()))
     );
+}
+
+/// A comment is deleted or marked, and a file being uploaded read, in the
+/// live request alone.
+#[test]
+fn comments_and_uploads_are_handled_in_the_live_request_alone() {
+    let grants = crate::Grants {
+        comment_status: true,
+        comment_delete: true,
+        comment_types: strings(["ext_note"]),
+        upload_contents: true,
+        ..crate::Grants::default()
+    };
+    let site = crate::tests::TestSite::new();
+    site.set_option("ext_handled", "3");
+    let (store, request, _site) = live_over(grants, site.clone());
+    let state = store.data();
+    assert_eq!(read_handled(state, (1, 8)), Ok(b"aa".to_vec()));
+    drop(request);
+    let before = site.logged().len();
+    let ended = SdkError::Failed("the request ended".into());
+    assert_eq!(read_handled(state, (1, 8)), Err(ended.clone()));
+    assert_eq!(delete_comment(state, (3, true)), Err(ended.clone()));
+    assert_eq!(mark_comment(state, 3, Mark::Spam), Err(ended));
+    assert_eq!(site.logged().len(), before);
 }
 
 /// An insert of a post of another type, for the person acting: refused for
@@ -4867,6 +5134,49 @@ fn a_post_is_written_by_the_registration_of_its_type() {
     assert!(matches!(insert("review"), Err(SdkError::Invalid(_))));
 }
 
+/// `wp_update_post()` of a type of its own takes no author or terms, which
+/// are given for another type's post alone.
+#[test]
+fn a_post_of_its_own_type_is_updated_without_an_author_or_terms() {
+    let grants = crate::Grants {
+        post_types: strings(["ext_item"]),
+        ..crate::Grants::default()
+    };
+    let mut loaded = crate::tests::load(&["other"], crate::Limits::default()).unwrap();
+    let extensions = Arc::get_mut(&mut loaded.extensions).unwrap();
+    let own = &mut Arc::get_mut(&mut extensions.list[0]).unwrap().registered;
+    let (name, args) = ("ext_item".to_string(), Value::Array(Vec::new()));
+    let item = crate::extension::Registered::PostType(name.clone(), args.clone());
+    own.order.push(item);
+    own.post_types.push((name, args));
+    let test_site = crate::tests::TestSite::new();
+    let request = loaded.request(&test_site);
+    let (mut store, _request, site) = live_over(grants, test_site.clone());
+    store.data_mut().phase = Phase::Live {
+        site,
+        shared: Arc::downgrade(&request.0),
+        me: 0,
+    };
+    let update = |postarr: &str| update_post(store.data(), postarr);
+    for (field, postarr) in [
+        ("post_author", r#"{"ID":7,"post_author":2}"#),
+        ("tax_input", r#"{"ID":7,"tax_input":{"ext_kind":[1]}}"#),
+    ] {
+        let why = format!("{field} is not served");
+        assert_eq!(update(postarr), Err(SdkError::Invalid(why)));
+    }
+    let written = || {
+        let logged = test_site.logged().into_iter();
+        logged
+            .filter(|line| line.starts_with("update "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(written(), Vec::<String>::new());
+    assert_eq!(update(r#"{"ID":7,"post_title":"T"}"#), Ok(70));
+    let kept = r#"update {"ID":7,"post_title":"T"} of ext_item ["ext_kind", "ext_cat", "ext_odd"]"#;
+    assert_eq!(written(), [kept]);
+}
+
 /// A search that names no type fails with the reading of the types there are,
 /// rather than searching none.
 #[test]
@@ -5197,6 +5507,30 @@ fn shortcodes_are_bounded_and_timed() {
     store.data_mut().phase = Phase::Init;
     let init = expand(store.data_mut(), "x");
     assert!(matches!(init, Some(Err(_))));
+}
+
+/// `do_blocks()` needs `render_blocks`, and has the bounds of the shortcodes.
+#[test]
+fn blocks_are_rendered_for_a_grant_within_bounds() {
+    let budget = |ms| crate::limits::bounded(Duration::from_millis(ms));
+    let grants = crate::Grants::default();
+    let (mut store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    let denied = do_blocks(store.data_mut(), b"busy".to_vec()).ok();
+    assert!(matches!(denied, Some(Err(SdkError::Denied(why))) if why.contains("render_blocks")));
+    let grants = crate::Grants {
+        render_blocks: true,
+        ..crate::Grants::default()
+    };
+    let (mut store, _request, _site) = live_over(grants, crate::tests::TestSite::new());
+    crate::host::begin(&mut store, budget(500));
+    let mut render = |text: &str| do_blocks(store.data_mut(), text.into()).ok();
+    let done = Value::String(b"done busy".to_vec());
+    assert_eq!(render("busy"), Some(Ok(done)));
+    let most = "a".repeat(MAX_EXPANDED);
+    let made = render(&most);
+    assert!(matches!(made, Some(Err(SdkError::Failed(why))) if why.contains("over 8 MiB")));
+    let read = render(&format!("{most}a"));
+    assert!(matches!(read, Some(Err(SdkError::Invalid(why))) if why.contains("at most 8 MiB")));
 }
 
 /// A call has no more than the request's other calls left it, those still
@@ -5680,6 +6014,27 @@ fn a_policy_text_is_suggested_after_admin_init() {
     assert_eq!(request.policy_content().len(), 1);
 }
 
+/// On `admin_init` a redirect stays on the site: a host the site approved
+/// counts on the other hooks that redirect only.
+#[test]
+fn admin_init_redirects_to_no_approved_host() {
+    let grants = crate::Grants {
+        redirect_hosts: ["pay.example".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    for (hook, approved) in [("admin_init", false), ("load-tools_page_ext", true)] {
+        let (store, request, _site) = live_store(grants.clone());
+        request.0.entered(hook, true);
+        let (to, by) = ("https://pay.example/x".to_string(), "Ext".to_string());
+        assert_eq!(
+            redirect(store.data(), (to.clone(), 302, by.clone())),
+            Ok(())
+        );
+        let answer = crate::request::Answer::Redirect(to, 302, by, approved);
+        assert_eq!(request.answer(), Some(answer), "{hook}");
+    }
+}
+
 /// A Help tab or sidebar is set in the load action of the extension's own
 /// page only, never in `init`.
 #[test]
@@ -5914,8 +6269,11 @@ fn chains_are_kept_once() {
     assert_eq!(chain(state, "ext_chain".into()), Ok((merged, links)));
     assert_eq!(state.chains.len(), 3);
     let arg = (crate::value::Kind::Text, 0, 0.0, "x".to_string());
-    let ran = run_step(state, (merged, 0, vec![arg])).unwrap();
+    let ran = run_step(state, (merged, 0, vec![arg.clone()]), Fired::Step).unwrap();
     assert_eq!(ran.3, "x1@ext-b2@ext-b");
+    // What a filter answers is not printed.
+    let printed = run_step(state, (merged, 0, vec![arg]), Fired::PrintStep).unwrap();
+    assert_eq!(printed.3, "");
 }
 
 #[test]
@@ -6023,20 +6381,70 @@ fn an_error_of_a_guest_is_cut_between_characters() {
     );
 }
 
+/// `init` is told the site's addresses and its own names, each address kept as
+/// a read, and nothing on no site or past the bound.
+#[test]
+fn init_asks_for_addresses() {
+    let mut store = granted_in_init();
+    let state = store.data_mut();
+    state.grants = Arc::new(crate::Grants {
+        plugin_file: Some("ext/ext.php".into()),
+        ..crate::Grants::default()
+    });
+    let text = |text: &str| Value::String(text.into());
+    let ask = |state: &mut State, name: &str, args: &[Value]| {
+        init_address(state, name.into(), args.to_vec())
+    };
+    let own = ask(state, "plugin_basename", &[]);
+    assert_eq!(own, Ok(text("ext/ext.php")));
+    let two = ask(state, "plugins_url", &[text("a"), text("b")]);
+    assert!(matches!(two, Err(SdkError::Invalid(_))), "{two:?}");
+    let none = SdkError::Failed("init loads on no site".into());
+    assert_eq!(ask(state, "home_url", &[]), Err(none));
+    let site: Arc<dyn Site> = crate::tests::TestSite::new();
+    state.init_site = Some(site);
+    let failed = ask(state, "home_url", &[text("fail")]);
+    assert!(matches!(failed, Err(SdkError::Failed(_))), "{failed:?}");
+    let long = "x".repeat(MAX_ARGS - "home_url()".len());
+    assert!(ask(state, "home_url", &[text(&long)]).is_ok());
+    let over = ask(state, "home_url", &[text(&format!("{long}x"))]);
+    let why = format!("an address is at most {MAX_ARGS} bytes");
+    assert_eq!(over, Err(SdkError::Invalid(why)));
+    state.init_reads.clear();
+    let home = ask(state, "home_url", &[text("/a")]).unwrap();
+    assert_eq!(home, text("home_url(/a)"));
+    let call = ContextCall::Get("home_url".into(), vec![text("/a")]);
+    assert_eq!(state.init_reads, [InitRead::Address(call, home)]);
+    let asked = (crate::value::Kind::Text, 0, 0.0, "/a".to_string());
+    let got = context_value(state, "home_url".into(), vec![asked]);
+    let got = got.unwrap().0.map(|lifted| lifted.3);
+    assert_eq!(got, Ok("home_url(/a)".to_string()));
+    let read = |n: usize| InitRead::Option(format!("o{n}"), None);
+    state.init_reads = (0..MAX_INIT_READS).map(read).collect();
+    let full = ask(state, "home_url", &[]);
+    assert!(matches!(full, Err(SdkError::Invalid(_))), "{full:?}");
+}
+
+/// Comments are limited in the filter of their query alone.
+#[test]
+fn comments_are_limited_in_their_query_s_filter_only() {
+    let (mut store, _request, _site) = live_store(crate::Grants::default());
+    let value = (crate::value::Kind::Text, 0, 0.0, "review".to_string());
+    let args = ("comment_type".to_string(), "=".to_string(), value);
+    let why = "answered on comments_clauses or comment_feed_where only";
+    let denied = Err(SdkError::Denied(why.into()));
+    assert_eq!(limit_comments(store.data_mut(), args), denied);
+}
+
 /// An answer to a query loop's filter names the meta keys and taxonomies its
-/// manifest reads or the block's own, in lists as long as a query's.
+/// manifest reads, in lists as long as a query's.
 #[test]
 fn a_loop_s_changed_arguments_are_granted_and_bounded() {
     let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
-    let given = json(r#"{"tax_query":{"relation":"AND","0":[{"taxonomy":"given"}]}}"#);
     let grants = crate::Grants::default();
-    let answered = |answer: &str| loop_vars(&grants, &given, &json(answer));
+    let answered = |answer: &str| loop_vars(&grants, &json("{}"), &json(answer));
     assert_eq!(answered("5"), Ok(()));
     assert_eq!(answered(r#"{"post_type":"post","post__in":[1]}"#), Ok(()));
-    assert_eq!(
-        answered(r#"{"tax_query":[{"taxonomy":"given","terms":[1]}]}"#),
-        Ok(())
-    );
     let other = answered(r#"{"tax_query":[{"taxonomy":"other","terms":[1]}]}"#);
     assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
     let meta = answered(r#"{"meta_query":[[{"key":"k"}]]}"#);
@@ -6047,6 +6455,61 @@ fn a_loop_s_changed_arguments_are_granted_and_bounded() {
     let ids = vec!["1"; crate::MAX_QUERY_LIST + 1].join(",");
     let long = answered(&format!(r#"{{"post__in":[{ids}]}}"#));
     assert!(matches!(long, Err(SdkError::Invalid(_))), "{long:?}");
+}
+
+/// What the block or an earlier extension put in a query loop's arguments is
+/// left as it is or taken out without a grant, never changed, added to or
+/// sorted by.
+#[test]
+fn a_loop_s_arguments_of_others_are_left_or_granted() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let given = r#"{"post_type":"post","orderby":"date","order":"DESC","tax_query":{"relation":"AND","0":[{"taxonomy":"theirs","terms":[1]}]},"meta_query":[{"key":"_theirs","value":"1"}],"meta_key":"_also","meta_value":"1"}"#;
+    let reads = crate::Grants {
+        read_meta: ["_theirs".into(), "_also".into()].into(),
+        read_taxonomies: ["theirs".into()].into(),
+        ..crate::Grants::default()
+    };
+    let none = crate::Grants::default();
+    let told = |names: &[&str], to: Option<&str>| {
+        let mut args = json(given).as_array().unwrap().to_vec();
+        for name in names {
+            args.retain(|(key, _)| *key != Key::String((*name).into()));
+            args.extend(to.map(|to| (Key::String((*name).into()), json(to))));
+        }
+        let answer = Value::Array(args);
+        assert_eq!(
+            loop_vars(&reads, &json(given), &answer),
+            Ok(()),
+            "{names:?}"
+        );
+        loop_vars(&none, &json(given), &answer)
+    };
+    let changed = |name: &str, to: &str| told(&[name], Some(to));
+    assert_eq!(changed("post_type", r#""page""#), Ok(()));
+    assert_eq!(changed("posts_per_page", "3"), Ok(()));
+    for (name, to) in [
+        // Other terms, then the same under another relation.
+        ("tax_query", r#"[{"taxonomy":"theirs","terms":[2]}]"#),
+        (
+            "tax_query",
+            r#"{"relation":"OR","0":[{"taxonomy":"theirs","terms":[1]}]}"#,
+        ),
+        ("meta_query", r#"[{"key":"_theirs","value":"2"}]"#),
+        ("meta_value", r#""2""#),
+        ("meta_compare", r#""NOT EXISTS""#),
+        ("meta_type", r#""SIGNED""#),
+        ("orderby", r#""meta_value""#),
+        ("order", r#""ASC""#),
+    ] {
+        let told = changed(name, to);
+        assert!(matches!(told, Err(SdkError::Denied(_))), "{name}: {told:?}");
+    }
+    // Without the first clause, `meta_value` sorts by the next one's values.
+    let next = told(&["meta_key", "meta_value"], None);
+    assert!(matches!(next, Err(SdkError::Denied(_))), "{next:?}");
+    let meta = ["meta_query", "meta_key", "meta_value"];
+    assert_eq!(told(&meta, None), Ok(()));
+    assert_eq!(told(&["tax_query"], None), Ok(()));
 }
 
 /// A store's objects are arrays at every depth, but for an empty one.

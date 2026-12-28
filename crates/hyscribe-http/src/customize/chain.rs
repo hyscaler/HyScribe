@@ -8,9 +8,10 @@
 
 use std::cell::RefCell;
 
-use hyscribe_ext::Request;
+use hyscribe_ext::{CustomizeKind, Request};
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value};
+use hyscribe_write::options::Autoload;
 
 use super::menus::{self, Menus};
 use super::settings::{self, Core, Problem, Reads, Sanitized, Update};
@@ -82,7 +83,7 @@ impl<'a> Site<'a> {
             let stored = ["theme_mod", "option"].contains(&kind.as_str());
             return if !own {
                 Lookup::Missing
-            } else if stored && !id.contains('[') {
+            } else if stored {
                 Lookup::Known(Setting::Theme(setting, request))
             } else {
                 Lookup::Unported("a setting of a theme stored other than as a mod or an option")
@@ -117,6 +118,21 @@ impl<'a> Site<'a> {
             };
         }
         menus::find(id, self.running).unwrap_or(Lookup::Missing)
+    }
+
+    /// The `$autoload` the option `base` is stored with: the `autoload` the
+    /// last of the theme's settings of it was made with.
+    pub(crate) fn autoload(&self, base: &str) -> Autoload {
+        let settings = self.running.map(|running| {
+            let mut settings = running.theme.customized(CustomizeKind::Setting);
+            settings.retain(|setting| {
+                setting.kind() == "option" && settings::split_id(setting.key()).0 == base
+            });
+            settings
+        });
+        let given = settings.iter().flatten().rev();
+        let mut given = given.filter_map(ThemeSetting::autoload);
+        given.next().unwrap_or(Autoload::On)
     }
 
     /// `apply_filters( $hook, $value, ...$args )` over the extensions'
@@ -217,7 +233,18 @@ impl Setting<'_> {
         }
     }
 
-    /// `$setting->sanitize( $value )` of the setting `id`.
+    /// `$setting->sanitize( $value )` of the setting `id` outside a save,
+    /// where an option's value also passes `sanitize_option()`.
+    pub(crate) fn post_value(&self, site: &Site, id: &str, value: &Value) -> Sanitized {
+        match self {
+            Setting::Theme(setting, request) => {
+                setting.post_value(request, &|name| site.reads.option(name), value.clone())
+            }
+            _ => self.sanitize(site, id, value),
+        }
+    }
+
+    /// `$setting->sanitize( $value )` of the setting `id` while it is saved.
     pub(crate) fn sanitize(&self, site: &Site, id: &str, value: &Value) -> Sanitized {
         let hook = format!("customize_sanitize_{id}");
         let args = [Value::String(id.as_bytes().to_vec())];
@@ -271,7 +298,7 @@ impl Setting<'_> {
         if !problems.is_empty() {
             return problems;
         }
-        match self.sanitize(site, id, value) {
+        match self.post_value(site, id, value) {
             Sanitized::Value(_) => Vec::new(),
             Sanitized::Null => vec![invalid()],
             Sanitized::Invalid(problems) => problems,

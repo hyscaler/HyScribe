@@ -13,7 +13,7 @@ use hyscribe_db::DbError;
 use hyscribe_model::Post;
 use hyscribe_phpser::{is_empty_string, parse_str};
 use hyscribe_render::attachment::{attachment_link, attachment_url, post_status};
-use hyscribe_render::site::Site as RenderSite;
+use hyscribe_render::site::{Request, Site as RenderSite};
 
 use crate::{
     Outcome, Page, Paging, Site, lossy, not_found, php_set, preview_nonce, rewrite, single_page,
@@ -92,6 +92,7 @@ pub(crate) async fn outcome(
     mut post: Post,
     viewer: Option<&Arc<viewer::Viewer>>,
     asked: Asked<'_>,
+    beneath: &mut Option<Request>,
 ) -> Result<Outcome, DbError> {
     let attachment = asked.key != "name" || post.parent == 0;
     let wanted = post.clone();
@@ -140,6 +141,9 @@ pub(crate) async fn outcome(
             None => true,
         };
         if kept {
+            let mut found = single_page(site, post, Paging::default()).request;
+            found.attachment = true;
+            *beneath = Some(found);
             return Ok(Outcome::Redirect(location));
         }
     }

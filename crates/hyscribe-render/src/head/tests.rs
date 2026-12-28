@@ -1616,8 +1616,8 @@ fn extension_state_and_module_data_join_the_page_s() {
         imports: Vec::new(),
     };
     let seeded = crate::site::Interactivity {
-        state: vec![store("ext/cart", "count", Value::Int(1))],
-        config: vec![store("ext/cart", "url", Value::String(b"/c".to_vec()))],
+        state: vec![store("ext/cart", "count", Value::Int(1))].into(),
+        config: vec![store("ext/cart", "url", Value::String(b"/c".to_vec()))].into(),
     };
     let site = Modular(oracle_site(), modules, seeded);
     let assets = Assets {

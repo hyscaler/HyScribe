@@ -6,6 +6,7 @@
 use hyscribe_kses::esc_html;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string};
+use hyscribe_render::global::with_post;
 use hyscribe_render::head::json_hex_tag;
 use hyscribe_render::link::item_route;
 use hyscribe_render::post::admin_title;
@@ -209,6 +210,17 @@ pub(crate) fn editor_assets(site: &dyn PostsSite, assets: &mut Assets, preloads:
         assets.register_style(handle, src, ver);
         assets.enqueue_style_after("wp-auth-check", handle);
     }
+    block_editor_data(site, assets);
+    let preload = format!(
+        "wp.apiFetch.use( wp.apiFetch.createPreloadingMiddleware( {} ) );",
+        String::from_utf8_lossy(&json_hex_tag(preloads))
+    );
+    assets.add_inline_script("wp-api-fetch", "after", &preload);
+}
+
+/// What every block editor adds to registered assets: the global
+/// stylesheet's variables and the theme's block styles.
+pub(crate) fn block_editor_data(site: &dyn PostsSite, assets: &mut Assets) {
     let variables = site
         .active_theme()
         .global_styles()
@@ -230,11 +242,6 @@ pub(crate) fn editor_assets(site: &dyn PostsSite, assets: &mut Assets, preloads:
     if !css.is_empty() {
         assets.set_style_data("wp-block-library", "after", Value::Array(css));
     }
-    let preload = format!(
-        "wp.apiFetch.use( wp.apiFetch.createPreloadingMiddleware( {} ) );",
-        String::from_utf8_lossy(&json_hex_tag(preloads))
-    );
-    assets.add_inline_script("wp-api-fetch", "after", &preload);
     let script = block_styles_script(site.active_theme(), site.extension_block_styles());
     assets.add_inline_script("wp-block-styles", "after", &script);
 }
@@ -255,8 +262,20 @@ pub(crate) fn default_editor(rich: bool) -> &'static str {
 }
 
 /// The block editor's page of `editing`, with `preloads`, the memo
-/// [`preloaded`] gives; `None` for a user the menu turns away.
+/// [`preloaded`] gives; `None` for a user the menu turns away. The post is
+/// PHP's global `$post` while it is made, as `post.php` sets it.
 pub fn editor_page(
+    site: &dyn PostsSite,
+    editing: &Editing,
+    preloads: &Value,
+    request: &Request,
+) -> Option<String> {
+    with_post(editing.post.id, || {
+        page_of(site, editing, preloads, request)
+    })
+}
+
+fn page_of(
     site: &dyn PostsSite,
     editing: &Editing,
     preloads: &Value,
@@ -334,8 +353,8 @@ pub fn editor_page(
         assets: Some(&more),
         footer: Some(&footer),
         late: None,
+        callback: None,
         grid: false,
-        ends: false,
     };
     // `edit-form-blocks.php` leaves PHP with a line break, and the footer
     // starts with the one that ends the markup.

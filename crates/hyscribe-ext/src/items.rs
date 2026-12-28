@@ -122,6 +122,7 @@ const LISTS: &[(&str, List)] = &[
     ("admin.meta_boxes", |g| &mut g.meta_boxes),
     ("admin.bar_nodes", |g| &mut g.bar_nodes),
     ("admin.core_settings", |g| &mut g.core_settings),
+    ("admin.hidden_items", |g| &mut g.hidden_items),
 ];
 
 /// Each flag an item can be.
@@ -330,6 +331,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("admin.meta_boxes", "Meta boxes it adds to the editors of"),
     ("admin.bar_nodes", "Admin bar items it adds"),
     ("admin.core_settings", "Core settings screens it adds to"),
+    ("admin.hidden_items", "WordPress's menu entries it hides"),
     (LIMITS, "Limits"),
 ];
 
@@ -975,6 +977,7 @@ fn every_field(grants: Grants, tables: Tables) {
         meta_boxes: _,
         bar_nodes: _,
         core_settings: _,
+        hidden_items: _,
         plugin_file: _,
     } = grants;
     let Tables {

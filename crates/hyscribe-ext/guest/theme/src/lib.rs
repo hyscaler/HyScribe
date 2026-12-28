@@ -19,7 +19,7 @@ use core::hint::black_box;
 use hyscribe_sdk::assets::{self, Asset, AssetKind};
 use hyscribe_sdk::customize::{self, CustomizeKind};
 use hyscribe_sdk::theme::{self, TemplateFile};
-use hyscribe_sdk::{Plugin, SdkError, Theme, Value, hooks, options, template};
+use hyscribe_sdk::{Plugin, SdkError, Theme, Value, admin, blocks, hooks, options, template};
 
 hyscribe_sdk::callbacks! {
     enum Cb {
@@ -50,6 +50,7 @@ hyscribe_sdk::callbacks! {
         More => more,
         Classes => classes,
         Patterns => patterns,
+        Sized => sized,
     }
 }
 
@@ -131,6 +132,43 @@ fn calls(_: Vec<Value>) -> Answer {
         &customize::add(CustomizeKind::Setting, "links", "{", &[]),
         &customize::remove(CustomizeKind::Control, "x"),
         &customize::remove(CustomizeKind::Panel, "y"),
+        &customize::register_type(CustomizeKind::Section, "own-more", "<li></li>"),
+        &customize::register_panel_type("own_panel", "a", "b"),
+        &customize::register_type(CustomizeKind::Panel, "own", "a"),
+        &customize::register_type(CustomizeKind::Control, "own", "<p></SCRIPT>"),
+        &customize::register_type(CustomizeKind::Control, "own", "<!-- <p>"),
+        &customize::register_type(CustomizeKind::Control, "o n", ""),
+        &customize::register_type(CustomizeKind::Control, "", ""),
+        &customize::register_type(CustomizeKind::Setting, "own", ""),
+        &customize::register_type_like(CustomizeKind::Control, "own-color", "color"),
+        &customize::change(
+            CustomizeKind::Setting,
+            "blogname",
+            r#"{"transport":"postMessage"}"#,
+        ),
+        &customize::change(
+            CustomizeKind::Setting,
+            "blogname",
+            r#"{"transport":"refresh","capability":"read"}"#,
+        ),
+        &customize::change(
+            CustomizeKind::Panel,
+            "p",
+            r#"{"title":"P","description":"d","priority":1}"#,
+        ),
+        &customize::change(
+            CustomizeKind::Section,
+            "s",
+            r#"{"title":"S","description":"","priority":2,"panel":"p","description_hidden":true}"#,
+        ),
+        &customize::change(
+            CustomizeKind::Control,
+            "c",
+            r#"{"label":"C","description":"","priority":3,"section":"s","json":{"palette":[]}}"#,
+        ),
+        &customize::change(CustomizeKind::Partial, "x", r#"{"title":"X"}"#),
+        &customize::change(CustomizeKind::Control, "c", "{"),
+        &customize::change(CustomizeKind::Control, "c", "1"),
         &theme::templates(&[]),
     ])))
 }
@@ -232,13 +270,33 @@ fn patterns(_: Vec<Value>) -> Answer {
         let mut parts = line.splitn(3, '\t').map(String::from);
         let mut part = || parts.next().unwrap_or_default();
         let (kind, name, properties) = (part(), part(), part());
-        let register = match kind.as_str() {
-            "category" => theme::register_block_pattern_category,
-            _ => theme::register_block_pattern,
-        };
-        register(&name, &properties).map_err(why)?;
+        match kind.as_str() {
+            "category" => theme::register_block_pattern_category(&name, &properties),
+            "style" => theme::register_block_style(&name, &properties),
+            "support" => theme::add_support(&name, &[]),
+            "tags" => tags(),
+            "rendered" => rendered(&name, &properties),
+            _ => theme::register_block_pattern(&name, &properties),
+        }
+        .map_err(why)?;
     }
     Ok(Value::Null)
+}
+
+/// Tags a theme's setup calls on `init`, where no page renders.
+fn tags() -> Result<(), SdkError> {
+    let text = [Value::Text("https://example.org/a".into())];
+    template::print("esc_url", &text)?;
+    template::print("wp_kses_post", &text)?;
+    template::get("get_template_directory_uri", &[]).map(drop)
+}
+
+/// The pattern `name` of what `blocks` render as while `init` runs.
+fn rendered(name: &str, blocks: &str) -> Result<(), SdkError> {
+    let html = String::from_utf8_lossy(&blocks::do_blocks(blocks)?).replace('"', "'");
+    let html = html.replace('\n', "");
+    let properties = format!("{{\"title\":\"Rendered\",\"content\":\"{html}\"}}");
+    theme::register_block_pattern(name, &properties)
 }
 
 /// Whether the option asks for menus: `menus`, or `panels` for widgets that
@@ -304,9 +362,13 @@ fn widgets(_: Vec<Value>) -> Answer {
 }
 
 /// `customize_register`: a panel, a section, settings, a control and a
-/// partial, as a theme adds them, with one replaced and one removed.
+/// partial, as a theme adds them, with one replaced and one removed, or
+/// nothing while `ext_note` is `bare`.
 fn register(_: Vec<Value>) -> Answer {
     let why = |e: SdkError| format!("{e:?}");
+    if options::get("ext_note").map_err(why)? == Some(Value::Text("bare".into())) {
+        return Ok(Value::Null);
+    }
     let number = u32::from;
     let panel = r#"{"title":"Panel"}"#;
     let section = r#"{"title":"Links","panel":"hyscribe_panel"}"#;
@@ -345,6 +407,9 @@ fn register(_: Vec<Value>) -> Answer {
         let typed = r#"{"type":"hyscribe","default":"typed"}"#;
         let sanitize = [("sanitize_callback", number(Cb::Sanitize))];
         customize::add(CustomizeKind::Setting, "hyscribe_typed", typed, &sanitize).map_err(why)?;
+    }
+    if options::get("ext_note").map_err(why)? == Some(Value::Text("types".into())) {
+        types().map_err(why)?;
     }
     // An option the manifest does not name is refused.
     let own = r#"{"type":"option","capability":"manage_options","default":null}"#;
@@ -400,6 +465,29 @@ fn register(_: Vec<Value>) -> Answer {
         partials()?;
     }
     Ok(Value::Null)
+}
+
+/// A type of each kind of the theme's own, one like core's, a control of
+/// it, and core's site title presented otherwise.
+fn types() -> Result<(), SdkError> {
+    customize::register_panel_type("own-panel", "<li>panel</li>", "<li>frame</li>")?;
+    customize::register_type(CustomizeKind::Section, "own-section", "<li>section</li>")?;
+    customize::register_type(CustomizeKind::Control, "own-control", "<li>control</li>")?;
+    customize::register_type_like(CustomizeKind::Control, "own-color", "color")?;
+    let unlike = customize::register_type_like(CustomizeKind::Control, "own", "none");
+    let taken = customize::register_type(CustomizeKind::Control, "color", "");
+    if unlike.is_ok() || taken.is_ok() {
+        return Err(SdkError::Failed("a type that cannot be registered".into()));
+    }
+    let color = r##"{"section":"title_tagline","settings":"hyscribe_plain","class":"WP_Customize_Color_Control","type":"own-color","json":{"palette":["#000000"]}}"##;
+    customize::add(CustomizeKind::Control, "hyscribe_color", color, &[])?;
+    let later = r#"{"transport":"postMessage"}"#;
+    customize::change(CustomizeKind::Setting, "blogname", later)?;
+    customize::change(
+        CustomizeKind::Control,
+        "hyscribe_color",
+        r#"{"label":"Tint"}"#,
+    )
 }
 
 /// The partials of `reference/customize-refresh/refresh.php`.
@@ -537,6 +625,28 @@ fn marked(args: &[Value], mark: &str) -> Answer {
 /// number: what it prints from the comment, the arguments and the depth.
 fn listed(args: Vec<Value>) -> Answer {
     Ok(Value::Text(rounds(&[&args])))
+}
+
+/// `sanitize_option_ext_note`: a size it refuses, one it warns of, one it
+/// takes out of the option and one it stops at.
+fn sized(args: Vec<Value>) -> Answer {
+    let given = args.into_iter().next().unwrap_or(Value::Null);
+    let held = match &given {
+        Value::Json(json) => json.clone(),
+        _ => return Ok(given),
+    };
+    let told = |message: &str, kind: &str| {
+        admin::add_settings_error("ext_note", "ext_size", message, kind)
+            .map_err(|e| format!("{e:?}"))
+    };
+    if held.contains(r#""size":"refused""#) {
+        told("That size is refused.", "error")?;
+    } else if held.contains(r#""size":"warned""#) {
+        told("That size is odd.", "warning")?;
+    } else if held.contains(r#""size":"broken""#) {
+        panic!("a broken size");
+    }
+    Ok(Value::Json(held.replace(r#""size":"gone""#, "")))
 }
 
 /// A sanitize filter at priority 5, before the setting's own callback.
@@ -696,6 +806,7 @@ impl Plugin for TestTheme {
         hooks::on_filter("customize_render_partials_response", Cb::Counted, 10, 3).map_err(why)?;
         hooks::on_filter("excerpt_more", Cb::More, 10, 1).map_err(why)?;
         hooks::on_filter("body_class", Cb::Classes, 10, 1).map_err(why)?;
+        hooks::on_filter("sanitize_option_ext_note", Cb::Sized, 10, 1).map_err(why)?;
         theme::templates(&[
             file("index.php", None, &[]),
             file("single.php", None, &[]),

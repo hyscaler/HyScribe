@@ -5,12 +5,13 @@
 //! extensions hooked into them.
 
 use hyscribe_model::block_templates::part_of;
+use hyscribe_model::hooks::{apply_filters_taking_any, has_filter};
 use hyscribe_model::{Post, PostQuery, Term};
-use hyscribe_phpser::{Value, is_empty_string};
+use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use crate::block_hooks::{
     Callback, TemplateFields, apply_block_hooks_to_content, ignored_meta, in_template_part,
-    template_context,
+    template_context, template_entries,
 };
 use crate::template_types::theme_default_type;
 
@@ -42,6 +43,51 @@ pub fn names_term(terms: &[Term], name: &[u8]) -> bool {
     terms
         .iter()
         .any(|term| term.name.eq_ignore_ascii_case(name))
+}
+
+/// The filter of what `get_block_templates()` finds.
+pub const FOUND: &str = "get_block_templates";
+
+/// The most templates its answer is read for.
+const MOST_FOUND: usize = 1024;
+
+fn list(values: impl IntoIterator<Item = Value>) -> Value {
+    let values = values.into_iter().enumerate();
+    Value::Array(
+        values
+            .map(|(n, value)| (Key::Int(n as i64), value))
+            .collect(),
+    )
+}
+
+/// `apply_filters( 'get_block_templates', $query_result, $query,
+/// $template_type )`: each template an array of its fields, the slugs of
+/// those `saved` in the query's `slug__not_in` as PHP has added them. An
+/// answer that is no list leaves what was found, and a template without a
+/// slug is dropped.
+pub fn filter_found(
+    found: Vec<Value>,
+    mut query: Vec<(Key, Value)>,
+    saved: Option<Vec<Vec<u8>>>,
+    kind: &str,
+) -> Vec<Value> {
+    let args = || {
+        let saved = saved.map(|slugs| list(slugs.into_iter().map(Value::String)));
+        query.extend(saved.map(|slugs| (Key::String(b"slug__not_in".to_vec()), slugs)));
+        let kind = Value::String(kind.as_bytes().to_vec());
+        vec![Value::Array(query), kind]
+    };
+    let slug = |template: &Value| {
+        let slug = template.get_str("slug").and_then(Value::as_bytes);
+        slug.is_some_and(|slug| !slug.is_empty())
+    };
+    match apply_filters_taking_any(FOUND, list(found.iter().cloned()), args) {
+        Value::Array(kept) => {
+            let kept = kept.into_iter().map(|(_, template)| template).filter(slug);
+            kept.take(MOST_FOUND).collect()
+        }
+        _ => found,
+    }
 }
 
 /// `resolve_block_template()`'s template for a visitor: its slug, and its
@@ -111,12 +157,7 @@ pub fn block_template(
         let text = Text::new(post.title, post.excerpt, &post.status, "custom");
         (priority(&post.name), post.name, content, text)
     });
-    // The first of those of the highest priority, as PHP's sort is stable.
-    let first = customised
-        .chain(files)
-        .chain(plugins)
-        .min_by_key(|(at, ..)| *at);
-    first.map(|(_, slug, content, text)| {
+    let hooked = |(_, slug, content, text): (usize, Vec<u8>, Vec<u8>, Text)| {
         let context =
             template_context(&text.fields(theme.slug().as_bytes(), &slug, &content, None));
         let hooked = apply_block_hooks_to_content(
@@ -125,8 +166,43 @@ pub fn block_template(
             Callback::InsertAndSet,
             theme.slug().as_bytes(),
         );
-        (slug, hooked)
-    })
+        (slug, hooked, text)
+    };
+    let found = customised.chain(files).chain(plugins);
+    // The first of those of the highest priority, as PHP's sort is stable.
+    if !has_filter(FOUND) {
+        let first = found.min_by_key(|(at, ..)| *at).map(hooked);
+        return first.map(|(slug, content, _)| (slug, content));
+    }
+    let file = |slug: &[u8]| {
+        let file = theme.template(&[String::from_utf8_lossy(slug).into_owned()]);
+        file.map(|(_, content)| content.to_vec())
+    };
+    let mut saved = Vec::new();
+    let mut objects = Vec::new();
+    for one in found {
+        let (slug, content, text) = hooked(one);
+        saved.extend((text.source == "custom").then(|| slug.clone()));
+        let fields = text.fields(theme.slug().as_bytes(), &slug, &content, None);
+        let mut object = template_entries(&fields);
+        let has_file = Value::Bool(file(&slug).is_some());
+        object.push((Key::String(b"has_theme_file".to_vec()), has_file));
+        objects.push(Value::Array(object));
+    }
+    let asked = list(slugs.iter().map(|slug| Value::String(slug.to_vec())));
+    let query = vec![(Key::String(b"slug__in".to_vec()), asked)];
+    let text = |template: &Value, name: &str| {
+        let text = template.get_str(name).and_then(Value::as_bytes);
+        text.unwrap_or_default().to_vec()
+    };
+    let kept = filter_found(objects, query, Some(saved), "wp_template").into_iter();
+    let kept = kept.map(|template| (text(&template, "slug"), text(&template, "content")));
+    let (slug, content) = kept.min_by_key(|(slug, _)| priority(slug))?;
+    let content = match file(&slug) {
+        Some(file) if is_empty_string(&content) => file,
+        _ => content,
+    };
+    Some((slug, content))
 }
 
 /// What a template's title, description, status and source are.

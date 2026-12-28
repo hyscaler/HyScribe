@@ -9,7 +9,7 @@ use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, remove_query_a
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_render::link::items_route;
 use hyscribe_render::post::POST_FORMATS;
-use hyscribe_render::template_types::{DEFAULT_TYPES, theme_default_type};
+use hyscribe_render::template_types::{DEFAULT_TYPES, part_areas, theme_default_type};
 use hyscribe_render::theme::Theme;
 
 use crate::assets::{Assets, Urls};
@@ -151,10 +151,7 @@ pub fn custom_settings(
         ("postsPerPage", Value::String(posts_per_page)),
         ("styles", Value::Null),
         ("defaultTemplateTypes", template_types(theme)),
-        (
-            "defaultTemplatePartAreas",
-            crate::editor::form::part_areas(),
-        ),
+        ("defaultTemplatePartAreas", part_areas()),
         ("supportsLayout", Value::Bool(theme.has_theme_json())),
         (
             "supportsTemplatePartsMode",
@@ -373,8 +370,8 @@ pub fn site_editor_page(
         assets: Some(&more),
         footer: None,
         late: None,
+        callback: None,
         grid: false,
-        ends: false,
     };
     let page = Page {
         screen: Screen {

@@ -1869,8 +1869,8 @@ fn the_pane_knows_its_last_control() {
     assert!(controls.contains("nav_menu_locations[three]"), "{controls}");
     let numbers = controls.split("\"instanceNumber\":").skip(1);
     let numbers = numbers.map(|rest| {
-        let end = rest.find(|digit: char| !digit.is_ascii_digit());
-        rest[..end.unwrap()].parse::<i64>().unwrap()
+        let mut parts = rest.split(|digit: char| !digit.is_ascii_digit());
+        parts.next().unwrap().parse::<i64>().unwrap()
     });
     assert_eq!(numbers.max(), Some(shown.controls));
 }

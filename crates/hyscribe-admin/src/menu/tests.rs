@@ -278,6 +278,9 @@ impl MenuUser for Caps {
     fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
         Vec::new()
     }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 fn dashboard() -> Screen<'static> {
@@ -618,6 +621,9 @@ impl MenuUser for Paged {
     fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
         self.1.clone()
     }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 fn plugin(
@@ -787,6 +793,9 @@ fn a_hidden_entry_changes_only_the_menu() {
             plugin(Some("ext-top"), "nope", "ext-denied", None),
             plugin(None, "read", "ext-alone", None),
             plugin(Some("ext-alone"), "read", "ext-sub", None),
+            plugin(None, "nope", "ext-shut", None),
+            plugin(Some("ext-shut"), "read", "ext-stays", None),
+            plugin(Some("ext-shut"), "read", "ext-leaves", None),
         ]
     };
     let entries = [
@@ -797,6 +806,7 @@ fn a_hidden_entry_changes_only_the_menu() {
         ("ext-top", "ext-denied"),
         ("ext-top", "ext-none"),
         ("ext-none", "ext-gone"),
+        ("ext-shut", "ext-leaves"),
         ("options-general.php", "options-writing.php"),
     ];
     let hidden = entries.map(|(menu, item)| (menu.to_string(), item.to_string()));
@@ -821,7 +831,8 @@ fn a_hidden_entry_changes_only_the_menu() {
     let reader = user(&["read"]);
     for (user, writing) in [(&admin, true), (&reader, false)] {
         assert!(opens(user, &asked("admin.php", "ext-gone")));
-        for page in ["ext-top", "ext-alone", "ext-sub"] {
+        // The last one's own capability decides, not its menu's.
+        for page in ["ext-top", "ext-alone", "ext-sub", "ext-leaves"] {
             assert!(opens(user, &asked("admin.php", page)), "{page}");
         }
         assert!(!opens(user, &asked("admin.php", "ext-denied")));
@@ -1003,6 +1014,9 @@ impl MenuUser for Shop {
     fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
         Vec::new()
     }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 /// Each takes the first free place from its position, or after Comments,
@@ -1079,6 +1093,9 @@ impl MenuUser for Under {
     }
     fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
         self.1.clone()
+    }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        Vec::new()
     }
 }
 
@@ -1197,6 +1214,9 @@ impl MenuUser for Taxed {
         None
     }
     fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
+        Vec::new()
+    }
+    fn hidden_items(&self) -> Vec<(String, String)> {
         Vec::new()
     }
 }

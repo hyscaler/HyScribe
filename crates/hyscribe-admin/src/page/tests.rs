@@ -66,6 +66,9 @@ impl MenuUser for Fake {
             Vec::new()
         }
     }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 impl BarSite for Fake {

@@ -30,9 +30,7 @@ pub trait MenuUser {
     fn plugin_pages(&self) -> Vec<PluginPage>;
     /// The entries the active extensions take out with
     /// `remove_submenu_page()`, each with its menu.
-    fn hidden_items(&self) -> Vec<(String, String)> {
-        Vec::new()
-    }
+    fn hidden_items(&self) -> Vec<(String, String)>;
     /// Whether the active theme has the classic Widgets screen, which
     /// [`crate::widgets::classic_screen`] answers.
     fn classic_widgets(&self) -> bool {

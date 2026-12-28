@@ -135,6 +135,9 @@ impl MenuUser for Fake {
     fn plugin_pages(&self) -> Vec<crate::menu::PluginPage> {
         Vec::new()
     }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 impl BarSite for Fake {

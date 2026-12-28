@@ -5,7 +5,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-28: Taxonomies of extensions on posts and pages
 
 - A taxonomy an extension registers for `post` or `page` is served as WordPress serves it: its box in the classic editor with Add New and the most used terms, its column, Quick Edit and Bulk Edit in the lists, and its field, filters, links and description in the REST API, where the block editor's panel reads and saves it. Assigning a term needs the taxonomy's `assign_terms`, adding one its `edit_terms`. Before, its terms were left out of all of these, and a form that sent them was answered 501 or lost them
-- A published post without a term is given the taxonomy's `default_term` where that term exists
+- A saved post without a term is given the taxonomy's `default_term` where that term exists
 - The block editor opens for a post another person is editing and says who, leaving them the lock, and for the address with a `message` that an action sends back to; both were answered 501
 - A form may send `tags_input` and the fields of the old post formats (`_format_url`, `_format_quote` and others), each cleaned as WordPress cleans it; they were answered 501. A user who may not edit posts sets no tags by `tags_input`, which WordPress does not check
 - Fixed: deleting a post without a title or any content over REST says that it cannot be deleted, no longer that the database failed

@@ -1466,6 +1466,26 @@ fn front_end_reads(registered: &[Registered]) {
     super::site::OWN_TYPES.set(Box::leak(types.into_boxed_slice()));
 }
 
+/// Gives the thread's front end the taxonomies of `registered`.
+fn front_end_taxonomies(registered: &[Registered]) {
+    let taxonomies: Vec<hyscribe_render::types::Taxonomy> = registered
+        .iter()
+        .filter_map(|item| match item {
+            Registered::Taxonomy {
+                name,
+                object_types,
+                args,
+            } => Some(hyscribe_render::types::Taxonomy::registered(
+                name,
+                object_types,
+                args,
+            )),
+            Registered::PostType { .. } => None,
+        })
+        .collect();
+    super::site::OWN_TAXONOMIES.set(Box::leak(taxonomies.into_boxed_slice()));
+}
+
 /// The post meta of `reference/rest/own-posts.php`.
 fn own_meta() -> Vec<crate::RegisteredMeta> {
     let meta = |subtype: &str, key: &str, args: &str| crate::RegisteredMeta {
@@ -1619,22 +1639,7 @@ fn own_posts_answer_as_php() {
     let over = |pretty| posts_site(registered.clone(), &caps, pretty);
     let sites = (over(false), over(true));
     front_end_reads(&registered);
-    let taxonomies: Vec<hyscribe_render::types::Taxonomy> = registered
-        .iter()
-        .filter_map(|item| match item {
-            Registered::Taxonomy {
-                name,
-                object_types,
-                args,
-            } => Some(hyscribe_render::types::Taxonomy::registered(
-                name,
-                object_types,
-                args,
-            )),
-            Registered::PostType { .. } => None,
-        })
-        .collect();
-    super::site::OWN_TAXONOMIES.set(Box::leak(taxonomies.into_boxed_slice()));
+    front_end_taxonomies(&registered);
     let mut failures = Vec::new();
     for case in &cases {
         let site = if case.flag("pretty") {
@@ -1674,6 +1679,97 @@ fn own_posts_answer_as_php() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// The taxonomies `reference/rest/core-taxes.sql` has the plugin register for
+/// posts and pages.
+fn core_taxes() -> Vec<Registered> {
+    vec![
+        taxonomy(
+            "ext_topic",
+            &["post", "page"],
+            r#"{"hierarchical":true,"show_in_rest":true,"rest_base":"topics","labels":{"name":"Topics","singular_name":"Topic"}}"#,
+        ),
+        taxonomy(
+            "ext_mark",
+            &["post", "page"],
+            r#"{"show_in_rest":true,"labels":{"name":"Marks","singular_name":"Mark"}}"#,
+        ),
+        taxonomy(
+            "ext_kept",
+            &["post"],
+            r#"{"show_in_rest":true,"public":false,"show_ui":true,"capabilities":{"manage_terms":"ext_manage","edit_terms":"ext_edit","delete_terms":"ext_delete","assign_terms":"ext_assign"}}"#,
+        ),
+        taxonomy("ext_plain", &["post"], r#"{"show_admin_column":true}"#),
+    ]
+}
+
+/// The site of `reference/rest/core-taxes.sql`.
+fn core_taxes_site() -> Oracle {
+    let state = include_str!("../../../../reference/rest/core-taxes.sql");
+    let content = content::default_install_with(state);
+    let caps: &[&str] = &["ext_manage", "ext_edit"];
+    let mut site = posts_site_over(content, (core_taxes(), caps, false), |_| {});
+    site.metas = Vec::new();
+    front_end_taxonomies(&site.registered);
+    site
+}
+
+/// The fields, links, filters and descriptions of taxonomies on core's types
+/// are PHP's (`core-taxes.tsv`), but in the content the plugin's own filter
+/// marks; its writes are compared where they are written.
+#[test]
+fn taxonomies_on_core_s_types_answer_as_php() {
+    let golden = include_str!("../../tests/golden/core-taxes.tsv");
+    let site = core_taxes_site();
+    let unported = ["include_children", "operator]=AND ", "=OR "];
+    let marked = |body: &[u8]| String::from_utf8_lossy(body).contains("<!-- ext -->");
+    let mut failures = Vec::new();
+    let mut compared = 0;
+    for case in rest_cases(golden) {
+        let target = format!("{} ", case.target);
+        let read = ["GET", "OPTIONS"].contains(&case.method.as_str());
+        if !read || marked(&case.body) || unported.iter().any(|name| target.contains(name)) {
+            continue;
+        }
+        let served = serve_with(&site, &case);
+        if served.status != case.status || served.body != case.body {
+            failures.push(format!(
+                "{} {} {}\n  php {} {}\n  our {} {}",
+                case.who,
+                case.method,
+                case.target,
+                case.status,
+                String::from_utf8_lossy(&case.body),
+                served.status,
+                String::from_utf8_lossy(&served.body)
+            ));
+        }
+        compared += 1;
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(compared, 173);
+}
+
+/// The terms of an extension's taxonomy are saved with a post as the type's
+/// own are, by who may assign them.
+#[test]
+fn a_post_s_save_has_the_terms_of_an_extension_s_taxonomy() {
+    let site = core_taxes_site();
+    let saved = |body: &str| {
+        let asked = Asked::new("administrator", "PUT", "/wp/v2/posts/1", body);
+        let (plan, served) = on(&site, &asked, Outcome::Written(1));
+        let terms = plan.map(|plan| match plan.write {
+            Write::Save(save) => save.registered_terms,
+            other => panic!("{other:?}"),
+        });
+        (terms, served.status)
+    };
+    let body = r#"{"topics":[9802],"ext_mark":[9804,9803]}"#;
+    let terms = vec![("ext_topic", vec![9802]), ("ext_mark", vec![9804, 9803])];
+    assert_eq!(saved(body), (Some(terms), 200));
+    assert_eq!(saved(r#"{"title":"x"}"#), (Some(Vec::new()), 200));
+    assert_eq!(saved(r#"{"ext_kept":[9805]}"#), (None, 403));
 }
 
 /// A `rest_base` with a slash is the type's, not core posts', and a type

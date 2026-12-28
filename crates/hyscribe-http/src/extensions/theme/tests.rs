@@ -5644,6 +5644,18 @@ async fn the_head_s_background_style_is_served_as_far_as_ported() {
         let page = (&opened, &request, &reads);
         let preview = theme.preview_widget(page, None, (b"search", None));
         assert_eq!(preview, Err(UNSERVED.into()));
+        // The mod is a theme's that supports the background.
+        for (support, shown) in [("title-tag", false), ("custom-background", true)] {
+            let theme = Theme::default();
+            let support = ThemeCall::AddSupport(support.into(), Vec::new());
+            assert_eq!(theme.answer(&support), Ok(Value::Null));
+            let handle = tokio::runtime::Handle::current();
+            let reads = crate::reads::Reads::new(&tinted, handle);
+            let page = (&tinted, &request, &reads);
+            let preview = theme.preview_widget(page, None, (b"search", None));
+            let preview = String::from_utf8(preview.unwrap()).unwrap();
+            assert_eq!(preview.contains("custom-background"), shown, "{preview}");
+        }
         let pattern = vec![("default-color", text("%3$s"))];
         assert_eq!(head(&bare, pattern.clone()), Err(UNSERVED.into()));
         // The footer has no background to work out.
@@ -9568,6 +9580,7 @@ fn html5_kinds_are_the_themes_own() {
     theme.answer(&html5(&["navigation-widgets"])).unwrap();
     assert!(theme.supports_kind("html5", "navigation-widgets"));
     assert!(!theme.supports_kind("html5", "script"));
+    assert!(!theme.supports_kind("html5", "search-form"));
     // Without a list core adds the three it began with.
     theme
         .answer(&ThemeCall::AddSupport("html5".into(), Vec::new()))

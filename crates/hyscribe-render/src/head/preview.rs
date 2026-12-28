@@ -258,8 +258,11 @@ impl WidgetPreview<'_> {
             late.reverse();
         }
         // Core registers a block's `-theme` stylesheet on demand only.
-        let of_core = |handle: &str| handle.starts_with("wp-block-") && handle.ends_with("-theme");
-        let blocks = assets.styles.iter().filter(|handle| !of_core(handle));
+        let on_demand = |handle: &str| {
+            let block = handle.strip_suffix("-theme");
+            block.is_some_and(|block| core_style_handles().iter().any(|core| *core == block))
+        };
+        let blocks = assets.styles.iter().filter(|handle| !on_demand(handle));
         late.extend(blocks.flat_map(|handle| head.enqueued(handle, siteurl)));
         late.extend(self.site.extension_styles().iter().map(Style::extension));
         // wp_enqueue_stored_styles(): in the footer of a classic theme alone.

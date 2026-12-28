@@ -130,11 +130,9 @@ pub trait Site {
     /// the site does not render one.
     fn widget_preview(
         &self,
-        _request: &hyscribe_render::site::Request,
-        _widget: (&[u8], Option<&Value>),
-    ) -> Option<Vec<u8>> {
-        None
-    }
+        request: &hyscribe_render::site::Request,
+        widget: (&[u8], Option<&Value>),
+    ) -> Option<Vec<u8>>;
     /// `rest_url( $path )`, `path` starting with `/`.
     fn rest_url(&self, path: &str) -> String;
     /// `wp_verify_nonce( $nonce, $action )` for the logged in cookie's

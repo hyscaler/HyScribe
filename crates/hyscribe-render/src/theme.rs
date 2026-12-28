@@ -1265,4 +1265,4 @@ fn patterns(json: &[u8]) -> HashMap<Vec<u8>, Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

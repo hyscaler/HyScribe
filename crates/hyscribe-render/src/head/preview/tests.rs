@@ -4,6 +4,7 @@ use super::*;
 use crate::fixture::DefaultInstall;
 use crate::head::classic::Link;
 use crate::head::title::Context;
+use crate::theme::tests::package;
 use crate::theme::twentytwentyfive;
 
 /// The fixture with stylesheets an extension enqueued.
@@ -50,9 +51,13 @@ impl Site for Styled {
     }
 }
 
-/// The preview of a block widget holding `markup`, in its head and its body.
+/// The preview of a block widget holding `markup` under Twenty Twenty-Five or
+/// a classic theme with block styles, in its head and its body.
 fn previewed(markup: &str, classic: bool) -> (String, String) {
-    let theme = twentytwentyfive();
+    let theme = match classic {
+        true => package(false, &[("wp-block-styles", "true")], &[]),
+        false => twentytwentyfive(),
+    };
     let install = DefaultInstall {
         home: b"http://127.0.0.1:8081".to_vec(),
     };
@@ -117,7 +122,8 @@ fn late_styles_print_in_the_order_they_were_added() {
 }
 
 /// Core's `-theme` stylesheets are those of `wp-block-library-theme` in a
-/// preview, which only a classic theme prints, as it does the layout rules.
+/// preview, which only a classic theme prints, as it does the layout rules
+/// and, without a `theme.json`, a group's inner container.
 #[test]
 fn a_classic_theme_s_preview_has_the_library_s_theme_styles() {
     let group = r#"<!-- wp:group {"layout":{"type":"flex","flexWrap":"nowrap"}} --><div class="wp-block-group"></div><!-- /wp:group -->"#;
@@ -129,4 +135,10 @@ fn a_classic_theme_s_preview_has_the_library_s_theme_styles() {
     let (head, body) = previewed(group, false);
     assert_eq!(places(&head, &[library]), [None]);
     assert_eq!(places(&body, &["core-block-supports"]), [None]);
+    let plain = r#"<!-- wp:group --><div class="wp-block-group"></div><!-- /wp:group -->"#;
+    let contained = |classic: bool| {
+        let (_, body) = previewed(plain, classic);
+        body.contains("wp-block-group__inner-container")
+    };
+    assert!(contained(true) && !contained(false));
 }

@@ -695,7 +695,7 @@ fn core_style_handles_follow_the_registry() {
 
 /// The theme of a package `kite`, a child of `string` when `child`, with
 /// `features` and `formats`.
-fn package(child: bool, features: &[(&str, &str)], formats: &[&'static str]) -> Theme {
+pub(crate) fn package(child: bool, features: &[(&str, &str)], formats: &[&'static str]) -> Theme {
     packaged(package_files(child, features, formats))
 }
 

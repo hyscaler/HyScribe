@@ -3636,7 +3636,7 @@ function hyscribe_test_forms_load() {
 					'post_author'    => 1,
 					'post_name'      => 'shop',
 					'post_title'     => 'Shop',
-					'post_content'   => '<!-- wp:paragraph --><p>Shop</p>',
+					'post_content'   => '<!-- wp:paragraph --><p>Shop</p><!-- /wp:paragraph -->',
 					'post_parent'    => 0,
 					'comment_status' => 'closed',
 				)

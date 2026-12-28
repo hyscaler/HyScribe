@@ -3905,6 +3905,9 @@ impl Sql {
         self.text.push_str(statement.sql());
         #[cfg(test)]
         self.portable.push_str("/* checked */");
+        for value in statement.params() {
+            self.bind(Bind::Text(value.clone()));
+        }
     }
 
     /// Appends `n` in decimal: digits only.

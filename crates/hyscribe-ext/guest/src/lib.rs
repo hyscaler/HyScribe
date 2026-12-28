@@ -2092,7 +2092,7 @@ fn missing_shop_page() -> Result<(), SdkError> {
     {
         return Ok(());
     }
-    let id = shop_page("shop", "Shop", "<!-- wp:paragraph --><p>Shop</p>")?;
+    let id = shop_page("shop", "Shop", "<!-- wp:paragraph --><p>Shop</p><!-- /wp:paragraph -->")?;
     options::set("ext_shop_page", &Value::Int(id as i64), None).map(drop)
 }
 

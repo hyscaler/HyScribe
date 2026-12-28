@@ -3680,6 +3680,53 @@ async fn main_posts_are_found_by_their_published_children() {
     assert_eq!(ids(under(&[901], "other")).await, Vec::<u64>::new());
 }
 
+/// A table read by the rows its grant names keeps their keys bound, in a join
+/// and in a condition on children.
+#[tokio::test]
+async fn main_posts_read_a_table_by_its_granted_rows() {
+    use hyscribe_sqlcheck::clauses::{Children, Compare, Join, Operand, Scalar, Spec};
+    let db = fixture().await;
+    let (read, none) = (["postmeta".to_owned()].into(), Default::default());
+    let scopes = hyscribe_sqlcheck::Scopes {
+        meta_read: ["_wp_page_template".to_owned()].into(),
+        ..Default::default()
+    };
+    let policy = hyscribe_sqlcheck::Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &read,
+        write: &none,
+        personal: false,
+        scopes: &scopes,
+    };
+    let checked =
+        |join: &Join| hyscribe_sqlcheck::check(policy, &join.derived("wp_").unwrap()).unwrap();
+    let query = PostQuery {
+        post_types: vec!["post".into(), "page".into()],
+        limit: 10,
+        ..PostQuery::default()
+    };
+    for (key, found) in [("_wp_page_template", &[2][..]), ("_edit_last", &[])] {
+        let of = Operand::One(Scalar::Text(key.into()));
+        let conditions = vec![("meta_key".to_owned(), Compare::Equal, of)];
+        let children = Children::new(("postmeta", "post_id"), conditions, "part").unwrap();
+        let read = ["meta_value".to_owned()];
+        let join = Join::new(("postmeta", "m", "post_id"), &read, JoinKind::Inner).unwrap();
+        let mut spec = Spec::default();
+        let derived = checked(&join);
+        assert!(!derived.params().is_empty());
+        spec.join(0, join, derived).unwrap();
+        let derived = checked(children.join());
+        spec.children(children, derived).unwrap();
+        let clauses = spec.clauses().unwrap();
+        let posts = db.main_posts(&query, Some(&clauses)).await.unwrap();
+        let ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
+        assert_eq!(ids, found, "{key}");
+        let count = db.count_main_posts(&query, Some(&clauses)).await.unwrap();
+        assert_eq!(count, found.len() as u64);
+    }
+}
+
 /// A `tax_query` by `term_taxonomy_id` reads the relationships alone.
 #[tokio::test]
 async fn term_taxonomy_ids_filter_posts() {

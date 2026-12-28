@@ -91,7 +91,8 @@ const COUNTED: &str = "update_post_term_count_statuses";
 const MOST_COUNTED: usize = 64;
 
 /// `apply_filters( 'update_post_term_count_statuses', array( 'publish' ),
-/// $taxonomy )`: an answer that is no list of texts leaves `publish`.
+/// $taxonomy )`: an answer that is no array, or one too long, leaves
+/// `publish`, and an entry that is no text is no post's status.
 fn counted_statuses(write: &mut Write<'_>, taxonomy: TaxonomyRef<'_>) -> Vec<String> {
     let published = vec!["publish".to_string()];
     if !fired(COUNTED) {
@@ -102,16 +103,13 @@ fn counted_statuses(write: &mut Write<'_>, taxonomy: TaxonomyRef<'_>) -> Vec<Str
     let Value::Array(statuses) = answer else {
         return published;
     };
-    let statuses: Option<Vec<String>> = statuses
-        .iter()
-        .map(|(_, status)| match status {
-            Value::String(text) => String::from_utf8(text.clone()).ok(),
-            _ => None,
-        })
-        .collect();
-    statuses
-        .filter(|statuses| statuses.len() <= MOST_COUNTED)
-        .unwrap_or(published)
+    if statuses.len() > MOST_COUNTED {
+        return published;
+    }
+    let texts = statuses.iter().filter_map(|(_, status)| status.as_bytes());
+    texts
+        .filter_map(|status| String::from_utf8(status.to_vec()).ok())
+        .collect()
 }
 
 /// `wp_update_term_count_now( $tt_ids, $taxonomy )`: the extension's

@@ -186,6 +186,12 @@ fn case_answer(name: &str) -> Option<(&'static str, Value)> {
         "post-counted-private" => Some((counted, list(&["publish", "private"]))),
         "post-counted-draft" => Some((counted, list(&["pending"]))),
         "post-counted-none" => Some((counted, list(&[]))),
+        "post-counted-mixed" => {
+            let entries = [Value::Int(5), text_value("private")];
+            let entries = entries.into_iter().zip(0..);
+            let answer = entries.map(|(status, n)| (Key::Int(n), status)).collect();
+            Some((counted, Value::Array(answer)))
+        }
         _ => None,
     }
 }
@@ -371,7 +377,9 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
         "post-untrash" | "post-untrash-undo" | "post-untrash-refused" | "post-untrash-pending" => {
             u64::from(wp_trash_post(write, ctx, 1).await.unwrap())
         }
-        "post-counted-draft" => wp_insert_post(write, ctx, draft()).await.unwrap(),
+        "post-counted-draft" | "post-counted-mixed" => {
+            wp_insert_post(write, ctx, draft()).await.unwrap()
+        }
         "attachment-update" | "attachment-untrash" => {
             let id = wp_insert_attachment(write, ctx, picture(), "picture.jpg");
             let id = id.await.unwrap();
@@ -578,6 +586,10 @@ async fn act(
             }
             "post-counted-draft" => {
                 let change = |args: &mut PostArgs| args.status = "pending".into();
+                wp_update_post(write, ctx, state, &change).await.map(drop)
+            }
+            "post-counted-mixed" => {
+                let change = |args: &mut PostArgs| args.status = "private".into();
                 wp_update_post(write, ctx, state, &change).await.map(drop)
             }
             "post-counted-none" => {
@@ -1380,6 +1392,43 @@ async fn terms_are_counted_where_one_status_counts() {
     })
     .await;
     assert_eq!(counted, [1, 0, 1]);
+}
+
+/// An answer that is no array, which PHP dies on, and one longer than a count
+/// takes leave `publish`; the longest one taken counts its statuses.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_no_count_takes_counts_published_posts() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let ctx = admin();
+    let long = |most: i64| {
+        let pending = (0..most).map(|n| (Key::Int(n), text_value("pending")));
+        Value::Array(pending.collect())
+    };
+    for (answer, statuses) in [
+        (text_value("pending"), [0, 1]),
+        (long(65), [0, 1]),
+        (long(64), [1, 1]),
+    ] {
+        let id = wp_insert_post(&mut write, &ctx, draft()).await.unwrap();
+        let answer = Some(("update_post_term_count_statuses", answer));
+        let recorder = Arc::new(Recorder(Mutex::default(), false, answer));
+        let dispatch: Arc<dyn Dispatch> = recorder.clone();
+        let mut counted = Vec::new();
+        hooks::within(Some(dispatch), async {
+            for status in ["pending", "publish"] {
+                recorder.0.lock().unwrap().clear();
+                let change = |args: &mut PostArgs| args.status = status.into();
+                wp_update_post(&mut write, &ctx, id, &change).await.unwrap();
+                let fired = recorder.0.lock().unwrap();
+                let count = |line: &&String| line.starts_with("update_term_count\t");
+                counted.push(fired.iter().filter(count).count());
+            }
+        })
+        .await;
+        assert_eq!(counted, statuses);
+    }
 }
 
 /// Answers a `sanitize_option_` filter with what it was handed and the

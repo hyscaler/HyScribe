@@ -1055,6 +1055,7 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
         "search",
         "slug",
         "name",
+        "name__like",
     ];
     only(asked, &served)?;
     let get = |name| lookup(asked, name);
@@ -1094,12 +1095,13 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
     };
     let (number, offset) = page(asked)?;
     // `! empty( $args['search'] )`, of at most a column's width.
-    let search = match get("search") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(text)) if is_empty_string(text) => None,
-        Some(Value::String(text)) => Some(term_text(text)?.to_string()),
-        Some(_) => return Err(UNSERVED),
+    let contained = |name| match get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if is_empty_string(text) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(term_text(text)?.to_string())),
+        Some(_) => Err(UNSERVED),
     };
+    let (search, name_like) = (contained("search")?, contained("name__like")?);
     let child_of = match get("child_of") {
         None | Some(Value::Null) => 0,
         Some(Value::Int(id)) => *id,
@@ -1121,6 +1123,7 @@ fn term_args(reads: &Reads<'_>, asked: &[(Key, Value)]) -> Result<(TermArgs, boo
         parent,
         child_of,
         search,
+        name_like,
         slugs: slugs.collect::<Result<_, &'static str>>()?,
         names: names.collect::<Result<_, &'static str>>()?,
         number,

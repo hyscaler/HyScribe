@@ -304,8 +304,8 @@ impl Uploads {
 
     /// The attachment of `prepared` inserted in one action, then its sizes
     /// made, a cover picture made an attachment of its own, and its
-    /// metadata saved: its ID. The upload is deleted again where the insert
-    /// stops.
+    /// metadata saved: its ID, whatever became of the last two, as PHP
+    /// answers it. The upload is deleted again where the insert stops.
     pub(crate) fn completed(
         &self,
         site: &Site,
@@ -314,24 +314,12 @@ impl Uploads {
         prepared: &Prepared,
     ) -> Result<u64, Refused> {
         let actions = Actions::Pool(writer);
-        Handle::current().block_on(self.complete(site, actions, ctx, prepared))
+        let made = self.complete_kept(site, actions, ctx, prepared);
+        Handle::current().block_on(made).map(kept)
     }
 
-    /// [`Uploads::completed`] with its actions run by `actions`.
-    pub(crate) async fn complete(
-        &self,
-        site: &Site,
-        actions: Actions<'_>,
-        ctx: &Context,
-        prepared: &Prepared,
-    ) -> Result<u64, Refused> {
-        let (id, later) = self.complete_kept(site, actions, ctx, prepared).await?;
-        later.map_or(Ok(id), Err)
-    }
-
-    /// [`Uploads::complete`] for a caller that keeps the attachment whatever
-    /// became of its sizes and metadata, as `media_handle_upload()` does: the
-    /// ID, and why what followed the insert failed.
+    /// [`Uploads::completed`] with its actions run by `actions`: the ID, and
+    /// why what followed the insert failed.
     pub(crate) async fn complete_kept(
         &self,
         site: &Site,
@@ -453,6 +441,15 @@ impl Uploads {
         self.finish(site, actions, ctx, &uploaded, id).await?;
         Ok(Some(id))
     }
+}
+
+/// The attachment of an upload that was inserted, why what followed failed
+/// going to the log.
+pub(crate) fn kept((id, later): (u64, Option<Refused>)) -> u64 {
+    if let Some(refused) = later {
+        eprintln!("uploads: attachment {id} has no metadata: {refused:?}");
+    }
+    id
 }
 
 /// The extension `wp_generate_attachment_metadata()` gives a cover picture

@@ -373,8 +373,8 @@ pub fn site_editor_page(
         assets: Some(&more),
         footer: None,
         late: None,
+        callback: None,
         grid: false,
-        ends: false,
     };
     let page = Page {
         screen: Screen {

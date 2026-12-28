@@ -3315,12 +3315,7 @@ fn kept_answer(
     made: Result<(u64, Option<crate::uploads::Refused>), crate::uploads::Refused>,
 ) -> Result<Result<u64, String>, Unkept> {
     match made {
-        Ok((id, later)) => {
-            if let Some(refused) = later {
-                eprintln!("upload: attachment {id} has no metadata: {refused:?}");
-            }
-            Ok(Ok(id))
-        }
+        Ok(made) => Ok(Ok(crate::uploads::attach::kept(made))),
         Err(refused) => refusal(refused),
     }
 }

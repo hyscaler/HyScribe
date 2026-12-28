@@ -183,8 +183,9 @@ pub trait PageSite: BarSite + Urls {
     fn own_editor(&self, _kind: &str) -> Option<(String, bool)> {
         None
     }
-    /// What the extensions' `admin_enqueue_scripts` callbacks registered
-    /// and enqueued, added to `assets`: their styles, or their scripts.
+    /// What the extensions registered and enqueued since the last call, in
+    /// their `admin_enqueue_scripts` callbacks or later on the page, added to
+    /// `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
     /// `wp_enqueue_registered_block_scripts_and_styles()` in a block editor:
     /// enqueues what the extensions' block types name for it.
@@ -523,8 +524,10 @@ pub struct Extras<'a> {
     /// run, as the screen's own file builds them after `admin-header.php`,
     /// in place of the page's.
     pub late: Option<&'a dyn Fn() -> (String, String)>,
-    /// Whether the page ends with its content, a fatal error's message.
-    pub ends: bool,
+    /// `do_action( $page_hook )` of a plugin's page, run once the header and
+    /// its notices are out: what it printed, after the page's content, and
+    /// whether the page ends there, with a fatal error's message.
+    pub callback: Option<&'a dyn Fn() -> (String, bool)>,
     /// Whether the page is the media grid, as [`removable_query_args`] asks.
     pub grid: bool,
 }
@@ -632,6 +635,7 @@ pub(crate) fn page_with_menu(
     } else {
         site.extension_media(&mut assets, browser)
     };
+    let asked = enqueued || !media.is_empty();
     for (handle, script) in page.script_after {
         let after = Value::Array(vec![(Key::Int(0), text(script))]);
         assets.set_script_data(handle, "after", after);
@@ -732,9 +736,18 @@ pub(crate) fn page_with_menu(
         )));
     }
     html.push_str(content);
-    if extras.ends {
-        return clean_links(&html);
+    if let Some(callback) = extras.callback {
+        let (printed, ends) = callback();
+        html.push_str(&printed);
+        if ends {
+            return clean_links(&html);
+        }
     }
+    // `wp_enqueue_media()` of a page's callback or of `admin_footer`'s.
+    let media = |assets: &mut Assets| match asked {
+        true => media.clone(),
+        false => site.extension_media(assets, browser),
+    };
     html.push_str(&footer(site, (page, extras), (&mut assets, &media)));
     clean_links(&html)
 }
@@ -1194,7 +1207,7 @@ fn screen_meta(page: &Page, screen_options: &str) -> String {
 fn footer(
     site: &dyn PageSite,
     (page, extras): (&Page, &Extras),
-    (assets, media): (&mut Assets, &str),
+    (assets, media): (&mut Assets, &dyn Fn(&mut Assets) -> String),
 ) -> String {
     let urls: &dyn Urls = site;
     let thanks = format!(
@@ -1214,7 +1227,7 @@ fn footer(
     let footer = do_action_printing("admin_footer", &[&Vec::<u8>::new()], Vec::new());
     out.push_str(&String::from_utf8_lossy(&footer));
     out.push_str(page.admin_footer);
-    out.push_str(media);
+    out.push_str(&media(assets));
     let login = site.login_url();
     let same_domain = login.starts_with(page.origin);
     let src = String::from_utf8_lossy(&add_query_arg(
@@ -1251,6 +1264,9 @@ fn footer(
         out.push('\t');
     }
     let siteurl = urls.site_url();
+    // What the extensions enqueued since the head printed.
+    site.extension_assets(assets, true);
+    site.extension_assets(assets, false);
     for script in page.late_scripts {
         assets.enqueue_script(script);
     }

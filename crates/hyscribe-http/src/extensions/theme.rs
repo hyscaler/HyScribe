@@ -733,6 +733,8 @@ struct State {
     ajax: bool,
     /// The extensions' asset calls on an hs-admin screen, in order.
     admin_assets: Vec<AdminAsset>,
+    /// How many of them the screen's styles and its scripts have taken.
+    replayed: (usize, usize),
     /// `wp_enqueue_media()`'s post, once an extension called it on a screen.
     media: Option<Option<u64>>,
     /// What the theme's `customize_register` callbacks added (ADR 0037).
@@ -774,6 +776,7 @@ impl AdminAsset {
 /// What a screen queued, put by while the editor's canvas gathers its own.
 pub(crate) struct CanvasPage {
     assets: Vec<AdminAsset>,
+    replayed: (usize, usize),
     media: Option<Option<u64>>,
 }
 
@@ -2256,9 +2259,6 @@ impl Theme {
     pub(crate) fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
         let mut state = lock(&self.0);
         if state.admin {
-            if asset.kind == AssetKind::Style && !asset.deps.is_empty() {
-                return Err(UNSERVED.into());
-            }
             let call = AdminAsset::Register(slug.into(), asset.clone());
             state.admin_assets.push(call);
             return Ok(());
@@ -2640,6 +2640,7 @@ impl Theme {
         let registered = registered.cloned().collect();
         CanvasPage {
             assets: std::mem::replace(&mut state.admin_assets, registered),
+            replayed: std::mem::take(&mut state.replayed),
             media: state.media.take(),
         }
     }
@@ -2648,14 +2649,21 @@ impl Theme {
     pub(crate) fn close_canvas(&self, page: CanvasPage) {
         let mut state = lock(&self.0);
         state.admin_assets = page.assets;
+        state.replayed = page.replayed;
         state.media = page.media;
     }
 
-    /// The extensions' asset calls on an hs-admin screen, those of their
-    /// `styles` or their scripts, made on `assets`: their files under
-    /// `plugins/` or `themes/`.
+    /// The extensions' asset calls on an hs-admin screen since the last time,
+    /// those of their `styles` or their scripts, made on `assets`: their
+    /// files under `plugins/` or `themes/`.
     pub(crate) fn admin_assets(&self, assets: &mut Assets, styles: bool) {
-        let state = lock(&self.0);
+        let mut state = lock(&self.0);
+        let made = state.admin_assets.len();
+        let taken = match styles {
+            true => &mut state.replayed.0,
+            false => &mut state.replayed.1,
+        };
+        let from = std::mem::replace(taken, made);
         let wanted = if styles {
             AssetKind::Style
         } else {
@@ -2664,6 +2672,7 @@ impl Theme {
         for call in state
             .admin_assets
             .iter()
+            .skip(from)
             .filter(|call| call.kind() == wanted)
         {
             match call {
@@ -2671,7 +2680,9 @@ impl Theme {
                     let src = asset_url(&state, slug, &asset.src);
                     let version = asset.version.as_deref().unwrap_or_default();
                     if asset.kind == AssetKind::Style {
-                        assets.register_style(&asset.handle, &src, version);
+                        let file = (asset.handle.as_str(), src.as_str());
+                        let needs = (&asset.deps[..], version);
+                        assets.register_own_style(file, needs, &asset.placement);
                         continue;
                     }
                     assets.register_script(&asset.handle, &src, &asset.deps, version);

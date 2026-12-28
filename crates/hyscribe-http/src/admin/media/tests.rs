@@ -257,8 +257,8 @@ async fn media_writes_match_php() {
 }
 
 /// The site icon's and logo's states, a size read from the file where the
-/// metadata has none, and what is not ported: a file by its absolute path,
-/// a parent edited on a screen other than `post.php`.
+/// metadata has none, a parent edited in the site editor, and what is not
+/// ported: a file by its absolute path.
 #[tokio::test(flavor = "multi_thread")]
 async fn states_and_file_sizes() {
     let _saves = SAVES.lock().await;
@@ -302,7 +302,9 @@ async fn states_and_file_sizes() {
     let (_, report) = answer(802).await;
     assert!(report.contains("\"filesizeInBytes\":3,"), "{report}");
     assert_eq!(answer(803).await.0, 501);
-    assert_eq!(answer(805).await.0, 501);
+    let (_, dot) = answer(805).await;
+    let link = r#""uploadedToLink":"http:\/\/127.0.0.1:8081\/hs-admin\/site-editor?p=\/wp_template\/twentytwentyfive%2F%2F&canvas=edit""#;
+    assert!(dot.contains(link), "{dot}");
     assert!(!logo.contains("filesizeInBytes"), "{logo}");
     let (_, song) = answer(817).await;
     assert!(!song.contains("\"thumb\""), "{song}");
@@ -313,15 +315,20 @@ async fn states_and_file_sizes() {
         let (_, bare) = answer(id).await;
         assert!(bare.contains("\"sizes\":[]"), "{bare}");
     }
-    // What cannot be shown is not ported, in a query and a save too, as is
-    // a query PHP's own arguments make of it.
+    // What cannot be shown is not ported, in a query too, as is a query
+    // PHP's own arguments make of it.
     let query = "action=query-attachments&query[post__in][]=803&query[posts_per_page]=5";
     assert_eq!(sent(&site, &cookies, query).await.status().as_u16(), 501);
     let odd = "action=query-attachments&query[author][]=1";
     assert_eq!(sent(&site, &cookies, odd).await.status().as_u16(), 501);
     let nonce = "nonce=%nonce:update-post_803%";
     let save = format!("action=save-attachment-compat&id=803&{nonce}&attachments[803][a]=b");
-    assert_eq!(sent(&site, &cookies, &save).await.status().as_u16(), 501);
+    // A save is done once it is written, so its answer leaves the size out.
+    let saved = sent(&site, &cookies, &save).await;
+    assert_eq!(saved.status().as_u16(), 200);
+    let saved = page_of(saved).await;
+    assert!(saved.contains("\"id\":803,"), "{saved}");
+    assert!(!saved.contains("filesizeInBytes"), "{saved}");
     let scalar = format!("action=save-attachment-compat&id=803&{nonce}&attachments=x");
     assert_eq!(sent(&site, &cookies, &scalar).await.status().as_u16(), 501);
     // Without an uploads folder a file's size is not known.

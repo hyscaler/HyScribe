@@ -108,6 +108,20 @@ async fn uploaded_in(
     completed.await.map(drop).map_err(|e| format!("{e:?}"))
 }
 
+impl Uploads {
+    /// [`Uploads::complete_kept`], failing where what followed the insert did.
+    pub(crate) async fn complete(
+        &self,
+        site: &Site,
+        actions: Actions<'_>,
+        ctx: &Context,
+        prepared: &Prepared,
+    ) -> Result<u64, Refused> {
+        let (id, later) = self.complete_kept(site, actions, ctx, prepared).await?;
+        later.map_or(Ok(id), Err)
+    }
+}
+
 /// An upload commits in actions of its own, so the next read of the media
 /// shows its attachment.
 #[tokio::test(flavor = "multi_thread")]
@@ -989,6 +1003,7 @@ async fn the_attachment_is_answered_where_its_metadata_fails() {
             matches!(later, Some(Refused::Failed(_))),
             "{action}: {later:?}"
         );
+        assert_eq!(kept((id, later)), id);
         let row: Option<(u64,)> = sqlx::query_as("SELECT ID FROM wp_posts WHERE ID = ?")
             .bind(id)
             .fetch_optional(&mut *outer)

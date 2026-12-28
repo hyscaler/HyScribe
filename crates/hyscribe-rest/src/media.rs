@@ -418,13 +418,22 @@ pub(crate) fn fields(
         put("filename", name.unwrap_or(Value::Null));
     }
     if wants("filesize") {
-        // A size the metadata lacks PHP reads from the file, if it has one.
+        // A size the metadata lacks is the original's file's, else its own.
         let size = meta.as_ref().and_then(|meta| meta.get_str("filesize"));
         let size = size.filter(|size| size.is_numeric() && size.to_float() > 0.0);
         let size = match size {
             Some(size) => Value::Int(size.to_int()),
             None if is_empty_string(&file) => Value::Null,
-            None => return Err(RestError::not_ported()),
+            None => {
+                let attached = String::from_utf8_lossy(&file).into_owned();
+                let path = match &original {
+                    Some(name) => original_path(&attached, &String::from_utf8_lossy(name)),
+                    None => Some(attached),
+                };
+                let size = path.and_then(|path| context.site.file_size(&path));
+                size.ok_or_else(RestError::not_ported)?
+                    .map_or(Value::Null, int)
+            }
         };
         put("filesize", size);
     }

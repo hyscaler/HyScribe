@@ -235,6 +235,11 @@ pub trait Site {
     fn image_size(&self, _file: &str) -> Option<Option<(u32, u32)>> {
         None
     }
+    /// `wp_filesize()` of the uploads file `file`: `Some(None)` for what is
+    /// not readable, `None` where the site does not read it.
+    fn file_size(&self, _file: &str) -> Option<Option<u64>> {
+        None
+    }
     /// `wp_hash( $data )`, `None` without the salts it signs with.
     fn wp_hash(&self, data: &[u8]) -> Option<String>;
     /// `wp_generate_password( 10, false )`, an oEmbed answer's secret.

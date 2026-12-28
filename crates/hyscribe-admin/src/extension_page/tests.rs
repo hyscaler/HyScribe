@@ -6,6 +6,9 @@ use super::*;
 use crate::menu::{Look, admin_menu, plugin_page_hook};
 use crate::tests::{BROWSER, Role, SITE, first_difference, request};
 
+/// What a page's callback answers.
+type Printed = Result<Vec<u8>, String>;
+
 /// `reference/plugins/golden.sh`'s views of the test extension's pages.
 const GOLDEN: &str = include_str!("../../../hyscribe-http/tests/golden/extension-admin.tsv");
 
@@ -84,7 +87,8 @@ fn extension_pages_are_php_s() {
             _ => "HyScribe Test Settings",
         };
         let printed = printed(&site, slug, &uri);
-        let titles = (title, "", Ok(printed.as_bytes()));
+        let callback = || Ok(printed.clone().into_bytes());
+        let titles = (title, "", &callback as &dyn Fn() -> Printed);
         let ours =
             extension_page(&site, (file, "", slug, &hook), titles, (&[], ""), &request).unwrap();
         let php = hs_admin_page(&String::from_utf8(unhex(page)).unwrap());
@@ -122,7 +126,8 @@ fn extension_help_is_php_s() {
         let request = request(&canonical, &uri, &BROWSER);
         let hook = plugin_page_hook(&site, file, slug).unwrap();
         let printed = printed(&site, slug, &uri);
-        let titles = ("HyScribe Test", "", Ok(printed.as_bytes()));
+        let callback = || Ok(printed.clone().into_bytes());
+        let titles = ("HyScribe Test", "", &callback as &dyn Fn() -> Printed);
         let ours = extension_page(
             &site,
             (file, "", slug, &hook),
@@ -154,13 +159,14 @@ fn a_failed_callback_ends_the_page_with_its_message() {
     let request = request(&canonical, uri, &BROWSER);
     let hook = plugin_page_hook(&site, "admin.php", "hyscribe-test-top").unwrap();
     let at = ("admin.php", "", "hyscribe-test-top", hook.as_str());
-    let shown = |printed| {
-        let titles = ("HyScribe Test", "", printed);
+    let shown = |printed: Printed| {
+        let callback = || printed.clone();
+        let titles = ("HyScribe Test", "", &callback as &dyn Fn() -> Printed);
         extension_page(&site, at, titles, (&[], ""), &request).unwrap()
     };
-    let failed = shown(Err("<p>Failed.</p>"));
+    let failed = shown(Err("<p>Failed.</p>".into()));
     let end = "\t<div class=\"wp-die-message\"><p>Failed.</p></div></body>\n</html>\n\t";
     assert!(failed.ends_with(end), "{failed}");
     assert!(!failed.contains("id=\"wpfooter\""));
-    assert!(shown(Ok(b"")).contains("id=\"wpfooter\""));
+    assert!(shown(Ok(Vec::new())).contains("id=\"wpfooter\""));
 }

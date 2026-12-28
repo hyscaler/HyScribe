@@ -319,6 +319,9 @@ hyscribe_sdk::callbacks! {
         PermalinkSave => permalink_save,
         FilePage => file_page,
         FileLoad => file_load,
+        StorePage => store_page,
+        StoreLoad => store_load,
+        StoreOut => store_out,
         Interactivity => interactivity_round,
         ModuleData => module_data,
         Live => live,
@@ -2890,6 +2893,10 @@ fn admin_on() -> bool {
 
 /// `admin_enqueue_scripts`: a stylesheet and a footer script of its own.
 fn admin_enqueue(_: Vec<Value>) -> Answer {
+    if store_on() {
+        store_enqueue().map_err(why)?;
+        return Ok(Value::Null);
+    }
     // The first call sets the post, even if the second names another.
     if let Some(on) = switched().filter(|on| on.starts_with("media")) {
         let post = (on == "media-post").then_some(1);
@@ -12475,6 +12482,129 @@ fn admin_pages() -> Result<(), SdkError> {
     admin::add_settings_section("hyscribe_test_empty", "Empty", None, page)
 }
 
+/// Whether `ext_hooks` is one of the shop's admin states, over the types of
+/// `ext_catalog`: `store`, or `store-<what admin_init does>`.
+fn store_on() -> bool {
+    switched().is_some_and(|on| on.starts_with("store"))
+}
+
+/// The shop's admin: a reviews page under the products' menu, a type with
+/// no screens and an `admin_init` of its own.
+fn store_admin() -> Result<(), SdkError> {
+    content::register_post_type("ext_closed", r#"{"public":true,"show_ui":false}"#)?;
+    admin::add_submenu_page(
+        "edit.php?post_type=ext_product",
+        "Reviews",
+        "Reviews",
+        "moderate_comments",
+        "hyscribe-test-reviews",
+        Cb::StorePage,
+        None,
+    )?;
+    hooks::on_action(
+        "load-ext_product_page_hyscribe-test-reviews",
+        Cb::StoreLoad,
+        10,
+        0,
+    )?;
+    hooks::on_action("admin_init", Cb::StoreOut, 10, 0)
+}
+
+/// The page's own bulk action, behind its nonce, then back to the page.
+fn store_load(_: Vec<Value>) -> Answer {
+    let request = superglobals::request().map_err(why)?;
+    let Some(action) = posted_in(&request, "action") else {
+        return Ok(Value::Null);
+    };
+    let nonce = posted_in(&request, "_wpnonce").unwrap_or_default();
+    if auth::verify_nonce(&nonce, "bulk-reviews") == 0 {
+        admin::wp_die("The link you followed has expired.", "", 403).map_err(why)?;
+        return Ok(Value::Null);
+    }
+    let back = format!("edit.php?post_type=ext_product&page=hyscribe-test-reviews&done={action}");
+    let back = urls::admin_url(&back, None).map_err(why)?;
+    admin::wp_safe_redirect(&back, 302).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `admin_init`: out of the admin, as a shop sends its customers.
+fn store_out(_: Vec<Value>) -> Answer {
+    let on = switched().unwrap_or_default();
+    let run = || match on.as_str() {
+        "store-out" if !auth::can("edit_posts", &[]) => {
+            admin::wp_safe_redirect(&urls::home_url("/?ext-account", None)?, 302)
+        }
+        "store-all" => admin::wp_safe_redirect(&urls::home_url("/?ext-account", None)?, 302),
+        "store-away" => admin::wp_safe_redirect("https://evil.test/x", 302),
+        "store-die" => admin::wp_die("<p>Closed.</p>", "Closed", 403),
+        _ => Ok(()),
+    };
+    run().map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// A style for print over another and a footer script, their version the
+/// post being edited.
+fn store_enqueue() -> Result<(), SdkError> {
+    // A screen that edits no post has none to answer.
+    let post = context::get_the_id().unwrap_or(None).unwrap_or(0);
+    let asset = |kind, handle: &str, deps: &[&str], placement: &str| Asset {
+        kind,
+        handle: handle.into(),
+        src: "css/admin.css".into(),
+        deps: deps.iter().map(|dep| (*dep).into()).collect(),
+        version: Some(format!("p{post}")),
+        placement: placement.into(),
+    };
+    assets::register(&asset(AssetKind::Style, "ext-base", &[], "all"))?;
+    assets::register(&asset(
+        AssetKind::Style,
+        "ext-early",
+        &["ext-base"],
+        "print",
+    ))?;
+    assets::enqueue(AssetKind::Style, "ext-early")?;
+    assets::register(&asset(AssetKind::Script, "ext-early", &[], "true"))?;
+    assets::enqueue(AssetKind::Script, "ext-early")
+}
+
+/// The reviews page, which enqueues while it prints.
+fn store_page(_: Vec<Value>) -> Answer {
+    let run = || -> Result<String, SdkError> {
+        let asset = |kind, placement: &str| Asset {
+            kind,
+            handle: "ext-late".into(),
+            src: "css/admin.css".into(),
+            deps: Vec::new(),
+            version: Some("1.0".into()),
+            placement: placement.into(),
+        };
+        assets::register(&asset(AssetKind::Style, "screen and (min-width:9px)"))?;
+        assets::enqueue(AssetKind::Style, "ext-late")?;
+        assets::register(&asset(AssetKind::Script, "false"))?;
+        assets::enqueue(AssetKind::Script, "ext-late")?;
+        if posted_in(&superglobals::get()?, "media").is_some() {
+            admin::enqueue_media(None)?;
+        }
+        let mut found = String::new();
+        for name in ["hirt", "S", "%", "", "none"] {
+            let terms = reads::get_terms(&format!(
+                r#"{{"taxonomy":"ext_product_cat","hide_empty":false,"fields":"ids","number":100,"name__like":"{name}"}}"#
+            ))?;
+            let Value::Json(terms) = terms else {
+                continue;
+            };
+            found.push_str(&format!("<p class=\"ext-found\" title='{terms}'></p>"));
+        }
+        let field = hyscribe_sdk::wp::wp_nonce_field("bulk-reviews", "_wpnonce", true)?;
+        let max = hyscribe_sdk::site::wp_max_upload_size()?;
+        Ok(format!(
+            "<div class=\"wrap\"><h1>Reviews</h1>{field}{found}<i id=\"max\">{max}</i></div>"
+        ))
+    };
+    text(run().map_err(why)?)
+}
+
 /// The catalogue state `ext_catalog` names: the main query changes
 /// WooCommerce's catalogue makes, over the posts and its lookup table.
 fn catalog() -> String {
@@ -13220,6 +13350,9 @@ impl Plugin for Guest {
         let screens = matches!(options::get("ext_term_screens"), Ok(Some(_)));
         if catalog {
             shop(screens).map_err(why)?;
+            if store_on() {
+                store_admin().map_err(why)?;
+            }
         } else {
             content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
             // A store's own categories, which its term writes reach.

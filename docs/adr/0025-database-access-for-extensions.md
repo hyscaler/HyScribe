@@ -476,3 +476,15 @@ An `UPDATE` or `DELETE` of a row scoped table chose its rows with `id IN (SELECT
 ## Amendment (2026-12-28, Proposed): a failed upgrade is told and waits
 
 A failed `upgrade` was only logged, and every request ran it again. Its reason is now kept in `plugins/<id>/upgrade-failed.txt` and shown, escaped and at most 1,000 characters, on the Plugins screen, whose readers may manage plugins; a visitor is told nothing. The next attempt waits 5 minutes, doubled after each failure, a day at most. PHP has no such record: a plugin's own upgrade code runs at each request until it succeeds.
+
+## Amendment (2026-12-28, Proposed): one round trip for a statement
+
+A statement of an extension cost four round trips on MariaDB (the connection's ID and the server's version, the time limit set, the statement, the limit lifted) and, on a page view, two pings around them. MySQL refused both settings each time.
+
+- **The limit goes with the statement.** On MariaDB the prepared text is `SET STATEMENT max_statement_time=?+0e0 FOR <statement>`, the limit a bound value (a bare `?` is refused there, error 1232). It holds for that statement alone, so an error, a timeout or a connection given back to the pool leaves no limit behind and none missing. The watchdog is as before, on both servers
+- **The connection's ID and server are asked once** for the time a connection is held: once in an action, and once in a request for its reads
+- **A request holds its read connection** from one statement to the next. At most three of the pool's eight are held at once, and a request that finds none takes a connection for each statement, as before. One idle for a second goes back to the pool. It is the read only session as before, with no setting of an extension's own on it: the checker refuses `SET`, user variables and temporary tables
+- **After a cut** (a timeout, or an answer too large) the connection runs `DO 0`, its answer ignored, before anything else, so a kill that arrives late ends nothing but that. A request then lets the connection go
+- **Pings.** A connection taken from the pool is pinged as before, so a request finds a database that went away and came back. A held one is not: closed by the server within that second, it fails one statement and is not used again
+- `FOUND_ROWS()` on a page view now answers for the request's statement before it, as in PHP, where another connection could answer before
+- Measured with `statement_costs`, before and after: see HISTORY.md, 2026-12-28

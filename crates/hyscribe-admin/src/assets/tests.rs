@@ -667,3 +667,16 @@ fn a_plugin_s_stylesheet_prints_its_medium() {
     };
     assert_eq!(of(&ours), ["'all' />", "'print' />"], "{ours}");
 }
+
+/// A style that needs others prints after them, and one that would need
+/// itself is not registered.
+#[test]
+fn a_registered_style_prints_after_what_it_needs() {
+    let mut assets = Assets::new();
+    let deps = |handles: &[&str]| handles.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assets.register_own_style(("ext-a", "/a.css"), (&deps(&["wp-components"]), "1"), "all");
+    assets.register_own_style(("ext-b", "/b.css"), (&deps(&["ext-b"]), "1"), "all");
+    assert!(!assets.styles.added.contains_key("ext-b"));
+    let held = &assets.styles.added["ext-a"];
+    assert_eq!(held.deps, ["wp-components"]);
+}

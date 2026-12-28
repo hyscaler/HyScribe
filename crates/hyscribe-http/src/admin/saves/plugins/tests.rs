@@ -4073,7 +4073,9 @@ async fn singular_reads_without_hooks(site: &Arc<crate::Site>) {
         ("error".into(), "404".into()),
     ]);
     let hits = site.db.cache_stats().hits;
-    let outcome = crate::route(site, (&uri, &uri), &vars, None).await.unwrap();
+    let outcome = crate::found(site, (&uri, &uri), &vars, None, &mut None)
+        .await
+        .unwrap();
     assert!(matches!(outcome, crate::Outcome::Feed(page, _) if page.request.posts.is_empty()));
     assert_eq!(site.db.cache_stats().hits, hits);
 }
@@ -4699,7 +4701,7 @@ async fn a_post_that_cannot_be_read_fails_the_request_that_reaches_it() {
         let uri: axum::http::Uri = format!("/?{query}").parse().unwrap();
         break_post(&config, broken).await;
         per_request.db.flush();
-        let routed = crate::route(&per_request, (&uri, &uri), &asked, None).await;
+        let routed = crate::found(&per_request, (&uri, &uri), &asked, None, &mut None).await;
         mend_posts(&config).await;
         answers.push((query, routed.err().map(|err| err.to_string())));
     }
@@ -5307,15 +5309,24 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
         contexts += 1;
     }
     assert_eq!(contexts, 6);
-    let mut write = writer.begin().await.unwrap();
-    let scripts = Value::String(b"scripts".to_vec());
-    update_option(&mut write, "ext_hooks", &scripts, None)
-        .await
-        .unwrap();
-    write.commit().await.unwrap();
-    for (path, php) in php_content("styles") {
-        let page = page_of(live(&site, &path, "").await).await;
-        assert_eq!(style_tags(&page), php, "{path}");
+    // The stylesheets of `wp_enqueue_scripts`, then those enqueued as the
+    // template renders, which are among the blocks'.
+    for (state, kind, count) in [
+        ("scripts", "styles", 2),
+        ("renderstyles", "render-styles", 4),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        let state = Value::String(state.as_bytes().to_vec());
+        update_option(&mut write, "ext_hooks", &state, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let pages = php_content(kind);
+        assert_eq!(pages.len(), count);
+        for (path, php) in pages {
+            let page = page_of(live(&site, &path, "").await).await;
+            assert_eq!(style_tags(&page), php, "{kind} {path}");
+        }
     }
 }
 

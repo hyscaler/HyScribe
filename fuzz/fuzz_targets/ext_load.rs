@@ -438,6 +438,9 @@ impl Site for Empty {
     fn drop_table(&self, _: &str) -> Result<(), String> {
         Err(String::new())
     }
+    fn alter_table(&self, _: &str, _: &std::collections::BTreeSet<String>) -> Result<(), Unmade> {
+        Err(Unmade::Failed(String::new()))
+    }
     fn truncate_table(&self, _: &str) -> Result<(), String> {
         Err(String::new())
     }

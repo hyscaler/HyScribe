@@ -37,7 +37,7 @@ impl Classic {
     ) -> Result<(Vec<u8>, bool), Unserved> {
         let args = page_args(given)?;
         let echo = get(&args, "echo").is_none_or(|echo| !echo.is_empty());
-        let context = Renderer::new(scope.theme, scope.site, scope.request).context;
+        let context = Renderer::new(scope.theme.theme(), scope.site, scope.request).context;
         let markup = list_pages(&context, &args).ok_or(Unserved)?;
         Ok((markup, echo))
     }
@@ -50,7 +50,7 @@ impl Classic {
     ) -> Result<(Vec<u8>, bool), Unserved> {
         let args = page_args(given)?;
         let echo = get(&args, "echo").is_none_or(|echo| !echo.is_empty());
-        let context = Renderer::new(scope.theme, scope.site, scope.request).context;
+        let context = Renderer::new(scope.theme.theme(), scope.site, scope.request).context;
         let markup = wp_page_menu(&context, &args).ok_or(Unserved)?;
         Ok((markup, echo))
     }
@@ -134,7 +134,7 @@ impl Classic {
             week: text_of(&args, "w"),
             current: self.post(request).map(|post| post.id),
         };
-        let renderer = Renderer::new(scope.theme, scope.site, request);
+        let renderer = Renderer::new(scope.theme.theme(), scope.site, request);
         let links = renderer.archive_links_with(&archive).ok_or(Unserved)?;
         Ok((links, echo))
     }

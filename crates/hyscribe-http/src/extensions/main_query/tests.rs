@@ -468,3 +468,66 @@ async fn a_grouped_tax_query_stands_beside_the_archive_s() {
     let many = format!(r#"[{{"relation":"OR","0":{},"1":{}}}]"#, ids(1), ids(300));
     assert_eq!(asked(&many).await.include, Some(Vec::new()));
 }
+
+/// A `term_taxonomy_id` counts in the clause's own taxonomy alone, as the
+/// grant is for that one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_term_taxonomy_id_is_of_the_taxonomy_named() {
+    let site = crate::tests::oracle_site().await;
+    for (taxonomy, terms, operator, expected) in [
+        ("category", "[1]", "IN", (vec![1], false)),
+        ("category", "[999]", "IN", (vec![], false)),
+        ("post_tag", "[1]", "IN", (vec![], false)),
+        ("post_tag", "[1]", "NOT IN", (vec![], true)),
+        ("category", "[]", "IN", (vec![], false)),
+    ] {
+        let clause = format!(
+            r#"[{{"taxonomy":"{taxonomy}","field":"term_taxonomy_id","terms":{terms},"operator":"{operator}","include_children":false}}]"#
+        );
+        let changed = Changed {
+            vars: BTreeMap::from([("tax_query".to_owned(), json(&clause))]),
+            ..Changed::default()
+        };
+        let mut query = PostQuery::default();
+        apply_tax(&site, &changed, &mut query).await.unwrap();
+        assert_eq!(query.term_taxonomy_ids, [expected], "{clause}");
+    }
+}
+
+/// A comment feed is named one, asked for with comments, or is a single
+/// item's without `withoutcomments`.
+#[test]
+fn a_comment_feed_is_told_by_its_vars() {
+    let told = |vars: &[(&str, &str)], feed: bool, singular: bool| {
+        let asked = vars.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+        comment_feed(&asked.collect(), feed, singular)
+    };
+    let named = [("feed", "comments-rss2")];
+    assert!(told(&named, true, false));
+    assert!(!told(&named, false, false));
+    assert!(!told(&[("feed", "rss2")], true, false));
+    assert!(told(
+        &[("feed", "rss2"), ("withcomments", "1")],
+        true,
+        false
+    ));
+    assert!(!told(&[("withcomments", "0")], true, false));
+    assert!(!told(&[("withcomments", "1")], false, true));
+    assert!(told(&[("feed", "rss2")], true, true));
+    assert!(!told(&[("withoutcomments", "1")], true, true));
+    assert!(told(&[("withoutcomments", "0")], true, true));
+    assert!(told(
+        &[("withoutcomments", "1"), ("withcomments", "1")],
+        true,
+        true
+    ));
+}
+
+/// Core's taxonomies are told apart, and one that is not registered is none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taxonomy_is_hierarchical_flat_or_unknown() {
+    let site = crate::tests::oracle_site().await;
+    let names = ["category", "post_tag", "post_format", "nothing"];
+    let told = names.map(|name| hierarchical(&site, name));
+    assert_eq!(told, [Some(true), Some(false), Some(false), None]);
+}

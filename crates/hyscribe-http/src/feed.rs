@@ -184,11 +184,16 @@ async fn listed(site: &Site, of: Option<CommentsOf>) -> Result<Option<Comments>,
     };
     let limit = absint(&site.option("posts_per_rss"));
     let single = matches!(of, CommentsOf::Post(_, true));
+    let post = match &of {
+        CommentsOf::Post(post, _) => Some(*post),
+        _ => None,
+    };
+    let db = crate::extensions::comments::fed(site, post);
     let list = async {
         match &of {
-            CommentsOf::Site => site.db.feed_comments(None, limit).await,
-            CommentsOf::Post(post, _) => site.db.feed_comments(Some(*post), limit).await,
-            CommentsOf::Posts(query) => site.db.archive_feed_comments(query, limit).await,
+            CommentsOf::Site => db.feed_comments(None, limit).await,
+            CommentsOf::Post(post, _) => db.feed_comments(Some(*post), limit).await,
+            CommentsOf::Posts(query) => db.archive_feed_comments(query, limit).await,
         }
     };
     let (list, last) = tokio::join!(list, site.db.last_comment_modified());

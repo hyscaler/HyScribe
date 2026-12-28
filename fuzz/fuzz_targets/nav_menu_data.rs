@@ -11,7 +11,10 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|data: &[u8]| {
     let post = vec![
         (Key::String(b"a".to_vec()), Value::String(b"1".to_vec())),
-        (Key::String(b"nav-menu-data".to_vec()), Value::String(data.to_vec())),
+        (
+            Key::String(b"nav-menu-data".to_vec()),
+            Value::String(data.to_vec()),
+        ),
     ];
     let form = wp_expand_nav_menu_post_data(&post);
     assert!(form.len() <= post.len() + MAX_FIELDS);

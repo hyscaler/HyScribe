@@ -14,6 +14,7 @@ fn unknown() -> Params {
     let id = |name: &str| (Key::String(name.as_bytes().to_vec()), Value::Int(1));
     Params {
         method: "GET".into(),
+        path: b"/wp/v2/ext-tickets/1".to_vec(),
         route: "/wp/v2/ext-tickets",
         json: Vec::new(),
         post: Vec::new(),

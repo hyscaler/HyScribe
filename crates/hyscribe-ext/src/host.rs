@@ -251,6 +251,8 @@ pub(crate) enum InitRead {
     Option(String, Option<hyscribe_phpser::Value>),
     /// A transient (or a site transient) and what it was.
     Transient(String, bool, Option<hyscribe_phpser::Value>),
+    /// A call for an address of the site and what it answered.
+    Address(crate::ContextCall, hyscribe_phpser::Value),
     /// The extension's `slug` and the count of its writes to tables
     /// when a statement of its own tables ran.
     Writes(String, u64),

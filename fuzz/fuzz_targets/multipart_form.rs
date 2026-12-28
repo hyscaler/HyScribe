@@ -17,7 +17,13 @@ fuzz_target!(|data: &[u8]| {
     let _ = disposition_filename(data);
     let boundary = multipart_boundary(kind).unwrap_or(b"fuzz");
     if let Some(form) = multipart_form(body, boundary) {
-        assert!(form.files.iter().filter(|file| !file.path.is_empty()).count() <= 20);
+        assert!(
+            form.files
+                .iter()
+                .filter(|file| !file.path.is_empty())
+                .count()
+                <= 20
+        );
         for file in &form.files {
             assert!(!file.name.contains(&b'/') && !file.name.contains(&b'\\'));
             assert!(file.bytes.len() <= body.len());

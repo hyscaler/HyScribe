@@ -781,6 +781,8 @@ pub struct CommentQuery {
     pub excluded_parents: Vec<u64>,
     /// `post__in`, when not empty.
     pub posts: Vec<u64>,
+    /// `post__not_in`.
+    pub excluded_posts: Vec<u64>,
     /// `author__in`: `user_id IN (...)` when not empty.
     pub authors: Vec<u64>,
     /// `author__not_in`.

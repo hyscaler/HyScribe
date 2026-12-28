@@ -17,6 +17,7 @@ use hyscribe_model::hooks::{
 };
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
+use hyscribe_sqlcheck::clauses::CommentLimits;
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
@@ -242,17 +243,21 @@ impl Called {
     }
 }
 
+/// The filters of a query of comments on which `comments.add-where` answers.
+pub(crate) const COMMENT_CLAUSES: [&str; 2] = ["comments_clauses", "comment_feed_where"];
+
 /// How a chain's answers carry: `apply_filters()` takes each callback's
 /// answer, `do_action()` none, and an action that prints prints the
 /// strings answered. A step of a chain an extension fired takes the
 /// answers of callbacks added as filters, as the host cannot tell which of
-/// the two the extension runs.
+/// the two the extension runs, or prints what those added as actions answer.
 #[derive(Clone, Copy)]
 pub(crate) enum Fired {
     Filter,
     Action,
     Print,
     Step,
+    PrintStep,
 }
 
 /// Option actions count only for readers, even on a hook shared by all options.
@@ -330,6 +335,8 @@ pub(crate) struct Shared {
     boxes_saving: Mutex<Option<String>>,
     /// The main query while its hooks run (ADR 0033).
     pub(crate) main_query: Mutex<Option<MainQuery>>,
+    /// What the filter of a query of comments leaves out while it runs.
+    pub(crate) comment_limits: Mutex<CommentLimits>,
     /// The conditions the main queries of the request took so far.
     main_conditions: Arc<AtomicUsize>,
     /// Whether a nonce passed `wp_verify_nonce()` in this request.
@@ -417,9 +424,9 @@ pub(crate) const USER_HAS_CAP: &str = "user_has_cap";
 /// `[uploads] folders`), whose answers each extension's folders bound.
 const UPLOAD_DIR: &str = "upload_dir";
 const UNIQUE_FILENAME: &str = "wp_unique_filename";
-/// The filter of a query loop's arguments, which its answer must keep to
-/// what the extension may read.
-const QUERY_LOOP_VARS: &str = "query_loop_block_query_vars";
+/// The filters of a query's arguments, whose answers keep to what the
+/// extension may read.
+const QUERY_ARGS: [&str; 2] = ["query_loop_block_query_vars", "wp_link_query_args"];
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -509,6 +516,7 @@ impl Request {
             boxes_saving: Mutex::default(),
             boxes_resolved: Mutex::default(),
             main_query: Mutex::default(),
+            comment_limits: Mutex::default(),
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
             allowed: Mutex::default(),
@@ -733,7 +741,8 @@ impl Request {
         });
         let answer = self
             .0
-            .call(ext, render, &registered.path, &args, Registered::Other);
+            .call_nested((ext, render), &registered.path, &args, Registered::Other)
+            .answer();
         let composed = lock(&self.0.composing).pop();
         // A callback that failed prints nothing.
         let composed = composed.filter(|_| answer.is_some());
@@ -929,6 +938,29 @@ impl Request {
             });
         }
         changed
+    }
+
+    /// What `hook`, a filter of [`COMMENT_CLAUSES`], leaves out of the query
+    /// of comments of `args`: everything where a callback did not run to its
+    /// end, as it may be the one that keeps a comment from the visitor.
+    pub fn comment_limits(&self, hook: &str, args: &Value) -> CommentLimits {
+        let before = self.unrun(hook);
+        // An action's filter within another's keeps its own.
+        let held = std::mem::take(&mut *lock(&self.0.comment_limits));
+        let value = match hook {
+            "comments_clauses" => {
+                let keys = ["fields", "join", "where", "orderby", "limits", "groupby"];
+                let clause = |key: &str| (Key::String(key.into()), Value::String(Vec::new()));
+                Value::Array(keys.map(clause).to_vec())
+            }
+            _ => Value::String(Vec::new()),
+        };
+        self.filter(hook, value, std::slice::from_ref(args));
+        let limits = std::mem::replace(&mut *lock(&self.0.comment_limits), held);
+        match self.unrun(hook) == before {
+            true => limits,
+            false => CommentLimits::nothing(),
+        }
     }
 
     /// What an extension answered the request with so far, taken.
@@ -1684,7 +1716,7 @@ impl Shared {
         fired: Fired,
     ) -> Vec<u8> {
         let mut printed = Vec::new();
-        let by_host = !matches!(fired, Fired::Step);
+        let by_host = !matches!(fired, Fired::Step | Fired::PrintStep);
         let acts = by_host && hook.starts_with(crate::calls::ADMIN_ACTION);
         self.entered(hook, by_host);
         let found = entries.iter().filter_map(|&entry| {
@@ -1723,7 +1755,9 @@ impl Shared {
                 let checked = self.checked(ext, self.site.current_user());
                 self.site.hold_writes(!checked);
             }
-            let nested = hook == USER_HAS_CAP || author_field_filter(hook);
+            let nested = hook == USER_HAS_CAP
+                || COMMENT_CLAUSES.contains(&hook)
+                || author_field_filter(hook);
             let called = if nested {
                 self.call_nested(call, hook, given, target)
             } else {
@@ -1744,12 +1778,17 @@ impl Shared {
                 Fired::Filter if hook == UPLOAD_DIR || hook == UNIQUE_FILENAME => {
                     self.keeps_to_folders(ext, hook, args, answer.as_ref())
                 }
-                Fired::Filter if hook == QUERY_LOOP_VARS => {
-                    self.may_query(ext, registered.callback, args.first(), answer.as_ref())
+                Fired::Filter if QUERY_ARGS.contains(&hook) => {
+                    let callback = (hook, registered.callback);
+                    self.may_query(ext, callback, args.first(), answer.as_ref())
+                }
+                Fired::Filter if hook.starts_with("rest_") && hook.ends_with("_query") => {
+                    self.may_collect(ext, hook, args, answer.as_ref())
                 }
                 Fired::Filter => true,
                 Fired::Action => false,
-                Fired::Print => {
+                Fired::PrintStep if !registered.action => false,
+                Fired::Print | Fired::PrintStep => {
                     if let Some(Value::String(text)) = &answer {
                         printed.extend_from_slice(text);
                     }
@@ -1811,6 +1850,24 @@ impl Shared {
         self.manages() || extension.tell_visitor(self.site.now())
     }
 
+    /// Whether an answer of extension `ext` to `rest_{$type}_query` asks by
+    /// meta and taxonomies its grants let it read; one that does not counts
+    /// as a callback that did not run, which refuses the collection.
+    fn may_collect(&self, ext: usize, hook: &str, args: &[Value], answer: Option<&Value>) -> bool {
+        let extension = self.extensions.list.get(ext);
+        let (Some(extension), Some(given), Some(answer)) = (extension, args.first(), answer) else {
+            return false;
+        };
+        let asked = calls::conditions(&extension.grants, given, answer);
+        if let Err(why) = &asked {
+            self.count_unrun(hook);
+            if self.tells(extension) {
+                self.report(extension, hook, None, Fault::Value(format!("{why:?}")));
+            }
+        }
+        asked.is_ok()
+    }
+
     /// Whether an answer of extension `ext` to `upload_dir` or
     /// `wp_unique_filename` is one its manifest's folders let it give.
     fn keeps_to_folders(
@@ -1833,13 +1890,13 @@ impl Shared {
         }
     }
 
-    /// Whether an answer of extension `ext` to the filter of a query loop's
+    /// Whether an answer of extension `ext` to a filter of a query's
     /// arguments names only what the extension may read; one that does not
     /// is reported.
     fn may_query(
         &self,
         ext: usize,
-        callback: u32,
+        (hook, callback): (&str, u32),
         given: Option<&Value>,
         answer: Option<&Value>,
     ) -> bool {
@@ -1852,7 +1909,7 @@ impl Shared {
         };
         if self.tells(extension) {
             let fault = Fault::Value(format!("{why:?}"));
-            self.report(extension, QUERY_LOOP_VARS, Some(callback), fault);
+            self.report(extension, hook, Some(callback), fault);
         }
         false
     }
@@ -2336,8 +2393,8 @@ impl Shared {
 
     /// [`Shared::call`] in a further instance of the extension when its own
     /// is running, up to [`NESTED_SHORTCODES`] levels: for `do_shortcode()`,
-    /// `user_has_cap` where a callback asks for a capability of its own, and
-    /// the author field filters (`get_the_author_{$field}`,
+    /// `do_blocks()`, `user_has_cap` where a callback asks for a capability of
+    /// its own, the filters of a query of comments a callback renders, and the author field filters (`get_the_author_{$field}`,
     /// `the_author_{$field}`) that `get_the_author_meta()` and
     /// `the_author_meta()` fire while a callback is running.
     fn call_nested(
@@ -2368,8 +2425,9 @@ impl Shared {
             .filter_map(|slots| slots.get(ext))
             .find_map(|slot| slot.try_lock().ok());
         let (Some(extension), Some(mut slot)) = (self.extensions.list.get(ext), slot) else {
-            // A check that asks itself past the instances is not answered.
-            return if hook == USER_HAS_CAP {
+            // A check that asks itself past the instances is not answered, nor
+            // what keeps a comment from a list.
+            return if hook == USER_HAS_CAP || COMMENT_CLAUSES.contains(&hook) {
                 Called::Unrun
             } else {
                 Called::Nothing

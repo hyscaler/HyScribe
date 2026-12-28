@@ -15,7 +15,9 @@ use hyscribe_admin::editor::variations::variations_of;
 use hyscribe_admin::login::Site as LoginSite;
 use hyscribe_auth::caps::{CapabilityData, User as Capabilities};
 use hyscribe_fetch::{Args, Error as FetchError, Fetched};
-use hyscribe_model::{Comment, CommentQuery, CommentRow, Post, Term, TermQuery, User, UserQuery};
+use hyscribe_model::{
+    Comment, CommentQuery, CommentRow, Post, PostQuery, Term, TermQuery, User, UserQuery,
+};
 use hyscribe_phpser::{Key, Value, addslashes, is_empty_string, parse_str};
 use hyscribe_render::link::rest_url;
 use hyscribe_render::permalinks::{Permalinks, author_posts_url, permalink};
@@ -461,10 +463,26 @@ impl hyscribe_rest::Site for Rest<'_> {
         self.reads.reads.wait(self.site.db.comment_query(query))
     }
 
+    fn change_posts(&self, args: &[(Key, Value)], changed: &[&str], query: &mut PostQuery) -> bool {
+        let option = |name: &str| RenderSite::option(&self.reads.reads, name).unwrap_or_default();
+        let listed = crate::extensions::Listed {
+            args,
+            changed,
+            sticky: hyscribe_render::sticky_posts(&option("sticky_posts")),
+            start_of_week: Value::String(option("start_of_week")).to_int(),
+        };
+        let change = crate::extensions::main_query::change_listed(self.site, &listed, query);
+        self.reads.reads.wait(change)
+    }
+
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
+        let db = crate::extensions::comments::limited(self.site, queried(query));
+        self.reads.reads.wait(db.comment_query(query))
+    }
+
     fn count_comments(&self, query: &CommentQuery) -> u64 {
-        self.reads
-            .reads
-            .wait(self.site.db.count_comment_query(query))
+        let db = crate::extensions::comments::limited(self.site, queried(query));
+        self.reads.reads.wait(db.count_comment_query(query))
     }
 
     fn comment_link(&self, comment: &Comment) -> String {
@@ -580,6 +598,25 @@ impl hyscribe_rest::Site for Rest<'_> {
             });
         }
     }
+}
+
+/// The query vars of a `WP_Comment_Query` for `query`.
+fn queried(query: &CommentQuery) -> [(&'static str, Value); 4] {
+    let ids = |ids: &[u64]| {
+        let entry = |(n, id): (usize, &u64)| (Key::Int(n as i64), Value::Int(id.cast_signed()));
+        Value::Array(ids.iter().enumerate().map(entry).collect())
+    };
+    let types = query.types.iter().enumerate();
+    let types = types.map(|(n, name)| (Key::Int(n as i64), Value::String(name.clone().into())));
+    [
+        ("post__in", ids(&query.posts)),
+        ("parent__in", ids(&query.parents)),
+        ("type", Value::Array(types.collect())),
+        (
+            "number",
+            Value::Int(query.limit.unwrap_or_default().cast_signed()),
+        ),
+    ]
 }
 
 /// [`reply`], the extensions' `context` calls answering over the

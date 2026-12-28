@@ -71,6 +71,7 @@ use crate::uploads::attach::save;
 
 mod accounts;
 mod attachments;
+pub(crate) mod comments;
 pub(crate) mod customize;
 mod dates;
 mod helpers;
@@ -85,7 +86,7 @@ pub(crate) mod theme;
 mod url_posts;
 mod urls;
 pub(crate) use accounts::Visit;
-pub(crate) use query::link_query;
+pub(crate) use query::{Listed, link_query};
 pub(crate) use reads::taxonomy_object;
 pub(crate) use theme::{Failed, Theme};
 
@@ -2432,7 +2433,10 @@ impl hyscribe_ext::Site for Live {
             }
             // `answer_at()` has no uploads folder: that one is above.
             Get(name, args) if urls::NAMES.contains(&name.as_str()) && self.2.site().is_none() => {
-                let home = self.posting()?.home;
+                let home = match (&self.6, &self.1) {
+                    (None, Some(outbound)) => outbound.1.clone(),
+                    _ => self.posting()?.home,
+                };
                 let url = self.read_options(|option| urls::answer_at(&home, option, name, args));
                 url?.map_err(String::from)
             }
@@ -3720,6 +3724,9 @@ pub(crate) struct Running {
     /// The active package's theme as the REST API and hs-admin read it,
     /// built once one of them asks.
     pub(crate) packaged: Arc<std::sync::OnceLock<hyscribe_render::theme::Theme>>,
+    /// The connection of the page the extensions run on, which keeps what it
+    /// reads for their calls and its own.
+    pub(crate) db: hyscribe_db::Db,
 }
 
 impl std::fmt::Debug for Running {
@@ -3739,10 +3746,12 @@ pub(crate) fn request(site: &Site, path: &str) -> Option<Running> {
         let fields = Arc::new(Fields::default());
         let viewer = Arc::new(Viewer::showing(site.shown()));
         let superglobals = Arc::new(Held::default());
+        let db = site.db.for_request();
+        let page = db.of_page();
         let live = Live(
             Through::Own(
                 site.writer.clone(),
-                site.db.for_request(),
+                db,
                 site.accounts.clone(),
                 Handle::current(),
             ),
@@ -3779,6 +3788,7 @@ pub(crate) fn request(site: &Site, path: &str) -> Option<Running> {
             theme.classic();
         }
         request.map(|request| Running {
+            db: page,
             request: Arc::new(request),
             theme,
             fields,
@@ -4207,9 +4217,11 @@ pub(crate) fn after_setup_theme(theme: &theme::Theme) {
             theme.setup_widgets_block_editor();
             Vec::new()
         });
+        theme.start(true);
         hooks::do_action_printing("after_setup_theme", &[], vec![setup]);
         hooks::do_action("widgets_init", &[]);
         hooks::do_action("init", &[]);
+        theme.start(false);
     });
 }
 

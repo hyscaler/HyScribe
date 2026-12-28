@@ -14,7 +14,9 @@
 use std::sync::OnceLock;
 
 use hyscribe_model::hooks::Unrun;
-use hyscribe_model::{Comment, CommentQuery, CommentRow, Post, PostQuery, Term, TermQuery, User, UserQuery};
+use hyscribe_model::{
+    Comment, CommentQuery, CommentRow, Post, PostQuery, Term, TermQuery, User, UserQuery,
+};
 use hyscribe_phpser::{Key, Value, parse_str};
 use hyscribe_render::theme::{Theme, twentytwentyfive};
 use hyscribe_rest::{Answer, Outcome, Request, Site, answer, written};
@@ -45,9 +47,18 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
             schema: Some(r#"{"title":"x"}"#.into()),
         };
         let fixed = r#"{"a":{"type":"integer","required":true},"b":{"validate_callback":3,"sanitize_callback":4}}"#;
-        vec![made(format!("/ext/v1/{route}"), args), made("/ext/v1/x".into(), fixed)]
+        vec![
+            made(format!("/ext/v1/{route}"), args),
+            made("/ext/v1/x".into(), fixed),
+        ]
     }
-    fn call(&self, _: &hyscribe_rest::PluginRoute, callback: u32, _: &[Value], _: u64) -> Result<Option<Value>, Unrun> {
+    fn call(
+        &self,
+        _: &hyscribe_rest::PluginRoute,
+        callback: u32,
+        _: &[Value],
+        _: u64,
+    ) -> Result<Option<Value>, Unrun> {
         let answer = hyscribe_phpser::json_decode(self.content);
         match callback {
             _ if self.content.len() % 7 == 6 => Err(Unrun),
@@ -74,7 +85,10 @@ impl Site for Fuzzed<'_> {
         None
     }
     fn widget_form(&self, _: &str, _: (&str, &Value), _: &[u8]) -> Option<String> {
-        self.content.len().is_multiple_of(2).then(|| String::from_utf8_lossy(self.content).into())
+        self.content
+            .len()
+            .is_multiple_of(2)
+            .then(|| String::from_utf8_lossy(self.content).into())
     }
     fn widget_preview(
         &self,
@@ -82,7 +96,10 @@ impl Site for Fuzzed<'_> {
         (base, instance): (&[u8], Option<&Value>),
     ) -> Option<Vec<u8>> {
         let instance = instance.map(Value::to_php_string).unwrap_or_default();
-        self.content.len().is_multiple_of(2).then(|| [base, &instance].concat())
+        self.content
+            .len()
+            .is_multiple_of(2)
+            .then(|| [base, &instance].concat())
     }
     fn option(&self, _: &str) -> Option<Vec<u8>> {
         Some(b"UTF-8".to_vec())
@@ -172,6 +189,9 @@ impl Site for Fuzzed<'_> {
             ..CommentRow::default()
         }]
     }
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
+        self.comments(query)
+    }
     fn count_comments(&self, _: &CommentQuery) -> u64 {
         1
     }
@@ -249,7 +269,11 @@ impl hyscribe_render::site::Site for Fuzzed<'_> {
     }
     fn query(&self, query: &PostQuery) -> Vec<Post> {
         let found = query.post_types.iter().any(|t| t == "post") && query.offset == 0;
-        found.then(|| hyscribe_render::site::Site::post(self, 4)).flatten().into_iter().collect()
+        found
+            .then(|| hyscribe_render::site::Site::post(self, 4))
+            .flatten()
+            .into_iter()
+            .collect()
     }
 }
 

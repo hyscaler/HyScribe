@@ -58,14 +58,12 @@ fn clauses(lexed: &[Lexed]) -> impl Iterator<Item = &[Lexed]> {
 fn placed(clause: &[Lexed]) -> (&[Lexed], Vec<Out>) {
     let is = |lexeme: &Lexeme, word: &str| matches!(lexeme, Lexeme::Word(w) if w.eq_ignore_ascii_case(word));
     match clause {
-        [rest @ .., (first, _)] if rest.len() > 1 && is(first, "FIRST") => {
-            (rest, vec![Out::Keyword("FIRST")])
-        }
+        [rest @ .., (first, _)] if is(first, "FIRST") => (rest, vec![Out::Keyword("FIRST")]),
         [
             rest @ ..,
             (after, _),
             (Lexeme::Word(name) | Lexeme::Quoted(name), _),
-        ] if rest.len() > 1 && is(after, "AFTER") => {
+        ] if !rest.is_empty() && is(after, "AFTER") => {
             (rest, vec![Out::Keyword("AFTER"), Out::Name(name.clone())])
         }
         _ => (clause, Vec::new()),

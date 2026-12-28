@@ -160,6 +160,8 @@ fn parsed(context: &Context, request: &Value) -> Result<Sub, Halt> {
     }
     let parameters = gives_parameters(&post) || gives_parameters(&get);
     let given = Params {
+        method: method.clone(),
+        path: path.clone(),
         post,
         get,
         ..Params::default()

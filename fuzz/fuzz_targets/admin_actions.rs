@@ -79,7 +79,8 @@ impl ActionSite for Open {
         // One changeset in each status the actions tell apart.
         let status = ["draft", "publish", "trash"];
         let at = uuid.bytes().next().map_or(0, usize::from) % status.len();
-        uuid.contains('-').then(|| (811 + at as u64, status[at].into()))
+        uuid.contains('-')
+            .then(|| (811 + at as u64, status[at].into()))
     }
     fn registered_settings(&self) -> Vec<(String, String)> {
         vec![("hello_settings".into(), "hello_greeting".into())]
@@ -87,7 +88,11 @@ impl ActionSite for Open {
     fn registered_types(&self) -> Vec<hyscribe_admin::own_types::OwnType> {
         // One type of an extension, of the classic editor.
         let args = Value::Array(vec![(Key::String(b"public".to_vec()), Value::Bool(true))]);
-        vec![hyscribe_admin::own_types::OwnType::registered("ext_item", &args, Vec::new())]
+        vec![hyscribe_admin::own_types::OwnType::registered(
+            "ext_item",
+            &args,
+            Vec::new(),
+        )]
     }
     fn autosave(&self, id: u64) -> bool {
         id % 3 == 1

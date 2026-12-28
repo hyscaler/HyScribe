@@ -496,6 +496,9 @@ impl Head<'_> {
 
     /// `feed_links_extra()`.
     fn feed_links_extra(&self) -> Vec<u8> {
+        if removed("feed_links_extra", 3) {
+            return Vec::new();
+        }
         let name = String::from_utf8_lossy(&self.option("blogname")).into_owned();
         let extra = if let Some(post) = self.queried_post() {
             let open = comments_open(self.site, self.request.now, post)
@@ -601,7 +604,8 @@ impl Head<'_> {
         if self.site.viewer().toolbar {
             queue.extend(toolbar_styles(self.site));
         }
-        for handle in &assets.styles {
+        let gone = |handle: &&String| !self.site.style_gone(handle);
+        for handle in assets.styles.iter().filter(gone) {
             let mut styles = self.enqueued(handle, &siteurl);
             // enqueue_block_styles_assets(): the theme's block styles' CSS
             // follows their block's stylesheet.
@@ -660,6 +664,9 @@ impl Head<'_> {
         for own in self.theme.styles.iter().filter(|own| own.block.is_none()) {
             queue.push(self.own_style(own, &siteurl));
         }
+        // A handle prints once, where it was first queued.
+        let mut seen = std::collections::HashSet::new();
+        queue.retain(|style| seen.insert(style.handle.clone()));
         inline_styles(&mut queue);
         queue
     }

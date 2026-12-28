@@ -51,6 +51,13 @@ pub fn addon() -> &'static [u8] {
     built("addon", &WASM)
 }
 
+/// The component of the extension that keeps things from visitors.
+#[allow(dead_code, reason = "only the tests over HTTP load it")]
+pub fn keeps() -> &'static [u8] {
+    static WASM: OnceLock<Vec<u8>> = OnceLock::new();
+    built("keeps", &WASM)
+}
+
 /// Everything the test add-on asks for: filters named after its form tags
 /// and its widget.
 #[allow(dead_code, reason = "only the add-on's tests load it")]

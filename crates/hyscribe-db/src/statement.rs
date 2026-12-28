@@ -6,26 +6,40 @@
 //! hands `$wpdb`.
 
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::TryStreamExt;
 use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Kind, Unanswered};
+use sqlx::pool::PoolConnection;
 use sqlx::{Column as _, Either, Executor, Row as _, TypeInfo};
+use tokio::sync::OwnedSemaphorePermit;
 
 use crate::cache::{Table, Tables};
 use crate::delta::ddl;
 use crate::record::Record;
 use crate::{
-    Backend, Connection, Db, DbError, Row, Sql, Write, Writer, count_sql, posts_sql, sticky,
+    Backend, Connection, Db, DbError, Prefix, Row, Sql, Write, Writer, count_sql, posts_sql, sticky,
 };
 use hyscribe_model::{Post, PostQuery};
-
-/// A query with its values bound.
-type Query = sqlx::query::Query<'static, Backend, <Backend as sqlx::Database>::Arguments>;
 
 /// How long past its limit a statement runs before the watchdog kills it:
 /// the server's own limit ends it first where it has one.
 const GRACE: Duration = Duration::from_millis(50);
+
+/// What MariaDB runs a statement under its time limit with, in seconds: the
+/// limit is the statement's own, so no session keeps it after. The server
+/// prepares no bare `?` there.
+const LIMITED: &str = "SET STATEMENT max_statement_time=?+0e0 FOR ";
+
+/// How long a request's session may lie idle between two statements and still
+/// be taken to be there: past it, it goes back to the pool, which pings it.
+const FRESH: Duration = Duration::from_secs(1);
+
+/// Whether a session idle for `idle` may be gone by now.
+fn stale(idle: Duration) -> bool {
+    FRESH.checked_sub(idle).is_none()
+}
 
 /// Server errors of a statement cut at its time: MariaDB's
 /// `max_statement_time`, MySQL's `max_execution_time` and `KILL QUERY`.
@@ -97,28 +111,92 @@ pub struct Allowance {
 impl Allowance {
     /// The limit the next statement runs under. No statement is run once
     /// nothing is left, as a limit of 0 lifts it.
-    fn next(&self) -> Result<Duration, DbError> {
+    fn next(&self) -> Ran<Duration> {
         let waited = |until: Instant| until.saturating_duration_since(Instant::now());
         let time = self
             .until
             .map_or(self.time, |until| self.time.min(waited(until)));
         match time.is_zero() {
-            true => Err(DbError("the query ran past its time".into())),
+            true => Err((Unanswered::TimedOut, 0)),
             false => Ok(time),
         }
     }
 
-    /// The rows `query` answers on `conn`, its run time taken off.
-    async fn select(
-        &mut self,
-        conn: &mut Connection,
-        pool: &sqlx::Pool<Backend>,
-        query: Query,
-    ) -> Result<Vec<Record>, DbError> {
-        let ran = selected(conn, pool, vec![query], self.next()?).await;
+    /// What `ran` answered, its run time taken off.
+    fn spent(&mut self, ran: Ran<(Vec<Vec<Record>>, Duration)>) -> Result<Vec<Record>, DbError> {
         let (answers, took) = ran.map_err(failed)?;
         self.time = self.time.saturating_sub(took);
         Ok(answers.into_iter().flatten().collect())
+    }
+}
+
+/// What a statement answered, or why it did not with the server's error code.
+type Ran<T> = Result<T, (Unanswered, u16)>;
+
+/// The server end of a connection.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Server {
+    /// Its id, which [`kill`] takes.
+    id: u64,
+    /// Whether MariaDB is there: it takes a statement's time limit, and it
+    /// fixes the digits of a `DOUBLE` that `ROUND()` made. MySQL does neither.
+    mariadb: bool,
+}
+
+impl Server {
+    /// Asks the server at the end of `conn`: MariaDB alone reads the comment.
+    async fn of(conn: &mut Connection) -> Ran<Server> {
+        let row = sqlx::query("SELECT CONNECTION_ID(), 0 /*M! + 1 */")
+            .fetch_one(conn)
+            .await
+            .map_err(unanswered)?;
+        let row = crate::Record::of(&row);
+        let read = |column| crate::integer::<u64>(&row, column).map_err(unanswered);
+        Ok(Server {
+            id: read(0)?,
+            mariadb: read(1)? == 1,
+        })
+    }
+
+    /// The seconds of `time` that MariaDB bounds a statement by, never the 0
+    /// that means no limit; the watchdog alone bounds one of MySQL.
+    fn limit(self, time: Duration) -> Option<f64> {
+        self.mariadb
+            .then(|| time.max(Duration::from_micros(1)).as_secs_f64())
+    }
+}
+
+/// A connection of a pool and its server.
+pub(crate) struct Session {
+    conn: PoolConnection<Backend>,
+    server: Server,
+    used: Instant,
+    /// Its place among those the site's requests hold.
+    turn: Option<OwnedSemaphorePermit>,
+}
+
+impl Session {
+    async fn acquire(pool: &sqlx::Pool<Backend>) -> Ran<Session> {
+        let mut conn = pool.acquire().await.map_err(unanswered)?;
+        Ok(Session {
+            server: Server::of(&mut conn).await?,
+            conn,
+            used: Instant::now(),
+            turn: None,
+        })
+    }
+
+    /// Whether it was used too lately to be asked whether it is there.
+    pub(crate) fn fresh(&self) -> bool {
+        !stale(self.used.elapsed())
+    }
+}
+
+/// `sql`, whose first value is its time limit where it has one.
+pub(crate) fn limited(sql: String, limit: Option<f64>) -> String {
+    match limit {
+        Some(_) => [LIMITED, &sql].concat(),
+        None => sql,
     }
 }
 
@@ -127,43 +205,37 @@ impl Allowance {
 /// they ran.
 async fn selected(
     conn: &mut Connection,
-    pool: &sqlx::Pool<Backend>,
-    selections: Vec<Query>,
+    (pool, server): (&sqlx::Pool<Backend>, Server),
+    (selections, prefix): (Vec<Sql>, &Prefix),
     time: Duration,
-) -> Result<(Vec<Vec<Record>>, Duration), (Unanswered, u16)> {
-    let id = connection_id(conn).await.map_err(unanswered)?;
-    limit(conn, time.as_secs_f64()).await;
+) -> Ran<(Vec<Vec<Record>>, Duration)> {
+    let limit = server.limit(time);
     let started = Instant::now();
     let answer = {
         let read = std::pin::pin!(async {
             let mut answers = Vec::new();
-            for query in selections {
+            for sql in selections {
+                let query = sql.limited(prefix, limit);
                 let rows = query.fetch_all(&mut *conn).await.map_err(unanswered)?;
                 answers.push(Record::all(&rows));
             }
             Ok(answers)
         });
-        watched(read, time + GRACE, (pool, id)).await
+        watched(read, time + GRACE, (pool, server.id)).await
     };
-    let took = started.elapsed();
-    limit(conn, 0.0).await;
-    answer.map(|answers| (answers, took))
+    let answer = answer.map(|answers| (answers, started.elapsed()));
+    settled(conn, answer).await
 }
 
-/// Runs `statement` on `conn`, through which `pool` reaches the server to
+/// Runs `statement` on `conn`, through which `pool` reaches the `server` to
 /// kill it: within `bounds`, the server error number with a failure.
 async fn run(
     conn: &mut Connection,
-    pool: &sqlx::Pool<Backend>,
+    (pool, server): (&sqlx::Pool<Backend>, Server),
     statement: Parts<'_>,
     bounds: Bounds,
-) -> Result<Answer, (Unanswered, u16)> {
-    let (id, fixes) = match server(conn).await {
-        Ok(server) => server,
-        Err(err) => return Err(unanswered(err)),
-    };
-    limit(conn, bounds.time.as_secs_f64()).await;
-    let killer = (pool, id);
+) -> Ran<Answer> {
+    let killer = (pool, server);
     let started = Instant::now();
     let mut answer = {
         let read = std::pin::pin!(async {
@@ -173,7 +245,7 @@ async fn run(
                 params,
                 checked,
             } = statement;
-            let checked = checked.filter(|_| fixes);
+            let checked = checked.filter(|_| server.mariadb);
             let plain = (sql, params, checked);
             let Some((typed, whole)) = typed else {
                 return read(conn, killer, plain, bounds).await;
@@ -187,22 +259,30 @@ async fn run(
                 answer => answer,
             }
         });
-        watched(read, bounds.time + GRACE, killer).await
+        watched(read, bounds.time + GRACE, (pool, server.id)).await
     };
     if let Ok(answer) = &mut answer {
         answer.took = started.elapsed();
     }
-    limit(conn, 0.0).await;
+    settled(conn, answer).await
+}
+
+/// `answer`, once `conn` has taken in the end of a statement killed on it:
+/// the kill may else cut the next one, here or for the pool's next user.
+async fn settled<T>(conn: &mut Connection, answer: Ran<T>) -> Ran<T> {
+    if let Err((Unanswered::TimedOut | Unanswered::TooLarge, _)) = answer {
+        let _ = sqlx::raw_sql("DO 0").execute(conn).await;
+    }
     answer
 }
 
 /// `work`'s answer, or `TimedOut` once `time` has passed, when its
 /// statement is killed through `pool` by its connection's `id`.
 async fn watched<T>(
-    work: Pin<&mut dyn Future<Output = Result<T, (Unanswered, u16)>>>,
+    work: Pin<&mut dyn Future<Output = Ran<T>>>,
     time: Duration,
     (pool, id): (&sqlx::Pool<Backend>, u64),
-) -> Result<T, (Unanswered, u16)> {
+) -> Ran<T> {
     let answer = tokio::time::timeout(time, work).await;
     if answer.is_err() {
         kill(pool, id).await;
@@ -210,29 +290,10 @@ async fn watched<T>(
     answer.unwrap_or(Err((Unanswered::TimedOut, 0)))
 }
 
-/// Sets MariaDB's statement time limit for the session, in seconds; 0
-/// lifts it. MySQL has no such limit and refuses it, as a connection that
-/// is gone does: the watchdog bounds the statement there.
-async fn limit(conn: &mut Connection, seconds: f64) {
-    let set = sqlx::query("SET SESSION max_statement_time = ?").bind(seconds);
-    let _ = set.execute(conn).await;
-}
-
 /// The connection's id at the server, which [`kill`] takes.
 pub(crate) async fn connection_id(conn: &mut Connection) -> Result<u64, sqlx::Error> {
     let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(conn).await;
     id.and_then(|row| crate::integer(&crate::Record::of(&row), 0))
-}
-
-/// The connection's id, and whether its server fixes the digits of a
-/// `DOUBLE` that `ROUND()` made, as MariaDB does and MySQL does not.
-async fn server(conn: &mut Connection) -> Result<(u64, bool), sqlx::Error> {
-    let row = sqlx::query("SELECT CONNECTION_ID(), VERSION()")
-        .fetch_one(conn)
-        .await?;
-    let version = row.try_get_unchecked::<&str, _>(1);
-    let fixes = version.is_ok_and(|version| version.contains("MariaDB"));
-    crate::integer(&crate::Record::of(&row), 0).map(|id| (id, fixes))
 }
 
 /// Stops the statement connection `id` runs, from another connection: as
@@ -245,15 +306,19 @@ pub(crate) async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
 }
 
 /// Reads the answer of `sql` with `params` bound, the digits of its columns
-/// as `checked` fixes them, killing it through `pool` by its connection's
-/// `id` once past the caps.
+/// as `checked` fixes them, under its time limit at the `server`, killing it
+/// through `pool` once past the caps.
 async fn read(
     conn: &mut Connection,
-    (pool, id): (&sqlx::Pool<Backend>, u64),
+    (pool, server): (&sqlx::Pool<Backend>, Server),
     (sql, params, checked): (&str, &[String], Option<&CheckedStatement>),
     bounds: Bounds,
-) -> Result<Answer, (Unanswered, u16)> {
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()));
+) -> Ran<Answer> {
+    let limit = server.limit(bounds.time);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(limited(sql.to_owned(), limit)));
+    if let Some(limit) = limit {
+        query = query.bind(limit);
+    }
     for param in params {
         query = query.bind(param.as_str());
     }
@@ -273,7 +338,7 @@ async fn read(
                 let values = values(&row, checked);
                 bytes += values.iter().flatten().map(Vec::len).sum::<usize>();
                 if answer.rows.len() == bounds.rows || bytes > bounds.bytes {
-                    kill(pool, id).await;
+                    kill(pool, server.id).await;
                     return Err((Unanswered::TooLarge, 0));
                 }
                 answer.rows.push(values);
@@ -511,14 +576,30 @@ impl Write<'_> {
         if statement.kind() == Kind::Truncate {
             return self.writer.truncate(statement, bounds).await;
         }
-        let pool = &self.writer.pool;
-        match run(self.tx.conn(), pool, parts(statement), bounds).await {
+        let ran = match self.server().await {
+            Ok(server) => {
+                let at = (&self.writer.pool, server);
+                run(self.tx.conn(), at, parts(statement), bounds).await
+            }
+            Err(err) => Err(err),
+        };
+        match ran {
             Err((Unanswered::Server(message), DEADLOCK)) => {
                 self.failed = Some(DbError(message.clone()));
                 Err(Unanswered::Server(message))
             }
             answer => answer.map_err(alone),
         }
+    }
+
+    /// The server its transaction is open at, asked once.
+    async fn server(&mut self) -> Ran<Server> {
+        if let Some(server) = self.server {
+            return Ok(server);
+        }
+        let server = Server::of(self.tx.conn()).await?;
+        self.server = Some(server);
+        Ok(server)
     }
 }
 
@@ -545,7 +626,11 @@ impl Writer {
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
         let ran = ddl(self, async |conn| {
-            Ok(run(conn, &self.pool, parts(statement), bounds).await)
+            let server = match Server::of(conn).await {
+                Ok(server) => server,
+                Err(err) => return Ok(Err(err)),
+            };
+            Ok(run(conn, (&self.pool, server), parts(statement), bounds).await)
         });
         let ran = ran.await.map_err(|err| (Unanswered::Failed(err.0), 0));
         ran.and_then(|ran| ran).map_err(alone)
@@ -591,19 +676,45 @@ impl Db {
         answer
     }
 
+    /// Runs `work` on a session of the pool. A request's stays its own from
+    /// one statement to the next, while the site's others leave it a place,
+    /// so its server is asked once; one whose statement was cut or lost is
+    /// given back, never used on.
+    async fn session<T>(
+        &self,
+        work: impl AsyncFnOnce(&mut Connection, Server) -> Ran<T>,
+    ) -> Ran<T> {
+        let held = self.kept.as_ref().and_then(|kept| kept.session());
+        let mut session = match held {
+            Some(session) => session,
+            None => Session::acquire(&self.pool).await?,
+        };
+        let ran = work(&mut session.conn, session.server).await;
+        if let Some(kept) = &self.kept
+            && matches!(ran, Ok(_) | Err((Unanswered::Server(_), _)))
+        {
+            session.used = Instant::now();
+            if session.turn.is_none() {
+                session.turn = Arc::clone(&self.holds).try_acquire_owned().ok();
+            }
+            if session.turn.is_some() {
+                kept.hold(session);
+            }
+        }
+        ran
+    }
+
     /// The rows each of `selections` answers, all of them in `time`.
     pub(crate) async fn timed(
         &self,
         selections: Vec<Sql>,
         time: Duration,
     ) -> Result<Vec<Vec<Record>>, DbError> {
-        let selections = selections.into_iter();
-        let selections = selections.map(|sql| sql.query(&self.prefix)).collect();
-        let ran = match self.pool.acquire().await {
-            Ok(mut conn) => selected(&mut conn, &self.killer, selections, time).await,
-            Err(err) => Err(unanswered(err)),
-        };
-        ran.map(|(answers, _)| answers).map_err(failed)
+        let ran = self.session(async |conn, server| {
+            let of = (selections, &self.prefix);
+            selected(conn, (&self.killer, server), of, time).await
+        });
+        ran.await.map(|(answers, _)| answers).map_err(failed)
     }
 
     /// `sql` with its values, as [`Db::extension`] runs a checked one; the
@@ -613,11 +724,10 @@ impl Db {
         statement: Parts<'_>,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
-        let ran = match self.pool.acquire().await {
-            Ok(mut conn) => run(&mut conn, &self.killer, statement, bounds).await,
-            Err(err) => Err(unanswered(err)),
-        };
-        ran.map_err(alone)
+        let ran = self.session(async |conn, server| {
+            run(conn, (&self.killer, server), statement, bounds).await
+        });
+        ran.await.map_err(alone)
     }
 }
 
@@ -689,10 +799,14 @@ impl Db {
 
     /// The rows `sql` selects under `allowance`.
     async fn allowed(&self, sql: Sql, allowance: &mut Allowance) -> Result<Vec<Record>, DbError> {
-        let conn = self.pool.acquire().await;
-        let mut conn = conn.map_err(|err| failed(unanswered(err)))?;
-        let query = sql.query(&self.prefix);
-        allowance.select(&mut conn, &self.killer, query).await
+        let ran = self.session(async |conn, server| {
+            // Not before: the wait for a connection is not the query's.
+            let time = allowance.next()?;
+            let of = (vec![sql], &self.prefix);
+            selected(conn, (&self.killer, server), of, time).await
+        });
+        let ran = ran.await;
+        allowance.spent(ran)
     }
 }
 
@@ -751,9 +865,12 @@ impl Write<'_> {
             return Err(err.clone());
         }
         self.spend()?;
-        let query = sql.query(&self.writer.prefix);
-        let pool = &self.writer.pool;
-        allowance.select(self.tx.conn(), pool, query).await
+        let server = self.server().await.map_err(failed)?;
+        let time = allowance.next().map_err(failed)?;
+        let of = (vec![sql], &self.writer.prefix);
+        let at = (&self.writer.pool, server);
+        let ran = selected(self.tx.conn(), at, of, time).await;
+        allowance.spent(ran)
     }
 }
 

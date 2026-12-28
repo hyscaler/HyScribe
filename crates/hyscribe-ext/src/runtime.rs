@@ -176,14 +176,20 @@ pub struct Upgrade {
 /// is, or, where its `init` read options, transients or its own tables,
 /// changed in none of them.
 fn fresh(extension: &Extension, site: &Arc<dyn Site>) -> bool {
-    let read = |read: &InitRead| match read {
+    let mut reads = extension.init_reads.iter();
+    extension.disabled() || reads.all(|read| unchanged(read, site))
+}
+
+/// Whether `site` answers `read` as it did in `init`.
+fn unchanged(read: &InitRead, site: &Arc<dyn Site>) -> bool {
+    match read {
         InitRead::Option(name, value) => site.get_option(name).as_ref() == Ok(value),
         InitRead::Transient(name, shared, value) => {
             site.peek_transient(name, *shared).as_ref() == Ok(value)
         }
+        InitRead::Address(call, value) => site.context(call, &|_| false).as_ref() == Ok(value),
         InitRead::Writes(slug, count) => site.writes(slug) == *count,
-    };
-    extension.disabled() || extension.init_reads.iter().all(read)
+    }
 }
 
 /// The hooks the cron fires to the active extensions: those their grants

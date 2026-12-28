@@ -26,7 +26,10 @@ fuzz_target!(|bytes: &[u8]| {
         let mut pairs = versions.versions.iter().zip(later);
         assert!(pairs.all(|(a, b)| a.released <= b.released));
     }
-    if let Some((a, b)) = std::str::from_utf8(bytes).ok().and_then(|t| t.split_once(' ')) {
+    if let Some((a, b)) = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|t| t.split_once(' '))
+    {
         assert!(!(newer(a, b) && newer(b, a)));
     }
     if let Some(state) = State::parse(bytes) {

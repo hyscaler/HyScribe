@@ -438,6 +438,8 @@ pub struct BarNode {
     pub screens: String,
     /// The priority of the `admin_bar_menu` callback that adds it.
     pub priority: i32,
+    /// `meta['class']` (SDK 0.10), empty for none.
+    pub class: String,
 }
 
 /// `register_setting()`: its sanitize callback is a filter on

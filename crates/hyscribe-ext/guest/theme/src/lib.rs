@@ -19,7 +19,7 @@ use core::hint::black_box;
 use hyscribe_sdk::assets::{self, Asset, AssetKind};
 use hyscribe_sdk::customize::{self, CustomizeKind};
 use hyscribe_sdk::theme::{self, TemplateFile};
-use hyscribe_sdk::{Plugin, SdkError, Theme, Value, admin, hooks, options, template};
+use hyscribe_sdk::{Plugin, SdkError, Theme, Value, admin, blocks, hooks, options, template};
 
 hyscribe_sdk::callbacks! {
     enum Cb {
@@ -270,13 +270,33 @@ fn patterns(_: Vec<Value>) -> Answer {
         let mut parts = line.splitn(3, '\t').map(String::from);
         let mut part = || parts.next().unwrap_or_default();
         let (kind, name, properties) = (part(), part(), part());
-        let register = match kind.as_str() {
-            "category" => theme::register_block_pattern_category,
-            _ => theme::register_block_pattern,
-        };
-        register(&name, &properties).map_err(why)?;
+        match kind.as_str() {
+            "category" => theme::register_block_pattern_category(&name, &properties),
+            "style" => theme::register_block_style(&name, &properties),
+            "support" => theme::add_support(&name, &[]),
+            "tags" => tags(),
+            "rendered" => rendered(&name, &properties),
+            _ => theme::register_block_pattern(&name, &properties),
+        }
+        .map_err(why)?;
     }
     Ok(Value::Null)
+}
+
+/// Tags a theme's setup calls on `init`, where no page renders.
+fn tags() -> Result<(), SdkError> {
+    let text = [Value::Text("https://example.org/a".into())];
+    template::print("esc_url", &text)?;
+    template::print("wp_kses_post", &text)?;
+    template::get("get_template_directory_uri", &[]).map(drop)
+}
+
+/// The pattern `name` of what `blocks` render as while `init` runs.
+fn rendered(name: &str, blocks: &str) -> Result<(), SdkError> {
+    let html = String::from_utf8_lossy(&blocks::do_blocks(blocks)?).replace('"', "'");
+    let html = html.replace('\n', "");
+    let properties = format!("{{\"title\":\"Rendered\",\"content\":\"{html}\"}}");
+    theme::register_block_pattern(name, &properties)
 }
 
 /// Whether the option asks for menus: `menus`, or `panels` for widgets that

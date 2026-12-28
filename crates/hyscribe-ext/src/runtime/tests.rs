@@ -946,6 +946,19 @@ fn a_transient_init_read_loads_it_again_when_it_changes() {
     assert!(!types(&gone).contains(&"ext_stored".to_string()));
 }
 
+/// An address `init` asked for is asked for again, and only another one
+/// loads the extension again.
+#[test]
+fn an_address_init_read_is_compared_with_the_site_s() {
+    let site: Arc<dyn Site> = TestSite::new();
+    let read = |answered: &str| {
+        let call = crate::ContextCall::Get("home_url".into(), vec![text("/a")]);
+        unchanged(&InitRead::Address(call, text(answered)), &site)
+    };
+    assert!(read("home_url(/a)"));
+    assert!(!read("home_url(/b)"));
+}
+
 /// A transient read in `init` answers as before where the site withheld
 /// `[init] reads`.
 #[test]

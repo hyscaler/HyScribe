@@ -93,7 +93,7 @@ impl Classic {
     /// A renderer of `post` as the global post, counting on from the
     /// page's tags so far.
     pub(super) fn renderer<'a>(&self, scope: &Scope<'a>, post: &Post) -> Renderer<'a> {
-        let mut renderer = Renderer::new(scope.theme, scope.site, scope.request);
+        let mut renderer = Renderer::new(scope.theme.theme(), scope.site, scope.request);
         renderer.context.post_id = Some(post.id);
         renderer.context.loading = self.loop_loading();
         renderer.autop_restored = self.autop_restored;
@@ -125,7 +125,7 @@ impl Classic {
         let renderer = match self.post(scope.request) {
             Some(post) => self.renderer(scope, post),
             None => {
-                let mut renderer = Renderer::new(scope.theme, scope.site, scope.request);
+                let mut renderer = Renderer::new(scope.theme.theme(), scope.site, scope.request);
                 renderer.context.loading = self.loop_loading();
                 renderer
             }

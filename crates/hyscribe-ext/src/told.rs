@@ -41,6 +41,9 @@ const CHECKS: [&str; 4] = [
 /// in the wrong field is, then the errors, whose messages repeat it.
 const LOGIN_FAILED: &str = "wp_login_failed";
 
+/// The REST API's filter of a user, whose names and address it hands.
+const REST_USER: &str = "rest_prepare_user";
+
 /// The fields of an author a page shows anyone, by any name PHP reads them
 /// under, and the two filters of a link that take the same prefix.
 const AUTHOR_SHOWN: [&str; 15] = [
@@ -87,7 +90,8 @@ fn tells_author(grants: &Grants, hook: &str) -> bool {
 }
 
 /// `args` of `hook` as the extension holding `grants` is given them: a login
-/// under `[users] logins`, a profile's columns under `profiles`, and user
+/// under `[users] logins`, a profile's columns and a user of the REST API under
+/// `profiles`, and user
 /// meta as `[users] meta` names it. None where it is not told at all: a
 /// change of user meta it does not read, an author's private field, what a
 /// type or taxonomy it may not register is registered with. A post's password goes under
@@ -194,7 +198,7 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
         grants.option_read(std::str::from_utf8(name).ok()?).ok()?;
         return Some(Cow::Borrowed(args));
     }
-    if !tells_author(grants, hook) {
+    if !tells_author(grants, hook) || hook == REST_USER && grants.users(false).is_err() {
         return None;
     }
     if USER_WRITES.contains(&hook) {

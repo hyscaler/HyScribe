@@ -79,6 +79,8 @@ fn a_request_has_its_screen() {
             "",
             "upload/upload//attachment//0",
         ),
+        (own, "edit.php", "post_type=none", "", "edit-/edit////0"),
+        (own, "term.php", "taxonomy=none", "", "edit-/term//post//0"),
         (default, "post.php", "post=1", "", "post/post//post//1"),
         (default, "post.php", "", "post_ID=2", "page/post//page//1"),
         (

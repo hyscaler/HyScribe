@@ -23,18 +23,32 @@ fuzz_target!(|data: &[u8]| {
     }
     let grants = Grants {
         hosts: BTreeSet::from(["*.api.example.com".to_string()]),
-        redirect_hosts: BTreeSet::from(["pay.example.com".to_string(), "*.auth.example.org".to_string()]),
-        remote_hosts: BTreeSet::from(["cdn.example.com".to_string(), "*.widgets.example.org".to_string()]),
+        redirect_hosts: BTreeSet::from([
+            "pay.example.com".to_string(),
+            "*.auth.example.org".to_string(),
+        ]),
+        remote_hosts: BTreeSet::from([
+            "cdn.example.com".to_string(),
+            "*.widgets.example.org".to_string(),
+        ]),
         ..Grants::default()
     };
     if grants.redirects_to(text) {
         assert!(text.starts_with("https://"));
-        assert!(text.bytes().all(|b| (0x21..0x7f).contains(&b) && b != b'\\'));
-        let authority = text["https://".len()..].split(['/', '?', '#']).next().unwrap();
+        assert!(
+            text.bytes()
+                .all(|b| (0x21..0x7f).contains(&b) && b != b'\\')
+        );
+        let authority = text["https://".len()..]
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap();
         assert!(!authority.contains(['@', ':', '*', '%']));
         let host = authority.to_ascii_lowercase();
         let one = host.strip_suffix(".auth.example.org");
-        assert!(host == "pay.example.com" || one.is_some_and(|l| !l.is_empty() && !l.contains('.')));
+        assert!(
+            host == "pay.example.com" || one.is_some_and(|l| !l.is_empty() && !l.contains('.'))
+        );
     }
     if grants.loads_from(text, false) {
         assert!(text.starts_with("https://"));
@@ -45,6 +59,8 @@ fuzz_target!(|data: &[u8]| {
         assert!(!authority.contains(['@', ':', '*', '%']));
         let host = authority.to_ascii_lowercase();
         let one = host.strip_suffix(".widgets.example.org");
-        assert!(host == "cdn.example.com" || one.is_some_and(|l| !l.is_empty() && !l.contains('.')));
+        assert!(
+            host == "cdn.example.com" || one.is_some_and(|l| !l.is_empty() && !l.contains('.'))
+        );
     }
 });

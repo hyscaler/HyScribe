@@ -25,8 +25,18 @@ fuzz_target!(|data: &[u8]| {
         assert!(stray);
         return;
     };
-    let kept = [&headers.from_name, &headers.from_email, &headers.content_type, &headers.charset];
-    for value in kept.into_iter().flatten().chain(&headers.reply_to).chain(&headers.dropped) {
+    let kept = [
+        &headers.from_name,
+        &headers.from_email,
+        &headers.content_type,
+        &headers.charset,
+    ];
+    for value in kept
+        .into_iter()
+        .flatten()
+        .chain(&headers.reply_to)
+        .chain(&headers.dropped)
+    {
         assert!(!breaks_line(value));
     }
     if let Some(unsubscribe) = &headers.unsubscribe {
@@ -35,12 +45,22 @@ fuzz_target!(|data: &[u8]| {
         assert!(addresses.len() <= 4);
         let mut https = 0;
         for address in addresses {
-            let bare = address.strip_prefix('<').and_then(|a| a.strip_suffix('>')).unwrap();
+            let bare = address
+                .strip_prefix('<')
+                .and_then(|a| a.strip_suffix('>'))
+                .unwrap();
             assert!(bare.len() <= 900);
-            assert!(bare.bytes().all(|b| b.is_ascii_graphic() && !b"<>\"\\".contains(&b)));
+            assert!(
+                bare.bytes()
+                    .all(|b| b.is_ascii_graphic() && !b"<>\"\\".contains(&b))
+            );
             let bare = bare.to_ascii_lowercase();
             assert!(bare.starts_with("https://") || bare.starts_with("mailto:"));
-            assert!(!["%0a", "%0d", "%00"].iter().any(|hidden| bare.contains(hidden)));
+            assert!(
+                !["%0a", "%0d", "%00"]
+                    .iter()
+                    .any(|hidden| bare.contains(hidden))
+            );
             https += usize::from(bare.starts_with("https://"));
         }
         assert!(!unsubscribe.one_click || https == 1);

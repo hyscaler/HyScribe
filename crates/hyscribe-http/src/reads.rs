@@ -7,7 +7,8 @@
 //! fail as a whole.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
@@ -25,6 +26,7 @@ use hyscribe_write::posts::custom_css_none_kept;
 use tokio::runtime::Handle;
 
 use crate::Site;
+use crate::extensions::comments::{limited, of_post};
 use crate::extensions::{Theme, loops};
 use crate::outbound::{Write, remote_get, write};
 
@@ -51,6 +53,8 @@ pub(crate) struct Reads<'a> {
     /// The meta and terms of posts a list read, as `update_post_caches()`
     /// primes WordPress's object cache with them.
     primed: RefCell<HashMap<u64, Primed>>,
+    /// The terms by taxonomy, and the posts, read as others' ancestors.
+    above: RefCell<HashMap<String, HashMap<u64, hyscribe_db::Above>>>,
     /// The logged in user the page is for, none for a visitor.
     viewer: Option<std::sync::Arc<crate::viewer::Viewer>>,
     /// `is_admin_bar_showing()` on the page.
@@ -79,6 +83,7 @@ impl<'a> Reads<'a> {
             date_counts: RefCell::default(),
             registered_templates: RefCell::new(None),
             primed: RefCell::default(),
+            above: RefCell::default(),
             viewer: None,
             toolbar: false,
             admin: false,
@@ -228,6 +233,18 @@ impl<'a> Reads<'a> {
         let primed = self.primed.borrow();
         let terms = &primed.get(&post_id)?.terms;
         Some(terms.get(taxonomy).cloned().unwrap_or_default())
+    }
+
+    /// What the page read already of the term or the post `id`.
+    fn above_read(&self, id: u64, taxonomy: Option<&str>) -> Option<hyscribe_db::Above> {
+        let Some(taxonomy) = taxonomy else {
+            let posts = self.posts.borrow();
+            let post = posts.get(&id)?.as_ref();
+            return Some(post.map(|post| (post.name.clone(), post.parent)));
+        };
+        let terms = self.term.borrow();
+        let term = terms.get(&(id, taxonomy.to_string()))?.as_ref();
+        Some(term.map(|term| (term.slug.clone(), term.parent)))
     }
 
     /// `key`'s entry in `cache`, read with `read` the first time.
@@ -436,6 +453,28 @@ impl RenderSite for Reads<'_> {
         if let Some(theme) = self.extension_theme() {
             theme.set_block_assets(running);
         }
+    }
+
+    fn template_phase(&self, running: bool) {
+        if let Some(theme) = self.extension_theme() {
+            theme.set_template(running);
+        }
+    }
+
+    fn rendered_styles(&self) -> Vec<String> {
+        let theme = self.extension_theme();
+        theme.map_or_else(Vec::new, Theme::rendered_styles)
+    }
+
+    fn dequeue_rendered(&self, handles: &[String]) {
+        if let Some(theme) = self.extension_theme() {
+            theme.dequeue_rendered(handles);
+        }
+    }
+
+    fn style_gone(&self, handle: &str) -> bool {
+        let theme = self.extension_theme();
+        theme.is_some_and(|theme| theme.style_gone(handle))
     }
 
     fn enqueue_extension_assets(&self, styles: &[String], scripts: &[String], modules: &[String]) {
@@ -686,12 +725,14 @@ impl RenderSite for Reads<'_> {
 
     fn comments(&self, post_id: u64) -> Vec<Comment> {
         self.memo(&self.comments, post_id, || {
-            self.wait(self.site.db.comments(post_id))
+            let db = limited(self.site, of_post(post_id));
+            self.wait(db.comments(post_id))
         })
     }
 
     fn older_comments(&self, post_id: u64, date_gmt: &str) -> u64 {
-        self.wait(self.site.db.older_comments(post_id, date_gmt))
+        let db = limited(self.site, of_post(post_id));
+        self.wait(db.older_comments(post_id, date_gmt))
     }
 
     fn cloud_terms(&self, taxonomy: &str, limit: u64) -> Vec<Term> {
@@ -737,7 +778,9 @@ impl RenderSite for Reads<'_> {
     }
 
     fn recent_comments(&self, limit: u64) -> Vec<Comment> {
-        self.wait(self.site.db.recent_comments(limit))
+        let vars = [("number", Value::Int(limit.cast_signed()))];
+        let db = limited(self.site, vars);
+        self.wait(db.recent_comments(limit))
     }
 
     fn comment(&self, id: u64) -> Option<Comment> {
@@ -753,11 +796,13 @@ impl RenderSite for Reads<'_> {
     }
 
     fn held_comments(&self, post_id: u64, email: &[u8], only: Option<i64>) -> Vec<Comment> {
-        self.wait(self.site.db.held_comments(post_id, email, only))
+        let db = limited(self.site, of_post(post_id));
+        self.wait(db.held_comments(post_id, email, only))
     }
 
     fn user_held_comments(&self, post_id: u64, user: u64) -> Vec<Comment> {
-        self.wait(self.site.db.user_held_comments(post_id, user))
+        let db = limited(self.site, of_post(post_id));
+        self.wait(db.user_held_comments(post_id, user))
     }
 
     fn user(&self, id: u64) -> Option<User> {
@@ -773,6 +818,32 @@ impl RenderSite for Reads<'_> {
         self.memo(&self.date_counts, (post_type.to_owned(), period), || {
             self.wait(self.site.db.date_counts(post_type, period))
         })
+    }
+
+    fn above(&self, mut id: u64, taxonomy: Option<&str>) -> Vec<hyscribe_render::site::Above> {
+        let mut held = self.above.borrow_mut();
+        let held = held
+            .entry(taxonomy.unwrap_or_default().to_string())
+            .or_default();
+        let (mut chain, mut seen) = (Vec::new(), HashSet::new());
+        while id != 0 && seen.insert(id) {
+            if let Entry::Vacant(slot) = held.entry(id)
+                && let Some(read) = self.above_read(id, taxonomy)
+            {
+                slot.insert(read);
+            }
+            if !held.contains_key(&id) {
+                let known = |id| held.contains_key(&id);
+                let read = self.wait(self.site.db.above(id, taxonomy, known));
+                held.extend(read);
+            }
+            let Some((name, parent)) = held.get(&id).cloned().flatten() else {
+                break;
+            };
+            chain.push(hyscribe_render::site::Above { id, name, parent });
+            id = parent;
+        }
+        chain
     }
 
     fn term(&self, id: u64, taxonomy: &str) -> Option<Term> {

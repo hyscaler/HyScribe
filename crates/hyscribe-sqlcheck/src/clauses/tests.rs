@@ -396,3 +396,53 @@ fn orders_of_two_owners_follow_each_other_and_an_owner_s_own_is_replaced() {
     assert!(spec.order(1, many.clone()).is_err());
     assert!(spec.order(1, many[1..].to_vec()).is_ok());
 }
+
+/// A condition on comments names a served column, alone or after its table,
+/// and none of a person's.
+#[test]
+fn a_comment_condition_names_a_served_column() {
+    let parse = |text: &str| CommentColumn::parse(text, "wp_");
+    assert_eq!(
+        parse("comment_type"),
+        Ok(CommentColumn::Comment("comment_type"))
+    );
+    let qualified = parse("wp_comments.comment_type");
+    assert_eq!(qualified, Ok(CommentColumn::Comment("comment_type")));
+    assert_eq!(
+        parse("wp_posts.post_type"),
+        Ok(CommentColumn::Post("post_type"))
+    );
+    assert_eq!(parse("post_status"), Ok(CommentColumn::Post("post_status")));
+    for text in [
+        "comment_author_email",
+        "comment_author_IP",
+        "comment_content",
+        "post_password",
+        "post_content",
+        "wp_posts.comment_type",
+        "wp_comments.post_type",
+        "other.comment_type",
+        "comment_type OR 1=1",
+        "COMMENT_TYPE",
+        "",
+    ] {
+        assert!(parse(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn comment_limits_are_bounded_and_tell_whether_they_hold() {
+    let mut limits = CommentLimits::default();
+    assert!(limits.is_empty() && !limits.is_nothing());
+    assert!(!CommentLimits::nothing().is_empty() && CommentLimits::nothing().is_nothing());
+    let mut add = || {
+        let one = Operand::One(Scalar::Int(1));
+        limits.condition(CommentColumn::Comment("comment_ID"), Compare::Equal, one)
+    };
+    for _ in 0..MAX_CONDITIONS {
+        assert_eq!(add(), Ok(()));
+    }
+    assert!(add().is_err());
+    assert!(!limits.is_empty());
+    assert_eq!(limits.conditions().len(), MAX_CONDITIONS);
+}

@@ -1757,9 +1757,10 @@ fn taxonomies_on_core_s_types_answer_as_php() {
 fn a_description_without_arguments_is_left() {
     let site = core_taxes_site();
     let bare = json(r#"{"endpoints":[{"methods":["GET"]}],"schema":{"type":"object"}}"#);
-    let linked = super::within(&site, || {
-        crate::described::linked("/wp/v2/posts", bare.clone())
-    });
+    // The taxonomies are linked for the request the thread serves.
+    assert_eq!(get(&site, "visitor", "/?rest_route=/wp/v2/posts/1").0, 200);
+    assert_eq!(crate::posts::Kind::Post.own_taxonomies().len(), 3);
+    let linked = crate::described::linked("/wp/v2/posts", bare.clone());
     assert_eq!(linked, bare);
 }
 

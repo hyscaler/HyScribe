@@ -55,14 +55,14 @@ pub(crate) fn entry(name: &str, value: Value) -> (Key, Value) {
 }
 
 /// The `WP_REST_Request` of `params`, without what is withheld.
-fn request(params: &Params) -> Value {
-    let mut given = params.merged();
+fn request(context: &Context, params: &Params) -> Value {
+    let mut given = params.told(context);
     given.retain(|(key, _)| !withheld(key));
     Value::Object {
         class: b"WP_REST_Request".to_vec(),
         properties: vec![
             entry("method", text(params.method.as_str())),
-            entry("route", text(params.route)),
+            entry("route", text(params.path.as_slice())),
             entry("params", Value::Array(given)),
         ],
     }
@@ -151,7 +151,7 @@ pub(crate) fn query_args(
     }
     let given = given();
     let fire = || {
-        let args = || vec![request(params)];
+        let args = || vec![request(context, params)];
         apply_filters_taking_any(&hook, Value::Array(given.clone()), args)
     };
     let (answer, ran) = checked(&hook, fire);
@@ -205,7 +205,7 @@ pub(crate) fn prepared(
     let (held, shown) = split(response.data.clone());
     let given = response.as_object(shown);
     let fire = || {
-        let args = || vec![item(), request(params)];
+        let args = || vec![item(), request(context, params)];
         apply_filters_taking_any(&hook, given.clone(), args)
     };
     match checked(&hook, fire) {

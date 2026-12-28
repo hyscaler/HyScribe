@@ -4049,3 +4049,31 @@ async fn comments_are_listed_and_counted_within_limits() {
         assert_eq!(found, [usize::from(kept); 7], "{what}");
     }
 }
+
+/// A comment of no post stays where posts are left out, and not where a post
+/// is asked for.
+#[tokio::test]
+async fn limits_that_leave_posts_out_keep_a_comment_of_none() {
+    use hyscribe_sqlcheck::clauses::{CommentColumn, CommentLimits, Compare, Operand, Scalar};
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let (db, writer) = saves().await;
+    sqlx::raw_sql("UPDATE wp_comments SET comment_post_ID = 0")
+        .execute(&writer.pool)
+        .await
+        .unwrap();
+    let text = || Scalar::Text("page".into());
+    for (compare, operand, kept) in [
+        (Compare::NotEqual, Operand::One(text()), 1),
+        (Compare::NotIn, Operand::List(vec![text()]), 1),
+        (Compare::NotLike, Operand::One(text()), 1),
+        (Compare::Equal, Operand::One(text()), 0),
+        (Compare::IsNull, Operand::Nothing, 0),
+    ] {
+        let mut limits = CommentLimits::default();
+        let column = CommentColumn::Post("post_type");
+        limits.condition(column, compare, operand).unwrap();
+        let counted = db.limited(limits);
+        let counted = counted.count_comment_query(&CommentQuery::default()).await;
+        assert_eq!(counted.unwrap(), kept, "{compare:?}");
+    }
+}

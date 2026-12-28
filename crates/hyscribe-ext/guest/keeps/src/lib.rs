@@ -171,7 +171,10 @@ fn prepared(args: Vec<Value>) -> Answer {
     if state == "keep-strip" {
         return Ok(Value::Json(given.replace("Kept", "Held")));
     }
-    if !given.contains("Kept") {
+    if state == "keep-asked" {
+        headers::header("X-Keep-asked", arg(&args, 2)).map_err(why)?;
+    }
+    if !given.contains("Kept") || state == "keep-asked" {
         return Ok(args.into_iter().next().unwrap_or(Value::Null));
     }
     Ok(Value::Json(match state.as_str() {
@@ -188,7 +191,12 @@ fn prepared(args: Vec<Value>) -> Answer {
 }
 
 fn leave_out(args: Vec<Value>) -> Answer {
+    let of_kept = ["\"p\":871,", "\"post_id\":871}"]
+        .iter()
+        .any(|of| arg(&args, 1).contains(of));
     let left = match state().as_str() {
+        "keep-comments-one" if !of_kept => Ok(()),
+        "keep-comments-one" => comments::add_where("comment_ID", "=", &0.into()),
         "keep-comments" => comments::add_where(
             "comment_type",
             "NOT IN",
@@ -441,7 +449,7 @@ fn start(state: &str) -> Result<(), SdkError> {
                 hooks::on_filter(&format!("rest_{name}_query"), Cb::Asked, 10, 2)?;
             }
         }
-        "keep-strip" | "keep-status" | "keep-fresh" | "keep-error" => {
+        "keep-asked" | "keep-strip" | "keep-status" | "keep-fresh" | "keep-error" => {
             for name in TYPES {
                 hooks::on_filter(&format!("rest_prepare_{name}"), Cb::Prepared, 10, 3)?;
             }

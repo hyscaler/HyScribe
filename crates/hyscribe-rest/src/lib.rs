@@ -1374,6 +1374,7 @@ fn dispatch(
     resumed: Option<(Pending, Outcome)>,
 ) -> Result<Response, Halt> {
     params.method = method.to_string();
+    params.path = route.to_vec();
     // The registrations of this request, never a previous one's.
     posts::own_kinds(context);
     terms::read_own(context);

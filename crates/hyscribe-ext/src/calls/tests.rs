@@ -6088,6 +6088,10 @@ fn init_asks_for_addresses() {
     assert_eq!(home, text("home_url(/a)"));
     let call = ContextCall::Get("home_url".into(), vec![text("/a")]);
     assert_eq!(state.init_reads, [InitRead::Address(call, home)]);
+    let asked = (crate::value::Kind::Text, 0, 0.0, "/a".to_string());
+    let got = context_value(state, "home_url".into(), vec![asked]);
+    let got = got.unwrap().0.map(|lifted| lifted.3);
+    assert_eq!(got, Ok("home_url(/a)".to_string()));
     let read = |n: usize| InitRead::Option(format!("o{n}"), None);
     state.init_reads = (0..MAX_INIT_READS).map(read).collect();
     let full = ask(state, "home_url", &[]);

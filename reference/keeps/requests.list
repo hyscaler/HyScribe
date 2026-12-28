@@ -254,3 +254,13 @@ keep-args {"order":"desc"}	/index.php?rest_route=/wp/v2/users
 keep-args {"order":"desc"}	/index.php?rest_route=/wp/v2/users&orderby=include_slugs&slug=admin
 keep-args {"number":1}	/index.php?rest_route=/wp/v2/users
 keep-args {"offset":1}	/index.php?rest_route=/wp/v2/users
+keep-args {}	/index.php?rest_route=/wp/v2/posts&menu_order=3&parent=1&parent_exclude=2
+keep-asked	/index.php?rest_route=/wp/v2/posts&per_page=1&note=a
+keep-asked	/index.php?rest_route=/wp/v2/posts/871&note=a
+keep-asked	/index.php?rest_route=/wp/v2/posts/871/&_fields=id,title
+keep-asked	/index.php?rest_route=/wp/v2/pages/873&context=view
+keep-asked	/index.php?rest_route=/wp/v2/media&per_page=1&orderby=id
+keep-asked	/index.php?rest_route=/wp/v2/categories/1&_fields%5B%5D=id
+keep-asked	/index.php?rest_route=/wp/v2/comments&post=871&order=asc
+keep-asked	/index.php?rest_route=/wp/v2/users/1
+keep-asked	/index.php?rest_route=/wp/v2/users&note%5B%5D=a&note%5Bk%5D=b

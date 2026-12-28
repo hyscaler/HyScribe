@@ -37,7 +37,7 @@ cookies = ["keep_pref"]
 bar_nodes = ["keep-item"]
 
 [headers]
-send = ["Cache-Control", "X-Keep-wp", "X-Keep-redirect", "X-Keep-args"]
+send = ["Cache-Control", "X-Keep-wp", "X-Keep-redirect", "X-Keep-args", "X-Keep-asked"]
 
 [hooks]
 actions = ["init", "wp", "template_redirect", "wp_head", "wp_footer", "keep_slot", "keep_slot_unheard"]

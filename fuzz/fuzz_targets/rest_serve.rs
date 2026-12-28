@@ -164,6 +164,9 @@ impl Site for Fuzzed<'_> {
             ..CommentRow::default()
         }]
     }
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
+        self.comments(query)
+    }
     fn count_comments(&self, _: &CommentQuery) -> u64 {
         1
     }

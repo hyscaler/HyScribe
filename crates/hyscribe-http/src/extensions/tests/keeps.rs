@@ -135,6 +135,29 @@ fn arguments(headers: &mut Vec<(String, String)>) -> Vec<(String, Value)> {
     told
 }
 
+/// The request `x-keep-asked` tells, taken out of `headers`, without the
+/// parameters no callback is handed.
+fn asked(headers: &mut Vec<(String, String)>) -> Vec<(String, Value)> {
+    let own = ["capabilities", "author_email", "password"];
+    let at = headers.iter().position(|(name, _)| name == "x-keep-asked");
+    let Some((_, told)) = at.map(|at| headers.remove(at)) else {
+        return Vec::new();
+    };
+    let told = json_decode(told.as_bytes()).unwrap();
+    let part = |name: &str| (name.to_string(), told.get_str(name).unwrap().clone());
+    let params = told.get_str("params").and_then(Value::as_array).unwrap();
+    let params = params.iter().map(|(name, value)| {
+        let name = String::from_utf8(name.to_php_string()).unwrap();
+        (name, value.clone())
+    });
+    let mut params: Vec<_> = params
+        .filter(|(name, _)| !own.contains(&name.as_str()))
+        .collect();
+    params.sort_by(|(a, _), (b, _)| a.cmp(b));
+    params.extend(["method", "route"].map(part));
+    params
+}
+
 /// The headers golden.sh keeps, as it writes them.
 fn kept_headers(response: &Response) -> Vec<(String, String)> {
     let kept = |name: &str| {
@@ -230,7 +253,7 @@ async fn what_an_extension_keeps_is_kept_as_in_php() {
         };
         let status = response.status().as_u16().to_string();
         let mut headers = kept_headers(&response);
-        let told = arguments(&mut headers);
+        let told = (arguments(&mut headers), asked(&mut headers));
         let mut page = page_of(response).await;
         if !row[1].contains("rest_route=") && !row[1].contains("feed=") {
             page = marks(&page);
@@ -242,7 +265,7 @@ async fn what_an_extension_keeps_is_kept_as_in_php() {
             .map(|pair| pair.map(|text| String::from_utf8(text).unwrap()))
             .map(|[key, value]| (key, value))
             .collect();
-        let given = arguments(&mut php);
+        let given = (arguments(&mut php), asked(&mut php));
         if told != given {
             wrong.push(format!("{what}: given\n  {given:?}\n  {told:?}"));
         }
@@ -391,6 +414,7 @@ async fn an_argument_of_another_type_refuses_the_collection() {
     let excluded = "posts&search=-words&orderby=relevance";
     asked.push((excluded, vec![r#""post__not_in":[1]"#.into()]));
     asked[2].1.push(r#""type__not_in":[1]"#.into());
+    asked.push(("comments&parent=5", vec![r#""parent":1"#.into()]));
     let mut served = Vec::new();
     for (path, all) in asked {
         for more in all {
@@ -460,6 +484,24 @@ async fn an_unserved_comment_condition_lists_no_comment() {
             let page = page_of(kept.get(uri).await).await;
             assert!(!page.contains("comment-87"), "{state} {uri}: {page}");
         }
+    }
+}
+
+/// `comment_feed_where` and `comments_clauses` are told the post a feed or a
+/// list is of.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_of_comments_names_its_post() {
+    let _saves = SAVES.lock().await;
+    let kept = Kept::new().await;
+    kept.state("keep-comments-one").await;
+    for (uri, listed) in [
+        ("/?feed=comments-rss2", true),
+        ("/?p=871&feed=rss2", false),
+        ("/?page_id=873", true),
+        ("/?p=871", false),
+    ] {
+        let feed = page_of(kept.get(uri).await).await;
+        assert_eq!(feed.contains("comment-87"), listed, "{uri}: {feed}");
     }
 }
 

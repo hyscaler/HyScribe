@@ -102,6 +102,26 @@ if ( str_starts_with( $state, 'keep-args' ) ) {
 	}
 }
 
+// `keep-asked`: the request an item's filter is handed, told in a header.
+if ( 'keep-asked' === $state ) {
+	foreach ( array( 'post', 'page', 'attachment', 'category', 'comment', 'user' ) as $keep_type ) {
+		add_filter(
+			"rest_prepare_{$keep_type}",
+			function ( $response, $item, $request ) {
+				$asked = array(
+					'method' => $request->get_method(),
+					'route'  => $request->get_route(),
+					'params' => $request->get_params(),
+				);
+				header( 'X-Keep-asked: ' . wp_json_encode( $asked, JSON_UNESCAPED_SLASHES ) );
+				return $response;
+			},
+			10,
+			3
+		);
+	}
+}
+
 $prepared = array(
 	'keep-strip'  => function ( $response ) {
 		array_walk_recursive(

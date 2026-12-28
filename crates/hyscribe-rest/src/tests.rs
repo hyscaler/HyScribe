@@ -817,6 +817,8 @@ pub(crate) fn get(content: &'static Content, who: &str, target: &str) -> Served 
 struct Keeps {
     hook: &'static str,
     items: std::sync::Mutex<Vec<Value>>,
+    requests: std::sync::Mutex<Vec<Value>>,
+    given: std::sync::Mutex<Vec<Value>>,
 }
 
 impl hyscribe_model::hooks::Dispatch for Keeps {
@@ -825,6 +827,8 @@ impl hyscribe_model::hooks::Dispatch for Keeps {
     }
     fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
         self.items.lock().unwrap().extend(args.first().cloned());
+        self.requests.lock().unwrap().extend(args.last().cloned());
+        self.given.lock().unwrap().push(value.clone());
         if hook.starts_with("rest_prepare_") {
             return Value::Array(vec![(Key::String(b"slug".to_vec()), text("held"))]);
         }
@@ -843,6 +847,8 @@ fn filters_of_collections_and_templates_are_kept_to() {
         let keeps = std::sync::Arc::new(Keeps {
             hook,
             items: std::sync::Mutex::default(),
+            requests: std::sync::Mutex::default(),
+            given: std::sync::Mutex::default(),
         });
         let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = keeps.clone();
         let served = hyscribe_model::hooks::scoped(&dispatch, || {
@@ -868,6 +874,45 @@ fn filters_of_collections_and_templates_are_kept_to() {
     assert_eq!(given("type"), Some(text("wp_template")));
     let (served, items) = asked("rest_prepare_wp_template_part", single);
     assert_eq!((served.status, items), (200, Vec::new()));
+}
+
+/// A callback is told the request and the item without what they hold of a
+/// person or a secret, which the answer keeps.
+#[test]
+fn a_filter_is_handed_nothing_personal() {
+    let keeps = std::sync::Arc::new(Keeps {
+        hook: "rest_prepare_user",
+        items: std::sync::Mutex::default(),
+        requests: std::sync::Mutex::default(),
+        given: std::sync::Mutex::default(),
+    });
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = keeps.clone();
+    let target = "/?rest_route=/wp/v2/users/1&context=edit&password=secret&email=a&note=kept";
+    let whole = get(content::default_install(), "administrator", target);
+    let whole = String::from_utf8(whole.body).unwrap();
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        get(content::default_install(), "administrator", target)
+    });
+    let request = keeps.requests.lock().unwrap()[0].clone();
+    let Value::Object { class, properties } = &request else {
+        panic!("{request:?}");
+    };
+    assert_eq!(class, b"WP_REST_Request");
+    let part = |name: &str| hyscribe_phpser::lookup(properties, name).unwrap();
+    assert_eq!(*part("method"), text("GET"));
+    assert_eq!(*part("route"), text("/wp/v2/users/1"));
+    let params = part("params");
+    assert_eq!(params.get_str("note"), Some(&text("kept")));
+    assert_eq!(params.get_str("password"), None);
+    assert_eq!(params.get_str("email"), None);
+    let item = hyscribe_phpser::json_encode(&keeps.given.lock().unwrap()[0]).unwrap();
+    let item = String::from_utf8(item).unwrap();
+    assert!(item.contains("\"slug\""), "{item}");
+    for name in ["email", "username", "registered_date", "capabilities"] {
+        let name = format!("\"{name}\":");
+        assert!(whole.contains(&name), "{whole}");
+        assert!(!item.contains(&name), "{item}");
+    }
 }
 
 /// Where the category hierarchy is not stored, as on the default install,

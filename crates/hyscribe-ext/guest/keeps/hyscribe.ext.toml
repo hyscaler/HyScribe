@@ -30,6 +30,9 @@ read = ["keep_from"]
 [taxonomies]
 read = ["category"]
 
+[users]
+profiles = true
+
 [request]
 cookies = ["keep_pref"]
 

@@ -1705,7 +1705,7 @@ pub(crate) fn loop_vars(grants: &Grants, given: &Value, answer: &Value) -> Resul
 /// conditions of the block or of another extension are left as they were, or
 /// name only what this one may read: what a changed one finds, or an order
 /// by its values, tells what they hold.
-fn conditions(grants: &Grants, given: &Value, answer: &Value) -> Result<(), SdkError> {
+pub(crate) fn conditions(grants: &Grants, given: &Value, answer: &Value) -> Result<(), SdkError> {
     let args = answer.as_array().unwrap_or_default();
     let kept = |name: &str| given.get_str(name) == answer.get_str(name);
     if !META_VARS.iter().all(|name| kept(name)) {

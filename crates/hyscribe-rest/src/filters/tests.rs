@@ -69,7 +69,7 @@ fn what_is_withheld_goes_back_where_it_was() {
     let own = Value::Array(array(
         r#"{"email":"e","id":1,"name":"n","username":"u","first_name":"f","link":"l"}"#,
     ));
-    let (held, shown) = split(own.clone());
+    let (held, shown) = split("user", own.clone());
     assert_eq!(
         shown,
         Value::Array(array(r#"{"id":1,"name":"n","link":"l"}"#))
@@ -89,7 +89,19 @@ fn what_is_withheld_goes_back_where_it_was() {
     let other = Value::Array(array(r#"{"code":"kept"}"#));
     assert_eq!(restored(other.clone(), &held, &own), other);
     assert_eq!(restored(Value::Int(1), &held, &own), Value::Int(1));
-    assert_eq!(split(Value::Null), (Vec::new(), Value::Null));
+    assert_eq!(split("post", Value::Null), (Vec::new(), Value::Null));
+}
+
+/// A user's meta and roles are withheld from a callback, and the meta of
+/// anything else is not.
+#[test]
+fn what_only_an_administrator_reads_of_a_user_is_withheld() {
+    let user =
+        r#"{"id":1,"name":"n","nickname":"k","locale":"","roles":["editor"],"meta":{"a":1}}"#;
+    let shown = |name: &str| split(name, Value::Array(array(user))).1;
+    assert_eq!(shown("user"), Value::Array(array(r#"{"id":1,"name":"n"}"#)));
+    let post = shown("post");
+    assert!(post.get_str("meta").is_some());
 }
 
 #[test]

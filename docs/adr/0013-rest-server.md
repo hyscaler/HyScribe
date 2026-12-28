@@ -75,5 +75,5 @@ The root index is served. Its `namespaces` are the core namespaces and those ext
 
 - `rest_{$type}_query` and `rest_prepare_{$type}` run for posts of every type, terms, comments, users and revisions, under PHP's names. They are ordinary hooks: a query filter changes what the host looks for and not what the visitor may see, as statuses, passwords and rights stay the host's own conditions
 - An argument that is not served refuses the collection, and so does a callback that does not run to its end. Passing either over would show what a plugin meant to keep back
-- A `meta_query` or `tax_query` a callback adds may name only what its manifest reads, as the number of items found tells what a key holds
-- What is personal or secret in an item or a request is taken out before a callback is handed it and put back after, so a prepare filter needs no permission for it
+- The meta arguments and the `tax_query` a callback changes may name only what its manifest reads, what the request or another callback asked for included, as the number of items found tells what a key holds
+- What is personal or secret in an item or a request is taken out before a callback is handed it and put back after, so a prepare filter needs no permission for it. A user is the exception: `rest_prepare_user` is told to an extension with `[users] profiles`, as every other hook that hands a user, and the user's roles, nickname, language and meta stay out

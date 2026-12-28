@@ -8,6 +8,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An answer to `wp_link_query_args` names only meta keys the extension may read
 - An extension whose page has the name of a file of WordPress's admin no longer hides WordPress's entry of that name without `[admin] hidden_items`
 - A clause of a main query's `tax_query` by `term_taxonomy_id` finds terms of the taxonomy it names only, as the `query` call does. WordPress takes an ID of any taxonomy, which no grant would cover
+- A `rest_{$type}_query` callback follows the same rule: it could test the values of a meta key another extension's callback asked for
+- `rest_prepare_user` is told to an extension with `[users] profiles` only, without the user's roles, nickname, language and meta
+- An extension's `comments_clauses` applies to the lists of comments it renders itself while it runs; they showed what it keeps from visitors
+- Styles read with their variables resolved are bounded: values naming one another could use up the memory
 
 ## 2026-12-28: What extensions change around hs-admin's screens
 

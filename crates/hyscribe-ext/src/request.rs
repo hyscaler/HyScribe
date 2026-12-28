@@ -34,7 +34,7 @@ use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
 use crate::resolved::{self, Filtered, Resolved};
-use crate::told::{answered, queries, told};
+use crate::told::{answered, told};
 use crate::value::{
     Crossing, Lowered, TOO_LARGE, Uncrossed, lift, lower_all, restored, stored_all,
 };
@@ -1746,7 +1746,9 @@ impl Shared {
                 let checked = self.checked(ext, self.site.current_user());
                 self.site.hold_writes(!checked);
             }
-            let nested = hook == USER_HAS_CAP || author_field_filter(hook);
+            let nested = hook == USER_HAS_CAP
+                || COMMENT_CLAUSES.contains(&hook)
+                || author_field_filter(hook);
             let called = if nested {
                 self.call_nested(call, hook, given, target)
             } else {
@@ -1843,14 +1845,15 @@ impl Shared {
     /// meta and taxonomies its grants let it read; one that does not counts
     /// as a callback that did not run, which refuses the collection.
     fn may_collect(&self, ext: usize, hook: &str, args: &[Value], answer: Option<&Value>) -> bool {
-        let (Some(extension), Some(answer)) = (self.extensions.list.get(ext), answer) else {
+        let extension = self.extensions.list.get(ext);
+        let (Some(extension), Some(given), Some(answer)) = (extension, args.first(), answer) else {
             return false;
         };
-        let asked = queries(&extension.grants, args.first(), answer);
+        let asked = calls::conditions(&extension.grants, given, answer);
         if let Err(why) = &asked {
             self.count_unrun(hook);
             if self.tells(extension) {
-                self.report(extension, hook, None, Fault::Value(why.clone()));
+                self.report(extension, hook, None, Fault::Value(format!("{why:?}")));
             }
         }
         asked.is_ok()
@@ -2372,7 +2375,7 @@ impl Shared {
     /// [`Shared::call`] in a further instance of the extension when its own
     /// is running, up to [`NESTED_SHORTCODES`] levels: for `do_shortcode()`,
     /// `do_blocks()`, `user_has_cap` where a callback asks for a capability of
-    /// its own, and the author field filters (`get_the_author_{$field}`,
+    /// its own, the filters of a query of comments a callback renders, and the author field filters (`get_the_author_{$field}`,
     /// `the_author_{$field}`) that `get_the_author_meta()` and
     /// `the_author_meta()` fire while a callback is running.
     fn call_nested(
@@ -2403,8 +2406,9 @@ impl Shared {
             .filter_map(|slots| slots.get(ext))
             .find_map(|slot| slot.try_lock().ok());
         let (Some(extension), Some(mut slot)) = (self.extensions.list.get(ext), slot) else {
-            // A check that asks itself past the instances is not answered.
-            return if hook == USER_HAS_CAP {
+            // A check that asks itself past the instances is not answered, nor
+            // what keeps a comment from a list.
+            return if hook == USER_HAS_CAP || COMMENT_CLAUSES.contains(&hook) {
                 Called::Unrun
             } else {
                 Called::Nothing

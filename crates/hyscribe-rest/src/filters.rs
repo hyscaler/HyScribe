@@ -20,7 +20,7 @@ const MAX_LIST: usize = 1000;
 
 /// What a request's parameters and a response hold of a person or a secret,
 /// which no callback is handed.
-const WITHHELD: [&str; 12] = [
+const WITHHELD: [&str; 15] = [
     "password",
     "email",
     "author_email",
@@ -33,6 +33,9 @@ const WITHHELD: [&str; 12] = [
     "capabilities",
     "extra_capabilities",
     "new_password",
+    "nickname",
+    "locale",
+    "roles",
 ];
 
 /// The arguments that say how PHP reads and caches, not what it finds.
@@ -209,7 +212,7 @@ pub(crate) fn prepared(
     if !has_filter(&hook) {
         return response;
     }
-    let (held, shown) = split(response.data.clone());
+    let (held, shown) = split(name, response.data.clone());
     let given = response.as_object(shown);
     let fire = || {
         let args = || vec![item(), request(context, params)];
@@ -240,8 +243,9 @@ fn crossed(value: &Value) -> Value {
 /// An entry of an item withheld, after the name of the one before it.
 type Held = (Option<Key>, (Key, Value));
 
-/// An item's withheld entries, and the data without them.
-fn split(data: Value) -> (Vec<Held>, Value) {
+/// The withheld entries of an item of the filter `name`, a user's meta among
+/// them, and the data without them.
+fn split(name: &str, data: Value) -> (Vec<Held>, Value) {
     let Value::Array(entries) = data else {
         return (Vec::new(), data);
     };
@@ -249,7 +253,7 @@ fn split(data: Value) -> (Vec<Held>, Value) {
     let mut before = None;
     for (key, value) in entries {
         let after = before.replace(key.clone());
-        if withheld(&key) {
+        if withheld(&key) || name == "user" && key == Key::String(b"meta".to_vec()) {
             held.push((after, (key, value)));
         } else {
             shown.push((key, value));

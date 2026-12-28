@@ -612,6 +612,9 @@ fn a_widget_is_made_from_the_instance_the_site_signed() {
             "{body}"
         );
     }
+    let raw = r#"{"id_base":"block","instance":{"raw":{"content":"x"}}}"#;
+    let made = asked(&site, ("POST", "widgets"), raw, (&site, written()));
+    assert_eq!(made.status, 201);
     // A class's form is made of the instance alone where no form is sent.
     let body = signed("block", &hash);
     let encode = ("POST", "widget-types/block/encode");
@@ -638,6 +641,12 @@ fn a_deleted_widget_and_a_changed_sidebar_are_answered() {
     assert_eq!(id, Some(&text("block-2")));
     let about = gone.get_path(&["_links", "about"]);
     assert!(about.is_some(), "{gone:?}");
+    let alone = ask(
+        "DELETE",
+        "widgets/block-2?_fields=deleted",
+        r#"{"force":true}"#,
+    );
+    assert_eq!(alone, object([("deleted", Value::Bool(true))]));
     let sidebar = ask(
         "PUT",
         "sidebars/wp_inactive_widgets",

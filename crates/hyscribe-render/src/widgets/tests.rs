@@ -1236,6 +1236,9 @@ fn extension_widgets_print_in_a_sidebar() {
         assert_eq!(run(b"ext_mute-2", &wrapped), "unregistered");
         // A `before_widget` PHP's `sprintf()` refuses.
         assert_eq!(run(b"ext_widget-2", &args(b"%d")), "not ported");
+        // Registered once for each stored instance, or as number 1.
+        assert_eq!(super::last_id(&site, "ext_widget"), b"ext_widget-3");
+        assert_eq!(super::last_id(&site, "ext_new"), b"ext_new-1");
         // The class alone, through a positional argument.
         assert_eq!(
             run(b"ext_widget-2", &args(b"%2$s")),

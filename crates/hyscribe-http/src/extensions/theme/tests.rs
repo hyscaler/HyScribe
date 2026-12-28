@@ -4729,10 +4729,10 @@ async fn content_reads_fail_without_a_site_or_its_database() {
     assert!(url.is_err_and(|why| why.contains("missing_")));
 }
 
-/// An extension that prints the custom logo in the footer.
-struct FooterLogo(Arc<Theme>);
+/// An extension that prints a tag in the footer, and what each call answered.
+struct FooterTag(Arc<Theme>, &'static str, Mutex<Vec<Result<Value, String>>>);
 
-impl hyscribe_model::hooks::Dispatch for FooterLogo {
+impl hyscribe_model::hooks::Dispatch for FooterTag {
     fn attached(&self, hook: &str) -> bool {
         hook == "wp_footer"
     }
@@ -4743,8 +4743,8 @@ impl hyscribe_model::hooks::Dispatch for FooterLogo {
 
     fn action(&self, hook: &str, _: &[Value]) {
         if hook == "wp_footer" {
-            let logo = ThemeCall::Print("the_custom_logo".into(), Vec::new());
-            assert!(self.0.answer(&logo).is_err());
+            let answer = self.0.answer(&ThemeCall::Print(self.1.into(), Vec::new()));
+            lock(&self.2).push(answer);
         }
     }
 }
@@ -4765,16 +4765,50 @@ async fn a_preview_fails_with_its_first_database_error() {
         let theme = Arc::new(Theme::default());
         let reads = crate::reads::Reads::new(&site, handle);
         let page = (&broken, &request, &reads);
-        let logo: Arc<dyn hyscribe_model::hooks::Dispatch> =
-            Arc::new(FooterLogo(Arc::clone(&theme)));
+        let logo = Arc::new(FooterTag(
+            Arc::clone(&theme),
+            "the_custom_logo",
+            Mutex::default(),
+        ));
+        let footer: Arc<dyn hyscribe_model::hooks::Dispatch> = logo.clone();
         let preview = || theme.preview_widget(page, None, (b"search", None));
-        let preview = hyscribe_model::hooks::scoped(&logo, preview);
+        let preview = hyscribe_model::hooks::scoped(&footer, preview);
         assert!(preview.is_ok());
+        assert!(matches!(&lock(&logo.2)[..], [Err(_)]));
         assert!(lock(&theme.0).page.is_none());
         reads.finish()
     });
     let failed = previewed.await.unwrap().unwrap_err();
     assert!(failed.to_string().contains("missing_"), "{failed}");
+}
+
+/// An extension's call in a widget's preview sees who asked for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_s_calls_see_who_asked_for_it() {
+    let (site, request) = hello_page("/").await;
+    let viewer = crate::viewer::of_user(&site, 1).await.unwrap();
+    let handle = tokio::runtime::Handle::current();
+    let printed = tokio::task::spawn_blocking(move || {
+        [None, Some(viewer)].map(|viewer| {
+            let theme = Arc::new(Theme::default());
+            let mut reads = crate::reads::Reads::new(&site, handle.clone());
+            reads.read_page_as(viewer);
+            let page = (&site, &request, &reads);
+            let link = Arc::new(FooterTag(
+                Arc::clone(&theme),
+                "wp_loginout",
+                Mutex::default(),
+            ));
+            let footer: Arc<dyn hyscribe_model::hooks::Dispatch> = link.clone();
+            let preview = || theme.preview_widget(page, None, (b"search", None));
+            hyscribe_model::hooks::scoped(&footer, preview).unwrap();
+            let link = lock(&link.2)[0].clone().unwrap();
+            String::from_utf8(link.to_php_string()).unwrap()
+        })
+    });
+    let [visitor, administrator] = printed.await.unwrap();
+    assert!(visitor.contains("Log in"), "{visitor}");
+    assert!(administrator.contains("Log out"), "{administrator}");
 }
 
 /// A tag's database error fails the page, as a theme's fault does, and

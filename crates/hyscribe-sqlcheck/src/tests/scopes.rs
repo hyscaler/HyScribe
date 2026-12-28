@@ -464,6 +464,30 @@ fn constant_comparisons_are_copied_into_the_scope() {
     );
 }
 
+/// A name or key by the start of its text, and copied comparisons joined by
+/// `OR`: a branch that is no copy leaves the whole condition out.
+#[test]
+fn prefixes_and_alternatives_are_copied() {
+    for (condition, copy) in [
+        ("pm.meta_key LIKE '_ext%'", "(`meta_key` LIKE ?)"),
+        (
+            "pm.post_id = 1 OR pm.post_id = 2",
+            "((`post_id` = 1) OR (`post_id` = 2))",
+        ),
+        (
+            "pm.meta_key LIKE 'a_c%' OR (pm.meta_id = 2 OR pm.meta_key = 'b')",
+            "((`meta_key` LIKE ?) OR ((`meta_id` = 2) OR (`meta_key` = ?)))",
+        ),
+    ] {
+        let sql = format!("SELECT 1 FROM wp_postmeta pm WHERE {condition}");
+        let scope = first_scope(&sql);
+        assert!(scope.ends_with(&format!(" AND {copy})")), "{scope}");
+    }
+    let (_, values) =
+        accepted("SELECT 1 FROM wp_postmeta pm WHERE pm.meta_key LIKE 'a_c%' OR pm.meta_key = 'b'");
+    assert_eq!(values[8..10], strings(&["a_c%", "b"]));
+}
+
 /// A table an outer join pads with `NULL` takes no condition, as `WHERE`
 /// filters the padded rows: posts without a meta key stay so.
 #[test]
@@ -508,7 +532,16 @@ fn other_conditions_stay_outside_the_scope() {
         "{printed}"
     );
     for condition in [
-        "pm.post_id = 1 OR pm.post_id = 2",
+        "pm.post_id = 1 OR pm.post_id <> 2",
+        "pm.post_id <> 1 OR pm.post_id = 2",
+        "pm.meta_key LIKE 'a%b%'",
+        "pm.meta_key LIKE 'a'",
+        "pm.meta_key LIKE NULL",
+        "pm.meta_key LIKE 5",
+        "pm.meta_key NOT LIKE 'a%'",
+        "pm.meta_key LIKE 'a%' ESCAPE '|'",
+        "pm.post_id LIKE '5%'",
+        "pm.nothing LIKE 'a%'",
         "NOT pm.post_id = 1",
         "NOT (pm.post_id = 1 AND pm.meta_id = 2)",
         "pm.post_id <> 1",
@@ -588,8 +621,10 @@ fn chosen(name: &str, id: &str, scope: &str, own: &str) -> String {
         "" => String::new(),
         own => format!(" WHERE {own}"),
     };
+    // The table itself is held to the same rows first.
+    let rows = scope.split_once(" WHERE ").unwrap().1;
     format!(
-        "(`{name}`.`{id}` IN (SELECT `{name}`.`{id}` FROM ({scope} LIMIT 18446744073709551615) AS `{name}`{filter}))"
+        "({rows} AND (`{name}`.`{id}` IN (SELECT `{name}`.`{id}` FROM ({scope} LIMIT 18446744073709551615) AS `{name}`{filter})))"
     )
 }
 
@@ -611,7 +646,7 @@ fn writes_choose_their_rows_from_the_scope_first() {
                 "UPDATE `wp_options` SET `option_value` = ? WHERE {} ORDER BY `option_id` LIMIT 1",
                 chosen("wp_options", "option_id", &options, "(`option_name` = ?)")
             ),
-            strings(&["v", "ext", "657874", "ext", "ext"]),
+            strings(&["v", "ext", "657874", "ext", "ext", "657874", "ext", "ext"]),
         ))
     );
     let meta = format!(
@@ -626,17 +661,22 @@ fn writes_choose_their_rows_from_the_scope_first() {
                 "DELETE FROM `wp_postmeta` WHERE {}",
                 chosen("wp_postmeta", "meta_id", &meta, "")
             ),
-            strings(&["_ext", "5F657874", "\\_ext\\_%", "5F6578745F%"]),
+            strings(&["_ext", "5F657874", "\\_ext\\_%", "5F6578745F%"].repeat(2)),
         ))
     );
     // By its alias; a subquery over the same table is a read's scope.
     let (sql, values) = accepted(
         "UPDATE wp_postmeta m SET m.meta_value = 'x' WHERE m.post_id IN (SELECT post_id FROM wp_postmeta)",
     );
-    assert!(sql.starts_with("UPDATE `wp_postmeta` AS `m` SET `m`.`meta_value` = ? WHERE (`m`.`meta_id` IN (SELECT `m`.`meta_id` FROM (SELECT"), "{sql}");
+    let start = format!(
+        "UPDATE `wp_postmeta` AS `m` SET `m`.`meta_value` = ? WHERE ({} AND (`m`.`meta_id` IN \
+         (SELECT `m`.`meta_id` FROM (SELECT",
+        names("`meta_key`", 1, 1)
+    );
+    assert!(sql.starts_with(&start), "{sql}");
     let read = format!(
         "AS `m` WHERE (`m`.`post_id` IN (SELECT `post_id` FROM (SELECT `meta_id`, `post_id`, `meta_key`, \
-         `meta_value` FROM `wp_postmeta` WHERE {} LIMIT 18446744073709551615) AS `wp_postmeta`))))",
+         `meta_value` FROM `wp_postmeta` WHERE {} LIMIT 18446744073709551615) AS `wp_postmeta`)))))",
         names("`meta_key`", 2, 2)
     );
     assert!(sql.ends_with(&read), "{sql}");
@@ -645,14 +685,15 @@ fn writes_choose_their_rows_from_the_scope_first() {
         values[1..5],
         strings(&["_ext", "5F657874", "\\_ext\\_%", "5F6578745F%"])
     );
-    assert_eq!(values[5..7], strings(&["_ext", "_seen"]));
+    assert_eq!(values[1..5], values[5..9]);
+    assert_eq!(values[9..11], strings(&["_ext", "_seen"]));
     // Also when it has the written table's own name.
     let sql = "UPDATE wp_postmeta SET meta_value = 'x' WHERE post_id IN (SELECT post_id FROM wp_postmeta)";
     let (sql, values) = accepted(sql);
     let scoped =
         "IN (SELECT `post_id` FROM (SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM";
     assert!(sql.contains(scoped), "{sql}");
-    assert_eq!(values[5..7], strings(&["_ext", "_seen"]));
+    assert_eq!(values[9..11], strings(&["_ext", "_seen"]));
     // A table that is not scoped is written as it was.
     assert_eq!(
         accepted("DELETE FROM wp_log WHERE a = 1").0,

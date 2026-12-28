@@ -2743,6 +2743,8 @@ async fn the_locale_is_the_site_s_on_the_front_end() {
     assert_eq!(get("switch_to_locale", vec![Value::Int(1)]).await, no_page);
     let restored = get("restore_previous_locale", vec![text("x")]);
     assert_eq!(restored.await, no_page);
+    // Nor is there an address where nobody asked for a page.
+    assert_eq!(get("REQUEST_URI", vec![]).await, no_page);
     // Another language as the site's: its name is the locale, and
     // switching to English would load it, which is not served.
     let mut write = writer.begin().await.unwrap();

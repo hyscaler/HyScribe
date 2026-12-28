@@ -4381,6 +4381,7 @@ async fn an_extension_s_mail_attaches_its_files() {
         }
     }
 
+    let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("own/a");
     std::fs::create_dir_all(&folder).unwrap();

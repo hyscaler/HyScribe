@@ -653,3 +653,34 @@ fn a_type_s_own_taxonomies_give_its_classes() {
     assert!(!has("ext_tagged", "category") && has("ext_tagged", "ext_genre"));
     assert!(!has("ext_tagged", "ext_hidden"));
 }
+
+/// A `post_class` callback of a REST request finds the post the classes are
+/// of, as the controller sets it.
+#[test]
+fn a_rest_post_s_classes_know_the_global_post() {
+    /// Answers the global post for the classes.
+    struct Asks;
+    impl hyscribe_model::hooks::Dispatch for Asks {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "post_class"
+        }
+
+        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+            let global = crate::global::global().unwrap();
+            let post = format!("{}-{}", global.post.unwrap(), global.in_the_loop);
+            Value::Array(vec![(Key::Int(0), Value::String(post.into_bytes()))])
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let theme = crate::theme::twentytwentyfive();
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let request = Request::default();
+    let rendering = crate::rest::Rendering::new(&theme, &site, &request);
+    let post = site.post(1).unwrap();
+    let asks: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Asks);
+    let class = hyscribe_model::hooks::scoped(&asks, || rendering.post_class(&post));
+    assert_eq!(class, b"1-false");
+}

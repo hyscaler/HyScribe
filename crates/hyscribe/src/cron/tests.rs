@@ -90,6 +90,10 @@ fn the_configuration_decides_whether_cron_runs() {
     // The service's task also stops for DISABLE_WP_CRON, which `cron run` ignores.
     let disabled = primary(&[("DISABLE_WP_CRON", "true")]);
     assert!(settings(&disabled, home).1.is_ok());
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    saves_with(&[]);
     let site = served(&primary(&[]), home);
     let (lines, task) = service(&disabled, home, &site);
     let line = "cron: DISABLE_WP_CRON is set; run ./hyscribe cron run from the system's cron";

@@ -206,3 +206,114 @@ fn a_setting_names_the_features_it_needs() {
     assert_eq!(needs("one"), ["custom-logo"]);
     assert_eq!(needs("two"), ["custom-logo", "widgets"]);
 }
+
+/// The `autoload` a setting names, which its option is stored with.
+#[test]
+fn a_setting_names_how_its_option_loads() {
+    let mut registry = Registry::default();
+    let forms = [
+        ("null", Value::Null, None),
+        ("true", Value::Bool(true), Some(Autoload::On)),
+        ("false", Value::Bool(false), Some(Autoload::Off)),
+        ("on", text("on"), Some(Autoload::On)),
+        ("yes", text("yes"), Some(Autoload::On)),
+        ("off", text("off"), Some(Autoload::Off)),
+        ("no", text("no"), Some(Autoload::Off)),
+        ("other", text("maybe"), Some(Autoload::Auto)),
+    ];
+    for (id, given, wanted) in forms {
+        add(&mut registry, Setting, id, &args(&[("autoload", given)]));
+        assert_eq!(registry.setting(id).unwrap().autoload(), wanted, "{id}");
+    }
+    add(&mut registry, Setting, "none", &args(&[]));
+    assert_eq!(registry.setting("none").unwrap().autoload(), None);
+}
+
+/// A change is laid over an entry a theme added and kept for one of core's,
+/// each property alone, and a request keeps a bounded number of them.
+#[test]
+fn a_change_is_laid_over_its_entry() {
+    let mut registry = Registry::default();
+    let title = |title: &str| args(&[("title", text(title))]);
+    let both = args(&[("title", text("a")), ("panel", text("p"))]);
+    add(&mut registry, Section, "own", &both);
+    registry
+        .change("theme", (Section, "own", &title("b")))
+        .unwrap();
+    let held = &registry.entries(Section)[0];
+    assert_eq!(held.args.get_str("title"), Some(&text("b")));
+    assert_eq!(held.args.get_str("panel"), Some(&text("p")));
+    assert!(registry.changes(Section).is_empty());
+    for (kind, id, change) in [
+        (Section, "colors", args(&[("panel", text("p"))])),
+        (Section, "colors", title("Paint")),
+        (Control, "colors", title("Other")),
+    ] {
+        registry.change("theme", (kind, id, &change)).unwrap();
+    }
+    let changes = registry.changes(Section);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].args.get_str("title"), Some(&text("Paint")));
+    assert_eq!(changes[0].args.get_str("panel"), Some(&text("p")));
+    assert_eq!(registry.changes(Control).len(), 1);
+    for n in 2..MAX_ENTRIES {
+        let id = format!("s{n}");
+        registry
+            .change("theme", (Section, &id, &title("t")))
+            .unwrap();
+    }
+    assert!(
+        registry
+            .change("theme", (Section, "more", &title("t")))
+            .is_err()
+    );
+    let again = registry.change("theme", (Section, "colors", &title("Last")));
+    assert_eq!(again, Ok(()));
+}
+
+/// A type is registered once for each name of a kind, never under a name of
+/// core's or like a type core has none of, and a request keeps a bounded
+/// number of them.
+#[test]
+fn a_type_is_registered_once() {
+    let own = |kind, name: &str, template: &str| Type {
+        kind,
+        name: name.into(),
+        templates: TypeTemplates::Own(vec![template.into()]),
+    };
+    let like = |kind, name: &str, core: &str| Type {
+        kind,
+        name: name.into(),
+        templates: TypeTemplates::Core(core.into()),
+    };
+    let mut registry = Registry::default();
+    for (added, kept) in [
+        (own(Control, "x", "<i>first</i>"), true),
+        (own(Section, "x", "<i>section</i>"), true),
+        (own(Control, "x", "<i>second</i>"), true),
+        (like(Control, "y", "color"), true),
+        (own(Control, "color", ""), false),
+        (own(Section, "default", ""), false),
+        (like(Control, "z", "default"), false),
+        (like(Section, "z", "color"), false),
+        (like(Panel, "z", "default"), true),
+    ] {
+        assert_eq!(registry.register(added).is_ok(), kept);
+    }
+    let controls = registry.templates(Control);
+    assert!(controls.contains("<i>second</i>") && !controls.contains("<i>first</i>"));
+    assert!(controls.contains("tmpl-customize-control-y-content"));
+    assert!(registry.templates(Section).contains("<i>section</i>"));
+    assert!(
+        registry
+            .templates(Panel)
+            .contains("tmpl-customize-panel-z-content")
+    );
+    for n in 4..MAX_TYPES {
+        registry
+            .register(own(Control, &format!("c{n}"), ""))
+            .unwrap();
+    }
+    assert!(registry.register(own(Control, "more", "")).is_err());
+    assert_eq!(registry.register(own(Control, "x", "again")), Ok(()));
+}

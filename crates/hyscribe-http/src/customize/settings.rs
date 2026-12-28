@@ -13,6 +13,25 @@ use hyscribe_phpser::{Key, Value, absint, php_trim};
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_write::posts::Context;
 
+/// A setting's id as `WP_Customize_Setting` takes it apart: its base, the
+/// option or mod it is stored in, and the keys between its brackets.
+pub(crate) fn split_id(id: &str) -> (String, Vec<String>) {
+    let flat = id.replace(']', "");
+    let mut parts = flat.split('[').map(str::to_string);
+    let base = parts.next().unwrap_or_default();
+    (base, parts.collect())
+}
+
+/// `multidimensional_get( $root, $keys )`: what a stored value holds at
+/// `keys`, none where a step is not set.
+pub(crate) fn nested(root: Value, keys: &[String]) -> Option<Value> {
+    let held = keys.iter().try_fold(root, |node, key| {
+        let next = node.get_str(key)?;
+        (*next != Value::Null).then(|| next.clone())
+    })?;
+    (held != Value::Null).then_some(held)
+}
+
 /// Where a setting's value is stored: its `type`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {

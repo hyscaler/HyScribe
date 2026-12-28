@@ -38,7 +38,7 @@ use hyscribe_render::{avatar_url, nobody_avatar_url, the_excerpt, user_avatar_ur
 use hyscribe_rest::{is_core_pattern, is_core_pattern_category};
 use tokio::runtime::Handle;
 
-use super::customize::{Entry, Registry, Setting};
+use super::customize::{Entry, Registry, Setting, Type};
 use super::url_posts::{self, Named};
 use super::{UNSERVED, attachments, helpers, lock, reads, site_info, urls};
 use crate::Site;
@@ -1934,6 +1934,32 @@ impl Theme {
         lock(&self.0).customizer.remove(kind, id)
     }
 
+    /// `$wp_customize->get_*( $id )->$property = $value` of `args`.
+    pub(crate) fn customize_change(
+        &self,
+        slug: &str,
+        change: (CustomizeKind, &str, &Value),
+    ) -> Result<Value, String> {
+        let changed = lock(&self.0).customizer.change(slug, change);
+        changed.map(|()| Value::Null)
+    }
+
+    /// `$wp_customize->register_*_type()`.
+    pub(crate) fn customize_type(&self, added: Type) -> Result<Value, String> {
+        let kept = lock(&self.0).customizer.register(added);
+        kept.map(|()| Value::Null)
+    }
+
+    /// The JavaScript templates of the types registered of `kind`.
+    pub(crate) fn customize_templates(&self, kind: CustomizeKind) -> String {
+        lock(&self.0).customizer.templates(kind)
+    }
+
+    /// What was changed of core's entries of `kind`.
+    pub(crate) fn customize_changes(&self, kind: CustomizeKind) -> Vec<Entry> {
+        lock(&self.0).customizer.changes(kind)
+    }
+
     /// The registered entries of `kind`.
     pub(crate) fn customized(&self, kind: CustomizeKind) -> Vec<Setting> {
         lock(&self.0).customizer.of(kind)
@@ -2566,7 +2592,7 @@ impl Theme {
         let Some(Value::Array(data)) = data else {
             return Ok(held(mine));
         };
-        let merged = merge_store(mine.clone(), namespace, data);
+        let merged = merge_store(mine.to_vec(), namespace, data);
         let size = |entries: &[(Key, Value)]| {
             let json = hyscribe_phpser::json_encode(&Value::Array(entries.to_vec()));
             json.map_or(usize::MAX, |json| json.len())
@@ -2578,8 +2604,8 @@ impl Theme {
         }
         let answer = held(&merged);
         match store {
-            Store::State => state.stores.state = merged,
-            Store::Config => state.stores.config = merged,
+            Store::State => state.stores.state = Arc::new(merged),
+            Store::Config => state.stores.config = Arc::new(merged),
         }
         Ok(answer)
     }

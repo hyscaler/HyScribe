@@ -344,8 +344,18 @@ pub struct State {
     pub mods: BTreeMap<String, Value>,
     /// What `$wp_customize` holds.
     pub customized: Vec<Customized>,
+    /// The types `customize` registered: the kind, the name and the
+    /// templates, or the name of core's type it is like.
+    pub customize_types: Vec<(CustomizeKind, String, Vec<String>)>,
+    /// What `customize::change` presented otherwise: the kind, the id and
+    /// the properties as JSON.
+    pub presented: Vec<(CustomizeKind, String, String)>,
     /// Admin pages, in the order added (SDK 0.4).
     pub pages: Vec<Page>,
+    /// `add_menu_page_at()`s: the page and its position (SDK 0.10).
+    pub pages_at: Vec<(Page, f64)>,
+    /// `remove_submenu_page()`s: the menu and the entry (SDK 0.10).
+    pub hidden_items: Vec<(String, String)>,
     /// `register_setting()`s.
     pub settings: Vec<Setting>,
     /// `add_settings_section()`s.

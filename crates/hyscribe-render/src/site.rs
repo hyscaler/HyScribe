@@ -563,13 +563,14 @@ pub trait Site {
 }
 
 /// What extensions seeded the Interactivity API with, by store: each store
-/// as `wp_interactivity_state()` or `wp_interactivity_config()` holds it.
+/// as `wp_interactivity_state()` or `wp_interactivity_config()` holds it,
+/// shared until an extension changes one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Interactivity {
     /// `wp_interactivity_state()`'s stores.
-    pub state: Vec<(Key, Value)>,
+    pub state: Arc<Vec<(Key, Value)>>,
     /// `wp_interactivity_config()`'s stores.
-    pub config: Vec<(Key, Value)>,
+    pub config: Arc<Vec<(Key, Value)>>,
 }
 
 /// A script module an extension registered (`wp_register_script_module()`).

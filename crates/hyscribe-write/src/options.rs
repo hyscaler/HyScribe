@@ -6,6 +6,7 @@
 //! `update_option()` takes sanitized values.
 
 use hyscribe_db::{Db, DbError, OptionPair, Write};
+use hyscribe_model::hooks::option_default;
 use hyscribe_phpser::{Maybe, Value, encode, is_empty_string, is_serialized, maybe_unserialize};
 
 use crate::actions::{do_action, fired};
@@ -71,7 +72,8 @@ fn option_name(name: &str) -> Result<Option<&str>, Error> {
     Ok((!is_empty_string(name.as_bytes())).then_some(name))
 }
 
-/// `get_option( $name )`: `false` for a missing option. An empty `home` is
+/// `get_option( $name )`: for a missing option the default an extension
+/// registered it with, else `false`. An empty `home` is
 /// the site URL, the URL options lose their trailing slashes, and `home`
 /// and `siteurl` are the configuration's when it sets them (`WP_HOME`).
 pub async fn get_option(write: &mut Write<'_>, name: &str) -> Result<Value, DbError> {
@@ -89,7 +91,7 @@ impl Read<'_, '_> {
             raw => raw,
         };
         let Some(mut raw) = raw else {
-            return Ok(Value::Bool(false));
+            return Ok(option_default(name));
         };
         if [
             "siteurl",
@@ -172,7 +174,7 @@ pub(crate) async fn add_named(
     value: &Value,
     autoload: Option<Autoload>,
 ) -> Result<bool, DbError> {
-    if get_option(write, name).await? != Value::Bool(false) {
+    if get_option(write, name).await? != option_default(name) {
         return Ok(false);
     }
     let serialized = stored_bytes(value);
@@ -212,7 +214,7 @@ pub async fn update_option(
     if maybe_serialize(value) == maybe_serialize(&old) {
         return Ok(false);
     }
-    if old == Value::Bool(false) {
+    if old == option_default(name) {
         return add_option(write, name, value, autoload).await;
     }
     let serialized = stored_bytes(value);

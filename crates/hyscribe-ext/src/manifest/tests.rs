@@ -646,6 +646,11 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.8", "0.9"),
         ),
         (
+            "[admin]\nhidden_items = ['tools.php/import.php']\n",
+            "[admin] hidden_items",
+            ("0.9", "0.10"),
+        ),
+        (
             "[users]\ncapabilities = true\n",
             "[users] capabilities",
             ("0.8", "0.9"),

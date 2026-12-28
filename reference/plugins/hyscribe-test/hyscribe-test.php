@@ -47,6 +47,9 @@
  *   calls answer in an action, while it is `addresses`, the site's; while it is `hash`, activation signs with
  *   the plugin's own scheme, which stores the site's `secret_key`; while
  *   it is `usermeta-write`, activation writes user meta of its own
+ * - while `ext_hooks` is `frame`, menus stand at fractional positions, menu
+ *   entries are taken out, its pages print a header and take a stylesheet that
+ *   needs core's, and the block editor's settings name the edited post
  * - while `ext_hooks` is `recurrence`, activation schedules one event of each
  *   recurrence `cron_schedules` adds (SDK 0.9, `[hooks] schedules`) and one
  *   of a recurrence nobody added, and keeps what `wp_get_schedules()` knows
@@ -3502,6 +3505,21 @@ add_action(
 				}
 			);
 		}
+		// While `ext_hooks` is `frame`: menus at fractional positions, and
+		// entries of its own menu and of core's taken out.
+		if ( 'frame' === get_option( 'ext_hooks' ) ) {
+			$frame = function () {
+				echo '<div class="wrap"><h1>Ext Frame</h1><p id="ext-frame">ext-frame</p></div>';
+			};
+			add_menu_page( 'Ext Frame', 'Ext Frame', 'read', 'ext-frame', $frame, '', 58.5 );
+			add_menu_page( 'Ext Frame Two', 'Ext Frame Two', 'read', 'ext-frame-two', $frame, '', 58.25 );
+			add_submenu_page( 'ext-frame', 'Ext Frame Tools', 'Frame Tools', 'manage_options', 'ext-frame-tools', $frame );
+			add_submenu_page( 'ext-frame', 'Ext Frame More', 'Frame More', 'read', 'ext-frame-more', $frame );
+			foreach ( array( 'ext-frame', 'ext-frame-more', 'ext-frame-none' ) as $item ) {
+				remove_submenu_page( 'ext-frame', $item );
+			}
+			remove_submenu_page( 'options-general.php', 'options-writing.php' );
+		}
 		// While `ext_hooks` is `file`: a top level page whose slug is a file
 		// name, with a submenu page, for the capability its user has.
 		if ( 'file' === get_option( 'ext_hooks' ) ) {
@@ -6284,6 +6302,79 @@ add_action(
 			wp_register_script( 'ext-admin', plugins_url( 'js/admin.js', __FILE__ ), array( 'jquery' ), '1.0', true );
 			wp_enqueue_script( 'ext-admin' );
 		}
+	}
+);
+// While `ext_hooks` is `frame` (SDK 0.10): a stylesheet that needs one of
+// core's, output at the top of every screen, and the block editor's settings
+// with the post as the template tags and the context have it.
+add_action(
+	'init',
+	function () {
+		if ( 'frame' !== get_option( 'ext_hooks' ) ) {
+			return;
+		}
+		add_action(
+			'admin_enqueue_scripts',
+			function () {
+				wp_enqueue_style( 'ext-admin', plugins_url( 'css/admin.css', __FILE__ ), array( 'wp-components' ), '1.0', 'all' );
+			}
+		);
+		add_action(
+			'in_admin_header',
+			function () {
+				echo '<div id="ext-header">ext-header</div>';
+			}
+		);
+		add_filter(
+			'block_editor_settings_all',
+			function ( $settings, $context ) {
+				$own = array(
+					'extFrame'        => $context->name . ' ' . (int) get_the_ID() . ' ' . ( get_the_ID() === $context->post->ID ? 'true' : 'false' ),
+					'bodyPlaceholder' => 'Ext',
+				);
+				return $own + $settings;
+			},
+			10,
+			2
+		);
+	}
+);
+// Settings of its own with a default that the REST API shows (SDK 0.10).
+add_action(
+	'init',
+	function () {
+		register_setting(
+			'hyscribe_rest',
+			'ext_shown',
+			array(
+				'type'         => 'integer',
+				'label'        => 'Shown',
+				'description'  => 'How many.',
+				'default'      => 7,
+				'show_in_rest' => true,
+			)
+		);
+		register_setting(
+			'hyscribe_rest',
+			'ext_layout',
+			array(
+				'type'         => 'object',
+				'default'      => array( 'cols' => 2 ),
+				'show_in_rest' => array(
+					'name'   => 'ext_layout_rest',
+					'schema' => array(
+						'properties' => array(
+							'cols' => array(
+								'type'    => 'integer',
+								'minimum' => 1,
+							),
+							'wide' => array( 'type' => 'boolean' ),
+						),
+					),
+				),
+			)
+		);
+		register_setting( 'hyscribe_rest', 'ext_unshown', array( 'default' => 'unshown' ) );
 	}
 );
 // The block editors' assets of its own (SDK 0.9), enqueued in

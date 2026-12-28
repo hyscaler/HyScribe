@@ -30,6 +30,8 @@ No key: `add_help_tab`, `set_help_sidebar`, `settings_fields`, `wp_die`, `get_se
 | `add_options_page` | none | `init` |
 | `add_menu_page` | none | `init` |
 | `add_submenu_page` | none | `init` |
+| `add_menu_page_at` | none | `init` |
+| `remove_submenu_page` | none for a menu it added, else `[admin] hidden_items` | `init` |
 | `register_setting` | `[capabilities] options` | `init` |
 | `add_settings_section` | `[admin] core_settings` for a core screen | `init` |
 | `add_settings_field` | `[admin] core_settings` for a core screen | `init` |
@@ -149,7 +151,7 @@ No key: `schedules`.
 
 ## `customize`
 
-No key: `remove`.
+No key: `remove`, `register_type`, `register_panel_type`, `register_type_like`, `change`.
 
 | Call | Manifest key | Only in |
 | --- | --- | --- |

@@ -304,6 +304,7 @@ impl Manifest {
                 meta_boxes: admin.names("meta_boxes"),
                 bar_nodes: admin.names("bar_nodes"),
                 core_settings: admin.names("core_settings"),
+                hidden_items: admin.names("hidden_items"),
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
@@ -519,6 +520,7 @@ impl Manifest {
                 SDK_10,
             ),
             ("[uploads] write", &self.grants.upload_write, SDK_10),
+            ("[admin] hidden_items", &self.grants.hidden_items, SDK_10),
             ("[admin] meta_boxes", &self.grants.meta_boxes, SDK_10),
             (
                 "[capabilities] change_posts",

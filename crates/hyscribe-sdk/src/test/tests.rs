@@ -1367,6 +1367,15 @@ fn a_theme_sets_itself_up() {
     assert!(customize::remove(CustomizeKind::Setting, "links"));
     assert!(!customize::remove(CustomizeKind::Setting, "links"));
     assert!(!customize::remove(CustomizeKind::Panel, "links"));
+    let (section, control) = (CustomizeKind::Section, CustomizeKind::Control);
+    assert_eq!(customize::register_type(section, "more", "<li>"), Ok(()));
+    assert_eq!(customize::register_panel_type("own", "a", "b"), Ok(()));
+    assert_eq!(
+        customize::register_type_like(control, "tint", "color"),
+        Ok(())
+    );
+    let first = r#"{"priority":3}"#;
+    assert_eq!(customize::change(control, "blogname", first), Ok(()));
     host.state(|state| {
         assert_eq!(
             state.supports,
@@ -1391,6 +1400,18 @@ fn a_theme_sets_itself_up() {
             callbacks: Vec::new(),
         };
         assert_eq!(state.customized, [left]);
+        let types = [
+            (CustomizeKind::Section, "more".into(), vec!["<li>".into()]),
+            (
+                CustomizeKind::Panel,
+                "own".into(),
+                vec!["a".into(), "b".into()],
+            ),
+            (CustomizeKind::Control, "tint".into(), vec!["color".into()]),
+        ];
+        assert_eq!(state.customize_types, types);
+        let changed = (CustomizeKind::Control, "blogname".into(), first.into());
+        assert_eq!(state.presented, [changed]);
         state.fails.insert("theme-setup.remove-support");
         state.fails.insert("customize.remove");
     });
@@ -1482,6 +1503,31 @@ fn the_lifecycle_and_the_wire() {
 /// Admin pages and the settings API (SDK 0.4): taken while registering,
 /// each kin under its menu, and the sections printed from the host's
 /// pieces with the plugin's own callbacks run here.
+#[test]
+fn menus_between_two_and_hidden_entries() {
+    let host = host();
+    host.state(|state| state.registering = true);
+    let cb = Cb::Append;
+    let added = admin::add_menu_page_at(("Page", "Menu"), "read", "own", cb, "dashicons-x", 58.5);
+    assert_eq!(added, Ok(()));
+    assert_eq!(admin::remove_submenu_page("own", "one"), Ok(()));
+    host.state(|state| {
+        let page = Page {
+            parent: None,
+            page_title: "Page".into(),
+            menu_title: "Menu".into(),
+            capability: "read".into(),
+            slug: "own".into(),
+            callback: Cb::Append as u32,
+            icon: "dashicons-x".into(),
+            position: None,
+        };
+        assert_eq!(state.pages_at, [(page, 58.5)]);
+        assert_eq!(state.hidden_items, [("own".into(), "one".into())]);
+        state.registering = false;
+    });
+}
+
 #[test]
 fn admin_pages_and_settings() {
     let host = host();

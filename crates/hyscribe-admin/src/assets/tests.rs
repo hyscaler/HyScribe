@@ -200,7 +200,7 @@ fn registered_scripts_print_as_php_prints_them() {
 /// own script's only, and inline code loses its tags as in PHP.
 #[test]
 fn scripts_never_need_themselves() {
-    let mut assets = Assets::default();
+    let mut assets = Assets::new();
     let deps = |list: &[&str]| list.iter().map(|d| (*d).to_string()).collect::<Vec<_>>();
     assets.register_script("a", "/a.js", &deps(&["b"]), "");
     assert!(assets.needs_itself("b", &deps(&["a"])));
@@ -546,7 +546,7 @@ fn a_script_s_module_dependencies_are_sanitized() {
 /// overflowing the stack, and the one within it prints with what it needs.
 #[test]
 fn a_long_chain_of_scripts_is_bounded() {
-    let mut assets = Assets::default();
+    let mut assets = Assets::new();
     assets.register_script("s0", "/s0.js", &[], "");
     for i in 1..5000 {
         let deps = [format!("s{}", i - 1)];
@@ -557,7 +557,7 @@ fn a_long_chain_of_scripts_is_bounded() {
     assert!(printed.is_empty());
     // The longest chain served has MAX_DEPTH scripts; one more is left out.
     for (length, served) in [(100, 100), (MAX_DEPTH, MAX_DEPTH), (MAX_DEPTH + 1, 0)] {
-        let mut assets = Assets::default();
+        let mut assets = Assets::new();
         assets.register_script("s0", "/s0.js", &[], "");
         for i in 1..length {
             let deps = [format!("s{}", i - 1)];

@@ -171,6 +171,11 @@ pub trait Dispatch: Send + Sync {
     fn taxonomies(&self) -> Vec<RegisteredTaxonomy> {
         Vec::new()
     }
+    /// `get_registered_settings()` of the extensions: each option and the
+    /// arguments of its last registration.
+    fn settings(&self) -> Vec<(String, Value)> {
+        Vec::new()
+    }
     /// `current_theme_supports( $feature )` of a classic theme.
     fn theme_supports(&self, _feature: &str) -> bool {
         false
@@ -353,6 +358,19 @@ pub struct RegisteredTaxonomy {
 /// The taxonomies the extensions of this thread's request registered.
 pub fn taxonomies() -> Vec<RegisteredTaxonomy> {
     current().map_or_else(Vec::new, |dispatch| dispatch.taxonomies())
+}
+
+/// The settings the extensions of this thread's request registered.
+pub fn settings() -> Vec<(String, Value)> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.settings())
+}
+
+/// `filter_default_option()`: the default the option `name` was registered
+/// with, false where it has none, as `get_option()` answers a missing one.
+pub fn option_default(name: &str) -> Value {
+    let found = settings().into_iter().find(|(option, _)| option == name);
+    let default = found.and_then(|(_, args)| args.get_str("default").cloned());
+    default.unwrap_or(Value::Bool(false))
 }
 
 /// `current_theme_supports( $feature )` of this thread's request, where a

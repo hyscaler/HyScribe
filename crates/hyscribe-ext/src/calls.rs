@@ -49,7 +49,7 @@ use crate::{
     CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Mark,
     Message, NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Part, Post,
     Removal, SavedPost, ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed,
-    ThemeCall, Unkept, Unmade, Unread, UploadAsk,
+    ThemeCall, TypeTemplates, Unkept, Unmade, Unread, UploadAsk,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -647,7 +647,8 @@ fn keep_read(state: &mut State, name: &str, read: InitRead) -> Result<(), SdkErr
 
 /// `get_option( $name )`; in `init`, from the site the extension loads
 /// on, the read kept so a change to the option loads it again, or none
-/// where it loads on no site.
+/// where it loads on no site. A missing option has the default it was
+/// registered with, in `init` by the extension itself.
 fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError> {
     state.grants.option_read(name).map_err(denied)?;
     let value = match &state.phase {
@@ -664,7 +665,20 @@ fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError>
             value
         }
     };
+    let value = value.or_else(|| match &state.phase {
+        Phase::Live { shared, .. } => shared.upgrade()?.option_default(name),
+        Phase::Init => registered_default(state.registered.settings.iter(), name),
+    });
     value.as_ref().map(crossed).transpose()
+}
+
+/// The default of the last of `settings` for the option `name`.
+pub(crate) fn registered_default<'a>(
+    mut settings: impl DoubleEndedIterator<Item = &'a Setting>,
+    name: &str,
+) -> Option<Value> {
+    let last = settings.rfind(|setting| setting.option == name)?;
+    last.args.get_str("default").cloned()
 }
 
 fn set_option(
@@ -1681,35 +1695,36 @@ fn query_taxonomies(
     })
 }
 
+/// The arguments of a query loop that read meta or sort by it.
+const META_VARS: [&str; 7] = [
+    "meta_query",
+    "meta_key",
+    "meta_value",
+    "meta_compare",
+    "meta_type",
+    "orderby",
+    "order",
+];
+
 /// Whether an extension may answer the filter of a query loop's arguments,
-/// handed `given`, with `answer`: the meta keys and taxonomies it adds are
-/// ones it may read, as what a query finds tells what they hold, and its
+/// handed `given`, with `answer`. The conditions of the block or of another
+/// extension are left as they were, or name only what this one may read: what
+/// a changed one finds, or an order by its values, tells what they hold. Its
 /// lists are bounded as those of `query` are.
 pub(crate) fn loop_vars(grants: &Grants, given: &Value, answer: &Value) -> Result<(), SdkError> {
     let Some(args) = answer.as_array() else {
         return Ok(());
     };
-    meta_keys(grants, args)?;
+    let kept = |name: &str| given.get_str(name) == answer.get_str(name);
+    if !META_VARS.iter().all(|name| kept(name)) {
+        meta_keys(grants, args)?;
+    }
     query_lists(args)?;
-    let mut named = Vec::new();
-    each_clause(
-        given.get_str("tax_query").unwrap_or(&Value::Null),
-        &mut |clause| {
-            named.extend(
-                lookup(clause, "taxonomy")
-                    .and_then(Value::as_bytes)
-                    .map(<[u8]>::to_vec),
-            );
-            Ok(())
-        },
-    )
-    .and_then(|()| {
-        query_taxonomies(args, &|taxonomy| {
-            if named.iter().any(|given| given == taxonomy.as_bytes()) {
-                return Ok(());
-            }
-            grants.read_taxonomy(taxonomy).map_err(denied)
-        })
+    if kept("tax_query") {
+        return Ok(());
+    }
+    query_taxonomies(args, &|taxonomy| {
+        grants.read_taxonomy(taxonomy).map_err(denied)
     })
 }
 
@@ -5322,6 +5337,93 @@ fn customize(
     sited_theme(state, call).map(drop)
 }
 
+/// `$wp_customize->register_*_type()`: a name that is a class and an id in
+/// the page, with templates that stay inside their `<script>`.
+fn customize_type(
+    state: &State,
+    (kind, name): (CustomizeKind, String),
+    templates: TypeTemplates,
+) -> Result<(), SdkError> {
+    within(MAX_NAME, "a customizer type's name", &[&name])?;
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    if name.is_empty() || !name.bytes().all(plain) {
+        return Err(SdkError::Invalid(format!(
+            "{name} is not a type of letters, digits, - and _"
+        )));
+    }
+    let wanted = match kind {
+        CustomizeKind::Panel => 2,
+        CustomizeKind::Section | CustomizeKind::Control => 1,
+        CustomizeKind::Setting | CustomizeKind::Partial => {
+            return Err(SdkError::Invalid(
+                "only panels, sections and controls have types".into(),
+            ));
+        }
+    };
+    if let TypeTemplates::Own(own) = &templates {
+        if own.len() != wanted {
+            return Err(SdkError::Invalid(format!(
+                "{name} takes {wanted} templates"
+            )));
+        }
+        let texts: Vec<&str> = own.iter().map(String::as_str).collect();
+        within(MAX_ARGS, "a customizer type's template", &texts)?;
+        // `<!--` with `<script` would hide the end of the element.
+        let breaks = |text: &&str| {
+            let text = text.to_ascii_lowercase();
+            ["</script", "<script", "<!--"]
+                .iter()
+                .any(|part| text.contains(part))
+        };
+        if texts.iter().any(breaks) {
+            return Err(SdkError::Invalid(format!(
+                "a template of {name} would end its script element"
+            )));
+        }
+    }
+    sited_theme(state, ThemeCall::CustomizeType(kind, name, templates)).map(drop)
+}
+
+/// The properties of an entry that only present it, by its kind.
+fn presentation(kind: CustomizeKind) -> &'static [&'static str] {
+    match kind {
+        CustomizeKind::Panel => &["title", "description", "priority"],
+        CustomizeKind::Section => &[
+            "title",
+            "description",
+            "priority",
+            "panel",
+            "description_hidden",
+        ],
+        CustomizeKind::Setting => &["transport"],
+        CustomizeKind::Control => &["label", "description", "priority", "section", "json"],
+        CustomizeKind::Partial => &[],
+    }
+}
+
+/// `$wp_customize->get_*( $id )->$property = $value`, for the properties
+/// that present an entry.
+fn customize_change(
+    state: &State,
+    (kind, id, args): (CustomizeKind, String, String),
+) -> Result<(), SdkError> {
+    within(MAX_NAME, "a customizer entry's id", &[&id])?;
+    within(MAX_ARGS, "a customizer entry's arguments", &[&args])?;
+    let args = json(&args)?;
+    let Value::Array(entries) = &args else {
+        return Err(SdkError::Invalid(
+            "the changes are not a JSON object".into(),
+        ));
+    };
+    for (key, _) in entries {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        if !presentation(kind).contains(&key.as_str()) {
+            return Err(denied(format!("{key} of {id} is not its presentation")));
+        }
+    }
+    sited_theme(state, ThemeCall::Present(kind, id, args)).map(drop)
+}
+
 /// `context.get`: users listed beyond those the site shows its visitors
 /// under `[users] queries` (SDK 0.9), any other name as [`context_get`]
 /// answers it.
@@ -5909,7 +6011,7 @@ fn admin_page(params: &[Val]) -> AdminPage {
         _ => None,
     };
     let position = match optional(7) {
-        Some(Val::S32(position)) => Some(*position),
+        Some(Val::S32(position)) => Some(f64::from(*position)),
         _ => None,
     };
     AdminPage {
@@ -5978,6 +6080,41 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
         return Err(SdkError::Invalid(format!("page {} is added", page.slug)));
     }
     registered.pages.push(page);
+    Ok(())
+}
+
+/// `add_menu_page()` or `add_submenu_page()` at a position that may be a
+/// fraction, as `58.5` between two of core's menus (SDK 0.10).
+fn add_page_at(state: &mut State, params: &[Val]) -> Result<(), SdkError> {
+    let position = match params.get(1) {
+        Some(Val::Float64(position)) if position.is_finite() => Some(*position),
+        _ => return Err(SdkError::Invalid("a position is a number".into())),
+    };
+    let page = admin_page(params);
+    add_page(state, AdminPage { position, ..page })
+}
+
+/// `remove_submenu_page()` (SDK 0.10): of the extension's own menus freely,
+/// of core's as the manifest names the entry; one its site withheld is left
+/// in the menu, and `init` goes on.
+fn remove_submenu_page(state: &mut State, (menu, item): (String, String)) -> Result<(), SdkError> {
+    within(MAX_TEXT, "a menu and its entry", &[&menu, &item])?;
+    let pages = |registered: &Registrations| {
+        let mut pages = registered.pages.iter();
+        pages.any(|page| page.slug == menu || page.slug == item)
+    };
+    if !pages(state.registering()?) && !state.admit(|grants| grants.hidden_item(&menu, &item))? {
+        return state.dropped();
+    }
+    let hidden = &mut room(
+        state,
+        &always,
+        |r| r.hidden_items.len(),
+        MAX_PAGES,
+        "hidden menu entries",
+    )?
+    .hidden_items;
+    hidden.push((menu, item));
     Ok(())
 }
 
@@ -6337,6 +6474,44 @@ fn own_settings(name: &str, what: &str) -> Result<(), SdkError> {
     }
 }
 
+/// The arguments of `register_setting()` the host reads. `show_in_rest` is
+/// true or false, or the name and the schema it has there.
+fn setting_args(args: &Value) -> Result<(), &'static str> {
+    let named = |args: &Value, names: &[&str]| {
+        let known = |(key, _): &(Key, Value)| {
+            let key = key.to_php_string();
+            names.iter().any(|name| name.as_bytes() == key)
+        };
+        args.as_array().is_some_and(|args| args.iter().all(known))
+    };
+    let known = ["type", "label", "description", "default", "show_in_rest"];
+    if !named(args, &known) {
+        return Err(
+            "a setting's arguments are its type, label, description, default and show_in_rest",
+        );
+    }
+    let rest = match args.get_str("show_in_rest") {
+        None | Some(Value::Bool(_)) => return Ok(()),
+        Some(rest) => rest,
+    };
+    let name = match rest.get_str("name") {
+        None => true,
+        Some(Value::String(name)) => {
+            let plain = |b: &u8| b.is_ascii_alphanumeric() || b"_-".contains(b);
+            (1..=64).contains(&name.len()) && name.iter().all(plain)
+        }
+        Some(_) => false,
+    };
+    let schema = rest.get_str("schema");
+    if named(rest, &["name", "schema"])
+        && name
+        && schema.is_none_or(|schema| schema.as_array().is_some())
+    {
+        return Ok(());
+    }
+    Err("a setting's show_in_rest is true, false, or a name and a schema")
+}
+
 fn register_setting(
     state: &mut State,
     (group, option, args, sanitize): (String, String, String, Option<u32>),
@@ -6348,12 +6523,7 @@ fn register_setting(
     }
     own_settings(&group, "settings group")?;
     let args = json(&args)?;
-    let known = |(key, _): &(Key, Value)| matches!(key, Key::String(key) if [&b"type"[..], b"label", b"description"].contains(&key.as_slice()));
-    if !args.as_array().is_some_and(|args| args.iter().all(known)) {
-        return Err(SdkError::Invalid(
-            "a setting's arguments are its type, label and description".into(),
-        ));
-    }
+    setting_args(&args).map_err(|why| SdkError::Invalid(why.into()))?;
     room(
         state,
         &always,
@@ -6371,7 +6541,11 @@ fn register_setting(
         priority: 10,
         accepted_args: 1,
     }));
-    registered.settings.push(Setting { group, option });
+    registered.settings.push(Setting {
+        group,
+        option,
+        args,
+    });
     Ok(())
 }
 
@@ -7021,6 +7195,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "wp-die" => |cx: Cx<'_>, args| answer(wp_die(cx.data(), args)),
         }),
         interface!(linker, "admin", 9, {
+            func_new "add-page-at" => dynamic(|state, params| {
+                result_val(add_page_at(state, params).map(|()| None))
+            }),
+            func_wrap "remove-submenu-page" => |mut cx: Cx<'_>, args| answer(remove_submenu_page(cx.data_mut(), args)),
             func_wrap "add-meta-box" => |mut cx: Cx<'_>, args| answer(add_meta_box(cx.data_mut(), args)),
             func_wrap "remove-meta-box" => |mut cx: Cx<'_>, args| answer(remove_meta_box(cx.data_mut(), args)),
             func_wrap "add-help-tab" => |cx: Cx<'_>, args| answer(add_help_tab(cx.data(), args)),
@@ -7168,6 +7346,13 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "remove" => |cx: Cx<'_>, (kind, id): (CustomizeKind, String)| {
                 Ok((yes(theme_call(cx.data(), ThemeCall::Uncustomize(kind, id))),))
             },
+            func_wrap "register-type" => |cx: Cx<'_>, (kind, name, own): (CustomizeKind, String, Vec<String>)| {
+                answer(customize_type(cx.data(), (kind, name), TypeTemplates::Own(own)))
+            },
+            func_wrap "register-type-like" => |cx: Cx<'_>, (kind, name, core): (CustomizeKind, String, String)| {
+                answer(customize_type(cx.data(), (kind, name), TypeTemplates::Core(core)))
+            },
+            func_wrap "change" => |cx: Cx<'_>, args| answer(customize_change(cx.data(), args)),
         }),
         interface!(linker, "db", 6, {
             func_wrap "prefix" => |cx: Cx<'_>, (): ()| answer(database(cx.data()).map(|(prefix, _)| prefix)),

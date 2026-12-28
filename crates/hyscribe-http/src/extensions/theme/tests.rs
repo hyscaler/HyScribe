@@ -8337,7 +8337,8 @@ async fn a_classic_comment_form_greets_the_user() {
 
 /// The extensions' asset calls on an hs-admin screen are kept and replayed
 /// on the screen's own queues (SDK 0.8): registrations, enqueues, inline
-/// code, script data and the helpers, styles and scripts apart, each once.
+/// code, script data and the helpers, styles and scripts apart, each once, a
+/// style with what it depends on.
 #[test]
 fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     let theme = Theme::new(true);
@@ -8349,9 +8350,8 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
         version: Some("1.0".into()),
         placement: placement.into(),
     };
-    let needs = asset(AssetKind::Style, "needs", "n.css", &["other"], "all");
     let kept = [
-        needs,
+        asset(AssetKind::Style, "needs", "n.css", &["plain"], "all"),
         asset(AssetKind::Style, "plain", "p.css", &[], "all"),
         asset(AssetKind::Script, "foot", "f.js", &["jquery"], "true"),
         asset(AssetKind::Script, "head", "", &[], "false"),
@@ -8359,7 +8359,7 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     for one in &kept {
         theme.register_asset("plug", one).unwrap();
     }
-    theme.enqueue(AssetKind::Style, "plain").unwrap();
+    theme.enqueue(AssetKind::Style, "needs").unwrap();
     theme.enqueue(AssetKind::Script, "foot").unwrap();
     theme.enqueue(AssetKind::Script, "head").unwrap();
     theme
@@ -8404,6 +8404,7 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     assert!(is(AssetKind::Style, "plain", "enqueued"));
     assert!(is(AssetKind::Script, "foot", "enqueued"));
     assert_eq!(styles.is(false, "plain", "registered"), Some(true));
+    assert_eq!(styles.is(false, "needs", "enqueued"), Some(true));
     assert_eq!(styles.is(false, "plain", "enqueued"), Some(true));
     // The next replay takes only what was called since.
     let mut later = Assets::new();
@@ -9027,8 +9028,10 @@ async fn derived_states_are_bounded() {
         assert_eq!(run("a", "x.y"), Some(("a".into(), 2)));
         assert_eq!(run("a", "x"), None);
         assert_eq!(run("b", "x.y"), None);
+        // Read after each closure of a page: the same state, not a copy.
         let state = theme.seeded().state;
-        let json = hyscribe_phpser::json_encode(&Value::Array(state)).unwrap();
+        assert!(Arc::ptr_eq(&state, &theme.seeded().state));
+        let json = hyscribe_phpser::json_encode(&Value::Array(state.to_vec())).unwrap();
         assert_eq!(json, br#"{"a":{"x":{"y":{}}}}"#);
         for n in 1..256 {
             assert_eq!(derive(&format!("n{n}"), 0), Ok(()));

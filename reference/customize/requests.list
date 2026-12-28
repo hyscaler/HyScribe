@@ -28,6 +28,8 @@ c48icon	administrator
 c48opts	administrator
 c48own	administrator
 c48own2	administrator
+c48own2	administrator	?changeset_uuid=aaaaaaaa-0000-4000-8000-000000000008
+c48own3	administrator
 c48	administrator	?changeset_uuid=00000000-0000-4000-8000-000000000001
 c48	administrator	?changeset_uuid=not-a-uuid
 c48	administrator	?url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D1

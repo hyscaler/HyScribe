@@ -135,7 +135,7 @@ fn a_page_s_position_is_read() {
     let page = admin_page(&[record]);
     assert_eq!(
         (page.parent.as_deref(), page.position),
-        (Some("tools.php"), Some(5))
+        (Some("tools.php"), Some(5.0))
     );
     assert_eq!(admin_page(&[]).position, None);
 }
@@ -431,6 +431,176 @@ fn a_page_s_icon_is_a_plain_class() {
         assert_eq!(add_page(state, page("c", icon)), refused, "{icon}");
     }
     assert_eq!(state.registered.pages.len(), 2);
+}
+
+/// `add_menu_page()` takes a position between two of core's, any finite
+/// number, which stands for the page's own.
+#[test]
+fn a_page_s_position_may_be_a_fraction() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let field = |name: &str, value| (name.to_string(), value);
+    let string = |text: &str| Val::String(text.into());
+    let page = |slug: &str| {
+        Val::Record(vec![
+            field("parent", Val::Option(None)),
+            field("page-title", string("P")),
+            field("menu-title", string("P")),
+            field("capability", string("read")),
+            field("slug", string(slug)),
+            field("callback", Val::U32(1)),
+            field("icon", string("")),
+            field("position", Val::Option(Some(Box::new(Val::S32(3))))),
+        ])
+    };
+    assert_eq!(add_page_at(state, &[page("a"), Val::Float64(58.5)]), Ok(()));
+    assert_eq!(add_page(state, admin_page(&[page("b")])), Ok(()));
+    let refused = Err(SdkError::Invalid("a position is a number".into()));
+    for position in [f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            add_page_at(state, &[page("c"), Val::Float64(position)]),
+            refused
+        );
+    }
+    assert_eq!(add_page_at(state, &[page("c")]), refused);
+    let held = state.registered.pages.iter();
+    let held: Vec<_> = held
+        .map(|page| (page.slug.as_str(), page.position))
+        .collect();
+    assert_eq!(held, [("a", Some(58.5)), ("b", Some(3.0))]);
+}
+
+/// `remove_submenu_page()` takes any entry of a menu the extension added,
+/// and one of core's as the manifest names it; one the site withheld is
+/// left and `init` goes on.
+#[test]
+fn a_menu_entry_is_hidden_as_the_manifest_names_it() {
+    let hiding = |item: &str| crate::Grants {
+        hidden_items: [item.to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let granted = hiding("tools.php/import.php");
+    let declared = crate::Grants {
+        hidden_items: ["tools.php/import.php", "tools.php/export.php"]
+            .map(String::from)
+            .into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(granted, declared);
+    let state = store.data_mut();
+    let item = |menu: &str, item: &str| (menu.to_string(), item.to_string());
+    let page = |slug: &str, parent: Option<&str>| AdminPage {
+        parent: parent.map(String::from),
+        page_title: "P".into(),
+        menu_title: "P".into(),
+        capability: "read".into(),
+        slug: slug.into(),
+        callback: 1,
+        icon: String::new(),
+        position: None,
+    };
+    let own = item("own", "own");
+    assert!(matches!(
+        remove_submenu_page(state, own.clone()),
+        Err(SdkError::Denied(_))
+    ));
+    assert_eq!(add_page(state, page("own", None)), Ok(()));
+    assert_eq!(add_page(state, page("under", Some("tools.php"))), Ok(()));
+    let kept = [
+        own,
+        item("tools.php", "under"),
+        item("tools.php", "import.php"),
+    ];
+    for entry in &kept {
+        assert_eq!(remove_submenu_page(state, entry.clone()), Ok(()));
+    }
+    assert_eq!(
+        remove_submenu_page(state, item("tools.php", "export.php")),
+        Ok(())
+    );
+    let refused = remove_submenu_page(state, item("tools.php", "erase.php"));
+    assert!(matches!(refused, Err(SdkError::Denied(_))));
+    let long = "a".repeat(MAX_TEXT + 1);
+    let refused = remove_submenu_page(state, item("own", &long));
+    assert!(matches!(refused, Err(SdkError::Invalid(_))));
+    assert_eq!(state.registered.hidden_items, kept);
+    for n in kept.len()..MAX_PAGES {
+        assert_eq!(
+            remove_submenu_page(state, item("own", &n.to_string())),
+            Ok(())
+        );
+    }
+    assert_eq!(
+        remove_submenu_page(state, item("own", "past")),
+        too_many(MAX_PAGES, "hidden menu entries")
+    );
+    let (mut store, _request, _) = live_store(crate::Grants::default());
+    let late = remove_submenu_page(store.data_mut(), item("own", "own"));
+    assert_eq!(late, Err(SdkError::Denied(IN_INIT.into())));
+}
+
+/// `register_setting()` takes the arguments the host reads, and
+/// `get_option()` answers the default the option was last registered with.
+#[test]
+fn a_setting_has_a_default_and_a_place_in_rest() {
+    let grants = crate::Grants {
+        options: ["ext_a".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let mut store = withheld_in_init(grants.clone(), grants);
+    let state = store.data_mut();
+    let mut register = |args: &str| {
+        let setting = (
+            "ext".to_string(),
+            "ext_a".to_string(),
+            args.to_string(),
+            None,
+        );
+        register_setting(state, setting)
+    };
+    let unknown =
+        "a setting's arguments are its type, label, description, default and show_in_rest";
+    for args in [r#"{"group":"x"}"#, "1", r#"["string"]"#] {
+        assert_eq!(
+            register(args),
+            Err(SdkError::Invalid(unknown.into())),
+            "{args}"
+        );
+    }
+    let shown = "a setting's show_in_rest is true, false, or a name and a schema";
+    for rest in [
+        "1",
+        "\"yes\"",
+        r#"{"prepare_callback":"x"}"#,
+        r#"{"name":""}"#,
+        r#"{"name":"a/b"}"#,
+        r#"{"name":5}"#,
+        r#"{"schema":true}"#,
+        &format!(r#"{{"name":"{}"}}"#, "a".repeat(65)),
+    ] {
+        let args = format!(r#"{{"show_in_rest":{rest}}}"#);
+        assert_eq!(
+            register(&args),
+            Err(SdkError::Invalid(shown.into())),
+            "{rest}"
+        );
+    }
+    for args in [
+        "{}",
+        r#"{"show_in_rest":false}"#,
+        r#"{"show_in_rest":{"name":"ext-A_1","schema":{"minimum":1}},"default":1}"#,
+        r#"{"type":"integer","label":"A","description":"a","default":2,"show_in_rest":true}"#,
+    ] {
+        assert_eq!(register(args), Ok(()), "{args}");
+    }
+    let settings = &state.registered.settings;
+    assert_eq!(
+        registered_default(settings.iter(), "ext_a"),
+        Some(Value::Int(2))
+    );
+    assert_eq!(registered_default(settings.iter(), "ext_b"), None);
+    let read = get_option(state, "ext_a").unwrap();
+    assert_eq!(read.map(|read| lifted(read).unwrap()), Some(Value::Int(2)));
 }
 
 /// A page goes under a core menu, a menu the extension added, or the menu of
@@ -6132,19 +6302,14 @@ fn an_error_of_a_guest_is_cut_between_characters() {
 }
 
 /// An answer to a query loop's filter names the meta keys and taxonomies its
-/// manifest reads or the block's own, in lists as long as a query's.
+/// manifest reads, in lists as long as a query's.
 #[test]
 fn a_loop_s_changed_arguments_are_granted_and_bounded() {
     let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
-    let given = json(r#"{"tax_query":{"relation":"AND","0":[{"taxonomy":"given"}]}}"#);
     let grants = crate::Grants::default();
-    let answered = |answer: &str| loop_vars(&grants, &given, &json(answer));
+    let answered = |answer: &str| loop_vars(&grants, &json("{}"), &json(answer));
     assert_eq!(answered("5"), Ok(()));
     assert_eq!(answered(r#"{"post_type":"post","post__in":[1]}"#), Ok(()));
-    assert_eq!(
-        answered(r#"{"tax_query":[{"taxonomy":"given","terms":[1]}]}"#),
-        Ok(())
-    );
     let other = answered(r#"{"tax_query":[{"taxonomy":"other","terms":[1]}]}"#);
     assert!(matches!(other, Err(SdkError::Denied(_))), "{other:?}");
     let meta = answered(r#"{"meta_query":[[{"key":"k"}]]}"#);
@@ -6155,6 +6320,61 @@ fn a_loop_s_changed_arguments_are_granted_and_bounded() {
     let ids = vec!["1"; crate::MAX_QUERY_LIST + 1].join(",");
     let long = answered(&format!(r#"{{"post__in":[{ids}]}}"#));
     assert!(matches!(long, Err(SdkError::Invalid(_))), "{long:?}");
+}
+
+/// What the block or an earlier extension put in a query loop's arguments is
+/// left as it is or taken out without a grant, never changed, added to or
+/// sorted by.
+#[test]
+fn a_loop_s_arguments_of_others_are_left_or_granted() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let given = r#"{"post_type":"post","orderby":"date","order":"DESC","tax_query":{"relation":"AND","0":[{"taxonomy":"theirs","terms":[1]}]},"meta_query":[{"key":"_theirs","value":"1"}],"meta_key":"_also","meta_value":"1"}"#;
+    let reads = crate::Grants {
+        read_meta: ["_theirs".into(), "_also".into()].into(),
+        read_taxonomies: ["theirs".into()].into(),
+        ..crate::Grants::default()
+    };
+    let none = crate::Grants::default();
+    let told = |names: &[&str], to: Option<&str>| {
+        let mut args = json(given).as_array().unwrap().to_vec();
+        for name in names {
+            args.retain(|(key, _)| *key != Key::String((*name).into()));
+            args.extend(to.map(|to| (Key::String((*name).into()), json(to))));
+        }
+        let answer = Value::Array(args);
+        assert_eq!(
+            loop_vars(&reads, &json(given), &answer),
+            Ok(()),
+            "{names:?}"
+        );
+        loop_vars(&none, &json(given), &answer)
+    };
+    let changed = |name: &str, to: &str| told(&[name], Some(to));
+    assert_eq!(changed("post_type", r#""page""#), Ok(()));
+    assert_eq!(changed("posts_per_page", "3"), Ok(()));
+    for (name, to) in [
+        // Other terms, then the same under another relation.
+        ("tax_query", r#"[{"taxonomy":"theirs","terms":[2]}]"#),
+        (
+            "tax_query",
+            r#"{"relation":"OR","0":[{"taxonomy":"theirs","terms":[1]}]}"#,
+        ),
+        ("meta_query", r#"[{"key":"_theirs","value":"2"}]"#),
+        ("meta_value", r#""2""#),
+        ("meta_compare", r#""NOT EXISTS""#),
+        ("meta_type", r#""SIGNED""#),
+        ("orderby", r#""meta_value""#),
+        ("order", r#""ASC""#),
+    ] {
+        let told = changed(name, to);
+        assert!(matches!(told, Err(SdkError::Denied(_))), "{name}: {told:?}");
+    }
+    // Without the first clause, `meta_value` sorts by the next one's values.
+    let next = told(&["meta_key", "meta_value"], None);
+    assert!(matches!(next, Err(SdkError::Denied(_))), "{next:?}");
+    let meta = ["meta_query", "meta_key", "meta_value"];
+    assert_eq!(told(&meta, None), Ok(()));
+    assert_eq!(told(&["tax_query"], None), Ok(()));
 }
 
 /// A store's objects are arrays at every depth, but for an empty one.

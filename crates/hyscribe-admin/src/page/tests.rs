@@ -66,6 +66,9 @@ impl MenuUser for Fake {
             Vec::new()
         }
     }
+    fn hidden_items(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 impl BarSite for Fake {
@@ -913,4 +916,26 @@ fn the_first_media_enqueue_wins() {
 #[test]
 fn a_site_without_extensions_has_no_block_styles_of_theirs() {
     assert_eq!(site().extension_block_styles(), (false, Vec::new()));
+}
+
+/// `in_admin_header` prints between the toolbar and the body's wrapper, and
+/// is handed nothing.
+#[test]
+fn the_header_prints_after_the_toolbar() {
+    let prints = [("in_admin_header", "<!--header-->")];
+    let (html, fired) = hyscribe_testkit::hooks::recorded_printing(&[], &prints, || {
+        render(&site(), &page(&[], "", ""))
+    });
+    let at = |mark: &str| html.find(mark).unwrap_or_else(|| panic!("{mark}"));
+    assert!(at("<div id=\"wpcontent\">") < at("<!--header-->"));
+    assert!(at("<!--header-->") < at("<div id=\"wpbody\" role=\"main\">"));
+    assert!(html.contains("<div id=\"wpadminbar\""));
+    let given: Vec<_> = fired
+        .iter()
+        .filter(|(hook, ..)| hook == "in_admin_header")
+        .collect();
+    assert_eq!(
+        given,
+        [&("in_admin_header".to_string(), Value::Null, Vec::new())]
+    );
 }

@@ -2887,17 +2887,14 @@ fn ids_or_none(ids: &[u64]) -> impl Iterator<Item = Bind> + '_ {
 
 /// The `meta_value` of each of `rows` whose `meta_key` is `key` exactly.
 fn exact_meta(rows: &[Record], key: &str) -> Result<Vec<Option<Vec<u8>>>, DbError> {
-    let mut values = Vec::new();
-    for row in rows {
+    let own = rows.iter().map(|row| {
         let mut c = Columns::new(row);
         let own = c.nullable("meta_key").as_deref() == Some(key.as_bytes());
         let value = c.nullable("meta_value");
-        let value = c.finish(value)?;
-        if own {
-            values.push(value);
-        }
-    }
-    Ok(values)
+        c.finish(own.then_some(value))
+    });
+    let values: Result<Vec<_>, _> = own.collect();
+    values.map(|values| values.into_iter().flatten().collect())
 }
 
 /// `values` bound as a comma separated list, closing the parenthesis.

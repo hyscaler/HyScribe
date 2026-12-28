@@ -251,8 +251,8 @@ impl Write<'_> {
         key: &str,
     ) -> Result<Option<Vec<u8>>, DbError> {
         let query = self.sql(meta.statements().value).bind(object).bind(key);
-        let values = exact_meta(&self.rows(query).await?, key)?;
-        Ok(values.into_iter().next().flatten())
+        let rows = self.rows(query).await?;
+        exact_meta(&rows, key).map(|values| values.into_iter().next().flatten())
     }
 
     /// Every meta row of `object`, as deleting the object finds them.

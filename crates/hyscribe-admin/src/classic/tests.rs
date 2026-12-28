@@ -608,6 +608,30 @@ fn tinymce_s_body_takes_the_class_of_the_settings() {
     assert!(!plain.contains(&format!("{body} ")));
 }
 
+/// A type without comments has the Discussion box while either of its posts'
+/// comments and pings are open.
+#[test]
+fn the_discussion_box_is_shown_where_comments_or_pings_are_open() {
+    let site = Role("e5own:administrator");
+    for (comments, pings) in [
+        ("open", "closed"),
+        ("closed", "open"),
+        ("open", "open"),
+        ("closed", "closed"),
+    ] {
+        let lease = Post {
+            post_type: "ext_lease".into(),
+            comment_status: comments.into(),
+            ping_status: pings.into(),
+            ..ticket("publish")
+        };
+        let shown = page(&site, &lease, &Opened::default());
+        let open = (comments, pings) != ("closed", "closed");
+        assert_eq!(shown.contains("id=\"commentstatusdiv\""), open);
+        assert_eq!(shown.contains("id=\"commentsdiv\""), open);
+    }
+}
+
 /// Core's post or page `id`, a draft with content.
 fn core(kind: &str, id: u64) -> Post {
     Post {

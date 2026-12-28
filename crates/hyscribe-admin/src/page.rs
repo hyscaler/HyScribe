@@ -491,6 +491,8 @@ pub struct Extras<'a> {
     /// run, as the screen's own file builds them after `admin-header.php`,
     /// in place of the page's.
     pub late: Option<&'a dyn Fn() -> (String, String)>,
+    /// Whether the page ends with its content, a fatal error's message.
+    pub ends: bool,
 }
 
 /// [`admin_page`] with what `extras` adds.
@@ -694,6 +696,9 @@ pub(crate) fn page_with_menu(
         )));
     }
     html.push_str(content);
+    if extras.ends {
+        return clean_links(&html);
+    }
     html.push_str(&footer(site, (page, extras), (&mut assets, &media)));
     clean_links(&html)
 }
@@ -757,12 +762,7 @@ fn enqueue(
         assets.enqueue_style(style);
     }
     let checked = auth_checked(page);
-    for style in [
-        "colors",
-        "wp-view-transitions-admin",
-        "wp-auth-check",
-        "wp-commands",
-    ] {
+    for style in ["colors", "wp-view-transitions-admin", "wp-auth-check"] {
         if checked || style != "wp-auth-check" {
             assets.enqueue_style(style);
         }
@@ -773,6 +773,9 @@ fn enqueue(
         do_action("enqueue_block_editor_assets", &[]);
         // `wp_common_block_scripts_and_styles()` on `admin_enqueue_scripts`.
         site.enqueue_block_types();
+        if site.active_theme().support("wp-block-styles").is_some() {
+            assets.enqueue_style("wp-block-library-theme");
+        }
         if !site.active_theme().has_theme_json() {
             assets.enqueue_style("classic-theme-styles");
         }
@@ -780,6 +783,7 @@ fn enqueue(
         do_action("enqueue_block_assets", &[]);
         site.block_assets_phase(false);
     }
+    assets.enqueue_style("wp-commands");
     // The extensions' callbacks run after those of `default-filters.php`
     // and before those of `admin-filters.php`, which load after them.
     do_action("admin_enqueue_scripts", &[&hook_suffix(page).to_string()]);

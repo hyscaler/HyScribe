@@ -329,7 +329,7 @@ pub fn roles_with(data: &dyn CapabilityData, prefix: &str, cap: &str) -> Vec<Str
 }
 
 /// A user's capabilities, as `WP_User` loads them for the site.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct User {
     id: u64,
     allcaps: Vec<(Key, Value)>,

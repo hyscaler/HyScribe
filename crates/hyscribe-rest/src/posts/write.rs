@@ -253,6 +253,9 @@ pub enum Write {
     /// `WP_Navigation_Fallback::get_fallback()`'s `wp_insert_post()` of the
     /// menu it makes, `None` where the read finds one.
     NavigationFallback(Option<Box<hyscribe_render::Classic>>),
+    /// The widgets' and sidebars' writes, `None` for a request that changes
+    /// nothing.
+    Widget(Option<Box<crate::widgets::write::WidgetWrite>>),
 }
 
 /// A write whose checks passed.
@@ -302,7 +305,7 @@ impl Plan {
         matches!(&self.write, Write::Settings(save) if save.options.is_empty())
             || matches!(
                 self.write,
-                Write::StylesPost(None) | Write::NavigationFallback(None)
+                Write::StylesPost(None) | Write::NavigationFallback(None) | Write::Widget(None)
             )
     }
 }
@@ -1039,11 +1042,7 @@ fn protection(
     }
     if sticky && id != 0 {
         let post = context.site.post(id);
-        let protected = post
-            .as_ref()
-            .is_some_and(|post| context.post_password_required(&post.password));
-        let args: [&dyn std::any::Any; 1] = [&post];
-        if crate::hooks::apply_filters_truthy("post_password_required", protected, &args) {
+        if post.is_some_and(|post| context.post_password_required(&post, false)) {
             let message = "A password protected post can not be set to sticky.";
             return Err(invalid("rest_invalid_field", message));
         }

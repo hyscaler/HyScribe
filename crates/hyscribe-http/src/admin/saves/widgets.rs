@@ -24,6 +24,9 @@ use super::{Acting, Ajax, Saving, Stop, read, text};
 use crate::customize::settings::{Reads as _, Sanitized};
 use crate::customize::widgets::{Widget, js_instance};
 
+/// A feed's link, or the error of its fetch.
+pub(crate) type Feed = Result<Vec<u8>, Vec<u8>>;
+
 /// Keyed entries of an array, in order.
 type Entries = Vec<(Key, Value)>;
 
@@ -86,7 +89,7 @@ fn extension(asked: &Asked) -> Option<String> {
 /// Makes ready to save an instance of an extension's widget `base`: its
 /// first settings are stored as PHP stores them when it registers it.
 /// Refused for a widget without a form, whose fields nothing here takes.
-async fn open_form(write: &mut Write<'_>, base: &str) -> Result<(), Error> {
+pub(crate) async fn open_form(write: &mut Write<'_>, base: &str) -> Result<(), Error> {
     let forms = hooks::widget_forms();
     if !forms.iter().any(|own| own.id_base == base) {
         return Err(Error::Unported("a widget registered without its form"));
@@ -116,18 +119,29 @@ fn sent(asked: &Asked, fields: Option<&Value>) -> Option<(Key, Value)> {
     Some((Key::Int(number), Value::Array(Vec::new())))
 }
 
+/// The URL of the feed an RSS widget's `fields` give where it is not that of
+/// its `old` instance.
+pub(crate) fn new_feed(old: Option<&Value>, fields: &Value) -> Option<Vec<u8>> {
+    let url = fields.get_str("url")?;
+    let known = old.and_then(|old| old.get_str("url")) == Some(url);
+    (!known).then(|| widget_feed_url(Some(url)))?
+}
+
+/// The instance `number` of a class's `stored` option.
+pub(crate) fn instance_of(stored: Option<Vec<u8>>, number: &Key) -> Option<Value> {
+    let Maybe::Value(Value::Array(stored)) = maybe_unserialize(&stored?) else {
+        return None;
+    };
+    let mut stored = stored.into_iter();
+    let old = stored.find(|(known, _)| known == number);
+    old.map(|(_, old)| old)
+}
+
 /// The feed of an RSS widget whose URL is not the stored one, fetched before
 /// the action writes, as its cache is stored in an action of its own.
-fn feed(site: &dyn Acting, number: &Key, fields: &Value) -> Option<Result<Vec<u8>, Vec<u8>>> {
-    let url = fields.get_str("url")?;
-    let stored = site.option("widget_rss").unwrap_or_default();
-    if let Maybe::Value(Value::Array(stored)) = maybe_unserialize(&stored) {
-        let old = stored.iter().find(|(known, _)| known == number);
-        if old.and_then(|(_, old)| old.get_str("url")) == Some(url) {
-            return None;
-        }
-    }
-    Some(site.feed_link(&widget_feed_url(Some(url))?))
+fn feed(site: &dyn Acting, number: &Key, fields: &Value) -> Option<Feed> {
+    let old = instance_of(site.option("widget_rss"), number);
+    Some(site.feed_link(&new_feed(old.as_ref(), fields)?))
 }
 
 /// `WP_Widget::update_callback()` of the class `base` with the instance
@@ -137,7 +151,7 @@ async fn update(
     site: &dyn Acting,
     base: &str,
     sent: (Key, Value),
-    feed: Option<Result<Vec<u8>, Vec<u8>>>,
+    feed: Option<Feed>,
 ) -> Result<(), Error> {
     let kept = made(write, site, base, sent, feed).await?;
     save_instance(write, base, kept).await
@@ -151,26 +165,50 @@ async fn made(
     site: &dyn Acting,
     base: &str,
     (number, new): (Key, Value),
-    feed: Option<Result<Vec<u8>, Vec<u8>>>,
+    feed: Option<Feed>,
 ) -> Result<Option<(Key, Value)>, Error> {
+    let sizes = IMAGE_SIZES.map(String::from).into_iter();
+    let with = read(|| Allowed {
+        unfiltered_html: site.current_user_can("unfiltered_html", &[]),
+        sizes: sizes.chain(site.added_image_names()).collect(),
+        feed,
+    });
     let settings = get_settings(write, base).await?;
     let old = settings.into_iter().find(|(known, _)| *known == number);
-    let old = match old.map(|(_, old)| old) {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(old)) => old,
-        Some(_) => return Err(Error::Unported("a widget instance that is not an array")),
+    let old = old.map(|(_, old)| old).unwrap_or_default();
+    let instance = updated(write, base, (new, old), with).await?;
+    Ok((instance != Value::Bool(false)).then_some((number, instance)))
+}
+
+/// What a widget class's `update()` reads beside the instances.
+pub(crate) struct Allowed {
+    /// `current_user_can( 'unfiltered_html' )`.
+    pub(crate) unfiltered_html: bool,
+    /// The names of the image sizes.
+    pub(crate) sizes: Vec<String>,
+    /// The new feed of an RSS widget.
+    pub(crate) feed: Option<Feed>,
+}
+
+/// `$widget_object->update( $new, $old )` of the class `base`, then
+/// `widget_update_callback`.
+pub(crate) async fn updated(
+    write: &mut Write<'_>,
+    base: &str,
+    (new, old): (Value, Value),
+    with: Allowed,
+) -> Result<Value, Error> {
+    let old = match old {
+        Value::Null => Vec::new(),
+        Value::Array(old) => old,
+        _ => return Err(Error::Unported("a widget instance that is not an array")),
     };
     let siteurl = get_option(write, "siteurl").await?.to_php_string();
-    let sizes = IMAGE_SIZES.map(String::from).into_iter();
-    let (unfiltered_html, sizes) = read(|| {
-        let sizes = sizes.chain(site.added_image_names()).collect::<Vec<_>>();
-        (site.current_user_can("unfiltered_html", &[]), sizes)
-    });
     let with = Updating {
-        unfiltered_html,
+        unfiltered_html: with.unfiltered_html,
         upload_host: &hyscribe_render::link::host(&siteurl),
-        sizes: &sizes,
-        feed,
+        sizes: &with.sizes,
+        feed: with.feed,
     };
     let mut instance = match core_widgets().any(|core| core == base) {
         true => update_widget(base, &new, old.clone(), &with)
@@ -188,7 +226,7 @@ async fn made(
         let args = vec![new, Value::Array(old), class];
         instance = apply_filters(write, hook, instance, args);
     }
-    Ok((instance != Value::Bool(false)).then_some((number, instance)))
+    Ok(instance)
 }
 
 /// `do_action( 'delete_widget', $widget_id, $sidebar_id, $id_base )`.

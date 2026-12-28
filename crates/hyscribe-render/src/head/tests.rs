@@ -273,9 +273,8 @@ fn core_s_head_callbacks_taken_off_print_nothing() {
         secret: "0123456789".into(),
         suffix: "RAND".into(),
     };
-    let page = hyscribe_model::hooks::scoped(&dispatch, || {
-        embed_page(&theme, &site, &request, b"", &share)
-    });
+    let page =
+        hyscribe_model::hooks::scoped(&dispatch, || embed_of(&theme, &site, &request, b"", &share));
     assert!(
         String::from_utf8(page)
             .unwrap()
@@ -647,7 +646,7 @@ fn embed_pages_match_php() {
             embed: true,
             ..site.base.request(query)
         };
-        let ours = embed_page(&theme, &site, &request, title.as_bytes(), &share);
+        let ours = embed_of(&theme, &site, &request, title.as_bytes(), &share);
         assert_eq!(String::from_utf8(ours).unwrap(), php, "{path}");
     }
 }
@@ -667,7 +666,7 @@ fn an_embed_without_comments_links_the_form() {
         secret: "0123456789".into(),
         suffix: "RAND".into(),
     };
-    let page = String::from_utf8(embed_page(&theme, &site, &request, b"", &share)).unwrap();
+    let page = String::from_utf8(embed_of(&theme, &site, &request, b"", &share)).unwrap();
     assert!(page.contains(
         "<a href=\"http://127.0.0.1:8081/?p=1#respond\" target=\"_top\">\n\t\t\t<span class=\"dashicons dashicons-admin-comments\"></span>\n\t\t\t0 <span class=\"screen-reader-text\">Comments</span>"
     ));
@@ -688,7 +687,7 @@ fn a_closed_embed_with_comments_counts_them() {
         secret: "0123456789".into(),
         suffix: "RAND".into(),
     };
-    let page = String::from_utf8(embed_page(&theme, &site, &request, b"", &share)).unwrap();
+    let page = String::from_utf8(embed_of(&theme, &site, &request, b"", &share)).unwrap();
     assert!(page.contains("?p=1#comments\" target=\"_top\">"));
     assert!(page.contains("2 <span class=\"screen-reader-text\">Comments</span>"));
 }
@@ -1327,7 +1326,7 @@ fn an_embed_card_escapes_a_class_a_callback_adds() {
     let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
         std::sync::Arc::new(Breakout);
     let page = hyscribe_model::hooks::scoped(&dispatch, || {
-        embed_page(&theme, &site, &request, b"t", &share)
+        embed_of(&theme, &site, &request, b"t", &share)
     });
     let page = String::from_utf8(page).unwrap();
     assert!(
@@ -2161,4 +2160,16 @@ fn a_stylesheet_without_an_address_prints_its_code_alone() {
         let printed = String::from_utf8(print_extension_styles(&[link])).unwrap();
         assert_eq!(printed, text(decoded(2).as_ref()));
     }
+}
+
+/// The embed page under `theme` itself, the active theme.
+fn embed_of(
+    theme: &Theme,
+    site: &dyn Site,
+    request: &Request,
+    title: &[u8],
+    share: &Share,
+) -> Vec<u8> {
+    let active = (theme.template_slug(), theme.slug());
+    embed_page((theme, active), site, request, title, share)
 }

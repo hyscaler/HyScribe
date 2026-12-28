@@ -441,6 +441,7 @@ async fn database_errors_show_no_details() {
         uri: (&uri, &uri),
         query: &HashMap::new(),
         viewer: None,
+        seen: None,
     };
     let headers = HeaderMap::new();
     assert!(trackback::outcome(&site, &asked, &headers).await.is_err());
@@ -6105,13 +6106,18 @@ async fn requests_wait_for_their_turn() {
     assert_eq!(most.load(Ordering::SeqCst), 2);
 }
 
+mod admin_callbacks;
 pub(crate) mod classic;
 pub(crate) mod comment_form;
+mod discussion;
 pub(crate) mod old_slug;
 mod pagination_links;
+mod password_required;
 pub(crate) mod postpass;
 mod private_comments;
 pub(crate) mod private_views;
+mod query_kinds;
+mod rest_content;
 mod search_order;
 pub(crate) mod toolbar;
 mod user_actions;

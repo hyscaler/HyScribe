@@ -117,8 +117,20 @@ fn the_info_tab_of_another_theme_is_php_s() {
     info_tab_is_php_s("ip7:administrator");
 }
 
+/// The same with a theme package active, whose fields are its headers', and
+/// with a child, embedded or a package, whose parent has its own section.
+#[test]
+fn the_info_tab_of_a_theme_package_is_php_s() {
+    info_tab_is_php_s("e5pkplain:administrator");
+    info_tab_is_php_s("e5pkjson:administrator");
+    info_tab_is_php_s("e5pkchild:administrator");
+    info_tab_is_php_s("kid5:administrator");
+}
+
 fn info_tab_is_php_s(role: &'static str) {
-    let php = hs_admin_page(&golden(role));
+    let packaged = role.starts_with("e5pk");
+    let child = ["e5pkchild:administrator", "kid5:administrator"].contains(&role);
+    let php = hs_admin_page(&golden(role.strip_prefix("e5").unwrap_or(role)));
     let page = ours(role).unwrap();
     let (php_frame, php_copied, php_sections) = parts(&php);
     let (frame, clipboard, sections) = parts(&page);
@@ -128,35 +140,36 @@ fn info_tab_is_php_s(role: &'static str) {
         first_difference(&php_frame, &frame)
     );
     let ids: Vec<&str> = sections.iter().map(|(id, _)| id.as_str()).collect();
-    assert_eq!(
-        ids,
-        [
-            "wp-core",
-            "wp-active-theme",
-            "wp-media",
-            "hyscribe",
-            "wp-database"
-        ]
-    );
+    let own = |id: &&str| child || *id != "wp-parent-theme";
+    let expected = [
+        "wp-core",
+        "wp-active-theme",
+        "wp-parent-theme",
+        "wp-media",
+        "hyscribe",
+        "wp-database",
+    ];
+    let expected: Vec<&str> = expected.into_iter().filter(own).collect();
+    assert_eq!(ids, expected);
     let php_ids: Vec<&str> = php_sections.iter().map(|(id, _)| id.as_str()).collect();
-    assert_eq!(
-        php_ids,
-        [
-            "wp-core",
-            "wp-paths-sizes",
-            "wp-active-theme",
-            "wp-media",
-            "wp-server",
-            "wp-database",
-            "wp-constants",
-            "wp-filesystem"
-        ]
-    );
+    let expected = [
+        "wp-core",
+        "wp-paths-sizes",
+        "wp-active-theme",
+        "wp-parent-theme",
+        "wp-media",
+        "wp-server",
+        "wp-database",
+        "wp-constants",
+        "wp-filesystem",
+    ];
+    let expected: Vec<&str> = expected.into_iter().filter(own).collect();
+    assert_eq!(php_ids, expected);
     let section = |sections: &[(String, String)], id: &str| {
         sections.iter().find(|(s, _)| s == id).unwrap().1.clone()
     };
     let media = |label: &str| label == "Max effective file size";
-    let theme = |label: &str| label != "Theme directory location";
+    let theme = |label: &str| packaged || label != "Theme directory location";
     let database = |label: &str| {
         ![
             "Database Extension",
@@ -167,24 +180,27 @@ fn info_tab_is_php_s(role: &'static str) {
         ]
         .contains(&label)
     };
-    let kept: [(&str, Keep); 4] = [
+    let kept: [(&str, Keep); 5] = [
         ("wp-core", &|_| true),
         ("wp-active-theme", &theme),
+        ("wp-parent-theme", &theme),
         ("wp-media", &media),
         ("wp-database", &database),
     ];
-    for (id, keep) in kept {
+    for (id, keep) in kept.into_iter().filter(|(id, _)| own(id)) {
         let php = rows(&section(&php_sections, id), keep);
         let ours = rows(&section(&sections, id), keep);
         assert!(ours == php, "{id}{}", first_difference(&php, &ours));
     }
-    let lines: [(&str, Keep); 4] = [
+    let path = |name: &str| packaged || name != "theme_path";
+    let lines: [(&str, Keep); 5] = [
         ("wp-core", &|_| true),
-        ("wp-active-theme", &|name| name != "theme_path"),
+        ("wp-active-theme", &path),
+        ("wp-parent-theme", &path),
         ("wp-media", &|name| name == "max_effective_size"),
         ("wp-database", &|name| name == "server_version"),
     ];
-    for (id, keep) in lines {
+    for (id, keep) in lines.into_iter().filter(|(id, _)| own(id)) {
         assert_eq!(
             copied(&clipboard, id, keep),
             copied(&php_copied, id, keep),

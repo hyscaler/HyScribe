@@ -44,6 +44,7 @@ mod text;
 pub use mods::Mods;
 pub use posts::split_term_ids;
 pub(crate) use posts::visible;
+pub(crate) use search_form::markup as search_form;
 pub use sidebars::Sidebar;
 pub use tags::get_bloginfo;
 pub use text::{TEXT_TAGS, text_tag};
@@ -180,6 +181,13 @@ impl Classic {
         self.set_up = true;
     }
 
+    /// `setup_postdata()` of the request's first post, `in_the_loop` as the
+    /// rendering that has it as its global post says.
+    pub fn set_up_post(&mut self, in_the_loop: bool) {
+        self.set_up = true;
+        self.in_the_loop = in_the_loop;
+    }
+
     /// `wp_reset_postdata()`: the global post is the main query's again,
     /// set up when there is one.
     pub fn reset_postdata(&mut self, request: &Request) {
@@ -251,6 +259,9 @@ impl Classic {
             "is_preview" => request.preview,
             "is_feed" => request.feed,
             "is_embed" => request.embed,
+            "is_robots" => request.robots,
+            "is_favicon" => request.favicon,
+            "is_trackback" => request.trackback,
             "is_privacy_policy" => {
                 let option = site.option("wp_page_for_privacy_policy");
                 let id = Value::String(option.unwrap_or_default()).to_int();

@@ -20,6 +20,7 @@ use crate::core_blocks::{
     Context, comment_author, comment_author_url, comment_link, comment_text, comments_open,
 };
 use crate::date::{self, Zone};
+use crate::discussion::{comments_hash, comments_number};
 use crate::formatting::{contains, convert_chars, ent2ncr, html_entity_decode};
 use crate::link::host;
 use crate::permalinks;
@@ -431,8 +432,8 @@ pub fn atom_comments(
     let (channel_title, alternate, feed) = if request.singular {
         // Without the post, its permalink and feed link are empty.
         let hash: &[u8] = match post {
-            Some(post) if post.comment_count != 0 => b"#comments",
-            _ => b"#respond",
+            Some(post) => comments_hash(&comments_number(post)),
+            None => b"#respond",
         };
         let permalink = post.map(|post| context.permalink(post)).unwrap_or_default();
         let feed = post
@@ -556,10 +557,11 @@ fn atom_comment_entry(renderer: &Renderer<'_>, comment: &Comment, html_type: &[u
     .concat()
 }
 
-/// `get_comments_number() || comments_open()`: whether a feed links to the
-/// post's comments.
-fn discussed(context: &Context<'_>, post: &Post) -> bool {
-    post.comment_count != 0 || comments_open(context, post)
+/// `get_comments_number()` of a post whose comments a feed links to:
+/// `get_comments_number() || comments_open()`.
+fn discussed(context: &Context<'_>, post: &Post) -> Option<Value> {
+    let count = comments_number(post);
+    (!count.is_empty() || comments_open(context, post)).then_some(count)
 }
 
 /// `the_excerpt_rss()` for the loop's post.
@@ -728,17 +730,23 @@ fn entry(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
             .into_bytes()
         })
         .collect();
-    let count = post.comment_count;
-    let replies = if discussed(context, post) {
+    let replies = if let Some(count) = discussed(context, post) {
+        let count = count.to_php_string();
         let feed = esc_url(&permalinks::post_comments_feed_link(site, post, "atom"));
         [
             b"\t\t\t<link rel=\"replies\" type=\"".as_slice(),
             &html_type,
             b"\" href=\"",
             &permalink,
-            format!("#comments\" thr:count=\"{count}\" />\n\t\t\t<link rel=\"replies\" type=\"application/atom+xml\" href=\"").as_bytes(),
+            b"#comments\" thr:count=\"",
+            &count,
+            b"\" />\n\t\t\t<link rel=\"replies\" type=\"application/atom+xml\" href=\"",
             &feed,
-            format!("\" thr:count=\"{count}\" />\n\t\t\t<thr:total>{count}</thr:total>\n\t\t").as_bytes(),
+            b"\" thr:count=\"",
+            &count,
+            b"\" />\n\t\t\t<thr:total>",
+            &count,
+            b"</thr:total>\n\t\t",
         ]
         .concat()
     } else {
@@ -858,17 +866,11 @@ fn item(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
     let context = &renderer.context;
     let site = context.site;
     let permalink = context.permalink(post);
-    let count = post.comment_count;
     let discussed = discussed(context, post);
-    let comments = if discussed {
-        let hash: &[u8] = if count != 0 {
-            b"#comments"
-        } else {
-            b"#respond"
-        };
+    let comments = if let Some(count) = &discussed {
         [
             b"\t\t\t<comments>".as_slice(),
-            &esc_url(&[&permalink[..], hash].concat()),
+            &esc_url(&[&permalink[..], comments_hash(count)].concat()),
             b"</comments>\n\t\t",
         ]
         .concat()
@@ -901,12 +903,12 @@ fn item(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
         ]
         .concat()
     };
-    let comment_feed = if discussed {
+    let comment_feed = if let Some(count) = &discussed {
         [
             b"\t\t\t<wfw:commentRss>".as_slice(),
             &esc_url(&permalinks::post_comments_feed_link(site, post, "rss2")),
             b"</wfw:commentRss>\n\t\t\t<slash:comments>",
-            count.to_string().as_bytes(),
+            &count.to_php_string(),
             b"</slash:comments>\n\t\t",
         ]
         .concat()

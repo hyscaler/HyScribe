@@ -19,7 +19,8 @@ use super::text::text_tag;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, Size, attachment_image};
 use crate::core_blocks::comment_list::{self, ListArgs};
-use crate::core_blocks::{Context, Look, Thread, comments_open_at, open_comment_form, tag_avatar};
+use crate::core_blocks::{Context, Look, Thread, open_comment_form, tag_avatar};
+use crate::discussion::{comments_number, comments_open};
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, repeats, wptexturize};
 use crate::global::{Global, publishing};
 use crate::media::Loading;
@@ -51,18 +52,6 @@ fn has_attachment_template(scope: &Scope<'_>) -> bool {
     }
     files.extend([format!("{kind}.php"), "attachment.php".to_string()]);
     files.iter().any(|file| (scope.has_template)(file))
-}
-
-/// `comments_open()` of `post`.
-pub(super) fn comments_open(site: &dyn Site, request: &Request, post: &Post) -> bool {
-    let option = |name: &str| site.option(name).unwrap_or_default();
-    let close = (
-        &*option("close_comments_for_old_posts"),
-        &*option("close_comments_days_old"),
-    );
-    let at = (&*post.comment_status, &*post.post_type, &*post.date_gmt);
-    let open = comments_open_at(close, at, request.now);
-    apply_filters("comments_open", open, &[&(post.id as i64)])
 }
 
 /// The post types whose edit screen is `post.php`.
@@ -211,7 +200,7 @@ impl Classic {
         Ok(match name {
             "has_tag" => !site.post_terms(post.id, "post_tag").is_empty(),
             "has_category" => !site.post_terms(post.id, "category").is_empty(),
-            "comments_open" => comments_open(site, request, post),
+            "comments_open" => comments_open(site, request.now, post),
             _ => return Err(Unserved),
         })
     }
@@ -471,12 +460,7 @@ impl Classic {
             }
             ("get_comments_number", []) => {
                 let post = self.needs_post(request)?;
-                let count = post.comment_count.to_string().into_bytes();
-                string(apply_filters(
-                    "get_comments_number",
-                    count,
-                    &[&(post.id as i64)],
-                ))
+                comments_number(post)
             }
             // `$wp_query->max_num_pages`.
             ("max_num_pages", []) => Value::Int(request.max_pages as i64),
@@ -700,6 +684,10 @@ impl Classic {
         let Some(link) = scope.site.edit_post_link(post.id) else {
             return Ok(None);
         };
+        // The Customizer answers the filter with an empty string.
+        if scope.site.customize_preview() {
+            return Ok(Some(Vec::new()));
+        }
         let args: [&dyn std::any::Any; 2] = [&(post.id as i64), &"display".to_string()];
         Ok(Some(apply_filters("get_edit_post_link", link, &args)))
     }
@@ -715,7 +703,7 @@ impl Classic {
         {
             return Err(Unserved);
         }
-        let Some(url) = self.edit_link(scope)? else {
+        let Some(url) = self.edit_link(scope)?.filter(|url| !url.is_empty()) else {
             return Ok(Vec::new());
         };
         let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();

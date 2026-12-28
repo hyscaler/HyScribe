@@ -29,6 +29,7 @@ KEYS = {
     "client": "`[request] client`",
     "comment_deletes": "`[comments] delete` and `types`",
     "comment_display": "`[comments] display`",
+    "comment_marks": "`[comments] status` and `types`",
     "comment_status": "`[comments] status`",
     "comment_type": "`[comments] types`",
     "constant": "`[constants] read`",
@@ -38,6 +39,8 @@ KEYS = {
     "core_setting": "`[admin] core_settings` for a core screen",
     "creates": "`[users] create`",
     "cron": "`[hooks] actions` or `sensitive`",
+    "customers": "`[users] customers`",
+    "deleted_customers": "`[users] delete_customers`",
     "dashboard_widget": "`[admin] dashboard_widgets`",
     "database": "`[database] own`, `read` or `write`",
     "database.index": "`[database] indexes`",
@@ -70,7 +73,7 @@ KEYS = {
     "post_write": "`[capabilities] post_writes`",
     "read_header": "`[headers] read`",
     "read_taxonomy": "`[taxonomies] read` or `write`",
-    "redirects_to": "`[http] redirect_hosts` for another host",
+    "redirects_to": "`[http] redirect_hosts` for another host, or `redirect_dynamic` and the owner's approval",
     "rest": "`[rest] namespaces`",
     "role": "`[roles] names`",
     "role_capability": "`[roles] capabilities` or `core_capabilities`",
@@ -152,6 +155,8 @@ READS = {
 }
 
 BOXES = "none, but `[admin] meta_boxes` while the editor saves meta boxes"
+MARKS = {"comment_deletes", "comment_marks", "post_write"}
+MARKED = KEYS["comment_marks"] + "; " + KEYS["post_write"]
 
 # Calls whose keys depend on what they are given, said better by hand; the
 # checks each reaches stand beside it, and a change of them is an error.
@@ -179,6 +184,12 @@ SAID = {
         {"meta_read", "post_type", "read_taxonomy"},
         POSTS + "; `[meta] keys` or `read` and `[taxonomies] read` or `write` for what the query names",
     ),
+    "headers request": ({"range", "read_header"}, "`[headers] read`; `Range` outside REST requests `[headers] range`"),
+    "rewrite redirect_approved": ({"redirects_to"}, "none: false for a host not approved"),
+    "comments spam": (MARKS, MARKED),
+    "comments unspam": (MARKS, MARKED),
+    "comments trash": (MARKS, MARKED + "; `trash` on a site without a trash also `[comments] delete`"),
+    "comments untrash": (MARKS, MARKED),
     "admin add_meta_box": ({"meta_box"}, "`[admin] meta_boxes`"),
     "attachments thumbnail_id": ({"post_type"}, POSTS),
     "db query": ({"database", "scopes"}, "`[database] own`, `read` or `write`, and `personal` for personal data"),

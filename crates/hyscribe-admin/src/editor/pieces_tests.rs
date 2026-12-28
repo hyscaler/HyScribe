@@ -44,7 +44,7 @@ fn site_of(case: &str) -> (Role, &'static Browser<'static>) {
         Some((
             case,
             theme @ ("tt4" | "tt3" | "boxes" | "boxesorder" | "own" | "pkplain" | "pkjson"
-            | "pkchild"),
+            | "pkchild" | "pktt1"),
         )) => (case, theme),
         _ => (case, ""),
     };
@@ -300,6 +300,35 @@ fn editor_pages_are_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The stylesheets of a theme with block styles and editor styles, as Twenty
+/// Twenty-One's page has them.
+#[test]
+fn block_styles_of_the_theme_are_enqueued() {
+    let case = "edit-post-administrator-pktt1";
+    let packages = cases_of(include_str!("../../tests/golden/post-editor-packages.tsv"));
+    let (_, php) = packages.iter().find(|(name, _)| *name == case).unwrap();
+    let html = php.iter().find(|(part, _)| part == "html").unwrap();
+    let php_page = String::from_utf8(unhex(&html.1)).unwrap();
+    let post = post_of(case, &php[0].1);
+    let (site, browser) = site_of(case);
+    let uri = uri_of(&post);
+    let editing = form::Editing {
+        post: &post,
+        lock: "%time%:1",
+        browser,
+        uri: &uri,
+    };
+    let canonical = format!("{}{uri}", crate::tests::SITE);
+    let request = crate::tests::request(&canonical, &uri, browser);
+    let ours = page::editor_page(&site, &editing, &Value::Null, &request).unwrap();
+    let styles = |page: &str| -> Vec<String> {
+        let links = page.split("<link rel='stylesheet' id='").skip(1);
+        let ids = links.map(|link| link.split('\'').next().unwrap().to_string());
+        ids.filter(|id| !id.starts_with("twenty")).collect()
+    };
+    assert_eq!(styles(&ours), styles(&php_page));
 }
 
 /// `rest_preload_api_request()`'s memo: 200 answers kept by path, the

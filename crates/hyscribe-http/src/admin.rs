@@ -51,7 +51,7 @@ use hyscribe_admin::tools::{self, Requests, RequestsArgs, ToolsSite, privacy_req
 use hyscribe_admin::users::{
     DeleteArgs, ListedUser, UserArgs, UserQuery, UsersSite, delete_users, user_order, users,
 };
-use hyscribe_admin::widgets::{WidgetsSite, classic_screen, widgets};
+use hyscribe_admin::widgets::{WidgetsSite, blocks_screen, classic_screen, widgets};
 use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_with};
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
@@ -63,6 +63,7 @@ use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::permalinks::{self, home_path};
+use hyscribe_render::post::password_required_in_admin;
 use hyscribe_render::site::{Archive, Site as RenderSite, Taxonomy};
 use tokio::runtime::Handle;
 
@@ -671,10 +672,41 @@ fn page_argument(screen: &str, query: &str) -> Option<String> {
     (screen == "options-general" || !back).then_some(page)
 }
 
+/// PHP's refusal of the admin page `slug` that nothing registered under
+/// `screen`; `None` for the old Header and Background screens of a theme that
+/// has them, which are not ported, and for a file no menu page goes through.
+fn unregistered(admin: &Admin, screen: &str, slug: &str) -> Option<Response> {
+    let parents = [
+        "admin",
+        "themes",
+        "plugins",
+        "users",
+        "tools",
+        "options-general",
+    ];
+    let old = ["custom-header", "custom-background"];
+    let known = screen == "themes" && old.contains(&slug) && admin.supports(slug);
+    let missing = parents.contains(&screen) && !slug.is_empty() && !known;
+    let message = "The requested page does not exist.";
+    missing.then(|| served(admin, Answer::Missing(message)))
+}
+
+/// The files of `wp-admin` that only redirect or refuse on a single site.
+fn plain_screen(admin: &Admin, screen: &str) -> Option<Response> {
+    let to = |path| Answer::Redirect(Urls::admin_url(admin, path));
+    let answer = match screen {
+        "media" => to("upload.php?error=deprecated"),
+        "moderation" => to("edit-comments.php?comment_status=moderated"),
+        "my-sites" | "ms-delete-site" => Answer::Died("Multisite support is not enabled."),
+        _ => return None,
+    };
+    Some(served(admin, answer))
+}
+
 /// An active extension's admin page asked with a `page` under
 /// `screen` (`admin`, or a core menu's file), as `admin.php` serves it:
 /// the access check first, then its callback if it is on the page's hook
-/// for the user; `None` for a page no active extension has.
+/// for the user; a page no active extension has as [`unregistered`] says.
 fn extension_screen(
     admin: &Admin,
     screen: &str,
@@ -684,9 +716,14 @@ fn extension_screen(
     use hyscribe_admin::extension_page::{extension_page, settings_fields};
     use hyscribe_admin::menu::{Look, Screen, admin_menu, admin_page_exists, plugin_page_hook};
     let slug = page_argument(screen, query)?;
-    let running = admin.site.running.as_ref()?;
-    let pages = running.request.pages();
-    let (ext, page) = pages.into_iter().find(|(_, page)| page.slug == slug)?;
+    let found = admin.site.running.as_ref().and_then(|running| {
+        let mut pages = running.request.pages().into_iter();
+        let found = pages.find(|(_, page)| page.slug == slug);
+        found.map(|(ext, page)| (running, ext, page))
+    });
+    let Some((running, ext, page)) = found else {
+        return unregistered(admin, screen, &slug);
+    };
     let pagenow = format!("{screen}.php");
     // `admin.php` sets `$typenow` from a `post_type` that exists, as under
     // the menu of an extension's post type; any other page is found by its
@@ -737,12 +774,13 @@ fn extension_screen(
     });
     running.fields.set(fields.collect());
     let printed = running.request.page(ext, &slug);
+    let printed = printed.as_deref().ok_or(crate::CRITICAL_MAILED);
     // `admin-header.php` requires `options-head.php` under Settings.
     let head = match screen {
         "options-general" => hyscribe_admin::settings::options_head(admin, "", request.uri),
         _ => String::new(),
     };
-    let titles = (page.page_title.as_str(), head.as_str(), printed.as_slice());
+    let titles = (page.page_title.as_str(), head.as_str(), printed);
     let (tabs, sidebar) = running.request.help();
     let tabs: Vec<hyscribe_admin::page::HelpTab> = tabs
         .iter()
@@ -1165,7 +1203,7 @@ impl DashboardSite for Admin<'_> {
                     id => self.full_post(id),
                 };
                 let id = post.as_ref().map_or(0, |post| post.id);
-                let protected = post.as_ref().is_some_and(|post| !post.password.is_empty());
+                let protected = post.as_ref().is_some_and(password_required_in_admin);
                 if !self.can_for("edit_post", id) && (protected || !self.can_for("read_post", id)) {
                     continue;
                 }
@@ -1676,6 +1714,10 @@ impl HealthSite for Admin<'_> {
             hits: stats.hits,
             misses: stats.misses,
         }
+    }
+    fn theme_folder(&self, slug: &str) -> Option<String> {
+        let folder = self.site.running.as_ref()?.themes.join(slug);
+        folder.is_dir().then(|| folder.display().to_string())
     }
 }
 
@@ -2456,7 +2498,8 @@ fn rest_preloads<'a>(
     request: &'a Request,
 ) -> impl Fn(&[(&'static str, String)]) -> Option<Value> + 'a {
     let host = request.origin.rsplit("//").next().unwrap_or_default();
-    move |paths| crate::rest::preloads(admin.reads, (admin.user.id, host), paths)
+    let agent = request.browser.user_agent;
+    move |paths| crate::rest::preloads(admin.reads, (admin.user.id, host, agent), paths)
 }
 
 /// [`block_editor`] with the preloads `preloads` answers.
@@ -2680,7 +2723,8 @@ pub(crate) fn screen(
         uri: request_uri,
         browser,
     };
-    if let Some(response) = extension_screen(admin, screen, query, &request) {
+    let extension = || extension_screen(admin, screen, query, &request);
+    if let Some(response) = plain_screen(admin, screen).or_else(extension) {
         return Some(response);
     }
     // The Settings screens are sent back with `settings-updated` or `updated` alone.
@@ -2747,6 +2791,12 @@ pub(crate) fn screen(
             return boot_with(admin, boot, &request, &preloads).map(|answer| served(admin, answer));
         }
         "/hs-admin/tools" => Answer::from_page(tools::tools(admin, &request)),
+        "/hs-admin/widgets" if blocks_screen(admin) => {
+            use hyscribe_admin::widgets::{block_widgets, preload_paths};
+            // The routes store what the theme's sidebars change.
+            let preloads = rest_preloads(admin, &request)(&preload_paths())?;
+            block_widgets(admin, &preloads, &request)
+        }
         "/hs-admin/widgets" => widgets(admin, query, &request)?,
         "/hs-admin/customize" => customize::customize(admin, query, &request)?,
         // Their actions are not ported.
@@ -2831,17 +2881,15 @@ pub(crate) fn screen(
         }
         "/hs-admin/site-health" if !admin.can("view_site_health_checks") => Answer::from_page(None),
         // The Status tab with HyScribe's own checks, and the Info tab of a
-        // bundled theme, whose features are known.
+        // theme the site has.
         "/hs-admin/site-health" => {
             let tab = only_argument(query, "tab")?;
-            let slug = admin.site.theme.slug().as_bytes();
-            let bundled = |name| PostsSite::option(admin, name).as_deref() == Some(slug);
+            let template = admin.active_theme().template_slug();
+            let whole = admin.site.option("template") == template && !admin.site.theme_fallback();
             // An empty tab is the Status tab, as the Info tab links it.
             match tab.as_deref() {
                 None | Some("") => Answer::from_page(status(admin, &request)),
-                Some("debug") if bundled("stylesheet") && bundled("template") => {
-                    Answer::from_page(info(admin, &request))
-                }
+                Some("debug") if whole => Answer::from_page(info(admin, &request)),
                 Some(_) => return None,
             }
         }
@@ -3334,6 +3382,9 @@ fn ajax_answer(
         Some(user) => (Some(user), auth),
         None => (reads.logged_in_user(logged_in, true), logged_in),
     };
+    if let Some(running) = site.running.as_ref().filter(|_| user.is_none()) {
+        running.viewer.log_in(0, false);
+    }
     let expiration = valid.and_then(hyscribe_auth::cookie::parse_auth_cookie);
     let expiration = expiration.map_or(0, |c| Value::String(c.expiration.to_vec()).to_int());
     let get = parse_str(asking.uri.query().unwrap_or_default().as_bytes());

@@ -347,6 +347,7 @@ impl Role {
             "pkparts" => "hs-parts",
             "pkpkid" => "hs-parts-child",
             "pktt1" => "twentytwentyone",
+            "pkwidgets" => "hs-widgets",
             _ => return None,
         })
     }
@@ -1682,6 +1683,15 @@ impl PageSite for Role {
         String::from_utf8(stylesheet).unwrap()
     }
     fn installed_themes(&self) -> Vec<crate::appearance::InstalledTheme> {
+        if self.variant() == "e5pkchild" {
+            let theme = |slug: &str| crate::appearance::InstalledTheme {
+                slug: slug.into(),
+                style: packages::theme(slug).style_css().into(),
+                screenshot: None,
+                package: crate::plugins::Plugin::default(),
+            };
+            return vec![theme("hs-json-child"), theme("hs-json")];
+        }
         // `x30themes`: the installed themes of `x36`, with the browser switch.
         if !self.variant().starts_with("x36") && self.variant() != "x30themes" {
             return Vec::new();
@@ -2943,6 +2953,10 @@ impl crate::posts::PostsSite for Role {
 /// The oracle's database, and in the `o35` variants an installation in
 /// primary mode over HTTPS with limits of its own.
 impl crate::site_health::HealthSite for Role {
+    fn theme_folder(&self, slug: &str) -> Option<String> {
+        let packaged = slug.starts_with("hs-");
+        packaged.then(|| format!("/var/www/html/wp-content/themes/{slug}"))
+    }
     fn install(&self) -> crate::site_health::Install {
         crate::site_health::Install {
             binary: "/srv/hyscribe/hyscribe".into(),

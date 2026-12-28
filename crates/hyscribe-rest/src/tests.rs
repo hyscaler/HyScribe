@@ -59,6 +59,9 @@ pub(crate) struct Oracle {
     block_styles: (bool, Vec<(String, Value)>),
     /// The theme package it serves, if any.
     package: Option<&'static packages::Served>,
+    /// The theme's sidebars, and what `retrieve_widgets()` leaves in them.
+    sidebars: Vec<Sidebar>,
+    retrieved: Option<Vec<(Key, Value)>>,
     /// How many times the registrations were read.
     registered_reads: std::sync::atomic::AtomicUsize,
 }
@@ -84,6 +87,8 @@ impl Oracle {
             metas: Vec::new(),
             block_styles: Default::default(),
             package: None,
+            sidebars: Vec::new(),
+            retrieved: None,
             registered_reads: Default::default(),
         }
     }
@@ -172,6 +177,29 @@ impl CapabilityData for Oracle {
 impl Site for Oracle {
     fn plugins(&self) -> Option<&dyn Plugins> {
         self.plugins
+    }
+    fn sidebars(&self) -> Vec<Sidebar> {
+        self.sidebars.clone()
+    }
+    fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>> {
+        self.retrieved.clone()
+    }
+    /// The block widget's form alone; `hyscribe-http` replays the others.
+    fn widget_form(
+        &self,
+        base: &str,
+        (number, instance): (&str, &Value),
+        _: &[u8],
+    ) -> Option<String> {
+        let content = instance.get_str("content").filter(|_| base == "block")?;
+        let Value::String(content) = content else {
+            return None;
+        };
+        let content = String::from_utf8(hyscribe_kses::esc_textarea(content)).unwrap();
+        let id = format!("widget-block-{number}-content");
+        Some(format!(
+            "<p>\n\t\t\t<label for=\"{id}\">\n\t\t\t\tBlock HTML:\t\t\t</label>\n\t\t\t<textarea id=\"{id}\" name=\"widget-block[{number}][content]\" rows=\"6\" cols=\"50\" class=\"widefat code\">{content}</textarea>\n\t\t</p>"
+        ))
     }
     fn registered(&self) -> Vec<Registered> {
         self.registered_reads

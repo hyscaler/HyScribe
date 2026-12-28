@@ -1339,7 +1339,8 @@ async fn current(
                     .visited(extensions::Visit::of(&now, &headers, peer));
             }
             // `determine_locale()` reads the user's locale for such a query.
-            let user_locale = query.get("_locale").is_some_and(|locale| locale == "user");
+            let user_locale = query.get("_locale").is_some_and(|locale| locale == "user")
+                && preview_nonce::json_request(&headers);
             if let Some(running) = running.as_ref().filter(|_| user_locale) {
                 running.theme.ask_user_locale();
             }
@@ -1850,13 +1851,16 @@ async fn page(
     let asked = original.path_and_query().map_or("", |uri| uri.as_str());
     extensions::hold_superglobals(&site, (&headers, &body, peer), (asked, post));
     front::set_query_vars(&site, &query, &added);
-    let viewer = viewer::current(&site, &headers, post).await;
+    let mut viewer = viewer::current(&site, &headers, post).await;
     // `wp-settings.php` sets the current user before `WP::parse_request()`
     // fires its hook. The front end lists no users to anyone, but a user
     // reads their own meta.
-    if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
-        running.viewer.log_in(viewer.seen.user, false);
-        running.viewer.session(&viewer.token);
+    if let Some(running) = &site.running {
+        let user = viewer.as_ref().map_or(0, |viewer| viewer.seen.user);
+        running.viewer.log_in(user, false);
+        if let Some(viewer) = &viewer {
+            running.viewer.session(&viewer.token);
+        }
     }
     // The Customizer's preview: the manager's setup, on `wp_loaded`'s heels
     // for it registers on that hook (ADR 0037).
@@ -1865,6 +1869,9 @@ async fn page(
             customize_preview::Begun::Refused(refused) => return refused,
             customize_preview::Begun::Previewing => {
                 customize_preview::go_live(&site);
+                // The manager's `show_admin_bar( false )`.
+                let viewers = viewer.iter_mut();
+                viewers.for_each(|viewer| Arc::make_mut(viewer).toolbar = false);
                 if site.running.is_some() {
                     extensions::customize_preview_init();
                 }
@@ -1900,6 +1907,7 @@ async fn page(
             uri: (&uri, &original),
             query: &query,
             viewer: viewer.as_ref(),
+            seen: None,
         };
         let routed = trackback::outcome(&site, &asked, &headers).await;
         routed.map(|(outcome, closed)| (outcome, Vec::new(), closed))
@@ -2163,6 +2171,7 @@ async fn outcome(
         uri: (uri, original),
         query,
         viewer,
+        seen: None,
     };
     let (outcome, closed) = match begun(site, outcome, &asked, headers) {
         ControlFlow::Break((ended, closed)) => return Ok((ended, Vec::new(), closed)),
@@ -2197,8 +2206,12 @@ async fn outcome(
         },
     );
     let get = parse_str(uri.query().unwrap_or_default().as_bytes());
+    let mut asked = asked;
     let outcome = match quiet(query, uri.query()) {
-        Some(kind) => uncanonical(kind, uri, query, outcome),
+        Some(kind) => {
+            asked.seen = shown_page(&outcome).map(|(feed, page)| (feed, page.request.clone()));
+            uncanonical(kind, uri, query, outcome)
+        }
         None => match preview(query, &get, outcome, preview_nonce::asked(uri.query())) {
             ControlFlow::Break(outcome) => outcome,
             ControlFlow::Continue(outcome) if site.permalinks().pretty() => {
@@ -2226,7 +2239,11 @@ async fn outcome(
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }
     };
-    let outcome = robots(site, query, sitemaps::serve(site, query, outcome).await?);
+    let outcome = robots(
+        site,
+        (query, asked.uri.0.query()),
+        sitemaps::serve(site, query, outcome).await?,
+    );
     let sent = match &outcome {
         Outcome::Redirect(_) | Outcome::Xml(_) => false,
         Outcome::Feed(_, feed) => feed.redirect.is_none(),
@@ -2290,6 +2307,47 @@ struct Asked<'a> {
     uri: (&'a Uri, &'a Uri),
     query: &'a HashMap<String, String>,
     viewer: Option<&'a Arc<viewer::Viewer>>,
+    /// Whether the main query is a feed's and its request, where the
+    /// favicon or a trackback answers in place of its page.
+    seen: Option<(bool, Request)>,
+}
+
+impl Asked<'_> {
+    /// `request` with `is_robots()`, `is_favicon()` and `is_trackback()` as
+    /// `WP_Query::parse_query()` sets them. Any of them leaves the front page
+    /// and the home out, and `handle_404()` never sends the first two a 404,
+    /// which clears the last.
+    fn kinds(&self, request: Request) -> Request {
+        let uri = self.uri.0;
+        let kind = quiet(self.query, uri.query());
+        let cleared = cleared(self.query, uri.query());
+        let robots = !cleared && asks_robots(self.query);
+        let favicon = matches!(kind, Some(Quiet::Favicon));
+        let served = robots || favicon;
+        let get = parse_str(uri.query().unwrap_or_default().as_bytes());
+        let trackback = php_set(&get, "tb") || trackback::is_file(self.uri.1.path());
+        let trackback = trackback && !cleared && (served || !request.not_found);
+        let front = !served && !trackback;
+        Request {
+            robots,
+            favicon,
+            trackback,
+            home: request.home && front,
+            front_page: request.front_page && (front || request.singular),
+            singular: request.singular || (served && parsed_singular(&get)),
+            not_found: request.not_found && !served,
+            ..request
+        }
+    }
+}
+
+/// The page the main query of `outcome` found, and whether it is a feed's.
+fn shown_page(outcome: &Outcome) -> Option<(bool, &Page)> {
+    match outcome {
+        Outcome::Page(page) => Some((false, page)),
+        Outcome::Feed(page, _) => Some((true, page)),
+        _ => None,
+    }
 }
 
 /// Runs `run` with the extensions' `context` calls answered over the main
@@ -2300,19 +2358,16 @@ fn over<T>(
     asked: &Asked<'_>,
     run: impl FnOnce() -> T,
 ) -> T {
-    let found = match outcome {
-        Outcome::Page(page) => Some((false, page)),
-        Outcome::Feed(page, _) => Some((true, page)),
-        _ => None,
-    };
+    let found = shown_page(outcome).map(|(feed, page)| (feed, &page.request));
+    let seen = asked.seen.as_ref().map(|(feed, request)| (*feed, request));
     let _ended = running.theme.ended();
-    if let Some((feed, page)) = found {
+    if let Some((feed, request)) = found.or(seen) {
         let (routed, original) = asked.uri;
-        let request = Request {
+        let request = asked.kinds(Request {
             feed,
-            embed: embeds(asked.query, routed, page.request.singular),
-            ..as_requested(&page.request, original, routed)
-        };
+            embed: embeds(asked.query, routed, request.singular),
+            ..as_requested(request, original, routed)
+        });
         let viewer = asked.viewer.cloned();
         running.theme.begin_request((site, &request), viewer);
     }
@@ -2438,19 +2493,24 @@ fn link_headers(site: &Site, request: Option<&Request>) -> Vec<String> {
 /// `attachment` var is not routed, so it is left out.
 fn embeds(query: &HashMap<String, String>, uri: &Uri, singular: bool) -> bool {
     let get = parse_str(uri.query().unwrap_or_default().as_bytes());
+    php_set(&get, "embed")
+        && (singular || parsed_singular(&get) || bad_p(query, uri.query()) || asks_404(query))
+}
+
+/// Whether `WP_Query::parse_query()` makes the query vars `get` singular.
+fn parsed_singular(get: &Value) -> bool {
     let text = |name| match get.get_str(name) {
         Some(Value::String(text)) => text.clone(),
         _ => Vec::new(),
     };
     let int = |name| Value::String(text(name)).to_int();
-    let parsed = int("p") > 0
+    int("p") > 0
         || ["page_id", "attachment_id", "subpost_id"]
             .iter()
             .any(|name| int(name) != 0)
         || ["name", "pagename"]
             .iter()
-            .any(|name| !php_trim(&text(name)).is_empty());
-    php_set(&get, "embed") && (singular || parsed || bad_p(query, uri.query()) || asks_404(query))
+            .any(|name| !php_trim(&text(name)).is_empty())
 }
 
 /// Whether `$value` is set as `'' != $value` takes it, which an array is.
@@ -2500,6 +2560,12 @@ fn preview(
     }
 }
 
+/// Whether `WP_Query::parse_query()` makes the query a 404 of its own, which
+/// clears what it asked for: a bad `p`, a date that is none or `error=404`.
+fn cleared(query: &HashMap<String, String>, raw_query: Option<&str>) -> bool {
+    bad_p(query, raw_query) || query::date_query(query).invalid || asks_404(query)
+}
+
 /// A negative or array `p`.
 fn bad_p(query: &HashMap<String, String>, raw_query: Option<&str>) -> bool {
     let negative = query
@@ -2523,7 +2589,7 @@ enum Quiet {
 /// favicon only without robots.txt, and neither when the query itself is
 /// `error=404` (that var, a negative or array `p`, or an invalid date).
 fn quiet(query: &HashMap<String, String>, raw_query: Option<&str>) -> Option<Quiet> {
-    if bad_p(query, raw_query) || query::date_query(query).invalid || asks_404(query) {
+    if cleared(query, raw_query) {
         return None;
     }
     let get = parse_str(raw_query.unwrap_or_default().as_bytes());
@@ -2610,13 +2676,20 @@ fn cleaned(
     }
 }
 
+/// `! empty( $query_vars['robots'] )`.
+fn asks_robots(query: &HashMap<String, String>) -> bool {
+    let robots = query.get("robots");
+    robots.is_some_and(|robots| !is_empty_string(robots.as_bytes()))
+}
+
 /// `outcome`, or for `robots`, robots.txt: the template loader serves it
 /// in place of any page or feed that does not redirect, after sitemaps.
-fn robots(site: &Site, query: &HashMap<String, String>, outcome: Outcome) -> Outcome {
-    let asked = query
-        .get("robots")
-        .is_some_and(|v| !is_empty_string(v.as_bytes()))
-        && !asks_404(query);
+fn robots(
+    site: &Site,
+    (query, raw_query): (&HashMap<String, String>, Option<&str>),
+    outcome: Outcome,
+) -> Outcome {
+    let asked = asks_robots(query) && !cleared(query, raw_query);
     match outcome {
         Outcome::Page(_) | Outcome::Feed(..) | Outcome::Favicon | Outcome::Trackback(..)
             if asked && !sitemaps::redirects(&outcome) =>
@@ -2930,8 +3003,18 @@ fn render_page(
     // What the extensions' `context` calls read on a block theme's page.
     let mut extensions_read = Ok(());
     let document = if request.embed {
+        // The embed's filters ask the conditional tags of its query.
+        let theme = running.map(|running| &running.theme);
+        let _ended = theme.map(|theme| theme.ended());
+        if let Some(theme) = theme {
+            theme.begin_request((site, request), viewer);
+        }
+        let active = match &classic {
+            Some(_) => (site.option("template"), site.option("stylesheet")),
+            None => (site.theme.template_slug().into(), site.theme.slug().into()),
+        };
         lossy(&embed_page(
-            &site.theme,
+            (&site.theme, (&active.0, &active.1)),
             &reads,
             request,
             &title.get(),

@@ -2233,6 +2233,13 @@ fn basics_are_the_host_s() {
     ];
     assert_eq!(answers, expected);
     assert_eq!(context::is_admin_bar_showing(), Ok(false));
+    host.state(|state| state.conditionals.extend(["is_favicon".to_string()]));
+    let kinds = [
+        context::is_robots(),
+        context::is_favicon(),
+        context::is_trackback(),
+    ];
+    assert_eq!(kinds, [Ok(false), Ok(true), Ok(false)]);
     host.state(|state| {
         state
             .conditionals

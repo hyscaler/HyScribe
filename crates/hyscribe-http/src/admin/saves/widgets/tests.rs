@@ -379,12 +379,6 @@ async fn saves_fail_whole() {
     }
     let array = "sidebars[sidebar-1][]=widget-1_block-2";
     assert!(unported(acted(&stage, ("-", array), order).await.map(drop)));
-    // A text widget whose form sniffs its markup, before anything is kept.
-    let before = stage.set("saves-odd").await;
-    let sniffed = "widget-id=text-2&id_base=text&widget_number=2&sidebar=sidebar-1&widget-text[2][text]=%3Cb%3Ex%3C%2Fb%3E";
-    let answer = acted(&stage, ("saves-odd", sniffed), save).await;
-    assert!(unported(answer.map(drop)));
-    assert_eq!(widgets(&stage.writer).await, before);
 }
 
 /// The hooks fire with PHP's arguments, `widget_update_callback` changes
@@ -526,10 +520,6 @@ async fn the_customizer_s_forms_fail_whole() {
         ("-", "widget-id=promo-2"),
         ("-", "widget-id=calendar-9"),
         ("-", "widget-id=text-2&widget-text[2]=x"),
-        (
-            "saves-odd",
-            "widget-id=text-2&widget-text[2][text]=%3Cb%3Ex%3C%2Fb%3E",
-        ),
     ] {
         let post = format!("nonce=%nonce%&{post}");
         let answer = acted_on(&site, &stage, (state, &post), customize).await;

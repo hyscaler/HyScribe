@@ -248,6 +248,11 @@ fn admin_post_classes() {
         class(8),
         "iedit post-8 type-post status-publish format-standard hentry category-uncategorized"
     );
+    let locked = Post {
+        password: b"secret".to_vec(),
+        ..post(8)
+    };
+    assert!(password_required_in_admin(&locked) && !password_required_in_admin(&post(8)));
 }
 
 /// The body classes of term archives in `terms.tsv` from

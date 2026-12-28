@@ -661,52 +661,78 @@ fn legacy_comments_need_a_single_post() {
     }
 }
 
-/// A legacy comments block goes on to its template, and enqueues
-/// `comment-reply.js`, for a post that takes comments or has some.
-#[test]
-fn legacy_comments_run_for_posts_with_comments() {
+/// `run` over post 1 of `status` with `count` comments.
+fn discussed<R>(status: &str, count: i64, run: impl FnOnce(&Context<'_>) -> R) -> R {
     let theme = twentytwentyfive();
     let request = Request::default();
+    let site = Fixture {
+        post: Some(Post {
+            id: 1,
+            comment_status: status.into(),
+            comment_count: count,
+            ..Post::default()
+        }),
+        ..Fixture::default()
+    };
+    run(&Context {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        post_id: Some(1),
+        query: None,
+        comment: None,
+        comment_depth: 0,
+        comment_held: false,
+        terms: Default::default(),
+        loading: Default::default(),
+        oembeds: Default::default(),
+        alternation: Default::default(),
+        passwords: Default::default(),
+        cookie_checks: Default::default(),
+    })
+}
+
+/// A count a filter answers as the number 1 is not PHP's `'1'`.
+#[test]
+fn a_count_of_the_number_one_is_a_number() {
+    let title = |answers: &[(&str, Value)]| {
+        let shown = || {
+            discussed("open", 1, |context| {
+                render_markup(context, b"<!-- wp:comments-title /-->")
+            })
+        };
+        let (html, _) = hyscribe_testkit::hooks::recorded(answers, shown);
+        String::from_utf8(html).unwrap()
+    };
+    assert!(title(&[]).contains(">One response to &#8220;"));
+    let answered = title(&[("get_comments_number", Value::Int(1))]);
+    assert!(answered.contains(">1 response to &#8220;"), "{answered}");
+}
+
+/// A legacy comments block goes on to its template, and enqueues
+/// `comment-reply.js`, for a post that takes comments or has some; the inner
+/// blocks are left where it does, or where the post has neither.
+#[test]
+fn legacy_comments_run_for_posts_with_comments() {
     let case = |status: &str, count: i64, name: &str, markup: &[u8]| {
-        let site = Fixture {
-            post: Some(Post {
-                id: 1,
-                comment_status: status.into(),
-                comment_count: count,
-                ..Post::default()
-            }),
-            ..Fixture::default()
-        };
-        let context = Context {
-            theme: &theme,
-            site: &site,
-            request: &request,
-            post_id: Some(1),
-            query: None,
-            comment: None,
-            comment_depth: 0,
-            comment_held: false,
-            terms: Default::default(),
-            loading: Default::default(),
-            oembeds: Default::default(),
-            alternation: Default::default(),
-            passwords: Default::default(),
-            cookie_checks: Default::default(),
-        };
-        let block = &parse_blocks(markup)[0];
-        let attrs = block.attrs.as_deref().unwrap();
-        legacy_comments_ran(&context, name, attrs).map(|post| post.id)
+        discussed(status, count, |context| {
+            let block = &parse_blocks(markup)[0];
+            let attrs = block.attrs.as_deref().unwrap();
+            let ran = legacy_comments_ran(context, name, attrs).map(|post| post.id);
+            (ran, comments_skip_inner_blocks(context, name, attrs))
+        })
     };
     let legacy = b"<!-- wp:comments {\"legacy\":true} /-->";
     let plain = b"<!-- wp:comments /-->";
     let old = b"<!-- wp:post-comments /-->";
-    assert_eq!(case("open", 0, "core/comments", legacy), Some(1));
-    assert_eq!(case("open", 0, "core/post-comments", old), Some(1));
-    assert_eq!(case("closed", 3, "core/comments", legacy), Some(1));
-    assert_eq!(case("closed", 1, "core/comments", legacy), Some(1));
-    assert_eq!(case("closed", 0, "core/comments", legacy), None);
-    assert_eq!(case("open", 0, "core/comments", plain), None);
-    assert_eq!(case("open", 0, "core/group", legacy), None);
+    assert_eq!(case("open", 0, "core/comments", legacy), (Some(1), true));
+    assert_eq!(case("open", 0, "core/post-comments", old), (Some(1), true));
+    assert_eq!(case("closed", 3, "core/comments", legacy), (Some(1), true));
+    assert_eq!(case("closed", 1, "core/comments", legacy), (Some(1), true));
+    assert_eq!(case("closed", 0, "core/comments", legacy), (None, true));
+    assert_eq!(case("open", 0, "core/comments", plain), (None, false));
+    assert_eq!(case("closed", 0, "core/comments", plain), (None, true));
+    assert_eq!(case("open", 0, "core/group", legacy), (None, false));
 }
 
 /// Without an `avatar_default` option `get_option()` falls back to

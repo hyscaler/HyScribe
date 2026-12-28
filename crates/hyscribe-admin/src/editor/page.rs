@@ -324,6 +324,7 @@ pub fn editor_page(
         assets: Some(&more),
         footer: Some(&footer),
         late: None,
+        ends: false,
     };
     // `edit-form-blocks.php` leaves PHP with a line break, and the footer
     // starts with the one that ends the markup.

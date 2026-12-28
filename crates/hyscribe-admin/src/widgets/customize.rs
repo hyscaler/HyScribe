@@ -157,7 +157,7 @@ pub fn registered(site: &dyn WidgetsSite) -> Option<Registered> {
         return None;
     }
     let option = |name: &str| site.option(name);
-    let registered = all_widgets(&option)?;
+    let registered = registered_widgets(&option)?;
     let stored = sidebars_widgets(option("sidebars_widgets"))?;
     let areas = site.sidebars();
     let placed = areas.iter().map(|sidebar| {
@@ -181,7 +181,7 @@ pub fn registered(site: &dyn WidgetsSite) -> Option<Registered> {
 
 /// `get_selective_refreshable_widgets()`: every core class, where the theme
 /// supports it, and no extension's, which registers without the option.
-fn refreshed(site: &dyn WidgetsSite, widgets: &[Listed]) -> Value {
+fn refreshed(site: &dyn WidgetsSite, widgets: &[RegisteredWidget]) -> Value {
     if !site.supports("customize-selective-refresh-widgets") {
         return Value::Array(Vec::new());
     }
@@ -202,7 +202,7 @@ fn registered_sidebars(areas: &[Sidebar]) -> Value {
     )
 }
 
-fn registered_json(widgets: &[Listed]) -> Value {
+fn registered_json(widgets: &[RegisteredWidget]) -> Value {
     let widgets = widgets.iter().map(|widget| {
         let id = Key::String(widget.id.clone());
         (id, Value::Array(registration(widget)))
@@ -222,7 +222,7 @@ pub fn customized(
         return None;
     }
     let option = |name: &str| previewed(site, name, posted);
-    let registered = all_widgets(&option)?;
+    let registered = registered_widgets(&option)?;
     let stored = sidebars_widgets(option("sidebars_widgets"))?;
     let widgets = Widgets {
         registered,
@@ -234,7 +234,7 @@ pub fn customized(
         site,
         widgets: &widgets,
         uri,
-        rich,
+        forms: Forms::of(site, rich),
         wrap: WRAP,
     };
     let mut counter = 0;
@@ -313,7 +313,7 @@ pub fn customized(
 }
 
 /// The number `parse_widget_id()` reads in the ID of `widget`.
-fn setting_number(widget: &Listed) -> i64 {
+fn setting_number(widget: &RegisteredWidget) -> i64 {
     Value::String(widget.number.clone()).to_int()
 }
 
@@ -328,7 +328,7 @@ fn items(values: impl Iterator<Item = Value>) -> Value {
 }
 
 /// `$wp_registered_widgets[ $id ]` without its callback.
-fn registration(widget: &Listed) -> Vec<(Key, Value)> {
+fn registration(widget: &RegisteredWidget) -> Vec<(Key, Value)> {
     let word = |text: &str| Value::String(text.as_bytes().to_vec());
     let base = widget.base.as_str();
     let kind = Kind::of(base);
@@ -374,7 +374,7 @@ fn registration(widget: &Listed) -> Vec<(Key, Value)> {
 }
 
 /// The widget's entry in `availableWidgets`, numbered `next` when added.
-fn available_widget(widget: &Listed, next: i64) -> Value {
+fn available_widget(widget: &RegisteredWidget, next: i64) -> Value {
     let word = |text: &str| Value::String(text.as_bytes().to_vec());
     let (width, height) = size_of(&widget.base);
     let mut fields = registration(widget);

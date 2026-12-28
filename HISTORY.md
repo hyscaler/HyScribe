@@ -10,6 +10,46 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Text the classic editor puts in the `footnotes` custom field is filtered as WordPress filters it, for people without `unfiltered_html`
 - A Customizer changeset keeps and publishes only the new menu posts of the person saving it
 - `admin_action_{$action}` (SDK 0.10): the nonce and the capability a plugin checked let that plugin write and no other on the same action. Mails, files, accounts and sessions, its rows on its own database account, and HTTP requests other than `GET`, `HEAD` and `OPTIONS` wait for those checks too
+## 2026-12-27: Admin screens under an installed theme
+
+- Appearance > Widgets opens for a classic theme installed from a package: the block widgets editor, as WordPress 7.2 shows it, reading and saving the theme's sidebars through the REST API (`wp/v2/sidebars`, `wp/v2/widgets` and `wp/v2/widget-types/<id>/encode`). It answered 501. The preview of a legacy widget in it is not ported (ADR 0023's amendment, Proposed)
+- Site Health's Info tab is served with an installed theme, its features, folder and parent listed
+- Fixed: a theme's Customizer callback that escapes a text or asks for an address failed with "no page is being rendered", so its controls were missing. The same holds for the other tags that read no query: formatting, the login, archive and author links, and a post named by its ID
+- Fixed: a theme's `excerpt_more` and `body_class` callbacks answer in the REST API, the feeds and embeds, where they failed: the tags of the post (`get_the_ID()`, `get_permalink()`, `get_the_title()` and their kin) read the post being rendered, and an embed's conditional tags its query. An embed's `body_class` names the installed theme
+- Fixed: under a theme without a `theme.json`, the content the REST API renders keeps the group block's inner container, and the Search widget prints the older form for a theme without `html5` support for `search-form`, as PHP does
+- Fixed: the Customizer's preview frame has no toolbar and no edit links, and a preview opened outside the frame drops the frame's channel from its address; the block editor has the block styles sheet of a theme that supports `wp-block-styles`
+- Admin pages nothing registered answer 404 as in WordPress, and `media`, `moderation`, `my-sites` and `ms-delete-site` answer as WordPress's files do. They answered 501
+- Recorded from PHP: the excerpts Twenty Twenty-One ends outside its templates, the editor's page as each role, 256 requests of `reference/rest/block-widgets.list` with the options each write leaves, Site Health with three package themes, and nine paths of `reference/admin-page/plain.sh`
+## 2026-12-27: Plugins that decide who needs a post's password
+
+- Fixed: a plugin's `post_password_required` was asked where a page shows a post, but not where a comment is posted, so a post it had ask for a password still took comments, nor where the REST API gives a post's content and excerpt, its classes and its comments. It is asked in each, in the content abilities, in the embed's classes, before a post is made sticky, and in hs-admin's comment counts, comments list, dashboard and excerpts, as in WordPress
+- The answer counts both ways, as in WordPress: a plugin may ask for a password where the post has none, and may let one go without. The REST API's own exception, for the password sent with the request or the `edit` context, comes after a plugin's callback at 10 and before one at 11 or later. A filter that does not run to its end has the post ask for its password everywhere
+- A refused comment fires `comment_closed`, `comment_on_trash`, `comment_on_draft` or `comment_on_password_protected`
+- Fixed: the content abilities said `protected` is false of a post whose password the visitor had given
+- Recorded from PHP: 104 answers of `reference/password-required/golden.sh`
+
+## 2026-12-27: Plugins that close comments
+
+- Fixed: `comments_open`, `pings_open` and `get_comments_number` reached a plugin only from a classic theme's template tags, so with HyScribe Comment Control set to close comments everywhere a block theme showed the form and took the comment. They fire wherever WordPress asks: the comment blocks, the head, the embed, the feeds, a comment posted with the form or through the REST API, and hs-admin
+- Fixed: with "Automatically close comments on old posts" on, a comment through the REST API answered 501. It is refused once the post is that old and taken before, as in WordPress, and old posts close to pings as well
+- Fixed: a count a plugin answers as a number shows as WordPress shows it, `1 response` rather than `One response`
+- A callback that does not run to its end closes the post to comments and pings; one that ends with an error of its own leaves the site's own setting in force
+- Recorded from PHP: 42 answers of `reference/discussion/golden.sh`
+
+## 2026-12-27: Extensions in hs-admin and the REST API
+
+- Fixed: `determine_locale()` was refused on hs-admin's screens, in its Ajax and for a request with `_locale=user`. It answers the user's own locale there, else the site's, and `_locale=user` counts only for a JSON request, as in WordPress
+- Fixed: an extension's admin page whose callback failed was an empty page. It shows WordPress's critical error message after the admin's header
+- Fixed: a block or a content filter that enqueues a script module, uses the interactivity stores or calls `have_posts()` or `wp_reset_postdata()` failed while the REST API rendered it
+- Recorded from PHP: 16 requests of `reference/admin-callbacks/golden.sh` and 8 of `reference/rest-content/golden.sh`
+
+## 2026-12-27: Requests for robots.txt, the favicon and trackbacks
+
+- A plugin reads `is_robots()`, `is_favicon()` and `is_trackback()` (`context::is_robots` and the others), true where WordPress answers true. HyScribe Maintenance Mode asks them on every page and logged an error each time
+- Fixed: on such a request `is_home()` and `is_front_page()` answered true and a missing post made `is_404()` true, and `template_redirect` callbacks after `redirect_canonical()` were told nothing of the request
+- `wp-trackback.php` fires `wp`, as in WordPress
+- Fixed: robots.txt was served for a query WordPress makes a 404 of its own (`?p=-1&robots=1`, `?monthnum=13&robots=1`), where it shows the page
+- Recorded from PHP: 35 requests of `reference/query-kinds/golden.sh`
 
 ## 2026-12-27: What a save's hooks read, a plugin's own admin actions, and lists of users by column
 

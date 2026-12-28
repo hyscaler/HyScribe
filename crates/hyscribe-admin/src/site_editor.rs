@@ -373,6 +373,7 @@ pub fn site_editor_page(
         assets: Some(&more),
         footer: None,
         late: None,
+        ends: false,
     };
     let page = Page {
         screen: Screen {
@@ -406,4 +407,4 @@ pub fn site_editor_page(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

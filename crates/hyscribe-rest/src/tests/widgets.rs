@@ -8,6 +8,9 @@
 
 use std::sync::OnceLock;
 
+use hyscribe_model::hooks::{Dispatch, ExtWidget, scoped};
+use hyscribe_render::classic::Sidebar;
+
 use super::content::default_install_with;
 use super::*;
 
@@ -296,4 +299,269 @@ fn options_do_not_tell_visitors_the_stored_form() {
             "{route}"
         );
     }
+}
+
+/// An extension's class with its form.
+struct Promo;
+
+impl Dispatch for Promo {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+    fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
+        self.widget_forms()
+            .into_iter()
+            .find(|own| own.id_base == id_base)
+    }
+    fn widget_forms(&self) -> Vec<ExtWidget> {
+        vec![ExtWidget {
+            id_base: "promo".into(),
+            name: "Promo &quot;one&quot;".into(),
+            class_name: "widget_promo".into(),
+            description: "A promo".into(),
+        }]
+    }
+}
+
+/// The retrieved install with an extension's widget, whose sidebars list it,
+/// a text widget and one no class has.
+fn listing() -> Oracle {
+    let settings = |value: &str| format!(r#"a:2:{{i:2;{value}s:12:\"_multiwidget\";i:1;}}"#);
+    let promo = settings(r#"a:1:{s:5:\"title\";s:1:\"x\";}"#);
+    let written = settings(r#"a:1:{s:4:\"text\";s:1:\"x\";}"#);
+    let rows = [
+        WIDGETS_SQL,
+        &option("widget_promo", &promo).replace("9950", "9951"),
+        &option("widget_text", &written).replace("9950", "9952"),
+    ];
+    let listed = |ids: &[&str]| crate::response::list(ids.iter().map(|id| text(*id)).collect());
+    let key = |name: &str| Key::String(name.into());
+    let sidebar = Sidebar {
+        id: b"sidebar-1".to_vec(),
+        name: b"Footer".to_vec(),
+        class: Vec::new(),
+        before_widget: b"%3$s".to_vec(),
+        after_widget: Vec::new(),
+        before_title: Vec::new(),
+        after_title: Vec::new(),
+        before_sidebar: Vec::new(),
+        after_sidebar: Vec::new(),
+        args: Vec::new(),
+    };
+    Oracle {
+        sidebars: vec![sidebar],
+        retrieved: Some(vec![
+            (
+                key("wp_inactive_widgets"),
+                listed(&["block-2", "gone-2", "text-2", "promo-2"]),
+            ),
+            (key("sidebar-1"), listed(&["block-3"])),
+        ]),
+        ..Oracle::over(with(&rows.concat()), false)
+    }
+}
+
+/// [`answered`] with the extension of [`Promo`] running.
+fn asked(site: &Oracle, route: (&str, &str), body: &str, after: (&Oracle, Outcome)) -> Served {
+    let promo: std::sync::Arc<dyn Dispatch> = std::sync::Arc::new(Promo);
+    scoped(&promo, || answered(site, route, body, after))
+}
+
+/// What the administrator's `method` to `/wp/v2/{route}` with the JSON
+/// `body` comes to over `site`, a write answered over `after` as `outcome`.
+fn answered(
+    site: &Oracle,
+    (method, route): (&str, &str),
+    body: &str,
+    (after, outcome): (&Oracle, Outcome),
+) -> Served {
+    let (path, query) = route.split_once('?').unwrap_or((route, ""));
+    let get = parse_str(query.as_bytes());
+    let get = get.as_array().unwrap_or_default().to_vec();
+    let route = format!("/wp/v2/{path}");
+    let request = Request {
+        method,
+        route: route.as_bytes(),
+        uri: b"/",
+        get: &get,
+        post: &[],
+        cookie_user: 1,
+        origin: None,
+        nonce: Some(b"%nonce%"),
+        own_nonce: None,
+        method_override: None,
+        content_type: Some(b"application/json"),
+        body: body.as_bytes(),
+        remote_addr: b"",
+        postpass: None,
+        user_agent: None,
+        host: None,
+        now: 0,
+        client: None,
+    };
+    let answered = match crate::answer(site, &request) {
+        Answer::Write(pending) => crate::written(after, &request, *pending, outcome),
+        answered => answered,
+    };
+    answered.served().unwrap()
+}
+
+/// A form that deletes the widget is not taken for one that leaves it, and a
+/// request that changes nothing tells no extension of a save.
+#[test]
+fn a_widget_s_form_deletes_changes_or_leaves_it() {
+    let site = listing();
+    let put = |body: &str| {
+        let route = ("PUT", "widgets/block-2");
+        let ask = || answered(&site, route, body, (&site, Outcome::Written(2)));
+        let (served, fired) = hyscribe_testkit::hooks::recorded(&[], ask);
+        let saved = fired
+            .iter()
+            .any(|fired| fired.0 == "rest_after_save_widget");
+        (served.status, saved)
+    };
+    assert_eq!(put(r#"{"form_data":"delete_widget=1"}"#), (501, false));
+    assert_eq!(put(r#"{"form_data":"delete_widget="}"#), (200, false));
+    let changed = r#"{"form_data":"widget-block[2][content]=x"}"#;
+    assert_eq!(put(changed), (200, true));
+}
+
+/// An instance is signed only where the answer has it.
+#[test]
+fn an_instance_is_made_where_it_is_shown() {
+    let unsalted = Oracle {
+        salts: false,
+        ..listing()
+    };
+    let get = |query: &str| {
+        let route = format!("widgets/block-2{query}");
+        let after = (&unsalted, Outcome::Written(0));
+        asked(&unsalted, ("GET", &route), "", after).status
+    };
+    assert_eq!(get("?_fields=instance"), 200);
+    assert_eq!(get("?context=edit&_fields=id"), 200);
+    assert_eq!(get("?context=edit&_fields=instance"), 501);
+}
+
+/// A sidebar is inactive under a block theme, which has none on its pages.
+#[test]
+fn a_block_theme_s_sidebar_is_inactive() {
+    let site = listing();
+    let route = ("GET", "sidebars/sidebar-1");
+    let served = asked(&site, route, "", (&site, Outcome::Written(0)));
+    let sidebar = hyscribe_phpser::json_decode(&served.body).unwrap();
+    assert_eq!(sidebar.get_str("status"), Some(&text("inactive")));
+}
+
+/// Requests to the widgets' routes PHP serves in ways not ported, and those
+/// it refuses.
+#[test]
+fn widget_writes_not_ported_are_not_served() {
+    let site = listing();
+    let unsalted = Oracle {
+        salts: false,
+        ..listing()
+    };
+    let signed = r#"{"instance":{"encoded":"YTowOnt9","hash":"x"}}"#;
+    let form = |form: &str| format!(r#"{{"id_base":"text","form_data":"{form}"}}"#);
+    let written = || Outcome::Written(2);
+    for (method, route, body, status) in [
+        ("PUT", "widgets/block-99999999999999999999", "{}", 501),
+        ("PUT", "widgets/block-9", "{}", 404),
+        ("DELETE", "widgets/block-9", "{}", 404),
+        ("PUT", "sidebars/nope", r#"{"widgets":[]}"#, 501),
+        ("POST", "widgets", &form(""), 501),
+        ("POST", "widgets", &form("widget-text=x"), 501),
+        (
+            "POST",
+            "widgets",
+            &form("widget-text[2][text]=x&delete_widget=1"),
+            501,
+        ),
+        ("POST", "widgets", &form("id_base=text"), 501),
+        (
+            "POST",
+            "widgets",
+            r#"{"id_base":"promo","instance":{"raw":{"a":1}}}"#,
+            400,
+        ),
+        // The text widget's form is not printed here.
+        ("PUT", "widgets/text-2", r#"{"sidebar":"sidebar-1"}"#, 501),
+        ("DELETE", "widgets/text-2", r#"{"force":true}"#, 501),
+        (
+            "POST",
+            "widget-types/text/encode",
+            r#"{"id":"text","form_data":"widget-text[2][text]=x"}"#,
+            501,
+        ),
+    ] {
+        let served = asked(&site, (method, route), body, (&site, written()));
+        assert_eq!(served.status, status, "{method} {route} {body}");
+    }
+    let encode = ("POST", "widget-types/block/encode");
+    let served = asked(&unsalted, encode, signed, (&unsalted, written()));
+    assert_eq!(served.status, 501);
+    // The salts are gone by the time the answer is made.
+    let instance = object([("content", text("x"))]);
+    let made = || Outcome::Cached(vec![("block".into(), instance.clone())]);
+    let sent = r#"{"form_data":"widget-block[2][content]=x"}"#;
+    assert_eq!(asked(&site, encode, sent, (&site, made())).status, 200);
+    assert_eq!(asked(&site, encode, sent, (&unsalted, made())).status, 501);
+    let delete = ("DELETE", "widgets/block-2");
+    assert_eq!(asked(&site, delete, "", (&site, written())).status, 200);
+    assert_eq!(asked(&site, delete, "", (&unsalted, written())).status, 501);
+}
+
+/// A widget a sidebar lists that no class registered is left out of the list
+/// and refused alone; one whose sidebar's markup is not ported is 501.
+#[test]
+fn listed_widgets_no_class_has_are_refused() {
+    let site = listing();
+    let get = |route: &str| asked(&site, ("GET", route), "", (&site, Outcome::Written(0)));
+    let ids = |served: Served| {
+        let data = hyscribe_phpser::json_decode(&served.body).unwrap();
+        let widgets = data.as_array().unwrap().iter();
+        let ids = widgets.map(|(_, widget)| widget.get_str("id").unwrap().to_php_string());
+        ids.map(|id| String::from_utf8(id).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let inactive = "widgets?sidebar=wp_inactive_widgets";
+    assert_eq!(ids(get(inactive)), ["block-2", "text-2", "promo-2"]);
+    let gone = get("widgets/gone-2");
+    assert_eq!(gone.status, 500);
+    let gone = hyscribe_phpser::json_decode(&gone.body).unwrap();
+    assert_eq!(gone.get_str("code"), Some(&text("rest_invalid_widget")));
+    assert_eq!(get("widgets/block-3").status, 501);
+}
+
+/// An extension's class is a widget type, in the order of the IDs, and its
+/// instance is given encoded alone.
+#[test]
+fn an_extension_s_class_is_a_widget_type() {
+    let site = listing();
+    let get = |route: &str| {
+        let served = asked(&site, ("GET", route), "", (&site, Outcome::Written(0)));
+        assert_eq!(served.status, 200, "{route}");
+        hyscribe_phpser::json_decode(&served.body).unwrap()
+    };
+    let types = get("widget-types");
+    let ids: Vec<Vec<u8>> = types
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|(_, own)| own.get_str("id").unwrap().to_php_string())
+        .collect();
+    assert!(ids.is_sorted() && ids.contains(&b"promo".to_vec()));
+    let own = get("widget-types/promo");
+    assert_eq!(own.get_str("name"), Some(&text("Promo \"one\"")));
+    assert_eq!(own.get_str("description"), Some(&text("A promo")));
+    assert_eq!(own.get_str("classname"), Some(&text("widget_promo")));
+    assert_eq!(own.get_str("is_multi"), Some(&Value::Bool(true)));
+    let instance = get("widgets/promo-2?context=edit&_fields=instance");
+    let instance = instance.get_str("instance").unwrap();
+    assert!(instance.get_str("encoded").is_some() && instance.get_str("raw").is_none());
 }

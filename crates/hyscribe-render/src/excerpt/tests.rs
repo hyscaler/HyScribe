@@ -378,3 +378,44 @@ fn the_filtered_excerpt_takes_the_requests_length() {
     assert_eq!(excerpt(None), "<p>One two three four five six</p>\n");
     assert_eq!(excerpt(Some(2)), "<p>One two [&hellip;]</p>\n");
 }
+
+/// A callback on `excerpt_length` or `excerpt_more` finds the global post
+/// and the loop the excerpt is made in.
+#[test]
+fn an_extension_finds_the_post_the_excerpt_is_of() {
+    use hyscribe_phpser::Value;
+
+    /// Ends the excerpt with what is published, three words long.
+    struct Asks;
+    impl hyscribe_model::hooks::Dispatch for Asks {
+        fn attached(&self, hook: &str) -> bool {
+            ["excerpt_length", "excerpt_more"].contains(&hook)
+        }
+
+        fn filter(&self, hook: &str, _: Value, _: &[Value]) -> Value {
+            let global = crate::global::global().unwrap();
+            assert!(!global.in_the_loop && !global.in_the_content);
+            match hook {
+                "excerpt_length" => Value::Int(global.post.unwrap() as i64 + 2),
+                _ => Value::String(format!(" of {}", global.post.unwrap()).into_bytes()),
+            }
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let theme = twentytwentyfive();
+    let base = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let post = Post {
+        content: b"One two three four five six".to_vec(),
+        excerpt: Vec::new(),
+        ..base.post(1).unwrap()
+    };
+    let site = WithPost { base, post };
+    let asks: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Asks);
+    let made = hyscribe_model::hooks::scoped(&asks, || {
+        crate::excerpt::the_excerpt(&theme, &site, &site.post)
+    });
+    assert_eq!(made, b"One two three of 1");
+}

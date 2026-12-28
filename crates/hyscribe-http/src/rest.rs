@@ -71,6 +71,26 @@ struct Rest<'a> {
     caps: OnceCell<Capabilities>,
     /// The active extensions' routes, if any are active.
     plugins: Option<Routes<'a>>,
+    /// `$sidebars_widgets` once `retrieve_widgets()` ran for the request.
+    retrieved: OnceCell<Option<Vec<(Key, Value)>>>,
+}
+
+impl<'a> Rest<'a> {
+    fn new(
+        reads: LoginReads<'a>,
+        site: &'a Site,
+        user: u64,
+        plugins: Option<Routes<'a>>,
+    ) -> Rest<'a> {
+        Rest {
+            reads,
+            site,
+            user,
+            caps: OnceCell::new(),
+            plugins,
+            retrieved: OnceCell::new(),
+        }
+    }
 }
 
 /// The REST routes of a request's extensions (ADR 0022), whose callbacks
@@ -289,6 +309,46 @@ impl hyscribe_rest::Site for Rest<'_> {
         themes.collect()
     }
 
+    fn sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.theme.registered().1)
+    }
+
+    fn retrieve_widgets(&self) -> Option<Vec<(Key, Value)>> {
+        let retrieve = || {
+            let writer = self.site.writer.as_ref()?;
+            let registered = self.sidebars().into_iter();
+            let registered: Vec<Key> = registered
+                .map(|sidebar| Key::from_php_string(sidebar.id))
+                .collect();
+            let stylesheet = self.site.option("stylesheet");
+            let theme = (&*stylesheet, &*hyscribe_rest::Site::theme(self).name());
+            let retrieved = self.reads.reads.block_on(async {
+                let begun = writer.begin().await;
+                widgets::retrieved(begun, theme, &registered).await
+            });
+            retrieved.ok()
+        };
+        self.retrieved.get_or_init(retrieve).clone()
+    }
+
+    fn widget_form(&self, base: &str, shown: (&str, &Value), agent: &[u8]) -> Option<String> {
+        let browser = hyscribe_admin::admin_bar::Browser {
+            user_agent: agent,
+            mobile_hint: None,
+            isolated: false,
+        };
+        // `user_can_richedit()` lets a visitor have the editor.
+        let rich = match self.user {
+            0 => Some(b"true".to_vec()),
+            user => self.reads.user_option(user, "rich_editing"),
+        };
+        let menus = || RenderSite::taxonomy_terms(&self.reads.reads, "nav_menu");
+        let nav_menus = hyscribe_admin::assets::Urls::admin_url(&self.reads, "nav-menus.php");
+        let forms = hyscribe_admin::widgets::Forms::new(menus, nav_menus, (rich, &browser));
+        hyscribe_admin::widgets::form(&forms, base, shown.0, shown.1)
+    }
+
     fn nav_menus(&self) -> Vec<(String, String)> {
         let running = self.site.running.as_ref();
         running.map_or_else(Vec::new, |running| running.theme.menus())
@@ -499,7 +559,7 @@ fn answer(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respon
         ..Default::default()
     };
     let _ended = running.theme.ended();
-    running.theme.begin_request((shared, &request), None);
+    running.theme.begin_rest((shared, &request));
     let response = reply(shared, asked, now, handle);
     running.theme.end_request();
     response
@@ -522,13 +582,7 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
     let (user, token) = reads.logged_in_user(logged_in, post).unwrap_or_default();
     reads.act_as(user, token.clone());
     let plugins = Routes::of(shared, &token, now, &handle);
-    let mut rest = Rest {
-        reads,
-        site,
-        user,
-        caps: OnceCell::new(),
-        plugins,
-    };
+    let mut rest = Rest::new(reads, site, user, plugins);
     let entries = |value: Value| value.as_array().unwrap_or_default().to_vec();
     let get = entries(parse_str(asked.uri.query().unwrap_or_default().as_bytes()));
     // An upload's form is `$_POST` and `$_FILES`, as PHP reads it; the REST
@@ -649,7 +703,7 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
 /// `None` where one is not ported.
 pub(crate) fn preloads(
     admin: &LoginReads,
-    (user, host): (u64, &str),
+    (user, host, agent): (u64, &str, &[u8]),
     paths: &[(&'static str, String)],
 ) -> Option<Value> {
     let mut reads = LoginReads::new(admin.site, Handle::current(), admin.now);
@@ -657,16 +711,10 @@ pub(crate) fn preloads(
     reads.render_as(user);
     reads.reads.in_admin();
     reads.reads.wait_until(admin.site.deadline());
-    let rest = Rest {
-        reads,
-        site: admin.site,
-        user,
-        caps: OnceCell::new(),
-        plugins: None,
-    };
+    let rest = Rest::new(reads, admin.site, user, None);
     let answered = |method: &str, path: &str| match preload(
         &rest,
-        (user, host.as_bytes(), admin.now),
+        (user, host.as_bytes(), agent, admin.now),
         method,
         path.as_bytes(),
     ) {
@@ -685,13 +733,7 @@ pub(crate) fn preloads(
 pub(crate) fn entity_modules(admin: &LoginReads, user: u64) -> Vec<String> {
     let mut reads = LoginReads::new(admin.site, Handle::current(), admin.now);
     reads.act_as(user, admin.session_token().to_vec());
-    let rest = Rest {
-        reads,
-        site: admin.site,
-        user,
-        caps: OnceCell::new(),
-        plugins: None,
-    };
+    let rest = Rest::new(reads, admin.site, user, None);
     hyscribe_rest::entity_script_modules(&rest, (user, admin.now))
 }
 
@@ -752,6 +794,7 @@ fn sent(served: Served) -> Response {
 
 mod clients;
 mod uploads;
+mod widgets;
 pub(crate) mod writes;
 
 #[cfg(test)]

@@ -690,6 +690,11 @@ impl Held {
         });
     }
 
+    /// `$_REQUEST`, unslashed, read by the host itself.
+    pub(crate) fn request(&self) -> Value {
+        lock(&self.0).0.request.clone()
+    }
+
     /// `$_POST` as an extension reads it.
     #[cfg(test)]
     pub(crate) fn post(&self) -> Value {
@@ -3816,7 +3821,7 @@ pub(crate) fn merged_image_sizes(
 static UPGRADING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The longest reason a notice carries.
-const REASON_LIMIT: usize = 300;
+pub(crate) const REASON_LIMIT: usize = 300;
 
 /// A fault in words for the Plugins screen.
 pub(crate) fn described(fault: &Fault) -> String {

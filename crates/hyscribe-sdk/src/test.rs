@@ -421,6 +421,8 @@ pub struct State {
     pub dropped: Vec<String>,
     /// The `ALTER TABLE` statements of own tables, in order.
     pub altered: Vec<String>,
+    /// What `admin::get_current_screen()` answers (SDK 0.10).
+    pub screen: Option<crate::sys::current_screen::Screen>,
     /// The own tables emptied, in order.
     pub truncated: Vec<String>,
     /// Each term write, as text (SDK 0.8): an insert's IDs are its place.

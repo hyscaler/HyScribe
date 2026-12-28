@@ -86,6 +86,30 @@ enum Link {
     Others(u32),
 }
 
+/// `current-screen.screen`: `get_current_screen()` (SDK 0.10).
+#[derive(ComponentType, Lower, Clone, Debug, PartialEq, Eq)]
+#[component(record)]
+pub struct CurrentScreen {
+    /// `id`.
+    #[component(name = "id")]
+    pub id: String,
+    /// `base`.
+    #[component(name = "base")]
+    pub base: String,
+    /// `action`, `add` or empty.
+    #[component(name = "action")]
+    pub action: String,
+    /// `post_type`, empty for none.
+    #[component(name = "post-type")]
+    pub post_type: String,
+    /// `taxonomy`, empty for none.
+    #[component(name = "taxonomy")]
+    pub taxonomy: String,
+    /// `is_block_editor`.
+    #[component(name = "is-block-editor")]
+    pub is_block_editor: bool,
+}
+
 /// `admin.piece`: the host's markup, or a callback of the extension's own
 /// with its argument as JSON.
 #[derive(ComponentType, Lower, Debug, PartialEq, Eq)]
@@ -6828,6 +6852,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "own-tables", 9, {
             func_wrap "alter" => |mut cx: Cx<'_>, (sql,): (String,)| answer(alter_table(cx.data_mut(), &sql)),
+        }),
+        interface!(linker, "current-screen", 9, {
+            func_wrap "get" => |cx: Cx<'_>, ()| Ok((cx.data().live().ok().and_then(|(_, shared, _)| shared.screen()),)),
         }),
         interface!(linker, "shortcodes", 0, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_shortcode(cx.data_mut(), args)),

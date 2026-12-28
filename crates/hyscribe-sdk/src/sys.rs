@@ -3040,6 +3040,35 @@ pub mod own_tables {
     }
 }
 
+pub mod current_screen {
+    //! `current-screen`, answered from `screen`.
+
+    use alloc::string::String;
+
+    use super::with;
+
+    /// The WIT record.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct Screen {
+        /// `edit-post`, `dashboard`.
+        pub id: String,
+        /// `edit`, `dashboard`.
+        pub base: String,
+        /// `add` on a screen that adds, else empty.
+        pub action: String,
+        /// Empty for none.
+        pub post_type: String,
+        /// Empty for none.
+        pub taxonomy: String,
+        /// `is_block_editor()`.
+        pub is_block_editor: bool,
+    }
+
+    pub fn get() -> Option<Screen> {
+        with(|state| state.screen.clone())
+    }
+}
+
 pub mod privacy {
     //! `privacy`, kept in `policies`.
 

@@ -20,7 +20,7 @@ use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
-use crate::calls;
+use crate::calls::{self, CurrentScreen};
 use crate::clock::{Spent, Times};
 use crate::depth;
 use crate::extension::{Answered, Args, Done, Previous, Rendered};
@@ -321,6 +321,8 @@ pub(crate) struct Shared {
     policies: Mutex<Vec<(String, String)>>,
     /// The Help panel of the extension page being loaded (SDK 0.10).
     help: Mutex<Help>,
+    /// `$current_screen`, once `admin.php` has set it (SDK 0.10).
+    screen: Mutex<Option<CurrentScreen>>,
     /// The meta boxes the editor of the request prints, as resolved.
     boxes_resolved: Mutex<Vec<(usize, MetaBox)>>,
     /// The post type whose editor's meta box fields the request saves, which
@@ -503,6 +505,7 @@ impl Request {
             box_events: Mutex::default(),
             policies: Mutex::default(),
             help: Mutex::default(),
+            screen: Mutex::default(),
             boxes_saving: Mutex::default(),
             boxes_resolved: Mutex::default(),
             main_query: Mutex::default(),
@@ -1251,6 +1254,12 @@ impl Request {
         };
     }
 
+    /// The admin screen being loaded is `screen`, which
+    /// `get_current_screen()` answers from here on.
+    pub fn set_screen(&self, screen: CurrentScreen) {
+        *lock(&self.0.screen) = Some(screen);
+    }
+
     /// The Help panel the page's `load-{$page_hook}` callbacks set: the tabs
     /// as `WP_Screen::get_help_tabs()` orders them, by priority and then as
     /// added, and the sidebar.
@@ -1954,6 +1963,11 @@ impl Shared {
         }
         held.extend(events.into_iter().map(|event| (me, event)));
         Ok(())
+    }
+
+    /// `get_current_screen()`.
+    pub(crate) fn screen(&self) -> Option<CurrentScreen> {
+        lock(&self.screen).clone()
     }
 
     /// The tab or sidebar of the Help panel the extension at `me` sets in

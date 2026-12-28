@@ -21,6 +21,7 @@ use super::super::{act, handler};
 use super::*;
 
 use crate::admin::saves::posts::tests::{admin, unnonced};
+use crate::extensions::REASON_LIMIT;
 use crate::extensions::tests::{FILE, MANIFEST, install};
 
 mod at_once;
@@ -6984,7 +6985,7 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
 /// Every fault is put in words for the Plugins screen, a long detail cut.
 #[test]
 fn faults_are_described_for_the_screen() {
-    let described = |fault: Fault| describe(&fault);
+    let described = |fault: Fault| crate::extensions::described(&fault);
     let text = |why: &str| why.to_string();
     for (fault, said) in [
         (Fault::Refused(text("bad")), "it was not loaded: bad"),

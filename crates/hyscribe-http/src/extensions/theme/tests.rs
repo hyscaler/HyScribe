@@ -8226,8 +8226,7 @@ async fn a_classic_comment_form_greets_the_user() {
 
 /// The extensions' asset calls on an hs-admin screen are kept and replayed
 /// on the screen's own queues (SDK 0.8): registrations, enqueues, inline
-/// code, script data and the helpers, styles and scripts apart, each once;
-/// a `wp_*_is()` question is not served.
+/// code, script data and the helpers, styles and scripts apart, each once.
 #[test]
 fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     let theme = Theme::new(true);
@@ -8278,10 +8277,21 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
     );
     let deregister = AssetCall::Deregister(AssetKind::Script, "head".into());
     assert_eq!(theme.asset_call(&deregister), Ok(Value::Bool(true)));
-    let is = AssetCall::Is(AssetKind::Script, "foot".into(), "queue".into());
-    assert_eq!(theme.asset_call(&is), Err(UNSERVED.into()));
+    let is = |kind, handle: &str, status: &str| {
+        let asked = AssetCall::Is(kind, handle.into(), status.into());
+        theme.asset_call(&asked).unwrap() == Value::Bool(true)
+    };
+    // Asked before the screen has taken a call, and of what no screen has.
+    assert!(is(AssetKind::Script, "foot", "queue"));
+    assert!(!is(AssetKind::Script, "head", "registered"));
+    assert!(is(AssetKind::Style, "plain", "enqueued"));
+    assert!(!is(AssetKind::Style, "plain", "done"));
+    assert!(!is(AssetKind::Script, "common", "enqueued"));
     let mut styles = Assets::new();
     theme.admin_assets(&mut styles, true);
+    theme.show_assets(styles.clone());
+    assert!(is(AssetKind::Style, "plain", "enqueued"));
+    assert!(is(AssetKind::Script, "foot", "enqueued"));
     assert_eq!(styles.is(false, "plain", "registered"), Some(true));
     assert_eq!(styles.is(false, "plain", "enqueued"), Some(true));
     // The next replay takes only what was called since.

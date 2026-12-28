@@ -179,7 +179,7 @@ async fn a_shop_s_admin_is_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(golden.lines().count(), 102);
+    assert_eq!(golden.lines().count(), 144);
 }
 
 /// No `admin_init` keeps who manages the plugins and themes from the screens

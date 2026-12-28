@@ -87,7 +87,7 @@ pub fn target(site: &dyn AttachmentSite, screen: &str, query: &str) -> Option<Op
 /// `replace_editor` true, which leaves the screen to the extension, and the
 /// block editor of a type without REST items or `editor`, or whose new posts
 /// start with a `template`.
-fn block_editor(site: &dyn PostsSite, kind: &str, id: u64) -> Option<bool> {
+pub(crate) fn block_editor(site: &dyn PostsSite, kind: &str, id: u64) -> Option<bool> {
     let own = site.own_types();
     let own: Option<&OwnType> = own.iter().find(|own| own.name == kind && own.show_ui);
     if own.is_none() && !["post", "page"].contains(&kind) || replaced(id) {

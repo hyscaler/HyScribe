@@ -176,9 +176,10 @@ async fn a_change_is_bounded_in_time() {
         "ALTER TABLE wp_hsa_slow DROP KEY a",
         "wp_",
         &own(&["hsa_slow"]),
-    );
+    )
+    .unwrap();
     let started = std::time::Instant::now();
-    let changed = writer.alter_within(&alter.unwrap(), Duration::from_millis(300));
+    let changed = writer.alter_within(&alter, Duration::from_millis(300));
     let err = changed.await.unwrap_err();
     assert!(err.to_string().contains("the table took too long"), "{err}");
     assert!(started.elapsed() < Duration::from_secs(4));

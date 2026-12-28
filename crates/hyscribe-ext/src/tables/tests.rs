@@ -141,6 +141,7 @@ fn what_the_lists_take() {
         write: set(&["other_log", "links", "options", "postmeta"]),
         personal: true,
         indexes: set(&[]),
+        alter: true,
     };
     assert_eq!(tables.check(), Ok(()));
     assert!(!tables.is_empty());

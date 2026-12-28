@@ -3390,3 +3390,17 @@ fn another_user_s_capabilities_cross_as_a_bool() {
     assert_eq!(users::user_can(u64::MAX, "read", &[]), Err(odd));
     assert!(users::user_can(3, "read", &[]).is_err());
 }
+
+#[test]
+fn the_current_screen_is_the_state_s() {
+    let host = host();
+    assert_eq!(admin::get_current_screen(), None);
+    let screen = admin::Screen {
+        id: "edit-post".into(),
+        base: "edit".into(),
+        post_type: "post".into(),
+        ..admin::Screen::default()
+    };
+    host.state(|state| state.screen = Some(screen.clone()));
+    assert_eq!(admin::get_current_screen(), Some(screen));
+}

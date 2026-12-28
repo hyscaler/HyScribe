@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-28: Extensions that take over an existing site's tables
+
+- An error an extension's activation returns is shown to the administrator on the Plugins screen, escaped and cut at 1,000 characters. An upgrade that fails keeps its reason for that screen and waits before the next attempt, from 5 minutes to a day, instead of running again on every request. A visitor sees neither
+- `[database] alter`, a permission of its own, lets an extension change the keys and columns of its own tables and drop them in its activation, its upgrade and an action whose checks passed ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), proposed amendment)
+- `wp_style_is()` and `wp_script_is()` answer on hs-admin's screens, `get_current_screen()` is served, and `load-{$pagenow}` fires on core's screens
+- The switch-back suite sends a visitor's cookies and headers, and a restart in it keeps the installed packages
+- Recorded from PHP: 19 `ALTER TABLE` cases on MariaDB and on MySQL (`reference/db/alter-golden.sh`), and the screens of `reference/shop-admin/golden.sh`
+
 ## 2026-12-28: What a shop's owner does in hs-admin
 
 - Fixed: an upload from the form of an extension's own post type answered 501 after the file and its attachment were written. The answer names where the post is edited, as `get_edit_post_link()` does for every type, and no refusal follows a write

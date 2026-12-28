@@ -4,6 +4,8 @@ Last updated: 2026-12-28
 
 ## Current phase
 
+**Extensions that take over an existing site's tables (2026-12-28).** A failed activation or upgrade tells the administrator the extension's own words, and a failed upgrade waits before it is tried again. With `[database] alter` an extension changes and drops its own tables outside uninstall. `wp_style_is()`, `wp_script_is()` and `get_current_screen()` answer on hs-admin's screens, which fire `load-{$pagenow}`.
+
 **What a shop's owner does in hs-admin (2026-12-28).** Uploads from the form of an extension's own post type are answered, a page an extension adds under a post type's menu gets its own bulk actions, runs after the head and prints what it enqueues in the footer, stylesheets keep their media, a new post's draft is known from `admin_enqueue_scripts` on, and `admin_init` may send a user out of the dashboard, never who manages the plugins from Plugins, Themes and their Permissions screens; compared with PHP (`reference/shop-admin/golden.sh`).
 **Custom CSS in blocks needs `edit_css` (2026-12-28).** What a person without that right saves loses the custom CSS of its blocks, as WordPress does it; compared with PHP (`reference/custom-css/golden.sh`).
 **Query loops, patterns and live state of an extension's blocks (2026-12-28).** An extension's block gives core's query loop blocks their query, `query_loop_block_query_vars` runs, a plugin registers block patterns, block supports apply to its block types, and its interactive blocks derive state for each element; each compared with PHP (`reference/plugins/loops-golden.sh`, `reference/plugins/interactivity-golden.sh`, `reference/rest/own-patterns.list`).

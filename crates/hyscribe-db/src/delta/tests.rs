@@ -210,7 +210,7 @@ fn what_a_line_refuses() {
         ("PRIMARY KEY a (b)", "follow a space"),
         ("PRIMARY KEY(a)", "follow a space"),
         ("KEY (a)", "has a name"),
-        ("KEY`n` (b)", "has a name after a space"),
+        ("UNIQUE KEY`n` (b)", "has a name after a space"),
         ("KEY a(b)", "follow a space"),
         ("KEY a (b", "not closed"),
         ("KEY a ()", "names its columns"),

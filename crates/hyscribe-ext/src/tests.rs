@@ -4143,10 +4143,24 @@ fn an_admin_screen_enqueues_the_media_modal_once() -> Result<(), Fault> {
 /// that screen's fields.
 #[test]
 fn the_current_screen_is_the_one_the_host_named() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
-    let site = TestSite::new();
-    site.set_option("ext_hooks", "store-screen");
-    let request = loaded.request(&site);
+    let test_site = TestSite::new();
+    test_site.set_option("ext_catalog", "1");
+    test_site.set_option("ext_hooks", "store-screen");
+    let site: Arc<dyn Site> = test_site;
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let prepared = host.prepare(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.10",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extension = Arc::new(prepared.start(Some(&site))?);
+    let extensions = Arc::new(Extensions::new(vec![extension]));
+    let request = Request::new(&host, &extensions, site);
     request.action("admin_init", &[]);
     request.set_screen(CurrentScreen {
         id: "edit-page".into(),
@@ -4161,7 +4175,7 @@ fn the_current_screen_is_the_one_the_host_named() -> Result<(), Fault> {
     assert!(printed.contains("\"admin_init none "), "{printed}");
     let named = "\"admin_footer edit-page/edit//page//1 ";
     assert!(printed.contains(named), "{printed}");
-    assert!(request.reports().is_empty());
+    assert_eq!(request.reports(), []);
     Ok(())
 }
 

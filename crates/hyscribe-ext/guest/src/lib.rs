@@ -13121,8 +13121,9 @@ fn catalog_where(args: Vec<Value>) -> Answer {
         "caps" => {
             let one = || main_query::add_where("ID", ">", &Value::Int(0));
             let price = [("min_price", ">", &Value::Int(0))];
-            let child =
-                main_query::add_where_children("ext_lookup", "product_id", &price, "ext_item");
+            let child = || {
+                main_query::add_where_children("ext_lookup", "product_id", &price, "ext_item")
+            };
             ran(&[
                 &one(),
                 &one(),
@@ -13131,7 +13132,7 @@ fn catalog_where(args: Vec<Value>) -> Answer {
                 &one(),
                 &one(),
                 &one(),
-                &child,
+                &child(),
             ])?;
         }
         // A join that never comes: the query finds nothing.

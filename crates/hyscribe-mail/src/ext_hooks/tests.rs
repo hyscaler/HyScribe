@@ -627,7 +627,10 @@ fn a_name_no_header_holds_is_not_sent() {
         let out = crate::Outgoing {
             from: "wordpress@example.test".into(),
             from_name: "WordPress".into(),
-            to: Vec::new(),
+            to: vec![crate::Recipient {
+                name: String::new(),
+                address: "a@example.test".into(),
+            }],
             unsubscribe: None,
             reply_to: Vec::new(),
             subject: "Hello".into(),

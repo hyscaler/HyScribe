@@ -883,3 +883,26 @@ fn another_extension_s_entry_is_not_hidden() {
     let kept = without_others(hidden.into_iter(), &pages);
     assert_eq!(kept, [item("own-a"), item("core")]);
 }
+
+/// The errors a filter adds are handed over and leave the request's own
+/// as they were; a notice that is no error is dropped.
+#[test]
+fn errors_added_while_it_runs_are_taken() -> Result<(), Fault> {
+    let request = load(&["ext"], Limits::default())?.request(&TestSite::new());
+    let add = |code: &str, kind: &str| {
+        let error = ["ext_title", code, "m", kind].map(String::from);
+        let [setting, code, message, kind] = error;
+        lock(&request.0.settings_errors).push((0, (setting, code, message, kind)));
+    };
+    add("before", "error");
+    let (answer, errors) = request.keeping_settings_errors(|| {
+        add("bad", "error");
+        add("fine", "success");
+        7
+    });
+    assert_eq!(answer, 7);
+    assert_eq!(errors, [("bad".to_string(), "m".to_string())]);
+    let kept = request.0.settings_errors(0, "");
+    assert_eq!(kept.len(), 1);
+    Ok(())
+}

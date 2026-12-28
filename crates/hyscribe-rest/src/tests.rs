@@ -364,6 +364,9 @@ impl Site for Oracle {
     fn comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
         self.content.comment_query(query)
     }
+    fn listed_comments(&self, query: &CommentQuery) -> Vec<CommentRow> {
+        self.comments(query)
+    }
     fn count_comments(&self, query: &CommentQuery) -> u64 {
         self.content.count_comment_query(query)
     }
@@ -817,6 +820,109 @@ pub(crate) fn get(content: &'static Content, who: &str, target: &str) -> Served 
         sent: Vec::new(),
     };
     serve_over(content, &case)
+}
+
+/// Puts `added` on a collection's arguments, or retitles what is prepared.
+struct Keeps {
+    hook: &'static str,
+    items: std::sync::Mutex<Vec<Value>>,
+    requests: std::sync::Mutex<Vec<Value>>,
+    given: std::sync::Mutex<Vec<Value>>,
+}
+
+impl Keeps {
+    fn on(hook: &'static str) -> Keeps {
+        Keeps {
+            hook,
+            items: std::sync::Mutex::default(),
+            requests: std::sync::Mutex::default(),
+            given: std::sync::Mutex::default(),
+        }
+    }
+}
+
+impl hyscribe_model::hooks::Dispatch for Keeps {
+    fn attached(&self, hook: &str) -> bool {
+        hook == self.hook
+    }
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        self.items.lock().unwrap().extend(args.first().cloned());
+        self.requests.lock().unwrap().extend(args.last().cloned());
+        self.given.lock().unwrap().push(value.clone());
+        if hook.starts_with("rest_prepare_") {
+            return Value::Array(vec![(Key::String(b"slug".to_vec()), text("held"))]);
+        }
+        let mut given = value.as_array().unwrap().to_vec();
+        given.push((Key::String(b"post__in".to_vec()), Value::Int(1)));
+        Value::Array(given)
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// A site that puts no filtered arguments on its queries refuses the
+/// collection, and a template is prepared by its type's own filter.
+#[test]
+fn filters_of_collections_and_templates_are_kept_to() {
+    let asked = |hook, target: &str| {
+        let keeps = std::sync::Arc::new(Keeps::on(hook));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = keeps.clone();
+        let served = hyscribe_model::hooks::scoped(&dispatch, || {
+            get(content::default_install(), "administrator", target)
+        });
+        let items = keeps.items.lock().unwrap().clone();
+        (served, items)
+    };
+    let (served, _) = asked("rest_post_query", "/?rest_route=/wp/v2/posts");
+    assert_eq!(served.status, 403);
+    let single = "/?rest_route=/wp/v2/templates/twentytwentyfive//single";
+    let (served, items) = asked("rest_prepare_wp_template", single);
+    assert_eq!(served.status, 200);
+    assert_eq!(served.body, br#"{"slug":"held"}"#);
+    let Value::Object { class, properties } = &items[0] else {
+        panic!("{items:?}");
+    };
+    assert_eq!(class, b"WP_Block_Template");
+    let given = |name: &str| hyscribe_phpser::lookup(properties, name).cloned();
+    assert_eq!(given("id"), Some(text("twentytwentyfive//single")));
+    assert_eq!(given("slug"), Some(text("single")));
+    assert_eq!(given("theme"), Some(text("twentytwentyfive")));
+    assert_eq!(given("type"), Some(text("wp_template")));
+    let (served, items) = asked("rest_prepare_wp_template_part", single);
+    assert_eq!((served.status, items), (200, Vec::new()));
+}
+
+/// A callback is told the request and the item without what they hold of a
+/// person or a secret, which the answer keeps.
+#[test]
+fn a_filter_is_handed_nothing_personal() {
+    let keeps = std::sync::Arc::new(Keeps::on("rest_prepare_user"));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = keeps.clone();
+    let target = "/?rest_route=/wp/v2/users/1&context=edit&password=secret&email=a&note=kept";
+    let whole = get(content::default_install(), "administrator", target);
+    let whole = String::from_utf8(whole.body).unwrap();
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        get(content::default_install(), "administrator", target)
+    });
+    let request = keeps.requests.lock().unwrap()[0].clone();
+    let Value::Object { class, properties } = &request else {
+        panic!("{request:?}");
+    };
+    assert_eq!(class, b"WP_REST_Request");
+    let part = |name: &str| hyscribe_phpser::lookup(properties, name).unwrap();
+    assert_eq!(*part("method"), text("GET"));
+    assert_eq!(*part("route"), text("/wp/v2/users/1"));
+    let params = part("params");
+    assert_eq!(params.get_str("note"), Some(&text("kept")));
+    assert_eq!(params.get_str("password"), None);
+    assert_eq!(params.get_str("email"), None);
+    let item = hyscribe_phpser::json_encode(&keeps.given.lock().unwrap()[0]).unwrap();
+    let item = String::from_utf8(item).unwrap();
+    assert!(item.contains("\"slug\""), "{item}");
+    for name in ["email", "username", "registered_date", "capabilities"] {
+        let name = format!("\"{name}\":");
+        assert!(whole.contains(&name), "{whole}");
+        assert!(!item.contains(&name), "{item}");
+    }
 }
 
 /// Where the category hierarchy is not stored, as on the default install,

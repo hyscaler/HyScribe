@@ -18,7 +18,7 @@ author_uri = "https://hyscribe.com/"
 plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 
 [capabilities]
-options = ["ext", "ext_inside", "ext_unchecked", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars", "ext_admin", "ext_permalinks", "ext_endpoints", "ext_clients", "ext_term_screens", "ext_screens", "ext_mail_log", "ext_boxes", "ext_classic", "ext_loop", "ext_media"]
+options = ["ext", "ext_inside", "ext_unchecked", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog", "ext_life", "ext_template", "ext_probe", "ext_part", "ext_templates", "ext_form_note", "ext_parts", "ext_shop_page", "ext_init", "ext_vars", "ext_admin", "ext_permalinks", "ext_endpoints", "ext_clients", "ext_term_screens", "ext_screens", "ext_mail_log", "ext_boxes", "ext_classic", "ext_loop", "ext_media", "ext_shown", "ext_layout", "ext_unshown"]
 hash_schemes = ["ext_scheme"]
 image_sizes = ["ext_wide", "ext_crop", "ext_corner"]
 block_templates = ["single-ext_product", "archive-ext_product", "taxonomy-ext_product_cat", "page-ext-cart", "404", "ext-landing"]
@@ -40,7 +40,7 @@ serve_folders = ["ext_downloads", "ext_uploads"]
 [hooks]
 actions = [
   "ext_action", "ext_event", "parse_request", "template_redirect", "wp_loaded", "wp", "shutdown", "wp_head", "rest_api_init", "save_post_ext_item", "save_post", "edited_term", "admin_init", "add_meta_boxes", "add_meta_boxes_page",
-  "wp_enqueue_scripts", "enqueue_block_assets", "admin_enqueue_scripts", "enqueue_block_editor_assets", "admin_head", "admin_notices", "all_admin_notices",
+  "wp_enqueue_scripts", "enqueue_block_assets", "admin_enqueue_scripts", "enqueue_block_editor_assets", "in_admin_header", "admin_head", "admin_notices", "all_admin_notices",
   "admin_footer", "wp_ajax_ext_locale", "wp_ajax_nopriv_ext_locale", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
   "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die", "wp_ajax_ext_files", "wp_ajax_heartbeat",
   "load-toplevel_page_hyscribe-test-top", "load-options-permalink.php", "load-toplevel_page_hyscribe-test-file",
@@ -61,6 +61,7 @@ actions = [
   "personal_options", "wp_meta", "clear_auth_cookie", "wp_logout",
 ]
 filters = [
+  "block_editor_settings_all",
   "removable_query_args",
   "the_content", "pre_render_block", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
   "the_title", "ext_export_orders", "ext_export_bad", "ext_export_last", "ext_erase_orders", "ext_erase_bad", "ext_erase_last",
@@ -199,6 +200,7 @@ display = true
 dashboard_widgets = ["ext_widget", "ext_widget_side", "ext_widget_late"]
 bar_nodes = ["ext-bar", "ext-bar-child", "ext-bar-late", "ext-bar-admin"]
 core_settings = ["permalink"]
+hidden_items = ["options-general.php/options-writing.php"]
 meta_boxes = ["post", "page", "ext_record"]
 
 [users]

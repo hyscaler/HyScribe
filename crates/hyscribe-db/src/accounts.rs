@@ -345,6 +345,7 @@ impl Accounts {
                     shared: false,
                     // Of its pool of two, none.
                     holds: Arc::new(tokio::sync::Semaphore::new(0)),
+                    limits: None,
                 };
                 self.pools().insert(id.to_string(), db);
                 Ok(())

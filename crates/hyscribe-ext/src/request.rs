@@ -17,10 +17,11 @@ use hyscribe_model::hooks::{
 };
 use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::{Key, Value, rawurlencode};
+use hyscribe_sqlcheck::clauses::CommentLimits;
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
-use crate::calls;
+use crate::calls::{self, registered_default};
 use crate::clock::{Spent, Times};
 use crate::depth;
 use crate::extension::{Answered, Args, Done, Previous, Rendered};
@@ -33,7 +34,7 @@ use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
 use crate::resolved::{self, Filtered, Resolved};
-use crate::told::{answered, told};
+use crate::told::{answered, queries, told};
 use crate::value::{
     Crossing, Lowered, TOO_LARGE, Uncrossed, lift, lower_all, restored, stored_all,
 };
@@ -242,17 +243,21 @@ impl Called {
     }
 }
 
+/// The filters of a query of comments on which `comments.add-where` answers.
+pub(crate) const COMMENT_CLAUSES: [&str; 2] = ["comments_clauses", "comment_feed_where"];
+
 /// How a chain's answers carry: `apply_filters()` takes each callback's
 /// answer, `do_action()` none, and an action that prints prints the
 /// strings answered. A step of a chain an extension fired takes the
 /// answers of callbacks added as filters, as the host cannot tell which of
-/// the two the extension runs.
+/// the two the extension runs, or prints what those added as actions answer.
 #[derive(Clone, Copy)]
 pub(crate) enum Fired {
     Filter,
     Action,
     Print,
     Step,
+    PrintStep,
 }
 
 /// Option actions count only for readers, even on a hook shared by all options.
@@ -328,6 +333,8 @@ pub(crate) struct Shared {
     boxes_saving: Mutex<Option<String>>,
     /// The main query while its hooks run (ADR 0033).
     pub(crate) main_query: Mutex<Option<MainQuery>>,
+    /// What the filter of a query of comments leaves out while it runs.
+    pub(crate) comment_limits: Mutex<CommentLimits>,
     /// The conditions the main queries of the request took so far.
     main_conditions: Arc<AtomicUsize>,
     /// Whether a nonce passed `wp_verify_nonce()` in this request.
@@ -506,6 +513,7 @@ impl Request {
             boxes_saving: Mutex::default(),
             boxes_resolved: Mutex::default(),
             main_query: Mutex::default(),
+            comment_limits: Mutex::default(),
             main_conditions: Arc::default(),
             nonce_passed: AtomicBool::new(false),
             allowed: Mutex::default(),
@@ -597,6 +605,20 @@ impl Request {
         self.0
             .fire(hook, self.0.chain(hook), &mut all, Fired::Filter);
         all.swap_remove(0)
+    }
+
+    /// What `run` answers, and the code and message of each settings error of
+    /// type `error` added while it ran, which the request does not keep.
+    pub fn keeping_settings_errors<R>(
+        &self,
+        run: impl FnOnce() -> R,
+    ) -> (R, Vec<(String, String)>) {
+        let kept = lock(&self.0.settings_errors).len();
+        let answer = run();
+        let added = lock(&self.0.settings_errors).split_off(kept);
+        let errors = added.into_iter().filter(|(_, error)| error.3 == "error");
+        let errors = errors.map(|(_, (_, code, message, _))| (code, message));
+        (answer, errors.collect())
     }
 
     /// [`Request::filter`] of a filter core has callbacks on: before the
@@ -716,7 +738,8 @@ impl Request {
         });
         let answer = self
             .0
-            .call(ext, render, &registered.path, &args, Registered::Other);
+            .call_nested((ext, render), &registered.path, &args, Registered::Other)
+            .answer();
         let composed = lock(&self.0.composing).pop();
         // A callback that failed prints nothing.
         let composed = composed.filter(|_| answer.is_some());
@@ -912,6 +935,29 @@ impl Request {
             });
         }
         changed
+    }
+
+    /// What `hook`, a filter of [`COMMENT_CLAUSES`], leaves out of the query
+    /// of comments of `args`: everything where a callback did not run to its
+    /// end, as it may be the one that keeps a comment from the visitor.
+    pub fn comment_limits(&self, hook: &str, args: &Value) -> CommentLimits {
+        let before = self.unrun(hook);
+        // An action's filter within another's keeps its own.
+        let held = std::mem::take(&mut *lock(&self.0.comment_limits));
+        let value = match hook {
+            "comments_clauses" => {
+                let keys = ["fields", "join", "where", "orderby", "limits", "groupby"];
+                let clause = |key: &str| (Key::String(key.into()), Value::String(Vec::new()));
+                Value::Array(keys.map(clause).to_vec())
+            }
+            _ => Value::String(Vec::new()),
+        };
+        self.filter(hook, value, std::slice::from_ref(args));
+        let limits = std::mem::replace(&mut *lock(&self.0.comment_limits), held);
+        match self.unrun(hook) == before {
+            true => limits,
+            false => CommentLimits::nothing(),
+        }
     }
 
     /// What an extension answered the request with so far, taken.
@@ -1122,6 +1168,18 @@ impl Request {
                 .map(move |page| (ext, page.clone()))
         });
         pages.collect()
+    }
+
+    /// `remove_submenu_page()` of the extensions: each menu and entry, but
+    /// an entry another extension added.
+    pub fn hidden_items(&self) -> Vec<(String, String)> {
+        let pages = self.pages();
+        let list = self.0.extensions.list.iter().enumerate();
+        let hidden = list.flat_map(|(ext, extension)| {
+            let items = extension.hidden_items().iter();
+            items.map(move |item| (ext, item.clone()))
+        });
+        without_others(hidden, &pages)
     }
 
     /// What the admin page `slug` of extension `ext` prints where PHP runs
@@ -1373,6 +1431,20 @@ impl hyscribe_model::hooks::Dispatch for Request {
             args: own.args,
         });
         own.collect()
+    }
+
+    fn settings(&self) -> Vec<(String, Value)> {
+        let mut last: Vec<(String, Value)> = Vec::new();
+        for setting in Request::settings(self) {
+            match last
+                .iter_mut()
+                .find(|(option, _)| *option == setting.option)
+            {
+                Some((_, args)) => *args = setting.args,
+                None => last.push((setting.option, setting.args)),
+            }
+        }
+        last
     }
 
     fn theme_supports(&self, feature: &str) -> bool {
@@ -1635,7 +1707,7 @@ impl Shared {
         fired: Fired,
     ) -> Vec<u8> {
         let mut printed = Vec::new();
-        let by_host = !matches!(fired, Fired::Step);
+        let by_host = !matches!(fired, Fired::Step | Fired::PrintStep);
         let acts = by_host && hook.starts_with(crate::calls::ADMIN_ACTION);
         self.entered(hook, by_host);
         let found = entries.iter().filter_map(|&entry| {
@@ -1695,12 +1767,16 @@ impl Shared {
                 Fired::Filter if hook == UPLOAD_DIR || hook == UNIQUE_FILENAME => {
                     self.keeps_to_folders(ext, hook, args, answer.as_ref())
                 }
+                Fired::Filter if hook.starts_with("rest_") && hook.ends_with("_query") => {
+                    self.may_collect(ext, hook, args, answer.as_ref())
+                }
                 Fired::Filter if hook == QUERY_LOOP_VARS => {
                     self.may_query(ext, registered.callback, args.first(), answer.as_ref())
                 }
                 Fired::Filter => true,
                 Fired::Action => false,
-                Fired::Print => {
+                Fired::PrintStep if !registered.action => false,
+                Fired::Print | Fired::PrintStep => {
                     if let Some(Value::String(text)) = &answer {
                         printed.extend_from_slice(text);
                     }
@@ -1718,6 +1794,13 @@ impl Shared {
         }
         lock(&self.current).pop();
         printed
+    }
+
+    /// The default an extension registered the option `name` with, of the
+    /// last that registered it.
+    pub(crate) fn option_default(&self, name: &str) -> Option<Value> {
+        let list = self.extensions.list.iter();
+        registered_default(list.flat_map(|extension| extension.settings()), name)
     }
 
     fn count_unrun(&self, hook: &str) {
@@ -1753,6 +1836,23 @@ impl Shared {
     /// request once a minute.
     fn tells(&self, extension: &Extension) -> bool {
         self.manages() || extension.tell_visitor(self.site.now())
+    }
+
+    /// Whether an answer of extension `ext` to `rest_{$type}_query` asks by
+    /// meta and taxonomies its grants let it read; one that does not counts
+    /// as a callback that did not run, which refuses the collection.
+    fn may_collect(&self, ext: usize, hook: &str, args: &[Value], answer: Option<&Value>) -> bool {
+        let (Some(extension), Some(answer)) = (self.extensions.list.get(ext), answer) else {
+            return false;
+        };
+        let asked = queries(&extension.grants, args.first(), answer);
+        if let Err(why) = &asked {
+            self.count_unrun(hook);
+            if self.tells(extension) {
+                self.report(extension, hook, None, Fault::Value(why.clone()));
+            }
+        }
+        asked.is_ok()
     }
 
     /// Whether an answer of extension `ext` to `upload_dir` or
@@ -2270,8 +2370,8 @@ impl Shared {
 
     /// [`Shared::call`] in a further instance of the extension when its own
     /// is running, up to [`NESTED_SHORTCODES`] levels: for `do_shortcode()`,
-    /// `user_has_cap` where a callback asks for a capability of its own, and
-    /// the author field filters (`get_the_author_{$field}`,
+    /// `do_blocks()`, `user_has_cap` where a callback asks for a capability of
+    /// its own, and the author field filters (`get_the_author_{$field}`,
     /// `the_author_{$field}`) that `get_the_author_meta()` and
     /// `the_author_meta()` fire while a callback is running.
     fn call_nested(
@@ -2707,6 +2807,22 @@ fn core_caps(answer: Option<&Value>) -> bool {
     };
     let items = answer.and_then(Value::as_array);
     items.is_some_and(|items| items.iter().all(|(_, cap)| core(cap)))
+}
+
+/// The menu entries of `hidden` but those whose page an extension other than
+/// the one that hides it added.
+fn without_others(
+    hidden: impl Iterator<Item = (usize, (String, String))>,
+    pages: &[(usize, AdminPage)],
+) -> Vec<(String, String)> {
+    let others = |ext: usize, slug: &str| {
+        let mut pages = pages.iter();
+        pages.any(|(of, page)| *of != ext && page.slug == slug)
+    };
+    hidden
+        .filter(|(ext, (_, slug))| !others(*ext, slug))
+        .map(|(_, item)| item)
+        .collect()
 }
 
 /// Whether `hook` is a `get_the_author_{$field}` or `the_author_{$field}`

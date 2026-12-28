@@ -42,12 +42,13 @@ fn comment_where(sql: &mut Sql, query: &CommentQuery) {
     if let Some(approved) = &query.approved {
         within(sql, "comment_approved", false, texts(approved).collect());
     }
-    let columns: [(&'static str, bool, &[u64]); 7] = [
+    let columns: [(&'static str, bool, &[u64]); 8] = [
         ("comment_ID", false, &query.include),
         ("comment_ID", true, &query.exclude),
         ("comment_parent", false, &query.parents),
         ("comment_parent", true, &query.excluded_parents),
         ("comment_post_ID", false, &query.posts),
+        ("comment_post_ID", true, &query.excluded_posts),
         ("user_id", false, &query.authors),
         ("user_id", true, &query.excluded_authors),
     ];
@@ -359,6 +360,7 @@ impl Db {
              ORDER BY m.meta_id LIMIT 1), '') AS note_status FROM {prefix}comments",
         );
         comment_where(&mut sql, query);
+        self.limit_comments(&mut sql);
         for (i, (order, descending)) in query.order.iter().enumerate() {
             sql.push(if i == 0 { " ORDER BY " } else { ", " });
             if let Some(column) = comment_column(*order) {
@@ -378,6 +380,7 @@ impl Db {
     pub async fn count_comment_query(&self, query: &CommentQuery) -> Result<u64, DbError> {
         let mut sql = Sql::new("SELECT COUNT(*) AS found FROM {prefix}comments");
         comment_where(&mut sql, query);
+        self.limit_comments(&mut sql);
         self.count(sql).await
     }
 

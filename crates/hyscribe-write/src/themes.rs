@@ -95,11 +95,11 @@ fn entry<'a>(entries: &'a [(Key, Value)], name: &str) -> Option<&'a Value> {
         .map(|(_, value)| value)
 }
 
-/// `get_theme_mod( $name )`: `false` when it is not set.
-async fn get_theme_mod(
+/// `get_theme_mod( $name )` of the active theme `stylesheet`: `false` when
+/// it is not set.
+pub async fn get_theme_mod(
     write: &mut Write<'_>,
-    stylesheet: &str,
-    theme_name: &str,
+    (stylesheet, theme_name): (&str, &str),
     name: &str,
 ) -> Result<Value, Error> {
     let mods = theme_mods(write, stylesheet, theme_name).await?;
@@ -162,7 +162,7 @@ pub async fn nav_menu_locations(
     write: &mut Write<'_>,
     (stylesheet, name): (&str, &str),
 ) -> Result<Vec<(Key, Value)>, Error> {
-    match get_theme_mod(write, stylesheet, name, "nav_menu_locations").await? {
+    match get_theme_mod(write, (stylesheet, name), "nav_menu_locations").await? {
         Value::Array(locations) => Ok(locations),
         _ => Ok(Vec::new()),
     }
@@ -252,7 +252,7 @@ pub async fn switch_theme(
         (key("data"), Value::Array(sidebars)),
     ]);
     set_theme_mod(write, (old, old_name), "sidebars_widgets", kept).await?;
-    let locations = get_theme_mod(write, old, old_name, "nav_menu_locations").await?;
+    let locations = get_theme_mod(write, (old, old_name), "nav_menu_locations").await?;
     update_option(
         write,
         "theme_switch_menu_locations",
@@ -639,7 +639,7 @@ pub(crate) async fn retrieve_widgets(
 ) -> Result<Vec<(Key, Value)>, Error> {
     let allowed = registered_widgets(write).await?;
     let allowed: Vec<Vec<u8>> = allowed.into_iter().map(|widget| widget.id).collect();
-    let previous = get_theme_mod(write, stylesheet, name, "sidebars_widgets").await?;
+    let previous = get_theme_mod(write, (stylesheet, name), "sidebars_widgets").await?;
     let sidebars = remove_unregistered(sidebars, &allowed);
     if !matches!(previous, Value::Array(_)) {
         let same = sidebars.len() == registered.len()

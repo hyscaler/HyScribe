@@ -6,6 +6,7 @@
 //! and everything else in a request only.
 
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -41,7 +42,7 @@ use crate::images;
 use crate::lists::{self, Unlisted, UserList};
 use crate::manifest::replaced_folder;
 use crate::random;
-use crate::request::{Answer as Reply, Cookie, Fired, Shared, lock};
+use crate::request::{Answer as Reply, COMMENT_CLAUSES, Cookie, Fired, Shared, lock};
 use crate::supports::{self, Change};
 use crate::value::{Lifted, TEXT, TOO_LARGE, Uncrossed, lift, lift_all, lower, lower_within};
 use crate::{
@@ -49,7 +50,7 @@ use crate::{
     CustomizeKind, DateCall, Found, Grants, Incoming, Index, Kept, KeptCall, MAX_EXPANDED, Mark,
     Message, NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Part, Post,
     Removal, SavedPost, ScriptModule, Setting, SignedOn, Site, Store, Stored, TermCall, Termed,
-    ThemeCall, Unkept, Unmade, Unread, UploadAsk,
+    ThemeCall, TypeTemplates, Unkept, Unmade, Unread, UploadAsk,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -501,9 +502,10 @@ fn remove(state: &mut State, (hook, callback, priority): (String, u32, i32)) -> 
 
 /// Core's `the_content`, `wp_head` and publish callbacks an extension may
 /// take off and put back, at PHP's priorities: none of them a check.
-const CORE_FILTERS: [(&str, &str, i32); 14] = [
+const CORE_FILTERS: [(&str, &str, i32); 15] = [
     ("wp_head", "_wp_render_title_tag", 1),
     ("wp_head", "_block_template_render_title_tag", 1),
+    ("wp_head", "feed_links_extra", 3),
     ("wp_head", "rel_canonical", 10),
     ("the_content", "do_blocks", 9),
     ("the_content", "wptexturize", 10),
@@ -589,9 +591,12 @@ fn chain(state: &mut State, hook: String) -> Result<(u64, Vec<Link>), SdkError> 
     Ok((token, links))
 }
 
+/// Runs a step of a chain, answering its first argument as filters leave it,
+/// or what its actions print.
 fn run_step(
     state: &State,
     (token, step, args): (u64, u32, Vec<Lifted>),
+    fired: Fired,
 ) -> Result<Lifted, SdkError> {
     let (_, shared, _) = state.live()?;
     let chain = state.chains.iter().find(|chain| chain.token == token);
@@ -599,8 +604,11 @@ fn run_step(
     let entries = chain.steps.get(step as usize);
     let entries = entries.ok_or(SdkError::Invalid("no such step".into()))?;
     let mut args = lifted_all(args)?;
-    shared.fire(&chain.hook, entries, &mut args, Fired::Step);
-    crossed(&args.into_iter().next().unwrap_or_default())
+    let printed = shared.fire(&chain.hook, entries, &mut args, fired);
+    crossed(&match fired {
+        Fired::PrintStep => Value::String(printed),
+        _ => args.into_iter().next().unwrap_or_default(),
+    })
 }
 
 /// The options and transients `init` reads, each kept once with its value for
@@ -623,7 +631,8 @@ fn keep_read(state: &mut State, name: &str, read: InitRead) -> Result<(), SdkErr
 
 /// `get_option( $name )`; in `init`, from the site the extension loads
 /// on, the read kept so a change to the option loads it again, or none
-/// where it loads on no site.
+/// where it loads on no site. A missing option has the default it was
+/// registered with, in `init` by the extension itself.
 fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError> {
     state.grants.option_read(name).map_err(denied)?;
     let value = match &state.phase {
@@ -640,7 +649,20 @@ fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError>
             value
         }
     };
+    let value = value.or_else(|| match &state.phase {
+        Phase::Live { shared, .. } => shared.upgrade()?.option_default(name),
+        Phase::Init => registered_default(state.registered.settings.iter(), name),
+    });
     value.as_ref().map(crossed).transpose()
+}
+
+/// The default of the last of `settings` for the option `name`.
+pub(crate) fn registered_default<'a>(
+    mut settings: impl DoubleEndedIterator<Item = &'a Setting>,
+    name: &str,
+) -> Option<Value> {
+    let last = settings.rfind(|setting| setting.option == name)?;
+    last.args.get_str("default").cloned()
 }
 
 fn set_option(
@@ -4220,6 +4242,30 @@ fn answering<'a>(state: &'a State, hooks: &[&str]) -> Result<Live<'a>, SdkError>
     }
 }
 
+/// A condition on the query of comments whose filter runs.
+fn limit_comments(
+    state: &mut State,
+    (column, compare, value): (String, String, Lifted),
+) -> Result<(), SdkError> {
+    use hyscribe_sqlcheck::clauses::{CommentColumn, CommentLimits, Compare, Operand};
+    let prefix = table_prefix(state);
+    let value = lifted(value);
+    let (_, shared, _) = answering(state, &COMMENT_CLAUSES)?;
+    let mut limits = lock(&shared.comment_limits);
+    let given = prefix.and_then(|prefix| value.map(|value| (prefix, value)));
+    let added = given.and_then(|(prefix, value)| {
+        let column = CommentColumn::parse(&column, &prefix).map_err(refused)?;
+        let compare = Compare::parse(&compare).map_err(refused)?;
+        let operand = Operand::parse(compare, &value).map_err(refused)?;
+        limits.condition(column, compare, operand).map_err(refused)
+    });
+    // SQL that does not run finds no comment in PHP either.
+    if added.is_err() {
+        *limits = CommentLimits::nothing();
+    }
+    added
+}
+
 /// `answer` as the request's, unless one already ends it.
 fn answer_request(shared: &Shared, answer: Reply) -> Result<(), SdkError> {
     if shared.answer_with(answer) {
@@ -5230,6 +5276,93 @@ fn customize(
     sited_theme(state, call).map(drop)
 }
 
+/// `$wp_customize->register_*_type()`: a name that is a class and an id in
+/// the page, with templates that stay inside their `<script>`.
+fn customize_type(
+    state: &State,
+    (kind, name): (CustomizeKind, String),
+    templates: TypeTemplates,
+) -> Result<(), SdkError> {
+    within(MAX_NAME, "a customizer type's name", &[&name])?;
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    if name.is_empty() || !name.bytes().all(plain) {
+        return Err(SdkError::Invalid(format!(
+            "{name} is not a type of letters, digits, - and _"
+        )));
+    }
+    let wanted = match kind {
+        CustomizeKind::Panel => 2,
+        CustomizeKind::Section | CustomizeKind::Control => 1,
+        CustomizeKind::Setting | CustomizeKind::Partial => {
+            return Err(SdkError::Invalid(
+                "only panels, sections and controls have types".into(),
+            ));
+        }
+    };
+    if let TypeTemplates::Own(own) = &templates {
+        if own.len() != wanted {
+            return Err(SdkError::Invalid(format!(
+                "{name} takes {wanted} templates"
+            )));
+        }
+        let texts: Vec<&str> = own.iter().map(String::as_str).collect();
+        within(MAX_ARGS, "a customizer type's template", &texts)?;
+        // `<!--` with `<script` would hide the end of the element.
+        let breaks = |text: &&str| {
+            let text = text.to_ascii_lowercase();
+            ["</script", "<script", "<!--"]
+                .iter()
+                .any(|part| text.contains(part))
+        };
+        if texts.iter().any(breaks) {
+            return Err(SdkError::Invalid(format!(
+                "a template of {name} would end its script element"
+            )));
+        }
+    }
+    sited_theme(state, ThemeCall::CustomizeType(kind, name, templates)).map(drop)
+}
+
+/// The properties of an entry that only present it, by its kind.
+fn presentation(kind: CustomizeKind) -> &'static [&'static str] {
+    match kind {
+        CustomizeKind::Panel => &["title", "description", "priority"],
+        CustomizeKind::Section => &[
+            "title",
+            "description",
+            "priority",
+            "panel",
+            "description_hidden",
+        ],
+        CustomizeKind::Setting => &["transport"],
+        CustomizeKind::Control => &["label", "description", "priority", "section", "json"],
+        CustomizeKind::Partial => &[],
+    }
+}
+
+/// `$wp_customize->get_*( $id )->$property = $value`, for the properties
+/// that present an entry.
+fn customize_change(
+    state: &State,
+    (kind, id, args): (CustomizeKind, String, String),
+) -> Result<(), SdkError> {
+    within(MAX_NAME, "a customizer entry's id", &[&id])?;
+    within(MAX_ARGS, "a customizer entry's arguments", &[&args])?;
+    let args = json(&args)?;
+    let Value::Array(entries) = &args else {
+        return Err(SdkError::Invalid(
+            "the changes are not a JSON object".into(),
+        ));
+    };
+    for (key, _) in entries {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        if !presentation(kind).contains(&key.as_str()) {
+            return Err(denied(format!("{key} of {id} is not its presentation")));
+        }
+    }
+    sited_theme(state, ThemeCall::Present(kind, id, args)).map(drop)
+}
+
 /// `context.get`: users listed beyond those the site shows its visitors
 /// under `[users] queries` (SDK 0.9), any other name as [`context_get`]
 /// answers it.
@@ -5242,6 +5375,9 @@ fn context_value(state: &mut State, name: String, args: Vec<Lifted>) -> Answer<L
         Some(asked) => list_users(state, asked)?,
         None => match (name.as_str(), args.as_slice()) {
             ("do_shortcode", [content]) => do_shortcode(state, content)?,
+            _ if ADDRESSES.contains(&name.as_str()) && matches!(state.phase, Phase::Init) => {
+                init_address(state, name, args)
+            }
             _ => context_get(state, name, args),
         },
     };
@@ -5252,22 +5388,41 @@ fn context_value(state: &mut State, name: String, args: Vec<Lifted>) -> Answer<L
 /// extension's, the caller's own in a further instance of it. The host's
 /// work is the call's time, what the extensions run in it their own.
 fn do_shortcode(state: &mut State, content: &Value) -> wasmtime::Result<Result<Value, SdkError>> {
-    let large = |text: &[u8]| text.len() > MAX_EXPANDED;
     let content = match content {
         Value::Array(_) => {
             return Ok(Err(SdkError::Invalid("do_shortcode takes text".into())));
         }
         content => content.to_php_string(),
     };
+    rendered(state, content, ContextCall::DoShortcode)
+}
+
+/// `do_blocks( $content )` (SDK 0.10) as a visitor's request renders it, for
+/// `[capabilities] render_blocks`.
+fn do_blocks(state: &mut State, content: Vec<u8>) -> wasmtime::Result<Result<Value, SdkError>> {
+    if let Err(why) = state.grants.render_blocks() {
+        return Ok(Err(denied(why)));
+    }
+    rendered(state, content, ContextCall::DoBlocks)
+}
+
+/// What the site renders of `content` as `asked`, within the call's time:
+/// what other extensions take of it is not this one's.
+fn rendered(
+    state: &mut State,
+    content: Vec<u8>,
+    asked: fn(Vec<u8>, std::time::Duration) -> ContextCall,
+) -> wasmtime::Result<Result<Value, SdkError>> {
+    let large = |text: &[u8]| text.len() > MAX_EXPANDED;
     if large(&content) {
-        let why = "at most 8 MiB of content is searched for shortcodes";
+        let why = "at most 8 MiB of content is rendered";
         return Ok(Err(SdkError::Invalid(why.into())));
     }
     let (site, shared) = match state.live() {
         Ok((site, shared, _)) => (site.clone(), shared),
         Err(why) => return Ok(Err(why)),
     };
-    let call = ContextCall::DoShortcode(content, state.all_left().wall);
+    let call = asked(content, state.all_left().wall);
     let (began, before) = (state.meter.now(), shared.spent());
     let expanded = site.context(&call, &no_posts).map_err(failed);
     let nested = shared.spent().less(before);
@@ -5278,7 +5433,7 @@ fn do_shortcode(state: &mut State, content: &Value) -> wasmtime::Result<Result<V
     }
     Ok(
         expanded.and_then(|expanded| match large(&expanded.to_php_string()) {
-            true => Err(SdkError::Failed("the shortcodes made over 8 MiB".into())),
+            true => Err(SdkError::Failed("the content made over 8 MiB".into())),
             false => Ok(expanded),
         }),
     )
@@ -5533,6 +5688,18 @@ fn readable_taxonomies(state: &State, answer: Value) -> Value {
 /// package's own folder, `<id>/`, where a renamed port's files are served
 /// rather than the original plugin's folder (owner, 2026-12-06).
 fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, SdkError> {
+    match own_call(state, name, args)? {
+        ControlFlow::Break(own) => Ok(own),
+        ControlFlow::Continue(call) => state.site()?.context(&call, &no_posts).map_err(failed),
+    }
+}
+
+/// The call of the site [`own_package`] makes, or what it answers without.
+fn own_call(
+    state: &State,
+    name: &str,
+    args: Vec<Value>,
+) -> Result<ControlFlow<Value, ContextCall>, SdkError> {
     let file = state.grants.plugin_file.clone();
     let file = file.ok_or(SdkError::Invalid(format!(
         "a theme has no plugin file for {name}"
@@ -5540,18 +5707,64 @@ fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, Sdk
     let path = match (name, args.as_slice()) {
         ("plugins_url", []) | ("plugin_dir_url", []) => Value::String(Vec::new()),
         ("plugins_url", [Value::String(path)]) => Value::String(path.clone()),
-        ("plugin_basename", []) => return Ok(Value::String(file.into_bytes())),
+        ("plugin_basename", []) => {
+            return Ok(ControlFlow::Break(Value::String(file.into_bytes())));
+        }
         ("plugin_dir_path", []) => {
-            return Ok(Value::String(
-                format!("/wp-content/plugins/{}/", state.slug).into_bytes(),
-            ));
+            let path = format!("/wp-content/plugins/{}/", state.slug);
+            return Ok(ControlFlow::Break(Value::String(path.into_bytes())));
         }
         _ => return Err(SdkError::Invalid(format!("{name} takes its path only"))),
     };
     let main = file.rsplit('/').next().unwrap_or_default();
     let own = format!("{}/{main}", state.slug).into_bytes();
     let call = ContextCall::Get(name.into(), vec![path, Value::String(own)]);
-    state.site()?.context(&call, &no_posts).map_err(failed)
+    Ok(ControlFlow::Continue(call))
+}
+
+/// The addresses `init` may ask for (0.10): the site's own, which say
+/// nothing of a request.
+const ADDRESSES: [&str; 18] = [
+    "site_url",
+    "network_site_url",
+    "home_url",
+    "network_home_url",
+    "admin_url",
+    "network_admin_url",
+    "self_admin_url",
+    "includes_url",
+    "content_url",
+    "rest_url",
+    "get_rest_url",
+    "wp_login_url",
+    "wp_registration_url",
+    "wp_lostpassword_url",
+    "plugins_url",
+    "plugin_dir_url",
+    "plugin_dir_path",
+    "plugin_basename",
+];
+
+/// An address `init` asks for, answered by the site the extension loads on
+/// and kept, so that a change to it loads the extension again.
+fn init_address(state: &mut State, name: String, args: Vec<Value>) -> Result<Value, SdkError> {
+    let call = match name.starts_with("plugin") {
+        true => match own_call(state, &name, args)? {
+            ControlFlow::Break(own) => return Ok(own),
+            ControlFlow::Continue(call) => call,
+        },
+        false => ContextCall::Get(name.clone(), args),
+    };
+    let site = state.init_site.as_ref();
+    let site = site.ok_or(SdkError::Failed("init loads on no site".into()))?;
+    let value = site.context(&call, &no_posts).map_err(failed)?;
+    within(
+        MAX_ARGS,
+        "an address",
+        &[&String::from_utf8_lossy(&value.to_php_string())],
+    )?;
+    keep_read(state, &name, InitRead::Address(call, value.clone()))?;
+    Ok(value)
 }
 
 /// What an author archive shows of a user, which `[users] profiles` grants.
@@ -5816,7 +6029,7 @@ fn admin_page(params: &[Val]) -> AdminPage {
         _ => None,
     };
     let position = match optional(7) {
-        Some(Val::S32(position)) => Some(*position),
+        Some(Val::S32(position)) => Some(f64::from(*position)),
         _ => None,
     };
     AdminPage {
@@ -5885,6 +6098,41 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
         return Err(SdkError::Invalid(format!("page {} is added", page.slug)));
     }
     registered.pages.push(page);
+    Ok(())
+}
+
+/// `add_menu_page()` or `add_submenu_page()` at a position that may be a
+/// fraction, as `58.5` between two of core's menus (SDK 0.10).
+fn add_page_at(state: &mut State, params: &[Val]) -> Result<(), SdkError> {
+    let position = match params.get(1) {
+        Some(Val::Float64(position)) if position.is_finite() => Some(*position),
+        _ => return Err(SdkError::Invalid("a position is a number".into())),
+    };
+    let page = admin_page(params);
+    add_page(state, AdminPage { position, ..page })
+}
+
+/// `remove_submenu_page()` (SDK 0.10): of the extension's own menus freely,
+/// of core's as the manifest names the entry; one its site withheld is left
+/// in the menu, and `init` goes on.
+fn remove_submenu_page(state: &mut State, (menu, item): (String, String)) -> Result<(), SdkError> {
+    within(MAX_TEXT, "a menu and its entry", &[&menu, &item])?;
+    let pages = |registered: &Registrations| {
+        let mut pages = registered.pages.iter();
+        pages.any(|page| page.slug == menu || page.slug == item)
+    };
+    if !pages(state.registering()?) && !state.admit(|grants| grants.hidden_item(&menu, &item))? {
+        return state.dropped();
+    }
+    let hidden = &mut room(
+        state,
+        &always,
+        |r| r.hidden_items.len(),
+        MAX_PAGES,
+        "hidden menu entries",
+    )?
+    .hidden_items;
+    hidden.push((menu, item));
     Ok(())
 }
 
@@ -6219,7 +6467,22 @@ fn add_bar_node(
         capability,
         screens,
         priority,
+        class: String::new(),
     });
+    Ok(())
+}
+
+/// `add_node()`'s `meta` `class` (SDK 0.10) of an item the extension added.
+fn set_bar_node_class(state: &mut State, (id, class): (String, String)) -> Result<(), SdkError> {
+    within(MAX_NAME, "an item's class", &[&class])?;
+    if !state.admit(|grants| grants.bar_node(&id))? {
+        return state.dropped();
+    }
+    let mut nodes = state.registering()?.bar_nodes.iter_mut();
+    let Some(node) = nodes.find(|added| added.id == id) else {
+        return Err(SdkError::Invalid(format!("item {id} is not added")));
+    };
+    node.class = class;
     Ok(())
 }
 
@@ -6244,6 +6507,44 @@ fn own_settings(name: &str, what: &str) -> Result<(), SdkError> {
     }
 }
 
+/// The arguments of `register_setting()` the host reads. `show_in_rest` is
+/// true or false, or the name and the schema it has there.
+fn setting_args(args: &Value) -> Result<(), &'static str> {
+    let named = |args: &Value, names: &[&str]| {
+        let known = |(key, _): &(Key, Value)| {
+            let key = key.to_php_string();
+            names.iter().any(|name| name.as_bytes() == key)
+        };
+        args.as_array().is_some_and(|args| args.iter().all(known))
+    };
+    let known = ["type", "label", "description", "default", "show_in_rest"];
+    if !named(args, &known) {
+        return Err(
+            "a setting's arguments are its type, label, description, default and show_in_rest",
+        );
+    }
+    let rest = match args.get_str("show_in_rest") {
+        None | Some(Value::Bool(_)) => return Ok(()),
+        Some(rest) => rest,
+    };
+    let name = match rest.get_str("name") {
+        None => true,
+        Some(Value::String(name)) => {
+            let plain = |b: &u8| b.is_ascii_alphanumeric() || b"_-".contains(b);
+            (1..=64).contains(&name.len()) && name.iter().all(plain)
+        }
+        Some(_) => false,
+    };
+    let schema = rest.get_str("schema");
+    if named(rest, &["name", "schema"])
+        && name
+        && schema.is_none_or(|schema| schema.as_array().is_some())
+    {
+        return Ok(());
+    }
+    Err("a setting's show_in_rest is true, false, or a name and a schema")
+}
+
 fn register_setting(
     state: &mut State,
     (group, option, args, sanitize): (String, String, String, Option<u32>),
@@ -6255,12 +6556,7 @@ fn register_setting(
     }
     own_settings(&group, "settings group")?;
     let args = json(&args)?;
-    let known = |(key, _): &(Key, Value)| matches!(key, Key::String(key) if [&b"type"[..], b"label", b"description"].contains(&key.as_slice()));
-    if !args.as_array().is_some_and(|args| args.iter().all(known)) {
-        return Err(SdkError::Invalid(
-            "a setting's arguments are its type, label and description".into(),
-        ));
-    }
+    setting_args(&args).map_err(|why| SdkError::Invalid(why.into()))?;
     room(
         state,
         &always,
@@ -6278,7 +6574,11 @@ fn register_setting(
         priority: 10,
         accepted_args: 1,
     }));
-    registered.settings.push(Setting { group, option });
+    registered.settings.push(Setting {
+        group,
+        option,
+        args,
+    });
     Ok(())
 }
 
@@ -6712,13 +7012,16 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "chain" => |mut cx: Cx<'_>, (hook,): (String,)| answer(chain(cx.data_mut(), hook)),
             func_wrap "remove-core" => |cx: Cx<'_>, args| answer(core_filter(cx.data(), args, true)),
             func_wrap "restore-core" => |cx: Cx<'_>, args| answer(core_filter(cx.data(), args, false)),
-            func_wrap "run-step" => |cx: Cx<'_>, args| answer(run_step(cx.data(), args)),
+            func_wrap "run-step" => |cx: Cx<'_>, args| answer(run_step(cx.data(), args, Fired::Step)),
             func_wrap "current" => |cx: Cx<'_>, (): ()| {
                 Ok((cx.data().live().ok().and_then(|(_, shared, _)| shared.current()),))
             },
             func_wrap "did-action" => |cx: Cx<'_>, (hook,): (String,)| {
                 Ok((cx.data().live().map_or(0, |(_, shared, me)| shared.did_action(me, &hook)),))
             },
+        }),
+        interface!(linker, "hooks", 9, {
+            func_wrap "print-step" => |cx: Cx<'_>, args| answer(run_step(cx.data(), args, Fired::PrintStep)),
         }),
         interface!(linker, "options", 0, {
             func_wrap "get" => |mut cx: Cx<'_>, (name,): (String,)| answer(get_option(cx.data_mut(), &name)),
@@ -6773,6 +7076,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             },
             func_wrap "compose-html" => |cx: Cx<'_>, args| answer(compose_html(cx.data(), args)),
             func_wrap "compose-inner" => |cx: Cx<'_>, args| answer(compose_inner(cx.data(), args)),
+            func_wrap "do-blocks" => |mut cx: Cx<'_>, (text,): (Vec<u8>,)| {
+                do_blocks(cx.data_mut(), text)
+                    .and_then(|html| answer(html.map(|html| html.to_php_string())))
+            },
             func_wrap "compose-blocks" => |cx: Cx<'_>, args| answer(compose_blocks(cx.data(), args)),
         }),
         interface!(linker, "assets", 0, {
@@ -6922,9 +7229,14 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "wp-die" => |cx: Cx<'_>, args| answer(wp_die(cx.data(), args)),
         }),
         interface!(linker, "admin", 9, {
+            func_new "add-page-at" => dynamic(|state, params| {
+                result_val(add_page_at(state, params).map(|()| None))
+            }),
+            func_wrap "remove-submenu-page" => |mut cx: Cx<'_>, args| answer(remove_submenu_page(cx.data_mut(), args)),
             func_wrap "add-meta-box" => |mut cx: Cx<'_>, args| answer(add_meta_box(cx.data_mut(), args)),
             func_wrap "remove-meta-box" => |mut cx: Cx<'_>, args| answer(remove_meta_box(cx.data_mut(), args)),
             func_wrap "add-help-tab" => |cx: Cx<'_>, args| answer(add_help_tab(cx.data(), args)),
+            func_wrap "set-bar-node-class" => |mut cx: Cx<'_>, args| answer(set_bar_node_class(cx.data_mut(), args)),
             func_wrap "set-help-sidebar" => |cx: Cx<'_>, (content,): (String,)| {
                 answer(set_help(cx.data(), None, Some(content)))
             },
@@ -7069,6 +7381,13 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "remove" => |cx: Cx<'_>, (kind, id): (CustomizeKind, String)| {
                 Ok((yes(theme_call(cx.data(), ThemeCall::Uncustomize(kind, id))),))
             },
+            func_wrap "register-type" => |cx: Cx<'_>, (kind, name, own): (CustomizeKind, String, Vec<String>)| {
+                answer(customize_type(cx.data(), (kind, name), TypeTemplates::Own(own)))
+            },
+            func_wrap "register-type-like" => |cx: Cx<'_>, (kind, name, core): (CustomizeKind, String, String)| {
+                answer(customize_type(cx.data(), (kind, name), TypeTemplates::Core(core)))
+            },
+            func_wrap "change" => |cx: Cx<'_>, args| answer(customize_change(cx.data(), args)),
         }),
         interface!(linker, "db", 6, {
             func_wrap "prefix" => |cx: Cx<'_>, (): ()| answer(database(cx.data()).map(|(prefix, _)| prefix)),
@@ -7200,6 +7519,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "unspam" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Unspam)),
             func_wrap "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Trash)),
             func_wrap "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Untrash)),
+            func_wrap "add-where" => |mut cx: Cx<'_>, args| answer(limit_comments(cx.data_mut(), args)),
         }),
         interface!(linker, "terms", 7, {
             func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The settings a plugin registers with show_in_rest and a default, on
+# /wp/v2/settings for reference/rest/golden.sh, over own-settings.sql:
+# ext_shown by its option's name, ext_layout by a name and a schema, and
+# ext_unshown, which is not shown there. The writes put the database back
+# (method, target, flags, body).
+GET	/?rest_route=/wp/v2/settings
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_shown":12}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_shown":7}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_shown":"9"}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_shown":"many"}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_shown":null}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_layout_rest":{"cols":3,"wide":true}}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_layout_rest":{"cols":2}}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_layout_rest":{"cols":0}}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_layout_rest":{"rows":1}}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_layout_rest":null}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"ext_layout":{"cols":3},"ext_unshown":"x"}
+PUT	/?rest_route=/wp/v2/settings	form,restore	ext_shown=4&ext_layout_rest[cols]=5&title=Both

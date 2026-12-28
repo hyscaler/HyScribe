@@ -26,6 +26,16 @@ fn publishing_nests_and_restores() {
     assert_eq!(global(), None);
 }
 
+/// A post shown outside a rendering is the global one, not in the loop.
+#[test]
+fn a_shown_post_is_the_global_one() {
+    let shown = Global {
+        post: Some(3),
+        ..Global::default()
+    };
+    assert_eq!(with_post(3, global), Some(shown));
+}
+
 /// Inside [`kept`] a rendering publishes nothing, and what was published
 /// stays; after it, renderings publish again.
 #[test]

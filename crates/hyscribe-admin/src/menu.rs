@@ -14,7 +14,7 @@ use crate::icons::{admin_icon_name_for_dashicon, is_valid_icon_name, wp_get_icon
 use crate::own_taxonomies::TaxonomyScreen;
 use crate::own_types::OwnType;
 use crate::text;
-use hyscribe_phpser::{Value, add_query_arg, md5};
+use hyscribe_phpser::{Value, add_query_arg, float_to_string, md5, strnatcasecmp};
 use hyscribe_render::formatting::{sanitize_title, wptexturize};
 use hyscribe_render::number_format;
 
@@ -28,6 +28,9 @@ pub trait MenuUser {
     fn transient(&self, name: &str) -> Option<Vec<u8>>;
     /// The active extensions' admin pages, in the order added.
     fn plugin_pages(&self) -> Vec<PluginPage>;
+    /// The entries the active extensions take out with
+    /// `remove_submenu_page()`, each with its menu.
+    fn hidden_items(&self) -> Vec<(String, String)>;
     /// Whether the active theme has the classic Widgets screen, which
     /// [`crate::widgets::classic_screen`] answers.
     fn classic_widgets(&self) -> bool {
@@ -62,7 +65,7 @@ pub trait MenuUser {
 
 /// An extension's admin page (SDK 0.4), as `add_menu_page()` or
 /// `add_submenu_page()` added it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PluginPage {
     /// The parent's file or slug; none for a top level page.
     pub parent: Option<String>,
@@ -77,7 +80,7 @@ pub struct PluginPage {
     /// A top level page's icon: a `dashicons-*` class, or empty.
     pub icon: String,
     /// `$position`.
-    pub position: Option<i32>,
+    pub position: Option<f64>,
 }
 
 /// The Site Health count: the critical issues of the last cached check,
@@ -214,6 +217,9 @@ struct Menu {
     submenu: Submenu,
     menu_nopriv: Vec<String>,
     submenu_nopriv: Vec<(String, String)>,
+    /// The entries `remove_submenu_page()` took out, each with its menu: who
+    /// may open one stays as it was, where PHP refuses a plugin's page.
+    hidden: Vec<(String, Sub)>,
     page_hooks: Vec<(String, String)>,
     real_parents: Vec<(String, String)>,
     registered: Vec<String>,
@@ -335,7 +341,7 @@ fn add_menu_page(menu: &mut Menu, user: &dyn MenuUser, page: PluginPage) {
         .filter(|key| key.fract() == 0.0);
     // `$menu[] = ...`: past the largest integer key.
     let next = integers.max_by(f64::total_cmp).map_or(0.0, |max| max + 1.0);
-    let key = match page.position.map(f64::from) {
+    let key = match page.position {
         None => next,
         Some(position) if menu.items.iter().any(|(key, _)| *key == position) => {
             // `base_convert( substr( md5( $menu_slug . $menu_title ), -4 ), 16, 10 ) * 0.00001`.
@@ -365,9 +371,7 @@ fn add_submenu_page(menu: &mut Menu, user: &dyn MenuUser, parent: &str, page: Pl
     }
     let new = sub(&page.menu_title, &page.capability, &page.slug);
     let count = menu.submenu.get(parent).len();
-    let position = page
-        .position
-        .map(|position| position.max(0).unsigned_abs() as usize);
+    let position = page.position.map(|position| position.max(0.0) as usize);
     // A position past the last entry adds it last, as PHP appends it.
     menu.submenu
         .put(parent, position.map(|at| at.min(count)), new);
@@ -894,6 +898,7 @@ fn build(user: &dyn MenuUser, look: Look, back: &str) -> Menu {
         submenu,
         menu_nopriv: Vec::new(),
         submenu_nopriv: Vec::new(),
+        hidden: Vec::new(),
         real_parents: Vec::new(),
         registered: Vec::new(),
         actions: Vec::new(),
@@ -931,6 +936,15 @@ fn prune(menu: &mut Menu, user: &dyn MenuUser) {
         menu.real_parents.push((old, first));
     }
     add_plugin_pages(menu, user);
+    for (parent, slug) in user.hidden_items() {
+        let mut menus = menu.submenu.0.iter_mut();
+        let entries = menus.find(|(menu, _)| *menu == parent);
+        let found = entries.and_then(|(_, entries)| {
+            let at = entries.iter().position(|entry| entry.slug == slug)?;
+            Some(entries.remove(at))
+        });
+        menu.hidden.extend(found.map(|entry| (parent, entry)));
+    }
     // The `admin_menu` hooks add the file editors, which nobody here may use.
     for slug in ["theme-editor.php", "plugin-editor.php"] {
         menu.submenu_nopriv.push(("tools.php".into(), slug.into()));
@@ -949,7 +963,11 @@ fn prune(menu: &mut Menu, user: &dyn MenuUser) {
         }
         kept.push((key, entry));
     }
-    kept.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    // `uksort( $menu, 'strnatcasecmp' )`, in which 58.5 comes before 58.10.
+    kept.sort_by(|(a, _), (b, _)| {
+        let key = |at: &f64| float_to_string(*at).into_bytes();
+        strnatcasecmp(&key(a), &key(b))
+    });
     custom_order(&mut kept);
     // No separator after another, and none last.
     let mut tidy: Vec<(f64, Item)> = Vec::new();
@@ -1010,18 +1028,20 @@ fn admin_page_parent(menu: &Menu, screen: &Screen, parent_file: &mut String) -> 
             return menu.real_parent(screen.pagenow).to_string();
         }
     }
-    for (parent, entries) in &menu.submenu.0 {
-        for entry in entries {
-            let typed = !screen.typenow.is_empty()
-                && format!("{}?post_type={}", screen.pagenow, screen.typenow) == entry.slug;
-            let plain = screen.typenow.is_empty()
-                && screen.pagenow == entry.slug
-                && (parent_file.is_empty() || !parent_file.contains('?'));
-            let plugin = screen.plugin_page == Some(entry.slug.as_str());
-            if typed || plain || plugin {
-                *parent_file = parent.to_string();
-                return parent.to_string();
-            }
+    let shown = menu.submenu.0.iter();
+    let shown =
+        shown.flat_map(|(parent, entries)| entries.iter().map(move |entry| (parent, entry)));
+    let hidden = menu.hidden.iter().map(|(parent, entry)| (parent, entry));
+    for (parent, entry) in shown.chain(hidden) {
+        let typed = !screen.typenow.is_empty()
+            && format!("{}?post_type={}", screen.pagenow, screen.typenow) == entry.slug;
+        let plain = screen.typenow.is_empty()
+            && screen.pagenow == entry.slug
+            && (parent_file.is_empty() || !parent_file.contains('?'));
+        let plugin = screen.plugin_page == Some(entry.slug.as_str());
+        if typed || plain || plugin {
+            *parent_file = parent.to_string();
+            return parent.to_string();
         }
     }
     String::new()
@@ -1056,7 +1076,10 @@ fn can_access(menu: &Menu, user: &dyn MenuUser, screen: &Screen, parent_file: &m
         return false;
     }
     let reached = |e: &&Sub| screen.plugin_page == Some(e.slug.as_str()) || e.slug == page;
-    if let Some(entry) = menu.submenu.get(&parent).iter().find(reached) {
+    let hidden = menu.hidden.iter().filter(|(menu, _)| *menu == parent);
+    let entries = menu.submenu.get(&parent).iter();
+    let mut entries = entries.chain(hidden.map(|(_, entry)| entry));
+    if let Some(entry) = entries.find(reached) {
         return user.can(&entry.cap);
     }
     menu.items

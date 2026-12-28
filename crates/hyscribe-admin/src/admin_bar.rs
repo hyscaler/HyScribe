@@ -88,6 +88,8 @@ pub struct ExtNode {
     pub href: String,
     /// The priority of the `admin_bar_menu` callback that adds it.
     pub priority: i32,
+    /// `meta['class']`.
+    pub class: String,
 }
 
 /// A node's `meta`.
@@ -160,7 +162,10 @@ impl Bar {
     fn extensions(&mut self, pending: &mut Vec<ExtNode>, before: i32) {
         let due = pending.partition_point(|node| node.priority < before);
         for node in pending.drain(..due) {
-            let meta = Meta::default();
+            let meta = Meta {
+                class: node.class,
+                ..Meta::default()
+            };
             self.add(&node.id, &node.parent, node.title, node.href, meta);
         }
     }
@@ -703,7 +708,7 @@ impl Bar {
         if matches!(skip, Skip::Past) {
             out.push_str("\t\t\t\t\t\t\t<div id=\"wp-toolbar-skip-target\"></div>\n");
         }
-        out.push_str("\t\t\t\t\t</div>\n\n\t\t\n");
+        out.push_str("\t\t\t\t\t</div>\n\n\t\t");
         out
     }
 }
@@ -912,7 +917,6 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
         Skip::Past
     };
     let rendered = bar.render(browser, skip);
-    let rendered = rendered.strip_suffix('\n').unwrap_or(&rendered);
     format!("{script}\t\t{rendered}")
 }
 

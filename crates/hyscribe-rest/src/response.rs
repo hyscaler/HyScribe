@@ -6,6 +6,8 @@
 
 use hyscribe_phpser::{Key, Value, add_query_arg, add_query_values, urlencode_deep};
 
+use crate::filters::entry;
+
 /// A `WP_Error` with one code, its message and data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RestError {
@@ -89,6 +91,9 @@ pub struct Response {
     links: Vec<(String, Value)>,
     /// Whether the totals were set as strings, as the comments' are.
     string_totals: bool,
+    /// What a list shows in the response's place: an error is an object of
+    /// its own there.
+    in_list: Option<Box<Value>>,
 }
 
 impl Response {
@@ -100,6 +105,7 @@ impl Response {
             data,
             links: Vec::new(),
             string_totals: false,
+            in_list: None,
         }
     }
 
@@ -143,6 +149,101 @@ impl Response {
     /// A link to `rel` as `get_response_links()` gives it.
     pub(crate) fn add_link_attributes(&mut self, rel: &str, link: Value) {
         self.links.push((rel.into(), link));
+    }
+
+    /// The response shown as `value` in a list.
+    pub(crate) fn listed_as(self, value: Value) -> Response {
+        Response {
+            in_list: Some(Box::new(value)),
+            ..self
+        }
+    }
+
+    /// Whether an error stands in the item's place.
+    pub(crate) fn replaced(&self) -> bool {
+        self.in_list.is_some()
+    }
+
+    /// The `WP_REST_Response` a callback is handed, `data` in place of its
+    /// own, its links under their relations.
+    pub(crate) fn as_object(&self, data: Value) -> Value {
+        let headers = self.headers.iter();
+        let headers = headers.map(|(name, value)| entry(name, text(value.as_str())));
+        let mut links: Vec<(Key, Vec<Value>)> = Vec::new();
+        for (rel, link) in &self.links {
+            let attributes = link.as_array().unwrap_or_default().iter();
+            // The hints are added as the response is sent.
+            let sent = [b"href".as_slice(), b"targetHints"];
+            let own = attributes
+                .filter(|(key, _)| !sent.iter().any(|name| *key == Key::String(name.to_vec())));
+            let link = object([
+                ("href", link.get_str("href").cloned().unwrap_or_default()),
+                ("attributes", Value::Array(own.cloned().collect())),
+            ]);
+            let rel = Key::String(rel.as_bytes().to_vec());
+            match links.iter_mut().find(|(known, _)| *known == rel) {
+                Some((_, links)) => links.push(link),
+                None => links.push((rel, vec![link])),
+            }
+        }
+        let links = links.into_iter().map(|(rel, links)| (rel, list(links)));
+        Value::Object {
+            class: b"WP_REST_Response".to_vec(),
+            properties: vec![
+                entry("data", data),
+                entry("headers", Value::Array(headers.collect())),
+                entry("status", Value::Int(self.status.into())),
+                entry("links", Value::Array(links.collect())),
+            ],
+        }
+    }
+
+    /// What a callback answered in the response's place, its data through
+    /// `restore`: a response's data, status and links, an error, or data
+    /// alone. Headers are the host's.
+    pub(crate) fn answered(self, answer: Value, restore: impl FnOnce(Value) -> Value) -> Response {
+        // An object comes back as its properties.
+        let has = |names: &[&str]| names.iter().all(|name| answer.get_str(name).is_some());
+        if has(&["errors", "error_data"]) {
+            let (error, listed) = crate::filters::error_of(answer.as_array().unwrap_or_default());
+            return error.listed_as(listed);
+        }
+        if !has(&["data", "headers", "status", "links"]) {
+            return Response::new(restore(answer), 200);
+        }
+        let get = |name: &str| answer.get_str(name);
+        let status = get("status").and_then(|status| u16::try_from(status.to_int()).ok());
+        // A redirect has no address here.
+        let known = |status: &u16| (200..300).contains(status) || (400..600).contains(status);
+        let mut links = Vec::new();
+        for (rel, of) in get("links").and_then(Value::as_array).unwrap_or_default() {
+            for (_, link) in of.as_array().unwrap_or_default() {
+                let attributes = link.get_str("attributes").and_then(Value::as_array);
+                let mut held = attributes.unwrap_or_default().to_vec();
+                let href = link.get_str("href").cloned().unwrap_or_default();
+                let rel = String::from_utf8_lossy(&rel.to_php_string()).into_owned();
+                let hints = self
+                    .hints(&rel, &href)
+                    .map(|hints| entry("targetHints", hints));
+                held.push(entry("href", href));
+                held.extend(hints);
+                links.push((rel, Value::Array(held)));
+            }
+        }
+        Response {
+            data: restore(get("data").cloned().unwrap_or_default()),
+            status: status.filter(known).unwrap_or(self.status),
+            links,
+            ..self
+        }
+    }
+
+    /// The `targetHints` of the response's own link of `rel` to `href`.
+    fn hints(&self, rel: &str, href: &Value) -> Option<Value> {
+        let own =
+            |(known, link): &&(String, Value)| known == rel && link.get_str("href") == Some(href);
+        let (_, link) = self.links.iter().find(own)?;
+        link.get_str("targetHints").cloned()
     }
 
     /// `is_error()`.
@@ -194,6 +295,9 @@ impl Response {
     /// The data with its links under `_links`, as
     /// `prepare_response_for_collection()` and `response_to_data()` give it.
     pub fn into_data(self) -> Value {
+        if let Some(listed) = self.in_list {
+            return *listed;
+        }
         let links = self.compact_links();
         let mut data = self.data;
         if let (Some(links), Value::Array(entries)) = (links, &mut data) {
@@ -268,3 +372,6 @@ pub(crate) fn pages_linked(
         response.header("Link", &links.join(", "));
     }
 }
+
+#[cfg(test)]
+mod tests;

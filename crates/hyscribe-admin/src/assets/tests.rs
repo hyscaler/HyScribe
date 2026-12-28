@@ -200,7 +200,7 @@ fn registered_scripts_print_as_php_prints_them() {
 /// own script's only, and inline code loses its tags as in PHP.
 #[test]
 fn scripts_never_need_themselves() {
-    let mut assets = Assets::default();
+    let mut assets = Assets::new();
     let deps = |list: &[&str]| list.iter().map(|d| (*d).to_string()).collect::<Vec<_>>();
     assets.register_script("a", "/a.js", &deps(&["b"]), "");
     assert!(assets.needs_itself("b", &deps(&["a"])));
@@ -546,7 +546,7 @@ fn a_script_s_module_dependencies_are_sanitized() {
 /// overflowing the stack, and the one within it prints with what it needs.
 #[test]
 fn a_long_chain_of_scripts_is_bounded() {
-    let mut assets = Assets::default();
+    let mut assets = Assets::new();
     assets.register_script("s0", "/s0.js", &[], "");
     for i in 1..5000 {
         let deps = [format!("s{}", i - 1)];
@@ -557,7 +557,7 @@ fn a_long_chain_of_scripts_is_bounded() {
     assert!(printed.is_empty());
     // The longest chain served has MAX_DEPTH scripts; one more is left out.
     for (length, served) in [(100, 100), (MAX_DEPTH, MAX_DEPTH), (MAX_DEPTH + 1, 0)] {
-        let mut assets = Assets::default();
+        let mut assets = Assets::new();
         assets.register_script("s0", "/s0.js", &[], "");
         for i in 1..length {
             let deps = [format!("s{}", i - 1)];
@@ -628,4 +628,17 @@ fn the_script_loader_tag_filter_is_applied_to_a_tag_with_a_source() {
     let text = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
     assert_eq!(text(&args[0]), "ext-one");
     assert!(text(&args[1]).ends_with("/x/one.js?ver=1"), "{args:?}");
+}
+
+/// A style that needs others prints after them, and one that would need
+/// itself is not registered.
+#[test]
+fn a_registered_style_prints_after_what_it_needs() {
+    let mut assets = Assets::new();
+    let deps = |handles: &[&str]| handles.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assets.register_style_needing("ext-a", "/a.css", &deps(&["wp-components"]), "1");
+    assets.register_style_needing("ext-b", "/b.css", &deps(&["ext-b"]), "1");
+    assert!(!assets.styles.added.contains_key("ext-b"));
+    let held = &assets.styles.added["ext-a"];
+    assert_eq!(held.deps, ["wp-components"]);
 }

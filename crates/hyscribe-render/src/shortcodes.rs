@@ -99,7 +99,7 @@ pub struct ShortcodeBounds {
 }
 
 impl ShortcodeBounds {
-    fn late(&self) -> bool {
+    pub(crate) fn late(&self) -> bool {
         let now = std::time::Instant::now();
         self.until.saturating_duration_since(now).is_zero()
     }
@@ -122,7 +122,7 @@ impl Renderer<'_> {
     }
 
     /// Whether [`Renderer::do_shortcode_within`]'s bounds let one more run.
-    fn may_expand(&self) -> bool {
+    pub(crate) fn may_expand(&self) -> bool {
         self.shortcode_bounds
             .is_none_or(|left| left.room > 0 && !left.late())
     }

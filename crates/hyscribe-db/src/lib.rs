@@ -26,7 +26,9 @@ use hyscribe_model::{
     UserField,
 };
 use hyscribe_sqlcheck::CheckedStatement;
-use hyscribe_sqlcheck::clauses::{Clauses, Compare, JoinKind, Operand, Ref, Scalar};
+use hyscribe_sqlcheck::clauses::{
+    Clauses, CommentColumn, CommentLimits, Compare, JoinKind, Operand, Ref, Scalar,
+};
 
 pub use dialect::Connection;
 use dialect::{Access, DatePart, Dialect};
@@ -446,6 +448,9 @@ pub struct Db {
     shared: bool,
     /// The connections of `pool` that requests may hold between statements.
     holds: Arc<tokio::sync::Semaphore>,
+    /// What the extensions leave out of the queries of comments made through
+    /// this connection ([`Db::limited`]).
+    limits: Option<Arc<CommentLimits>>,
 }
 
 /// How many of the read pool's 8 connections requests hold between their
@@ -468,7 +473,23 @@ impl Db {
             kept: None,
             shared: false,
             holds: Arc::new(tokio::sync::Semaphore::new(HOLDS)),
+            limits: None,
         })
+    }
+
+    /// The connection whose queries of comments leave out what `limits` do.
+    pub fn limited(&self, limits: CommentLimits) -> Db {
+        Db {
+            limits: (!limits.is_empty()).then(|| Arc::new(limits)),
+            ..self.clone()
+        }
+    }
+
+    /// The conditions of [`Db::limited`] on a query of comments.
+    pub(crate) fn limit_comments(&self, sql: &mut Sql) {
+        if let Some(limits) = &self.limits {
+            comment_limits(sql, limits);
+        }
     }
 
     /// The read connection with the configuration's `home` and `siteurl`, by
@@ -1320,10 +1341,11 @@ impl Db {
     pub async fn comments(&self, post_id: u64) -> Result<Vec<Comment>, DbError> {
         let mut sql = select_comments(
             " FROM {prefix}comments \
-             WHERE comment_post_ID = ? AND comment_approved = '1' AND comment_type NOT IN ({hidden}) \
-             ORDER BY comment_date_gmt ASC, comment_ID ASC",
+             WHERE comment_post_ID = ? AND comment_approved = '1' AND comment_type NOT IN ({hidden})",
         );
         sql.bind(Bind::Int(post_id));
+        self.limit_comments(&mut sql);
+        sql.push(" ORDER BY comment_date_gmt ASC, comment_ID ASC");
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
     }
@@ -1348,6 +1370,7 @@ impl Db {
             sql.push(" AND comment_ID = ?");
             sql.bind(Bind::Signed(only));
         }
+        self.limit_comments(&mut sql);
         sql.push(" ORDER BY comment_date_gmt ASC, comment_ID ASC");
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
@@ -1364,10 +1387,12 @@ impl Db {
         let mut sql = select_comments(
             " FROM {prefix}comments \
              WHERE comment_post_ID = ? AND comment_approved = '0' AND comment_type NOT IN ({hidden}) \
-             AND user_id = ? ORDER BY comment_date_gmt ASC, comment_ID ASC",
+             AND user_id = ?",
         );
         sql.bind(Bind::Int(post_id));
         sql.bind(Bind::Int(user));
+        self.limit_comments(&mut sql);
+        sql.push(" ORDER BY comment_date_gmt ASC, comment_ID ASC");
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
     }
@@ -1381,6 +1406,7 @@ impl Db {
         );
         sql.bind(Bind::Int(post_id));
         sql.bind(Bind::Text(date_gmt.into()));
+        self.limit_comments(&mut sql);
         let row = self.one(sql).await?;
         integer(&row, "found").map_err(db_error)
     }
@@ -1396,11 +1422,12 @@ impl Db {
             " FROM {prefix}comments JOIN {prefix}posts ON comment_post_ID = ID \
              WHERE (? IS NULL AND (post_status = 'publish' \
              OR (post_status = 'inherit' AND post_type = 'attachment')) OR comment_post_ID = ?) \
-             AND comment_approved = '1' AND comment_type NOT IN ({hidden}) \
-             ORDER BY comment_date_gmt DESC LIMIT ?",
+             AND comment_approved = '1' AND comment_type NOT IN ({hidden})",
         );
         sql.bind(Bind::Maybe(post));
         sql.bind(Bind::Maybe(post));
+        self.limit_comments(&mut sql);
+        sql.push(" ORDER BY comment_date_gmt DESC LIMIT ?");
         sql.bind(Bind::Int(limit));
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
@@ -1412,9 +1439,10 @@ impl Db {
         let mut sql = select_comments(
             " FROM {prefix}comments JOIN {prefix}posts ON comment_post_ID = ID \
              WHERE post_status = 'publish' AND comment_approved = '1' \
-             AND comment_type NOT IN ({hidden}) \
-             ORDER BY comment_date_gmt DESC, comment_ID DESC LIMIT ?",
+             AND comment_type NOT IN ({hidden})",
         );
+        self.limit_comments(&mut sql);
+        sql.push(" ORDER BY comment_date_gmt DESC, comment_ID DESC LIMIT ?");
         sql.bind(Bind::Int(limit));
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
@@ -1432,7 +1460,9 @@ impl Db {
              AND comment_post_ID IN (SELECT ID FROM {prefix}posts WHERE ",
         );
         post_criteria(&mut sql, query);
-        sql.push(") ORDER BY comment_date_gmt DESC LIMIT ?");
+        sql.push(")");
+        self.limit_comments(&mut sql);
+        sql.push(" ORDER BY comment_date_gmt DESC LIMIT ?");
         sql.bind(Bind::Int(limit));
         let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
@@ -2681,24 +2711,62 @@ fn conditions(sql: &mut Sql, clauses: Option<&Clauses>) {
     for (column, compare, operand) in clauses.map_or(&[][..], Clauses::conditions) {
         sql.push(" AND ");
         reference(sql, *column);
-        sql.push(match compare {
-            Compare::Equal => " = ?",
-            Compare::NotEqual => " != ?",
-            Compare::Less => " < ?",
-            Compare::LessOrEqual => " <= ?",
-            Compare::Greater => " > ?",
-            Compare::GreaterOrEqual => " >= ?",
-            Compare::In => " IN (",
-            Compare::NotIn => " NOT IN (",
-            Compare::Like => " LIKE ?",
-            Compare::NotLike => " NOT LIKE ?",
-            Compare::IsNull => " IS NULL",
-            Compare::IsNotNull => " IS NOT NULL",
-        });
-        match operand {
-            Operand::Nothing => {}
-            Operand::One(value) => sql.bind(scalar(value)),
-            Operand::List(items) => list(sql, items.iter().map(scalar)),
+        compared(sql, *compare, operand);
+    }
+}
+
+/// `{compare} {operand}` after a column.
+fn compared(sql: &mut Sql, compare: Compare, operand: &Operand) {
+    sql.push(match compare {
+        Compare::Equal => " = ?",
+        Compare::NotEqual => " != ?",
+        Compare::Less => " < ?",
+        Compare::LessOrEqual => " <= ?",
+        Compare::Greater => " > ?",
+        Compare::GreaterOrEqual => " >= ?",
+        Compare::In => " IN (",
+        Compare::NotIn => " NOT IN (",
+        Compare::Like => " LIKE ?",
+        Compare::NotLike => " NOT LIKE ?",
+        Compare::IsNull => " IS NULL",
+        Compare::IsNotNull => " IS NOT NULL",
+    });
+    match operand {
+        Operand::Nothing => {}
+        Operand::One(value) => sql.bind(scalar(value)),
+        Operand::List(items) => list(sql, items.iter().map(scalar)),
+    }
+}
+
+/// `AND` each condition of `limits`. One on the post holds for a comment whose
+/// post meets it; one that leaves posts out keeps a comment of no post.
+fn comment_limits(sql: &mut Sql, limits: &CommentLimits) {
+    if limits.is_nothing() {
+        sql.push(" AND 1 = 0");
+    }
+    for (column, compare, operand) in limits.conditions() {
+        match column {
+            CommentColumn::Comment(name) => {
+                sql.push(" AND {prefix}comments.");
+                sql.push(name);
+                compared(sql, *compare, operand);
+            }
+            CommentColumn::Post(name) => {
+                let left_out = match compare {
+                    Compare::NotEqual => Some(Compare::Equal),
+                    Compare::NotIn => Some(Compare::In),
+                    Compare::NotLike => Some(Compare::Like),
+                    _ => None,
+                };
+                sql.push(match left_out {
+                    Some(_) => " AND NOT EXISTS (",
+                    None => " AND EXISTS (",
+                });
+                sql.push("SELECT 1 FROM {prefix}posts hs_p WHERE hs_p.ID = {prefix}comments.comment_post_ID AND hs_p.");
+                sql.push(name);
+                compared(sql, left_out.unwrap_or(*compare), operand);
+                sql.push(")");
+            }
         }
     }
 }

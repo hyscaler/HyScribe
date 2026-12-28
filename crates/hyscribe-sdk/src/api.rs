@@ -123,6 +123,25 @@ pub mod hooks {
         run::<P>(hook, args.to_vec(), false);
     }
 
+    /// `ob_start(); do_action( $hook, ...$args ); return ob_get_clean();`
+    /// (SDK 0.10): the strings the callbacks answer, the plugin's own and
+    /// another extension's, in the order they run, for the place that fires
+    /// the action. It is printed as it is, so escape nothing twice.
+    pub fn print<P: Plugin>(hook: &str, args: &[Value]) -> String {
+        let (token, links) = wit::chain(hook).unwrap_or_default();
+        let said = links.into_iter().filter_map(|link| match link {
+            Link::Mine(callback) => P::invoke(callback, args.to_vec()).ok(),
+            Link::Others(step) => wit::print_step(token, step, &to_wit(args))
+                .ok()
+                .map(Value::__from_wit),
+        });
+        said.filter_map(|said| match said {
+            Value::Text(text) => Some(text),
+            _ => None,
+        })
+        .collect()
+    }
+
     /// `has_filter( $hook )`: whether a callback is on the hook, the
     /// plugin's own or another extension's, as [`filter`] would run them
     /// (core's are not counted); false where the chain is refused, as in
@@ -530,6 +549,13 @@ pub mod blocks {
     use super::SdkError;
     use crate::Value;
     use crate::sys::blocks as wit;
+
+    /// `do_blocks( $text )` (SDK 0.10) anywhere in a request, for
+    /// `[capabilities] render_blocks`: as a visitor sees it, with no global
+    /// post, and without the stylesheets its blocks would add to the page.
+    pub fn do_blocks(text: &str) -> Result<Vec<u8>, SdkError> {
+        wit::do_blocks(text.as_bytes())
+    }
 
     /// A piece of what a block prints ([`compose`]).
     #[derive(Clone, Debug, PartialEq)]
@@ -1406,6 +1432,37 @@ pub mod customize {
     pub fn remove(kind: CustomizeKind, id: &str) -> bool {
         wit::remove(kind, id)
     }
+
+    /// `$wp_customize->register_section_type()` or `register_control_type()`
+    /// of a type of the theme's own, with its JavaScript template
+    /// (`render_template()` or `content_template()`), empty for none
+    /// (SDK 0.10).
+    pub fn register_type(kind: CustomizeKind, name: &str, template: &str) -> Result<(), SdkError> {
+        wit::register_type(kind, name, &[String::from(template)])
+    }
+
+    /// `$wp_customize->register_panel_type()`, with its `content_template()`
+    /// and its `render_template()` (SDK 0.10).
+    pub fn register_panel_type(name: &str, content: &str, frame: &str) -> Result<(), SdkError> {
+        let templates = [String::from(content), String::from(frame)];
+        wit::register_type(CustomizeKind::Panel, name, &templates)
+    }
+
+    /// Registers a type whose class extends one of core's without templates
+    /// of its own: a panel or section like `default`, a control like
+    /// `color`, `media`, `upload`, `image` or `cropped_image` (SDK 0.10).
+    pub fn register_type_like(kind: CustomizeKind, name: &str, core: &str) -> Result<(), SdkError> {
+        wit::register_type_like(kind, name, core)
+    }
+
+    /// Presents a panel, section, setting or control that is there otherwise,
+    /// core's or the theme's (SDK 0.10), as PHP sets a property of it:
+    /// `$wp_customize->get_setting( 'blogname' )->transport = 'postMessage'`
+    /// is `change(CustomizeKind::Setting, "blogname",
+    /// r#"{"transport":"postMessage"}"#)`.
+    pub fn change(kind: CustomizeKind, id: &str, args: &str) -> Result<(), SdkError> {
+        wit::change(kind, id, args)
+    }
 }
 
 /// Admin pages and the settings API (SDK 0.4), registered in `init`: the
@@ -1473,6 +1530,36 @@ pub mod admin {
             "",
             position,
         )
+    }
+
+    /// [`add_menu_page`] at a position that may be a fraction (SDK 0.10), as
+    /// `58.5`, which PHP takes for a menu between 58 and 59.
+    pub fn add_menu_page_at(
+        (page_title, menu_title): (&str, &str),
+        capability: &str,
+        menu_slug: &str,
+        callback: impl Into<u32>,
+        icon: &str,
+        position: f64,
+    ) -> Result<(), SdkError> {
+        let page = Page {
+            parent: None,
+            page_title: page_title.into(),
+            menu_title: menu_title.into(),
+            capability: capability.into(),
+            slug: menu_slug.into(),
+            callback: callback.into(),
+            icon: icon.into(),
+            position: None,
+        };
+        wit::add_page_at(&page, position)
+    }
+
+    /// `remove_submenu_page( $menu_slug, $submenu_slug )` (SDK 0.10) in
+    /// `init`: the entry leaves the menu, and whoever could open its page
+    /// still can. An entry of WordPress's needs `[admin] hidden_items`.
+    pub fn remove_submenu_page(menu_slug: &str, submenu_slug: &str) -> Result<(), SdkError> {
+        wit::remove_submenu_page(menu_slug, submenu_slug)
     }
 
     fn add(
@@ -1646,6 +1733,12 @@ pub mod admin {
         (screens, priority): (&str, i32),
     ) -> Result<(), SdkError> {
         wit::add_bar_node(id, parent, title, href, capability, screens, priority)
+    }
+
+    /// The `meta` `class` of an item [`add_admin_bar_node`] added (SDK 0.10),
+    /// in `init`.
+    pub fn set_admin_bar_node_class(id: &str, class: &str) -> Result<(), SdkError> {
+        wit::set_bar_node_class(id, class)
     }
 
     /// `settings_fields( $option_group )`: the hidden fields its form sends.
@@ -1998,7 +2091,7 @@ pub mod context {
 
     conditionals! {
         is_front_page, is_home, is_single, is_page, is_archive, is_category, is_tag,
-        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop, is_feed, is_ssl,
+        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop, is_feed, is_comment_feed, is_ssl,
         is_attachment, is_date, is_day, is_month, is_year, is_time, is_embed, is_preview,
         is_privacy_policy, is_tax, is_page_template, is_admin, is_blog_admin, is_network_admin,
         is_multisite, wp_doing_ajax, wp_doing_cron, is_user_logged_in, is_admin_bar_showing,
@@ -2730,7 +2823,18 @@ pub mod comments {
     use alloc::string::String;
 
     use super::SdkError;
+    use crate::Value;
     use crate::sys::comments as wit;
+
+    /// `$clauses['where'] .= " AND {column} {compare} {value}"` (SDK 0.10) on
+    /// `comments_clauses` and `comment_feed_where`: only comments that meet
+    /// it are listed and counted. `column` is one of the comments' own, or
+    /// `post_type`, `post_status`, `post_author`, `post_parent`, `post_date`
+    /// or `post_date_gmt` of the post commented on; `compare` as
+    /// [`super::main_query::add_where`] takes it.
+    pub fn add_where(column: &str, compare: &str, value: &Value) -> Result<(), SdkError> {
+        wit::add_where(column, compare, &value.__to_wit())
+    }
 
     /// `wp_insert_comment( $commentdata )`, `$commentdata` as JSON and
     /// slashed, as PHP takes it (`comment_post_ID`, `comment_author`,

@@ -1,0 +1,12 @@
+# The rows PHP WordPress writes for the action option-default (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-28 07:28:10 to 2026-12-28 07:28:10 UTC.
+# %wp_options:1% is 131.
+# %wp_options:2% is 132.
+wp_options	oracle_changed	+	autoload	auto
+wp_options	oracle_changed	+	option_id	%wp_options:1%
+wp_options	oracle_changed	+	option_name	oracle_changed
+wp_options	oracle_changed	+	option_value	other
+wp_options	oracle_stored	+	autoload	off
+wp_options	oracle_stored	+	option_id	%wp_options:2%
+wp_options	oracle_stored	+	option_name	oracle_stored
+wp_options	oracle_stored	+	option_value	later

@@ -162,6 +162,7 @@ fn the_toolbar_has_its_styles_in_the_head_and_its_place_in_the_footer() {
             body_opened,
             content_styles: &[],
             background: &[],
+            own_file: &|_| false,
         };
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         (text(page.wp_head()), text(page.wp_footer()))
@@ -315,6 +316,7 @@ fn the_footer_hoists_the_content_s_block_styles_after_the_library() {
         body_opened: false,
         content_styles: &styles,
         background: &[],
+        own_file: &|_| false,
     };
     let head = page.wp_head();
     let footer = page.wp_footer();
@@ -413,6 +415,7 @@ fn a_classic_footer_prints_the_a11y_regions_when_loaded() {
             body_opened: false,
             content_styles: &[],
             background: &[],
+            own_file: &|_| false,
         };
         String::from_utf8(page.wp_footer()).unwrap()
     };
@@ -421,4 +424,49 @@ fn a_classic_footer_prints_the_a11y_regions_when_loaded() {
     let regions = loaded.find("a11y-speak-polite").unwrap();
     assert!(emoji < regions, "{loaded}");
     assert!(!footer(&Bar(false)).contains("a11y-speak-polite"));
+}
+
+/// The font faces of the settings, a file of the theme's at its own address
+/// or, where it has none, its parent's: for a theme without a `theme.json` as
+/// well.
+#[test]
+fn a_classic_theme_prints_the_font_faces_of_its_settings() {
+    let theme = crate::theme::load("hyscribe-fixture-child", None);
+    let json = br#"{"version":3,"settings":{"typography":{"fontFamilies":[{"name":"K","slug":"k","fontFamily":"K, serif","fontFace":[{"fontFamily":"K","src":["file:./fonts/own.woff2"]},{"fontFamily":"K","fontWeight":"700","src":["file:./fonts/parent.woff2"]}]}]}}}"#;
+    let request = Request::default();
+    let title = DocumentTitle {
+        title: String::new(),
+        page: None,
+        context: crate::head::title::Context::Site(String::new()),
+    };
+    let head = |json: Option<&[u8]>| {
+        let global = crate::theme::classic_global_styles((json, None), None, &|_| {
+            hyscribe_phpser::Value::Bool(false)
+        });
+        let queue = Mutex::new(Enqueued::default());
+        let page = ClassicPage {
+            theme: &theme,
+            global: &global,
+            site: &Bar(false),
+            request: &request,
+            title: &title,
+            supports: &|_| false,
+            stylesheet: "hyscribe-fixture-child",
+            enqueued: &queue,
+            hole: "<!-- hole -->",
+            body_opened: false,
+            content_styles: &[],
+            background: &[],
+            own_file: &|path| path == "fonts/own.woff2",
+        };
+        String::from_utf8(page.wp_head()).unwrap()
+    };
+    let fonts = head(Some(json));
+    for url in [
+        "/wp-content/themes/hyscribe-fixture-child/fonts/own.woff2'",
+        "/wp-content/themes/twentytwentyfive/fonts/parent.woff2'",
+    ] {
+        assert!(fonts.contains(url), "{url}\n{fonts}");
+    }
+    assert!(!head(None).contains("wp-fonts-local"));
 }

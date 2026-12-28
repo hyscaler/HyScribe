@@ -3145,6 +3145,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         let headers = [
             ("json", "content-type", "application/json"),
             ("form", "content-type", "application/x-www-form-urlencoded"),
+            ("json", "content-type", "application/json"),
             (
                 "multipart",
                 "content-type",
@@ -3333,6 +3334,7 @@ async fn basics_are_php_s(
     }
     let flags = [
         ("form", "content-type", "application/x-www-form-urlencoded"),
+        ("json", "content-type", "application/json"),
         (
             "cookie",
             "cookie",
@@ -4069,7 +4071,9 @@ async fn singular_reads_without_hooks(site: &Arc<crate::Site>) {
         ("error".into(), "404".into()),
     ]);
     let hits = site.db.cache_stats().hits;
-    let outcome = crate::route(site, (&uri, &uri), &vars, None).await.unwrap();
+    let outcome = crate::found(site, (&uri, &uri), &vars, None, &mut None)
+        .await
+        .unwrap();
     assert!(matches!(outcome, crate::Outcome::Feed(page, _) if page.request.posts.is_empty()));
     assert_eq!(site.db.cache_stats().hits, hits);
 }
@@ -4695,7 +4699,7 @@ async fn a_post_that_cannot_be_read_fails_the_request_that_reaches_it() {
         let uri: axum::http::Uri = format!("/?{query}").parse().unwrap();
         break_post(&config, broken).await;
         per_request.db.flush();
-        let routed = crate::route(&per_request, (&uri, &uri), &asked, None).await;
+        let routed = crate::found(&per_request, (&uri, &uri), &asked, None, &mut None).await;
         mend_posts(&config).await;
         answers.push((query, routed.err().map(|err| err.to_string())));
     }
@@ -6423,6 +6427,7 @@ mod clients;
 mod downloads;
 mod duplicates;
 mod form_checks;
+mod frame;
 mod headers;
 mod lists;
 mod own_caps;

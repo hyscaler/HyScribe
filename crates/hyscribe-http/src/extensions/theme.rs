@@ -38,7 +38,7 @@ use hyscribe_render::{avatar_url, nobody_avatar_url, the_excerpt, user_avatar_ur
 use hyscribe_rest::{is_core_pattern, is_core_pattern_category};
 use tokio::runtime::Handle;
 
-use super::customize::{Entry, Registry, Setting};
+use super::customize::{Entry, Registry, Setting, Type};
 use super::url_posts::{self, Named};
 use super::{UNSERVED, attachments, helpers, lock, reads, site_info, urls};
 use crate::Site;
@@ -275,8 +275,9 @@ const NO_SITE: &str = "the site is not read here";
 
 /// The conditional tags and values an extension's `context` reads (SDK
 /// 0.6), answered as a theme's tags are.
-const CONDITIONALS: [&str; 30] = [
+const CONDITIONALS: [&str; 31] = [
     "is_feed",
+    "is_comment_feed",
     "is_post_type_archive",
     "is_front_page",
     "is_home",
@@ -1379,6 +1380,21 @@ impl Theme {
         })
     }
 
+    /// `do_blocks( $content )` for a visitor, within the time `left`.
+    fn do_blocks(&self, content: &[u8], left: Duration) -> Result<Vec<u8>, Unread> {
+        let bounds = ShortcodeBounds {
+            room: MAX_EXPANDED,
+            until: Instant::now() + left,
+        };
+        self.reading(|site, reading| {
+            let request = Request::default();
+            let theme = crate::active_theme(site, reading);
+            let mut rendering = Rendering::new(theme, reading, &request);
+            let html = kept(|| rendering.do_blocks(content, bounds));
+            html.map_err(str::to_owned).map_err(Unread::Failed)
+        })
+    }
+
     /// An `attachments` call (SDK 0.8) for a visitor.
     pub(crate) fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread> {
         self.reading(|site, reading| attachments::answer((site, reading), call))
@@ -1932,6 +1948,32 @@ impl Theme {
         lock(&self.0).customizer.remove(kind, id)
     }
 
+    /// `$wp_customize->get_*( $id )->$property = $value` of `args`.
+    pub(crate) fn customize_change(
+        &self,
+        slug: &str,
+        change: (CustomizeKind, &str, &Value),
+    ) -> Result<Value, String> {
+        let changed = lock(&self.0).customizer.change(slug, change);
+        changed.map(|()| Value::Null)
+    }
+
+    /// `$wp_customize->register_*_type()`.
+    pub(crate) fn customize_type(&self, added: Type) -> Result<Value, String> {
+        let kept = lock(&self.0).customizer.register(added);
+        kept.map(|()| Value::Null)
+    }
+
+    /// The JavaScript templates of the types registered of `kind`.
+    pub(crate) fn customize_templates(&self, kind: CustomizeKind) -> String {
+        lock(&self.0).customizer.templates(kind)
+    }
+
+    /// What was changed of core's entries of `kind`.
+    pub(crate) fn customize_changes(&self, kind: CustomizeKind) -> Vec<Entry> {
+        lock(&self.0).customizer.changes(kind)
+    }
+
     /// The registered entries of `kind`.
     pub(crate) fn customized(&self, kind: CustomizeKind) -> Vec<Setting> {
         lock(&self.0).customizer.of(kind)
@@ -2244,7 +2286,11 @@ impl Theme {
     fn printed(&self, head: bool) -> Result<Value, String> {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
         let (global, title) = page.head.clone().ok_or(UNSERVED)?;
-        let supports = lock(&self.0).supports.clone();
+        let (supports, themes) = {
+            let state = lock(&self.0);
+            let themes = state.folder.clone().unwrap_or_default();
+            (state.supports.clone(), themes)
+        };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         let mut reads = Reads::new(&page.site, page.handle.clone());
         reads.wait_until(page.until);
@@ -2269,6 +2315,7 @@ impl Theme {
             body_opened: lock(&page.progress).classic.body_opened(),
             content_styles: &content_styles,
             background: &background,
+            own_file: &|path| own_file(&themes, &stylesheet, path),
         };
         let printed = if head {
             classic.wp_head()
@@ -2304,9 +2351,6 @@ impl Theme {
     pub(crate) fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
         let mut state = lock(&self.0);
         if state.admin {
-            if asset.kind == AssetKind::Style && !asset.deps.is_empty() {
-                return Err(UNSERVED.into());
-            }
             let call = AdminAsset::Register(slug.into(), asset.clone());
             state.admin_assets.push(call);
             return Ok(());
@@ -2724,7 +2768,7 @@ impl Theme {
                     let src = asset_url(&state, slug, &asset.src);
                     let version = asset.version.as_deref().unwrap_or_default();
                     if asset.kind == AssetKind::Style {
-                        assets.register_style(&asset.handle, &src, version);
+                        assets.register_style_needing(&asset.handle, &src, &asset.deps, version);
                         continue;
                     }
                     assets.register_script(&asset.handle, &src, &asset.deps, version);
@@ -3020,6 +3064,10 @@ impl Theme {
             }
             ContextCall::DoShortcode(content, left) => self
                 .do_shortcode(content, *left)
+                .map(Value::String)
+                .map_err(|(Unread::Failed(why) | Unread::Hidden(why))| why),
+            ContextCall::DoBlocks(content, left) => self
+                .do_blocks(content, *left)
                 .map(Value::String)
                 .map_err(|(Unread::Failed(why) | Unread::Hidden(why))| why),
             ContextCall::Conditional(name, args) if name == "current_theme_supports" => {
@@ -3695,6 +3743,13 @@ fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, 
         stack.push((*needed, 0));
     }
     Ok(chain)
+}
+
+/// Whether the package of the theme `slug` in `themes` serves a file of its
+/// own at `path`, a plain path.
+fn own_file(themes: &std::path::Path, slug: &str, path: &str) -> bool {
+    let plain = path.split('/').all(|part| !matches!(part, "" | "." | ".."));
+    plain && themes.join(slug).join("public").join(path).is_file()
 }
 
 #[cfg(test)]

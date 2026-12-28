@@ -468,5 +468,101 @@ impl Clauses {
     }
 }
 
+/// The columns of the comments table a condition may name.
+const COMMENT_COLUMNS: [&str; 9] = [
+    "comment_ID",
+    "comment_post_ID",
+    "comment_date",
+    "comment_date_gmt",
+    "comment_karma",
+    "comment_approved",
+    "comment_type",
+    "comment_parent",
+    "user_id",
+];
+
+/// The columns of the commented post a condition may name.
+const COMMENTED_COLUMNS: [&str; 6] = [
+    "post_type",
+    "post_status",
+    "post_author",
+    "post_parent",
+    "post_date",
+    "post_date_gmt",
+];
+
+/// A column a condition on a query of comments names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommentColumn {
+    /// A comments column.
+    Comment(&'static str),
+    /// A column of the post commented on.
+    Post(&'static str),
+}
+
+impl CommentColumn {
+    /// The column alone, or after `{prefix}comments.` or `{prefix}posts.`.
+    pub fn parse(text: &str, prefix: &str) -> Result<CommentColumn, Refused> {
+        let of = |table: &str, columns: &[&'static str]| {
+            let qualified = format!("{prefix}{table}.");
+            let name = text.strip_prefix(qualified.as_str()).unwrap_or(text);
+            columns.iter().find(|column| **column == name).copied()
+        };
+        let comment = of("comments", &COMMENT_COLUMNS).map(CommentColumn::Comment);
+        let found = comment.or_else(|| of("posts", &COMMENTED_COLUMNS).map(CommentColumn::Post));
+        found.map_or_else(
+            || invalid("a column is one of the comments' or of their post's that are served"),
+            Ok,
+        )
+    }
+}
+
+/// The conditions the extensions add to a query of comments: every comment
+/// it lists or counts meets them all, so they only ever leave comments out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CommentLimits {
+    conditions: Vec<(CommentColumn, Compare, Operand)>,
+    nothing: bool,
+}
+
+impl CommentLimits {
+    /// The limits no comment meets.
+    pub fn nothing() -> CommentLimits {
+        CommentLimits {
+            nothing: true,
+            ..CommentLimits::default()
+        }
+    }
+
+    /// Adds a condition, of at most [`MAX_CONDITIONS`].
+    pub fn condition(
+        &mut self,
+        column: CommentColumn,
+        compare: Compare,
+        operand: Operand,
+    ) -> Result<(), Refused> {
+        if self.conditions.len() >= MAX_CONDITIONS {
+            return invalid("a query of comments takes at most 64 conditions");
+        }
+        self.conditions.push((column, compare, operand));
+        Ok(())
+    }
+
+    /// The conditions.
+    pub fn conditions(&self) -> &[(CommentColumn, Compare, Operand)] {
+        &self.conditions
+    }
+
+    /// Whether no comment meets the limits.
+    pub fn is_nothing(&self) -> bool {
+        self.nothing
+    }
+
+    /// Whether they leave nothing out.
+    pub fn is_empty(&self) -> bool {
+        !self.nothing && self.conditions.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests;

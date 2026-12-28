@@ -2878,6 +2878,7 @@ async fn rest_queries_read_every_clause() {
         parents: vec![0],
         excluded_parents: vec![5],
         posts: vec![1],
+        excluded_posts: vec![9],
         authors: vec![0],
         excluded_authors: vec![1],
         author_email: Some(b"wapuu@wordpress.example".to_vec()),
@@ -4064,4 +4065,94 @@ async fn custom_headers_belong_to_their_theme() {
         .unwrap();
     let found = db.custom_headers("headerless").await.unwrap();
     assert_eq!(found, [990_001, 990_002]);
+}
+
+/// What limits leave out is left out of every list and count of comments: by
+/// a comment's own column, and by its post's, where leaving posts out keeps a
+/// comment of none.
+#[tokio::test]
+async fn comments_are_listed_and_counted_within_limits() {
+    let db = fixture().await;
+    use hyscribe_sqlcheck::clauses::{CommentColumn, CommentLimits, Compare, Operand, Scalar};
+    let one = |text: &str| Operand::One(Scalar::Text(text.into()));
+    let many = |text: &str| Operand::List(vec![Scalar::Text(text.into())]);
+    let (own, of_post) = (CommentColumn::Comment, CommentColumn::Post);
+    let cases = [
+        (own("comment_type"), Compare::Equal, one("comment"), true),
+        (own("comment_type"), Compare::NotIn, many("comment"), false),
+        (of_post("post_type"), Compare::Equal, one("post"), true),
+        (of_post("post_type"), Compare::Equal, one("page"), false),
+        (of_post("post_type"), Compare::NotEqual, one("post"), false),
+        (of_post("post_type"), Compare::NotEqual, one("page"), true),
+        (of_post("post_type"), Compare::NotIn, many("post"), false),
+        (of_post("post_type"), Compare::NotIn, many("page"), true),
+        (of_post("post_type"), Compare::NotLike, one("po%"), false),
+        (of_post("post_type"), Compare::NotLike, one("pa%"), true),
+        (
+            of_post("post_type"),
+            Compare::IsNotNull,
+            Operand::Nothing,
+            true,
+        ),
+    ];
+    let mut all: Vec<(CommentLimits, bool, String)> = Vec::new();
+    for (column, compare, operand, kept) in cases {
+        let mut limits = CommentLimits::default();
+        let what = format!("{column:?} {compare:?} {operand:?}");
+        limits.condition(column, compare, operand).unwrap();
+        all.push((limits, kept, what));
+    }
+    all.push((CommentLimits::nothing(), false, "nothing".into()));
+    all.push((CommentLimits::default(), true, "all".into()));
+    for (limits, kept, what) in all {
+        let db = db.limited(limits);
+        let query = CommentQuery::default();
+        let posts = PostQuery {
+            post_types: vec!["post".into()],
+            statuses: vec![StatusFilter {
+                status: "publish".into(),
+                author: None,
+                post_type: None,
+            }],
+            ..PostQuery::default()
+        };
+        let found = [
+            db.comments(1).await.unwrap().len(),
+            db.recent_comments(10).await.unwrap().len(),
+            db.comment_query(&query).await.unwrap().len(),
+            usize::try_from(db.count_comment_query(&query).await.unwrap()).unwrap(),
+            db.feed_comments(None, 10).await.unwrap().len(),
+            db.feed_comments(Some(1), 10).await.unwrap().len(),
+            db.archive_feed_comments(&posts, 10).await.unwrap().len(),
+        ];
+        assert_eq!(found, [usize::from(kept); 7], "{what}");
+    }
+}
+
+/// A comment of no post stays where posts are left out, and not where a post
+/// is asked for.
+#[tokio::test]
+async fn limits_that_leave_posts_out_keep_a_comment_of_none() {
+    use hyscribe_sqlcheck::clauses::{CommentColumn, CommentLimits, Compare, Operand, Scalar};
+    let _one = crate::write::tests::ONE_AT_A_TIME.lock().await;
+    let (db, writer) = saves().await;
+    sqlx::raw_sql("UPDATE wp_comments SET comment_post_ID = 0")
+        .execute(&writer.pool)
+        .await
+        .unwrap();
+    let text = || Scalar::Text("page".into());
+    for (compare, operand, kept) in [
+        (Compare::NotEqual, Operand::One(text()), 1),
+        (Compare::NotIn, Operand::List(vec![text()]), 1),
+        (Compare::NotLike, Operand::One(text()), 1),
+        (Compare::Equal, Operand::One(text()), 0),
+        (Compare::IsNull, Operand::Nothing, 0),
+    ] {
+        let mut limits = CommentLimits::default();
+        let column = CommentColumn::Post("post_type");
+        limits.condition(column, compare, operand).unwrap();
+        let counted = db.limited(limits);
+        let counted = counted.count_comment_query(&CommentQuery::default()).await;
+        assert_eq!(counted.unwrap(), kept, "{compare:?}");
+    }
 }

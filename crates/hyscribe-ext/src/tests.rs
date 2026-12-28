@@ -908,7 +908,7 @@ impl Site for TestSite {
                 fails(&content)?;
                 text(&format!("{content} {}", tags.join(",")))
             }
-            ContextCall::DoShortcode(content, _) => {
+            ContextCall::DoShortcode(content, _) | ContextCall::DoBlocks(content, _) => {
                 let content = String::from_utf8_lossy(content);
                 fails(&content)?;
                 if content == "busy" {
@@ -1967,6 +1967,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "ajax_term_search_results",
             "attachment_link",
             "authenticate",
+            "block_editor_settings_all",
             "block_type_metadata",
             "block_type_metadata_settings",
             "clear_auth_cookie",
@@ -1991,6 +1992,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "get_shortlink",
             "get_the_author_display_name",
             "get_the_author_user_description",
+            "in_admin_header",
             "load-options-permalink.php",
             "load-toplevel_page_hyscribe-test-file",
             "login_enqueue_scripts",

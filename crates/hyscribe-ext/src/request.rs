@@ -2136,7 +2136,12 @@ impl Shared {
     /// Whether extension `ext` checked a nonce of `user`'s that the request
     /// sent, and a capability they have.
     pub(crate) fn checked(&self, ext: usize, user: u64) -> bool {
-        self.vouched(ext, user) && lock(&self.allowed).contains(&ext)
+        self.vouched(ext, user) && self.allowed(ext)
+    }
+
+    /// Whether `current_user_can()` answered extension `ext` yes.
+    pub(crate) fn allowed(&self, ext: usize) -> bool {
+        lock(&self.allowed).contains(&ext)
     }
 
     /// Whether extension `ext` answers an `admin_action_` now.

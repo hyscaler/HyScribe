@@ -14,7 +14,7 @@ const GOLDENS: [&str; 2] = [
     include_str!("../../tests/golden/delta-mysql.tsv"),
 ];
 
-fn own(names: &[&str]) -> Vec<String> {
+pub(super) fn own(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| name.to_string()).collect()
 }
 
@@ -506,7 +506,7 @@ fn calls() -> Vec<(String, String, String)> {
     calls
 }
 
-async fn show_create(writer: &Writer, table: &str) -> String {
+pub(super) async fn show_create(writer: &Writer, table: &str) -> String {
     let sql = format!("SHOW CREATE TABLE `{table}`");
     let row = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
         .fetch_one(&writer.pool)

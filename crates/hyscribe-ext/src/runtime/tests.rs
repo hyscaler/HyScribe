@@ -574,10 +574,10 @@ fn a_disabled_theme_falls_back_to_the_default() -> Result<(), Fault> {
 fn upgrades_wait_until_their_version_ran() {
     let (_dir, folder, runtime) = installed();
     let listed = files(&[FILE, "missing/missing.php", "hello.php", "../x/x.php"]);
-    let (pending, reports) = runtime.upgrades(&listed);
+    let (pending, reports) = runtime.upgrades(&listed, 9);
     assert!(pending.is_empty() && reports.is_empty());
     approve(&runtime);
-    let (pending, _) = runtime.upgrades(&listed);
+    let (pending, _) = runtime.upgrades(&listed, 9);
     let [upgrade] = pending.as_slice() else {
         panic!("{pending:?}");
     };
@@ -587,16 +587,59 @@ fn upgrades_wait_until_their_version_ran() {
     );
     assert_eq!(upgrade.installed.manifest.version, "0.1.0");
     installed::mark_upgraded(&folder, "0.0.1").unwrap();
-    let (pending, _) = runtime.upgrades(&listed);
+    let (pending, _) = runtime.upgrades(&listed, 9);
     assert_eq!(pending.first().map(|u| u.previous.as_str()), Some("0.0.1"));
     installed::mark_upgraded(&folder, "0.1.0").unwrap();
-    assert!(runtime.upgrades(&listed).0.is_empty());
+    assert!(runtime.upgrades(&listed, 9).0.is_empty());
     std::fs::write(folder.join(UPGRADED), "0.1.0 \n").unwrap();
-    let (pending, reports) = runtime.upgrades(&listed);
+    let (pending, reports) = runtime.upgrades(&listed, 9);
     assert!(pending.is_empty());
     let why = format!("{} does not read", folder.join(UPGRADED).display());
     assert_eq!(reports, [loading("hyscribe-test", Fault::Refused(why))]);
-    assert_eq!(runtime.upgrades(&listed), (Vec::new(), Vec::new()));
+    assert_eq!(runtime.upgrades(&listed, 9), (Vec::new(), Vec::new()));
+}
+
+/// An upgrade that failed waits, across a restart too, until its time comes,
+/// a permission is decided or another version is installed; its record goes
+/// once the upgrade ran.
+#[test]
+fn a_failed_upgrade_waits() {
+    let (dir, folder, runtime) = installed();
+    approve(&runtime);
+    let listed = files(&[FILE]);
+    let pending = |runtime: &Runtime, now| runtime.upgrades(&listed, now).0;
+    let first = pending(&runtime, 1000).remove(0);
+    runtime.upgrade_failed(&first, "it\nsaid no", 1000).unwrap();
+    assert!(pending(&runtime, 1000).is_empty() && pending(&runtime, 1299).is_empty());
+    let restarted = Runtime::new(dir.path(), &dir.path().join("themes"));
+    assert!(pending(&restarted, 1299).is_empty() && pending(&restarted, 1299).is_empty());
+    let second = pending(&restarted, 1300).remove(0);
+    let kept = second.installed.failed_upgrade.clone().unwrap();
+    assert_eq!((kept.times, kept.reason.as_str()), (1, "it said no"));
+    restarted.upgrade_failed(&second, "no", 1300).unwrap();
+    assert!(pending(&runtime, 1899).is_empty());
+    assert_eq!(pending(&runtime, 1900).len(), 1);
+    // The permissions decided again.
+    approve(&runtime);
+    assert!(!folder.join(upgrades::FILE).exists());
+    let third = pending(&runtime, 1301).remove(0);
+    runtime.upgrade_failed(&third, "no", 1301).unwrap();
+    // Another version: the record is of the one before.
+    let text = std::fs::read_to_string(folder.join(manifest::FILE)).unwrap();
+    let newer = text.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+    std::fs::write(folder.join(manifest::FILE), newer).unwrap();
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    assert_eq!(found.failed_upgrade, None);
+    assert_eq!(pending(&runtime, 1302).len(), 1);
+    installed::mark_upgraded(&folder, "0.2.0").unwrap();
+    assert!(!folder.join(upgrades::FILE).exists());
+    // One that cannot be kept waits in memory.
+    std::fs::remove_file(folder.join(UPGRADED)).unwrap();
+    std::fs::create_dir(folder.join(upgrades::FILE)).unwrap();
+    let last = pending(&runtime, 2000).remove(0);
+    assert!(runtime.upgrade_failed(&last, "no", 2000).is_err());
+    assert!(pending(&runtime, 2299).is_empty());
+    assert_eq!(pending(&runtime, 2300).len(), 1);
 }
 
 /// An earlier SDK's extension never upgrades: the same package, which asks
@@ -610,7 +653,7 @@ fn earlier_sdks_never_upgrade() {
         let asked = extension.replace("sdk = \"0.10\"", &format!("sdk = \"{sdk}\""));
         std::fs::write(folder.join(manifest::FILE), asked).unwrap();
         approve(&runtime);
-        let (pending, _) = runtime.upgrades(&files(&[FILE]));
+        let (pending, _) = runtime.upgrades(&files(&[FILE]), 9);
         assert_eq!(pending.len(), upgrades, "{sdk}");
     }
 }
@@ -683,7 +726,7 @@ fn runs_a_renamed_port_for_its_plugin_file() {
     };
     let listed = files(&[CF7]);
     assert!(runtime.request(&listed, None, site()).0.is_none());
-    assert!(runtime.upgrades(&listed).0.is_empty());
+    assert!(runtime.upgrades(&listed, 9).0.is_empty());
     let staging = dir.path().join(".hyscribe-forms.new");
     std::fs::create_dir(&staging).unwrap();
     std::fs::write(staging.join(manifest::FILE), port("hyscribe-forms")).unwrap();
@@ -696,14 +739,14 @@ fn runs_a_renamed_port_for_its_plugin_file() {
     assert_eq!(request.index("hyscribe-test"), None);
     // The test extension's own file is not the port's.
     assert!(runtime.request(&files(&[FILE]), None, site()).0.is_none());
-    let (pending, _) = runtime.upgrades(&listed);
+    let (pending, _) = runtime.upgrades(&listed, 9);
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].installed.folder, folder);
     installed::mark_upgraded(&folder, "0.1.0").unwrap();
-    assert!(runtime.upgrades(&listed).0.is_empty());
+    assert!(runtime.upgrades(&listed, 9).0.is_empty());
     // A fault is reported by its id, not by the folder of its file.
     std::fs::write(folder.join(UPGRADED), "x").unwrap();
-    let (_, reports) = runtime.upgrades(&listed);
+    let (_, reports) = runtime.upgrades(&listed, 9);
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].extension, "hyscribe-forms");
     std::fs::write(folder.join(COMPONENT), b"not wasm").unwrap();
@@ -715,7 +758,7 @@ fn runs_a_renamed_port_for_its_plugin_file() {
     std::fs::create_dir(&twin).unwrap();
     std::fs::write(twin.join(manifest::FILE), port("twin")).unwrap();
     assert!(runtime.request(&listed, None, site()).0.is_none());
-    assert!(runtime.upgrades(&listed).0.is_empty());
+    assert!(runtime.upgrades(&listed, 9).0.is_empty());
 }
 
 /// The post types the request's first extension registered.

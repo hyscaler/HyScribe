@@ -476,6 +476,19 @@ fn database_tables_from_sdk_0_7() {
         let text = sdk(&plugin(extra));
         assert!(refused(&text).contains(why), "{extra}: {}", refused(&text));
     }
+    let alter = plugin("[database]\nown = ['log']\nalter = true\n");
+    assert_eq!(
+        refused(&sdk(&alter)),
+        "[database] alter needs SDK 0.10 or later"
+    );
+    let alter = alter.replace("sdk = \"0.1\"", "sdk = \"0.10\"");
+    assert!(
+        Manifest::parse(alter.as_bytes())
+            .unwrap()
+            .grants
+            .database
+            .alter
+    );
     assert!(since("0.7", "0.7") && since("0.7", "0.1") && !since("0.6", "0.7"));
 }
 

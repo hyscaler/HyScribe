@@ -5,7 +5,7 @@ use super::*;
 const GUEST: &str = include_str!("../../guest/hyscribe.ext.toml");
 
 /// The test extension's manifest, which names every list and every flag
-/// but `[database] personal` and `[rest] api_keys`, with those and the keys
+/// but `[database] personal` and `alter` and `[rest] api_keys`, with those and the keys
 /// table added, and limits if `limits`.
 fn full(limits: bool) -> Manifest {
     let limits = if limits {
@@ -22,7 +22,7 @@ fn full(limits: bool) -> Manifest {
             "[database]\nown = [\"woocommerce_api_keys\", ",
             1,
         );
-    let text = format!("{guest}personal = true\n{limits}");
+    let text = format!("{guest}personal = true\nalter = true\n{limits}");
     Manifest::parse(text.as_bytes()).unwrap()
 }
 
@@ -104,6 +104,7 @@ fn every_grant_is_an_item() {
         "database.read:users",
         "database.write:postmeta",
         "database.personal",
+        "database.alter",
         "database.indexes:comments.ext_idx_type(comment_type,comment_post_ID)",
         "limits",
     ] {
@@ -281,6 +282,7 @@ fn marked() -> Grants {
             read: one(),
             write: one(),
             personal: true,
+            alter: true,
             indexes: one(),
         },
         read_options: one(),

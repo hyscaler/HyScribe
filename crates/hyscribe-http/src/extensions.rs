@@ -23,7 +23,7 @@ use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, CoreIndex, Kind, Shown as Readers, Unanswered,
 };
 use hyscribe_ext::{
-    Asset, AssetKind, Begun, Caps, DateCall, Found, Grants, Incoming, Kept, KeptCall, Mark,
+    Asset, AssetKind, Begun, Caps, DateCall, Fault, Found, Grants, Incoming, Kept, KeptCall, Mark,
     Message, NewPost, NotDone, ObjectKind, Outgoing, OwnStatus, OwnTaxonomy, OwnType, Post,
     Removal, Report, Request, SavedPost, SignedOn, Superglobals, TermCall, Termed, Unkept, Unmade,
     UploadAsk,
@@ -2789,6 +2789,22 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
+    fn alter_table(&self, sql: &str, own: &BTreeSet<String>) -> Result<(), Unmade> {
+        self.written().change();
+        let sql = sql.to_string();
+        let own: Vec<String> = own.iter().cloned().collect();
+        let altered = self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                match hyscribe_db::delta::alter::read(&sql, write.prefix(), &own) {
+                    Ok(alter) => write.writer().alter_own(&alter).await.map(Ok),
+                    Err(why) => Ok(Err(why)),
+                }
+            })
+        }));
+        let read = altered.map_err(Unmade::Failed);
+        read.and_then(|read| read.map_err(Unmade::Invalid))
+    }
+
     fn truncate_table(&self, name: &str) -> Result<(), String> {
         self.written().change();
         let name = name.to_string();
@@ -3804,17 +3820,40 @@ pub(crate) fn merged_image_sizes(
 /// `upgrade`.
 static UPGRADING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// The longest reason a notice carries.
+const REASON_LIMIT: usize = 300;
+
+/// A fault in words for the Plugins screen.
+pub(crate) fn described(fault: &Fault) -> String {
+    let (kind, detail) = match fault {
+        Fault::Refused(why) => ("it was not loaded", why.as_str()),
+        Fault::Trap(why) => ("it trapped", why.as_str()),
+        Fault::Timeout => return "it ran past its time limit".into(),
+        Fault::Stalled => return "it was kept waiting past its wall time limit".into(),
+        Fault::Memory => return "it asked for more memory than its limit".into(),
+        Fault::Guest(why) => ("it answered an error", why.as_str()),
+        Fault::Value(why) => ("a value of its could not cross to the host", why.as_str()),
+        Fault::Disabled => return "it was disabled after too many faults".into(),
+        Fault::Revoked(why) => ("it was revoked", why.as_str()),
+        Fault::Unrecorded(why) => ("its fault record could not be written", why.as_str()),
+    };
+    let detail: String = detail.chars().take(REASON_LIMIT).collect();
+    format!("{kind}: {detail}")
+}
+
 /// The `upgrade` export (SDK 0.7, ADR 0025) of each active extension whose
 /// version has not run it, each in an action of its own before the request
-/// is served, `upgraded.txt` written once the action commits; one that
-/// fails is tried again by the next request. Nothing in shadow mode.
+/// is served, `upgraded.txt` written once the action commits. Why one failed
+/// is logged and kept for the Plugins screen, never told to whoever sent the
+/// request, and it waits before it is tried again. Nothing in shadow mode.
 pub(crate) fn upgrade(site: &Site) {
     let (Some(runtime), Some(writer)) = (site.extensions.as_deref(), site.writer.as_deref()) else {
         return;
     };
     let stored = site.options.get("active_plugins").map(Vec::as_slice);
     let active = files(&hyscribe_admin::plugins::option_array(stored).unwrap_or_default());
-    let (pending, reports) = runtime.upgrades(&active);
+    let now = || u64::try_from(crate::now()).unwrap_or(0);
+    let (pending, reports) = runtime.upgrades(&active, now());
     log(&reports, &mut std::io::stderr());
     if pending.is_empty() {
         return;
@@ -3822,27 +3861,36 @@ pub(crate) fn upgrade(site: &Site) {
     tokio::task::block_in_place(|| {
         Handle::current().block_on(async {
             let _one = UPGRADING.lock().await;
-            for upgrade in runtime.upgrades(&active).0 {
-                if let Err(why) = upgrading(site, (runtime, writer), &active, &upgrade).await {
-                    eprintln!(
-                        "extension {}: upgrade: {why}",
-                        upgrade.installed.manifest.id
-                    );
+            for upgrade in runtime.upgrades(&active, now()).0 {
+                let id = &upgrade.installed.manifest.id;
+                // The database's own failure is not the extension's: it is
+                // tried again by the next request.
+                let write = match writer.begin().await {
+                    Ok(write) => write,
+                    Err(why) => {
+                        eprintln!("extension {id}: upgrade: {why:?}");
+                        continue;
+                    }
+                };
+                if let Err(why) = upgrading(site, (runtime, write), &active, &upgrade).await {
+                    eprintln!("extension {id}: upgrade: {why}");
+                    if let Err(e) = runtime.upgrade_failed(&upgrade, &why, now()) {
+                        eprintln!("extension {id}: upgrade: its failure is not kept: {e}");
+                    }
                 }
             }
         });
     });
 }
 
-/// Runs one extension's `upgrade` in an action of its own, the extensions
+/// Runs one extension's `upgrade` in the action `write`, the extensions
 /// active for `active` answering its hooks.
 async fn upgrading(
     site: &Site,
-    (runtime, writer): (&hyscribe_ext::Runtime, &hyscribe_db::Writer),
+    (runtime, mut write): (&hyscribe_ext::Runtime, Write<'_>),
     active: &[String],
     upgrade: &hyscribe_ext::Upgrade,
 ) -> Result<(), String> {
-    let mut write = writer.begin().await.map_err(failed)?;
     let posting = Posting::of(site, 0, false);
     let made = Acted::new(
         &mut write,
@@ -3869,7 +3917,8 @@ async fn upgrading(
             let marked = || hyscribe_ext::installed::mark_upgraded(&installed.folder, version);
             committed.and_then(|()| marked().map_err(failed))
         }
-        fault => Err(format!("{fault:?}")),
+        Some(Err(fault)) => Err(described(&fault)),
+        None => Err("it does not load".into()),
     }
 }
 

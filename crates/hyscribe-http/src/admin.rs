@@ -2039,7 +2039,7 @@ fn listed(
     installed: hyscribe_ext::installed::Installed,
     index: Option<&hyscribe_registry::index::Index>,
 ) -> Plugin {
-    use hyscribe_admin::plugins::{Origin, Update, VisitorFaults};
+    use hyscribe_admin::plugins::{FailedUpgrade, Origin, Update, VisitorFaults};
     use hyscribe_ext::origin::{self, Signer};
     let read = origin::read(&installed.folder).ok().flatten();
     let shown = match read.as_ref().map(|origin| &origin.signer) {
@@ -2061,6 +2061,7 @@ fn listed(
     let decided = !matches!(hyscribe_ext::decisions::effective(&installed), Ok(None));
     let manifest = installed.manifest;
     let limits = manifest.limits;
+    let unix = |at: u64| i64::try_from(at).unwrap_or(i64::MAX);
     let asked = |time: std::time::Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
     Plugin {
         id: manifest.id,
@@ -2085,9 +2086,15 @@ fn listed(
         disabled: installed.disabled,
         visitor_faults: installed.visitors.map(|visitors| VisitorFaults {
             count: visitors.count,
-            at: i64::try_from(visitors.last.at).unwrap_or(i64::MAX),
+            at: unix(visitors.last.at),
             kind: visitors.last.kind.name(),
             hook: visitors.last.hook,
+        }),
+        failed_upgrade: installed.failed_upgrade.map(|failed| FailedUpgrade {
+            times: failed.times,
+            at: unix(failed.at),
+            due: unix(failed.due()),
+            reason: failed.reason,
         }),
         origin: shown,
         update,

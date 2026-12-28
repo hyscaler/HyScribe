@@ -169,6 +169,23 @@ fn own_tables_and_their_clashes() {
     assert_eq!(mine.clashes(&read(&["log"])).count(), 0);
 }
 
+/// `alter` is of the own tables: one at least, and the screen says what it
+/// does.
+#[test]
+fn altering_needs_an_own_table() {
+    let altering = |tables: Tables| Tables {
+        alter: true,
+        ..tables
+    };
+    let none = altering(read(&["log"])).check().unwrap_err();
+    assert!(none.starts_with("[database] alter"), "{none}");
+    assert_eq!(altering(own(&["log"])).check(), Ok(()));
+    let listed = altering(own(&["log"])).listed()[5].clone();
+    assert_eq!(listed.0, "Changes to its database tables");
+    assert_eq!(listed.1, [ALTER]);
+    assert!(own(&["log"]).listed()[5].1.is_empty());
+}
+
 #[test]
 fn how_the_screen_lists_them() {
     let tables = Tables {
@@ -184,6 +201,7 @@ fn how_the_screen_lists_them() {
         ]),
         write: set(&["w"]),
         personal: false,
+        alter: false,
         indexes: set(&[]),
     };
     let listed = tables.listed();

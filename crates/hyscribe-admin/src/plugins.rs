@@ -126,6 +126,8 @@ pub struct Plugin {
     pub disabled: bool,
     /// Its faults in the requests of those who may not manage plugins.
     pub visitor_faults: Option<VisitorFaults>,
+    /// Its last failed upgrade to this version.
+    pub failed_upgrade: Option<FailedUpgrade>,
     /// Where its package came from.
     pub origin: Origin,
     /// What the registry says of it.
@@ -144,6 +146,19 @@ pub struct VisitorFaults {
     pub kind: &'static str,
     /// The hook or route it came in.
     pub hook: String,
+}
+
+/// The last of an extension's failed attempts to upgrade to its version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedUpgrade {
+    /// How many failed in a row.
+    pub times: u64,
+    /// When the last did, a Unix time.
+    pub at: i64,
+    /// When the next is due, a Unix time.
+    pub due: i64,
+    /// Why, in the extension's own words where it gave any.
+    pub reason: String,
 }
 
 /// What the screen says when the kept index cannot offer updates.
@@ -1004,6 +1019,7 @@ pub fn grants(plugin: &Plugin, active: bool) -> String {
     if plugin.disabled {
         out.push_str("<p><strong>HyScribe stopped running this plugin after repeated faults.</strong> Deactivate and activate it again to run it.</p>");
     }
+    out.push_str(&failed_upgrade(plugin));
     out.push_str(&visitor_faults("plugin", plugin));
     let link = |label: &str| {
         let plugin = text(&urlencode(plugin.file.as_bytes()));
@@ -1015,6 +1031,25 @@ pub fn grants(plugin: &Plugin, active: bool) -> String {
         return wrap(out);
     }
     wrap(out) + &decided("plugin", plugin, link)
+}
+
+/// What a listed plugin says of its upgrade that failed; nothing without one.
+fn failed_upgrade(of: &Plugin) -> String {
+    let Some(failed) = &of.failed_upgrade else {
+        return String::new();
+    };
+    let times = match failed.times {
+        1 => "once".to_string(),
+        n => format!("{n} times"),
+    };
+    let time = |at| date::format_unix("Y-m-d H:i", at, Zone::Utc);
+    format!(
+        "<p><strong>Its upgrade to version {} failed {times}, the last at {} UTC.</strong> Reason: {}. A request after {} UTC tries it again.</p>",
+        esc_html(of.version.as_bytes()),
+        time(failed.at),
+        esc_html(failed.reason.trim_end_matches('.').as_bytes()),
+        time(failed.due)
+    )
 }
 
 /// What a listed `word`, a plugin or theme, says of its faults in visitors'

@@ -51,6 +51,7 @@ mod site;
 mod supports;
 mod tables;
 mod told;
+pub mod upgrades;
 mod value;
 
 pub use extension::{

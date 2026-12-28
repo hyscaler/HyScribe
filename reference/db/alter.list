@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# What a plugin's upgrade changes of its own tables that dbDelta() never does
+# (ADR 0025), as plugins write it: the forms of WooCommerce's updates, then
+# ones the server refuses. "@ <case> <sql>" makes the case's table, a line
+# after it is the next statement on it; an INSERT gives it rows. {prefix} is
+# $wpdb->prefix. Read by reference/db/alter-golden.php and
+# crates/hyscribe-db/src/delta/alter/tests.rs.
+@ taxes CREATE TABLE {prefix}hsa_taxes (order_id bigint(20) unsigned NOT NULL, tax_rate_id bigint(20) unsigned NOT NULL, shipping_tax double DEFAULT 0 NOT NULL, PRIMARY KEY (order_id, tax_rate_id), KEY tax_rate_id (tax_rate_id)) ENGINE=InnoDB
+INSERT INTO {prefix}hsa_taxes VALUES (1, 1, 0.5), (1, 2, 1)
+ALTER TABLE {prefix}hsa_taxes ADD COLUMN order_item_id bigint(20) unsigned NOT NULL DEFAULT 0 AFTER tax_rate_id, DROP PRIMARY KEY, ADD PRIMARY KEY (order_id, tax_rate_id, order_item_id)
+ALTER TABLE {prefix}hsa_taxes DROP PRIMARY KEY, ADD PRIMARY KEY (order_id, tax_rate_id)
+ALTER TABLE {prefix}hsa_taxes DROP PRIMARY KEY, ADD PRIMARY KEY (order_id)
+ALTER TABLE {prefix}hsa_taxes ADD PRIMARY KEY (tax_rate_id)
+ALTER TABLE {prefix}hsa_taxes DROP INDEX nosuch
+ALTER TABLE {prefix}hsa_taxes DROP KEY tax_rate_id
+ALTER TABLE {prefix}hsa_taxes ADD INDEX gone (nosuch)
+ALTER TABLE {prefix}hsa_taxes ADD COLUMN order_item_id int
+ALTER TABLE {prefix}hsa_taxes ADD first_one tinyint(1) NOT NULL DEFAULT 1 FIRST;
+@ sessions CREATE TABLE {prefix}hsa_sessions (session_id bigint(20) unsigned NOT NULL AUTO_INCREMENT, session_key char(32) NOT NULL, session_value longtext NOT NULL, session_expiry bigint(20) unsigned NOT NULL, PRIMARY KEY (session_key), UNIQUE KEY session_id (session_id)) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci
+INSERT INTO {prefix}hsa_sessions VALUES (4, 'a', 'x', 9), (5, 'b', 'y', 9)
+ALTER TABLE `{prefix}hsa_sessions` DROP PRIMARY KEY, DROP KEY `session_id`, ADD PRIMARY KEY(`session_id`), ADD UNIQUE KEY(`session_key`)
+ALTER TABLE `{prefix}hsa_sessions` DROP PRIMARY KEY, DROP KEY `session_id`, ADD PRIMARY KEY(`session_id`), ADD UNIQUE KEY `session_key`(`session_key`)
+ALTER TABLE {prefix}hsa_sessions DROP PRIMARY KEY
+@ downloads CREATE TABLE {prefix}hsa_downloads (download_id varchar(32) NOT NULL, order_id bigint(20) unsigned NOT NULL, order_key varchar(200) NOT NULL, PRIMARY KEY (order_id, order_key, download_id)) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci
+ALTER TABLE {prefix}hsa_downloads DROP PRIMARY KEY, ADD `permission_id` bigint(20) unsigned NOT NULL PRIMARY KEY AUTO_INCREMENT;
+ALTER TABLE {prefix}hsa_downloads ADD INDEX download_order_key (order_id, order_key(191), download_id)
+ALTER TABLE {prefix}hsa_downloads DROP INDEX download_order_key, ADD INDEX download_order_key (order_key(50), order_id)
+ALTER TABLE {prefix}hsa_downloads ADD FULLTEXT INDEX words (order_key)
+ALTER TABLE {prefix}hsa_downloads ADD UNIQUE INDEX download_order_key (order_id)
+ALTER TABLE {prefix}hsa_downloads ADD COLUMN kind enum('a','b') NOT NULL DEFAULT 'a', ADD COLUMN paid decimal(10,2) DEFAULT NULL AFTER kind, ADD KEY kind (kind, paid)
+@ missing
+ALTER TABLE {prefix}hsa_missing DROP PRIMARY KEY

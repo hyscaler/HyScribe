@@ -1209,6 +1209,22 @@ impl Site for TestSite {
         Ok(())
     }
 
+    /// Keeps the call in the log, as [`Site::delta`] here does.
+    fn alter_table(
+        &self,
+        sql: &str,
+        own: &std::collections::BTreeSet<String>,
+    ) -> Result<(), Unmade> {
+        if !sql.starts_with("ALTER TABLE") {
+            return Err(Unmade::Invalid("no statement".into()));
+        }
+        if self.option("ext_fail").is_some() {
+            return Err(Unmade::Failed(FAIL.into()));
+        }
+        self.note(format!("alter {own:?} {sql}"));
+        Ok(())
+    }
+
     fn truncate_table(&self, name: &str) -> Result<(), String> {
         self.note(format!("truncate {name}"));
         Ok(())

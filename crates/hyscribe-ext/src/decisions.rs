@@ -17,7 +17,7 @@ use std::path::Path;
 
 use crate::installed::{self, APPROVED, Installed};
 use crate::manifest::{self, Kind, Manifest};
-use crate::{Grants, Limits, faults, items, signature};
+use crate::{Grants, Limits, faults, items, signature, upgrades};
 
 /// The file's name in the extension's folder; a package cannot hold one.
 pub const FILE: &str = "grants.txt";
@@ -519,7 +519,9 @@ fn record(
         undecided,
     };
     let folder = &installed.folder;
+    // A decision may be what a failed `upgrade` waits for.
     let written = decisions.write(folder);
+    let written = written.and_then(|()| upgrades::clear(folder));
     written.map_err(|e| format!("cannot write {}: {e}", folder.join(FILE).display()))?;
     Ok(decisions)
 }

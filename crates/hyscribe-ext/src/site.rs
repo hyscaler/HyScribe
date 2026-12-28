@@ -886,6 +886,9 @@ pub trait Site: Send + Sync {
     fn delta(&self, queries: &str, own: &BTreeSet<String>) -> Result<Vec<String>, Unmade>;
     /// `DROP TABLE IF EXISTS` of the own table `name`.
     fn drop_table(&self, name: &str) -> Result<(), String>;
+    /// `ALTER TABLE` of a table `own` names (SDK 0.10), on a connection of
+    /// its own.
+    fn alter_table(&self, sql: &str, own: &BTreeSet<String>) -> Result<(), Unmade>;
     /// `TRUNCATE TABLE` of the own table `name`.
     fn truncate_table(&self, name: &str) -> Result<(), String>;
     /// `wp_insert_comment( $commentdata )`, or with `new` `wp_new_comment(

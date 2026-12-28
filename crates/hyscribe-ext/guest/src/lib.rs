@@ -10689,6 +10689,7 @@ fn ajax_staff(_: Vec<Value>) -> Answer {
         "who" => return send(&signed_in()?),
         "nonce" => return send(&auth::create_nonce("ext_staff")),
         "update" => return send(&staff_update(id)?),
+        "alter" => return send(&staff_alters()),
         "delete" => return send(&staff_delete(id)?),
         _ => {}
     }
@@ -10705,6 +10706,20 @@ fn ajax_staff(_: Vec<Value>) -> Answer {
         Err(other) => return Err(why(other)),
     };
     send(answer)
+}
+
+/// Its table's key changed, then the table dropped, after the posted nonce
+/// and a capability passed.
+fn staff_alters() -> String {
+    auth::verify_nonce(&posted("nonce").unwrap_or_default(), "ext_staff");
+    auth::can("manage_options", &[]);
+    let altered = db::alter(&alter_log("DROP KEY by_level"));
+    format!("{altered:?} {:?}", db::drop(LOG))
+}
+
+fn alter_log(clauses: &str) -> String {
+    let table = db::table(LOG).unwrap_or_default();
+    format!("ALTER TABLE {table} {clauses}")
 }
 
 /// The address and password posted, given to the customer `id`.
@@ -13337,6 +13352,12 @@ impl Plugin for Guest {
         match switched().as_deref() {
             Some("trap") => trap(Vec::new()).map(|_| ()),
             Some("refuse") => Err(REFUSED.into()),
+            // Refused after a statement of its failed, with more words than
+            // a page shows.
+            Some("refuse-late") => {
+                let failed = options::add("ext_active", &Value::Bool(true), None).is_err();
+                Err(format!("<b>late</b> {failed} {}", "x".repeat(2000)))
+            }
             hooks => {
                 options::add("ext_active", &Value::Bool(true), None).map_err(why)?;
                 match hooks {
@@ -13429,6 +13450,13 @@ impl Plugin for Guest {
                             .map_err(why)
                     }
                     Some("table") => log_table().map(drop).map_err(why),
+                    // Its keys changed in turn, as an upgrade does it.
+                    Some("altered") => log_table().map_err(why).and_then(|_| {
+                        db::alter(&alter_log(
+                            "DROP INDEX level, ADD KEY by_level (level(5), id)",
+                        ))
+                        .map_err(why)
+                    }),
                     Some("rows") => log_table().map_err(why).and_then(|_| log_rows()),
                     // What the introspection calls answer where an action asks.
                     Some("shape") => {
@@ -13469,7 +13497,8 @@ impl Plugin for Guest {
             // Its page again, as a store plugin's update does.
             Some("shop") => shop_page("shop", "Shop", "").map(drop).map_err(why),
             Some("index") => index_round(db::add_index(INDEX)),
-            Some("refuse") => Err("refused".into()),
+            Some("altered") => db::alter(&alter_log("DROP PRIMARY KEY")).map_err(why),
+            Some("refuse") => Err("refused <b>here</b>".into()),
             _ => Ok(()),
         }
     }

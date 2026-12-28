@@ -461,3 +461,18 @@ An `UPDATE` or `DELETE` of a row scoped table chose its rows with `id IN (SELECT
 - **Nothing is told.** The write scope comes with the copies because the server may run the subquery for each row of the outer table: with the copies alone, the extension's own condition would run for a row it may not see, and its time would tell
 - `OR` of such comparisons is copied, and `LIKE` on the name or key with one `%` at the end, for the reads too: WordPress's way to clear a group of transients. A pattern with another `%` is matched by the statement alone
 - Proof: `writes_choose_their_rows_from_the_scope_first`, `prefixes_and_alternatives_are_copied` (`hyscribe-sqlcheck`) and `a_write_by_condition_reads_few_rows` (`hyscribe-db`), which counts the rows both servers read
+
+## Amendment (2026-12-28, Proposed): an extension changes and drops its own tables
+
+`dbDelta()` adds columns and indexes and never takes one away, so a plugin whose upgrade changes a primary key or an index, or drops a table it no longer uses, sends `ALTER TABLE` and `DROP TABLE` through `$wpdb`. The checker refuses both, and until now `db.drop-table` ran in `uninstall` alone.
+
+- **A permission of its own.** `[database] alter = true` (item `database.alter`, SDK 0.10, unchecked until approved). `own` lets an extension make its tables and only add to them; a changed key can refuse later rows and a dropped table is gone, so an approval of `own` given before does not come to mean more
+- **What it reaches.** Tables listed under `own` and approved, never a table of WordPress's, of another plugin or under `write`
+- **Where.** `activate` and `upgrade`, and a request where the extension has checked a nonce the request sent and a capability of the signed in person. A cron event has neither, and deactivation keeps tables, so both are refused. `uninstall` drops tables as before, without this permission
+- **What it runs.** A reader of its own (`hyscribe_db::delta::alter`) over `dbDelta()`'s lexer reads the clauses docs/EXTENSIONS.md lists, and the DDL is written from what was read. `DROP COLUMN`, `CHANGE` and `MODIFY` are not served. The ordinary statement path still refuses all DDL
+- **Limits.** 16 KiB, 32 clauses, 5 seconds for a lock, 30 seconds a statement and 60 seconds a request, on a connection of its own. DDL commits by itself, so it must come before the extension's first statement in the call, as `dbDelta()` does, and an action rolled back afterwards does not bring the table back
+- Proof: `reference/db/alter-golden.sh` (19 statements on MariaDB and MySQL), `own_tables_change_with_the_grant_and_the_checks`, `own_tables_change_where_the_checks_passed`, and the fuzz target `ext_sql_delta`
+
+## Amendment (2026-12-28, Proposed): a failed upgrade is told and waits
+
+A failed `upgrade` was only logged, and every request ran it again. Its reason is now kept in `plugins/<id>/upgrade-failed.txt` and shown, escaped and at most 1,000 characters, on the Plugins screen, whose readers may manage plugins; a visitor is told nothing. The next attempt waits 5 minutes, doubled after each failure, a day at most. PHP has no such record: a plugin's own upgrade code runs at each request until it succeeds.

@@ -640,9 +640,11 @@ fn own_tables_and_the_lifecycle() {
         Ok(vec!["Created table wp_log".to_string()])
     );
     assert_eq!(db::drop("log"), Ok(()));
+    assert_eq!(db::alter("ALTER TABLE wp_log DROP KEY a"), Ok(()));
     assert_eq!(db::truncate("log"), Ok(()));
     host.state(|state| {
         assert_eq!(state.deltas, ["CREATE TABLE wp_log (\nid int\n)"]);
+        assert_eq!(state.altered, ["ALTER TABLE wp_log DROP KEY a"]);
         assert_eq!(
             (state.dropped.clone(), state.truncated.clone()),
             (vec!["log".to_string()], vec!["log".to_string()])

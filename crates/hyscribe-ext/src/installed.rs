@@ -16,7 +16,7 @@ use crate::hyx::{COMPONENT, Hyx};
 use crate::manifest::{self, Kind, Manifest};
 use crate::origin::{self, Origin, Signer};
 use crate::signature::{self, PublicKey};
-use crate::{Host, Package, decisions, faults};
+use crate::{Host, Package, decisions, faults, upgrades};
 
 /// The manifest as the administrator approved it whole, beside the installed
 /// one: a theme's at its first activation, a plugin's by an earlier version.
@@ -73,6 +73,8 @@ pub struct Installed {
     pub disabled: bool,
     /// The faults in the requests of those who may not manage plugins.
     pub visitors: Option<faults::Visitors>,
+    /// Its last failed `upgrade`, while its version has not run it.
+    pub failed_upgrade: Option<upgrades::Failed>,
 }
 
 /// The plugins installed in `plugins`, by folder name; a folder whose
@@ -208,6 +210,7 @@ pub fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
     let disabled = faults::read(&folder).is_none_or(|record| record.disabled().is_some());
     let mut installed = Installed {
         visitors: faults::visitors(&folder),
+        failed_upgrade: upgrades::read(&folder).filter(|f| f.version == manifest.version),
         manifest,
         sha256: signature::sha256(&bytes),
         folder,
@@ -263,9 +266,11 @@ pub fn upgraded(folder: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// Notes that `upgrade` ran for `version`: written whole and renamed.
+/// Notes that `upgrade` ran for `version`: written whole and renamed, and
+/// the record of the attempts that failed taken away.
 pub fn mark_upgraded(folder: &Path, version: &str) -> std::io::Result<()> {
-    replace(&folder.join(UPGRADED), format!("{version}\n").as_bytes())
+    let marked = replace(&folder.join(UPGRADED), format!("{version}\n").as_bytes());
+    marked.and_then(|()| upgrades::clear(folder))
 }
 
 /// Whether the registry revoked the installed extension, or its `origin.txt`

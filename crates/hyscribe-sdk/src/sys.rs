@@ -3029,6 +3029,17 @@ pub mod core_indexes {
     }
 }
 
+pub mod own_tables {
+    //! `own-tables`, kept in `altered`.
+
+    use super::live;
+    use super::types::SdkError;
+
+    pub fn alter(sql: &str) -> Result<(), SdkError> {
+        live("own-tables.alter", |state| state.altered.push(sql.into()))
+    }
+}
+
 pub mod privacy {
     //! `privacy`, kept in `policies`.
 

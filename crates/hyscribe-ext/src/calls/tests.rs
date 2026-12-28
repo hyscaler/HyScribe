@@ -6042,3 +6042,99 @@ fn a_store_s_objects_are_arrays() {
     assert_eq!(store_data(data), Some(stored));
     assert_eq!(store_data(Value::Int(1)), None);
 }
+
+/// The own tables drop and change where the grant and the checks say so:
+/// in activation and an upgrade, else for a signed in person whose nonce and
+/// capability this extension checked, before any statement.
+#[test]
+fn own_tables_change_where_the_checks_passed() {
+    let grants = |alter| crate::Grants {
+        database: crate::Tables {
+            own: strings(["log"]),
+            alter,
+            ..crate::Tables::default()
+        },
+        ..crate::Grants::default()
+    };
+    let site = crate::tests::TestSite::new();
+    let (mut store, request, _site) = live_over(grants(true), site.clone());
+    let state = store.data_mut();
+    let alter = |state: &mut State| alter_table(state, "ALTER TABLE wp_log DROP KEY a");
+    let denied = |done: Result<(), SdkError>, why: &str| match done {
+        Err(SdkError::Denied(said)) => assert!(said.contains(why), "{said}"),
+        done => panic!("{why}: {done:?}"),
+    };
+    const UNCHECKED: &str = "a nonce and a capability";
+    for lifecycle in [Lifecycle::Activate, Lifecycle::Upgrade] {
+        state.lifecycle = Some(lifecycle);
+        assert_eq!(alter(state), Ok(()));
+        assert_eq!(drop_table(state, "log"), Ok(()));
+    }
+    let done = ["alter {\"log\"} ALTER TABLE wp_log DROP KEY a", "drop log"];
+    assert_eq!(site.logged(), [done, done].concat());
+    denied(drop_table(state, "other"), "[database] own");
+    for lifecycle in [Lifecycle::Deactivate, Lifecycle::Uninstall] {
+        state.lifecycle = Some(lifecycle);
+        denied(alter(state), UNCHECKED);
+    }
+    assert_eq!(drop_table(state, "log"), Ok(()));
+    // An action's hooks and the cron, then a request.
+    state.lifecycle = None;
+    site.set_user(1);
+    request.0.vouch(0, 1);
+    request.0.allow(0);
+    denied(alter(state), UNCHECKED);
+    site.set_option("ext_serving", "admin");
+    assert_eq!(alter(state), Ok(()));
+    assert_eq!(drop_table(state, "log"), Ok(()));
+    site.set_user(2);
+    denied(alter(state), UNCHECKED);
+    denied(drop_table(state, "log"), UNCHECKED);
+    site.set_option("ext_serving", "rest");
+    denied(alter(state), UNCHECKED);
+    site.set_option("ext_vouched", "1");
+    assert_eq!(alter(state), Ok(()));
+    site.set_user(0);
+    denied(alter(state), UNCHECKED);
+    site.set_option("ext_serving", "page");
+    request.0.vouch(0, 0);
+    denied(alter(state), UNCHECKED);
+    site.set_user(1);
+    // What the site refuses, and its time.
+    let not_one = alter_table(state, "DROP TABLE wp_log");
+    assert!(matches!(not_one, Err(SdkError::Invalid(_))));
+    state.altering = MAX_ALTERING - Duration::from_nanos(1);
+    assert_eq!(alter(state), Ok(()));
+    state.altering = MAX_ALTERING;
+    assert!(matches!(alter(state), Err(SdkError::Failed(why)) if why.contains("too long")));
+    state.altering = Duration::ZERO;
+    state.queried = true;
+    assert!(matches!(alter(state), Err(SdkError::Invalid(why)) if why.contains("first statement")));
+    // A capability alone, and no grant.
+    let (mut store, request, _site) = live_over(grants(true), site.clone());
+    request.0.allow(0);
+    denied(alter(store.data_mut()), UNCHECKED);
+    let (mut store, request, _site) = live_over(grants(true), site.clone());
+    request.0.vouch(0, 1);
+    denied(alter(store.data_mut()), UNCHECKED);
+    site.set_option("ext_serving", "rest");
+    denied(alter(store.data_mut()), UNCHECKED);
+    let (mut store, _request, _site) = live_over(grants(false), site.clone());
+    store.data_mut().lifecycle = Some(Lifecycle::Activate);
+    denied(alter(store.data_mut()), "[database] alter");
+    denied(drop_table(store.data_mut(), "log"), "[database] alter");
+}
+
+/// The time the changes take is kept.
+#[test]
+fn the_time_of_a_change_is_kept() {
+    let site = crate::tests::TestSite::new();
+    let (mut store, _request, _site) = live_over(crate::Grants::default(), site);
+    let state = store.data_mut();
+    let slow = |_: &State| std::thread::sleep(Duration::from_millis(5));
+    altering(state, slow);
+    let once = state.altering;
+    assert!(once >= Duration::from_millis(5));
+    altering(state, slow);
+    assert!(state.altering >= once + Duration::from_millis(5));
+}

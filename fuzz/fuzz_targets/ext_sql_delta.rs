@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The `CREATE TABLE` reader of an extension's `dbDelta()` (ADR 0025) never
-//! panics, takes only tables of its own, and what it writes holds no
+//! The readers of an extension's `dbDelta()` and `ALTER TABLE` (ADR 0025)
+//! never panic, take only tables of its own, and what they write holds no
 //! backslash, no byte above 127 and only closed literals.
 
 #![no_main]
@@ -21,5 +21,13 @@ fuzz_target!(|bytes: &[u8]| {
             assert!(sql.is_ascii() && !sql.contains('\\') && !sql.contains(';'));
             assert_eq!(sql.matches('\'').count() % 2, 0);
         }
+    }
+    if let Ok(alter) = delta::alter::read(text, "wp_", &own) {
+        assert!(matches!(alter.table(), "wp_log" | "wp_t"));
+        let sql = alter.sql();
+        assert!(sql.is_ascii() && !sql.contains('\\') && !sql.contains(';'));
+        assert_eq!(sql.matches('\'').count() % 2, 0);
+        // What it writes reads back as itself, where the quotes leave room.
+        assert!(text.len() > 4096 || delta::alter::read(&sql, "wp_", &own) == Ok(alter));
     }
 });

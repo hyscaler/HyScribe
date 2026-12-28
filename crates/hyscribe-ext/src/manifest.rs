@@ -336,6 +336,7 @@ impl Manifest {
                     read: database.names("read"),
                     write: database.names("write"),
                     personal: database.flag("personal"),
+                    alter: database.flag("alter"),
                     indexes: database.names("indexes"),
                 },
                 plugin_file: None,
@@ -550,6 +551,9 @@ impl Manifest {
         let early = flags.iter().find(|(_, on)| *on);
         if let Some((key, _)) = early.filter(|_| !since(&self.sdk, USER_WRITES)) {
             return Err(format!("[users] {key} needs SDK {USER_WRITES} or later"));
+        }
+        if self.grants.database.alter && !since(&self.sdk, SDK_10) {
+            return Err(format!("[database] alter needs SDK {SDK_10} or later"));
         }
         if self.grants.theme_part && !since(&self.sdk, HEADERS) {
             return Err(format!(

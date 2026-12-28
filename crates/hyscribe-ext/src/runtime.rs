@@ -18,7 +18,7 @@ use crate::hyx::{COMPONENT, MAX_ENTRY};
 use crate::installed::{self, APPROVED, Installed, UPGRADED};
 use crate::{
     Extension, Extensions, Fault, Grants, Host, Limits, Package, Report, Request, Site, Tables,
-    decisions, items, manifest, origin,
+    decisions, items, manifest, origin, upgrades,
 };
 
 /// The files an extension loads from; a change to any is a new version, so
@@ -31,14 +31,16 @@ const FILES: [&str; 5] = [
     origin::FILE,
 ];
 
-/// Those and `upgraded.txt`: a change to any is looked at for an upgrade.
-const STAMPED: [&str; 6] = [
+/// Those, `upgraded.txt` and the record of a failed upgrade: a change to any
+/// is looked at for an upgrade.
+const STAMPED: [&str; 7] = [
     manifest::FILE,
     APPROVED,
     decisions::FILE,
     COMPONENT,
     origin::FILE,
     UPGRADED,
+    upgrades::FILE,
 ];
 
 /// What an extension whose mandatory item is withheld is reported with, after
@@ -111,8 +113,9 @@ pub struct Runtime {
     themes: PathBuf,
     host: OnceLock<Result<Host, Fault>>,
     cache: Mutex<Cache>,
-    /// Each plugin file's files as they stood when it needed no upgrade.
-    upgraded: Mutex<BTreeMap<String, Version>>,
+    /// Each plugin file's files as they stood when it needed no upgrade, or
+    /// when the last one failed, with that failure.
+    upgraded: Mutex<BTreeMap<String, (Version, Option<upgrades::Failed>)>>,
     /// The plugins folder as it stood, and each plugin file one installed
     /// plugin alone claims with its id, read again when the folder changes
     /// (an install or a deletion renames a folder in it).
@@ -620,16 +623,23 @@ impl Runtime {
 
     /// The approved extensions of `files` (SDK 0.7 or later) whose
     /// `upgraded.txt` names another version or none; one that does not read
-    /// is reported. Unchanged files that needed nothing are not read again.
-    pub fn upgrades(&self, files: &[String]) -> (Vec<Upgrade>, Vec<Report>) {
+    /// is reported, and one whose last attempt failed waits (`now` in Unix
+    /// seconds). Unchanged files that needed nothing are not read again.
+    pub fn upgrades(&self, files: &[String], now: u64) -> (Vec<Upgrade>, Vec<Report>) {
         let mut done = self.upgraded.lock().unwrap_or_else(PoisonError::into_inner);
         let (mut pending, mut reports) = (Vec::new(), Vec::new());
         for file in files {
             let Some(id) = self.claimed(file).0 else {
                 continue;
             };
-            let now = stats(&self.plugins.join(id), &STAMPED);
-            if done.get(file) == Some(&now) {
+            let stamp = stats(&self.plugins.join(id), &STAMPED);
+            let waits = |failed: &Option<upgrades::Failed>| {
+                failed.as_ref().is_none_or(|failed| failed.waits(now))
+            };
+            if done
+                .get(file)
+                .is_some_and(|(seen, failed)| *seen == stamp && waits(failed))
+            {
                 continue;
             }
             let found = installed::find(&self.plugins, file).filter(|found| {
@@ -640,6 +650,11 @@ impl Runtime {
                 Some((Ok(previous), installed))
                     if previous.as_ref() != Some(&installed.manifest.version) =>
                 {
+                    let failed = &installed.failed_upgrade;
+                    if failed.as_ref().is_some_and(|failed| failed.waits(now)) {
+                        done.insert(file.clone(), (stamp, failed.clone()));
+                        continue;
+                    }
                     let previous = previous.unwrap_or_default();
                     let file = file.clone();
                     pending.push(Upgrade {
@@ -655,9 +670,30 @@ impl Runtime {
                 }
                 _ => {}
             }
-            done.insert(file.clone(), now);
+            done.insert(file.clone(), (stamp, None));
         }
         (pending, reports)
+    }
+
+    /// Keeps why `upgrade` failed at `now`, for the Plugins screen, and makes
+    /// the next attempt wait, in memory alone where the record cannot be
+    /// written.
+    pub fn upgrade_failed(&self, upgrade: &Upgrade, why: &str, now: u64) -> std::io::Result<()> {
+        let Installed {
+            manifest,
+            folder,
+            failed_upgrade,
+            ..
+        } = &upgrade.installed;
+        let before = failed_upgrade.as_ref();
+        let failed = upgrades::Failed::after(before, &manifest.version, why, now);
+        let written = upgrades::write(folder, &failed);
+        let mut done = self.upgraded.lock().unwrap_or_else(PoisonError::into_inner);
+        done.insert(
+            upgrade.file.clone(),
+            (stats(folder, &STAMPED), Some(failed)),
+        );
+        written
     }
 }
 

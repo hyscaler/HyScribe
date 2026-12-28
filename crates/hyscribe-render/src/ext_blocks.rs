@@ -241,7 +241,7 @@ impl Renderer<'_> {
             self.assets.enqueue_module(id);
         }
         for handle in ty.assets.styles.iter().chain(&ty.assets.view_styles) {
-            self.assets.enqueue_style(handle);
+            self.enqueue_style(handle);
         }
     }
 

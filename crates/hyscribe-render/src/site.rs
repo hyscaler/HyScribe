@@ -571,6 +571,25 @@ pub trait Site {
         chain
     }
 
+    /// Whether a block theme's template is rendering, which gives the styles
+    /// the extensions enqueue their place among the blocks'.
+    fn template_phase(&self, _running: bool) {}
+
+    /// The handles of the styles the extensions enqueued in the template
+    /// since the last call, in order; none by default.
+    fn rendered_styles(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// `wp_dequeue_style()` of what a block that rendered nothing enqueued.
+    fn dequeue_rendered(&self, _handles: &[String]) {}
+
+    /// Whether an extension took its style `handle` out of the queue again,
+    /// or printed it already.
+    fn style_gone(&self, _handle: &str) -> bool {
+        false
+    }
+
     /// `wp_enqueue_style()`, `wp_enqueue_script()` and
     /// `wp_enqueue_script_module()` of the handles and ids that the
     /// extensions' blocks brought as they rendered.

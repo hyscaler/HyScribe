@@ -454,6 +454,28 @@ impl RenderSite for Reads<'_> {
         }
     }
 
+    fn template_phase(&self, running: bool) {
+        if let Some(theme) = self.extension_theme() {
+            theme.set_template(running);
+        }
+    }
+
+    fn rendered_styles(&self) -> Vec<String> {
+        let theme = self.extension_theme();
+        theme.map_or_else(Vec::new, Theme::rendered_styles)
+    }
+
+    fn dequeue_rendered(&self, handles: &[String]) {
+        if let Some(theme) = self.extension_theme() {
+            theme.dequeue_rendered(handles);
+        }
+    }
+
+    fn style_gone(&self, handle: &str) -> bool {
+        let theme = self.extension_theme();
+        theme.is_some_and(|theme| theme.style_gone(handle))
+    }
+
     fn enqueue_extension_assets(&self, styles: &[String], scripts: &[String], modules: &[String]) {
         if let Some(theme) = self.extension_theme() {
             theme.enqueue_all((styles, scripts, modules));

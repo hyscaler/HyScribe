@@ -46,14 +46,18 @@ impl Site for Styled {
     fn extension_styles(&self) -> Vec<Link> {
         vec![link("ext-queued")]
     }
+    fn extension_styles_of(&self, handle: &str) -> Vec<Link> {
+        let own = handle == "acme-theme";
+        own.then(|| link(handle)).into_iter().collect()
+    }
     fn extension_block_styles(&self) -> Vec<Link> {
         vec![link("ext-assets")]
     }
 }
 
-/// The preview of a block widget holding `markup` under Twenty Twenty-Five or
-/// a classic theme with block styles, in its head and its body.
-fn previewed(markup: &str, classic: bool) -> (String, String) {
+/// What `look` makes of the preview under Twenty Twenty-Five or a classic
+/// theme with block styles.
+fn under<T>(classic: bool, look: impl FnOnce(&WidgetPreview) -> T) -> T {
     let theme = match classic {
         true => package(false, &[("wp-block-styles", "true")], &[]),
         false => twentytwentyfive(),
@@ -67,7 +71,7 @@ fn previewed(markup: &str, classic: bool) -> (String, String) {
         page: None,
         context: Context::Site("Site".into()),
     };
-    let preview = WidgetPreview {
+    look(&WidgetPreview {
         theme: &theme,
         classic: classic.then(|| theme.global_styles()),
         site: &Styled(install),
@@ -76,7 +80,11 @@ fn previewed(markup: &str, classic: bool) -> (String, String) {
         supports: &|feature| feature == "wp-block-styles",
         active: ("twentytwentyfive", "twentytwentyfive"),
         background: (false, b""),
-    };
+    })
+}
+
+/// The preview of a block widget holding `markup`, in its head and its body.
+fn previewed(markup: &str, classic: bool) -> (String, String) {
     let text = |text: &str| Value::String(text.as_bytes().to_vec());
     let key = |name: &str| Key::String(name.as_bytes().to_vec());
     let instance = format!("a:1:{{s:7:\"content\";s:{}:\"{markup}\";}}", markup.len());
@@ -85,7 +93,8 @@ fn previewed(markup: &str, classic: bool) -> (String, String) {
         (key("encoded"), text(&encoded)),
         (key("hash"), text("signed")),
     ]);
-    let page = String::from_utf8(preview.page(b"block", Some(&instance))).unwrap();
+    let page = under(classic, |preview| preview.page(b"block", Some(&instance)));
+    let page = String::from_utf8(page).unwrap();
     let (head, body) = page.split_once("</head>").unwrap();
     (head.into(), body.into())
 }
@@ -141,4 +150,25 @@ fn a_classic_theme_s_preview_has_the_library_s_theme_styles() {
         body.contains("wp-block-group__inner-container")
     };
     assert!(contained(true) && !contained(false));
+}
+
+/// Only core's own `-theme` stylesheets wait to be asked for: an extension's
+/// block may name one so.
+#[test]
+fn an_extension_s_theme_style_is_printed_late() {
+    let handles = under(false, |preview| {
+        let mut renderer = Renderer::new(preview.theme, preview.site, preview.request);
+        let used = ["acme-theme", "wp-block-group-theme"];
+        renderer.assets.styles.extend(used.map(String::from));
+        let late = preview.late_styles(&renderer, &[], "");
+        late.into_iter()
+            .map(|style| style.handle)
+            .collect::<Vec<_>>()
+    });
+    assert!(handles.iter().any(|handle| handle == "acme-theme"));
+    assert!(
+        !handles
+            .iter()
+            .any(|handle| handle == "wp-block-group-theme")
+    );
 }

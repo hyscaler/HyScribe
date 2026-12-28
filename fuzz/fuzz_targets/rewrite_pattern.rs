@@ -17,10 +17,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if let Some(captures) = pattern.captures(path) {
-        assert_eq!(
-            captures.first().copied().flatten().map(|(start, _)| start),
-            Some(0)
-        );
+        assert_eq!(captures.first().copied().flatten().map(|(start, _)| start), Some(0));
         for (start, end) in captures.into_iter().flatten() {
             assert!(start <= end && end <= path.len());
         }

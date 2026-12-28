@@ -27,10 +27,7 @@ fuzz_target!(|data: &[u8]| {
         let parts: Vec<_> = path.iter().collect();
         assert_eq!(parts.len(), 2);
         for part in parts {
-            assert!(
-                part.to_str()
-                    .is_some_and(|p| p.bytes().all(|b| b.is_ascii_hexdigit()))
-            );
+            assert!(part.to_str().is_some_and(|p| p.bytes().all(|b| b.is_ascii_hexdigit())));
         }
     }
 });

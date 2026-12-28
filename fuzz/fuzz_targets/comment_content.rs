@@ -11,21 +11,8 @@ use hyscribe_render::kses::{wp_kses_comment, wp_rel_ugc};
 use libfuzzer_sys::fuzz_target;
 
 const ALLOWED: [&[u8]; 15] = [
-    b"A",
-    b"ABBR",
-    b"ACRONYM",
-    b"B",
-    b"BLOCKQUOTE",
-    b"CITE",
-    b"CODE",
-    b"DEL",
-    b"EM",
-    b"I",
-    b"Q",
-    b"S",
-    b"STRIKE",
-    b"STRONG",
-    b"SPAN",
+    b"A", b"ABBR", b"ACRONYM", b"B", b"BLOCKQUOTE", b"CITE", b"CODE", b"DEL", b"EM", b"I", b"Q",
+    b"S", b"STRIKE", b"STRONG", b"SPAN",
 ];
 
 fuzz_target!(|data: &[u8]| {

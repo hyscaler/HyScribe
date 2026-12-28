@@ -15,18 +15,8 @@ use libfuzzer_sys::fuzz_target;
 
 /// What the report never holds, whoever wrote the data.
 const NEVER: [&[u8]; 12] = [
-    b"script",
-    b"img",
-    b"svg",
-    b"math",
-    b"iframe",
-    b"object",
-    b"embed",
-    b"form",
-    b"input",
-    b"link",
-    b"base",
-    b"template",
+    b"script", b"img", b"svg", b"math", b"iframe", b"object", b"embed", b"form", b"input", b"link",
+    b"base", b"template",
 ];
 
 fuzz_target!(|data: &[u8]| {

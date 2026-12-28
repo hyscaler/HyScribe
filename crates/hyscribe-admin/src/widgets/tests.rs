@@ -630,7 +630,10 @@ fn a_widget_of_an_unknown_class_has_no_form() {
 #[test]
 fn registered_widgets_are_listed_by_class_and_number() {
     let text = |stored: &'static [u8]| {
-        registered_ids(&move |name| (name == "widget_text").then(|| stored.to_vec()))
+        registered_ids(&move |name| match name {
+            "widget_text" => Some(stored.to_vec()),
+            _ => Some(b"a:0:{}".to_vec()),
+        })
     };
     let listed = text(b"a:2:{i:7;a:0:{}s:12:\"_multiwidget\";i:1;}").unwrap();
     let of = |class: &str| {

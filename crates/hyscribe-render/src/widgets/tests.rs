@@ -1068,6 +1068,10 @@ impl hyscribe_model::hooks::Dispatch for Classes {
             }
         })
     }
+    fn widget_forms(&self) -> Vec<hyscribe_model::hooks::ExtWidget> {
+        let own = ["ext_widget", "search"].map(|id_base| self.widget_type(id_base));
+        own.into_iter().flatten().collect()
+    }
     fn render_widget(&self, id_base: &str, args: [hyscribe_phpser::Value; 2]) -> Option<Vec<u8>> {
         let [wrappers, instance] = args;
         let field = |value: &hyscribe_phpser::Value, name: &str| {
@@ -1086,6 +1090,47 @@ impl hyscribe_model::hooks::Dispatch for Classes {
             out
         })
     }
+}
+
+/// A widget class an extension registered with a form follows core's, one in
+/// the place of a core class is listed once.
+#[test]
+fn registered_widgets_list_those_of_extensions() {
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Classes);
+    let option = |name: &str| (name != "widget_ext_widget").then(|| b"a:0:{}".to_vec());
+    let widgets = hyscribe_model::hooks::scoped(&dispatch, || crate::registered_widgets(&option));
+    let bases: Vec<String> = widgets.unwrap().into_iter().map(|own| own.base).collect();
+    let mut expected: Vec<&str> = crate::core_widgets().collect();
+    expected.push("ext_widget");
+    assert_eq!(bases, expected);
+}
+
+/// The search widget prints the HTML5 form where the theme takes it for
+/// `search-form`, and not where it takes others alone.
+#[test]
+fn the_search_widget_follows_the_theme_s_html5_kinds() {
+    use hyscribe_phpser::{Key, Value};
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let request = Request::default();
+    let instance = Value::Array(Vec::new());
+    let printed = |kind: &[u8]| {
+        let mut theme = twentytwentyfive();
+        let kinds = Value::Array(vec![(Key::Int(0), Value::String(kind.to_vec()))]);
+        theme.registered = Value::Array(vec![(Key::String(b"html5".to_vec()), kinds)]);
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        let args = crate::widgets::Args {
+            before_widget: Vec::new(),
+            after_widget: Vec::new(),
+            before_title: Vec::new(),
+            after_title: Vec::new(),
+        };
+        String::from_utf8(renderer.search_widget(&args, &instance)).unwrap()
+    };
+    assert!(printed(b"search-form").contains("type=\"search\""));
+    assert!(printed(b"comment-form").contains("type=\"text\""));
 }
 
 /// `display_callback()` of a widget class an extension registered: its id

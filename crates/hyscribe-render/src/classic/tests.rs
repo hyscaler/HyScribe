@@ -191,6 +191,17 @@ fn classic() -> Classic {
     Classic::new(("t", "t"))
 }
 
+/// A rendering's own global post is set up, in the loop as it says.
+#[test]
+fn a_post_is_set_up_in_the_loop_or_out_of_it() {
+    let mut page = classic();
+    assert!(!page.set_up);
+    page.set_up_post(true);
+    assert!(page.set_up && page.in_the_loop());
+    page.set_up_post(false);
+    assert!(page.set_up && !page.in_the_loop());
+}
+
 /// The main loop goes through the posts once, then rewinds and ends.
 #[test]
 fn the_loop_goes_through_the_main_query() {

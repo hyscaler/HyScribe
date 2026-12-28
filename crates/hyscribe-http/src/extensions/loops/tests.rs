@@ -97,6 +97,8 @@ fn sticky_posts_and_lists_of_ids() {
     let sticky = |args: &str| visitor(args).unwrap().query.sticky;
     assert_eq!(sticky(r#"{"post_type":"post"}"#), [7]);
     assert_eq!(sticky(r#"{"post_type":"product"}"#), [0; 0]);
+    assert_eq!(sticky(r#"{"post_type":["product"]}"#), [7]);
+    assert_eq!(sticky(r#"{"post_type":"any"}"#), [7]);
     assert_eq!(
         sticky(r#"{"post_type":"post","ignore_sticky_posts":1}"#),
         [0; 0]
@@ -106,6 +108,10 @@ fn sticky_posts_and_lists_of_ids() {
     let query = visitor(only).unwrap().query;
     assert_eq!(query.include, Some(vec![4, 5]));
     assert_eq!(query.exclude, [0; 0]);
+    // PHP leaves the second list out of the sticky posts, which is not served.
+    assert!(visitor(r#"{"post__in":[4],"post__not_in":[5]}"#).is_none());
+    let without = visitor(r#"{"ignore_sticky_posts":1,"post__not_in":[5]}"#);
+    assert_eq!(without.unwrap().query.exclude, [5]);
 }
 
 /// What a query finds, whether a statement fails, in its place, or the time

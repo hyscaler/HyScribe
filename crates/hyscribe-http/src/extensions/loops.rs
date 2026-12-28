@@ -104,14 +104,11 @@ fn asked(
     let types = types(given.as_ref(), kinds);
     let first = types.first()?;
     let own = kinds.iter().find(|kind| kind.name == *first);
-    let single = matches!(given, None | Some(Value::String(_))) && types.len() == 1;
     let named = types.iter().map(|name| Value::String(name.clone().into()));
-    let post_type = match (single, own) {
-        (true, None) => Value::String(first.clone().into()),
-        _ => Value::Array((0..).map(Key::Int).zip(named).collect()),
-    };
+    let post_type = Value::Array((0..).map(Key::Int).zip(named).collect());
     // The list of a type's archive is no home list, which sticks posts.
-    let archive = single && own.is_some_and(|kind| kind.archive.is_some());
+    let archive =
+        matches!(given, Some(Value::String(_))) && own.is_some_and(|kind| kind.archive.is_some());
     let mut set = |name: &str, value: Value| {
         entries.retain(|(k, _)| *k != key(name));
         entries.push((key(name), value));

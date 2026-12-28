@@ -7666,6 +7666,12 @@ async fn a_template_s_loop_and_comments_are_bounded() {
         assert_eq!(get("have_posts", Vec::new()), Err(IN_BLOCKS.into()));
         theme.rendered();
         assert!(theme.finish().is_ok());
+        // A REST request's main query is empty, and its page prints nothing.
+        theme.begin_rest((&site, &request));
+        assert_eq!(get("have_posts", Vec::new()), Ok(Value::Bool(false)));
+        assert_eq!(get("rewind_posts", Vec::new()), Ok(Value::Null));
+        assert_eq!(get("the_post", Vec::new()), Err(NO_PAGE.into()));
+        theme.end_request();
         theme.begin((&site, &request), &hello_files(), (&untitled(), None));
         let unserved = || Err::<Value, String>(UNSERVED.into());
         assert_eq!(get("have_posts", vec![Value::Int(1)]), unserved());

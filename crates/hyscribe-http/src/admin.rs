@@ -63,6 +63,7 @@ use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
 use hyscribe_render::formatting::sanitize_title;
 use hyscribe_render::permalinks::{self, home_path};
+use hyscribe_render::post::password_required_in_admin;
 use hyscribe_render::site::{Archive, Site as RenderSite, Taxonomy};
 use tokio::runtime::Handle;
 
@@ -737,12 +738,13 @@ fn extension_screen(
     });
     running.fields.set(fields.collect());
     let printed = running.request.page(ext, &slug);
+    let printed = printed.as_deref().ok_or(crate::CRITICAL_MAILED);
     // `admin-header.php` requires `options-head.php` under Settings.
     let head = match screen {
         "options-general" => hyscribe_admin::settings::options_head(admin, "", request.uri),
         _ => String::new(),
     };
-    let titles = (page.page_title.as_str(), head.as_str(), printed.as_slice());
+    let titles = (page.page_title.as_str(), head.as_str(), printed);
     let (tabs, sidebar) = running.request.help();
     let tabs: Vec<hyscribe_admin::page::HelpTab> = tabs
         .iter()
@@ -1167,7 +1169,7 @@ impl DashboardSite for Admin<'_> {
                     id => self.full_post(id),
                 };
                 let id = post.as_ref().map_or(0, |post| post.id);
-                let protected = post.as_ref().is_some_and(|post| !post.password.is_empty());
+                let protected = post.as_ref().is_some_and(password_required_in_admin);
                 if !self.can_for("edit_post", id) && (protected || !self.can_for("read_post", id)) {
                     continue;
                 }
@@ -3336,6 +3338,9 @@ fn ajax_answer(
         Some(user) => (Some(user), auth),
         None => (reads.logged_in_user(logged_in, true), logged_in),
     };
+    if let Some(running) = site.running.as_ref().filter(|_| user.is_none()) {
+        running.viewer.log_in(0, false);
+    }
     let expiration = valid.and_then(hyscribe_auth::cookie::parse_auth_cookie);
     let expiration = expiration.map_or(0, |c| Value::String(c.expiration.to_vec()).to_int());
     let get = parse_str(asking.uri.query().unwrap_or_default().as_bytes());

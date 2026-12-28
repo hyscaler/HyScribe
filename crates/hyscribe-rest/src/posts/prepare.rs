@@ -7,9 +7,8 @@ use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals, php_trim};
 use hyscribe_render::date::{format_unix, site_zone, stored_unix};
 use hyscribe_render::link::{item_route, items_route};
-use hyscribe_render::post::{admin_title, post_class};
+use hyscribe_render::post::admin_title;
 use hyscribe_render::rest::{Passwords, Rendering};
-use hyscribe_render::site::Request;
 
 use super::{Kind, is_sticky, meta, revisions};
 use crate::Context;
@@ -314,7 +313,6 @@ fn prepared(
     let properties = properties(kind);
     let fields = fields_for_response(params, properties);
     let has = |field: &str| is_field_included(field, &fields);
-    let reads = context.site.reads();
     let edit = params.context() == b"edit";
     let mut data: Vec<(Key, Value)> = Vec::new();
     let mut put = |name: &str, value: Value| data.push((key(name), value));
@@ -387,20 +385,15 @@ fn prepared(
             ),
         );
     }
-    // `post_password_required()`: with the `edit` context's filter, or the
-    // password given, the content shows.
+    // `can_access_password_content()`: the `edit` context, or the password
+    // given.
     let given = params.get("password").map(Value::to_php_string);
     let checked = given.is_some_and(|given| hash_equals(&post.password, &given));
     let lifted = !post.password.is_empty() && (edit || checked);
     if lifted {
         rendering.ask(Passwords::Given(post.id));
     }
-    let by_cookie = !context.post_password_required(&post.password);
-    let unlocked = by_cookie || lifted;
-    let open = Post {
-        password: Vec::new(),
-        ..post.clone()
-    };
+    let unlocked = !rendering.password_required(post);
     let protected = Value::Bool(!post.password.is_empty());
     let from_content = php_trim(&post.excerpt).is_empty();
     let renders = has("content.rendered") || has("excerpt") && from_content;
@@ -410,9 +403,9 @@ fn prepared(
     // `the_content` renders the content, then the excerpt's filters; in
     // the edit context `insert_hooked_blocks_into_rest_response()`
     // renders the content again.
-    let rendered = (unlocked && has("content.rendered")).then(|| rendering.the_content(&open));
+    let rendered = (unlocked && has("content.rendered")).then(|| rendering.the_content(post));
     let length = params.get("excerpt_length").map(Value::to_int);
-    let excerpt = (unlocked && has("excerpt")).then(|| rendering.the_excerpt(&open, length));
+    let excerpt = (unlocked && has("excerpt")).then(|| rendering.the_excerpt(post, length));
     if lifted {
         // The filter is taken off, also where the `edit` context had added it
         // for every post.
@@ -453,7 +446,7 @@ fn prepared(
     let rendered = match rendered {
         // The hooks' raw content renders as the content it was serialized from.
         Some(first) if hooked && !text(first.clone()).is_empty() => {
-            Some(rendering.the_content(&open))
+            Some(rendering.the_content(post))
         }
         rendered => rendered,
     };
@@ -562,13 +555,9 @@ fn prepared(
         }
     }
     if has("class_list") {
-        // The password filter is off again by now, so the class follows the
-        // cookie alone, even in the edit context.
-        let request = Request {
-            postpass: context.postpass.map(<[u8]>::to_vec),
-            ..Request::default()
-        };
-        let classes = post_class(reads, Some(&request), "", post);
+        // For a post with a password the filter is off again by now, so the
+        // class follows the cookie, even in the edit context.
+        let classes = rendering.post_class(post);
         let classes = classes
             .split(|&b| b == b' ')
             .map(|class| text(class.to_vec()));

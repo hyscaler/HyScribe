@@ -320,6 +320,44 @@ fn content_queries_of_posts_that_cannot_be_rendered() {
     }
 }
 
+/// `format_post()` lets the posts a post renders go without their passwords
+/// only where the post itself is protected and the user may edit it.
+#[test]
+fn a_content_query_unlocks_from_a_protected_post_only() {
+    let post = |id: u64, password: &str, content: &str| {
+        format!(
+            "('{id}',1,'2026-11-01 10:00:00','2026-11-01 10:00:00','{content}','T{id}','','publish','open','open','{password}','p{id}','','','2026-11-01 10:00:00','2026-11-01 10:00:00','',0,'http://wp.test/?p={id}',0,'post','',0)"
+        )
+    };
+    let list = r#"<!-- wp:query {"query":{"perPage":9,"postType":"post"}} --><!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --><!-- /wp:query -->"#;
+    let state = format!(
+        "INSERT INTO `wp_posts` VALUES {},{},{};",
+        post(9901, "secret", "Hidden"),
+        post(9902, "", list),
+        post(9903, "secret", list),
+    );
+    let site: &'static Content = Box::leak(Box::new(content::default_install_with(&state)));
+    super::site::EDITS.set(true);
+    for (id, state) in [(9902, "required"), (9903, "protected")] {
+        let query = format!(
+            "&input[where][type]=post&input[where][ids][]={id}&input[fields][]=content.rendered"
+        );
+        let served = asked(
+            site,
+            "administrator",
+            &run_of("content-query", &query),
+            false,
+        );
+        let text = body(&served);
+        let class = text.split("post-9901 ").nth(1).expect(&text);
+        let class = class.split('"').next().unwrap();
+        assert!(
+            class.contains(&format!("post-password-{state}")),
+            "{id}: {class}"
+        );
+    }
+}
+
 /// The users query gives each field it is asked for, an email as it is
 /// stored when it is one.
 #[test]

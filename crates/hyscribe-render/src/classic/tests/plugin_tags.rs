@@ -160,3 +160,15 @@ fn a_plugin_s_comments_are_of_a_post_on_its_own() {
     assert_eq!(kind(Some(Value::Int(11))).as_deref(), Some("book"));
     assert_eq!(kind(Some(Value::Int(2))), None);
 }
+
+/// `get_comments_number()` is the global post's count as its filter answers
+/// it, and nothing without a post.
+#[test]
+fn the_comments_are_counted() {
+    let count = || get(&[1], "get_comments_number", &[]);
+    assert_eq!(count(), Ok(text("0")));
+    let answers = [("get_comments_number", Value::Int(5))];
+    let (counted, _) = hyscribe_testkit::hooks::recorded(&answers, count);
+    assert_eq!(counted, Ok(Value::Int(5)));
+    assert_eq!(get(&[], "get_comments_number", &[]), Err(Unserved));
+}

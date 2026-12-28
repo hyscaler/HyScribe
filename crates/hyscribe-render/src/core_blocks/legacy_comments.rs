@@ -21,6 +21,7 @@ use super::{
 use crate::comment_pages::{comments_pagenum_link, cpage, listed, paging};
 use crate::comments::{class_counting, post_comments};
 use crate::date;
+use crate::discussion::comments_number;
 use crate::kses::wp_kses_no_tags;
 use crate::post::the_title;
 
@@ -365,13 +366,15 @@ fn comments_template(context: &Context<'_>, post: &Post) -> Vec<u8> {
 /// The heading: how many responses the post has.
 fn title(post: &Post) -> String {
     let title = String::from_utf8_lossy(&the_title(post)).into_owned();
-    if post.comment_count == 1 {
-        format!("One response to &#8220;{title}&#8221;")
-    } else {
-        format!(
+    let count = comments_number(post);
+    let number = count.to_int();
+    match number {
+        _ if count.as_bytes() == Some(b"1") => format!("One response to &#8220;{title}&#8221;"),
+        1 => format!("1 response to &#8220;{title}&#8221;"),
+        _ => format!(
             "{} responses to &#8220;{title}&#8221;",
-            number_format(post.comment_count)
-        )
+            number_format(number)
+        ),
     }
 }
 

@@ -702,6 +702,25 @@ fn the_page_context_answers_its_values() {
     assert_eq!(is(&paged(true), "is_paged", &[]), Ok(false));
     assert_eq!(is(&paged(true), "is_404", &[]), Ok(true));
     assert_eq!(is(&paged(false), "is_404", &[]), Ok(false));
+    let robots = Request {
+        robots: true,
+        ..Request::default()
+    };
+    let favicon = Request {
+        favicon: true,
+        ..Request::default()
+    };
+    let trackback = Request {
+        trackback: true,
+        ..Request::default()
+    };
+    for (at, tag) in ["is_robots", "is_favicon", "is_trackback"]
+        .iter()
+        .enumerate()
+    {
+        let held = [&robots, &favicon, &trackback].map(|request| is(request, tag, &[]));
+        assert_eq!(held, [0, 1, 2].map(|of| Ok(of == at)), "{tag}");
+    }
 }
 
 /// A post in no category lists `Uncategorized`, as `get_the_category_list()`

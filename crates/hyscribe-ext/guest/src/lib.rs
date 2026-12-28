@@ -146,6 +146,18 @@ hyscribe_sdk::callbacks! {
         SiteTitle => site_title,
         PasswordForm => password_form,
         CformAction => cform_action,
+        KindsHeaders => kinds_headers,
+        KindsWp => kinds_wp,
+        KindsEarly => kinds_early,
+        KindsLate => kinds_late,
+        KindsHead => kinds_head,
+        Locale => locale,
+        OpenLate => open_late,
+        PassLate => pass_late,
+        PassEarly => pass_early,
+        Refused => refused,
+        OpenEarly => open_early,
+        CommentsNumber => comments_number,
         CformFilter => cform_filter,
         ImageAttributes => image_attributes,
         MenuArgs => menu_args,
@@ -338,8 +350,65 @@ fn first(args: &[Value]) -> String {
         .to_string()
 }
 
+/// What a callback that renders content reads of its page, as the PHP plugin
+/// prints it.
+fn rest_content() -> Result<String, SdkError> {
+    let mut parts: Vec<String> = Vec::new();
+    for tag in [
+        "is_home",
+        "is_front_page",
+        "is_singular",
+        "is_single",
+        "is_page",
+        "is_archive",
+        "is_search",
+        "is_404",
+        "is_paged",
+        "is_feed",
+        "is_robots",
+        "in_the_loop",
+    ] {
+        if context::is(tag, &[])? {
+            parts.push(tag.into());
+        }
+    }
+    let id = || -> Result<String, SdkError> {
+        Ok(context::get_the_id()?.map_or("none".into(), |id| id.to_string()))
+    };
+    parts.push(format!("id={}", id()?));
+    let object = context::get_queried_object()? != Value::Null;
+    parts.push(format!(
+        "queried={}{}",
+        context::get_queried_object_id()?,
+        if object { " object" } else { "" }
+    ));
+    let posts = context::get("have_posts", &[])? == Value::Bool(true);
+    parts.push(format!("posts={}", if posts { "yes" } else { "no" }));
+    context::get("rewind_posts", &[])?;
+    context::get("wp_reset_postdata", &[])?;
+    parts.push(format!("after={}", id()?));
+    parts.push(format!("locale={}", context::determine_locale()?));
+    parts.push(format!("uri={}", context::request_uri()?));
+    assets::enqueue_module("ext/live")?;
+    interactivity::config("hyscribe-test/cart", Some(r#"{"open":true}"#))?;
+    let state = interactivity::state("hyscribe-test/cart", Some(r#"{"count":2}"#))?;
+    parts.push(format!("state={state}"));
+    let hex: String = parts
+        .join(" ")
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(format!("<!-- ext {hex} -->"))
+}
+
 /// `the_content`: a mark, and in the `context` state one more in a feed.
 fn content_filter(args: Vec<Value>) -> Answer {
+    if switched().as_deref() == Some("rest-content") {
+        let Some(Value::Text(content)) = args.first() else {
+            return Err("the content is text".into());
+        };
+        return text(format!("{content}{}", rest_content().map_err(why)?));
+    }
     let feed = switched().as_deref() == Some("context") && matches!(context::is_feed(), Ok(true));
     let feed = if feed { "<!-- ext-feed -->" } else { "" };
     match args.first() {
@@ -354,7 +423,7 @@ fn content_filter(args: Vec<Value>) -> Answer {
 fn content_early(args: Vec<Value>) -> Answer {
     match (switched().as_deref(), args.first()) {
         // Off in the `context` state, whose excerpt runs the content filters.
-        (Some(on), Some(Value::Text(content))) if on != "trap" && on != "context" => {
+        (Some(on), Some(Value::Text(content))) if !["trap", "context", "rest-content"].contains(&on) => {
             // False when another call took them off already, as PHP answers.
             let _ = hooks::remove_core("the_content", "wptexturize", 10);
             let _ = hooks::remove_core("the_content", "wpautop", 10);
@@ -3925,6 +3994,127 @@ fn cform_action(args: Vec<Value>) -> Answer {
     text(format!("<!--ext-cf:{mark}-->"))
 }
 
+/// The conditional tags true on `hook`, appended to `ext_ran`.
+fn kinds(hook: &str) -> Answer {
+    let tags = [
+        ("is_robots", context::is_robots()),
+        ("is_favicon", context::is_favicon()),
+        ("is_trackback", context::is_trackback()),
+        ("is_home", context::is_home()),
+        ("is_front_page", context::is_front_page()),
+        ("is_404", context::is_404()),
+        ("is_feed", context::is_feed()),
+        ("is_singular", context::is_singular(&[])),
+        ("is_category", context::is_category()),
+    ];
+    let mut held = Vec::new();
+    for (tag, is) in tags {
+        if is.map_err(why)? {
+            held.push(tag);
+        }
+    }
+    let ran = match options::get("ext_ran").map_err(why)? {
+        Some(Value::Text(ran)) => ran,
+        _ => String::new(),
+    };
+    let ran = Value::Text(format!("{ran}{hook}:{};", held.join(",")));
+    options::set("ext_ran", &ran, None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+fn kinds_headers(_: Vec<Value>) -> Answer {
+    kinds("headers")
+}
+
+fn kinds_wp(_: Vec<Value>) -> Answer {
+    kinds("wp")
+}
+
+fn kinds_early(_: Vec<Value>) -> Answer {
+    kinds("early")
+}
+
+fn kinds_late(_: Vec<Value>) -> Answer {
+    kinds("late")
+}
+
+fn kinds_head(_: Vec<Value>) -> Answer {
+    kinds("head")
+}
+
+/// `comments_open` and `pings_open` at 20 while `ext_hooks` is an `open-`
+/// state, as the PHP plugin answers them; `open-fails` answers an error and
+/// `open-traps` does not run to its end.
+fn open_late(args: Vec<Value>) -> Answer {
+    let given = args.first().cloned().unwrap_or(Value::Null);
+    let kept = args.get(1).and_then(Value::int) == Some(2);
+    match switched().as_deref() {
+        Some("open-closed" | "open-kept") if !kept => Ok(Value::Bool(false)),
+        Some("open-opened") => text("yes".into()),
+        Some("open-fails") => Err("no answer".into()),
+        Some("open-traps") => core::arch::wasm32::unreachable(),
+        _ => Ok(given),
+    }
+}
+
+/// `post_password_required` at 20 while `ext_hooks` is a `pass-` state, as
+/// the PHP plugin answers it; `pass-fails` answers an error and `pass-traps`
+/// does not run to its end.
+fn pass_late(args: Vec<Value>) -> Answer {
+    pass("pass-asks", args)
+}
+
+/// The same hook at 10, where the REST API's own callback is.
+fn pass_early(args: Vec<Value>) -> Answer {
+    pass("pass-early", args)
+}
+
+fn pass(asks: &str, args: Vec<Value>) -> Answer {
+    let page = member(&json_of(args.get(1)), "ID") == "2";
+    match switched().as_deref() {
+        Some("pass-lifts") => text(String::new()),
+        Some("pass-fails") => Err("no answer".into()),
+        Some("pass-traps") => core::arch::wasm32::unreachable(),
+        Some(state) if state == asks && !page => text("yes".into()),
+        _ => Ok(args.first().cloned().unwrap_or(Value::Null)),
+    }
+}
+
+/// The actions of a refused comment, kept in `ext_ran` with its post in the
+/// same states.
+fn refused(args: Vec<Value>) -> Answer {
+    if switched().is_some_and(|state| state.starts_with("pass-")) {
+        let ran = match options::get("ext_ran").map_err(why)? {
+            Some(Value::Text(ran)) => ran,
+            _ => String::new(),
+        };
+        let hook = hooks::current().unwrap_or_default();
+        let post = args.first().and_then(Value::int).unwrap_or_default();
+        let ran = Value::Text(format!("{ran}{hook}:{post};"));
+        options::set("ext_ran", &ran, None).map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+/// The same hooks at 5, before core closes old posts.
+fn open_early(args: Vec<Value>) -> Answer {
+    match switched().as_deref() {
+        Some("open-early") => Ok(Value::Bool(true)),
+        _ => Ok(args.first().cloned().unwrap_or(Value::Null)),
+    }
+}
+
+/// `get_comments_number` in the same states.
+fn comments_number(args: Vec<Value>) -> Answer {
+    let kept = args.get(1).and_then(Value::int) == Some(2);
+    match switched().as_deref() {
+        Some("open-closed") if !kept => text("0".into()),
+        Some("open-one") => Ok(Value::Int(1)),
+        Some("open-many") => Ok(Value::Int(1234)),
+        _ => Ok(args.first().cloned().unwrap_or(Value::Null)),
+    }
+}
+
 /// The comment form's filters: a mark after each string, a field of its own
 /// and other defaults in the arrays.
 fn cform_filter(args: Vec<Value>) -> Answer {
@@ -4530,6 +4720,7 @@ fn locales() -> Result<String, SdkError> {
 /// The route that reads the context in a REST request: a hash under the
 /// plugin's scheme, the locale, a theme feature and the site's address.
 fn context_route(_: Vec<Value>) -> Answer {
+    failing()?;
     let quoted = |answer: Result<String, SdkError>| answer.map(|text| json::string(&text));
     let supports = context::current_theme_supports("html5", &["script"]);
     let fields = [
@@ -8960,6 +9151,7 @@ fn top_page(_: Vec<Value>) -> Answer {
         hyscribe_sdk::wp::wp_nonce_field("hyscribe_test-options", "_wpnonce", true).map_err(why)?;
     let forms = match switched().as_deref() {
         Some("forms") => forms_page().map_err(why)?,
+        Some("locale") => locale_mark()?,
         _ => String::new(),
     };
     text(format!(
@@ -8967,8 +9159,29 @@ fn top_page(_: Vec<Value>) -> Answer {
     ))
 }
 
+/// `determine_locale()`, as the PHP plugin prints it.
+fn locale_mark() -> Result<String, String> {
+    let locale = context::determine_locale().map_err(why)?;
+    let locale = format::esc_html(&locale);
+    Ok(format!("<i class=\"ext-locale\">{locale}</i>"))
+}
+
+fn locale(_: Vec<Value>) -> Answer {
+    text(locale_mark()?)
+}
+
+/// An error while `ext_hooks` is `page-fails`, of the route `context` too,
+/// where the host's tests alone ask it.
+fn failing() -> Result<(), String> {
+    match switched().as_deref() {
+        Some("page-fails") => Err("The page failed.".into()),
+        _ => Ok(()),
+    }
+}
+
 /// Its submenu page.
 fn sub_page(_: Vec<Value>) -> Answer {
+    failing()?;
     text(
         "<div class=\"wrap\"><h1>HyScribe Test Tools</h1><p id=\"ext-sub\">ext-sub</p></div>"
             .into(),
@@ -8978,6 +9191,7 @@ fn sub_page(_: Vec<Value>) -> Answer {
 /// The settings page under Settings: a form of the settings API, as the
 /// PHP plugin prints it.
 fn settings_page(_: Vec<Value>) -> Answer {
+    failing()?;
     let fields = admin::settings_fields("hyscribe_test").map_err(why)?;
     let sections = admin::do_settings_sections::<Guest>("hyscribe-test");
     let mut page = String::from(
@@ -12128,6 +12342,37 @@ impl Plugin for Guest {
             ("comment_form_logged_in_after", 2),
         ] {
             hooks::on_action(hook, Cb::CformAction, 10, accepted).map_err(why)?;
+        }
+        if switched().as_deref() == Some("locale") {
+            for hook in ["wp_head", "wp_ajax_ext_locale", "wp_ajax_nopriv_ext_locale"] {
+                hooks::on_action(hook, Cb::Locale, 5, 0).map_err(why)?;
+            }
+        }
+        if switched().as_deref() == Some("kinds") {
+            for (hook, callback, priority) in [
+                ("send_headers", Cb::KindsHeaders, 5),
+                ("wp", Cb::KindsWp, 5),
+                ("template_redirect", Cb::KindsEarly, 2),
+                ("template_redirect", Cb::KindsLate, 30),
+                ("wp_head", Cb::KindsHead, 5),
+            ] {
+                hooks::on_action(hook, callback, priority, 0).map_err(why)?;
+            }
+        }
+        for hook in ["comments_open", "pings_open"] {
+            hooks::on_filter(hook, Cb::OpenLate, 20, 2).map_err(why)?;
+            hooks::on_filter(hook, Cb::OpenEarly, 5, 1).map_err(why)?;
+        }
+        hooks::on_filter("get_comments_number", Cb::CommentsNumber, 20, 2).map_err(why)?;
+        hooks::on_filter("post_password_required", Cb::PassLate, 20, 2).map_err(why)?;
+        hooks::on_filter("post_password_required", Cb::PassEarly, 10, 2).map_err(why)?;
+        for hook in [
+            "comment_closed",
+            "comment_on_trash",
+            "comment_on_draft",
+            "comment_on_password_protected",
+        ] {
+            hooks::on_action(hook, Cb::Refused, 10, 1).map_err(why)?;
         }
         hooks::on_action("save_post_ext_item", Cb::Saved, 10, 3).map_err(why)?;
         hooks::on_action("comment_post", Cb::ReviewRating, 1, 1).map_err(why)?;

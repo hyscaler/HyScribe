@@ -9,6 +9,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string, lookup};
 
 use crate::blocks::Block;
 use crate::core_blocks::{Context, comments_open, merged, post_data, prepared, public};
+use crate::discussion::{comments_hash, comments_number};
 use crate::kses::wp_kses_post;
 use crate::permalinks::term_link;
 use crate::post::the_title;
@@ -142,7 +143,8 @@ fn comments_cta(context: &Context<'_>) -> Option<Value> {
         return Some(Value::String(Vec::new()));
     }
     let title = wp_strip_all_tags(&the_title(&post), false);
-    let label = if post.comment_count > 0 {
+    let number = comments_number(&post);
+    let label = if number.to_int() > 0 {
         "Join the conversation"
     } else {
         "Be the first to comment"
@@ -154,12 +156,7 @@ fn comments_cta(context: &Context<'_>) -> Option<Value> {
         text.extend_from_slice(b"</span>");
     }
     // `get_comments_link()`
-    let anchor: &[u8] = if post.comment_count > 0 {
-        b"#comments"
-    } else {
-        b"#respond"
-    };
-    let link = [&context.permalink(&post)[..], anchor].concat();
+    let link = [&context.permalink(&post)[..], comments_hash(&number)].concat();
     let out = [
         &b"<a href=\""[..],
         &esc_url(&link),

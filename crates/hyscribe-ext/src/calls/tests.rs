@@ -5585,6 +5585,22 @@ fn meta_boxes_are_refused_outside_their_hooks() {
     );
 }
 
+/// While the main query's hooks run, a global conditional tag is the
+/// query's; the site answers before and after.
+#[test]
+fn a_conditional_tag_is_the_main_query_s_while_its_hooks_run() {
+    use crate::main_query::MainQuery;
+    let (store, request, _site) = live_store(crate::Grants::default());
+    let is = |name: &str| context_is(store.data(), name.into(), Vec::new());
+    assert_eq!((is("is_home"), is("is_search")), (Ok(true), Ok(false)));
+    let flags = ["is_search".to_string()].into();
+    let query = MainQuery::new(Default::default(), flags, Default::default());
+    *request.0.main_query.lock().unwrap() = Some(query);
+    assert_eq!((is("is_home"), is("is_search")), (Ok(false), Ok(true)));
+    *request.0.main_query.lock().unwrap() = None;
+    assert_eq!(is("is_home"), Ok(true));
+}
+
 /// A privacy policy text is suggested on `admin_init` or after it, once for
 /// the same name and text, neither empty, within the bounds.
 #[test]

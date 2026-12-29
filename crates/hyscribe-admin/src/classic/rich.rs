@@ -245,7 +245,8 @@ impl Content {
         let content = &editor.post.content;
         // `sanitize_post_field()` for the form: `format_to_edit()`.
         let rich = rich_editing(site, editor.request.browser);
-        let content = if rich {
+        // The address's text for a new post is only text in a plain one.
+        let content = if rich && (self.editor.rich || !editor.made) {
             content.clone()
         } else {
             editor.field(content)

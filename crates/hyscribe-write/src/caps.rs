@@ -73,13 +73,6 @@ impl Caps {
         })
     }
 
-    /// Reads the option `name` too, which few checks ask for.
-    pub async fn read_option(&mut self, write: &mut Write<'_>, name: &str) -> Result<(), DbError> {
-        let value = write.option_value(name).await?.unwrap_or_default();
-        self.options.push((name.to_string(), value));
-        Ok(())
-    }
-
     fn current(&self) -> User {
         User::load(self, &self.prefix, self.user)
     }

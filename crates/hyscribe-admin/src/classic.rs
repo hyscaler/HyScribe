@@ -15,7 +15,7 @@ use hyscribe_model::hooks;
 use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter};
 use hyscribe_phpser::{Key, Value, is_empty_string, urldecode};
 use hyscribe_render::date::{self, Zone, stored_unix};
-use hyscribe_render::formatting::normalize_whitespace;
+use hyscribe_render::formatting::{html_entity_decode, normalize_whitespace};
 
 pub use fields::meta_row;
 
@@ -222,9 +222,12 @@ fn option_id(site: &dyn ClassicSite, name: &str) -> u64 {
 
 impl Editor<'_> {
     /// A field of the post for its input: `post.php` reads the post as
-    /// `sanitize_post( $post, 'edit' )` escapes it, `post-new.php` as it is.
+    /// `sanitize_post( $post, 'edit' )` escapes it, `post-new.php` as it is,
+    /// the escaped text of its address. A tag in that stays escaped here, as
+    /// the visual editor shows it: PHP's browser makes it markup again, which
+    /// the next save or autosave of who may post any HTML keeps.
     fn field(&self, value: &[u8]) -> Vec<u8> {
-        match self.made {
+        match self.made && !html_entity_decode(value).contains(&b'<') {
             true => value.to_vec(),
             false => esc_textarea(value),
         }
@@ -328,6 +331,8 @@ impl Editor<'_> {
         let restored = revision.map_or(Value::Bool(false), |revision| {
             let id = Value::String(revision.as_bytes().to_vec()).to_int();
             let revision = u64::try_from(id).ok().and_then(|id| site.post(id));
+            // PHP dates any post here, of whoever.
+            let revision = revision.filter(|r| r.post_type == "revision" && r.parent == post.id);
             let title = revision.map(|r| revision_title(&r)).unwrap_or_default();
             crate::page::text(&format!("{noun} restored to revision from {title}."))
         });

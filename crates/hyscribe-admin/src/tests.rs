@@ -2914,6 +2914,19 @@ impl crate::posts::PostsSite for Role {
                 ..hyscribe_model::Post::default()
             });
         }
+        // A revision of post 9801, one of another post and a file of its own.
+        if self.variant() == "e5kept" && (77..=79).contains(&id) {
+            return Some(hyscribe_model::Post {
+                id,
+                author: 1,
+                date: "2026-11-02 10:00:00".into(),
+                modified: "2026-11-02 10:00:00".into(),
+                parent: if id == 78 { 9802 } else { 9801 },
+                post_type: if id == 79 { "attachment" } else { "revision" }.into(),
+                status: "inherit".into(),
+                ..hyscribe_model::Post::default()
+            });
+        }
         if self.variant() == "n6media" && id == 9 {
             return Some(hyscribe_model::Post {
                 id,

@@ -298,6 +298,16 @@ async fn compared_as(
                 String::new()
             }))
             .unwrap();
+        let rows = async || {
+            let rows = hyscribe_testkit::writes::read_sql(&config, ROWS.to_string());
+            rows.await.unwrap()
+        };
+        let foreign = |row: &&String| FOREIGN(case, row);
+        let before: Vec<String> = if case.starts_with(OTHERS) {
+            rows().await.iter().filter(foreign).cloned().collect()
+        } else {
+            Vec::new()
+        };
         let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request)
             .await
             .unwrap();
@@ -343,6 +353,10 @@ async fn compared_as(
             let settled = hyscribe_testkit::settled_page;
             let ours = settled(&kept(&ours, case));
             let php = settled(&hyscribe_testkit::hs_admin_page(&php));
+            let php = match case.starts_with("new-arguments") {
+                true => kept_text(&php),
+                false => php,
+            };
             let php = timed(&php, &ours);
             note("page", &php, &ours);
         }
@@ -354,9 +368,12 @@ async fn compared_as(
                 .filter_map(|row| row.strip_prefix(&start))
                 // An action that dies keeps nothing it wrote.
                 .filter(|row| status != "500" || !row.contains("|1003|_wp_trash_meta_"))
+                .filter(|row| !FOREIGN(case, row))
                 .collect();
-            let ours = hyscribe_testkit::writes::read_sql(&config, ROWS.to_string());
-            let ours = ours.await.unwrap();
+            let mut ours = rows().await;
+            let left: Vec<String> = ours.iter().filter(foreign).cloned().collect();
+            assert_eq!(left, before, "{case}");
+            ours.retain(|row| !FOREIGN(case, row));
             for row in php
                 .iter()
                 .filter(|row| !ours.iter().any(|ours| ours == *row))
@@ -380,6 +397,38 @@ async fn compared_as(
     seen
 }
 
+/// `page` of PHP's with the address's tags still text in its plain fields and
+/// no date of a revision of another post (docs/COMPATIBILITY.md).
+fn kept_text(page: &str) -> String {
+    let mut page = page.to_string();
+    for sent in ["A &lt;b&gt;bold&lt;/b&gt; ", "Sum &lt;i&gt;1&lt;/i&gt;"] {
+        page = page.replace(sent, &sent.replace('&', "&amp;"));
+    }
+    page = page.replace(
+        "/b&amp;gt; &amp; &quot;name&quot;",
+        "/b&amp;gt; &amp;amp; &amp;quot;name&amp;quot;",
+    );
+    let Some((before, rest)) = page.split_once("restored to revision from ") else {
+        return page;
+    };
+    let (_, after) = rest.split_once(".</p>").unwrap();
+    format!("{before}restored to revision from .</p>{after}")
+}
+
+/// The cases that send the terms of core's other taxonomies.
+const OTHERS: &str = "save-others-";
+/// A row of one that is of a taxonomy not registered for posts and pages,
+/// whose terms PHP sets and HyScribe leaves (docs/COMPATIBILITY.md).
+const FOREIGN: fn(&str, &str) -> bool = |case, row| {
+    let foreign = [
+        "|nav_menu|",
+        "|link_category|",
+        "|wp_theme|",
+        "|wp_template_part_area|",
+        "|wp_pattern_category|",
+    ];
+    case.starts_with(OTHERS) && foreign.iter().any(|name| row.contains(name))
+};
 const SAVED: fn(&str) -> bool = |case| case.starts_with("save-");
 const NEW: fn(&str) -> bool = |target| target.starts_with("post-new.php");
 const AJAX: fn(&str) -> bool = |target| target.starts_with("admin-ajax.php");

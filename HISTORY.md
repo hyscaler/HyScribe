@@ -24,18 +24,18 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Where `use_block_editor_for_post` gives the block editor to a type without REST items or without `editor`, it opens as WordPress opens it. For a type without REST items the page has no route to load the post from, in WordPress as here, so the editor stays empty
 - `post-new` starts a post with the `post_title`, `content` and `excerpt` of its address, in both editors, as WordPress does for a "share this" link, and ignores the arguments WordPress ignores. Any argument but `post_type` was answered 501
 - An auto-draft opened again in the block editor starts with its own title and text, as in WordPress, where it started empty
-- A form of the classic editor, Quick Edit and Bulk Edit may send the terms of core's other taxonomies in `tax_input` (menus, link categories, post formats, themes, template part areas and pattern categories): the terms are set where the user may assign them, else left out. The save was answered 501
+- A form of the classic editor, Quick Edit and Bulk Edit may send the terms of core's other taxonomies in `tax_input` (menus, link categories, post formats, themes, template part areas and pattern categories): the terms are set where the taxonomy is registered for the post's type and the user may assign them, else left out. The save was answered 501
 - Recorded from PHP: 16 pages of `reference/post-edit/templates.list`, and four pages and 13 saves added to `reference/classic-editor/posts.list`
 
 ## 2026-12-28: Posts by several terms over REST
 
 - `GET wp/v2/posts`, `wp/v2/pages` and the items of an extension's type take `include_children` and `operator=AND` in the filters by categories, tags and the taxonomies of extensions, and `tax_relation=OR` between them; they were answered 501. As in WordPress a term asked for beside its parent with both of the first two finds nothing, and a post format joins the clauses under `OR`
-- A request reads at most 5000 terms with those under them, and 501 is answered past that. Where the hierarchy of a taxonomy is not stored yet it is read from the terms; WordPress also stores it then
+- A request reads at most 5000 terms with those under them, `operator=AND` takes at most 256, the lists of any REST read hold at most 5000 items together, and 501 is answered past that. Where the hierarchy of a taxonomy is not stored yet it is read from the terms; WordPress also stores it then
 - Recorded from PHP: 390 requests of `reference/rest/term-filters.list`
 
 ## 2026-12-28: Default terms of extensions' taxonomies
 
-- The `default_term` of a taxonomy an extension registers is created as WordPress creates it: on any request that does not find it, by its slug and then its name, and its ID kept in `default_term_{$taxonomy}`. Before, only one that was there already was given to posts. A second request writes nothing
+- The `default_term` of a taxonomy an extension registers is created as WordPress creates it: on any request that does not find it, by its slug and then its name, and its ID kept in `default_term_{$taxonomy}`. Before, only one that was there already was given to posts. A second request writes nothing, whatever the name, and one request creates at most ten
 - Posts of an extension's type that uses such a taxonomy are written over REST; they were answered 501
 - `terms::insert`, `terms::update` and `terms::delete` serve an extension's taxonomy that is registered for posts or pages, alone or with a type of its own; they answered `failed`
 - Recorded from PHP: 44 requests of `reference/default-terms/golden.sh`, each sent twice, and 156 of `reference/rest/default-terms.list`

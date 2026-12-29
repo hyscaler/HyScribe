@@ -311,6 +311,50 @@ fn a_notice_is_said_only_where_core_has_one() {
     }
 }
 
+/// A post is restored from a revision of its own: the address names no other
+/// post's.
+#[test]
+fn a_notice_dates_a_revision_of_the_post_only() {
+    let site = Role("e5kept:administrator");
+    for (revision, dated) in [("77", true), ("78", false), ("79", false)] {
+        let opened = Opened {
+            message: Some("5"),
+            revision: Some(revision),
+            ..Opened::default()
+        };
+        let shown = page(&site, &ticket("publish"), &opened);
+        let said = part(&shown, "restored to revision from ", "</p>");
+        assert_eq!(said != ".", dated, "{revision}: {said}");
+    }
+}
+
+/// The text an address gives a new post stays text where it has a tag, in
+/// each field a browser reads as it is; other text is as PHP prints it.
+#[test]
+fn a_new_post_s_text_from_its_address_stays_text() {
+    let post = Post {
+        title: b"A &lt;b&gt;bold&lt;/b&gt; name".to_vec(),
+        excerpt: b"Tom &amp; Jerry".to_vec(),
+        content: b"&lt;p&gt;One&lt;/p&gt;".to_vec(),
+        ..ticket("auto-draft")
+    };
+    let made = |made| {
+        let opened = Opened {
+            new: made,
+            ..Opened::default()
+        };
+        page(&Role("e5own:administrator"), &post, &opened)
+    };
+    let shown = made(true);
+    assert!(shown.contains("value=\"A &amp;lt;b&amp;gt;bold&amp;lt;/b&amp;gt; name\""));
+    let excerpt = part(&shown, "id=\"excerpt\">", "</textarea>");
+    assert_eq!(excerpt, "Tom &amp; Jerry");
+    let content = part(&shown, "id=\"content\">", "</textarea>");
+    assert_eq!(content, "&amp;lt;p&amp;gt;One&amp;lt;/p&amp;gt;");
+    let excerpt = part(&made(false), "id=\"excerpt\">", "</textarea>").to_string();
+    assert_eq!(excerpt, "Tom &amp;amp; Jerry");
+}
+
 /// The dialog of links takes what the site shows, a page at a time.
 #[test]
 fn the_link_dialog_names_each_type() {
@@ -604,6 +648,55 @@ impl hooks::Dispatch for Classed {
         value
     }
     fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The settings of an editor without TinyMCE.
+struct Plain;
+
+impl hooks::Dispatch for Plain {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_editor_settings"
+    }
+    fn filter(&self, _: &str, mut value: Value, _: &[Value]) -> Value {
+        hyscribe_phpser::wp_array_set(&mut value, &["tinymce"], Value::Bool(false));
+        value
+    }
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// The content is escaped once for its field, with TinyMCE, without it and in
+/// a browser it does not run in, but a new post's keeps its tags as text.
+#[test]
+fn the_content_s_field_holds_the_text_of_an_address_in_every_editor() {
+    let held = |agent: &[u8], new, content: &[u8]| {
+        let post = Post {
+            content: content.to_vec(),
+            ..ticket("draft")
+        };
+        let opened = Opened {
+            new,
+            ..Opened::default()
+        };
+        let role = Role("e5own:administrator");
+        let shown = sent_to(agent, (&role, &post, &opened)).unwrap();
+        let shown = part(&shown, "<textarea class=\"wp-editor-area\"", "</textarea>");
+        shown.split_once("id=\"content\">").unwrap().1.to_string()
+    };
+    let every = |new, content: &[u8]| {
+        let firefox = b"Mozilla/5.0 (X11; rv:120.0) Gecko/20100101 Firefox/120.0";
+        let plain: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(Plain);
+        [
+            held(firefox, new, content),
+            held(b"Lynx/2.8", new, content),
+            hooks::scoped(&plain, || held(firefox, new, content)),
+        ]
+    };
+    assert_eq!(every(true, b"&lt;b&gt;"), ["&amp;lt;b&amp;gt;"; 3]);
+    let [rich, others @ ..] = every(false, b"<b>");
+    assert_eq!(rich, "&lt;b&gt;");
+    assert_eq!(others[0], "&lt;b&gt;");
+    // PHP leaves the content of an editor a plugin takes TinyMCE from as is.
+    assert_eq!(others[1], "<b>");
 }
 
 /// The body class of an editor's settings ends TinyMCE's own.

@@ -83,21 +83,3 @@ fn a_filter_gives_no_primitive() {
     assert_eq!(held, [false, true, false]);
     assert!(!caps.can("edit_user", &[Value::Int(9)]));
 }
-
-/// An option few checks ask for is read when it is asked for; one the site
-/// does not have is empty.
-#[tokio::test]
-async fn an_option_is_read_on_its_own() {
-    crate::tests::rolled_back(async |write| {
-        let constants = Constants::default();
-        let mut caps = Caps::load(write, 1, None, constants).await.unwrap();
-        assert_eq!(caps.option("link_manager_enabled"), None);
-        caps.read_option(write, "link_manager_enabled")
-            .await
-            .unwrap();
-        assert_eq!(caps.option("link_manager_enabled"), Some(b"0".to_vec()));
-        caps.read_option(write, "no_such_option").await.unwrap();
-        assert_eq!(caps.option("no_such_option"), Some(Vec::new()));
-    })
-    .await;
-}

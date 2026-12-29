@@ -6,6 +6,8 @@
 //! `uri`, which a
 //! schema using them is refused for.
 
+use std::collections::HashSet;
+
 use hyscribe_kses::esc_url_raw;
 use hyscribe_phpser::{Key, Pattern, Value, encode, json_encode};
 use hyscribe_render::date::strtotime;
@@ -99,14 +101,14 @@ pub(crate) fn parse_list(value: &Value) -> Vec<(Key, Value)> {
 
 /// `wp_parse_slug_list()`: [`parse_list`] of `sanitize_title()`, each once.
 pub(crate) fn parse_slug_list(value: &Value) -> Vec<Vec<u8>> {
-    let mut slugs: Vec<Vec<u8>> = Vec::new();
-    for (_, item) in parse_list(value) {
-        let slug = hyscribe_render::formatting::sanitize_title(&item.to_php_string());
-        if !slugs.contains(&slug) {
-            slugs.push(slug);
-        }
-    }
-    slugs
+    let mut seen = HashSet::new();
+    let list = parse_list(value).into_iter();
+    let slug = |(_, item): (Key, Value)| {
+        hyscribe_render::formatting::sanitize_title(&item.to_php_string())
+    };
+    list.map(slug)
+        .filter(|slug| seen.insert(slug.clone()))
+        .collect()
 }
 
 fn values(entries: Vec<(Key, Value)>) -> Vec<(Key, Value)> {
@@ -846,13 +848,10 @@ fn stabilize(value: &Value) -> Value {
 
 /// `rest_validate_array_contains_unique_items()`.
 fn unique(items: &[(Key, Value)]) -> bool {
-    let mut seen: Vec<Vec<u8>> = Vec::new();
-    items.iter().all(|(_, item)| {
-        let key = encode(&stabilize(item));
-        let new = !seen.contains(&key);
-        seen.push(key);
-        new
-    })
+    let mut seen = HashSet::new();
+    items
+        .iter()
+        .all(|(_, item)| seen.insert(encode(&stabilize(item))))
 }
 
 /// `prepare_value()` of a setting or meta field: the value sanitized by

@@ -910,8 +910,7 @@ pub(super) async fn edit_post(
     Edit { mut data, autosave }: Edit,
 ) -> Result<Option<&'static str>, Error> {
     let own_type = registered(site, &post.post_type)?;
-    let mut caps = load_caps(write, (asked, site), Some(id)).await?;
-    links_too(write, &mut caps, data.get("tax_input")).await?;
+    let caps = load_caps(write, (asked, site), Some(id)).await?;
     data.unset("filter");
     data.set(
         "post_type",
@@ -964,7 +963,7 @@ pub(super) async fn edit_post(
                     let (own, assign) = match screen {
                         Some(screen) => (taken(screen), screen.assign_terms.clone()),
                         // `get_taxonomy()` finds none of a name no one registered.
-                        None => match core_taxonomy(&name) {
+                        None => match core_taxonomy(&name, &post.post_type) {
                             Some(core) => core,
                             None => continue,
                         },
@@ -1356,22 +1355,15 @@ fn sent_terms(hierarchical: bool, given: &Value) -> Value {
 }
 
 /// The core taxonomy `name` that is neither the categories nor the tags, as
-/// its terms' writes take it, and the capability that assigns them.
-fn core_taxonomy(name: &[u8]) -> Option<(Registered, String)> {
+/// its terms' writes take it, and the capability that assigns them. None of
+/// one not registered for `post_type`, whose terms PHP sets too for whoever may
+/// write a draft.
+fn core_taxonomy(name: &[u8], post_type: &str) -> Option<(Registered, String)> {
     let name = std::str::from_utf8(name).ok()?;
-    Some((Registered::core(name)?, taxonomy_cap(name, "assign_terms")?))
-}
-
-/// Reads what `caps` needs for the links' categories, where `sent` has some.
-async fn links_too(
-    write: &mut Write<'_>,
-    caps: &mut Caps,
-    sent: Option<&Value>,
-) -> Result<(), DbError> {
-    if sent.is_some_and(|sent| sent.get_str("link_category").is_some()) {
-        caps.read_option(write, "link_manager_enabled").await?;
-    }
-    Ok(())
+    let core = Registered::core(name)?;
+    let registered = core.object_types.iter().any(|of| of == post_type);
+    let assign = taxonomy_cap(name, "assign_terms").filter(|_| registered)?;
+    Some((core, assign))
 }
 
 /// `array_map( 'absint', $terms )` of a hierarchical taxonomy's.
@@ -1415,14 +1407,6 @@ async fn bulk_own_terms(
         let kept = terms.into_iter().filter(|term| !term.is_empty());
         let list = (0..).zip(kept).map(|(at, term)| (Key::Int(at), term));
         own_terms.push((taken(screen), Value::Array(list.collect())));
-    }
-    for (name, sent) in sent.iter().filter(|(_, sent)| !sent.is_empty()) {
-        // `bulk_edit_posts()` unsets the format, which has a field of its own.
-        let core = core_taxonomy(&name.to_php_string());
-        let core = core.filter(|(core, _)| core.name != "post_format");
-        if let Some((core, _)) = core.filter(|(_, assign)| caps.can(assign, &[])) {
-            own_terms.push((core, sent_terms(false, sent)));
-        }
     }
     Ok(own_terms)
 }
@@ -1492,9 +1476,10 @@ async fn bulk_edit_posts(
                 (b"post_format", Value::String(_)) => {}
                 (name, terms) => {
                     let own = screens.iter().find(|own| own.name.as_bytes() == name);
-                    // A text of core's other taxonomies is saved as it was sent.
+                    // Core's other taxonomies are not registered for these posts.
                     let known = taxonomy_cap(&text(name), "assign_terms").is_some();
-                    let other = core_taxonomy(name).is_some() && terms.as_bytes().is_some();
+                    let other = Registered::core(&text(name)).is_some();
+                    let other = other && terms.as_bytes().is_some();
                     if own.is_none() && (!known || other) {
                         continue;
                     }
@@ -1536,8 +1521,7 @@ async fn bulk_edit_posts(
         }) {
             return Err(Error::Unported("a post type other than post and page"));
         }
-        let mut caps = load_caps(write, (asked, site), Some(id)).await?;
-        links_too(write, &mut caps, shared.get("tax_input")).await?;
+        let caps = load_caps(write, (asked, site), Some(id)).await?;
         let editable = caps.can("edit_post", &[Value::Int(signed)]);
         let Some(post) = post.filter(|_| editable && !children.contains(&signed)) else {
             skipped += 1;

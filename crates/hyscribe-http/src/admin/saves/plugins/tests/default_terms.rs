@@ -168,8 +168,123 @@ async fn a_default_term_that_fails_leaves_the_page() {
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, _plugins) = site(writer, dir.path()).await;
-    assert_eq!(asked(&site, "/").await, StatusCode::OK);
+    let (served, _plugins) = site(writer, dir.path()).await;
+    assert_eq!(asked(&served, "/").await, StatusCode::OK);
     assert_eq!(rows().await, ["posts|1|1"]);
+    // The term goes in, and its taxonomy is refused.
+    let refuses = "CREATE TRIGGER no_term BEFORE INSERT ON wp_term_taxonomy FOR EACH ROW \
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'";
+    load(GENERAL, refuses).await;
+    let writer = Writer::open(&saves(), hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (served, _plugins) = site(writer, dir.path()).await;
+    assert_eq!(asked(&served, "/").await, StatusCode::OK);
+    assert_eq!(rows().await, ["posts|1|1"]);
+    load("{}", "-").await;
+}
+
+/// The site of `writer`'s database as a request of its own reads it.
+async fn read_again(site: &crate::Site) -> crate::Site {
+    site.reloaded().await.unwrap()
+}
+
+/// A request that finds the default terms as another left them writes nothing
+/// and does not read the site again, whatever their names and however the
+/// option is stored: PHP inserts a term named with slashes on each.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_default_term_is_written_once_whatever_its_name() {
+    let _saves = SAVES.lock().await;
+    let of = |default: &str| {
+        format!(r#"{{"@core":[["ext_topic",["post"],{{"default_term":{default}}}]]}}"#)
+    };
+    for default in [
+        r#""General""#,
+        r#"{"name":"C:\\\\Temp","slug":"drive"}"#,
+        r#""!!""#,
+    ] {
+        load(&of(default), "-").await;
+        let writer = Writer::open(&saves(), hyscribe_config::Mode::Primary)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (served, _plugins) = site(writer, dir.path()).await;
+        let site = read_again(&served).await;
+        let created = async |site: &crate::Site| {
+            let running = crate::extensions::request(site, "/").unwrap();
+            crate::extensions::default_terms(site, &running)
+                .await
+                .is_some()
+        };
+        assert!(created(&site).await, "{default}");
+        let kept = rows().await;
+        let terms = kept.iter().filter(|row| row.starts_with("term|"));
+        assert_eq!(terms.count(), 1, "{default}");
+        // What the site read before it is looked at again in the write.
+        assert!(!created(&site).await, "{default}");
+        for autoload in ["auto", "off", "no"] {
+            let set = format!(
+                "UPDATE wp_options SET autoload = '{autoload}' WHERE option_name = 'default_term_ext_topic';"
+            );
+            raw_sql(&saves(), &set).await;
+            let site = read_again(&served).await;
+            let option = site.options.get("default_term_ext_topic");
+            assert!(option.is_some(), "{default} {autoload}");
+            // Kept without asking for the turn to create one.
+            let _turn = crate::extensions::CREATING.lock().await;
+            assert!(!created(&site).await, "{default} {autoload}");
+        }
+    }
+    load("{}", "-").await;
+}
+
+/// A request creates a few default terms, and the next ones the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_default_terms_are_created_over_several_requests() {
+    let _saves = SAVES.lock().await;
+    let most = crate::extensions::CREATED_AT_ONCE;
+    let own =
+        (0..most + 2).map(|at| format!(r#"["ext_pa_{at}",["post"],{{"default_term":"General"}}]"#));
+    let own: Vec<String> = own.collect();
+    load(&format!(r#"{{"@core":[{}]}}"#, own.join(",")), "-").await;
+    let writer = Writer::open(&saves(), hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins) = site(writer, dir.path()).await;
+    for expected in [most, most + 2, most + 2] {
+        assert_eq!(asked(&site, "/").await, StatusCode::OK);
+        let rows = rows().await;
+        let terms = rows.iter().filter(|row| row.starts_with("term|"));
+        assert_eq!(terms.count(), expected);
+    }
+    load("{}", "-").await;
+}
+
+/// A request waits for its turn to create a default term no longer than its
+/// time limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_wait_for_a_default_term_ends_with_the_time_limit() {
+    let _saves = SAVES.lock().await;
+    load(GENERAL, "-").await;
+    let writer = Writer::open(&saves(), hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (served, _plugins) = site(writer, dir.path()).await;
+    // Compiled and loaded before the time counts.
+    let site = read_again(&served).await;
+    let site = std::sync::Arc::new(site.with_time_limit(std::time::Duration::from_secs(3)));
+    let turn = crate::extensions::CREATING.lock().await;
+    let asking = tokio::spawn({
+        let site = site.clone();
+        async move { asked(&site, "/").await }
+    });
+    let answered = tokio::time::timeout(std::time::Duration::from_secs(60), asking).await;
+    drop(turn);
+    assert_eq!(answered.unwrap().unwrap(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(rows().await, ["posts|1|1"]);
+    assert_eq!(asked(&site, "/").await, StatusCode::OK);
     load("{}", "-").await;
 }

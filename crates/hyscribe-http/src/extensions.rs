@@ -1415,12 +1415,14 @@ async fn posts_asked(
         let sticky = read.get_option("sticky_posts").await?;
         let tree = read.get_option("category_children").await?;
         let week = read.get_option("start_of_week").await?.to_int();
-        Ok((per_page, sticky, tree, week))
+        let zone = read.timezone().await?;
+        Ok((per_page, sticky, tree, week, zone))
     };
-    let (per_page, sticky, tree, week) = within(until, options).await?;
+    let (per_page, sticky, tree, week, zone) = within(until, options).await?;
     let per_page = per_page.to_php_string();
     let options = (&per_page[..], &sticky, &tree, week);
-    let Some(mut asked) = query::wp_query(args, asker, options, registered) else {
+    let site = (zone, crate::now());
+    let Some(mut asked) = query::wp_query(args, asker, options, site, registered) else {
         return Ok(None);
     };
     if let Some(tax) = asked.tax.take() {

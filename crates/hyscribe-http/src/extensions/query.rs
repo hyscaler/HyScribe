@@ -13,6 +13,7 @@ use hyscribe_model::{Clause, Group, OrderBy, PostQuery, StatusFilter, TermFilter
 use hyscribe_phpser::{
     Key, Value, absint, is_empty_string, lookup, php_trim, stripslashes, urldecode,
 };
+use hyscribe_render::date::Zone;
 use hyscribe_render::{order_by, order_by_named, search_count, search_terms};
 
 mod dates;
@@ -132,6 +133,7 @@ pub(super) fn wp_query(
     args: &Value,
     asker: &Asker,
     (per_page, sticky, hierarchy, start_of_week): (&[u8], &Value, &Value, i64),
+    site: (Zone, i64),
     registered: terms::Registered<'_>,
 ) -> Option<Asked> {
     let entries = args.as_array().unwrap_or_default();
@@ -214,7 +216,7 @@ pub(super) fn wp_query(
     if searching {
         relevance(&mut query, get("orderby"))?;
     }
-    query.dates = dates::date_query(get("date_query"), start_of_week)?;
+    query.dates = dates::date_query(get("date_query"), start_of_week, site)?;
     if let Some(id) = single {
         query.include = Some(vec![id]);
     }
@@ -288,6 +290,7 @@ pub(crate) fn link_query(
     args: &Value,
     user: u64,
     (children, start_of_week): &(Vec<u8>, Vec<u8>),
+    site: (Zone, i64),
 ) -> Option<PostQuery> {
     let mut entries = args.as_array()?.to_vec();
     let named = |key: &Key, name: &str| *key == Key::String(name.into());
@@ -328,7 +331,7 @@ pub(crate) fn link_query(
     };
     let week = Value::String(start_of_week.clone()).to_int();
     let options = (&b"10"[..], &Value::Null, &children, week);
-    let asked = wp_query(&Value::Array(entries), &asker, options, &|_| None)?;
+    let asked = wp_query(&Value::Array(entries), &asker, options, site, &|_| None)?;
     Some(asked.query)
 }
 
@@ -342,6 +345,8 @@ pub(crate) struct Listed<'a> {
     /// The `sticky_posts` option.
     pub(crate) sticky: Vec<u64>,
     pub(crate) start_of_week: i64,
+    /// The site's time zone and the request's clock.
+    pub(crate) site: (Zone, i64),
 }
 
 /// Puts what `listed` changed on the collection's `query`, the order again
@@ -370,7 +375,9 @@ pub(crate) fn change_listed(
             "menu_order" => {
                 query.menu_order = value.filter(|n| n.is_numeric()).map(Value::to_int);
             }
-            "date_query" => query.dates = dates::date_query(value, listed.start_of_week)?,
+            "date_query" => {
+                query.dates = dates::date_query(value, listed.start_of_week, listed.site)?
+            }
             "tax_query" => {
                 tax = terms::tax_query(value, registered)?;
                 query.terms.clear();

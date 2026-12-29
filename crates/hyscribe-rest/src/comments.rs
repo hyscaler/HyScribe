@@ -618,12 +618,12 @@ fn id_list(params: &Params, name: &str) -> Vec<u64> {
     }
 }
 
-/// `WP_Date_Query::build_mysql_datetime()` of a date the schema took, in
-/// the site's time zone: read in it unless it gives its own.
-pub(crate) fn local_time(context: &Context, date: &[u8]) -> String {
-    let zone = context.zone();
-    // The schema took the date, so it parses.
-    let unix = parse_date(date).unwrap_or_default();
+/// `build_mysql_datetime()`'s `date_create( $datetime, $wp_timezone )` of a
+/// date in the forms the REST schema takes: read in `zone` unless it gives
+/// its own, and written back in `zone` as `Y-m-d H:i:s`. None for text the
+/// schema does not take.
+pub fn site_time(zone: Zone, date: &[u8]) -> Option<String> {
+    let unix = parse_date(date)?;
     let zone_given = |rest: &[u8]| rest.iter().any(|b| matches!(b, b'Z' | b'+' | b'-'));
     let zoned = date.get(19..).is_some_and(zone_given);
     let unix = if zoned {
@@ -631,7 +631,14 @@ pub(crate) fn local_time(context: &Context, date: &[u8]) -> String {
     } else {
         stored_unix(&format_unix("Y-m-d H:i:s", unix, Zone::Utc), zone)
     };
-    format_unix("Y-m-d H:i:s", unix, zone)
+    Some(format_unix("Y-m-d H:i:s", unix, zone))
+}
+
+/// `WP_Date_Query::build_mysql_datetime()` of a date the schema took, in
+/// the site's time zone: read in it unless it gives its own.
+pub(crate) fn local_time(context: &Context, date: &[u8]) -> String {
+    // The schema took the date, so this parses.
+    site_time(context.zone(), date).unwrap_or_default()
 }
 
 /// The query `get_items()` prepares, without its page.

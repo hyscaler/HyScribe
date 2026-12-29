@@ -76,7 +76,10 @@ pub(super) fn read(admin: &Admin, asked: &Asked, action: &[u8]) -> Option<Respon
             let page = asked.post("page").map_or(1, absint);
             let option = |name: &str| admin.option(name).unwrap_or_default();
             let options = (option("category_children"), option("start_of_week"));
-            let parse = |args: &Value| link_query(args, admin.user_id(), &options);
+            let zone =
+                hyscribe_render::date::site_zone(&option("timezone_string"), &option("gmt_offset"));
+            let site = (zone, crate::now());
+            let parse = |args: &Value| link_query(args, admin.user_id(), &options, site);
             html(ajax::links_json(
                 admin,
                 sent(search).as_deref(),

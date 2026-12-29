@@ -19,7 +19,14 @@ fn kinds() -> Vec<PostType> {
 fn of(args: &str, viewer: &Viewer) -> Option<Asked> {
     let stored = [b"5".to_vec(), Vec::new(), b"a:1:{i:0;i:7;}".to_vec()];
     let args = json_decode(args.as_bytes()).unwrap();
-    asked(&args, viewer, (&stored, 1), &kinds(), &|_| None)
+    asked(
+        &args,
+        viewer,
+        (&stored, 1),
+        (hyscribe_render::date::Zone::Utc, 1_830_283_200),
+        &kinds(),
+        &|_| None,
+    )
 }
 
 fn visitor(args: &str) -> Option<Asked> {

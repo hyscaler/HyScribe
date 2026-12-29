@@ -470,11 +470,14 @@ impl hyscribe_rest::Site for Rest<'_> {
 
     fn change_posts(&self, args: &[(Key, Value)], changed: &[&str], query: &mut PostQuery) -> bool {
         let option = |name: &str| RenderSite::option(&self.reads.reads, name).unwrap_or_default();
+        let zone =
+            hyscribe_render::date::site_zone(&option("timezone_string"), &option("gmt_offset"));
         let listed = crate::extensions::Listed {
             args,
             changed,
             sticky: hyscribe_render::sticky_posts(&option("sticky_posts")),
             start_of_week: Value::String(option("start_of_week")).to_int(),
+            site: (zone, crate::now()),
         };
         let change = crate::extensions::main_query::change_listed(self.site, &listed, query);
         self.reads.reads.wait(change)

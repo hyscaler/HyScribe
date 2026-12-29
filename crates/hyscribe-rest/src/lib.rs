@@ -66,6 +66,7 @@ use hyscribe_render::theme::Theme;
 use request::{Arg, Params, Sanitize, defaults, has_valid_params, sanitize_params};
 use response::{RestError, object, text};
 
+pub use comments::site_time;
 pub use comments::supports_notes;
 pub use comments::write::CommentSave;
 pub use editor::patterns::{is_core_pattern, is_core_pattern_category};

@@ -4,13 +4,16 @@
 //! of a post's date compared with whole numbers, and of `before` and `after`
 //! a date, on any of the four dates of a post, nested under `AND` or `OR`.
 //! What PHP warns of (a month past 12, a day not in its month), a number
-//! that is not whole and a date in words are not served.
+//! that is not whole and a date in a form the REST schema does not take
+//! are not served.
 
 use hyscribe_model::{
     Clause, Comparison, DateCheck, DateColumn, DateCompare, DateTest, DateUnit, Group,
     TimeCondition,
 };
 use hyscribe_phpser::{Key, Value, lookup};
+use hyscribe_render::date::{Zone, format_unix};
+use hyscribe_rest::site_time;
 use hyscribe_write::posts::wp_checkdate;
 
 use crate::query::clock_condition;
@@ -68,9 +71,12 @@ struct Around {
 
 /// The conditions of `asked`, none when it asks for none; `None` when it is
 /// not served. `start_of_week` is the option, which a week's mode takes.
+/// `site` is the site's time zone and the request's clock, which dates
+/// are read and written in.
 pub(super) fn date_query(
     asked: Option<&Value>,
     start_of_week: i64,
+    site: (Zone, i64),
 ) -> Option<Option<Group<DateTest>>> {
     // `! empty()` and `is_array()`: any other value asks for no condition.
     let Some(Value::Array(entries)) = asked.filter(|asked| !asked.is_empty()) else {
@@ -85,6 +91,7 @@ pub(super) fn date_query(
         entries,
         around,
         start_of_week,
+        site,
         (MAX_DEPTH, &mut { MAX_CLAUSES }),
     )?;
     Some(clause.map(|clause| Group {
@@ -99,6 +106,7 @@ fn clause(
     entries: &[(Key, Value)],
     around: Around,
     start_of_week: i64,
+    site: (Zone, i64),
     (depth, left): (usize, &mut usize),
 ) -> Option<Option<Group<DateTest>>> {
     if depth == 0 || entries.len() > MAX_CLAUSES + TIME_KEYS.len() {
@@ -129,7 +137,7 @@ fn clause(
     let checks = match timed {
         true => {
             *left = left.checked_sub(1)?;
-            let checks = first_order(entries, around.compare, start_of_week)?;
+            let checks = first_order(entries, around.compare, start_of_week, site)?;
             let test = |check| DateTest {
                 column: around.column,
                 check,
@@ -143,7 +151,7 @@ fn clause(
         false => {
             let mut clauses = Vec::new();
             for entry in entries.iter().filter_map(|(_, entry)| entry.as_array()) {
-                let nested = clause(entry, around, start_of_week, (depth - 1, &mut *left))?;
+                let nested = clause(entry, around, start_of_week, site, (depth - 1, &mut *left))?;
                 clauses.extend(nested.map(Clause::Group));
             }
             Group {
@@ -161,6 +169,7 @@ fn first_order(
     entries: &[(Key, Value)],
     compare: Compare,
     start_of_week: i64,
+    site: (Zone, i64),
 ) -> Option<Vec<DateCheck>> {
     const OTHERS: [&str; 4] = ["column", "compare", "relation", "inclusive"];
     let known = |key: &Key| {
@@ -179,7 +188,7 @@ fn first_order(
     ] {
         if let Some(moment) = get(name).filter(|moment| !moment.is_empty()) {
             let compare = if inclusive { equal } else { strict };
-            checks.push(DateCheck::Moment(compare, whole(moment, to_end)?));
+            checks.push(DateCheck::Moment(compare, whole(moment, to_end, site)?));
         }
     }
     // The two names of a month and of a week, of which PHP reads one.
@@ -313,8 +322,13 @@ fn number(value: &Value) -> Option<u64> {
 
 /// `build_mysql_datetime()`: a list of a date's parts, or a date written
 /// from its year on, the parts left out the first or, `to_end`, the last
-/// there are. The year must be given, as PHP takes the current one.
-fn whole(moment: &Value, to_end: bool) -> Option<String> {
+/// there are, or, in none of those forms, a date of a form the REST
+/// schema takes, which `date_create()` reads in the site's zone `site.0`
+/// unless it gives its own and PHP writes back in that zone. A list
+/// without a year takes the one that zone sees at the request's clock
+/// `site.1`, as `current_time( 'Y' )` does. Any other text, and a date
+/// naming no calendar day, are not served.
+fn whole(moment: &Value, to_end: bool, site: (Zone, i64)) -> Option<String> {
     const PARTS: [&str; 6] = ["year", "month", "day", "hour", "minute", "second"];
     let mut given = [None; 6];
     match moment {
@@ -329,35 +343,24 @@ fn whole(moment: &Value, to_end: bool) -> Option<String> {
             }
         }
         moment => {
-            // `2026`, then each part after its separator, two digits each.
             let text = String::from_utf8(moment.to_php_string()).ok()?;
-            let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
-            let (year, mut rest) = text.split_at_checked(4)?;
-            if !digits(year) {
-                return None;
-            }
-            let [first, parts @ ..] = &mut given;
-            *first = year.parse().ok();
-            for (slot, separator) in parts.iter_mut().zip(["-", "-", " ", ":", ":"]) {
-                if rest.is_empty() {
-                    break;
+            given = match of_parts(&text) {
+                Some(given) => given,
+                // In none of those forms: PHP's `date_create()` of the
+                // text, of the forms the REST schema takes.
+                None => {
+                    let local = site_time(site.0, text.as_bytes())?;
+                    return real_date(&text).then_some(local);
                 }
-                let after = rest.strip_prefix(separator)?;
-                let (part, tail) = after.split_at_checked(2)?;
-                if !digits(part) {
-                    return None;
-                }
-                *slot = part.parse().ok();
-                rest = tail;
-            }
-            // An hour alone is none of the forms.
-            if !rest.is_empty() || given[3].is_some() && given[4].is_none() {
-                return None;
-            }
+            };
         }
     }
     let [year, month, day, hour, minute, second] = given;
-    let year = part(year.filter(|year| *year <= 9999)?);
+    let year = match year {
+        Some(year) if year <= 9999 => part(year),
+        Some(_) => return None,
+        None => part(format_unix("Y", site.1, site.0).parse().unwrap_or_default()),
+    };
     let or = |part: Option<u64>, least, most| part.unwrap_or(if to_end { most } else { least });
     let month = part(or(month, 1, 12));
     let last = (28..=31)
@@ -368,6 +371,52 @@ fn whole(moment: &Value, to_end: bool) -> Option<String> {
     let [hour, minute, second] = clock;
     let valid = wp_checkdate(month, day, year) && hour < 24 && minute < 60 && second < 60;
     valid.then(|| format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}"))
+}
+
+/// The parts of a date written from its year on: `2026`, then each part
+/// after its separator, two digits each. None for any other text, and
+/// for an hour with no minute, which is none of the forms.
+fn of_parts(date: &str) -> Option<[Option<u64>; 6]> {
+    let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
+    let (year, mut rest) = date.split_at_checked(4)?;
+    if !digits(year) {
+        return None;
+    }
+    let mut given = [None; 6];
+    let [first, parts @ ..] = &mut given;
+    *first = year.parse().ok();
+    for (slot, separator) in parts.iter_mut().zip(["-", "-", " ", ":", ":"]) {
+        if rest.is_empty() {
+            break;
+        }
+        let after = rest.strip_prefix(separator)?;
+        let (part, tail) = after.split_at_checked(2)?;
+        if !digits(part) {
+            return None;
+        }
+        *slot = part.parse().ok();
+        rest = tail;
+    }
+    // An hour alone is none of the forms.
+    if !rest.is_empty() || given[3].is_some() && given[4].is_none() {
+        return None;
+    }
+    Some(given)
+}
+
+/// `checkdate()` of the calendar day a date text starts with, which
+/// `date_create()` refuses when it names none, a 30th of February. Text
+/// the schema took begins with a `Y-m-d` of ten bytes; a part that
+/// parses to no number is no day.
+fn real_date(text: &str) -> bool {
+    let mut parts = text.get(..10).unwrap_or_default().split('-');
+    let number = |part: Option<&str>| part.unwrap_or_default().parse().unwrap_or(u32::MAX);
+    let (year, month, day) = (
+        number(parts.next()),
+        number(parts.next()),
+        number(parts.next()),
+    );
+    wp_checkdate(month, day, year)
 }
 
 #[cfg(test)]

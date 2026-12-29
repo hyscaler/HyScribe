@@ -10,6 +10,9 @@ use hyscribe_model::{
 
 use super::*;
 
+/// The site's time zone and the request's clock: UTC at 20:00 on 31 Dec 2027.
+const SITE: (hyscribe_render::date::Zone, i64) = (hyscribe_render::date::Zone::Utc, 1_830_283_200);
+
 const VISITOR: Asker = Asker {
     admin: false,
     user: 0,
@@ -27,7 +30,7 @@ fn asked_by(asker: &Asker, args: &str, sticky: &str) -> Option<Asked> {
         "post_tag" | "ext_color" => Some(false),
         _ => None,
     };
-    wp_query(&args, asker, (b"10", &sticky, &tree, 1), &registered)
+    wp_query(&args, asker, (b"10", &sticky, &tree, 1), SITE, &registered)
 }
 
 fn asked(args: &str) -> Option<Asked> {
@@ -453,6 +456,7 @@ fn meta_values_are_compared_as_lists_and_ranges_by_type() {
             &args,
             &VISITOR,
             (b"10", &Value::Null, &Value::Null, 1),
+            SITE,
             &|_| None,
         )
     };
@@ -1158,7 +1162,7 @@ fn the_link_dialog_s_query_is_read() {
     let options = (tree, b"1".to_vec());
     let linked = |args: &str| {
         let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
-        link_query(&args, 1, &options)
+        link_query(&args, 1, &options, SITE)
     };
     let flags = r#"{"suppress_filters":true,"update_post_term_cache":false,"update_post_meta_cache":false,"posts_per_page":20}"#;
     let whole = linked(flags).unwrap();
@@ -1178,14 +1182,14 @@ fn the_link_dialog_s_query_is_read() {
     // A tree that does not unserialize gives no children.
     let broken = (b"a:1:{".to_vec(), b"1".to_vec());
     let args = hyscribe_phpser::json_decode(br#"{"cat":2}"#).unwrap();
-    let category = link_query(&args, 1, &broken).unwrap().terms;
+    let category = link_query(&args, 1, &broken, SITE).unwrap().terms;
     assert_eq!(
         category.first().map(|filter| &*filter.terms),
         Some(&[2][..])
     );
     assert_eq!(linked(r#"{"tax_query":[]}"#), None);
     assert_eq!(linked(r#"{"wp_link":1}"#), None);
-    assert_eq!(link_query(&Value::Null, 1, &options), None);
+    assert_eq!(link_query(&Value::Null, 1, &options, SITE), None);
 }
 
 /// A collection's `orderby` is its column's in `WP_Query`, and its first
@@ -1206,6 +1210,7 @@ fn a_changed_collection_is_ordered_and_stuck_as_asked() {
             changed: &["ignore_sticky_posts"],
             sticky: vec![5],
             start_of_week: 1,
+            site: SITE,
         };
         change_listed(&mut query, &listed, &|_| None).unwrap();
         query
@@ -1249,6 +1254,7 @@ fn a_changed_tax_query_replaces_the_terms_asked_for() {
             changed: &["tax_query"],
             sticky: Vec::new(),
             start_of_week: 1,
+            site: SITE,
         };
         let tax = change_listed(&mut query, &listed, &|_| None).unwrap();
         assert!(query.terms.is_empty() && query.tax.is_none());

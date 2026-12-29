@@ -39,7 +39,10 @@ pub(crate) async fn found(
         name => site.rewriter.taxonomy(name).map(|known| known.hierarchical),
     };
     let kinds = &site.rewriter.post_types;
-    let Some(mut asked) = asked(args, viewer, options, kinds, &registered) else {
+    // `wp_timezone()` of the options loaded with the request, like the
+    // other options the query is read with, so it asks for nothing.
+    let clock = (site.zone(), crate::now());
+    let Some(mut asked) = asked(args, viewer, options, clock, kinds, &registered) else {
         return Ok(LoopFound::default());
     };
     if let Some(tax) = asked.tax.take() {
@@ -96,6 +99,7 @@ fn asked(
     args: &Value,
     viewer: &Viewer,
     (options, week): Options<'_>,
+    clock: (hyscribe_render::date::Zone, i64),
     kinds: &[PostType],
     registered: query::terms::Registered<'_>,
 ) -> Option<Asked> {
@@ -137,7 +141,7 @@ fn asked(
     let [per_page, children, sticky] = options;
     let value = |stored: &[u8]| decode(stored).unwrap_or(Value::Null);
     let options = (&per_page[..], &value(sticky), &value(children), week);
-    let mut asked = query::wp_query(&Value::Array(entries), &asker, options, registered)?;
+    let mut asked = query::wp_query(&Value::Array(entries), &asker, options, clock, registered)?;
     let mut readable = viewer.statuses(&types);
     if viewer.user == 0 {
         readable.push(StatusFilter {

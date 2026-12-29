@@ -5,13 +5,26 @@
 
 use super::*;
 
+/// The request's clock: 20:00 UTC on the 31st of December 2027, so the
+/// site's zone decides the year a moment left out takes: +05:30 reads
+/// 2028, a leap year, UTC the common year 2027.
+const CLOCK: i64 = 1_830_283_200;
+/// A site five and a half hours east of UTC, at that clock.
+const SITE: (Zone, i64) = (Zone::Offset(19_800), CLOCK);
+/// The same clock in UTC.
+const UTC: (Zone, i64) = (Zone::Utc, CLOCK);
+
 fn read(date_query: &str) -> Option<Option<Group<DateTest>>> {
-    let value = hyscribe_phpser::json_decode(date_query.as_bytes()).unwrap();
-    date_query_of(&value)
+    at(date_query, SITE)
 }
 
-fn date_query_of(value: &Value) -> Option<Option<Group<DateTest>>> {
-    date_query(Some(value), 1)
+fn at(date_query: &str, site: (Zone, i64)) -> Option<Option<Group<DateTest>>> {
+    let value = hyscribe_phpser::json_decode(date_query.as_bytes()).unwrap();
+    date_query_of(&value, site)
+}
+
+fn date_query_of(value: &Value, site: (Zone, i64)) -> Option<Option<Group<DateTest>>> {
+    date_query(Some(value), 1, site)
 }
 
 /// The conditions in order, an `OR` as `any(...)`.
@@ -75,7 +88,7 @@ fn a_clause_of_units() {
     ] {
         assert_eq!(read(none), Some(None), "{none}");
     }
-    assert_eq!(date_query(None, 1), Some(None));
+    assert_eq!(date_query(None, 1, SITE), Some(None));
 }
 
 #[test]
@@ -158,6 +171,12 @@ fn moments() {
             "Less",
             "2024-01-01 23:59:59",
         ),
+        // The last year a MySQL date holds.
+        (
+            r#"{"after":{"year":9999},"inclusive":true}"#,
+            "AtLeast",
+            "9999-01-01 00:00:00",
+        ),
     ] {
         let check = format!(r#"Moment({compare}, "{moment}")"#);
         assert_eq!(asked(clause), check, "{clause}");
@@ -236,14 +255,17 @@ fn what_is_not_served() {
         r#"{"after":"2024-1-1"}"#,
         r#"{"after":"2024-01-01T10:00"}"#,
         r#"{"after":"2024-01-01 10"}"#,
-        r#"{"after":"2024-01-01 10:00:00Z"}"#,
+        r#"{"after":"2024-02-30T10:00:00Z"}"#,
+        r#"{"after":"2024-13-01T00:00:00Z"}"#,
+        r#"{"after":"2024-11-01T25:00:00Z"}"#,
+        r#"{"after":"2024-11-01T10:00:00+0260"}"#,
+        r#"{"after":"2024-11-01 10:00:00 UTC"}"#,
         r#"{"after":"2024-01-0x"}"#,
         r#"{"after":"2024-13"}"#,
         r#"{"after":"2024-02-30"}"#,
         r#"{"after":"2024-01-01 24:00"}"#,
         r#"{"after":"2024-01-01 23:60"}"#,
         r#"{"after":"2024-01-01 23:59:60"}"#,
-        r#"{"after":{"month":2}}"#,
         r#"{"after":{"year":10000}}"#,
         r#"{"after":{"year":"x"}}"#,
         r#"{"after":{"year":2024,"week":2}}"#,
@@ -279,7 +301,7 @@ fn what_is_not_served() {
         Key::String(b"after".to_vec()),
         Value::String(vec![0xff]),
     )]);
-    assert_eq!(date_query_of(&invalid), None);
+    assert_eq!(date_query_of(&invalid, SITE), None);
 }
 
 /// A condition of `w`'s is one on the week, its first day kept.
@@ -291,4 +313,87 @@ fn a_week_is_a_condition_on_the_week() {
     };
     let wanted = DateCheck::Part(DateUnit::Week(1), DateCompare::One(Comparison::Equal, 7));
     assert_eq!(timed(week, Comparison::Equal), wanted);
+}
+
+/// A moment in a form the REST schema takes, which is none of
+/// `build_mysql_datetime()`'s four, is PHP's `date_create()` of it: read
+/// in the site's zone unless it gives one of its own, written in that zone.
+#[test]
+fn moments_the_schema_takes() {
+    let asked_at = |query: &str, site: (Zone, i64)| written(&at(query, site).unwrap().unwrap());
+    // Every form is read the same under a fixed +05:30 and under the
+    // named zone of the same hours, which has no daylight saving time.
+    let named = (
+        hyscribe_render::date::site_zone(b"Asia/Kolkata", b""),
+        CLOCK,
+    );
+    for site in [SITE, named] {
+        // A `Z` date is UTC's, written in the site's +05:30.
+        assert_eq!(
+            asked_at(r#"{"after":"2024-11-01T00:00:00Z"}"#, site),
+            r#"Moment(More, "2024-11-01 05:30:00")"#
+        );
+        // A space for the `T`, a small `t`, and `inclusive` at the day's start.
+        assert_eq!(
+            asked_at(r#"{"after":"2024-11-01 00:00:00Z","inclusive":true}"#, site),
+            r#"Moment(AtLeast, "2024-11-01 05:30:00")"#
+        );
+        assert_eq!(
+            asked_at(r#"{"after":"2024-11-01t00:00:00Z"}"#, site),
+            r#"Moment(More, "2024-11-01 05:30:00")"#
+        );
+        // A fraction of a second changes nothing; `+hh` is a `+hh:00`.
+        assert_eq!(
+            asked_at(r#"{"after":"2024-11-01T00:00:00.500Z"}"#, site),
+            r#"Moment(More, "2024-11-01 05:30:00")"#
+        );
+        assert_eq!(
+            asked_at(r#"{"after":"2024-11-01T00:00:00+02"}"#, site),
+            r#"Moment(More, "2024-11-01 03:30:00")"#
+        );
+        // A `before` is read the same way, its date ending in the site's zone.
+        assert_eq!(
+            asked_at(r#"{"before":"2024-11-01T23:59:59-05:00"}"#, site),
+            r#"Moment(Less, "2024-11-02 10:29:59")"#
+        );
+        // A date with no zone is the site's own clock, kept as written.
+        assert_eq!(
+            asked_at(r#"{"after":"2024-11-01T05:30:00"}"#, site),
+            r#"Moment(More, "2024-11-01 05:30:00")"#
+        );
+    }
+    // A named zone reads its daylight saving time, and winter by its offset.
+    let ny = (
+        hyscribe_render::date::site_zone(b"America/New_York", b""),
+        CLOCK,
+    );
+    assert_eq!(
+        asked_at(r#"{"after":"2026-07-01T12:00:00-04:00"}"#, ny),
+        r#"Moment(More, "2026-07-01 12:00:00")"#
+    );
+    assert_eq!(
+        asked_at(r#"{"before":"2026-01-15T00:00:00Z"}"#, ny),
+        r#"Moment(Less, "2026-01-14 19:00:00")"#
+    );
+}
+
+/// A list of parts with no year takes the year the site's zone sees at
+/// the request's clock, as `current_time( 'Y' )` does.
+#[test]
+fn a_year_is_taken_from_the_clock() {
+    // The clock is the common year 2027 in UTC, leap 2028 in +05:30.
+    assert_eq!(
+        asked(r#"{"after":{"month":2}}"#),
+        r#"Moment(More, "2028-02-29 23:59:59")"#
+    );
+    assert_eq!(
+        written(&at(r#"{"after":{"month":2}}"#, UTC).unwrap().unwrap()),
+        r#"Moment(More, "2027-02-28 23:59:59")"#
+    );
+    // A leap day is one at that clock in +05:30 alone.
+    assert!(at(r#"{"after":{"month":2,"day":29}}"#, UTC).is_none());
+    assert_eq!(
+        asked(r#"{"after":{"month":2,"day":29},"inclusive":1}"#),
+        r#"Moment(AtLeast, "2028-02-29 00:00:00")"#
+    );
 }

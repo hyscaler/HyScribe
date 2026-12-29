@@ -6401,7 +6401,7 @@ async fn attachment_pages_match_php() {
     // The audio player of this file needs MediaElement.js.
     let known = "wp_attachment_pages_enabled=1\t/?attachment_id=825\tmediaelement\n";
     assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, known).await;
-    assert_eq!(golden.lines().count(), 139);
+    assert_eq!(golden.lines().count(), 261);
     assert_attachment_links(hyscribe_testkit::saves::name()).await;
     // `wp-trackback.php` sets `tb`, with which the attachment is not
     // redirected to its link: the trackback is its own.

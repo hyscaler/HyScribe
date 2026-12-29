@@ -2844,6 +2844,7 @@ fn scripts(_: Vec<Value>) -> Answer {
             render_style("ext-rs-title", &["ext-rs-base"])?;
             return Ok(Value::Null);
         }
+        Some("alias") => return alias_assets(),
         _ => return Ok(Value::Null),
     }
     let register = |handle: &str, src: &str, deps: &[&str], version: Option<&str>, footer: bool| {
@@ -2935,6 +2936,60 @@ fn scripts(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// Two stylesheets and two scripts with no source, each with inline code of
+/// its own, one of each kind enqueued on its own and the other reached only
+/// as the dependency of one that has a source, as a bundle's alias is: PHP
+/// prints their inline code alone, with no tag pointing at the package's
+/// folder. `ext_hooks` is `alias`, on the front end and on a screen of
+/// hs-admin.
+fn alias_assets() -> Answer {
+    let style = AssetKind::Style;
+    let script = AssetKind::Script;
+    let asset = |kind, handle: &str, src: &str, deps: &[&str], placement: &str| Asset {
+        kind,
+        handle: handle.into(),
+        src: src.into(),
+        deps: deps.iter().map(|dep| (*dep).into()).collect(),
+        version: None,
+        placement: placement.into(),
+    };
+    let run = || -> Result<(), SdkError> {
+        assets::register(&asset(style, "ext-alias", "", &[], "all"))?;
+        assets::add_inline(style, "ext-alias", ".ext-alias{color:red}", false)?;
+        assets::register(&asset(style, "ext-alias-dep", "", &[], "all"))?;
+        assets::add_inline(style, "ext-alias-dep", ".ext-alias-dep{color:blue}", false)?;
+        assets::register(&asset(
+            style,
+            "ext-alias-host",
+            "css/style.css",
+            &["ext-alias-dep"],
+            "all",
+        ))?;
+        assets::register(&asset(script, "ext-alias-js", "", &[], ""))?;
+        assets::add_inline(script, "ext-alias-js", "var extAlias=1;", false)?;
+        assets::register(&asset(script, "ext-alias-js-dep", "", &[], ""))?;
+        assets::add_inline(script, "ext-alias-js-dep", "var extAliasDep=1;", false)?;
+        assets::register(&asset(
+            script,
+            "ext-alias-js-host",
+            "js/app.js",
+            &["ext-alias-js-dep"],
+            "",
+        ))?;
+        for (kind, handle) in [
+            (style, "ext-alias"),
+            (style, "ext-alias-host"),
+            (script, "ext-alias-js"),
+            (script, "ext-alias-js-host"),
+        ] {
+            assets::enqueue(kind, handle)?;
+        }
+        Ok(())
+    };
+    run().map_err(why)?;
+    Ok(Value::Null)
+}
+
 /// While `ext_hooks` is `frame` as it loads (SDK 0.10): menus between two of
 /// core's, entries taken out of its own menu and of core's, output at the
 /// top of every screen and settings of the block editor's.
@@ -2999,6 +3054,9 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
         admin::enqueue_media(post).map_err(why)?;
         admin::enqueue_media(Some(2)).map_err(why)?;
         return Ok(Value::Null);
+    }
+    if switched().as_deref() == Some("alias") {
+        return alias_assets();
     }
     let framed = switched().as_deref() == Some("frame");
     if !admin_on() && !framed {

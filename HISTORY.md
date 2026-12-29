@@ -12,6 +12,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Add-ons (GitHub 128): an extension adds pages under another extension's top level page whichever loads first, a page opens with `settings-updated` in its address, its notice kept for the plugin whose settings were saved, and an Ajax action may answer with a redirect
 - Fixed: what a plugin decides is refused in a request where the plugin fails to start, as where its callback fails. Before, such a request went on as if the plugin were not there. The sign in and the Plugins screen stay open
 - The settings of a widget are read over the REST API (`context=edit`) only with `edit_theme_options`, also where a theme shows its sidebar there, which PHP leaves open to visitors
+- A style or script an extension registers with no source now prints its inline code alone, on a page of the front end and on a screen of hs-admin, as `wp_register_style( $handle, false )` does, without a tag of its handle or an address of the package's folder, which fetched a 404 (GitHub 129)
 - Recorded from PHP: 228 requests of `reference/rest/post-dates.list`, two deletions of `reference/shop-staff/registered.list`, and 155 requests for attachments by ID of `reference/attachment-page/golden.sh` and `reference/private-views/views.list`
 
 ## 2026-12-29: v0.2.13

@@ -3018,6 +3018,8 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
+    /// Outside an action, not in a write begun for the call: its end would
+    /// drop the `ALTER TABLE` before it is killed on the server.
     fn alter_table(
         &self,
         sql: &str,

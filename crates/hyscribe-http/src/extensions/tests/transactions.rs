@@ -680,7 +680,11 @@ async fn an_alter_table_at_the_call_deadline_frees_its_metadata_lock() {
         hyscribe_ext::within_deadline(until, || live.alter_table(add, &owned(), limit))
     })
     .await;
-    assert!(matches!(cut, Err(Unmade::Failed(_))), "{cut:?}");
+    // Stopped by its own limit, which kills it, and not by the call's end.
+    assert!(
+        matches!(&cut, Err(Unmade::Failed(why)) if why.contains("the table took too long")),
+        "{cut:?}"
+    );
     assert!(started.elapsed() < Duration::from_secs(2));
 
     // While `holder` still holds its shared metadata lock, a second connection

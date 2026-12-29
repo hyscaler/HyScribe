@@ -3294,7 +3294,10 @@ impl hyscribe_render::classic::ThemeSource for ThemeNow<'_, '_> {
         let (site, reads) = (self.site, self.reads);
         let starting = site.running.as_ref();
         let starting = starting.filter(|running| running.theme.starting());
-        let starting = starting.and_then(|running| Some((running, running.request.templates()?)));
+        let starting = starting.and_then(|running| {
+            let files = running.request.templates();
+            files.map(|files| (running, files))
+        });
         match starting {
             Some((running, files)) => {
                 let build = || packaged_theme(site, reads, running, files);

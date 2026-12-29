@@ -951,6 +951,7 @@ async fn terms_are_not_found_by_what_is_no_text() {
     let binary = Value::String(vec![0xff]);
     for (name, value) in [
         ("search", binary.clone()),
+        ("name__like", binary.clone()),
         ("slug", binary.clone()),
         ("name", binary),
         ("meta_key", Value::String(b"a".to_vec())),

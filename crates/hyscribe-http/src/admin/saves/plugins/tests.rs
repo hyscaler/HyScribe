@@ -5748,6 +5748,24 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     assert_eq!(upgraded(), "0.1.0\n");
     assert_eq!(option("ext").await.as_deref(), Some(&b"0.0.2"[..]));
     assert!(!failure.exists());
+    // A failure that cannot be written down is told on the log alone, and
+    // the request is served.
+    raw_sql(
+        &config,
+        "UPDATE wp_options SET option_value = 'refuse' WHERE option_name = 'ext_hooks'",
+    )
+    .await;
+    set_upgraded("0.0.4\n");
+    std::fs::create_dir(&failure).unwrap();
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    assert_eq!(upgraded(), "0.0.4\n");
+    assert!(failure.is_dir());
+    std::fs::remove_dir(&failure).unwrap();
+    raw_sql(
+        &config,
+        "UPDATE wp_options SET option_value = 'table' WHERE option_name = 'ext_hooks'",
+    )
+    .await;
     // An upgrade that cannot begin, or whose extension does not load, waits.
     let version = |value: &str| {
         format!("UPDATE wp_options SET option_value = '{value}' WHERE option_name = 'db_version'")

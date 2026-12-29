@@ -235,6 +235,14 @@ impl Env for Previewed<'_> {
         self.preview.dirty.contains(id)
     }
 
+    fn widgets(
+        &self,
+        posted: &[(String, Option<Value>)],
+        shown: (&str, bool),
+    ) -> Option<hyscribe_admin::widgets::Customized> {
+        self.inner.widgets(posted, shown)
+    }
+
     fn menus(&self, options: &HashMap<String, Value>, changes: &Changes) -> Customized {
         self.inner.menus(options, changes)
     }

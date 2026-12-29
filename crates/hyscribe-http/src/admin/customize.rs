@@ -130,7 +130,7 @@ pub(super) fn customize(admin: &Admin, query: &str, request: &Request) -> Option
     if pane.icon_previewed {
         return None;
     }
-    let blogname = bloginfo_display(&pane.title);
+    let blogname = crate::bloginfo_display(&pane.title);
     let frame = Frame {
         return_url: &inputs.return_url,
         blogname: &blogname,
@@ -254,15 +254,6 @@ pub(super) fn lock_target(admin: &Admin, get: &Value) -> Option<u64> {
         .1
         .filter(|changeset| changeset.editable)
         .map(|changeset| changeset.id)
-}
-
-/// `get_bloginfo( 'name', 'display' )` of an option's text.
-fn bloginfo_display(name: &str) -> String {
-    let text = hyscribe_render::formatting::wptexturize(
-        name.as_bytes(),
-        &hyscribe_render::formatting::CORE_SHORTCODE_TAGS,
-    );
-    hyscribe_kses::esc_html(&hyscribe_render::formatting::convert_chars(&text))
 }
 
 /// `$_SERVER['REQUEST_URI']` of the screen, which is only asked for where the

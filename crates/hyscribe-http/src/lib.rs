@@ -337,6 +337,13 @@ pub(crate) fn unconfigured() -> Arc<Install> {
     })
 }
 
+/// An option's text through the `bloginfo` filters: `wptexturize()`,
+/// `convert_chars()` and `esc_html()`.
+fn bloginfo_display(text: &str) -> String {
+    let text = wptexturize(text.as_bytes(), &CORE_SHORTCODE_TAGS);
+    esc_html(&convert_chars(&text))
+}
+
 impl Site {
     /// Loads the autoloaded options. `home` and `siteurl` override those
     /// options, untrailingslashed, as the `WP_HOME` and `WP_SITEURL`
@@ -1006,11 +1013,9 @@ impl Site {
         self.bloginfo_display("blogdescription")
     }
 
-    /// An option through the `bloginfo` filters: `wptexturize()`,
-    /// `convert_chars()` and `esc_html()`.
+    /// An option as `get_bloginfo( $show, 'display' )` returns it.
     fn bloginfo_display(&self, option: &str) -> String {
-        let text = wptexturize(self.option(option).as_bytes(), &CORE_SHORTCODE_TAGS);
-        esc_html(&convert_chars(&text))
+        bloginfo_display(&self.option(option))
     }
 
     /// `get_permalink( $post )`; see [`Site::links`].

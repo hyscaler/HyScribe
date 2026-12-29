@@ -623,6 +623,20 @@ pub(crate) fn redirect_name(host: &str) -> bool {
     host_name(host) && host.contains('.') && !number && !hex
 }
 
+/// Whether `url` is an `https://` one of a host in `hosts`, as a browser
+/// reads it: see [`Grants::redirects_to`].
+fn is_https_of(hosts: &BTreeSet<String>, url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let plain = |b: u8| (0x21..0x7f).contains(&b) && b != b'\\';
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.to_ascii_lowercase();
+    url.bytes().all(plain)
+        && redirect_name(&host)
+        && hosts.iter().any(|granted| host_matches(granted, &host))
+}
+
 /// Whether `host` is `entry`, or one label under the pattern `entry`.
 fn host_matches(entry: &str, host: &str) -> bool {
     entry.eq_ignore_ascii_case(host) || under(entry, host)
@@ -2792,20 +2806,7 @@ impl Grants {
     /// reads as `/`), a byte past ASCII, user information (`@`), a port or
     /// an address in place of a name is refused whole.
     pub fn redirects_to(&self, location: &str) -> bool {
-        let Some(rest) = location.strip_prefix("https://") else {
-            return false;
-        };
-        let plain = location
-            .bytes()
-            .all(|b| (0x21..0x7f).contains(&b) && b != b'\\');
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let host = authority.to_ascii_lowercase();
-        plain
-            && redirect_name(&host)
-            && self
-                .redirect_hosts
-                .iter()
-                .any(|granted| host_matches(granted, &host))
+        is_https_of(&self.redirect_hosts, location)
     }
 
     /// Whether `src`, the source of a script or style, is a file of another
@@ -2817,21 +2818,12 @@ impl Grants {
     /// refuses it whole. The path and query are not looked at, as only the
     /// host decides whose code it is.
     pub fn loads_from(&self, src: &str, admin: bool) -> bool {
-        let Some(rest) = src.strip_prefix("https://") else {
-            return false;
-        };
-        let plain = src.bytes().all(|b| {
-            (0x21..0x7f).contains(&b)
-                && !matches!(b, b'\\' | b'"' | b'\'' | b'<' | b'>' | b'`' | b'#')
-        });
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let host = authority.to_ascii_lowercase();
         let granted = if admin {
             &self.remote_admin_hosts
         } else {
             &self.remote_hosts
         };
-        plain && redirect_name(&host) && granted.iter().any(|entry| host_matches(entry, &host))
+        !src.contains(['"', '\'', '<', '>', '`', '#']) && is_https_of(granted, src)
     }
 
     /// The post type `name`, to register or read.

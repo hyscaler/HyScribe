@@ -13,7 +13,7 @@ use crate::host::STACK;
 pub(crate) const DEPTH: usize = 8;
 
 /// What the host may take between two calls: rendering the deepest content
-/// fits 2 MiB.
+/// fits 2 MiB, with 1 MiB to spare.
 const BETWEEN: usize = 3 << 20;
 
 /// The stack a thread that runs extensions needs.

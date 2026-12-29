@@ -549,8 +549,8 @@ fn controls(env: &dyn Env, video: bool, stylesheet: &str) -> Vec<Control> {
     all
 }
 
-/// `is_header_video_active()` as the Customizer asks it: none where the
-/// theme's callback is not core's `is_front_page`.
+/// `is_header_video_active()` as the Customizer's own page asks it, which is
+/// no front page: not where the theme's callback is core's `is_front_page`.
 fn video_active(env: &dyn Env) -> bool {
     let callback = env.support("custom-header", "video-active-callback");
     let name = text(&callback);

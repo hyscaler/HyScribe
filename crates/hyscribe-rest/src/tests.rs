@@ -945,6 +945,81 @@ fn a_filter_is_handed_the_tax_query() {
     );
 }
 
+#[test]
+fn a_collection_filter_can_restore_an_excluded_item_but_must_finish() {
+    use crate::response::{int, list};
+    use hyscribe_testkit::hooks::{recorded, unrun};
+
+    for (hook, route) in [
+        ("rest_user_query", "users"),
+        ("rest_category_query", "categories"),
+        ("rest_post_query", "posts"),
+    ] {
+        let target = format!("/?rest_route=/wp/v2/{route}&exclude=1&_fields=id");
+        let ask = || get(content::default_install(), "administrator", &target);
+        let refused = |served: Served| {
+            assert_eq!(served.status, 403, "{hook}");
+            let body = hyscribe_phpser::json_decode(&served.body).unwrap();
+            assert_eq!(body.get_str("code"), Some(&text("rest_forbidden")));
+        };
+        refused(hyscribe_model::hooks::scoped(&unrun(&[hook], None), ask));
+        refused(recorded(&[(hook, Value::Null)], ask).0);
+        if route == "posts" {
+            continue;
+        }
+        let (before, fired) = recorded(&[], ask);
+        assert_eq!(before.status, 200);
+        let (_, mut args, _) = fired.into_iter().find(|(name, ..)| name == hook).unwrap();
+        assert_eq!(args.get_str("exclude"), Some(&list(vec![int(1)])));
+        hyscribe_phpser::wp_array_set(&mut args, &["include"], list(vec![int(1)]));
+        let served = recorded(&[(hook, args.clone())], ask).0;
+        assert_eq!(served.status, 200, "{hook}");
+        assert_eq!(served.body, br#"[{"id":1}]"#, "{hook}");
+        hyscribe_phpser::wp_array_set(&mut args, &["include"], text("bad"));
+        refused(recorded(&[(hook, args)], ask).0);
+    }
+}
+
+#[test]
+fn the_post_filter_gets_sticky_ids_and_the_taxonomy_clause() {
+    use crate::response::{int, list};
+
+    let site = changed(&[("sticky_posts", b"a:2:{i:0;i:7;i:1;i:9;}")]);
+    let given = |query: &str| {
+        let keeps = std::sync::Arc::new(Keeps::on("rest_post_query"));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = keeps.clone();
+        let target = format!("/?rest_route=/wp/v2/posts&{query}");
+        let served =
+            hyscribe_model::hooks::scoped(&dispatch, || get(site, "administrator", &target));
+        assert_eq!(served.status, 403, "{query}");
+        keeps.given.lock().unwrap()[0].clone()
+    };
+    let query = "sticky=1&include=9,11&categories=3&search=word&search_semantics=exact";
+    let args = given(query);
+    assert_eq!(args.get_str("post__in"), Some(&list(vec![int(9)])));
+    assert_eq!(args.get_str("ignore_sticky_posts"), None);
+    assert_eq!(args.get_str("exact"), Some(&Value::Bool(true)));
+    let clause = object([
+        ("taxonomy", text("category")),
+        ("field", text("term_id")),
+        ("terms", list(vec![int(3)])),
+        ("include_children", Value::Bool(false)),
+        ("operator", text("IN")),
+    ]);
+    assert_eq!(args.get_str("tax_query"), Some(&list(vec![clause])));
+    for (query, ids) in [
+        ("sticky=1", vec![int(7), int(9)]),
+        ("sticky=1&include=11", vec![int(0)]),
+    ] {
+        let args = given(query);
+        assert_eq!(args.get_str("post__in"), Some(&list(ids)));
+        assert_eq!(args.get_str("tax_query"), None);
+    }
+    let args = given("sticky=0&exclude=11");
+    let excluded = list(vec![int(11), int(7), int(9)]);
+    assert_eq!(args.get_str("post__not_in"), Some(&excluded));
+}
+
 /// A callback is told the request and the item without what they hold of a
 /// person or a secret, which the answer keeps.
 #[test]

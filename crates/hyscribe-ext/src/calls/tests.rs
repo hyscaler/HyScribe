@@ -6524,6 +6524,11 @@ fn init_asks_for_addresses() {
     assert_eq!(ask(state, "home_url", &[]), Err(none));
     let site: Arc<dyn Site> = crate::tests::TestSite::new();
     state.init_site = Some(site);
+    let url = ask(state, "plugins_url", &[text("icon.svg")]).unwrap();
+    assert_eq!(url, text("plugins_url(icon.svg,ext/ext.php)"));
+    let args = vec![text("icon.svg"), text("ext/ext.php")];
+    let call = ContextCall::Get("plugins_url".into(), args);
+    assert_eq!(state.init_reads, [InitRead::Address(call, url)]);
     let failed = ask(state, "home_url", &[text("fail")]);
     assert!(matches!(failed, Err(SdkError::Failed(_))), "{failed:?}");
     let long = "x".repeat(MAX_ARGS - "home_url()".len());
@@ -6555,6 +6560,63 @@ fn comments_are_limited_in_their_query_s_filter_only() {
     let why = "answered on comments_clauses or comment_feed_where only";
     let denied = Err(SdkError::Denied(why.into()));
     assert_eq!(limit_comments(store.data_mut(), args), denied);
+}
+
+#[test]
+fn a_comment_condition_is_kept_or_no_comment_matches() {
+    use hyscribe_sqlcheck::clauses::{CommentColumn, CommentLimits, Compare, Operand, Scalar};
+
+    let (mut store, request, _site) = live_store(crate::Grants::default());
+    request.0.entered("comments_clauses", true);
+    let limits = &request.0.comment_limits;
+    let add = |state: &mut State, column: &str, compare: &str| {
+        let value = (crate::value::Kind::Text, 0, 0.0, "review".to_string());
+        limit_comments(state, (column.into(), compare.into(), value))
+    };
+    let state = store.data_mut();
+    let column = "wp_comments.comment_type";
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    for (name, compare, why) in [
+        (
+            "comment_author_email",
+            "=",
+            "a column is one of the comments' or of their post's that are served",
+        ),
+        (column, "REGEXP", "an unknown comparison"),
+        (column, "IN", "IN takes a list"),
+    ] {
+        *lock(limits) = CommentLimits::default();
+        assert_eq!(add(state, column, "!="), Ok(()));
+        let key = CommentColumn::Comment("comment_type");
+        let review = Operand::One(Scalar::Text("review".into()));
+        assert_eq!(
+            lock(limits).conditions(),
+            &[(key, Compare::NotEqual, review)]
+        );
+        assert_eq!(add(state, name, compare), invalid(why));
+        assert_eq!(*lock(limits), CommentLimits::nothing());
+    }
+    *lock(limits) = CommentLimits::default();
+    for _ in 0..64 {
+        assert_eq!(add(state, column, "="), Ok(()));
+    }
+    assert_eq!(lock(limits).conditions().len(), 64);
+    let full = invalid("a query of comments takes at most 64 conditions");
+    assert_eq!(add(state, column, "="), full);
+    assert_eq!(*lock(limits), CommentLimits::nothing());
+}
+
+#[test]
+fn a_comment_filter_without_a_table_prefix_lists_nothing() {
+    let site = crate::tests::TestSite::new();
+    site.set_option("ext_sql", "prefix");
+    let (mut store, request, _site) = live_over(crate::Grants::default(), site);
+    request.0.entered("comment_feed_where", true);
+    let value = (crate::value::Kind::Text, 0, 0.0, "review".to_string());
+    let args = ("comment_type".into(), "=".into(), value);
+    let failed = Err(SdkError::Failed(crate::tests::FAIL.into()));
+    assert_eq!(limit_comments(store.data_mut(), args), failed);
+    assert!(lock(&request.0.comment_limits).is_nothing());
 }
 
 /// An answer to a query loop's filter names the meta keys and taxonomies its
@@ -6760,6 +6822,20 @@ fn the_time_of_a_change_is_kept() {
     assert!(once >= Duration::from_millis(5));
     altering(state, slow);
     assert!(state.altering >= once + Duration::from_millis(5));
+}
+
+#[test]
+fn a_page_callback_can_enqueue_media_but_an_unrelated_hook_cannot() {
+    let site = crate::tests::TestSite::new();
+    let (store, request, _site) = live_over(crate::Grants::default(), site.clone());
+    assert_eq!(enqueue_media(store.data(), Some(7)), Ok(()));
+    request.0.entered("admin_init", true);
+    let why = "answered on admin_enqueue_scripts or load-* only";
+    assert_eq!(
+        enqueue_media(store.data(), None),
+        Err(SdkError::Denied(why.into()))
+    );
+    assert_eq!(site.logged(), ["media Some(7)"]);
 }
 
 /// The media scripts are asked for in a request, not in `init`.

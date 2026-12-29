@@ -93,6 +93,14 @@ impl Site for Oracle {
             () => Some(None),
         }
     }
+    fn file_size(&self, file: &str) -> Option<Option<u64>> {
+        match file {
+            "2026/10/big.jpg" => Some(Some(825_000)),
+            "2026/10/big-scaled.jpg" => Some(Some(390_000)),
+            "2026/10/gone.jpg" => Some(None),
+            _ => None,
+        }
+    }
     fn wp_hash(&self, _: &[u8]) -> Option<String> {
         None
     }

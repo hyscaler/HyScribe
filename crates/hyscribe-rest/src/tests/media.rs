@@ -241,7 +241,12 @@ fn missing_of_scaled(deny: &'static [&'static str]) -> (u16, String) {
         deny,
         ..oracle(false)
     };
-    let get = hyscribe_phpser::parse_str(b"context=edit&_fields=missing_image_sizes");
+    scaled_field(&oracle, "missing_image_sizes")
+}
+
+fn scaled_field(oracle: &Oracle, field: &str) -> (u16, String) {
+    let query = format!("context=edit&_fields={field}");
+    let get = hyscribe_phpser::parse_str(query.as_bytes());
     let request = crate::Request {
         method: "GET",
         route: b"/wp/v2/media/9139",
@@ -262,8 +267,29 @@ fn missing_of_scaled(deny: &'static [&'static str]) -> (u16, String) {
         now: 0,
         client: None,
     };
-    let served = crate::serve(&oracle, &request);
+    let served = crate::serve(oracle, &request);
     (served.status, String::from_utf8(served.body).unwrap())
+}
+
+#[test]
+fn a_scaled_image_without_a_stored_size_reports_the_original_file_s_size() {
+    use crate::response::{object, text};
+
+    let site = oracle(false);
+    let size = || scaled_field(&site, "filesize");
+    assert_eq!(size(), (200, r#"{"filesize":400000}"#.into()));
+    let filtered = |meta| {
+        let answers = [("wp_get_attachment_metadata", meta)];
+        hyscribe_testkit::hooks::recorded(&answers, size).0
+    };
+    let original = object([("original_image", text("big.jpg"))]);
+    assert_eq!(filtered(original), (200, r#"{"filesize":825000}"#.into()));
+    assert_eq!(
+        filtered(Value::Null),
+        (200, r#"{"filesize":390000}"#.into())
+    );
+    let missing = object([("original_image", text("gone.jpg"))]);
+    assert_eq!(filtered(missing), (200, r#"{"filesize":null}"#.into()));
 }
 
 /// The original image's size, as PHP reads it from the file, is the full

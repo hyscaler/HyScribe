@@ -802,6 +802,67 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_term_filter_gets_slug_order_and_only_a_hierarchical_parent() {
+        let slugs = list(vec![text("second"), text("first")]);
+        for (taxonomy, parent, expected) in [
+            ("category", int(0), Some(int(0))),
+            ("category", int(3), Some(int(3))),
+            ("category", text("0"), None),
+            ("post_tag", int(3), None),
+        ] {
+            let get = [
+                ("orderby", text("include_slugs")),
+                ("slug", slugs.clone()),
+                ("parent", parent),
+            ];
+            let args = query_args(&params("/wp/v2/categories", &get), taxonomy, 4);
+            let mut wanted = vec![
+                entry("taxonomy", text(taxonomy)),
+                entry("orderby", text("slug__in")),
+                entry("slug", slugs.clone()),
+                entry("offset", int(4)),
+            ];
+            wanted.extend(expected.map(|value| entry("parent", value)));
+            assert_eq!(args, wanted);
+        }
+    }
+
+    #[test]
+    fn a_filtered_term_list_keeps_its_order_key_and_takes_the_page_and_parent() {
+        let mut query = prepared(&params("/wp/v2/categories", &[("orderby", text("count"))]));
+        let excluded = entry("exclude", list(vec![int(2)]));
+        let args = crate::filters::Args::of(vec![excluded], &["exclude"]);
+        assert_eq!(changed(&args, &mut query, (10, 0)), Some((10, 0)));
+        assert_eq!(query.exclude, [2]);
+        let all = vec![
+            entry("include", list(vec![int(2)])),
+            entry("parent", int(0)),
+            entry("order", text("desc")),
+            entry("number", int(3)),
+            entry("offset", int(6)),
+        ];
+        let names = ["include", "parent", "order", "number", "offset"];
+        let args = crate::filters::Args::of(all, &names);
+        assert_eq!(changed(&args, &mut query, (10, 0)), Some((3, 6)));
+        assert_eq!(query.parent, Some(0));
+        assert_eq!(query.order, Some((TermOrder::Count, true)));
+        assert_eq!(query.include, [2]);
+        assert!(query.exclude.is_empty());
+        for name in [
+            "include",
+            "exclude",
+            "parent",
+            "order",
+            "number",
+            "offset",
+            "childless",
+        ] {
+            let args = crate::filters::Args::of(vec![entry(name, text("x"))], &[name]);
+            assert_eq!(changed(&args, &mut query, (10, 0)), None, "{name}");
+        }
+    }
+
     /// Empty terms are left out as asked, and by default when the argument
     /// is taken out, but never of a post's own terms.
     #[test]

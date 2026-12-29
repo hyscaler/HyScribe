@@ -725,6 +725,77 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn the_user_filter_gets_the_query_s_names_and_page() {
+        let names = list(vec![text("admin")]);
+        for (order, by) in [
+            ("id", "ID"),
+            ("include", "include"),
+            ("name", "display_name"),
+            ("registered_date", "registered"),
+            ("slug", "user_nicename"),
+            ("include_slugs", "nicename__in"),
+            ("email", "user_email"),
+            ("url", "user_url"),
+        ] {
+            let params = Params {
+                get: vec![
+                    entry("orderby", text(order)),
+                    entry("include", list(vec![int(1)])),
+                    entry("slug", names.clone()),
+                    entry("per_page", int(3)),
+                ],
+                ..Params::default()
+            };
+            assert_eq!(
+                query_args(&params, 6),
+                [
+                    entry("include", list(vec![int(1)])),
+                    entry("number", int(3)),
+                    entry("nicename__in", names.clone()),
+                    entry("offset", int(6)),
+                    entry("orderby", text(by)),
+                ],
+                "{order}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_filtered_user_list_reads_exclusions_only_without_inclusions() {
+        let mut query = UserQuery::default();
+        let excluded = entry("exclude", list(vec![int(3)]));
+        let args = crate::filters::Args::of(vec![excluded], &["exclude"]);
+        assert_eq!(changed(&args, &mut query, (10, 0)), Some((10, 0)));
+        assert_eq!(query.exclude, [3]);
+
+        let all = vec![
+            entry("include", list(vec![int(3), int(1)])),
+            entry("number", int(1)),
+            entry("offset", int(2)),
+        ];
+        let args = crate::filters::Args::of(all, &["include", "number", "offset"]);
+        assert_eq!(changed(&args, &mut query, (10, 0)), Some((1, 2)));
+        assert_eq!(query.include, [3, 1]);
+        assert!(query.exclude.is_empty());
+    }
+
+    #[test]
+    fn an_invalid_user_filter_refuses_the_list() {
+        for (name, value) in [
+            ("include", list(vec![text("x")])),
+            ("exclude", int(1)),
+            ("order", text("rand")),
+            ("number", int(101)),
+            ("offset", Value::Int(-1)),
+            ("who", text("authors")),
+        ] {
+            let args = crate::filters::Args::of(vec![entry(name, value)], &[name]);
+            let mut query = UserQuery::default();
+            assert_eq!(changed(&args, &mut query, (10, 0)), None, "{name}");
+        }
+    }
+
     /// `nicename__in` orders as listed, whichever direction is asked for.
     #[test]
     fn a_changed_order_turns_all_but_the_listed_names() {

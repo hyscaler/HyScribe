@@ -121,6 +121,7 @@ fn what_the_customizer_would_store_is_not_answered() {
     };
     assert!(shown("w84tt1:administrator", &[]));
     for role in [
+        "administrator",
         "w84xold:administrator",
         "w84xstring:administrator",
         "w84xplaced:administrator",

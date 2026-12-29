@@ -333,6 +333,40 @@ fn user_has_cap_past_its_instances_is_not_answered() -> Result<(), Fault> {
     Ok(())
 }
 
+#[test]
+fn a_comment_filter_past_its_instances_leaves_no_comments() -> Result<(), Fault> {
+    let mut loaded = load(&["ext"], Limits::default())?;
+    let chains = &mut Arc::get_mut(&mut loaded.extensions).unwrap().chains;
+    let echo = chains["ext_echo"].clone();
+    for hook in COMMENT_CLAUSES {
+        chains.insert(hook.into(), echo.clone());
+    }
+    let request = loaded.request(&TestSite::new());
+    let args = Value::Array(Vec::new());
+    let limits = |hook| request.comment_limits(hook, &args);
+    *lock(&request.0.comment_limits) = CommentLimits::nothing();
+    let own = request.0.slots[0].try_lock().unwrap();
+    assert!(limits("comments_clauses").is_empty());
+    assert_eq!(request.0.nested_made(), 1);
+    let nested: Vec<_> = request
+        .0
+        .nested
+        .iter()
+        .map(|slots| slots[0].try_lock().unwrap())
+        .collect();
+    for hook in COMMENT_CLAUSES {
+        assert_eq!(limits(hook), CommentLimits::nothing());
+        assert_eq!(request.unrun(hook), 1);
+    }
+    drop((own, nested));
+    for hook in COMMENT_CLAUSES {
+        assert!(limits(hook).is_empty());
+        assert_eq!(request.unrun(hook), 1);
+    }
+    assert!(lock(&request.0.comment_limits).is_nothing());
+    Ok(())
+}
+
 /// An answer carries 12288 bytes of cookies and headers from all the
 /// extensions, whoever sent them; a cookie set again counts once.
 #[test]
@@ -902,6 +936,34 @@ fn a_collection_asked_by_what_is_not_granted_is_refused() -> Result<(), Fault> {
     assert_eq!((request.unrun(HOOK), request.reports().len()), (0, 0));
     assert!(!may(0, &given, Some(r#"{"meta_key":"_secret"}"#)));
     assert_eq!((request.unrun(HOOK), request.reports().len()), (1, 1));
+    Ok(())
+}
+
+#[test]
+fn a_visitor_s_repeated_refusals_count_even_when_reported_once() -> Result<(), Fault> {
+    let mut loaded = load(&["ext"], Limits::default())?;
+    let chains = &mut Arc::get_mut(&mut loaded.extensions).unwrap().chains;
+    let hook = "rest_post_query";
+    let loops = "query_loop_block_query_vars";
+    chains.insert(hook.into(), chains[loops].clone());
+    let site = TestSite::new();
+    site.set_option("ext_visits", "1");
+    site.set_option("ext_hooks", "loops");
+    let request = loaded.request(&site);
+    let json = |s: &str| hyscribe_phpser::json_decode(s.as_bytes()).unwrap();
+    let given = json(r#"{"post_type":"post"}"#);
+    let block = json(r#"{"name":"a/b","context":{"query":{"ext":"secret"}}}"#);
+    let args = [block, Value::Int(1)];
+    for count in 1..=2 {
+        assert_eq!(request.filter(hook, given.clone(), &args), given);
+        assert_eq!(request.unrun(hook), count);
+    }
+    assert_eq!(request.filter(loops, given.clone(), &args), given);
+    assert_eq!(request.unrun(loops), 0);
+    let reports = request.reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].hook, hook);
+    assert!(matches!(&reports[0].fault, Fault::Value(why) if why.contains("_secret")));
     Ok(())
 }
 

@@ -507,16 +507,25 @@ async fn a_term_taxonomy_id_the_database_cannot_answer_is_an_error() {
         vars: BTreeMap::from([("tax_query".to_owned(), json(clause))]),
         ..Changed::default()
     };
-    let rename = async |from: &str, to: &str| {
-        let sql = format!("RENAME TABLE wp_term_taxonomy{from} TO wp_term_taxonomy{to}");
-        hyscribe_testkit::writes::run_sql(&config, sql)
-            .await
-            .unwrap();
-    };
-    rename("", "_moved").await;
+    let flat = json(
+        r#"{"taxonomy":"category","field":"term_taxonomy_id","terms":[1],"include_children":false}"#,
+    );
+    let clause = tax_clause(&flat).unwrap();
+    let mut query = PostQuery::default();
+    let move_table = "RENAME TABLE wp_term_taxonomy TO wp_term_taxonomy_moved";
+    let restore = "RENAME TABLE wp_term_taxonomy_moved TO wp_term_taxonomy";
+    hyscribe_testkit::writes::run_sql(&config, move_table.into())
+        .await
+        .unwrap();
     let failed = apply_tax(&site, &changed, &mut PostQuery::default()).await;
-    rename("_moved", "").await;
+    let lookup = terms(&site, clause, &mut query).await;
+    hyscribe_testkit::writes::run_sql(&config, restore.into())
+        .await
+        .unwrap();
     assert!(failed.is_err());
+    let error = lookup.unwrap_err().to_string();
+    assert!(error.contains("wp_term_taxonomy"), "{error}");
+    assert!(query.term_taxonomy_ids.is_empty());
 }
 
 /// A comment feed is named one, asked for with comments, or is a single

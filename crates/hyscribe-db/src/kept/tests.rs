@@ -316,6 +316,10 @@ fn what_has_no_room_is_not_put() {
     assert_eq!((put, held.bytes), (vec![5, 6], 11));
 }
 
+fn none_known(_: u64) -> bool {
+    false
+}
+
 /// A read the database fails is told each time, and what was kept before
 /// it is still answered.
 #[tokio::test]
@@ -343,8 +347,9 @@ async fn a_failed_read_is_told_and_nothing_is_kept_of_it() {
             assert!(db.meta_values(Meta::Post, 1, "ext_key").await.is_err());
             assert!(page.option("blogname").await.is_err());
             assert!(db.post_terms(1, "category").await.is_err());
-            assert!(db.above(1, Some("category"), |_| false).await.is_err());
-            assert!(db.above(1, None, |_| false).await.is_err());
+            for taxonomy in [Some("category"), None] {
+                assert!(db.above(1, taxonomy, none_known).await.is_err());
+            }
         }
         db.option("blogname").await.unwrap()
     };
@@ -355,6 +360,10 @@ async fn a_failed_read_is_told_and_nothing_is_kept_of_it() {
     assert_eq!(db.option("ext_off").await.unwrap(), None);
     assert_eq!(fresh.option("blogname").await.unwrap(), blogname);
     assert!(db.post(1).await.unwrap().is_some());
+    for (taxonomy, slug) in [(Some("category"), "uncategorized"), (None, "hello-world")] {
+        let chain = db.above(1, taxonomy, none_known).await.unwrap();
+        assert_eq!(chain, [(1, Some((slug.as_bytes().to_vec(), 0)))]);
+    }
 }
 
 /// `get_the_terms()` of a query's posts reads the terms of them all, in
@@ -684,7 +693,7 @@ async fn what_is_above_is_read_once() {
     sqlx::raw_sql(rows).execute(&writer.pool).await.unwrap();
     let named = |name: &str, parent: u64| Some((name.as_bytes().to_vec(), parent));
     let category = Some("category");
-    let any = |_| false;
+    let any = none_known;
     for (id, taxonomy, chain) in [
         (
             902,

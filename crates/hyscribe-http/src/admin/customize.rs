@@ -232,7 +232,7 @@ fn requested(get: &Value) -> Result<Option<String>, ()> {
     let uuid = key("changeset_uuid")
         .or_else(|| key("customize_changeset_uuid").filter(|uuid| !uuid.is_empty()));
     match uuid {
-        Some(uuid) if !is_uuid(&uuid) => Err(()),
+        Some(uuid) if !hyscribe_admin::actions::is_uuid(&uuid) => Err(()),
         other => Ok(other),
     }
 }
@@ -308,16 +308,6 @@ fn autofocus(get: &Value) -> Vec<(&'static str, String)> {
             ))
         })
         .collect()
-}
-
-/// `wp_is_uuid( $uuid )`: 8, 4, 4, 4 and 12 hexadecimal digits joined by `-`.
-fn is_uuid(text: &str) -> bool {
-    let groups: Vec<&str> = text.split('-').collect();
-    groups.len() == 5
-        && groups
-            .iter()
-            .zip([8, 4, 4, 4, 12])
-            .all(|(group, len)| group.len() == len && group.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[cfg(test)]

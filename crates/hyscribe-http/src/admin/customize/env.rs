@@ -722,7 +722,7 @@ impl Changesets for Admin<'_> {
             return None;
         }
         let name = String::from_utf8_lossy(&found.name).into_owned();
-        super::is_uuid(&name).then_some(name)
+        hyscribe_admin::actions::is_uuid(&name).then_some(name)
     }
 
     fn restorable_changeset(&self) -> Option<String> {

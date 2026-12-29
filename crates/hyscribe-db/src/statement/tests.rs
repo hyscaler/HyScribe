@@ -727,7 +727,15 @@ async fn an_idle_session_is_not_trusted() {
     sqlx::raw_sql(kill).execute(&site.pool).await.unwrap();
     let failed = db.unchecked(raw("SELECT 1"), BOUNDS).await;
     assert!(matches!(failed, Err(Unanswered::Failed(_))), "{failed:?}");
-    assert_ne!(answered(&db, "SELECT CONNECTION_ID()").await, lost);
+    let next = answered(&db, "SELECT CONNECTION_ID()").await;
+    assert_ne!(next, lost);
+    // Nor one lost before an extension asks what was counted.
+    let kill = sqlx::AssertSqlSafe(format!("KILL {next}"));
+    sqlx::raw_sql(kill).execute(&site.pool).await.unwrap();
+    let counts = checked("SELECT FOUND_ROWS()", &[]);
+    let failed = db.extension("shop", &counts, BOUNDS).await;
+    assert!(matches!(failed, Err(Unanswered::Failed(_))), "{failed:?}");
+    assert_ne!(answered(&db, "SELECT CONNECTION_ID()").await, next);
 }
 
 /// The time limit is each statement's own: no session keeps one, not after
@@ -933,6 +941,11 @@ async fn failures_before_the_statement() {
         .await
         .unwrap();
     let gone = write.extension("shop", &count, BOUNDS).await;
+    assert!(matches!(gone, Err(Unanswered::Failed(_))), "{gone:?}");
+    // The server is known, so the counts of another are what fails.
+    write.server = Some(Server { id, mariadb: true });
+    let counts = checked("SELECT FOUND_ROWS()", &[]);
+    let gone = write.extension("shop", &counts, BOUNDS).await;
     assert!(matches!(gone, Err(Unanswered::Failed(_))), "{gone:?}");
     let mut later = within(Duration::from_secs(1));
     assert!(

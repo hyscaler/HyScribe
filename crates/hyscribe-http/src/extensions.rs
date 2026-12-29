@@ -4039,13 +4039,13 @@ async fn upgrading(
     match ran {
         Some(Ok(())) => {
             // The site's own failure is for the log, never the screen's words.
-            let unkept = |why: String| {
+            let committed = write.commit().await.map_err(failed);
+            let marked = || hyscribe_ext::installed::mark_upgraded(&installed.folder, version);
+            let kept = committed.and_then(|()| marked().map_err(failed));
+            kept.map_err(|why| {
                 eprintln!("extension {}: upgrade: {why}", installed.manifest.id);
                 UNKEPT.to_owned()
-            };
-            let committed = write.commit().await.map_err(|why| unkept(failed(why)));
-            let marked = || hyscribe_ext::installed::mark_upgraded(&installed.folder, version);
-            committed.and_then(|()| marked().map_err(|why| unkept(failed(why))))
+            })
         }
         Some(Err(fault)) => Err(described(&fault)),
         None => Err("it does not load".into()),

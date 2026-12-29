@@ -4,7 +4,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-29: User switching
 
-- `USER_SWITCHING=on` lets a person act as a user they may edit and who holds no right they lack, from "Switch To" on the Users list and Edit User, and come back from the toolbar or the notice on every hs-admin screen, as WordPress's plugin User Switching does (GitHub #126, [ADR 0042](docs/adr/0042-user-switching.md)). It is off by default. The host does it, as no extension may start a session for another user
+- `USER_SWITCHING=on` lets a person act as a user they may edit and who holds no right they lack, from "Switch To" on the Users list and Edit User, and come back from the toolbar or the notice on every hs-admin screen, as WordPress's plugin User Switching does (GitHub 126, [ADR 0042](docs/adr/0042-user-switching.md)). It is off by default. The host does it, as no extension may start a session for another user
 - Only an administrator may act as an administrator. The rights are checked at the switch and again on every request, so a switch ends with the person's own session, password or role. The user's password, email address, sessions and personal data exports stay closed to them
 - Extensions can neither make nor verify a switching nonce, nor rename the user someone acts as. `logs/hyscribe.log` names both users for each switch, return and refusal, and the person behind a change on the Permissions screen
 

@@ -156,18 +156,21 @@ fn generated(
             } else {
                 ""
             };
-            // The aria-label always shows: wp_generate_tag_cloud() compares
-            // the float font spread with the integer 0.
+            // Told where the links' sizes differ or the counts show.
+            let label = if show_count || font_spread > 0.0 {
+                let name = esc_attr(&term.name);
+                format!(" aria-label=\"{name} ({})\"", esc_attr(formatted.as_bytes()))
+            } else {
+                String::new()
+            };
             [
                 &b"<a href=\""[..],
                 &url,
                 format!(
-                    "\"{role} class=\"tag-cloud-link tag-link-{} tag-link-position-{}\" style=\"font-size: {};\" aria-label=\"{} ({})\">",
+                    "\"{role} class=\"tag-cloud-link tag-link-{} tag-link-position-{}\" style=\"font-size: {};\"{label}>",
                     term.id,
                     position + 1,
                     esc_attr(size.as_bytes()),
-                    esc_attr(&term.name),
-                    esc_attr(formatted.as_bytes()),
                 )
                 .as_bytes(),
                 esc_html(&term.name).as_bytes(),

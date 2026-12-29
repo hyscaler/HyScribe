@@ -106,8 +106,11 @@ impl Duotone {
         let from_global = by_global.iter().find(|(block, _)| block == name);
         let id = match (attribute, from_global) {
             (Some(attribute), _) => self.with_attribute(global, selector, attribute, unique_id),
-            (None, Some((_, slug))) => self.preset(global, selector, slug),
-            (None, None) => return html,
+            (None, Some((_, slug))) => Some(self.preset(global, selector, slug)),
+            (None, None) => None,
+        };
+        let Some(id) = id else {
+            return html;
         };
         let mut tags = TagProcessor::new(&html);
         if tags.next_tag(None, None) {
@@ -118,25 +121,25 @@ impl Duotone {
 
     /// The branch of `render_duotone_support()` for a block's own
     /// attribute: a preset's, a CSS value's or custom colors'. The filter
-    /// ID, empty for a value of another type.
+    /// ID, none for a value of another type.
     fn with_attribute(
         &mut self,
         global: &GlobalStyles,
         selector: &str,
         attribute: &Value,
         unique_id: &mut dyn FnMut(&str) -> String,
-    ) -> String {
+    ) -> Option<String> {
         match attribute {
             Value::String(text) => {
                 let slug = duotone_slug(text);
                 let known = presets_of(global);
                 if known.iter().any(|(id, _)| *id == filter_id(&slug)) {
-                    return self.preset(global, selector, &slug);
+                    return Some(self.preset(global, selector, &slug));
                 }
                 let slug = unique_id(&format!("{}-", sanitize_key(text)));
                 let id = filter_id(&slug);
                 self.block_css(&id, selector, &String::from_utf8_lossy(text));
-                id
+                Some(id)
             }
             Value::Array(colors) => {
                 let colors: Vec<Vec<u8>> = colors.iter().map(|(_, c)| c.to_php_string()).collect();
@@ -152,10 +155,9 @@ impl Duotone {
                     },
                 ));
                 self.block_css(&id, selector, &value);
-                id
+                Some(id)
             }
-            // `$filter_id` is not set: the class is empty.
-            _ => String::new(),
+            _ => None,
         }
     }
 

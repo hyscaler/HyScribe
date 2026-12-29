@@ -195,12 +195,13 @@ indexes = ["comments.shop_type(comment_type)"]  # indexes it adds to WordPress's
 alter = true                            # SDK 0.10: changes the keys and indexes of its own tables, adds columns to them and drops them before uninstall
 
 [hooks]
-actions = ["init", "wp_enqueue_scripts"]
+actions = ["init", "wp_enqueue_scripts", "parse_request", "wp_ajax_send_form"]
 filters = ["the_content"]
 shortcodes = ["contact-form-7", "contact-form"]
 sensitive = ["map_meta_cap"]           # security sensitive hooks: a grant of their own, shown apart (ADR 0022)
 schedules = ["every_minute=60"]         # SDK 0.9: cron recurrences it adds, <name>=<seconds> from 60 to 604800, never WordPress's own names (ADR 0017)
 background = true                       # SDK 0.9: its cron events may run up to 30 seconds, where a page takes at most 2 (ADR 0022)
+long_calls = ["parse_request:action=send", "wp_ajax_send_form", "/contact-form-7/v1/send"] # SDK 0.10, plugins only
 
 [limits]                                # optional: more than the defaults, up to the ceiling (ADR 0022)
 call_ms = 100                           # 50 to 500: the time one call runs
@@ -217,6 +218,17 @@ SDK 0.9 made `heartbeat_received`, `login_head`, `login_footer`, `preprocess_com
 `[extension] requires` (SDK 0.9) lists the grant items the extension does not run without, named as ADR 0032 names them (`hyscribe_ext::items`): `<table>.<key>:<name>` for a name of a list (`capabilities.options:wpcf7`, `http.hosts:www.google.com`, `hooks.sensitive:map_meta_cap`), `<table>.<key>` for a flag (`capabilities.mail`, `request.client`, `database.personal`), `hooks` for the plain actions, filters and shortcodes together, and `limits` for `[limits]`, which is required whenever it asks for more than the defaults. An item the manifest does not ask for refuses the package, as does `requires` under an earlier SDK.
 
 The time limits count the time the extension itself runs, read from its thread's CPU clock (ADR 0022's 2026-11-30 amendment): time in host calls is the host's, but for a database statement's, which counts as the extension's own (ADR 0025; what the host adds round it, the wait for a connection and the round trips that set its limit, does not), and time its thread waits for a busy machine is nobody's. Wall time bounds a call and a request's calls at ten times the budget (500 ms and 2.5 seconds by default), host calls left out, and `REQUEST_TIME_LIMIT` bounds everything. A call that runs past its budget is a timeout, which counts towards disabling the extension; a call stopped at the wall time ceiling with time of its own left is a stall, which ends the extension's part of the request, is logged, and counts nothing. An `init` that stalls runs again from the package already compiled, after a wait of 1 second that doubles at each further stall to 30 seconds at most; the extension is left out of requests meanwhile. On Windows the budgets count wall time.
+
+`[hooks] long_calls` (SDK 0.10, plugins only) asks for more time for individual handlers. The administrator approves each `hooks.long_calls:<name>` separately. Leave it out of `[extension] requires`. A refused or pending item leaves the handler on its usual budget.
+
+- For a front end form, name `hook:field=value`. The hook must be in `actions` and be one of `wp_loaded`, `parse_request`, `wp` or `template_redirect`. The example matches a POST with `$_POST['action']` equal to the string `send`. A query parameter alone never matches.
+- For Ajax, name the full hook in `actions`, including `wp_ajax_nopriv_` for a visitor's action. Only the action selected by the Ajax dispatcher qualifies.
+- For REST, name the full registered route starting with `/`, including a namespace in `[rest] namespaces`. Leave off `/wp-json`. Only the main callback of a direct request qualifies, after permission is granted.
+- Use slugs for the field, value, Ajax action suffix and each route segment. Patterns and wildcards are refused.
+
+Verify a nonce the request sent with `auth::verify_nonce`. The host accepts either valid tick for a top-level string in `$_REQUEST` checked by this plugin for the current user. A direct REST handler can also rely on the API's nonce check, including a namespace's own nonce. A client key alone gives no extra time. Check capabilities as usual.
+
+Until the check passes, the ordinary call budget applies and elapsed time is capped at 500 ms. With a place available, one admitted handler per plugin in a request gets up to 2 seconds from entry, including host waits, image edits and table changes, while later callbacks of that plugin in the same request keep their ordinary budget. The plugin still spends its `request_ms` budget across all its calls. Set `request_ms` to 2000 to ask for the full allowance. The site has four places, one per client address; without a place, the handler goes on as an ordinary call from there. After a commit finishes past the deadline, the call gets 100 ms once to return its answer, with no further write or HTTP request allowed, and a callback that returned keeps its answer. Hooks other plugins have on the plugin's writes keep their own ordinary limits.
 
 A plugin's `replaces` is the original plugin's file, `<folder>/<file>.php`, both parts slugs; its folder may differ from the `id`, as a port renamed for HyScribe keeps the original's entry in `active_plugins` (for example `id = "hyscribe-contact-forms"` with `replaces = "contact-form-7/wp-contact-form-7.php"`; ADR 0022's 2026-12-06 amendment). Each folder of `/wp-content/plugins/` belongs to one installed plugin, as its id or as the folder of its `replaces`: `hyscribe plugin install` refuses a package whose `replaces` shares a folder with another installed plugin's `replaces` or id, or whose id is the folder of another's `replaces`, naming the plugin that holds it. A `replaces` folder beginning with `hyscribe` is HyScribe's own: only the extension whose id it is may name it (owner, 2026-12-06). One install runs at a time, holding `plugins/.install.lock` while it checks the other plugins and swaps its own in. `hyscribe plugin delete` refuses a plugin while `active_plugins` names any file in its id's folder or in the folder of any `replaces` it has had (its manifest's, the one its permissions were last decided for in `grants.txt`, or an older approved copy's).
 

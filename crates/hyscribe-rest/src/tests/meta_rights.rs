@@ -26,6 +26,7 @@ fn context<'a>(oracle: &'a posts::Oracle, user: u64) -> Context<'a> {
         host: b"",
         now: 0,
         given: (None, None),
+        endpoint_nonce: None,
     }
 }
 

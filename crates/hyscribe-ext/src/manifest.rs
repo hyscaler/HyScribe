@@ -278,6 +278,7 @@ impl Manifest {
                 remote_admin_hosts: assets.names("remote_admin_hosts"),
                 schedules: hooks.names("schedules"),
                 background: hooks.flag("background"),
+                long_calls: hooks.names("long_calls"),
                 client: request.flag("client"),
                 init_reads: init.flag("reads"),
                 api_keys: rest.flag("api_keys"),
@@ -675,6 +676,7 @@ impl Manifest {
                 "[extension] requires {item}, which this manifest does not ask for"
             ));
         }
+        crate::long_calls::check(self)?;
         let checks = crate::grants::FORM_CHECKS.iter();
         if let Some(hook) = checks
             .map(|hook| format!("hooks.sensitive:{hook}"))

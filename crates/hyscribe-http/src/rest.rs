@@ -217,6 +217,7 @@ impl hyscribe_rest::Plugins for Routes<'_> {
         callback: u32,
         args: &[Value],
         user: u64,
+        endpoint_nonce: Option<bool>,
     ) -> Result<Option<Value>, hyscribe_model::hooks::Unrun> {
         self.act_as(user);
         self.running.viewer.vouch(user);
@@ -224,7 +225,9 @@ impl hyscribe_rest::Plugins for Routes<'_> {
         let args = with_read_headers(args, &|name| {
             grants.is_some_and(|grants| grants.reads(name))
         });
-        self.running.request.route(route.place, callback, &args)
+        self.running
+            .request
+            .route_call(route.place, callback, &args, endpoint_nonce)
     }
 
     fn cors(&self, hook: &str, core: &[&str]) -> Vec<String> {

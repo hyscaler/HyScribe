@@ -1958,13 +1958,19 @@ async fn page(
     };
     // A preview is posted to carry its values: served as a page.
     let post = post && !previewing;
+    let local = original.path();
+    let local = local.strip_prefix(home_path(&site.home)).unwrap_or(local);
+    let index = !PHP_FILES.contains(&local);
+    if post
+        && index
+        && let Some(running) = &site.running
+    {
+        running.request.front_post();
+    }
     // `wp_loaded`, the end of `wp-settings.php`, before `WP::main()`.
     if let Some(answered) = front::ended(&site, "wp_loaded", &headers) {
         return answered;
     }
-    let local = original.path();
-    let local = local.strip_prefix(home_path(&site.home)).unwrap_or(local);
-    let index = !PHP_FILES.contains(&local);
     let parsed = index
         .then(|| front::ended(&site, "parse_request", &headers))
         .flatten();

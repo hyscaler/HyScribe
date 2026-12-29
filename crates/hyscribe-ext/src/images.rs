@@ -37,14 +37,15 @@ pub(crate) struct Used {
 }
 
 impl Used {
-    /// Counts a call of `steps` steps: the time left to it, or the bound
-    /// it is past.
-    fn take(&mut self, steps: usize) -> Result<Duration, SdkError> {
+    /// Counts a call of `steps` steps: the time left to it, bounded by
+    /// `limit` when a longer call has less left, or the bound it is past.
+    fn take(&mut self, steps: usize, limit: Option<Duration>) -> Result<Duration, SdkError> {
         if steps > MAX_STEPS {
             let why = format!("an edit makes at most {MAX_STEPS} steps");
             return Err(SdkError::Invalid(why));
         }
         let left = TIME.saturating_sub(self.time);
+        let left = limit.map_or(left, |limit| left.min(limit));
         if self.calls >= MAX_CALLS || self.steps + steps > MAX_ALL_STEPS || left.is_zero() {
             return Err(failed("the request edits no more images".into()));
         }
@@ -132,7 +133,8 @@ fn edit(
     let count = steps.len();
     let steps = steps.into_iter().map(step).collect::<Result<_, _>>()?;
     let (site, shared, me) = state.live()?;
-    let time = shared.edits(me, |used| used.take(count))?;
+    let limit = state.long_call.as_ref().map(|_| state.time_left());
+    let time = shared.edits(me, |used| used.take(count, limit))?;
     let began = state.meter.wall();
     let edited = site.edit_image(&ImageEdit {
         source,

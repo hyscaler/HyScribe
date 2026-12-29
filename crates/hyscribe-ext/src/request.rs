@@ -30,6 +30,7 @@ use crate::faults::{Counted, Kind};
 use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::images::Used;
 use crate::limits::{BACKGROUND, BACKGROUND_WALL, bounded};
+use crate::long_calls::{Call, Pool, Post};
 use crate::main_query::{
     Changed, MainQuery, POSTS_CLAUSES, POSTS_JOIN, POSTS_ORDERBY, POSTS_WHERE, PRE_GET_POSTS,
 };
@@ -209,6 +210,8 @@ type Outcome<R> = Result<R, (Option<Kind>, Fault)>;
 #[derive(Clone, Copy)]
 pub(crate) enum Registered<'a> {
     Hook(&'a Hook),
+    Action(&'a Hook),
+    Endpoint(bool),
     Shortcode(&'a str),
     Other,
 }
@@ -274,6 +277,8 @@ struct ActionCount {
 /// The request's state, which the stores reach through a weak reference.
 pub(crate) struct Shared {
     engine: wasmtime::Engine,
+    long_calls: Pool,
+    post: OnceLock<Post>,
     pub(crate) extensions: Arc<Extensions>,
     site: Arc<dyn Site>,
     me: Weak<Shared>,
@@ -351,6 +356,9 @@ pub(crate) struct Shared {
     /// The place of each extension that checked a nonce the request sent,
     /// with the user whose it was.
     vouched: Mutex<BTreeSet<(usize, u64)>>,
+    /// The place of each extension that already had a longer call admitted in
+    /// this request.
+    lengthened: Mutex<BTreeSet<usize>>,
     /// The place of the extension that answers an `admin_action_` now, whose
     /// checks alone let it write.
     acting: Mutex<Option<usize>>,
@@ -498,6 +506,8 @@ impl Request {
         let each = || extensions.list.iter().map(|_| Mutex::default()).collect();
         let request = Request(Arc::new_cyclic(|me| Shared {
             engine: host.engine.clone(),
+            long_calls: host.long_calls.clone(),
+            post: OnceLock::new(),
             extensions: extensions.clone(),
             site,
             me: me.clone(),
@@ -536,6 +546,7 @@ impl Request {
             nonce_passed: AtomicBool::new(false),
             allowed: Mutex::default(),
             vouched: Mutex::default(),
+            lengthened: Mutex::default(),
             acting: Mutex::default(),
             written: Mutex::default(),
             handled: Mutex::default(),
@@ -549,6 +560,16 @@ impl Request {
         }));
         request.0.filter_registrations();
         request
+    }
+
+    /// The front controller accepted a form POST to the site.
+    pub fn front_post(&self) {
+        self.0.post.get_or_init(|| Post::Form);
+    }
+
+    /// The Ajax dispatcher selected this plugin action.
+    pub fn ajax_action(&self, hook: &str) {
+        self.0.post.get_or_init(|| Post::Ajax(hook.to_owned()));
     }
 
     /// Makes this request a cron event's: an extension granted `[limits]
@@ -1070,6 +1091,18 @@ impl Request {
         callback: u32,
         args: &[Value],
     ) -> Result<Option<Value>, Unrun> {
+        self.route_call((ext, route), callback, args, None)
+    }
+
+    /// As [`Self::route`], with the REST nonce result only for the main
+    /// callback after the permission callback admitted it.
+    pub fn route_call(
+        &self,
+        (ext, route): (usize, usize),
+        callback: u32,
+        args: &[Value],
+        endpoint_nonce: Option<bool>,
+    ) -> Result<Option<Value>, Unrun> {
         let extension = self.0.extensions.list.get(ext);
         let route = extension.and_then(|extension| extension.routes().get(route));
         let Some(route) = route.filter(|route| route.owns(callback)) else {
@@ -1077,7 +1110,10 @@ impl Request {
         };
         let (slots, name) = ([&self.0.slots[..]], route.full());
         let call = (ext, callback);
-        match self.0.call_in(&slots, call, &name, args, Registered::Other) {
+        let target = endpoint_nonce
+            .filter(|_| callback == route.callback)
+            .map_or(Registered::Other, Registered::Endpoint);
+        match self.0.call_in(&slots, call, &name, args, target) {
             Called::Unrun => Err(Unrun),
             called => Ok(called.answer()),
         }
@@ -1811,7 +1847,10 @@ impl Shared {
             let before = given.first();
             let given = clean.as_deref().unwrap_or(given);
             let call = (ext, registered.callback);
-            let target = Registered::Hook(registered);
+            let target = match fired {
+                Fired::Action | Fired::Print if registered.action => Registered::Action(registered),
+                _ => Registered::Hook(registered),
+            };
             if acts {
                 *lock(&self.acting) = Some(ext);
                 let checked = self.checked(ext, self.site.current_user());
@@ -2372,6 +2411,18 @@ impl Shared {
         lock(&self.vouched).contains(&(ext, user))
     }
 
+    /// Notes that extension `ext` was admitted for its longer call in this
+    /// request.
+    pub(crate) fn admit_long_call(&self, ext: usize) {
+        lock(&self.lengthened).insert(ext);
+    }
+
+    /// Whether extension `ext` already had a longer call admitted in this
+    /// request.
+    pub(crate) fn long_called(&self, ext: usize) -> bool {
+        lock(&self.lengthened).contains(&ext)
+    }
+
     /// Counts `bytes` against the most the request may write to kept files:
     /// false, and nothing counted, past it.
     pub(crate) fn charge(&self, bytes: u64) -> bool {
@@ -2503,6 +2554,33 @@ impl Shared {
         self.call_in(&pools, (ext, callback), hook, args, registered)
     }
 
+    fn longer(
+        &self,
+        ext: usize,
+        grants: &Grants,
+        hook: &str,
+        registered: Registered<'_>,
+    ) -> Option<(Call, bool)> {
+        if grants.long_calls.is_empty() || self.long_called(ext) {
+            return None;
+        }
+        let (sent, checked) = match registered {
+            Registered::Endpoint(nonce) if grants.long_calls.contains(hook) => {
+                (self.site.superglobals(), nonce)
+            }
+            Registered::Action(_) => {
+                let post = self.post.get()?;
+                let sent = self.site.superglobals();
+                if !post.matches(grants, hook, &sent) {
+                    return None;
+                }
+                (sent, false)
+            }
+            _ => return None,
+        };
+        Some((Call::new(&self.long_calls, &sent)?, checked))
+    }
+
     /// [`Shared::call`] in the instance `slots` keeps for the extension.
     fn call_in(
         &self,
@@ -2566,6 +2644,7 @@ impl Shared {
             (extension, ext),
             &mut slot,
             (budget, export),
+            self.longer(ext, &extension.grants, hook, registered),
             (callback, &lowered),
         );
         let answer = self.settle((extension, ext), hook, Some(callback), ran.map(|(a,)| a));
@@ -2710,6 +2789,7 @@ impl Shared {
             (extension, *ext),
             &mut slot,
             (budget, export),
+            None,
             (*callback, &lowered),
         );
         let answer = self.settle((extension, *ext), file, Some(*callback), ran.map(|(a,)| a))?;
@@ -2734,8 +2814,13 @@ impl Shared {
         }
         let _entered = depth::enter()?;
         let budget = self.budget(extension, &ledger);
-        let ran =
-            self.run::<(&str,), Rendered>((extension, ext), &mut slot, (budget, export), (file,));
+        let ran = self.run::<(&str,), Rendered>(
+            (extension, ext),
+            &mut slot,
+            (budget, export),
+            None,
+            (file,),
+        );
         self.settle((extension, ext), file, None, ran.map(|(a,)| a))
     }
 
@@ -2746,6 +2831,7 @@ impl Shared {
         (extension, ext): (&Extension, usize),
         slot: &mut Instance,
         (budget, export): (Times, &ComponentExportIndex),
+        longer: Option<(Call, bool)>,
         args: P,
     ) -> Outcome<R>
     where
@@ -2770,6 +2856,11 @@ impl Shared {
         };
         store.data_mut().whole = self.limits(extension).0;
         let answer = func.and_then(|func| {
+            if let Some((call, nonce)) = longer {
+                store.data_mut().long_call = Some(call);
+                let ticks = store.data_mut().handler_deadline(nonce)?;
+                store.set_epoch_deadline(ticks);
+            }
             let typed = func.typed::<P, R>(&store);
             let answer = typed.and_then(|typed| typed.call(&mut store, args));
             answer.map(|answer| (func, answer))
@@ -2777,6 +2868,7 @@ impl Shared {
         store.data_mut().chains.clear();
         store.data_mut().transaction = None;
         store.data_mut().meter.finish();
+        store.data_mut().long_call = None;
         match answer {
             Ok((func, answer)) => {
                 *slot = Some((store, func));
@@ -2971,12 +3063,12 @@ fn removed(slot: &Instance, registered: Registered<'_>) -> bool {
     };
     let state = store.data();
     match registered {
-        Registered::Hook(hook) => {
+        Registered::Hook(hook) | Registered::Action(hook) => {
             let key = (hook.hook.clone(), hook.callback, hook.priority);
             state.removed.contains(&key)
         }
         Registered::Shortcode(tag) => state.removed_shortcodes.contains(tag),
-        Registered::Other => false,
+        Registered::Other | Registered::Endpoint(_) => false,
     }
 }
 

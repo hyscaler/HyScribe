@@ -41,6 +41,7 @@ fn context(oracle: &Oracle) -> Context<'_> {
         host: b"",
         now: 0,
         given: (None, None),
+        endpoint_nonce: None,
     }
 }
 

@@ -24,6 +24,7 @@ use tokio::runtime::Handle;
 
 use super::{Handled, Refused, Sent, Uploads, Who};
 use crate::Site;
+use crate::extensions::{Pending, commit, during_call};
 use crate::rest::writes::{fields, registered_meta};
 
 /// An upload written to its folder, and the attachment to insert for it.
@@ -482,7 +483,7 @@ impl Actions<'_> {
     /// Starts the action's write transaction, on the pool or (in tests) a given connection.
     pub(super) async fn begin(&mut self) -> Result<Write<'_>, DbError> {
         match self {
-            Actions::Pool(writer) => writer.begin().await,
+            Actions::Pool(writer) => during_call(writer.begin()).await,
             #[cfg(test)]
             Actions::On(writer, conn, fail) => {
                 let mut write = writer.begin_on(conn).await;
@@ -503,7 +504,7 @@ async fn found(
     hash: &str,
     mime: &[u8],
 ) -> Result<Option<u64>, hyscribe_write::Error> {
-    Ok(write?.cover_attachment(hash, mime).await?)
+    Ok(during_call(write?.cover_attachment(hash, mime)).await?)
 }
 
 /// The cover attachment of `args` for the picture `uploaded` inserted as one
@@ -516,10 +517,13 @@ async fn covered(
     hash: &str,
 ) -> Result<u64, hyscribe_write::Error> {
     let mut write = write?;
-    let id = wp_insert_attachment(&mut write, ctx, args, &uploaded.file).await?;
+    let insert = wp_insert_attachment(&mut write, ctx, args, &uploaded.file);
+    let id = during_call(insert).await?;
     let hash = Value::String(hash.as_bytes().to_vec());
-    add_metadata(&mut write, Meta::Post, id, "_cover_hash", &hash, false).await?;
-    write.commit().await.map(|()| id).map_err(Into::into)
+    let add = add_metadata(&mut write, Meta::Post, id, "_cover_hash", &hash, false);
+    during_call(add).await?;
+    commit(hyscribe_ext::call_deadline(), Pending::Write(write)).await?;
+    Ok(id)
 }
 
 /// The attachment of `prepared` inserted as one action, once begun.
@@ -529,8 +533,9 @@ pub(crate) async fn inserted(
     prepared: &Prepared,
 ) -> Result<u64, hyscribe_write::Error> {
     let mut write = write?;
-    let id = attach(&mut write, ctx, prepared).await?;
-    write.commit().await.map(|()| id).map_err(Into::into)
+    let id = during_call(attach(&mut write, ctx, prepared)).await?;
+    commit(hyscribe_ext::call_deadline(), Pending::Write(write)).await?;
+    Ok(id)
 }
 
 /// What `generate()` made of the attachment `id` saved as one action, once
@@ -545,18 +550,19 @@ pub(crate) async fn saved(
     if let Some(thumbnail) = thumbnail {
         let any = Value::String(Vec::new());
         let thumbnail = Value::Int(thumbnail as i64);
-        update_metadata(
+        let update = update_metadata(
             &mut write,
             Meta::Post,
             id,
             "_thumbnail_id",
             &thumbnail,
             &any,
-        )
-        .await?;
+        );
+        during_call(update).await?;
     }
-    save(&mut write, id, generated).await?;
-    write.commit().await.map_err(Into::into)
+    during_call(save(&mut write, id, generated)).await?;
+    commit(hyscribe_ext::call_deadline(), Pending::Write(write)).await?;
+    Ok(())
 }
 
 /// `wp_insert_attachment()` of `prepared` in `write`, then its alt text:

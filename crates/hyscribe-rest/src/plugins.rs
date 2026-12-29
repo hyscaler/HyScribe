@@ -538,8 +538,9 @@ fn call(
     endpoint: &PluginRoute,
     callback: u32,
     args: &[Value],
+    endpoint_nonce: Option<bool>,
 ) -> Result<Value, Halt> {
-    match called(context, endpoint, callback, args) {
+    match called(context, endpoint, callback, args, endpoint_nonce) {
         Ok(Some(answer)) => Ok(answer),
         Ok(None) | Err(Unrun) => Err(Halt::Fatal),
     }
@@ -553,10 +554,11 @@ fn called(
     endpoint: &PluginRoute,
     callback: u32,
     args: &[Value],
+    endpoint_nonce: Option<bool>,
 ) -> Result<Option<Value>, Unrun> {
     let plugins = context.site.plugins();
     plugins.map_or(Ok(None), |plugins| {
-        plugins.call(endpoint, callback, args, context.user)
+        plugins.call(endpoint, callback, args, context.user, endpoint_nonce)
     })
 }
 
@@ -564,7 +566,7 @@ fn called(
 /// it cannot run, and a fatal error where it does not answer.
 fn permission(context: &Context, endpoint: &PluginRoute, asked: &Value) -> Result<Value, Halt> {
     let asked = std::slice::from_ref(asked);
-    match called(context, endpoint, endpoint.permission, asked) {
+    match called(context, endpoint, endpoint.permission, asked, None) {
         Ok(answer) => answer.ok_or(Halt::Fatal),
         Err(Unrun) => Ok(Value::Bool(false)),
     }
@@ -767,7 +769,7 @@ fn has_valid(
             continue;
         };
         let given = [value.clone(), request.clone(), text(name.as_str())];
-        let answer = call(context, endpoint, validate, &given)?;
+        let answer = call(context, endpoint, validate, &given, None)?;
         if answer == Value::Bool(false) {
             invalid.not_valid(name);
         } else if let Some((code, message, data)) = wp_error(&answer) {
@@ -800,7 +802,7 @@ fn sanitized(
             let checked = match (given, callback(schema, "sanitize_callback")) {
                 (_, Some(sanitize)) => {
                     let args = [value.clone(), request.clone(), text(name.as_str())];
-                    let answer = call(context, endpoint, sanitize, &args)?;
+                    let answer = call(context, endpoint, sanitize, &args, None)?;
                     match wp_error(&answer) {
                         Some((code, message, data)) => {
                             invalid.refuse(&name, (code, message), data);
@@ -873,6 +875,7 @@ fn respond(
     context: &Context,
     (entry, endpoint): (&Entry, &PluginRoute),
     prepared: Prepared,
+    endpoint_nonce: Option<bool>,
 ) -> Result<Response, Halt> {
     let Prepared {
         params,
@@ -885,7 +888,7 @@ fn respond(
             let permission = permission(context, endpoint, &asked)?;
             if permission == Value::Bool(true) {
                 let asked = std::slice::from_ref(&asked);
-                let answer = call(context, endpoint, endpoint.callback, asked)?;
+                let answer = call(context, endpoint, endpoint.callback, asked, endpoint_nonce)?;
                 response(context, answer, endpoint)?
             } else if let Some(error) = wp_error(&permission) {
                 error_response(error)
@@ -908,7 +911,7 @@ fn answer(
 ) -> Result<Response, Halt> {
     let sent = (context.given, None);
     let prepared = prepare(context, asked, endpoint, given, sent)?;
-    respond(context, (entry, endpoint), prepared)
+    respond(context, (entry, endpoint), prepared, context.endpoint_nonce)
 }
 
 /// A request of a batch to an extension's route, checked as
@@ -1062,7 +1065,7 @@ pub(crate) fn batch_answer(context: &Context, batched: &Batched) -> Result<Respo
     let entry = batched.entry.entry();
     match &batched.target {
         Target::Endpoint(endpoint, prepared) => {
-            respond(context, (&entry, endpoint), (**prepared).clone())
+            respond(context, (&entry, endpoint), (**prepared).clone(), None)
         }
         Target::Refused(error, params, asked) => finished(
             context,

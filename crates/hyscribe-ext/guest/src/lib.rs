@@ -441,7 +441,11 @@ fn rest_content() -> Result<String, SdkError> {
 /// `the_content`: a mark, and in the `context` state one more in a feed.
 fn content_filter(args: Vec<Value>) -> Answer {
     if rewrite::query_var("ext_life").as_deref() == Some("user") {
-        return text(format!("{}<!-- user {} -->", first(&args), auth::current_user()));
+        return text(format!(
+            "{}<!-- user {} -->",
+            first(&args),
+            auth::current_user()
+        ));
     }
     if switched().as_deref() == Some("rest-content") {
         let Some(Value::Text(content)) = args.first() else {
@@ -2100,7 +2104,11 @@ fn missing_shop_page() -> Result<(), SdkError> {
     {
         return Ok(());
     }
-    let id = shop_page("shop", "Shop", "<!-- wp:paragraph --><p>Shop</p><!-- /wp:paragraph -->")?;
+    let id = shop_page(
+        "shop",
+        "Shop",
+        "<!-- wp:paragraph --><p>Shop</p><!-- /wp:paragraph -->",
+    )?;
     options::set("ext_shop_page", &Value::Int(id as i64), None).map(drop)
 }
 
@@ -3901,7 +3909,87 @@ fn ajax_refuse(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// The bounds sent to the database before and after checkout's nonce check,
+/// plus post-commit and ordinary-fallback checks.
+fn checkout(mode: &str) -> Answer {
+    let mut db = db::Db::default();
+    let mut read = || {
+        db.query("SELECT ID FROM wp_posts")
+            .ok_or_else(|| db.last_error.clone())
+    };
+    read()?;
+    let nonce = auth::create_nonce(mode);
+    let tick = auth::verify_nonce(&nonce, mode);
+    read()?;
+    let probe_grace = |db: &mut db::Db| -> Result<String, String> {
+        let opt = options::set("ext", &Value::Text("more".into()), None).is_err();
+        let net = http::send("GET", "https://api.test/", &[], &[], 5).is_err();
+        let mail = format!("{:?}", mail::send(&hooked_message())).contains("time ended");
+        let tx = db::begin().is_err();
+        let sql = db
+            .query("INSERT INTO wp_ext_log (message) VALUES ('more')")
+            .is_none();
+        let select = db.query("SELECT ID FROM wp_posts").is_some();
+        Ok(format!("{opt},{net},{mail},{tx},{sql},{select}"))
+    };
+    match mode {
+        "checkout-trap" => trap(Vec::new()),
+        "checkout-spin" => spin(Vec::new()),
+        "checkout-http" => {
+            http::send("GET", "https://api.test/", &[], &[], 5).map_err(why)?;
+            read()?;
+            Ok(Value::Int(i64::from(tick)))
+        }
+        "checkout-commit" => {
+            db::begin().map_err(why)?;
+            options::set("ext", &Value::Text("in-tx".into()), None).map_err(why)?;
+            db::commit().map_err(why)?;
+            text(probe_grace(&mut db)?)
+        }
+        "checkout-autocommit" => {
+            options::set("ext", &Value::Text("saved".into()), None).map_err(why)?;
+            text(probe_grace(&mut db)?)
+        }
+        "checkout-sql-autocommit" => {
+            db.query("INSERT INTO wp_ext_log (message) VALUES ('saved')")
+                .ok_or_else(|| db.last_error.clone())?;
+            text(probe_grace(&mut db)?)
+        }
+        "checkout-in-tx" => {
+            db::begin().map_err(why)?;
+            options::set("ext", &Value::Text("in-tx".into()), None).map_err(why)?;
+            db::commit().map_err(why)?;
+            Ok(Value::Int(i64::from(tick)))
+        }
+        "checkout-in-tx-sql" => {
+            db::begin().map_err(why)?;
+            db.query("INSERT INTO wp_ext_log (message) VALUES ('in-tx')")
+                .ok_or_else(|| db.last_error.clone())?;
+            db::commit().map_err(why)?;
+            Ok(Value::Int(i64::from(tick)))
+        }
+        "checkout-select" => {
+            read()?;
+            Ok(Value::Int(i64::from(tick)))
+        }
+        "checkout-img-ok" | "checkout-img-err" => {
+            let mut editor = images::Editor::of_attachment(1);
+            editor.set_quality(if mode == "checkout-img-err" { 101 } else { 80 });
+            let saved = editor.save_attachment("{}", None).map_err(why)?;
+            text(format!("{saved:?}:{}", probe_grace(&mut db)?))
+        }
+        "checkout-grace-spin" => {
+            options::set("ext", &Value::Text("saved".into()), None).map_err(why)?;
+            spin(Vec::new())
+        }
+        _ => Ok(Value::Int(i64::from(tick))),
+    }
+}
+
 fn ajax_echo(_: Vec<Value>) -> Answer {
+    if let Some(mode) = switched().filter(|mode| mode.starts_with("checkout")) {
+        return checkout(&mode);
+    }
     Ok(Value::Text("pong".into()))
 }
 
@@ -6476,6 +6564,9 @@ fn keep_round(args: Vec<Value>) -> Answer {
 
 /// The route a form posts to: the request, and its superglobals.
 fn form_route(args: Vec<Value>) -> Answer {
+    if let Some(mode) = switched().filter(|mode| mode.starts_with("checkout")) {
+        return checkout(&mode);
+    }
     match args.first() {
         Some(Value::Json(request)) => Ok(Value::Json(format!(
             "{{\"got\":{request},\"form\":{}}}",
@@ -7039,6 +7130,9 @@ fn truthy(value: &str) -> bool {
 /// `parse_request`: `ext_early` answered as text before the query; for
 /// `round`, what `set-404` answers there.
 fn parse_request(_: Vec<Value>) -> Answer {
+    if let Some(mode) = switched().filter(|mode| mode.starts_with("checkout")) {
+        return checkout(&mode);
+    }
     let Some(early) = rewrite::query_var("ext_early") else {
         return Ok(Value::Null);
     };
@@ -13361,9 +13455,8 @@ fn catalog_where(args: Vec<Value>) -> Answer {
         "caps" => {
             let one = || main_query::add_where("ID", ">", &Value::Int(0));
             let price = [("min_price", ">", &Value::Int(0))];
-            let child = || {
-                main_query::add_where_children("ext_lookup", "product_id", &price, "ext_item")
-            };
+            let child =
+                || main_query::add_where_children("ext_lookup", "product_id", &price, "ext_item");
             ran(&[
                 &one(),
                 &one(),

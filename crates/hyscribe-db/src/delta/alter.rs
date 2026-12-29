@@ -150,11 +150,12 @@ async fn altering(
     time: Duration,
 ) -> Result<(), sqlx::Error> {
     let id = connection_id(conn).await?;
-    let altered = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(conn);
+    let altered = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut *conn);
     match tokio::time::timeout(time, altered).await {
         Ok(altered) => altered.map(drop),
         Err(_) => {
             kill(pool, id).await;
+            let _ = sqlx::raw_sql("DO 0").execute(conn).await;
             Err(sqlx::Error::Protocol("the table took too long".into()))
         }
     }

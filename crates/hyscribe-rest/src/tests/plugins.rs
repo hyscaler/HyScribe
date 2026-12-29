@@ -152,7 +152,9 @@ impl Plugins for Guest {
         callback: u32,
         args: &[Value],
         user: u64,
+        endpoint_nonce: Option<bool>,
     ) -> Result<Option<Value>, Unrun> {
+        CALLBACKS.with_borrow_mut(|calls| calls.push((callback, endpoint_nonce)));
         if callback == UNRUN {
             return Err(Unrun);
         }
@@ -164,6 +166,7 @@ impl Plugins for Guest {
 }
 
 thread_local! {
+    static CALLBACKS: std::cell::RefCell<Vec<(u32, Option<bool>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The option `ext` as the batch's count route keeps it.
     static COUNT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
     /// The `params` the last echo of a batch's request saw.
@@ -957,19 +960,31 @@ fn an_own_nonce_takes_the_place_of_core_s_check() {
         (request.user(&site), serve(&site, &request))
     };
     let mine = b"/ext/store/whoami";
+    let handlers = || {
+        let calls = CALLBACKS.take();
+        assert!(calls.contains(&(OPEN, None)));
+        calls
+            .into_iter()
+            .filter_map(|(callback, checked)| checked.map(|checked| (callback, checked)))
+            .collect::<Vec<_>>()
+    };
     let (user, served) = ask(mine, Some(b"bad"), Some(b"%ownnonce%"));
+    assert_eq!(handlers(), [(WHOAMI, true)]);
     assert_eq!(
         (user, served.status, body(&served)),
         (701, 200, r#"{"user":701}"#.into())
     );
     let (user, served) = ask(mine, Some(b"bad"), Some(b"bad"));
+    assert_eq!(handlers(), [(WHOAMI, false)]);
     assert_eq!(
         (user, served.status, body(&served)),
         (0, 200, r#"{"user":0}"#.into())
     );
     let (user, _) = ask(mine, Some(b"%nonce%"), Some(b"bad"));
+    assert_eq!(handlers(), [(WHOAMI, true)]);
     assert_eq!(user, 701);
     let (user, _) = ask(mine, None, None);
+    assert_eq!(handlers(), [(WHOAMI, false)]);
     assert_eq!(user, 0);
     // Core's nonce counts there from its header only: in the address or the
     // form it neither keeps the user nor hides a good header.
@@ -1391,6 +1406,7 @@ fn a_client_s_key_answers_as_its_user() {
     };
     let key = Client::Key(1, b"read".to_vec());
     assert_eq!(request("GET", &key).0, 200);
+    assert!(CALLBACKS.take().contains(&(ECHO, Some(false))));
     let code = "woocommerce_rest_authentication_error";
     let denied = said(
         code,
@@ -1558,4 +1574,31 @@ fn a_permission_callback_that_does_not_run_refuses() {
     assert_eq!(sent.status, 207);
     assert!(body(&sent).contains("rest_forbidden"), "{}", body(&sent));
     assert_eq!(COUNT.get(), before);
+}
+
+#[test]
+fn the_rest_nonce_reaches_only_the_admitted_endpoint() {
+    let site = with(guest(), false);
+    let served = asked(
+        &site,
+        ("administrator", "POST"),
+        "/?rest_route=/ext/v1/need",
+        r#"{"name":"a","title":"b","code":"ok"}"#,
+    );
+    assert_eq!(served.status, 200);
+    let calls = CALLBACKS.take();
+    for callback in [OPEN, VALID, UPPER] {
+        assert!(calls.contains(&(callback, None)), "{calls:?}");
+    }
+    assert!(calls.contains(&(ECHO, Some(true))), "{calls:?}");
+    let batch = asked(
+        &with(batch_guest(), false),
+        ("administrator", "POST"),
+        "/?rest_route=/batch/v1",
+        r#"{"requests":[{"method":"POST","path":"/ext-batch/v1/items"}]}"#,
+    );
+    assert_eq!(batch.status, 207);
+    let calls = CALLBACKS.take();
+    assert!(calls.contains(&(BATCH_ECHO, None)), "{calls:?}");
+    assert!(calls.iter().all(|(_, checked)| checked.is_none()));
 }

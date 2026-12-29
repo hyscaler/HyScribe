@@ -72,6 +72,7 @@ const LISTS: &[(&str, List)] = &[
     }),
     ("templates.pages", |g| &mut g.template_pages),
     ("hooks.sensitive", |g| &mut g.sensitive),
+    ("hooks.long_calls", |g| &mut g.long_calls),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
     ("taxonomies.read", |g| &mut g.read_taxonomies),
@@ -205,6 +206,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     (ADDED_FILTER, "Filters an update added"),
     (ADDED_SHORTCODE, "Shortcodes an update added"),
     ("hooks.sensitive", "Sensitive hooks"),
+    ("hooks.long_calls", crate::long_calls::HEADING),
     ("capabilities.options", "Options"),
     ("options.read", "Options it only reads"),
     ("capabilities.post_types", "Post types"),
@@ -358,6 +360,7 @@ pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, Strin
         DYNAMIC_HOSTS => crate::grants::DYNAMIC_HOSTS.into(),
         DYNAMIC_REDIRECTS => crate::grants::DYNAMIC_REDIRECTS.into(),
         "hooks.background" => crate::grants::BACKGROUND_WORDS.into(),
+        "hooks.long_calls" => crate::long_calls::words(name),
         "hooks.sensitive" => {
             crate::grants::admin_action_words(name).unwrap_or_else(|| name.to_string())
         }
@@ -487,6 +490,7 @@ pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
     let (key, name) = item.split_once(':').unwrap_or((item, ""));
     match key {
         "hooks.sensitive"
+        | "hooks.long_calls"
         | HOSTS
         | "http.redirect_hosts"
         | "assets.remote_hosts"
@@ -921,6 +925,7 @@ fn every_field(grants: Grants, tables: Tables) {
         remote_admin_hosts: _,
         schedules: _,
         background: _,
+        long_calls: _,
         client: _,
         init_reads: _,
         api_keys: _,

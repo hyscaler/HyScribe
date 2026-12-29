@@ -43,6 +43,7 @@ pub(crate) fn to_data(
         host: context.host,
         now: context.now,
         given: (None, None),
+        endpoint_nonce: None,
     };
     let mut cache = Vec::new();
     let mut embed = |item| embed_links(&inner, item, rels.as_deref(), &mut cache);

@@ -314,6 +314,7 @@ fn a_package_s_page_templates_are_accepted() {
             host: b"",
             now: 0,
             given: (None, None),
+            endpoint_nonce: None,
         };
         let listed = crate::templates::post_templates(&context, post_type);
         listed.ok().unwrap()

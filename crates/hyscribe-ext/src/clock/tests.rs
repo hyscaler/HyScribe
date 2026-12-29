@@ -53,6 +53,18 @@ fn times_are_kept_apart() {
     let mut sum = us(1, 2);
     sum += us(10, 20);
     assert_eq!(sum, us(11, 22));
+    assert_eq!(
+        us(50, 500).allow(us(40, 490), Duration::from_micros(100)),
+        us(140, 590)
+    );
+    assert_eq!(
+        us(200, 500).allow(us(40, 490), Duration::from_micros(100)),
+        us(200, 590)
+    );
+    assert_eq!(
+        us(50, 700).allow(us(40, 490), Duration::from_micros(100)),
+        us(140, 700)
+    );
 }
 
 /// A span of at most 50 microseconds is counted as run in full, without

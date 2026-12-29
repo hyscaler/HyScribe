@@ -83,7 +83,7 @@ pub(crate) mod customize;
 mod delete;
 pub(crate) mod export;
 mod install;
-mod media;
+pub(crate) mod media;
 mod nav_menus;
 mod permissions;
 mod privacy;
@@ -3592,6 +3592,7 @@ fn extension_ajax(site: &Site, asked: &Asked, logged_in: bool) -> Option<Respons
     if hyscribe_admin::actions::core_ajax(&action) || !running.request.attached(&hook) {
         return None;
     }
+    running.request.ajax_action(&hook);
     let printed = tokio::task::block_in_place(|| {
         hyscribe_model::hooks::do_action_printing(&hook, &[], Vec::new())
     });

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-29: Longer calls for a form, an Ajax action or a REST route
+
+- An extension of SDK 0.10 may ask for up to 2 seconds for a front end form, an Ajax action or a REST route it names in `[hooks] long_calls`, such as a shop's checkout, where a call had 500 ms at most. The administrator approves each by name ([ADR 0022](docs/adr/0022-extension-host.md))
+- The extra time starts only once the extension has checked a nonce sent for the current user. A site runs four such calls at once, one for a client address, and a call that finds no place goes on within its ordinary time
+- A call that runs out of time leaves no lock and no half finished change in the database: its statements and its open transaction end on the server before it returns. No email starts once the time is over
+
 ## 2026-12-29: User switching
 
 - `USER_SWITCHING=on` lets a person act as a user they may edit and who holds no right they lack, from "Switch To" on the Users list and Edit User, and come back from the toolbar or the notice on every hs-admin screen, as WordPress's plugin User Switching does (GitHub 126, [ADR 0042](docs/adr/0042-user-switching.md)). It is off by default. The host does it, as no extension may start a session for another user

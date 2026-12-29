@@ -16,6 +16,7 @@ use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, UpdateDeadline};
 use crate::clock::{self, Clock, Meter, Times};
 use crate::extension::Registrations;
 use crate::faults::Kind;
+use crate::long_calls::{Call, LIMIT, POST_COMMIT, Pool, Wait};
 use crate::request::Shared;
 use crate::{Begun, DEFAULT, Fault, Grants, Site};
 
@@ -58,6 +59,7 @@ pub struct Host {
     /// manifest names it.
     pub(crate) constants: Arc<BTreeMap<String, String>>,
     pub(crate) stop: Arc<AtomicBool>,
+    pub(crate) long_calls: Pool,
     ticker: Option<JoinHandle<()>>,
 }
 
@@ -87,6 +89,7 @@ impl Host {
                 clock: clock::machine(),
                 constants: Arc::default(),
                 stop,
+                long_calls: Pool::default(),
                 ticker: Some(ticker),
             }
         });
@@ -205,6 +208,7 @@ pub(crate) struct State {
     pub(crate) meter: Meter,
     /// What the current call may use.
     budget: Times,
+    pub(crate) long_call: Option<Call>,
     /// What all of the extension's calls in the request may use together.
     pub(crate) whole: Times,
     /// The site's table prefix, once a statement asked for it.
@@ -286,6 +290,7 @@ impl State {
             asset_code: AtomicUsize::new(0),
             meter: Meter::new(clock),
             budget: Times::default(),
+            long_call: None,
             whole: UNBOUNDED,
             prefix: None,
             readers: None,
@@ -318,7 +323,10 @@ impl State {
     /// ran its budget, or a wall time ceiling (its own, or `WALL`) stalls it.
     fn left(&mut self) -> u64 {
         let (used, whole) = self.meter.check();
-        let left = self.less(used);
+        self.remaining(self.less(used), whole)
+    }
+
+    fn remaining(&mut self, left: Times, whole: Duration) -> u64 {
         let wall = ticks(left.wall.min(WALL.saturating_sub(whole)));
         self.stalled = wall == 0 && ticks(left.ran) > 0;
         wall.min(ticks(left.ran))
@@ -336,9 +344,93 @@ impl State {
         }
     }
 
-    /// What is left of the current call's own time.
+    /// A synchronous host import may wait on an asynchronous operation.
+    /// Its deadline stays in force across any nested callback.
+    pub(crate) fn wait(&self) -> Option<Wait> {
+        self.long_call
+            .as_ref()
+            .map(|_| Wait::enter(std::time::Instant::now() + self.time_left()))
+    }
+
+    /// Check the old limit before accepting a nonce, and the new one
+    /// before resuming Wasm. Neither clock starts over at the check.
+    pub(crate) fn within_call(&mut self) -> wasmtime::Result<()> {
+        if self.long_call.is_some() {
+            self.checked_ticks()?;
+        }
+        Ok(())
+    }
+
+    fn checked_ticks(&mut self) -> wasmtime::Result<u64> {
+        match self.remaining(self.all_left(), self.meter.elapsed()) {
+            0 => Err(Trap::Interrupt.into()),
+            ticks => Ok(ticks),
+        }
+    }
+
+    /// Instantiation runs on the ordinary budget, even for a checked route.
+    pub(crate) fn handler_deadline(&mut self, rest_nonce: bool) -> wasmtime::Result<u64> {
+        self.meter.check();
+        self.deadline(rest_nonce)
+    }
+
+    /// The epoch remains armed while the host checks the request. An earlier
+    /// deadline can only cause another reading of the same budget.
+    pub(crate) fn deadline(&mut self, rest_nonce: bool) -> wasmtime::Result<u64> {
+        let pending = self.long_call.as_ref().is_some_and(Call::pending);
+        let ticks = self.checked_ticks()?;
+        let checked = || {
+            self.live()
+                .is_ok_and(|(site, shared, me)| shared.vouched(me, site.current_user()))
+        };
+        let eligible = pending && (rest_nonce || checked());
+        if !eligible {
+            return Ok(ticks);
+        }
+        if !self.long_call.as_mut().is_some_and(Call::admit) {
+            self.long_call = None;
+            return self.checked_ticks();
+        }
+        if let Ok((_, shared, me)) = self.live() {
+            shared.admit_long_call(me);
+        }
+        self.budget = Times {
+            ran: LIMIT,
+            wall: LIMIT,
+        };
+        self.checked_ticks()
+    }
+
+    /// Whether a call is in its post-commit grace, when no further write or
+    /// HTTP request may start.
+    pub(crate) fn in_post_commit(&self) -> bool {
+        self.long_call.as_ref().is_some_and(Call::in_grace)
+    }
+
+    /// After a host call that ended a commit successfully: if this is a
+    /// longer call that is now out of time, give it [`POST_COMMIT`] more once
+    /// so it can tell its caller what was saved.
+    pub(crate) fn after_commit(&mut self) {
+        if self.long_call.is_none() || self.checked_ticks().is_ok() {
+            return;
+        }
+        let elapsed = self.meter.elapsed();
+        let granted = |call: &mut Call| call.grant_grace(elapsed);
+        if !self.long_call.as_mut().is_some_and(granted) {
+            return;
+        }
+        self.budget = self.budget.allow(self.meter.used(), POST_COMMIT);
+        self.whole = self.whole.allow(self.meter.spent(), POST_COMMIT);
+    }
+
+    /// What is left for work charged to this call, including a statement.
     pub(crate) fn time_left(&self) -> Duration {
-        self.all_left().ran
+        let left = self.all_left();
+        if self.long_call.is_some() {
+            left.ran.min(left.wall)
+        } else {
+            left.ran
+        }
     }
 
     /// What is left of the current call's own time on both clocks.
@@ -350,7 +442,12 @@ impl State {
     /// after all of the extension's calls.
     fn less(&self, used: Times) -> Times {
         let whole = self.whole.less(self.meter.spent());
-        self.budget.less(used).min(whole)
+        let mut left = self.budget.less(used).min(whole);
+        if let Some(call) = &self.long_call {
+            let wall = call.limit().saturating_sub(self.meter.elapsed());
+            left.wall = left.wall.min(wall);
+        }
+        left
     }
 }
 
@@ -431,3 +528,6 @@ pub(crate) fn classify(e: &wasmtime::Error, state: &State) -> (Option<Kind>, Fau
 fn ticks(time: Duration) -> u64 {
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
+
+#[cfg(test)]
+mod tests;

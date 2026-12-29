@@ -69,6 +69,11 @@ pub struct Writer {
 }
 
 impl Writer {
+    /// The table prefix.
+    pub fn prefix(&self) -> &str {
+        self.prefix.as_str()
+    }
+
     /// The writer for `mode`: none in shadow mode. In primary mode it
     /// connects as the main user and notes the tables whose engine cannot
     /// roll back, so writes to them are refused.
@@ -583,7 +588,7 @@ impl<'w> Write<'w> {
 
     /// Undoes every write of the action before it returns, so nothing waits
     /// on its locks; a connection that is gone has undone them.
-    pub(crate) async fn rollback(self) {
+    pub async fn rollback(self) {
         let _ = match self.tx {
             Tx::Own(tx) => tx.rollback().await,
             Tx::On(tx) => tx.rollback().await,
@@ -628,7 +633,7 @@ impl<'w> Write<'w> {
     /// The table prefix, which names the user meta keys of the site, as
     /// `{prefix}capabilities` and `{prefix}user_level`.
     pub fn prefix(&self) -> &str {
-        self.writer.prefix.as_str()
+        self.writer.prefix()
     }
 
     /// The same stamp count as a page view's `Db::outside_writes()`.

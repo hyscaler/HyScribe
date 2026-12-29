@@ -76,6 +76,7 @@ fn cached_pages_last_until_their_timeout() {
         host: b"",
         now,
         given: (None, None),
+        endpoint_nonce: None,
         remote_addr: b"",
         postpass: None,
         postpass_checks: Default::default(),

@@ -1303,3 +1303,42 @@ fn decisions_larger_than_is_read_are_not_written() {
     decisions.write(dir.path()).unwrap();
     assert_eq!(read(dir.path()), Ok(Some(decisions)));
 }
+
+#[test]
+fn longer_calls_are_optional_and_decided_separately() {
+    let form = "hooks.long_calls:parse_request:action=order";
+    let ajax = "hooks.long_calls:wp_ajax_ext_echo";
+    let rest = "hooks.long_calls:/ext/v1/form";
+    let names = "['parse_request:action=order', 'wp_ajax_ext_echo', '/ext/v1/form']";
+    let manifest = MANIFEST.replace("[hooks]", &format!("[hooks]\nlong_calls = {names}"));
+    let (dir, _) = plugin(&manifest);
+    let installed = found(dir.path());
+    let pending = states(&installed).0;
+    for item in [form, ajax, rest] {
+        assert_eq!(pending[item], State::Pending);
+        assert!(items::cautious(item, &|_, _| false));
+        assert!(!items::mandatory(&installed.manifest).contains(item));
+        let (heading, words) = items::described(&installed.manifest, item).unwrap();
+        assert_eq!(heading, "Longer calls after a nonce check");
+        assert!(words.contains("2 seconds after a nonce check"));
+        let listed = installed.manifest.grants.listed();
+        assert!(
+            listed
+                .iter()
+                .any(|(h, lines)| *h == heading && lines.contains(&words))
+        );
+    }
+    let yes = set(&["hooks", form, rest, "rest.namespaces:ext/v1"]);
+    let no = set(&[ajax]);
+    decide(dir.path(), "hyscribe-test", asked(&yes, &no)).unwrap();
+    let read = found(dir.path());
+    let decided = states(&read).0;
+    assert_eq!(decided[form], State::Approved);
+    assert_eq!(decided[ajax], State::Refused);
+    assert_eq!(decided[rest], State::Approved);
+    let (grants, _) = effective(&read).unwrap().unwrap();
+    assert_eq!(
+        grants.long_calls,
+        set(&["parse_request:action=order", "/ext/v1/form"])
+    );
+}

@@ -43,6 +43,7 @@ fn grants() -> Grants {
         remote_admin_hosts: set(&["admin.example.com", "*.admin-assets.example.org"]),
         schedules: set(&["wpcf7_minute=60"]),
         background: true,
+        long_calls: set(&[]),
         client: true,
         init_reads: false,
         api_keys: false,

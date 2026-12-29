@@ -186,6 +186,16 @@ async fn a_change_is_bounded_in_time() {
     let err = changed.await.unwrap_err();
     assert!(err.to_string().contains("the table took too long"), "{err}");
     assert!(started.elapsed() < Duration::from_secs(4));
+    let mut check = writer.pool.acquire().await.unwrap().detach();
+    sqlx::raw_sql("SET SESSION lock_wait_timeout = 1")
+        .execute(&mut check)
+        .await
+        .unwrap();
+    let seen = sqlx::raw_sql("SELECT a FROM wp_hsa_slow")
+        .fetch_all(&mut check)
+        .await;
+    let _ = sqlx::Connection::close(check).await;
+    assert!(seen.is_ok(), "the killed alter left a lock: {seen:?}");
     reading.rollback().await.unwrap();
     assert!(
         show_create(&writer, "wp_hsa_slow")

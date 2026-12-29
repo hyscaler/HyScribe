@@ -1252,3 +1252,79 @@ fn hooks_made_sensitive_move_for_earlier_sdks() {
         "authenticate is a sensitive hook: name it under [hooks] sensitive"
     );
 }
+
+#[test]
+fn longer_calls_name_only_plugin_handlers() {
+    let with = |name: &str| {
+        let extra = format!(
+            "[rest]\nnamespaces = ['shop/v1']\n[hooks]\n\
+             actions = ['init', 'wp_loaded', 'parse_request', 'wp', 'template_redirect', 'wp_ajax_buy']\n\
+             long_calls = ['{name}']\n"
+        );
+        plugin(&extra).replace("sdk = \"0.1\"", "sdk = \"0.10\"")
+    };
+    for name in [
+        "wp_loaded:action=buy",
+        "parse_request:cart=pay",
+        "wp:submit=order",
+        "template_redirect:action=buy",
+        "wp_ajax_buy",
+        "/shop/v1/order",
+    ] {
+        let text = with(name);
+        let manifest = Manifest::parse(text.as_bytes()).unwrap();
+        assert_eq!(manifest.grants.long_calls, [name.to_owned()].into());
+    }
+    for name in [
+        "init",
+        "init:action=buy",
+        "parse_request",
+        "parse_request:action",
+        "wp:*=pay",
+        "wp:action=*",
+        "wp_ajax_*",
+        "wp_loaded:action=",
+        "wp_loaded:=order",
+        "wp_ajax_nopriv_buy",
+        "/shop/v1",
+        "/shop/v10/order",
+        "/shop/v1/*",
+        "/other/v1/order",
+    ] {
+        assert_eq!(
+            refused(&with(name)),
+            format!("[hooks] long_calls has no such handler {name}")
+        );
+    }
+    let valid = with("wp_ajax_buy");
+    let old = valid.replace("0.10", "0.9");
+    let undeclared = with("wp:action=buy").replace("'wp', ", "");
+    assert_eq!(
+        refused(&undeclared),
+        "[hooks] long_calls has no such handler wp:action=buy"
+    );
+    let theme = "[extension]\nkind = 'theme'\nid = 't'\nversion = '1'\nsdk = '0.10'\n\
+                 license = 'MIT'\n[hooks]\nactions = ['wp_ajax_buy']\nlong_calls = ['wp_ajax_buy']\n";
+    for text in [old.as_str(), theme] {
+        assert_eq!(
+            refused(text),
+            "[hooks] long_calls needs a plugin of SDK 0.10 or later"
+        );
+    }
+    let required = valid.replace(
+        "[rest]",
+        "requires = ['hooks.long_calls:wp_ajax_buy']\n[rest]",
+    );
+    assert_eq!(
+        refused(&required),
+        "a longer call for wp_ajax_buy must be optional"
+    );
+    let absent = valid.replace("long_calls = ['wp_ajax_buy']", "");
+    assert!(
+        Manifest::parse(absent.as_bytes())
+            .unwrap()
+            .grants
+            .long_calls
+            .is_empty()
+    );
+}

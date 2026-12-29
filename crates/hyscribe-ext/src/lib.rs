@@ -37,6 +37,7 @@ mod images;
 pub mod installed;
 pub mod items;
 mod limits;
+mod long_calls;
 mod main_query;
 
 pub mod lists;
@@ -75,6 +76,7 @@ pub use host::{Host, TICK};
 /// The SQL checker whose statements [`Site::statement`] runs (ADR 0025).
 pub use hyscribe_sqlcheck as sql;
 pub use limits::{DEFAULT, Limits};
+pub use long_calls::{call_deadline, within_deadline};
 pub use main_query::Changed;
 pub use manifest::Manifest;
 pub use request::{

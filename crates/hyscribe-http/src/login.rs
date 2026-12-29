@@ -1277,15 +1277,24 @@ fn signon_writes(
         return Ok(user);
     };
     reads.reads.block_on(async {
-        let mut write = writer.begin().await?;
+        let mut write = crate::extensions::during_call(writer.begin()).await?;
         let written = match rehash {
-            Some((id, password)) => wp_set_password(&mut write, &password, id)
-                .await
-                .map(|pass| user.pass = pass.into_bytes()),
-            None => clear_activation_key(&mut write, user.id).await,
+            Some((id, password)) => {
+                let set = wp_set_password(&mut write, &password, id);
+                let pass = crate::extensions::during_call(set).await;
+                pass.map(|pass| user.pass = pass.into_bytes())
+            }
+            None => {
+                let clear = clear_activation_key(&mut write, user.id);
+                crate::extensions::during_call(clear).await
+            }
         };
         // A statement that failed fails the commit.
-        write.commit().await?;
+        crate::extensions::commit(
+            hyscribe_ext::call_deadline(),
+            crate::extensions::Pending::Write(write),
+        )
+        .await?;
         user.activation_key.clear();
         written.map(|()| user)
     })

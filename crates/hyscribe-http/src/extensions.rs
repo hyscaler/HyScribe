@@ -267,10 +267,17 @@ impl hyscribe_db::Holder for Lent {
 /// does something else than ask the database.
 async fn expire(opened: Arc<std::sync::Mutex<Opened>>, until: tokio::time::Instant) {
     tokio::time::sleep_until(until).await;
-    let mut opened = lock(&opened);
-    // One opened since has a time of its own.
-    if matches!(&*opened, Opened::Open(open, ..) if open.until() <= until) {
-        *opened = Opened::Lost;
+    let expired = {
+        let mut opened = lock(&opened);
+        // One opened since has a time of its own.
+        if matches!(&*opened, Opened::Open(open, ..) if open.until() <= until) {
+            std::mem::replace(&mut *opened, Opened::Lost)
+        } else {
+            Opened::Closed
+        }
+    };
+    if let Opened::Open(open, ..) = expired {
+        open.rollback().await;
     }
 }
 
@@ -1394,6 +1401,127 @@ fn record(post: hyscribe_model::Post) -> Post {
     }
 }
 
+/// Slack past a call's deadline before the outer wait drops a host future,
+/// so a statement's watchdog (`GRACE` and `KILL QUERY`), an `ALTER TABLE`'s
+/// kill, or an open transaction's rollback ends on the server first.
+const OUTER_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The smaller of `time` and what is left before a named handler's deadline.
+fn remaining(time: std::time::Duration) -> std::time::Duration {
+    match hyscribe_ext::call_deadline() {
+        Some(until) => time.min(until.saturating_duration_since(std::time::Instant::now())),
+        None => time,
+    }
+}
+
+/// A named handler keeps its wall deadline while Wasm is in the host.
+/// The outer timeout waits [`OUTER_GRACE`] past the deadline so inner
+/// database watchdogs and rollbacks end on the server before anything drops.
+fn wait<T>(handle: &Handle, work: impl Future<Output = T>) -> Result<T, String> {
+    let until = hyscribe_ext::call_deadline();
+    tokio::task::block_in_place(|| handle.block_on(wait_for(until, work)))
+}
+
+async fn wait_for<T>(
+    until: Option<std::time::Instant>,
+    work: impl Future<Output = T>,
+) -> Result<T, String> {
+    before(until, work)
+        .await
+        .ok_or_else(|| DbError::out_of_time().to_string())
+}
+
+fn expired(until: std::time::Instant) -> bool {
+    tokio::time::Instant::now() >= tokio::time::Instant::from_std(until)
+}
+
+async fn before<T>(until: Option<std::time::Instant>, work: impl Future<Output = T>) -> Option<T> {
+    match until {
+        None => Some(work.await),
+        Some(until) if expired(until) => None,
+        Some(until) => {
+            let cut = tokio::time::Instant::from_std(until) + OUTER_GRACE;
+            tokio::time::timeout_at(cut, work).await.ok()
+        }
+    }
+}
+
+pub(crate) async fn during_call<T, E: From<DbError>>(
+    work: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    before(hyscribe_ext::call_deadline(), work)
+        .await
+        .ok_or_else(DbError::out_of_time)?
+}
+
+/// An uncommitted transaction that either commits once sent or rolls back
+/// synchronously on the server when the call's deadline already passed.
+pub(crate) enum Pending<'a> {
+    Open(Open),
+    Write(Write<'a>),
+}
+
+impl Pending<'_> {
+    async fn rollback(self) {
+        match self {
+            Pending::Open(open) => open.rollback().await,
+            Pending::Write(write) => write.rollback().await,
+        }
+    }
+
+    async fn finish(self) -> Result<(), DbError> {
+        match self {
+            Pending::Open(open) => open.commit().await,
+            Pending::Write(write) => write.commit().await,
+        }
+    }
+}
+
+pub(crate) trait Committable {
+    fn commit(self) -> impl Future<Output = Result<(), DbError>>;
+    fn rollback(self) -> impl Future<Output = ()>;
+}
+
+impl Committable for Pending<'_> {
+    fn commit(self) -> impl Future<Output = Result<(), DbError>> {
+        Pending::finish(self)
+    }
+
+    fn rollback(self) -> impl Future<Output = ()> {
+        Pending::rollback(self)
+    }
+}
+
+/// Once COMMIT is sent, only the database can say whether it took effect.
+/// If the deadline passed first, the transaction rolls back on the server.
+pub(crate) async fn commit(
+    until: Option<std::time::Instant>,
+    tx: impl Committable,
+) -> Result<(), DbError> {
+    if until.is_some_and(expired) {
+        tx.rollback().await;
+        return Err(DbError::out_of_time());
+    }
+    tx.commit().await
+}
+
+fn finish_commit(handle: &Handle, tx: impl Committable) -> Result<(), String> {
+    let committed = commit(hyscribe_ext::call_deadline(), tx);
+    tokio::task::block_in_place(|| handle.block_on(committed)).map_err(failed)
+}
+
+async fn run_alter(
+    writer: &Writer,
+    sql: &str,
+    own: &[String],
+    time: std::time::Duration,
+) -> Result<Result<(), String>, DbError> {
+    match hyscribe_db::delta::alter::read(sql, writer.prefix(), own) {
+        Ok(alter) => writer.alter_own(&alter, time).await.map(Ok),
+        Err(why) => Ok(Err(why)),
+    }
+}
+
 /// `read`'s answer, or the failure of one the request no longer waits for.
 async fn within<T>(
     until: std::time::Instant,
@@ -1554,8 +1682,7 @@ impl Live {
         if let Some((db, _, handle)) = self.read_session()
             && outside
         {
-            return tokio::task::block_in_place(|| handle.block_on(work(Read::Shadow(db))))
-                .map_err(failed);
+            return wait(handle, work(Read::Shadow(db)))?.map_err(failed);
         }
         self.ask(Box::new(move |write| work(Read::Action(write))))
     }
@@ -1601,30 +1728,54 @@ impl Live {
         self.held()?;
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
-            Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
-                handle.block_on(async {
+            Through::Own(Some(writer), _, _, handle) => {
+                let until = hyscribe_ext::call_deadline();
+                let write = wait(handle, async {
                     let held = lock(&self.9).take();
                     match held {
                         Opened::Closed => {}
                         Opened::Lost => return Err(EXPIRED.into()),
                         Opened::Open(open, handle, slugs) => {
-                            let ran = open.run(async |write| job(write).await).await;
+                            let limit = until.map(tokio::time::Instant::from_std);
+                            let ran = open.run_until(limit, async |w| job(w).await).await;
                             let open = ran.ok_or(EXPIRED.to_string())?;
                             *lock(&self.9) = Opened::Open(Box::new(open), handle, slugs);
-                            return answered.await.unwrap_or(Err(GONE.into()));
+                            return answered.await.unwrap_or(Err(GONE.into())).map(|()| None);
                         }
                     }
-                    let mut write = writer.begin().await.map_err(failed)?;
-                    job(&mut write).await;
-                    answered.await.unwrap_or(Err(GONE.into()))?;
+                    let started = match until {
+                        Some(until) => {
+                            let left = until.saturating_duration_since(std::time::Instant::now());
+                            Open::begin(writer.clone(), left).await.map(Pending::Open)
+                        }
+                        None => writer.begin().await.map(Pending::Write),
+                    };
+                    let pending = match started.map_err(failed)? {
+                        Pending::Open(open) => {
+                            let limit = until.map(tokio::time::Instant::from_std);
+                            let ran = open.run_until(limit, async |w| job(w).await).await;
+                            let open = ran.ok_or_else(|| DbError::out_of_time().to_string())?;
+                            Pending::Open(open)
+                        }
+                        Pending::Write(mut write) => {
+                            job(&mut write).await;
+                            Pending::Write(write)
+                        }
+                    };
+                    let done = answered.await.unwrap_or(Err(GONE.into()));
                     // The write's own hooks may have been cut by the page's
                     // end, so what they made is not whole.
-                    if self.2.page_expired() {
-                        return Err(DbError::out_of_time().to_string());
+                    if done.is_err() || self.2.page_expired() {
+                        pending.rollback().await;
+                        return done.and_then(|()| Err(DbError::out_of_time().to_string()));
                     }
-                    write.commit().await.map_err(failed)
-                })
-            }),
+                    Ok(Some(pending))
+                })??;
+                match write {
+                    Some(pending) => finish_commit(handle, pending),
+                    None => Ok(()),
+                }
+            }
             Through::Action(jobs, _) => {
                 let sent = jobs.blocking_send(Sent::Job(job)).ok();
                 let answer = sent.and_then(|()| answered.blocking_recv().ok());
@@ -1858,7 +2009,7 @@ impl hyscribe_ext::Site for Live {
             && lock(&self.9).leaves(Tables::NONE.with(Table::Options))
         {
             let read = unexpired_transient_in(db, name, site);
-            let read = tokio::task::block_in_place(|| handle.block_on(read)).map_err(failed)?;
+            let read = wait(handle, read)?.map_err(failed)?;
             // One past its timeout is left to the writer below, which deletes it.
             if let Some(value) = read {
                 return Ok(found(value));
@@ -1878,7 +2029,7 @@ impl hyscribe_ext::Site for Live {
         // A page's reads go through its read session, which needs no writer.
         if let Some((reader, _, handle)) = self.read_session() {
             let peeked = peek_transient_in(reader, name, site);
-            let peeked = tokio::task::block_in_place(|| handle.block_on(peeked));
+            let peeked = wait(handle, peeked)?;
             return peeked.map(found).map_err(failed);
         }
         let name = name.to_string();
@@ -1935,7 +2086,7 @@ impl hyscribe_ext::Site for Live {
             "{}{home}",
             hyscribe_render::outbound::user_agent_prefix()
         ));
-        args.timeout = std::time::Duration::from_secs(request.timeout.into());
+        args.timeout = remaining(std::time::Duration::from_secs(request.timeout.into()));
         let outgoing = hyscribe_fetch::Outgoing {
             method: &request.method,
             headers: &request.headers,
@@ -1947,7 +2098,7 @@ impl hyscribe_ext::Site for Live {
             (args, outgoing),
             allowed,
         );
-        let fetched = tokio::task::block_in_place(|| handle.block_on(sent));
+        let fetched = wait(handle, sent)?;
         let fetched = fetched.map_err(failed)?;
         Ok((fetched.status, fetched.headers, fetched.body))
     }
@@ -2249,7 +2400,7 @@ impl hyscribe_ext::Site for Live {
                     return Ok(false);
                 }
                 let queued = mailer.wp_mail(mail, "extension", false);
-                Ok(tokio::task::block_in_place(|| handle.block_on(queued)))
+                wait(handle, queued)
             }
             Mailing::Later(outbox) => outbox.keep(mail).map(|()| true),
         }
@@ -2874,16 +3025,19 @@ impl hyscribe_ext::Site for Live {
         time: std::time::Duration,
     ) -> Result<(), Unmade> {
         self.written().change();
+        let time = remaining(time);
         let sql = sql.to_string();
         let own: Vec<String> = own.iter().cloned().collect();
-        let altered = self.ask(Box::new(move |write| {
-            Box::pin(async move {
-                match hyscribe_db::delta::alter::read(&sql, write.prefix(), &own) {
-                    Ok(alter) => write.writer().alter_own(&alter, time).await.map(Ok),
-                    Err(why) => Ok(Err(why)),
-                }
-            })
-        }));
+        let altered = match &self.0 {
+            Through::Own(Some(writer), _, _, handle) if !hyscribe_write::actions::firing() => {
+                let run = || wait(handle, run_alter(writer, &sql, &own, time));
+                let ran = self.held().and_then(|()| run());
+                ran.and_then(|ran| ran.map_err(failed))
+            }
+            _ => self.ask(Box::new(move |write| {
+                Box::pin(async move { run_alter(write.writer(), &sql, &own, time).await })
+            })),
+        };
         let read = altered.map_err(Unmade::Failed);
         read.and_then(|read| read.map_err(Unmade::Invalid))
     }
@@ -2964,7 +3118,7 @@ impl hyscribe_ext::Site for Live {
         &self,
         slug: &str,
         statement: &CheckedStatement,
-        bounds: Bounds,
+        mut bounds: Bounds,
     ) -> Result<Rows, Unanswered> {
         // Counted when the call ends, whichever way it does.
         let counted = statement.kind() != Kind::Select || statement.locking();
@@ -2972,6 +3126,7 @@ impl hyscribe_ext::Site for Live {
         if counted {
             self.held().map_err(Unanswered::Failed)?;
         }
+        bounds.time = remaining(bounds.time);
         if let Some((reader, accounts, handle)) = self.read_session() {
             // A row scoped table's rows are the checker's alone to hold.
             let accounts = accounts.as_ref().filter(|_| !statement.scoped());
@@ -2993,7 +3148,7 @@ impl hyscribe_ext::Site for Live {
             };
             if let Some(db) = on {
                 let ran = db.extension(slug, statement, bounds);
-                return tokio::task::block_in_place(|| handle.block_on(ran));
+                return wait(handle, ran).map_err(Unanswered::Failed)?;
             }
         }
         let (slug, statement) = (slug.to_string(), statement.clone());
@@ -3032,7 +3187,7 @@ impl hyscribe_ext::Site for Live {
                 }
                 let writer = writer.clone().ok_or(READ_ONLY)?;
                 let open = Open::begin(writer, TRANSACTION);
-                let open = tokio::task::block_in_place(|| handle.block_on(open));
+                let open = wait(handle, open)?;
                 let begun = open.map(|open| {
                     let until = open.until();
                     let slugs = vec![slug.to_string()];
@@ -3064,10 +3219,7 @@ impl hyscribe_ext::Site for Live {
         }
         let held = std::mem::take(&mut *lock(&self.9));
         match held {
-            Opened::Open(open, handle, _) => {
-                let committed = open.commit();
-                tokio::task::block_in_place(|| handle.block_on(committed)).map_err(failed)
-            }
+            Opened::Open(open, handle, _) => finish_commit(&handle, Pending::Open(*open)),
             _ => Err(EXPIRED.into()),
         }
     }
@@ -3101,7 +3253,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let listed = reader.columns(&table);
-            return tokio::task::block_in_place(|| handle.block_on(listed)).map_err(shown);
+            return wait(handle, listed)?.map_err(shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().columns(&table).await })
@@ -3114,7 +3266,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let found = reader.has_table(&table);
-            return tokio::task::block_in_place(|| handle.block_on(found)).map_err(shown);
+            return wait(handle, found)?.map_err(shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().has_table(&table).await })
@@ -3125,7 +3277,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let listed = reader.indexes(&table);
-            return tokio::task::block_in_place(|| handle.block_on(listed)).map_err(shown);
+            return wait(handle, listed)?.map_err(shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().indexes(&table).await })
@@ -3342,8 +3494,7 @@ impl hyscribe_ext::Site for Live {
         let parent = if post == 0 {
             None
         } else {
-            let found =
-                tokio::task::block_in_place(|| kept.handle.block_on(kept.site.db.post(post)));
+            let found = wait(&kept.handle, kept.site.db.post(post)).map_err(Unkept::Failed)?;
             let found = found.map_err(|why| Unkept::Failed(failed(why)))?;
             let edit = [Value::Int(i64::try_from(post).unwrap_or_default())];
             let site = (&*kept.site, kept.handle.clone(), crate::now());
@@ -3373,13 +3524,10 @@ impl hyscribe_ext::Site for Live {
             now: crate::now(),
         };
         let actions = crate::uploads::attach::Actions::Pool(&kept.writer);
-        let made = tokio::task::block_in_place(|| {
-            let made = kept
-                .uploads
-                .complete_kept(&kept.site, actions, &ctx, &prepared);
-            kept.handle.block_on(made)
-        });
-        kept_answer(made)
+        let made = kept
+            .uploads
+            .complete_kept(&kept.site, actions, &ctx, &prepared);
+        kept_answer(tokio::task::block_in_place(|| kept.handle.block_on(made)))
     }
 }
 

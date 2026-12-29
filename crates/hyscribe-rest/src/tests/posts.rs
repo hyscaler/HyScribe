@@ -795,6 +795,7 @@ fn numeric_sample_slugs_keep_their_suffix() {
         host: b"",
         now: 0,
         given: (None, None),
+        endpoint_nonce: None,
     };
     let post = |title: &str, name: &str, post_type: &str| Post {
         id: 1169,

@@ -6818,6 +6818,26 @@ fn own_tables_change_where_the_checks_passed() {
     state.altering = MAX_ALTERING;
     assert!(matches!(alter(state), Err(SdkError::Failed(why)) if why.contains("too long")));
     state.altering = Duration::ZERO;
+    // In a longer call, ALTER TABLE is bounded by the call's remaining time.
+    let budget = crate::limits::bounded(Duration::from_millis(500));
+    crate::host::begin(&mut store, budget);
+    let state = store.data_mut();
+    let pool = crate::long_calls::Pool::default();
+    let sent = crate::Superglobals {
+        server: vec![("REMOTE_ADDR".into(), b"192.0.2.1".to_vec())],
+        ..crate::Superglobals::default()
+    };
+    state.long_call = crate::long_calls::Call::new(&pool, &sent);
+    assert_eq!(alter(state), Ok(()));
+    let time = site.option("ext_alter_time").unwrap().to_php_string();
+    let shown = String::from_utf8_lossy(&time);
+    assert!(!time.ends_with(b"60s"), "{shown}");
+    state.altering = MAX_ALTERING - Duration::from_nanos(1);
+    assert_eq!(alter(state), Ok(()));
+    let expected = Some(Value::String(b"1ns".to_vec()));
+    assert_eq!(site.option("ext_alter_time"), expected);
+    state.long_call = None;
+    state.altering = Duration::ZERO;
     // A save's hooks or an open transaction, whoever's; not in an upgrade.
     site.set_option("ext_unsettled", "1");
     let unsettled = "no save and no transaction open";

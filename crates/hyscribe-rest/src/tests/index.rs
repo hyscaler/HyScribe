@@ -128,6 +128,7 @@ fn local_hosts_are_secure_contexts() {
             host,
             now: 0,
             given: (None, None),
+            endpoint_nonce: None,
         };
         let found = crate::index::client_side_media(&context);
         assert_eq!(found, secure, "{}", String::from_utf8_lossy(host));

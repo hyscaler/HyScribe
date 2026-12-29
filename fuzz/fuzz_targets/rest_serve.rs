@@ -47,7 +47,7 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
         let fixed = r#"{"a":{"type":"integer","required":true},"b":{"validate_callback":3,"sanitize_callback":4}}"#;
         vec![made(format!("/ext/v1/{route}"), args), made("/ext/v1/x".into(), fixed)]
     }
-    fn call(&self, _: &hyscribe_rest::PluginRoute, callback: u32, _: &[Value], _: u64) -> Result<Option<Value>, Unrun> {
+    fn call(&self, _: &hyscribe_rest::PluginRoute, callback: u32, _: &[Value], _: u64, _: Option<bool>) -> Result<Option<Value>, Unrun> {
         let answer = hyscribe_phpser::json_decode(self.content);
         match callback {
             _ if self.content.len() % 7 == 6 => Err(Unrun),

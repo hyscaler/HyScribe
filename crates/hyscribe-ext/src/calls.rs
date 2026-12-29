@@ -312,10 +312,12 @@ fn dynamic(
     move |mut cx, _, params, results| {
         cx.data_mut().within_page()?;
         cx.data_mut().meter.host_entered();
+        cx.data_mut().within_call()?;
+        let _wait = cx.data().wait();
         let value = answer(cx.data_mut(), params);
         let slots = results.iter_mut().zip([value]);
         slots.for_each(|(result, value)| *result = value);
-        cx.data_mut().meter.host_left();
+        resume(&mut cx)?;
         Ok(())
     }
 }
@@ -327,10 +329,81 @@ fn timed<P, R>(
     move |mut cx, params| {
         cx.data_mut().within_page()?;
         cx.data_mut().meter.host_entered();
+        cx.data_mut().within_call()?;
+        let _wait = cx.data().wait();
         let answer = call(cx.as_context_mut(), params);
-        cx.data_mut().meter.host_left();
+        resume(&mut cx)?;
         answer
     }
+}
+
+fn may_write(state: &State) -> Result<(), SdkError> {
+    if state.in_post_commit() {
+        return Err(failed(
+            "no further write or HTTP request may start after the call's time ended".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a write call's `Ok` answer represents a completed write rather
+/// than a `WP_Error` refusal.
+trait Committed {
+    fn committed(&self) -> bool {
+        true
+    }
+}
+
+impl Committed for () {}
+impl Committed for bool {}
+impl Committed for u32 {}
+impl Committed for u64 {}
+impl Committed for Option<u64> {}
+impl Committed for Lifted {}
+impl<T, E> Committed for Result<T, E> {
+    fn committed(&self) -> bool {
+        self.is_ok()
+    }
+}
+
+/// A host function that writes without a database commit, begins a
+/// transaction, or sends an HTTP request: refused during post-commit grace.
+fn guarded<P, T>(
+    call: impl Fn(Cx<'_>, P) -> Answer<T> + Send + Sync + 'static,
+) -> impl Fn(Cx<'_>, P) -> Answer<T> + Send + Sync + 'static {
+    timed(move |cx: Cx<'_>, params: P| {
+        if let Err(err) = may_write(cx.data()) {
+            return answer(Err(err));
+        }
+        call(cx, params)
+    })
+}
+
+/// A host function that writes to the database and commits by itself when no
+/// transaction is open.
+fn committing<P, T: Committed>(
+    call: impl Fn(Cx<'_>, P) -> Answer<T> + Send + Sync + 'static,
+) -> impl Fn(Cx<'_>, P) -> Answer<T> + Send + Sync + 'static {
+    timed(move |mut cx: Cx<'_>, params: P| {
+        if let Err(err) = may_write(cx.data()) {
+            return answer(Err(err));
+        }
+        let autocommit = cx.data().transaction.is_none();
+        let ran = call(cx.as_context_mut(), params);
+        if autocommit && matches!(&ran, Ok((Ok(value),)) if value.committed()) {
+            cx.data_mut().after_commit();
+        }
+        ran
+    })
+}
+
+fn resume(cx: &mut Cx<'_>) -> wasmtime::Result<()> {
+    if cx.data().long_call.is_some() {
+        let ticks = cx.data_mut().deadline(false)?;
+        cx.set_epoch_deadline(ticks);
+    }
+    cx.data_mut().meter.host_left();
+    Ok(())
 }
 
 type Cx<'a> = StoreContextMut<'a, State>;
@@ -3379,14 +3452,16 @@ fn end(state: &mut State, commit: bool) -> Result<(), SdkError> {
 /// `work`'s answer, its time counted as the call's, which ends here when that
 /// was the last of it: the epoch ticker may lag (on macOS it does).
 fn charged<T>(state: &mut State, work: impl FnOnce(&mut State) -> T) -> wasmtime::Result<T> {
-    charged_of(state, work, |_| None)
+    charged_of(state, work, |_| None, |_| false)
 }
 
-/// [`charged`], but for an answer `own` says took less than the whole.
+/// [`charged`], but for an answer `own` says took less than the whole, and
+/// `committed` says whether the call ended a commit successfully.
 fn charged_of<T>(
     state: &mut State,
     work: impl FnOnce(&mut State) -> T,
     own: impl FnOnce(&T) -> Option<Duration>,
+    committed: impl FnOnce(&T) -> bool,
 ) -> wasmtime::Result<T> {
     let began = state.meter.wall();
     let answer = work(state);
@@ -3396,6 +3471,9 @@ fn charged_of<T>(
         ran: took,
         wall: took,
     });
+    if committed(&answer) {
+        state.after_commit();
+    }
     match state.time_left().is_zero() {
         true => Err(Trap::Interrupt.into()),
         false => Ok(answer),
@@ -3458,7 +3536,10 @@ fn alter_table(state: &mut State, sql: &str) -> Result<(), SdkError> {
     alters(state)?;
     altering(state, |state| {
         let own = &state.grants.database.own;
-        let left = MAX_ALTERING.saturating_sub(state.altering);
+        let mut left = MAX_ALTERING.saturating_sub(state.altering);
+        if state.long_call.is_some() {
+            left = left.min(state.time_left());
+        }
         let site = state.site();
         site.and_then(|site| site.alter_table(sql, own, left).map_err(unmade))
     })
@@ -3668,6 +3749,11 @@ fn query_db(
         Ok(ready) => ready,
         Err(why) => return Ok(Err(why)),
     };
+    let is_write = checked.kind() != Kind::Select;
+    if is_write && let Err(err) = may_write(state) {
+        return Ok(Err(err));
+    }
+    let autocommit = is_write && state.transaction.is_none();
     let (least, most) = STATEMENT_TIME;
     let (rows, bytes) = state.answers;
     let bounds = Bounds {
@@ -3691,6 +3777,7 @@ fn query_db(
         state,
         |state| site.statement(&state.slug, &checked, bounds),
         |answer| answer.as_ref().ok().map(|answer| answer.took),
+        |answer| autocommit && answer.is_ok(),
     )?;
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
@@ -4425,7 +4512,7 @@ fn verified(state: &State, nonce: &str, action: &str) -> u8 {
         return 0;
     };
     let tick = site.verify_nonce(nonce, action, guest(state, action));
-    if tick != 0 {
+    if matches!(tick, 1 | 2) {
         shared.pass_nonce();
         let sent = site.superglobals().request.clone();
         let mut sent = sent.as_array().unwrap_or_default().iter();
@@ -5075,6 +5162,7 @@ fn next_scheduled(state: &State, (hook, args): (String, Vec<Lifted>)) -> Option<
 }
 
 fn send(state: &State, message: &Message) -> Result<bool, SdkError> {
+    may_write(state)?;
     state.grants.mail(&message.attachments).map_err(denied)?;
     state.site()?.mail(message).map_err(failed)
 }
@@ -7113,13 +7201,21 @@ fn nocache_headers(state: &State) -> Result<(), SdkError> {
     shared.nocache(me).map_err(SdkError::Invalid)
 }
 
-/// A host function timed as the host's: `dynamic` times its own.
-macro_rules! timed {
-    (func_wrap, $body:expr) => {
-        timed($body)
+/// Defines a host function timed as the host's: `dynamic` times its own,
+/// `func_guard` refuses writes and HTTP during post-commit grace, and
+/// `func_commit` also grants that grace after an auto-committing write.
+macro_rules! define {
+    ($instance:expr, func_wrap, $func:literal, $body:expr) => {
+        $instance.func_wrap($func, timed($body))
     };
-    (func_new, $body:expr) => {
-        $body
+    ($instance:expr, func_guard, $func:literal, $body:expr) => {
+        $instance.func_wrap($func, guarded($body))
+    };
+    ($instance:expr, func_commit, $func:literal, $body:expr) => {
+        $instance.func_wrap($func, committing($body))
+    };
+    ($instance:expr, func_new, $func:literal, $body:expr) => {
+        $instance.func_new($func, $body)
     };
 }
 
@@ -7138,7 +7234,7 @@ macro_rules! interface {
             $linker
                 .instance(&format!("hyscribe:sdk/{}@{version}", $name))
                 .and_then(|mut instance| {
-                    let defined = [$(instance.$method($func, timed!($method, $body))),*];
+                    let defined = [$(define!(instance, $method, $func, $body)),*];
                     defined.into_iter().collect::<wasmtime::Result<()>>()
                 })
         })
@@ -7167,15 +7263,15 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "options", 0, {
             func_wrap "get" => |mut cx: Cx<'_>, (name,): (String,)| answer(get_option(cx.data_mut(), &name)),
-            func_wrap "update" => |cx: Cx<'_>, args| answer(set_option(cx.data(), args, false)),
-            func_wrap "add" => |cx: Cx<'_>, args| answer(set_option(cx.data(), args, true)),
-            func_wrap "delete" => |cx: Cx<'_>, (name,): (String,)| answer(delete_option(cx.data(), &name)),
+            func_commit "update" => |cx: Cx<'_>, args| answer(set_option(cx.data(), args, false)),
+            func_commit "add" => |cx: Cx<'_>, args| answer(set_option(cx.data(), args, true)),
+            func_commit "delete" => |cx: Cx<'_>, (name,): (String,)| answer(delete_option(cx.data(), &name)),
         }),
         interface!(linker, "meta", 0, {
             func_wrap "get" => |cx: Cx<'_>, args| answer(get_meta(cx.data(), args)),
-            func_wrap "add" => |cx: Cx<'_>, args| answer(add_meta(cx.data(), args)),
-            func_wrap "update" => |cx: Cx<'_>, args| answer(update_meta(cx.data(), args)),
-            func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_meta(cx.data(), args)),
+            func_commit "add" => |cx: Cx<'_>, args| answer(add_meta(cx.data(), args)),
+            func_commit "update" => |cx: Cx<'_>, args| answer(update_meta(cx.data(), args)),
+            func_commit "delete" => |cx: Cx<'_>, args| answer(delete_meta(cx.data(), args)),
             func_wrap "register" => |mut cx: Cx<'_>, args| answer(register_meta(cx.data_mut(), args)),
         }),
         interface!(linker, "content", 0, {
@@ -7206,7 +7302,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-policy-content" => |cx: Cx<'_>, args| answer(add_policy_content(cx.data(), args)),
         }),
         interface!(linker, "own-tables", 9, {
-            func_wrap "alter" => |mut cx: Cx<'_>, (sql,): (String,)| answer(alter_table(cx.data_mut(), &sql)),
+            func_commit "alter" => |mut cx: Cx<'_>, (sql,): (String,)| answer(alter_table(cx.data_mut(), &sql)),
         }),
         interface!(linker, "current-screen", 9, {
             func_wrap "get" => |cx: Cx<'_>, ()| Ok((cx.data().live().ok().and_then(|(_, shared, _)| shared.screen()),)),
@@ -7294,8 +7390,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             },
         }),
         interface!(linker, "cron", 0, {
-            func_wrap "schedule" => |cx: Cx<'_>, args| answer(schedule(cx.data(), args)),
-            func_wrap "unschedule" => |cx: Cx<'_>, args| answer(unschedule(cx.data(), args)),
+            func_commit "schedule" => |cx: Cx<'_>, args| answer(schedule(cx.data(), args)),
+            func_commit "unschedule" => |cx: Cx<'_>, args| answer(unschedule(cx.data(), args)),
             func_wrap "next" => |cx: Cx<'_>, args| Ok((next_scheduled(cx.data(), args),)),
             func_wrap "schedules" => |cx: Cx<'_>, (): ()| Ok((schedules(cx.data()),)),
         }),
@@ -7328,11 +7424,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "transients", 1, {
             func_wrap "get" => |mut cx: Cx<'_>, args| answer(get_transient(cx.data_mut(), args)),
-            func_wrap "set" => |cx: Cx<'_>, args| answer(set_transient(cx.data(), args)),
-            func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_transient(cx.data(), args)),
+            func_commit "set" => |cx: Cx<'_>, args| answer(set_transient(cx.data(), args)),
+            func_commit "delete" => |cx: Cx<'_>, args| answer(delete_transient(cx.data(), args)),
         }),
         interface!(linker, "http", 1, {
-            func_wrap "send" => |cx: Cx<'_>, args| answer(request(cx.data(), args)),
+            func_guard "send" => |cx: Cx<'_>, args| answer(request(cx.data(), args)),
             func_wrap "host-approved" => |cx: Cx<'_>, (url,): (String,)| {
                 Ok((url_host(&url).is_some_and(|host| cx.data().grants.host(&host)),))
             },
@@ -7342,18 +7438,18 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "roles", 1, {
             func_wrap "get" => |cx: Cx<'_>, (role,): (String,)| answer(get_role(cx.data(), &role)),
-            func_wrap "add" => |cx: Cx<'_>, args| answer(add_role(cx.data(), args)),
-            func_wrap "remove" => |cx: Cx<'_>, (role,): (String,)| answer(remove_role(cx.data(), &role)),
-            func_wrap "add-cap" => |cx: Cx<'_>, (role, cap, grant): (String, String, bool)| {
+            func_commit "add" => |cx: Cx<'_>, args| answer(add_role(cx.data(), args)),
+            func_commit "remove" => |cx: Cx<'_>, (role,): (String,)| answer(remove_role(cx.data(), &role)),
+            func_commit "add-cap" => |cx: Cx<'_>, (role, cap, grant): (String, String, bool)| {
                 answer(role_cap(cx.data(), &role, &cap, Some(grant)))
             },
-            func_wrap "remove-cap" => |cx: Cx<'_>, (role, cap): (String, String)| {
+            func_commit "remove-cap" => |cx: Cx<'_>, (role, cap): (String, String)| {
                 answer(role_cap(cx.data(), &role, &cap, None))
             },
         }),
         interface!(linker, "roles", 7, {
-            func_wrap "add-from" => |cx: Cx<'_>, args| answer(add_role_from(cx.data(), args)),
-            func_wrap "sync" => |cx: Cx<'_>, args| answer(sync_role(cx.data(), args)),
+            func_commit "add-from" => |cx: Cx<'_>, args| answer(add_role_from(cx.data(), args)),
+            func_commit "sync" => |cx: Cx<'_>, args| answer(sync_role(cx.data(), args)),
         }),
         interface!(linker, "roles", 8, {
             func_wrap "editable" => |cx: Cx<'_>, (): ()| answer(editable_roles(cx.data())),
@@ -7477,16 +7573,16 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(pattern(cx.data(), name, &args, ThemeCall::PatternCategory))
             },
             func_wrap "get-mod" => |cx: Cx<'_>, args| answer(get_mod(cx.data(), args)),
-            func_wrap "set-mod" => |cx: Cx<'_>, (name, value): (String, Lifted)| {
+            func_commit "set-mod" => |cx: Cx<'_>, (name, value): (String, Lifted)| {
                 let call = lifted(value).and_then(|value| theme_call(cx.data(), ThemeCall::SetMod(name, value)));
                 answer(call.map(|set| set == Value::Bool(true)))
             },
-            func_wrap "remove-mod" => |cx: Cx<'_>, (name,): (String,)| {
+            func_commit "remove-mod" => |cx: Cx<'_>, (name,): (String,)| {
                 answer(theme_call(cx.data(), ThemeCall::RemoveMod(name)).map(|removed| removed == Value::Bool(true)))
             },
         }),
         interface!(linker, "posts", 5, {
-            func_wrap "insert" => |cx: Cx<'_>, (postarr,): (String,)| answer(insert_post(cx.data(), &postarr)),
+            func_commit "insert" => |cx: Cx<'_>, (postarr,): (String,)| answer(insert_post(cx.data(), &postarr)),
         }),
         interface!(linker, "dates", 7, {
             func_wrap "wp-date" => |cx: Cx<'_>, (format, at): (String, Option<i64>)| {
@@ -7507,13 +7603,13 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "user-options", 7, {
             func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(get_user_option(cx.data(), &name)),
-            func_wrap "update" => |cx: Cx<'_>, args| answer(update_user_option(cx.data(), args)),
+            func_commit "update" => |cx: Cx<'_>, args| answer(update_user_option(cx.data(), args)),
         }),
         interface!(linker, "post-writes", 7, {
-            func_wrap "update" => |cx: Cx<'_>, (postarr,): (String,)| answer(update_post(cx.data(), &postarr)),
-            func_wrap "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(remove_post(cx.data(), id, Removal::Trash)),
-            func_wrap "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(remove_post(cx.data(), id, Removal::Untrash)),
-            func_wrap "delete" => |cx: Cx<'_>, (id, force): (u64, bool)| {
+            func_commit "update" => |cx: Cx<'_>, (postarr,): (String,)| answer(update_post(cx.data(), &postarr)),
+            func_commit "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(remove_post(cx.data(), id, Removal::Trash)),
+            func_commit "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(remove_post(cx.data(), id, Removal::Untrash)),
+            func_commit "delete" => |cx: Cx<'_>, (id, force): (u64, bool)| {
                 answer(remove_post(cx.data(), id, Removal::Delete(force)))
             },
         }),
@@ -7540,8 +7636,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "prefix" => |cx: Cx<'_>, (): ()| answer(database(cx.data()).map(|(prefix, _)| prefix)),
             func_wrap "charset-collate" => |cx: Cx<'_>, (): ()| answer(database(cx.data()).map(|(_, collate)| collate)),
             func_wrap "delta" => |cx: Cx<'_>, (queries,): (String,)| answer(delta(cx.data(), &queries)),
-            func_wrap "drop-table" => |mut cx: Cx<'_>, (name,): (String,)| answer(drop_table(cx.data_mut(), &name)),
-            func_wrap "truncate-table" => |cx: Cx<'_>, (name,): (String,)| answer(truncate_table(cx.data(), &name)),
+            func_commit "drop-table" => |mut cx: Cx<'_>, (name,): (String,)| answer(drop_table(cx.data_mut(), &name)),
+            func_commit "truncate-table" => |cx: Cx<'_>, (name,): (String,)| answer(truncate_table(cx.data(), &name)),
             func_wrap "query" => |mut cx: Cx<'_>, (pieces,): (Vec<Fragment>,)| query_db(cx.data_mut(), pieces).map(|answered| (answered,)),
             func_wrap "columns" => |mut cx: Cx<'_>, (table,): (String,)| answer(columns(cx.data_mut(), &table)),
         }),
@@ -7612,22 +7708,22 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "hrtime" => |cx: Cx<'_>, (): ()| Ok((random::hrtime(cx.data().meter.wall()),)),
         }),
         interface!(linker, "uploads", 7, {
-            func_wrap "copy-file" => |cx: Cx<'_>, (source, target): (String, String)| {
+            func_guard "copy-file" => |cx: Cx<'_>, (source, target): (String, String)| {
                 answer(copy_file(cx.data(), &source, &target))
             },
-            func_wrap "insert-attachment" => |cx: Cx<'_>, (attachment, file): (String, String)| {
+            func_commit "insert-attachment" => |cx: Cx<'_>, (attachment, file): (String, String)| {
                 answer(insert_attachment(cx.data(), &attachment, &file))
             },
-            func_wrap "generate-attachment-metadata" => |cx: Cx<'_>, (id, file): (u64, String)| {
+            func_commit "generate-attachment-metadata" => |cx: Cx<'_>, (id, file): (u64, String)| {
                 answer(generate_metadata(cx.data(), id, &file))
             },
-            func_wrap "protect-folder" => |cx: Cx<'_>, (folder, htaccess): (String, String)| {
+            func_guard "protect-folder" => |cx: Cx<'_>, (folder, htaccess): (String, String)| {
                 answer(protect_folder(cx.data(), &folder, &htaccess))
             },
-            func_wrap "handle-upload" => |cx: Cx<'_>, (tmp_name, folder): (String, String)| {
+            func_guard "handle-upload" => |cx: Cx<'_>, (tmp_name, folder): (String, String)| {
                 answer(handle_upload(cx.data(), tmp_name, &folder))
             },
-            func_wrap "media-handle-upload" => |cx: Cx<'_>, (tmp_name, post): (String, u64)| {
+            func_commit "media-handle-upload" => |cx: Cx<'_>, (tmp_name, post): (String, u64)| {
                 answer(media_handle_upload(cx.data(), tmp_name, post))
             },
         }),
@@ -7638,9 +7734,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "serve" => |cx: Cx<'_>, args| answer(serve(cx.data(), args)),
             func_wrap "list" => |cx: Cx<'_>, (folder,): (String,)| answer(kept_list(cx.data(), &folder)),
             func_wrap "read" => |cx: Cx<'_>, args| answer(kept_read(cx.data(), args)),
-            func_wrap "append" => |cx: Cx<'_>, args| answer(kept_append(cx.data(), args)),
-            func_wrap "keep-upload" => |cx: Cx<'_>, args| answer(kept_take(cx.data(), args)),
-            func_wrap "remove" => |cx: Cx<'_>, (path,): (String,)| answer(kept_remove(cx.data(), &path)),
+            func_guard "append" => |cx: Cx<'_>, args| answer(kept_append(cx.data(), args)),
+            func_guard "keep-upload" => |cx: Cx<'_>, args| answer(kept_take(cx.data(), args)),
+            func_guard "remove" => |cx: Cx<'_>, (path,): (String,)| answer(kept_remove(cx.data(), &path)),
         }),
         interface!(linker, "headers", 7, {
             func_wrap "set-cookie" => |cx: Cx<'_>, args| answer(set_cookie(cx.data(), args)),
@@ -7649,39 +7745,39 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "nocache" => |cx: Cx<'_>, (): ()| answer(nocache_headers(cx.data())),
         }),
         interface!(linker, "comments", 7, {
-            func_wrap "insert" => |cx: Cx<'_>, (data,): (String,)| answer(insert_comment(cx.data(), &data)),
-            func_wrap "new" => |cx: Cx<'_>, (data,): (String,)| answer(new_comment(cx.data(), &data)),
+            func_commit "insert" => |cx: Cx<'_>, (data,): (String,)| answer(insert_comment(cx.data(), &data)),
+            func_commit "new" => |cx: Cx<'_>, (data,): (String,)| answer(new_comment(cx.data(), &data)),
         }),
         interface!(linker, "uploads", 9, {
-            func_wrap "sideload" => |cx: Cx<'_>, args| answer(sideload(cx.data(), args)),
-            func_wrap "put-file" => |cx: Cx<'_>, args| answer(put_file(cx.data(), args)),
+            func_guard "sideload" => |cx: Cx<'_>, args| answer(sideload(cx.data(), args)),
+            func_guard "put-file" => |cx: Cx<'_>, args| answer(put_file(cx.data(), args)),
             func_wrap "read-handled" => |cx: Cx<'_>, args| answer(read_handled(cx.data(), args)),
-            func_wrap "delete-file" => |cx: Cx<'_>, (path,): (String,)| answer(delete_file(cx.data(), &path)),
+            func_guard "delete-file" => |cx: Cx<'_>, (path,): (String,)| answer(delete_file(cx.data(), &path)),
         }),
         interface!(linker, "content", 9, {
             func_wrap "add-post-type-support" => |mut cx: Cx<'_>, args| answer(post_type_support(cx.data_mut(), args, Change::Add)),
             func_wrap "remove-post-type-support" => |mut cx: Cx<'_>, args| answer(post_type_support(cx.data_mut(), args, Change::Remove)),
         }),
         interface!(linker, "comments", 9, {
-            func_wrap "set-status" => |cx: Cx<'_>, args| answer(set_comment_status(cx.data(), args)),
-            func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_comment(cx.data(), args)),
-            func_wrap "spam" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Spam)),
-            func_wrap "unspam" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Unspam)),
-            func_wrap "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Trash)),
-            func_wrap "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Untrash)),
+            func_commit "set-status" => |cx: Cx<'_>, args| answer(set_comment_status(cx.data(), args)),
+            func_commit "delete" => |cx: Cx<'_>, args| answer(delete_comment(cx.data(), args)),
+            func_commit "spam" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Spam)),
+            func_commit "unspam" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Unspam)),
+            func_commit "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Trash)),
+            func_commit "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(mark_comment(cx.data(), id, Mark::Untrash)),
             func_wrap "add-where" => |mut cx: Cx<'_>, args| answer(limit_comments(cx.data_mut(), args)),
         }),
         interface!(linker, "terms", 7, {
-            func_wrap "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),
-            func_wrap "update" => |cx: Cx<'_>, args| answer(update_term(cx.data(), args)),
-            func_wrap "delete" => |cx: Cx<'_>, args| answer(delete_term(cx.data(), args)),
-            func_wrap "set-object-terms" => |cx: Cx<'_>, args| answer(set_object_terms(cx.data(), args)),
-            func_wrap "count-posts" => |mut cx: Cx<'_>, args| charged(cx.data_mut(), |state| count_posts(state, args)).map(|counted| (counted,)),
-            func_wrap "set-count" => |mut cx: Cx<'_>, args| charged(cx.data_mut(), |state| set_count(state, args)).map(|counted| (counted,)),
+            func_commit "insert" => |cx: Cx<'_>, args| answer(insert_term(cx.data(), args)),
+            func_commit "update" => |cx: Cx<'_>, args| answer(update_term(cx.data(), args)),
+            func_commit "delete" => |cx: Cx<'_>, args| answer(delete_term(cx.data(), args)),
+            func_commit "set-object-terms" => |cx: Cx<'_>, args| answer(set_object_terms(cx.data(), args)),
+            func_guard "count-posts" => |mut cx: Cx<'_>, args| charged(cx.data_mut(), |state| count_posts(state, args)).map(|counted| (counted,)),
+            func_guard "set-count" => |mut cx: Cx<'_>, args| charged(cx.data_mut(), |state| set_count(state, args)).map(|counted| (counted,)),
         }),
         interface!(linker, "transactions", 7, {
-            func_wrap "begin" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), begin).map(|begun| (begun,)),
-            func_wrap "commit" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), |state| end(state, true)).map(|ended| (ended,)),
+            func_guard "begin" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), begin).map(|begun| (begun,)),
+            func_wrap "commit" => |mut cx: Cx<'_>, (): ()| charged_of(cx.data_mut(), |state| end(state, true), |_| None, Result::is_ok).map(|ended| (ended,)),
             func_wrap "rollback" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), |state| end(state, false)).map(|ended| (ended,)),
         }),
         interface!(linker, "core-indexes", 7, {
@@ -7703,19 +7799,19 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),
         }),
         interface!(linker, "users", 8, {
-            func_wrap "update-user" => |cx: Cx<'_>, args| answer(update_user(cx.data(), args)),
-            func_wrap "update-login" => |cx: Cx<'_>, args| answer(update_login(cx.data(), args)),
-            func_wrap "insert-user" => |cx: Cx<'_>, args| answer(insert_user(cx.data(), args)),
-            func_wrap "update-own" => |cx: Cx<'_>, args| answer(update_own(cx.data(), args)),
-            func_wrap "update-customer" => |cx: Cx<'_>, args| answer(update_customer(cx.data(), args)),
-            func_wrap "delete-customer" => |cx: Cx<'_>, args| answer(delete_customer(cx.data(), args)),
-            func_wrap "sign-on" => |cx: Cx<'_>, args| answer(sign_on(cx.data(), args)),
-            func_wrap "start-session" => |cx: Cx<'_>, args| answer(start_session(cx.data(), args)),
-            func_wrap "log-out" => |cx: Cx<'_>, (): ()| answer(log_out(cx.data())),
+            func_commit "update-user" => |cx: Cx<'_>, args| answer(update_user(cx.data(), args)),
+            func_commit "update-login" => |cx: Cx<'_>, args| answer(update_login(cx.data(), args)),
+            func_commit "insert-user" => |cx: Cx<'_>, args| answer(insert_user(cx.data(), args)),
+            func_commit "update-own" => |cx: Cx<'_>, args| answer(update_own(cx.data(), args)),
+            func_commit "update-customer" => |cx: Cx<'_>, args| answer(update_customer(cx.data(), args)),
+            func_commit "delete-customer" => |cx: Cx<'_>, args| answer(delete_customer(cx.data(), args)),
+            func_commit "sign-on" => |cx: Cx<'_>, args| answer(sign_on(cx.data(), args)),
+            func_commit "start-session" => |cx: Cx<'_>, args| answer(start_session(cx.data(), args)),
+            func_commit "log-out" => |cx: Cx<'_>, (): ()| answer(log_out(cx.data())),
         }),
         interface!(linker, "images", 8, {
-            func_wrap "save" => |cx: Cx<'_>, args| answer(images::save(cx.data(), args)),
-            func_wrap "save-attachment" => |cx: Cx<'_>, args| answer(images::save_attachment(cx.data(), args)),
+            func_guard "save" => |cx: Cx<'_>, args| answer(images::save(cx.data(), args)),
+            func_commit "save-attachment" => |cx: Cx<'_>, args| answer(images::save_attachment(cx.data(), args)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

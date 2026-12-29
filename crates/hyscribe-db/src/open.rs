@@ -50,24 +50,35 @@ impl Open {
     /// Runs `work` in the transaction and gives it back, or rolls it back
     /// once its time has passed, killing the statement `work` waits for.
     pub async fn run(self, work: impl AsyncFnOnce(&mut Write<'_>)) -> Option<Open> {
-        let mut open = self.in_time().await?;
-        let ran = tokio::time::timeout_at(open.until, work(&mut open.write)).await;
-        open.ran(ran.is_ok()).await
+        self.run_until(None, work).await
+    }
+
+    /// As [`Open::run`], ending no later than `limit` if it is earlier than
+    /// the transaction's own time.
+    pub async fn run_until(
+        self,
+        limit: Option<Instant>,
+        work: impl AsyncFnOnce(&mut Write<'_>),
+    ) -> Option<Open> {
+        let until = limit.map_or(self.until, |at| self.until.min(at));
+        let mut open = self.before(until).await?;
+        let ran = tokio::time::timeout_at(until, work(&mut open.write)).await;
+        open.ran(ran.is_ok(), until).await
     }
 
     /// After work that `finished` in time or was cut off waiting on a
     /// statement, which is killed.
-    async fn ran(self, finished: bool) -> Option<Open> {
+    async fn ran(self, finished: bool, until: Instant) -> Option<Open> {
         if !finished {
             kill(&self.write.writer.pool, self.id).await;
         }
-        self.in_time().await
+        self.before(until).await
     }
 
-    /// Itself while its time lasts; else rolled back, before anything more
-    /// is sent in it.
-    async fn in_time(self) -> Option<Open> {
-        if self.over() {
+    /// Itself while `until` has not passed; else rolled back, before anything
+    /// more is sent in it.
+    async fn before(self, until: Instant) -> Option<Open> {
+        if Instant::now() >= until {
             self.rollback().await;
             return None;
         }

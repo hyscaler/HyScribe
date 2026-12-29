@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
-use crate::Grants;
-use crate::host::Phase;
+use crate::clock::Clock;
+use crate::host::{Host, Phase, begin};
+use crate::limits::bounded;
+use crate::long_calls;
+use crate::tests::TestSite;
 use crate::value::Kind;
+use crate::{Extensions, Grants, Request, Superglobals};
 
 /// A store in `init` of an extension with `grants`.
 fn store(grants: Grants) -> wasmtime::Store<State> {
@@ -59,29 +64,112 @@ fn edits_are_checked_before_the_site() {
 }
 
 /// A call makes at most 32 steps, a request's calls 16 of them and 64 steps
-/// in all, and none is made once their time is spent.
+/// in all, and none is made once their time or a longer call's time is spent.
 #[test]
 fn a_request_s_edits_are_bounded() {
     let full = || Err(failed("the request edits no more images".into()));
     let mut used = Used::default();
-    assert_eq!(used.take(33), invalid("an edit makes at most 32 steps"));
-    assert_eq!(used.take(32), Ok(TIME));
+    assert_eq!(
+        used.take(33, None),
+        invalid("an edit makes at most 32 steps")
+    );
+    assert_eq!(used.take(32, None), Ok(TIME));
     used.time = Duration::from_secs(19);
-    assert_eq!(used.take(31), Ok(Duration::from_secs(1)));
-    assert_eq!(used.take(2), full());
-    assert_eq!(used.take(1), Ok(Duration::from_secs(1)));
-    assert_eq!(used.take(1), full());
+    assert_eq!(used.take(31, None), Ok(Duration::from_secs(1)));
+    assert_eq!(used.take(2, None), full());
+    assert_eq!(used.take(1, None), Ok(Duration::from_secs(1)));
+    assert_eq!(used.take(1, None), full());
     assert_eq!((used.calls, used.steps), (3, 64));
     let mut used = Used::default();
+    let half = Duration::from_millis(500);
+    assert_eq!(used.take(0, Some(half)), Ok(half));
+    used.time = Duration::from_secs(19);
+    let two = Duration::from_secs(2);
+    let one = Duration::from_secs(1);
+    assert_eq!(used.take(0, Some(two)), Ok(one));
+    assert_eq!(used.take(1, Some(Duration::ZERO)), full());
+    assert_eq!((used.calls, used.steps), (2, 0));
+    let mut used = Used::default();
     for _ in 0..16 {
-        assert_eq!(used.take(0), Ok(TIME));
+        assert_eq!(used.take(0, None), Ok(TIME));
     }
-    assert_eq!(used.take(0), full());
+    assert_eq!(used.take(0, None), full());
     let mut used = Used {
         time: TIME,
         ..Used::default()
     };
-    assert_eq!(used.take(0), full());
+    assert_eq!(used.take(0, None), full());
+}
+
+/// In a longer call `images::save` and `images::save_attachment` pass the
+/// smaller of their 20 second limit and the call's remaining time, and refuse
+/// with their own out of time error when none is left.
+#[test]
+fn edits_in_a_longer_call_take_the_time_left() {
+    #[derive(Default)]
+    struct Manual(AtomicU64);
+    impl Clock for Manual {
+        fn wall(&self) -> Duration {
+            Duration::from_millis(self.0.load(Ordering::Relaxed))
+        }
+        fn ran(&self) -> Duration {
+            self.wall()
+        }
+    }
+
+    let host = Host::new().unwrap();
+    let clock = Arc::new(Manual::default());
+    let site = TestSite::new();
+    let extensions = Arc::new(Extensions::new(Vec::new()));
+    let request = Request::new(&host, &extensions, site.clone());
+    let grants = Arc::new(Grants {
+        images: true,
+        upload_files: ["a.png".to_string()].into(),
+        ..Grants::default()
+    });
+    let slug: Arc<str> = Arc::from("ext");
+    let dyn_clock: Arc<dyn Clock> = clock.clone();
+    let info = (&grants, &slug);
+    let mut store = State::store(&host.engine, info, Phase::Init, 1 << 20, &dyn_clock);
+    store.data_mut().phase = Phase::Live {
+        site: site.clone(),
+        shared: Arc::downgrade(&request.0),
+        me: 0,
+    };
+    begin(&mut store, bounded(Duration::from_millis(500)));
+
+    let own = |file: &str| (Kind::Text, 0, 0.0, file.to_string());
+    let file = || (own("a.png"), vec![], "a.png".into());
+    let attach = || (own("a.png"), vec![], "{}".into(), None);
+    // Ordinary call keeps the 20 second image limit.
+    assert!(save(store.data(), file()).is_ok());
+    assert_eq!(*site.image_times.lock().unwrap(), [TIME]);
+    site.image_times.lock().unwrap().clear();
+
+    // Longer call takes the smaller of 20 s and the call's time left.
+    let sent = Superglobals {
+        server: vec![("REMOTE_ADDR".into(), b"192.0.2.1".to_vec())],
+        ..Superglobals::default()
+    };
+    store.data_mut().long_call = long_calls::Call::new(&host.long_calls, &sent);
+    assert_eq!(store.data_mut().deadline(true).unwrap(), 2000);
+    store.data_mut().meter.host_entered();
+    clock.0.store(1200, Ordering::Relaxed);
+    assert!(save(store.data(), file()).is_ok());
+    assert!(save_attachment(store.data(), attach()).is_ok());
+    let expected = [Duration::from_millis(800); 2];
+    assert_eq!(*site.image_times.lock().unwrap(), expected);
+    site.image_times.lock().unwrap().clear();
+
+    // With no time left in the longer call, both refuse with their own error
+    // and never reach the site.
+    store.data().wrote.store(false, Ordering::Relaxed);
+    clock.0.store(2000, Ordering::Relaxed);
+    let full = failed("the request edits no more images".into());
+    assert_eq!(save(store.data(), file()), Err(full.clone()));
+    assert_eq!(save_attachment(store.data(), attach()), Err(full));
+    assert!(site.image_times.lock().unwrap().is_empty());
+    assert!(!store.data().wrote.load(Ordering::Relaxed));
 }
 
 /// What the site answers crosses as the interface says, and a step's crop

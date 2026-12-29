@@ -32,6 +32,14 @@ impl Times {
             wall: self.wall.min(other.wall),
         }
     }
+
+    /// At least `more` past `used` on both clocks.
+    pub(crate) fn allow(self, used: Times, more: Duration) -> Times {
+        Times {
+            ran: self.ran.max(used.ran.saturating_add(more)),
+            wall: self.wall.max(used.wall.saturating_add(more)),
+        }
+    }
 }
 
 impl AddAssign for Times {
@@ -172,6 +180,11 @@ impl Meter {
     /// Wall time now, on the clock the call is measured by.
     pub(crate) fn wall(&self) -> Duration {
         self.clock.wall()
+    }
+
+    /// Wall time since entry, including waits inside the host.
+    pub(crate) fn elapsed(&self) -> Duration {
+        self.wall().saturating_sub(self.began)
     }
 
     /// Both clocks now.

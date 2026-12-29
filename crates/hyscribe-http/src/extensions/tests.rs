@@ -5842,3 +5842,93 @@ async fn an_extension_s_unchecked_option_is_not_written() {
         assert_eq!(added.await, hook != "sanitize_option_ext_new", "{hook}");
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_host_wait_ends_at_the_call_deadline() {
+    use std::future::{pending, ready};
+    use tokio::time::{Instant, sleep};
+
+    let out = Err(DbError::out_of_time().to_string());
+    assert_eq!(wait_for(None, ready(17)).await, Ok(17));
+    assert_eq!(remaining(QUERY_TIME), QUERY_TIME);
+    let now = Instant::now();
+    let until = (now + QUERY_TIME).into_std();
+    assert_eq!(wait_for(Some(until), ready(19)).await, Ok(19));
+    assert_eq!(wait_for(Some(now.into_std()), ready(23)).await, out);
+    // Work finishing inside OUTER_GRACE after the deadline completes so inner
+    // database watchdogs and rollbacks end on the server before anything drops.
+    let grace_work = async {
+        sleep(QUERY_TIME + OUTER_GRACE / 2).await;
+        29
+    };
+    assert_eq!(wait_for(Some(until), grace_work).await, Ok(29));
+    assert_eq!(Instant::now(), now + QUERY_TIME + OUTER_GRACE / 2);
+    // Work that never finishes is cut at deadline + OUTER_GRACE.
+    let start = Instant::now();
+    let until = (start + QUERY_TIME).into_std();
+    assert_eq!(wait_for(Some(until), pending::<i32>()).await, out);
+    assert_eq!(Instant::now(), start + QUERY_TIME + OUTER_GRACE);
+    let expired_at = Instant::now().into_std();
+    assert_eq!(wait_for(Some(expired_at), pending::<i32>()).await, out);
+    let real = std::time::Instant::now() + std::time::Duration::from_millis(20);
+    let bounded = hyscribe_ext::within_deadline(real, || remaining(QUERY_TIME));
+    assert!(bounded <= std::time::Duration::from_millis(20));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_commit_started_in_time_keeps_its_result() {
+    use tokio::time::{Instant, sleep};
+
+    struct MockCommit {
+        delay: std::time::Duration,
+        outcome: Result<(), DbError>,
+        committed: Arc<AtomicBool>,
+        rolled_back: Arc<AtomicBool>,
+    }
+
+    impl Committable for MockCommit {
+        async fn commit(self) -> Result<(), DbError> {
+            sleep(self.delay).await;
+            self.committed.store(true, Ordering::Relaxed);
+            self.outcome
+        }
+
+        async fn rollback(self) {
+            self.rolled_back.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let make = |outcome: Result<(), DbError>| {
+        let committed = Arc::new(AtomicBool::new(false));
+        let rolled_back = Arc::new(AtomicBool::new(false));
+        let tx = MockCommit {
+            delay: QUERY_TIME,
+            outcome,
+            committed: committed.clone(),
+            rolled_back: rolled_back.clone(),
+        };
+        (tx, committed, rolled_back)
+    };
+
+    let now = Instant::now();
+    let (tx, committed, rolled_back) = make(Ok(()));
+    let expired = commit(Some(now.into_std()), tx).await.unwrap_err();
+    assert_eq!(expired.to_string(), DbError::out_of_time().to_string());
+    assert_eq!(Instant::now(), now);
+    assert!(!committed.load(Ordering::Relaxed));
+    assert!(rolled_back.load(Ordering::Relaxed));
+
+    let until = now + QUERY_TIME / 2;
+    let (tx, committed, rolled_back) = make(Ok(()));
+    commit(Some(until.into_std()), tx).await.unwrap();
+    assert!(Instant::now() > until);
+    assert!(committed.load(Ordering::Relaxed));
+    assert!(!rolled_back.load(Ordering::Relaxed));
+
+    let until = Instant::now() + QUERY_TIME / 2;
+    let (tx, committed, rolled_back) = make(Err(DbError::out_of_time()));
+    assert!(commit(Some(until.into_std()), tx).await.is_err());
+    assert!(Instant::now() > until);
+    assert!(committed.load(Ordering::Relaxed));
+    assert!(!rolled_back.load(Ordering::Relaxed));
+}

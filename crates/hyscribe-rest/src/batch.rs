@@ -216,6 +216,7 @@ fn context_of<'a>(context: &Context<'a>, parameters: bool) -> Context<'a> {
         host: context.host,
         now: context.now,
         given: context.given,
+        endpoint_nonce: None,
     }
 }
 

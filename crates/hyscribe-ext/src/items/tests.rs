@@ -247,6 +247,7 @@ fn marked() -> Grants {
         remote_admin_hosts: one(),
         schedules: one(),
         background: true,
+        long_calls: one(),
         client: true,
         init_reads: true,
         api_keys: true,

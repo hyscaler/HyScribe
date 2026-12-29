@@ -43,6 +43,9 @@ mod guest;
 use guest::callback;
 pub(crate) use guest::{addon, addon_grants, component, grants, theme as theme_component};
 
+/// What a test runs at each call of the site, by the call's name.
+type OnCall = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// A site in memory, failing where a name asks it to, and logging what
 /// the extension did that leaves no other trace.
 #[derive(Default)]
@@ -60,6 +63,7 @@ pub(crate) struct TestSite {
     pub(crate) writes: AtomicU64,
     mods: Mutex<BTreeMap<String, Value>>,
     pub(crate) superglobals: Mutex<Arc<Superglobals>>,
+    read_superglobals: AtomicBool,
     /// An action, whose cookies and headers go nowhere.
     pub(crate) unanswered: AtomicBool,
     /// The one open handle its download answers retain.
@@ -73,6 +77,10 @@ pub(crate) struct TestSite {
     /// What its log says last before the page's time is up, `""` for a page
     /// that is over before anything runs.
     pub(crate) over_after: Mutex<Option<&'static str>>,
+    /// Runs on selected site calls for tests that advance a manual clock.
+    pub(crate) on_call: Mutex<Option<OnCall>>,
+    /// Exact durations passed to `edit_image`.
+    pub(crate) image_times: Mutex<Vec<Duration>>,
 }
 
 fn text(s: &str) -> Value {
@@ -169,6 +177,13 @@ impl TestSite {
     pub(crate) fn set_caps(&self, caps: &[&str]) {
         *held(&self.caps) = caps.iter().map(|cap| (*cap).to_owned()).collect();
     }
+
+    fn trigger(&self, event: &str) {
+        let hook = held(&self.on_call).clone();
+        if let Some(hook) = hook {
+            hook(event);
+        }
+    }
 }
 
 impl Site for TestSite {
@@ -189,6 +204,7 @@ impl Site for TestSite {
 
     fn update_option(&self, name: &str, value: Value, _: Option<bool>) -> Result<bool, String> {
         fails(name)?;
+        self.trigger(&format!("option:{name}"));
         let mut options = self.options.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(options.insert(name.into(), value.clone()) != Some(value))
     }
@@ -253,6 +269,7 @@ impl Site for TestSite {
         }
         let hops = [allowed("redirect.test"), allowed("evil.test")];
         self.note(format!("fetch {request:?} {hops:?}"));
+        self.trigger("fetch");
         let headers = vec![("content-type".into(), b"text/plain".to_vec())];
         Ok((200, headers, request.body.clone()))
     }
@@ -579,7 +596,14 @@ impl Site for TestSite {
     }
 
     fn verify_nonce(&self, nonce: &str, action: &str, guest: Option<&str>) -> u8 {
-        u8::from(nonce == self.create_nonce(action, guest))
+        if nonce != self.create_nonce(action, guest) {
+            return 0;
+        }
+        match action {
+            "checkout-old" => 2,
+            "checkout-bad" => 0,
+            _ => 1,
+        }
     }
 
     fn translate(&self, domain: &str, text: &str, context: Option<&str>) -> String {
@@ -1175,6 +1199,7 @@ impl Site for TestSite {
     }
 
     fn superglobals(&self) -> Arc<Superglobals> {
+        self.read_superglobals.store(true, Ordering::Relaxed);
         held(&self.superglobals).clone()
     }
 
@@ -1339,6 +1364,7 @@ impl Site for TestSite {
 
     fn commit(&self, begun: Begun) -> Result<(), String> {
         self.note(format!("commit {begun:?}"));
+        self.trigger("commit");
         match self.option("ext_sql") {
             Some(asked) if asked == text("commit") => Err(FAIL.into()),
             _ => Ok(()),
@@ -1371,7 +1397,11 @@ impl Site for TestSite {
         let (sql, params) = (statement.sql(), statement.params());
         let time = bounds.time.as_millis();
         let (rows, bytes) = (bounds.rows, bounds.bytes);
+        if call_deadline().is_some() {
+            self.note("handler deadline".into());
+        }
         self.note(format!("statement {sql} {params:?} {time} {rows} {bytes}"));
+        self.trigger(&format!("statement:{sql}"));
         let field = |text: &str| Some(text.as_bytes().to_vec());
         let answer = sql::Answer {
             columns: vec!["ID".into(), "post_title".into()],
@@ -1487,9 +1517,11 @@ impl Site for TestSite {
     /// Each edit kept in the log with the seconds left to it, one that
     /// sets the quality to 101 PHP's error.
     fn edit_image(&self, edit: &ImageEdit) -> Result<Value, Unedited> {
+        held(&self.image_times).push(edit.time);
         let (left, source) = (edit.time.as_secs(), &edit.source);
         let line = format!("edit {left} {source:?} {:?} {:?}", edit.steps, edit.target);
         held(&self.log).push(line);
+        self.trigger("edit_image");
         match edit.steps.contains(&Step::Quality(101)) {
             true => Err(Unedited::Error("invalid_image_quality".into())),
             false => Ok(Value::Int(9)),
@@ -6147,6 +6179,7 @@ fn an_action_nobody_hooks_counts_for_did_action() -> Result<(), Fault> {
 mod admin;
 mod database;
 mod depth;
+mod long_calls;
 mod main_query;
 mod pages;
 mod theme;

@@ -365,3 +365,46 @@ async fn nothing_runs_or_commits_past_the_time() {
     assert_eq!(committed(&writer).await, 0);
     drop_log_table(&writer).await;
 }
+
+/// An earlier call deadline cuts work inside a long-lived open transaction,
+/// rolls it back and frees its row locks before returning; a later call
+/// deadline does not extend the transaction's own limit.
+#[tokio::test]
+async fn a_transaction_ends_at_an_earlier_call_deadline() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = Arc::new(writer().await);
+    log_table(&writer, 2).await;
+    let mut holder = writer.begin().await.unwrap();
+    ran(&mut holder, "UPDATE wp_hss_log SET n = 9 WHERE id = 1").await;
+    let open = Open::begin(writer.clone(), LONG).await.unwrap();
+    let limit = Instant::now() + Duration::from_millis(200);
+    let started = Instant::now();
+    let ended = open
+        .run_until(Some(limit), async |write| {
+            ran(write, "UPDATE wp_hss_log SET n = 7 WHERE id = 2").await;
+            let waits = sqlx::raw_sql("UPDATE wp_hss_log SET n = 7 WHERE id = 1");
+            let _ = waits.execute(write.tx.conn()).await;
+        })
+        .await;
+    assert!(ended.is_none());
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let free = sqlx::query("SELECT n FROM wp_hss_log WHERE id = 2 FOR UPDATE NOWAIT")
+        .fetch_one(&writer.pool)
+        .await;
+    assert!(free.is_ok(), "row 2 lock should be free: {free:?}");
+    let open = Open::begin(writer.clone(), Duration::from_millis(200))
+        .await
+        .unwrap();
+    let later = Instant::now() + LONG;
+    let started = Instant::now();
+    let ended = open
+        .run_until(Some(later), async |write| {
+            let waits = sqlx::raw_sql("UPDATE wp_hss_log SET n = 7 WHERE id = 1");
+            let _ = waits.execute(write.tx.conn()).await;
+        })
+        .await;
+    assert!(ended.is_none());
+    assert!(started.elapsed() < Duration::from_secs(5));
+    holder.rollback().await;
+    drop_log_table(&writer).await;
+}

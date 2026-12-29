@@ -331,7 +331,8 @@ pub trait Plugins {
     /// The routes they registered, in their order.
     fn routes(&self) -> Vec<PluginRoute>;
     /// The answer of the extension's callback `callback` of `route` over
-    /// `args`, run as `user`; none where it does not answer.
+    /// `args`, run as `user`; none where it does not answer. Only a direct
+    /// request's main callback gets the result of the API's nonce check.
     ///
     /// # Errors
     ///
@@ -342,6 +343,7 @@ pub trait Plugins {
         callback: u32,
         args: &[Value],
         user: u64,
+        endpoint_nonce: Option<bool>,
     ) -> Result<Option<Value>, Unrun>;
     /// The names the filter `hook` answers over `core`'s, which a CORS
     /// header lists.
@@ -472,11 +474,13 @@ impl Request<'_> {
     /// as `X-WP-Nonce`, verifies: a request without either is a visitor's, never the
     /// logged in user's that its plugin keeps in PHP, so no other site can
     /// read or write as them.
-    fn identity(&self, site: &dyn Site) -> (u64, Option<bool>) {
+    /// The last flag records an own-namespace check separately, since
+    /// only core's check sends a refreshed nonce.
+    fn identity(&self, site: &dyn Site) -> (u64, Option<bool>, bool) {
         // A client's key, checked before this, skips the cookie's check.
         match self.client {
-            Some(Client::Key(user, _)) => return (*user, None),
-            Some(Client::Refused(..)) => return (0, None),
+            Some(Client::Key(user, _)) => return (*user, None, false),
+            Some(Client::Refused(..)) => return (0, None, false),
             None => {}
         }
         let nonce = self.given_nonce();
@@ -496,11 +500,12 @@ impl Request<'_> {
                 // Both from their headers: core's `_wpnonce` parameter, which
                 // addresses and forms carry, is read by the check skipped here.
                 let kept = verify(self.own_nonce, &action) || verify(self.nonce, "wp_rest");
-                (if kept { self.cookie_user } else { 0 }, None)
+                (if kept { self.cookie_user } else { 0 }, None, kept)
             }
             None => (
                 nonce.as_ref().map_or(0, |_| self.cookie_user),
                 nonce.as_ref().map(core),
+                false,
             ),
         }
     }
@@ -641,6 +646,8 @@ pub(crate) struct Context<'a> {
     /// The `Content-Type` header and the body, which an extension's route
     /// is given; neither for a request the server makes itself.
     pub(crate) given: (Option<&'a [u8]>, Option<&'a [u8]>),
+    /// Only a direct REST request has a nonce result for its handler.
+    endpoint_nonce: Option<bool>,
     /// The registered types and taxonomies, read once for the request, so
     /// a check and the answer it allows are of the same registrations.
     catalog: std::sync::OnceLock<own_types::Catalog>,
@@ -930,6 +937,7 @@ pub fn entity_script_modules(site: &dyn Site, (user, now): (u64, i64)) -> Vec<St
         host: b"",
         now,
         given: (None, None),
+        endpoint_nonce: None,
         remote_addr: b"",
         postpass: None,
         postpass_checks: Default::default(),
@@ -970,6 +978,7 @@ pub fn preload(
         host,
         now,
         given: (None, None),
+        endpoint_nonce: None,
         remote_addr: b"",
         postpass: None,
         postpass_checks: Default::default(),
@@ -1107,7 +1116,7 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
     // `rest_cookie_check_errors()`: without a nonce the request is a
     // visitor's, and a nonce must be the user's; a client's key, checked
     // before it, skips it.
-    let (user, verified) = request.identity(site);
+    let (user, verified, own) = request.identity(site);
     let (json, post) = body_params(request, &method);
     // `_oembed_rest_pre_serve_request()` serves an oEmbed GET for XML.
     let format = json.as_ref().ok().and_then(|json| lookup(json, "format"));
@@ -1139,6 +1148,7 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
         host: request.host.unwrap_or_default(),
         now: request.now,
         given: (request.content_type, Some(request.body)),
+        endpoint_nonce: Some(own || verified == Some(true)),
     };
     let denied = match request.client {
         Some(Client::Key(_, permissions)) => key_denied(permissions, &method),

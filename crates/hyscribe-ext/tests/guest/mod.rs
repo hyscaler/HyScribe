@@ -691,6 +691,7 @@ pub fn grants() -> Grants {
         remote_admin_hosts: names(""),
         schedules: names("ext_week=604800 ext_minute=60"),
         background: true,
+        long_calls: names(""),
         client: true,
         init_reads: true,
         cookies: names("ext_pref ext_c_*"),

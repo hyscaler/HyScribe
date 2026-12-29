@@ -733,3 +733,17 @@ Status: Proposed.
 ### Tests
 
 - `crates/hyscribe-ext/guest` adds the `start:<trap|spin|grow|err|only>[:<hook>,...]` state; `crates/hyscribe-ext/src/request/tests.rs` tests every dispatch path and `user_has_cap` with a failed start; `crates/hyscribe-ext/src/runtime/tests.rs` tests deciding-hook selection, before-first-start grants, monotonicity across requests, resets on update/activation/permission change, fault recording and inactive plugins; `crates/hyscribe-http/src/admin/saves/plugins/tests/unrun.rs` tests refused forms, comments, REST and Plugins screen display over HTTP with sign in open
+
+## Amendment (Proposed): longer calls for checked requests (2026-12-29)
+
+A form submission can take more time than a page view. Raising the limit for the whole hook would give every visit that time, even before the plugin checked the request.
+
+### Decision
+
+- A plugin of SDK 0.10 or later may name handlers under `[hooks] long_calls`. Each `hooks.long_calls:<name>` needs separate approval and must be optional. It grants time only. The hook or REST namespace still needs its own grant, and all permission and capability checks still apply.
+- The front controller identifies a form by an exact string in `$_POST` on `wp_loaded`, `parse_request`, `wp` or `template_redirect`. The Ajax dispatcher identifies the exact `wp_ajax_*` action it selected. Only action callbacks on that dispatch qualify. Page views, Customizer previews, filters, `init`, blocks, shortcodes and hooks fired by a guest keep their usual limits.
+- A direct REST request qualifies only for the main callback of the literal registered route, after its permission callback admits the request. Validation, sanitization, permission checks, batches, embeds and preloads get no extra time.
+- The plugin must have verified a nonce sent as a top-level string in `$_REQUEST` for the current user in this request. Either nonce tick counts, including for a visitor. A direct REST handler can also use the API's successful `wp_rest` or own-namespace nonce check. A client key alone does not qualify.
+- The ordinary call budget applies until the check passes, with a ceiling of 500 ms of elapsed time. A checked callback can use up to 2 seconds in all, measured from entry, including host waits and time before the check, at most once per plugin in a request; later callbacks of that plugin in the same request keep the ordinary budget. The extension's remaining request budget, memory limit and individual statement limits still apply, and image edits and `ALTER TABLE` of its own tables take the smaller of their own limit and the time left. A check cannot revive an expired call.
+- The site's host admits four longer calls at once, at most one per client IP address across plugins. IPv4 and its IPv4-mapped IPv6 form share a place. Without a usable address or an available place the callback goes on as an ordinary call from there. A callback gives its place back on return, error, trap or timeout, even if its instance is reused.
+- The host checks the deadline before sending a database commit, rolling back on the server if it passed. Statements, `ALTER TABLE` and open transactions end on the server before the outer wait drops them. Once sent, a commit runs to its answer even if the deadline passes; after a successful commit past the deadline, a longer call gets 100 ms once to finish, with no further write or HTTP request allowed. A callback that returned its answer keeps it.

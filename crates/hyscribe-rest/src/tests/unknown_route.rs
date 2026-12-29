@@ -41,6 +41,7 @@ fn a_route_of_no_type_is_not_served_by_any_endpoint() {
         host: b"",
         now: 0,
         given: (None, None),
+        endpoint_nonce: None,
     };
     let params = unknown();
     let mut checked = 0;

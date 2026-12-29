@@ -1196,6 +1196,7 @@ fn links_are_served_as_from_url_reads_them() {
         host: b"",
         now: 0,
         given: (None, None),
+        endpoint_nonce: None,
     };
     let served = |href: &str| crate::embed::serve(&context, href.as_bytes()).ok().unwrap();
     let rest = "http://127.0.0.1:8081/index.php?rest_route=";
@@ -1359,6 +1360,7 @@ fn self_links_hint_what_their_route_allows() {
         host: b"",
         now: 0,
         given: (None, None),
+        endpoint_nonce: None,
     };
     for route in [
         "/nope",

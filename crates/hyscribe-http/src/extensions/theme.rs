@@ -1424,9 +1424,8 @@ impl Theme {
     /// found through the rules that a visitor does not see.
     pub(crate) fn url_to_postid(&self, url: &str) -> Result<u64, String> {
         let found = self.reading(|site, reading| {
-            let named = reading
-                .block_on(url_posts::url_to_postid(site, url))
-                .map_err(unread)?;
+            let found = super::during_call(url_posts::url_to_postid(site, url));
+            let named = reading.block_on(found).map_err(unread)?;
             Ok(match named {
                 Some(Named::Id(id)) => id,
                 Some(Named::Post(post)) if post_status(reading, &post) == "publish" => post.id,
@@ -2189,7 +2188,7 @@ impl Theme {
         if let Some((id, _)) = post {
             request.posts.clear();
             if let Some(id) = id {
-                let read = tokio::task::block_in_place(|| handle.block_on(site.db.post(id)));
+                let read = super::wait(&handle, site.db.post(id))?;
                 request.posts.extend(read.map_err(super::failed)?);
             }
         }

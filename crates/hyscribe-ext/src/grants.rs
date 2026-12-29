@@ -118,6 +118,8 @@ pub struct Grants {
     /// `[hooks] background`: its cron events run in the background
     /// envelope of [`crate::limits::BACKGROUND`] (SDK 0.9).
     pub background: bool,
+    /// Named form, Ajax and REST handlers with a longer checked call (ADR 0022).
+    pub long_calls: BTreeSet<String>,
     /// `[request] client`: the client's address, user agent and referer,
     /// which are personal data; the site's host and HTTPS come with it (SDK 0.6).
     pub client: bool,
@@ -1740,6 +1742,13 @@ impl Grants {
                 self.background
                     .then(|| BACKGROUND_WORDS.to_string())
                     .into_iter()
+                    .collect(),
+            ),
+            (
+                crate::long_calls::HEADING,
+                self.long_calls
+                    .iter()
+                    .map(|name| crate::long_calls::words(name))
                     .collect(),
             ),
             ("Reads of the request", client.into_iter().collect()),

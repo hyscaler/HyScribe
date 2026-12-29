@@ -4,6 +4,8 @@ Last updated: 2026-12-29
 
 ## Current phase
 
+**Longer calls (2026-12-29).** A form, an Ajax action or a REST route an extension names, approved by the administrator, may take up to 2 seconds once its nonce was checked, four at once on a site ([ADR 0022](docs/adr/0022-extension-host.md)).
+
 **User switching (2026-12-29).** With `USER_SWITCHING=on` a person acts as a user they may edit and who holds no right they lack, and comes back from the toolbar. It is off by default, the rights are checked on every request, the user's password, address and sessions stay closed to them, and the log names both users ([ADR 0042](docs/adr/0042-user-switching.md)).
 
 **Extensions that take over an existing site's tables (2026-12-28).** A failed activation or upgrade tells the administrator the extension's own words, and a failed upgrade waits before it is tried again. With `[database] alter` an extension changes and drops its own tables outside uninstall. `wp_style_is()`, `wp_script_is()` and `get_current_screen()` answer on hs-admin's screens, which fire `load-{$pagenow}`.

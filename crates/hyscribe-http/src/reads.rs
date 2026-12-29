@@ -181,6 +181,7 @@ impl<'a> Reads<'a> {
         self.site
             .waits
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let query = crate::extensions::during_call(query);
         self.handle.block_on(query).unwrap_or_else(|err| {
             self.error.borrow_mut().get_or_insert(err);
             T::default()

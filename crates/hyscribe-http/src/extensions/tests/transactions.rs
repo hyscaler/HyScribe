@@ -476,3 +476,278 @@ async fn the_reads_of_wordpress_s_functions_see_the_open_transaction() {
     assert_eq!(within, (Ok(text("Within")), Ok(text("Within"))));
     assert_eq!(after, before);
 }
+
+/// Creates `wp_ext_empty` with rows `(1, 1)` and `(2, 1)` for lock tests.
+async fn make_locked_table(live: &Arc<Live>) {
+    asked(live, |live| {
+        let table = "CREATE TABLE wp_ext_empty (\nid bigint(20) NOT NULL,\nn bigint(20) NOT NULL,\nPRIMARY KEY  (id)\n)";
+        live.delta(table, &owned()).unwrap();
+        ran(live, "INSERT INTO wp_ext_empty (id, n) VALUES (1, 1)").unwrap();
+        ran(live, "INSERT INTO wp_ext_empty (id, n) VALUES (2, 1)").unwrap();
+    })
+    .await;
+}
+
+/// Reads row `id = 1` with `FOR UPDATE NOWAIT` on a fresh connection,
+/// confirming no lock or uncommitted change remains on the server.
+async fn assert_row_one_free() {
+    use sqlx::Connection as _;
+    let mut check = crate::admin::media::tests::connect(&saves()).await;
+    let sql = "SELECT n FROM wp_ext_empty WHERE id = 1 FOR UPDATE NOWAIT";
+    let query = sqlx::query_scalar::<_, i64>(sql);
+    let value = query.fetch_one(&mut check).await;
+    let _ = check.close().await;
+    assert_eq!(
+        value.unwrap(),
+        1,
+        "row 1 lock or dirty write left on server"
+    );
+}
+
+/// A transaction whose call is over before its `COMMIT` has let its locks go
+/// once `commit` returns: looked at from another thread while this runtime's
+/// only one waits, so nothing left for later has run.
+#[tokio::test]
+async fn a_late_commit_returns_after_its_rollback() {
+    let _saves = SAVES.lock().await;
+    let (writer, _live) = page_view().await;
+    for shared in [false, true] {
+        let tx = if shared {
+            let time = Duration::from_secs(5);
+            let open = Open::begin(writer.clone(), time).await.unwrap();
+            let lock = async |write: &mut Write<'_>| {
+                write.update_option("blogname", b"late").await.unwrap();
+            };
+            Pending::Open(open.run(lock).await.unwrap())
+        } else {
+            let mut write = writer.begin().await.unwrap();
+            write.update_option("blogname", b"late").await.unwrap();
+            Pending::Write(write)
+        };
+        let late = commit(Some(Instant::now()), tx).await;
+        assert_eq!(
+            late.unwrap_err().to_string(),
+            DbError::out_of_time().to_string()
+        );
+        // Each test thread has a scratch database of its own.
+        let db = saves();
+        let free = std::thread::spawn(move || {
+            use sqlx::Connection as _;
+            let mut runtime = tokio::runtime::Builder::new_current_thread();
+            let runtime = runtime.enable_all().build().unwrap();
+            runtime.block_on(async {
+                let mut check = crate::admin::media::tests::connect(&db).await;
+                let sql = "SELECT CAST(option_value AS CHAR) FROM wp_options \
+                           WHERE option_name = 'blogname' FOR UPDATE NOWAIT";
+                let name = sqlx::query_scalar::<_, String>(sql);
+                let name = name.fetch_one(&mut check).await;
+                let _ = check.close().await;
+                name
+            })
+        });
+        assert_ne!(free.join().unwrap().unwrap(), "late");
+    }
+}
+
+/// A locked write stopped by a call's deadline ends on the server (both on the
+/// main writer and on an extension's own database account) so its row lock is
+/// free on a second connection immediately after the call, on MariaDB and MySQL.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_write_at_the_call_deadline_frees_its_lock() {
+    use sqlx::Connection as _;
+    let _saves = SAVES.lock().await;
+    let (writer, live) = page_view().await;
+    make_locked_table(&live).await;
+
+    // A fast write commits and a failing write rolls back inside a deadline.
+    asked(&live, |live| {
+        let until = Instant::now() + Duration::from_secs(2);
+        hyscribe_ext::within_deadline(until, || {
+            assert_eq!(set(live, "fast"), Ok(true));
+            assert!(live.update_option("alloptions", text("x"), None).is_err());
+        });
+    })
+    .await;
+    assert_eq!(kept(&writer).await, Some(text("fast")));
+
+    // Grant the extension's own account before `holder` opens its transaction.
+    let root = Database {
+        user: "root".into(),
+        password: Secret::new("reference-only"),
+        ..saves()
+    };
+    let as_root = Writer::open(&root, Mode::Primary).await.unwrap().unwrap();
+    let accounts = Arc::new(as_root.accounts(&root).await.unwrap());
+    let own_tables = ["ext_empty".to_string()];
+    let granted = hyscribe_db::Granted {
+        own: &own_tables,
+        read: &[],
+        write: &[],
+        personal: false,
+    };
+    accounts
+        .grant(SHOP, Ok("shop-drawn-password".into()), granted)
+        .await
+        .unwrap();
+    let Live(_, _, theme, fields, viewer, ..) = &*live;
+    let own_live = Arc::new(Live(
+        Through::Own(
+            Some(writer),
+            reader().await,
+            Some(accounts.clone()),
+            Handle::current(),
+        ),
+        None,
+        theme.clone(),
+        fields.clone(),
+        viewer.clone(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        Arc::default(),
+        None,
+        None,
+    ));
+
+    // Hold locks on the `ext` option and row 2 of `wp_ext_empty`.
+    let mut holder = crate::admin::media::tests::connect(&saves()).await;
+    sqlx::raw_sql("BEGIN").execute(&mut holder).await.unwrap();
+    let hold_opt = "UPDATE wp_options SET option_value = 'held' WHERE option_name = 'ext'";
+    sqlx::raw_sql(hold_opt).execute(&mut holder).await.unwrap();
+    let hold_row = "UPDATE wp_ext_empty SET n = 2 WHERE id = 2";
+    sqlx::raw_sql(hold_row).execute(&mut holder).await.unwrap();
+
+    // 1. Locked option write on the main writer cuts via Open::run_until.
+    let started = Instant::now();
+    let cut = asked(&live, |live| {
+        let until = Instant::now() + Duration::from_millis(150);
+        hyscribe_ext::within_deadline(until, || set(live, "blocked"))
+    })
+    .await;
+    assert_eq!(cut, Err(DbError::out_of_time().to_string()));
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    // 2. Locked SQL UPDATE on the main writer frees row 1 on the server.
+    let update = "UPDATE wp_ext_empty SET n = 9 WHERE id >= 1 ORDER BY id ASC";
+    let started = Instant::now();
+    let cut = asked(&live, move |live| {
+        let until = Instant::now() + Duration::from_millis(150);
+        hyscribe_ext::within_deadline(until, || ran(live, update))
+    })
+    .await;
+    assert!(cut.is_err(), "{cut:?}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_row_one_free().await;
+
+    // 3. Extension's own database account (db.extension -> watched + KILL QUERY).
+    let started = Instant::now();
+    let cut = asked(&own_live, move |live| {
+        let until = Instant::now() + Duration::from_millis(150);
+        hyscribe_ext::within_deadline(until, || ran(live, update))
+    })
+    .await;
+    assert_eq!(cut, Err(Unanswered::TimedOut));
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_row_one_free().await;
+
+    let done = sqlx::raw_sql("ROLLBACK").execute(&mut holder).await;
+    done.unwrap();
+    let _ = holder.close().await;
+    accounts.remove(SHOP).await.unwrap();
+    asked(&live, |live| live.drop_table("ext_empty").unwrap()).await;
+}
+
+/// An `ALTER TABLE` of an own table stopped by a call's deadline is killed on
+/// the server and leaves no pending metadata lock blocking a second connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_alter_table_at_the_call_deadline_frees_its_metadata_lock() {
+    use sqlx::Connection as _;
+    let _saves = SAVES.lock().await;
+    let (_writer, live) = page_view().await;
+    make_locked_table(&live).await;
+
+    let mut holder = crate::admin::media::tests::connect(&saves()).await;
+    sqlx::raw_sql("BEGIN").execute(&mut holder).await.unwrap();
+    let read = sqlx::query("SELECT id FROM wp_ext_empty");
+    read.fetch_all(&mut holder).await.unwrap();
+
+    let add = "ALTER TABLE wp_ext_empty ADD KEY ext_n (n)";
+    let limit = Duration::from_secs(60);
+    let started = Instant::now();
+    let cut = asked(&live, move |live| {
+        let until = Instant::now() + Duration::from_millis(150);
+        hyscribe_ext::within_deadline(until, || live.alter_table(add, &owned(), limit))
+    })
+    .await;
+    assert!(matches!(cut, Err(Unmade::Failed(_))), "{cut:?}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    // While `holder` still holds its shared metadata lock, a second connection
+    // must not block behind a lingering waiting ALTER TABLE.
+    let mut check = crate::admin::media::tests::connect(&saves()).await;
+    let wait_one = "SET SESSION lock_wait_timeout = 1";
+    sqlx::raw_sql(wait_one).execute(&mut check).await.unwrap();
+    let count_sql = "SELECT COUNT(*) FROM wp_ext_empty";
+    let query = sqlx::query_scalar::<_, i64>(count_sql);
+    let count = query.fetch_one(&mut check).await;
+    let _ = check.close().await;
+    assert_eq!(count.unwrap(), 2, "killed ALTER TABLE left a metadata lock");
+
+    let done = sqlx::raw_sql("ROLLBACK").execute(&mut holder).await;
+    done.unwrap();
+    let _ = holder.close().await;
+    asked(&live, move |live| {
+        // The index was not added when the ALTER TABLE was cut.
+        assert_eq!(live.alter_table(add, &owned(), limit), Ok(()));
+        live.drop_table("ext_empty").unwrap();
+    })
+    .await;
+}
+
+/// An open transaction cut in the last moments of a call (both during a
+/// blocked write and when commit starts past the deadline) rolls back on the
+/// server and leaves its row locks free for a second connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_transaction_at_the_call_deadline_rolls_back_on_the_server() {
+    use sqlx::Connection as _;
+    let _saves = SAVES.lock().await;
+    let (_writer, live) = page_view().await;
+    make_locked_table(&live).await;
+    asked(&live, |live| set(live, "before").unwrap()).await;
+
+    let mut holder = crate::admin::media::tests::connect(&saves()).await;
+    sqlx::raw_sql("BEGIN").execute(&mut holder).await.unwrap();
+    let hold_opt = "UPDATE wp_options SET option_value = 'held' WHERE option_name = 'ext'";
+    sqlx::raw_sql(hold_opt).execute(&mut holder).await.unwrap();
+
+    // 1. Blocked write inside an open transaction cut by the call's deadline.
+    let started = Instant::now();
+    let cut = asked(&live, |live| {
+        live.begin(SHOP).unwrap();
+        ran(live, "UPDATE wp_ext_empty SET n = 7 WHERE id = 1").unwrap();
+        let until = Instant::now() + Duration::from_millis(150);
+        hyscribe_ext::within_deadline(until, || set(live, "blocked"))
+    })
+    .await;
+    assert_eq!(cut, Err(EXPIRED.into()));
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_row_one_free().await;
+    asked(&live, |live| live.rollback(Begun::Transaction)).await;
+
+    // 2. Commit attempted after the call's deadline rolls back on the server.
+    let expired = asked(&live, |live| {
+        live.begin(SHOP).unwrap();
+        ran(live, "UPDATE wp_ext_empty SET n = 8 WHERE id = 1").unwrap();
+        let now = Instant::now();
+        hyscribe_ext::within_deadline(now, || live.commit(Begun::Transaction))
+    })
+    .await;
+    assert!(expired.is_err(), "{expired:?}");
+    assert_row_one_free().await;
+
+    let done = sqlx::raw_sql("ROLLBACK").execute(&mut holder).await;
+    done.unwrap();
+    let _ = holder.close().await;
+    asked(&live, |live| live.drop_table("ext_empty").unwrap()).await;
+}

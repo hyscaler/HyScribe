@@ -967,6 +967,52 @@ fn a_visitor_s_repeated_refusals_count_even_when_reported_once() -> Result<(), F
     Ok(())
 }
 
+/// A later callback cannot make a failed query filter look successful.
+#[test]
+fn each_collection_callback_must_return_arguments() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let given = [Value::Array(Vec::new())];
+    let hook = "rest_post_query";
+    let may = |json: &str| {
+        let answer = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        request.0.may_collect(0, hook, &given, Some(&answer))
+    };
+    assert!(may(r#"{"errors":[]}"#));
+    assert!(may(r#"{"error_data":[]}"#));
+    assert!(!may(r#"{"errors":[],"error_data":[]}"#));
+    assert!(may(r#"{"code":"failed"}"#));
+    assert!(may(r#"{"message":"failed"}"#));
+    assert!(!may(
+        r#"{"code":"failed","message":"no","data":{"status":403}}"#
+    ));
+    assert!(!may("false"));
+    assert!(may("{}"));
+    assert_eq!(request.unrun(hook), 3);
+    Ok(())
+}
+
+/// An extension's own error on a collection query counts even if the
+/// next callback returns the original arguments.
+#[test]
+fn only_a_rest_query_counts_a_guest_error_as_unrun() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let mut entries = request.0.chain("ext_error").to_vec();
+    entries.extend_from_slice(request.0.chain("ext_echo"));
+    for (hook, failures) in [
+        ("rest_post_query", 1),
+        ("rest_prepare_post", 0),
+        ("another_query", 0),
+    ] {
+        let mut args = [Value::Array(Vec::new())];
+        request.0.fire(hook, &entries, &mut args, Fired::Filter);
+        assert_eq!(args, [Value::Array(Vec::new())]);
+        assert_eq!(request.unrun(hook), failures, "{hook}");
+    }
+    Ok(())
+}
+
 /// An extension hides its own entries and core's, never another's page.
 #[test]
 fn another_extension_s_entry_is_not_hidden() {

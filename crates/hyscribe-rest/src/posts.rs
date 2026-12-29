@@ -1159,7 +1159,7 @@ fn items(context: &Context, params: &Params, kind: Kind) -> Result<Response, Res
     let args = crate::filters::query_args(context, params, kind.name(), || {
         query_args(context, params, kind)
     })?;
-    if let Some(args) = args {
+    if let Some(args) = &args {
         let changed: Vec<&str> = args.changed().collect();
         if !context.site.change_posts(args.all(), &changed, &mut query) {
             return Err(crate::filters::refused(context, kind.name()));
@@ -1169,11 +1169,14 @@ fn items(context: &Context, params: &Params, kind: Kind) -> Result<Response, Res
     }
     let reads = context.site.reads();
     let posts = reads.query(&query);
-    // `found_posts` stays 0 for an empty page; past the first, it is
-    // counted again from the offset alone, which on the first finds
-    // nothing either.
+    // An empty page leaves `found_posts` at zero. The recount drops
+    // `paged` but keeps the explicit offset left by the filter.
     let total = if posts.is_empty() {
-        let offset = params.get("offset").map_or(0, Value::to_int).unsigned_abs();
+        let offset = match &args {
+            Some(args) => args.get("offset").filter(|value| value.is_numeric()),
+            None => params.get("offset"),
+        };
+        let offset = offset.map_or(0, hyscribe_phpser::absint);
         let recount = PostQuery {
             offset: u32::try_from(offset).unwrap_or(u32::MAX),
             ..query.clone()

@@ -8,7 +8,7 @@ use hyscribe_phpser::{Key, Value, parse_str};
 
 use crate::request::Params;
 use crate::response::Response;
-use crate::{Context, NotPorted, dispatch, ported, routes, schema};
+use crate::{Context, Halt, dispatch, ported, routes, schema};
 
 /// `rest_parse_embed_param()`: every relation, or only those listed.
 pub(crate) fn relations(embed: &Value) -> Option<Vec<(Key, Value)>> {
@@ -24,7 +24,7 @@ pub(crate) fn to_data(
     context: &Context,
     response: Response,
     embed: Option<&Option<Vec<(Key, Value)>>>,
-) -> Result<Value, NotPorted> {
+) -> Result<Value, Halt> {
     let data = response.into_data();
     let Some(rels) = embed else {
         return Ok(data);
@@ -50,7 +50,7 @@ pub(crate) fn to_data(
         return embed(data);
     }
     let items = data.as_array().unwrap_or_default().iter().cloned();
-    let embedded: Result<Vec<(Key, Value)>, NotPorted> =
+    let embedded: Result<Vec<(Key, Value)>, Halt> =
         items.map(|(key, item)| Ok((key, embed(item)?))).collect();
     Ok(Value::Array(embedded?))
 }
@@ -62,7 +62,7 @@ fn embed_links(
     data: Value,
     rels: Option<&[(Key, Value)]>,
     cache: &mut Vec<(Vec<u8>, Value)>,
-) -> Result<Value, NotPorted> {
+) -> Result<Value, Halt> {
     let links = data.get_str("_links").cloned().unwrap_or_default();
     let mut embedded = Vec::new();
     for (rel, links) in links.as_array().unwrap_or_default() {
@@ -107,7 +107,7 @@ fn embed_links(
 /// The data of `href` served as `WP_REST_Request::from_url()` reads it:
 /// in the `embed` context unless it asks for one, and a collection's
 /// largest page; nothing for a URL that is not the API's.
-pub(crate) fn serve(context: &Context, href: &[u8]) -> Result<Value, NotPorted> {
+pub(crate) fn serve(context: &Context, href: &[u8]) -> Result<Value, Halt> {
     let Some((route, mut get)) = from_url(context, href) else {
         return Ok(Value::Array(Vec::new()));
     };

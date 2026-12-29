@@ -246,6 +246,10 @@ impl Called {
 /// The filters of a query of comments on which `comments.add-where` answers.
 pub(crate) const COMMENT_CLAUSES: [&str; 2] = ["comments_clauses", "comment_feed_where"];
 
+fn rest_query(hook: &str) -> bool {
+    hook.starts_with("rest_") && hook.ends_with("_query")
+}
+
 /// How a chain's answers carry: `apply_filters()` takes each callback's
 /// answer, `do_action()` none, and an action that prints prints the
 /// strings answered. A step of a chain an extension fired takes the
@@ -1782,7 +1786,7 @@ impl Shared {
                     let callback = (hook, registered.callback);
                     self.may_query(ext, callback, args.first(), answer.as_ref())
                 }
-                Fired::Filter if hook.starts_with("rest_") && hook.ends_with("_query") => {
+                Fired::Filter if rest_query(hook) => {
                     self.may_collect(ext, hook, args, answer.as_ref())
                 }
                 Fired::Filter => true,
@@ -1850,15 +1854,20 @@ impl Shared {
         self.manages() || extension.tell_visitor(self.site.now())
     }
 
-    /// Whether an answer of extension `ext` to `rest_{$type}_query` asks by
-    /// meta and taxonomies its grants let it read; one that does not counts
-    /// as a callback that did not run, which refuses the collection.
+    /// Check each answer before a later callback can replace it. Both a
+    /// `WP_Error` and the SDK's `rest::error` cross as arrays.
     fn may_collect(&self, ext: usize, hook: &str, args: &[Value], answer: Option<&Value>) -> bool {
         let extension = self.extensions.list.get(ext);
         let (Some(extension), Some(given), Some(answer)) = (extension, args.first(), answer) else {
             return false;
         };
-        let asked = calls::conditions(&extension.grants, given, answer);
+        let has = |name: &str| answer.get_str(name).is_some();
+        let error = has("errors") && has("error_data") || has("code") && has("message");
+        let asked = if error || !matches!(answer, Value::Array(_)) {
+            Err(calls::SdkError::Invalid("expected query arguments".into()))
+        } else {
+            calls::conditions(&extension.grants, given, answer)
+        };
         if let Err(why) = &asked {
             self.count_unrun(hook);
             if self.tells(extension) {
@@ -2479,7 +2488,8 @@ impl Shared {
         match answer.map(lift) {
             Ok(Some(value)) => return Called::Answered(value),
             Ok(None) => {}
-            Err(Fault::Guest(_)) => return Called::Nothing,
+            // A collection may be public only after the callback narrows it.
+            Err(Fault::Guest(_)) if !rest_query(hook) => return Called::Nothing,
             Err(_) => return Called::Unrun,
         }
         if self.tells(extension) {

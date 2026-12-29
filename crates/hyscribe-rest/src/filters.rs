@@ -164,10 +164,8 @@ pub(crate) fn query_args(
         let args = || vec![request(context, params)];
         apply_filters_taking_any(&hook, Value::Array(given.clone()), args)
     };
-    let (answer, ran) = checked(&hook, fire);
-    ran.map_err(|Unrun| forbidden(context))?;
-    let Value::Array(all) = answer else {
-        return Err(refused(context, name));
+    let (Value::Array(all), Ok(())) = checked(&hook, fire) else {
+        return Err(RestError::FATAL);
     };
     let args = Args {
         changed: changed(&given, &all),

@@ -515,7 +515,7 @@ pub enum Answer {
     Served(Served),
     /// The write the request asks for, its checks passed.
     Write(Box<Pending>),
-    /// A fatal error in an extension's route: the 500 and the headers sent
+    /// A fatal error in an extension: the 500 and the headers sent
     /// before it, for the embedder to add PHP's error page to.
     Fatal(Served),
 }
@@ -586,9 +586,6 @@ impl Served {
     }
 }
 
-/// The request reaches what is not ported.
-struct NotPorted;
-
 /// Why dispatching stops before an answer.
 enum Halt {
     /// What is not ported, answered 501.
@@ -599,10 +596,18 @@ enum Halt {
     Fatal,
 }
 
-/// An embedded request, a GET, plans no write.
-impl From<Halt> for NotPorted {
-    fn from(_: Halt) -> NotPorted {
-        NotPorted
+impl Halt {
+    fn answer(self, mut served: Served) -> Answer {
+        match self {
+            Halt::NotPorted => Answer::Served(Served::not_ported()),
+            Halt::Write(pending) => Answer::Write(pending),
+            Halt::Fatal => {
+                // `wp_die()`'s status and headers.
+                served.status = 500;
+                served.no_cache();
+                Answer::Fatal(served)
+            }
+        }
     }
 }
 
@@ -966,15 +971,21 @@ pub fn preload(
         postpass_checks: Default::default(),
         user_agent: Some(agent),
     };
-    let response = match dispatch(&context, (method, route), (params, None), None) {
-        Ok(response) if response.status == 200 => response,
-        Ok(_) => return Preloaded::Left,
-        Err(_) => return Preloaded::NotPorted,
+    let dispatched = dispatch(&context, (method, route), (params, None), None);
+    let kept = |response: Response| {
+        if response.status != 200 {
+            return Ok(Preloaded::Left);
+        }
+        let headers = header_values(&response);
+        let embed = lookup(&get, "_embed").map(embed::relations);
+        let data = embed::to_data(&context, response, embed.as_ref())?;
+        Ok(Preloaded::Kept(data, headers))
     };
-    let headers = header_values(&response);
-    let embed = lookup(&get, "_embed").map(embed::relations);
-    let data = embed::to_data(&context, response, embed.as_ref());
-    data.map_or(Preloaded::NotPorted, |data| Preloaded::Kept(data, headers))
+    match dispatched.and_then(kept) {
+        Ok(answer) => answer,
+        Err(Halt::Fatal) => Preloaded::Left,
+        Err(_) => Preloaded::NotPorted,
+    }
 }
 
 /// A response's headers as its data: the collections set their totals as
@@ -1151,41 +1162,52 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
             };
             match dispatched {
                 Ok(response) => response,
-                Err(Halt::NotPorted) => return Answer::Served(Served::not_ported()),
-                Err(Halt::Write(pending)) => return Answer::Write(pending),
-                Err(Halt::Fatal) => {
-                    // `wp_die()`'s status and headers.
-                    served.status = 500;
-                    served.no_cache();
-                    return Answer::Fatal(served);
-                }
+                Err(halt) => return halt.answer(served),
             }
         }
     };
+    // An embedded collection can still fail. Send pagination headers only
+    // after all its callbacks have answered.
     let embed = get("_embed").map(embed::relations);
-    let response = match get("_envelope") {
+    let (status, headers, data) = match get("_envelope") {
         Some(_) => {
             let headers = header_values(&response);
             let status = Value::Int(i64::from(response.status));
-            let Ok(body) = embed::to_data(&context, response, embed.as_ref()) else {
-                return Answer::Served(Served::not_ported());
+            let body = match embed::to_data(&context, response, embed.as_ref()) {
+                Ok(body) => body,
+                Err(halt) => return halt.answer(served),
             };
             let envelope = object([("body", body), ("status", status), ("headers", headers)]);
-            Response::new(envelope, 200)
+            (200, Vec::new(), envelope)
         }
-        None => response,
+        None => {
+            let mut response = response;
+            let status = response.status;
+            let headers = std::mem::take(&mut response.headers);
+            let data = if method == "HEAD" {
+                Value::Null
+            } else if xml {
+                response.into_data()
+            } else {
+                match embed::to_data(&context, response, embed.as_ref()) {
+                    Ok(data) => data,
+                    Err(halt) => return halt.answer(served),
+                }
+            };
+            (status, headers, data)
+        }
     };
-    for (name, value) in &response.headers {
+    for (name, value) in &headers {
         served.send(name, value.clone());
     }
-    served.status = response.status;
+    served.status = status;
     let failed = overridden && (400..500).contains(&served.status);
     if user != 0 || verified == Some(false) || failed {
         served.no_cache();
     }
     // The XML is sent before the CORS headers, which come too late for it.
     if xml {
-        let Some(body) = oembed::create_xml(&response.into_data()) else {
+        let Some(body) = oembed::create_xml(&data) else {
             return Answer::Served(Served::not_ported());
         };
         served.send("Content-Type", format!("text/xml; charset={charset}"));
@@ -1211,10 +1233,7 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
             "Access-Control-Allow-Origin",
             String::from_utf8_lossy(&origin),
         );
-        served.send(
-            "Access-Control-Allow-Methods",
-            cors_methods(&response.headers),
-        );
+        served.send("Access-Control-Allow-Methods", cors_methods(&headers));
         served.send("Access-Control-Allow-Credentials", "true");
         served.send("Vary", "Origin");
     } else if request.method == "GET" && user == 0 {
@@ -1223,9 +1242,6 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
     if method == "HEAD" {
         return Answer::Served(served);
     }
-    let Ok(data) = embed::to_data(&context, response, embed.as_ref()) else {
-        return Answer::Served(Served::not_ported());
-    };
     // A 204, or data that is `null`, has no body, not even a JSONP callback,
     // and a 204 no content type either.
     if served.status == 204 {
@@ -1484,13 +1500,7 @@ fn dispatch(
             }
         }
     };
-    if answered
-        .as_ref()
-        .is_err_and(|error| error.code == response::NOT_PORTED)
-    {
-        return Err(Halt::NotPorted);
-    }
-    let response = answered.unwrap_or_else(RestError::into_response);
+    let response = answered.or_else(RestError::dispatched)?;
     Ok(finish(
         context,
         response,

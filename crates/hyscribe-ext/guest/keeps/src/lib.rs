@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use hyscribe_sdk::format::esc_html;
 use hyscribe_sdk::{
     Plugin, SdkError, Value, admin, blocks, comments, content, context, headers, hooks, json,
-    options, site, superglobals, urls,
+    options, rest, site, superglobals, urls,
 };
 
 hyscribe_sdk::callbacks! {
@@ -158,8 +158,18 @@ fn asked(args: Vec<Value>) -> Answer {
         _ => 0,
     };
     let state = state();
-    if state == "keep-nothing" {
-        return Ok(Value::Null);
+    match state.as_str() {
+        "keep-nothing" => return Ok(Value::Null),
+        "keep-fail" => return Err("private reason".into()),
+        "keep-rest-error" => return Ok(rest::error("kept", "private reason", 403)),
+        "keep-timeout" => loop {
+            core::hint::spin_loop();
+        },
+        "keep-query-error" => {
+            let error = r#"{"errors":{"kept":["private reason"]},"error_data":{"kept":403}}"#;
+            return Ok(Value::Json(error.into()));
+        }
+        _ => {}
     }
     let more = added(&state).get(at).copied().unwrap_or_default();
     Ok(merged(arg(&args, 0), more))
@@ -456,7 +466,11 @@ fn start(state: &str) -> Result<(), SdkError> {
     }
     match state {
         "keep-notin" | "keep-parent" | "keep-in" | "keep-tax" | "keep-meta" | "keep-size"
-        | "keep-order" | "keep-unserved" | "keep-ungranted" | "keep-nothing" => {
+        | "keep-order" | "keep-unserved" | "keep-ungranted" | "keep-nothing" | "keep-timeout"
+        | "keep-fail" | "keep-query-error" | "keep-rest-error" => {
+            if state == "keep-fail" {
+                hooks::on_filter("rest_wp_navigation_query", Cb::Asked, 10, 2)?;
+            }
             for name in TYPES {
                 hooks::on_filter(&format!("rest_{name}_query"), Cb::Asked, 10, 2)?;
             }

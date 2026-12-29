@@ -962,8 +962,12 @@ fn a_collection_filter_can_restore_an_excluded_item_but_must_finish() {
             let body = hyscribe_phpser::json_decode(&served.body).unwrap();
             assert_eq!(body.get_str("code"), Some(&text("rest_forbidden")));
         };
-        refused(hyscribe_model::hooks::scoped(&unrun(&[hook], None), ask));
-        refused(recorded(&[(hook, Value::Null)], ask).0);
+        for failed in [
+            hyscribe_model::hooks::scoped(&unrun(&[hook], None), ask),
+            recorded(&[(hook, Value::Null)], ask).0,
+        ] {
+            assert_eq!((failed.status, failed.body.len()), (500, 0), "{hook}");
+        }
         if route == "posts" {
             continue;
         }
@@ -1018,6 +1022,36 @@ fn the_post_filter_gets_sticky_ids_and_the_taxonomy_clause() {
     let args = given("sticky=0&exclude=11");
     let excluded = list(vec![int(11), int(7), int(9)]);
     assert_eq!(args.get_str("post__not_in"), Some(&excluded));
+}
+
+#[test]
+fn a_failed_query_stops_the_response_before_pagination() {
+    let default = content::default_install();
+    let target = "/?rest_route=/wp/v2/posts&per_page=1";
+    let get_posts = || get(default, "administrator", target);
+    let answers = [("rest_post_query", Value::Null)];
+    let (invalid, _) = hyscribe_testkit::hooks::recorded(&answers, get_posts);
+    assert_eq!(invalid.status, 500);
+    let dispatch = hyscribe_testkit::hooks::unrun(&["rest_comment_query"], None);
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        let embedded = format!("{target}&_embed=replies");
+        let failed = get(default, "administrator", &embedded);
+        assert_eq!(failed, invalid);
+        let oracle = Oracle::over(default, false);
+        let one = |path: &str| preload(&oracle, (1, b"", b"", 0), "GET", path.as_bytes());
+        for path in ["/wp/v2/comments", "/wp/v2/posts/1?_embed=replies"] {
+            assert_eq!(one(path), Preloaded::Left);
+        }
+        assert_eq!(one("/wp/v2/posts/999999"), Preloaded::Left);
+        let Preloaded::Kept(post, _) = one("/wp/v2/posts/1") else {
+            panic!("the post is preloaded");
+        };
+        assert_eq!(post.get_str("id"), Some(&Value::Int(1)));
+        let head = "/?rest_route=/wp/v2/posts/1&_method=HEAD&_embed=replies";
+        let response = get(default, "administrator", head);
+        assert_eq!(response.status, 200);
+        assert!(response.body.is_empty());
+    });
 }
 
 /// A callback is told the request and the item without what they hold of a

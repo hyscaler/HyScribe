@@ -15,7 +15,7 @@ use hyscribe_phpser::{Key, Value, parse_str};
 use crate::plugins::{self, Batched};
 use crate::posts::write::{Finish, Outcome, Writing};
 use crate::request::{Params, typed};
-use crate::response::{NOT_PORTED, Response, RestError, list, object, text};
+use crate::response::{Response, RestError, list, object, text};
 use crate::{
     Context, Endpoint, Halt, Pending, Permission, Plan, finish, gives_parameters, ported,
     responded, routes, validated, widgets, with_route,
@@ -277,13 +277,7 @@ fn finished(
     answered: Result<Response, RestError>,
     params: &Params,
 ) -> Result<Response, Halt> {
-    if answered
-        .as_ref()
-        .is_err_and(|error| error.code == NOT_PORTED)
-    {
-        return Err(Halt::NotPorted);
-    }
-    let response = answered.unwrap_or_else(RestError::into_response);
+    let response = answered.or_else(RestError::dispatched)?;
     Ok(finish(
         context,
         response,

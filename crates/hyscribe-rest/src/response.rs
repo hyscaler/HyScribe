@@ -6,6 +6,7 @@
 
 use hyscribe_phpser::{Key, Value, add_query_arg, add_query_values, urlencode_deep};
 
+use crate::Halt;
 use crate::filters::entry;
 
 /// A `WP_Error` with one code, its message and data.
@@ -58,6 +59,22 @@ impl RestError {
             code: NOT_PORTED,
             message: String::new(),
             data: Value::Null,
+        }
+    }
+
+    /// A callback failure that ends dispatch before the response filters.
+    pub(crate) const FATAL: RestError = RestError {
+        code: "hyscribe_fatal",
+        message: String::new(),
+        data: Value::Null,
+    };
+
+    /// Only ordinary REST errors can be embedded or put in an envelope.
+    pub(crate) fn dispatched(self) -> Result<Response, Halt> {
+        match self.code {
+            NOT_PORTED => Err(Halt::NotPorted),
+            code if code == Self::FATAL.code => Err(Halt::Fatal),
+            _ => Ok(self.into_response()),
         }
     }
 

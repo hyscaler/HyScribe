@@ -324,15 +324,31 @@ async fn an_answer_that_cannot_be_kept_to_shows_nothing() {
     kept.state("keep-same").await;
     for (path, open) in ASKED.iter().chain(&ONE).zip(&open) {
         let response = kept.get(&route(path)).await;
+        assert_eq!(response.status(), 200, "{path}");
         assert_eq!((kept_headers(&response), page_of(response).await), *open);
     }
     let refused = |status: u16| matches!(status, 401 | 500 | 501);
-    for state in ["keep-unserved", "keep-nothing", "keep-trap"] {
+    for state in [
+        "keep-unserved",
+        "keep-nothing",
+        "keep-trap",
+        "keep-timeout",
+        "keep-fail",
+        "keep-query-error",
+        "keep-rest-error",
+    ] {
         kept.state(state).await;
         for path in ASKED {
             let response = kept.get(&route(path)).await;
             let status = response.status().as_u16();
+            if state != "keep-unserved" {
+                assert_fatal(&response, state, path);
+            }
             let page = page_of(response).await;
+            if state != "keep-unserved" {
+                assert!(page.contains("There has been a critical error"), "{page}");
+                assert!(!page.contains("private reason"), "{page}");
+            }
             assert!(refused(status), "{state} {path}: {status} {page}");
             assert!(!page.contains("Kept"), "{state} {path}: {page}");
         }
@@ -350,6 +366,80 @@ async fn an_answer_that_cannot_be_kept_to_shows_nothing() {
         assert!(!page.contains("Kept"), "{path}: {page}");
         assert!(refused(status) || page.starts_with('['), "{path}: {status}");
     }
+}
+
+fn assert_fatal(response: &Response, state: &str, path: &str) {
+    assert_eq!(response.status(), 500, "{state} {path}");
+    let headers = response.headers();
+    let cache = headers["cache-control"].to_str().unwrap();
+    assert!(cache.contains("no-store"), "{cache}");
+    assert!(!headers.contains_key("x-wp-total"));
+    assert!(!headers.contains_key("x-wp-totalpages"));
+    for link in headers.get_all("link") {
+        let link = link.to_str().unwrap();
+        assert!(!link.contains("rel=\"next\"") && !link.contains("rel=\"prev\""));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_query_refuses_totals_and_embedded_lists() {
+    let _saves = SAVES.lock().await;
+    let kept = Kept::new().await;
+    kept.state("keep-fail").await;
+    for path in ASKED {
+        let head = route(&format!("{path}&_method=HEAD&per_page=1"));
+        assert_fatal(&kept.get(&head).await, "HEAD", path);
+    }
+    for path in [
+        "posts&_envelope=1",
+        "posts/871&_embed=replies",
+        "posts/871&_embed=wp:term&_envelope=1",
+    ] {
+        let response = kept.get(&route(path)).await;
+        assert_fatal(&response, "GET", path);
+        let page = page_of(response).await;
+        assert!(!page.contains("Kept"), "{path}: {page}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_site_editor_leaves_out_only_the_failed_preload() {
+    let _saves = SAVES.lock().await;
+    let kept = Kept::new().await;
+    for state in ["", "keep-fail"] {
+        kept.state(state).await;
+        let response = kept.asked("/hs-admin/site-editor", &kept.cookies).await;
+        assert_eq!(response.status(), 200);
+        let page = page_of(response).await;
+        let (_, rest) = page.split_once("createPreloadingMiddleware( ").unwrap();
+        let (json, _) = rest.split_once(" ) );").unwrap();
+        let memo = json_decode(json.as_bytes()).unwrap();
+        let paths = memo.as_array().unwrap().iter();
+        let mut paths = paths.map(|(key, _)| key.to_php_string());
+        let navigation = paths.any(|path| path.starts_with(b"/wp/v2/navigation?"));
+        assert_eq!(navigation, state.is_empty());
+        assert!(memo.get_str("/wp/v2/settings").is_some());
+        assert!(memo.get_path(&["OPTIONS", "/wp/v2/navigation"]).is_some());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recount_keeps_the_filtered_offset() {
+    let _saves = SAVES.lock().await;
+    let kept = Kept::new().await;
+    kept.state(r#"keep-args {"offset":100}"#).await;
+    for path in ["posts", "posts&page=2"] {
+        let response = kept.get(&route(path)).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["x-wp-total"], "0");
+        assert_eq!(response.headers()["x-wp-totalpages"], "0");
+        assert_eq!(page_of(response).await, "[]");
+    }
+    kept.state(r#"keep-args {"offset":"100x"}"#).await;
+    let response = kept.get(&route("posts&page=2")).await;
+    assert_eq!(response.status(), 400);
+    let page = page_of(response).await;
+    assert!(page.contains("rest_post_invalid_page_number"), "{page}");
 }
 
 /// An argument the host serves with a value it does not read as PHP would

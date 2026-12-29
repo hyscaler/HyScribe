@@ -551,10 +551,10 @@ async fn an_extension_s_sql_is_read_at_once() {
             let before = state(&db).await;
             let statement = core_write(&sql);
             if on_own {
-                account.extension(&statement, BOUNDS).await.unwrap();
+                account.extension("shop", &statement, BOUNDS).await.unwrap();
             } else {
                 let mut write = writer.begin().await.unwrap();
-                write.extension(&statement, BOUNDS).await.unwrap();
+                write.extension("shop", &statement, BOUNDS).await.unwrap();
                 // Nobody else reads it before the commit.
                 assert_eq!(state(&db).await, before, "{sql}");
                 write.commit().await.unwrap();
@@ -715,7 +715,7 @@ async fn what_is_above_is_read_once() {
     let renamed =
         crate::statement::tests::core_write("UPDATE wp_terms SET slug = 'top' WHERE term_id = 901");
     write
-        .extension(&renamed, crate::statement::tests::BOUNDS)
+        .extension("shop", &renamed, crate::statement::tests::BOUNDS)
         .await
         .unwrap();
     write.commit().await.unwrap();

@@ -3597,6 +3597,23 @@ async fn main_posts_take_an_extension_s_clauses() {
     assert_eq!(ids(&on_posts(&[])).await, [2, 1]);
 }
 
+/// A main query with an extension's clauses reads the tables they join too,
+/// so the object cache, which follows the posts alone here, keeps none.
+#[tokio::test]
+async fn main_posts_with_clauses_are_not_kept() {
+    let db = cache::tests::caching().await;
+    let query = PostQuery {
+        limit: 10,
+        ..PostQuery::default()
+    };
+    let clauses = commented("wp_", true);
+    db.main_posts(&query, Some(&clauses)).await.unwrap();
+    db.count_main_posts(&query, Some(&clauses)).await.unwrap();
+    assert_eq!(db.cache_stats().entries, 0);
+    db.main_posts(&query, None).await.unwrap();
+    assert_ne!(db.cache_stats().entries, 0);
+}
+
 /// Clauses of the posts whose taxonomy row, or a published child's of
 /// `child_type`, is one of `ids`.
 fn under(ids: &[i64], child_type: &str) -> hyscribe_sqlcheck::clauses::Clauses {

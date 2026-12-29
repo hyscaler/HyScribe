@@ -990,6 +990,11 @@ fn screen_loaded(admin: &Admin, name: &str, asked: &Asked, post: bool) -> Option
         return None;
     }
     let pagenow = format!("{}.php", if name.is_empty() { "index" } else { name });
+    let open = std::cell::LazyCell::new(|| may_open(admin, name, asked));
+    // The editors' screens ask the block editor's filters.
+    if ["post", "post-new"].contains(&name) && !*open {
+        return None;
+    }
     let (kind, taxonomy) = set_current_screen(admin, &running.request, &pagenow, asked);
     let older = match name {
         "post-new" if kind == "page" => Some("load-page-new.php"),
@@ -1005,7 +1010,7 @@ fn screen_loaded(admin: &Admin, name: &str, asked: &Asked, post: bool) -> Option
         .filter(|hook| running.request.attached(hook))
         .peekable();
     let saves = post && name == "options-permalink";
-    if saves || hooks.peek().is_none() || !may_open(admin, name, asked) {
+    if saves || hooks.peek().is_none() || !*open {
         return None;
     }
     let answer = hooks.find_map(|hook| {

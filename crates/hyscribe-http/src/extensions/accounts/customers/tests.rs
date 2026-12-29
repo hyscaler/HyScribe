@@ -242,9 +242,11 @@ async fn a_customer_s_change_is_bounded_and_fails_whole() {
     let changed = asked(&shop.live, move |live| {
         let begun = live.begin("shop").unwrap();
         let roles = BTreeSet::from(["customer".to_string()]);
+        let settled = hyscribe_ext::Site::settled(live);
         let changed = live.update_customer(ann, &fields(MOVED), &roles);
         let deleted = live.delete_customer(ann, None, &roles);
         live.rollback(begun);
+        assert!(!settled && hyscribe_ext::Site::settled(live));
         (changed, deleted)
     });
     assert_eq!(changed.await, (denied(UNSETTLED), denied(UNSETTLED)));

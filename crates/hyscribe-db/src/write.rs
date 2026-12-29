@@ -282,6 +282,8 @@ pub struct Write<'w> {
     pub(crate) core: Wrote,
     /// The server the transaction is open at, once a limited statement asked.
     pub(crate) server: Option<Server>,
+    /// The extension whose statement ran last, none for the action's own.
+    pub(crate) by: Option<String>,
 }
 
 /// An action's transaction: its own, from the pool, or a savepoint in the
@@ -503,6 +505,7 @@ impl<'w> Write<'w> {
                 posts: Cached::new(),
                 savepoints: Vec::new(),
                 server: None,
+                by: None,
             }),
             _ => Err(DbError(format!(
                 "the database's db_version ({}) is not one this release writes to ({} or {}), \
@@ -664,6 +667,7 @@ impl<'w> Write<'w> {
         if let Some(err) = &self.failed {
             return Err(err.clone());
         }
+        self.by = None;
         let result = match self.spend() {
             Ok(()) => run(self.tx.conn()).await,
             Err(err) => Err(err),

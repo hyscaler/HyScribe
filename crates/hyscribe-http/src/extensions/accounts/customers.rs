@@ -91,7 +91,7 @@ async fn sole_role(write: &mut Write<'_>, id: u64) -> Result<Option<String>, DbE
 impl Live {
     /// The site and who is acting on user `id`'s account, never on their own.
     fn staff(&self, id: u64) -> Result<(Arc<Site>, Posting), NotDone> {
-        let site = self.settled()?.0;
+        let site = self.settled_visit()?.0;
         let user = self.current();
         if user == 0 || user == id {
             return Err(NotDone::Denied(

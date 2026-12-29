@@ -69,7 +69,10 @@ pub fn current_screen(site: &dyn PostsSite, hook: &str, asked: &Asked) -> Curren
             let post = asked.get("post").or_else(|| asked.post("post_ID"));
             let post = post.map_or(0, Value::to_int);
             let found = u64::try_from(post).ok().filter(|post| *post != 0);
-            if let Some(post) = found.and_then(|post| site.post(post)) {
+            let found = found.and_then(|post| site.post(post));
+            // PHP tells the type of any post; here one that is not the user's
+            // to edit is no post.
+            if let Some(post) = found.filter(|post| site.can_post("edit_post", post)) {
                 is_block_editor =
                     crate::editor::block_editor(site, &post.post_type, post.id).unwrap_or_default();
                 kind = Some(post.post_type);

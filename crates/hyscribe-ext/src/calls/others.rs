@@ -308,8 +308,9 @@ pub(super) fn insert(
     let site = site.as_ref();
     state.grants.other_post(post_type).map_err(denied)?;
     person(state, site)?;
-    // The REST API let its user in by a nonce or an application password.
-    let sent = site.serving() == Some("rest") || shared.vouched(me, site.current_user());
+    // The REST API let its user in to the route, or the extension checked a
+    // nonce of theirs.
+    let sent = site.vouched() || shared.vouched(me, site.current_user());
     if post_type == "page" && !sent {
         return Err(denied(
             "a page is made for a person after a nonce they sent passed".into(),

@@ -46,6 +46,7 @@ fn a_request_has_its_screen() {
     let default = "default:administrator";
     let mixed = "mixed:administrator";
     let own = "e5own:administrator";
+    let subscriber = "default:subscriber";
     for (variant, hook, get, post, expected) in [
         (default, "index.php", "", "", "dashboard/dashboard////0"),
         (default, "link-add.php", "", "", "link/link/add///0"),
@@ -91,6 +92,9 @@ fn a_request_has_its_screen() {
             "post/post//post//1",
         ),
         (default, "post.php", "post=999999", "", "post/post//post//0"),
+        // Post 2 is a page, whose type is not told to who may not edit it.
+        (subscriber, "post.php", "post=2", "", "post/post//post//0"),
+        (default, "post.php", "post=2", "", "page/post//page//1"),
         (default, "post.php", "post=-1", "", "post/post//post//0"),
         (
             default,

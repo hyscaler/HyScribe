@@ -97,7 +97,7 @@ async fn a_core_table_s_write_empties_the_site_s_caches() {
     ] {
         let before = db.generation(Table::Posts);
         let statement = check(policy, &Prepared::raw(sql).unwrap()).unwrap();
-        let ran = db.extension(&statement, BOUNDS).await;
+        let ran = db.extension("shop", &statement, BOUNDS).await;
         assert_eq!(ran.is_ok(), sql.starts_with("SELECT"), "{sql}: {ran:?}");
         assert_eq!(db.generation(Table::Posts) != before, told, "{sql}");
     }
@@ -302,47 +302,55 @@ async fn statements_run_in_the_action() {
             &[Php::Int(1), text_of("a")],
         );
         let select = checked("SELECT n, message FROM wp_hss_log ORDER BY id", &[]);
-        write.extension(&select, BOUNDS).await.unwrap();
+        write.extension("shop", &select, BOUNDS).await.unwrap();
         assert!(!write.changes.loud, "a read writes nothing");
-        let inserted = write.extension(&insert, BOUNDS).await.unwrap();
+        let inserted = write.extension("shop", &insert, BOUNDS).await.unwrap();
         assert!(write.changes.loud, "what an extension writes is not known");
         assert_eq!(inserted.rows_affected, 2);
         assert!(inserted.insert_id > 0);
         assert_eq!(inserted.rows, Vec::<Vec<Option<Vec<u8>>>>::new());
-        let read = write.extension(&select, BOUNDS).await.unwrap();
+        let read = write.extension("shop", &select, BOUNDS).await.unwrap();
         assert_eq!(read.columns, ["n", "message"]);
         assert_eq!(
             read.rows,
             [[field("1"), field("a")], [field("2"), field("b")]]
         );
         assert_eq!(read.rows_affected, 0);
-        let again = write.extension(&insert, BOUNDS).await;
+        let again = write.extension("shop", &insert, BOUNDS).await;
         let Err(Unanswered::Server(message)) = again else {
             panic!("{again:?}");
         };
         assert!(message.starts_with("Duplicate entry '"), "{message}");
         let one_row = Bounds { rows: 1, ..BOUNDS };
-        let cut = write.extension(&select, one_row).await;
+        let cut = write.extension("shop", &select, one_row).await;
         assert_eq!(cut, Err(Unanswered::TooLarge));
         // Four bytes of values: exactly at the cap, then one past it.
         let at_cap = Bounds { bytes: 4, ..BOUNDS };
         assert_eq!(
-            write.extension(&select, at_cap).await.map(|a| a.rows.len()),
+            write
+                .extension("shop", &select, at_cap)
+                .await
+                .map(|a| a.rows.len()),
             Ok(2)
         );
         let past = Bounds { bytes: 3, ..BOUNDS };
         assert_eq!(
-            write.extension(&select, past).await,
+            write.extension("shop", &select, past).await,
             Err(Unanswered::TooLarge)
         );
         assert_eq!(
-            write.extension(&select, BOUNDS).await.unwrap().rows.len(),
+            write
+                .extension("shop", &select, BOUNDS)
+                .await
+                .unwrap()
+                .rows
+                .len(),
             2
         );
     }
     let mut write = writer.begin().await.unwrap();
     let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
-    let counted = write.extension(&count, BOUNDS).await.unwrap();
+    let counted = write.extension("shop", &count, BOUNDS).await.unwrap();
     assert_eq!(counted.rows, [[field("0")]]);
     drop(write);
     drop_log_table(&writer).await;
@@ -357,7 +365,7 @@ async fn a_truncate_runs_outside_the_action() {
     log_table(&writer, 3).await;
     let mut write = writer.begin().await.unwrap();
     let truncate = checked("TRUNCATE TABLE wp_hss_log", &[]);
-    let emptied = write.extension(&truncate, BOUNDS).await.unwrap();
+    let emptied = write.extension("shop", &truncate, BOUNDS).await.unwrap();
     let took = emptied.took;
     assert_eq!(
         emptied,
@@ -369,7 +377,7 @@ async fn a_truncate_runs_outside_the_action() {
     drop(write);
     let mut write = writer.begin().await.unwrap();
     let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
-    let counted = write.extension(&count, BOUNDS).await.unwrap();
+    let counted = write.extension("shop", &count, BOUNDS).await.unwrap();
     assert_eq!(counted.rows, [[field("0")]]);
     // MySQL has no such limit.
     let limit = sqlx::query_scalar("SELECT @@SESSION.max_statement_time")
@@ -379,7 +387,7 @@ async fn a_truncate_runs_outside_the_action() {
     drop(write);
     let closed = self::writer().await;
     closed.pool.close().await;
-    let truncated = closed.truncate(&truncate, BOUNDS).await;
+    let truncated = closed.truncate(("shop", &truncate), BOUNDS).await;
     assert!(
         matches!(truncated, Err(Unanswered::Failed(_))),
         "{truncated:?}"
@@ -406,13 +414,13 @@ async fn statements_are_cut_at_their_time() {
     };
     let started = std::time::Instant::now();
     assert_eq!(
-        write.extension(&huge, short).await,
+        write.extension("shop", &huge, short).await,
         Err(Unanswered::TimedOut)
     );
     assert!(started.elapsed() < Duration::from_secs(2));
     let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
     let started = std::time::Instant::now();
-    let counted = write.extension(&count, BOUNDS).await.unwrap();
+    let counted = write.extension("shop", &count, BOUNDS).await.unwrap();
     assert_eq!(counted.rows, [[field("300")]]);
     // Its own time, without the round trips round it.
     let took = counted.took;
@@ -490,6 +498,7 @@ fn raw(sql: &str) -> Parts<'_> {
         typed: None,
         params: &[],
         checked: None,
+        by: None,
     }
 }
 
@@ -516,7 +525,7 @@ async fn a_request_s_statements_ask_nothing_more() {
     let before = questions(&db).await;
     let posts = checked("SELECT ID FROM wp_posts WHERE ID < %d", &[Php::Int(9)]);
     for _ in 0..3 {
-        db.extension(&posts, BOUNDS).await.unwrap();
+        db.extension("shop", &posts, BOUNDS).await.unwrap();
     }
     let mut allowance = Allowance {
         time: Duration::from_secs(5),
@@ -537,9 +546,9 @@ async fn a_request_s_statements_ask_nothing_more() {
     assert_eq!(answered(&db, "SELECT CONNECTION_ID()").await, id);
     // `$wpdb` answers `FOUND_ROWS()` of the statement before.
     let few = checked("SELECT SQL_CALC_FOUND_ROWS ID FROM wp_posts LIMIT 1", &[]);
-    db.extension(&few, BOUNDS).await.unwrap();
+    db.extension("shop", &few, BOUNDS).await.unwrap();
     let found = checked("SELECT FOUND_ROWS()", &[]);
-    let found = db.extension(&found, BOUNDS).await.unwrap();
+    let found = db.extension("shop", &found, BOUNDS).await.unwrap();
     let all = answered(&db, "SELECT COUNT(*) FROM wp_posts").await;
     assert_eq!(found.rows, [[field(&all)]]);
     assert_ne!(all, "1");
@@ -554,13 +563,102 @@ async fn an_action_s_statements_ask_nothing_more() {
     let posts = checked("SELECT ID FROM wp_posts WHERE ID < %d", &[Php::Int(9)]);
     let mut asked = Vec::new();
     for _ in 0..3 {
-        write.extension(&posts, BOUNDS).await.unwrap();
+        write.extension("shop", &posts, BOUNDS).await.unwrap();
         let status = sqlx::raw_sql("SHOW SESSION STATUS LIKE 'Questions'");
         let row = status.fetch_one(write.tx.conn()).await.unwrap();
         asked.push(row.get::<String, _>(1).parse::<u64>().unwrap());
     }
     // The statement and the question itself.
     assert_eq!([asked[1] - asked[0], asked[2] - asked[1]], [2, 2]);
+}
+
+/// What the counts answer an extension that ran nothing before.
+const NOTHING: [&str; 2] = ["1", "-1"];
+
+/// `FOUND_ROWS()` and `ROW_COUNT()` as `by` is answered them, each asked
+/// after `before`.
+macro_rules! counts {
+    ($db:expr, $by:expr, $before:expr) => {{
+        let mut counts = Vec::new();
+        for function in ["FOUND_ROWS()", "ROW_COUNT()"] {
+            $before;
+            let count = checked(&format!("SELECT {function}"), &[]);
+            let answer = $db.extension($by, &count, BOUNDS).await.unwrap();
+            counts.push(String::from_utf8(answer.rows[0][0].clone().unwrap()).unwrap());
+        }
+        counts
+    }};
+}
+
+/// On a request's session an extension counts its own statement's rows, and
+/// never another's or HyScribe's.
+#[tokio::test]
+async fn a_request_s_counts_are_the_extension_s_own() {
+    let db = Db::connect(&fixture_config()).await.unwrap().for_request();
+    let all = answered(&db, "SELECT COUNT(*) FROM wp_posts").await;
+    let few = checked("SELECT SQL_CALC_FOUND_ROWS ID FROM wp_posts LIMIT 1", &[]);
+    let shop = async || drop(db.extension("shop", &few, BOUNDS).await.unwrap());
+    assert_eq!(counts!(db, "shop", shop().await), [&all, "-1"]);
+    assert_eq!(counts!(db, "blog", shop().await), NOTHING);
+    // Its own again after another's has none of either.
+    let blog = checked("SELECT ID FROM wp_posts", &[]);
+    assert_eq!(
+        counts!(db, "shop", {
+            shop().await;
+            db.extension("blog", &blog, BOUNDS).await.unwrap();
+        }),
+        NOTHING
+    );
+    let own = async || {
+        let posts = Sql::new("SELECT ID FROM {prefix}posts");
+        drop(db.timed(vec![posts], BOUNDS.time).await.unwrap());
+    };
+    assert_eq!(counts!(db, "shop", own().await), NOTHING);
+    let query = PostQuery {
+        limit: 1,
+        ..PostQuery::default()
+    };
+    let bounded = async || {
+        let mut allowance = Allowance {
+            time: Duration::from_secs(5),
+            until: None,
+        };
+        db.count_posts_by(&query, &mut allowance).await.unwrap()
+    };
+    assert_eq!(counts!(db, "shop", bounded().await), NOTHING);
+}
+
+/// In an action too, where the writes of the core and of another extension
+/// are not counted either.
+#[tokio::test]
+async fn an_action_s_counts_are_the_extension_s_own() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 3).await;
+    let mut write = writer.begin().await.unwrap();
+    let emptied = checked("DELETE FROM wp_hss_log WHERE n > %d", &[Php::Int(0)]);
+    let mark = checked("UPDATE wp_hss_log SET message = CONCAT(message, 'x')", &[]);
+    let counted = counts!(
+        write,
+        "shop",
+        write.extension("shop", &mark, BOUNDS).await.unwrap()
+    );
+    assert_eq!(counted[1], "3");
+    let other = counts!(
+        write,
+        "blog",
+        write.extension("shop", &mark, BOUNDS).await.unwrap()
+    );
+    assert_eq!(other, NOTHING);
+    let core = counts!(write, "shop", {
+        write.extension("shop", &mark, BOUNDS).await.unwrap();
+        write.update_option("blogname", b"Counted").await.unwrap();
+    });
+    assert_eq!(core, NOTHING);
+    write.extension("shop", &emptied, BOUNDS).await.unwrap();
+    let count = checked("SELECT ROW_COUNT()", &[]);
+    let count = write.extension("shop", &count, BOUNDS).await.unwrap();
+    assert_eq!(count.rows, [[field("3")]]);
 }
 
 /// Another request's statements run on a session of their own, and a
@@ -759,22 +857,22 @@ async fn a_deadlock_fails_the_action() {
     let mut second = writer.begin().await.unwrap();
     assert_eq!(
         first
-            .extension(&set(1), BOUNDS)
+            .extension("shop", &set(1), BOUNDS)
             .await
             .map(|a| a.rows_affected),
         Ok(1)
     );
     assert_eq!(
         second
-            .extension(&set(2), BOUNDS)
+            .extension("shop", &set(2), BOUNDS)
             .await
             .map(|a| a.rows_affected),
         Ok(1)
     );
     let (to_two, to_one) = (set(2), set(1));
-    let (one, two) = tokio::join!(first.extension(&to_two, BOUNDS), async {
+    let (one, two) = tokio::join!(first.extension("shop", &to_two, BOUNDS), async {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        second.extension(&to_one, BOUNDS).await
+        second.extension("shop", &to_one, BOUNDS).await
     });
     let (victim, survivor) = match one {
         Err(_) => ((one, first), (two, second)),
@@ -785,7 +883,7 @@ async fn a_deadlock_fails_the_action() {
     };
     assert!(message.starts_with("Deadlock"), "{message}");
     let mut victim = victim.1;
-    let after = victim.extension(&set(1), BOUNDS).await;
+    let after = victim.extension("shop", &set(1), BOUNDS).await;
     assert_eq!(after, Err(Unanswered::Failed(message)));
     assert!(victim.commit().await.is_err());
     assert_eq!(survivor.0.map(|a| a.rows_affected), Ok(1));
@@ -804,8 +902,11 @@ async fn failures_before_the_statement() {
     let mut write = writer.begin().await.unwrap();
     write.fail_after(0);
     let spent = Unanswered::Failed("the test's statement budget is spent".into());
-    assert_eq!(write.extension(&count, BOUNDS).await, Err(spent.clone()));
-    assert_eq!(write.extension(&count, BOUNDS).await, Err(spent));
+    assert_eq!(
+        write.extension("shop", &count, BOUNDS).await,
+        Err(spent.clone())
+    );
+    assert_eq!(write.extension("shop", &count, BOUNDS).await, Err(spent));
     let mut later = within(Duration::from_secs(1));
     let failed = write
         .count_query_posts_by(&PostQuery::default(), &mut later)
@@ -831,7 +932,7 @@ async fn failures_before_the_statement() {
         .execute(&writer.pool)
         .await
         .unwrap();
-    let gone = write.extension(&count, BOUNDS).await;
+    let gone = write.extension("shop", &count, BOUNDS).await;
     assert!(matches!(gone, Err(Unanswered::Failed(_))), "{gone:?}");
     let mut later = within(Duration::from_secs(1));
     assert!(
@@ -843,16 +944,16 @@ async fn failures_before_the_statement() {
     drop(write);
     let db = Db::connect(&fixture_config()).await.unwrap();
     let read = checked("SELECT ID FROM wp_posts ORDER BY ID LIMIT 2", &[]);
-    let rows = db.extension(&read, BOUNDS).await.unwrap().rows;
+    let rows = db.extension("shop", &read, BOUNDS).await.unwrap().rows;
     assert_eq!(rows, [[field("1")], [field("2")]]);
     let write_on_read = checked("DELETE FROM wp_hss_log", &[]);
-    let refused = db.extension(&write_on_read, BOUNDS).await;
+    let refused = db.extension("shop", &write_on_read, BOUNDS).await;
     let Err(Unanswered::Server(message)) = refused else {
         panic!("{refused:?}");
     };
     assert!(message.contains("READ ONLY"), "{message}");
     db.pool.close().await;
-    let closed = db.extension(&read, BOUNDS).await;
+    let closed = db.extension("shop", &read, BOUNDS).await;
     assert!(matches!(closed, Err(Unanswered::Failed(_))), "{closed:?}");
     drop_log_table(&writer).await;
 }
@@ -946,7 +1047,7 @@ async fn the_statements_corpus_gives_php_s_rows() {
     {
         let (name, prepared) = listed(line);
         let checked = check(policy, &prepared).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let answer = db.extension(&checked, CORPUS).await.unwrap();
+        let answer = db.extension("shop", &checked, CORPUS).await.unwrap();
         as_php(golden, name, &checked, &answer);
         ran += 1;
     }
@@ -1021,7 +1122,7 @@ async fn corpus<'w>(
     for line in list.lines().filter(|l| !l.starts_with('#')) {
         let (name, prepared) = listed(line);
         let checked = shop(&prepared).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let answer = write.extension(&checked, CORPUS).await;
+        let answer = write.extension("shop", &checked, CORPUS).await;
         let answer = answer.unwrap_or_else(|e| panic!("{name}: {e:?}: {}", checked.sql()));
         if counted || checked.kind() == Kind::Select {
             as_php(golden, name, &checked, &answer);
@@ -1047,7 +1148,7 @@ async fn the_commerce_corpus_gives_php_s_rows() {
     let mut write = corpus(&writer, state, files, true).await;
     // The driver asks for the rows matched, where PHP counts those changed.
     let same = Prepared::raw("UPDATE wp_wc_orders SET id = id WHERE id = 70").unwrap();
-    let same = write.extension(&shop(&same).unwrap(), CORPUS).await;
+    let same = write.extension("shop", &shop(&same).unwrap(), CORPUS).await;
     assert_eq!(same.map(|answer| answer.rows_affected), Ok(1));
     drop(write);
     drop_tables(&writer, state).await;
@@ -1083,7 +1184,10 @@ async fn a_long_value_is_refused_rather_than_cut() {
                    FROM {prefix}hsl_kinds WHERE id = 4) AS x"
             .replace("{prefix}", "wp_");
         let query = shop(&prepare(&sql, &[text_of(value)]).unwrap()).unwrap();
-        write.extension(&query, CORPUS).await.map(|a| a.rows)
+        write
+            .extension("shop", &query, CORPUS)
+            .await
+            .map(|a| a.rows)
     };
     let rows = |length: &str| Ok(vec![vec![Some(length.as_bytes().to_vec())]]);
     assert_eq!(lengths("abc").await, rows("3"));
@@ -1100,7 +1204,11 @@ async fn a_long_value_is_refused_rather_than_cut() {
     let mixed = "SELECT COALESCE(l, 'x') FROM wp_hsl_kinds \
                  WHERE s COLLATE utf8mb4_bin = tx COLLATE utf8mb4_general_ci";
     let mixed = write
-        .extension(&shop(&Prepared::raw(mixed).unwrap()).unwrap(), CORPUS)
+        .extension(
+            "shop",
+            &shop(&Prepared::raw(mixed).unwrap()).unwrap(),
+            CORPUS,
+        )
         .await;
     assert!(
         matches!(&mixed, Err(Unanswered::Server(why)) if why.contains("Illegal mix of collations")),
@@ -1131,11 +1239,11 @@ async fn stock_is_never_reserved_twice() {
     };
     let mut first = writer.begin().await.unwrap();
     let mut second = writer.begin().await.unwrap();
-    let one = first.extension(&reserve(1), BOUNDS).await.unwrap();
+    let one = first.extension("shop", &reserve(1), BOUNDS).await.unwrap();
     assert_eq!(one.rows_affected, 1);
     let wanted = reserve(2);
     let started = std::time::Instant::now();
-    let (two, ()) = tokio::join!(second.extension(&wanted, BOUNDS), async {
+    let (two, ()) = tokio::join!(second.extension("shop", &wanted, BOUNDS), async {
         tokio::time::sleep(Duration::from_millis(200)).await;
         first.commit().await.unwrap();
     });
@@ -1176,7 +1284,7 @@ async fn posts_without_a_meta_key_answer_as_without_scopes() {
         rows: 10_000,
         ..BOUNDS
     };
-    let answer = db.extension(&checked, wide).await.unwrap();
+    let answer = db.extension("shop", &checked, wide).await.unwrap();
     let scoped_ids: Vec<u64> = answer
         .rows
         .iter()
@@ -1190,7 +1298,7 @@ async fn posts_without_a_meta_key_answer_as_without_scopes() {
     );
     let checked = scoped(&update).unwrap();
     let mut write = writer.begin().await.unwrap();
-    let answer = write.extension(&checked, wide).await.unwrap();
+    let answer = write.extension("shop", &checked, wide).await.unwrap();
     assert_eq!(answer.rows_affected, u64::try_from(plain.len()).unwrap());
 }
 
@@ -1241,7 +1349,7 @@ async fn a_number_against_text_stays_outside_the_scope() {
     )
     .execute(write.tx.conn())
     .await;
-    let scoped = write.extension(&statement, BOUNDS).await;
+    let scoped = write.extension("shop", &statement, BOUNDS).await;
     assert!(
         scoped.is_ok(),
         "{scoped:?}, the plain comparison: {every:?}"
@@ -1296,7 +1404,7 @@ async fn scope_costs() {
             ..BOUNDS
         };
         for _ in 0..runs {
-            write.extension(&statement, rows).await.unwrap();
+            write.extension("shop", &statement, rows).await.unwrap();
         }
         println!("scoped: {:?} {sql}", started.elapsed() / runs);
         let started = std::time::Instant::now();
@@ -1344,7 +1452,7 @@ async fn statement_costs() {
     let mut write = writer.begin().await.unwrap();
     let started = std::time::Instant::now();
     for _ in 0..runs {
-        write.extension(&statement, BOUNDS).await.unwrap();
+        write.extension("shop", &statement, BOUNDS).await.unwrap();
     }
     println!(
         "run with its limit: {:?} a statement",
@@ -1369,8 +1477,8 @@ async fn statement_costs() {
             let started = std::time::Instant::now();
             for _ in 0..runs {
                 let answer = match path {
-                    "action" => write.extension(&statement, BOUNDS).await,
-                    _ => request.extension(&statement, BOUNDS).await,
+                    "action" => write.extension("shop", &statement, BOUNDS).await,
+                    _ => request.extension("shop", &statement, BOUNDS).await,
                 };
                 answer.unwrap();
             }
@@ -1404,7 +1512,7 @@ async fn statement_costs() {
     let mut write = writer.begin().await.unwrap();
     for _ in 0..3 {
         let started = std::time::Instant::now();
-        let answer = write.extension(&all, caps).await.unwrap();
+        let answer = write.extension("shop", &all, caps).await.unwrap();
         let bytes: usize = answer.rows.iter().flatten().flatten().map(Vec::len).sum();
         println!(
             "{} rows, {bytes} bytes: {:?}",
@@ -1415,6 +1523,7 @@ async fn statement_costs() {
     let started = std::time::Instant::now();
     let cut = write
         .extension(
+            "shop",
             &all,
             Bounds {
                 rows: 1_000,
@@ -1566,7 +1675,7 @@ async fn told(db: &Db, sql: &str, time: Duration) -> String {
         Err(refused) => return format!("refused {refused:?}"),
     };
     let bounds = Bounds { time, ..BOUNDS };
-    match db.extension(&checked, bounds).await {
+    match db.extension("shop", &checked, bounds).await {
         Ok(answer) => format!("rows {:?}", answer.rows),
         Err(Unanswered::Server(_)) => "an error".into(),
         Err(other) => format!("{other:?}"),
@@ -1660,7 +1769,7 @@ async fn no_error_or_time_oracle_reads_past_a_scope() {
                     time: Duration::from_millis(300),
                     ..BOUNDS
                 };
-                answers.push(match write.extension(&checked, bounds).await {
+                answers.push(match write.extension("shop", &checked, bounds).await {
                     Ok(answer) => format!("affected {}", answer.rows_affected),
                     Err(Unanswered::Server(_)) => "an error".into(),
                     Err(other) => format!("{other:?}"),
@@ -1757,7 +1866,7 @@ async fn a_write_by_condition_reads_few_rows() {
         }
         let before = rows_read(&mut write).await;
         let answer = write
-            .extension(&scoped(sql).unwrap(), BOUNDS)
+            .extension("shop", &scoped(sql).unwrap(), BOUNDS)
             .await
             .unwrap();
         let read = rows_read(&mut write).await - before;
@@ -1797,7 +1906,7 @@ async fn no_statement_reaches_past_its_scope() {
     };
     let ask = async |sql: &str| {
         let checked = scoped(sql).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
-        db.extension(&checked, wide)
+        db.extension("shop", &checked, wide)
             .await
             .unwrap_or_else(|e| panic!("{sql}: {e:?}"))
     };
@@ -1860,7 +1969,7 @@ async fn no_statement_reaches_past_its_scope() {
     let mut write = writer.begin().await.unwrap();
     let mut run = async |sql: &str| {
         let checked = scoped(sql).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
-        let answer = write.extension(&checked, BOUNDS).await;
+        let answer = write.extension("shop", &checked, BOUNDS).await;
         answer
             .unwrap_or_else(|e| panic!("{sql}: {e:?}"))
             .rows_affected

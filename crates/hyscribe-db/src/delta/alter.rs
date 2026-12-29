@@ -131,17 +131,13 @@ pub fn read(sql: &str, prefix: &str, own: &[String]) -> Result<Alter, String> {
 
 impl Writer {
     /// Runs `alter` on a connection of its own; the server's error where it
-    /// refuses it, the table then as it was.
-    pub async fn alter_own(&self, alter: &Alter) -> Result<(), DbError> {
-        self.alter_within(alter, BUILD).await
-    }
-
-    async fn alter_within(&self, alter: &Alter, time: Duration) -> Result<(), DbError> {
+    /// refuses it or it took `time`, the table then as it was.
+    pub async fn alter_own(&self, alter: &Alter, time: Duration) -> Result<(), DbError> {
         let sql = alter.sql();
         ddl(self, async |conn| {
             let id = connection_id(conn).await?;
             let altered = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(conn);
-            match tokio::time::timeout(time, altered).await {
+            match tokio::time::timeout(time.min(BUILD), altered).await {
                 Ok(altered) => altered.map(drop),
                 Err(_) => {
                     kill(&self.pool, id).await;

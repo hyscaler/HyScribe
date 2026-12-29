@@ -4759,6 +4759,7 @@ fn a_post_of_another_type_is_written_for_the_person() {
     test_site.set_option("ext_serving", "page");
     assert!(denied("not written in a page request"));
     test_site.set_option("ext_serving", "rest");
+    test_site.set_option("ext_vouched", "1");
     test_site.set_user(0);
     assert!(denied("no one is signed in"));
     test_site.set_user(2);
@@ -5280,7 +5281,8 @@ fn a_page_is_made_after_the_person_s_nonce() {
         test_site.set_option("ext_serving", kind);
         insert("page").map_err(|why| format!("{why:?}"))
     };
-    for kind in ["page", "admin"] {
+    // Nor in the hooks before the REST API checked its nonce.
+    for kind in ["page", "admin", "rest"] {
         assert!(
             made(kind)
                 .unwrap_err()
@@ -5288,7 +5290,9 @@ fn a_page_is_made_after_the_person_s_nonce() {
         );
     }
     assert_eq!(insert("post"), Ok(7));
+    test_site.set_option("ext_vouched", "1");
     assert_eq!(made("rest"), Ok(7));
+    test_site.delete_option("ext_vouched").unwrap();
     // Another extension's check and another person's nonce are not theirs.
     request.0.vouch(1, 2);
     request.0.vouch(0, 9);
@@ -5629,6 +5633,7 @@ fn the_terms_and_the_image_of_a_copy_reach_the_site_exactly() {
     let (store, _request, _site) = live_over(grants, test_site.clone());
     let state = store.data();
     test_site.set_option("ext_serving", "rest");
+    test_site.set_option("ext_vouched", "1");
     test_site.set_user(2);
     let sent = |postarr: &str| {
         assert_eq!(insert_post(state, postarr), Ok(7), "{postarr}");
@@ -6078,15 +6083,20 @@ fn a_policy_text_is_suggested_after_admin_init() {
     assert_eq!(request.policy_content().len(), 1);
 }
 
-/// On `admin_init` a redirect stays on the site: a host the site approved
-/// counts on the other hooks that redirect only.
+/// On `admin_init` and as a core screen loads a redirect stays on the site: a
+/// host the site approved counts on the other hooks that redirect only.
 #[test]
-fn admin_init_redirects_to_no_approved_host() {
+fn admin_init_and_core_screens_redirect_to_no_approved_host() {
     let grants = crate::Grants {
         redirect_hosts: ["pay.example".to_string()].into(),
         ..crate::Grants::default()
     };
-    for (hook, approved) in [("admin_init", false), ("load-tools_page_ext", true)] {
+    for (hook, approved) in [
+        ("admin_init", false),
+        ("load-edit.php", false),
+        ("load-tools_page_ext", true),
+        ("wp_ajax_x.php", true),
+    ] {
         let (store, request, _site) = live_store(grants.clone());
         request.0.entered(hook, true);
         let (to, by) = ("https://pay.example/x".to_string(), "Ext".to_string());
@@ -6096,6 +6106,33 @@ fn admin_init_redirects_to_no_approved_host() {
         );
         let answer = crate::request::Answer::Redirect(to, 302, by, approved);
         assert_eq!(request.answer(), Some(answer), "{hook}");
+    }
+}
+
+/// A download follows the nonce on an extension's own page, and never comes
+/// from a core screen, which has not asked its own capability yet.
+#[test]
+fn a_core_screen_serves_no_download() {
+    let grants = crate::Grants {
+        serve_folders: ["downloads".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    for (hook, own) in [("load-edit.php", false), ("load-tools_page_ext", true)] {
+        let (store, request, _site) = live_store(grants.clone());
+        request.0.entered(hook, true);
+        // A hook the extension fires within it changes nothing.
+        request.0.entered("load-own", false);
+        request.0.pass_nonce();
+        let file = ("downloads/a.pdf".into(), "a.pdf".into(), None, false);
+        let sent = serve(store.data(), file);
+        match own {
+            true => assert_eq!(sent, Ok(())),
+            false => assert!(
+                matches!(&sent, Err(SdkError::Denied(why)) if why.contains("own page")),
+                "{sent:?}"
+            ),
+        }
+        assert_eq!(request.answer().is_some(), own);
     }
 }
 
@@ -6652,9 +6689,23 @@ fn own_tables_change_where_the_checks_passed() {
     assert!(matches!(not_one, Err(SdkError::Invalid(_))));
     state.altering = MAX_ALTERING - Duration::from_nanos(1);
     assert_eq!(alter(state), Ok(()));
+    // The change is given what is left of it.
+    assert_eq!(
+        site.option("ext_alter_time"),
+        Some(Value::String(b"1ns".to_vec()))
+    );
     state.altering = MAX_ALTERING;
     assert!(matches!(alter(state), Err(SdkError::Failed(why)) if why.contains("too long")));
     state.altering = Duration::ZERO;
+    // A save's hooks or an open transaction, whoever's; not in an upgrade.
+    site.set_option("ext_unsettled", "1");
+    let unsettled = "no save and no transaction open";
+    denied(alter(state), unsettled);
+    denied(drop_table(state, "log"), unsettled);
+    state.lifecycle = Some(Lifecycle::Upgrade);
+    assert_eq!(alter(state), Ok(()));
+    state.lifecycle = None;
+    site.delete_option("ext_unsettled").unwrap();
     state.queried = true;
     assert!(matches!(alter(state), Err(SdkError::Invalid(why)) if why.contains("first statement")));
     // A capability alone, and no grant.

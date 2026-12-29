@@ -131,8 +131,8 @@ impl Live {
     }
 
     /// [`Live::visited`], with nothing written that could still be undone.
-    fn settled(&self) -> Result<(Arc<Site>, Arc<Visit>), NotDone> {
-        if !lock(&self.9).closed() || hyscribe_write::actions::firing() {
+    fn settled_visit(&self) -> Result<(Arc<Site>, Arc<Visit>), NotDone> {
+        if !hyscribe_ext::Site::settled(self) {
             return Err(NotDone::Denied(UNSETTLED.into()));
         }
         self.visited()
@@ -193,7 +193,7 @@ impl Live {
         password: Option<&str>,
         grants: &Grants,
     ) -> Result<Result<u64, String>, NotDone> {
-        let (site, visit) = self.settled()?;
+        let (site, visit) = self.settled_visit()?;
         let id = self.current();
         let mut reads = self.reads(&site, &visit);
         reads.act_as(id, lock(&self.4.token).clone());
@@ -252,7 +252,7 @@ impl Live {
         password: &str,
         remember: bool,
     ) -> Result<SignedOn, NotDone> {
-        let (site, visit) = self.settled()?;
+        let (site, visit) = self.settled_visit()?;
         if site.sessions.is_none() {
             return Err(NotDone::Failed(READ_ONLY.into()));
         }
@@ -277,7 +277,7 @@ impl Live {
 
     /// `wp_set_current_user()` and `wp_set_auth_cookie()` of user `id`.
     pub(super) fn begin_session(&self, id: u64, remember: bool) -> Result<(), NotDone> {
-        let (site, visit) = self.settled()?;
+        let (site, visit) = self.settled_visit()?;
         let reads = self.reads(&site, &visit);
         reads.find(id);
         self.keep(reads, &visit, id, (remember, false))?;

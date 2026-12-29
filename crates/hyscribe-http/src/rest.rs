@@ -730,6 +730,11 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
     request.client = client.as_ref();
     let viewer = request.user(&rest);
     rest.reads.render_as(viewer);
+    // Core's routes fire their hooks as the user the check left, no longer the
+    // cookie's.
+    if let Some(plugins) = &rest.plugins {
+        plugins.act_as(viewer);
+    }
     let answered = hyscribe_rest::answer(&rest, &request);
     let unfiltered_upload = hyscribe_rest::Site::can(&rest, user, "unfiltered_upload", &[]);
     let Rest { reads, .. } = rest;

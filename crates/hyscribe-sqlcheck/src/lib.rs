@@ -260,6 +260,7 @@ pub struct CheckedStatement {
     scoped: bool,
     core: bool,
     locking: bool,
+    counts: bool,
 }
 
 impl CheckedStatement {
@@ -314,6 +315,12 @@ impl CheckedStatement {
     /// so a `SELECT` runs where writes do.
     pub fn locking(&self) -> bool {
         self.locking
+    }
+
+    /// Whether it asks what the connection's statement before it counted
+    /// (`FOUND_ROWS()`, `ROW_COUNT()`).
+    pub fn counts(&self) -> bool {
+        self.counts
     }
 }
 
@@ -446,6 +453,7 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
         scoped: walked.scoped,
         core: walked.core,
         locking: walked.locking,
+        counts: walked.counts,
     })
 }
 

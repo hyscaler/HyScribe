@@ -145,7 +145,7 @@ async fn the_tables_change_as_php_changes_them() {
         let row: Vec<&str> = golden.next().unwrap().split('\t').collect();
         let php = |at: usize| String::from_utf8(hyscribe_testkit::unhex(row[at])).unwrap();
         let alter = read(&sql, "wp_", &own(&[&format!("hsa_{case}")])).unwrap();
-        let ran = writer.alter_own(&alter).await;
+        let ran = writer.alter_own(&alter, BUILD).await;
         assert_eq!(
             (row[0], row[1] == "1"),
             (case.as_str(), ran.is_ok()),
@@ -182,7 +182,7 @@ async fn a_change_is_bounded_in_time() {
     )
     .unwrap();
     let started = std::time::Instant::now();
-    let changed = writer.alter_within(&alter, Duration::from_millis(300));
+    let changed = writer.alter_own(&alter, Duration::from_millis(300));
     let err = changed.await.unwrap_err();
     assert!(err.to_string().contains("the table took too long"), "{err}");
     assert!(started.elapsed() < Duration::from_secs(4));

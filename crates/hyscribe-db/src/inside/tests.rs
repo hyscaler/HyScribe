@@ -182,7 +182,10 @@ async fn a_request_keeps_nothing_of_a_transaction() {
     let open = Open::begin(Arc::new(writer), Duration::from_secs(30)).await;
     let open = open.unwrap().run(async |write| {
         for (_, sql) in changes("mine") {
-            write.extension(&core_write(&sql), BOUNDS).await.unwrap();
+            write
+                .extension("shop", &core_write(&sql), BOUNDS)
+                .await
+                .unwrap();
         }
     });
     let held = Arc::new(Held(std::sync::Mutex::new(open.await)));

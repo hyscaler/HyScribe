@@ -1584,6 +1584,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         posts: Default::default(),
         held: false,
         server: None,
+        by: None,
     };
     // Each statement runs: the error one leaves would stop the next.
     macro_rules! alone {

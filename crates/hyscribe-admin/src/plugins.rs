@@ -866,19 +866,19 @@ fn single_row(
         &filter_args,
     ));
     let meta: Vec<String> = meta.into_iter().map(|(_, item)| item).collect();
-    let hidden_class = if hidden.contains(&"description") {
-        " hidden"
-    } else {
-        ""
+    // HyScribe's own part never hides with the column.
+    let own = grants(plugin, active);
+    let (hidden_class, named, described) = match hidden.contains(&"description") {
+        true => (" hidden", own, String::new()),
+        false => ("", String::new(), own),
     };
     format!(
-        "<tr class=\"{class}{update}\" data-slug=\"{}\" data-plugin=\"{}\"><td class='check-column'>{checkbox}</td><th scope='row' class='plugin-title column-primary' aria-label='{}'><strong>{name}</strong>{}</th><td class='column-description desc{hidden_class}'>\n\t\t\t\t\t\t<div class='plugin-description'><p>{description}</p></div>\n\t\t\t\t\t\t<div class='{class} second plugin-version-author-uri'>{}</div>{}</td></tr>",
+        "<tr class=\"{class}{update}\" data-slug=\"{}\" data-plugin=\"{}\"><td class='check-column'>{checkbox}</td><th scope='row' class='plugin-title column-primary' aria-label='{}'><strong>{name}</strong>{}{named}</th><td class='column-description desc{hidden_class}'>\n\t\t\t\t\t\t<div class='plugin-description'><p>{description}</p></div>\n\t\t\t\t\t\t<div class='{class} second plugin-version-author-uri'>{}</div>{described}</td></tr>",
         esc_attr(slug.as_bytes()),
         esc_attr(plugin.file.as_bytes()),
         esc_attr(name.as_bytes()),
         row_actions(&actions, true),
-        meta.join(" | "),
-        grants(plugin, active)
+        meta.join(" | ")
     ) + &update_row(site, plugin, &name, active, shown)
 }
 

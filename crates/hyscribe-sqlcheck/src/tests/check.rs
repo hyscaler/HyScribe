@@ -964,3 +964,20 @@ fn a_long_literal_is_bound_in_parts() {
     assert_eq!(split.typed_params().concat(), long.repeat(2));
     assert_eq!(split.params(), [long.clone(), long]);
 }
+
+/// A statement that asks what the one before it counted says so, wherever it
+/// asks.
+#[test]
+fn what_asks_of_the_statement_before_is_told() {
+    for (sql, counts) in [
+        ("SELECT found_rows()", true),
+        ("SELECT a FROM wp_log WHERE a = (SELECT ROW_COUNT())", true),
+        ("INSERT INTO wp_log (a) VALUES (FOUND_ROWS())", true),
+        ("SELECT SQL_CALC_FOUND_ROWS a FROM wp_log", false),
+        ("SELECT LAST_INSERT_ID(), COUNT(*) FROM wp_log", false),
+        ("SELECT 'FOUND_ROWS()'", false),
+    ] {
+        let checked = run_checked(&Prepared::raw(sql).unwrap(), false, &scopes()).unwrap();
+        assert_eq!(checked.counts(), counts, "{sql}");
+    }
+}

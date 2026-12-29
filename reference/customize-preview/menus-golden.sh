@@ -28,8 +28,11 @@ cleanup() {
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$MU"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-customize-menus.php" < "$ROOT/reference/customize-preview/menus.php"
-sed 's/theme_mods_hyscribe-theme/theme_mods_twentytwentyfive/; s/\b81\([12]\)\b/80\1/g' "$ROOT/reference/writes/customize-menus.sql" \
-  | "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress
+# PHP's first page view wrote the theme's options already.
+{
+  echo "DELETE FROM wp_options WHERE option_name = 'theme_mods_twentytwentyfive';"
+  sed 's/theme_mods_hyscribe-theme/theme_mods_twentytwentyfive/; s/\b81\([12]\)\b/80\1/g' "$ROOT/reference/writes/customize-menus.sql"
+} | "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress
 curl -s -o /dev/null -c "$TMP/jar" -b 'wordpress_test_cookie=WP%20Cookie%20check' \
   --data-urlencode 'log=admin' --data-urlencode 'pwd=reference-only-password' -d 'testcookie=1' "$BASE/wp-login.php"
 nonce=$(curl -s -b "$TMP/jar" "$BASE/?hs_nonce=preview")

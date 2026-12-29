@@ -102,6 +102,21 @@ async fn a_customer_is_deleted_as_php_deletes_them() {
     assert_eq!(seen, 26);
 }
 
+/// Every line of `reference/shop-staff/registered.list`: a deleted customer's
+/// posts of an extension's types, one with authors and one without.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_s_registered_posts_go_as_php_deletes_them() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins, config, jars) = with_customers(dir.path()).await;
+    let wrote = include_str!("../../../../../../../reference/shop-staff/registered.sql");
+    raw_sql(&config, wrote).await;
+    hyscribe_db::cache::flush(&config);
+    let golden = include_str!("../../../../../tests/golden/extension-staff-registered.tsv");
+    let seen = staffed((&site, &config, &jars), golden, DELETE_ROWS).await;
+    assert_eq!(seen, 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn user_deletions_take_registered_posts_from_every_entry_point() {
     let _saves = SAVES.lock().await;

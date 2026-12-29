@@ -1556,13 +1556,17 @@ fn json_error(status: u16, body: &'static str) -> Refusal {
     }
 }
 
-/// `wp_is_uuid( $uuid )`: five groups of hexadecimal digits.
+/// `wp_is_uuid( $uuid )`: five groups of hexadecimal digits,
+/// lower case ones alone.
 pub fn is_uuid(uuid: &str) -> bool {
     let groups: Vec<&str> = uuid.split('-').collect();
     let sizes = [8, 4, 4, 4, 12];
     groups.len() == sizes.len()
         && groups.iter().zip(sizes).all(|(group, size)| {
-            group.len() == size && group.bytes().all(|byte| byte.is_ascii_hexdigit())
+            group.len() == size
+                && group
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         })
 }
 

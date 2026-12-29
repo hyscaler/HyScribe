@@ -46,6 +46,10 @@ exclude_re = [
     "hyscribe-render/src/site\\.rs:.*replace Site::rendered_styles -> Vec<String> with vec!\\[\\]",
     # render Site: both expressions return a fresh Arc containing an empty vector.
     "hyscribe-render/src/site\\.rs:.*replace Site::registered_templates -> Arc<Vec<hyscribe_model::block_templates::RegisteredTemplate>> with Arc::new\\(vec!\\[\\]\\)$",
+    # render Site: the defaults find no post of a changed loop, no nickname and no plugin's patterns, each its type's default.
+    "hyscribe-render/src/site\\.rs:.*replace Site::loop_query -> LoopFound with Default::default",
+    "hyscribe-render/src/site\\.rs:.*replace Site::nickname -> Vec<u8> with vec!\\[\\]",
+    "hyscribe-render/src/site\\.rs:.*replace Site::plugin_patterns -> std::sync::Arc<crate::theme::PluginPatterns> with Arc::new\\(Default::default\\(\\)\\)",
     # An admin site without extensions adds no widgets or admin bar items.
     "hyscribe-admin/src/dashboard\\.rs:.*replace DashboardSite::extension_widgets -> Vec<ExtWidget> with vec!\\[\\]",
     "hyscribe-admin/src/admin_bar\\.rs:.*replace BarSite::extension_nodes -> Vec<ExtNode> with vec!\\[\\]",

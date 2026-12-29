@@ -1891,6 +1891,32 @@ fn the_comment_time_filter_is_handed_its_arguments() {
     );
 }
 
+/// A preview's title stands after a block that uses no query, as before it:
+/// only a query block's own takes the page's post object away.
+#[test]
+fn a_block_without_a_query_keeps_the_previewed_post() {
+    let theme = twentytwentyfive();
+    let site = crate::fixture::DefaultInstall { home: Vec::new() };
+    let previewed = Post {
+        title: b"As previewed".to_vec(),
+        ..site.post(1).unwrap()
+    };
+    let request = Request {
+        post: Some(1),
+        posts: vec![previewed],
+        singular: true,
+        ..Request::default()
+    };
+    let title = "<!-- wp:post-title /-->";
+    for before in ["", "<!-- wp:site-title /-->"] {
+        let markup = format!("{before}{title}");
+        let page =
+            crate::template::Renderer::new(&theme, &site, &request).render(markup.as_bytes());
+        let page = String::from_utf8(page).unwrap();
+        assert!(page.contains(">As previewed</h2>"), "{page}");
+    }
+}
+
 /// What a render fired but the theme JSON's own filters.
 fn without_theme_json(
     fired: Vec<hyscribe_testkit::hooks::Fired>,

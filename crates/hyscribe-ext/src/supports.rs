@@ -74,13 +74,13 @@ pub(crate) fn changed(args: &Value, feature: &str, change: Change) -> Result<Val
     match change {
         Change::Add if name == b"editor" && !has(&kept, b"autosave") => {
             return Err(SdkError::Invalid(
-                "editor is added to a type that supports autosave".into(),
+                "editor is added only to a type that supports autosave".into(),
             ));
         }
         Change::Add => put(&mut kept, name, Value::Bool(true)),
         Change::Remove if name == b"autosave" && has(&kept, b"editor") => {
             return Err(SdkError::Invalid(
-                "autosave is removed from a type that does not support editor".into(),
+                "autosave is removed only from a type that does not support editor".into(),
             ));
         }
         Change::Remove => kept.retain(|(held, _)| *held != name),

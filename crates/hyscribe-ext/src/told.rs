@@ -254,13 +254,17 @@ const COMMENT_FILTERS: [&str; 2] = ["preprocess_comment", "pre_comment_approved"
 /// The commenter's address in a comment's data.
 const ADDRESS: &str = "comment_author_IP";
 
+fn is_address((key, _): &(Key, Value)) -> bool {
+    *key == Key::String(ADDRESS.into())
+}
+
 /// `value` without the `comment_author_IP` of a comment's data.
 fn without_ip(value: &Value) -> Value {
     match value {
         Value::Array(entries) => Value::Array(
             entries
                 .iter()
-                .filter(|(key, _)| *key != Key::String(ADDRESS.into()))
+                .filter(|entry| !is_address(entry))
                 .cloned()
                 .collect(),
         ),
@@ -312,10 +316,9 @@ pub(crate) fn answered(grants: &Grants, hook: &str, given: &Value, mut answer: V
         }
     }
     if !grants.comment_client {
-        let address = |(key, _): &(Key, Value)| *key == Key::String(ADDRESS.into());
-        entries.retain(|entry| !address(entry));
+        entries.retain(|entry| !is_address(entry));
         let given = given.as_array().unwrap_or_default();
-        entries.extend(given.iter().find(|entry| address(entry)).cloned());
+        entries.extend(given.iter().find(|entry| is_address(entry)).cloned());
     }
     answer
 }

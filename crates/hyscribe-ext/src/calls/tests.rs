@@ -6318,7 +6318,7 @@ fn post_type_support_is_for_the_extension_s_own_types() {
     assert_eq!(call(state, "book", &"x".repeat(40), Change::Add), Ok(()));
     assert_eq!(
         call(state, "book", "autosave", Change::Remove),
-        invalid("autosave is removed from a type that does not support editor")
+        invalid("autosave is removed only from a type that does not support editor")
     );
     // Registered again, a type keeps its features, and these are counted.
     let again = |state: &mut State| {

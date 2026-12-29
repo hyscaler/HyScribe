@@ -1856,6 +1856,82 @@ fn the_terms_a_filter_reads_are_bounded() {
     assert_eq!(asked(circle), found);
 }
 
+/// A read's lists hold 5000 items together, whoever sends them in a body,
+/// which a URL has no room for: more are not served, and none is compared
+/// with every other.
+#[test]
+fn the_items_a_read_lists_are_bounded() {
+    let site = term_filters_site(|_| {});
+    let asked = |method: &str, route: &str, body: String| {
+        let case = RestCase {
+            who: "administrator".into(),
+            method: method.into(),
+            target: format!("/?rest_route=/wp/v2/{route}"),
+            flags: "json".into(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: body.into_bytes(),
+        };
+        serve_with(&site, &case).status
+    };
+    let ids = |count: u32| {
+        let ids = (0..count).map(|id| format!("\"{}\"", 900_000 + id));
+        ids.collect::<Vec<_>>().join(",")
+    };
+    for (route, name) in [
+        ("posts", "include"),
+        ("posts", "exclude"),
+        ("posts", "author"),
+        ("posts", "categories"),
+        ("posts", "tags_exclude"),
+        ("pages", "parent"),
+        ("comments", "exclude"),
+        ("comments", "author_exclude"),
+        ("categories", "include"),
+        ("tags", "exclude"),
+        ("tags", "slug"),
+        ("users", "include"),
+        ("users", "exclude"),
+        ("media", "parent_exclude"),
+        ("search", "exclude"),
+    ] {
+        let list = |count| format!("{{\"{name}\":[{}]}}", ids(count));
+        assert_eq!(asked("GET", route, list(4_990)), 200, "{route} {name}");
+        assert_eq!(asked("GET", route, list(5_001)), 501, "{route} {name}");
+        assert_eq!(asked("HEAD", route, list(5_001)), 501, "{route} {name}");
+        // A text is a list of what its commas part.
+        let text = format!("{{\"{name}\":\"{}\"}}", ids(200_000).replace('"', ""));
+        assert_eq!(asked("GET", route, text), 501, "{route} {name}");
+    }
+    // The lists count together, and those in a filter's own arguments.
+    let two = |count| format!("{{\"include\":[{}],\"exclude\":[1]}}", ids(count));
+    assert_eq!(asked("GET", "categories", two(4_999)), 200);
+    assert_eq!(asked("GET", "categories", two(5_000)), 501);
+    let terms = |count| format!("{{\"categories\":{{\"terms\":[{}]}}}}", ids(count));
+    assert_eq!(asked("GET", "posts", terms(4_990)), 200);
+    assert_eq!(asked("GET", "posts", terms(5_000)), 501);
+    // What a write sends is its own checks' to bound.
+    let written = format!("{{\"title\":\"a\",\"slug\":[{}]}}", ids(5_001));
+    assert_eq!(asked("POST", "posts", written), 400);
+}
+
+/// A post is asked to have at most 256 terms of a taxonomy: they are counted
+/// for each post.
+#[test]
+fn the_terms_a_post_has_all_of_are_bounded() {
+    let site = term_filters_site(|_| {});
+    let asked = |count: u32| {
+        let terms: Vec<String> = (0..count).map(|id| (900_000 + id).to_string()).collect();
+        let terms = terms.join(",");
+        let filter = format!("categories[terms]={terms}&categories[operator]=AND");
+        let target = format!("/?rest_route=/wp/v2/posts&{filter}");
+        ask(&site, "visitor", "GET", &target).status
+    };
+    assert_eq!(asked(256), 200);
+    assert_eq!(asked(257), 501);
+}
+
 /// A route described without arguments or a schema gains nothing of an
 /// extension's taxonomies.
 #[test]

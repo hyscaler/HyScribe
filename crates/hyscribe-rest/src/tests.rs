@@ -894,6 +894,57 @@ fn filters_of_collections_and_templates_are_kept_to() {
     assert_eq!((served.status, items), (200, Vec::new()));
 }
 
+/// `rest_post_query` is handed the clauses `prepare_tax_query()` and the
+/// formats make, the terms as they were sent.
+#[test]
+fn a_filter_is_handed_the_tax_query() {
+    let handed = |sent: &str| {
+        let keeps = std::sync::Arc::new(Keeps::on("rest_post_query"));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = keeps.clone();
+        let target = format!("/?rest_route=/wp/v2/posts{sent}");
+        hyscribe_model::hooks::scoped(&dispatch, || {
+            get(content::default_install(), "administrator", &target)
+        });
+        let args = keeps.given.lock().unwrap()[0].clone();
+        assert_eq!(args.get_str("post_type"), Some(&text("post")));
+        let json = |given| String::from_utf8(hyscribe_phpser::json_encode(given).unwrap());
+        args.get_str("tax_query").map(|given| json(given).unwrap())
+    };
+    assert_eq!(handed(""), None);
+    let standard = r#"{"taxonomy":"post_format","field":"slug","operator":"NOT EXISTS"}"#;
+    let aside = |terms: &str| {
+        format!(r#"{{"taxonomy":"post_format","field":"slug","terms":{terms},"operator":"IN"}}"#)
+    };
+    let formats = handed("&format=standard").unwrap();
+    assert_eq!(formats, format!(r#"{{"relation":"OR","0":{standard}}}"#));
+    let formats = handed("&format=aside").unwrap();
+    let first = aside(r#"["post-format-aside"]"#);
+    assert_eq!(formats, format!(r#"{{"relation":"OR","0":{first}}}"#));
+    let formats = handed("&format=standard,aside").unwrap();
+    let second = aside(r#"{"1":"post-format-aside"}"#);
+    let both = format!(r#"{{"relation":"OR","0":{standard},"1":{second}}}"#);
+    assert_eq!(formats, both);
+    let clause = |taxonomy: &str, terms: &str, children: bool, operator: &str| {
+        format!(
+            r#"{{"taxonomy":"{taxonomy}","field":"term_id","terms":{terms},"include_children":{children},"operator":"{operator}"}}"#
+        )
+    };
+    let every = "&categories[terms]=3,2,3&categories[include_children]=1&categories[operator]=AND";
+    let category = clause("category", "[3,2,3]", true, "AND");
+    assert_eq!(handed(every).unwrap(), format!("[{category}]"));
+    let others = "&categories_exclude=4&tags=5&format=standard,aside&tax_relation=OR";
+    let (left_out, tag) = (
+        clause("category", "[4]", false, "NOT IN"),
+        clause("post_tag", "[5]", false, "IN"),
+    );
+    assert_eq!(
+        handed(&format!("{every}{others}")).unwrap(),
+        format!(
+            r#"{{"relation":"OR","0":{category},"1":{left_out},"2":{tag},"3":{{"relation":"AND","0":{both}}}}}"#
+        )
+    );
+}
+
 /// A callback is told the request and the item without what they hold of a
 /// person or a secret, which the answer keeps.
 #[test]

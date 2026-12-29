@@ -14,6 +14,7 @@
 //! - **Portable SQL.** Queries are standard SQL; what is not portable is
 //!   written by the engine's [`Dialect`] (ADR 0014).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -2304,7 +2305,10 @@ impl Db {
             let terms: Result<Vec<Term>, DbError> =
                 rows.and_then(|rows| rows.iter().map(term).collect());
             terms.map(|mut terms| {
-                terms.sort_by_key(|term| ids.iter().position(|id| *id == term.id));
+                // A term's first place counts, so the later ones go in first.
+                let places = ids.iter().copied().enumerate().rev();
+                let places: HashMap<u64, usize> = places.map(|(at, id)| (id, at)).collect();
+                terms.sort_by_key(|term| places.get(&term.id).copied());
                 terms
             })
         })
@@ -3900,8 +3904,9 @@ pub const READ_WHEN_OFF: &[&str] = &[
 ];
 
 /// The prefixes of the options of [`READ_WHEN_OFF`]'s kind whose names
-/// carry an ID: a widget's settings and a theme's mods.
-pub const READ_WHEN_OFF_PREFIXES: &[&str] = &["widget_", "theme_mods_"];
+/// carry an ID or a name: a widget's settings, a theme's mods and the default
+/// term of an extension's taxonomy.
+pub const READ_WHEN_OFF_PREFIXES: &[&str] = &["widget_", "theme_mods_", "default_term_"];
 
 /// SQL assembled only from fixed fragments, with bound values.
 #[derive(Clone)]

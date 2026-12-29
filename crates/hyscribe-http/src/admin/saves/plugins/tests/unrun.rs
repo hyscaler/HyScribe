@@ -447,3 +447,27 @@ async fn an_unchecked_capability_is_refused() {
         assert_eq!(screen.status(), 200, "{callback}");
     }
 }
+
+/// The block editor's filters run for who the menu lets in to the editor's
+/// screen, and not for who it turns away.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_s_filters_wait_for_the_menu() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let checked = Checked::new(dir.path()).await;
+    let users = include_str!("../../../../../../../reference/rest/users.sql");
+    raw_sql(&checked.config, users).await;
+    checked.on("trap", "use_block_editor_for_post_type").await;
+    let faults = checked._plugins.path().join("hyscribe-test");
+    let faults = faults.join(hyscribe_ext::faults::VISITORS);
+    for (login, path, status) in [
+        ("subscriber", "post-new", 403),
+        ("contributor", "post-new", 200),
+    ] {
+        let cookies = super::duplicates::logged_in(&checked.site, login).await;
+        let _ = std::fs::remove_file(&faults);
+        let answer = live(&checked.site, &format!("/hs-admin/{path}"), &cookies).await;
+        assert_eq!(answer.status(), status, "{login} {path}");
+        assert_eq!(faults.exists(), status == 200, "{login} {path}");
+    }
+}

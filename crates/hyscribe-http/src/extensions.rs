@@ -3948,16 +3948,20 @@ pub(crate) fn upgrade(site: &Site) {
 }
 
 /// One request at a time creates default terms, so two never both create one.
-static CREATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static CREATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The most default terms one request creates: the next ones create the rest.
+pub(crate) const CREATED_AT_ONCE: usize = 10;
 
 /// The `default_term` of each taxonomy the request's extensions registered,
 /// which `register_taxonomy()` creates on any request that finds none: the
-/// site read again where one was written, each taxonomy's in an action of its
-/// own. A request that finds them kept only reads, and one that fails is
+/// site read again where this one wrote any, each taxonomy's in an action of
+/// its own. A request that finds them kept only reads, and one that fails is
 /// tried again by the next. Nothing in shadow mode.
 pub(crate) async fn default_terms(site: &Site, running: &Running) -> Option<Site> {
     let writer = site.writer.as_deref()?;
     let mut wrote = false;
+    let mut left = CREATED_AT_ONCE;
     for own in Dispatch::taxonomies(&*running.request) {
         let Some(default) = DefaultTerm::of(&own.args) else {
             continue;
@@ -3968,10 +3972,16 @@ pub(crate) async fn default_terms(site: &Site, running: &Running) -> Option<Site
         if kept.await.unwrap_or(true) {
             continue;
         }
+        if left == 0 {
+            break;
+        }
+        left -= 1;
+        // The request's time limit ends the wait here, not in what blocks.
+        let _one = CREATING.lock().await;
         let taxonomy = Registered::of(&own);
         let kept = keep_default(writer, &default, &taxonomy);
         match tokio::task::block_in_place(|| Handle::current().block_on(kept)) {
-            Ok(()) => wrote = true,
+            Ok(new) => wrote |= new,
             Err(why) => eprintln!("taxonomy {}: its default term: {why:?}", own.name),
         }
     }
@@ -3981,16 +3991,16 @@ pub(crate) async fn default_terms(site: &Site, running: &Running) -> Option<Site
     site.reloaded().await.ok()
 }
 
-/// `default` of `taxonomy` found or created, and committed.
+/// `default` of `taxonomy` found or created, and committed: whether it wrote.
 async fn keep_default(
     writer: &Writer,
     default: &DefaultTerm,
     taxonomy: &Registered,
-) -> Result<(), TermError> {
-    let _one = CREATING.lock().await;
+) -> Result<bool, TermError> {
     let mut write = writer.begin().await?;
-    default.keep(&mut write, taxonomy).await?;
-    Ok(write.commit().await?)
+    let wrote = default.keep(&mut write, taxonomy).await?;
+    write.commit().await?;
+    Ok(wrote)
 }
 
 /// Runs one extension's `upgrade` in the action `write`, the extensions

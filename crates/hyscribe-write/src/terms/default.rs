@@ -4,22 +4,24 @@
 //! `register_taxonomy()` creates and keeps in `default_term_<name>`.
 
 use hyscribe_db::{Db, DbError, Write};
-use hyscribe_model::TermQuery;
+use hyscribe_model::{TermOrder, TermQuery};
 use hyscribe_phpser::{Value, php_trim, stripslashes};
 use hyscribe_render::formatting::sanitize_title;
 
 use super::edit::insert;
 use super::objects::TermRef;
-use super::{Registered, TermArgs, TermError, TermIds, existing, exists_slug, sanitize_name};
+use super::{
+    Registered, TaxonomyRef, TermArgs, TermError, TermIds, existing, exists_slug, sanitize_name,
+};
 use crate::options::update_option;
-use crate::steps::Steps;
+use crate::steps::{Steps, step};
 
 /// The most characters `wp_terms.name` holds; PHP's database class refuses
 /// to insert a longer name.
 const NAME_CHARS: usize = 200;
 
 /// The `default_term` argument as `WP_Taxonomy::set_props()` reads it, its
-/// texts slashed as `wp_insert_term()` takes them.
+/// texts read as slashed ones, as `wp_insert_term()` does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DefaultTerm {
     /// `name`.
@@ -55,7 +57,7 @@ impl DefaultTerm {
     }
 
     /// Whether `stored`, the option `default_term_<taxonomy>`, already names
-    /// the term `term_exists()` finds, so registering writes nothing.
+    /// the term registering would keep in it, so it writes nothing.
     pub async fn is_kept(
         &self,
         db: &Db,
@@ -70,8 +72,11 @@ impl DefaultTerm {
             taxonomy: taxonomy.to_string(),
             slugs,
             names,
+            order: Some((TermOrder::TermId, false)),
+            limit: Some(1),
             ..TermQuery::default()
         };
+        // A name of punctuation only has no slug, and finds the first term.
         let slug = exists_slug(php_trim(&name)).map(String::into_bytes);
         let by_slug = first(slug.into_iter().collect(), Vec::new());
         let mut found = db.term_query(&by_slug).await?;
@@ -79,34 +84,60 @@ impl DefaultTerm {
             let by_name = first(Vec::new(), vec![sanitize_name(php_trim(&name))]);
             found = db.term_query(&by_name).await?;
         }
-        let found = found.iter().map(|term| term.id).min();
-        let found = found.map(|id| id.to_string().into_bytes());
-        Ok(found.as_deref() == Some(stored))
+        if found.is_empty() {
+            let by_id = TermQuery {
+                include: vec![term_id(stored)],
+                ..first(Vec::new(), Vec::new())
+            };
+            found = db.term_query(&by_id).await?;
+            found.retain(|term| self.names(&term.name));
+        }
+        Ok(matches!(&found[..], [term] if term.id.to_string().as_bytes() == stored))
+    }
+
+    /// Whether `name` is the one a term inserted as this has. `term_exists()`
+    /// takes the slashes off once more than that and can miss the term, on
+    /// which PHP inserts another on every request.
+    fn names(&self, name: &[u8]) -> bool {
+        sanitize_name(&self.name) == name
     }
 
     /// `register_taxonomy()`'s "Add default term": the term found by its
-    /// name or inserted, and the option that keeps its ID.
+    /// name or inserted, and the option that keeps its ID. Whether it wrote:
+    /// another request may have since [`DefaultTerm::is_kept`] was asked.
     pub async fn keep(
         &self,
         write: &mut Write<'_>,
         taxonomy: &Registered,
-    ) -> Result<(), TermError> {
-        let mut steps = Steps::new(write);
-        let found = self.found_or_inserted(&mut steps, taxonomy).await;
-        let id = steps.finish(found)?.term_id;
+    ) -> Result<bool, TermError> {
         let option = format!("default_term_{}", taxonomy.name);
+        let mut steps = Steps::new(write);
+        let stored = step!(steps, option_value(&option));
+        let found = self.found_or_inserted(&mut steps, taxonomy, stored.as_deref());
+        let found = found.await;
+        let id = steps.finish(found)?.term_id;
+        if stored == Some(id.to_string().into_bytes()) {
+            return Ok(false);
+        }
         update_option(write, &option, &Value::Int(id.cast_signed()), None).await?;
-        Ok(())
+        Ok(true)
     }
 
     async fn found_or_inserted(
         &self,
         steps: &mut Steps<'_, '_, TermError>,
         taxonomy: &Registered,
+        stored: Option<&[u8]>,
     ) -> Result<TermIds, TermError> {
-        let taxonomy = taxonomy.into();
+        let taxonomy = TaxonomyRef::from(taxonomy);
         if let Some(term) = existing(steps, taxonomy, TermRef::Text(&self.name)).await {
             return Ok(TermIds::from(&term));
+        }
+        if let Some(stored) = stored {
+            let kept = step!(steps, term_in(taxonomy.name(), term_id(stored)));
+            if let Some(term) = kept.filter(|term| self.names(&term.name)) {
+                return Ok(TermIds::from(&term));
+            }
         }
         let args = TermArgs {
             slug: Some(&sanitize_title(&self.slug)),
@@ -115,6 +146,12 @@ impl DefaultTerm {
         };
         insert(steps, taxonomy, &self.name, &args).await
     }
+}
+
+/// The term ID an option holds.
+fn term_id(stored: &[u8]) -> u64 {
+    let id = Value::String(stored.to_vec()).to_int();
+    id.unsigned_abs()
 }
 
 #[cfg(test)]

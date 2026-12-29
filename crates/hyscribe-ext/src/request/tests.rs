@@ -222,11 +222,8 @@ fn map_meta_cap_callbacks_run_for_own_capabilities() -> Result<(), Fault> {
     assert_eq!(ask("edit_pages"), caps(&["edit_pages"]));
     let bare = Arc::new(Extensions {
         list: loaded.extensions.list.clone(),
-<<<<<<< HEAD
         pages: Vec::new(),
-=======
         failed: Vec::new(),
->>>>>>> gh-start-fails
         chains: std::collections::BTreeMap::new(),
         block_names: std::collections::BTreeMap::new(),
         widget_names: std::collections::BTreeMap::new(),

@@ -1156,12 +1156,9 @@ impl Extension {
 /// them by priority, then in the order added, as WordPress runs them.
 pub struct Extensions {
     pub(crate) list: Vec<Arc<Extension>>,
-<<<<<<< HEAD
     pub(crate) pages: Vec<(usize, AdminPage)>,
-=======
     /// Active extensions whose `init` failed, with their remembered deciding hooks.
     pub(crate) failed: Vec<Arc<FailedStart>>,
->>>>>>> gh-start-fails
     pub(crate) chains: BTreeMap<String, Vec<(usize, usize)>>,
     /// Each block type's place: the extension, then its `block_types`, the
     /// first registered of a name.

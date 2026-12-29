@@ -229,16 +229,17 @@ pub(crate) async fn seen(site: &Arc<Site>, viewer: Option<&Arc<Viewer>>, post: &
     }
 }
 
-/// Whether `redirect_canonical()` keeps a redirect to `post`, which it
-/// drops for one the user cannot see: a private one they may read is kept.
+/// Whether `redirect_canonical()` keeps a redirect to a post of `id` and
+/// resolved `status`: a private one the user may read is kept.
 pub(crate) async fn private_readable(
     site: &Arc<Site>,
     viewer: Option<&Arc<Viewer>>,
-    post: &Post,
+    id: u64,
+    status: &str,
 ) -> bool {
-    let private = post_status_flags(&post.status).is_some_and(|(_, private)| private);
+    let private = post_status_flags(status).is_some_and(|(_, private)| private);
     match viewer {
-        Some(viewer) if private => viewer.can(site, "read_post", post.id).await,
+        Some(viewer) if private => viewer.can(site, "read_post", id).await,
         _ => false,
     }
 }
@@ -280,21 +281,6 @@ pub(crate) async fn previewed(
         post.excerpt = autosave.excerpt;
     }
     post
-}
-
-/// `post`, which the main query shows the user, as
-/// `wp_force_plain_post_permalink()` sees it: a private one is shown only
-/// to who may read it, so it links as a published one.
-pub(crate) fn linked(post: &Post) -> Post {
-    let status = if post.status == "private" {
-        "publish"
-    } else {
-        &post.status
-    };
-    Post {
-        status: status.to_string(),
-        ..post.clone()
-    }
 }
 
 /// `query`, a list's, as `WP_Query` makes it for the user: their readable

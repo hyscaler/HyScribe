@@ -414,8 +414,10 @@ fn unfiltered_link(
     if !shown || post.parent != 0 && !parent.as_ref().is_some_and(viewable) {
         return plain();
     }
+    // `_get_page_link()` ignores `page_on_front` for a parent page.
     let parent_link = parent.map(|parent| {
-        String::from_utf8_lossy(&crate::permalinks::post_permalink(site, &parent)).into_owned()
+        String::from_utf8_lossy(&crate::permalinks::link_with_front(site, &parent, None))
+            .into_owned()
     });
     links
         .attachment_link(&home, post, parent_link.as_deref(), sample)

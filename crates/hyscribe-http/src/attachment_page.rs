@@ -42,9 +42,9 @@ pub(crate) struct Asked<'a> {
     pub query: &'a HashMap<String, String>,
     /// The request as made.
     pub original: &'a Uri,
-    /// The query var that found it: `name` finds a single post, an
-    /// attachment only without a parent, and `pagename` one with a parent as
-    /// a page.
+    /// The query var that found it: `name`, `p` or `page_id` finds a single
+    /// post (an attachment only without a parent), and `pagename` or `page_id`
+    /// one with a parent as a page.
     pub key: &'static str,
 }
 
@@ -71,12 +71,19 @@ impl Asked<'_> {
         let canonical = pretty && self.alone();
         let id = self.query.get("attachment_id");
         let by_id = canonical && id.is_some_and(|id| !is_empty_string(id.as_bytes()));
-        let drop: &[&str] = if by_id { &["attachment_id"] } else { &[] };
+        let by_p = pretty && self.key == "p";
+        let drop: &[&str] = if by_id {
+            &["attachment_id"]
+        } else if by_p {
+            &["p", "post_type"]
+        } else {
+            &[]
+        };
         let to = if pages {
             canonical.then_some(facts.link.as_str())
         } else {
             // Without a file's address only the query's change is left.
-            facts.url.as_deref().or(by_id.then_some(&asked))
+            facts.url.as_deref().or((by_id || by_p).then_some(&asked))
         };
         let raw_query = self.original.query();
         let location = tack_with(to?, raw_query, drop, false);
@@ -94,10 +101,10 @@ pub(crate) async fn outcome(
     asked: Asked<'_>,
     beneath: &mut Option<Request>,
 ) -> Result<Outcome, DbError> {
-    let attachment = asked.key != "name" || post.parent == 0;
+    let attachment = !matches!(asked.key, "name" | "p" | "page_id") || post.parent == 0;
     let wanted = post.clone();
     let mut facts = site
-        .read_through(Facts::default(), move |reads| {
+        .read_through(viewer, Facts::default(), move |reads| {
             let parent = (wanted.parent != 0).then(|| reads.post(wanted.parent));
             Facts {
                 status: post_status(reads, &wanted),
@@ -114,7 +121,10 @@ pub(crate) async fn outcome(
     let own = std::mem::replace(&mut post.status, std::mem::take(&mut facts.status));
     let seen = viewer::seen(site, viewer, &post).await;
     if seen == viewer::Seen::Hidden {
-        return Ok(Outcome::Page(Box::new(not_found(site, false))));
+        return Ok(Outcome::Page(Box::new(Page {
+            hidden: own != "auto-draft",
+            ..not_found(site, false)
+        })));
     }
     let preview = php_set(
         &parse_str(asked.original.query().unwrap_or_default().as_bytes()),
@@ -136,7 +146,7 @@ pub(crate) async fn outcome(
         let kept = match facts.parent.filter(|_| !pages) {
             Some(parent) => {
                 VIEWABLE_TYPES.contains(&parent.post_type.as_str()) && parent.status == "publish"
-                    || viewer::private_readable(site, viewer, &parent).await
+                    || viewer::private_readable(site, viewer, parent.id, &parent.status).await
             }
             None => true,
         };
@@ -147,7 +157,7 @@ pub(crate) async fn outcome(
             return Ok(Outcome::Redirect(location));
         }
     }
-    let as_page = asked.key == "pagename" && post.parent != 0;
+    let as_page = matches!(asked.key, "pagename" | "page_id") && post.parent != 0;
     let mut page = single_page(site, post, Paging::default());
     if as_page {
         page.candidates = as_page_templates(&page);

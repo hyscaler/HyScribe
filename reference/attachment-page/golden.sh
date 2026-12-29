@@ -73,6 +73,17 @@ for options in "" "wp_attachment_pages_enabled=1"; do
     '/?attachment=on-a-block' '/?attachment=orphan' '/?attachment=nowhere' '/?attachment=archive' '/?attachment=report&x=y'; do
     record "$options" "$path"
   done
+  for id in 801 803 805 807 808 810 811 813 815 9002 9003 9004 9005 9015 9016; do
+    record "$options" "/?p=$id"
+  done
+  for path in '/?p=801&x=y' '/?p=801&preview=true' '/?p=801&page=2' '/?p=801&post_type=attachment' \
+    '/?p=807&post_type=attachment' '/?p=1&post_type=attachment' '/?p=801&post_type=attachment&feed=rss2' \
+    '/?p=807&post_type=attachment&feed=rss2' '/?p=810.' '/?post_type=attachment&p=810.' \
+    '/?p=-1&page_id=801' '/?page_id=801&post_type=attachment' '/?page_id=807&post_type=attachment' \
+    '/?page_id=801' '/?page_id=803' '/?page_id=805' '/?page_id=807' '/?page_id=810' '/?page_id=811' \
+    '/?page_id=813' '/?page_id=815' '/?page_id=9016'; do
+    record "$options" "$path"
+  done
 done
 for pages in 0 1; do
   options="permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=$pages"
@@ -82,6 +93,15 @@ for pages in 0 1; do
   record "$options" "/?attachment_id=801&x=y"
   record "$options" "/?attachment_id=9016&x=y"
   record "$options" "/?attachment=report"
+  for id in 801 803 805 807 810 811 813 815 9002 9003 9004 9005 9015 9016; do
+    record "$options" "/?p=$id"
+  done
+  for path in '/?p=801&x=y' '/?p=1&post_type=attachment' '/?p=801&post_type=attachment' \
+    '/?p=807&post_type=attachment' '/?p=9005&post_type=attachment' '/?page_id=801' \
+    '/?page_id=801&post_type=attachment' '/?page_id=807&post_type=attachment' '/?page_id=807' \
+    '/?page_id=9016'; do
+    record "$options" "$path"
+  done
 done
 record "$options" "/sample-page/photo-on-page/"
 wc -l "$OUT"

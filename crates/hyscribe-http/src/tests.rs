@@ -972,6 +972,491 @@ async fn canonical_redirects_match_wordpress() {
     assert_eq!(reply.status, StatusCode::OK);
 }
 
+/// `/?p=<id>` and `/?page_id=<id>` of an attachment redirect as WordPress
+/// 7.2's `redirect_canonical()` does: to `get_attachment_link()` under plain
+/// and pretty permalinks (independent of `wp_attachment_pages_enabled`, which
+/// decides on the attachment URL itself and on `/?p=<id>&post_type=attachment`
+/// for unattached files), keeping extra query arguments, and answering 404
+/// without leaking slugs, titles or files for attachments the requester may
+/// not see.
+#[tokio::test(flavor = "multi_thread")]
+async fn attachment_id_redirects_match_wordpress() {
+    let _saves = admin::tests::SAVES.lock().await;
+    let db = private_views::database().await;
+    for sql in [
+        include_str!("../../../reference/attachment-edit/content.sql"),
+        include_str!("../../../reference/attachment-page/extra.sql"),
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+         post_title, post_excerpt, post_status, comment_status, ping_status, post_password, \
+         post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, \
+         post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES \
+         (9901, 1, '2026-06-03 10:00:00', '2026-06-03 10:00:00', '', 'Auto file', '', \
+          'auto-draft', 'open', 'closed', '', 'auto-file', '', '', '2026-06-03 10:00:00', \
+          '2026-06-03 10:00:00', '', 0, \
+          'http://127.0.0.1:8081/wp-content/uploads/2026/06/auto.png', 0, 'attachment', \
+          'image/png', 0), \
+         (9902, 1, '2026-06-03 10:00:00', '2026-06-03 10:00:00', '', 'Trashed private', '', \
+          'trash', 'open', 'open', '', 'trashed-private__trashed', '', '', \
+          '2026-06-03 10:00:00', '2026-06-03 10:00:00', '', 0, \
+          'http://127.0.0.1:8081/?p=9902', 0, 'post', '', 0), \
+         (9903, 1, '2026-06-03 10:00:00', '2026-06-03 10:00:00', '', 'On trashed private', '', \
+          'inherit', 'open', 'closed', '', 'on-trashed-private', '', '', \
+          '2026-06-03 10:00:00', '2026-06-03 10:00:00', '', 9902, \
+          'http://127.0.0.1:8081/wp-content/uploads/2026/06/trashed-private.png', 0, \
+          'attachment', 'image/png', 0), \
+         (9904, 704, '2026-06-03 10:00:00', '2026-06-03 10:00:00', '', 'Sub on private', '', \
+          'inherit', 'open', 'closed', '', 'sub-on-private', '', '', '2026-06-03 10:00:00', \
+          '2026-06-03 10:00:00', '', 904, \
+          'http://127.0.0.1:8081/wp-content/uploads/2026/06/sub-on-private.png', 0, \
+          'attachment', 'image/png', 0), \
+         (9905, 1, '2026-06-03 10:00:00', '2026-06-03 10:00:00', '', 'On future', '', \
+          'inherit', 'open', 'closed', '', 'on-future', '', '', '2026-06-03 10:00:00', \
+          '2026-06-03 10:00:00', '', 903, \
+          'http://127.0.0.1:8081/wp-content/uploads/2026/06/on-future.png', 0, \
+          'attachment', 'image/png', 0); \
+         INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES \
+         (9901, 9902, '_wp_trash_meta_status', 'private'), \
+         (9902, 9903, '_wp_attached_file', '2026/06/trashed-private.png'), \
+         (9903, 9904, '_wp_attached_file', '2026/06/sub-on-private.png'), \
+         (9904, 9905, '_wp_attached_file', '2026/06/on-future.png');",
+    ] {
+        private_views::execute(&db, sql).await;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let home = "http://127.0.0.1:8081";
+    let plain_off = private_views::site(&db, dir.path(), "wp_attachment_pages_enabled=0").await;
+    let plain_on = private_views::site(&db, dir.path(), "wp_attachment_pages_enabled=1").await;
+    let pretty_off = private_views::site(
+        &db,
+        dir.path(),
+        "permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=0",
+    )
+    .await;
+    let pretty_on = private_views::site(
+        &db,
+        dir.path(),
+        "permalink_structure=%2F%25postname%25%2F&wp_attachment_pages_enabled=1",
+    )
+    .await;
+    let cat_pretty = private_views::site(
+        &db,
+        dir.path(),
+        "permalink_structure=%2F%25category%25%2F%25postname%25%2F&wp_attachment_pages_enabled=0",
+    )
+    .await;
+    let admin = private_views::logged_in(&plain_off, "admin").await;
+    let editor = private_views::logged_in(&plain_off, "editor").await;
+    let subscriber = private_views::logged_in(&plain_off, "subscriber").await;
+
+    let get = |site: &Arc<Site>, uri: &str, cookie: &str| {
+        let (site, uri, cookie) = (Arc::clone(site), uri.to_string(), cookie.to_string());
+        async move { answer_with(router(site), "GET", &uri, &cookie).await }
+    };
+    let assert_redirect = |reply: &Reply, expected: &str, label: &str| {
+        assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY, "{label}");
+        assert!(reply.body.is_empty(), "{label}");
+        assert_eq!(
+            reply.headers["location"].to_str().unwrap(),
+            format!("{home}{expected}"),
+            "{label}"
+        );
+    };
+    let assert_not_found = |reply: &Reply, label: &str| {
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{label}");
+        assert!(!reply.headers.contains_key("location"), "{label}");
+        for secret in [
+            "secret-plans",
+            "admin-private",
+            "private-folder",
+            "private-shot",
+            "kept-file",
+            "draft-attachment",
+            "binned",
+            "gone.png",
+            "shot.png",
+            "kept.png",
+            "auto-file",
+            "trashed-private",
+            "on-future",
+            "admin-future",
+        ] {
+            assert!(!reply.body.contains(secret), "{label} leaked {secret}");
+        }
+    };
+
+    // Plain permalinks: `/?p=` and `/?page_id=` redirect to `/?attachment_id=`
+    // whether attachment pages are off or on.
+    for (label, site) in [("plain_off", &plain_off), ("plain_on", &plain_on)] {
+        for (uri, expected) in [
+            ("/?p=801", "/?attachment_id=801"),
+            ("/?page_id=801", "/?attachment_id=801"),
+            ("/?p=807", "/?attachment_id=807"),
+            ("/?page_id=807", "/?attachment_id=807"),
+            ("/?p=9016", "/?attachment_id=9016"),
+            ("/?page_id=9016", "/?attachment_id=9016"),
+            ("/?p=9002", "/?attachment_id=9002"),
+            ("/?p=9003", "/?attachment_id=9003"),
+            ("/?p=9004", "/?attachment_id=9004"),
+            ("/?p=9005", "/?attachment_id=9005"),
+            ("/?p=815", "/?attachment_id=815"),
+            ("/?page_id=815", "/?attachment_id=815"),
+            // Other arguments beside `?p=` and `?page_id=`.
+            ("/?p=801&x=y", "/?attachment_id=801&x=y"),
+            ("/?x=1&p=801&y[]=2", "/?attachment_id=801&x=1&y%5B0%5D=2"),
+            ("/?page_id=801&x=y", "/?attachment_id=801&x=y"),
+            ("/?p=801&preview=true", "/?attachment_id=801"),
+            ("/?p=801&page=2", "/?attachment_id=801&page=2"),
+            (
+                "/?p=801&paged=2&cpage=2&s=hello&cat=1",
+                "/?attachment_id=801&paged=2&cpage=2&s=hello&cat=1",
+            ),
+            ("/?p=801&robots=1", "/?attachment_id=801&robots=1"),
+            ("/?p=801&sitemap=index", "/?attachment_id=801&sitemap=index"),
+            ("/?p=801&feed=rss2", "/?attachment_id=801&feed=rss2"),
+            ("/?p=801&feed=rss", "/?attachment_id=801&feed=rss2"),
+            ("/?p=801&error=404", "/?attachment_id=801&error=404"),
+            ("/?p=-1&page_id=801", "/?attachment_id=801"),
+            ("/?p=1&page_id=801", "/?attachment_id=801"),
+            ("/?p=801&page_id=2", "/?page_id=2"),
+            ("/?p=801.", "/?attachment_id=801"),
+            ("/?p=801&cat=", "/?attachment_id=801"),
+            ("/?p=801&page_id=0", "/?attachment_id=801"),
+            ("/?p=801&attachment_id=0", "/?attachment_id=0"),
+            ("/?p=1&post_type=attachment", "/?p=1"),
+            ("/?page_id=2&post_type=attachment", "/?page_id=2"),
+            // An auto-draft leaves `redirect_canonical()`'s query cleanup on
+            // when the cleaned argument ends the query string.
+            ("/?p=9901.", "/?p=9901"),
+            (
+                "/?post_type=attachment&p=9901.",
+                "/?post_type=attachment&p=9901",
+            ),
+            ("/?p=-1&page_id=9901&cat=", "/?p=-1&page_id=9901"),
+            (
+                "/?p=801&post_type=attachment&feed=rss2",
+                "/?feed=rss2&p=801",
+            ),
+        ] {
+            let reply = get(site, uri, "").await;
+            assert_redirect(&reply, expected, &format!("{label} {uri}"));
+        }
+        // Hidden attachments answer 404 to a visitor and never leak or clean up.
+        for uri in [
+            "/?p=805",
+            "/?page_id=805",
+            "/?p=9015",
+            "/?p=945",
+            "/?p=947",
+            "/?p=808",
+            "/?p=803",
+            "/?page_id=803",
+            "/?p=943",
+            "/?page_id=943",
+            "/?p=949",
+            "/?page_id=949",
+            "/?p=813",
+            "/?page_id=813",
+            "/?p=9903",
+            "/?p=811",
+            "/?page_id=811",
+            "/?p=950",
+            "/?page_id=950",
+            "/?p=810",
+            "/?page_id=810",
+            "/?p=9901",
+            "/?page_id=9901",
+            "/?p=9905",
+            "/?page_id=9905",
+            "/?p=810.",
+            "/?p=805.",
+            "/?p=803.",
+            "/?p=811.",
+            "/?p=9901.&post_type=attachment",
+            "/?post_type=attachment&p=810.",
+        ] {
+            let reply = get(site, uri, "").await;
+            assert_not_found(&reply, &format!("{label} visitor {uri}"));
+        }
+        // Negative `p` with a hidden `page_id` answers the 404 page with no redirect.
+        for uri in [
+            "/?p=-1&page_id=805",
+            "/?p=-1&page_id=803",
+            "/?p=-1&page_id=810&cat=",
+        ] {
+            let reply = get(site, uri, "").await;
+            assert_eq!(reply.status, StatusCode::OK, "{label} {uri}");
+            assert!(!reply.headers.contains_key("location"), "{label} {uri}");
+        }
+        // Logged in users who may read private attachments get the redirect;
+        // drafts, trash and auto-drafts still answer 404 even for administrators.
+        for (who, cookie) in [("admin", &admin), ("editor", &editor)] {
+            for (uri, expected) in [
+                ("/?p=803", "/?attachment_id=803"),
+                ("/?p=943", "/?attachment_id=943"),
+                ("/?page_id=943", "/?attachment_id=943"),
+                ("/?p=949", "/?attachment_id=949"),
+                ("/?page_id=949", "/?attachment_id=949"),
+                ("/?p=811", "/?attachment_id=811"),
+                ("/?page_id=811", "/?attachment_id=811"),
+                ("/?p=950", "/?attachment_id=950"),
+                ("/?page_id=950", "/?attachment_id=950"),
+                ("/?p=9903", "/?attachment_id=9903"),
+                ("/?p=-1&page_id=943", "/?attachment_id=943"),
+            ] {
+                let reply = get(site, uri, cookie).await;
+                assert_redirect(&reply, expected, &format!("{label} {who} {uri}"));
+            }
+            for uri in [
+                "/?p=805",
+                "/?p=945",
+                "/?p=810",
+                "/?p=813",
+                "/?p=9901",
+                "/?p=9905",
+                "/?p=901&post_type=attachment",
+            ] {
+                let reply = get(site, uri, cookie).await;
+                assert_not_found(&reply, &format!("{label} {who} {uri}"));
+            }
+        }
+        // A subscriber may not read others' private attachments, only their own.
+        for uri in ["/?p=943", "/?p=949", "/?p=950", "/?p=811"] {
+            let reply = get(site, uri, &subscriber).await;
+            assert_not_found(&reply, &format!("{label} subscriber {uri}"));
+        }
+        let own = get(site, "/?p=9904", &subscriber).await;
+        assert_redirect(&own, "/?attachment_id=9904", &format!("{label} sub own"));
+    }
+
+    // Following `/?p=801` -> `/?attachment_id=801` obeys `wp_attachment_pages_enabled`.
+    let followed_off = get(&plain_off, "/?attachment_id=801", "").await;
+    assert_redirect(
+        &followed_off,
+        "/wp-content/uploads/2026/03/sunset.jpg?attachment_id=801",
+        "plain_off follow",
+    );
+    let followed_on = get(&plain_on, "/?attachment_id=801", "").await;
+    assert_eq!(followed_on.status, StatusCode::OK);
+    assert!(followed_on.body.contains("single-attachment"));
+
+    // `/?p=<id>&post_type=attachment` and `/?page_id=<id>&post_type=attachment`
+    // query attachments directly: attached ones stay 200 under plain permalinks,
+    // unattached ones obey `wp_attachment_pages_enabled`.
+    for site in [&plain_off, &plain_on] {
+        for uri in [
+            "/?p=801&post_type=attachment",
+            "/?page_id=801&post_type=attachment",
+            "/?p=9005&post_type=attachment",
+        ] {
+            let reply = get(site, uri, "").await;
+            assert_eq!(reply.status, StatusCode::OK, "{uri}");
+            assert!(!reply.headers.contains_key("location"), "{uri}");
+        }
+    }
+    for (uri, expected) in [
+        (
+            "/?p=807&post_type=attachment",
+            "/wp-content/uploads/2024/02/logo.svg?p=807&post_type=attachment",
+        ),
+        (
+            "/?page_id=807&post_type=attachment",
+            "/wp-content/uploads/2024/02/logo.svg?page_id=807&post_type=attachment",
+        ),
+    ] {
+        assert_redirect(
+            &get(&plain_off, uri, "").await,
+            expected,
+            &format!("plain_off {uri}"),
+        );
+        let on = get(&plain_on, uri, "").await;
+        assert_eq!(on.status, StatusCode::OK, "plain_on {uri}");
+        assert!(!on.headers.contains_key("location"), "plain_on {uri}");
+    }
+    assert_redirect(
+        &get(&plain_on, "/?p=807&post_type=attachment&feed=rss2", "").await,
+        "/?feed=rss2&attachment_id=807",
+        "plain_on unattached post_type=attachment feed",
+    );
+
+    // Only attachments inherit their parent's status in `get_post_status()`.
+    let revision = Post {
+        id: 909,
+        post_type: "revision".into(),
+        status: "inherit".into(),
+        parent: 908,
+        ..Post::default()
+    };
+    assert_eq!(effective_status(&plain_off, &revision).await, "inherit");
+
+    // Pretty permalinks (`/%postname%/`): `/?p=` and `/?page_id=` redirect to
+    // `get_attachment_link()` under both values of `wp_attachment_pages_enabled`.
+    for (label, site) in [("pretty_off", &pretty_off), ("pretty_on", &pretty_on)] {
+        for (uri, expected) in [
+            ("/?p=801", "/hello-world/sunset-dusk-sea/"),
+            ("/?page_id=801", "/hello-world/sunset-dusk-sea/"),
+            ("/?p=801&x=y", "/hello-world/sunset-dusk-sea/?x=y"),
+            ("/?page_id=801&x=y", "/hello-world/sunset-dusk-sea/?x=y"),
+            ("/?p=801&preview=true", "/hello-world/sunset-dusk-sea/"),
+            (
+                "/?p=801&page=2&paged=2&cpage=2",
+                "/hello-world/sunset-dusk-sea/?page=2&paged=2&cpage=2",
+            ),
+            ("/?p=807", "/logo/"),
+            ("/?page_id=807", "/logo/"),
+            ("/?p=9016", "/sample-page/photo-on-page/"),
+            ("/?page_id=9016", "/sample-page/photo-on-page/"),
+            ("/?p=9005", "/nowhere/"),
+            // Invalid, non-viewable or trashed parents fall back to plain links.
+            ("/?p=9002", "/?attachment_id=9002"),
+            ("/?p=9003", "/?attachment_id=9003"),
+            ("/?p=9004", "/?attachment_id=9004"),
+            ("/?p=815", "/?attachment_id=815"),
+            ("/?p=-1&page_id=801", "/hello-world/sunset-dusk-sea/"),
+            ("/?p=1&post_type=attachment", "/hello-world/"),
+            ("/?page_id=2&post_type=attachment", "/sample-page/"),
+            (
+                "/?p=801&post_type=attachment",
+                "/hello-world/sunset-dusk-sea/",
+            ),
+            (
+                "/?page_id=801&post_type=attachment",
+                "/hello-world/sunset-dusk-sea/?post_type=attachment",
+            ),
+        ] {
+            let reply = get(site, uri, "").await;
+            assert_redirect(&reply, expected, &format!("{label} {uri}"));
+        }
+        for uri in [
+            "/?p=803", "/?p=805", "/?p=808", "/?p=810", "/?p=811", "/?p=813", "/?p=9015",
+            "/?p=943", "/?p=949", "/?p=950", "/?p=9903",
+        ] {
+            let reply = get(site, uri, "").await;
+            assert_not_found(&reply, &format!("{label} visitor {uri}"));
+        }
+        // Logged in readers get the pretty link when they may read the parent too;
+        // a trashed parent or an unreadable private parent stays plain.
+        for (uri, expected) in [
+            ("/?p=803", "/secret-plans/notes/"),
+            ("/?p=943", "/admin-private/private-attachment/"),
+            ("/?page_id=943", "/admin-private/private-attachment/"),
+            ("/?p=949", "/private-folder/on-a-private/"),
+            ("/?page_id=949", "/private-folder/on-a-private/"),
+            ("/?p=811", "/private-shot/"),
+            ("/?page_id=811", "/private-shot/"),
+            ("/?p=950", "/kept-file/"),
+            ("/?p=9903", "/?attachment_id=9903"),
+            ("/?p=-1&page_id=943", "/admin-private/private-attachment/"),
+            (
+                "/?p=943&post_type=attachment",
+                "/admin-private/private-attachment/",
+            ),
+        ] {
+            let reply = get(site, uri, &admin).await;
+            assert_redirect(&reply, expected, &format!("{label} admin {uri}"));
+        }
+        // Subscriber 704 authored 9904 on admin's private post 904: must not leak
+        // `admin-private` in the redirect location.
+        let sub_own = get(site, "/?p=9904", &subscriber).await;
+        assert_redirect(
+            &sub_own,
+            "/?attachment_id=9904",
+            &format!("{label} subscriber own on private parent"),
+        );
+        for uri in ["/?p=943", "/?p=950"] {
+            let reply = get(site, uri, &subscriber).await;
+            assert_not_found(&reply, &format!("{label} subscriber {uri}"));
+        }
+        for uri in ["/?p=805", "/?p=810", "/?p=813"] {
+            let reply = get(site, uri, &admin).await;
+            assert_not_found(&reply, &format!("{label} admin {uri}"));
+        }
+    }
+
+    // Following `/hello-world/sunset-dusk-sea/` obeys `wp_attachment_pages_enabled`.
+    let pretty_follow_off = get(&pretty_off, "/hello-world/sunset-dusk-sea/", "").await;
+    assert_redirect(
+        &pretty_follow_off,
+        "/wp-content/uploads/2026/03/sunset.jpg",
+        "pretty_off follow",
+    );
+    let pretty_follow_on = get(&pretty_on, "/hello-world/sunset-dusk-sea/", "").await;
+    assert_eq!(pretty_follow_on.status, StatusCode::OK);
+    assert!(pretty_follow_on.body.contains("single-attachment"));
+
+    // Pretty `/?p=<unattached>&post_type=attachment` obeys `wp_attachment_pages_enabled`,
+    // and `/?attachment_id=943` as admin under pretty permalinks links through the parent.
+    assert_redirect(
+        &get(&pretty_off, "/?p=807&post_type=attachment", "").await,
+        "/wp-content/uploads/2024/02/logo.svg",
+        "pretty_off unattached post_type=attachment",
+    );
+    assert_redirect(
+        &get(&pretty_on, "/?p=807&post_type=attachment", "").await,
+        "/logo/",
+        "pretty_on unattached post_type=attachment",
+    );
+    assert_redirect(
+        &get(&pretty_off, "/?p=9005&post_type=attachment", "").await,
+        "/",
+        "pretty_off no-file post_type=attachment",
+    );
+    assert_redirect(
+        &get(&pretty_on, "/?p=9005&post_type=attachment", "").await,
+        "/nowhere/",
+        "pretty_on no-file post_type=attachment",
+    );
+    assert_redirect(
+        &get(&pretty_off, "/?page_id=807&post_type=attachment", "").await,
+        "/wp-content/uploads/2024/02/logo.svg?page_id=807&post_type=attachment",
+        "pretty_off unattached page_id post_type=attachment",
+    );
+    let page_id_on = get(&pretty_on, "/?page_id=807&post_type=attachment", "").await;
+    assert_eq!(page_id_on.status, StatusCode::OK);
+    assert!(!page_id_on.headers.contains_key("location"));
+    assert_redirect(
+        &get(&pretty_on, "/?attachment_id=943", &admin).await,
+        "/admin-private/private-attachment/",
+        "pretty_on admin attachment_id=943",
+    );
+
+    // `%category%` structures insert the explicit `attachment/` marker.
+    for (uri, expected) in [
+        (
+            "/?p=801",
+            "/uncategorized/hello-world/attachment/sunset-dusk-sea/",
+        ),
+        ("/?p=807", "/logo/"),
+        ("/?p=9016", "/sample-page/attachment/photo-on-page/"),
+    ] {
+        let reply = get(&cat_pretty, uri, "").await;
+        assert_redirect(&reply, expected, &format!("cat_pretty {uri}"));
+    }
+
+    // A miss under an extension's post type (`post_types.rs` -> `redirect_to`)
+    // redirects to a viewable or readable attachment and hides the rest.
+    let mut ext_site = Arc::into_inner(private_views::site(&db, dir.path(), "").await).unwrap();
+    let item = hyscribe_render::types::PostType::registered(
+        "ext_item",
+        &hyscribe_phpser::json_decode(br#"{"public":true}"#).unwrap(),
+    );
+    ext_site.rewriter = Arc::new(rewrite::Rewriter::of_types(vec![item], Vec::new()));
+    let ext_site = Arc::new(ext_site);
+    assert_redirect(
+        &get(&ext_site, "/?post_type=ext_item&p=801", "").await,
+        "/?attachment_id=801",
+        "ext_item p=801",
+    );
+    assert_not_found(
+        &get(&ext_site, "/?post_type=ext_item&p=943", "").await,
+        "ext_item visitor p=943",
+    );
+    assert_redirect(
+        &get(&ext_site, "/?post_type=ext_item&p=943", &admin).await,
+        "/?attachment_id=943",
+        "ext_item admin p=943",
+    );
+}
+
 #[tokio::test]
 async fn archives_and_searches_match_wordpress_titles() {
     let site = fixture_site(None).await;
@@ -2548,11 +3033,24 @@ fn hidden_posts_are_the_ones_visitors_are_not_shown() {
         status: status.into(),
         ..Post::default()
     };
-    assert!(hides(&post("page", "draft"), false));
-    assert!(!hides(&post("page", "publish"), false));
-    assert!(!hides(&post("post", "auto-draft"), false));
-    assert!(!hides(&post("wp_navigation", "publish"), false));
-    assert!(hides(&post("wp_navigation", "publish"), true));
+    assert!(hides(&post("post", "draft"), "draft", false));
+    assert!(!hides(&post("post", "publish"), "publish", false));
+    assert!(hides(&post("page", "draft"), "draft", false));
+    assert!(!hides(&post("page", "publish"), "publish", false));
+    assert!(!hides(&post("post", "auto-draft"), "auto-draft", false));
+    assert!(!hides(&post("wp_navigation", "publish"), "publish", false));
+    assert!(hides(&post("wp_navigation", "publish"), "publish", true));
+    assert!(!hides(&post("attachment", "inherit"), "publish", false));
+    assert!(hides(&post("attachment", "inherit"), "draft", false));
+    assert!(hides(&post("attachment", "inherit"), "private", false));
+    assert!(hides(&post("attachment", "inherit"), "auto-draft", false));
+    assert!(hides(&post("attachment", "trash"), "trash", false));
+    assert!(!hides(
+        &post("attachment", "auto-draft"),
+        "auto-draft",
+        false
+    ));
+    assert!(hides(&post("attachment", "auto-draft"), "auto-draft", true));
 }
 
 /// A page for posts that does not exist still lists the posts, under the
@@ -5819,7 +6317,7 @@ async fn assert_attachment_links(database: &str) {
         let site = &sites[options];
         let id: u64 = id.parse().unwrap();
         let ours = site
-            .read_through(String::new(), move |reads| {
+            .read_through(None, String::new(), move |reads| {
                 let post = reads.post(id).unwrap();
                 let can_read = |_| false;
                 let link = attachment_link(reads, &post, false, &can_read);
@@ -6742,7 +7240,11 @@ fn a_404_s_redirect_to_a_post_writes_rss_as_rss2() {
 /// `page_id`.
 #[test]
 fn a_pretty_link_drops_the_argument_that_asked_by_id() {
-    for (post_type, var) in [("post", "p"), ("page", "page_id"), ("attachment", "p")] {
+    for (post_type, var) in [
+        ("post", "p"),
+        ("page", "page_id"),
+        ("attachment", "attachment_id"),
+    ] {
         let post = Post {
             id: 1,
             post_type: post_type.into(),
@@ -6754,6 +7256,22 @@ fn a_pretty_link_drops_the_argument_that_asked_by_id() {
         let plain = format!("http://example.test/?{var}=1");
         let kept = post_location(&plain, &post, Some(&asked));
         assert_eq!(kept, format!("{plain}&x=2"), "{post_type}");
+    }
+    let attachment = Post {
+        id: 1,
+        post_type: "attachment".into(),
+        ..Post::default()
+    };
+    for asked in ["p=1&x=2", "page_id=1&x=2"] {
+        assert_eq!(
+            post_location(
+                "http://example.test/?attachment_id=1",
+                &attachment,
+                Some(asked)
+            ),
+            "http://example.test/?attachment_id=1&x=2",
+            "{asked}"
+        );
     }
 }
 

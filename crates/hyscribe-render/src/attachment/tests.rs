@@ -672,6 +672,43 @@ fn the_attachment_link_filter_is_handed_the_link_and_the_id() {
     assert_eq!(args, &[Value::String(link), Value::Int(9)]);
 }
 
+/// An attachment whose parent is the static front page links under that
+/// page's own slug (`_get_page_link()` ignores `page_on_front`), and stays
+/// plain when that page is in the trash so its slug is never exposed.
+#[test]
+fn an_attachment_on_the_front_page_links_under_its_slug() {
+    let mut site = site(vec![
+        ("show_on_front", "page"),
+        ("page_on_front", "2"),
+        ("permalink_structure", "/%postname%/"),
+    ]);
+    let page = Post {
+        id: 2,
+        post_type: "page".into(),
+        status: "publish".into(),
+        name: b"front".to_vec(),
+        ..Post::default()
+    };
+    let photo = Post {
+        id: 20,
+        post_type: "attachment".into(),
+        status: "inherit".into(),
+        parent: 2,
+        name: b"photo".to_vec(),
+        ..Post::default()
+    };
+    site.posts = vec![page, photo.clone()];
+    assert_eq!(
+        attachment_link(&site, &photo, false, &|_| false),
+        b"/front/photo/"
+    );
+    site.posts[0].status = "trash".into();
+    assert_eq!(
+        attachment_link(&site, &photo, false, &|_| false),
+        b"/?attachment_id=20"
+    );
+}
+
 /// `wp_get_attachment_metadata` is handed the stored array and the ID, and
 /// what it answers is read: not an array is none, a `sizes` that is not an
 /// array is empty. No filter, or an empty stored value, leaves it as stored.

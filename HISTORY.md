@@ -8,6 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A user deleted without someone to pass their posts to takes along their posts of an extension's types as PHP does, by `delete_with_user` and the support for authors, after the filter `post_types_to_delete_with_user`, and their links. An account with links was answered 501
 - The confirmation of a deletion asks `users_have_additional_content`
 - `GET wp/v2/posts`, `wp/v2/pages` and the items of an extension's type take `after`, `before`, `modified_after` and `modified_before`, which were answered 501
+- `?p=`, `?page_id=` and `?attachment_id=` of an attachment redirect or answer as PHP's do, for a visitor and for a person who may read a private one, its parent's status and the attachment pages' setting included
 - Recorded from PHP: 228 requests of `reference/rest/post-dates.list` and two deletions of `reference/shop-staff/registered.list`
 
 ## 2026-12-29: v0.2.13

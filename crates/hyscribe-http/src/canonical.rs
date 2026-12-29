@@ -42,6 +42,7 @@ pub(crate) async fn pretty(
     site: &Arc<Site>,
     original: &Uri,
     vars: &HashMap<String, String>,
+    viewer: Option<&Arc<crate::viewer::Viewer>>,
     outcome: Outcome,
 ) -> Outcome {
     let raw = original.query().unwrap_or_default();
@@ -124,7 +125,8 @@ pub(crate) async fn pretty(
     } else if let Some(post) = post {
         // `is_page()` by `page_id`; `is_single()` by `p` or `name`, or under
         // a category it is not in.
-        let (asked, misplaced): (&[&str], bool) = if post.post_type == "page" {
+        let is_page = post.post_type == "page" || request.attachment_page;
+        let (asked, misplaced): (&[&str], bool) = if is_page {
             (if given("page_id") { &["page_id"] } else { &[] }, false)
         } else {
             let asked: &[&str] = if given("p") {
@@ -140,7 +142,7 @@ pub(crate) async fn pretty(
             )
         };
         if !asked.is_empty() || misplaced {
-            target = Some(site.permalink(&crate::viewer::linked(post)).await);
+            target = Some(site.permalink_for(post, viewer).await);
             strip.extend(asked);
         }
     } else if given("m") && found && request.date {

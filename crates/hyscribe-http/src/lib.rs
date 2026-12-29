@@ -992,7 +992,18 @@ impl Site {
 
     /// `get_permalink( $post )`; see [`Site::links`].
     async fn permalink(self: &Arc<Self>, post: &Post) -> String {
-        let links = self.links(vec![post.clone()]).await;
+        self.permalink_for(post, None).await
+    }
+
+    /// `get_permalink( $post )` as `viewer` sees it: a private post or
+    /// attachment they may read gets its pretty link, and an attachment's
+    /// private parent is checked against them.
+    async fn permalink_for(
+        self: &Arc<Self>,
+        post: &Post,
+        viewer: Option<&Arc<viewer::Viewer>>,
+    ) -> String {
+        let links = self.links_for(vec![post.clone()], viewer).await;
         links.into_iter().next().unwrap_or_default()
     }
 
@@ -1001,6 +1012,14 @@ impl Site {
     /// or under plain permalinks, they are the plain links, which always
     /// resolve.
     async fn links(self: &Arc<Self>, posts: Vec<Post>) -> Vec<String> {
+        self.links_for(posts, None).await
+    }
+
+    async fn links_for(
+        self: &Arc<Self>,
+        posts: Vec<Post>,
+        viewer: Option<&Arc<viewer::Viewer>>,
+    ) -> Vec<String> {
         let plain: Vec<String> = posts
             .iter()
             .map(|post| {
@@ -1017,7 +1036,8 @@ impl Site {
             .iter()
             .any(|p| types.iter().any(|k| k.name == p.post_type));
         let needed = registered || self.permalinks().pretty();
-        self.read_if(needed, plain, move |reads| {
+        let viewer = viewer.cloned();
+        self.read_as(needed, viewer, plain, move |reads| {
             posts
                 .iter()
                 .map(|post| lossy(&permalinks::permalink(reads, post)))
@@ -1049,16 +1069,19 @@ impl Site {
         std::time::Instant::now() + self.time_limit
     }
 
-    /// What `read` gives on a blocking thread, whatever the permalinks, or
-    /// the first database error a read met; `lost` if the task is lost.
+    /// What `read` gives on a blocking thread as `viewer`, whatever the
+    /// permalinks, or the first database error a read met; `lost` if the task
+    /// is lost.
     async fn read_through<T: Send + 'static>(
         self: &Arc<Self>,
+        viewer: Option<&Arc<viewer::Viewer>>,
         lost: T,
         read: impl FnOnce(&Reads) -> T + Send + 'static,
     ) -> Result<T, DbError> {
-        let site = Arc::clone(self);
+        let (site, viewer) = (Arc::clone(self), viewer.cloned());
         tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
-            let reads = Reads::new(&site, tokio::runtime::Handle::current());
+            let mut reads = Reads::new(&site, tokio::runtime::Handle::current());
+            reads.read_as(viewer);
             let value = read(&reads);
             reads.finish().map(|()| value)
         }))
@@ -1083,12 +1106,24 @@ impl Site {
         plain: T,
         read: impl FnOnce(&Reads) -> T + Send + 'static,
     ) -> T {
+        self.read_as(needed, None, plain, read).await
+    }
+
+    /// [`Site::read_if`] reading capabilities as `viewer`.
+    async fn read_as<T: Clone + Send + 'static>(
+        self: &Arc<Self>,
+        needed: bool,
+        viewer: Option<Arc<viewer::Viewer>>,
+        plain: T,
+        read: impl FnOnce(&Reads) -> T + Send + 'static,
+    ) -> T {
         if !needed {
             return plain;
         }
         let (site, fallback) = (Arc::clone(self), plain.clone());
         tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
-            let reads = Reads::new(&site, tokio::runtime::Handle::current());
+            let mut reads = Reads::new(&site, tokio::runtime::Handle::current());
+            reads.read_as(viewer);
             let value = read(&reads);
             reads.finish().map_or(fallback, |()| value)
         }))
@@ -2232,7 +2267,7 @@ async fn outcome(
         None => match preview(query, &get, outcome, preview_nonce::asked(uri.query())) {
             ControlFlow::Break(outcome) => outcome,
             ControlFlow::Continue(outcome) if site.permalinks().pretty() => {
-                canonical::pretty(site, original, query, outcome).await
+                canonical::pretty(site, original, query, viewer, outcome).await
             }
             ControlFlow::Continue(outcome) => {
                 // A preview a visitor is not shown drops `preview` from redirects.
@@ -3849,37 +3884,61 @@ async fn found(
                 let missing = not_found(site, false);
                 return redirect_to(site, target, raw_query, viewer, &current, missing).await;
             }
+            let queried = if queryable_post_type(query) == Some("attachment") {
+                "attachment"
+            } else {
+                post_type
+            };
+            if format.is_none()
+                && queried == "attachment"
+                && let Some(post) = post.as_ref().filter(|p| p.post_type == "attachment")
+            {
+                let asked = attachment_page::Asked {
+                    query,
+                    original,
+                    key: name,
+                };
+                return attachment_page::outcome(site, post.clone(), viewer, asked, beneath).await;
+            }
+            // `get_post_status()`: an attachment inherits its parent's status.
+            let status = match &post {
+                Some(p) => effective_status(site, p).await,
+                None => String::new(),
+            };
             // `redirect_canonical()` keeps a redirect to a post the user can
             // see: published, or private and theirs to read.
             let readable = match &post {
-                Some(p) => viewer::private_readable(site, viewer, p).await,
+                Some(p) => viewer::private_readable(site, viewer, p.id, &status).await,
                 None => false,
             };
             let hidden = post
                 .as_ref()
-                .is_some_and(|p| hides(p, format.is_some()) && !readable);
-            // An extension's type's post is only redirected to.
+                .is_some_and(|p| hides(p, &status, format.is_some()) && !readable);
+            // An attachment or an extension's type's post is only redirected to.
             let shown_type = |p: &Post| {
-                matches!(p.post_type.as_str(), "post" | "page")
+                matches!(p.post_type.as_str(), "post" | "page" | "attachment")
                     || site.rewriter.viewable(&p.post_type).is_some()
             };
             let found = match post.filter(shown_type) {
                 // Of the other type, it is only redirected to.
-                Some(p) if p.post_type != post_type => {
-                    (readable || viewable(&p, &[&p.post_type])).then_some((p, false))
+                Some(p) if p.post_type != queried => {
+                    (readable || status == "publish").then_some((p, false))
                 }
-                Some(p) => shown(site, viewer, p, raw_query).await,
+                Some(mut p) => {
+                    p.status = status;
+                    shown(site, viewer, p, raw_query).await
+                }
                 None => None,
             };
             let preview = found.as_ref().is_some_and(|(_, preview)| *preview);
             let post = found.map(|(post, _)| post);
             let link = match &post {
-                Some(post) => site.permalink(&viewer::linked(post)).await,
+                Some(post) => site.permalink_for(post, viewer).await,
                 None => String::new(),
             };
-            // `?p=` for a page or `?page_id=` for a post.
+            // `?p=` for a page or attachment, or `?page_id=` for a post or attachment.
             let elsewhere = |post: &Post| {
-                (post.post_type != post_type).then(|| post_location(&link, post, raw_query))
+                (post.post_type != queried).then(|| post_location(&link, post, raw_query))
             };
             Ok(match (format, post) {
                 // A feed's redirect keeps the feed's headers; a preview has none.
@@ -4858,13 +4917,25 @@ fn viewable(post: &Post, post_types: &[&str]) -> bool {
     post.status == "publish" && post_types.contains(&post.post_type.as_str())
 }
 
+/// `get_post_status( $post )`: an attachment's status comes from its parent
+/// when `inherit`, else the post's own; a failed read leaves `post.status`
+/// (`inherit`), which is never viewable.
+async fn effective_status(site: &Arc<Site>, post: &Post) -> String {
+    let wanted = post.clone();
+    site.read_if(
+        post.post_type == "attachment",
+        post.status.clone(),
+        move |reads| hyscribe_render::attachment::post_status(reads, &wanted),
+    )
+    .await
+}
+
 /// Whether `redirect_canonical()` cancels its redirects for `post`, one
 /// visitors cannot see: always for a feed's `p`, and for a 404's ID unless
 /// its type is not public or it is an auto-draft.
-fn hides(post: &Post, feed: bool) -> bool {
-    !viewable(post, &["post", "page"])
-        && (feed
-            || matches!(post.post_type.as_str(), "post" | "page") && post.status != "auto-draft")
+fn hides(post: &Post, status: &str, feed: bool) -> bool {
+    let public = matches!(post.post_type.as_str(), "post" | "page" | "attachment");
+    !(public && status == "publish") && (feed || public && post.status != "auto-draft")
 }
 
 async fn error_404_feed(
@@ -4910,13 +4981,16 @@ async fn id_redirect(
 ) -> Option<String> {
     let post = target?;
     // `redirect_canonical()` sends a 404's `p` to any public type's post.
-    let public = matches!(post.post_type.as_str(), "post" | "page")
+    let public = matches!(post.post_type.as_str(), "post" | "page" | "attachment")
         || site.rewriter.viewable(&post.post_type).is_some();
-    if public && (post.status == "publish" || viewer::private_readable(site, viewer, post).await) {
-        let link = site.permalink(&viewer::linked(post)).await;
+    let status = effective_status(site, post).await;
+    if public
+        && (status == "publish" || viewer::private_readable(site, viewer, post.id, &status).await)
+    {
+        let link = site.permalink_for(post, viewer).await;
         Some(post_location(&link, post, raw_query))
     } else {
-        missing.hidden = hides(post, false);
+        missing.hidden = hides(post, &status, false);
         None
     }
 }
@@ -5222,7 +5296,11 @@ fn single_feed_location(
     post: &Post,
     drop_page: bool,
 ) -> String {
-    let name = id_var(post);
+    let name = match post.post_type.as_str() {
+        "page" => "page_id",
+        "attachment" if post.parent == 0 => "attachment_id",
+        _ => "p",
+    };
     // The request's own `feed` takes the place of the empty one.
     let link = format!("{}/?feed=&{name}={}", site.home, post.id);
     let mut drop = singular_args_but(name);
@@ -5242,10 +5320,10 @@ fn post_location(link: &str, post: &Post, raw_query: Option<&str>) -> String {
 
 /// The query var that asks for `post` by ID.
 fn id_var(post: &Post) -> &'static str {
-    if post.post_type == "page" {
-        "page_id"
-    } else {
-        "p"
+    match post.post_type.as_str() {
+        "page" => "page_id",
+        "attachment" => "attachment_id",
+        _ => "p",
     }
 }
 

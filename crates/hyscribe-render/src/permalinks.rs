@@ -440,16 +440,16 @@ pub fn permalink(site: &dyn Site, post: &Post) -> Vec<u8> {
     post_permalink(site, post)
 }
 
-/// `get_permalink( $post )` of a post that is no attachment, or of an
-/// attachment's parent, which never links through its own parent.
-pub(crate) fn post_permalink(site: &dyn Site, post: &Post) -> Vec<u8> {
+/// `get_permalink( $post )` of a post that is no attachment.
+fn post_permalink(site: &dyn Site, post: &Post) -> Vec<u8> {
     let option = |name| site.option(name).unwrap_or_default();
     let front_page = link::front_page(&option("show_on_front"), &option("page_on_front"));
     link_with_front(site, post, front_page)
 }
 
-/// A post's link with `front_page` as the page on the front.
-fn link_with_front(site: &dyn Site, post: &Post, front_page: Option<u64>) -> Vec<u8> {
+/// A post's link with `front_page` as the page on the front; `None` ignores
+/// `page_on_front`, as `_get_page_link()` does for an attachment's parent.
+pub(crate) fn link_with_front(site: &dyn Site, post: &Post, front_page: Option<u64>) -> Vec<u8> {
     let links = Permalinks::of(site);
     if let Some(kind) = registered_type(site, &post.post_type) {
         return post_permalink_of(site, &links, kind, post);

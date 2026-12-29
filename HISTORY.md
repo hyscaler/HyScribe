@@ -10,6 +10,21 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `GET wp/v2/posts`, `wp/v2/pages` and the items of an extension's type take `after`, `before`, `modified_after` and `modified_before`, which were answered 501
 - Recorded from PHP: 228 requests of `reference/rest/post-dates.list` and two deletions of `reference/shop-staff/registered.list`
 
+## 2026-12-29: v0.2.13
+
+- Security release: v0.2.12 with the fix below and nothing else
+- Fixed: a read of the REST API whose body lists very many items, which any visitor could send, kept a processor busy for most of a minute. The lists of one read hold at most 5,000 items together, 501 past that, and are read in a time that grows with their length. It shows nothing private and changes nothing
+
+## 2026-12-29: v0.2.12
+
+- Security release: v0.2.11 with the fixes below and nothing else. Each fault was confirmed on v0.2.11 by a test first
+- Fixed: a contributor or author could put custom CSS on a page through a block's attributes. No plugin is needed for it. CSS already saved stays until the post is saved again
+- Fixed: a custom field stored through PHP WordPress could be read as a field of WordPress's own whose name the database takes for the same
+- Fixed: a plugin approved to run in hs-admin could read a post's password from Quick Edit and Bulk Edit
+- Fixed: a plugin's permission to write posts covers the kinds of request it names, as its words say. A plugin that writes posts from Ajax or `admin-post` needs `page`
+- Fixed: the login limit of an account holds for guesses sent at the same time, the limit of password reset mails counts an IPv6 client by its network, and the login form ends the cookies PHP's ends
+- Fixed: a page stops rendering at the request's time limit, and a long post crafted to be slow is read in a time that grows with its length
+
 ## 2026-12-28: A shop's lists, setup pages and mail attachments
 
 - On the list of its own post type an extension answers the search itself: `main_query::set( "s", "" )` takes the words out and `post__in` gives what it found, as WooCommerce finds products by SKU. `default_hidden_columns`, `hidden_columns` and `get_search_query` run there
@@ -143,6 +158,32 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Text the classic editor puts in the `footnotes` custom field is filtered as WordPress filters it, for people without `unfiltered_html`
 - A Customizer changeset keeps and publishes only the new menu posts of the person saving it
 - `admin_action_{$action}` (SDK 0.10): the nonce and the capability a plugin checked let that plugin write and no other on the same action. Mails, files, accounts and sessions, its rows on its own database account, and HTTP requests other than `GET`, `HEAD` and `OPTIONS` wait for those checks too
+
+## 2026-12-28: Rendering stops with its request
+
+- Fixed: a page, a feed, a classic theme's tags and a REST answer went on rendering and reading after `REQUEST_TIME_LIMIT` had passed. They stop there now. What was cut short is never served or cached, and nothing is written from it: no navigation menu, embed or feed cache, and no database call of an extension on the page
+- Fixed: embeds, shortcodes, "Read more" blocks, images, iframes, links, classes and text with null bytes in a long post are read in a time that grows with the post's length, with the same output as before
+- Limits PHP does not have: a URL over 8,190 bytes is not matched with the oEmbed providers, `data-wp-each` templates run at most 64 deep, and the HTML processor stops a document of thousands of open elements with as many closing tags of none (docs/COMPATIBILITY.md)
+- A category named several times in one address is asked for once, and the calendar shows a month for any number given as a month or year
+
+## 2026-12-28: Login limits and the reset password cookie
+
+- Fixed: the login limits are asked again when a password check's wait for its turn ends, so guesses sent at the same time from many addresses cannot pass an account's limit together
+- Fixed: the limit of 10 password reset mails an hour counts an IPv6 client by its /64, as the login limits do
+- Fixed: the login form ends the reset password cookie, and with `reauth` the login's cookies, as PHP's does. With WordPress in a folder of its own a reset link did not work, as its cookie went to another path; it works there now
+
+## 2026-12-28: The requests a plugin writes its posts in
+
+- Fixed: `[capabilities] post_writes` follows its words. `page` covers page views, Ajax and form posts, a visitor's too, and `admin` the hs-admin screens of a signed in person. Before, `admin` also covered Ajax and `admin-post`, a visitor's requests among them, and `page` did not. The Permissions screen says what each covers
+- A plugin that writes posts from Ajax or `admin-post` needs `page` in its manifest. HyScribe Contact Forms, which names `admin` alone, writes its posts on its own screens and goes on as before
+
+## 2026-12-28: A post's password stays with core's forms
+
+- Fixed: a plugin approved to run in hs-admin could read the password a person gave a post in Quick Edit or Bulk Edit, in the request's fields. No plugin reads it there now; a form of the plugin's own keeps its fields
+
+## 2026-12-28: A meta key is read exactly
+
+- Fixed: a key the database's collation takes for another, such as one of another case, was read as that one. A custom field an author stored through PHP WordPress on the same database could so stand for a field of WordPress's own, the cached markup of an embed among them. A meta key is read exactly now, as `get_metadata()` does. HyScribe itself lets nobody without a plugin store such a field
 
 ## 2026-12-28: Custom CSS in blocks needs the right to edit CSS
 

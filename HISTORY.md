@@ -9,7 +9,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The confirmation of a deletion asks `users_have_additional_content`
 - `GET wp/v2/posts`, `wp/v2/pages` and the items of an extension's type take `after`, `before`, `modified_after` and `modified_before`, which were answered 501
 - `?p=`, `?page_id=` and `?attachment_id=` of an attachment redirect or answer as PHP's do, for a visitor and for a person who may read a private one, its parent's status and the attachment pages' setting included
-- Recorded from PHP: 228 requests of `reference/rest/post-dates.list` and two deletions of `reference/shop-staff/registered.list`
+- Recorded from PHP: 228 requests of `reference/rest/post-dates.list`, two deletions of `reference/shop-staff/registered.list`, and 155 requests for attachments by ID of `reference/attachment-page/golden.sh` and `reference/private-views/views.list`
 
 ## 2026-12-29: v0.2.13
 

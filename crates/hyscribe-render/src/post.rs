@@ -424,7 +424,7 @@ pub fn body_classes(
         if attachment.is_some() {
             push(format!("attachmentid-{}", post.id).as_bytes());
             push(format!("attachment-{}", mime_class(&post.mime_type)).as_bytes());
-        } else if kind == "page" {
+        } else if kind == "page" || request.attachment_page {
             push(b"page");
             push(format!("page-id-{}", post.id).as_bytes());
             // get_pages( array( 'parent' => $page_id, 'number' => 1 ) )

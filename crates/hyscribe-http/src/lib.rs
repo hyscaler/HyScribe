@@ -3940,6 +3940,24 @@ async fn found(
                 Some(post) => site.permalink_for(post, viewer).await,
                 None => String::new(),
             };
+            // The feed of an attachment of no post goes to its file while
+            // attachments have no pages.
+            let file = match &post {
+                Some(p)
+                    if (p.post_type.as_str(), p.parent) == ("attachment", 0)
+                        && is_empty_string(site.raw_option("wp_attachment_pages_enabled")) =>
+                {
+                    let id = p.id;
+                    let url = site
+                        .read_if(true, None, move |reads| {
+                            hyscribe_render::attachment::attachment_url(reads, id)
+                                .map(|url| lossy(&url))
+                        })
+                        .await;
+                    Some(url)
+                }
+                _ => None,
+            };
             // `?p=` for a page or attachment, or `?page_id=` for a post or attachment.
             let elsewhere = |post: &Post| {
                 (post.post_type != queried).then(|| post_location(&link, post, raw_query))
@@ -3963,7 +3981,16 @@ async fn found(
                             found
                                 .as_ref()
                                 .filter(|_| by_id != garbled)
-                                .map(|post| single_feed_location(site, raw_query, post, garbled))
+                                .and_then(|post| match &file {
+                                    Some(url) => {
+                                        url.as_ref().map(|url| tack(url, raw_query, &SINGULAR_ARGS))
+                                    }
+                                    None => {
+                                        let link =
+                                            single_feed_location(site, raw_query, post, garbled);
+                                        Some(link)
+                                    }
+                                })
                         })
                         .filter(|location| *location != current)
                         .or(redirect.filter(|_| !hidden))

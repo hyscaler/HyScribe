@@ -187,7 +187,7 @@ async fn private_views_match_php() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(golden.lines().count(), 613);
+    assert_eq!(golden.lines().count(), 646);
 }
 
 /// A cookie that does not verify leaves the request a visitor's, byte for

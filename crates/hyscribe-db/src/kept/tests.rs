@@ -303,6 +303,8 @@ fn what_is_kept_is_bounded() {
     assert!(held.room(1));
     assert_eq!(sizes(&held), (1, [0, 0], 0, 0));
     assert!(held.room(MOST - 1));
+    // One that takes all the room there is is kept.
+    assert!(Held::default().room(MOST));
 }
 
 /// An answer too large to keep is not put.
@@ -675,6 +677,28 @@ async fn an_option_and_a_pair_take_their_bytes() {
     assert_eq!((pair.1, pair.2), (text("2000000000"), text("a transient")));
     let texts = transient.len() + timeout.len() + "a transient".len() + "2000000000".len();
     assert!(bytes() > option + ENTRY + texts);
+}
+
+/// An object's metadata takes each row's key, value and entry; the page and
+/// its extensions run their statements on one connection.
+#[tokio::test]
+async fn metadata_takes_its_bytes_and_the_page_shares_the_connection() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (db, writer) = request().await;
+    let mut write = writer.begin().await.unwrap();
+    for value in [token("12345"), None] {
+        let added = write.add_meta(Meta::Term, 1, "ext_key", value).await;
+        added.unwrap();
+    }
+    write.commit().await.unwrap();
+    let kept = db.kept.clone().unwrap();
+    let before = lock(&kept.held).bytes;
+    let values = db.meta_values(Meta::Term, 1, "ext_key").await.unwrap();
+    assert_eq!(values, [text("12345"), None]);
+    let rows = 2 * (ENTRY + "ext_key".len()) + "12345".len();
+    assert_eq!(lock(&kept.held).bytes - before, ENTRY + rows);
+    let page = kept.page.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&kept.session, &page.session));
 }
 
 /// The terms and the posts above another are read once in a request, up to

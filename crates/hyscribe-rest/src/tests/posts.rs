@@ -1185,6 +1185,7 @@ fn empty_date_clauses_leave_query_dates_none() {
         host: b"",
         now: 0,
         given: (None, None),
+        endpoint_nonce: None,
     };
     let params = crate::request::Params::default();
     assert!(crate::posts::date_clauses(&context, &params).is_none());

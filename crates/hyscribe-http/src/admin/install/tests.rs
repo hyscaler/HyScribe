@@ -1323,11 +1323,10 @@ async fn plugins_are_deleted_once_confirmed() {
 
     // A GET with the confirmation's arguments has no password: asked again.
     let get = format!("{}&verify-delete=1", test.delete_link(one).await);
-    let (_, page) = test.get(&get).await;
-    assert!(
-        page.contains("The password is not yours. Nothing was deleted."),
-        "{page}"
-    );
+    let (status, page) = test.get(&get).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("name=\"verify-delete\""), "{page}");
+    assert!(!page.contains("The password is not yours"), "{page}");
     // A wrong password, or none, deletes nothing.
     for password in ["wrong", ""] {
         let answer = test.delete_form(one, password).await;

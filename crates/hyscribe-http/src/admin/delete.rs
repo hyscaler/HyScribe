@@ -168,7 +168,7 @@ pub(super) fn plugins(
     }
     let password = asked.post("pwd").map(Value::to_php_string);
     if !post || !password_matches(admin, &password.unwrap_or_default(), client) {
-        return asking(Some(WRONG_PASSWORD));
+        return asking(post.then_some(WRONG_PASSWORD));
     }
     for (plugin, _) in &present {
         let gone = Handle::current().block_on(delete_one(admin, install, runtime, &plugin.file));

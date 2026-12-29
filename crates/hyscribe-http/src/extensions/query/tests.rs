@@ -1227,3 +1227,34 @@ fn a_changed_collection_is_ordered_and_stuck_as_asked() {
     let second = r#"{"ignore_sticky_posts":false,"paged":2}"#;
     assert!(sticky("post", second).is_empty());
 }
+
+/// A `tax_query` a filter changed takes the place of the terms the request
+/// asked for; one it took away leaves none.
+#[test]
+fn a_changed_tax_query_replaces_the_terms_asked_for() {
+    let changed = |args: &str| {
+        let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+        let mut query = PostQuery {
+            post_types: vec!["post".into()],
+            limit: 10,
+            terms: vec![hyscribe_model::TermFilter {
+                taxonomy: "category".into(),
+                terms: vec![1],
+                exclude: false,
+            }],
+            ..PostQuery::default()
+        };
+        let listed = Listed {
+            args: args.as_array().unwrap(),
+            changed: &["tax_query"],
+            sticky: Vec::new(),
+            start_of_week: 1,
+        };
+        let tax = change_listed(&mut query, &listed, &|_| None).unwrap();
+        assert!(query.terms.is_empty() && query.tax.is_none());
+        tax.map(|tax| tax.clauses.len())
+    };
+    let clause = r#"{"taxonomy":"category","field":"term_id","terms":[2]}"#;
+    assert_eq!(changed(&format!(r#"{{"tax_query":[{clause}]}}"#)), Some(1));
+    assert_eq!(changed("{}"), None);
+}

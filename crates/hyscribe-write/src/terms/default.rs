@@ -79,20 +79,18 @@ impl DefaultTerm {
         // A name of punctuation only has no slug, and finds the first term.
         let slug = exists_slug(php_trim(&name)).map(String::into_bytes);
         let by_slug = first(slug.into_iter().collect(), Vec::new());
-        let mut found = db.term_query(&by_slug).await?;
-        if found.is_empty() {
-            let by_name = first(Vec::new(), vec![sanitize_name(php_trim(&name))]);
-            found = db.term_query(&by_name).await?;
+        let by_name = first(Vec::new(), vec![sanitize_name(php_trim(&name))]);
+        let by_id = TermQuery {
+            include: vec![term_id(stored)],
+            ..first(Vec::new(), Vec::new())
+        };
+        for (query, own) in [(by_slug, false), (by_name, false), (by_id, true)] {
+            if let [term] = &db.term_query(&query).await?[..] {
+                let found = !own || self.names(&term.name);
+                return Ok(found && term.id.to_string().as_bytes() == stored);
+            }
         }
-        if found.is_empty() {
-            let by_id = TermQuery {
-                include: vec![term_id(stored)],
-                ..first(Vec::new(), Vec::new())
-            };
-            found = db.term_query(&by_id).await?;
-            found.retain(|term| self.names(&term.name));
-        }
-        Ok(matches!(&found[..], [term] if term.id.to_string().as_bytes() == stored))
+        Ok(false)
     }
 
     /// Whether `name` is the one a term inserted as this has. `term_exists()`

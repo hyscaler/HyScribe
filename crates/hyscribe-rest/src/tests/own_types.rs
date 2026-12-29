@@ -1852,6 +1852,17 @@ fn the_terms_a_filter_reads_are_bounded() {
     // The term asked for is one of the 5000.
     assert!(asked(&under(4_999)).is_some());
     assert_eq!(asked(&under(5_000)), None);
+    // The terms of every filter count together.
+    let two = |count: usize| {
+        let site = term_filters_site(|content| {
+            let stored = under(count).into_bytes();
+            content.options.insert("category_children".into(), stored);
+        });
+        let filters = "categories[terms]=9831&categories[include_children]=1&tags=900000";
+        let target = format!("/?rest_route=/wp/v2/posts&{filters}");
+        ask(&site, "visitor", "GET", &target).status
+    };
+    assert_eq!((two(4_998), two(4_999)), (200, 501));
     let circle = "a:2:{i:9831;a:1:{i:0;i:9833;}i:9833;a:2:{i:0;i:9831;i:1;i:9833;}}";
     assert_eq!(asked(circle), found);
 }

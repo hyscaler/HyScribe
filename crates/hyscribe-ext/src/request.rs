@@ -599,10 +599,12 @@ impl Request {
         called.answer()
     }
 
-    /// Whether any extension has a callback on `hook`: the host's own
-    /// lookup, no crossing.
+    /// Whether any extension has a callback on `hook`, or one whose `init`
+    /// failed remembers `hook`: the host's own lookup, no crossing.
     pub fn attached(&self, hook: &str) -> bool {
-        hook == MAP_META_CAP && self.0.maps_caps() || self.0.extensions.chains.contains_key(hook)
+        hook == MAP_META_CAP && self.0.maps_caps()
+            || self.0.extensions.chains.contains_key(hook)
+            || self.0.extensions.failed_has(hook)
     }
 
     /// How many callbacks on `hook` were due so far and did not run to their
@@ -622,6 +624,7 @@ impl Request {
         all.extend_from_slice(args);
         self.0
             .fire(hook, self.0.chain(hook), &mut all, Fired::Filter);
+        self.0.count_failed(hook, args.first());
         all.swap_remove(0)
     }
 
@@ -658,6 +661,7 @@ impl Request {
             self.0.fire(hook, entries, &mut all, Fired::Filter);
             value = all.swap_remove(0);
         }
+        self.0.count_failed(hook, args.first());
         core(None, value)
     }
 
@@ -666,6 +670,7 @@ impl Request {
         self.0.count_action(hook, args);
         self.0
             .fire(hook, self.0.chain(hook), &mut args.to_vec(), Fired::Action);
+        self.0.count_failed(hook, None);
     }
 
     /// [`Request::action`] of an action core has callbacks on: before the
@@ -680,6 +685,7 @@ impl Request {
             let mut given = args.to_vec();
             self.0.fire(hook, entries, &mut given, Fired::Action);
         }
+        self.0.count_failed(hook, None);
         core(None);
     }
 
@@ -706,6 +712,7 @@ impl Request {
             let mut given = args.to_vec();
             printed.extend(self.0.fire(hook, entries, &mut given, Fired::Print));
         }
+        self.0.count_failed(hook, None);
         printed.extend(core(None));
         printed
     }
@@ -898,6 +905,7 @@ impl Request {
     pub fn action_between(&self, hook: &str, args: &[Value], (from, to): (i32, i32)) {
         if from == i32::MIN {
             self.0.count_action(hook, args);
+            self.0.count_failed(hook, None);
         }
         let within = |entry: &&(usize, usize)| {
             let priority = self.0.extensions.hook(**entry).map(|h| h.priority);
@@ -1873,9 +1881,22 @@ impl Shared {
         *lock(&self.unrun).entry(hook.to_string()).or_default() += 1;
     }
 
+    /// Counts each extension whose `init` failed that remembers `hook`; for
+    /// `user_has_cap`, only one whose manifest owns a capability in `caps`.
+    fn count_failed(&self, hook: &str, caps: Option<&Value>) {
+        for failed in &self.extensions.failed {
+            let applies = failed.hooks.contains(hook)
+                && (hook != USER_HAS_CAP || owns_any_grant(&failed.grants, caps));
+            if applies {
+                self.count_unrun(hook);
+            }
+        }
+    }
+
     /// Counts the callbacks on `hook` that a value which does not cross keeps
     /// from running, and reports those of a hook that decides.
     fn uncrossed(&self, hook: &str, decides: bool) {
+        self.count_failed(hook, None);
         for &entry in self.chain(hook) {
             let due = self.extensions.list.get(entry.0).filter(|e| !e.disabled());
             let (Some(extension), Some(registered)) = (due, self.extensions.hook(entry)) else {
@@ -1975,25 +1996,30 @@ impl Shared {
 
     /// Whether `cap` is a capability of extension `ext`'s own.
     fn owns_cap(&self, ext: usize, cap: Option<&Value>) -> bool {
-        let extension = self.extensions.list.get(ext);
-        let cap = cap
-            .and_then(|cap| cap.as_bytes())
-            .map(String::from_utf8_lossy);
-        matches!((extension, cap), (Some(extension), Some(cap)) if extension.grants.own_capability(&cap))
+        self.extensions
+            .list
+            .get(ext)
+            .is_some_and(|extension| owns_cap_grant(&extension.grants, cap))
     }
 
     /// Whether one of the list `caps` is a capability of extension `ext`'s own.
     fn owns_any(&self, ext: usize, caps: Option<&Value>) -> bool {
-        let caps = caps.and_then(Value::as_array).unwrap_or_default();
-        caps.iter().any(|(_, cap)| self.owns_cap(ext, Some(cap)))
+        self.extensions
+            .list
+            .get(ext)
+            .is_some_and(|extension| owns_any_grant(&extension.grants, caps))
     }
 
-    /// Whether a running extension's `user_has_cap` callback has a say in a
-    /// check that asks for `caps`.
+    /// Whether a running extension's `user_has_cap` callback, or a failed
+    /// start's remembered one, has a say in a check that asks for `caps`.
     pub(crate) fn decides_caps(&self, caps: &[String]) -> bool {
-        self.chain(USER_HAS_CAP).iter().any(|&(ext, _)| {
+        let live = self.chain(USER_HAS_CAP).iter().any(|&(ext, _)| {
             let extension = self.extensions.list.get(ext).filter(|e| !e.disabled());
             extension.is_some_and(|e| caps.iter().any(|cap| e.grants.own_capability(cap)))
+        });
+        live || self.extensions.failed.iter().any(|failed| {
+            failed.hooks.contains(USER_HAS_CAP)
+                && caps.iter().any(|cap| failed.grants.own_capability(cap))
         })
     }
 
@@ -2888,6 +2914,20 @@ impl Shared {
 pub(crate) fn cut(mut why: String) -> String {
     why.truncate(why.floor_char_boundary(MAX_ERROR));
     why
+}
+
+/// Whether `cap` is a capability of `grants`'s own.
+fn owns_cap_grant(grants: &Grants, cap: Option<&Value>) -> bool {
+    cap.and_then(|cap| cap.as_bytes())
+        .map(String::from_utf8_lossy)
+        .is_some_and(|cap| grants.own_capability(&cap))
+}
+
+/// Whether one of the list `caps` is a capability of `grants`'s own.
+fn owns_any_grant(grants: &Grants, caps: Option<&Value>) -> bool {
+    let caps = caps.and_then(Value::as_array).unwrap_or_default();
+    caps.iter()
+        .any(|(_, cap)| owns_cap_grant(grants, Some(cap)))
 }
 
 /// Whether a `map_meta_cap` callback's answer is a list of WordPress's own

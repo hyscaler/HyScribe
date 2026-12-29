@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use crate::extension::Prepared;
+use crate::extension::{FailedStart, Prepared};
+use crate::faults::{Counted, Kind};
 use crate::host::InitRead;
 use crate::hyx::{COMPONENT, MAX_ENTRY};
 use crate::installed::{self, APPROVED, Installed, UPGRADED};
@@ -88,13 +89,30 @@ enum Kept {
     /// Loaded, with its compiled package where its `init` read options,
     /// which loads it again once one of them changes.
     Loaded(Loaded, Option<Box<Prepared>>),
+    /// Compiled, its `init` failed: loaded again if a read `init` made
+    /// changes, while its remembered deciding hooks count as unrun.
+    Failed {
+        prepared: Box<Prepared>,
+        reads: Vec<InitRead>,
+        failed: Option<Arc<FailedStart>>,
+    },
     /// Compiled, its `init` stalled: tried again from `from` on the host's
-    /// wall clock, after a wait of `wait`. In memory only.
+    /// wall clock, after a wait of `wait`, while its remembered deciding
+    /// hooks count as unrun. In memory only.
     Stalled {
         prepared: Box<Prepared>,
         from: Duration,
         wait: Duration,
+        failed: Option<Arc<FailedStart>>,
     },
+}
+
+/// One active extension for a request: running, failed at `init` with
+/// remembered deciding hooks, or absent (disabled, unapproved, not installed).
+enum ActiveEntry {
+    Running(Arc<Extension>),
+    Failed(Arc<FailedStart>),
+    Absent,
 }
 
 #[derive(Default)]
@@ -102,6 +120,11 @@ struct Cache {
     /// Each extension by its plugin file, a theme by `stylesheet:template`:
     /// the version loaded and what it gave.
     loaded: BTreeMap<String, (Version, Kept)>,
+    /// Each extension's remembered deciding hooks for its installed version:
+    /// set on its first good start of that version and never shrunk while
+    /// that version stands, so a visitor's request cannot narrow it; a new
+    /// version (update, activation, permissions change) starts anew.
+    remembered: BTreeMap<String, (Version, BTreeSet<String>)>,
     /// The last set made.
     set: Option<Arc<Extensions>>,
 }
@@ -176,8 +199,161 @@ pub struct Upgrade {
 /// is, or, where its `init` read options, transients or its own tables,
 /// changed in none of them.
 fn fresh(extension: &Extension, site: &Arc<dyn Site>) -> bool {
-    let mut reads = extension.init_reads.iter();
-    extension.disabled() || reads.all(|read| unchanged(read, site))
+    extension.disabled() || reads_fresh(&extension.init_reads, site)
+}
+
+/// Whether every read in `reads` still answers on `site` as it did in `init`.
+fn reads_fresh(reads: &[InitRead], site: &Arc<dyn Site>) -> bool {
+    reads.iter().all(|read| unchanged(read, site))
+}
+
+/// Whether `hook` is a deciding hook whose unrun callback refuses what it
+/// decides (docs/EXTENSIONS.md, "A check that did not run", plus the REST
+/// collection, item and comment filters and `user_has_cap`). Sign in
+/// (`authenticate`, `wp_authenticate_user`, `wp_login_failed`, `login_errors`)
+/// and `map_meta_cap` are left out on purpose so nobody is locked out.
+fn deciding(hook: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "user_registration_email",
+        "register_post",
+        "registration_errors",
+        "lostpassword_user_data",
+        "lostpassword_post",
+        "lostpassword_errors",
+        "pre_comment_on_post",
+        "preprocess_comment",
+        "pre_comment_approved",
+        "comments_open",
+        "pings_open",
+        "comments_clauses",
+        "comment_feed_where",
+        "upload_mimes",
+        "wp_check_filetype_and_ext",
+        "wp_handle_upload_prefilter",
+        "wp_handle_sideload_prefilter",
+        "wp_handle_upload",
+        "rest_authentication_errors",
+        "rest_endpoints",
+        "rest_pre_dispatch",
+        "rest_request_before_callbacks",
+        "rest_dispatch_request",
+        "rest_preprocess_comment",
+        "post_password_required",
+        "pre_update_option",
+        "user_has_cap",
+    ];
+    const PREFIXES: &[&str] = &[
+        "rest_pre_insert_",
+        "rest_prepare_",
+        "pre_update_option_",
+        "sanitize_option_",
+        "customize_sanitize_",
+        "customize_validate_",
+    ];
+    EXACT.contains(&hook)
+        || PREFIXES.iter().any(|prefix| {
+            hook.strip_prefix(prefix)
+                .is_some_and(|rest| !rest.is_empty())
+        })
+        || hook
+            .strip_prefix("rest_")
+            .and_then(|rest| rest.strip_suffix("_query"))
+            .is_some_and(|rest| !rest.is_empty())
+}
+
+/// The deciding hooks `extension` attached in `init`, omitting
+/// `rest_prepare_user` where the extension lacks `[users] profiles` (as
+/// `told` skips it).
+fn deciding_hooks(extension: &Extension) -> BTreeSet<String> {
+    let profiles = extension.grants.users(false).is_ok();
+    extension
+        .hooks()
+        .iter()
+        .map(|hook| &hook.hook)
+        .filter(|hook| deciding(hook) && (hook.as_str() != "rest_prepare_user" || profiles))
+        .cloned()
+        .collect()
+}
+
+/// Records `hooks` for `key` at version `now`: the first good start of that
+/// version sets the set, and later ones of the same version only widen it so
+/// a visitor's request cannot leave fewer hooks remembered.
+fn remember(
+    map: &mut BTreeMap<String, (Version, BTreeSet<String>)>,
+    key: &str,
+    now: &Version,
+    hooks: BTreeSet<String>,
+) {
+    match map.get_mut(key) {
+        Some((_, prev)) => prev.extend(hooks),
+        None => {
+            map.insert(key.to_string(), (now.clone(), hooks));
+        }
+    }
+}
+
+/// The deciding hooks to refuse when `init` fails: those remembered from the
+/// last good start of this version, or, before it ever started well, the
+/// deciding sensitive hooks its manifest was granted; none when empty.
+fn failed_start(
+    remembered: Option<&BTreeSet<String>>,
+    grants: &Arc<Grants>,
+) -> Option<Arc<FailedStart>> {
+    let hooks = match remembered {
+        Some(hooks) => hooks.clone(),
+        None => grants
+            .sensitive
+            .iter()
+            .filter(|hook| deciding(hook))
+            .cloned()
+            .collect(),
+    };
+    (!hooks.is_empty()).then(|| {
+        Arc::new(FailedStart {
+            grants: grants.clone(),
+            hooks,
+        })
+    })
+}
+
+/// Turns a remembered failed-start record into an [`ActiveEntry`].
+fn failed_entry(failed: &Option<Arc<FailedStart>>) -> ActiveEntry {
+    failed
+        .clone()
+        .map_or(ActiveEntry::Absent, ActiveEntry::Failed)
+}
+
+/// Counts a fault in `init` (trap, timeout or memory), as callbacks count
+/// theirs: toward disabling when the requester may manage plugins, otherwise
+/// in `visitor-faults.txt` at most once a minute so the Plugins screen shows
+/// it without letting visitors turn the plugin off. Answers whether the fault
+/// itself is logged and whether it disabled the extension.
+fn record_start_fault(
+    prepared: &mut Prepared,
+    site: &Arc<dyn Site>,
+    id: &str,
+    kind: Option<Kind>,
+    reports: &mut Vec<Report>,
+) -> (bool, bool) {
+    let Some(kind) = kind else {
+        return (true, false);
+    };
+    let counted = Counted {
+        at: site.now(),
+        kind,
+        hook: "init".into(),
+    };
+    let (told, disabled, unrecorded) = if site.user_can("activate_plugins", &[]) {
+        let (disabled, unrecorded) = prepared.count(counted);
+        (true, disabled, unrecorded)
+    } else {
+        let (told, unrecorded) = prepared.count_visitor(counted);
+        (told, false, unrecorded)
+    };
+    if let Some(unrecorded) = unrecorded {
+        reports.push(loading(id, unrecorded));
+    }
+    (told, disabled)
 }
 
 /// Whether `site` answers `read` as it did in `init`.
@@ -325,23 +501,49 @@ impl Runtime {
         (key, id): (&str, &str),
         (now, site): (Option<Version>, &Arc<dyn Site>),
         (find, served): (&Find<'_>, Option<Missing>),
-    ) -> (Option<Arc<Extension>>, Option<Report>) {
+    ) -> (ActiveEntry, Vec<Report>) {
         let cached = cache.loaded.get(key);
         match cached.filter(|(seen, _)| now.as_ref() == Some(seen)) {
             // A theme disabled since, or an option its `init` read changed.
             Some((_, Kept::Loaded(Some(Ok(loaded)), _)))
                 if served.is_some() && loaded.disabled() || !fresh(loaded, site) => {}
             Some((_, Kept::Loaded(loaded, _))) => {
-                return (loaded.clone().and_then(Result::ok), None);
+                let entry = loaded
+                    .clone()
+                    .and_then(Result::ok)
+                    .map_or(ActiveEntry::Absent, ActiveEntry::Running);
+                return (entry, Vec::new());
             }
-            Some((_, Kept::Stalled { prepared, from, .. })) if prepared.wall() < *from => {
-                return (None, None);
+            Some((_, Kept::Failed { reads, failed, .. })) if reads_fresh(reads, site) => {
+                return (failed_entry(failed), Vec::new());
+            }
+            Some((
+                _,
+                Kept::Stalled {
+                    prepared,
+                    from,
+                    failed,
+                    ..
+                },
+            )) if prepared.wall() < *from => {
+                return (failed_entry(failed), Vec::new());
             }
             _ => {}
+        }
+        // A new version starts what is remembered anew.
+        if cache
+            .remembered
+            .get(key)
+            .is_some_and(|(seen, _)| now.as_ref() != Some(seen))
+        {
+            cache.remembered.remove(key);
         }
         let (prepared, wait) = match cache.loaded.remove(key) {
             Some((seen, Kept::Stalled { prepared, wait, .. })) if now.as_ref() == Some(&seen) => {
                 (Some(Ok(prepared)), LONGEST.min(wait * 2))
+            }
+            Some((seen, Kept::Failed { prepared, .. })) if now.as_ref() == Some(&seen) => {
+                (Some(Ok(prepared)), WAIT)
             }
             // Disabled after its faults: out of the set, its reason
             // reported once, the site served without it (ADR 0022).
@@ -355,6 +557,7 @@ impl Runtime {
                 if now.as_ref() == Some(&seen) =>
             {
                 prepared.record = loaded.record();
+                prepared.visitors = loaded.visitors();
                 (Some(Ok(prepared)), WAIT)
             }
             _ => {
@@ -378,33 +581,67 @@ impl Runtime {
                 (prepared, WAIT)
             }
         };
-        let kept = match prepared {
-            None => Kept::Loaded(None, None),
-            Some(Err(fault)) => Kept::Loaded(Some(Err(fault)), None),
-            Some(Ok(prepared)) => match prepared.start(Some(site)) {
-                Err(Fault::Stalled) => Kept::Stalled {
-                    from: prepared.wall() + wait,
-                    prepared,
-                    wait,
-                },
+        let mut reports = Vec::new();
+        let (entry, kept) = match prepared {
+            None => (ActiveEntry::Absent, Kept::Loaded(None, None)),
+            Some(Err(fault)) => {
+                reports.push(loading(id, fault.clone()));
+                (ActiveEntry::Absent, Kept::Loaded(Some(Err(fault)), None))
+            }
+            Some(Ok(mut prepared)) => match prepared.start_with(Some(site)) {
                 Ok(started) => {
                     let again = (!started.init_reads.is_empty()).then_some(prepared);
-                    Kept::Loaded(Some(Ok(Arc::new(started))), again)
+                    let started = Arc::new(started);
+                    let kept = Kept::Loaded(Some(Ok(started.clone())), again);
+                    (ActiveEntry::Running(started), kept)
                 }
-                Err(fault) => Kept::Loaded(Some(Err(fault)), None),
+                Err(failed_run) => {
+                    let kept_hooks = cache.remembered.get(key).map(|(_, hooks)| hooks);
+                    let remembered = failed_start(kept_hooks, prepared.grants());
+                    let entry = failed_entry(&remembered);
+                    let kept = match failed_run.fault {
+                        Fault::Stalled => {
+                            reports.push(loading(id, Fault::Stalled));
+                            Kept::Stalled {
+                                from: prepared.wall() + wait,
+                                prepared,
+                                wait,
+                                failed: remembered,
+                            }
+                        }
+                        fault => {
+                            let (told, disabled) = record_start_fault(
+                                &mut prepared,
+                                site,
+                                id,
+                                failed_run.kind,
+                                &mut reports,
+                            );
+                            if told {
+                                reports.push(loading(id, fault));
+                            }
+                            if disabled {
+                                Kept::Loaded(Some(Err(Fault::Disabled)), None)
+                            } else {
+                                Kept::Failed {
+                                    prepared,
+                                    reads: failed_run.reads,
+                                    failed: remembered,
+                                }
+                            }
+                        }
+                    };
+                    (entry, kept)
+                }
             },
         };
-        let (extension, fault) = match &kept {
-            Kept::Loaded(loaded, _) => (
-                loaded.clone().and_then(Result::ok),
-                loaded.clone().and_then(Result::err),
-            ),
-            Kept::Stalled { .. } => (None, Some(Fault::Stalled)),
-        };
         if let Some(now) = now {
+            if let ActiveEntry::Running(started) = &entry {
+                remember(&mut cache.remembered, key, &now, deciding_hooks(started));
+            }
             cache.loaded.insert(key.to_string(), (now, kept));
         }
-        (extension, fault.map(|fault| loading(id, fault)))
+        (entry, reports)
     }
 
     /// The id of the plugin claiming `file`, whatever its folder, and the
@@ -425,7 +662,7 @@ impl Runtime {
         cache: &mut Cache,
         file: &str,
         site: &Arc<dyn Site>,
-    ) -> (Option<Arc<Extension>>, Option<Report>) {
+    ) -> (ActiveEntry, Vec<Report>) {
         let (id, unclaimed) = self.claimed(file);
         let now = id
             .as_ref()
@@ -442,7 +679,7 @@ impl Runtime {
         cache: &mut Cache,
         theme: Active<'_>,
         site: &Arc<dyn Site>,
-    ) -> (Option<Arc<Extension>>, Option<Report>) {
+    ) -> (ActiveEntry, Vec<Report>) {
         let (stylesheet, template) = (theme.stylesheet, theme.template);
         let now = manifest::slug(stylesheet).then(|| {
             let mut now = version(&self.themes.join(stylesheet));
@@ -468,16 +705,16 @@ impl Runtime {
             gone: (!theme.built_in).then_some(GONE),
             unapproved: UNAPPROVED,
         });
-        let (theme, report) = self.active(cache, (&key, stylesheet), (now, site), (&find, served));
+        let (theme, mut reports) =
+            self.active(cache, (&key, stylesheet), (now, site), (&find, served));
         // A theme its fault record disables is named with why, and with
         // how it is enabled again.
-        let report = match report {
-            Some(report) if matches!(report.fault, Fault::Disabled) => {
-                Some(loading(stylesheet, Fault::Refused(DISABLED.into())))
+        for report in &mut reports {
+            if matches!(report.fault, Fault::Disabled) {
+                *report = loading(stylesheet, Fault::Refused(DISABLED.into()));
             }
-            report => report,
-        };
-        (theme, report)
+        }
+        (theme, reports)
     }
 
     /// The extensions active in a request, the plugin files `files` names
@@ -493,21 +730,37 @@ impl Runtime {
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let mut reports = Vec::new();
         let mut list = Vec::new();
+        let mut failed = Vec::new();
         let plugins = files.iter().map(|file| self.plugin(&mut cache, file, site));
         let all: Vec<_> = plugins.collect();
         let theme = theme.map(|theme| self.theme(&mut cache, theme, site));
-        for (extension, report) in all.into_iter().chain(theme) {
-            list.extend(extension);
-            reports.extend(report);
+        for (entry, entry_reports) in all.into_iter().chain(theme) {
+            match entry {
+                ActiveEntry::Running(extension) => list.push(extension),
+                ActiveEntry::Failed(start) => failed.push(start),
+                ActiveEntry::Absent => {}
+            }
+            reports.extend(entry_reports);
         }
         let same = cache.set.as_ref().filter(|set| {
-            let ptrs = set.list.iter().map(Arc::as_ptr);
-            ptrs.eq(list.iter().map(Arc::as_ptr))
+            let live = set
+                .list
+                .iter()
+                .map(Arc::as_ptr)
+                .eq(list.iter().map(Arc::as_ptr));
+            let gone = set
+                .failed
+                .iter()
+                .map(Arc::as_ptr)
+                .eq(failed.iter().map(Arc::as_ptr));
+            live && gone
         });
         let set = match same {
             Some(set) => set.clone(),
             None => {
-                let set = Arc::new(Extensions::new(list));
+                let mut set = Extensions::new(list);
+                set.failed = failed;
+                let set = Arc::new(set);
                 cache.set = Some(set.clone());
                 set
             }
@@ -524,9 +777,9 @@ impl Runtime {
         site: Arc<dyn Site>,
     ) -> (Option<Request>, Vec<Report>) {
         let (set, reports) = self.set(files, theme, &site);
-        // An extension in the set was loaded, so the host was made.
+        // An extension in the set, or whose `init` failed, made the host.
         let host = self.host.get().and_then(|host| host.as_ref().ok());
-        let host = host.filter(|_| !set.list.is_empty());
+        let host = host.filter(|_| !set.list.is_empty() || !set.failed.is_empty());
         (host.map(|host| Request::new(host, &set, site)), reports)
     }
 
@@ -546,7 +799,19 @@ impl Runtime {
             Err(why) => return Err(Fault::Refused(format!("{why}; {DECIDE}"))),
         };
         let (set, _) = self.set(files, None, &site);
-        self.with(set.list.clone(), Vec::new(), installed, granted, site)
+        let request = self.with(
+            (set.list.clone(), set.failed.clone()),
+            Vec::new(),
+            installed,
+            granted,
+            site,
+        )?;
+        // Activation starts what is remembered for this plugin anew.
+        let file = installed.manifest.replaces.as_deref().unwrap_or_default();
+        let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.remembered.remove(file);
+        cache.loaded.remove(file);
+        Ok(request)
     }
 
     /// The request running the `uninstall` export of `installed`, which is
@@ -569,14 +834,20 @@ impl Runtime {
         let others = others.filter(|other| other.manifest.replaces.as_ref().is_some_and(active));
         let others = others.map(|other| other.manifest.grants.database);
         let granted = (grants, manifest.limits);
-        self.with(Vec::new(), others.collect(), installed, granted, site)
+        self.with(
+            (Vec::new(), Vec::new()),
+            others.collect(),
+            installed,
+            granted,
+            site,
+        )
     }
 
     /// A request over `list` and, last, `installed` loaded anew with
-    /// `granted`, beside the tables of `others`.
+    /// `granted`, beside the tables of `others` and any failed starts.
     fn with(
         &self,
-        mut list: Vec<Arc<Extension>>,
+        (mut list, failed): (Vec<Arc<Extension>>, Vec<Arc<FailedStart>>),
         others: Vec<Tables>,
         installed: &Installed,
         granted: (Grants, Limits),
@@ -585,6 +856,7 @@ impl Runtime {
         let (prepared, host) = self.prepare(installed, granted)?;
         list.push(Arc::new(prepared.start(Some(&site))?));
         let mut set = Extensions::new(list);
+        set.failed = failed;
         set.others = others;
         let set = Arc::new(set);
         Ok(Request::new(host, &set, site))

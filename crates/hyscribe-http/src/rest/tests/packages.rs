@@ -477,6 +477,7 @@ async fn the_widgets_are_read_and_written_as_php() {
     }
     let cases = rest_cases(golden);
     let mut differ = Vec::new();
+    let mut refused_edit = 0;
     for case in &cases {
         let sent = String::from_utf8(case.sent.clone()).unwrap();
         let mut request = axum::http::Request::builder()
@@ -504,6 +505,32 @@ async fn the_widgets_are_read_and_written_as_php() {
             .iter()
             .position(|line| line.starts_with("x-wp-stored: "));
         let left = at.map(|at| php.remove(at));
+        // `context=edit` on the widgets' routes needs `edit_theme_options`,
+        // where PHP 7.2 answers 200 on a `show_in_rest` sidebar
+        // (docs/COMPATIBILITY.md).
+        let edit_refused = case.who != "administrator"
+            && case.method == "GET"
+            && case.status == 200
+            && case.target.contains("/wp/v2/widgets")
+            && case.target.contains("context=edit");
+        if edit_refused {
+            let expected = if case.who == "visitor" { 401 } else { 403 };
+            php.retain(|line| line != "allow: GET");
+            let error = format!(
+                "{{\"code\":\"rest_forbidden_context\",\
+                 \"message\":\"Sorry, you are not allowed to edit widgets.\",\
+                 \"data\":{{\"status\":{expected}}}}}"
+            );
+            if status.as_u16() != expected {
+                differ.push(format!("{what}: {status} for {expected}: {ours}"));
+            } else if headers != php {
+                differ.push(format!("{what}: {headers:?} for {php:?}"));
+            } else if ours != error {
+                differ.push(difference(&what, &ours, &error));
+            }
+            refused_edit += 1;
+            continue;
+        }
         if status.as_u16() != case.status {
             differ.push(format!("{what}: {status} for {}: {ours}", case.status));
         } else if headers != php {
@@ -546,7 +573,7 @@ async fn the_widgets_are_read_and_written_as_php() {
         }
     }
     assert!(differ.is_empty(), "{}\n{}", differ.len(), differ.join("\n"));
-    assert_eq!(cases.len(), 256);
+    assert_eq!((cases.len(), refused_edit), (256, 20));
     // The screen, its preloads the routes' answers.
     let page = async |who: &str| {
         let cookie = crate::tests::comment_form::cookies(&site, who).await;

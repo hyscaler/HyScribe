@@ -3,7 +3,7 @@
 //! A loaded extension: its component linked once into an `InstancePre`,
 //! what its `init` registered, and its fault record.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -554,8 +554,23 @@ pub(crate) struct Prepared {
     init: ComponentExportIndex,
     exports: Exports,
     pub(crate) record: Record,
+    pub(crate) visitors: Tally,
     /// The manifest's `name`, which its block templates are shown by.
     pub(crate) name: String,
+}
+
+/// Why `init` did not finish, with the reads it made before failing.
+pub(crate) struct StartFailed {
+    pub(crate) kind: Option<faults::Kind>,
+    pub(crate) fault: Fault,
+    pub(crate) reads: Vec<crate::host::InitRead>,
+}
+
+/// The deciding hooks remembered for an active extension whose `init` failed:
+/// each counts as a callback that did not run.
+pub(crate) struct FailedStart {
+    pub(crate) grants: Arc<Grants>,
+    pub(crate) hooks: BTreeSet<String>,
 }
 
 /// A loaded extension.
@@ -607,6 +622,7 @@ impl Host {
         if record.disabled().is_some() {
             return Err(Fault::Disabled);
         }
+        let visitors = Tally::read(package.folder);
         let origin = origin::read(package.folder).map_err(Fault::Revoked)?;
         if let Some((_, reason)) = origin.and_then(|origin| origin.revoked) {
             return Err(Fault::Revoked(reason));
@@ -678,6 +694,7 @@ impl Host {
             init,
             exports,
             record,
+            visitors,
             name: String::new(),
         })
     }
@@ -689,9 +706,47 @@ impl Prepared {
         self.clock.wall()
     }
 
+    /// The approved grants this package runs with.
+    pub(crate) fn grants(&self) -> &Arc<Grants> {
+        &self.grants
+    }
+
+    /// Counts a fault of `init`; answers whether it disabled the extension,
+    /// and a fault when the record could not be written.
+    pub(crate) fn count(&mut self, fault: Counted) -> (bool, Option<Fault>) {
+        let disabled = self.record.count(fault);
+        let written = faults::write(&self.folder, &self.record);
+        (
+            disabled,
+            written.err().map(|e| Fault::Unrecorded(e.to_string())),
+        )
+    }
+
+    /// Counts a fault of `init` in a visitor's request: whether the log is
+    /// told of this one, and a fault when the record could not be written.
+    pub(crate) fn count_visitor(&mut self, fault: Counted) -> (bool, Option<Fault>) {
+        let Some(due) = self.visitors.count(fault) else {
+            return (false, None);
+        };
+        let written = faults::write_visitors(&self.folder, &due);
+        (
+            true,
+            written.err().map(|e| Fault::Unrecorded(e.to_string())),
+        )
+    }
+
     /// Runs `init` once in an instance of its own, its option reads from
     /// `site`, none without one: the loaded extension.
     pub(crate) fn start(&self, site: Option<&Arc<dyn Site>>) -> Result<Extension, Fault> {
+        self.start_with(site).map_err(|failed| failed.fault)
+    }
+
+    /// [`Prepared::start`], keeping its fault kind and the reads `init` made
+    /// before it failed.
+    pub(crate) fn start_with(
+        &self,
+        site: Option<&Arc<dyn Site>>,
+    ) -> Result<Extension, StartFailed> {
         let (exports, init) = (self.exports.clone(), &self.init);
         let mut store = State::store(
             &self.engine,
@@ -741,8 +796,21 @@ impl Prepared {
             .and_then(|init| init.call(&mut store, ()));
         match answer {
             Ok((Ok(()),)) => {}
-            Ok((Err(why),)) => return Err(Fault::Refused(why)),
-            Err(e) => return Err(classify(&e, store.data()).1),
+            Ok((Err(why),)) => {
+                return Err(StartFailed {
+                    kind: None,
+                    fault: Fault::Refused(why),
+                    reads: store.into_data().init_reads,
+                });
+            }
+            Err(e) => {
+                let (kind, fault) = classify(&e, store.data());
+                return Err(StartFailed {
+                    kind,
+                    fault,
+                    reads: store.into_data().init_reads,
+                });
+            }
         }
         let state = store.into_data();
         let block_types = block_types(&self.folder, &state.registered.blocks);
@@ -775,7 +843,7 @@ impl Prepared {
             block_types,
             init_reads: state.init_reads,
             record: Mutex::new(self.record.clone()),
-            visitors: Mutex::new(Tally::read(&self.folder)),
+            visitors: Mutex::new(self.visitors.clone()),
             disabled: AtomicBool::new(false),
         })
     }
@@ -848,6 +916,14 @@ impl Extension {
     /// Its fault record as it stands.
     pub fn record(&self) -> Record {
         self.record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Its visitors' fault tally as it stands.
+    pub(crate) fn visitors(&self) -> Tally {
+        self.visitors
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -1080,7 +1156,12 @@ impl Extension {
 /// them by priority, then in the order added, as WordPress runs them.
 pub struct Extensions {
     pub(crate) list: Vec<Arc<Extension>>,
+<<<<<<< HEAD
     pub(crate) pages: Vec<(usize, AdminPage)>,
+=======
+    /// Active extensions whose `init` failed, with their remembered deciding hooks.
+    pub(crate) failed: Vec<Arc<FailedStart>>,
+>>>>>>> gh-start-fails
     pub(crate) chains: BTreeMap<String, Vec<(usize, usize)>>,
     /// Each block type's place: the extension, then its `block_types`, the
     /// first registered of a name.
@@ -1197,6 +1278,7 @@ impl Extensions {
         Extensions {
             pages: admin_pages(&list),
             list,
+            failed: Vec::new(),
             chains,
             block_names,
             block_hooks,
@@ -1230,6 +1312,11 @@ impl Extensions {
         let place = self.widget_names.get(id_base).copied();
         let found = place.and_then(|(ext, n)| self.list.get(ext).map(|e| (ext, &**e, n)));
         found.and_then(|(ext, e, n)| e.registered.widgets.get(n).map(|widget| (ext, e, widget)))
+    }
+
+    /// Whether an extension whose `init` failed remembers `hook`.
+    pub(crate) fn failed_has(&self, hook: &str) -> bool {
+        self.failed.iter().any(|failed| failed.hooks.contains(hook))
     }
 
     /// The registration of a chain's entry.

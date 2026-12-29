@@ -222,7 +222,11 @@ fn map_meta_cap_callbacks_run_for_own_capabilities() -> Result<(), Fault> {
     assert_eq!(ask("edit_pages"), caps(&["edit_pages"]));
     let bare = Arc::new(Extensions {
         list: loaded.extensions.list.clone(),
+<<<<<<< HEAD
         pages: Vec::new(),
+=======
+        failed: Vec::new(),
+>>>>>>> gh-start-fails
         chains: std::collections::BTreeMap::new(),
         block_names: std::collections::BTreeMap::new(),
         widget_names: std::collections::BTreeMap::new(),
@@ -1066,5 +1070,92 @@ fn the_default_of_a_registered_option_is_found() -> Result<(), Fault> {
     let own = Value::String(b"unshown".to_vec());
     assert_eq!(default("ext_unshown"), Some(own));
     assert_eq!(default("ext_none"), None);
+    Ok(())
+}
+
+/// An extension whose `init` failed counts each remembered deciding hook as
+/// unrun on every dispatch path, and only owns its own capabilities on
+/// `user_has_cap`.
+#[test]
+fn a_failed_start_counts_remembered_hooks_as_unrun() -> Result<(), Fault> {
+    use crate::extension::FailedStart;
+    use hyscribe_model::hooks::Dispatch;
+
+    let host = Host::new()?;
+    let mut grants = Grants::default();
+    grants.capabilities.insert("ext_cap".into());
+    let hooks = [
+        "post_password_required",
+        "upload_mimes",
+        "pre_comment_on_post",
+        "register_post",
+        "rest_pre_dispatch",
+        "comments_clauses",
+        USER_HAS_CAP,
+    ];
+    let failed = Arc::new(FailedStart {
+        grants: Arc::new(grants),
+        hooks: hooks.into_iter().map(String::from).collect(),
+    });
+    let mut extensions = Extensions::new(Vec::new());
+    extensions.failed = vec![failed];
+    let extensions = Arc::new(extensions);
+    let request = Request::new(&host, &extensions, TestSite::new());
+    let dispatch: &dyn Dispatch = &request;
+
+    assert!(request.attached("post_password_required"));
+    assert!(request.attached(USER_HAS_CAP));
+    assert!(!request.attached("the_content"));
+    assert!(!request.attached("authenticate"));
+
+    assert!(dispatch.decides_caps(&["ext_cap".into()]));
+    assert!(!dispatch.decides_caps(&["manage_options".into()]));
+
+    request.filter("post_password_required", Value::Bool(false), &[]);
+    assert_eq!(request.unrun("post_password_required"), 1);
+    request.filter("the_content", Value::String(Vec::new()), &[]);
+    assert_eq!(request.unrun("the_content"), 0);
+
+    let empty = Value::Array(Vec::new());
+    request.filtering("upload_mimes", empty, &[], &mut |_, v| v);
+    assert_eq!(request.unrun("upload_mimes"), 1);
+
+    request.action("pre_comment_on_post", &[]);
+    assert_eq!(request.unrun("pre_comment_on_post"), 1);
+    request.acting("register_post", &[], &mut |_| {});
+    assert_eq!(request.unrun("register_post"), 1);
+    let _ = request.printing("register_post", &[], &mut |_| Vec::new());
+    assert_eq!(request.unrun("register_post"), 2);
+    request.action_between("pre_comment_on_post", &[], (i32::MIN, 10));
+    request.action_between("pre_comment_on_post", &[], (11, i32::MAX));
+    assert_eq!(request.unrun("pre_comment_on_post"), 2);
+
+    dispatch.uncrossed("rest_pre_dispatch", true);
+    assert_eq!(request.unrun("rest_pre_dispatch"), 1);
+    assert_eq!(
+        request.comment_limits("comments_clauses", &Value::Array(Vec::new())),
+        CommentLimits::nothing()
+    );
+    assert_eq!(request.unrun("comments_clauses"), 1);
+
+    // `user_has_cap` counts only when one of the asked capabilities is its own.
+    let held = holding(&[("manage_options", true), ("ext_cap", true)]);
+    request.filter(USER_HAS_CAP, held.clone(), &asks_of("manage_options"));
+    assert_eq!(request.unrun(USER_HAS_CAP), 0);
+    request.filter(USER_HAS_CAP, held.clone(), &asks_of("ext_cap"));
+    assert_eq!(request.unrun(USER_HAS_CAP), 1);
+    request.filtering(USER_HAS_CAP, held, &asks_of("ext_cap"), &mut |_, v| v);
+    assert_eq!(request.unrun(USER_HAS_CAP), 2);
+
+    // A failed start without `user_has_cap` never claims even its own capability.
+    let mut own = Grants::default();
+    own.capabilities.insert("ext_cap".into());
+    let mut plain = Extensions::new(Vec::new());
+    plain.failed = vec![Arc::new(FailedStart {
+        grants: Arc::new(own),
+        hooks: BTreeSet::from(["post_password_required".into()]),
+    })];
+    let plain = Request::new(&host, &Arc::new(plain), TestSite::new());
+    assert!(!Dispatch::decides_caps(&plain, &["ext_cap".into()]));
     Ok(())
 }

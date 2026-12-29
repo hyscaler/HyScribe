@@ -712,3 +712,24 @@ Status: Accepted, 2026-12-27. It changes "What a sensitive hook answers" of the 
 ### Tests
 
 - `reference/user-hooks/golden.sh` records PHP's arguments and answers; `caps/tests.rs`, `request/tests.rs`, `told/tests.rs`, and `user_hooks.rs` and `unrun.rs` over HTTP with the test extension
+
+## Amendment: a plugin whose start fails (2026-12-29)
+
+Status: Proposed.
+
+### Context
+
+- The 2026-12-27 amendment ("a check that did not run refuses") closes what a deciding hook checks when an attached callback fails to run to its end
+- When an active plugin's `init` traps, runs out of time or memory, stalls or returns an error in a request, it attaches no hooks at all. Its checks were therefore absent and the request passed as if the plugin were not installed, so a visitor who could trigger an `init` failure avoided every check
+
+### Decision
+
+- **Remember deciding hooks across requests.** For each active plugin and installed version (`Version`, which changes on update, activation or a change in `grants.txt`), the runtime remembers the deciding hooks the plugin attached when it started well (omitting `rest_prepare_user` without `[users] profiles`). If a later good start of the same version attaches additional deciding hooks, the remembered set grows by union and never shrinks, so a visitor's request cannot make the host remember fewer hooks. Updating, activating or changing a plugin's permissions starts the remembered set anew
+- **Fallback before the first good start.** If an active plugin's `init` fails before it has ever started well for its current version, its remembered deciding hooks are the sensitive deciding hooks its manifest was granted (excluding sign in hooks and `map_meta_cap`). Nothing is ever taken from the failed run
+- **Count remembered hooks as unrun.** A failed start carries its remembered deciding hooks into the request's `Extensions`. `Request::attached` reports them as attached, every hook dispatch and `uncrossed` count them in `Request::unrun` (`user_has_cap` only when the check asks for a capability the plugin owns), and `decides_caps` sees `user_has_cap` for the plugin's own capabilities. Callers using `hooks::checked` then refuse what each hook decides in the exact same way as an attached callback that did not run
+- **Record `init` faults for the Plugins screen.** A trap, timeout or memory fault in `init` is recorded under hook `"init"` in `faults.txt` when the requester holds `activate_plugins` (disabling on the third fault in ten minutes, while still refusing the failing request) or in `visitor-faults.txt` otherwise (rate limited and never disabling). The Plugins screen shows the failure as before
+- **Stay open where needed.** Sign in hooks (`authenticate`, `wp_authenticate_user`, `wp_login_failed`, `login_errors`) and `map_meta_cap` are never included in remembered deciding hooks, so a plugin whose start fails never locks an administrator out. Requests that reach none of the remembered deciding hooks are served as before. Inactive or previously disabled plugins are not asked
+
+### Tests
+
+- `crates/hyscribe-ext/guest` adds the `start:<trap|spin|grow|err|only>[:<hook>,...]` state; `crates/hyscribe-ext/src/request/tests.rs` tests every dispatch path and `user_has_cap` with a failed start; `crates/hyscribe-ext/src/runtime/tests.rs` tests deciding-hook selection, before-first-start grants, monotonicity across requests, resets on update/activation/permission change, fault recording and inactive plugins; `crates/hyscribe-http/src/admin/saves/plugins/tests/unrun.rs` tests refused forms, comments, REST and Plugins screen display over HTTP with sign in open

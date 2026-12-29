@@ -220,7 +220,7 @@ impl Visitors {
 }
 
 /// The faults of visitors' requests as the extension's lock holds them.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Tally {
     visitors: Option<Visitors>,
     /// When they were last written.

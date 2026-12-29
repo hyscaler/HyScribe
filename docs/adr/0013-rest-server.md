@@ -77,3 +77,27 @@ The root index is served. Its `namespaces` are the core namespaces and those ext
 - An argument that is not served refuses the collection, and so does a callback that does not run to its end. Passing either over would show what a plugin meant to keep back
 - The meta arguments and the `tax_query` a callback changes may name only what its manifest reads, what the request or another callback asked for included, as the number of items found tells what a key holds
 - What is personal or secret in an item or a request is taken out before a callback is handed it and put back after, so a prepare filter needs no permission for it. A user is the exception: `rest_prepare_user` is told to an extension with `[users] profiles`, as every other hook that hands a user, and the user's roles, nickname, language and meta stay out
+
+## Amendment: `context=edit` on the widgets' routes (2026-12-29)
+
+Status: Proposed.
+
+### Context
+
+- Where a theme registers a sidebar with `show_in_rest`, WordPress 7.2's `WP_REST_Widgets_Controller::get_items_permissions_check()` and `get_item_permissions_check()` allow anyone to read `/wp/v2/widgets` and `/wp/v2/widgets/<id>` in any context, including `context=edit`
+- In `context=edit`, `prepare_item_for_response()` includes each widget's `rendered_form` and `instance` (`encoded`, `hash` and `raw`), exposing stored widget settings and signed instances to unauthenticated visitors and low-privilege users
+
+### Decision
+
+- **Require `edit_theme_options` for `context=edit` on widget reads.** `can_read_widgets` (on `/wp/v2/widgets`) and `can_read_widget` (on `/wp/v2/widgets/<id>`) still allow reading widgets of a `show_in_rest` sidebar in `view` and `embed` contexts, but refuse `context=edit` without `edit_theme_options` using `rest_forbidden_context` ("Sorry, you are not allowed to edit widgets.", 401 for a visitor and 403 for a signed-in user), matching how WordPress answers `rest_forbidden_context` on other routes
+- **Preserve error codes on unreadable widgets.** Requests for inactive, private-sidebar or missing widgets still answer `rest_cannot_manage_widgets` (401/403), and sites with no `show_in_rest` sidebar answer `rest_cannot_manage_widgets` as before, revealing nothing about private or inactive widgets
+- **Keep `view` and `embed` free of widget settings.** `context=view` and `context=embed` continue serving the rendered widget and never emit `rendered_form` or `instance` (`raw`, `encoded`, `hash`), even when `_fields` names them
+- **Other surfaces checked.** `HEAD` uses the `GET` endpoint's permission check; `OPTIONS` evaluates the permission check with the request's `context`, omitting `GET` from `Allow` on `context=edit`; `_embed` from `/wp/v2/sidebars` dispatches widgets in `embed` context; `hyscribe_rest::preload()` runs the same dispatcher (and block widget preloads live only behind `edit_theme_options`); `/wp/v2/sidebars` has no edit-only fields or widget settings; `/wp/v2/widget-types/<id>/encode` and `/render` already require `edit_theme_options`; `/batch/v1` permits only write methods (`POST`, `PUT`, `PATCH`, `DELETE`), all requiring `edit_theme_options`
+
+### Consequences
+
+- Deliberate security difference from PHP 7.2, recorded in `docs/COMPATIBILITY.md` and `docs/SECURITY_MODEL.md`. Twenty rows of `crates/hyscribe-rest/tests/golden/block-widgets-hs-widgets.tsv` (four `GET` `context=edit` widget requests for each of the five non-administrator roles) differ from PHP's 200 answers and are checked explicitly as expected differences in `crates/hyscribe-http/src/rest/tests/packages.rs`
+
+### Tests
+
+- `crates/hyscribe-rest/src/tests/widgets.rs` (`widget_edit_context_needs_edit_theme_options` and `related_widget_routes_never_leak_settings`) and `crates/hyscribe-http/src/rest/tests/packages.rs` (`the_widgets_are_read_and_written_as_php`)

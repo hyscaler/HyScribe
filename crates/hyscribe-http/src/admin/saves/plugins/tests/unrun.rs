@@ -17,7 +17,7 @@ use crate::admin::tests::{SAVES, page_of, session_nonce};
 
 /// The checks the test extension's manifest does not ask for.
 const MORE: &str = "sensitive = [\"rest_authentication_errors\", \"rest_pre_insert_comment\", \
-    \"rest_pre_insert_category\", \"rest_pre_insert_user\", \
+    \"rest_pre_insert_page\", \"rest_pre_insert_category\", \"rest_pre_insert_user\", \
     \"rest_pre_insert_attachment\", \"user_registration_email\", \
     \"registration_errors\", \"lostpassword_user_data\", \"lostpassword_post\", \
     \"pre_comment_approved\", \"upload_mimes\", \"wp_check_filetype_and_ext\", \
@@ -470,4 +470,136 @@ async fn the_editor_s_filters_wait_for_the_menu() {
         assert_eq!(answer.status(), status, "{login} {path}");
         assert_eq!(faults.exists(), status == 200, "{login} {path}");
     }
+}
+
+/// A plugin whose `init` traps, times out or runs out of memory refuses its
+/// remembered deciding hooks across requests (the granted sensitive ones
+/// before it ever started well, then only the deciding ones it attached),
+/// keeps sign in open, shows the failure on the Plugins screen, and stops
+/// refusing once deactivated.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_whose_start_fails_refuses_its_checks_and_keeps_sign_in_open() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let checked = Checked::new(dir.path()).await;
+    checked.set("users_can_register", "1").await;
+    let users = "SELECT COUNT(*) FROM wp_users";
+    let comments = "SELECT COUNT(*) FROM wp_comments";
+    let before = (checked.one(users).await, checked.one(comments).await);
+
+    // Before the plugin has ever started well: trap, timeout and memory in
+    // `init` refuse the deciding sensitive hooks its manifest was granted.
+    for state in ["start:trap", "start:spin", "start:grow"] {
+        hooks(&checked.config, state).await;
+        let (status, _) = checked.rest(false, ("GET", "/wp/v2/posts", "")).await;
+        assert_eq!(status, 401, "{state}");
+        // Lasts across requests.
+        let (status, _) = checked.rest(false, ("GET", "/wp/v2/posts", "")).await;
+        assert_eq!(status, 401, "{state} again");
+        let (status, page) = checked
+            .form(
+                "/hs-login?action=register",
+                "user_login=refused&user_email=refused%40example.test",
+            )
+            .await;
+        assert_eq!(status, 200, "{state}");
+        told(&page, state);
+        let (status, page) = checked
+            .form("/hs-login?action=lostpassword", "user_login=admin")
+            .await;
+        assert_eq!(status, 200, "{state}");
+        told(&page, state);
+        // `post_password_required` is among the granted sensitive deciding
+        // hooks and runs before `pre_comment_on_post`, refusing the comment
+        // silently as password protected.
+        let (status, page) = checked
+            .form(
+                "/wp-comments-post.php",
+                "comment=Refused&author=Ann&email=ann%40example.test&url=&comment_post_ID=1&comment_parent=0",
+            )
+            .await;
+        assert_eq!(status, 200, "{state}: {page}");
+        assert!(page.is_empty(), "{state}: {page}");
+        let post = page_of(live(&checked.site, "/?p=1", "").await).await;
+        assert!(post.contains("name=\"post_password\""), "{state}: {post}");
+        assert_eq!(
+            (checked.one(users).await, checked.one(comments).await),
+            before,
+            "{state}"
+        );
+    }
+
+    // Sign in stays open, and the Plugins screen shows the `init` failure.
+    let form = "log=admin&pwd=reference-only-password&testcookie=1".to_string();
+    let test = "hyscribe_test_cookie=WP%20Cookie%20check";
+    let login = posted(&checked.site, "/hs-login", test, form).await;
+    assert_eq!(login.status(), 302);
+    let cookies: Vec<&str> = login
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|cookie| cookie.to_str().unwrap().split(';').next())
+        .collect();
+    let cookies = cookies.join("; ");
+    let screen = page_of(live(&checked.site, "/hs-admin/plugins", &cookies).await).await;
+    assert!(screen.contains("in <code>init</code>."), "{screen}");
+
+    // Once it starts well on a fresh activation attaching only
+    // `pre_comment_on_post`, a visitor reload with fewer hooks cannot shrink
+    // what is remembered, a failed start refuses only that check, and
+    // requests reaching no such hook are served as now.
+    let from = screen.find("plugins?action=deactivate").unwrap();
+    let link = screen.get(from..).unwrap().split('"').next().unwrap();
+    let link = format!(
+        "/hs-admin/{}",
+        link.replace("&amp;", "&").replace("&#038;", "&")
+    );
+    assert_eq!(live(&checked.site, &link, &cookies).await.status(), 302);
+    hooks(&checked.config, "start:only:pre_comment_on_post").await;
+    let nonce = session_nonce(&checked.site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let link = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&checked.site, &link, &cookies).await.status(), 302);
+    // Good start on the new version remembers `pre_comment_on_post` only.
+    assert_eq!(live(&checked.site, "/?p=1", "").await.status(), 200);
+    // A visitor's reload with no deciding hooks cannot narrow what is kept.
+    hooks(&checked.config, "start:only:").await;
+    assert_eq!(live(&checked.site, "/?p=1", "").await.status(), 200);
+    // Failing after attaching another hook does not remember that hook.
+    hooks(&checked.config, "start:trap:rest_pre_dispatch").await;
+    let (status, page) = checked
+        .form(
+            "/wp-comments-post.php",
+            "comment=Refused&author=Ann&email=ann%40example.test&url=&comment_post_ID=1&comment_parent=0",
+        )
+        .await;
+    assert_eq!(status, 403, "{page}");
+    told(&page, "pre_comment_on_post");
+    assert_eq!(checked.one(comments).await, before.1);
+    let post = page_of(live(&checked.site, "/?p=1", "").await).await;
+    assert!(!post.contains("name=\"post_password\""), "{post}");
+    assert!(
+        post.contains("Welcome to WordPress. This is your first post."),
+        "{post}"
+    );
+    let (status, _) = checked.rest(false, ("GET", "/wp/v2/posts", "")).await;
+    assert_eq!(status, 200);
+
+    // Turning the plugin off stops refusing its checks.
+    let screen = page_of(live(&checked.site, "/hs-admin/plugins", &cookies).await).await;
+    let from = screen.find("plugins?action=deactivate").unwrap();
+    let link = screen.get(from..).unwrap().split('"').next().unwrap();
+    let link = format!(
+        "/hs-admin/{}",
+        link.replace("&amp;", "&").replace("&#038;", "&")
+    );
+    assert_eq!(live(&checked.site, &link, &cookies).await.status(), 302);
+    let (status, page) = checked
+        .form(
+            "/wp-comments-post.php",
+            "comment=Allowed&author=Ann&email=ann%40example.test&url=&comment_post_ID=1&comment_parent=0",
+        )
+        .await;
+    assert_eq!(status, 302, "{page}");
 }

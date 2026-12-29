@@ -129,7 +129,9 @@ fn a_stalled_init_waits_and_runs_again_without_compiling() {
     let set = |at: Duration| *clock.at.lock().unwrap() = at;
     let stalls = || {
         let (request, reports) = runtime.request(&files(&[FILE]), None, site());
-        assert!(request.is_none());
+        let request = request.unwrap();
+        assert_eq!(request.index("hyscribe-test"), None);
+        assert!(request.attached("rest_pre_dispatch"));
         assert!(
             matches!(
                 reports.as_slice(),
@@ -167,15 +169,18 @@ fn a_stalled_init_waits_and_runs_again_without_compiling() {
     drop(file);
     assert_eq!(version(&folder), before);
 
-    // Until the wait is over nothing runs and nothing is reported.
+    // Until the wait is over nothing runs and nothing is reported, while
+    // its deciding hooks stay refused.
     on.store(false, Ordering::Relaxed);
     set(from - Duration::from_millis(1));
     let (request, reports) = runtime.request(&files(&[FILE]), None, site());
-    assert!(request.is_none());
+    let request = request.unwrap();
+    assert_eq!(request.index("hyscribe-test"), None);
+    assert!(request.attached("rest_pre_dispatch"));
     assert_eq!(reports, Vec::new());
     set(from);
     let (request, reports) = runtime.request(&files(&[FILE]), None, site());
-    assert!(request.is_some());
+    assert_eq!(request.unwrap().index("hyscribe-test"), Some(0));
     assert_eq!(reports, Vec::new());
     assert_eq!(stalled(&runtime), None);
 
@@ -816,7 +821,10 @@ fn an_option_init_read_loads_it_again_when_it_changes() {
         .disabled
         .store(false, std::sync::atomic::Ordering::Relaxed);
     let (failed, reports) = runtime.request(&active, None, on.clone());
-    assert_eq!((failed.is_none(), reports.len()), (true, 1), "{reports:?}");
+    let failed = failed.unwrap();
+    assert_eq!(failed.index("hyscribe-test"), None);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(failed.attached("comments_open"));
     assert!(runtime.request(&active, None, on).1.is_empty());
 }
 
@@ -840,7 +848,10 @@ fn a_wildcard_registers_the_taxonomies_under_it() {
     site.update_option("ext_types", text("tax:ext_paint"), None)
         .unwrap();
     let (failed, reports) = runtime.request(&active, None, on);
-    assert_eq!((failed.is_none(), reports.len()), (true, 1), "{reports:?}");
+    let failed = failed.unwrap();
+    assert_eq!(failed.index("hyscribe-test"), None);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(failed.attached("comments_open"));
 }
 
 /// The filters of an extension's registrations are asked before the
@@ -964,7 +975,7 @@ fn an_address_init_read_is_compared_with_the_site_s() {
 #[test]
 fn a_transient_init_read_is_refused_without_its_grant() {
     let (_dir, _, _, (request, reports)) = loaded_from("transient", true);
-    assert!(request.is_none());
+    assert_eq!(request.unwrap().index("hyscribe-test"), None);
     let said = format!("{reports:?}");
     assert!(said.contains("runs in a request, not in init"), "{said}");
 }
@@ -1302,7 +1313,7 @@ fn probed(mode: &str, more_templates: bool) -> String {
     site.update_option("ext_probe", text(mode), None).unwrap();
     let on: Arc<dyn Site> = site;
     let (request, reports) = runtime.request(&files(&[FILE]), None, on);
-    assert!(request.is_none());
+    assert_eq!(request.unwrap().index("hyscribe-test"), None);
     match reports.as_slice() {
         [
             Report {
@@ -1713,4 +1724,478 @@ fn the_help_panel_follows_the_load_action() {
     request.loading_page(5);
     request.action(load, &[]);
     assert!(request.help().0.is_empty());
+}
+
+/// Only deciding hooks are remembered across a failed `init`; sign in and
+/// `map_meta_cap` stay open so nobody is locked out.
+#[test]
+fn deciding_hooks_exclude_sign_in_and_non_deciding_ones() {
+    for hook in [
+        "user_registration_email",
+        "register_post",
+        "registration_errors",
+        "lostpassword_user_data",
+        "lostpassword_post",
+        "lostpassword_errors",
+        "pre_comment_on_post",
+        "preprocess_comment",
+        "pre_comment_approved",
+        "comments_open",
+        "pings_open",
+        "comments_clauses",
+        "comment_feed_where",
+        "upload_mimes",
+        "wp_check_filetype_and_ext",
+        "wp_handle_upload_prefilter",
+        "wp_handle_sideload_prefilter",
+        "wp_handle_upload",
+        "rest_authentication_errors",
+        "rest_endpoints",
+        "rest_pre_dispatch",
+        "rest_request_before_callbacks",
+        "rest_dispatch_request",
+        "rest_preprocess_comment",
+        "post_password_required",
+        "pre_update_option",
+        "user_has_cap",
+        "rest_pre_insert_post",
+        "rest_prepare_post",
+        "rest_post_query",
+        "pre_update_option_blogname",
+        "sanitize_option_blogname",
+        "customize_sanitize_blogname",
+        "customize_validate_blogname",
+    ] {
+        assert!(deciding(hook), "{hook}");
+    }
+    for hook in [
+        "authenticate",
+        "wp_authenticate_user",
+        "wp_login_failed",
+        "login_errors",
+        "map_meta_cap",
+        "login_head",
+        "wp_mail",
+        "the_content",
+        "rest_pre_insert_",
+        "rest_prepare_",
+        "rest__query",
+        "pre_update_option_",
+        "sanitize_option_",
+        "customize_sanitize_",
+        "customize_validate_",
+    ] {
+        assert!(!deciding(hook), "{hook}");
+    }
+}
+
+/// Before a plugin has ever started well, a trap, timeout or memory fault in
+/// `init` refuses the deciding sensitive hooks its manifest was granted,
+/// lasts across requests, keeps sign in open and records visitor faults for
+/// the Plugins screen without disabling it.
+#[test]
+fn a_failed_start_before_good_start_uses_granted_sensitive_hooks() {
+    use hyscribe_model::hooks::Dispatch;
+
+    let (_dir, folder, runtime) = installed();
+    approve(&runtime);
+    let site = TestSite::new();
+    site.set_option("ext_visits", "1");
+    site.now.store(1_000, std::sync::atomic::Ordering::Relaxed);
+    site.set_option("ext_hooks", "start:trap");
+    let active = files(&[FILE]);
+    let on: Arc<dyn Site> = site.clone();
+
+    let (first, reports) = runtime.request(&active, None, on.clone());
+    let first = first.unwrap();
+    assert_eq!(first.index("hyscribe-test"), None);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(matches!(reports[0].fault, Fault::Trap(_)));
+    // Deciding sensitive hooks granted by the manifest count as unrun.
+    for hook in [
+        "rest_pre_dispatch",
+        "rest_pre_insert_post",
+        "preprocess_comment",
+        "pre_comment_on_post",
+        "lostpassword_errors",
+        "wp_handle_upload",
+        "post_password_required",
+        "user_has_cap",
+    ] {
+        assert!(first.attached(hook), "{hook}");
+    }
+    // Sign in and non-deciding sensitive hooks stay untouched.
+    for hook in [
+        "authenticate",
+        "wp_authenticate_user",
+        "wp_login_failed",
+        "login_errors",
+        "map_meta_cap",
+        "login_head",
+        "wp_mail",
+        "comments_open",
+    ] {
+        assert!(!first.attached(hook), "{hook}");
+    }
+    assert!(Dispatch::decides_caps(&first, &["ext_cap".into()]));
+    assert!(!Dispatch::decides_caps(&first, &["manage_options".into()]));
+    assert_eq!(
+        faults::visitors(&folder).map(|v| v.text()).as_deref(),
+        Some("visitors 1 1000 trap init\n")
+    );
+
+    // Lasts across requests without re-running `init` or re-logging.
+    let (second, reports) = runtime.request(&active, None, on.clone());
+    let second = second.unwrap();
+    assert!(reports.is_empty(), "{reports:?}");
+    assert_eq!(set_of(&first), set_of(&second));
+    assert!(second.attached("rest_pre_dispatch"));
+
+    // Timeout within 60 seconds is quiet for visitors; memory fault after 60s
+    // writes and logs again, and visitors never disable the plugin.
+    site.now.store(1_030, std::sync::atomic::Ordering::Relaxed);
+    site.set_option("ext_hooks", "start:spin");
+    let (spun, reports) = runtime.request(&active, None, on.clone());
+    assert!(spun.unwrap().attached("post_password_required"));
+    assert!(reports.is_empty(), "{reports:?}");
+    assert_eq!(
+        faults::visitors(&folder).map(|v| v.text()).as_deref(),
+        Some("visitors 1 1000 trap init\n")
+    );
+
+    site.now.store(1_060, std::sync::atomic::Ordering::Relaxed);
+    site.set_option("ext_hooks", "start:grow");
+    let (grown, reports) = runtime.request(&active, None, on.clone());
+    assert!(grown.unwrap().attached("post_password_required"));
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!(reports[0].fault, Fault::Memory);
+    assert_eq!(
+        faults::visitors(&folder).map(|v| v.text()).as_deref(),
+        Some("visitors 3 1060 memory init\n")
+    );
+
+    // An unwritable visitor fault record is reported beside the fault.
+    let taken = folder.join(faults::VISITORS);
+    std::fs::remove_file(&taken).unwrap();
+    std::fs::create_dir_all(taken.join("x")).unwrap();
+    site.now.store(1_120, std::sync::atomic::Ordering::Relaxed);
+    site.set_option("ext_hooks", "start:trap:comments_open");
+    let (unrecorded, reports) = runtime.request(&active, None, on.clone());
+    let unrecorded = unrecorded.unwrap();
+    assert!(unrecorded.attached("post_password_required"));
+    assert!(!unrecorded.attached("comments_open"));
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    assert!(matches!(reports[0].fault, Fault::Unrecorded(_)));
+    assert!(matches!(reports[1].fault, Fault::Trap(_)));
+
+    // Once the option is fixed, `init` runs again from the compiled package.
+    site.set_option("ext_hooks", "start:only:comments_open");
+    let (recovered, reports) = runtime.request(&active, None, on);
+    assert!(reports.is_empty(), "{reports:?}");
+    let recovered = recovered.unwrap();
+    assert_eq!(recovered.index("hyscribe-test"), Some(0));
+    assert!(recovered.attached("comments_open"));
+    assert!(!recovered.attached("rest_pre_dispatch"));
+}
+
+/// After a plugin has started well, a failed start remembers only the
+/// deciding hooks it attached (never those of a failed run, never shrunk by
+/// a visitor's reload, and omitting `rest_prepare_user` without profiles).
+#[test]
+fn a_failed_start_remembers_attached_hooks_and_never_shrinks_for_visitors() {
+    let (_dir, folder, runtime) = installed();
+    let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
+    let manifest = manifest.replacen("filters = [", "filters = [\"rest_prepare_user\", ", 1);
+    std::fs::write(folder.join(manifest::FILE), manifest).unwrap();
+    // Withhold `[users] profiles` so `rest_prepare_user` is skipped.
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let refuse = BTreeSet::from(["users.profiles".to_string()]);
+    let approve_rest = &items::of(&found.manifest) - &refuse;
+    let asked = decisions::Asked {
+        approve: &approve_rest,
+        refuse: &refuse,
+        seen: None,
+        user: 1,
+        at: 1,
+    };
+    decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+
+    let site = TestSite::new();
+    site.set_option("ext_visits", "1");
+    site.now.store(2_000, std::sync::atomic::Ordering::Relaxed);
+    let active = files(&[FILE]);
+    let on: Arc<dyn Site> = site.clone();
+
+    site.set_option(
+        "ext_hooks",
+        "start:only:comments_open,post_password_required,rest_prepare_user,the_content",
+    );
+    let good = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert_eq!(good.index("hyscribe-test"), Some(0));
+
+    // A later good start adds its deciding hooks and a visitor's reload with
+    // fewer hooks cannot shrink what is remembered; a failed run's hooks are
+    // never taken.
+    site.set_option("ext_hooks", "start:only:comments_open,pings_open");
+    assert_eq!(
+        runtime
+            .request(&active, None, on.clone())
+            .0
+            .unwrap()
+            .index("hyscribe-test"),
+        Some(0)
+    );
+    site.set_option("ext_hooks", "start:only:");
+    assert_eq!(
+        runtime
+            .request(&active, None, on.clone())
+            .0
+            .unwrap()
+            .index("hyscribe-test"),
+        Some(0)
+    );
+    site.set_option("ext_hooks", "start:trap:pre_comment_on_post");
+    let failed = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert_eq!(failed.index("hyscribe-test"), None);
+    assert!(failed.attached("comments_open"));
+    assert!(failed.attached("pings_open"));
+    assert!(failed.attached("post_password_required"));
+    assert!(!failed.attached("rest_pre_dispatch"));
+    assert!(!failed.attached("pre_comment_on_post"));
+    assert!(!failed.attached("rest_prepare_user"));
+    assert!(!failed.attached("the_content"));
+
+    // With `[users] profiles` approved (even without `logins`),
+    // `rest_prepare_user` is remembered.
+    let refuse = BTreeSet::from(["users.logins".to_string()]);
+    let approve_rest = &items::of(&found.manifest) - &refuse;
+    let asked = decisions::Asked {
+        approve: &approve_rest,
+        refuse: &refuse,
+        seen: None,
+        user: 1,
+        at: 2,
+    };
+    decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+    site.set_option("ext_hooks", "start:only:rest_prepare_user");
+    assert_eq!(
+        runtime
+            .request(&active, None, on.clone())
+            .0
+            .unwrap()
+            .index("hyscribe-test"),
+        Some(0)
+    );
+    site.now.store(2_050, std::sync::atomic::Ordering::Relaxed);
+    site.set_option("ext_hooks", "start:trap");
+    let with_profiles = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert!(with_profiles.attached("rest_prepare_user"));
+
+    // Starting well with no deciding hooks on a fresh version leaves nothing
+    // to refuse if a later start fails.
+    approve(&runtime);
+    site.set_option("ext_hooks", "start:only:the_content");
+    assert_eq!(
+        runtime
+            .request(&active, None, on.clone())
+            .0
+            .unwrap()
+            .index("hyscribe-test"),
+        Some(0)
+    );
+    site.now.store(2_100, std::sync::atomic::Ordering::Relaxed);
+    site.set_option("ext_hooks", "start:trap");
+    assert!(runtime.request(&active, None, on.clone()).0.is_none());
+    assert!(runtime.request(&active, None, on.clone()).0.is_none());
+
+    // Visitor faults from callbacks carry over when `init` reloads after an
+    // option change, keeping the quiet window and the count.
+    faults::clear(&folder).unwrap();
+    approve(&runtime);
+    site.now.store(2_200, std::sync::atomic::Ordering::Relaxed);
+    site.set_option("ext_hooks", "on");
+    let running = runtime.request(&active, None, on.clone()).0.unwrap();
+    running.filter("ext_trap", text("x"), &[]);
+    assert_eq!(
+        faults::visitors(&folder).map(|v| v.text()).as_deref(),
+        Some("visitors 1 2200 trap ext_trap\n")
+    );
+    site.now.store(2_230, std::sync::atomic::Ordering::Relaxed);
+    site.set_option("ext_hooks", "start:trap");
+    let (_, reports) = runtime.request(&active, None, on.clone());
+    assert!(reports.is_empty(), "{reports:?}");
+    site.now.store(2_260, std::sync::atomic::Ordering::Relaxed);
+    site.set_option("ext_hooks", "start:spin");
+    let (_, reports) = runtime.request(&active, None, on);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!(
+        faults::visitors(&folder).map(|v| v.text()).as_deref(),
+        Some("visitors 3 2260 timeout init\n")
+    );
+}
+
+/// Remembered hooks start anew on permission change, update and activation;
+/// an inactive plugin or one disabled by three manager faults is not asked.
+#[test]
+fn remembered_hooks_start_anew_and_turned_off_plugins_are_not_asked() {
+    let (dir, folder, runtime) = installed();
+    approve(&runtime);
+    let site = TestSite::new();
+    let active = files(&[FILE]);
+    let on: Arc<dyn Site> = site.clone();
+
+    // Start well with `comments_open` remembered.
+    site.set_option("ext_hooks", "start:only:comments_open");
+    assert_eq!(
+        runtime
+            .request(&active, None, on.clone())
+            .0
+            .unwrap()
+            .index("hyscribe-test"),
+        Some(0)
+    );
+
+    // Permissions change: refuses `rest_pre_dispatch`, starts anew so a
+    // failed start before a good start uses the new granted sensitive hooks.
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let refuse = BTreeSet::from(["hooks.sensitive:rest_pre_dispatch".to_string()]);
+    let approve_rest = &items::of(&found.manifest) - &refuse;
+    let asked = decisions::Asked {
+        approve: &approve_rest,
+        refuse: &refuse,
+        seen: None,
+        user: 1,
+        at: 1,
+    };
+    decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+    site.set_option("ext_hooks", "start:err");
+    let (after_perms, reports) = runtime.request(&active, None, on.clone());
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(matches!(reports[0].fault, Fault::Refused(_)));
+    let after_perms = after_perms.unwrap();
+    assert!(!after_perms.attached("comments_open"));
+    assert!(!after_perms.attached("rest_pre_dispatch"));
+    assert!(after_perms.attached("post_password_required"));
+    // A second request while the error stands keeps refusing, and a direct
+    // failed-to-failed permission change replaces the cached set.
+    let (still_err, reports) = runtime.request(&active, None, on.clone());
+    assert!(reports.is_empty(), "{reports:?}");
+    assert!(still_err.unwrap().attached("post_password_required"));
+    approve(&runtime);
+    let after_reapprove = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert!(after_reapprove.attached("rest_pre_dispatch"));
+
+    // Update (new manifest version): starts anew.
+    site.set_option("ext_hooks", "start:only:comments_open");
+    assert_eq!(
+        runtime
+            .request(&active, None, on.clone())
+            .0
+            .unwrap()
+            .index("hyscribe-test"),
+        Some(0)
+    );
+    let manifest = std::fs::read_to_string(folder.join(manifest::FILE)).unwrap();
+    let updated = manifest.replace("version = \"0.1.0\"", "version = \"0.10.0\"");
+    std::fs::write(folder.join(manifest::FILE), updated).unwrap();
+    site.set_option("ext_hooks", "start:err");
+    let after_update = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert!(!after_update.attached("comments_open"));
+    assert!(after_update.attached("post_password_required"));
+
+    // Activation starts anew too: both the remembered set and the cached
+    // load clear so the next request re-remembers what it attaches.
+    site.set_option("ext_hooks", "start:only:comments_open");
+    assert_eq!(
+        runtime
+            .request(&active, None, on.clone())
+            .0
+            .unwrap()
+            .index("hyscribe-test"),
+        Some(0)
+    );
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    assert!(runtime.activating(&[], &found, on.clone()).is_ok());
+    site.set_option("ext_hooks", "start:err");
+    let after_activate = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert!(!after_activate.attached("comments_open"));
+    assert!(after_activate.attached("post_password_required"));
+    site.set_option("ext_hooks", "start:only:comments_open");
+    assert_eq!(
+        runtime
+            .request(&active, None, on.clone())
+            .0
+            .unwrap()
+            .index("hyscribe-test"),
+        Some(0)
+    );
+    assert!(runtime.activating(&[], &found, on.clone()).is_ok());
+    assert_eq!(
+        runtime
+            .request(&active, None, on.clone())
+            .0
+            .unwrap()
+            .index("hyscribe-test"),
+        Some(0)
+    );
+    site.set_option("ext_hooks", "start:err");
+    let re_remembered = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert!(re_remembered.attached("comments_open"));
+    assert!(!re_remembered.attached("post_password_required"));
+
+    // Activating another plugin carries an active plugin's failed start.
+    let other_dir = dir.path().join("other");
+    std::fs::create_dir(&other_dir).unwrap();
+    let other_manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
+    let other_manifest = other_manifest
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
+        .replace("\"ext_catalog\", ", "");
+    std::fs::write(other_dir.join(manifest::FILE), other_manifest).unwrap();
+    std::fs::write(other_dir.join(COMPONENT), component()).unwrap();
+    let other = installed::find(runtime.plugins(), "other/hyscribe-test.php").unwrap();
+    crate::decisions::tests::approve_every(&other);
+    let activating = runtime.activating(&active, &other, on.clone()).unwrap();
+    assert!(activating.attached("comments_open"));
+
+    // Turned off (not in `active_plugins`): not asked.
+    assert!(runtime.request(&[], None, on.clone()).0.is_none());
+
+    // Three faults in manager requests disable the plugin: the third request
+    // still refuses, and the next request is not asked.
+    approve(&runtime);
+    site.now.store(3_000, std::sync::atomic::Ordering::Relaxed);
+    site.set_option("ext_hooks", "start:trap");
+    let (first, reports) = runtime.request(&active, None, on.clone());
+    assert!(first.is_some());
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    site.set_option("ext_hooks", "start:spin");
+    assert!(runtime.request(&active, None, on.clone()).0.is_some());
+    site.set_option("ext_hooks", "start:grow");
+    let (third, reports) = runtime.request(&active, None, on.clone());
+    assert!(third.unwrap().attached("post_password_required"));
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!(reports[0].fault, Fault::Memory);
+    assert!(faults::read(&folder).unwrap().disabled().is_some());
+    assert!(runtime.request(&active, None, on.clone()).0.is_none());
+
+    // Unwritable `faults.txt` on a manager's failed `init` reports Unrecorded.
+    faults::clear(&folder).unwrap();
+    approve(&runtime);
+    let taken = folder.join(faults::FILE);
+    site.set_option("ext_hooks", "start:only:comments_open");
+    assert_eq!(
+        runtime
+            .request(&active, None, on.clone())
+            .0
+            .unwrap()
+            .index("hyscribe-test"),
+        Some(0)
+    );
+    std::fs::create_dir_all(taken.join("x")).unwrap();
+    site.set_option("ext_hooks", "start:trap");
+    let (_, reports) = runtime.request(&active, None, on);
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    assert!(matches!(reports[0].fault, Fault::Unrecorded(_)));
+    assert!(matches!(reports[1].fault, Fault::Trap(_)));
 }

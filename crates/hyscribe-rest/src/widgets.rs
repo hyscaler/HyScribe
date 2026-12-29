@@ -115,7 +115,7 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
             let sidebar = typed("sidebar", r#"{"type":"string"}"#);
             Some(vec![
                 Endpoint {
-                    permission: can_read,
+                    permission: can_read_widgets,
                     ..read(vec![context_arg(), sidebar], widgets)
                 },
                 write(write::args(true)),
@@ -191,6 +191,14 @@ fn of_theme(context: &Context, id: &[u8]) -> Option<Sidebar> {
     sidebars.next()
 }
 
+/// `context=edit` on the widgets' routes exposes each widget's form and raw
+/// instance, so it needs `edit_theme_options` even for a sidebar shown in REST
+/// (a deliberate difference from PHP; `docs/COMPATIBILITY.md`).
+fn cannot_edit_context(context: &Context) -> RestError {
+    let message = "Sorry, you are not allowed to edit widgets.";
+    context.forbidden("rest_forbidden_context", message)
+}
+
 /// `get_items_permissions_check()`: anyone reads the sidebars shown in REST,
 /// all of which `retrieve_widgets()` lists.
 fn can_read(context: &Context, params: &Params) -> Result<(), RestError> {
@@ -198,6 +206,15 @@ fn can_read(context: &Context, params: &Params) -> Result<(), RestError> {
         true => Ok(()),
         false => can_manage(context, params),
     }
+}
+
+/// `get_items_permissions_check()` of the widgets.
+fn can_read_widgets(context: &Context, params: &Params) -> Result<(), RestError> {
+    can_read(context, params)?;
+    if params.context() == b"edit" && !context.can("edit_theme_options") {
+        return Err(cannot_edit_context(context));
+    }
+    Ok(())
 }
 
 /// `get_item_permissions_check()` of a sidebar.
@@ -208,17 +225,21 @@ fn can_read_sidebar(context: &Context, params: &Params) -> Result<(), RestError>
     }
 }
 
-/// `get_item_permissions_check()` of a widget: one in a sidebar shown.
+/// `get_item_permissions_check()` of a widget: one in a sidebar shown,
+/// with `context=edit` needing `edit_theme_options`.
 fn can_read_widget(context: &Context, params: &Params) -> Result<(), RestError> {
     if context.can("edit_theme_options") || can_read(context, params).is_err() {
         return can_manage(context, params);
     }
     let sidebar = sidebar_of(&sidebars_widgets(context), &params.text("id"));
     let sidebar = sidebar.and_then(|sidebar| of_theme(context, &sidebar));
-    match sidebar.is_some_and(|sidebar| shown(&sidebar)) {
-        true => Ok(()),
-        false => can_manage(context, params),
+    if sidebar.is_some_and(|sidebar| shown(&sidebar)) {
+        if params.context() == b"edit" {
+            return Err(cannot_edit_context(context));
+        }
+        return Ok(());
     }
+    can_manage(context, params)
 }
 
 /// Whether a request to the route `regex` needs widgets that PHP would

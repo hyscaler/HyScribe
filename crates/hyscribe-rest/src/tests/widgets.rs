@@ -691,3 +691,343 @@ fn an_empty_instance_is_an_empty_object() {
     assert_eq!(served.status, 200);
     assert!(body.contains(r#""raw":{}"#), "{body}");
 }
+
+/// A site with a `show_in_rest` sidebar (`sidebar-1`), a private sidebar
+/// (`sidebar-2`) and inactive widgets.
+fn shown_site() -> Oracle {
+    let listed = |ids: &[&str]| crate::response::list(ids.iter().map(|id| text(*id)).collect());
+    let key = |name: &str| Key::String(name.into());
+    let public = Sidebar {
+        id: b"sidebar-1".to_vec(),
+        name: b"Main".to_vec(),
+        class: b"main-side".to_vec(),
+        before_widget: b"<section id=\"%1$s\" class=\"widget %2$s\">".to_vec(),
+        after_widget: b"</section>".to_vec(),
+        before_title: b"<h2>".to_vec(),
+        after_title: b"</h2>".to_vec(),
+        before_sidebar: Vec::new(),
+        after_sidebar: Vec::new(),
+        args: vec![(key("show_in_rest"), Value::Bool(true))],
+    };
+    let private = Sidebar {
+        id: b"sidebar-2".to_vec(),
+        name: b"Private".to_vec(),
+        args: Vec::new(),
+        ..public.clone()
+    };
+    Oracle {
+        sidebars: vec![public, private],
+        retrieved: Some(vec![
+            (key("sidebar-1"), listed(&["block-2", "block-3"])),
+            (key("sidebar-2"), listed(&["block-5"])),
+            (key("wp_inactive_widgets"), listed(&["block-4"])),
+        ]),
+        ..Oracle::over(retrieved(), false)
+    }
+}
+
+/// A REST request sent to `site` as `who`.
+fn sent(site: &Oracle, who: &str, method: &str, target: &str) -> Served {
+    let case = RestCase {
+        who: who.into(),
+        method: method.into(),
+        target: target.into(),
+        flags: String::new(),
+        status: 0,
+        headers: Vec::new(),
+        body: Vec::new(),
+        sent: Vec::new(),
+    };
+    serve_with(site, &case)
+}
+
+/// A JSON REST request sent to `site` as `who`.
+fn sent_json(site: &Oracle, who: &str, method: &str, target: &str, body: &str) -> Served {
+    let case = RestCase {
+        who: who.into(),
+        method: method.into(),
+        target: target.into(),
+        flags: "json".into(),
+        status: 0,
+        headers: Vec::new(),
+        body: Vec::new(),
+        sent: body.as_bytes().to_vec(),
+    };
+    serve_with(site, &case)
+}
+
+/// Asserts that `body` never holds a widget's form, raw or encoded instance.
+fn assert_no_widget_settings(body: &[u8], what: &str) {
+    let text = String::from_utf8_lossy(body);
+    for secret in [
+        "rendered_form",
+        "\"instance\"",
+        "\"encoded\"",
+        "\"hash\"",
+        "\"raw\"",
+    ] {
+        assert!(!text.contains(secret), "{what} leaked {secret}: {text}");
+    }
+}
+
+/// On a `show_in_rest` sidebar, `context=edit` on the widgets' routes needs
+/// `edit_theme_options`, while `view` and `embed` keep the rendered widget
+/// without its form or instance.
+#[test]
+fn widget_edit_context_needs_edit_theme_options() {
+    let site = shown_site();
+    let edit_targets = [
+        "/?rest_route=/wp/v2/widgets&context=edit",
+        "/?rest_route=/wp/v2/widgets&context=edit&sidebar=sidebar-1",
+        "/?rest_route=/wp/v2/widgets&context=edit&sidebar=sidebar-2",
+        "/?rest_route=/wp/v2/widgets&context=edit&_embed=about",
+        "/?rest_route=/wp/v2/widgets/block-3&context=edit",
+    ];
+    for target in edit_targets {
+        for (who, want) in [("visitor", 401), ("editor", 403)] {
+            let get = sent(&site, who, "GET", target);
+            assert_eq!(get.status, want, "{who} GET {target}");
+            assert!(
+                !rest_headers(&get.headers)
+                    .iter()
+                    .any(|line| line.starts_with("allow:")),
+                "{who} GET {target}: {:?}",
+                get.headers
+            );
+            let data = hyscribe_phpser::json_decode(&get.body).unwrap();
+            assert_eq!(
+                data.get_str("code"),
+                Some(&text("rest_forbidden_context")),
+                "{who} {target}"
+            );
+            assert_eq!(
+                data.get_str("message"),
+                Some(&text("Sorry, you are not allowed to edit widgets.")),
+                "{who} {target}"
+            );
+            assert_eq!(
+                data.get_path(&["data", "status"]),
+                Some(&Value::Int(i64::from(want))),
+                "{who} {target}"
+            );
+            let head = sent(&site, who, "HEAD", target);
+            assert_eq!(head.status, want, "{who} HEAD {target}");
+            assert!(head.body.is_empty(), "{who} HEAD {target}");
+            assert!(
+                !rest_headers(&head.headers)
+                    .iter()
+                    .any(|line| line.starts_with("allow:")),
+                "{who} HEAD {target}"
+            );
+        }
+        // Administrators still get the form and signed raw instance.
+        let admin = sent(&site, "administrator", "GET", target);
+        assert_eq!(admin.status, 200, "admin {target}");
+        let body = String::from_utf8_lossy(&admin.body);
+        assert!(body.contains("\"rendered_form\""), "{target}");
+        assert!(body.contains("\"instance\""), "{target}");
+        assert!(body.contains("\"raw\""), "{target}");
+    }
+    // `context=edit` in a JSON body is refused the same way.
+    for (who, want) in [("visitor", 401), ("editor", 403)] {
+        let served = sent_json(
+            &site,
+            who,
+            "GET",
+            "/?rest_route=/wp/v2/widgets",
+            r#"{"context":"edit"}"#,
+        );
+        assert_eq!(served.status, want, "{who} json body");
+        assert_eq!(
+            code(&served).as_deref(),
+            Some("rest_forbidden_context"),
+            "{who} json body"
+        );
+    }
+    // Inactive, private and missing widgets keep `rest_cannot_manage_widgets`.
+    for id in ["block-4", "block-5", "nope"] {
+        let target = format!("/?rest_route=/wp/v2/widgets/{id}&context=edit");
+        for (who, want) in [("visitor", 401), ("editor", 403)] {
+            let served = sent(&site, who, "GET", &target);
+            assert_eq!(served.status, want, "{who} {target}");
+            assert_eq!(
+                code(&served).as_deref(),
+                Some("rest_cannot_manage_widgets"),
+                "{who} {target}"
+            );
+        }
+    }
+    // `view` and `embed` keep the rendered widget without its settings, even
+    // when `_fields` asks for them.
+    let public_targets = [
+        "/?rest_route=/wp/v2/widgets",
+        "/?rest_route=/wp/v2/widgets&context=view",
+        "/?rest_route=/wp/v2/widgets&context=embed",
+        "/?rest_route=/wp/v2/widgets&_fields=id,rendered,rendered_form,instance",
+        "/?rest_route=/wp/v2/widgets/block-3",
+        "/?rest_route=/wp/v2/widgets/block-3&context=view&_fields=id,rendered,rendered_form,instance",
+        "/?rest_route=/wp/v2/widgets/block-3&context=embed&_fields=id,rendered,rendered_form,instance",
+    ];
+    for target in public_targets {
+        for who in ["visitor", "editor"] {
+            let get = sent(&site, who, "GET", target);
+            assert_eq!(get.status, 200, "{who} {target}");
+            assert!(
+                String::from_utf8_lossy(&get.body).contains("\"rendered\":\"<section"),
+                "{who} {target}"
+            );
+            assert_no_widget_settings(&get.body, &format!("{who} {target}"));
+            let head = sent(&site, who, "HEAD", target);
+            assert_eq!(head.status, 200, "{who} HEAD {target}");
+            assert!(head.body.is_empty());
+        }
+    }
+    // `OPTIONS` omits `GET` from `Allow` on `context=edit` and keeps it on `view`.
+    for who in ["visitor", "editor"] {
+        for target in [
+            "/?rest_route=/wp/v2/widgets&context=edit",
+            "/?rest_route=/wp/v2/widgets/block-3&context=edit",
+        ] {
+            let served = sent(&site, who, "OPTIONS", target);
+            assert_eq!(served.status, 200, "{who} OPTIONS {target}");
+            assert!(
+                !rest_headers(&served.headers)
+                    .iter()
+                    .any(|line| line.starts_with("allow:")),
+                "{who} OPTIONS {target}: {:?}",
+                served.headers
+            );
+        }
+        for target in [
+            "/?rest_route=/wp/v2/widgets",
+            "/?rest_route=/wp/v2/widgets/block-3",
+        ] {
+            let served = sent(&site, who, "OPTIONS", target);
+            assert_eq!(served.status, 200, "{who} OPTIONS {target}");
+            assert!(
+                rest_headers(&served.headers).contains(&"allow: GET".to_string()),
+                "{who} OPTIONS {target}: {:?}",
+                served.headers
+            );
+        }
+    }
+    // Refusal still comes before a store where `retrieve_widgets()` would store.
+    let storing = Oracle {
+        retrieved: None,
+        ..Oracle::over(with(&option("sidebars_widgets", r#"s:1:\"x\";"#)), false)
+    };
+    let storing = Oracle {
+        sidebars: site.sidebars.clone(),
+        ..storing
+    };
+    for (who, want) in [("visitor", 401), ("editor", 403)] {
+        let target = "/?rest_route=/wp/v2/widgets&context=edit";
+        let served = sent(&storing, who, "GET", target);
+        assert_eq!(served.status, want, "{who} storing");
+        assert_eq!(
+            code(&served).as_deref(),
+            Some("rest_forbidden_context"),
+            "{who} storing"
+        );
+    }
+}
+
+/// Sidebars, `_embed`, preloads, `widget-types`' `encode` and `render`, and
+/// `batch/v1` never leak stored widget settings to visitors or editors.
+#[test]
+fn related_widget_routes_never_leak_settings() {
+    let site = shown_site();
+    for who in ["visitor", "editor"] {
+        for target in [
+            "/?rest_route=/wp/v2/sidebars&context=edit&_embed",
+            "/?rest_route=/wp/v2/sidebars/sidebar-1&context=edit&_embed",
+            "/?rest_route=/wp/v2/widgets&_embed=about",
+        ] {
+            let served = sent(&site, who, "GET", target);
+            assert_eq!(served.status, 200, "{who} {target}");
+            assert_no_widget_settings(&served.body, &format!("{who} {target}"));
+        }
+    }
+    // Preloads refuse `context=edit` for visitors and editors, and keep it for admins.
+    for path in [
+        b"/wp/v2/widgets?context=edit&per_page=-1&_embed=about".as_slice(),
+        b"/wp/v2/widgets/block-3?context=edit".as_slice(),
+    ] {
+        for who in ["visitor", "editor"] {
+            let user = role(who).1;
+            let preloaded = crate::preload(&site, (user, b"127.0.0.1:8081", b"", 0), "GET", path);
+            assert_eq!(preloaded, Preloaded::Left, "{who}");
+        }
+        let admin = crate::preload(&site, (1, b"127.0.0.1:8081", b"", 0), "GET", path);
+        let Preloaded::Kept(data, _) = admin else {
+            panic!("admin preload refused");
+        };
+        let json = String::from_utf8(hyscribe_phpser::json_encode(&data).unwrap()).unwrap();
+        assert!(json.contains("\"rendered_form\"") && json.contains("\"instance\""));
+    }
+    // `widget-types`' `encode` and `render`, and `batch/v1` writes, all need `edit_theme_options`.
+    let batch_url = "/?rest_route=/batch/v1";
+    for (who, want) in [("visitor", 401), ("editor", 403)] {
+        for (target, body) in [
+            (
+                "/?rest_route=/wp/v2/widget-types/block/encode",
+                r#"{"form_data":"widget-block[2][content]=x"}"#,
+            ),
+            (
+                "/?rest_route=/wp/v2/widget-types/block/render",
+                r#"{"instance":{"raw":{"content":"x"}}}"#,
+            ),
+        ] {
+            let served = sent_json(&site, who, "POST", target, body);
+            assert_eq!(served.status, want, "{who} {target}");
+            assert_eq!(
+                code(&served).as_deref(),
+                Some("rest_cannot_manage_widgets"),
+                "{who} {target}"
+            );
+        }
+        let batch = r#"{"requests":[
+            {"method":"POST","path":"/wp/v2/widgets","body":{"id_base":"block","sidebar":"sidebar-1","instance":{"raw":{"content":"x"}}}},
+            {"method":"PUT","path":"/wp/v2/widgets/block-3?context=edit","body":{"sidebar":"sidebar-1"}},
+            {"method":"DELETE","path":"/wp/v2/widgets/block-3","body":{"force":true}}
+        ]}"#;
+        let served = sent_json(&site, who, "POST", batch_url, batch);
+        assert_eq!(served.status, 207, "{who} batch");
+        assert_no_widget_settings(&served.body, &format!("{who} batch"));
+        let data = hyscribe_phpser::json_decode(&served.body).unwrap();
+        let responses = data.get_str("responses").unwrap().as_array().unwrap();
+        assert_eq!(responses.len(), 3);
+        for (_, item) in responses {
+            assert_eq!(
+                item.get_str("status"),
+                Some(&Value::Int(i64::from(want))),
+                "{who} batch item"
+            );
+            assert_eq!(
+                item.get_path(&["body", "code"]),
+                Some(&text("rest_cannot_manage_widgets")),
+                "{who} batch item"
+            );
+        }
+        // A batch refuses `GET` and routes that do not allow batching.
+        let get_batch = r#"{"requests":[{"method":"GET","path":"/wp/v2/widgets?context=edit"}]}"#;
+        let served = sent_json(&site, who, "POST", batch_url, get_batch);
+        assert_eq!(served.status, 400, "{who} batch GET");
+        assert_eq!(code(&served).as_deref(), Some("rest_invalid_param"));
+        let encode_batch = r#"{"requests":[{"method":"POST","path":"/wp/v2/widget-types/block/encode","body":{"form_data":"widget-block[2][content]=x"}}]}"#;
+        let served = sent_json(&site, who, "POST", batch_url, encode_batch);
+        assert_eq!(served.status, 207, "{who} batch encode");
+        assert_no_widget_settings(&served.body, &format!("{who} batch encode"));
+        let data = hyscribe_phpser::json_decode(&served.body).unwrap();
+        assert_eq!(
+            data.get_path(&["responses", "0", "status"]),
+            Some(&Value::Int(400)),
+            "{who} batch encode"
+        );
+        assert_eq!(
+            data.get_path(&["responses", "0", "body", "code"]),
+            Some(&text("rest_batch_not_allowed")),
+            "{who} batch encode"
+        );
+    }
+}

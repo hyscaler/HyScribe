@@ -13431,6 +13431,21 @@ impl Plugin for Guest {
         {
             return Ok(());
         }
+        // States whose `init` attaches named hooks only, or fails after them:
+        // `start:<trap|spin|grow|err|only>[:<hook>,...]`.
+        if let Some(rest) = switched().as_deref().and_then(|s| s.strip_prefix("start:")) {
+            let (kind, hooks) = rest.split_once(':').unwrap_or((rest, ""));
+            for hook in hooks.split(',').filter(|hook| !hook.is_empty()) {
+                hooks::on_filter(hook, Cb::Echo, 10, 99).map_err(why)?;
+            }
+            return match kind {
+                "trap" => trap(Vec::new()).map(|_| ()),
+                "spin" => spin(Vec::new()).map(|_| ()),
+                "grow" => grow(vec![Value::Int(64)]).map(|_| ()),
+                "err" => Err("start failed".into()),
+                _ => Ok(()),
+            };
+        }
         // There are no settings errors before a request.
         let _ = (admin::get_settings_errors(""), admin::settings_errors(""));
         for &(hook, callback, priority, accepted) in FILTERS {

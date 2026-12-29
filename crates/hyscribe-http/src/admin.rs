@@ -675,15 +675,38 @@ fn featured_image(thumbnail: Option<Vec<u8>>) -> Value {
         .map_or(Value::Int(-1), Value::String)
 }
 
+/// WordPress keeps no owner in the settings transient. Remember the
+/// registrants for its lifetime without changing PHP's rows or URL.
+#[derive(Debug)]
+pub(crate) struct SettingsReturn {
+    user: u64,
+    until: i64,
+    group: Vec<u8>,
+    owners: Vec<String>,
+    errors: Vec<Value>,
+}
+
+impl SettingsReturn {
+    fn owns(&self, user: u64, request: &hyscribe_ext::Request, ext: usize) -> bool {
+        let current = request.group_owners(&self.group);
+        self.user == user
+            && self
+                .owners
+                .iter()
+                .any(|owner| current.contains(owner) && request.index(owner) == Some(ext))
+    }
+
+    /// A later save may have replaced the shared transient.
+    fn matches(&self, errors: &[(Key, Value)]) -> bool {
+        self.errors.iter().eq(errors.iter().map(|(_, error)| error))
+    }
+}
+
 /// The `page` an extension's admin page is asked with, beside any other
-/// argument its callbacks read from `$_GET`, but a `settings-updated`, which
-/// only a Settings page is sent back with.
-fn page_argument(screen: &str, query: &str) -> Option<String> {
-    let get = hyscribe_phpser::parse_str(query.as_bytes());
+/// argument its callbacks read from `$_GET`.
+fn page_argument(get: &Value) -> Option<&str> {
     let page = get.get_str("page").and_then(Value::as_bytes)?;
-    let back = get.get_str("settings-updated").is_some();
-    let page = String::from_utf8(page.to_vec()).ok()?;
-    (screen == "options-general" || !back).then_some(page)
+    std::str::from_utf8(page).ok()
 }
 
 /// PHP's refusal of the admin page `slug` that nothing registered under
@@ -733,20 +756,20 @@ fn extension_screen(
 ) -> Option<Response> {
     use hyscribe_admin::extension_page::{extension_page, settings_fields};
     use hyscribe_admin::menu::{Look, Screen, admin_menu, admin_page_exists, plugin_page_hook};
-    let slug = page_argument(screen, query)?;
-    let found = admin.site.running.as_ref().and_then(|running| {
-        let mut pages = running.request.pages().into_iter();
-        let found = pages.find(|(_, page)| page.slug == slug);
-        found.map(|(ext, page)| (running, ext, page))
+    let get = parse_str(query.as_bytes());
+    let running = admin.site.running.as_ref();
+    let slug = page_argument(&get)?;
+    let found = running.and_then(|running| {
+        let (ext, page) = running.request.registered_page(slug)?;
+        Some((running, ext, page))
     });
     let Some((running, ext, page)) = found else {
-        return unregistered(admin, screen, &slug);
+        return unregistered(admin, screen, slug);
     };
     let pagenow = format!("{screen}.php");
     // `admin.php` sets `$typenow` from a `post_type` that exists, as under
     // the menu of an extension's post type; any other page is found by its
     // slug alone.
-    let get = hyscribe_phpser::parse_str(query.as_bytes());
     let kind = get.get_str("post_type").and_then(Value::as_bytes);
     let kind = kind.and_then(|kind| std::str::from_utf8(kind).ok());
     let typenow = kind.filter(|kind| hyscribe_admin::actions::post_type_known(admin, kind));
@@ -756,7 +779,7 @@ fn extension_screen(
         taxonomy: "",
         parent_file: None,
         submenu_file: None,
-        plugin_page: Some(&slug),
+        plugin_page: Some(slug),
     };
     // `wp_admin_page_exists()`, before the access check.
     if !admin_page_exists(admin, &asked) {
@@ -773,10 +796,21 @@ fn extension_screen(
         Some(kind) => format!("{pagenow}?post_type={kind}"),
         None => pagenow.clone(),
     };
-    let Some(hook) = plugin_page_hook(admin, &the_parent, &slug) else {
+    let Some(hook) = plugin_page_hook(admin, &the_parent, slug) else {
         let message = format!("Cannot load {slug}.");
         return Some(died(admin, StatusCode::INTERNAL_SERVER_ERROR, &message));
     };
+    // Only the plugin whose group this user just saved reads its notices.
+    let saved = crate::extensions::lock(&admin.site.settings_return).clone();
+    let saved = saved.filter(|saved| {
+        admin.reads.now <= saved.until && saved.owns(admin.user.id, &running.request, ext)
+    });
+    if let Some(saved) = saved {
+        let errors = hyscribe_admin::settings::saved_errors(admin, request.uri);
+        if saved.matches(&errors) {
+            running.request.returned_errors(ext, &saved.errors);
+        }
+    }
     running.request.loading_page(ext);
     let given = running.superglobals.request();
     let asked = Asked {
@@ -806,12 +840,14 @@ fn extension_screen(
     });
     running.fields.set(fields.collect());
     let callback = || {
-        let printed = running.request.page(ext, &slug);
+        let printed = running.request.page(ext, slug);
         printed.ok_or_else(|| crate::CRITICAL_MAILED.to_string())
     };
     // `admin-header.php` requires `options-head.php` under Settings.
-    let head = match screen {
-        "options-general" => hyscribe_admin::settings::options_head(admin, "", request.uri),
+    let head = match page.parent.as_deref() {
+        Some("options-general.php") => {
+            hyscribe_admin::settings::options_head(admin, "", request.uri)
+        }
         _ => String::new(),
     };
     let titles = (
@@ -831,7 +867,7 @@ fn extension_screen(
     let help = (tabs.as_slice(), sidebar.as_str());
     let page = extension_page(
         admin,
-        (&pagenow, typenow.unwrap_or_default(), &slug, &hook),
+        (&pagenow, typenow.unwrap_or_default(), slug, &hook),
         titles,
         help,
         request,
@@ -3384,7 +3420,14 @@ fn save(admin: &mut Admin, screen: &str, asked: &Asked) -> Saved {
             });
             Saved::Again
         }
-        Ok(answer) => Saved::Done(served(admin, answer)),
+        Ok(answer) => {
+            let running = admin.site.running.as_ref();
+            let saved = running.and_then(|r| crate::extensions::lock(&r.fields.saved).take());
+            if saved.is_some() {
+                *crate::extensions::lock(&admin.site.settings_return) = saved;
+            }
+            Saved::Done(served(admin, answer))
+        }
         Err(err) => Saved::Done(failed(admin, err)),
     }
 }
@@ -3529,8 +3572,8 @@ fn action_request<'a>(
 
 /// The extensions' `wp_ajax_{$action}`, or `wp_ajax_nopriv_{$action}` for a
 /// visitor, of an action that is not core's (SDK 0.8): what they print,
-/// then `wp_die( '0' )`, unless one answered with `wp_send_json()` or
-/// `wp_die()`. None when no extension answers the action.
+/// then `wp_die( '0' )`, unless one answered with `wp_send_json()`,
+/// `wp_die()` or a redirect. None when no extension answers the action.
 fn extension_ajax(site: &Site, asked: &Asked, logged_in: bool) -> Option<Response> {
     let running = site.running.as_ref()?;
     let action = asked.request("action").map(Value::to_php_string)?;

@@ -1080,6 +1080,7 @@ impl Extension {
 /// them by priority, then in the order added, as WordPress runs them.
 pub struct Extensions {
     pub(crate) list: Vec<Arc<Extension>>,
+    pub(crate) pages: Vec<(usize, AdminPage)>,
     pub(crate) chains: BTreeMap<String, Vec<(usize, usize)>>,
     /// Each block type's place: the extension, then its `block_types`, the
     /// first registered of a name.
@@ -1096,6 +1097,39 @@ pub struct Extensions {
     /// Whether an extension filters what post types and taxonomies are
     /// registered with.
     pub(crate) filters_types: bool,
+}
+
+/// Register each plugin's own pages first. An add-on can load before
+/// the parent but cannot claim the parent's slug or one of its entries.
+fn admin_pages(list: &[Arc<Extension>]) -> Vec<(usize, AdminPage)> {
+    let mut tops = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut active = Vec::new();
+    let mut pending = Vec::new();
+    for (ext, extension) in list.iter().enumerate() {
+        for page in extension.pages() {
+            if let Some(parent) = page.parent.as_deref()
+                && !crate::calls::PARENTS.contains(&parent)
+                && !parent.starts_with("edit.php?post_type=")
+                && tops.get(parent) != Some(&ext)
+            {
+                pending.push((ext, parent, page));
+                continue;
+            }
+            if seen.insert(page.slug.as_str()) {
+                if page.parent.is_none() {
+                    tops.insert(page.slug.as_str(), ext);
+                }
+                active.push((ext, page.clone()));
+            }
+        }
+    }
+    for (ext, parent, page) in pending {
+        if tops.contains_key(parent) && seen.insert(page.slug.as_str()) {
+            active.push((ext, page.clone()));
+        }
+    }
+    active
 }
 
 impl Extensions {
@@ -1161,6 +1195,7 @@ impl Extensions {
             }
         }
         Extensions {
+            pages: admin_pages(&list),
             list,
             chains,
             block_names,

@@ -565,9 +565,11 @@ interface admin {
     use types.{sdk-error};
 
     /// `add_menu_page()` (no `parent`) or `add_submenu_page()`. Titles are
-    /// markup, as PHP prints them; `slug` is lower case letters, digits,
-    /// `_` and `-`; `parent` a core menu's file (`options-general.php`) or
-    /// one of the extension's own menu pages.
+    /// markup, as PHP prints them. A slug takes lower case letters, digits,
+    /// `_`, `-` and single dots. The parent can be a core menu file, a post
+    /// type menu of this extension or any active plugin's top level slug.
+    /// The host resolves parents after registration and omits pages whose
+    /// parents are missing or whose slugs are taken.
     record page {
         parent: option<string>,
         page-title: string,
@@ -679,8 +681,8 @@ interface admin {
     add-settings-error: func(setting: string, code: string, message: string, kind: string) -> result<_, sdk-error>;
 
     /// `get_settings_errors( $setting )` (0.9) of the extension's own
-    /// entries of this request: the setting, code, message and type of each,
-    /// all of them for an empty `setting`.
+    /// entries of this request, including notices from saving its group.
+    /// An empty `setting` gives all of them.
     get-settings-errors: func(setting: string) -> list<tuple<string, string, string, string>>;
 
     /// What `settings_errors( $setting )` prints (0.9): a notice for each
@@ -927,10 +929,10 @@ interface rewrite {
     respond: func(status: u16, headers: list<header>, body: list<u8>) -> result<_, sdk-error>;
 
     /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and
-    /// `exit`: a location off the site's host goes to the admin. Since 0.8
-    /// also in a `load-{$page_hook}` action of one of its admin pages, and
-    /// since 0.9 on `wp_loaded` and `wp`, where a form handler redirects,
-    /// in an Ajax action and on `admin_init`.
+    /// `exit`. A location outside the site and its approved redirect hosts
+    /// goes to the admin. Also available on a page's `load-{$page_hook}`
+    /// action, `wp_loaded`, `wp`, both Ajax hooks and `admin_init`.
+    /// On `admin_init` the target must stay on the site.
     redirect: func(location: string, status: u16, by: string) -> result<_, sdk-error>;
 
     /// `$wp_query->set_404()` and `status_header( 404 )` on

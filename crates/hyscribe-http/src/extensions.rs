@@ -297,12 +297,16 @@ struct Outbound(Option<Arc<Client>>, String, Handle);
 /// `settings_fields()` of each settings group, made for the admin page
 /// the request serves (SDK 0.4).
 #[derive(Default)]
-pub(crate) struct Fields(std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
+pub(crate) struct Fields {
+    groups: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    /// Published only after the options transaction commits.
+    pub(crate) saved: std::sync::Mutex<Option<Arc<crate::admin::SettingsReturn>>>,
+}
 
 impl Fields {
     /// The groups' fields of the page about to be printed.
     pub(crate) fn set(&self, fields: std::collections::BTreeMap<String, Vec<u8>>) {
-        *lock(&self.0) = fields;
+        *lock(&self.groups) = fields;
     }
 }
 
@@ -1327,7 +1331,7 @@ type ReadWork<T, E> = Box<
     dyn for<'a, 'w> FnOnce(Read<'a, 'w>) -> Pin<Box<dyn Future<Output = Result<T, E>> + 'a>> + Send,
 >;
 
-fn lock<T>(slot: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(slot: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     slot.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -2546,7 +2550,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String> {
-        let fields = lock(&self.3.0).get(group).cloned();
+        let fields = lock(&self.3.groups).get(group).cloned();
         fields.ok_or(format!("settings group {group} is not on this page"))
     }
 

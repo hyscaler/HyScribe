@@ -5687,7 +5687,12 @@ fn ajax_context(_: Vec<Value>) -> Answer {
     if let Some(to) = posted("to") {
         headers::set_cookie("ext_c_1", b"moved", 0).map_err(why)?;
         let status = posted("status").and_then(|status| status.parse().ok());
-        rewrite::redirect(&to, status.unwrap_or(302), "HyScribe Test").map_err(why)?;
+        let status = status.unwrap_or(302);
+        if posted("safe").is_some() {
+            admin::wp_safe_redirect(&to, status).map_err(why)?;
+        } else {
+            rewrite::redirect(&to, status, "HyScribe Test").map_err(why)?;
+        }
         return Ok(Value::Null);
     }
     let before = auth::create_nonce("ext_guest_cart");
@@ -9950,6 +9955,13 @@ fn failing() -> Result<(), String> {
 /// Its submenu page.
 fn sub_page(_: Vec<Value>) -> Answer {
     failing()?;
+    if switched().as_deref() == Some("addon") {
+        let screen = admin::get_current_screen().ok_or("no screen")?;
+        let id = format::esc_html(&screen.id);
+        let errors = admin::settings_errors("");
+        let notices = String::from_utf8_lossy(&errors);
+        return text(format!("<p>Child {id}</p>{notices}"));
+    }
     text(
         "<div class=\"wrap\"><h1>HyScribe Test Tools</h1><p id=\"ext-sub\">ext-sub</p></div>"
             .into(),
@@ -12646,6 +12658,26 @@ fn shown_settings() -> Result<(), SdkError> {
     admin::register_setting(group, "ext_unshown", r#"{"default":"unshown"}"#, None)
 }
 
+fn addon_pages() -> Result<(), SdkError> {
+    let parent = "hyscribe-test-top";
+    let add = |slug| {
+        admin::add_submenu_page(
+            parent,
+            "Add-on",
+            "Add-on",
+            "manage_options",
+            slug,
+            Cb::SubPage,
+            None,
+        )
+    };
+    add("ext-addon.php")?;
+    add("hyscribe-test-admin")?;
+    let title = "Extras";
+    admin::add_management_page(title, title, "manage_options", "ext-extra", Cb::SubPage)?;
+    admin::register_setting("addon_group", "ext_form_note", "{}", None)
+}
+
 fn admin_pages() -> Result<(), SdkError> {
     let top = "hyscribe-test-top";
     admin::add_menu_page(
@@ -13387,6 +13419,11 @@ impl Plugin for Guest {
     fn init() -> Result<(), String> {
         // As a runtime seeds its hashes before anything else runs.
         random::random_bytes(16).map_err(why)?;
+        if switched().as_deref() == Some("addon")
+            && matches!(options::get("ext_title"), Err(SdkError::Denied(_)))
+        {
+            return addon_pages().map_err(why);
+        }
         // A copy whose manifest leaves the catalogue's option out is a
         // duplicator alone, beside the one that registers the types.
         if matches!(options::get("ext_catalog"), Err(SdkError::Denied(_)))

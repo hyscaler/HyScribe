@@ -6478,6 +6478,7 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
 }
 
 mod accounts;
+mod addon;
 mod ajax;
 mod boxes;
 pub(crate) mod classic;

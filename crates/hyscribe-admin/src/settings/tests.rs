@@ -298,6 +298,10 @@ fn kept_notices_by_type() {
     assert!(!page("o5bad:administrator").contains("settings-error"));
     // A transient expires only after its timeout.
     assert!(page("o5now:administrator").contains("Settings saved."));
+    let site = Role("o5saved:administrator");
+    let uri = "/hs-admin/admin?page=shop&settings-updated=true";
+    assert_eq!(saved_errors(&site, uri).len(), 1);
+    assert!(saved_errors(&site, "/hs-admin/admin?page=shop").is_empty());
 }
 
 /// An extension's `add_settings_error()` entries print as `settings_errors()`

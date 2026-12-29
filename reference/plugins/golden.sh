@@ -99,7 +99,7 @@ trap cleanup EXIT
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-as-role.php" < "$ROOT/reference/admin-menu/as-role.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-variants.php" < "$HERE/variants.php"
 file=hyscribe-test/hyscribe-test.php
-actions="ext-form log-out heartbeat-nonce wp_rest updates bulk-plugins screen-options-nonce activate-plugin_$file deactivate-plugin_$file activate-plugin_missing/missing.php activate-plugin_../x.php plugin-activation-error_$file hyscribe_test-options hyscribe_other-options"
+actions="ext-form log-out heartbeat-nonce wp_rest updates bulk-plugins screen-options-nonce activate-plugin_$file deactivate-plugin_$file activate-plugin_missing/missing.php activate-plugin_../x.php plugin-activation-error_$file hyscribe_test-options hyscribe_other-options addon_group-options"
 # shellcheck disable=SC2086
 "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); foreach ( array_slice( $argv, 1 ) as $action ) { echo wp_create_nonce( $action ), "\t", $action, "\n"; }' \
   $actions > "$NONCES"
@@ -132,6 +132,7 @@ state() {
     x29die | x29die-plain | x29redirect | x29away) active="a:1:{i:0;s:31:\"$file\";}" hooks=${1#x29} ;;
     x84file | x84export) active="a:1:{i:0;s:31:\"$file\";}" hooks=file ;;
     x49help) active="a:1:{i:0;s:31:\"$file\";}" hooks=help ;;
+    xaddon) active="a:1:{i:0;s:31:\"$file\";}" hooks=addon ;;
     x31forms) active="a:1:{i:0;s:31:\"$file\";}" hooks=forms ;;
     x31media) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media ;;
     x31mediapost) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" hooks=media-post ;;
@@ -317,6 +318,31 @@ for asked in x30save:administrator:hyscribe_test x30editor:editor:hyscribe_test 
     path='options-general.php?page=hyscribe-test&settings-updated=true'
     status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x14page" "$BASE/wp-admin/$path")
     printf '%s\t%s\t%s\t%s\t%s\n' x30saved "$path" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+  fi
+  sql < "$OPTIONS"
+done
+# The add-on's hook and return from options.php. The top page leaves
+# the notice unread. Only the submenu calls settings_errors().
+for slug in hyscribe-test-top ext-addon.php; do
+  state xaddon
+  group=hyscribe_test
+  [ "$slug" != ext-addon.php ] || group=addon_group
+  page="admin.php?page=$slug"
+  back="/wp-admin/$page&settings-updated=true"
+  status=$(curl -s -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b hyscribe_role=administrator \
+    --data-raw "option_page=$group&action=update&_wpnonce=$(nonce "$group-options")&_wp_http_referer=%2Fwp-admin%2Fadmin.php%3Fpage%3D$slug&ext_form_note=hello" "$BASE/wp-admin/options.php")
+  [ "$status" = 302 ]
+  grep -Fiq "Location: $back" "$TMP.h"
+  status=$(curl -s -o "$TMP" -w '%{http_code}' -b hyscribe_role=administrator "$BASE$back")
+  [ "$status" = 200 ]
+  if [ "$slug" = ext-addon.php ]; then
+    grep -Fq '<p>Child hyscribe-test_page_ext-addon</p><div class="notice notice-success' "$TMP"
+    grep -Fq '<strong>Settings saved.</strong>' "$TMP"
+    status=$(curl -s -o "$TMP" -w '%{http_code}' -b hyscribe_role=editor "$BASE/wp-admin/$page")
+    [ "$status" = 403 ]
+  else
+    grep -Fq 'id="ext-top"' "$TMP"
+    if grep -Fq '<strong>Settings saved.</strong>' "$TMP"; then exit 1; fi
   fi
   sql < "$OPTIONS"
 done

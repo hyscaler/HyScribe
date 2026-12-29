@@ -447,7 +447,7 @@ async fn widgets_retrieved(
 pub(super) fn viewed(
     admin: &mut Admin,
     writer: &Writer,
-    view: View,
+    mut view: View,
     render: &dyn Fn(&Admin) -> Response,
 ) -> Response {
     let handle = Handle::current();
@@ -540,6 +540,9 @@ pub(super) fn viewed(
     };
     admin.draft = drafted.as_ref().and_then(|(_, id)| *id);
     let response = render(admin);
+    if let Some(running) = &admin.site.running {
+        view.settings |= running.request.read_returned_errors();
+    }
     let page = response.status() == StatusCode::OK;
     // The Customizer's lock is kept with the refusal PHP answers after it.
     let kept = page

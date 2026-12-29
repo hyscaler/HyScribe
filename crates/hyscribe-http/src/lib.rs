@@ -184,6 +184,8 @@ pub struct Site {
     /// Whether the reason of a login refused for want of a salt was
     /// already printed, so it prints once and not on every try.
     salt_warning: Arc<std::sync::atomic::AtomicBool>,
+    /// The owner of WordPress's single settings_errors transient.
+    settings_return: Arc<std::sync::Mutex<Option<Arc<admin::SettingsReturn>>>>,
     /// The login sessions, in primary mode only.
     sessions: Option<Arc<hyscribe_auth::sessions::Sessions>>,
     /// The gated writer, in primary mode only (ADR 0010).
@@ -355,6 +357,7 @@ impl Site {
             compiled: Arc::default(),
             salts: Vec::new(),
             salt_warning: Arc::default(),
+            settings_return: Arc::default(),
             sessions: None,
             writer: None,
             accounts: None,
@@ -425,6 +428,7 @@ impl Site {
             compiled: Arc::clone(&self.compiled),
             salts: self.salts.clone(),
             salt_warning: Arc::clone(&self.salt_warning),
+            settings_return: Arc::clone(&self.settings_return),
             sessions: self.sessions.clone(),
             writer: self.writer.clone(),
             accounts: self.accounts.clone(),

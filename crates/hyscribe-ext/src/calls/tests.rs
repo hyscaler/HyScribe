@@ -612,8 +612,8 @@ fn a_setting_has_a_default_and_a_place_in_rest() {
     assert_eq!(read.map(|read| lifted(read).unwrap()), Some(Value::Int(2)));
 }
 
-/// A page goes under a core menu, a menu the extension added, or the menu of
-/// a post type it registered, and no other.
+/// Init checks core files, post types and known pages. A slug that may
+/// name another plugin's menu is resolved once all plugins have loaded.
 #[test]
 fn a_page_s_parent_is_a_menu() {
     let mut store = granting(&["ext_ticket".to_string()]);
@@ -650,6 +650,9 @@ fn a_page_s_parent_is_a_menu() {
         Ok(())
     );
     assert_eq!(add_page(state, page("f", Some("a"))), refused("a"));
+    assert_eq!(add_page(state, page("f", Some("f"))), refused("f"));
+    assert_eq!(add_page(state, page("f", Some("../x"))), refused("../x"));
+    assert_eq!(add_page(state, page("f", Some("other.php"))), Ok(()));
 }
 
 /// A route is refused at registration unless its namespace is granted,

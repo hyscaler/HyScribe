@@ -654,6 +654,26 @@ fn asked(pagenow: &'static str, page: &'static str) -> Screen<'static> {
     }
 }
 
+#[test]
+fn the_parent_title_and_the_child_capability_determine_the_hook() {
+    let pages = vec![
+        PluginPage {
+            menu_title: "My Shop".into(),
+            ..plugin(None, "read", "shop", None)
+        },
+        plugin(Some("shop"), "manage_options", "cart.php", None),
+    ];
+    let user = Paged(&["read", "manage_options"], pages.clone());
+    let screen = asked("admin.php", "cart.php");
+    assert!(admin_page_exists(&user, &screen));
+    let hook = plugin_page_hook(&user, "admin.php", "cart.php");
+    assert_eq!(hook.as_deref(), Some("my-shop_page_cart"));
+    let user = Paged(&["read"], pages);
+    assert!(admin_page_exists(&user, &screen));
+    assert!(admin_menu(&user, &screen, Look::Block, "").is_none());
+    assert_eq!(plugin_page_hook(&user, "admin.php", "cart.php"), None);
+}
+
 /// Extensions' pages go where `add_menu_page()` and `add_submenu_page()`
 /// put them: a taken position moved a little past it, a free one kept,
 /// first in a submenu, under a menu that moved; denied ones left out and

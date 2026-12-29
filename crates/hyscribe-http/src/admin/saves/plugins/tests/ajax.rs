@@ -88,7 +88,7 @@ async fn an_ajax_action_reads_and_redirects_as_in_php() {
 async fn a_visitor_s_session_signed_in_ajax_holds_on_a_page() {
     let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
-    let (site, _, _plugins, config) = active(dir.path(), false).await;
+    let (site, admin, _plugins, config) = active(dir.path(), false).await;
     hooks(&config, "context").await;
     let answer = page_of(posted(&site, "", "action=ext_context").await).await;
     let (_, _, page) = asked_with(&site, "GET", "/", &[]).await;
@@ -103,6 +103,18 @@ async fn a_visitor_s_session_signed_in_ajax_holds_on_a_page() {
     let pay = "https://pay.example.com/x";
     let away = posted(&site, "", &format!("action=ext_context&to={pay}")).await;
     assert_eq!(away.headers()["location"], pay);
+    for cookies in ["", &admin] {
+        let form = "action=ext_context&safe=1&status=307&to=https://evil.example/cart/";
+        let refused = posted(&site, cookies, form).await;
+        assert_eq!(refused.status(), 307);
+        let headers = refused.headers();
+        assert_eq!(headers["location"], "http://127.0.0.1:8081/hs-admin/");
+        assert_eq!(headers["x-redirect-by"], "WordPress");
+        assert_eq!(headers["x-robots-tag"], "noindex");
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert_eq!(headers["content-type"], "text/html; charset=UTF-8");
+        assert!(page_of(refused).await.is_empty());
+    }
 }
 
 /// The limits of a page hold in Ajax: no hash under a scheme the manifest

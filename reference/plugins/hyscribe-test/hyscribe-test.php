@@ -3528,6 +3528,28 @@ add_filter(
 	}
 );
 
+// The add-on registers after the top level page, regardless of plugin load order.
+add_action(
+	'admin_menu',
+	function () {
+		if ( 'addon' !== get_option( 'ext_hooks' ) ) {
+			return;
+		}
+		add_submenu_page(
+			'hyscribe-test-top',
+			'Add-on',
+			'Add-on',
+			'manage_options',
+			'ext-addon.php',
+			function () {
+				echo '<p>Child ' . esc_html( get_current_screen()->id ) . '</p>';
+				settings_errors();
+			}
+		);
+	},
+	20
+);
+
 // The admin pages and the settings page the extension adds (SDK 0.4): a
 // top level page with a Tools page under it, a settings page under
 // Settings saving `ext_title`, kept to letters, digits and spaces, and a
@@ -3900,6 +3922,9 @@ function hyscribe_test_help_load() {
 add_action(
 	'admin_init',
 	function () {
+		if ( 'addon' === get_option( 'ext_hooks' ) ) {
+			register_setting( 'addon_group', 'ext_form_note' );
+		}
 		register_setting(
 			'hyscribe_test',
 			'ext_title',

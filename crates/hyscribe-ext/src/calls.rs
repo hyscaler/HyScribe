@@ -6114,7 +6114,7 @@ fn context_is(state: &State, name: String, args: Vec<Lifted>) -> Result<bool, Sd
 }
 
 /// The core menus a page may go under: `add_options_page()` and its kin.
-const PARENTS: [&str; 11] = [
+pub(crate) const PARENTS: [&str; 11] = [
     "index.php",
     "edit.php",
     "upload.php",
@@ -6199,19 +6199,24 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
         .collect();
     within(MAX_TEXT, "a page's titles, slug, icon and parent", &texts)?;
     let registered = room(state, &always, |r| r.pages.len(), MAX_PAGES, "admin pages")?;
-    // A menu the extension added, or the menu of a post type it registered
-    // (`edit.php?post_type=<name>`), as `add_submenu_page()` takes both.
-    let own = |parent: &str| {
-        let pages = registered.pages.iter();
-        let kind = parent.strip_prefix("edit.php?post_type=");
-        let added = |added: &AdminPage| added.parent.is_none() && added.slug == parent;
-        pages.into_iter().any(added)
-            || kind.is_some_and(|kind| registered.post_types.iter().any(|(name, _)| name == kind))
+    // Other plugins may load later. Resolve their menu slugs against the
+    // active set, but still check post types against this extension here.
+    let menu = |parent: &str| {
+        if let Some(kind) = parent.strip_prefix("edit.php?post_type=") {
+            return registered.post_types.iter().any(|(name, _)| name == kind);
+        }
+        // The Users menu becomes profile.php for some roles. It is not
+        // a fixed parent like the files in PARENTS.
+        let added = registered.pages.iter().find(|added| added.slug == parent);
+        match added {
+            Some(added) => added.parent.is_none(),
+            None => parent != "profile.php" && parent != page.slug && page_slug(parent),
+        }
     };
     if let Some(parent) = page
         .parent
         .as_deref()
-        .filter(|parent| !PARENTS.contains(parent) && !own(parent))
+        .filter(|parent| !PARENTS.contains(parent) && !menu(parent))
     {
         return Err(SdkError::Invalid(format!("{parent} is not a menu")));
     }

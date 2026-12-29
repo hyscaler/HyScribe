@@ -493,6 +493,7 @@ async fn a_failed_read_is_the_database_error_page() {
     let writer = Writer::open(&fixture_database(), Mode::Primary).await;
     let dir = tempfile::tempdir().unwrap();
     let site = Arc::new(Site {
+        settings_return: Arc::default(),
         db,
         options: Arc::default(),
         home: String::new(),

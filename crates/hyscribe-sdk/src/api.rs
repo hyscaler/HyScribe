@@ -1511,7 +1511,10 @@ pub mod admin {
     }
 
     /// `add_submenu_page( $parent_slug, $page_title, $menu_title,
-    /// $capability, $menu_slug, $callback, $position )`.
+    /// $capability, $menu_slug, $callback, $position )`. The parent may be
+    /// another active plugin's top level slug, even if it loads later.
+    /// The host omits a missing parent's pages and duplicate slugs.
+    /// The child keeps its own capability and callback.
     pub fn add_submenu_page(
         parent_slug: &str,
         page_title: &str,
@@ -1779,13 +1782,16 @@ pub mod admin {
     }
 
     /// `get_settings_errors( $setting )` (SDK 0.9) of this request, the
-    /// setting, code, message and type of each; all of them for `""`.
+    /// setting, code, message and type of each. Pass `""` for all entries,
+    /// including the notice on return from saving this plugin's group.
     pub fn get_settings_errors(setting: &str) -> Vec<(String, String, String, String)> {
         wit::get_settings_errors(setting)
     }
 
     /// `settings_errors( $setting )` (SDK 0.9): the notices core prints for
-    /// what `get_settings_errors` gives.
+    /// what `get_settings_errors` gives. Only pages under `options-general.php`
+    /// print the saved notices automatically. Elsewhere print the bytes
+    /// from `settings_errors("")` where the notices belong.
     pub fn settings_errors(setting: &str) -> Vec<u8> {
         wit::settings_errors(setting)
     }
@@ -1800,10 +1806,11 @@ pub mod admin {
     }
 
     /// `wp_safe_redirect( $location, $status )` and `exit` in a
-    /// `load-{$page_hook}` action of one of its pages (SDK 0.8) or on
-    /// `admin_init`: a location off the site's host goes to the admin. The
-    /// Plugins, Themes and Permissions screens ignore `admin_init`'s for who
-    /// manages them.
+    /// page's `load-{$page_hook}`, `wp_ajax_*` or `wp_ajax_nopriv_*` action.
+    /// Ajax retains its own headers. A target outside the site and its
+    /// approved redirect hosts falls back to `admin_url()`. On `admin_init`
+    /// only the site itself is allowed. The Plugins, Themes and Permissions
+    /// screens ignore that action's redirect for users who manage them.
     pub fn wp_safe_redirect(location: &str, status: u16) -> Result<(), SdkError> {
         crate::sys::rewrite::redirect(location, status, "WordPress")
     }

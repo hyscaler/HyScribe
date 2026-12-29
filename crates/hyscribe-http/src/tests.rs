@@ -346,6 +346,7 @@ async fn database_errors_show_no_details() {
     let db = Db::connect(&config).await.unwrap();
     assert!(Site::load(db.clone(), None, None).await.is_err());
     let site = Arc::new(Site {
+        settings_return: Arc::default(),
         db,
         // Sitemaps on, so their queries run.
         options: Arc::new(HashMap::from([
@@ -1710,6 +1711,7 @@ async fn the_front_page_links_to_home() {
     Arc::make_mut(&mut options).insert("show_on_front".into(), b"page".to_vec());
     Arc::make_mut(&mut options).insert("page_on_front".into(), b"2".to_vec());
     let site = Arc::new(Site {
+        settings_return: Arc::default(),
         db: base.db.clone(),
         options,
         home: base.home.clone(),
@@ -1937,6 +1939,7 @@ pub(crate) async fn missing_tables(rewriter: crate::rewrite::Rewriter) -> Arc<Si
 /// A bare site over `config`, with `rewriter` as its rewriter.
 pub(crate) async fn site_over(rewriter: crate::rewrite::Rewriter, config: Database) -> Arc<Site> {
     Arc::new(Site {
+        settings_return: Arc::default(),
         db: Db::connect(&config).await.unwrap(),
         options: Arc::default(),
         home: String::new(),

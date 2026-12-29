@@ -4186,29 +4186,39 @@ fn unviewed(php: &str) -> String {
     php.replacen(view, "</span>", 1)
 }
 
-/// An extension's page takes `settings-updated` beside `page` only under
-/// Settings, where a save sends it back; elsewhere the extra argument
-/// leaves the page to the screen, as `admin.php` does.
 #[test]
-fn only_settings_pages_take_settings_updated() {
-    let query = "page=ext&settings-updated=true";
-    assert_eq!(
-        page_argument("options-general", query).as_deref(),
-        Some("ext")
-    );
-    assert_eq!(page_argument("admin", query), None);
-    assert_eq!(page_argument("tools", query), None);
-    assert_eq!(page_argument("admin", "page=ext").as_deref(), Some("ext"));
-    // Any other argument is the page's own to read.
-    let query = "page=ext&tab=general&list%5B%5D=1";
-    assert_eq!(page_argument("admin", query).as_deref(), Some("ext"));
-    assert_eq!(
-        page_argument("tools", "tab=general&page=ext").as_deref(),
-        Some("ext")
-    );
+fn a_replaced_transient_is_not_the_saved_group_s_notice() {
+    let saved = SettingsReturn {
+        user: 1,
+        until: 30,
+        group: b"shop".to_vec(),
+        owners: vec!["shop".into()],
+        errors: vec![Value::Int(1)],
+    };
+    assert!(saved.matches(&[(Key::Int(0), Value::Int(1))]));
+    assert!(!saved.matches(&[(Key::Int(0), Value::Int(2))]));
+    assert!(!saved.matches(&[]));
+}
+
+/// `page` names an extension's page, and any other argument, a
+/// `settings-updated` too, is the page's own to read.
+#[test]
+fn a_page_is_asked_with_any_other_argument() {
+    let page = |query: &str| {
+        let get = parse_str(query.as_bytes());
+        page_argument(&get).map(String::from)
+    };
+    for query in [
+        "page=ext",
+        "page=ext&settings-updated=true",
+        "page=ext&tab=general&list%5B%5D=1",
+        "tab=general&page=ext",
+    ] {
+        assert_eq!(page(query).as_deref(), Some("ext"), "{query}");
+    }
     // No page, one that is a list, or one that is not text, is no page.
     for query in ["tab=general", "page%5B%5D=ext", "page=%FF"] {
-        assert_eq!(page_argument("admin", query), None, "{query}");
+        assert_eq!(page(query), None, "{query}");
     }
 }
 

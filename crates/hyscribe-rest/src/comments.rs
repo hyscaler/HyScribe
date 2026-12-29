@@ -620,7 +620,7 @@ fn id_list(params: &Params, name: &str) -> Vec<u64> {
 
 /// `WP_Date_Query::build_mysql_datetime()` of a date the schema took, in
 /// the site's time zone: read in it unless it gives its own.
-fn local_time(context: &Context, date: &[u8]) -> String {
+pub(crate) fn local_time(context: &Context, date: &[u8]) -> String {
     let zone = context.zone();
     // The schema took the date, so it parses.
     let unix = parse_date(date).unwrap_or_default();

@@ -14,7 +14,10 @@ mod tax;
 pub(crate) mod write;
 
 use hyscribe_model::hooks::revisions_enabled;
-use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, StatusFilter};
+use hyscribe_model::{
+    Clause, Comparison, DateCheck, DateColumn, DateTest, FormatFilter, Group, OrderBy, Post,
+    PostQuery, StatusFilter,
+};
 use hyscribe_phpser::{Key, Value, decode, encode, hash_equals};
 use hyscribe_render::formatting::sanitize_title_for_query;
 use hyscribe_render::rest::{Passwords, Rendering};
@@ -925,6 +928,69 @@ fn statuses(params: &Params) -> Vec<StatusFilter> {
         .collect()
 }
 
+/// A collection date argument: its request name, `WP_Date_Query` key,
+/// database column, PHP column name and comparison.
+struct DateParam {
+    param: &'static str,
+    key: &'static str,
+    column: DateColumn,
+    column_name: &'static str,
+    compare: Comparison,
+}
+
+/// The collection's date arguments, in the order `get_items()` adds them
+/// to `date_query`.
+const DATE_PARAMS: [DateParam; 4] = [
+    DateParam {
+        param: "before",
+        key: "before",
+        column: DateColumn::Date,
+        column_name: "post_date",
+        compare: Comparison::Less,
+    },
+    DateParam {
+        param: "modified_before",
+        key: "before",
+        column: DateColumn::Modified,
+        column_name: "post_modified",
+        compare: Comparison::Less,
+    },
+    DateParam {
+        param: "after",
+        key: "after",
+        column: DateColumn::Date,
+        column_name: "post_date",
+        compare: Comparison::More,
+    },
+    DateParam {
+        param: "modified_after",
+        key: "after",
+        column: DateColumn::Modified,
+        column_name: "post_modified",
+        compare: Comparison::More,
+    },
+];
+
+/// The `date_query` clauses `get_items()` builds from `before`,
+/// `modified_before`, `after` and `modified_after`.
+pub(crate) fn date_clauses(context: &Context, params: &Params) -> Option<Group<DateTest>> {
+    let clauses: Vec<Clause<DateTest>> = DATE_PARAMS
+        .iter()
+        .filter_map(|date| {
+            let given = params.get(date.param)?;
+            let moment = crate::comments::local_time(context, &given.to_php_string());
+            Some(Clause::One(DateTest {
+                column: date.column,
+                check: DateCheck::Moment(date.compare, moment),
+            }))
+        })
+        .collect();
+    (!clauses.is_empty()).then_some(Group {
+        any: false,
+        clauses,
+    })
+}
+
 /// The `WP_Query` of `get_items()` and `prepare_items_query()`, and the
 /// page it asks for.
 fn query(
@@ -1017,6 +1083,7 @@ fn query(
                 .saturating_mul(per_page.unsigned_abs())
         })
         .unwrap_or(u32::MAX),
+        dates: date_clauses(context, params),
         ..PostQuery::default()
     };
     let by = match orderby.as_slice() {
@@ -1075,8 +1142,17 @@ fn query_args(context: &Context, params: &Params, kind: Kind) -> Vec<(Key, Value
         .iter()
         .filter_map(|(name, var)| Some(entry(var, param(name)?.clone())))
         .collect();
-    // A request with dates of its own is not served.
-    args.push(entry("date_query", Value::Array(Vec::new())));
+    let dates: Vec<Value> = DATE_PARAMS
+        .iter()
+        .filter_map(|date| {
+            let given = params.get(date.param)?;
+            Some(Value::Array(vec![
+                entry(date.key, given.clone()),
+                entry("column", text(date.column_name)),
+            ]))
+        })
+        .collect();
+    args.push(entry("date_query", crate::response::list(dates)));
     args.push(entry(
         "posts_per_page",
         param("per_page").cloned().unwrap_or_default(),

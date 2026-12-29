@@ -7,6 +7,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A REST list whose query filter fails in an extension (it traps, runs out of time, returns an error or no array) ends the request with the extension's 500, an embedded list too, and an editor's preload of it is left out. The list was shown as if the filter had not been there
 - A user deleted without someone to pass their posts to takes along their posts of an extension's types as PHP does, by `delete_with_user` and the support for authors, after the filter `post_types_to_delete_with_user`, and their links. An account with links was answered 501
 - The confirmation of a deletion asks `users_have_additional_content`
+- `GET wp/v2/posts`, `wp/v2/pages` and the items of an extension's type take `after`, `before`, `modified_after` and `modified_before`, which were answered 501
 
 ## 2026-12-28: A shop's lists, setup pages and mail attachments
 

@@ -10,7 +10,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
-use hyscribe_model::{Clause, Comment, Group, OrderBy, Post, PostQuery, Term, TermTest, User};
+use hyscribe_model::{
+    Clause, Comment, Comparison, DateCheck, DateColumn, DateTest, Group, OrderBy, Post, PostQuery,
+    Term, TermTest, User,
+};
 use hyscribe_phpser::Value;
 use hyscribe_render::site::Site;
 
@@ -498,6 +501,32 @@ fn related_as(related: &[(u64, Vec<u8>)], group: &Group<TermTest>) -> bool {
     }
 }
 
+/// Whether `post` meets the `WP_Date_Query` `group` of moment comparisons.
+fn dates_as(post: &Post, group: &Group<DateTest>) -> bool {
+    let met = |clause: &Clause<DateTest>| match clause {
+        Clause::Group(group) => dates_as(post, group),
+        Clause::One(test) => {
+            let stored = match test.column {
+                DateColumn::Modified => &post.modified,
+                DateColumn::ModifiedGmt => &post.modified_gmt,
+                DateColumn::DateGmt => &post.date_gmt,
+                DateColumn::Date => &post.date,
+            };
+            match &test.check {
+                DateCheck::Moment(Comparison::More, moment) => stored > moment,
+                DateCheck::Moment(Comparison::Less, moment) => stored < moment,
+                _ => false,
+            }
+        }
+    };
+    let mut clauses = group.clauses.iter();
+    if group.any {
+        clauses.any(met)
+    } else {
+        clauses.all(met)
+    }
+}
+
 /// Whether `post` meets `query`'s `WHERE`.
 fn matches(site: &Fixture, query: &PostQuery, post: &Post) -> bool {
     let types = query.post_types.is_empty() || query.post_types.contains(&post.post_type);
@@ -552,6 +581,10 @@ fn matches(site: &Fixture, query: &PostQuery, post: &Post) -> bool {
             .tax
             .as_ref()
             .is_none_or(|group| related_as(related, group))
+        && query
+            .dates
+            .as_ref()
+            .is_none_or(|group| dates_as(post, group))
         && query
             .include
             .as_ref()

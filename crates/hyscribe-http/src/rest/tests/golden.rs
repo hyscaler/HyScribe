@@ -339,8 +339,7 @@ async fn index_matches_php() {
     replay("wordpress", golden, false, 6 * 44, &[]).await;
 }
 
-/// Writes answer 501, as do the arguments whose schemas use keywords not
-/// ported (`format`).
+/// Writes answer 501, as do arguments not ported (`meta` on terms).
 #[tokio::test]
 async fn posts_match_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/posts.tsv");
@@ -355,11 +354,7 @@ async fn posts_match_php() {
                 "DELETE",
                 "/?rest_route=/wp/v2/menu-items/1&force=1",
             ),
-            (
-                "editor",
-                "GET",
-                "/?rest_route=/wp/v2/posts&after=2026-01-01T00:00:00",
-            ),
+            ("visitor", "POST", "/?rest_route=/wp/v2/categories&meta=x"),
         ],
     )
     .await;
@@ -384,4 +379,123 @@ async fn theme_test_data_posts_match_php() {
 async fn block_renderer_matches_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/renderer.tsv");
     replay("wordpress", golden, false, 6 * 47, &[]).await;
+}
+
+/// `after`, `before`, `modified_after` and `modified_before` on posts and
+/// pages over the live database (`reference/rest/post-dates.sql`): named
+/// zone, fixed offset, dates with offsets, both columns, strict bounds,
+/// search, paging, `X-WP-Total`, `Link`, visitor vs editor, and invalid
+/// dates.
+#[tokio::test(flavor = "multi_thread")]
+async fn post_dates_filter_over_the_database() {
+    async fn ask(site: &Arc<Site>, target: &str, auth: Option<(&str, &str)>) -> Response {
+        let mut builder = axum::http::Request::builder()
+            .method("GET")
+            .uri(target)
+            .header(header::HOST, "127.0.0.1:8081");
+        if let Some((cookie, nonce)) = auth {
+            builder = builder.header(header::COOKIE, cookie);
+            builder = builder.header("x-wp-nonce", nonce);
+        }
+        super::send(site, builder, "").await
+    }
+    async fn ids(site: &Arc<Site>, route: &str, auth: Option<(&str, &str)>) -> Vec<i64> {
+        let target = format!("/?rest_route=/wp/v2/{route}&_fields=id");
+        let response = ask(site, &target, auth).await;
+        let status = response.status().as_u16();
+        let text = super::body(response).await;
+        assert_eq!(status, 200, "{text}");
+        let data = hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        data.as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, item)| item.get_str("id").unwrap().to_int())
+            .collect()
+    }
+
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let state = include_str!("../../../../../reference/rest/post-dates.sql");
+    super::writes::fresh_with(state).await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = super::writes::saves_site(dir.path()).await;
+    let (cookie, nonce) = super::log_in_as(&site, "editor", 701).await;
+
+    // Named time zone `Asia/Kolkata`: each argument alone, strict bounds, both columns.
+    let q = "posts&after=2026-11-02T10:00:00";
+    assert_eq!(ids(&site, q, None).await, [9403]);
+    let q = "posts&before=2026-11-02T10:00:00";
+    assert_eq!(ids(&site, q, None).await, [9401, 1]);
+    let q = "posts&modified_after=2026-11-04T16:00:00";
+    assert_eq!(ids(&site, q, None).await, [9401]);
+    let q = "posts&modified_before=2026-11-04T16:00:00";
+    assert_eq!(ids(&site, q, None).await, [9402, 1]);
+    let q = "posts&after=2026-11-02T00:00:00&modified_after=2026-11-04T00:00:00";
+    assert_eq!(ids(&site, q, None).await, [9403]);
+
+    // Dates with their own offsets under `Asia/Kolkata`.
+    let q = "posts&after=2026-11-02T04:30:00Z";
+    assert_eq!(ids(&site, q, None).await, [9403]);
+    let q = "posts&after=2026-11-02T04:29:59Z";
+    assert_eq!(ids(&site, q, None).await, [9403, 9402]);
+    let q = "posts&before=2026-11-02T06:30:00%2B02:00";
+    assert_eq!(ids(&site, q, None).await, [9401, 1]);
+
+    // Pages.
+    let q = "pages&after=2026-11-01T00:00:00";
+    assert_eq!(ids(&site, q, None).await, [9405]);
+    let q = "pages&modified_before=2026-11-05T00:00:00";
+    assert_eq!(ids(&site, q, None).await, [2]);
+
+    // Search, paging, `X-WP-Total` and `Link`.
+    let paged = "/?rest_route=/wp/v2/posts&search=Autumn&after=2026-10-31T00:00:00&\
+        per_page=1&page=2&_fields=id";
+    let response = ask(&site, paged, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let header = |name| response.headers().get(name).unwrap().to_str().unwrap();
+    assert_eq!(header("x-wp-total"), "3");
+    assert_eq!(header("x-wp-totalpages"), "3");
+    let link = header("link");
+    assert!(
+        link.contains("rel=\"prev\"") && link.contains("rel=\"next\""),
+        "{link}"
+    );
+    let text = super::body(response).await;
+    assert_eq!(text, r#"[{"id":9402}]"#);
+
+    // Visitor vs editor on drafts and `context=edit`.
+    let drafts = "posts&after=2026-11-02T10:00:00&status=draft,publish";
+    let drafts_uri = format!("/?rest_route=/wp/v2/{drafts}&_fields=id");
+    let refused = ask(&site, &drafts_uri, None).await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let editor = Some((cookie.as_str(), nonce.as_str()));
+    assert_eq!(ids(&site, drafts, editor).await, [9403, 9404]);
+
+    let edit = "posts&after=2026-11-02T10:00:00&context=edit";
+    let edit_uri = format!("/?rest_route=/wp/v2/{edit}&_fields=id");
+    let denied = ask(&site, &edit_uri, None).await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(ids(&site, edit, editor).await, [9403]);
+
+    // Invalid date answers 400 with PHP's code and message.
+    let bad_uri = "/?rest_route=/wp/v2/posts&modified_after=bad";
+    let bad = ask(&site, bad_uri, None).await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let text = super::body(bad).await;
+    assert!(
+        text.contains("\"code\":\"rest_invalid_param\"")
+            && text.contains("\"code\":\"rest_invalid_date\"")
+            && text.contains("\"Invalid date.\""),
+        "{text}"
+    );
+
+    // Fixed `gmt_offset` (-4) with no `timezone_string`.
+    let mut offset_site = Arc::into_inner(site).unwrap();
+    let options = Arc::make_mut(&mut offset_site.options);
+    options.insert("timezone_string".into(), Vec::new());
+    options.insert("gmt_offset".into(), b"-4".to_vec());
+    let offset_site = Arc::new(offset_site);
+    let q = "posts&after=2026-11-02T14:00:00Z";
+    assert_eq!(ids(&offset_site, q, None).await, [9403]);
+    let q = "posts&after=2026-11-02T13:59:59Z";
+    assert_eq!(ids(&offset_site, q, None).await, [9403, 9402]);
 }

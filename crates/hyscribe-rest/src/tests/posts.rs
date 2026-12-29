@@ -379,11 +379,7 @@ fn writes_and_unported_arguments_answer_501() {
             "DELETE",
             "/?rest_route=/wp/v2/menu-items/1&force=1",
         ),
-        (
-            "editor",
-            "GET",
-            "/?rest_route=/wp/v2/posts&after=2026-01-01T00:00:00",
-        ),
+        ("visitor", "POST", "/?rest_route=/wp/v2/categories&meta=x"),
     ];
     for (who, method, target) in requests {
         let case = RestCase {
@@ -822,4 +818,370 @@ fn numeric_sample_slugs_keep_their_suffix() {
     assert_eq!(page, b"http://127.0.0.1:8081/%pagename%/");
     let link = crate::posts::prepare::sample_permalink(&context, &post("1169", "1169-2", "post")).0;
     assert_eq!(link, b"http://127.0.0.1:8081/%postname%/");
+}
+
+/// The IDs in a collection's JSON answer, asserting HTTP 200.
+fn listed_ids(served: &Served) -> Vec<i64> {
+    let body = String::from_utf8_lossy(&served.body);
+    assert_eq!(served.status, 200, "{body}");
+    let data = hyscribe_phpser::json_decode(&served.body).unwrap();
+    data.as_array()
+        .unwrap()
+        .iter()
+        .map(|(_, item)| item.get_str("id").unwrap().to_int())
+        .collect()
+}
+
+/// The value of header `name` (ASCII case insensitive) on `served`.
+fn header_value<'a>(served: &'a Served, name: &str) -> Option<&'a str> {
+    served
+        .headers
+        .iter()
+        .find(|(header, _)| header.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+/// `after`, `before`, `modified_after` and `modified_before` on posts and
+/// pages over `reference/rest/post-dates.sql` (named zone `Asia/Kolkata`):
+/// each alone with strict bounds, two and four together, both columns,
+/// dates with offsets of their own, search, paging, `X-WP-Total` and
+/// `Link`, as a visitor and an editor, and invalid dates returning 400.
+#[test]
+fn post_date_arguments_filter_collections() {
+    use crate::response::text;
+    static CONTENT: OnceLock<super::Content> = OnceLock::new();
+    let content = CONTENT.get_or_init(|| {
+        super::content::default_install_with(include_str!(
+            "../../../../reference/rest/post-dates.sql"
+        ))
+    });
+    let ask = |who: &str, target: &str| super::get(content, who, target);
+    let get = |who: &str, route: &str| {
+        let target = format!("/?rest_route=/wp/v2/{route}&_fields=id");
+        listed_ids(&ask(who, &target))
+    };
+    let posts = |query: &str| get("visitor", &format!("posts&{query}"));
+    let pages = |query: &str| get("visitor", &format!("pages&{query}"));
+
+    // Each argument alone, with strict comparison on `post_date` and `post_modified`.
+    assert_eq!(posts("after=2026-11-02T10:00:00"), [9403]);
+    assert_eq!(posts("after=2026-11-02T09:59:59"), [9403, 9402]);
+    assert_eq!(posts("before=2026-11-02T10:00:00"), [9401, 1]);
+    assert_eq!(posts("before=2026-11-02T10:00:01"), [9402, 9401, 1]);
+    assert_eq!(posts("modified_after=2026-11-04T16:00:00"), [9401]);
+    let mod_after = "modified_after=2026-11-04T15:59:59";
+    assert_eq!(posts(mod_after), [9403, 9401]);
+    let mod_before = "modified_before=2026-11-04T16:00:00";
+    assert_eq!(posts(mod_before), [9402, 1]);
+    let mod_before_next = "modified_before=2026-11-04T16:00:01";
+    assert_eq!(posts(mod_before_next), [9403, 9402, 1]);
+
+    // Two together on each column, both columns together, and all four.
+    let range = "after=2026-11-01T00:00:00&before=2026-11-03T00:00:00";
+    assert_eq!(posts(range), [9402, 9401]);
+    let mod_range = "modified_after=2026-11-02T00:00:00&modified_before=2026-11-05T00:00:00";
+    assert_eq!(posts(mod_range), [9403, 9402]);
+    let both = "after=2026-11-02T00:00:00&modified_after=2026-11-04T00:00:00";
+    assert_eq!(posts(both), [9403]);
+    let all = "after=2026-10-31T00:00:00&before=2026-11-04T00:00:00&\
+        modified_after=2026-11-02T00:00:00&modified_before=2026-11-05T00:00:00";
+    assert_eq!(posts(all), [9403, 9402]);
+
+    // Dates with their own offsets (`Z`, `+02:00`, `-04:00`, short `+02`,
+    // fractional seconds, space separator, lowercase `t`) under `Asia/Kolkata`.
+    assert_eq!(posts("after=2026-11-02T04:30:00Z"), [9403]);
+    assert_eq!(posts("after=2026-11-02T04:29:59Z"), [9403, 9402]);
+    let plus2 = "before=2026-11-02T06:30:00%2B02:00";
+    assert_eq!(posts(plus2), [9401, 1]);
+    let plus2_next = "before=2026-11-02T06:30:01%2B02:00";
+    assert_eq!(posts(plus2_next), [9402, 9401, 1]);
+    let minus4 = "after=2026-11-02T00:30:00-04:00";
+    assert_eq!(posts(minus4), [9403]);
+    let frac = "after=2026-11-02t06:30:00.5%2B02";
+    assert_eq!(posts(frac), [9403]);
+    let space = "after=2026-11-02%2009:59:59";
+    assert_eq!(posts(space), [9403, 9402]);
+
+    // Pages on both columns.
+    assert_eq!(pages("after=2026-11-01T00:00:00"), [9405]);
+    assert_eq!(pages("before=2026-11-01T00:00:00"), [2]);
+    assert_eq!(pages("modified_after=2026-11-05T00:00:00"), [9405]);
+    assert_eq!(pages("modified_before=2026-11-05T00:00:00"), [2]);
+
+    // Visitor vs editor: drafts and `context=edit`.
+    let drafts =
+        "/?rest_route=/wp/v2/posts&after=2026-11-02T10:00:00&status=draft,publish&_fields=id";
+    let refused = ask("visitor", drafts);
+    assert_eq!(refused.status, 400);
+    let refused_json = hyscribe_phpser::json_decode(&refused.body).unwrap();
+    let status_code = refused_json.get_path(&["data", "details", "status", "code"]);
+    assert_eq!(status_code, Some(&text("rest_forbidden_status")));
+    let editor_drafts = ask("editor", drafts);
+    assert_eq!(listed_ids(&editor_drafts), [9403, 9404]);
+    assert_eq!(header_value(&editor_drafts, "X-WP-Total"), Some("2"));
+
+    let edit_only = "/?rest_route=/wp/v2/posts&after=2026-11-02T10:00:00&context=edit&_fields=id";
+    assert_eq!(ask("visitor", edit_only).status, 401);
+    assert_eq!(listed_ids(&ask("editor", edit_only)), [9403]);
+
+    let edit_window = "/?rest_route=/wp/v2/posts&after=2026-11-02T10:00:00&\
+        before=2026-11-03T00:00:00&status=draft,publish&context=edit&_fields=id";
+    assert_eq!(ask("visitor", edit_window).status, 400);
+    assert_eq!(listed_ids(&ask("editor", edit_window)), [9404]);
+
+    // Search, paging, `X-WP-Total`, `X-WP-TotalPages`, `Link`, empty and out-of-range pages.
+    let searched = "/?rest_route=/wp/v2/posts&search=Autumn&after=2026-10-31T00:00:00&\
+        per_page=1&_fields=id";
+    let page1 = ask("visitor", &format!("{searched}&page=1"));
+    assert_eq!(listed_ids(&page1), [9403]);
+    assert_eq!(header_value(&page1, "X-WP-Total"), Some("3"));
+    assert_eq!(header_value(&page1, "X-WP-TotalPages"), Some("3"));
+    let link1 = header_value(&page1, "Link").unwrap();
+    assert!(
+        link1.contains("rel=\"next\"") && !link1.contains("rel=\"prev\""),
+        "{link1}"
+    );
+    assert!(
+        link1.contains("page=2") && link1.contains("after=2026-10-31T00%3A00%3A00"),
+        "{link1}"
+    );
+
+    let page2 = ask("visitor", &format!("{searched}&page=2"));
+    assert_eq!(listed_ids(&page2), [9402]);
+    assert_eq!(header_value(&page2, "X-WP-Total"), Some("3"));
+    assert_eq!(header_value(&page2, "X-WP-TotalPages"), Some("3"));
+    let link2 = header_value(&page2, "Link").unwrap();
+    assert!(
+        link2.contains("rel=\"prev\"") && link2.contains("rel=\"next\""),
+        "{link2}"
+    );
+    assert!(link2.contains("page=1"), "{link2}");
+    assert!(link2.contains("page=3"), "{link2}");
+
+    let past = ask("visitor", &format!("{searched}&page=4"));
+    assert_eq!(past.status, 400);
+    let past_body = String::from_utf8_lossy(&past.body);
+    assert!(past_body.contains("rest_post_invalid_page_number"));
+
+    let empty = ask(
+        "visitor",
+        "/?rest_route=/wp/v2/posts&after=2026-12-01T00:00:00&_fields=id",
+    );
+    assert!(listed_ids(&empty).is_empty());
+    assert_eq!(header_value(&empty, "X-WP-Total"), Some("0"));
+    assert_eq!(header_value(&empty, "X-WP-TotalPages"), Some("0"));
+    let empty_link = header_value(&empty, "Link").unwrap();
+    assert!(
+        !empty_link.contains("rel=\"prev\"") && !empty_link.contains("rel=\"next\""),
+        "{empty_link}"
+    );
+
+    // Pretty permalinks preserve the URL-encoded date parameter in `Link`.
+    let pretty_target =
+        "/wp-json/wp/v2/posts?after=2026-10-31T00:00:00%2B05:30&per_page=1&page=2&_fields=id";
+    let pretty = super::serve_over(
+        content,
+        &RestCase {
+            who: "visitor".into(),
+            method: "GET".into(),
+            target: pretty_target.into(),
+            flags: "pretty".into(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: Vec::new(),
+        },
+    );
+    assert_eq!(listed_ids(&pretty), [9402]);
+    let pretty_link = header_value(&pretty, "Link").unwrap();
+    assert!(
+        pretty_link.contains("after=2026-10-31T00%3A00%3A00%2B05%3A30"),
+        "{pretty_link}"
+    );
+
+    // Invalid dates answer 400 with PHP's code and message.
+    for (param, value) in [
+        ("after", "bad"),
+        ("before", "2026-13-01T00:00:00"),
+        ("modified_after", "2026-11-01"),
+        ("modified_before", "2026-11-01T00:00:00-0130"),
+    ] {
+        let target = format!("/?rest_route=/wp/v2/posts&{param}={value}");
+        let served = ask("visitor", &target);
+        assert_eq!(served.status, 400, "{param}={value}");
+        let json = hyscribe_phpser::json_decode(&served.body).unwrap();
+        assert_eq!(json.get_str("code"), Some(&text("rest_invalid_param")));
+        let msg = format!("Invalid parameter(s): {param}");
+        assert_eq!(json.get_str("message"), Some(&text(msg)));
+        let param_msg = json.get_path(&["data", "params", param]);
+        assert_eq!(param_msg, Some(&text("Invalid date.")));
+        let detail_code = json.get_path(&["data", "details", param, "code"]);
+        assert_eq!(detail_code, Some(&text("rest_invalid_date")));
+        let detail_msg = json.get_path(&["data", "details", param, "message"]);
+        assert_eq!(detail_msg, Some(&text("Invalid date.")));
+    }
+    let bad_type = "/?rest_route=/wp/v2/posts&after[]=2026-11-01T00:00:00";
+    let array_param = ask("visitor", bad_type);
+    assert_eq!(array_param.status, 400);
+    let json = hyscribe_phpser::json_decode(&array_param.body).unwrap();
+    let code = json.get_path(&["data", "details", "after", "code"]);
+    assert_eq!(code, Some(&text("rest_invalid_type")));
+}
+
+/// Named time zones with daylight saving transitions (`America/New_York`),
+/// fixed numeric offsets (`gmt_offset`), and registered custom post types
+/// (`Kind::Own`) filter by date in the site's time zone.
+#[test]
+fn post_date_arguments_handle_dst_offsets_and_own_types() {
+    // Named zone with DST: 2026-10-31 is EDT (-04:00), 2026-11-02 is EST (-05:00).
+    let ny_sql = "\
+INSERT INTO `wp_options` VALUES (9942,'timezone_string','America/New_York','on');\n\
+INSERT INTO `wp_posts` VALUES \
+(9421,1,'2026-10-31 12:00:00','2026-10-31 16:00:00','Oct.','Oct post','','publish','open','open','','oct-post','','','2026-10-31 12:00:00','2026-10-31 16:00:00','',0,'http://127.0.0.1:8081/?p=9421',0,'post','',0),\
+(9422,1,'2026-11-02 12:00:00','2026-11-02 17:00:00','Nov.','Nov post','','publish','open','open','','nov-post','','','2026-11-02 12:00:00','2026-11-02 17:00:00','',0,'http://127.0.0.1:8081/?p=9422',0,'post','',0);\n";
+    let ny = super::content::default_install_with(ny_sql);
+    let ny: &'static super::Content = Box::leak(Box::new(ny));
+    let ny_ids = |query: &str| {
+        let target = format!("/?rest_route=/wp/v2/posts&{query}&_fields=id");
+        listed_ids(&super::get(ny, "visitor", &target))
+    };
+    assert_eq!(ny_ids("after=2026-10-31T16:00:00Z"), [9422]);
+    assert_eq!(ny_ids("after=2026-10-31T15:59:59Z"), [9422, 9421]);
+    assert!(ny_ids("after=2026-11-02T17:00:00Z").is_empty());
+    assert_eq!(ny_ids("after=2026-11-02T16:59:59Z"), [9422]);
+
+    // Fixed `gmt_offset` (-4) with empty `timezone_string`, plus a registered type.
+    let offset_sql = "\
+INSERT INTO `wp_options` VALUES (9943,'gmt_offset','-4','on');\n\
+INSERT INTO `wp_posts` VALUES \
+(9431,1,'2026-11-01 10:00:00','2026-11-01 14:00:00','Book one.','Book one','','publish','open','open','','book-one','','','2026-11-05 14:00:00','2026-11-05 18:00:00','',0,'http://127.0.0.1:8081/?p=9431',0,'ext_book','',0),\
+(9432,1,'2026-11-03 10:00:00','2026-11-03 14:00:00','Book two.','Book two','','publish','open','open','','book-two','','','2026-11-03 12:00:00','2026-11-03 16:00:00','',0,'http://127.0.0.1:8081/?p=9432',0,'ext_book','',0);\n";
+    let offset = super::content::default_install_with(offset_sql);
+    let offset: &'static super::Content = Box::leak(Box::new(offset));
+    let book = super::own_types::post_type(
+        "ext_book",
+        r#"{"public":true,"show_in_rest":true,"rest_base":"books"}"#,
+    );
+    let site = super::Oracle {
+        registered: vec![book],
+        ..super::Oracle::over(offset, false)
+    };
+    let ask_book = |target: &str| {
+        serve_with(
+            &site,
+            &RestCase {
+                who: "visitor".into(),
+                method: "GET".into(),
+                target: target.into(),
+                flags: String::new(),
+                status: 0,
+                headers: Vec::new(),
+                body: Vec::new(),
+                sent: Vec::new(),
+            },
+        )
+    };
+    let books = |query: &str| {
+        let target = format!("/?rest_route=/wp/v2/books&{query}&_fields=id");
+        listed_ids(&ask_book(&target))
+    };
+    // 2026-11-01 10:00:00 at -04:00 is 14:00:00Z.
+    assert_eq!(books("after=2026-11-01T14:00:00Z"), [9432]);
+    assert_eq!(books("after=2026-11-01T13:59:59Z"), [9432, 9431]);
+    assert_eq!(books("modified_after=2026-11-04T00:00:00"), [9431]);
+    assert_eq!(books("modified_before=2026-11-04T00:00:00"), [9432]);
+    let bad = ask_book("/?rest_route=/wp/v2/books&after=bad");
+    assert_eq!(bad.status, 400);
+}
+
+/// `rest_{$post_type}_query` receives `date_query` built in PHP's order:
+/// `before`, `modified_before`, `after`, `modified_after`, with
+/// `column => post_modified` for the modified arguments, and empty when
+/// no date argument is sent.
+#[test]
+fn rest_post_query_receives_date_query_args() {
+    struct Capture {
+        hook: &'static str,
+        args: std::sync::Mutex<Vec<Value>>,
+    }
+    impl hyscribe_model::hooks::Dispatch for Capture {
+        fn attached(&self, hook: &str) -> bool {
+            hook == self.hook
+        }
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            self.args.lock().unwrap().push(value.clone());
+            value
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let state = include_str!("../../../../reference/rest/post-dates.sql");
+    let content = super::content::default_install_with(state);
+    let content: &'static super::Content = Box::leak(Box::new(content));
+    let capture = |hook: &'static str, target: &str| {
+        let cap = std::sync::Arc::new(Capture {
+            hook,
+            args: std::sync::Mutex::default(),
+        });
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = cap.clone();
+        let served =
+            hyscribe_model::hooks::scoped(&dispatch, || super::get(content, "visitor", target));
+        let seen = cap.args.lock().unwrap().clone();
+        (served, seen)
+    };
+
+    // Without date arguments, `date_query` is empty.
+    let target = "/?rest_route=/wp/v2/posts&_fields=id";
+    let (served, seen) = capture("rest_post_query", target);
+    assert_eq!(served.status, 200);
+    let empty = Value::Array(Vec::new());
+    assert_eq!(seen[0].get_str("date_query"), Some(&empty));
+
+    // With all four arguments, order is `before`, `modified_before`, `after`, `modified_after`.
+    let all = "/?rest_route=/wp/v2/posts\
+        &after=2026-10-31T00:00:00\
+        &modified_after=2026-11-02T00:00:00\
+        &before=2026-11-04T00:00:00\
+        &modified_before=2026-11-05T00:00:00\
+        &_fields=id";
+    let (served, seen) = capture("rest_post_query", all);
+    assert_eq!(listed_ids(&served), [9403, 9402]);
+    let expected = br#"[
+        {"before":"2026-11-04T00:00:00","column":"post_date"},
+        {"before":"2026-11-05T00:00:00","column":"post_modified"},
+        {"after":"2026-10-31T00:00:00","column":"post_date"},
+        {"after":"2026-11-02T00:00:00","column":"post_modified"}
+    ]"#;
+    let expected = hyscribe_phpser::json_decode(expected).unwrap();
+    assert_eq!(seen[0].get_str("date_query"), Some(&expected));
+
+    // `rest_page_query` receives the same shape on pages.
+    let page_target = "/?rest_route=/wp/v2/pages&modified_after=2026-11-05T00:00:00&_fields=id";
+    let (served, seen) = capture("rest_page_query", page_target);
+    assert_eq!(listed_ids(&served), [9405]);
+    let expected_page = br#"[{"after":"2026-11-05T00:00:00","column":"post_modified"}]"#;
+    let expected_page = hyscribe_phpser::json_decode(expected_page).unwrap();
+    assert_eq!(seen[0].get_str("date_query"), Some(&expected_page));
+}
+
+/// Without date parameters, `PostQuery.dates` stays `None`.
+#[test]
+fn empty_date_clauses_leave_query_dates_none() {
+    let oracle = super::Oracle::over(super::content::default_install(), false);
+    let context = Context {
+        catalog: Default::default(),
+        site: &oracle,
+        user: 0,
+        head: false,
+        uri: b"/",
+        parameters: false,
+        remote_addr: b"",
+        postpass: None,
+        postpass_checks: Default::default(),
+        user_agent: None,
+        host: b"",
+        now: 0,
+        given: (None, None),
+    };
+    let params = crate::request::Params::default();
+    assert!(crate::posts::date_clauses(&context, &params).is_none());
 }

@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The requests reference/rest/golden.sh records over post-dates.sql for the
+# date collection arguments of posts and pages: method<TAB>target<TAB>flags.
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02T10:00:00&_fields=id,date,modified
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02T09:59:59&_fields=id,date
+GET	/?rest_route=/wp/v2/posts&before=2026-11-02T10:00:00&_fields=id,date
+GET	/?rest_route=/wp/v2/posts&before=2026-11-02T10:00:01&_fields=id,date
+GET	/?rest_route=/wp/v2/posts&modified_after=2026-11-04T16:00:00&_fields=id,modified
+GET	/?rest_route=/wp/v2/posts&modified_after=2026-11-04T15:59:59&_fields=id,modified
+GET	/?rest_route=/wp/v2/posts&modified_before=2026-11-04T16:00:00&_fields=id,modified
+GET	/?rest_route=/wp/v2/posts&modified_before=2026-11-04T16:00:01&_fields=id,modified
+GET	/?rest_route=/wp/v2/posts&after=2026-11-01T00:00:00&before=2026-11-03T00:00:00&_fields=id
+GET	/?rest_route=/wp/v2/posts&modified_after=2026-11-02T00:00:00&modified_before=2026-11-05T00:00:00&_fields=id
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02T00:00:00&modified_after=2026-11-04T00:00:00&_fields=id
+GET	/?rest_route=/wp/v2/posts&after=2026-10-31T00:00:00&before=2026-11-04T00:00:00&modified_after=2026-11-02T00:00:00&modified_before=2026-11-05T00:00:00&_fields=id
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02T04:30:00Z&_fields=id
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02T04:29:59Z&_fields=id
+GET	/?rest_route=/wp/v2/posts&before=2026-11-02T06:30:00%2B02:00&_fields=id
+GET	/?rest_route=/wp/v2/posts&before=2026-11-02T06:30:01%2B02:00&_fields=id
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02T00:30:00-04:00&_fields=id
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02t06:30:00.5%2B02&_fields=id
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02%2009:59:59&_fields=id
+GET	/?rest_route=/wp/v2/pages&after=2026-11-01T00:00:00&_fields=id
+GET	/?rest_route=/wp/v2/pages&before=2026-11-01T00:00:00&_fields=id
+GET	/?rest_route=/wp/v2/pages&modified_after=2026-11-05T00:00:00&_fields=id
+GET	/?rest_route=/wp/v2/pages&modified_before=2026-11-05T00:00:00&_fields=id
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02T10:00:00&status=draft,publish&_fields=id,status
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02T10:00:00&context=edit&_fields=id,status
+GET	/?rest_route=/wp/v2/posts&after=2026-11-02T10:00:00&before=2026-11-03T00:00:00&status=draft,publish&context=edit&_fields=id,status
+GET	/?rest_route=/wp/v2/posts&search=Autumn&after=2026-10-31T00:00:00&per_page=1&page=1&_fields=id
+GET	/?rest_route=/wp/v2/posts&search=Autumn&after=2026-10-31T00:00:00&per_page=1&page=2&_fields=id
+GET	/?rest_route=/wp/v2/posts&search=Autumn&after=2026-10-31T00:00:00&per_page=1&page=4&_fields=id
+GET	/?rest_route=/wp/v2/posts&after=2026-12-01T00:00:00&_fields=id
+GET	/wp-json/wp/v2/posts?after=2026-10-31T00:00:00%2B05:30&per_page=1&page=2&_fields=id	pretty
+HEAD	/?rest_route=/wp/v2/posts&after=2026-11-01T00:00:00&per_page=1&page=1
+GET	/?rest_route=/wp/v2/posts&after=bad
+GET	/?rest_route=/wp/v2/posts&before=2026-13-01T00:00:00
+GET	/?rest_route=/wp/v2/posts&modified_after=2026-11-01
+GET	/?rest_route=/wp/v2/posts&modified_before=2026-11-01T00:00:00-0130
+GET	/?rest_route=/wp/v2/posts&after=bad&modified_before=nope
+GET	/?rest_route=/wp/v2/posts&after[]=2026-11-01T00:00:00

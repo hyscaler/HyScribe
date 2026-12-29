@@ -30,8 +30,7 @@ pub(super) fn collection(kind: Kind) -> Vec<Arg> {
     context.schema =
         json_decode(br#"{"type":"string","enum":["view","embed","edit"],"default":"view"}"#)
             .unwrap_or(Value::Null);
-    // `format` (`date-time`) is not ported: the endpoint answers 501.
-    let date = |name| arg(name, "{}", false, Sanitize::NotPorted);
+    let date = |name| typed(name, r#"{"type":"string","format":"date-time"}"#);
     let mut args = vec![
         context,
         arg(

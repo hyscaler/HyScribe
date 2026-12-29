@@ -195,7 +195,7 @@ Result: pass. Known edges: hashes in Argon2 and SHA-crypt formats never verify (
 | Media library | `query-attachments` and the other media Ajax: 66 Ajax goldens match PHP; attachment edit saves, attach, detach, deletes | Pass |
 | Non-image uploads | Every type in PHP's default list: 196 of 222 PHP type checks match, none of 1,068 libmagic samples disagree | Pass, with the 501 edges below |
 
-Differences from PHP accepted in ADR 0015 or by decision: AVIF gets no sizes, WebP sizes are lossless, CMYK JPEG and 16 bit PNG come out as 8 bit RGB, GPS data is dropped from sizes, the palette PNG similarity bound of 0.94 for one scaled test file. Still 501: PDF previews (Ghostscript in PHP), the getID3 metadata of MP3, MP4 and MOV, Ogg, FLAC, ASF, Matroska, AVI and FLV, Word 97 and other OLE files, bytes libmagic calls `data`, a custom `upload_path`, the async uploader's `fetch`. Media trash and restore, and deleting a logo, site icon or header attachment, are also 501.
+Differences from PHP accepted in ADR 0015 or by decision: AVIF gets no sizes, WebP sizes are lossless, CMYK JPEG and 16 bit PNG come out as 8 bit RGB, GPS data is dropped from sizes, the palette PNG similarity bound of 0.94 for one scaled test file. Still 501: PDF previews (Ghostscript in PHP), the getID3 metadata of Ogg, FLAC, ASF, Matroska, AVI and FLV and of MP3, MP4 and old Office files with unusual structure, bytes libmagic calls `data`, and the other cases `docs/operators/not-supported.md` lists.
 
 Result: S3 is met, with the edges above.
 

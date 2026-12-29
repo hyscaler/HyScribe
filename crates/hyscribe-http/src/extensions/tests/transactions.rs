@@ -160,6 +160,26 @@ async fn an_emptied_table_does_not_commit_another_s_transaction() {
     asked(&live, |live| live.drop_table("ext_empty").unwrap()).await;
 }
 
+/// A change of an own table is made, and one that is no change of one is
+/// refused as the reader says, whatever the table.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_own_table_is_changed_or_refused() {
+    let _saves = SAVES.lock().await;
+    let (_writer, live) = page_view().await;
+    asked(&live, |live| {
+        let table = "CREATE TABLE wp_ext_empty (\nid bigint(20) NOT NULL,\nPRIMARY KEY  (id)\n)";
+        live.delta(table, &owned()).unwrap();
+        let add = "ALTER TABLE wp_ext_empty ADD KEY ext_id (id)";
+        assert_eq!(live.alter_table(add, &owned()), Ok(()));
+        let drop = "ALTER TABLE wp_ext_empty DROP KEY ext_id";
+        assert_eq!(live.alter_table(drop, &owned()), Ok(()));
+        let refused = live.alter_table("DROP TABLE wp_ext_empty", &owned());
+        assert!(matches!(refused, Err(Unmade::Invalid(_))), "{refused:?}");
+        live.drop_table("ext_empty").unwrap();
+    })
+    .await;
+}
+
 /// A transaction left alone is undone at its time, its locks gone with it;
 /// nothing runs after it until its extension ends it.
 #[tokio::test(flavor = "multi_thread")]

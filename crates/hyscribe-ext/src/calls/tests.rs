@@ -6741,6 +6741,11 @@ fn own_tables_change_where_the_checks_passed() {
     store.data_mut().lifecycle = Some(Lifecycle::Activate);
     denied(alter(store.data_mut()), "[database] alter");
     denied(drop_table(store.data_mut(), "log"), "[database] alter");
+    // In `init` no request is there to have checked anything.
+    let (mut store, _request, _site) = live_over(grants(true), site);
+    store.data_mut().phase = Phase::Init;
+    let init = Err(SdkError::Failed(IN_REQUEST.into()));
+    assert_eq!(alter(store.data_mut()), init);
 }
 
 /// The time the changes take is kept.
@@ -6755,4 +6760,66 @@ fn the_time_of_a_change_is_kept() {
     assert!(once >= Duration::from_millis(5));
     altering(state, slow);
     assert!(state.altering >= once + Duration::from_millis(5));
+}
+
+/// The media scripts are asked for in a request, not in `init`.
+#[test]
+fn media_scripts_are_not_enqueued_in_init() {
+    let site = crate::tests::TestSite::new();
+    let (mut store, _request, _site) = live_over(crate::Grants::default(), site);
+    store.data_mut().phase = Phase::Init;
+    let init = Err(SdkError::Failed(IN_REQUEST.into()));
+    assert_eq!(enqueue_media(store.data(), None), init);
+}
+
+/// A customizer type's name and templates, and an entry's id and changes,
+/// stay within their bounds before anything else is looked at.
+#[test]
+fn the_customizer_s_registrations_are_bounded() {
+    let site = crate::tests::TestSite::new();
+    let (store, _request, _site) = live_over(crate::Grants::default(), site);
+    let state = store.data();
+    let bounded =
+        |what: &str, max: usize| Err(SdkError::Invalid(format!("{what} is at most {max} bytes")));
+    let core = || TypeTemplates::Core("default".into());
+    let long = "x".repeat(MAX_NAME + 1);
+    let kind = CustomizeKind::Control;
+    assert_eq!(
+        customize_type(state, (kind, long.clone()), core()),
+        bounded("a customizer type's name", MAX_NAME)
+    );
+    let big = TypeTemplates::Own(vec!["x".repeat(MAX_ARGS + 1)]);
+    assert_eq!(
+        customize_type(state, (kind, "own".into()), big),
+        bounded("a customizer type's template", MAX_ARGS)
+    );
+    assert_eq!(
+        customize_change(state, (kind, long, "{}".into())),
+        bounded("a customizer entry's id", MAX_NAME)
+    );
+    let args = " ".repeat(MAX_ARGS + 1);
+    assert_eq!(
+        customize_change(state, (kind, "x".into(), args)),
+        bounded("a customizer entry's arguments", MAX_ARGS)
+    );
+}
+
+/// A screen is told apart from another by each of its parts.
+#[test]
+fn screens_compare_and_print() {
+    let screen = CurrentScreen {
+        id: "edit-page".into(),
+        base: "edit".into(),
+        action: String::new(),
+        post_type: "page".into(),
+        taxonomy: String::new(),
+        is_block_editor: true,
+    };
+    assert_eq!(screen.clone(), screen);
+    let other = CurrentScreen {
+        is_block_editor: false,
+        ..screen.clone()
+    };
+    assert_ne!(screen, other);
+    assert!(format!("{screen:?}").contains("edit-page"));
 }

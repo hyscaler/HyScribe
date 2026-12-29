@@ -4036,8 +4036,9 @@ async fn upgrading(
     let ran = acted.run(&mut write, run).await;
     log(&acted.reports(), &mut std::io::stderr());
     let version = &installed.manifest.version;
-    match ran {
-        Some(Ok(())) => {
+    // An extension the request does not hold did not load.
+    match ran.unwrap_or(Err(Fault::Refused("it does not load".into()))) {
+        Ok(()) => {
             // The site's own failure is for the log, never the screen's words.
             let committed = write.commit().await.map_err(failed);
             let marked = || hyscribe_ext::installed::mark_upgraded(&installed.folder, version);
@@ -4047,8 +4048,7 @@ async fn upgrading(
                 UNKEPT.to_owned()
             })
         }
-        Some(Err(fault)) => Err(described(&fault)),
-        None => Err("it does not load".into()),
+        Err(fault) => Err(described(&fault)),
     }
 }
 

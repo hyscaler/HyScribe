@@ -494,6 +494,31 @@ async fn a_term_taxonomy_id_is_of_the_taxonomy_named() {
     }
 }
 
+/// A `term_taxonomy_id` the database cannot be asked for fails the query.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_term_taxonomy_id_the_database_cannot_answer_is_an_error() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = crate::extensions::tests::saves();
+    let db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let home = Some("http://127.0.0.1:8081".to_string());
+    let site = Site::load(db, home.clone(), home).await.unwrap();
+    let clause = r#"[{"taxonomy":"category","field":"term_taxonomy_id","terms":[1]}]"#;
+    let changed = Changed {
+        vars: BTreeMap::from([("tax_query".to_owned(), json(clause))]),
+        ..Changed::default()
+    };
+    let rename = async |from: &str, to: &str| {
+        let sql = format!("RENAME TABLE wp_term_taxonomy{from} TO wp_term_taxonomy{to}");
+        hyscribe_testkit::writes::run_sql(&config, sql)
+            .await
+            .unwrap();
+    };
+    rename("", "_moved").await;
+    let failed = apply_tax(&site, &changed, &mut PostQuery::default()).await;
+    rename("_moved", "").await;
+    assert!(failed.is_err());
+}
+
 /// A comment feed is named one, asked for with comments, or is a single
 /// item's without `withoutcomments`.
 #[test]

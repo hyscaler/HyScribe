@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::{Cursor, Index, Lexed, Lexeme, Out, column, ddl, lex, own_table, print};
 use crate::statement::{connection_id, kill};
-use crate::{DbError, Writer};
+use crate::{Backend, Connection, DbError, Writer};
 
 /// The longest statement, and the most clauses of one.
 const MAX_BYTES: usize = 16 << 10;
@@ -135,17 +135,28 @@ impl Writer {
     pub async fn alter_own(&self, alter: &Alter, time: Duration) -> Result<(), DbError> {
         let sql = alter.sql();
         ddl(self, async |conn| {
-            let id = connection_id(conn).await?;
-            let altered = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(conn);
-            match tokio::time::timeout(time.min(BUILD), altered).await {
-                Ok(altered) => altered.map(drop),
-                Err(_) => {
-                    kill(&self.pool, id).await;
-                    Err(sqlx::Error::Protocol("the table took too long".into()))
-                }
-            }
+            altering(conn, &self.pool, sql, time.min(BUILD)).await
         })
         .await
+    }
+}
+
+/// Runs `sql` on `conn`, killing it through `pool` past `time`; not at all
+/// where the connection cannot tell the id that takes.
+async fn altering(
+    conn: &mut Connection,
+    pool: &sqlx::Pool<Backend>,
+    sql: String,
+    time: Duration,
+) -> Result<(), sqlx::Error> {
+    let id = connection_id(conn).await?;
+    let altered = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(conn);
+    match tokio::time::timeout(time, altered).await {
+        Ok(altered) => altered.map(drop),
+        Err(_) => {
+            kill(pool, id).await;
+            Err(sqlx::Error::Protocol("the table took too long".into()))
+        }
     }
 }
 

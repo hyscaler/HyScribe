@@ -155,9 +155,11 @@ impl Server {
             .map_err(unanswered)?;
         let row = crate::Record::of(&row);
         let read = |column| crate::integer::<u64>(&row, column).map_err(unanswered);
-        Ok(Server {
-            id: read(0)?,
-            mariadb: read(1)? == 1,
+        read(0).and_then(|id| {
+            read(1).map(|mariadb| Server {
+                id,
+                mariadb: mariadb == 1,
+            })
         })
     }
 
@@ -182,7 +184,12 @@ pub(crate) struct Session {
 
 impl Session {
     async fn acquire(pool: &sqlx::Pool<Backend>) -> Ran<Session> {
-        let mut conn = pool.acquire().await.map_err(unanswered)?;
+        let conn = pool.acquire().await.map_err(unanswered)?;
+        Session::of(conn).await
+    }
+
+    /// The session on `conn`, whose server is asked.
+    async fn of(mut conn: PoolConnection<Backend>) -> Ran<Session> {
         Ok(Session {
             server: Server::of(&mut conn).await?,
             conn,
@@ -317,6 +324,17 @@ pub(crate) async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
     if let Err(err) = sqlx::raw_sql(kill).execute(pool).await {
         eprintln!("an extension's statement past its time was not killed: {err}");
     }
+}
+
+/// `statement` on `conn`, whose server is asked first.
+async fn asking(
+    conn: &mut Connection,
+    pool: &sqlx::Pool<Backend>,
+    statement: Parts<'_>,
+    bounds: Bounds,
+) -> Ran<Answer> {
+    let server = Server::of(conn).await?;
+    run(conn, (pool, server), statement, bounds).await
 }
 
 /// Reads the answer of `sql` with `params` bound, the digits of its columns
@@ -651,11 +669,7 @@ impl Writer {
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
         let ran = ddl(self, async |conn| {
-            let server = match Server::of(conn).await {
-                Ok(server) => server,
-                Err(err) => return Ok(Err(err)),
-            };
-            Ok(run(conn, (&self.pool, server), parts(by, statement), bounds).await)
+            Ok(asking(conn, &self.pool, parts(by, statement), bounds).await)
         });
         let ran = ran.await.map_err(|err| (Unanswered::Failed(err.0), 0));
         ran.and_then(|ran| ran).map_err(alone)

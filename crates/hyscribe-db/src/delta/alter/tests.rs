@@ -194,3 +194,17 @@ async fn a_change_is_bounded_in_time() {
     );
     writer.drop_own("hsa_slow").await.unwrap();
 }
+
+/// A connection that is gone changes nothing: a statement whose connection
+/// is not known could not be killed.
+#[tokio::test]
+async fn a_change_needs_its_connection_s_id() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut conn = writer.pool.acquire().await.unwrap();
+    let id = connection_id(&mut conn).await.unwrap();
+    let gone = sqlx::AssertSqlSafe(format!("KILL {id}"));
+    sqlx::raw_sql(gone).execute(&writer.pool).await.unwrap();
+    let ran = altering(&mut conn, &writer.pool, "DO 1".into(), BUILD).await;
+    assert!(ran.is_err());
+}

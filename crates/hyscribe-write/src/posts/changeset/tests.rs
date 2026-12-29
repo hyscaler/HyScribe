@@ -486,4 +486,8 @@ fn a_value_is_replaced_inside_its_root() {
         array(&[("a", new())])
     );
     assert_eq!(replaced(Value::Int(1), &[], new()), new());
+    // A null changes nothing, whatever the keys.
+    assert_eq!(replaced(Value::Int(1), &[], Value::Null), Value::Int(1));
+    let root = array(&[("a", Value::Int(2))]);
+    assert_eq!(replaced(root.clone(), &keys(&["a"]), Value::Null), root);
 }

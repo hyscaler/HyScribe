@@ -36,11 +36,16 @@ fn core() -> &'static [Shown] {
         let settings = json_decode(SETTINGS).unwrap_or(Value::Null);
         let shown = settings.as_array().unwrap_or_default().iter();
         let shown = shown.filter_map(|(name, setting)| {
-            Some(Shown {
-                name: kept_name(&text(&name.to_php_string()))?,
-                option: text(&setting.get_str("option")?.to_php_string()),
-                schema: setting.get_str("schema")?.clone(),
-            })
+            let name = kept_name(&text(&name.to_php_string()));
+            let option = setting.get_str("option");
+            let schema = setting.get_str("schema");
+            name.zip(option)
+                .zip(schema)
+                .map(|((name, option), schema)| Shown {
+                    name,
+                    option: text(&option.to_php_string()),
+                    schema: schema.clone(),
+                })
         });
         shown.collect()
     })
@@ -122,8 +127,8 @@ fn shown(option: String, args: &Value) -> Option<Shown> {
     }
     let named = rest.get_str("name").filter(|name| !name.is_empty());
     let name = named.map_or_else(|| option.clone(), |name| text(&name.to_php_string()));
-    Some(Shown {
-        name: kept_name(&name)?,
+    kept_name(&name).map(|name| Shown {
+        name,
         option,
         schema: closed(schema),
     })

@@ -242,6 +242,10 @@ impl hyscribe_rest::Site for Rest<'_> {
         plugins.map(|plugins| plugins as &dyn hyscribe_rest::Plugins)
     }
 
+    fn switched(&self) -> bool {
+        self.reads.switched().is_some()
+    }
+
     fn registered_meta(&self) -> Vec<hyscribe_rest::RegisteredMeta> {
         let Some(running) = &self.site.running else {
             return Vec::new();

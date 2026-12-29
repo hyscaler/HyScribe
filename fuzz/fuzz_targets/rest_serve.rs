@@ -61,6 +61,9 @@ impl hyscribe_rest::Plugins for Fuzzed<'_> {
 }
 
 impl Site for Fuzzed<'_> {
+    fn switched(&self) -> bool {
+        self.content.len().is_multiple_of(3)
+    }
     fn packaged_themes(&self) -> Vec<hyscribe_rest::PackagedTheme> {
         Vec::new()
     }

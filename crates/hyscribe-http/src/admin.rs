@@ -73,6 +73,7 @@ use tokio::runtime::Handle;
 
 use crate::login::{
     LoginReads, Names, PATH, cookie, cookies, is_ssl, joined, nocache, renewed_cookies, response,
+    switching,
 };
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
@@ -1142,6 +1143,9 @@ impl BarSite for Admin<'_> {
         self.reads
             .login_url(&format!("?action=logout&amp;_wpnonce={nonce}"))
     }
+    fn switch_back(&self) -> Option<hyscribe_admin::admin_bar::SwitchBack> {
+        self.reads.switch_back()
+    }
     fn names(&self) -> (String, String) {
         let text = saves::text;
         (text(&self.user.display_name), text(&self.user.login))
@@ -1772,6 +1776,9 @@ impl UsersSite for Admin<'_> {
         let id = i64::try_from(id).unwrap_or_default();
         let url = hyscribe_render::permalinks::author_posts_url(&self.reads.reads, id);
         Some(String::from_utf8_lossy(&url).into_owned())
+    }
+    fn switch_url(&self, id: u64) -> Option<String> {
+        self.reads.switch_url(&self.caps, id)
     }
     fn owns_content(&self, id: u64) -> bool {
         self.reads.reads.wait(self.site.db.owns_content(id))
@@ -3651,6 +3658,9 @@ fn ajax_answer(
             let user = reads.reads.wait(site.db.user(id)).unwrap_or_default();
             let mut admin = Admin::new(reads, site, user);
             admin.grace = expiration < reads.now;
+            if switching::closed(reads, "admin-ajax", &asked) {
+                return ajax_text(StatusCode::FORBIDDEN, HTML, switching::CLOSED.into());
+            }
             if let Some(answer) = ajax_initialised(site) {
                 return answer;
             }
@@ -3844,6 +3854,11 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 let asked = action_request(site, asking, &get, raw_uri.as_bytes(), (id, now));
                 let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 let logged_in = cookie(&cookies, &names.logged_in());
+                if switching::closed(&reads, name, &asked) {
+                    let title = "WordPress &rsaquo; Error";
+                    let page = hyscribe_admin::die::page(reads.public(), title, switching::CLOSED);
+                    return response(StatusCode::FORBIDDEN, screen_headers(), page);
+                }
                 if let Some(answer) = initialised(&admin, name, &asked) {
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);

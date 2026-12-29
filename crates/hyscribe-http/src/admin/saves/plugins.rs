@@ -50,6 +50,7 @@ fn listed(asked: &Asked) -> String {
 fn posting(asked: &Asked, site: &dyn Acting) -> Posting {
     Posting {
         user: asked.user,
+        switched: site.switched(),
         is_admin: true,
         home: asked.home.into(),
         admin: site.admin_url(""),

@@ -299,8 +299,8 @@ impl Site for Empty {
     fn update_user(&self, _: u64, _: &[(String, String)]) -> Result<Result<u64, String>, String> {
         Err("read only".into())
     }
-    fn update_login(&self, _: u64, _: &str) -> Result<Result<u64, String>, String> {
-        Err("read only".into())
+    fn update_login(&self, _: u64, _: &str) -> Result<Result<u64, String>, NotDone> {
+        Err(NotDone::Failed("read only".into()))
     }
     fn insert_user(
         &self,

@@ -93,6 +93,8 @@ async fn load(
             let pref = reads.user_option(id, "show_admin_bar_front");
             let shown = pref.is_none_or(|pref| pref == b"true");
             let toolbar = hyscribe_model::hooks::apply_filters("show_admin_bar", shown, &[]);
+            // A switched person's way back is on it.
+            let toolbar = toolbar || reads.switched_at(id, &viewer.token).is_some();
             (viewer.toolbar, viewer.browser) = (toolbar, browser);
             Arc::new(viewer)
         });

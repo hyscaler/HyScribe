@@ -4038,6 +4038,42 @@ fn refused_setup_calls_leave_the_last_registration_free() {
     );
 }
 
+#[test]
+fn switching_nonces_are_the_host_s_alone() {
+    for action in [
+        "switch_to_user_704",
+        "switch_to_olduser_1",
+        "switch_to_user_",
+        "switch_to_olduser_anything",
+    ] {
+        let site = crate::tests::TestSite::new();
+        let nonce = site.create_nonce(action, None);
+        let field = Key::String(b"_wpnonce".to_vec());
+        *crate::tests::held(&site.superglobals) = Arc::new(crate::site::Superglobals {
+            request: Value::Array(vec![(field, Value::String(nonce.as_bytes().to_vec()))]),
+            ..Default::default()
+        });
+        let (store, request, _site) = live_over(crate::Grants::default(), site);
+        let state = store.data();
+        assert_eq!(created(state, action), "");
+        assert_eq!(verified(state, &nonce, action), 0);
+        let action = Value::String(action.as_bytes().to_vec());
+        let field = Value::String(b"_wpnonce".to_vec());
+        let args = vec![action.clone(), field];
+        let admin = context_get(state, "check_admin_referer".into(), args);
+        let ajax = context_get(state, "check_ajax_referer".into(), vec![action]);
+        assert_eq!(admin, Ok(Value::Bool(false)));
+        assert_eq!(ajax, Ok(Value::Bool(false)));
+        assert!(!request.0.nonce_checked());
+    }
+    let (store, _request, site) = live_store(crate::Grants::default());
+    for action in ["switch_to_user", "switch_to_olduser", "x_switch_to_user_1"] {
+        let nonce = site.create_nonce(action, None);
+        assert_eq!(created(store.data(), action), nonce);
+        assert_eq!(verified(store.data(), &nonce, action), 1);
+    }
+}
+
 /// A visitor's nonce session (SDK 0.9) is named only under `[capabilities]
 /// guest_nonces`, in a request, and only as a session a user's ID is not;
 /// then the nonces of the actions the grant begins, made, checked and asked

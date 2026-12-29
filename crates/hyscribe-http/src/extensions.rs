@@ -491,6 +491,8 @@ pub(crate) fn user_can(
 #[derive(Clone)]
 pub(crate) struct Posting {
     pub(crate) user: u64,
+    /// Activation and deactivation run without the request's session token.
+    pub(crate) switched: bool,
     /// `is_admin()` of the request.
     pub(crate) is_admin: bool,
     pub(crate) home: String,
@@ -512,6 +514,7 @@ impl Posting {
     fn of(site: &Site, user: u64, is_admin: bool) -> Posting {
         Posting {
             user,
+            switched: false,
             is_admin,
             home: site.home.clone(),
             admin: format!("{}/hs-admin/", site.home),
@@ -2717,13 +2720,18 @@ impl hyscribe_ext::Site for Live {
     /// The login and WordPress sessions change together. HyScribe's own
     /// sessions are files (ADR 0011). If removal fails, undo the change
     /// even inside an action or a transaction the extension may commit.
-    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String> {
-        self.writes_user()?;
-        let sessions = self.10.clone().ok_or(NO_SESSIONS.to_string())?;
+    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, NotDone> {
+        if id == self.current() && self.switched() {
+            return Err(NotDone::Denied(accounts::SWITCHED.into()));
+        }
+        self.writes_user().map_err(NotDone::Failed)?;
+        let sessions = self.10.clone().ok_or(NotDone::Failed(NO_SESSIONS.into()))?;
         let login = login.as_bytes().to_vec();
         self.ask(Box::new(move |write| {
             Box::pin(async move { rename_login(write, &sessions, id, &login).await })
-        }))?
+        }))
+        .flatten()
+        .map_err(NotDone::Failed)
     }
 
     fn insert_user(
@@ -4086,6 +4094,7 @@ pub async fn uninstall(
     let home = String::from_utf8_lossy(&home.unwrap_or_default()).into_owned();
     let posting = Posting {
         user: 0,
+        switched: false,
         // PHP deletes a plugin from its Plugins screen.
         is_admin: true,
         admin: format!("{home}/hs-admin/"),
@@ -4156,6 +4165,7 @@ pub async fn cron_extensions(
     let home = String::from_utf8_lossy(&home).into_owned();
     let posting = Posting {
         user: 0,
+        switched: false,
         is_admin: false,
         admin: format!("{home}/hs-admin/"),
         home,

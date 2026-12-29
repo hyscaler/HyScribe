@@ -1392,6 +1392,30 @@ async fn a_changed_sign_in_name_signs_the_user_out() {
     assert!(location(&response).contains("/hs-login?"));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_cannot_rename_the_user_someone_switched_to() {
+    use crate::admin::tests::{SAVES, page_of, send, session_nonce};
+
+    let _saves = SAVES.lock().await;
+    let (site, cookies, _dir) = crate::login::switching::tests::switched_admin().await;
+    let mut write = site.writer.as_ref().unwrap().begin().await.unwrap();
+    let hooks = Value::String(b"user-writes".to_vec());
+    update_option(&mut write, "ext_hooks", &hooks, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let plugins = approved();
+    let site = Arc::new(site.with_extensions(plugins.path(), plugins.path()));
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!("/hs-admin/plugins?action=activate&plugin={FILE}&_wpnonce={nonce}");
+    let response = send(&site, "GET", &uri, &cookies, None).await;
+    let page = page_of(response).await;
+    let reason = "a switched person switches back first";
+    assert!(page.contains(reason), "{page}");
+    assert_eq!(site.sessions.as_ref().unwrap().count(1, crate::now()), 1);
+    assert_eq!(site.db.user(1).await.unwrap().unwrap().login, b"admin");
+}
+
 /// An activation whose export fails writes nothing of its own (PHP's
 /// writes nothing, as the write oracle says of it), and answers PHP's
 /// redirect to the screen's error.

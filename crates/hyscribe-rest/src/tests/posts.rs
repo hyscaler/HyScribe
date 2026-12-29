@@ -62,6 +62,9 @@ impl CapabilityData for Oracle {
 }
 
 impl Site for Oracle {
+    fn switched(&self) -> bool {
+        false
+    }
     fn packaged_themes(&self) -> Vec<crate::PackagedTheme> {
         Vec::new()
     }

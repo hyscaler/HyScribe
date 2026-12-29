@@ -11,6 +11,7 @@ use std::sync::Arc;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_admin::login::{Session, wp_signon};
 use hyscribe_auth::caps::User as Capabilities;
+use hyscribe_auth::sessions::Standing;
 use hyscribe_ext::{Caps, Grants, NotDone, SignedOn};
 use hyscribe_phpser::{addslashes, is_empty_string};
 use hyscribe_write::Read;
@@ -32,6 +33,10 @@ const UNSETTLED: &str = "a session starts outside a transaction and a save's hoo
 
 /// What a call answers when the session or its cookies could not be made.
 const NOT_KEPT: &str = "the session could not be kept";
+
+/// What a call answers a person switched to another user for a session, or
+/// for that user's login, password or address.
+pub(super) const SWITCHED: &str = "a switched person switches back first";
 
 /// The code past the registration limits, `register_new_user()`'s own for an
 /// account it could not make.
@@ -145,6 +150,18 @@ impl Live {
         reads
     }
 
+    /// Whether the request's session is one its person switched to.
+    pub(super) fn switched(&self) -> bool {
+        if let Some(posting) = &self.6 {
+            return posting.switched;
+        }
+        self.10.as_ref().is_some_and(|sessions| {
+            let token = lock(&self.4.token);
+            let standing = sessions.standing(self.current(), &token, crate::now());
+            matches!(standing, Some(Standing::Switched(_)))
+        })
+    }
+
     /// `wp_insert_user()` of a new account with `role`. Its hash makes it a
     /// password check for the login limits, and it counts for its address as
     /// an account made by registration.
@@ -210,6 +227,9 @@ impl Live {
             .is_some_and(|p| !is_empty_string(p));
         let mut email = fields.iter().filter(|(field, _)| field == "user_email");
         let moves = email.any(|(_, email)| email.as_bytes() != before.email);
+        if (new_pass || moves) && self.switched() {
+            return Err(NotDone::Denied(SWITCHED.into()));
+        }
         if new_pass || moves && holds_more(&reads, id, grants) {
             let password = addslashes(password.unwrap_or_default().as_bytes());
             if is_empty_string(&password) {
@@ -278,6 +298,9 @@ impl Live {
     /// `wp_set_current_user()` and `wp_set_auth_cookie()` of user `id`.
     pub(super) fn begin_session(&self, id: u64, remember: bool) -> Result<(), NotDone> {
         let (site, visit) = self.settled_visit()?;
+        if self.switched() {
+            return Err(NotDone::Denied(SWITCHED.into()));
+        }
         let reads = self.reads(&site, &visit);
         reads.find(id);
         self.keep(reads, &visit, id, (remember, false))?;

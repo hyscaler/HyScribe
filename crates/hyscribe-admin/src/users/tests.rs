@@ -582,3 +582,25 @@ fn extensions_filter_the_role_views() {
         "{page}"
     );
 }
+
+/// "Switch To" ends a row's links, past the extensions' filter, which is
+/// never handed its nonce.
+#[test]
+fn who_may_switch_is_offered_it_after_the_other_links() {
+    let page = |role: &'static str| {
+        let uri = format!("{SITE}/hs-admin/users");
+        let request = crate::tests::request(&uri, "/hs-admin/users", &crate::tests::BROWSER);
+        let run = || users(&Role(role), &UserArgs::default(), &request);
+        let hooks = [("user_row_actions", Value::Null)];
+        let (answer, fired) = hyscribe_testkit::hooks::recorded(&hooks, run);
+        let Answer::Page(page) = answer else {
+            panic!("no page");
+        };
+        assert!(!format!("{fired:?}").contains("to.test"));
+        page
+    };
+    let link = " | </span><span class='switch-to'><a href=\"https://to.test/?a&amp;user_id=1\" aria-label=\"Switch to admin\">Switch To</a>";
+    let offered = page("u3switching:administrator");
+    assert_eq!(offered.replacen(link, "", 1), page("u3:administrator"));
+    assert!(offered.contains(link), "{offered}");
+}

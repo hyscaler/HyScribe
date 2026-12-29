@@ -201,7 +201,7 @@ pub(super) fn permissions(
         Ok(_) => {
             let id = &found.manifest.id;
             let word = kind.word();
-            eprintln!("{}", logged((word, id), admin.user.id, (&approve, &refuse)));
+            eprintln!("{}", logged((word, id), admin.reads, (&approve, &refuse)));
             if let Whose::Plugin(file) = &whose {
                 remake_account(admin, &found, file);
             }
@@ -287,9 +287,10 @@ fn unnamed(found: &Installed, key: &str, word: &str) -> String {
 /// approved and refused.
 fn logged(
     (word, id): (&str, &str),
-    user: u64,
+    reads: &crate::login::LoginReads,
     (approve, refuse): (&BTreeSet<String>, &BTreeSet<String>),
 ) -> String {
+    let user = reads.actor_for_log();
     let joined = |items: &BTreeSet<String>| match items.is_empty() {
         true => "none".to_string(),
         false => items.iter().cloned().collect::<Vec<_>>().join(", "),

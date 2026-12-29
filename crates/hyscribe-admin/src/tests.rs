@@ -1823,6 +1823,10 @@ impl crate::users::UsersSite for Role {
     fn user_roles(&self) -> Option<Vec<u8>> {
         options().get("wp_user_roles").cloned()
     }
+    fn switch_url(&self, id: u64) -> Option<String> {
+        let offered = self.variant() == "u3switching";
+        offered.then(|| format!("https://to.test/?a&amp;user_id={id}"))
+    }
     /// Those of the listed users who have any on the site.
     fn all_capabilities(&self) -> Vec<Vec<u8>> {
         self.content_users(self.users_content())
@@ -2043,7 +2047,9 @@ impl crate::profile::ProfileSite for Role {
     }
     fn sessions(&self, id: u64) -> usize {
         match (self.variant(), id) {
-            ("psessions1", 1) | ("u3sessions" | "u3x22", 601) => 1,
+            ("psessions1" | "u3switched", 1)
+            | ("u3switched", 601)
+            | ("u3sessions" | "u3x22", 601) => 1,
             ("psessions2" | "psslsessions2", 1) => 2,
             _ => 0,
         }

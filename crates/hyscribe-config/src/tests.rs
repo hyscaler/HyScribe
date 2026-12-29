@@ -62,6 +62,7 @@ fn defaults_are_safe() {
             salts: Vec::new(),
             rest_public_users: true,
             author_archives: false,
+            user_switching: false,
             http_outbound: false,
             trusted_proxies: crate::proxies::default_list(),
             trusted_private: false,
@@ -387,6 +388,7 @@ fn reads_every_key() {
         ("SECRET_KEY", "sk"),
         ("REST_PUBLIC_USERS", "off"),
         ("AUTHOR_ARCHIVES", "on"),
+        ("USER_SWITCHING", "on"),
         ("HTTP_OUTBOUND", "on"),
         (
             "RSS_ALLOWED_HOSTS",
@@ -440,6 +442,7 @@ fn reads_every_key() {
     );
     assert!(!config.rest_public_users);
     assert!(config.author_archives);
+    assert!(config.user_switching);
     assert!(config.http_outbound);
     assert_eq!(config.rss_allowed_hosts, ["feeds.example.org", "news.test"]);
     assert_eq!(config.constants.empty_trash_days, 0);
@@ -698,6 +701,7 @@ fn rejects_bad_values() {
         ("REST_PUBLIC_USERS", "public", "must be true or false"),
         ("HTTP_OUTBOUND", "enabled", "must be true or false"),
         ("AUTHOR_ARCHIVES", "public", "must be true or false"),
+        ("USER_SWITCHING", "admins", "must be true or false"),
         (
             "EXTENSION_REGISTRY",
             "http://mirror.example/",
@@ -810,6 +814,7 @@ fn every_boolean_key_takes_the_same_values() {
             "REST_PUBLIC_USERS" => config.rest_public_users,
             "HTTP_OUTBOUND" => config.http_outbound,
             "AUTHOR_ARCHIVES" => config.author_archives,
+            "USER_SWITCHING" => config.user_switching,
             "EXTENSION_UPDATE_CHECK" => config.extension_update_check,
             "EXTENSION_BROWSER_INSTALL" => config.constants.browser_install,
             "PAGE_CACHE" => config.page_cache.on,
@@ -822,6 +827,7 @@ fn every_boolean_key_takes_the_same_values() {
         ("REST_PUBLIC_USERS", true),
         ("HTTP_OUTBOUND", false),
         ("AUTHOR_ARCHIVES", false),
+        ("USER_SWITCHING", false),
         ("EXTENSION_UPDATE_CHECK", false),
         ("EXTENSION_BROWSER_INSTALL", false),
         ("PAGE_CACHE", false),

@@ -710,3 +710,110 @@ fn a_type_names_its_capabilities_from_a_pair_and_creates_with_its_own() {
     assert_eq!(name(given, "create_posts"), "write_books");
     assert_eq!(name(given, "edit_posts"), "edit_books");
 }
+
+/// The users of `held`, each its stored capabilities as JSON, over the roles
+/// `roles`.
+fn roled(roles: &str, held: &[(u64, &str)]) -> Fixture {
+    let encoded = |json: &str| hyscribe_phpser::encode(&json_decode(json.as_bytes()).unwrap());
+    Fixture {
+        options: vec![("wp_user_roles".into(), encoded(roles))],
+        users: held.iter().map(|(id, caps)| (*id, encoded(caps))).collect(),
+        ..Fixture::default()
+    }
+}
+
+const ROLES: &str = r#"{"boss":{"name":"Boss","capabilities":{"edit_users":true,"read":true,"write":true,"level_1":true}},
+    "aide":{"name":"Aide","capabilities":{"read":true,"write":true}},
+    "keeper":{"name":"Keeper","capabilities":{"keep":true,"read":true}}}"#;
+
+#[test]
+fn a_capability_named_after_a_role_does_not_assign_it() {
+    let roles = r#"{"administrator":{"name":"Admin"},"copy":{"name":"Copy","capabilities":{"administrator":true}}}"#;
+    let data = roled(
+        roles,
+        &[
+            (1, r#"{"administrator":true}"#),
+            (2, r#"{"copy":true}"#),
+            (3, r#"{"administrator":false}"#),
+        ],
+    );
+    let user = |id| User::load(&data, "wp_", id);
+    assert!(user(1).holds_role("administrator"));
+    assert!(user(2).holds("administrator"));
+    assert!(!user(2).holds_role("administrator"));
+    assert!(!user(3).holds_role("administrator"));
+}
+
+/// Who holds more is told by what each holds, from every role and of their
+/// own, and never by the names of the roles.
+#[test]
+fn a_user_covers_who_holds_no_more() {
+    let data = roled(
+        ROLES,
+        &[
+            (1, r#"{"boss":true}"#),
+            (2, r#"{"aide":true}"#),
+            (3, r#"{"aide":true,"keeper":true}"#),
+            (4, r#"{"aide":true,"own":true}"#),
+            (5, r#"{"boss":true,"write":false}"#),
+            (6, r#"{"aide":true,"keep":false}"#),
+            (7, r#"{"boss":true,"keep":true}"#),
+        ],
+    );
+    let user = |id| User::load(&data, "wp_", id);
+    for (person, other, covers) in [
+        (1, 1, true),
+        (1, 2, true),
+        (2, 1, false),
+        (1, 3, false),
+        (1, 4, false),
+        (1, 5, true),
+        (5, 1, false),
+        (5, 2, false),
+        (1, 6, true),
+        (7, 3, true),
+        (1, 7, false),
+    ] {
+        let both = (user(person), user(other));
+        assert_eq!(both.0.covers(&both.1), covers, "{person} {other}");
+        assert_eq!(
+            both.0.covers_filtered(&data, &both.1),
+            covers,
+            "{person} {other}"
+        );
+    }
+    assert!(user(1).holds("edit_users") && !user(2).holds("edit_users"));
+    assert!(!user(5).holds("write") && !user(1).holds("do_not_allow"));
+}
+
+/// What a filter grants one user counts too, a capability neither holds as
+/// long as a role names it.
+#[test]
+fn a_capability_a_filter_grants_is_compared() {
+    struct Favours(u64);
+    impl hooks::Dispatch for Favours {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "user_has_cap"
+        }
+        fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+            let checked = args
+                .get(1)
+                .and_then(|args| args.get_str("1"))
+                .map(Value::to_int);
+            let mut all = value.as_array().unwrap().to_vec();
+            if checked == i64::try_from(self.0).ok() {
+                all.push((Key::String(b"keep".to_vec()), Value::Bool(true)));
+            }
+            Value::Array(all)
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let data = roled(ROLES, &[(1, r#"{"boss":true}"#), (2, r#"{"aide":true}"#)]);
+    let covers = |favoured: u64| {
+        let dispatch: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(Favours(favoured));
+        let (person, other) = (User::load(&data, "wp_", 1), User::load(&data, "wp_", 2));
+        assert!(person.covers(&other));
+        scoped(&dispatch, || person.covers_filtered(&data, &other))
+    };
+    assert!(covers(1) && !covers(2));
+}

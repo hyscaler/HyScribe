@@ -48,6 +48,8 @@ pub(crate) struct Oracle {
     fixture: site::Fixture,
     public_users: bool,
     trash: bool,
+    /// The cookie's user is another person switched to them.
+    switched: bool,
     salts: bool,
     /// The active extensions' routes, if any.
     plugins: Option<&'static dyn Plugins>,
@@ -81,6 +83,7 @@ impl Oracle {
             ),
             public_users: true,
             trash: true,
+            switched: false,
             salts: true,
             plugins: None,
             registered: Vec::new(),
@@ -183,6 +186,9 @@ impl CapabilityData for Oracle {
 }
 
 impl Site for Oracle {
+    fn switched(&self) -> bool {
+        self.switched
+    }
     fn plugins(&self) -> Option<&dyn Plugins> {
         self.plugins
     }
@@ -1086,6 +1092,45 @@ fn a_filter_is_handed_nothing_personal() {
         assert!(whole.contains(&name), "{whole}");
         assert!(!item.contains(&name), "{item}");
     }
+}
+
+/// A person switched to a user sets neither the user's password nor their
+/// address; what the user themselves may, and another user's, goes on.
+#[test]
+fn a_switched_person_cannot_change_the_user_s_password_or_address() {
+    let sent = |switched, id: u64, sent: &str| {
+        let site = Oracle {
+            switched,
+            ..Oracle::over(content::default_install(), false)
+        };
+        let case = RestCase {
+            who: "administrator".into(),
+            method: "POST".into(),
+            target: format!("/?rest_route=/wp/v2/users/{id}"),
+            flags: "form".into(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: sent.as_bytes().to_vec(),
+        };
+        serve_with(&site, &case)
+    };
+    let admin = content::default_install().users.iter();
+    let (admin, _) = admin.clone().find(|(user, _)| user.id == 1).unwrap();
+    let own = format!(
+        "email={}",
+        String::from_utf8_lossy(&admin.email).replace('@', "%40")
+    );
+    for fields in ["password=new", "email=other%40example.test"] {
+        let refused = sent(true, 1, fields);
+        assert_eq!(refused.status, 403, "{fields}");
+        let body = String::from_utf8(refused.body).unwrap();
+        assert!(body.contains("\"rest_cannot_edit\"") && body.contains("Switch back first"));
+        assert_ne!(sent(false, 1, fields).status, 403, "{fields}");
+        assert_ne!(sent(true, 701, fields).status, 403, "{fields}");
+    }
+    assert_ne!(sent(true, 1, &own).status, 403);
+    assert_ne!(sent(true, 1, "first_name=Ann").status, 403);
 }
 
 /// Where the category hierarchy is not stored, as on the default install,

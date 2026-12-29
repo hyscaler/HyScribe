@@ -3145,7 +3145,7 @@ async fn another_user_s_sessions_end() {
         .unwrap()
         .replace("other", "Theme Buster");
     assert_eq!(page_of(response).await, php);
-    assert!(!sessions.verify(2, token.as_bytes(), now()));
+    assert!(sessions.standing(2, token.as_bytes(), now()).is_none());
     // The confirmation of their deletion asks what becomes of their posts.
     let nonce = session_nonce(&site, &cookies, "bulk-users").await;
     let delete = format!("/hs-admin/users?action=delete&users=2&_wpnonce={nonce}");

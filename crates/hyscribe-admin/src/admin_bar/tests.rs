@@ -36,6 +36,12 @@ impl BarSite for Role {
         }
         ("admin".into(), "admin".into())
     }
+    fn switch_back(&self) -> Option<SwitchBack> {
+        (self.variant() == "u3switched").then(|| SwitchBack {
+            name: "Bo & <i>Co</i> (bo)".into(),
+            url: "https://back.test/?a&amp;b".into(),
+        })
+    }
     fn avatar(&self, size: i64) -> String {
         let user = hyscribe_model::User {
             display_name: b"admin".to_vec(),
@@ -599,4 +605,17 @@ fn extension_items_are_added_by_priority() {
     assert!(places[0] < places[1] && places[1] < places[2] && places[2] < places[3]);
     assert!(places[3] < places[4] && places[4] < places[5] && places[5] < places[7]);
     assert!(places[6] < places[7]);
+}
+
+/// The way back is the item before Log Out, and there for a switched person
+/// alone.
+#[test]
+fn a_switched_person_has_a_way_back_in_the_account_menu() {
+    let bar = |role| admin_bar(&Role(role), &agent(b""), None);
+    let item = "<li role='group' id='wp-admin-bar-switch-back'><a class='ab-item' role=\"menuitem\" href='https://back.test/?a&#038;b'>Switch back to Bo &amp; &lt;i&gt;Co&lt;/i&gt; (bo)</a></li>";
+    let switched = bar("u3switched:administrator");
+    let (before, after) = switched.split_once(item).expect(&switched);
+    assert!(before.contains("wp-admin-bar-user-info"));
+    assert!(after.contains("wp-admin-bar-logout"));
+    assert_eq!(format!("{before}{after}"), bar("u3:administrator"));
 }

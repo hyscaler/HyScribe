@@ -55,6 +55,7 @@ pub const REFUSED_SETTINGS: &[&str] = &[
     "STORAGE_SECRET_ACCESS_KEY",
     "STORAGE_SESSION_TOKEN",
     "TRUSTED_PROXIES",
+    "USER_SWITCHING",
 ];
 
 /// The settings HyScribe reads itself that hold no secret and no address of

@@ -58,6 +58,13 @@ PHP stops a request at `max_execution_time`; HyScribe stops one at `REQUEST_TIME
 - Changing a password ends that user's other sessions
 - Rotating the keys and salts in `.env` logs everyone out
 
+### User switching
+
+- Off unless `USER_SWITCHING=on` (ADR 0042). On, a person may act as a user they may edit and who holds no capability they lack. An administrator may act as another administrator
+- The switch ends when the person's own session does: when it expires, when they log out everywhere, change their password, lose their account or the right to edit users, or when the user gains a capability they lack. Logging out while switched ends both sessions
+- `logs/hyscribe.log` has a line for each switch, return, logout while switched and refusal, `grep "user switching"` finds them: `2026-12-29T10:00:00+00:00 user switching: switched: user 1 "admin", other user 704 "subscriber", from 192.0.2.5`. What a person does while switched is done as the user, so this line is how to tell who it was
+- A page of an extension that shows its user a secret, such as an API key, shows it to a switched person too
+
 ## Setup mode
 
 - The one-time setup secret is printed to the terminal when one runs the command. Otherwise it is in `logs/setup-secret` (mode `0600`), which is deleted when setup mode ends; it is never written to `logs/hyscribe.log`. It works once, for one browser

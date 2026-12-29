@@ -59,6 +59,10 @@ pub trait BarSite: MenuUser {
     fn logout_url(&self) -> String;
     /// The current user's `display_name` and `user_login`.
     fn names(&self) -> (String, String);
+    /// The person who switched to the current user, where one did.
+    fn switch_back(&self) -> Option<SwitchBack> {
+        None
+    }
     /// `get_avatar( $user_id, $size )`.
     fn avatar(&self, size: i64) -> String;
     /// `get_post_type_archive_link( $post_type )` of an extension's type.
@@ -72,6 +76,33 @@ pub trait BarSite: MenuUser {
     /// order `admin_bar_menu` runs their callbacks: by priority, then as added.
     fn extension_nodes(&self, _front: bool) -> Vec<ExtNode> {
         Vec::new()
+    }
+}
+
+/// The way back to the person who switched to the current user (ADR 0042).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwitchBack {
+    /// Their display name and login, unescaped.
+    pub name: String,
+    /// The link back, escaped.
+    pub url: String,
+}
+
+impl SwitchBack {
+    /// What the link says, escaped.
+    fn title(&self) -> String {
+        format!("Switch back to {}", esc_html(self.name.as_bytes()))
+    }
+
+    /// The notice every hs-admin screen shows a switched person, `login` the
+    /// user they act as.
+    pub(crate) fn notice(&self, login: &str) -> String {
+        format!(
+            "<div class=\"notice notice-warning\" id=\"user-switching\"><p>You are acting as {}. <a href=\"{}\">{}</a></p></div>\n",
+            esc_html(login.as_bytes()),
+            self.url,
+            self.title()
+        )
     }
 }
 
@@ -397,6 +428,11 @@ impl Bar {
             info.push_str("<span class='display-name edit-profile'>Edit Profile</span>");
         }
         self.add("user-info", "user-actions", info, profile, Meta::default());
+        if let Some(back) = site.switch_back() {
+            let title = back.title();
+            let meta = Meta::default();
+            self.add("switch-back", "user-actions", title, back.url, meta);
+        }
         self.add(
             "logout",
             "user-actions",

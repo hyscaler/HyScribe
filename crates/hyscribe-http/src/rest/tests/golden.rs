@@ -61,6 +61,9 @@ impl CapabilityData for AsRole<'_> {
 }
 
 impl hyscribe_rest::Site for AsRole<'_> {
+    fn switched(&self) -> bool {
+        false
+    }
     fn terms(&self, query: &TermQuery) -> Vec<Term> {
         self.rest.terms(query)
     }

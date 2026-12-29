@@ -1033,8 +1033,8 @@ impl Site for TestSite {
         Ok(Ok(id))
     }
 
-    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String> {
-        fails(login)?;
+    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, NotDone> {
+        fails(login).map_err(NotDone::Failed)?;
         self.note(format!("login {id} {login}"));
         Ok(Ok(id))
     }

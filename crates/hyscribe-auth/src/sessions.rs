@@ -11,7 +11,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use hyscribe_phpser::{Key, Value, bin2hex, decode, encode};
+use hyscribe_phpser::{Key, Value, bin2hex, decode, encode, hash_equals};
 use sha2::{Digest, Sha256};
 
 /// `wp_generate_password()`'s characters without special ones.
@@ -27,12 +27,105 @@ pub struct Origin<'a> {
     pub login: i64,
 }
 
+/// What a switched session records of the one it was started from (ADR
+/// 0042): hashes only, so the file gives no way into either.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Switched {
+    /// The person who switched.
+    pub user: u64,
+    /// Their login was a remembered one.
+    pub remember: bool,
+    /// The hash of their session's token.
+    session: Vec<u8>,
+    /// The hash of their password's hash.
+    pass: Vec<u8>,
+    /// The hash of the token that leads back.
+    back: Vec<u8>,
+}
+
+impl Switched {
+    fn read(kept: &Value) -> Option<Switched> {
+        let bytes = |name| kept.get_str(name).and_then(Value::as_bytes);
+        Some(Switched {
+            user: u64::try_from(kept.get_str("user")?.to_int()).ok()?,
+            remember: !kept.get_str("remember")?.is_empty(),
+            session: bytes("session")?.to_vec(),
+            pass: bytes("pass")?.to_vec(),
+            back: bytes("back")?.to_vec(),
+        })
+    }
+
+    fn value(&self) -> Value {
+        let text = |text: &[u8]| Value::String(text.to_vec());
+        let user = Value::Int(i64::try_from(self.user).unwrap_or(0));
+        let fields = [
+            ("user", user),
+            ("remember", Value::Bool(self.remember)),
+            ("session", text(&self.session)),
+            ("pass", text(&self.pass)),
+            ("back", text(&self.back)),
+        ];
+        let fields = fields.into_iter();
+        Value::Array(
+            fields
+                .map(|(name, value)| (Key::String(name.into()), value))
+                .collect(),
+        )
+    }
+}
+
+/// What a token's unexpired session is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// One its user logged in to.
+    Own,
+    /// One another person switched to.
+    Switched(Switched),
+}
+
+/// A person at their own session, as a switch and the return take them.
+#[derive(Clone, Copy)]
+pub struct Person<'a> {
+    /// Their ID.
+    pub user: u64,
+    /// `user_pass`, their password's hash as stored.
+    pub pass: &'a [u8],
+}
+
+/// A session started by a switch or a return.
+pub struct Started {
+    /// Its token.
+    pub token: String,
+    /// When it expires.
+    pub expiration: i64,
+}
+
 /// The sessions of every user, in a folder of their own.
 #[derive(Debug)]
 pub struct Sessions {
     dir: PathBuf,
     /// One request changes a user's file at a time.
     lock: Mutex<()>,
+}
+
+/// The key a switched session keeps its [`Switched`] under.
+const SWITCHED: &str = "switched";
+
+/// A session's `expiration`.
+fn expires(session: &Value) -> i64 {
+    session.get_str("expiration").map_or(0, Value::to_int)
+}
+
+/// What `WP_Session_Tokens::create()` records of a session.
+fn session(expiration: i64, origin: &Origin) -> Vec<(Key, Value)> {
+    let mut session = vec![(Key::String(b"expiration".to_vec()), Value::Int(expiration))];
+    for (name, value) in [("ip", origin.ip), ("ua", origin.ua)] {
+        if !value.is_empty() {
+            session.push((Key::String(name.into()), Value::String(value.to_vec())));
+        }
+    }
+    session.push((Key::String(b"login".to_vec()), Value::Int(origin.login)));
+    session
 }
 
 /// `WP_Session_Tokens::hash_token()`.
@@ -150,39 +243,146 @@ impl Sessions {
     /// `WP_Session_Tokens::create()`: a new session for `user` until
     /// `expiration`, and its token.
     pub fn create(&self, user: u64, expiration: i64, origin: &Origin) -> io::Result<String> {
-        let mut session = vec![(Key::String(b"expiration".to_vec()), Value::Int(expiration))];
-        for (name, value) in [("ip", origin.ip), ("ua", origin.ua)] {
-            if !value.is_empty() {
-                session.push((Key::String(name.into()), Value::String(value.to_vec())));
-            }
-        }
-        session.push((Key::String(b"login".to_vec()), Value::Int(origin.login)));
+        let session = session(expiration, origin);
         new_token(crate::random_bytes).and_then(|token| {
             // Held even if poisoned: a panic leaves no file half written.
             let _held = self.lock.lock();
-            let mut sessions = self.sessions(user, origin.login);
-            sessions.push((
-                Key::String(verifier(token.as_bytes())),
-                Value::Array(session),
-            ));
-            self.save(user, sessions).map(|()| token)
+            self.add(user, &token, session, origin.login)
+                .map(|()| token)
         })
     }
 
-    /// `WP_Session_Tokens::verify()`: the token names an unexpired session.
-    pub fn verify(&self, user: u64, token: &[u8], now: i64) -> bool {
-        let verifier = Key::String(verifier(token));
-        self.sessions(user, now)
-            .iter()
-            .any(|(key, _)| *key == verifier)
+    /// `session` kept for `user` under `token`, the lock held.
+    fn add(&self, user: u64, token: &str, session: Vec<(Key, Value)>, now: i64) -> io::Result<()> {
+        let mut sessions = self.sessions(user, now);
+        sessions.push((
+            Key::String(verifier(token.as_bytes())),
+            Value::Array(session),
+        ));
+        self.save(user, sessions)
     }
 
-    /// `WP_Session_Tokens::destroy()`: the token's session ends.
-    pub fn destroy(&self, user: u64, token: &[u8], now: i64) -> io::Result<()> {
+    /// `WP_Session_Tokens::verify()`: what the unexpired session the token
+    /// names is, `None` for no such session or one whose record of a switch
+    /// does not read.
+    pub fn standing(&self, user: u64, token: &[u8], now: i64) -> Option<Standing> {
         let verifier = Key::String(verifier(token));
+        let sessions = self.sessions(user, now);
+        let (_, session) = sessions.iter().find(|(key, _)| *key == verifier)?;
+        match session.get_str(SWITCHED) {
+            None => Some(Standing::Own),
+            Some(kept) => Switched::read(kept).map(Standing::Switched),
+        }
+    }
+
+    /// Whether the session `switched` was started from still stands for
+    /// `person`: theirs, unexpired, not ended, their password the same.
+    pub fn stands(&self, switched: &Switched, person: Person, now: i64) -> bool {
+        let session = Key::String(switched.session.clone());
+        switched.user == person.user
+            && hash_equals(&switched.pass, &verifier(person.pass))
+            && self
+                .sessions(person.user, now)
+                .iter()
+                .any(|(key, _)| *key == session)
+    }
+
+    /// A session of `target` for `person`, who is at their own session
+    /// `token`: it expires at `expiration` or with theirs, whichever is
+    /// first. The session and the token that leads back; `None` when theirs
+    /// is over or was itself switched to.
+    pub fn switch_to(
+        &self,
+        (person, token): (Person, &[u8]),
+        (target, expiration): (u64, i64),
+        remember: bool,
+        origin: &Origin,
+    ) -> io::Result<Option<(Started, String)>> {
+        let own = verifier(token);
+        let tokens = new_token(crate::random_bytes)
+            .and_then(|token| new_token(crate::random_bytes).map(|back| (token, back)));
+        tokens.and_then(|(token, back)| {
+            let _held = self.lock.lock();
+            let key = Key::String(own.clone());
+            let theirs = self.sessions(person.user, origin.login);
+            let theirs = theirs.iter().find(|(known, _)| *known == key);
+            let own_login = theirs.filter(|(_, session)| session.get_str(SWITCHED).is_none());
+            let Some((_, theirs)) = own_login else {
+                return Ok(None);
+            };
+            let expiration = expiration.min(expires(theirs));
+            let mut session = session(expiration, origin);
+            let switched = Switched {
+                user: person.user,
+                remember,
+                session: own,
+                pass: verifier(person.pass),
+                back: verifier(back.as_bytes()),
+            };
+            session.push((Key::String(SWITCHED.into()), switched.value()));
+            let added = self.add(target, &token, session, origin.login);
+            added.map(|()| Some((Started { token, expiration }, back)))
+        })
+    }
+
+    /// The end of the session `token` of `target`, which `person` switched
+    /// to, and their own session again under a new token, as long as it had
+    /// left; `None`, with nothing changed, unless `back` leads there and
+    /// their session still stands. Of two returns at once one finds the
+    /// switched session gone.
+    pub fn switch_back(
+        &self,
+        (target, token): (u64, &[u8]),
+        (person, back): (Person, &[u8]),
+        now: i64,
+    ) -> io::Result<Option<Started>> {
+        new_token(crate::random_bytes).and_then(|fresh| {
+            let _held = self.lock.lock();
+            let Some(Standing::Switched(switched)) = self.standing(target, token, now) else {
+                return Ok(None);
+            };
+            let leads = hash_equals(&switched.back, &verifier(back));
+            if !leads || !self.stands(&switched, person, now) {
+                return Ok(None);
+            }
+            // The switched session first: a failure after it leaves no way back.
+            self.end(target, &verifier(token), now)?;
+            let mut sessions = self.sessions(person.user, now);
+            let own = Key::String(switched.session);
+            let mut expiration = now;
+            for (key, session) in &mut sessions {
+                if *key == own {
+                    *key = Key::String(verifier(fresh.as_bytes()));
+                    expiration = expires(session);
+                }
+            }
+            let saved = self.save(person.user, sessions);
+            saved.map(|()| {
+                Some(Started {
+                    token: fresh,
+                    expiration,
+                })
+            })
+        })
+    }
+
+    /// `WP_Session_Tokens::destroy()`: the token's session ends, and with a
+    /// switched one the session it was started from, whose token its browser
+    /// no longer has.
+    pub fn destroy(&self, user: u64, token: &[u8], now: i64) -> io::Result<()> {
         let _held = self.lock.lock();
+        let standing = self.standing(user, token, now);
+        self.end(user, &verifier(token), now)?;
+        match standing {
+            Some(Standing::Switched(from)) => self.end(from.user, &from.session, now),
+            _ => Ok(()),
+        }
+    }
+
+    /// The session of `user` under the hash `verifier` ends, the lock held.
+    fn end(&self, user: u64, verifier: &[u8], now: i64) -> io::Result<()> {
         let mut sessions = self.sessions(user, now);
-        sessions.retain(|(key, _)| *key != verifier);
+        sessions.retain(|(key, _)| *key != Key::String(verifier.to_vec()));
         self.save(user, sessions)
     }
 

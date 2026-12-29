@@ -42,6 +42,7 @@ One file per decision, numbered, never renumbered. Status is one of: Proposed, A
 | [0037](0037-customizer.md) | The Customizer: registration, screen, preview and saves | Proposed (built in part) |
 | [0040](0040-scripts-and-styles-of-other-sites.md) | Scripts and styles of other sites | Proposed |
 | [0041](0041-meta-boxes-and-help-for-extensions.md) | Meta boxes and help tabs for extensions | Accepted (2026-12-24) |
+| [0042](0042-user-switching.md) | User switching | Proposed (2026-12-29) |
 
 ## Template
 

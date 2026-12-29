@@ -90,6 +90,11 @@ impl Names {
         format!("hyscribe-resetpass-{}", self.hash)
     }
 
+    /// The cookie that leads a switched person back (ADR 0042).
+    fn switch_back(&self) -> String {
+        format!("hyscribe_switch_back_{}", self.hash)
+    }
+
     /// The paths a cookie for the whole site goes to: `COOKIEPATH`, and
     /// `SITECOOKIEPATH` when it differs.
     fn site_paths(&self) -> Vec<&str> {
@@ -343,11 +348,11 @@ impl<'a> LoginReads<'a> {
     /// The user of a valid cookie of `scheme` and its session token.
     fn validate(&self, cookie: &[u8], post: bool, scheme: &str) -> Option<(u64, Vec<u8>)> {
         let parsed = parse_auth_cookie(cookie)?;
-        let sessions = self.site.sessions.as_ref()?;
+        self.site.sessions.as_ref()?;
         let user = self.credentials(UserField::Login, parsed.username)?;
         let salt = self.salt(scheme)?;
         let good = parsed.is_valid(&user.pass, &salt, self.now, post)
-            && sessions.verify(user.id, parsed.token, self.now);
+            && self.admits(user.id, parsed.token);
         good.then(|| (user.id, parsed.token.to_vec()))
     }
 
@@ -804,6 +809,9 @@ fn answer(site: &Site, asked: &Asked, now: i64, handle: Handle) -> Response {
     };
     let mut headers = headers(&names, https);
     headers.extend(language_cookie(&query, &names, https));
+    if let Some(answer) = switching::answer(&reads, &names, asked, &request, &mut headers) {
+        return finished(site, reads, Some(answer), headers);
+    }
     let action = request.action();
     let outcome = match action.as_str() {
         "logout" => {
@@ -1007,6 +1015,7 @@ fn logout(
 /// the cookies `wp_clear_auth_cookie()` sends and the action `wp_logout`.
 pub(crate) fn wp_logout(reads: &LoginReads, names: &Names) -> Vec<String> {
     let (user, token) = &reads.current;
+    let back = switching::logged_out(reads, names);
     // A visitor has no session token, so no session to end.
     if let Some(sessions) = reads.site.sessions.as_ref().filter(|_| !token.is_empty()) {
         // A session that cannot be removed expires all the same.
@@ -1015,7 +1024,8 @@ pub(crate) fn wp_logout(reads: &LoginReads, names: &Names) -> Vec<String> {
     // `wp_clear_auth_cookie()`, which clears them whatever a callback did.
     hooks::do_action("clear_auth_cookie", &[]);
     hooks::do_action("wp_logout", &[user]);
-    expired_auth_cookies(names, reads.now)
+    let expired = expired_auth_cookies(names, reads.now).into_iter();
+    expired.chain(back).collect()
 }
 
 /// The cookies `wp_clear_auth_cookie()` sends once its action has run: the
@@ -1159,16 +1169,16 @@ fn salts(reads: &LoginReads, secure: bool) -> Option<(Vec<u8>, Vec<u8>)> {
     reads.salt(scheme).zip(reads.salt("logged_in"))
 }
 
-/// `wp_set_auth_cookie()`'s cookies for `user` on the session `token`,
-/// remembered or not and secure or not, signed with `salts`.
+/// `wp_set_auth_cookie()`'s cookies for `user` on the session `token` until
+/// `expiration`, remembered or not and secure or not, signed with `salts`.
 fn auth_cookies(
     reads: &LoginReads,
     names: &Names,
     (user, token): (&Credentials, &[u8]),
-    (remember, secure): (bool, bool),
+    (expiration, remember): (i64, bool),
+    secure: bool,
     (auth_salt, logged_in_salt): (Vec<u8>, Vec<u8>),
 ) -> Vec<String> {
-    let expiration = expiration(reads.now, remember);
     let expires = if remember { expiration + DAY / 2 } else { 0 };
     let cookie =
         |salt: &[u8]| generate_auth_cookie(&user.login, &user.pass, expiration, token, salt);
@@ -1217,6 +1227,14 @@ fn auth_cookies(
     cookies
 }
 
+/// Whether the login behind the `logged_in` cookie was remembered: it has
+/// more than two days left.
+fn remembered(reads: &LoginReads, logged_in: Option<&[u8]>) -> bool {
+    logged_in.and_then(parse_auth_cookie).is_some_and(|cookie| {
+        Value::String(cookie.expiration.to_vec()).to_int() - reads.now > 2 * DAY
+    })
+}
+
 /// The cookies `wp_update_user()` sets again when an action changed the
 /// current user's password, on the session they came with, remembered when
 /// the logged in cookie outlasts two days; none when it did not.
@@ -1235,13 +1253,12 @@ pub(crate) fn renewed_cookies(
             .wait(after)
             .filter(|after| after.pass != before.pass)
     });
-    let remember = logged_in.and_then(parse_auth_cookie).is_some_and(|cookie| {
-        Value::String(cookie.expiration.to_vec()).to_int() - reads.now > 2 * DAY
-    });
+    let remember = remembered(reads, logged_in);
+    let lasts = (expiration(reads.now, remember), remember);
     let renewed = after.zip(salts(reads, secure)).map(|(user, salts)| {
         // `wp_clear_auth_cookie()`, whose cookies the new ones replace.
         hooks::do_action("clear_auth_cookie", &[]);
-        auth_cookies(reads, names, (&user, token), (remember, secure), salts)
+        auth_cookies(reads, names, (&user, token), lasts, secure, salts)
     });
     renewed.unwrap_or_default()
 }
@@ -1319,7 +1336,8 @@ pub(crate) fn wp_set_auth_cookie(
             };
             let token = sessions.create(id, expiration, &origin).ok()?;
             let session = (&user, token.as_bytes());
-            let cookies = auth_cookies(reads, names, session, (remember, secure), salts);
+            let lasts = (expiration, remember);
+            let cookies = auth_cookies(reads, names, session, lasts, secure, salts);
             if keeping.signon {
                 fire_wp_login(reads, &user);
             }
@@ -1451,6 +1469,7 @@ fn location(
 
 pub(crate) mod limits;
 mod reset;
+pub(crate) mod switching;
 
 #[cfg(test)]
 pub(crate) mod tests;

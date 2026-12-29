@@ -147,10 +147,18 @@ pub fn wp_kses(data: &str, allowed_html: &str) -> Result<String, SdkError> {
     host("wp_kses", &[Value::from(data), Value::from(allowed_html)])
 }
 
+fn nonce_for(action: &str) -> Result<String, SdkError> {
+    let nonce = crate::auth::create_nonce(action);
+    if nonce.is_empty() {
+        return Err(SdkError::Denied("the host refused the nonce".into()));
+    }
+    Ok(nonce)
+}
+
 /// `wp_nonce_url( $actionurl, $action, $name )`: the URL with the current
 /// user's nonce, escaped for HTML as PHP's is.
 pub fn wp_nonce_url(url: &str, action: &str, name: &str) -> Result<String, SdkError> {
-    let nonce = crate::auth::create_nonce(action);
+    let nonce = nonce_for(action)?;
     let url = url.replace("&amp;", "&");
     let url = add_query_arg(&[(name, Some(&nonce))], &url)?;
     Ok(crate::format::esc_html(&url))
@@ -159,8 +167,8 @@ pub fn wp_nonce_url(url: &str, action: &str, name: &str) -> Result<String, SdkEr
 /// `wp_nonce_field( $action, $name, $referer, false )`: the hidden field of
 /// the current user's nonce, then with `referer` [`wp_referer_field`]'s.
 pub fn wp_nonce_field(action: &str, name: &str, referer: bool) -> Result<String, SdkError> {
+    let nonce = nonce_for(action)?;
     let name = crate::format::esc_attr(name);
-    let nonce = crate::auth::create_nonce(action);
     let field =
         alloc::format!("<input type=\"hidden\" id=\"{name}\" name=\"{name}\" value=\"{nonce}\" />");
     match referer {

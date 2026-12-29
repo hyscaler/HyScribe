@@ -736,6 +736,9 @@ pub(crate) fn page_with_menu(
             (options.as_str(), content.as_str())
         });
     html.push_str(&screen_meta(page, options));
+    if let Some(back) = site.switch_back() {
+        html.push_str(&back.notice(&site.names().1));
+    }
     for hook in ["admin_notices", "all_admin_notices"] {
         html.push_str(&String::from_utf8_lossy(&do_action_printing(
             hook,

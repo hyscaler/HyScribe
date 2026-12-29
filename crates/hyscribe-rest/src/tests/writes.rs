@@ -62,6 +62,9 @@ fn selects(query: &CommentQuery, row: &CommentRow) -> bool {
 }
 
 impl Site for Changed {
+    fn switched(&self) -> bool {
+        false
+    }
     fn packaged_themes(&self) -> Vec<crate::PackagedTheme> {
         self.oracle.packaged_themes()
     }

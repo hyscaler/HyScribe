@@ -1365,6 +1365,11 @@ const CUSTOMIZER_CORE: [&str; 25] = [
 /// and `-1`, every action-less nonce's.
 const CORE_NONCES: [&str; 2] = ["wp_rest", "-1"];
 
+/// The host reserves both switching actions for its own links (ADR 0042).
+pub(crate) fn switch_nonce(action: &str) -> bool {
+    action.starts_with("switch_to_user_") || action.starts_with("switch_to_olduser_")
+}
+
 /// The first part of each REST namespace core serves routes under: on none
 /// of them does `[rest] own_nonce` take the place of core's check.
 const CORE_SPACES: [&str; 5] = [
@@ -2325,6 +2330,11 @@ impl Grants {
             (_, Some(action)) if CORE_NONCES.contains(&action) => {
                 return Err(format!(
                     "[rest] nonce_action {action} is WordPress's own nonce"
+                ));
+            }
+            (_, Some(action)) if switch_nonce(action) => {
+                return Err(format!(
+                    "[rest] nonce_action {action} is reserved for user switching"
                 ));
             }
             _ => {}

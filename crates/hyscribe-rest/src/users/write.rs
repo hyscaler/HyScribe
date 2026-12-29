@@ -336,6 +336,17 @@ fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let params = &as_me_if(context, params);
     // The permission check found the user.
     let user = get_user(context, params).unwrap_or_default();
+    let moves = || {
+        let email = params.get("email").map(Value::to_php_string);
+        email.is_some_and(|email| email != user.email)
+    };
+    if user.id == context.user
+        && (params.get("password").is_some() || moves())
+        && context.site.switched()
+    {
+        let message = "Switch back first: the password and email address of the user you are acting as are closed to you.";
+        return Err(context.forbidden("rest_cannot_edit", message));
+    }
     // `email_exists()`, whose query compares without case.
     let email_taken = || {
         let Some(Value::String(email)) = params.get("email") else {

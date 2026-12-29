@@ -537,6 +537,8 @@ async fn a_failed_read_is_the_database_error_page() {
         overlay: Arc::default(),
         fetches: Arc::default(),
         waits: Arc::default(),
+        switches: Arc::default(),
+        user_switching: false,
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
     let cookie = format!(

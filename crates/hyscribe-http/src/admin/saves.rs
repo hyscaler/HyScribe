@@ -128,6 +128,10 @@ pub(crate) trait Acting: ActionSite {
     fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>>;
     /// The login sessions, which an extension's change of a sign in name ends.
     fn sessions(&self) -> Option<std::sync::Arc<hyscribe_auth::sessions::Sessions>>;
+    /// Whether the person switched to the acting user.
+    fn switched(&self) -> bool {
+        false
+    }
     /// The extensions' database accounts, where the site makes them.
     fn accounts(&self) -> Option<&hyscribe_db::Accounts>;
     /// Notes that the action made the extension `id`'s account.
@@ -369,6 +373,9 @@ impl Acting for Admin<'_> {
     }
     fn sessions(&self) -> Option<std::sync::Arc<hyscribe_auth::sessions::Sessions>> {
         self.site.sessions.clone()
+    }
+    fn switched(&self) -> bool {
+        self.reads.switched().is_some()
     }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
         self.site.accounts.as_deref()

@@ -546,13 +546,31 @@ async fn a_theme_s_permissions_are_decided_on_the_screen() {
 }
 
 /// Each save is logged with who decided what.
-#[test]
-fn a_save_is_logged() {
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_is_logged() {
+    use tokio::runtime::Handle;
+
+    let _saves = SAVES.lock().await;
+    let (site, cookies, _dir) = crate::login::switching::tests::switched_admin().await;
+    let jar = crate::login::cookies([cookies.as_bytes()]);
     let approve = BTreeSet::from(["hooks".to_string(), "limits".to_string()]);
-    assert_eq!(
-        logged(("plugin", "x"), 3, (&approve, &BTreeSet::new())),
-        "plugin x: permissions decided by user 3: approved hooks, limits; refused none"
-    );
+    tokio::task::spawn_blocking(move || {
+        let mut reads = crate::login::LoginReads::new(&site, Handle::current(), crate::now());
+        let items = (&approve, &BTreeSet::new());
+        reads.act_as(3, Vec::new());
+        assert_eq!(
+            logged(("plugin", "x"), &reads, items),
+            "plugin x: permissions decided by user 3: approved hooks, limits; refused none"
+        );
+        let (user, token) = reads.current_user(&jar, false).unwrap();
+        reads.act_as(user, token);
+        assert_eq!(
+            logged(("theme", "y"), &reads, items),
+            "theme y: permissions decided by user 1 \"admin\", switched from user 710 \"second\": approved hooks, limits; refused none"
+        );
+    })
+    .await
+    .unwrap();
 }
 
 const PAGE_ITEM: &str = "templates.pages:ext_shop_page";

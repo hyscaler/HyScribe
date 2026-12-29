@@ -575,3 +575,69 @@ fn a_refused_edit_is_shown_for_what_it_posted() {
     );
     assert!(!page.contains("name=\"wp_http_referer\""), "{page}");
 }
+
+fn page_of_601(role: &'static str) -> String {
+    let site = Role(role).site();
+    let path = "/hs-admin/user-edit?user_id=601";
+    let canonical = format!("{site}{path}");
+    let request = request_at(&site, &canonical, path, &BROWSER);
+    let args = EditArgs {
+        user_id: Some("601".into()),
+        ..EditArgs::default()
+    };
+    let Some(Answer::Page(page)) = user_edit(&Role(role), &args, &request) else {
+        panic!("no page");
+    };
+    page
+}
+
+/// Edit User offers the switch beside Add User to who may make it.
+#[test]
+fn edit_user_offers_a_switch() {
+    let link = "\t\t<a href=\"https://to.test/?a&amp;user_id=601\" class=\"page-title-action\">Switch To</a>\n";
+    let offered = page_of_601("u3switching:administrator");
+    assert!(offered.contains(link), "{offered}");
+    let plain = page_of_601("u3:administrator");
+    assert_eq!(offered.replacen(link, "", 1), plain);
+}
+
+/// The profile of the user a person acts as shows no way to that user's
+/// password, address, sessions or application passwords; another user's
+/// form keeps them, and every screen says who acts as whom.
+#[test]
+fn a_switched_person_s_profile_keeps_the_user_s_secrets_closed() {
+    let page = |role: &'static str| {
+        let site = Role(role).site();
+        let path = "/hs-admin/profile";
+        let canonical = format!("{site}{path}");
+        let request = request_at(&site, &canonical, path, &BROWSER);
+        let answer = profile(&Role(role), &EditArgs::default(), &request);
+        let Some(Answer::Page(page)) = answer else {
+            panic!("no page");
+        };
+        page
+    };
+    let secrets = [
+        "id=\"password\"",
+        "name=\"pass1\"",
+        "name=\"pass2\"",
+        "user-sessions-wrap",
+        "application-passwords-section",
+    ];
+    let (open, closed) = (
+        page("psessions1:administrator"),
+        page("u3switched:administrator"),
+    );
+    for secret in secrets {
+        assert!(open.contains(secret), "{secret}");
+        assert!(!closed.contains(secret), "{secret}");
+    }
+    let fixed = "class=\"regular-text ltr\" readonly=\"readonly\" />";
+    assert!(closed.contains(fixed) && !open.contains(fixed));
+    let notice = "<div class=\"notice notice-warning\" id=\"user-switching\"><p>You are acting as admin. <a href=\"https://back.test/?a&amp;b\">Switch back to Bo &amp; &lt;i&gt;Co&lt;/i&gt; (bo)</a></p></div>\n";
+    assert!(closed.contains(notice), "{closed}");
+    assert!(!open.contains("user-switching"));
+    let other = page_of_601("u3switched:administrator");
+    assert!(other.contains(notice) && other.contains("name=\"pass1\""));
+    assert!(other.contains("user-sessions-wrap") && !other.contains(fixed));
+}

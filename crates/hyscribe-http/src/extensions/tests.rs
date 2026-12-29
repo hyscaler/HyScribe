@@ -1650,6 +1650,7 @@ fn faults_are_logged() {
 pub(super) fn posting() -> Posting {
     Posting {
         user: 1,
+        switched: false,
         is_admin: false,
         home: "http://127.0.0.1:8081".into(),
         admin: "http://127.0.0.1:8081/hs-admin/".into(),
@@ -2221,7 +2222,8 @@ async fn users_are_written_through_wordpress_s_functions() {
         let live = live.clone();
         async move { asked(&live, move |live| live.update_login(1, login)).await }
     };
-    assert_eq!(login(&live, "robert").await, Err(NO_SESSIONS.into()));
+    let missing = NotDone::Failed(NO_SESSIONS.into());
+    assert_eq!(login(&live, "robert").await, Err(missing));
     let dir = tempfile::tempdir().unwrap();
     let sessions = Arc::new(Sessions::new(dir.path()));
     Arc::get_mut(&mut live).unwrap().10 = Some(sessions.clone());
@@ -2652,8 +2654,9 @@ async fn a_request_s_user_writes_are_bounded_and_not_kept() {
         assert_eq!(write(&live).await, (Ok(Ok(1)), Ok(Ok(1))));
         assert!(kept(&live));
     }
-    let full = || Err("a request makes at most 20 user writes".to_string());
-    assert_eq!(write(&live).await, (full(), full()));
+    let full = "a request makes at most 20 user writes".to_string();
+    let refused = (Err(full.clone()), Err(NotDone::Failed(full)));
+    assert_eq!(write(&live).await, refused);
     Arc::get_mut(&mut live).unwrap().6 = Some(posting());
     assert_eq!(write(&live).await, (Ok(Ok(1)), Ok(Ok(1))));
 }

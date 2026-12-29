@@ -2617,6 +2617,12 @@ fn own_and_guest_nonces_are_its_own() {
             format!("[rest] nonce_action {core} is WordPress's own nonce")
         );
     }
+    for action in ["switch_to_user_1", "switch_to_olduser_x"] {
+        assert_eq!(
+            refused(with(&["x/v1"], Some(action), &[])),
+            format!("[rest] nonce_action {action} is reserved for user switching")
+        );
+    }
     for prefix in [
         "abc",
         "a b c",

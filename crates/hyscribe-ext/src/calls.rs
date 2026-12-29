@@ -2820,7 +2820,7 @@ fn update_login(state: &State, (id, login): (u64, String)) -> Result<UserAnswer,
     state.grants.login_write().map_err(denied)?;
     may_edit_user(site.as_ref(), id, false)?;
     wrote(state);
-    site.update_login(id, &login).map_err(failed)
+    site.update_login(id, &login).map_err(not_done)
 }
 
 /// The fields a new account is given beside its role.
@@ -4404,10 +4404,24 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
     answer_request(&shared, Reply::Sent(status, headers, body))
 }
 
+fn nonce_request<'a>(state: &'a State, action: &str) -> Option<Live<'a>> {
+    if crate::grants::switch_nonce(action) {
+        return None;
+    }
+    state.live().ok()
+}
+
+fn created(state: &State, action: &str) -> String {
+    let Some((site, _, _)) = nonce_request(state, action) else {
+        return String::new();
+    };
+    site.create_nonce(action, guest(state, action))
+}
+
 /// `wp_verify_nonce( $nonce, $action )`: 1, 2 or 0, a pass noted for the
 /// request, which a download from an admin page follows.
 fn verified(state: &State, nonce: &str, action: &str) -> u8 {
-    let Ok((site, shared, me)) = state.live() else {
+    let Some((site, shared, me)) = nonce_request(state, action) else {
         return 0;
     };
     let tick = site.verify_nonce(nonce, action, guest(state, action));
@@ -7294,8 +7308,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "current-user" => |cx: Cx<'_>, (): ()| Ok((cx.data().site().map_or(0, |site| site.current_user()),)),
             func_wrap "user-can" => |cx: Cx<'_>, args| Ok((user_can(cx.data(), args),)),
             func_wrap "create-nonce" => |cx: Cx<'_>, (action,): (String,)| {
-                let guest = guest(cx.data(), &action);
-                Ok((cx.data().site().map_or_else(|_| String::new(), |site| site.create_nonce(&action, guest)),))
+                Ok((created(cx.data(), &action),))
             },
             func_wrap "verify-nonce" => |cx: Cx<'_>, (nonce, action): (String, String)| {
                 Ok((verified(cx.data(), &nonce, &action),))

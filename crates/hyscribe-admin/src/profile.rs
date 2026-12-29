@@ -56,6 +56,9 @@ mod apps;
 
 const PAGE: &str = include_str!("profile/page.html");
 
+/// The rows of the password and its repetition.
+const PASSWORDS: &str = include_str!("profile/password.html");
+
 const HELP_OVERVIEW: &str = "<p>Your profile contains information about you (your &#8220;account&#8221;) as well as some personal options related to using HyScribe.</p><p>You can change your password, turn on keyboard shortcuts, change the color scheme of your HyScribe administration screens, and turn off the WYSIWYG (Visual) editor, among other things. You can hide the Toolbar (formerly called the Admin Bar) from the front end of your site, however it cannot be disabled on the admin screens.</p><p>You can select the language you wish to use while using the HyScribe administration screen without affecting the language site visitors see.</p><p>Your username cannot be changed, but you can use other fields to enter your real name or a nickname, and change which name to display on your posts.</p><p>You can log out of other devices, such as your phone or a public computer, by clicking the Log Out Everywhere Else button.</p><p>Required fields are indicated; the rest are optional. Profile information will only be displayed if your theme is set up to do so.</p><p>Remember to click the Update Profile button when you are finished.</p>";
 
 const HELP_SIDEBAR: &str = "<p><strong>For more information:</strong></p><p><a href=\"https://wordpress.org/documentation/article/users-your-profile-screen/\">Documentation on User Profiles</a></p><p><a href=\"https://wordpress.org/support/forums/\">Support forums</a></p>";
@@ -499,10 +502,14 @@ fn heading(
     site: &dyn ProfileSite,
     user: &User,
     roles: (&[(String, String)], &[String]),
-    profile: bool,
+    (profile, closed): (bool, bool),
 ) -> [String; 4] {
     let email = edit(&user.email);
-    let field = if user.id == site.user_id() {
+    let field = if closed {
+        format!(
+            "<input type=\"email\" name=\"email\" id=\"email\" aria-describedby=\"email-description\" value=\"{email}\" class=\"regular-text ltr\" readonly=\"readonly\" />\n\t\t\t\t\t\t\t\t<p class=\"description\" id=\"email-description\">You are acting as this user: their email address, password and sessions are closed to you.</p>"
+        )
+    } else if user.id == site.user_id() {
         format!(
             "<input type=\"email\" name=\"email\" id=\"email\" aria-describedby=\"email-description\" value=\"{email}\" autocomplete=\"email\" class=\"regular-text ltr\" />\n\t\t\t\t\t\t\t\t<p class=\"description\" id=\"email-description\">\n\t\t\t\t\t\t\t\t\tIf you change this, an email will be sent at your new address to confirm it. <strong>The new address will not become active until confirmed.</strong>\t\t\t\t\t\t\t\t</p>"
         )
@@ -519,6 +526,9 @@ fn heading(
     } else {
         "\t\t\t\t\t\t\t"
     };
+    let switch = site.switch_url(user.id).map_or(String::new(), |url| {
+        format!("\t\t<a href=\"{url}\" class=\"page-title-action\">Switch To</a>\n")
+    });
     let role = if site.can_for("promote_user", user.id) {
         role_row(roles.0, roles.1)
     } else {
@@ -526,7 +536,7 @@ fn heading(
     };
     [
         format!("Edit User {}", edit(&user.display_name)),
-        add.into(),
+        format!("{add}{switch}"),
         role,
         field,
     ]
@@ -708,10 +718,12 @@ fn form(
     // `is_role()`: the roles WordPress names.
     let roles = role_names(&site.user_roles().unwrap_or_default());
     let keys: Vec<String> = roles.iter().map(|(key, _)| key.clone()).collect();
+    // One's own secrets, where another person acts as one (ADR 0042).
+    let closed = id == me && site.switch_back().is_some();
     let capabilities = option("capabilities");
     let user_roles = roles_of(&capabilities, &keys);
-    let [title, add, role, email] = heading(site, user, (&roles, &user_roles), profile);
-    let (reset, sessions) = account_rows(site, user, profile);
+    let [title, add, role, email] = heading(site, user, (&roles, &user_roles), (profile, closed));
+    let (reset, mut sessions) = account_rows(site, user, profile);
     let auto = |name: &str| {
         if profile {
             format!(" autocomplete=\"{name}\"")
@@ -732,7 +744,25 @@ fn form(
     // HTTPS offers application passwords; stored ones PHP would repair
     // are not ported.
     let https = Urls::site_url(site).starts_with("https://");
-    let (apps, templates) = apps::section(site, id, https)?;
+    let (mut apps, mut templates) = apps::section(site, id, https)?;
+    let mut passwords = fill(
+        PASSWORDS,
+        &[
+            ("password", esc_attr(site.generated_password().as_bytes())),
+            (
+                "pass2",
+                either(
+                    "Type your new password again.",
+                    "Type the new password again.",
+                ),
+            ),
+        ],
+    );
+    if closed {
+        for part in [&mut sessions, &mut apps, &mut templates, &mut passwords] {
+            part.clear();
+        }
+    }
     let content = fill(
         PAGE,
         &[
@@ -793,14 +823,7 @@ fn form(
             ("about", either("About Yourself", "About the user")),
             ("description", esc_html(&user.description)),
             ("picture", profile_picture(site, user, profile)),
-            ("password", esc_attr(site.generated_password().as_bytes())),
-            (
-                "pass2",
-                either(
-                    "Type your new password again.",
-                    "Type the new password again.",
-                ),
-            ),
+            ("passwords", passwords),
             ("reset", reset),
             ("sessions", sessions),
             ("caps", additional_caps(&capabilities, &keys)),

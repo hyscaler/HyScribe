@@ -394,6 +394,8 @@ async fn database_errors_show_no_details() {
         overlay: Arc::default(),
         fetches: Arc::default(),
         waits: Arc::default(),
+        switches: Arc::default(),
+        user_switching: false,
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
     // The 404 page fails while rendering, reading an option it has not loaded.
@@ -1755,6 +1757,8 @@ async fn the_front_page_links_to_home() {
         overlay: Arc::default(),
         fetches: Arc::default(),
         waits: Arc::default(),
+        switches: Arc::default(),
+        user_switching: false,
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     });
     // Search results list the front page with a link to it.
@@ -1983,6 +1987,8 @@ pub(crate) async fn site_over(rewriter: crate::rewrite::Rewriter, config: Databa
         overlay: Arc::default(),
         fetches: Arc::default(),
         waits: Arc::default(),
+        switches: Arc::default(),
+        user_switching: false,
         write_budget: Arc::new((usize::MAX.into(), 0.into())),
     })
 }

@@ -203,7 +203,7 @@ async fn the_mails_carry_the_key_and_a_reset_ends_the_sessions() {
     };
     let sessions = site.sessions.as_ref().unwrap();
     let token = sessions.create(706, 4_102_444_800, &origin).unwrap();
-    assert!(sessions.verify(706, token.as_bytes(), 0));
+    assert!(sessions.standing(706, token.as_bytes(), 0).is_some());
     let (query, form) = (parse_str(b""), parse_str(b"user_login=admin"));
     let fatal = parse_str(b"user_login=admin&redirect_to[]=x");
     let (handle, shared) = (Handle::current(), Arc::clone(&site));
@@ -292,7 +292,7 @@ async fn the_mails_carry_the_key_and_a_reset_ends_the_sessions() {
     };
     let notice = hyscribe_mail::password_reset_to_admin(&mail_site(&texts), &reset_user);
     assert_eq!(notices, [notice.into_iter().collect(), Vec::new()]);
-    assert!(!sessions.verify(706, token.as_bytes(), 0));
+    assert!(sessions.standing(706, token.as_bytes(), 0).is_none());
     let (pass, _) = stored(&db, 706).await;
     assert!(check_password(b"new", pass.as_bytes()));
 }

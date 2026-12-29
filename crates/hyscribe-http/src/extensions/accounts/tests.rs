@@ -557,3 +557,53 @@ async fn a_visit_is_read_from_its_request() {
     assert_eq!(visit.agent, b"Browser");
     assert!(visit.logged_in.unwrap().starts_with(b"admin|"));
 }
+
+/// Under a session another person switched to, an extension starts no
+/// session and changes none of the user's login, password or address.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switched_person_is_denied_the_user_s_account() {
+    let _saves = SAVES.lock().await;
+    let shop = shop(|site| site.with_user_switching(true)).await;
+    shop.role(&[("read", true)]).await;
+    let ann = shop.create("ann").await.unwrap().unwrap();
+    let bob = shop.create("bob").await.unwrap().unwrap();
+    let sessions = shop.site.sessions.clone().unwrap();
+    let until = crate::now() + 600;
+    let origin = hyscribe_auth::sessions::Origin {
+        ip: b"",
+        ua: b"",
+        login: crate::now(),
+    };
+    let own = sessions.create(1, until, &origin).unwrap();
+    let pass = {
+        let mut write = shop.site.writer.as_ref().unwrap().begin().await.unwrap();
+        write.user(1).await.unwrap().unwrap().1.pass
+    };
+    let person = hyscribe_auth::sessions::Person {
+        user: 1,
+        pass: pass.as_bytes(),
+    };
+    let at = (person, own.as_bytes());
+    let switched = sessions.switch_to(at, (ann, until), false, &origin);
+    let (switched, _) = switched.unwrap().unwrap();
+    shop.viewer.log_in(ann, false);
+    shop.viewer.session(switched.token.as_bytes());
+    let start = |id| asked(&shop.live, move |live| live.start_session(id, false));
+    let denied = || NotDone::Denied(super::SWITCHED.into());
+    assert_eq!(start(ann).await, Err(denied()));
+    let rename = |id| asked(&shop.live, move |live| live.update_login(id, "renamed"));
+    assert_eq!(rename(ann).await, Err(denied()));
+    assert_eq!(shop.user("ann").await, Some(ann));
+    assert_eq!(shop.sessions(ann), 1);
+    assert_eq!(rename(bob).await, Ok(Ok(bob)));
+    assert_eq!(shop.user("renamed").await, Some(bob));
+    let changed = &[("user_pass", "new")];
+    assert_eq!(shop.own(changed, Some("ann")).await, Err(denied()));
+    let moved = &[("user_email", "new@shop.test")];
+    assert_eq!(shop.own(moved, Some("ann")).await, Err(denied()));
+    let kept = &[("first_name", "Ann"), ("user_email", "ann@shop.test")];
+    assert_eq!(shop.own(kept, None).await, Ok(Ok(ann)));
+    shop.viewer.session(b"another");
+    assert_eq!(shop.own(moved, Some("ann")).await, Ok(Ok(ann)));
+    assert_eq!(start(ann).await, Ok(()));
+}

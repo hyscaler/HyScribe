@@ -316,6 +316,9 @@ pub struct Config {
     /// `AUTHOR_ARCHIVES`: `on` serves author archives (`?author=N`,
     /// `/author/<nicename>/`) as WordPress does; `off` (default) answers 404.
     pub author_archives: bool,
+    /// `USER_SWITCHING`: `on` lets who may edit a user act as them and come
+    /// back (ADR 0042); `off` (default) offers and answers nothing.
+    pub user_switching: bool,
     /// `HTTP_OUTBOUND`: `on` lets the server fetch from other sites through
     /// the outbound client (ADR 0019); `off` (default) fetches nothing.
     pub http_outbound: bool,
@@ -621,6 +624,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
     let rest_public_users = boolean(get("REST_PUBLIC_USERS"), "REST_PUBLIC_USERS", true)?;
     let http_outbound = boolean(get("HTTP_OUTBOUND"), "HTTP_OUTBOUND", false)?;
     let author_archives = boolean(get("AUTHOR_ARCHIVES"), "AUTHOR_ARCHIVES", false)?;
+    let user_switching = boolean(get("USER_SWITCHING"), "USER_SWITCHING", false)?;
 
     let rss_allowed_hosts = host_list("RSS_ALLOWED_HOSTS", get("RSS_ALLOWED_HOSTS"))?;
     let embed_allowed = embed_allowed(get("EMBED_ALLOWED_HOSTS"))?;
@@ -749,6 +753,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         salts,
         rest_public_users,
         author_archives,
+        user_switching,
         http_outbound,
         trusted_proxies,
         trusted_private: get("TRUSTED_PROXIES").is_some_and(proxies::names_private),

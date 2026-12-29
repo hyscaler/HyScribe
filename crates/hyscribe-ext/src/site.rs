@@ -829,7 +829,7 @@ pub trait Site: Send + Sync {
     ) -> Result<Result<u64, String>, String>;
     /// The user `id`'s sign in name changed to `login`, and their sessions
     /// ended: the ID, or the code of the check it failed.
-    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, String>;
+    fn update_login(&self, id: u64, login: &str) -> Result<Result<u64, String>, NotDone>;
     /// `wp_insert_user( $userdata )` of a new account with `role`, one
     /// `grants` creates accounts with, which must hold no more than
     /// [`Grants::modest`] lets it when the account is made; `fields` are

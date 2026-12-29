@@ -39,6 +39,9 @@ pub trait UsersSite: DashboardSite {
     /// `get_author_posts_url( $id )`, or `None` while author archives are
     /// off (`AUTHOR_ARCHIVES`), as the link would answer 404.
     fn author_url(&self, id: u64) -> Option<String>;
+    /// The link that switches the current user to user `id`, escaped, where
+    /// they may (ADR 0042).
+    fn switch_url(&self, id: u64) -> Option<String>;
     /// Whether the user is a post's author or a link's owner.
     fn owns_content(&self, id: u64) -> bool;
 }
@@ -520,10 +523,17 @@ impl Listing<'_> {
             ));
         }
         let actions = filter_actions(actions, id);
-        let actions: Vec<(&str, String)> = actions
+        let mut actions: Vec<(&str, String)> = actions
             .iter()
             .map(|(class, link)| (class.as_str(), link.clone()))
             .collect();
+        // Past the filter: no extension is handed the link.
+        if let Some(url) = site.switch_url(id) {
+            let label = format!("Switch to {}", text(&user.display_name));
+            let label = esc_attr(label.as_bytes());
+            let link = format!("<a href=\"{url}\" aria-label=\"{label}\">Switch To</a>");
+            actions.push(("switch-to", link));
+        }
         let classes: Vec<&str> = roles.iter().map(|(role, _)| role.as_str()).collect();
         let names: Vec<&str> = roles.iter().map(|(_, name)| name.as_str()).collect();
         let avatar = text(&user_avatar(&|name| site.option(name), user, 32));

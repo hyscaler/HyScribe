@@ -4,7 +4,7 @@
 //! `do_not_allow` (docs/ADMIN.md) but for `EXTENSION_BROWSER_INSTALL`, which
 //! lets administrators install, update and delete plugins and delete themes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use hyscribe_model::hooks;
@@ -413,6 +413,49 @@ impl User {
     /// `$user->allcaps`.
     pub fn allcaps(&self) -> &[(Key, Value)] {
         &self.allcaps
+    }
+
+    /// Whether the user holds `cap` as stored, no filter asked.
+    pub fn holds(&self, cap: &str) -> bool {
+        core_grants(&self.allcaps, cap)
+    }
+
+    /// Whether the user has the role itself and its grant is in force.
+    pub fn holds_role(&self, role: &str) -> bool {
+        let name = Value::String(role.as_bytes().to_vec());
+        self.roles.contains(&name) && self.holds(role)
+    }
+
+    /// The names of the capabilities the user holds as stored. WordPress
+    /// keeps the names of their roles among them, which are left out.
+    fn held(&self) -> impl Iterator<Item = String> {
+        let held = self.allcaps.iter().filter(|(_, value)| !value.is_empty());
+        let names = held.map(|(key, _)| Value::String(key.to_php_string()));
+        let names = names.filter(|name| !self.roles.contains(name));
+        names.map(|name| String::from_utf8_lossy(&name.to_php_string()).into_owned())
+    }
+
+    /// Whether the user holds every capability `other` holds as stored, from
+    /// any role or of their own.
+    pub fn covers(&self, other: &User) -> bool {
+        other.held().all(|cap| self.holds(&cap))
+    }
+
+    /// [`User::covers`] as `has_cap()` answers for both, the extensions'
+    /// filters included, over every capability a role or either user names.
+    pub fn covers_filtered(&self, data: &dyn CapabilityData, other: &User) -> bool {
+        let prefix = self.cap_key.strip_suffix("capabilities");
+        let option = format!("{}user_roles", prefix.unwrap_or_default());
+        let roles = stored(data.option(&option));
+        let given = roles.as_array().unwrap_or_default().iter();
+        let given = given
+            .filter_map(|(_, role)| role.get_str("capabilities").and_then(Value::as_array))
+            .flatten()
+            .map(|(cap, _)| String::from_utf8_lossy(&cap.to_php_string()).into_owned());
+        let names: BTreeSet<String> = given.chain(self.held()).chain(other.held()).collect();
+        names
+            .iter()
+            .all(|cap| !other.has_cap(data, cap, &[]) || self.has_cap(data, cap, &[]))
     }
 
     /// `has_cap( $cap, ...$args )`: every capability `map_meta_cap()` asks

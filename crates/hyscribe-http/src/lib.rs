@@ -203,6 +203,8 @@ pub struct Site {
     /// `AUTHOR_ARCHIVES`: author archives are served, as WordPress serves
     /// them; off, they answer 404 (docs/SECURITY_MODEL.md).
     author_archives: bool,
+    /// `USER_SWITCHING`: a person may act as another user (ADR 0042).
+    user_switching: bool,
     /// The pools of post IDs random content redirects choose from.
     random_pools: random::Pools,
     /// `BEHIND_PROXY` with `TRUSTED_PROXIES`: the peers whose
@@ -256,6 +258,9 @@ pub struct Site {
     /// The queries the site's requests waited on, for the tests' budgets.
     #[cfg(test)]
     waits: Arc<std::sync::atomic::AtomicU32>,
+    /// The log's lines of switches and refusals.
+    #[cfg(test)]
+    switches: Arc<std::sync::Mutex<Vec<String>>>,
     /// The statements each write of a personal data page may run, `usize::MAX`
     /// for all, after the number of writes let run whole first.
     #[cfg(test)]
@@ -365,6 +370,7 @@ impl Site {
             urls: Vec::new(),
             public_users: true,
             author_archives: false,
+            user_switching: false,
             random_pools: random::Pools::default(),
             proxies: None,
             time_limit: DEFAULT_TIME_LIMIT,
@@ -388,6 +394,8 @@ impl Site {
             fetches: Arc::default(),
             #[cfg(test)]
             waits: Arc::default(),
+            #[cfg(test)]
+            switches: Arc::default(),
             #[cfg(test)]
             write_budget: Arc::new((usize::MAX.into(), 0.into())),
         };
@@ -436,6 +444,7 @@ impl Site {
             urls: self.urls.clone(),
             public_users: self.public_users,
             author_archives: self.author_archives,
+            user_switching: self.user_switching,
             random_pools: self.random_pools.clone(),
             proxies: self.proxies.clone(),
             time_limit: self.time_limit,
@@ -459,6 +468,8 @@ impl Site {
             fetches: Arc::default(),
             #[cfg(test)]
             waits: Arc::clone(&self.waits),
+            #[cfg(test)]
+            switches: Arc::clone(&self.switches),
             #[cfg(test)]
             write_budget: Arc::clone(&self.write_budget),
         };
@@ -572,6 +583,14 @@ impl Site {
     pub fn with_author_archives(self, author_archives: bool) -> Site {
         Site {
             author_archives,
+            ..self
+        }
+    }
+
+    /// The site with user switching on or off.
+    pub fn with_user_switching(self, user_switching: bool) -> Site {
+        Site {
+            user_switching,
             ..self
         }
     }

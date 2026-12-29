@@ -101,6 +101,9 @@ pub trait Site {
     fn theme_fallback(&self) -> bool {
         false
     }
+    /// Whether the cookie's user is another person switched to them, to whom
+    /// their password and address are closed.
+    fn switched(&self) -> bool;
     /// The block styles an extension's `register_block_style()` added, each
     /// its block and its properties, and whether they stand for the built in
     /// theme's.

@@ -169,11 +169,6 @@ LIST
 if [ $# -gt 0 ]; then
   REQUESTS=$(grep -v '^#' "$1")
   OUT="$ROOT/crates/hyscribe-rest/tests/golden/$(basename "$1" .list)$([ "${HYSCRIBE_PHP_DB:-}" = wordpress_ttd ] && echo -ttd || true).tsv"
-  # The hashes hold the calendar block's today: the Rust test answers them at
-  # noon UTC of the day they were recorded.
-  case $OUT in
-    */rendered-ttd.tsv) date -u -d "$(date -u +%F) 12:00:00" +%s > "${OUT%.tsv}.clock" ;;
-  esac
   if [ -n "${HYSCRIBE_THEME:-}" ]; then
     EXTRA="${1%.list}-$HYSCRIBE_THEME.list"
     [ ! -f "$EXTRA" ] || REQUESTS=$(printf '%s\n%s' "$REQUESTS" "$(grep -v '^#' "$EXTRA")")
@@ -183,6 +178,11 @@ if [ $# -gt 0 ]; then
     # The fixture's active theme: Twenty Twenty-Five up to 7.1, Ipsum from 7.2.
     REQUESTS=${REQUESTS//%theme%/$(sql -N -e "SELECT option_value FROM wp_options WHERE option_name = 'stylesheet'" < /dev/null)}
   fi
+  # The hashes hold the calendar's today: the Rust test answers them at
+  # noon UTC of the day they were recorded.
+  case $OUT in
+    */rendered-ttd.tsv | */widget-render*.tsv) date -u -d "$(date -u +%F) 12:00:00" +%s > "${OUT%.tsv}.clock" ;;
+  esac
 fi
 
 curl_args() {

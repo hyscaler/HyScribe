@@ -3033,7 +3033,11 @@ async fn an_extension_s_widget_is_previewed_as_php() {
     let golden = include_str!("../../../../../hyscribe-rest/tests/golden/widget-render.tsv");
     let cases = cases_but(golden, &["media_video"]);
     assert_eq!(cases.len(), 58);
-    replay(&site, &cases, "").await;
+    // The calendar marks today, so the day is the one of the recording.
+    let clock = include_str!("../../../../../hyscribe-rest/tests/golden/widget-render.clock");
+    let clock = crate::tests::recorded_at(clock);
+    let answers = replay(&site, &cases, "");
+    crate::tests::PINNED_NOW.scope(clock, answers).await;
 }
 
 /// The template part areas the test extension registers, on the REST routes

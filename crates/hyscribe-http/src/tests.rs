@@ -4504,7 +4504,7 @@ tokio::task_local! {
 
 /// Noon UTC of the day `reference/pages/golden.sh` recorded the hashes of
 /// a list, from its `.clock` file's text.
-fn recorded_at(clock: &str) -> i64 {
+pub(crate) fn recorded_at(clock: &str) -> i64 {
     clock.trim().parse().unwrap()
 }
 

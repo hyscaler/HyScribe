@@ -10,6 +10,7 @@ use super::packages::serving;
 use super::roles::{differs, replay};
 use super::writes::{fresh_with, saves};
 use super::*;
+use crate::tests::{PINNED_NOW, recorded_at};
 
 /// The site with the salts `widget-render.php` signs instances with.
 pub(crate) fn salted(site: Site) -> Arc<Site> {
@@ -31,29 +32,32 @@ pub(crate) fn cases_but(golden: &str, left: &[&str]) -> Vec<RestCase> {
 }
 
 /// Under classic themes with sidebars, a `theme.json` and block styles, and
-/// supports of their own. The video of a media widget is not ported, on a
-/// page as here.
+/// supports of their own, on the day of the recording, which the calendar
+/// marks. The video of a media widget is not ported, on a page as here.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_classic_theme_previews_widgets_as_php() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    for (theme, golden) in [
+    for (theme, golden, clock) in [
         (
             "hs-widgets",
             include_str!("../../../../hyscribe-rest/tests/golden/widget-render-hs-widgets.tsv"),
+            include_str!("../../../../hyscribe-rest/tests/golden/widget-render-hs-widgets.clock"),
         ),
         (
             "hs-json",
             include_str!("../../../../hyscribe-rest/tests/golden/widget-render-hs-json.tsv"),
+            include_str!("../../../../hyscribe-rest/tests/golden/widget-render-hs-json.clock"),
         ),
         (
             "hs-plain",
             include_str!("../../../../hyscribe-rest/tests/golden/widget-render-hs-plain.tsv"),
+            include_str!("../../../../hyscribe-rest/tests/golden/widget-render-hs-plain.clock"),
         ),
     ] {
         let packages = tempfile::tempdir().unwrap();
         let site = salted(serving(packages.path(), theme, "").await);
         let handle = Handle::current();
-        let differ = tokio::task::spawn_blocking(move || {
+        let answers = move || {
             let cases = cases_but(golden, &["media_video", "ext_widget"]);
             assert_eq!(cases.len(), 54);
             let differ = cases.iter().filter_map(|case| {
@@ -64,7 +68,9 @@ async fn a_classic_theme_previews_widgets_as_php() {
                 differs(case, (served.status, headers, body))
             });
             differ.collect::<Vec<_>>()
-        });
+        };
+        let clock = recorded_at(clock);
+        let differ = tokio::task::spawn_blocking(move || PINNED_NOW.sync_scope(clock, answers));
         let differ = differ.await.unwrap();
         assert!(
             differ.is_empty(),
@@ -80,20 +86,25 @@ async fn a_classic_theme_previews_widgets_as_php() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_block_theme_previews_widgets_as_php() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    for (theme, golden) in [
+    for (theme, golden, clock) in [
         (
             "twentytwentyfive",
             include_str!("../../../../hyscribe-rest/tests/golden/widget-render.tsv"),
+            include_str!("../../../../hyscribe-rest/tests/golden/widget-render.clock"),
         ),
         (
             "twentytwentyfour",
             include_str!(
                 "../../../../hyscribe-rest/tests/golden/widget-render-twentytwentyfour.tsv"
             ),
+            include_str!(
+                "../../../../hyscribe-rest/tests/golden/widget-render-twentytwentyfour.clock"
+            ),
         ),
         (
             "ipsum",
             include_str!("../../../../hyscribe-rest/tests/golden/widget-render-ipsum.tsv"),
+            include_str!("../../../../hyscribe-rest/tests/golden/widget-render-ipsum.clock"),
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -107,6 +118,7 @@ async fn a_block_theme_previews_widgets_as_php() {
         let site = salted(site.with_sessions(Sessions::new(dir.path())));
         let cases = cases_but(golden, &["media_video", "ext_widget"]);
         assert_eq!(cases.len(), 54);
-        replay(&site, &cases, "").await;
+        let clock = recorded_at(clock);
+        PINNED_NOW.scope(clock, replay(&site, &cases, "")).await;
     }
 }

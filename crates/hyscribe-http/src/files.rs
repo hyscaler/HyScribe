@@ -400,9 +400,10 @@ pub(crate) fn conditional(
     response
 }
 
-/// Apache's `ap_meets_conditions()` for a GET or HEAD: 412 when `If-Match`
-/// or `If-Unmodified-Since` fails, 304 when `If-None-Match` or
-/// `If-Modified-Since` (a past date) matches and neither fails, else 200.
+/// Apache's `ap_meets_conditions()` for a GET or HEAD, as RFC 9110 orders
+/// it: 412 when `If-Match` fails, or without one `If-Unmodified-Since`; 304
+/// when `If-None-Match` matches, or without one `If-Modified-Since` (a past
+/// date) does; else 200.
 /// Without a modification time, the dates are not compared.
 fn precondition(headers: &HeaderMap, etag: &str, modified: Option<u64>, now: u64) -> StatusCode {
     let value = |name| headers.get(name).and_then(|v| v.to_str().ok());
@@ -413,24 +414,26 @@ fn precondition(headers: &HeaderMap, etag: &str, modified: Option<u64>, now: u64
             .map(str::trim)
             .any(|tag| tag == "*" || tag == etag || weak && tag.strip_prefix("W/") == Some(etag))
     };
-    let failed = value(header::IF_MATCH).is_some_and(|list| !listed(list, false))
-        || date(header::IF_UNMODIFIED_SINCE)
+    let failed = match value(header::IF_MATCH) {
+        Some(list) => !listed(list, false),
+        None => date(header::IF_UNMODIFIED_SINCE)
             .and_then(http_date)
-            .is_some_and(|since| since < modified);
+            .is_some_and(|since| since < modified),
+    };
     if failed {
         return StatusCode::PRECONDITION_FAILED;
     }
-    let answers = [
-        value(header::IF_NONE_MATCH).map(|list| listed(list, true)),
+    let unchanged = match value(header::IF_NONE_MATCH) {
+        Some(list) => listed(list, true),
         // A date Apache cannot read counts as one before the file's.
-        date(header::IF_MODIFIED_SINCE).map(|since| {
-            http_date(since).is_some_and(|since| since >= modified && since <= now as i64)
-        }),
-    ];
-    if answers.contains(&Some(false)) || answers == [None, None] {
-        StatusCode::OK
-    } else {
+        None => date(header::IF_MODIFIED_SINCE)
+            .and_then(http_date)
+            .is_some_and(|since| since >= modified && since <= now as i64),
+    };
+    if unchanged {
         StatusCode::NOT_MODIFIED
+    } else {
+        StatusCode::OK
     }
 }
 

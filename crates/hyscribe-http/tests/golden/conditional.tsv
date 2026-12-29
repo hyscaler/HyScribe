@@ -16,8 +16,8 @@ GET	If-Modified-Since	Thu,  13 Aug 2026 00:00:00 GMT			200
 GET	If-Modified-Since	Thu, 31 Feb 2026 00:00:00 GMT			200
 GET	If-Modified-Since	Thu, 13 Aug 2026 25:00:00 GMT			200
 GET	If-Modified-Since	Thu, 13 Aug 1969 00:00:00 GMT			200
-GET	If-None-Match	ETAG	If-Modified-Since	garbage	200
-GET	If-None-Match	ETAG	If-Modified-Since	Thu, 01 Jan 2099 00:00:00 GMT	200
+GET	If-None-Match	ETAG	If-Modified-Since	garbage	304
+GET	If-None-Match	ETAG	If-Modified-Since	Thu, 01 Jan 2099 00:00:00 GMT	304
 GET	If-Unmodified-Since	Fri, 12 Aug 2020 00:00:00 GMT; x			412
 GET	If-None-Match	ETAG			304
 GET	If-None-Match	W/ETAG			304
@@ -25,7 +25,7 @@ GET	If-None-Match	"x", ETAG			304
 GET	If-None-Match	*			304
 GET	If-None-Match	"x"			200
 GET	If-None-Match	"x"	If-Modified-Since	MODIFIED	200
-GET	If-None-Match	ETAG	If-Modified-Since	Wed, 12 Aug 2020 00:00:00 GMT	200
+GET	If-None-Match	ETAG	If-Modified-Since	Wed, 12 Aug 2020 00:00:00 GMT	304
 GET	If-Match	"x"			412
 GET	If-Match	ETAG			200
 GET	If-Match	W/ETAG			412
@@ -34,4 +34,4 @@ GET	If-Match	ETAG	If-None-Match	ETAG	304
 GET	If-Unmodified-Since	Wed, 12 Aug 2020 00:00:00 GMT			412
 GET	If-Unmodified-Since	MODIFIED			200
 GET	If-Unmodified-Since	garbage			200
-GET	If-Match	ETAG	If-Unmodified-Since	Wed, 12 Aug 2020 00:00:00 GMT	412
+GET	If-Match	ETAG	If-Unmodified-Since	Wed, 12 Aug 2020 00:00:00 GMT	200

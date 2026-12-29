@@ -1347,6 +1347,37 @@ fn a_missing_option_has_its_registered_default() {
     assert_eq!(default("other"), Value::Bool(false));
 }
 
+/// An exporter's answer and the suggested privacy texts are the dispatcher's.
+#[test]
+fn personal_data_and_privacy_texts_are_the_extensions() {
+    struct Private;
+    impl Dispatch for Private {
+        fn attached(&self, _: &str) -> bool {
+            false
+        }
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+        fn personal_data(&self, list: &str, callback: &str, args: [Value; 2]) -> Option<Value> {
+            let [address, _] = args;
+            (list == "exporters" && callback == "orders").then_some(address)
+        }
+        fn policy_content(&self) -> Vec<(String, String)> {
+            vec![("Shop".into(), "Orders are kept.".into())]
+        }
+    }
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Private);
+    scoped(&dispatch, || {
+        let asked =
+            |list, callback| personal_data(list, callback, [text("a@b.test"), Value::Int(1)]);
+        assert_eq!(asked("exporters", "orders"), Some(text("a@b.test")));
+        assert_eq!(asked("erasers", "orders"), None);
+        let shop = ("Shop".to_string(), "Orders are kept.".to_string());
+        assert_eq!(policy_content(), [shop]);
+    });
+}
+
 /// Without a word of its own a dispatcher decides a check of capabilities
 /// where a callback listens; without a dispatcher nobody does.
 #[test]

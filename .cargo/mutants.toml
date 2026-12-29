@@ -51,8 +51,8 @@ exclude_re = [
     "hyscribe-admin/src/admin_bar\\.rs:.*replace BarSite::extension_nodes -> Vec<ExtNode> with vec!\\[\\]",
     # admin PageSite: a site without extensions has no styles of the editor alone, an empty list.
     "hyscribe-admin/src/page\\.rs:.*replace PageSite::canvas_assets -> Vec<String> with vec!\\[\\]",
-    # model Dispatch: a dispatcher whose extensions add no shortcode, block, block piece, taxonomy or widget form lists none.
-    "hyscribe-model/src/hooks\\.rs:.*replace Dispatch::(shortcode_tags|block_names|block_pieces|taxonomies|widget_forms) -> Vec<.*> with vec!\\[\\]",
+    # model Dispatch: a dispatcher whose extensions add no shortcode, block, block piece, taxonomy, widget form, setting or privacy text lists none.
+    "hyscribe-model/src/hooks\\.rs:.*replace Dispatch::(shortcode_tags|block_names|block_pieces|taxonomies|widget_forms|settings|policy_content) -> Vec<.*> with vec!\\[\\]",
     # theme-json Memo: a copy starts empty, which is what Default gives.
     "hyscribe-theme-json/src/lib\\.rs:.*replace <impl Clone for Memo>::clone -> Memo with Default::default",
     # hyscribe-storage minio: the test harness that finds the MinIO and Azurite containers; only tests call it.

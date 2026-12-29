@@ -2,7 +2,7 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-28: v0.2.12
+## 2026-12-29: v0.2.12
 
 - Security release: v0.2.11 with the fixes below and nothing else. Each fault was confirmed on v0.2.11 by a test first
 - Fixed: a contributor or author could put custom CSS on a page through a block's attributes. No plugin is needed for it. CSS already saved stays until the post is saved again

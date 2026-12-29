@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 
 ## Current phase
 
@@ -16,7 +16,7 @@ Last updated: 2026-12-28
 
 **Bounds on what a request hands to an extension (2026-12-26).** A form, a query, a file or a callback's arguments larger than an extension's memory and time limits leave room for is an error it can handle, and no fault. A fault in a visitor's request ends the extension's part of it, is counted on the Plugins screen and never disables the extension (ADR 0022, proposed).
 
-**v0.2.12 (2026-12-28).** A security release: custom CSS in blocks needs `edit_css`, a meta key is read exactly, no plugin reads a post's password from Quick Edit or Bulk Edit, `[capabilities] post_writes` follows its words, the login limits hold for guesses sent at the same time, reset mails are counted by an IPv6 client's network, the login form ends the cookies PHP's ends, and rendering stops at the request's time limit and reads a long post in linear time. Nothing else changed since v0.2.11.
+**v0.2.12 (2026-12-29).** A security release: custom CSS in blocks needs `edit_css`, a meta key is read exactly, no plugin reads a post's password from Quick Edit or Bulk Edit, `[capabilities] post_writes` follows its words, the login limits hold for guesses sent at the same time, reset mails are counted by an IPv6 client's network, the login form ends the cookies PHP's ends, and rendering stops at the request's time limit and reads a long post in linear time. Nothing else changed since v0.2.11.
 
 **v0.2.11 (2026-12-27).** A security release: metadata whose value is NULL reads as in PHP instead of failing the page, a user whose address or display name does not fit its column is refused, what a request hands to a plugin is bounded by the plugin's own limits, a fault in a visitor's request no longer turns the plugin off, a plugin that asks for the site's address can be activated, and repeated attributes in markup no longer use gigabytes. Nothing else changed since v0.2.10.
 
@@ -384,7 +384,7 @@ Done 2026-12-05: the Edit link of `core/comment-edit-link` for those who may edi
 
 Done 2026-12-02 and 2026-12-03 (ADR 0025 amendment): extensions' SQL reads and writes of the options, meta tables and users as row scoped tables limited to their grants, secrets in no scope, the scopes filtering before an extension's expressions, writes to core tables as granted; checked on the fixture over MariaDB and MySQL.
 
-Done 2026-12-02: v0.2.0 and v0.2.1 released; 2026-12-04: v0.2.2; 2026-12-05: v0.2.3; 2026-12-08: v0.2.4; 2026-12-10: v0.2.5; 2026-12-14: v0.2.6; 2026-12-17: v0.2.7; 2026-12-18: v0.2.8; 2026-12-25: v0.2.9 and v0.2.10; 2026-12-27: v0.2.11; 2026-12-28: v0.2.12 (see Current phase).
+Done 2026-12-02: v0.2.0 and v0.2.1 released; 2026-12-04: v0.2.2; 2026-12-05: v0.2.3; 2026-12-08: v0.2.4; 2026-12-10: v0.2.5; 2026-12-14: v0.2.6; 2026-12-17: v0.2.7; 2026-12-18: v0.2.8; 2026-12-25: v0.2.9 and v0.2.10; 2026-12-27: v0.2.11; 2026-12-29: v0.2.12 (see Current phase).
 
 Done 2026-12-02: MySQL 8.4 tested as MariaDB's equal. `HYSCRIBE_DB_ENGINE=mysql` makes `db.sh` start MySQL 8.4 with the same fixtures; CI runs the whole suite over each engine in parallel. Fixed on the way: integer columns decoded by the server's own type with range checks (the posts list failed on MySQL), TLS when the server offers it (a fresh MySQL 8.4 refused the login), with `DB_SSL_MODE` and `DB_SSL_CA` to require it or check the certificate, the extension statements' kill on MySQL, the `dbDelta()` golden recorded over MySQL too. Next: PHP goldens over MySQL for the tests whose answers depend on how the engine breaks ties.
 

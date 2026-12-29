@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-29: v0.2.13
+
+- Security release: v0.2.12 with the fix below and nothing else
+- Fixed: a read of the REST API whose body lists very many items, which any visitor could send, kept a processor busy for most of a minute. The lists of one read hold at most 5,000 items together, 501 past that, and are read in a time that grows with their length. It shows nothing private and changes nothing
+
 ## 2026-12-29: v0.2.12
 
 - Security release: v0.2.11 with the fixes below and nothing else. Each fault was confirmed on v0.2.11 by a test first

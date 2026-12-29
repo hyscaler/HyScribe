@@ -3,6 +3,8 @@
 //! `WP_REST_Terms_Controller` for categories and tags: `/wp/v2/categories`,
 //! `/wp/v2/tags` and their items, read only.
 
+use std::collections::{HashMap, HashSet};
+
 use hyscribe_model::{Post, Term, TermOrder, TermQuery};
 use hyscribe_phpser::{Maybe, Value, add_query_arg, maybe_unserialize};
 use hyscribe_render::formatting::{sanitize_title, sanitize_title_for_query};
@@ -272,15 +274,15 @@ fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
 
 /// A parameter's integers, `wp_parse_id_list()`.
 pub(crate) fn ids(params: &Params, name: &str) -> Vec<u64> {
-    let mut ids: Vec<u64> = Vec::new();
     let value = params.get(name).cloned().unwrap_or_default();
-    for (_, id) in parse_list(&value) {
-        let id = id.to_int().unsigned_abs();
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    ids
+    let list = parse_list(&value).into_iter();
+    once(list.map(|(_, id)| id.to_int().unsigned_abs()))
+}
+
+/// `array_unique()` of `ids`.
+fn once(ids: impl Iterator<Item = u64>) -> Vec<u64> {
+    let mut seen = HashSet::new();
+    ids.filter(|id| seen.insert(*id)).collect()
 }
 
 /// The query `get_items()` prepares, without its page.
@@ -365,7 +367,7 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     };
     let childless = query
         .parent
-        .is_some_and(|parent| parent > 0 && !hierarchy.iter().any(|(id, _)| *id == parent));
+        .is_some_and(|parent| parent > 0 && !hierarchy.contains_key(&parent));
     let total = if childless {
         0
     } else {
@@ -385,9 +387,10 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
             taxonomy: query.taxonomy.clone(),
             ..TermQuery::default()
         });
-        let kept = all.into_iter().filter(|term| {
-            !query.nonempty || term.count > 0 || counted_under(&every, &hierarchy, term.id)
-        });
+        let above = above_counted(&every, &hierarchy);
+        let kept = all
+            .into_iter()
+            .filter(|term| !query.nonempty || term.count > 0 || above.contains(&term.id));
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         let take = usize::try_from(per_page).unwrap_or(usize::MAX);
         kept.skip(skip).take(take).collect()
@@ -421,9 +424,12 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     Ok(response)
 }
 
+/// The terms directly under each term that has any.
+type Tree = HashMap<u64, Vec<u64>>;
+
 /// `_get_term_hierarchy()` of a hierarchical taxonomy: the stored
 /// `{$taxonomy}_children`, each parent and its children, if an array.
-fn hierarchy(context: &Context, taxonomy: &str) -> Option<Vec<(u64, Vec<u64>)>> {
+fn hierarchy(context: &Context, taxonomy: &str) -> Option<Tree> {
     let stored = context.site.option(&format!("{taxonomy}_children"))?;
     let Maybe::Value(Value::Array(parents)) = maybe_unserialize(&stored) else {
         return None;
@@ -435,42 +441,35 @@ fn hierarchy(context: &Context, taxonomy: &str) -> Option<Vec<(u64, Vec<u64>)>> 
             .map(|(_, id)| id.to_int().unsigned_abs())
             .collect()
     };
-    let parents = parents.iter().map(|(parent, children)| {
-        (
-            Value::String(parent.to_php_string())
-                .to_int()
-                .unsigned_abs(),
-            ids(children),
-        )
-    });
-    Some(parents.collect())
+    let mut tree = Tree::new();
+    for (parent, children) in &parents {
+        let parent = Value::String(parent.to_php_string()).to_int();
+        tree.entry(parent.unsigned_abs())
+            .or_insert_with(|| ids(children));
+    }
+    Some(tree)
 }
 
-/// Whether a term under `id`, of `terms`, has posts.
-fn counted_under(terms: &[Term], hierarchy: &[(u64, Vec<u64>)], id: u64) -> bool {
-    let counted = |id: u64| terms.iter().any(|term| term.id == id && term.count > 0);
-    children(hierarchy, id).into_iter().any(counted)
-}
-
-/// `get_term_children()`: the terms under `id`, at any depth, each parent's
-/// children before those under them.
-fn children(hierarchy: &[(u64, Vec<u64>)], id: u64) -> Vec<u64> {
-    let of = |id: u64| {
-        hierarchy
-            .iter()
-            .find(|(parent, _)| *parent == id)
-            .map(|(_, c)| c)
-    };
-    let Some(direct) = of(id) else {
-        return Vec::new();
-    };
-    let mut all = direct.clone();
-    for child in direct {
-        if *child != id && of(*child).is_some() {
-            all.extend(children(hierarchy, *child));
+/// The terms of `tree` with one of `terms` that has posts under them, at any
+/// depth: each is found once, from the counted terms up.
+fn above_counted(terms: &[Term], tree: &Tree) -> HashSet<u64> {
+    let mut parents = Tree::new();
+    for (parent, children) in tree {
+        for child in children {
+            parents.entry(*child).or_default().push(*parent);
         }
     }
-    all
+    let counted = terms.iter().filter(|term| term.count > 0);
+    let mut next: Vec<u64> = counted.map(|term| term.id).collect();
+    let mut above = HashSet::new();
+    while let Some(id) = next.pop() {
+        for parent in parents.get(&id).into_iter().flatten() {
+            if above.insert(*parent) {
+                next.push(*parent);
+            }
+        }
+    }
+    above
 }
 
 /// `rest_get_route_for_taxonomy_items()`.
@@ -613,21 +612,31 @@ mod tests {
         );
     }
 
-    /// `get_term_children()` walks the stored hierarchy: a child listed
-    /// under itself is not walked again.
+    /// A term keeps its place in a list without empty terms where one under
+    /// it has posts, however deep, in a stored hierarchy that runs in a
+    /// circle too.
     #[test]
-    fn children_are_found_at_any_depth() {
-        let hierarchy = [(1, vec![2, 3]), (3, vec![4, 3]), (4, vec![5])];
-        assert_eq!(children(&hierarchy, 1), [2, 3, 4, 3, 5]);
-        assert_eq!(children(&hierarchy, 5), Vec::<u64>::new());
+    fn a_counted_term_keeps_those_above_it() {
+        let tree = Tree::from([(1, vec![2, 3]), (3, vec![4, 3]), (4, vec![5, 1])]);
         let term = |id, count| Term {
             id,
             count,
             ..Term::default()
         };
-        let terms = [term(2, 0), term(3, 0), term(4, 0), term(5, 1)];
-        assert!(counted_under(&terms, &hierarchy, 1));
-        assert!(counted_under(&terms, &hierarchy, 4));
-        assert!(!counted_under(&terms[..3], &hierarchy, 1));
+        let mut terms = vec![term(1, 0), term(2, 0), term(3, 0), term(4, 0), term(5, 1)];
+        assert_eq!(above_counted(&terms, &tree), HashSet::from([1, 3, 4]));
+        terms.pop();
+        assert_eq!(above_counted(&terms, &tree), HashSet::new());
+        // As deep as it is wide: neither a call nor a scan for each term.
+        let last = 200_000;
+        let chain: Tree = (1..last).map(|id| (id, vec![id + 1])).collect();
+        let above = above_counted(&[term(last, 1)], &chain);
+        assert_eq!(above.len(), usize::try_from(last).unwrap() - 1);
+    }
+
+    #[test]
+    fn a_list_s_ids_are_each_read_once() {
+        assert_eq!(once([3, 1, 3, 2, 1].into_iter()), [3, 1, 2]);
+        assert_eq!(once((0..400_000).map(|id| id % 200_000)).len(), 200_000);
     }
 }

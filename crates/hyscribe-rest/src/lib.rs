@@ -1092,6 +1092,17 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
     Answer::Served(served)
 }
 
+/// The most items the lists of a read's arguments hold together, well under
+/// the values one query binds and more than a URL has room for: a read may
+/// send a body, whose lists PHP takes at any length.
+const MAX_LISTED: usize = 5_000;
+
+/// The items of the lists in `value`, at any depth.
+fn listed(value: &Value) -> usize {
+    let items = value.as_array().unwrap_or_default().iter();
+    items.map(|(_, item)| 1 + listed(item)).sum()
+}
+
 /// The methods `get_parameter_order()` reads a body's parameters for.
 fn body_method(method: &str) -> bool {
     matches!(method, "POST" | "PUT" | "PATCH" | "DELETE")
@@ -1454,6 +1465,13 @@ pub(crate) fn validated(
     }
     let checked = has_valid_params(context, &params, &args)
         .and_then(|()| sanitize_params(context, &mut params, &args));
+    let items = args
+        .iter()
+        .filter_map(|arg| params.get(arg.name))
+        .map(listed);
+    if checked.is_ok() && !body_method(&params.method) && items.sum::<usize>() > MAX_LISTED {
+        return Err(Halt::NotPorted);
+    }
     Ok((params, writing, checked))
 }
 

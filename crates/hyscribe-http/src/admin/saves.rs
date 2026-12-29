@@ -13,7 +13,7 @@ use axum::response::Response;
 use hyscribe_admin::actions::{ActionSite, Asked};
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::posts::{Answer, PAGE, POST, PostType, PostsSite};
-use hyscribe_phpser::{Value, lookup};
+use hyscribe_phpser::{Key, Value, lookup};
 use tokio::runtime::Handle;
 
 use crate::login::LoginReads;
@@ -531,6 +531,14 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
     }
 }
 
+/// `$array[ $name ] = $value`: in place, or at the end.
+fn put(entries: &mut Vec<(Key, Value)>, name: Key, value: Value) {
+    match entries.iter_mut().find(|(known, _)| *known == name) {
+        Some((_, kept)) => *kept = value,
+        None => entries.push((name, value)),
+    }
+}
+
 /// `wp_get_referer()`.
 fn referer(asked: &Asked) -> Option<Vec<u8>> {
     let host = url_host(asked.home.as_bytes()).unwrap_or_default();
@@ -673,7 +681,7 @@ fn attachment_json(admin: &Admin, id: u64, names: &[&str]) -> String {
     let post = fresh.full_post(id).unwrap_or_default();
     let data = super::media::prepared_for_js(&fresh, &post, names);
     let json = [(b"success".as_slice(), Value::Bool(true)), (b"data", data)];
-    let json = json.map(|(key, value)| (hyscribe_phpser::Key::String(key.to_vec()), value));
+    let json = json.map(|(key, value)| (Key::String(key.to_vec()), value));
     let json = hyscribe_phpser::json_encode(&Value::Array(json.to_vec()));
     text(&json.unwrap_or_default())
 }

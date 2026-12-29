@@ -550,10 +550,7 @@ impl Data {
 
     pub(super) fn set(&mut self, name: &str, value: Value) {
         let key = Key::from_php_string(name.as_bytes().to_vec());
-        match self.0.iter_mut().find(|(found, _)| *found == key) {
-            Some((_, old)) => *old = value,
-            None => self.0.push((key, value)),
-        }
+        super::put(&mut self.0, key, value);
     }
 
     fn unset(&mut self, name: &str) {

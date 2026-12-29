@@ -28,10 +28,7 @@ fn key(name: &str) -> Key {
 
 /// `$response[ $name ] = $value`.
 fn set(response: &mut Response, name: &str, value: Value) {
-    match response.iter_mut().find(|(k, _)| *k == key(name)) {
-        Some((_, old)) => *old = value,
-        None => response.push((key(name), value)),
-    }
+    super::put(response, key(name), value);
 }
 
 /// `wp_send_json( $response )`, whose text is all UTF-8.

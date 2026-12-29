@@ -29,7 +29,7 @@ use hyscribe_write::themes::{get_theme_mod, remove_theme_mod, set_theme_mod};
 
 use super::dashboard::context;
 use super::posts::unfiltered_html;
-use super::{Acting, Ajax, Saving, Stop, read, text};
+use super::{Acting, Ajax, Saving, Stop, put, read, text};
 use crate::admin::customize::env::{support_in, supports_in};
 use crate::customize::chain::{Lookup, Setting, Site};
 use crate::customize::menus::{CREATED, Menus};
@@ -712,13 +712,6 @@ fn created(value: Option<&Value>) -> Vec<u64> {
 /// `$array[ $name ] = $value`: a name kept stays where it is.
 fn set(entries: &mut Entries, name: &str, value: Value) {
     put(entries, key_of(name.as_bytes()), value);
-}
-
-fn put(entries: &mut Entries, name: Key, value: Value) {
-    match entries.iter_mut().find(|(known, _)| *known == name) {
-        Some((_, kept)) => *kept = value,
-        None => entries.push((name, value)),
-    }
 }
 
 /// A setting of a changeset about to be published: its id and value, and

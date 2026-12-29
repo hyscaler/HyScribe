@@ -33,11 +33,7 @@ pub(crate) async fn found(
     args: &Value,
     until: Option<Instant>,
 ) -> Result<LoopFound, DbError> {
-    let registered = |name: &str| match name {
-        "category" => Some(true),
-        "post_tag" | "post_format" => Some(false),
-        name => site.rewriter.taxonomy(name).map(|known| known.hierarchical),
-    };
+    let registered = |name: &str| super::main_query::hierarchical(site, name);
     let kinds = &site.rewriter.post_types;
     // `wp_timezone()` of the options loaded with the request, like the
     // other options the query is read with, so it asks for nothing.

@@ -613,7 +613,7 @@ async fn grouped(site: &Site, value: &Value, query: &mut PostQuery) -> Result<()
 }
 
 /// Whether the taxonomy `name` is hierarchical, none for one not registered.
-fn hierarchical(site: &Site, name: &str) -> Option<bool> {
+pub(super) fn hierarchical(site: &Site, name: &str) -> Option<bool> {
     match name {
         "category" => Some(true),
         "post_tag" | "post_format" => Some(false),

@@ -59,11 +59,7 @@ fn isset<'a>(entries: &'a [(Key, Value)], name: &str) -> Option<&'a Value> {
 
 /// `$array[ $name ] = $value`: in place, or at the end.
 fn set(entries: &mut Vec<(Key, Value)>, name: &str, value: Value) {
-    let name = key(name);
-    match entries.iter_mut().find(|(entry, _)| *entry == name) {
-        Some((_, slot)) => *slot = value,
-        None => entries.push((name, value)),
-    }
+    super::put(entries, key(name), value);
 }
 
 /// The `image_meta` of the cropped file, which keeps the original's profiles

@@ -13,11 +13,7 @@ fn item(kind: &str, short_ping: bool) -> String {
 }
 
 /// Runs `probe` over a comment of type `kind` and a list it is in.
-fn in_list(
-    kind: &str,
-    short_ping: bool,
-    probe: impl FnOnce(&List<'_, '_>, &Comment) -> String,
-) -> String {
+fn in_list<T>(kind: &str, short_ping: bool, probe: impl FnOnce(&List<'_, '_>, &Comment) -> T) -> T {
     let theme = twentytwentyfive();
     let site = site(vec![]);
     let request = Request::default();
@@ -77,6 +73,24 @@ fn the_end_of_an_item_has_its_own_depth() {
         String::from_utf8(class).unwrap()
     });
     assert!(class.contains(" depth-2\""), "{class}");
+}
+
+/// `comment_class()` answers for the comment being listed; another comment,
+/// or a post of its own, is refused on either's account.
+#[test]
+fn a_class_is_the_listed_comment_s_alone() {
+    let printed = |args: &[Value]| {
+        in_list("", false, |list, comment| {
+            let _list = comment_list::open();
+            comment_list::start(comment, 1, 0);
+            let current = comment_list::printing("comment_class").unwrap();
+            comment_list::print(list.context, &current, ("comment_class", args)).is_ok()
+        })
+    };
+    let class = Value::String(b"own".to_vec());
+    assert!(printed(&[class.clone(), Value::Int(7), Value::Null]));
+    assert!(!printed(&[class.clone(), Value::Int(8)]));
+    assert!(!printed(&[class, Value::Int(7), Value::Int(1)]));
 }
 
 /// `wp_list_comments( array( 'short_ping' => true ) )` prints a pingback or

@@ -168,9 +168,9 @@ async fn post_count(
     let name = || Value::String(taxonomy.name().as_bytes().to_vec());
     for &tt_id in tt_ids {
         let count = match generic {
-            true => write.term_object_count(tt_id).await?,
-            false => write.term_post_count(tt_id, &statuses, &types).await?,
-        };
+            true => write.term_object_count(tt_id).await,
+            false => write.term_post_count(tt_id, &statuses, &types).await,
+        }?;
         let told = vec![id_value(tt_id), name(), id_value(count)];
         do_action(write, "update_term_count", told);
         let edited = vec![id_value(tt_id), name(), Value::Array(Vec::new())];

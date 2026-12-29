@@ -2188,8 +2188,8 @@ impl Theme {
         if let Some((id, _)) = post {
             request.posts.clear();
             if let Some(id) = id {
-                let read = super::wait(&handle, site.db.post(id))?;
-                request.posts.extend(read.map_err(super::failed)?);
+                let read = super::wait_read(&handle, site.db.post(id), super::failed)?;
+                request.posts.extend(read);
             }
         }
         let page = opened((&site, &request), handle, (viewer, true));

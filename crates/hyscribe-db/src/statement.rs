@@ -916,8 +916,9 @@ impl Write<'_> {
         }
         self.spend()?;
         self.by = None;
-        let server = self.server().await.map_err(failed)?;
-        let time = allowance.next().map_err(failed)?;
+        let server = self.server().await;
+        let timed = server.and_then(|server| allowance.next().map(|time| (server, time)));
+        let (server, time) = timed.map_err(failed)?;
         let of = (vec![sql], &self.writer.prefix);
         let at = (&self.writer.pool, server);
         let ran = selected(self.tx.conn(), at, of, time).await;

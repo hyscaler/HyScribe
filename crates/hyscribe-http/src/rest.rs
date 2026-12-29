@@ -360,11 +360,8 @@ impl hyscribe_rest::Site for Rest<'_> {
             mobile_hint: None,
             isolated: false,
         };
-        // `user_can_richedit()` lets a visitor have the editor.
-        let rich = match self.user {
-            0 => Some(b"true".to_vec()),
-            user => self.reads.user_option(user, "rich_editing"),
-        };
+        // The routes that print a form are for users who may edit the theme.
+        let rich = self.reads.user_option(self.user, "rich_editing");
         let menus = || RenderSite::taxonomy_terms(&self.reads.reads, "nav_menu");
         let nav_menus = hyscribe_admin::assets::Urls::admin_url(&self.reads, "nav-menus.php");
         let forms = hyscribe_admin::widgets::Forms::new(menus, nav_menus, (rich, &browser));

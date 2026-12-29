@@ -1422,6 +1422,15 @@ fn wait<T>(handle: &Handle, work: impl Future<Output = T>) -> Result<T, String> 
     tokio::task::block_in_place(|| handle.block_on(wait_for(until, work)))
 }
 
+/// [`wait`] for what may fail itself, that failure worded by `word`.
+fn wait_read<T, E>(
+    handle: &Handle,
+    work: impl Future<Output = Result<T, E>>,
+    word: fn(E) -> String,
+) -> Result<T, String> {
+    wait(handle, work).and_then(|read| read.map_err(word))
+}
+
 async fn wait_for<T>(
     until: Option<std::time::Instant>,
     work: impl Future<Output = T>,
@@ -1682,7 +1691,7 @@ impl Live {
         if let Some((db, _, handle)) = self.read_session()
             && outside
         {
-            return wait(handle, work(Read::Shadow(db)))?.map_err(failed);
+            return wait_read(handle, work(Read::Shadow(db)), failed);
         }
         self.ask(Box::new(move |write| work(Read::Action(write))))
     }
@@ -1770,7 +1779,8 @@ impl Live {
                         return done.and_then(|()| Err(DbError::out_of_time().to_string()));
                     }
                     Ok(Some(pending))
-                })??;
+                })
+                .and_then(|begun| begun)?;
                 match write {
                     Some(pending) => finish_commit(handle, pending),
                     None => Ok(()),
@@ -2009,7 +2019,7 @@ impl hyscribe_ext::Site for Live {
             && lock(&self.9).leaves(Tables::NONE.with(Table::Options))
         {
             let read = unexpired_transient_in(db, name, site);
-            let read = wait(handle, read)?.map_err(failed)?;
+            let read = wait_read(handle, read, failed)?;
             // One past its timeout is left to the writer below, which deletes it.
             if let Some(value) = read {
                 return Ok(found(value));
@@ -2029,8 +2039,7 @@ impl hyscribe_ext::Site for Live {
         // A page's reads go through its read session, which needs no writer.
         if let Some((reader, _, handle)) = self.read_session() {
             let peeked = peek_transient_in(reader, name, site);
-            let peeked = wait(handle, peeked)?;
-            return peeked.map(found).map_err(failed);
+            return wait_read(handle, peeked, failed).map(found);
         }
         let name = name.to_string();
         let peeked: Work<_, _> = Box::new(move |write| {
@@ -2098,8 +2107,7 @@ impl hyscribe_ext::Site for Live {
             (args, outgoing),
             allowed,
         );
-        let fetched = wait(handle, sent)?;
-        let fetched = fetched.map_err(failed)?;
+        let fetched = wait_read(handle, sent, failed)?;
         Ok((fetched.status, fetched.headers, fetched.body))
     }
 
@@ -3150,7 +3158,8 @@ impl hyscribe_ext::Site for Live {
             };
             if let Some(db) = on {
                 let ran = db.extension(slug, statement, bounds);
-                return wait(handle, ran).map_err(Unanswered::Failed)?;
+                let ran = wait(handle, ran).map_err(Unanswered::Failed);
+                return ran.and_then(|answer| answer);
             }
         }
         let (slug, statement) = (slug.to_string(), statement.clone());
@@ -3189,15 +3198,13 @@ impl hyscribe_ext::Site for Live {
                 }
                 let writer = writer.clone().ok_or(READ_ONLY)?;
                 let open = Open::begin(writer, TRANSACTION);
-                let open = wait(handle, open)?;
-                let begun = open.map(|open| {
+                wait_read(handle, open, failed).map(|open| {
                     let until = open.until();
                     let slugs = vec![slug.to_string()];
                     *lock(&self.9) = Opened::Open(Box::new(open), handle.clone(), slugs);
                     handle.spawn(expire(self.9.clone(), until));
                     Begun::Transaction
-                });
-                begun.map_err(failed)
+                })
             }
             _ => {
                 let savepoint: Work<_, _> =
@@ -3255,7 +3262,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let listed = reader.columns(&table);
-            return wait(handle, listed)?.map_err(shown);
+            return wait_read(handle, listed, shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().columns(&table).await })
@@ -3268,7 +3275,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let found = reader.has_table(&table);
-            return wait(handle, found)?.map_err(shown);
+            return wait_read(handle, found, shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().has_table(&table).await })
@@ -3279,7 +3286,7 @@ impl hyscribe_ext::Site for Live {
         let table = table.to_string();
         if let Some((reader, _, handle)) = self.read_session() {
             let listed = reader.indexes(&table);
-            return wait(handle, listed)?.map_err(shown);
+            return wait_read(handle, listed, shown);
         }
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().indexes(&table).await })
@@ -3496,8 +3503,8 @@ impl hyscribe_ext::Site for Live {
         let parent = if post == 0 {
             None
         } else {
-            let found = wait(&kept.handle, kept.site.db.post(post)).map_err(Unkept::Failed)?;
-            let found = found.map_err(|why| Unkept::Failed(failed(why)))?;
+            let read = kept.site.db.post(post);
+            let found = wait_read(&kept.handle, read, failed).map_err(Unkept::Failed)?;
             let edit = [Value::Int(i64::try_from(post).unwrap_or_default())];
             let site = (&*kept.site, kept.handle.clone(), crate::now());
             if !user_can(site, user, ("edit_post", &edit)) {

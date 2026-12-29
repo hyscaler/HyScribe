@@ -1286,8 +1286,9 @@ fn items(context: &Context, params: &Params, kind: Kind) -> Result<Response, Res
     let request = render_request(context);
     let mut rendering = rendering(context, params, &request);
     let mut prepared = |post| prepare::post(context, params, kind, post, &mut rendering);
-    let data: Result<Vec<Value>, RestError> =
-        shown.map(|post| Ok(prepared(post)?.into_data())).collect();
+    let data: Result<Vec<Value>, RestError> = shown
+        .map(|post| prepared(post).map(Response::into_data))
+        .collect();
     let data = data?;
     let mut response = Response::new(crate::response::list(data), 200);
     let collection = context.rest_url(&kind.items_route());

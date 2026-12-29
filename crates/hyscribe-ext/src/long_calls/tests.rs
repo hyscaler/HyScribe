@@ -35,6 +35,11 @@ fn four_clients_and_one_slot_each() {
     let pool = Pool::default();
     assert!(Call::new(&pool, &Superglobals::default()).is_none());
     assert!(client(&pool, "unknown").is_none());
+    let sent = Superglobals {
+        server: vec![("REMOTE_ADDR".into(), b"\xff".to_vec())],
+        ..Superglobals::default()
+    };
+    assert!(Call::new(&pool, &sent).is_none());
     let mut first = client(&pool, "192.0.2.1").unwrap();
     assert!(first.pending());
     assert!(first.admit());

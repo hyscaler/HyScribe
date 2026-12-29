@@ -40,6 +40,7 @@ use crate::grants::{
 use crate::host::{Chain, InitRead, Lifecycle, Phase, State, Transaction};
 use crate::images;
 use crate::lists::{self, Unlisted, UserList};
+use crate::long_calls::Wait;
 use crate::manifest::replaced_folder;
 use crate::random;
 use crate::request::{Answer as Reply, COMMENT_CLAUSES, Cookie, Fired, Shared, lock};
@@ -88,26 +89,19 @@ enum Link {
 }
 
 /// `current-screen.screen`: `get_current_screen()` (SDK 0.10).
-#[derive(ComponentType, Lower, Clone, Debug, PartialEq, Eq)]
-#[component(record)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CurrentScreen {
     /// `id`.
-    #[component(name = "id")]
     pub id: String,
     /// `base`.
-    #[component(name = "base")]
     pub base: String,
     /// `action`, `add` or empty.
-    #[component(name = "action")]
     pub action: String,
     /// `post_type`, empty for none.
-    #[component(name = "post-type")]
     pub post_type: String,
     /// `taxonomy`, empty for none.
-    #[component(name = "taxonomy")]
     pub taxonomy: String,
     /// `is_block_editor`.
-    #[component(name = "is-block-editor")]
     pub is_block_editor: bool,
 }
 
@@ -275,6 +269,18 @@ fn post_val(post: Post) -> Val {
     ])
 }
 
+fn screen_val(screen: CurrentScreen) -> Val {
+    let text = |name: &str, text: String| (name.to_string(), Val::String(text));
+    Val::Record(vec![
+        text("id", screen.id),
+        text("base", screen.base),
+        text("action", screen.action),
+        text("post-type", screen.post_type),
+        text("taxonomy", screen.taxonomy),
+        ("is-block-editor".into(), Val::Bool(screen.is_block_editor)),
+    ])
+}
+
 fn found_val(found: Found) -> Val {
     Val::Record(vec![
         (
@@ -302,6 +308,14 @@ fn result_val(result: Result<Option<Val>, SdkError>) -> Val {
     Val::Result(result.map(|value| value.map(Box::new)).map_err(error))
 }
 
+/// Begins a host call: its time counts as the host's and what it waits for
+/// ends with a longer call's own time.
+fn enter(state: &mut State) -> wasmtime::Result<Option<Wait>> {
+    state.within_page()?;
+    state.meter.host_entered();
+    state.within_call().map(|()| state.wait())
+}
+
 /// A host function of `Val`s: its one result from the store and its
 /// params, its time counted as the host's. Every host function is made by
 /// this or [`timed`], so none runs past the page ([`State::within_page`]).
@@ -310,15 +324,11 @@ fn dynamic(
 ) -> impl Fn(Cx<'_>, ComponentFunc, &[Val], &mut [Val]) -> wasmtime::Result<()> + Send + Sync + 'static
 {
     move |mut cx, _, params, results| {
-        cx.data_mut().within_page()?;
-        cx.data_mut().meter.host_entered();
-        cx.data_mut().within_call()?;
-        let _wait = cx.data().wait();
+        let _wait = enter(cx.data_mut())?;
         let value = answer(cx.data_mut(), params);
         let slots = results.iter_mut().zip([value]);
         slots.for_each(|(result, value)| *result = value);
-        resume(&mut cx)?;
-        Ok(())
+        resume(&mut cx)
     }
 }
 
@@ -327,10 +337,7 @@ fn timed<P, R>(
     call: impl Fn(Cx<'_>, P) -> wasmtime::Result<R> + Send + Sync + 'static,
 ) -> impl Fn(Cx<'_>, P) -> wasmtime::Result<R> + Send + Sync + 'static {
     move |mut cx, params| {
-        cx.data_mut().within_page()?;
-        cx.data_mut().meter.host_entered();
-        cx.data_mut().within_call()?;
-        let _wait = cx.data().wait();
+        let _wait = enter(cx.data_mut())?;
         let answer = call(cx.as_context_mut(), params);
         resume(&mut cx)?;
         answer
@@ -7305,7 +7312,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_commit "alter" => |mut cx: Cx<'_>, (sql,): (String,)| answer(alter_table(cx.data_mut(), &sql)),
         }),
         interface!(linker, "current-screen", 9, {
-            func_wrap "get" => |cx: Cx<'_>, ()| Ok((cx.data().live().ok().and_then(|(_, shared, _)| shared.screen()),)),
+            func_new "get" => dynamic(|state, _| {
+                let screen = state.live().ok().and_then(|(_, shared, _)| shared.screen());
+                Val::Option(screen.map(|screen| Box::new(screen_val(screen))))
+            }),
         }),
         interface!(linker, "shortcodes", 0, {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_shortcode(cx.data_mut(), args)),

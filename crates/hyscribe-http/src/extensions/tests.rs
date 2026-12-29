@@ -3958,6 +3958,9 @@ async fn the_cron_publishes_an_extension_s_posts_as_php() {
                 .await
                 .unwrap()
         };
+        none.fire(&mut write, "ext_event", Vec::new())
+            .await
+            .unwrap();
         let none = none.registrations(&mut write).await;
         assert!(none.args.is_empty() && none.types.is_empty());
         let types = cron.registrations(&mut write).await.types;
@@ -5873,6 +5876,20 @@ async fn a_host_wait_ends_at_the_call_deadline() {
     let real = std::time::Instant::now() + std::time::Duration::from_millis(20);
     let bounded = hyscribe_ext::within_deadline(real, || remaining(QUERY_TIME));
     assert!(bounded <= std::time::Duration::from_millis(20));
+}
+
+/// A step of a call whose time is over is not begun.
+#[test]
+fn a_step_after_the_deadline_fails() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let step = || runtime.block_on(during_call(async { Ok::<_, DbError>(17) }));
+    assert_eq!(step().unwrap(), 17);
+    let late = hyscribe_ext::within_deadline(std::time::Instant::now(), step);
+    let out = DbError::out_of_time().to_string();
+    assert_eq!(late.unwrap_err().to_string(), out);
 }
 
 #[tokio::test(start_paused = true)]

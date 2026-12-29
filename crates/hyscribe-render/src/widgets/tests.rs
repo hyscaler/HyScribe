@@ -93,6 +93,38 @@ fn legacy_widgets_match_php() {
     assert_eq!(lines.len(), 108);
 }
 
+/// A block naming a stored widget shows it where it is inactive, as a block
+/// theme has no other sidebar, and one naming a widget nobody registered
+/// shows nothing.
+#[test]
+fn a_block_shows_the_stored_widget_it_names() {
+    let shown = |sidebars: &[u8], block: &str| {
+        let site = Widgets {
+            install: crate::fixture::DefaultInstall {
+                home: b"http://127.0.0.1:8081".to_vec(),
+            },
+            options: vec![
+                ("sidebars_widgets".into(), sidebars.to_vec()),
+                (
+                    "widget_text".into(),
+                    br#"a:1:{i:2;a:2:{s:5:"title";s:4:"Kept";s:4:"text";s:4:"Body";}}"#.to_vec(),
+                ),
+            ],
+        };
+        let request = Request::default();
+        let html = Renderer::new(&twentytwentyfive(), &site, &request).render(block.as_bytes());
+        String::from_utf8(html).unwrap()
+    };
+    let inactive = br#"a:1:{s:19:"wp_inactive_widgets";a:1:{i:0;s:6:"text-2";}}"#;
+    let placed = br#"a:1:{s:9:"sidebar-1";a:1:{i:0;s:6:"text-2";}}"#;
+    let named = r#"<!-- wp:legacy-widget {"id":"text-2"} /-->"#;
+    let html = shown(inactive, named);
+    assert!(html.contains("Kept") && html.contains("Body"), "{html}");
+    assert_eq!(shown(placed, named), "");
+    let unknown = r#"<!-- wp:legacy-widget {"idBase":"nobody"} /-->"#;
+    assert_eq!(shown(inactive, unknown), "");
+}
+
 /// Without the salts `wp_hash()` signs with, no instance checks out.
 #[test]
 fn no_salts_no_signed_instances() {

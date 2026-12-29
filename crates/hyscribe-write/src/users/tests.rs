@@ -648,6 +648,19 @@ async fn links_and_their_categories_go_with_the_user() {
         .await
         .unwrap();
     let categories = async |w: &mut Write<'_>| w.object_terms(link, "link_category").await.unwrap();
+    write.commit().await.unwrap();
+    for budget in 0.. {
+        let mut write = writer.begin_on(&mut outer).await.unwrap();
+        write.fail_after(budget);
+        match wp_delete_user(&mut write, author, None, &admin()).await {
+            Ok(_) => break,
+            Err(err) => assert!(
+                matches!(&err, Error::Db(db) if db.to_string().contains("budget is spent")),
+                "{err:?}"
+            ),
+        }
+    }
+    let mut write = writer.begin_on(&mut outer).await.unwrap();
     assert_eq!(categories(&mut write).await.len(), 1);
     let heard = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
     let ctx = admin();

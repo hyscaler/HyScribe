@@ -2856,12 +2856,12 @@ impl Shared {
         };
         store.data_mut().whole = self.limits(extension).0;
         let answer = func.and_then(|func| {
-            if let Some((call, nonce)) = longer {
+            let ready = longer.map_or(Ok(()), |(call, nonce)| {
                 store.data_mut().long_call = Some(call);
-                let ticks = store.data_mut().handler_deadline(nonce)?;
-                store.set_epoch_deadline(ticks);
-            }
-            let typed = func.typed::<P, R>(&store);
+                let ticks = store.data_mut().handler_deadline(nonce);
+                ticks.map(|ticks| store.set_epoch_deadline(ticks))
+            });
+            let typed = ready.and_then(|()| func.typed::<P, R>(&store));
             let answer = typed.and_then(|typed| typed.call(&mut store, args));
             answer.map(|answer| (func, answer))
         });

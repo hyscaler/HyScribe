@@ -497,6 +497,12 @@ impl Actions<'_> {
     }
 }
 
+/// Commits `write` within the call's time.
+async fn committed(write: Write<'_>) -> Result<(), hyscribe_write::Error> {
+    let done = commit(hyscribe_ext::call_deadline(), Pending::Write(write)).await;
+    done.map_err(hyscribe_write::Error::from)
+}
+
 /// The attachment of the same cover picture made before, by its `hash`
 /// and type, looked for once begun.
 async fn found(
@@ -522,8 +528,7 @@ async fn covered(
     let hash = Value::String(hash.as_bytes().to_vec());
     let add = add_metadata(&mut write, Meta::Post, id, "_cover_hash", &hash, false);
     during_call(add).await?;
-    commit(hyscribe_ext::call_deadline(), Pending::Write(write)).await?;
-    Ok(id)
+    committed(write).await.map(|()| id)
 }
 
 /// The attachment of `prepared` inserted as one action, once begun.
@@ -534,8 +539,7 @@ pub(crate) async fn inserted(
 ) -> Result<u64, hyscribe_write::Error> {
     let mut write = write?;
     let id = during_call(attach(&mut write, ctx, prepared)).await?;
-    commit(hyscribe_ext::call_deadline(), Pending::Write(write)).await?;
-    Ok(id)
+    committed(write).await.map(|()| id)
 }
 
 /// What `generate()` made of the attachment `id` saved as one action, once
@@ -561,8 +565,7 @@ pub(crate) async fn saved(
         during_call(update).await?;
     }
     during_call(save(&mut write, id, generated)).await?;
-    commit(hyscribe_ext::call_deadline(), Pending::Write(write)).await?;
-    Ok(())
+    committed(write).await
 }
 
 /// `wp_insert_attachment()` of `prepared` in `write`, then its alt text:

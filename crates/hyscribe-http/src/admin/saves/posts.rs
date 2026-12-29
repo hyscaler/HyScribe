@@ -1359,10 +1359,10 @@ fn sent_terms(hierarchical: bool, given: &Value) -> Value {
 /// one not registered for `post_type`, whose terms PHP sets too for whoever may
 /// write a draft.
 fn core_taxonomy(name: &[u8], post_type: &str) -> Option<(Registered, String)> {
-    let name = std::str::from_utf8(name).ok()?;
-    let core = Registered::core(name)?;
+    let name = String::from_utf8_lossy(name);
+    let core = Registered::core(&name)?;
     let registered = core.object_types.iter().any(|of| of == post_type);
-    let assign = taxonomy_cap(name, "assign_terms").filter(|_| registered)?;
+    let assign = taxonomy_cap(&name, "assign_terms").filter(|_| registered)?;
     Some((core, assign))
 }
 

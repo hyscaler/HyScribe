@@ -332,8 +332,11 @@ pub struct OwnType {
     pub in_nav_menus: bool,
     /// `rest_get_route_for_post_type_items()`.
     pub items_route: String,
-    /// `template` holds blocks, which a new post's editor starts with.
-    pub template: bool,
+    /// `template`: the blocks a new post's editor starts with.
+    pub template: Value,
+    /// `template_lock`: what of them the editor keeps, `all`, `insert` or
+    /// `contentOnly`.
+    pub template_lock: Value,
     /// Its labels.
     pub labels: Labels,
     /// `supports`.
@@ -407,7 +410,8 @@ impl OwnType {
                 let namespace: String = given("rest_namespace", "wp/v2");
                 format!("/{namespace}/{}", given("rest_base", name))
             },
-            template: truthy(args, "template", false),
+            template: given(args, "template").cloned().unwrap_or_default(),
+            template_lock: given(args, "template_lock").cloned().unwrap_or_default(),
             labels: Labels::of(name, args, hierarchical),
             supports,
             caps,

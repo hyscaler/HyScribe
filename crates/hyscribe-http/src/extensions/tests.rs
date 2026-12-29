@@ -479,6 +479,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
                 hierarchical: true,
                 object_types: vec!["ext_item".into()],
                 counter: None,
+                default_term: false,
             }],
             statuses: Vec::new(),
         };
@@ -818,6 +819,7 @@ async fn a_request_writes_its_posts_as_its_user() {
         hierarchical: true,
         object_types: Vec::new(),
         counter: None,
+        default_term: false,
     };
     let terms = asked(&page, move |live| {
         live.write_terms(&TermCall::Delete(kind, 1))
@@ -837,6 +839,7 @@ fn term_writes(live: &Live, post: u64) -> Vec<Result<Termed, String>> {
         hierarchical: true,
         object_types: vec!["ext_item".into()],
         counter: None,
+        default_term: false,
     };
     let args = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
     let insert = |name: &str, given: &str| TermCall::Insert(own.clone(), name.into(), args(given));
@@ -1522,6 +1525,7 @@ fn what_is_not_served_yet() {
         hierarchical: true,
         object_types: Vec::new(),
         counter: None,
+        default_term: false,
     };
     let delete = hyscribe_ext::TermCall::Delete(own, 1);
     let unwritten = unserved
@@ -3953,14 +3957,9 @@ async fn the_cron_publishes_an_extension_s_posts_as_php() {
         };
         let none = none.registrations(&mut write).await;
         assert!(none.args.is_empty() && none.types.is_empty());
-        // PHP gives the posts of `ext_item` its taxonomy's default term.
         let types = cron.registrations(&mut write).await.types;
         let item = types.iter().find(|(name, _)| name == "ext_item");
-        let why = match item {
-            Some((_, Err(err))) => format!("{err:?}"),
-            _ => panic!("ext_item is taken"),
-        };
-        assert!(why.contains("a taxonomy with a default term"), "{why}");
+        assert!(item.is_some_and(|(_, taken)| taken.is_ok()));
         let ctx = Context {
             user: 0,
             can_publish: false,

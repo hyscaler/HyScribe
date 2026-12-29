@@ -910,7 +910,8 @@ pub(super) async fn edit_post(
     Edit { mut data, autosave }: Edit,
 ) -> Result<Option<&'static str>, Error> {
     let own_type = registered(site, &post.post_type)?;
-    let caps = load_caps(write, (asked, site), Some(id)).await?;
+    let mut caps = load_caps(write, (asked, site), Some(id)).await?;
+    links_too(write, &mut caps, data.get("tax_input")).await?;
     data.unset("filter");
     data.set(
         "post_type",
@@ -960,19 +961,21 @@ pub(super) async fn edit_post(
                 _ => {
                     let screens = site.registered_taxonomies();
                     let screen = screens.iter().find(|own| own.name.as_bytes() == name);
-                    let Some(screen) = screen else {
+                    let (own, assign) = match screen {
+                        Some(screen) => (taken(screen), screen.assign_terms.clone()),
                         // `get_taxonomy()` finds none of a name no one registered.
-                        if taxonomy_cap(&text(&name), "assign_terms").is_none() {
-                            continue;
-                        }
-                        return Err(Error::Unported("another taxonomy of core's"));
+                        None => match core_taxonomy(&name) {
+                            Some(core) => core,
+                            None => continue,
+                        },
                     };
-                    if caps.can(&screen.assign_terms, &[]) {
+                    if caps.can(&assign, &[]) {
                         // PHP's `array_map()` of a text is a fatal error.
-                        if screen.hierarchical && !matches!(given, Value::Array(_)) {
+                        if own.hierarchical && !matches!(given, Value::Array(_)) {
                             return Err(Error::Unported("a text for the terms of a taxonomy"));
                         }
-                        own_terms.push((taken(screen), sent_terms(screen, given)));
+                        let sent = sent_terms(own.hierarchical, given);
+                        own_terms.push((own, sent));
                     }
                     continue;
                 }
@@ -1338,18 +1341,37 @@ fn tag_names(names: &[u8]) -> Vec<Value> {
 
 /// The terms sent of an extension's taxonomy as `wp_insert_post()` sets them:
 /// the IDs of a hierarchical one, the names of a flat one, slashed.
-fn sent_terms(taxonomy: &TaxonomyScreen, given: &Value) -> Value {
+fn sent_terms(hierarchical: bool, given: &Value) -> Value {
     let Value::Array(list) = given else {
         return Value::String(addslashes(&given.to_php_string()));
     };
     let terms = list.iter().map(|(key, term)| {
-        let term = match taxonomy.hierarchical {
+        let term = match hierarchical {
             true => Value::Int(term.to_int()),
             false => wp_slash(term.clone()),
         };
         (key.clone(), term)
     });
     Value::Array(terms.filter(|(_, term)| !term.is_empty()).collect())
+}
+
+/// The core taxonomy `name` that is neither the categories nor the tags, as
+/// its terms' writes take it, and the capability that assigns them.
+fn core_taxonomy(name: &[u8]) -> Option<(Registered, String)> {
+    let name = std::str::from_utf8(name).ok()?;
+    Some((Registered::core(name)?, taxonomy_cap(name, "assign_terms")?))
+}
+
+/// Reads what `caps` needs for the links' categories, where `sent` has some.
+async fn links_too(
+    write: &mut Write<'_>,
+    caps: &mut Caps,
+    sent: Option<&Value>,
+) -> Result<(), DbError> {
+    if sent.is_some_and(|sent| sent.get_str("link_category").is_some()) {
+        caps.read_option(write, "link_manager_enabled").await?;
+    }
+    Ok(())
 }
 
 /// `array_map( 'absint', $terms )` of a hierarchical taxonomy's.
@@ -1374,7 +1396,7 @@ async fn bulk_own_terms(
         let linked = screen.object_types.iter().any(|name| name == post_type);
         if !linked || !screen.quick_edit {
             if let Some(sent) = lookup(sent, &screen.name).filter(|terms| !terms.is_empty()) {
-                own_terms.push((taken(screen), sent_terms(screen, sent)));
+                own_terms.push((taken(screen), sent_terms(screen.hierarchical, sent)));
             }
             continue;
         }
@@ -1393,6 +1415,14 @@ async fn bulk_own_terms(
         let kept = terms.into_iter().filter(|term| !term.is_empty());
         let list = (0..).zip(kept).map(|(at, term)| (Key::Int(at), term));
         own_terms.push((taken(screen), Value::Array(list.collect())));
+    }
+    for (name, sent) in sent.iter().filter(|(_, sent)| !sent.is_empty()) {
+        // `bulk_edit_posts()` unsets the format, which has a field of its own.
+        let core = core_taxonomy(&name.to_php_string());
+        let core = core.filter(|(core, _)| core.name != "post_format");
+        if let Some((core, _)) = core.filter(|(_, assign)| caps.can(assign, &[])) {
+            own_terms.push((core, sent_terms(false, sent)));
+        }
     }
     Ok(own_terms)
 }
@@ -1462,7 +1492,10 @@ async fn bulk_edit_posts(
                 (b"post_format", Value::String(_)) => {}
                 (name, terms) => {
                     let own = screens.iter().find(|own| own.name.as_bytes() == name);
-                    if own.is_none() && taxonomy_cap(&text(name), "assign_terms").is_none() {
+                    // A text of core's other taxonomies is saved as it was sent.
+                    let known = taxonomy_cap(&text(name), "assign_terms").is_some();
+                    let other = core_taxonomy(name).is_some() && terms.as_bytes().is_some();
+                    if own.is_none() && (!known || other) {
                         continue;
                     }
                     let new = match (own, terms) {
@@ -1503,7 +1536,8 @@ async fn bulk_edit_posts(
         }) {
             return Err(Error::Unported("a post type other than post and page"));
         }
-        let caps = load_caps(write, (asked, site), Some(id)).await?;
+        let mut caps = load_caps(write, (asked, site), Some(id)).await?;
+        links_too(write, &mut caps, shared.get("tax_input")).await?;
         let editable = caps.can("edit_post", &[Value::Int(signed)]);
         let Some(post) = post.filter(|_| editable && !children.contains(&signed)) else {
             skipped += 1;

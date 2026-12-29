@@ -12,7 +12,7 @@ pub(super) fn answer(variant: &str, role: &str, screen: &str) -> Option<String> 
     let site = Role(Box::leak(format!("{variant}:{role}").into_boxed_str()));
     let (file, query) = screen.split_once('?').unwrap_or((screen, ""));
     let answer = if file == "post-new.php" {
-        post_new(&site, query)?
+        post_new(&site, &NewPostArgs::parse(query)?)?
     } else {
         let uri = format!("/hs-admin/post?{query}");
         let canonical = format!("{SITE}{uri}");
@@ -76,7 +76,7 @@ fn the_editor_is_not_ported() {
         (
             "default",
             "administrator",
-            "post-new.php?post_type=page&x=1",
+            "post-new.php?post_type=page&taxonomy=x",
         ),
         ("default", "administrator", "post-new.php?post_type[]=page"),
         ("default", "author", "post.php?post=1&action=edit"),
@@ -105,7 +105,43 @@ fn a_missing_theme_refuses_alike() {
 #[test]
 fn the_classic_editor_s_arguments_change_no_refusal() {
     let site = Role("subscriber");
-    let refused = |query: &str| post_new(&site, query).is_some();
-    assert!(refused("") && refused("classic-editor=1&classic-editor__forget"));
-    assert!(!refused("classic-editor=1&other=1") && !refused("other=1"));
+    let refused = |query: &str| {
+        let args = NewPostArgs::parse(query);
+        args.map(|args| post_new(&site, &args).is_some())
+    };
+    let read = "classic-editor=1&classic-editor__forget&other=1&message=1&revision=2";
+    assert_eq!((refused(""), refused(read)), (Some(true), Some(true)));
+    for unported in super::UNPORTED {
+        assert_eq!(refused(&format!("{unported}=1")), None, "{unported}");
+    }
+}
+
+/// The notice a new post's address names is kept for the classic editor.
+#[test]
+fn a_new_post_keeps_the_notice_of_its_address() {
+    let args = NewPostArgs::parse("message=5&revision=3&other=1").unwrap();
+    assert_eq!(args.message.as_deref(), Some("5"));
+    assert_eq!(args.revision.as_deref(), Some("3"));
+    let none = NewPostArgs::parse("other=1").unwrap();
+    assert_eq!((none.message, none.revision), (None, None));
+}
+
+/// The fields a new post starts with: escaped, and none of a lone 0.
+#[test]
+fn a_new_post_takes_the_fields_of_its_address() {
+    let filled = |query: &str| {
+        let args = NewPostArgs::parse(query).unwrap();
+        let mut post = Post {
+            title: b"Auto Draft".to_vec(),
+            ..Post::default()
+        };
+        args.fill(&mut post);
+        let fields = [post.title, post.content, post.excerpt];
+        fields.map(|field| String::from_utf8(field).unwrap())
+    };
+    assert_eq!(
+        filled("post_title=a+%3Cb%3E&content=%22c%22&excerpt=d%27s"),
+        ["a &lt;b&gt;", "&quot;c&quot;", "d&#039;s"]
+    );
+    assert_eq!(filled("post_title=0&content=00&excerpt="), ["", "00", ""]);
 }

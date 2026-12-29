@@ -2304,7 +2304,7 @@ fn a_package_file_stays_in_its_public_folder() {
 }
 
 /// A taxonomy's term writes are served over the extension's own post
-/// types, counted as core counts them and without a default term; its
+/// types, posts and pages, counted as core counts them; its
 /// `assign_terms` capability is `edit_posts` unless it names its own.
 #[test]
 fn taxonomies_whose_term_writes_are_ported() {
@@ -2323,6 +2323,7 @@ fn taxonomies_whose_term_writes_are_ported() {
         hierarchical,
         object_types: vec!["ext_item".into()],
         counter: None,
+        default_term: false,
     };
     let types = (&["ext_item"][..], &[][..]);
     assert_eq!(
@@ -2343,10 +2344,16 @@ fn taxonomies_whose_term_writes_are_ported() {
     let empty = taxonomy(vec![("update_count_callback", text(""))]);
     assert_eq!(ported(&empty, types), Ok((own(false), "edit_posts".into())));
     let unported = |what: &str| Err(SdkError::Failed(format!("{what} is not ported")));
-    let defaulted = taxonomy(vec![("default_term", text("Uncategorized"))]);
+    let defaulted = OwnTaxonomy {
+        default_term: true,
+        ..own(false)
+    };
     assert_eq!(
-        ported(&defaulted, types),
-        unported("a taxonomy with a default term")
+        ported(
+            &taxonomy(vec![("default_term", text("Uncategorized"))]),
+            types
+        ),
+        Ok((defaulted, "edit_posts".into()))
     );
     let counted = taxonomy(vec![("update_count_callback", text("_shop_term_recount"))]);
     assert_eq!(
@@ -2377,8 +2384,19 @@ fn taxonomies_whose_term_writes_are_ported() {
     );
     assert_eq!(
         ported(&taxonomy(vec![]), (&["ext_note"], &[])),
-        unported("a taxonomy of post types no extension registered")
+        unported("a taxonomy of post types that are not posts, pages or an extension's")
     );
+    // Linked to core's posts and pages, alone or with an extension's type.
+    let linked = |types: &[&str]| Taxonomy {
+        object_types: strings_of(types).into_iter().collect(),
+        ..taxonomy(vec![])
+    };
+    for of in [&["post"][..], &["page", "post"], &["ext_item", "post"]] {
+        assert!(ported(&linked(of), types).is_ok(), "{of:?}");
+    }
+    for of in [&["attachment"][..], &["post", "nav_menu_item"]] {
+        assert!(ported(&linked(of), types).is_err(), "{of:?}");
+    }
 }
 
 /// A site that answers a term write with another kind of answer than the
@@ -2428,6 +2446,7 @@ fn tax_input_leaves_out_what_php_leaves_out() {
         hierarchical: false,
         object_types: vec![],
         counter: None,
+        default_term: false,
     };
     let found = (own(), "edit_posts".to_string());
     assert_eq!(left_out(Ok(found.clone())), Ok(Some(found)));
@@ -4641,6 +4660,7 @@ fn a_count_write_answers_as_the_site_did() {
         hierarchical: false,
         object_types: Vec::new(),
         counter: None,
+        default_term: false,
     };
     let count = |id| TermCall::Count(own(), vec![id]);
     assert_eq!(counted(state, site.as_ref(), &count(1)), Ok(()));
@@ -5186,7 +5206,7 @@ fn the_terms_of_another_extension_are_assigned_where_named() {
     let taxonomies = vec![
         taxonomy("brand", r#"{"hierarchical":true}"#),
         taxonomy("label", r#"{"capabilities":{"assign_terms":"label_it"}}"#),
-        taxonomy("odd", r#"{"default_term":"none"}"#),
+        taxonomy("odd", r#"{"update_count_callback":"none"}"#),
         taxonomy("unread", "{}"),
         taxonomy("unnamed", "{}"),
     ];

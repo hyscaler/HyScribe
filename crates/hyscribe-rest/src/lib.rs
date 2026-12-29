@@ -150,6 +150,8 @@ pub trait Site {
     fn terms(&self, query: &TermQuery) -> Vec<Term>;
     /// How many terms `query` selects, without its limit and offset.
     fn count_terms(&self, query: &TermQuery) -> u64;
+    /// The `term_taxonomy_id`s of the terms `query` selects.
+    fn term_taxonomy_ids(&self, query: &TermQuery) -> Vec<u64>;
     /// `get_term_link( $term, $taxonomy )`.
     fn term_link(&self, taxonomy: &str, term: &Term) -> String;
     /// `get_post( $id )`.

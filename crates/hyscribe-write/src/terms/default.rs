@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The `default_term` of a taxonomy an extension registers, which
+//! `register_taxonomy()` creates and keeps in `default_term_<name>`.
+
+use hyscribe_db::{Db, DbError, Write};
+use hyscribe_model::TermQuery;
+use hyscribe_phpser::{Value, php_trim, stripslashes};
+use hyscribe_render::formatting::sanitize_title;
+
+use super::edit::insert;
+use super::objects::TermRef;
+use super::{Registered, TermArgs, TermError, TermIds, existing, exists_slug, sanitize_name};
+use crate::options::update_option;
+use crate::steps::Steps;
+
+/// The most characters `wp_terms.name` holds; PHP's database class refuses
+/// to insert a longer name.
+const NAME_CHARS: usize = 200;
+
+/// The `default_term` argument as `WP_Taxonomy::set_props()` reads it, its
+/// texts slashed as `wp_insert_term()` takes them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DefaultTerm {
+    /// `name`.
+    pub name: Vec<u8>,
+    /// `slug`.
+    pub slug: Vec<u8>,
+    /// `description`.
+    pub description: Vec<u8>,
+}
+
+impl DefaultTerm {
+    /// The default term `args` of `register_taxonomy()` give: a name, or an
+    /// array of the three texts. None where it is empty, or where its name
+    /// is one no term can have.
+    pub fn of(args: &Value) -> Option<DefaultTerm> {
+        let given = args.get_str("default_term")?;
+        let text = |key| given.get_str(key).map(Value::to_php_string);
+        let default = match given {
+            Value::Array(_) => DefaultTerm {
+                name: text("name").unwrap_or_default(),
+                slug: text("slug").unwrap_or_default(),
+                description: text("description").unwrap_or_default(),
+            },
+            given if given.is_empty() => return None,
+            name => DefaultTerm {
+                name: name.to_php_string(),
+                ..DefaultTerm::default()
+            },
+        };
+        let name = sanitize_name(&default.name);
+        let chars = String::from_utf8_lossy(&name).chars().count();
+        (!php_trim(&name).is_empty() && chars <= NAME_CHARS).then_some(default)
+    }
+
+    /// Whether `stored`, the option `default_term_<taxonomy>`, already names
+    /// the term `term_exists()` finds, so registering writes nothing.
+    pub async fn is_kept(
+        &self,
+        db: &Db,
+        taxonomy: &str,
+        stored: Option<&[u8]>,
+    ) -> Result<bool, DbError> {
+        let Some(stored) = stored else {
+            return Ok(false);
+        };
+        let name = stripslashes(&self.name);
+        let first = |slugs: Vec<Vec<u8>>, names: Vec<Vec<u8>>| TermQuery {
+            taxonomy: taxonomy.to_string(),
+            slugs,
+            names,
+            ..TermQuery::default()
+        };
+        let slug = exists_slug(php_trim(&name)).map(String::into_bytes);
+        let by_slug = first(slug.into_iter().collect(), Vec::new());
+        let mut found = db.term_query(&by_slug).await?;
+        if found.is_empty() {
+            let by_name = first(Vec::new(), vec![sanitize_name(php_trim(&name))]);
+            found = db.term_query(&by_name).await?;
+        }
+        let found = found.iter().map(|term| term.id).min();
+        let found = found.map(|id| id.to_string().into_bytes());
+        Ok(found.as_deref() == Some(stored))
+    }
+
+    /// `register_taxonomy()`'s "Add default term": the term found by its
+    /// name or inserted, and the option that keeps its ID.
+    pub async fn keep(
+        &self,
+        write: &mut Write<'_>,
+        taxonomy: &Registered,
+    ) -> Result<(), TermError> {
+        let mut steps = Steps::new(write);
+        let found = self.found_or_inserted(&mut steps, taxonomy).await;
+        let id = steps.finish(found)?.term_id;
+        let option = format!("default_term_{}", taxonomy.name);
+        update_option(write, &option, &Value::Int(id.cast_signed()), None).await?;
+        Ok(())
+    }
+
+    async fn found_or_inserted(
+        &self,
+        steps: &mut Steps<'_, '_, TermError>,
+        taxonomy: &Registered,
+    ) -> Result<TermIds, TermError> {
+        let taxonomy = taxonomy.into();
+        if let Some(term) = existing(steps, taxonomy, TermRef::Text(&self.name)).await {
+            return Ok(TermIds::from(&term));
+        }
+        let args = TermArgs {
+            slug: Some(&sanitize_title(&self.slug)),
+            description: Some(&self.description),
+            ..TermArgs::default()
+        };
+        insert(steps, taxonomy, &self.name, &args).await
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -10,10 +10,11 @@ pub(crate) mod args;
 mod menu_items;
 pub(crate) mod meta;
 pub(crate) mod prepare;
+mod tax;
 pub(crate) mod write;
 
 use hyscribe_model::hooks::revisions_enabled;
-use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, StatusFilter, TermFilter};
+use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, StatusFilter};
 use hyscribe_phpser::{Key, Value, decode, encode, hash_equals};
 use hyscribe_render::formatting::sanitize_title_for_query;
 use hyscribe_render::rest::{Passwords, Rendering};
@@ -22,7 +23,7 @@ use hyscribe_render::{order_by, search_count, search_terms, sticky_posts};
 
 use crate::filters::entry;
 use crate::request::Params;
-use crate::response::{Response, RestError, int, object, paginate, text};
+use crate::response::{Response, RestError, int, paginate, text};
 use crate::statuses::STATUSES;
 use crate::{Context, Endpoint};
 
@@ -1026,7 +1027,7 @@ fn query(
         by => by,
     };
     query.order = order_by(&Value::String(by.to_vec()), ascending, &query);
-    query.terms = tax_query(params, kind)?;
+    tax::filter(&mut query, context, params, kind)?;
     if let Some(search) = search {
         searched(&mut query, &search);
         if orderby == b"relevance" {
@@ -1115,113 +1116,10 @@ fn query_args(context: &Context, params: &Params, kind: Kind) -> Vec<(Key, Value
     if params.get("search_semantics").is_some() {
         args.push(entry("exact", Value::Bool(true)));
     }
-    let tax = tax_args(params, kind, param("format"));
+    let tax = tax::args(params, kind, param("format"));
     args.extend(tax.map(|tax| entry("tax_query", Value::Array(tax))));
     args.push(entry("post_type", text(kind.name())));
     args
-}
-
-/// The `tax_query` of `prepare_tax_query()` with `format`'s clauses, of a
-/// request [`tax_query`] serves.
-fn tax_args(params: &Params, kind: Kind, format: Option<&Value>) -> Option<Vec<(Key, Value)>> {
-    let relation = params
-        .get("tax_relation")
-        .filter(|relation| !relation.is_empty());
-    let mut clauses: Vec<Value> = Vec::new();
-    for filter in tax_query(params, kind).unwrap_or_default() {
-        let operator = if filter.exclude { "NOT IN" } else { "IN" };
-        clauses.push(object([
-            ("taxonomy", text(filter.taxonomy)),
-            ("field", text("term_id")),
-            (
-                "terms",
-                crate::response::list(filter.terms.into_iter().map(int).collect()),
-            ),
-            ("include_children", Value::Bool(false)),
-            ("operator", text(operator)),
-        ]));
-    }
-    let numbered = |clauses: Vec<Value>| (0..).map(Key::Int).zip(clauses);
-    let formats = format.map(|_| {
-        // `unset()` leaves the others their keys.
-        let (standard, named): (Vec<_>, Vec<_>) = (0..)
-            .zip(strings(params, "format"))
-            .partition(|(_, format)| format == b"standard");
-        let of = |operator: &str| {
-            vec![
-                entry("taxonomy", text("post_format")),
-                entry("field", text("slug")),
-                entry("operator", text(operator)),
-            ]
-        };
-        let mut wanted = Vec::new();
-        if !standard.is_empty() {
-            wanted.push(Value::Array(of("NOT EXISTS")));
-        }
-        if !named.is_empty() {
-            let terms = named
-                .iter()
-                .map(|(at, format)| (Key::Int(*at), text([b"post-format-", &format[..]].concat())));
-            let mut clause = of("IN");
-            clause.insert(2, entry("terms", Value::Array(terms.collect())));
-            wanted.push(Value::Array(clause));
-        }
-        let mut formats = vec![entry("relation", text("OR"))];
-        formats.extend(numbered(wanted));
-        formats
-    });
-    let relation = relation.map(|relation| entry("relation", relation.clone()));
-    if relation.is_none() && clauses.is_empty() {
-        return formats;
-    }
-    if let Some(formats) = formats {
-        clauses.push(Value::Array(vec![
-            entry("relation", text("AND")),
-            (Key::Int(0), Value::Array(formats)),
-        ]));
-    }
-    Some(relation.into_iter().chain(numbered(clauses)).collect())
-}
-
-/// `prepare_tax_query()`: each taxonomy's terms to include and leave out.
-/// Children of terms, every term required and either of several clauses
-/// are not ported.
-fn tax_query(params: &Params, kind: Kind) -> Result<Vec<TermFilter>, RestError> {
-    let mut filters = Vec::new();
-    for (taxonomy, base) in kind.taxonomies() {
-        for (name, exclude) in [(*base, false), (kind.exclude(base), true)] {
-            let Some(limit) = params.get(name).filter(|limit| !limit.is_empty()) else {
-                continue;
-            };
-            let field = |key: &str| limit.get_str(key).filter(|value| !value.is_empty());
-            let terms = if crate::schema::is_list(limit) {
-                Some(limit)
-            } else {
-                field("terms")
-            };
-            let all = !exclude && field("operator").is_some_and(|op| op.as_bytes() == Some(b"AND"));
-            if field("include_children").is_some() || all {
-                return Err(RestError::not_ported());
-            }
-            let terms: Vec<u64> = terms
-                .and_then(Value::as_array)
-                .unwrap_or_default()
-                .iter()
-                .map(|(_, id)| id.to_int().unsigned_abs())
-                .collect();
-            if !terms.is_empty() {
-                filters.push(TermFilter {
-                    taxonomy: (*taxonomy).into(),
-                    terms,
-                    exclude,
-                });
-            }
-        }
-    }
-    if filters.len() > 1 && params.text("tax_relation") == b"OR" {
-        return Err(RestError::not_ported());
-    }
-    Ok(filters)
 }
 
 /// `WP_Query`'s search for `s`, not empty.

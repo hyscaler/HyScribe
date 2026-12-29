@@ -1348,7 +1348,6 @@ async fn own_terms_are_php_s() {
 
 /// The taxonomies an extension registers for posts and pages, in their fields,
 /// links, filters, descriptions and saves (`reference/rest/core-taxes.list`).
-/// Children and several clauses of a filter are not ported.
 #[tokio::test(flavor = "multi_thread")]
 async fn taxonomies_on_core_s_types_are_php_s() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/core-taxes.tsv");
@@ -1358,17 +1357,24 @@ async fn taxonomies_on_core_s_types_are_php_s() {
     crate::extensions::tests::install_as(plugins.path(), &manifest);
     let constants = hyscribe_config::Constants::default();
     let over = (None, constants, Some(plugins.path()));
-    let unported = [
-        "topics[terms]=9801&topics[include_children]=1 ",
-        "topics[terms]=9801,9802&topics[operator]=AND ",
-        "ext_mark[terms]=9803,9804&ext_mark[operator]=AND ",
-        "topics_exclude[terms]=9801&topics_exclude[include_children]=1 ",
-        "ext_mark=9804&topics=9801&tax_relation=OR ",
-    ]
-    .map(|filter| format!("/?rest_route=/wp/v2/posts&_fields=id&{filter}"));
-    let unported: Vec<(&str, &[&str])> = unported.iter().map(|of| (of.as_str(), &[][..])).collect();
-    let answered = answers_from(golden, state, &unported, over).await;
-    assert_eq!(answered, (6 * 59, 6 * 5));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 59, 0));
+}
+
+/// Posts, pages and an extension's posts are listed by the terms under
+/// others, by every term and by either of several as PHP lists them
+/// (`reference/rest/term-filters.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn posts_are_filtered_by_terms_as_php() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/term-filters.tsv");
+    let state = include_str!("../../../../../reference/rest/term-filters.sql");
+    let plugins = tempfile::tempdir().unwrap();
+    let manifest = crate::admin::saves::plugins::tests::classic::core_types();
+    crate::extensions::tests::install_as(plugins.path(), &manifest);
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 65, 0));
 }
 
 /// Types and taxonomies the test extension registers twice, past the filters
@@ -1461,6 +1467,21 @@ async fn own_scheduled_and_filed_posts_are_php_s() {
     let over = (None, constants, Some(plugins.path()));
     let answered = answers_from(golden, state, &[], over).await;
     assert_eq!(answered, (6 * 23, 0));
+}
+
+/// The posts of taxonomies with a default term, which a published one with no
+/// other gets, and the terms themselves (`reference/rest/default-terms.list`).
+#[tokio::test(flavor = "multi_thread")]
+async fn posts_get_the_default_terms_php_gives() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/default-terms.tsv");
+    let state = include_str!("../../../../../reference/rest/default-terms.sql");
+    let plugins = tempfile::tempdir().unwrap();
+    let manifest = crate::admin::saves::plugins::tests::classic::core_types();
+    crate::extensions::tests::install_as(plugins.path(), &manifest);
+    let constants = hyscribe_config::Constants::default();
+    let over = (None, constants, Some(plugins.path()));
+    let answered = answers_from(golden, state, &[], over).await;
+    assert_eq!(answered, (6 * 26, 0));
 }
 
 /// A ticket of the test extension, 970, which each write of

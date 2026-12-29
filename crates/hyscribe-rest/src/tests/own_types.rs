@@ -1722,14 +1722,12 @@ fn core_taxes_site() -> Oracle {
 fn taxonomies_on_core_s_types_answer_as_php() {
     let golden = include_str!("../../tests/golden/core-taxes.tsv");
     let site = core_taxes_site();
-    let unported = ["include_children", "operator]=AND ", "=OR "];
     let marked = |body: &[u8]| String::from_utf8_lossy(body).contains("<!-- ext -->");
     let mut failures = Vec::new();
     let mut compared = 0;
     for case in rest_cases(golden) {
-        let target = format!("{} ", case.target);
         let read = ["GET", "OPTIONS"].contains(&case.method.as_str());
-        if !read || marked(&case.body) || unported.iter().any(|name| target.contains(name)) {
+        if !read || marked(&case.body) {
             continue;
         }
         let served = serve_with(&site, &case);
@@ -1748,7 +1746,114 @@ fn taxonomies_on_core_s_types_answer_as_php() {
         compared += 1;
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(compared, 173);
+    assert_eq!(compared, 173 + 6 * 5);
+}
+
+/// The site of `reference/rest/term-filters.sql`, once `edit` changed it.
+fn term_filters_site(edit: impl FnOnce(&mut content::Content)) -> Oracle {
+    let state = include_str!("../../../../reference/rest/term-filters.sql");
+    let content = content::default_install_with(state);
+    let topic = taxonomy(
+        "ext_topic",
+        &["ext_ticket", "post", "page"],
+        r#"{"hierarchical":true,"show_in_rest":true,"rest_base":"topics"}"#,
+    );
+    let site = posts_site_over(content, (vec![topic], &[], false), edit);
+    front_end_taxonomies(&site.registered);
+    site
+}
+
+/// The filters of posts and pages by the terms under others, by every term
+/// and by either of several are PHP's (`term-filters.tsv`), which the
+/// extension's own type is compared with where it is registered.
+#[test]
+fn posts_are_filtered_by_terms_as_php() {
+    let golden = include_str!("../../tests/golden/term-filters.tsv");
+    let site = term_filters_site(|_| {});
+    let mut failures = Vec::new();
+    let mut compared = 0;
+    for case in rest_cases(golden) {
+        if !["posts&", "pages&"]
+            .iter()
+            .any(|of| case.target.contains(&format!("/wp/v2/{of}")))
+        {
+            continue;
+        }
+        let served = serve_with(&site, &case);
+        if served.status != case.status || served.body != case.body {
+            failures.push(format!(
+                "{} {}\n  php {} {}\n  our {} {}",
+                case.who,
+                case.target,
+                case.status,
+                String::from_utf8_lossy(&case.body),
+                served.status,
+                String::from_utf8_lossy(&served.body)
+            ));
+        }
+        compared += 1;
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(compared, 6 * 56);
+}
+
+/// The terms under others are read from the terms where no hierarchy is
+/// stored; more than a query takes are not served, and a hierarchy that runs
+/// in a circle ends.
+#[test]
+fn the_terms_a_filter_reads_are_bounded() {
+    let of = |id: u64, edit: &dyn Fn(&mut content::Content)| {
+        let site = term_filters_site(edit);
+        let children = format!("categories[terms]={id}&categories[include_children]=1");
+        let target = format!("/?rest_route=/wp/v2/posts&_fields=id&{children}");
+        let served = ask(&site, "visitor", "GET", &target);
+        (served.status == 200).then(|| String::from_utf8(served.body).unwrap())
+    };
+    let listed = |edit: &dyn Fn(&mut content::Content)| of(9831, edit);
+    let found = Some(r#"[{"id":9871},{"id":9872}]"#.to_string());
+    // The terms at the top are under none, not under 0.
+    let unstored = |content: &mut content::Content| {
+        content.options.remove("category_children");
+    };
+    assert_eq!(listed(&unstored), found);
+    assert_eq!(of(0, &unstored).as_deref(), Some("[]"));
+    let asked = |hierarchy: &str| {
+        listed(&|content| {
+            let stored = hierarchy.as_bytes().to_vec();
+            content.options.insert("category_children".into(), stored);
+        })
+    };
+    assert_eq!(asked(""), found);
+    assert_eq!(asked("s:1:\"x\";"), found);
+    // The fixture has four categories.
+    let crowded = |terms: u64| {
+        listed(&|content| {
+            content.options.remove("category_children");
+            let row = |id| content::Row {
+                taxonomy: "category".into(),
+                term: hyscribe_model::Term {
+                    id,
+                    parent: 1,
+                    ..hyscribe_model::Term::default()
+                },
+                group: 0,
+                taxonomy_id: id,
+            };
+            content.terms.extend((20_000..20_000 + terms - 4).map(row));
+        })
+    };
+    assert_eq!(crowded(5_000), found);
+    assert_eq!(crowded(5_001), None);
+    let under = |count: usize| {
+        let ids = (0..count).map(|i| format!("i:{i};i:{};", 20_000 + i));
+        let ids: String = ids.collect();
+        format!("a:1:{{i:9831;a:{count}:{{{ids}}}}}")
+    };
+    // The term asked for is one of the 5000.
+    assert!(asked(&under(4_999)).is_some());
+    assert_eq!(asked(&under(5_000)), None);
+    let circle = "a:2:{i:9831;a:1:{i:0;i:9833;}i:9833;a:2:{i:0;i:9831;i:1;i:9833;}}";
+    assert_eq!(asked(circle), found);
 }
 
 /// A route described without arguments or a schema gains nothing of an

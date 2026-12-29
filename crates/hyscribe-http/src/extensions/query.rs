@@ -375,6 +375,7 @@ pub(crate) fn change_listed(
                 tax = terms::tax_query(value, registered)?;
                 query.terms.clear();
                 query.formats = None;
+                query.tax = None;
             }
             "posts_per_page" => {
                 let asked = value.filter(|n| n.is_numeric())?.to_int();

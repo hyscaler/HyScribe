@@ -3,7 +3,7 @@
 //! `wp_editor()` of the post's content, and the settings TinyMCE edits it
 //! with.
 
-use hyscribe_kses::{esc_textarea, sanitize_html_class};
+use hyscribe_kses::sanitize_html_class;
 use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value, array_merge, is_empty_string, json_encode, wp_array_set};
 
@@ -248,7 +248,7 @@ impl Content {
         let content = if rich {
             content.clone()
         } else {
-            esc_textarea(content)
+            editor.field(content)
         };
         let shown = || {
             let kept = user_setting(site, site.settings_cookie().as_deref(), "editor");

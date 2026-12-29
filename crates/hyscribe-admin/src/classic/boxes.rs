@@ -3,9 +3,9 @@
 //! The classic editor's meta boxes, `register_and_do_post_meta_boxes()`:
 //! core's as the type supports them, then the extensions'.
 
-use hyscribe_kses::{esc_attr, esc_html, esc_textarea};
+use hyscribe_kses::{esc_attr, esc_html};
 use hyscribe_model::hooks::apply_filters_taking_any;
-use hyscribe_model::{Post, PostQuery, Term};
+use hyscribe_model::{PostQuery, Term};
 use hyscribe_phpser::{Value, is_empty_string, php_trim};
 use hyscribe_render::date::{self, Zone, stored_unix};
 use hyscribe_render::post::post_format_string;
@@ -213,7 +213,7 @@ fn normal(editor: &Editor, core: &mut Core, (hidden, trash_notice): (&[String], 
     let (site, post, kind) = (editor.site, editor.post, &editor.kind);
     let mut add = |id: &str, title: &str, inside| core.add((id, title), "normal", inside);
     if kind.supports("excerpt") {
-        add("postexcerpt", "Excerpt", excerpt_box(post));
+        add("postexcerpt", "Excerpt", excerpt_box(editor));
     }
     if kind.supports("trackbacks") {
         let (to_ping, pinged) = site.pings(post.id);
@@ -543,10 +543,10 @@ fn attributes_box(editor: &Editor, templates: &[(String, String)]) -> String {
 }
 
 /// `post_excerpt_meta_box()`.
-fn excerpt_box(post: &Post) -> String {
+fn excerpt_box(editor: &Editor) -> String {
     format!(
         "<label class=\"screen-reader-text\" for=\"excerpt\">\n\tExcerpt</label><textarea rows=\"1\" cols=\"40\" name=\"excerpt\" id=\"excerpt\">{}</textarea>\n<p>\n\tExcerpts are optional hand-crafted summaries of your content that can be used in your theme. <a href=\"https://wordpress.org/documentation/article/what-is-an-excerpt-classic-editor/\">Learn more about manual excerpts</a>.</p>\n\t",
-        text(&esc_textarea(&post.excerpt))
+        text(&editor.field(&editor.post.excerpt))
     )
 }
 

@@ -388,12 +388,11 @@ fn editor_targets() {
     let new = |kind: &str| Some(Opens::Blocks(Target::New(kind.into())));
     assert_eq!(target(&site, "post-new.php", ""), new("post"));
     assert_eq!(target(&site, "post-new.php", "post_type=page"), new("page"));
+    assert_eq!(target(&site, "post-new.php", "x=page"), new("post"));
     for refused in [
         "post_type=attachment",
         "post_type=nope",
-        "x=1",
-        "x=page",
-        "post_type=page&x=post",
+        "post_type=page&post=1",
         "post_type[]=x",
     ] {
         assert_eq!(target(&site, "post-new.php", refused), None, "{refused}");
@@ -683,12 +682,12 @@ fn an_extension_s_types_are_refused_as_in_php() {
     assert_eq!(item, classic("ext_item"));
     let sheet = target(&mixed, "post-new.php", "post_type=ext_sheet");
     assert_eq!(sheet, blocks("ext_sheet"));
-    // A filter that asks for blocks where the type has none is not served.
+    // A filter that asks for blocks has them for a type without REST items.
     let forced = editing_with(
         vec![("use_block_editor_for_post", Value::Bool(true))],
         || target(&mixed, "post-new.php", "post_type=ext_item"),
     );
-    assert_eq!(forced, None);
+    assert_eq!(forced, blocks("ext_item"));
     // One that asks for none has the classic editor, and an argument the
     // editors do not read has neither.
     let plain = editing_with(
@@ -761,4 +760,54 @@ fn a_block_style_says_whether_it_is_the_default() {
         );
         assert_eq!(lines, [shown.as_str()], "{set}");
     }
+}
+
+/// The editor starts with the blocks of the post's own type and what that
+/// type locks of them.
+#[test]
+fn a_type_s_template_is_its_own() {
+    let site = Role("mixed:administrator");
+    let given = |kind: &str| {
+        let post = Post {
+            post_type: kind.into(),
+            ..Post::default()
+        };
+        let editing = form::Editing {
+            post: &post,
+            lock: "%time%:1",
+            browser: &BROWSER,
+            uri: "/hs-admin/post-new",
+        };
+        let settings = form::custom_settings(&site, &editing);
+        ["template", "templateLock"].map(|name| {
+            let value = settings.0.iter();
+            let mut value = value.filter(|(key, _)| key.to_php_string() == name.as_bytes());
+            value.next().map(|(_, value)| kept(&json_hex_tag(value)))
+        })
+    };
+    let given = |kind: &str| given(kind).map(Option::unwrap_or_default);
+    assert_eq!(
+        given("ext_sheet"),
+        [r#"[["core/paragraph"]]"#, r#""insert""#]
+    );
+    assert_eq!(given("ext_item"), [r#"[["core/list"]]"#, "false"]);
+    assert_eq!(given("ext_door"), ["", ""]);
+}
+
+/// The preloads ask for the items of the post's own type; a type without
+/// REST items has none, and PHP asks for the root.
+#[test]
+fn the_preloads_are_of_the_type_s_items() {
+    let own = Role("mixed:administrator").own_types();
+    let first = |kind: &str| {
+        let post = Post {
+            id: 9,
+            post_type: kind.into(),
+            ..Post::default()
+        };
+        page::preload_paths(&post, &own, 1, false, "x")[2].1.clone()
+    };
+    assert_eq!(first("ext_sheet"), "/wp/v2/ext_sheet/9?context=edit");
+    assert_eq!(first("post"), "/wp/v2/posts/9?context=edit");
+    assert_eq!(first("ext_item"), "/?context=edit");
 }

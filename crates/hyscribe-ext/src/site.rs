@@ -97,12 +97,14 @@ pub struct OwnTaxonomy {
     pub name: String,
     /// Its `hierarchical` argument.
     pub hierarchical: bool,
-    /// `$object_type`: post types the extension registered.
+    /// `$object_type`: post types extensions registered, or posts and pages.
     pub object_types: Vec<String>,
     /// Its `update_count_callback` where it is not
     /// `_update_post_term_count()`: the name of an action the extension
     /// added, whose callback counts.
     pub counter: Option<String>,
+    /// Whether it has a `default_term`, which the site keeps.
+    pub default_term: bool,
 }
 
 /// The new post a `posts.insert` writes.

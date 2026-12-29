@@ -212,6 +212,14 @@ impl Write<'_> {
         self.count(query).await
     }
 
+    /// `_update_generic_term_count()`'s count of the objects with the term
+    /// taxonomy `id`.
+    pub async fn term_object_count(&mut self, id: u64) -> Result<u64, DbError> {
+        let query =
+            self.sql("SELECT COUNT(*) FROM {prefix}term_relationships WHERE term_taxonomy_id = ?");
+        self.count(query.bind(id)).await
+    }
+
     /// `wp_set_object_terms()`'s `INSERT` of one relationship.
     pub async fn add_relationship(
         &mut self,

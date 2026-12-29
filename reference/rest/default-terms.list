@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The posts of a type, and core's posts, whose taxonomies have a default
+# term, which reference/rest/golden.sh records as default-terms.tsv over
+# default-terms.sql, the database put back after each write.
+GET	/?rest_route=/wp/v2/topics	
+GET	/?rest_route=/wp/v2/ext_mark	
+GET	/?rest_route=/wp/v2/topics/9842	
+GET	/?rest_route=/wp/v2/ext-tickets&_fields=id,topics,ext_mark	
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"New","status":"publish"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Draft"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Later","status":"future","date":"2036-01-02T03:04:05"}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Chosen","status":"publish","topics":[9841]}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"None","status":"publish","topics":[]}
+POST	/?rest_route=/wp/v2/ext-tickets	json,restore	{"title":"Unknown","topics":[999]}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"title":"Renamed"}
+POST	/?rest_route=/wp/v2/ext-tickets/9801	json,restore	{"topics":[9841]}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"title":"Renamed"}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"topics":[]}
+POST	/?rest_route=/wp/v2/ext-tickets/9802	json,restore	{"topics":[],"title":"Renamed"}
+POST	/?rest_route=/wp/v2/ext-tickets/9803	json,restore	{"status":"publish"}
+POST	/?rest_route=/wp/v2/ext-tickets/9801/autosaves	json,restore	{"title":"Auto"}
+DELETE	/?rest_route=/wp/v2/ext-tickets/9801	restore	
+DELETE	/?rest_route=/wp/v2/ext-tickets/9801&force=true	restore	
+POST	/?rest_route=/wp/v2/posts	json,restore	{"title":"New","status":"publish"}
+POST	/?rest_route=/wp/v2/posts/1	json,restore	{"title":"Renamed"}
+DELETE	/?rest_route=/wp/v2/topics/9842&force=true	restore	
+DELETE	/?rest_route=/wp/v2/topics/9841&force=true	restore	
+DELETE	/?rest_route=/wp/v2/ext_mark/9843&force=true	restore	
+POST	/?rest_route=/wp/v2/topics	json,restore	{"name":"General"}
+POST	/?rest_route=/wp/v2/topics/9842	json,restore	{"name":"Other","slug":"other"}

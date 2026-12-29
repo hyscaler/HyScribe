@@ -16,7 +16,7 @@ use hyscribe_render::site::{Archive, Taxonomy};
 /// The `m` query var's parts, as `WP_Query` reads them: digits only,
 /// `YYYY`, then `MM`, `DD`, `HH`, `MM` and `SS`, none for `0`, which PHP
 /// takes as false.
-pub fn date_parts(m: &str) -> [Option<u64>; 6] {
+pub(crate) fn date_parts(m: &str) -> [Option<u64>; 6] {
     let digits: String = m.chars().filter(char::is_ascii_digit).collect();
     let part = |range: std::ops::Range<usize>| digits.get(range).and_then(|d| d.parse().ok());
     if digits.is_empty() || digits == "0" {
@@ -143,13 +143,8 @@ pub fn authors(query: &HashMap<String, String>) -> Option<Authors> {
     let mut ids = Vec::new();
     if by_id {
         // preg_split( '/[,\s]+/' ): empty pieces only at either end.
-        let pieces: Vec<&str> = author.split(',').collect();
-        let last = pieces.len() - 1;
-        for (i, piece) in pieces.into_iter().enumerate() {
-            if !piece.is_empty() || i == 0 || i == last {
-                ids.push(Value::String(piece.as_bytes().to_vec()).to_int());
-            }
-        }
+        let pieces = runs(author.as_bytes(), b",").into_iter();
+        ids.extend(pieces.map(|piece| Value::String(piece).to_int()));
         ids.sort_unstable();
         ids.dedup();
     }
@@ -514,7 +509,7 @@ const PUNCTUATION: [&str; 24] = [
 ];
 
 /// `text` without the punctuation at its end.
-pub fn strip_punctuation(text: &str) -> &str {
+pub(crate) fn strip_punctuation(text: &str) -> &str {
     let mut text = text;
     while let Some(rest) = PUNCTUATION.iter().find_map(|p| text.strip_suffix(p)) {
         text = rest;

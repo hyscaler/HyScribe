@@ -497,7 +497,7 @@ fn role_row(roles: &[(String, String)], user_roles: &[String]) -> String {
 }
 
 /// What tells the profile from another user's form: the heading, Add User
-/// link, role row and email field.
+/// and "Switch To" links, role row and email field.
 fn heading(
     site: &dyn ProfileSite,
     user: &User,

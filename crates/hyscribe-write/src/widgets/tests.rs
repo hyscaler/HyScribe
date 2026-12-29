@@ -90,6 +90,26 @@ async fn a_changed_theme_s_sidebars_are_stored() {
     .await;
 }
 
+/// The sidebars a site registers are answered as they are retrieved and
+/// stored: an empty one the theme has gets its list, and the widgets no
+/// sidebar holds are inactive.
+#[tokio::test(flavor = "multi_thread")]
+async fn registered_sidebars_are_answered_as_stored() {
+    rolled_back(async |write| {
+        let lists = sidebars(&[("wp_inactive_widgets", &["block-6"]), ("old", &["block-2"])]);
+        store(write, "sidebars_widgets", Value::Array(lists)).await;
+        let theme = ("twentytwentyfive", "Twenty Twenty-Five");
+        let shown = retrieve_registered(write, theme, &[key("sidebar-1")]).await;
+        let shown = shown.unwrap();
+        assert!(
+            shown.iter().any(|(id, _)| *id == key("sidebar-1")),
+            "{shown:?}"
+        );
+        assert_eq!(stored_sidebars(write).await.unwrap(), shown);
+    })
+    .await;
+}
+
 /// A class without its option, or with one from before WordPress 2.8, is
 /// not ported; text in its place reads as no settings.
 #[tokio::test(flavor = "multi_thread")]

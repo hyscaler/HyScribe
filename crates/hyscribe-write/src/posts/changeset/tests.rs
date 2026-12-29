@@ -491,3 +491,56 @@ fn a_value_is_replaced_inside_its_root() {
     let root = array(&[("a", Value::Int(2))]);
     assert_eq!(replaced(root.clone(), &keys(&["a"]), Value::Null), root);
 }
+
+/// A post made for a menu is an auto-draft of the type and title asked for;
+/// its publish gives it the slug kept for it and drops the note of that slug.
+#[tokio::test]
+async fn a_created_post_is_published_under_its_kept_slug() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    rolled_back(async |w, ctx| {
+        let id = create_post(w, ctx, UUID, ("page", b"A Stub")).await?;
+        let made = row(w, id).await;
+        assert_eq!((&*made.post_type, &*made.status), ("page", "auto-draft"));
+        assert_eq!(made.title, b"A Stub");
+        assert_eq!(made.name, b"");
+        publish_created(w, ctx, id).await?;
+        let post = row(w, id).await;
+        assert_eq!((&*post.status, &*post.name), ("publish", &b"a-stub"[..]));
+        assert!(
+            get_metadata(w, Meta::Post, id, DRAFT_NAME)
+                .await?
+                .is_empty()
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// A changeset put in the trash takes the drafts made for it along, but no
+/// file's: `get_post_status()` of one is no draft.
+#[tokio::test]
+async fn the_trash_leaves_a_file_s_draft() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    rolled_back(async |w, ctx| {
+        let mut drafts = Vec::new();
+        for post_type in ["page", "attachment"] {
+            let id = create_post(w, ctx, UUID, ("page", b"Stub")).await?;
+            let mut post = row(w, id).await;
+            post.post_type = post_type.into();
+            post.status = "draft".into();
+            w.update_post(id, &post).await?;
+            drafts.push(id);
+        }
+        let changeset = insert(w, ctx, "draft", (UUID, b"", b"{}")).await?;
+        let mut post = row(w, changeset).await;
+        post.status = "trash".into();
+        w.update_post(changeset, &post).await?;
+        keep_created(w, ctx, changeset, &drafts).await?;
+        assert_eq!(row(w, drafts[0]).await.status, "trash");
+        assert_eq!(row(w, drafts[1]).await.status, "draft");
+        Ok(())
+    })
+    .await
+    .unwrap();
+}

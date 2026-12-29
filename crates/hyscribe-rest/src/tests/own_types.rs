@@ -123,6 +123,7 @@ fn site_without_registered_objects_uses_default() {
     assert!(Site::registered(&plain).is_empty());
     assert_eq!(plain.extension_block_styles(), (false, Vec::new()));
     assert!(plain.nav_menus().is_empty() && plain.packaged_themes().is_empty());
+    assert!(plain.extension_variations(b"core/post-terms").is_empty());
     let base = Oracle::over(content::default_install(), false);
     let empty = with(Vec::new(), false);
     for route in [

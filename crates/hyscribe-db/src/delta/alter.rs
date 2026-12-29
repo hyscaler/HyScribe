@@ -139,7 +139,9 @@ impl Writer {
     async fn alter_within(&self, alter: &Alter, time: Duration) -> Result<(), DbError> {
         let sql = alter.sql();
         ddl(self, async |conn| {
-            let id = connection_id(conn).await?;
+            // A connection that cannot answer fails the statement with its
+            // own error; the id is only for killing it past its time.
+            let id = connection_id(conn).await.unwrap_or_default();
             let altered = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(conn);
             match tokio::time::timeout(time, altered).await {
                 Ok(altered) => altered.map(drop),

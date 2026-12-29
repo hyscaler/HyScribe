@@ -647,9 +647,8 @@ pub(super) fn media(
     mime: &str,
     labels: Option<&Value>,
 ) {
-    if let Some((_, label)) = entries.iter_mut().find(|(name, _)| *name == "label") {
-        *label = s(&own::decoded(&text(label)));
-    }
+    let labelled = entries.iter_mut().filter(|(name, _)| *name == "label");
+    labelled.for_each(|(_, label)| *label = s(&own::decoded(&text(label))));
     entries.push(("mime_type", s(mime)));
     let mut buttons = button_labels(Kind::Media, mime.split('/').next().unwrap_or_default());
     lay(&mut buttons, labels.unwrap_or(&Value::Null));

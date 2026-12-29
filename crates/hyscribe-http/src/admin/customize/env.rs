@@ -95,11 +95,9 @@ pub(crate) trait Env: Reads {
     /// screen at `uri`; none where the theme has none or it is not ported.
     fn widgets(
         &self,
-        _posted: &[(String, Option<Value>)],
-        _shown: (&str, bool),
-    ) -> Option<Customized> {
-        None
-    }
+        posted: &[(String, Option<Value>)],
+        shown: (&str, bool),
+    ) -> Option<Customized>;
     /// The Menus panel of the site with `options` and `changes` over it.
     fn menus(&self, options: &HashMap<String, Value>, changes: &Changes) -> nav_menus::Customized;
 }

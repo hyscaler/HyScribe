@@ -483,6 +483,28 @@ async fn the_server_is_told_with_its_connection() {
     assert_eq!(mysql.limit(Duration::from_millis(250)), None);
 }
 
+/// A server that gives no time limit is run on as it is, and a connection
+/// that cannot say what server it is on is not.
+#[tokio::test]
+async fn a_statement_runs_with_or_without_the_servers_limit() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let mut conn = db.pool.acquire().await.unwrap();
+    let id = connection_id(&mut conn).await.unwrap();
+    let unlimited = Server { id, mariadb: false };
+    let ran = run(&mut conn, (&db.pool, unlimited), raw("SELECT 7"), BOUNDS).await;
+    assert_eq!(ran.unwrap().rows, [[field("7")]]);
+    let kill_connection = sqlx::AssertSqlSafe(format!("KILL {id}"));
+    sqlx::raw_sql(kill_connection)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let gone = asking(&mut conn, &db.pool, raw("SELECT 7"), BOUNDS).await;
+    assert!(matches!(gone, Err((Unanswered::Failed(_), _))), "{gone:?}");
+    let session = Session::of(conn).await;
+    assert!(matches!(session, Err((Unanswered::Failed(_), _))));
+}
+
 /// Text the checker would refuse, for what only the server can tell.
 fn raw(sql: &str) -> Parts<'_> {
     Parts {

@@ -1862,6 +1862,7 @@ fn the_previewed_site_answers_as_the_site_does() {
     assert!(!previewed.has_pages());
     let menus = previewed.menus(&HashMap::new(), &Changes::default());
     assert_eq!(menus.data, "the site's menus");
+    assert!(previewed.widgets(&[], ("", false)).is_none());
     // What a changeset's value makes of a setting is the site's own answer.
     let value = text("Posted");
     let posted = previewed.posted("blogname", &value);
@@ -2200,6 +2201,18 @@ fn a_control_s_class_enqueues_its_scripts() {
     }
 }
 
+/// A media control with no setting shows no value.
+#[test]
+fn a_media_control_without_a_setting_has_no_value() {
+    let mut own = registry(&[SECTION]);
+    let json = r#"{"section":"s1","class":"WP_Customize_Media_Control","settings":[]}"#;
+    let args = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    own.add("theme", (Control, "c1", &args, &[])).unwrap();
+    let shown = script(&with(own)).unwrap();
+    assert!(shown.contains("c[\"c1\"] = "));
+    assert!(shown.contains("canUpload"));
+}
+
 /// Without `edit_theme_options` the pane has no widgets.
 #[test]
 fn the_widgets_are_for_who_may_edit_theme_options() {
@@ -2250,4 +2263,21 @@ async fn a_previewed_location_is_read_as_a_mod() {
         let (mods, ended) = laid(&site, Some(failed));
         assert_eq!((location(&mods), ended), (Some(Value::Int(7)), true));
     });
+}
+
+/// What a theme sets as the `json` of a control of core's is part of that
+/// control's JSON in the pane.
+#[test]
+fn a_theme_s_json_for_a_core_control_reaches_the_pane() {
+    let mut own = Registry::default();
+    let args = r#"{"json":{"own_marker":"yes"}}"#;
+    let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+    own.change("theme", (Control, "blogname", &args)).unwrap();
+    let shown = script(&with(own)).unwrap();
+    assert!(shown.contains("own_marker"));
+    assert!(
+        !script(&with(Registry::default()))
+            .unwrap()
+            .contains("own_marker")
+    );
 }

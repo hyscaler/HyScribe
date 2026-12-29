@@ -1229,6 +1229,20 @@ async fn a_previewed_option_reaches_the_theme_as_php_reads_it() {
     );
 }
 
+/// An option the theme's sanitizing refuses with a settings error is not
+/// applied to the preview.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_previewed_option_the_theme_refuses_is_not_applied() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let world = world("").await;
+    let admin = world.login("admin").await;
+    let nonce = world.nonce(&admin, 1).await;
+    let customized = r#"{"ext_note":{"size":"refused"}}"#;
+    let page = page_of(world.preview(&admin, customized, &nonce).await).await;
+    assert!(page.contains("_wpCustomizeSettings"), "{page}");
+    assert!(page.contains("That size is refused."), "{page}");
+}
+
 /// The Customizer's links in hs-admin, for who may customize, open it at the
 /// active theme; an editor has none.
 #[tokio::test(flavor = "multi_thread")]

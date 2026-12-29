@@ -934,6 +934,11 @@ fn kept_open(admin: &Admin, name: &str) -> bool {
         .any(|(screen, cap)| *screen == name && admin.can(cap))
 }
 
+/// `$pagenow` of the screen `name`, the dashboard's when it is empty.
+fn page_file(name: &str) -> String {
+    format!("{}.php", if name.is_empty() { "index" } else { name })
+}
+
 /// Whether the menu lets the user in to the screen `name`, as `admin.php`
 /// checks before `admin_init`.
 fn may_open(admin: &Admin, name: &str, asked: &Asked) -> bool {
@@ -945,7 +950,7 @@ fn may_open(admin: &Admin, name: &str, asked: &Asked) -> bool {
     let page = asked.get("page").and_then(Value::as_bytes);
     let page = page.map(String::from_utf8_lossy);
     let opened = Screen {
-        pagenow: &format!("{}.php", if name.is_empty() { "index" } else { name }),
+        pagenow: &page_file(name),
         typenow: kind.unwrap_or_default(),
         taxonomy: text("taxonomy").unwrap_or_default(),
         parent_file: None,
@@ -989,7 +994,7 @@ fn screen_loaded(admin: &Admin, name: &str, asked: &Asked, post: bool) -> Option
     if asked.get("page").is_some() || NO_SCREENS.contains(&name) {
         return None;
     }
-    let pagenow = format!("{}.php", if name.is_empty() { "index" } else { name });
+    let pagenow = page_file(name);
     let (kind, taxonomy) = set_current_screen(admin, &running.request, &pagenow, asked);
     let older = match name {
         "post-new" if kind == "page" => Some("load-page-new.php"),

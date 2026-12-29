@@ -25,6 +25,8 @@ fn a_record_reads_strictly() {
     for bytes in [
         "",
         "failed 1.2 2 7 no",
+        "failed 1.2\n",
+        "failed 1.2 2\n",
         "failed 1.2 2 7\n",
         "failed 1.2 0 7 no\n",
         "failed 1.2 2 x no\n",

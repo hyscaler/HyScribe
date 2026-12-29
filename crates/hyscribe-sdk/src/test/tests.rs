@@ -2453,6 +2453,8 @@ fn basics_are_the_host_s() {
     let resolved = site::wp_get_global_styles_resolved;
     assert_eq!(resolved(&[], None), Ok(Value::Int(1)));
     assert_eq!(resolved(&["color"], Some("core/code")), Ok(Value::Int(2)));
+    host.state(|state| state.fails.insert("context.get"));
+    assert_eq!(site::wp_max_upload_size(), Err(failed("context.get")));
 }
 
 /// The asset helpers of SDK 0.8 over what the plugin registered and

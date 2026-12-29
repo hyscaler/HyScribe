@@ -324,13 +324,15 @@ async fn a_failed_read_is_told_and_nothing_is_kept_of_it() {
     let (db, writer) = request().await;
     let blogname = db.option("blogname").await.unwrap();
     let moved = async |from: &str, to: &str| {
-        for table in ["options", "posts", "postmeta"] {
+        let tables = ["options", "posts", "postmeta", "terms", "term_taxonomy"];
+        for table in tables.into_iter().chain(["term_relationships"]) {
             let sql = format!("RENAME TABLE wp_{table}{from} TO wp_{table}{to}");
             let sql = sqlx::raw_sql(sqlx::AssertSqlSafe(sql));
             sql.execute(&writer.pool).await.unwrap();
         }
     };
     let fresh = db.for_request();
+    let page = db.of_page();
     let failed = async || {
         for _ in 0..2 {
             assert!(db.option("ext_off").await.is_err());
@@ -339,6 +341,10 @@ async fn a_failed_read_is_told_and_nothing_is_kept_of_it() {
             assert!(pair.await.is_err());
             assert!(db.post(1).await.is_err());
             assert!(db.meta_values(Meta::Post, 1, "ext_key").await.is_err());
+            assert!(page.option("blogname").await.is_err());
+            assert!(db.post_terms(1, "category").await.is_err());
+            assert!(db.above(1, Some("category"), |_| false).await.is_err());
+            assert!(db.above(1, None, |_| false).await.is_err());
         }
         db.option("blogname").await.unwrap()
     };

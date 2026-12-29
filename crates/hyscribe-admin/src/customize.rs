@@ -88,8 +88,9 @@ pub fn core_template(kind: Templated, name: &str) -> Option<Vec<String>> {
         Templated::Panel | Templated::Section => name == "default",
     };
     let inside = |id: &String| {
-        let (_, after) = TEMPLATES.split_once(&format!("id=\"{id}\">"))?;
-        Some(after.split_once("</script>")?.0.to_string())
+        let after = TEMPLATES.split_once(&format!("id=\"{id}\">"));
+        let inner = after.and_then(|(_, after)| after.split_once("</script>"));
+        inner.map(|(inner, _)| inner.to_string())
     };
     let ids = template_ids(kind, name);
     known.then(|| ids.iter().filter_map(inside).collect())

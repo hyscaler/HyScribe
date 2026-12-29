@@ -39,6 +39,7 @@ pub struct Traits {
 pub struct PostType {
     name: String,
     pub(super) traits: Traits,
+    pub(crate) delete_with_user: bool,
     /// Its query var and rewrite, which its posts' links take.
     link: types::PostType,
     /// Its capabilities, which reading a private post of it asks.
@@ -56,28 +57,31 @@ impl PostType {
     /// `register_post_type( $name, $args )`'s type, `args` as decoded.
     pub fn registered(name: &str, args: &Value) -> Result<PostType> {
         let entries = args.as_array().unwrap_or_default();
-        let truthy = |key| lookup(entries, key).is_some_and(|value| !value.is_empty());
-        // The default supports, `title` and `editor`, change nothing it reads.
-        let supports: Vec<Vec<u8>> = match lookup(entries, "supports") {
-            None | Some(Value::Bool(false)) => Vec::new(),
-            Some(Value::Array(features)) => features
-                .iter()
-                .map(|(key, feature)| match feature {
-                    Value::Array(_) => key.to_php_string(),
-                    feature => feature.to_php_string(),
-                })
-                .collect(),
-            Some(_) => return Err(Error::Unported("supports neither an array nor false")),
-        };
-        let supported = |feature: &[u8]| supports.iter().any(|given| given == feature);
-        let named = |taxonomy: &[u8]| types::names_taxonomy(args, taxonomy);
+        if !matches!(
+            lookup(entries, "supports"),
+            None | Some(Value::Bool(false) | Value::Array(_))
+        ) {
+            return Err(Error::Unported("supports neither an array nor false"));
+        }
         if !matches!(lookup(entries, "query_var"), None | Some(Value::Bool(_))) {
             return Err(Error::Unported("a query_var other than true or false"));
         }
-        Ok(PostType {
+        Ok(Self::from_args(name, args))
+    }
+
+    /// Deletion also takes types whose query variables a save cannot write.
+    pub(crate) fn from_args(name: &str, args: &Value) -> PostType {
+        let link = types::PostType::registered(name, args);
+        let supported = |feature: &[u8]| link.supports.iter().any(|given| given == feature);
+        let named = |taxonomy: &[u8]| types::names_taxonomy(args, taxonomy);
+        PostType {
             name: name.to_string(),
+            delete_with_user: match args.get_str("delete_with_user") {
+                None | Some(Value::Null) => supported(b"author"),
+                Some(value) => !value.is_empty(),
+            },
             traits: Traits {
-                hierarchical: truthy("hierarchical"),
+                hierarchical: link.hierarchical,
                 empty_refused: [&b"editor"[..], b"title", b"excerpt"]
                     .iter()
                     .all(|feature| supported(feature)),
@@ -86,16 +90,16 @@ impl PostType {
                 revisions: supported(b"revisions"),
                 core_terms: (named(b"category"), named(b"post_tag")),
             },
-            link: types::PostType::registered(name, args),
+            link,
             caps: TypeCaps::registered(args),
             taxonomies: Vec::new(),
             statuses: Vec::new(),
             shown: Vec::new(),
-        })
+        }
     }
 
     /// Its name.
-    pub(super) fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 

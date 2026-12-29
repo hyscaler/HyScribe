@@ -340,6 +340,20 @@ pub(crate) async fn delete_term_menu_items(
     Ok(())
 }
 
+/// `wp_delete_object_term_relationships()` for posts and links.
+pub(crate) async fn delete_relationships(
+    write: &mut Write<'_>,
+    id: u64,
+    own: &[Registered],
+) -> Result<()> {
+    for taxonomy in own {
+        let terms = write.object_terms(id, &taxonomy.name).await?;
+        let terms: Vec<TermRef<'_>> = terms.iter().map(|&(id, _)| TermRef::Id(id)).collect();
+        wp_remove_object_terms(write, id, &terms, taxonomy).await?;
+    }
+    Ok(())
+}
+
 /// `wp_delete_post( $id, true )` of one post of `kind`, its revisions
 /// deleted where PHP's `wp_delete_post_revision()` deletes them, and the
 /// terms of the taxonomies an extension registered for its type.
@@ -368,11 +382,7 @@ pub(super) async fn delete_one(
     delete_post_meta(write, id, TRASH_STATUS).await?;
     delete_post_meta(write, id, TRASH_TIME).await?;
     site::delete_object_terms(write, id, kind.taxonomies()).await?;
-    for taxonomy in own {
-        let terms = write.object_terms(id, &taxonomy.name).await?;
-        let terms: Vec<TermRef<'_>> = terms.iter().map(|&(id, _)| TermRef::Id(id)).collect();
-        wp_remove_object_terms(write, id, &terms, taxonomy).await?;
-    }
+    delete_relationships(write, id, own).await?;
     // The children as they were read before they move up, for their actions.
     let mut children = Vec::new();
     if kind.hierarchical() && actions::fired("clean_post_cache") {
@@ -436,12 +446,24 @@ pub async fn wp_delete_post(
 pub(crate) async fn delete(
     write: &mut Write<'_>,
     ctx: &Context,
-    (id, force): (u64, bool),
+    post: (u64, bool),
     registered: Option<&PostType>,
+) -> Result<bool> {
+    let types: &[PostType] = registered.map_or(&[], std::slice::from_ref);
+    delete_from(write, ctx, post, types).await
+}
+
+/// Resolve the current row's type when a deletion can span several types.
+pub(crate) async fn delete_from(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, force): (u64, bool),
+    types: &[PostType],
 ) -> Result<bool> {
     let Some(post) = write.post(id).await? else {
         return Ok(false);
     };
+    let registered = types.iter().find(|own| own.name() == post.post_type);
     let kind = Kind::of_registered(&post.post_type, registered)?;
     // An attachment's files go with it: see `wp_delete_attachment()`.
     if kind == Kind::Attachment {

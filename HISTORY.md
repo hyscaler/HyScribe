@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-29: Lists that filters narrow, and deleted users' posts
+
+- A REST list whose query filter fails in an extension (it traps, runs out of time, returns an error or no array) ends the request with the extension's 500, an embedded list too, and an editor's preload of it is left out. The list was shown as if the filter had not been there
+- A user deleted without someone to pass their posts to takes along their posts of an extension's types as PHP does, by `delete_with_user` and the support for authors, after the filter `post_types_to_delete_with_user`, and their links. An account with links was answered 501
+- The confirmation of a deletion asks `users_have_additional_content`
+
 ## 2026-12-28: A shop's lists, setup pages and mail attachments
 
 - On the list of its own post type an extension answers the search itself: `main_query::set( "s", "" )` takes the words out and `post__in` gives what it found, as WooCommerce finds products by SKU. `default_hidden_columns`, `hidden_columns` and `get_search_query` run there

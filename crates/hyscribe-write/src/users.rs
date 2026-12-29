@@ -22,7 +22,9 @@ use crate::options::{
     Autoload, add_metadata, delete_metadata, delete_object_meta, get_metadata, get_option,
     update_metadata, update_option,
 };
+use crate::posts::{Context, PostType, trash};
 use crate::steps::{Steps, step};
+use crate::terms::{LINK_CATEGORY, Registered};
 use crate::{Error, MYSQL, name_filters, now, wp_filter_kses};
 
 mod register;
@@ -31,7 +33,7 @@ mod roles;
 pub use register::{Rejected, create_account, register_new_user, registration_failed};
 pub use roles::{add_role, set_role};
 
-/// The post types whose posts `wp_delete_user()` deletes with their author:
+/// The core post types whose posts `wp_delete_user()` deletes with their author,
 /// those with `delete_with_user`, or with it unset and supporting authors.
 const DELETED_WITH_USER: [&str; 6] = [
     "post",
@@ -973,7 +975,7 @@ pub async fn wp_delete_user(
     write: &mut Write<'_>,
     id: u64,
     reassign: Option<u64>,
-    request: &crate::posts::Context,
+    request: &Context,
 ) -> Result<bool, Error> {
     let mut steps = Steps::new(write);
     let deleted = delete(&mut steps, id, reassign, request).await;
@@ -984,7 +986,7 @@ async fn delete(
     steps: &mut Steps<'_, '_, Error>,
     id: u64,
     reassign: Option<u64>,
-    request: &crate::posts::Context,
+    request: &Context,
 ) -> Result<bool, Error> {
     let Some((login, row)) = step!(steps, user(id)) else {
         return Ok(false);
@@ -1003,16 +1005,9 @@ async fn delete(
         step!(steps, reassign_posts(id, heir));
         step!(steps, reassign_links(id, heir));
     } else {
-        for post in step!(steps, author_post_ids_of_types(id, &DELETED_WITH_USER)) {
-            let deleted = async |w: &mut Write<'_>| {
-                crate::posts::wp_delete_post(w, request, post, false).await
-            };
-            steps.run(deleted).await;
-        }
-        // `wp_delete_link()` of each link, once ported.
-        if !step!(steps, owner_link_ids(id)).is_empty() {
-            return Err(Error::Unported("wp_delete_link"));
-        }
+        steps
+            .run(async |w| delete_content(w, id, request).await)
+            .await;
     }
     steps
         .run(async |w| delete_object_meta(w, Meta::User, id).await)
@@ -1020,6 +1015,54 @@ async fn delete(
     step!(steps, delete_user(id));
     counted(steps, "deleted_user", args).await;
     Ok(true)
+}
+
+/// `post_types_to_delete_with_user` runs after `delete_user`, with core's
+/// types first and the extension types in registration order.
+fn types_to_delete(write: &mut Write<'_>, id: u64, own: &[PostType]) -> Result<Vec<String>, Error> {
+    const HOOK: &str = "post_types_to_delete_with_user";
+    let selected = own.iter().filter(|kind| kind.delete_with_user);
+    let names = DELETED_WITH_USER
+        .into_iter()
+        .chain(selected.map(PostType::name));
+    if !fired(HOOK) {
+        return Ok(names.map(str::to_owned).collect());
+    }
+    let names = names.map(|name| Value::String(name.into()));
+    let list = Value::Array((0..).map(Key::Int).zip(names).collect());
+    let args = vec![Value::Int(id.cast_signed())];
+    let (Value::Array(types), None) = crate::actions::check_filters(write, HOOK, list, args) else {
+        return Err(Error::Unported(HOOK));
+    };
+    Ok(types
+        .into_iter()
+        .map(|(_, name)| String::from_utf8_lossy(&name.to_php_string()).into_owned())
+        .collect())
+}
+
+async fn delete_content(write: &mut Write<'_>, id: u64, request: &Context) -> Result<(), Error> {
+    let own = hyscribe_model::hooks::post_types().into_iter();
+    let own: Vec<_> = own
+        .map(|(name, args)| {
+            PostType::from_args(&name, &args).with_taxonomies(Registered::linked(&name))
+        })
+        .collect();
+    let names = types_to_delete(write, id, &own)?;
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    if !names.is_empty() {
+        for post in write.author_post_ids_of_types(id, &names).await? {
+            trash::delete_from(write, request, (post, false), &own).await?;
+        }
+    }
+    for link in write.owner_link_ids(id).await? {
+        let args = || vec![Value::Int(link.cast_signed())];
+        crate::actions::do_action(write, "delete_link", args());
+        let categories = Registered::core(LINK_CATEGORY);
+        trash::delete_relationships(write, link, categories.as_slice()).await?;
+        write.delete_link(link).await?;
+        crate::actions::do_action(write, "deleted_link", args());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

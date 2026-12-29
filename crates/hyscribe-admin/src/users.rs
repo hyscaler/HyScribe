@@ -1008,7 +1008,10 @@ pub fn delete_users(site: &dyn UsersSite, args: &DeleteArgs, request: &Request) 
             ));
             continue;
         }
-        let choice = if site.owns_content(user.id) {
+        let ids = Value::Array(vec![(Key::Int(0), Value::Int(id))]);
+        let additional =
+            apply_filters("users_have_additional_content", Value::Bool(false), &[&ids]);
+        let choice = if !additional.is_empty() || site.owns_content(user.id) {
             let others = reassign_dropdown(site, id, &deleted);
             fill(
                 CONTENT_CHOICE,

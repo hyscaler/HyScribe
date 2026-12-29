@@ -109,6 +109,29 @@ fn deletions_are_confirmed_as_php_confirms_them() {
     assert!(delete_users(&Role("users:administrator"), &missing, &request).is_none());
 }
 
+#[test]
+fn additional_content_gives_each_user_a_choice() {
+    let args = DeleteArgs {
+        users: vec![1, 604, 605],
+        ..DeleteArgs::default()
+    };
+    let request = crate::tests::request(SITE, "/hs-admin/users", &crate::tests::BROWSER);
+    let hook = "users_have_additional_content";
+    let (answer, fired) = hyscribe_testkit::hooks::recorded(&[(hook, Value::Bool(true))], || {
+        delete_users(&Role("users:administrator"), &args, &request)
+    });
+    let Some(Answer::Page(page)) = answer else {
+        panic!();
+    };
+    let calls = fired.into_iter().filter(|event| event.0 == hook);
+    let expected = [604, 605].map(|id| {
+        assert!(page.contains(&format!("name='reassign_user[{id}]'")));
+        let ids = Value::Array(vec![(Key::Int(0), Value::Int(id))]);
+        (hook.into(), Value::Bool(false), vec![ids])
+    });
+    assert_eq!(calls.collect::<Vec<_>>(), expected);
+}
+
 /// PHP's confirmation page of a `users-delete.tsv` line and ours.
 fn confirmed(f: &[&str]) -> (String, String) {
     let (variant, query) = f[0].split_once('?').unwrap();

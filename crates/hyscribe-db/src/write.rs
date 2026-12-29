@@ -1429,6 +1429,12 @@ impl<'w> Write<'w> {
         Ok(self.ids(query.bind(email)).await?.first().copied())
     }
 
+    /// `wp_delete_link()`'s `DELETE`.
+    pub async fn delete_link(&mut self, id: u64) -> Result<u64, DbError> {
+        let query = self.sql("DELETE FROM {prefix}links WHERE link_id = ?");
+        self.change(Table::Links, query.bind(id)).await
+    }
+
     /// `wp_delete_user()`: the links of `owner` pass to `new_owner`.
     pub async fn reassign_links(&mut self, owner: u64, new_owner: u64) -> Result<u64, DbError> {
         let query = self.sql("UPDATE {prefix}links SET link_owner = ? WHERE link_owner = ?");

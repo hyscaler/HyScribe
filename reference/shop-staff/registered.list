@@ -1,0 +1,3 @@
+# jar	form, as deletes.list. Tickets support authors, leases do not.
+administrator	op=delete & id=8601 & nonce=own
+administrator	op=delete & id=8604 & nonce=own & heir=1

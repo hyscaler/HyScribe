@@ -102,6 +102,64 @@ async fn a_customer_is_deleted_as_php_deletes_them() {
     assert_eq!(seen, 26);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn user_deletions_take_registered_posts_from_every_entry_point() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins, config, jars) = with_customers(dir.path()).await;
+    let wrote = include_str!("../../../../../../../reference/shop-staff/registered.sql");
+    raw_sql(&config, wrote).await;
+    hyscribe_db::cache::flush(&config);
+    let admin = jars["administrator"].as_str();
+
+    let nonce = session_nonce(&site, admin, "ext_staff").await;
+    for fields in ["id=8601", "id=8604 & heir=1"] {
+        let form = format!("op=delete & {fields} & nonce={nonce}");
+        let (status, answer) = post(&site, admin, ("ext_staff", &form)).await;
+        assert_eq!(status, 200);
+        assert_eq!(answer, r#"{"answer":"done"}"#);
+    }
+
+    let nonce = session_nonce(&site, admin, "wp_rest").await;
+    let target = "/?rest_route=/wp/v2/users/702&force=true&reassign=false";
+    let headers = [("cookie", admin), ("x-wp-nonce", nonce.as_str())];
+    let (status, _, body) = super::headers::asked_with(&site, "DELETE", target, &headers).await;
+    assert_eq!(status, 200, "{body}");
+
+    let nonce = session_nonce(&site, admin, "bulk-users").await;
+    let url = format!("/hs-admin/users?action=delete&user=704&_wpnonce={nonce}");
+    let page = page_of(super::live(&site, &url, admin).await).await;
+    assert!(page.contains("name='reassign_user[704]'"), "{page}");
+    let nonce = session_nonce(&site, admin, "delete-users").await;
+    for fields in [
+        "users[]=703&delete_option[703]=delete",
+        "users[]=704&delete_option[704]=delete&users[]=8606&delete_option[8606]=reassign&reassign_user[8606]=1",
+    ] {
+        let form = format!("action=dodelete&_wpnonce={nonce}&{fields}");
+        let response = super::posted(&site, "/hs-admin/users", admin, form).await;
+        assert_eq!(response.status(), 302);
+    }
+
+    let sql = "SELECT CONCAT_WS('|', ID, post_author, post_status) FROM wp_posts \
+               WHERE post_type IN ('ext_ticket', 'ext_lease') ORDER BY ID";
+    let rows = hyscribe_testkit::writes::read_sql(&config, sql.into()).await;
+    assert_eq!(
+        rows.unwrap(),
+        [
+            "7023|702|private",
+            "7033|703|private",
+            "7043|704|private",
+            "86013|8601|private",
+            "86041|1|publish",
+            "86042|1|draft",
+            "86043|1|private",
+            "86061|1|publish",
+            "86062|1|draft",
+            "86063|1|private",
+        ]
+    );
+}
+
 /// Over REST a customer changes in a route the nonce let its user into,
 /// never in the hooks that run before the nonce is checked, nor on a page
 /// the person's cookies alone open.

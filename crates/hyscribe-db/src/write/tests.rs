@@ -1662,6 +1662,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.rename_user(1, b"u", (b"v", b"v")).await.err()),
         alone!(w.clear_activation_key(1).await.err()),
         alone!(w.reassign_links(1, 2).await.err()),
+        alone!(w.delete_link(1).await.err()),
         alone!(w.delete_user(1).await.err()),
         alone!(w.add_option("o", b"v", "on").await.err()),
         alone!(w.update_option("o", b"v").await.err()),
@@ -1809,7 +1810,12 @@ async fn reads_inside_an_action() {
         .execute(write.tx.conn())
         .await
         .unwrap();
-    assert_eq!(write.owner_link_ids(5).await.unwrap().len(), 2);
+    let links = write.owner_link_ids(5).await.unwrap();
+    assert_eq!(links.len(), 2);
+    assert_eq!(write.delete_link(links[0]).await.unwrap(), 1);
+    assert_eq!(write.delete_link(links[0]).await.unwrap(), 0);
+    assert_eq!(write.owner_link_ids(5).await.unwrap(), [links[1]]);
+    assert_eq!(write.owner_link_ids(6).await.unwrap().len(), 1);
     let blogname = write.option_value("blogname").await.unwrap();
     assert_eq!(blogname.unwrap(), b"HyScribe Default Install");
     assert!(

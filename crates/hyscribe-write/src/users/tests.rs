@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use hyscribe_auth::check_password;
-use hyscribe_phpser::Key;
+use hyscribe_phpser::{Key, lookup};
 
 use super::*;
 use crate::options::delete_option;
@@ -460,8 +460,174 @@ async fn an_update_through_insert_keeps_the_given_hash() {
     .await;
 }
 
-#[tokio::test]
-async fn links_wait_for_their_port() {
+const TYPES_FILTER: &str = "post_types_to_delete_with_user";
+
+struct Deletion(std::sync::Arc<hyscribe_testkit::hooks::Recorder>);
+
+impl hyscribe_model::hooks::Dispatch for Deletion {
+    fn attached(&self, hook: &str) -> bool {
+        matches!(
+            hook,
+            TYPES_FILTER
+                | "delete_user"
+                | "before_delete_post"
+                | "delete_post"
+                | "deleted_post"
+                | "deleted_user"
+        )
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        self.0.filter(hook, value, args)
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        self.0.action(hook, args);
+    }
+
+    fn post_types(&self) -> Vec<(String, Value)> {
+        [
+            ("story", r#"{"supports":["author"],"query_var":"stories"}"#),
+            (
+                "note",
+                r#"{"supports":{"author":[]},"delete_with_user":null}"#,
+            ),
+            ("log", r#"{"supports":false,"delete_with_user":true}"#),
+            (
+                "kept",
+                r#"{"supports":["author"],"delete_with_user":false}"#,
+            ),
+            ("product", "{}"),
+        ]
+        .map(|(name, args)| {
+            let args = hyscribe_phpser::json_decode(args.as_bytes()).unwrap();
+            (name.into(), args)
+        })
+        .into()
+    }
+}
+
+async fn authored(write: &mut Write<'_>, author: u64, kind: &str, status: &str) -> u64 {
+    let mut post = write.post(1).await.unwrap().unwrap();
+    post.author = author;
+    post.post_type = kind.into();
+    post.status = status.into();
+    write.insert_post(&post).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_users_registered_posts_follow_their_types_or_pass_to_the_heir() {
+    use hyscribe_model::hooks::within;
+    use hyscribe_testkit::hooks::Recorder;
+
+    for heir in [None, Some(1)] {
+        rolled_back(async |write| {
+            let id = insert_ok(write, new_user("oracle-author")).await;
+            let other = authored(write, 1, "story", "publish").await;
+            let mut posts = Vec::new();
+            for (kind, status, deleted) in [
+                ("story", "publish", true),
+                ("story", "draft", true),
+                ("story", "trash", true),
+                ("note", "private", true),
+                ("log", "held", true),
+                ("kept", "publish", false),
+                ("product", "draft", false),
+                ("unregistered", "pending", false),
+            ] {
+                posts.push((authored(write, id, kind, status).await, kind, status, deleted));
+            }
+            let heard = Recorder::new(&[], &[]);
+            let hooks = std::sync::Arc::new(Deletion(heard.clone()));
+            let ctx = admin();
+            let deleting = wp_delete_user(write, id, heir, &ctx);
+            assert!(within(Some(hooks), deleting).await.unwrap());
+            assert_eq!(write.post_author(other).await.unwrap(), Some(1));
+            let events = heard.fired();
+            assert_eq!(events.first().unwrap().0, "delete_user");
+            assert_eq!(events.last().unwrap().0, "deleted_user");
+            let mut events = events[1..events.len() - 1].iter();
+            if heir.is_none() {
+                let types = br#"["post","page","attachment","revision","wp_template","wp_template_part","story","note","log"]"#;
+                let types = hyscribe_phpser::json_decode(types).unwrap();
+                let args = vec![Value::Int(id.cast_signed())];
+                assert_eq!(events.next().unwrap(), &(TYPES_FILTER.into(), types, args));
+            }
+            for (post, kind, status, deleted) in posts {
+                let row = write.post(post).await.unwrap();
+                if deleted && heir.is_none() {
+                    assert!(row.is_none(), "{kind} {status}");
+                    for hook in ["before_delete_post", "delete_post", "deleted_post"] {
+                        let (name, _, args) = events.next().unwrap();
+                        assert_eq!(name, hook);
+                        assert_eq!(args[0], Value::Int(post.cast_signed()));
+                        let Value::Object { properties, .. } = &args[1] else {
+                            panic!("{args:?}");
+                        };
+                        assert_eq!(lookup(properties, "post_type"), Some(&text(kind)));
+                        assert_eq!(lookup(properties, "post_status"), Some(&text(status)));
+                    }
+                } else {
+                    let row = row.unwrap();
+                    assert_eq!(row.author, heir.unwrap_or(id));
+                    assert_eq!(row.status, status);
+                }
+            }
+            assert_eq!(events.next(), None);
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_deletion_filter_can_replace_or_empty_the_list() {
+    use hyscribe_model::hooks::within;
+    use hyscribe_testkit::hooks::Recorder;
+
+    for (answer, deleted) in [(r#"["product"]"#, true), ("[]", false)] {
+        rolled_back(async |write| {
+            let id = insert_ok(write, new_user("oracle-author")).await;
+            let story = authored(write, id, "story", "publish").await;
+            let product = authored(write, id, "product", "draft").await;
+            let post = authored(write, id, "post", "publish").await;
+            let answer = hyscribe_phpser::json_decode(answer.as_bytes()).unwrap();
+            let heard = Recorder::new(&[(TYPES_FILTER, answer)], &[]);
+            let hooks = std::sync::Arc::new(Deletion(heard));
+            let ctx = admin();
+            let deleting = wp_delete_user(write, id, None, &ctx);
+            assert!(within(Some(hooks), deleting).await.unwrap());
+            assert!(write.user(id).await.unwrap().is_none());
+            assert_eq!(write.post_author(story).await.unwrap(), Some(id));
+            assert_eq!(write.post(post).await.unwrap().unwrap().status, "publish");
+            assert_eq!(write.post(product).await.unwrap().is_none(), deleted);
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_filter_stops_deletion() {
+    use hyscribe_model::hooks::within;
+    use hyscribe_testkit::hooks::{Recorder, unrun};
+
+    rolled_back(async |write| {
+        let id = insert_ok(write, new_user("oracle-author")).await;
+        let post = authored(write, id, "post", "publish").await;
+        let malformed = Recorder::new(&[(TYPES_FILTER, Value::Bool(false))], &[]);
+        for hooks in [unrun(&[TYPES_FILTER], None), malformed] {
+            let ctx = admin();
+            let deleting = wp_delete_user(write, id, None, &ctx);
+            let result = within(Some(hooks), deleting).await;
+            assert!(matches!(result, Err(Error::Unported(_))));
+            assert!(write.user(id).await.unwrap().is_some());
+            assert_eq!(write.post(post).await.unwrap().unwrap().status, "publish");
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_and_their_categories_go_with_the_user() {
     let _one = crate::tests::ONE_AT_A_TIME.lock().await;
     let writer = writer().await;
     let mut conn = connection().await;
@@ -475,8 +641,31 @@ async fn links_wait_for_their_port() {
         .await
         .unwrap();
     let mut write = writer.begin_on(&mut outer).await.unwrap();
-    let deleted = wp_delete_user(&mut write, author, None, &admin()).await;
-    assert!(matches!(deleted, Err(Error::Unported("wp_delete_link"))));
+    let link = write.owner_link_ids(author).await.unwrap()[0];
+    let taxonomy = crate::terms::Registered::core("link_category").unwrap();
+    let terms = &[crate::terms::TermRef::Text(b"Friends")];
+    crate::terms::wp_set_object_terms(&mut write, link, terms, &taxonomy, false)
+        .await
+        .unwrap();
+    let categories = async |w: &mut Write<'_>| w.object_terms(link, "link_category").await.unwrap();
+    assert_eq!(categories(&mut write).await.len(), 1);
+    let heard = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
+    let ctx = admin();
+    let deleting = wp_delete_user(&mut write, author, None, &ctx);
+    let deleted = hyscribe_model::hooks::within(Some(heard.clone()), deleting).await;
+    assert!(deleted.unwrap());
+    assert!(write.user(author).await.unwrap().is_none());
+    assert!(write.owner_link_ids(author).await.unwrap().is_empty());
+    assert!(categories(&mut write).await.is_empty());
+    let actions = heard.fired().into_iter().filter(|e| e.0.ends_with("_link"));
+    let args = vec![Value::Int(link.cast_signed())];
+    assert_eq!(
+        actions.collect::<Vec<_>>(),
+        [
+            ("delete_link".into(), Value::Null, args.clone()),
+            ("deleted_link".into(), Value::Null, args),
+        ]
+    );
 }
 
 #[tokio::test]

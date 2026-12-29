@@ -131,6 +131,10 @@ const AGGREGATES: [&str; 6] = ["COUNT", "SUM", "AVG", "MIN", "MAX", "GROUP_CONCA
 /// sets session state.
 const NO_ARGUMENTS: [&str; 3] = ["FOUND_ROWS", "ROW_COUNT", "LAST_INSERT_ID"];
 
+/// Functions that answer what the connection's statement before counted,
+/// whoever ran it.
+const COUNTS: [&str; 2] = ["FOUND_ROWS", "ROW_COUNT"];
+
 /// Units of `INTERVAL` and of `TIMESTAMPDIFF`'s first argument.
 const UNITS: [&str; 9] = [
     "MICROSECOND",
@@ -245,6 +249,8 @@ struct Walk<'a> {
     lock: Option<LockClause>,
     /// Whether any query of the statement locks the rows it reads.
     locking: bool,
+    /// Whether it calls a function of [`COUNTS`].
+    counts: bool,
     /// The round trip's walk is over the typed text, whose [`TYPED`] parts
     /// it takes off again.
     typed: bool,
@@ -298,6 +304,8 @@ pub(crate) struct Walked {
     pub(crate) core: bool,
     /// Whether it locks rows it reads.
     pub(crate) locking: bool,
+    /// Whether it asks what the statement before it counted.
+    pub(crate) counts: bool,
 }
 
 /// Checks, normalizes and prints `statement`, and tells what the host must
@@ -325,6 +333,7 @@ pub(crate) fn walked(
         copies: Vec::new(),
         lock: None,
         locking: false,
+        counts: false,
         typed,
     };
     let (kind, sql) = match statement {
@@ -366,6 +375,7 @@ pub(crate) fn walked(
             scoped,
             core,
             locking: walk.locking,
+            counts: walk.counts,
         }),
     }
 }
@@ -1856,6 +1866,7 @@ impl Walk<'_> {
             .ok_or_else(|| Refused::NotAllowed(format!("the function {}", ident.value)))?;
         ident.value = canonical.to_owned();
         self.json |= canonical.starts_with("JSON_");
+        self.counts |= COUNTS.contains(&canonical);
         let FunctionArguments::List(FunctionArgumentList {
             duplicate_treatment,
             args,

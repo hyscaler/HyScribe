@@ -71,6 +71,7 @@ async fn unchecked(db: &Db, sql: &str) -> Result<Answer, Unanswered> {
         typed: None,
         params: &[],
         checked: None,
+        by: None,
     };
     db.unchecked(sql, BOUNDS).await
 }
@@ -201,7 +202,7 @@ async fn the_server_refuses_what_the_account_was_not_granted() {
     };
     let sql = "SELECT post_title FROM wp_posts WHERE ID = 1";
     let checked = check(policy, &Prepared::raw(sql).unwrap()).unwrap();
-    let title = db.extension(&checked, BOUNDS).await.unwrap().rows;
+    let title = db.extension("shop", &checked, BOUNDS).await.unwrap().rows;
     assert_eq!(title, [[Some(b"Hello world!".to_vec())]]);
     accounts.remove("proof").await.unwrap();
     assert!(!exists(&accounts, &name).await);
@@ -428,6 +429,7 @@ async fn a_full_pool_s_statements_are_killed_at_their_time() {
         typed: None,
         params: &[],
         checked: None,
+        by: None,
     };
     let slow = || db.unchecked(sleep, bounds);
     let began = std::time::Instant::now();

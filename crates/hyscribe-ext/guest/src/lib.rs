@@ -440,6 +440,9 @@ fn rest_content() -> Result<String, SdkError> {
 
 /// `the_content`: a mark, and in the `context` state one more in a feed.
 fn content_filter(args: Vec<Value>) -> Answer {
+    if rewrite::query_var("ext_life").as_deref() == Some("user") {
+        return text(format!("{}<!-- user {} -->", first(&args), auth::current_user()));
+    }
     if switched().as_deref() == Some("rest-content") {
         let Some(Value::Text(content)) = args.first() else {
             return Err("the content is text".into());
@@ -9584,8 +9587,8 @@ fn front_hooks() -> Result<(), SdkError> {
 /// (`$_GET` in PHP): the hooks fired so far are counted into the option
 /// `ext_life`, a line for each hook it hears; `loaded` or `wp` as its value
 /// ends the request there with a redirect, `answers` logs what an
-/// answer by body or redirect gets instead, and `staff` what a change of a
-/// customer's account does.
+/// answer by body or redirect gets instead, and `staff` and `page` what a
+/// change of a customer's account and a new page do.
 fn life(hook: &str) -> Answer {
     let Some(mode) = rewrite::query_var("ext_life").filter(|mode| !mode.is_empty()) else {
         return Ok(Value::Null);
@@ -9608,12 +9611,21 @@ fn life(hook: &str) -> Answer {
         options::set("ext_life", &Value::Text(line), Some(false)).map_err(why)?;
         return Ok(Value::Null);
     }
-    // What a hook that runs before any check gets of a customer's account.
-    if mode == "staff" {
+    // What a hook that runs before any check gets.
+    if ["staff", "page"].contains(&mode.as_str()) {
         if hook == "shutdown" {
             return Ok(Value::Null);
         }
-        let answer = staff_moves(8606, "early@shop.test")?;
+        let answer = match mode.as_str() {
+            "page" => posts::insert(r#"{"post_type":"page","post_title":"Early"}"#).map_or_else(
+                |why| match why {
+                    SdkError::Denied(_) => "denied".into(),
+                    other => format!("{other:?}"),
+                },
+                |_| "done".into(),
+            ),
+            _ => staff_moves(8606, "early@shop.test")?,
+        };
         let line = Value::Text(format!("{before}{hook} {answer}\n"));
         options::set("ext_life", &line, Some(false)).map_err(why)?;
         return Ok(Value::Null);

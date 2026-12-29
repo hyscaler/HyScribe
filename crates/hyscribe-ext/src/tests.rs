@@ -1159,6 +1159,10 @@ impl Site for TestSite {
     }
 
     /// The request kind the option `ext_serving` names.
+    fn settled(&self) -> bool {
+        self.option("ext_unsettled").is_none()
+    }
+
     fn serving(&self) -> Option<&'static str> {
         let kind = self.option("ext_serving").map(|kind| kind.to_php_string());
         ["rest", "page", "admin", "feed"]
@@ -1217,6 +1221,7 @@ impl Site for TestSite {
         &self,
         sql: &str,
         own: &std::collections::BTreeSet<String>,
+        time: std::time::Duration,
     ) -> Result<(), Unmade> {
         if !sql.starts_with("ALTER TABLE") {
             return Err(Unmade::Invalid("no statement".into()));
@@ -1225,6 +1230,7 @@ impl Site for TestSite {
             return Err(Unmade::Failed(FAIL.into()));
         }
         self.note(format!("alter {own:?} {sql}"));
+        self.set_option("ext_alter_time", &format!("{time:?}"));
         Ok(())
     }
 
@@ -5174,6 +5180,10 @@ fn posts_are_written_in_the_requests_the_grant_names() -> Result<(), Fault> {
         let site = TestSite::new();
         if let Some(kind) = kind {
             site.set_option("ext_serving", kind);
+            // Its nonce let the person into the route.
+            if kind == "rest" {
+                site.set_option("ext_vouched", "1");
+            }
         }
         let request = loaded.request(&site);
         let shop = request.filter("ext_db", text("shop"), &[]);

@@ -5748,6 +5748,20 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     assert_eq!(upgraded(), "0.1.0\n");
     assert_eq!(option("ext").await.as_deref(), Some(&b"0.0.2"[..]));
     assert!(!failure.exists());
+    // One whose mark cannot be written waits too, and the screen is told no
+    // error of the server's.
+    let blocked = folder.join(format!("{}.new", hyscribe_ext::installed::UPGRADED));
+    std::fs::create_dir(&blocked).unwrap();
+    set_upgraded("0.0.3\n");
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    assert_eq!(upgraded(), "0.0.3\n");
+    let unkept = kept();
+    assert!(
+        unkept.ends_with(" the site could not keep it, as the server's log tells\n"),
+        "{unkept}"
+    );
+    std::fs::remove_dir(&blocked).unwrap();
+    std::fs::remove_file(&failure).unwrap();
     // A failure that cannot be written down is told on the log alone, and
     // the request is served.
     raw_sql(

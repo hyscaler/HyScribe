@@ -893,6 +893,9 @@ pub trait Site: Send + Sync {
     /// post_writes`' `rest`, `page` or `admin`; none in an action (the
     /// Plugins screen's or the cron's), which the grant does not gate.
     fn serving(&self) -> Option<&'static str>;
+    /// Whether no save's hooks run and no extension's transaction is open, so
+    /// what commits at once undoes with nothing else.
+    fn settled(&self) -> bool;
     /// The superglobals of the request being served.
     fn superglobals(&self) -> std::sync::Arc<Superglobals>;
     /// The bytes of the request's file that arrived as `tmp_name`: no file
@@ -906,8 +909,8 @@ pub trait Site: Send + Sync {
     /// `DROP TABLE IF EXISTS` of the own table `name`.
     fn drop_table(&self, name: &str) -> Result<(), String>;
     /// `ALTER TABLE` of a table `own` names (SDK 0.10), on a connection of
-    /// its own.
-    fn alter_table(&self, sql: &str, own: &BTreeSet<String>) -> Result<(), Unmade>;
+    /// its own, stopped after `time`.
+    fn alter_table(&self, sql: &str, own: &BTreeSet<String>, time: Duration) -> Result<(), Unmade>;
     /// `TRUNCATE TABLE` of the own table `name`.
     fn truncate_table(&self, name: &str) -> Result<(), String>;
     /// `wp_insert_comment( $commentdata )`, or with `new` `wp_new_comment(

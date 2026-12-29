@@ -74,6 +74,6 @@ With `change_posts`, `posts::update`, `trash`, `untrash` and `delete` take a pos
 
 A shop's setup form makes the pages the shop misses. `core_posts` gives pages to an activation and an upgrade only, and its words on the Permissions screen say so, so a form post is this ADR's case: `other_posts` names `page` and `post_writes` names `admin`.
 
-- Outside the REST API, a page is inserted only after the extension checked a nonce of the acting person's that the request sent. A nonce the extension made itself does not count. Without one the call answers `denied`
+- A page is inserted only after the extension checked a nonce of the acting person's that the request sent, or in a REST route of the extension's that the REST API let the person into by its nonce or a key. The hooks of a REST request before that check are no such route. A nonce the extension made itself does not count. Without one the call answers `denied`
 - The person's capabilities are checked as for every insert, and the rows are those of `wc_create_page()` in PHP
 - Inserts of other types, and changes, keep their rule: the person must be signed in and hold the capability, and the nonce is the extension's to check

@@ -79,10 +79,13 @@ pub(crate) struct Parts<'a> {
     pub(crate) params: &'a [String],
     /// Whose `DOUBLE` columns have fixed digits after the point.
     pub(crate) checked: Option<&'a CheckedStatement>,
+    /// The extension it is of, none for HyScribe's own.
+    pub(crate) by: Option<&'a str>,
 }
 
-fn parts(statement: &CheckedStatement) -> Parts<'_> {
+fn parts<'a>(by: &'a str, statement: &'a CheckedStatement) -> Parts<'a> {
     Parts {
+        by: Some(by),
         sql: statement.sql(),
         typed: statement
             .typed()
@@ -173,6 +176,8 @@ pub(crate) struct Session {
     conn: PoolConnection<Backend>,
     server: Server,
     used: Instant,
+    /// The extension whose statement ran last on it, none for HyScribe.
+    by: Option<String>,
     /// Its place among those the site's requests hold.
     turn: Option<OwnedSemaphorePermit>,
 }
@@ -189,6 +194,7 @@ impl Session {
             server: Server::of(&mut conn).await?,
             conn,
             used: Instant::now(),
+            by: None,
             turn: None,
         })
     }
@@ -251,6 +257,7 @@ async fn run(
                 typed,
                 params,
                 checked,
+                ..
             } = statement;
             let checked = checked.filter(|_| server.mariadb);
             let plain = (sql, params, checked);
@@ -272,6 +279,13 @@ async fn run(
         answer.took = started.elapsed();
     }
     settled(conn, answer).await
+}
+
+/// Has `FOUND_ROWS()` and `ROW_COUNT()` on `conn` tell nothing of what ran
+/// before, which was another's.
+async fn uncount(conn: &mut Connection) -> Ran<()> {
+    let one = sqlx::raw_sql("SELECT 1").execute(conn).await;
+    one.map(drop).map_err(unanswered)
 }
 
 /// `answer`, once `conn` has taken in the end of a statement killed on it:
@@ -568,12 +582,13 @@ async fn indexes(pool: &sqlx::Pool<Backend>, table: &str) -> Result<Vec<Index>, 
 }
 
 impl Write<'_> {
-    /// An extension's statement in this action, whose rollback undoes it;
+    /// A statement of the extension `by` in this action, whose rollback undoes it;
     /// a `TRUNCATE` runs on a connection of its own, as DDL commits. The
     /// server's errors are the extension's, but a deadlock, which rolled the
     /// whole transaction back, fails the action as a core statement's does.
     pub async fn extension(
         &mut self,
+        by: &str,
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
@@ -592,15 +607,9 @@ impl Write<'_> {
         }
         self.held = true;
         if statement.kind() == Kind::Truncate {
-            return self.writer.truncate(statement, bounds).await;
+            return self.writer.truncate((by, statement), bounds).await;
         }
-        let ran = match self.server().await {
-            Ok(server) => {
-                let at = (&self.writer.pool, server);
-                run(self.tx.conn(), at, parts(statement), bounds).await
-            }
-            Err(err) => Err(err),
-        };
+        let ran = self.counted((by, statement), bounds).await;
         match ran {
             Err((Unanswered::Server(message), DEADLOCK)) => {
                 self.failed = Some(DbError(message.clone()));
@@ -608,6 +617,22 @@ impl Write<'_> {
             }
             answer => answer.map_err(alone),
         }
+    }
+
+    /// Runs `statement` of the extension `by`, to which another's statement
+    /// before it, or the action's own, counted nothing.
+    async fn counted(
+        &mut self,
+        (by, statement): (&str, &CheckedStatement),
+        bounds: Bounds,
+    ) -> Ran<Answer> {
+        let server = self.server().await?;
+        if statement.counts() && self.by.as_deref() != Some(by) {
+            uncount(self.tx.conn()).await?;
+        }
+        self.by = Some(by.to_owned());
+        let at = (&self.writer.pool, server);
+        run(self.tx.conn(), at, parts(by, statement), bounds).await
     }
 
     /// The server its transaction is open at, asked once.
@@ -640,11 +665,11 @@ impl Writer {
     /// An extension's `TRUNCATE`, on a connection of its own.
     async fn truncate(
         &self,
-        statement: &CheckedStatement,
+        (by, statement): (&str, &CheckedStatement),
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
         let ran = ddl(self, async |conn| {
-            Ok(asking(conn, &self.pool, parts(statement), bounds).await)
+            Ok(asking(conn, &self.pool, parts(by, statement), bounds).await)
         });
         let ran = ran.await.map_err(|err| (Unanswered::Failed(err.0), 0));
         ran.and_then(|ran| ran).map_err(alone)
@@ -674,16 +699,17 @@ impl Db {
         indexes(&self.pool, table).await
     }
 
-    /// An extension's read on the read only session, or its statement on
-    /// its own account, each in a transaction of its own (ADR 0025). A write
+    /// A read of the extension `by` on the read only session, or its statement
+    /// on its own account, each in a transaction of its own (ADR 0025). A write
     /// to a core table is told to the site's caches, whether it answered or
     /// was cut, as it may have been committed.
     pub async fn extension(
         &self,
+        by: &str,
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
-        let answer = self.unchecked(parts(statement), bounds).await;
+        let answer = self.unchecked(parts(by, statement), bounds).await;
         if statement.kind() != Kind::Select && statement.core() {
             self.flush();
         }
@@ -693,9 +719,11 @@ impl Db {
     /// Runs `work` on a session of the pool. A request's stays its own from
     /// one statement to the next, while the site's others leave it a place,
     /// so its server is asked once; one whose statement was cut or lost is
-    /// given back, never used on.
+    /// given back, never used on. `work` is of the extension `by`, none for
+    /// HyScribe, and `counts` as [`CheckedStatement::counts`] says.
     async fn session<T>(
         &self,
+        (by, counts): (Option<&str>, bool),
         work: impl AsyncFnOnce(&mut Connection, Server) -> Ran<T>,
     ) -> Ran<T> {
         let held = self.kept.as_ref().and_then(|kept| kept.session());
@@ -703,6 +731,10 @@ impl Db {
             Some(session) => session,
             None => Session::acquire(&self.pool).await?,
         };
+        if counts && session.by.as_deref() != by {
+            uncount(&mut session.conn).await?;
+        }
+        session.by = by.map(str::to_owned);
         let ran = work(&mut session.conn, session.server).await;
         if let Some(kept) = &self.kept
             && matches!(ran, Ok(_) | Err((Unanswered::Server(_), _)))
@@ -724,7 +756,7 @@ impl Db {
         selections: Vec<Sql>,
         time: Duration,
     ) -> Result<Vec<Vec<Record>>, DbError> {
-        let ran = self.session(async |conn, server| {
+        let ran = self.session(OWN, async |conn, server| {
             let of = (selections, &self.prefix);
             selected(conn, (&self.killer, server), of, time).await
         });
@@ -738,12 +770,16 @@ impl Db {
         statement: Parts<'_>,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
-        let ran = self.session(async |conn, server| {
+        let counts = statement.checked.is_some_and(CheckedStatement::counts);
+        let ran = self.session((statement.by, counts), async |conn, server| {
             run(conn, (&self.killer, server), statement, bounds).await
         });
         ran.await.map_err(alone)
     }
 }
+
+/// Whose HyScribe's own statements are, which count nothing back.
+const OWN: (Option<&str>, bool) = (None, false);
 
 /// The failure of a statement past its limit or otherwise, as the caller's.
 fn failed((why, _): (Unanswered, u16)) -> DbError {
@@ -813,7 +849,7 @@ impl Db {
 
     /// The rows `sql` selects under `allowance`.
     async fn allowed(&self, sql: Sql, allowance: &mut Allowance) -> Result<Vec<Record>, DbError> {
-        let ran = self.session(async |conn, server| {
+        let ran = self.session(OWN, async |conn, server| {
             // Not before: the wait for a connection is not the query's.
             let time = allowance.next()?;
             let of = (vec![sql], &self.prefix);
@@ -879,6 +915,7 @@ impl Write<'_> {
             return Err(err.clone());
         }
         self.spend()?;
+        self.by = None;
         let server = self.server().await.map_err(failed)?;
         let time = allowance.next().map_err(failed)?;
         let of = (vec![sql], &self.writer.prefix);

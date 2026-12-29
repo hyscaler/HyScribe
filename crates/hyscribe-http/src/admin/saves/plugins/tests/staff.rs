@@ -133,3 +133,29 @@ async fn a_customer_is_changed_over_rest_by_its_nonce() {
     assert!(log.contains("wp_loaded denied") && log.contains("rest_api_init denied"));
     assert!(!log.contains("done"), "{log}");
 }
+
+/// The hooks before a REST request's nonce is checked run as the cookie's
+/// user and make no page for them; the hooks of core's own routes run as the
+/// user the check left.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rest_request_s_hooks_have_the_user_its_nonce_left() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _plugins, config, jars) = with_people(dir.path(), "SELECT 1").await;
+    let read = |sql: &str| hyscribe_testkit::writes::read_sql(&config, sql.to_string());
+    let admin = jars["administrator"].as_str();
+    let nonce = session_nonce(&site, admin, "wp_rest").await;
+    let early = "/?rest_route=/wp/v2/types/post&ext_life=page";
+    assert_eq!(super::live(&site, early, admin).await.status(), 200);
+    rest_body(&site, early, (admin, &nonce)).await;
+    let log = "SELECT option_value FROM wp_options WHERE option_name = 'ext_life'";
+    let log = read(log).await.unwrap().join("\n");
+    assert_eq!(log, "wp_loaded denied\nrest_api_init denied\n".repeat(2));
+    let pages = "SELECT ID FROM wp_posts WHERE post_title = 'Early'";
+    assert!(read(pages).await.unwrap().is_empty());
+    let post = "/?rest_route=/wp/v2/posts/1&ext_life=user";
+    let unchecked = page_of(super::live(&site, post, admin).await).await;
+    assert!(unchecked.contains("<!-- user 0 -->"), "{unchecked}");
+    let checked = rest_body(&site, post, (admin, &nonce)).await;
+    assert!(checked.contains("<!-- user 1 -->"), "{checked}");
+}

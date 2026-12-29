@@ -155,6 +155,8 @@ fn only_reads_of_core_tables_without_secrets_or_the_clock_are_kept() {
     assert_eq!(readable(joined, &[]), Some(terms));
     let escaped = "SELECT 1 FROM {prefix}posts WHERE a = 'it\\'s {prefix}x' AND b = '{prefix}y'";
     assert_eq!(readable(escaped, &[]), Some(posts));
+    let tick = "SELECT 1 FROM {prefix}posts WHERE a = '`'";
+    assert_eq!(readable(tick, &[]), Some(posts));
     for refused in [
         "SELECT VERSION()",
         "SELECT 1 FROM {prefix}hyscribe_log",
@@ -166,6 +168,7 @@ fn only_reads_of_core_tables_without_secrets_or_the_clock_are_kept() {
         "SELECT \"it's\", NOW() FROM {prefix}options",
         "SELECT 1 FROM {prefix}options, information_schema.TABLES",
         "SELECT @@version FROM {prefix}options",
+        "SELECT 1 FROM {prefix}posts JOIN (SELECT a FROM `wp_postmeta`) AS j",
     ] {
         assert_eq!(readable(refused, &[]), None, "{refused}");
     }

@@ -3427,6 +3427,12 @@ fn alters(state: &State) -> Result<(), SdkError> {
         let why = "an own table changes in activate and upgrade, or once a nonce and a capability of a signed in person passed";
         return Err(denied(why.into()));
     }
+    // The change commits at once, so a save it is part of could not undo it,
+    // and it waits for the tables an open transaction holds.
+    if state.lifecycle.is_none() && !site.settled() {
+        let why = "an own table changes with no save and no transaction open";
+        return Err(denied(why.into()));
+    }
     if state.queried {
         let why = "an own table changes before the extension's first statement";
         return Err(SdkError::Invalid(why.into()));
@@ -3452,8 +3458,9 @@ fn alter_table(state: &mut State, sql: &str) -> Result<(), SdkError> {
     alters(state)?;
     altering(state, |state| {
         let own = &state.grants.database.own;
+        let left = MAX_ALTERING.saturating_sub(state.altering);
         let site = state.site();
-        site.and_then(|site| site.alter_table(sql, own).map_err(unmade))
+        site.and_then(|site| site.alter_table(sql, own, left).map_err(unmade))
     })
 }
 
@@ -4009,7 +4016,8 @@ const ANSWERED_ON: [&str; 2] = ["parse_request", "template_redirect"];
 const REDIRECTED_ON: [&str; 2] = ["wp_loaded", "wp"];
 
 /// The action every admin request fires before its screen, where a plugin
-/// keeps people out of the dashboard, on the own site only.
+/// keeps people out of the dashboard, on the own site only, as on the
+/// `load-` action of a core screen.
 const ADMIN_INIT: &str = "admin_init";
 
 /// The beginning of the hooks `admin-ajax.php` fires, whose callbacks
@@ -4019,6 +4027,12 @@ const AJAX: &str = "wp_ajax_";
 /// The beginning of the action an admin page's `load-{$page_hook}` fires,
 /// on which `wp_die()` and `wp_safe_redirect()` end the request (SDK 0.8).
 const LOAD: &str = "load-";
+
+/// Whether `hook` is the `load-{$pagenow}` of a core screen, a file's name:
+/// an extension's page has a hook without `.php`.
+fn loads_core(hook: &str) -> bool {
+    hook.starts_with(LOAD) && hook.ends_with(".php")
+}
 
 /// The beginning of the action the admin fires for a request's `action`
 /// (SDK 0.10): `wp_die()` ends the request there, and `wp_safe_redirect()`
@@ -4466,6 +4480,11 @@ fn serve(
     // An admin page's download is saved, never shown, and follows a nonce
     // that passed in this request (the page's capability the host checked).
     if shared.current().is_some_and(|hook| hook.starts_with(LOAD)) {
+        if shared.fired_by_host(loads_core) {
+            let why =
+                "a core screen checks its capability after it loads: a download is an own page's";
+            return Err(SdkError::Denied(why.into()));
+        }
         if inline {
             return invalid("a download from an admin page is saved, never shown");
         }
@@ -4564,7 +4583,7 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         let why = "an admin action redirects once a nonce and a capability passed in the request";
         return Err(SdkError::Denied(why.into()));
     }
-    let own = shared.fired_by_host(|hook| hook == ADMIN_INIT);
+    let own = shared.fired_by_host(|hook| hook == ADMIN_INIT || loads_core(hook));
     let approved = !own && state.grants.redirects_to(&location);
     answer_request(&shared, Reply::Redirect(location, status, by, approved))
 }

@@ -357,7 +357,8 @@ impl Viewer {
         *lock(&self.rest) = Some((user, can));
     }
 
-    /// A route of the REST request runs as `user`, whom its nonce or key named.
+    /// An extension's route of the REST request runs as `user`, whom its nonce
+    /// or key named.
     pub(crate) fn vouch(&self, user: u64) {
         self.vouched
             .store(user, std::sync::atomic::Ordering::Relaxed);
@@ -2807,6 +2808,10 @@ impl hyscribe_ext::Site for Live {
         })
     }
 
+    fn settled(&self) -> bool {
+        lock(&self.9).closed() && !hyscribe_write::actions::firing()
+    }
+
     fn superglobals(&self) -> Arc<Superglobals> {
         self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
         lock(&self.7.0).0.clone()
@@ -2848,14 +2853,19 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    fn alter_table(&self, sql: &str, own: &BTreeSet<String>) -> Result<(), Unmade> {
+    fn alter_table(
+        &self,
+        sql: &str,
+        own: &BTreeSet<String>,
+        time: std::time::Duration,
+    ) -> Result<(), Unmade> {
         self.written().change();
         let sql = sql.to_string();
         let own: Vec<String> = own.iter().cloned().collect();
         let altered = self.ask(Box::new(move |write| {
             Box::pin(async move {
                 match hyscribe_db::delta::alter::read(&sql, write.prefix(), &own) {
-                    Ok(alter) => write.writer().alter_own(&alter).await.map(Ok),
+                    Ok(alter) => write.writer().alter_own(&alter, time).await.map(Ok),
                     Err(why) => Ok(Err(why)),
                 }
             })
@@ -2968,13 +2978,15 @@ impl hyscribe_ext::Site for Live {
                 (None, _) => None,
             };
             if let Some(db) = on {
-                let ran = db.extension(statement, bounds);
+                let ran = db.extension(slug, statement, bounds);
                 return tokio::task::block_in_place(|| handle.block_on(ran));
             }
         }
-        let statement = statement.clone();
+        let (slug, statement) = (slug.to_string(), statement.clone());
         let ran = self.ask(Box::new(move |write| {
-            Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
+            Box::pin(
+                async move { Ok::<_, DbError>(write.extension(&slug, &statement, bounds).await) },
+            )
         }));
         ran.map_err(Unanswered::Failed).and_then(|answer| answer)
     }
@@ -3884,6 +3896,9 @@ pub(crate) fn merged_image_sizes(
 /// `upgrade`.
 static UPGRADING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// What the Plugins screen says of an upgrade the site itself failed.
+const UNKEPT: &str = "the site could not keep it, as the server's log tells";
+
 /// The longest reason a notice carries.
 pub(crate) const REASON_LIMIT: usize = 300;
 
@@ -4024,9 +4039,14 @@ async fn upgrading(
     // An extension the request does not hold did not load.
     match ran.unwrap_or(Err(Fault::Refused("it does not load".into()))) {
         Ok(()) => {
+            // The site's own failure is for the log, never the screen's words.
             let committed = write.commit().await.map_err(failed);
             let marked = || hyscribe_ext::installed::mark_upgraded(&installed.folder, version);
-            committed.and_then(|()| marked().map_err(failed))
+            let kept = committed.and_then(|()| marked().map_err(failed));
+            kept.map_err(|why| {
+                eprintln!("extension {}: upgrade: {why}", installed.manifest.id);
+                UNKEPT.to_owned()
+            })
         }
         Err(fault) => Err(described(&fault)),
     }

@@ -596,6 +596,45 @@ fn row_filters_are_given_the_plugin_s_data() {
     assert_eq!(keys, [&Key::Int(0), &Key::Int(1), &Key::Int(2)]);
 }
 
+/// A filter that hides the list's description column.
+struct Hiding;
+
+impl hyscribe_model::hooks::Dispatch for Hiding {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "hidden_columns"
+    }
+
+    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+        let column = Value::String(b"description".to_vec());
+        Value::Array(vec![(Key::Int(0), column)])
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// HyScribe's own part of a row stays in sight while its column is hidden.
+#[test]
+fn permissions_stay_in_sight_without_their_column() {
+    let site = Role("x13inactive:administrator");
+    let canonical = format!("{SITE}/hs-admin/plugins");
+    let request = request(&canonical, "/hs-admin/plugins", &BROWSER);
+    let plugin = installed();
+    let own = grants(&plugin, false);
+    let hiding: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Hiding);
+    let page = hyscribe_model::hooks::scoped(&hiding, || {
+        plugins(&site, &request, (&[plugin], false), &Args::default())
+    });
+    let Some(Answer::Page(page)) = page else {
+        panic!("no page");
+    };
+    let (title, column) = page
+        .split_once("<td class='column-description desc hidden'>")
+        .unwrap();
+    let own = own.replace("plugin-permissions.php", "plugin-permissions");
+    assert!(title.ends_with(&format!("{own}</th>")), "{title}");
+    assert!(!column.contains(&own));
+}
+
 /// A theme stopped after its faults is told so, and a user who may not
 /// switch themes is offered no link to activate it again.
 #[test]

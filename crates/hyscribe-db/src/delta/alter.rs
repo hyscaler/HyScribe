@@ -131,15 +131,11 @@ pub fn read(sql: &str, prefix: &str, own: &[String]) -> Result<Alter, String> {
 
 impl Writer {
     /// Runs `alter` on a connection of its own; the server's error where it
-    /// refuses it, the table then as it was.
-    pub async fn alter_own(&self, alter: &Alter) -> Result<(), DbError> {
-        self.alter_within(alter, BUILD).await
-    }
-
-    async fn alter_within(&self, alter: &Alter, time: Duration) -> Result<(), DbError> {
+    /// refuses it or it took `time`, the table then as it was.
+    pub async fn alter_own(&self, alter: &Alter, time: Duration) -> Result<(), DbError> {
         let sql = alter.sql();
         ddl(self, async |conn| {
-            altering(conn, &self.pool, sql, time).await
+            altering(conn, &self.pool, sql, time.min(BUILD)).await
         })
         .await
     }

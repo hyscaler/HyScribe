@@ -402,13 +402,17 @@ fn unquoted(sql: &str) -> String {
 }
 
 /// The core tables `sql` reads, if its answer may be cached: it names at
-/// least one table and only core tables, and nothing volatile or secret.
+/// least one table and only core tables, and nothing volatile or secret. An
+/// extension's part, which alone holds backticks, names its tables whole.
 pub(crate) fn readable(sql: &str, binds: &[Bind]) -> Option<Tables> {
     let upper = sql.to_ascii_uppercase();
     if secret(sql, binds) || VOLATILE.iter().any(|v| upper.contains(v)) {
         return None;
     }
     let plain = unquoted(sql);
+    if plain.contains('`') {
+        return None;
+    }
     let mut tables = Tables::NONE;
     for (_, rest) in plain
         .match_indices("{prefix}")

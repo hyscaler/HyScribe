@@ -15,7 +15,7 @@ const LONG: Duration = Duration::from_secs(30);
 /// Runs `sql` as an extension's statement in `write`: its first value.
 async fn ran(write: &mut Write<'_>, sql: &str) -> Option<Vec<u8>> {
     let statement = shop(&Prepared::raw(sql).unwrap()).unwrap();
-    let answer = write.extension(&statement, BOUNDS).await.unwrap();
+    let answer = write.extension("shop", &statement, BOUNDS).await.unwrap();
     answer.rows.first().and_then(|row| row[0].clone())
 }
 
@@ -268,7 +268,7 @@ async fn concurrent_stock_updates_never_oversell() {
                         let args = [Php::String(format!("{buyer}-{order}").into_bytes())];
                         let log = "INSERT INTO wp_hss_log (n, message) VALUES (1, %s)";
                         let log = shop(&prepare(log, &args).unwrap()).unwrap();
-                        write.extension(&log, BOUNDS).await.unwrap();
+                        write.extension("shop", &log, BOUNDS).await.unwrap();
                     }
                 });
                 open.await.unwrap().commit().await.unwrap();

@@ -170,10 +170,11 @@ async fn an_own_table_is_changed_or_refused() {
         let table = "CREATE TABLE wp_ext_empty (\nid bigint(20) NOT NULL,\nPRIMARY KEY  (id)\n)";
         live.delta(table, &owned()).unwrap();
         let add = "ALTER TABLE wp_ext_empty ADD KEY ext_id (id)";
-        assert_eq!(live.alter_table(add, &owned()), Ok(()));
+        let time = Duration::from_secs(60);
+        assert_eq!(live.alter_table(add, &owned(), time), Ok(()));
         let drop = "ALTER TABLE wp_ext_empty DROP KEY ext_id";
-        assert_eq!(live.alter_table(drop, &owned()), Ok(()));
-        let refused = live.alter_table("DROP TABLE wp_ext_empty", &owned());
+        assert_eq!(live.alter_table(drop, &owned(), time), Ok(()));
+        let refused = live.alter_table("DROP TABLE wp_ext_empty", &owned(), time);
         assert!(matches!(refused, Err(Unmade::Invalid(_))), "{refused:?}");
         live.drop_table("ext_empty").unwrap();
     })

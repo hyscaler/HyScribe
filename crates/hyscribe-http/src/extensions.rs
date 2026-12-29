@@ -3999,8 +3999,8 @@ async fn keep_default(
 ) -> Result<bool, TermError> {
     let mut write = writer.begin().await?;
     let wrote = default.keep(&mut write, taxonomy).await?;
-    write.commit().await?;
-    Ok(wrote)
+    let committed = write.commit().await;
+    committed.map(|()| wrote).map_err(TermError::from)
 }
 
 /// Runs one extension's `upgrade` in the action `write`, the extensions

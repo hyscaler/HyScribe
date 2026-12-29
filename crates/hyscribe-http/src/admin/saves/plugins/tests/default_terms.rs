@@ -168,8 +168,19 @@ async fn a_default_term_that_fails_leaves_the_page() {
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, _plugins) = site(writer, dir.path()).await;
-    assert_eq!(asked(&site, "/").await, StatusCode::OK);
+    let (served, _plugins) = site(writer, dir.path()).await;
+    assert_eq!(asked(&served, "/").await, StatusCode::OK);
+    assert_eq!(rows().await, ["posts|1|1"]);
+    // The term goes in, and its taxonomy is refused.
+    let refuses = "CREATE TRIGGER no_term BEFORE INSERT ON wp_term_taxonomy FOR EACH ROW \
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'";
+    load(GENERAL, refuses).await;
+    let writer = Writer::open(&saves(), hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (served, _plugins) = site(writer, dir.path()).await;
+    assert_eq!(asked(&served, "/").await, StatusCode::OK);
     assert_eq!(rows().await, ["posts|1|1"]);
     load("{}", "-").await;
 }

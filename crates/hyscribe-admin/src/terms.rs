@@ -24,7 +24,7 @@ use crate::list_table::{
 };
 use crate::menu::{Screen, esc_link, link};
 use crate::own_taxonomies::{TaxLabels, TaxonomyScreen};
-use crate::page::{HelpTab, Page, Request, admin_page, wp_admin_notice};
+use crate::page::{HelpTab, Page, Request, admin_page, table_view, wp_admin_notice};
 use crate::posts::{Answer, PostsSite, hidden_columns, per_page, term_name, term_options};
 
 /// What the terms lists ask of the site beyond the posts list's.
@@ -930,10 +930,11 @@ fn list_table(
     };
     let unpaged = crate::list_table::columns_url(request.origin, listing.request_uri);
     let mut list = format!(
-        "{}{}<h2 class='screen-reader-text'>{}</h2><table class=\"wp-list-table widefat fixed striped table-view-list tags\">\n\t\t{}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-list\"\n\t\t data-wp-lists='list:tag'\t\t>\n\t\t{rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t",
+        "{}{}<h2 class='screen-reader-text'>{}</h2><table class=\"wp-list-table widefat fixed striped {} tags\">\n\t\t{}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-list\"\n\t\t data-wp-lists='list:tag'\t\t>\n\t\t{rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t",
         wp_nonce_field(site, "bulk-tags", "_wpnonce", listing.request_uri),
         tablenav("top"),
         esc_html(taxonomy.labels.items_list.as_bytes()),
+        table_view(site),
         table_description(columns, &order),
         column_headers(columns, listing.hidden, &order, &unpaged, 1, true),
         column_headers(columns, listing.hidden, &order, &unpaged, 2, false)

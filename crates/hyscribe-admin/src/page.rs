@@ -1379,5 +1379,13 @@ pub(crate) fn user_setting(
     Some(String::from_utf8_lossy(setting).into_owned())
 }
 
+/// `WP_List_Table::get_table_classes()`'s class of the view, which the posts
+/// list's setting names for every list table.
+pub(crate) fn table_view(site: &dyn PageSite) -> String {
+    let mode = user_setting(site, site.settings_cookie().as_deref(), "posts_list_mode");
+    let mode = mode.unwrap_or_else(|| "list".into());
+    esc_attr(format!("table-view-{mode}").as_bytes())
+}
+
 #[cfg(test)]
 mod tests;

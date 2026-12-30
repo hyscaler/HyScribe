@@ -8,7 +8,7 @@ use hyscribe_phpser::{Maybe, Value, maybe_unserialize};
 use hyscribe_render::date::{Zone, format_unix};
 
 use crate::list_table::{Column, Order, column_headers, fill};
-use crate::page::{json, object, text};
+use crate::page::{json, object, table_view, text};
 use crate::posts::hidden_columns;
 use crate::profile::ProfileSite;
 use crate::text as lossy;
@@ -202,6 +202,7 @@ pub(super) fn section(site: &dyn ProfileSite, id: u64, https: bool) -> Option<(S
     let section = fill(
         HTTPS,
         &[
+            ("view", table_view(site)),
             ("head", headers(true)),
             ("foot", headers(false)),
             ("rows", rows),

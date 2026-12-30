@@ -16,7 +16,7 @@ use crate::list_table::{
     search_box, wp_referer_field,
 };
 use crate::menu::{Screen, link};
-use crate::page::{HelpTab, Page, PageSite, Request, admin_page};
+use crate::page::{HelpTab, Page, PageSite, Request, admin_page, table_view};
 use crate::posts::{Answer, PostsSite, hidden_columns, per_page};
 use crate::text;
 use crate::users::{UserQuery, UsersSite};
@@ -420,6 +420,7 @@ impl RequestsForm<'_> {
         fill(
             self.screen.template,
             &[
+                ("view", table_view(site)),
                 ("url", text(&esc_url(url.as_bytes()))),
                 ("request_nonce", site.nonce("personal-data-request")),
                 ("views", requests::views(site, self.screen.file, listing)),

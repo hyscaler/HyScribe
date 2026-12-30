@@ -21,7 +21,7 @@ use crate::list_table::{
     slashed, table_description, without_referer, wp_nonce_field,
 };
 use crate::menu::{Screen, link};
-use crate::page::{HelpTab, Page, Request, admin_notice, admin_page, wp_admin_notice};
+use crate::page::{HelpTab, Page, Request, admin_notice, admin_page, table_view, wp_admin_notice};
 use crate::posts::{Answer, hidden_columns, per_page};
 use crate::text;
 
@@ -868,6 +868,7 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
     let content = fill(
         PAGE,
         &[
+            ("view", table_view(site)),
             ("notices", user_notices(site, args, request_uri)),
             (
                 "heading_links",

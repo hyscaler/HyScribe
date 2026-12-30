@@ -22,7 +22,7 @@ use crate::list_table::{
     query_subtitle, row_actions, screen_options, table_description, without_referer,
 };
 use crate::menu::{Screen, esc_link, link};
-use crate::page::{HelpTab, Page, Request, admin_page, json, query_strings, text};
+use crate::page::{HelpTab, Page, Request, admin_page, json, query_strings, table_view, text};
 use crate::posts::{
     Answer, author_ids, author_lists, comments_bubble, draft_or_post_title, edit_link,
     hidden_columns, per_page,
@@ -1198,7 +1198,7 @@ fn list(
             ("filters", list_filters(site, args, &listing)),
             ("search", esc_attr(search.as_bytes())),
             ("top", top),
-            ("mode", esc_attr(mode.as_bytes())),
+            ("view", table_view(site)),
             ("caption", table_description(&listing.columns, &order)),
             (
                 "head",

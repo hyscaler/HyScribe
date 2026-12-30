@@ -28,8 +28,8 @@ use crate::dashboard::{Widget, listed, postbox, postbox_labels, sorted};
 use crate::editor::form::rich_editing;
 use crate::list_table::{fill, wp_referer_field};
 use crate::menu::Screen;
-use crate::page::query_strings;
 use crate::page::{HelpTab, Page, Request, admin_page, wp_admin_notice};
+use crate::page::{query_strings, table_view};
 use crate::posts::{Answer, PostsSite, lock_holder, preview_link};
 use crate::profile::{ProfileSite, wp_get_referer};
 use crate::text;
@@ -745,11 +745,12 @@ pub(crate) fn comments_box(
         )
     };
     format!(
-        "<input type=\"hidden\" id=\"add_comment_nonce\" name=\"add_comment_nonce\" value=\"{}\" />\t<p class=\"hide-if-no-js\" id=\"add-new-comment\"><button type=\"button\" class=\"button\" onclick=\"window.commentReply && commentReply.addcomment({});\">Add Comment</button></p>\n\t<input type=\"hidden\" id=\"_ajax_fetch_list_nonce\" name=\"_ajax_fetch_list_nonce\" value=\"{}\" />{}<table class=\"widefat fixed striped table-view-list comments wp-list-table comments-box\" style=\"display:none;\">\n\t<tbody id=\"the-comment-list\"\n\t\t data-wp-lists='list:comment'\t\t>\n\t\t\t</tbody>\n</table>\n{more}{trash_notice}\t",
+        "<input type=\"hidden\" id=\"add_comment_nonce\" name=\"add_comment_nonce\" value=\"{}\" />\t<p class=\"hide-if-no-js\" id=\"add-new-comment\"><button type=\"button\" class=\"button\" onclick=\"window.commentReply && commentReply.addcomment({});\">Add Comment</button></p>\n\t<input type=\"hidden\" id=\"_ajax_fetch_list_nonce\" name=\"_ajax_fetch_list_nonce\" value=\"{}\" />{}<table class=\"widefat fixed striped {} comments wp-list-table comments-box\" style=\"display:none;\">\n\t<tbody id=\"the-comment-list\"\n\t\t data-wp-lists='list:comment'\t\t>\n\t\t\t</tbody>\n</table>\n{more}{trash_notice}\t",
         site.nonce("get-comments"),
         post.id,
         site.nonce("fetch-list-WP_Post_Comments_List_Table"),
-        wp_referer_field(request.uri)
+        wp_referer_field(request.uri),
+        table_view(site)
     )
 }
 

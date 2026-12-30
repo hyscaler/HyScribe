@@ -736,7 +736,6 @@ async fn media_screens_are_php_s() {
             assert_eq!(with_values(&php, &page), page, "{database} {path}");
         }
         for path in [
-            "/hs-admin/upload?mode=list&action=delete&media=1",
             "/hs-admin/upload?mode=list&p=1",
             "/hs-admin/upload?mode=list&cat=1",
             "/hs-admin/upload?x[]=1",

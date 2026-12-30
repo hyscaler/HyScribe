@@ -562,7 +562,8 @@ pub(super) fn viewed(
     let page = response.status() == StatusCode::OK;
     // The Customizer's lock is kept with the refusal PHP answers after it.
     let kept = page
-        || response.status() == StatusCode::FOUND && view.synced.set.is_some()
+        || response.status() == StatusCode::FOUND
+            && (view.synced.set.is_some() || view.library.is_some())
         || view.changeset.is_some() && response.status() == StatusCode::FORBIDDEN;
     // Only a page, or `?mode=`'s redirect, is kept.
     let after = view.synced.set.is_some()
@@ -573,7 +574,8 @@ pub(super) fn viewed(
         || view.plugins.is_some()
         || view.lock.is_some()
         || view.spent.is_some()
-        || view.changeset.is_some();
+        || view.changeset.is_some()
+        || view.library.is_some();
     let saved = match drafted {
         // The Quick Draft form is shown to all who may write posts.
         Some((write, _)) => handle.block_on(write.commit()).map_err(Error::from),

@@ -1927,26 +1927,10 @@ fn without_theme_json(
         .collect()
 }
 
-/// A `level` PHP casts to 0 is a paragraph, another a heading of it, and the
-/// default without one.
+/// A query title of an empty type prints nothing, on an archive too, and a
+/// level PHP casts to 0 is a paragraph.
 #[test]
-fn a_level_of_zero_is_a_paragraph() {
-    let text = |level: &str| Value::String(level.into());
-    for (level, expected) in [
-        (None, "h1"),
-        (Some(Value::Int(0)), "p"),
-        (Some(text("0")), "p"),
-        (Some(Value::Bool(false)), "p"),
-        (Some(Value::Int(3)), "h3"),
-        (Some(text("2")), "h2"),
-    ] {
-        assert_eq!(tag(level.as_ref(), b"h1"), expected.as_bytes(), "{level:?}");
-    }
-}
-
-/// A query title of an empty type prints nothing, on an archive too.
-#[test]
-fn a_query_title_of_no_type_prints_nothing() {
+fn a_query_title_follows_its_type_and_level() {
     let theme = twentytwentyfive();
     let site = crate::fixture::DefaultInstall {
         home: b"http://127.0.0.1:8081".to_vec(),
@@ -1956,10 +1940,14 @@ fn a_query_title_of_no_type_prints_nothing() {
         ..Request::default()
     };
     let renderer = crate::template::Renderer::new(&theme, &site, &request);
-    let titled = |kind: &str| {
-        let markup = format!("<!-- wp:query-title {{\"type\":\"{kind}\"}} /-->");
-        render_markup(&renderer.context, markup.as_bytes())
+    let titled = |attributes: &str| {
+        let markup = format!("<!-- wp:query-title {{{attributes}}} /-->");
+        String::from_utf8(render_markup(&renderer.context, markup.as_bytes())).unwrap()
     };
-    assert!(titled("").is_empty());
-    assert!(!titled("archive").is_empty());
+    assert_eq!(titled(r#""type":"""#), "");
+    for (level, tag) in [("0", "p"), (r#""0""#, "p"), ("0.0", "p"), ("3", "h3")] {
+        let title = titled(&format!(r#""type":"archive","level":{level}"#));
+        assert!(title.starts_with(&format!("<{tag} ")), "{level}: {title}");
+    }
+    assert!(titled(r#""type":"archive""#).starts_with("<h1 "));
 }

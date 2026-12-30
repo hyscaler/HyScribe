@@ -437,6 +437,9 @@ async fn the_library_keeps_the_mode_asked_for() {
     assert!(!view("/hs-admin/upload?mode=grid").await);
     assert_eq!(kept().await.as_deref(), Some("grid"));
     assert!(!view("/hs-admin/upload").await);
+    // The list's search form sends its own address, taken out by a redirect.
+    assert!(!view("/hs-admin/upload?mode=list&_wp_http_referer=%2Fx").await);
+    assert_eq!(kept().await.as_deref(), Some("list"));
     as_role(&db, "subscriber").await;
     let (as_user, cookies) = site(&db, dir.path(), false).await;
     let refused = send(
@@ -448,7 +451,7 @@ async fn the_library_keeps_the_mode_asked_for() {
     )
     .await;
     assert_eq!(refused.status().as_u16(), 403);
-    assert_eq!(kept().await.as_deref(), Some("grid"));
+    assert_eq!(kept().await.as_deref(), Some("list"));
 }
 
 /// Each role's attachment queries and single attachments answer as PHP's,

@@ -1814,7 +1814,11 @@ fn query_title(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
             name.to_vec()
         };
     }
-    let tag = tag(block.attribute("level"), b"h1");
+    // This block alone casts the level before it looks for a 0.
+    let level = block
+        .attribute("level")
+        .map(|level| Value::Int(level.to_int()));
+    let tag = tag(level.as_ref(), b"h1");
     element(
         &tag,
         &block.wrapper(context, &block.text_align_class()),
@@ -1826,7 +1830,7 @@ fn query_title(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
 /// and `default` without one.
 fn tag(level: Option<&Value>, default: &[u8]) -> Vec<u8> {
     match level {
-        Some(level) if level.to_int() == 0 => b"p".to_vec(),
+        Some(Value::Int(0)) => b"p".to_vec(),
         // Every caller registers a default level, so `default` is a backstop.
         _ => level.map_or(default.to_vec(), |level| {
             format!("h{}", level.to_int()).into_bytes()

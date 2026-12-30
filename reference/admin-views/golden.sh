@@ -42,7 +42,8 @@ actions=(log-out heartbeat-nonce wp_rest welcome-panel-nonce screen-options-nonc
   replyto-comment add-post closedpostboxes meta-box-order internal-linking community_events
   health-check-site-status health-check-site-status-result inlineeditnonce bulk-posts bulk-comments
   approve-comment_1 delete-comment_1 update-user_1 profile-update-user_1 destroy_sessions_1 save-color-scheme
-  user-profile_1 fetch-list-WP_Comments_List_Table unfiltered-html-comment discussion-options)
+  user-profile_1 fetch-list-WP_Comments_List_Table unfiltered-html-comment discussion-options
+  bulk-media media-form find-posts)
 for id in 1 2 3 4 5 6; do actions+=("trash-post_$id" "untrash-post_$id" "delete-post_$id"); done
 for id in 1 2 3 4 5 6; do actions+=("approve-comment_$id" "delete-comment_$id" "update-comment_$id"); done
 "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); foreach ( array_slice( $argv, 1 ) as $action ) { echo wp_create_nonce( $action ), "\t", $action, "\n"; }' \

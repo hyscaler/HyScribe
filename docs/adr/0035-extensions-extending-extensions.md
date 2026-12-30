@@ -1,6 +1,6 @@
 # 0035: Extensions that extend extensions
 
-- Status: Proposed
+- Status: Accepted (2026-12-30)
 - Date: 2026-12-24
 
 ## Context

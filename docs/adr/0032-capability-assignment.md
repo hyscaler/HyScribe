@@ -1,6 +1,6 @@
 # 0032: Capability assignment for extensions
 
-- Status: Accepted (2026-12-15), amended 2026-12-17, 2026-12-20, 2026-12-22 (`users.queries`) and 2026-12-25 (the hooks an update adds, decided by the owner; a theme's permissions, Proposed)
+- Status: Accepted (2026-12-15), amended 2026-12-17, 2026-12-20, 2026-12-22 (`users.queries`) and 2026-12-25 (the hooks an update adds, decided by the owner; a theme's permissions, accepted 2026-12-30)
 - Date: 2026-12-15
 
 ## Context
@@ -100,7 +100,7 @@ Each item, refused:
 | `database.read`, `database.write` | statements naming the table (or writing it, for `write` refused and `read` approved) answer `false` with `last_error`, as `$wpdb` answers a refused statement |
 | `database.personal` | the personal columns are left out of the derived tables, as without the grant today |
 | `database.indexes:<table>.<name>(<columns>)` | `db::add_index` of it answers `denied` and nothing is added to the core table; the plugin's statements run without the index, slower, as PHP's run when its `ALTER TABLE` failed |
-| `database.alter` (Proposed, 2026-12-28) | `db::alter` answers `denied` and changes nothing, and `db::drop_table` serves `uninstall` alone |
+| `database.alter` (2026-12-28, accepted 2026-12-30) | `db::alter` answers `denied` and changes nothing, and `db::drop_table` serves `uninstall` alone |
 
 The effective grants are built from nothing, not cut down from the manifest: only what an approved item names is copied over (and `plugin_file`, which is no grant). A grant that no item names is therefore refused, so a grant added to the manifest format cannot be given by oversight; the build stops until the new grant is made an item.
 
@@ -329,9 +329,9 @@ Decided 2026-12-25 by the owner: when an update of a plugin adds hooks the insta
 - **Shown.** The Permissions screen lists them under "Actions an update added", "Filters an update added" and "Shortcodes an update added", checked and marked "Not yet decided"; approving takes the password. The Plugins screen counts them among the undecided permissions, activating a plugin with one undecided asks first, and `plugin update`, `plugin install` and the browser's update page list them as withheld until decided
 - **Size.** Decisions that would make `grants.txt` larger than the 64 KiB it is read to are refused, and the file stays as it was
 
-### Themes (Proposed)
+### Themes (accepted 2026-12-30)
 
-Proposed 2026-12-25: a theme's permissions are decided as a plugin's, in `themes/<id>/grants.txt`. Before, a theme's approval was a copy of its manifest with no items, so the hooks an SDK made sensitive could not be approved for it, and any difference from the copy stopped it.
+Accepted 2026-12-30: a theme's permissions are decided as a plugin's, in `themes/<id>/grants.txt`. Before, a theme's approval was a copy of its manifest with no items, so the hooks an SDK made sensitive could not be approved for it, and any difference from the copy stopped it.
 
 - **First activation.** The Themes screen lists what the theme asks for and activating it approves it, without the password, in `approved.ext.toml`. The link carries the SHA-256 of the manifest it lists, checked under the install lock: where another one was installed since, nothing is approved or switched and the theme's permissions screen shows what is installed now. A hook the theme's older SDK names as plain and that became sensitive is left pending, for the administrator to approve apart
 - **After it.** `approved.ext.toml` is read as decisions: each item of the copy approved, the hooks the installed manifest has and the copy lacks pending. The first decision or update writes them to `grants.txt` and removes the copy
@@ -344,7 +344,7 @@ Proposed 2026-12-25: a theme's permissions are decided as a plugin's, in `themes
 - **Nothing is asked again.** The warning is no part of an item, its words, the manifest's hash or `grants.txt`, so every decision made stands, and what is checked while undecided is as before. `options.read` has no warning, as reading changes nothing
 - **Registration dates.** `user_registered` belongs to `users.logins` in every path that tells it (ADR 0025's amendment of the same day). `users.profiles` keeps the words it had
 
-## Amendment 2026-12-28 (Proposed): menu entries an extension hides
+## Amendment 2026-12-28 (accepted 2026-12-30): menu entries an extension hides
 
 `[admin] hidden_items` (SDK 0.10) names the entries of WordPress's menus an extension takes out with `remove_submenu_page()`, each as `<menu>/<entry>`. The Permissions screen lists it as "WordPress's menu entries it hides".
 
@@ -353,7 +353,7 @@ Proposed 2026-12-25: a theme's permissions are decided as a plugin's, in `themes
 - An extension's own menus need no permission, and another extension's entries stay
 - An entry the administrator refuses stays in the menu and the extension runs on, as with every registration withheld
 
-## Amendment (2026-12-28, Proposed): exporters and erasers of personal data
+## Amendment (2026-12-28, accepted 2026-12-30): exporters and erasers of personal data
 
 `wp_privacy_personal_data_exporters` and `wp_privacy_personal_data_erasers` are sensitive hooks: a permission of their own each, asked for again where an earlier manifest names one as plain. What they add is called with the address of whoever asked for their data to be exported or erased, which no other permission of the extension need show it. There is no new manifest key.
 

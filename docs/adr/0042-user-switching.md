@@ -1,6 +1,6 @@
 # 0042: User switching
 
-Status: Proposed (2026-12-29)
+Status: Accepted (2026-12-30)
 
 ## Context
 

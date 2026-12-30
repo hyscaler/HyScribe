@@ -98,9 +98,9 @@ Writes made outside HyScribe cannot be seen. The safe default: the cache is on b
 - A page with only other headers of an extension's (`X-Robots-Tag` from `wp_headers`) is kept, and a hit sends them as the miss did
 - Tested with two visitors and a third without a cookie, one after another and at once, over pages, feeds, 404s, redirects, an extension's own answers, `HEAD`, REST and Ajax
 
-## Amendment: searches (2026-12-24, Proposed)
+## Amendment: searches (2026-12-24, accepted 2026-12-30)
 
-- Status: Proposed
+- Status: Accepted (2026-12-30)
 - A visitor's search page (`?s=` alone, at most 200 bytes, and `/search/<term>/`) may be kept, in a share of the cache of its own: 5 percent of its size and of its entry count, the first page of results only (`paged` other than 1 is never kept), and only for a search asked twice within a minute, so a bot asking endless different searches never pushes out the real pages and never grows memory
 - The first ask is remembered as the key's hash and the time in a table of at most 4096 keys: expired asks are dropped first, and a table still full is emptied, so the table is bounded too. A write purges it with the cache
 - Searches are evicted among themselves, oldest hit first, down to nine tenths of their share; pages are evicted in the rest and never by a search
@@ -109,7 +109,7 @@ Writes made outside HyScribe cannot be seen. The safe default: the cache is on b
 - A search with any other query var (`/?s=a&p=1`), a second `s`, a longer term or a later page is rendered as before
 - Measured with the ignored test `search_cost`: see HISTORY.md of this date
 
-## Amendment: a visitor's own copy (2026-12-28, Proposed)
+## Amendment: a visitor's own copy (2026-12-28, accepted 2026-12-30)
 
 - An answer for which an extension read a cookie, a request header or the client's address, and on which it sends `Cache-Control: max-age=N` alone, leaves with `private, max-age=N` instead of `nocache_headers()`. The visitor's own browser keeps it for as long as the extension says, and nothing shared does
 - It holds for a visitor with no login or commenter's cookie only, so what a person signed in sees is never kept past their logout. Any other directive beside `max-age`, or a second `Cache-Control`, is answered with `nocache_headers()` as before

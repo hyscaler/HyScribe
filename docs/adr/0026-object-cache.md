@@ -74,7 +74,7 @@ A commit marks its tables in the stamp file before it is sent, and its answer cl
 - **Flush** writes an empty stamp, which clears every mark as well as emptying the caches of every process
 - A commit that fails to mark its tables is not sent, and announces nothing. A stamp of the right length that cannot be read is read again at the next look. While a commit may still land, a page that misses goes straight to the route: it is neither held for a single fill nor compressed
 
-## Amendment (2026-12-26, Proposed): what a request keeps for its extensions
+## Amendment (2026-12-26, accepted 2026-12-30): what a request keeps for its extensions
 
 An extension's read of an option, a transient, a post or its metadata keeps its answer for the rest of the request, whether `OBJECT_CACHE` is on or off, as PHP's object cache does within one request.
 
@@ -86,7 +86,7 @@ An extension's read of an option, a transient, a post or its metadata keeps its 
 - **Permissions.** The check of an extension's permission runs before each read, kept or not
 - **Extensions' own SQL.** A statement an extension writes a core table with moves the generation of every table, so nothing kept outlives it
 
-## Amendment (2026-12-28, Proposed): a request reads each row once, on the page too
+## Amendment (2026-12-28, accepted 2026-12-30): a request reads each row once, on the page too
 
 - **Every read.** What the amendment of 2026-12-26 keeps for options, posts and metadata is now kept for every selection of core tables a request's extensions make through the host: terms, a post's terms (all its taxonomies at once, with those of the posts of the same query), counts and lists. The page's own reads and the `context` calls of extensions share a second store of the same kind, over the object cache when it is on. At most 16 MiB each
 - **Fresh.** The rules are those of the first amendment: an answer is kept under the generations of the tables it read, which every committed write moves, by the core, by an extension's calls or by its SQL on core tables. A table an open transaction wrote is read in it and not kept. While a commit may still land nothing kept of its tables is answered. The stamp file is now looked at before each use, so a write of another process is seen within the request too

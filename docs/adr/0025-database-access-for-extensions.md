@@ -407,7 +407,7 @@ Every statement WooCommerce 11.3.2 sends was run through the checker: 1,002 shap
 - `a_transaction_ends_at_its_time`, `no_transaction_is_left_on_a_pooled_connection` (each of the pool's connections after a commit, a rollback, a drop and a timeout), `a_failed_transaction_does_not_commit`, `savepoints_undo_their_own_writes` (`hyscribe-db`)
 - `a_transaction_ends_with_its_call` and its neighbours (`hyscribe-ext`), and the test extension's row kept by a commit and undone by an error, a trap, a timeout and a return, over the real database (`the_extension_s_account_holds_its_grants`, `hyscribe-http`)
 
-## Amendment (2026-12-27, Proposed): long literals and rounded numbers
+## Amendment (2026-12-27, accepted 2026-12-30): long literals and rounded numbers
 
 - **A long literal is bound in parts.** MySQL gives a parameter the type of a `VARCHAR` or `TEXT` of at most 65,535 bytes. Where a value passes through a temporary table, in a `UNION` or a derived table, it cut a longer one there and told no one; MariaDB did the same in a `UNION` where no function stands around the parameter. The typed text now binds a literal of more than 65,532 bytes in parts, `CONCAT(?, ?)`, split between characters: both servers add their lengths and hold the text whole. The checked tree is the same, as an extension's own `CONCAT('a', 'b')` is printed `CONCAT(CONCAT(?), CONCAT(?))`
 - **No answer is cut in silence.** The plain text, which binds the value whole, no longer runs after the typed text is refused for its collations (1267, 1270, 1271) when a literal is that long. The extension gets the server's error. This is a long literal beside a `latin1` or `ascii` column on MySQL
@@ -415,20 +415,20 @@ Every statement WooCommerce 11.3.2 sends was run through the checker: 1,002 shap
 - Known to differ on MariaDB still, in digits and not in value: a rounded number that comes through a `UNION`, a derived table or arithmetic with a column, one whose places are text or computed, and a column of type `DOUBLE(M,D)`
 - PHP's answers are the `rounded` and `long` lines of `reference/db/literals.list`, recorded on both servers and compared in `a_bound_literal_has_the_type_php_s_has`; the refusal is `a_long_value_is_refused_rather_than_cut` (`hyscribe-db`)
 
-## Amendment (2026-12-26, Proposed): the time that counts is the statement's own
+## Amendment (2026-12-26, accepted 2026-12-30): the time that counts is the statement's own
 
 A `db` statement was charged with everything between the call and its answer. That took in the wait for a free connection and the three round trips that read the connection's number and set and lift its limit. With the database on another machine those were most of the time, and an order of many short statements ran out of its 500 ms.
 
 - A statement that answers is charged the time it ran: sent, executed (lock waits too) and read. The rest is the host's time, which `REQUEST_TIME_LIMIT` bounds
 - A statement that fails or is cut is charged the whole, as before, and so are `BEGIN`, `COMMIT` and `ROLLBACK`
 - The limit a statement runs under is unchanged: what is left of the call's time, at most 500 ms
-- The statements of one `query::Query` or one list of users share that limit in the same way (2026-12-27, Proposed): each takes off the time it ran. The site's options and the terms of a `tax_query` are the host's reads, which end with the request
+- The statements of one `query::Query` or one list of users share that limit in the same way (2026-12-27, accepted 2026-12-30): each takes off the time it ran. The site's options and the terms of a `tax_query` are the host's reads, which end with the request
 
-## Amendment: WordPress's reads inside an extension's transaction (2026-12-26, Proposed)
+## Amendment: WordPress's reads inside an extension's transaction (2026-12-26, accepted 2026-12-30)
 
 While an extension's transaction is open, the reads the host makes for its calls go over the transaction's connection for each table it wrote, and to the read pool for the others. A transaction that ran out of time answers none, as its statements do.
 
-## Amendment: WordPress's reads inside the hooks of a write (2026-12-27, Proposed)
+## Amendment: WordPress's reads inside the hooks of a write (2026-12-27, accepted 2026-12-30)
 
 The callbacks of an action a write fires run on another thread while the write waits for them and runs what they send it. The host's reads for their calls now go the same way for each table the write has changed, and to the read pool for the others:
 
@@ -437,7 +437,7 @@ The callbacks of an action a write fires run on another thread while the write w
 - An action fired inside another reads in the innermost write, a savepoint of the outer one on the same connection
 - The options the site loads as it starts are not read again
 
-## Amendment (2026-12-27, Proposed): a bound literal keeps its type
+## Amendment (2026-12-27, accepted 2026-12-30): a bound literal keeps its type
 
 MySQL (since 8.0.22) gives a parameter its type as it prepares the statement, from what stands beside it: in `IF(x = '', '', 12)` the bound `''` became a number, and an `UPDATE` stored 0 where PHP, which sends the literal in the text, stores 12. `CASE`, `COALESCE`, `IFNULL`, `NULLIF`, `GREATEST`, `LEAST`, arithmetic, `CAST` and dates written as text had the same fault. MariaDB types the value it is given and was right, and so was MySQL wherever the literal is compared, matched or stored.
 
@@ -452,7 +452,7 @@ MySQL (since 8.0.22) gives a parameter its type as it prepares the statement, fr
 
 `user_registered` of `users` is served with `[users] logins`, as `user_login` is, and no longer with `[users] profiles` alone. A statement that reads `users` and names it without that permission is refused as one naming any column not served, wherever it stands, so it can neither be ordered by nor compared.
 
-## Amendment (2026-12-28, Proposed): a write by condition reads the rows it names
+## Amendment (2026-12-28, accepted 2026-12-30): a write by condition reads the rows it names
 
 An `UPDATE` or `DELETE` of a row scoped table chose its rows with `id IN (SELECT id FROM <write scope> WHERE <condition>)`, so the server read every row of the table to match its ID: 41 to 47 ms for one transient on a small site.
 
@@ -462,7 +462,7 @@ An `UPDATE` or `DELETE` of a row scoped table chose its rows with `id IN (SELECT
 - `OR` of such comparisons is copied, and `LIKE` on the name or key with one `%` at the end, for the reads too: WordPress's way to clear a group of transients. A pattern with another `%` is matched by the statement alone
 - Proof: `writes_choose_their_rows_from_the_scope_first`, `prefixes_and_alternatives_are_copied` (`hyscribe-sqlcheck`) and `a_write_by_condition_reads_few_rows` (`hyscribe-db`), which counts the rows both servers read
 
-## Amendment (2026-12-28, Proposed): an extension changes and drops its own tables
+## Amendment (2026-12-28, accepted 2026-12-30): an extension changes and drops its own tables
 
 `dbDelta()` adds columns and indexes and never takes one away, so a plugin whose upgrade changes a primary key or an index, or drops a table it no longer uses, sends `ALTER TABLE` and `DROP TABLE` through `$wpdb`. The checker refuses both, and until now `db.drop-table` ran in `uninstall` alone.
 
@@ -473,11 +473,11 @@ An `UPDATE` or `DELETE` of a row scoped table chose its rows with `id IN (SELECT
 - **Limits.** 16 KiB, 32 clauses, 5 seconds for a lock, 30 seconds a statement and 60 seconds a request, on a connection of its own. DDL commits by itself, so it must come before the extension's first statement in the call, as `dbDelta()` does; in a request it is refused while a save's hooks run or an extension's transaction is open, and what is left of the 60 seconds bounds each `ALTER TABLE`. An action rolled back afterwards does not bring the table back
 - Proof: `reference/db/alter-golden.sh` (19 statements on MariaDB and MySQL), `own_tables_change_with_the_grant_and_the_checks`, `own_tables_change_where_the_checks_passed`, and the fuzz target `ext_sql_delta`
 
-## Amendment (2026-12-28, Proposed): a failed upgrade is told and waits
+## Amendment (2026-12-28, accepted 2026-12-30): a failed upgrade is told and waits
 
 A failed `upgrade` was only logged, and every request ran it again. Its reason is now kept in `plugins/<id>/upgrade-failed.txt` and shown, escaped and at most 1,000 characters, on the Plugins screen, whose readers may manage plugins; a visitor is told nothing. The next attempt waits 5 minutes, doubled after each failure, a day at most. PHP has no such record: a plugin's own upgrade code runs at each request until it succeeds.
 
-## Amendment (2026-12-28, Proposed): one round trip for a statement
+## Amendment (2026-12-28, accepted 2026-12-30): one round trip for a statement
 
 A statement of an extension cost four round trips on MariaDB (the connection's ID and the server's version, the time limit set, the statement, the limit lifted) and, on a page view, two pings around them. MySQL refused both settings each time.
 

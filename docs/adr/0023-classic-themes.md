@@ -238,14 +238,14 @@ For the Twenty Twenty-One port, with no change to the WIT:
 - The next request with the new theme active follows the switch up once the theme's `after_setup_theme` and `widgets_init` registered its menu locations and sidebars, as `check_theme_switched()` runs on `init`: `_wp_menus_changed()` with `wp_map_nav_menu_locations()` and `_wp_sidebars_changed()` with `wp_map_sidebars_widgets()`, ported for themes that register them. A built-in theme is followed up before the request, as it registers none
 - The oracle: `reference/writes/golden.sh admin-themes-*` with two classic themes of its own, `hyscribe-theme` registering the test theme package's sidebar and `hyscribe-theme-two` other menus and sidebars
 
-## Amendment: the block editor and the themes route under a package (2026-12-26, Proposed)
+## Amendment: the block editor and the themes route under a package (2026-12-26, accepted 2026-12-30)
 
 - The REST API and hs-admin read the active package as they read a built-in theme: its headers from `public/style.css`, its features from the calls its setup made in the request, its page templates from the template files it lists, its style variations from `public/styles/` (at most 200 files of 1 MiB each, links not followed) and its global styles from its `theme.json` or its supports. Its block styles are those its `register_block_style()` calls registered in the request, in place of the built-in theme's. It has no templates
 - `wp/v2/themes` lists the packages of `hyscribe/themes/` in the order of their folders, a child whose parent is missing left out. An inactive package is read from its files alone: its component does not run
 - An administrator's first view of the editor stores the theme's `wp_global_styles` post, as PHP 7.2 does for a classic theme too
 - Hybrid classic themes, with block template files of their own, are outside this decision
 
-## Amendment: the block widgets editor (2026-12-27, Proposed)
+## Amendment: the block widgets editor (2026-12-27, accepted 2026-12-30)
 
 - Appearance > Widgets is the block widgets editor for a theme that registers sidebars and keeps `widgets-block-editor`, as decided above. The REST API reads the sidebars the theme registered in the request, and a read of the sidebars or widgets stores what `retrieve_widgets()` changes, in an action of its own, as PHP stores it on the same read
 - A widget's save, move, deletion and a sidebar's new order are each one action, through the functions the classic screen saves with: the class's `update()`, the capability `edit_theme_options` and the `unfiltered_html` rule are the same
@@ -253,7 +253,7 @@ For the Twenty Twenty-One port, with no change to the WIT:
 - One difference on purpose: right after a request makes a widget, PHP's `Allow` header reads the sidebars it had before and moves the new widget to the inactive ones (core's ticket 53657), until the editor's next request puts it back. HyScribe leaves it in its sidebar. A request that is refused stores nothing here either, where PHP may store what `retrieve_widgets()` changes
 - Left out: `wp/v2/widget-types/<id>/render`, which prints a whole page of the theme around one widget, and the Customizer's Widgets panel over the block widgets editor
 
-## Amendment: the Site Editor, patterns and block styles under a package (2026-12-27, Proposed)
+## Amendment: the Site Editor, patterns and block styles under a package (2026-12-27, accepted 2026-12-30)
 
 - `site-editor.php` opens for a classic theme as WordPress 7.2 opens it: the same redirects, refusals, preloads and settings as for a block theme, `supportsLayout` where the theme has a `theme.json`, and `supportsTemplatePartsMode` where it supports `block-template-parts`. The Appearance menu has Design for a theme with editor styles or a `theme.json`, and Patterns, which opens the patterns alone, for any other
 - `register_block_pattern_category()` joins `register_block_pattern()` in SDK 0.10, additive. Both are taken on `init` only, where core takes them; a pattern without a text title and content is refused, as is a `filePath`, and nothing is read from disk. A theme names patterns and categories as in PHP, so it may replace one of core's

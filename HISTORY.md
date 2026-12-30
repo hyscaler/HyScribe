@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-30: The designs of SDK 0.10 are accepted
+
+- ADRs [0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md), [0035](docs/adr/0035-extensions-extending-extensions.md), [0036](docs/adr/0036-posts-of-other-types.md), [0037](docs/adr/0037-customizer.md), [0040](docs/adr/0040-scripts-and-styles-of-other-sites.md) and [0042](docs/adr/0042-user-switching.md) are accepted, with the amendments of ADRs 0013, 0016, 0022 to 0027, 0032 and 0033 made for the same work
+- An extension that changes keys or drops tables of its own asks for `[database] alter`, a permission apart from `own`
+- An extension replaces or takes out its own block patterns and HyScribe's built-in ones, not a theme's or another extension's
+- `wp_insert_post_data` runs for posts, pages and extensions' types, not for templates, revisions, menu items or privacy requests
+
 ## 2026-12-29: Longer calls for a form, an Ajax action or a REST route
 
 - An extension of SDK 0.10 may ask for up to 2 seconds for a front end form, an Ajax action or a REST route it names in `[hooks] long_calls`, such as a shop's checkout, where a call had 500 ms at most. The administrator approves each by name ([ADR 0022](docs/adr/0022-extension-host.md))

@@ -529,19 +529,19 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 
 - `[hooks] background = true` (SDK 0.9, item `hooks.background`, decided like any item) lets the events the cron runs for the extension use a host-fixed envelope of 30 seconds a call and for the event, with a wall limit of 60 seconds, where a page request has at most the 500 ms and 2000 ms of `[limits]` at their ceiling. It is what a batch of queued actions, such as WooCommerce's Action Scheduler, runs in: its own time limit is 30 seconds. `[limits]` never raises it, the memory limit and the table, row and byte limits are the extension's own as before, and a page, a REST request or an action never has it: only the cron runner makes its request a background one. A timeout in it counts as a fault toward `faults.txt` as any other. With the item refused the extension runs its events in its page limits
 
-## Amendment: the users an extension's staff serve (2026-12-26, Proposed)
+## Amendment: the users an extension's staff serve (2026-12-26, accepted 2026-12-30)
 
 - `[users] served = ["role:capability"]` (SDK 0.10) shows the users of one of the extension's own roles to whoever holds one of its own capabilities. `[users] queries` keeps its rule: it answers a person who may `list_users`
 - The host decides who is such a user from the stored capabilities, byte for byte: exactly that role and nothing else. The role itself must hold only `read` and capabilities of the extension's own, so no one with power over the site is ever listed, found, counted or read
 - Statements on the `users` and `usermeta` tables are not widened by it
 - `[users] own_email` (SDK 0.10) is the address of the person signed in, apart from `[database] personal`, which is about everyone's
 
-## Amendment: the range asked for and the referrer policy (2026-12-27, Proposed)
+## Amendment: the range asked for and the referrer policy (2026-12-27, accepted 2026-12-30)
 
 - `[headers] range = true` (SDK 0.10, item `headers.range`) answers the request's `Range` header on every request. `[headers] read` keeps its rule of REST requests only: a site that approved `Range` there approved no more, so the wider reading is an item of its own. The header says which bytes are wanted and nothing of who asks
 - `Referrer-Policy` leaves the headers no extension sends. A page with an order's key in its address needs `no-referrer`, which protects the visitor more than the host's default. Only policies that tell another site no more than `strict-origin-when-cross-origin` are taken, checked at the call and again where the host adds its security headers. No approval before SDK 0.10 can hold the name, as a manifest with it was refused
 
-## Amendment: a customer's account changed by staff (2026-12-27, Proposed)
+## Amendment: a customer's account changed by staff (2026-12-27, accepted 2026-12-30)
 
 - `[users] customers = ["role"]` (SDK 0.10) lets a signed in person give a user of that role a new address or password through the extension. It is an item for each role, apart from `[users] write`, `own` and `create`, unchecked until an administrator approves it: none of those said that another person's sign in could change
 - Either field takes the account over, so the target is the narrowest one can be: their stored capabilities are exactly the one role, on, and the role gives nothing but `read` and `level_0`. An extension's own capability in the role is refused too, unlike in `[users] create`, as the host cannot tell what it opens
@@ -549,19 +549,19 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - A signed in person's browser can be made to send a request, so the host asks for a nonce it knows of: one of the acting user's that arrived in the request and that the same extension checked, or the REST API's own check. A nonce the extension made while it answers does not count, nor one checked for another user or by another extension
 - `[users] delete_customers = ["role"]` deletes such a user, an item apart: a shop that corrects addresses need not be able to delete people. The checks are the same with `delete_users`, and what the person wrote goes only to another user who exists
 
-## Amendment: default terms, and terms of taxonomies on core's types (2026-12-28, Proposed)
+## Amendment: default terms, and terms of taxonomies on core's types (2026-12-28, accepted 2026-12-30)
 
 - The `default_term` of a taxonomy an extension registers is found or created by the host once the extensions' `init` has ended, on any request, as PHP creates it on any load: no permission of its own, as the taxonomy is registered only under `[taxonomies] write`, which lets the extension insert the same term. A request that finds the term and the option only reads; one at a time writes; shadow mode never does
 - The `terms` interface serves a taxonomy linked to posts and pages. The link itself needs `[capabilities] post_types` to name them, so no manifest reaches more than before: inserting, renaming and deleting the terms of its own taxonomy
 - `terms::set_object_terms` still refuses a post that is not of the extension's own type: naming `post` in `post_types` was never described as a permission to change the posts of the site
 
-## Amendment: taxonomies under a prefix (2026-12-26, Proposed)
+## Amendment: taxonomies under a prefix (2026-12-26, accepted 2026-12-30)
 
 - `[taxonomies] write` takes a prefix ending in `_*`, for the taxonomies a site makes as it needs them. It is bounded in length, in number and by the 1024 taxonomies of an extension, and refused where a taxonomy of WordPress's starts with it. Reading or assigning another extension's terms still names each taxonomy
 
 ## Amendment: registrations made again and their filters (2026-12-26)
 
-Status: Proposed.
+Status: Accepted (2026-12-30).
 
 - A post type or taxonomy registered again follows `$wp_post_types`, `$_wp_post_type_features` and `$wp_taxonomies`: a type keeps its features and its taxonomies, a taxonomy starts anew. The registrations of all extensions are put together once a request, in load order; a type links itself only to a taxonomy its own extension's manifest grants, or to one of core's
 - `register_post_type_args`, `register_taxonomy_args` and their named forms are asked once a request, after `init`, of an extension only for the types under its own `[capabilities] post_types` and the taxonomies under its `[taxonomies] write`. Such an extension could register the name itself, so the filter gives it nothing new; core's types and the names of others stay out of reach, as no item an administrator approves names them
@@ -614,7 +614,7 @@ Changed by the amendment "a check that did not run refuses" below, the sign in e
 
 ## Amendment: blocks that render their inner blocks for each item (2026-12-27)
 
-Status: Proposed.
+Status: Accepted (2026-12-30).
 
 ### Context
 
@@ -686,7 +686,7 @@ Status: Accepted, 2026-12-27. It changes "What a sensitive hook answers" of the 
 
 - `admin/saves/plugins/tests/unrun.rs` over HTTP with the test extension, whose `ext_hooks` puts a callback that traps, spins or errs on any hook; `a_callback_that_did_not_run_is_counted` and `a_visitor_s_requests_do_not_flood_the_log` over the runtime; and one test beside each place that asks
 
-## Amendment (Proposed): what a user holds, and the login message (2026-12-28)
+## Amendment (accepted 2026-12-30): what a user holds, and the login message (2026-12-28)
 
 `user_has_cap` was on the list of sensitive hooks and no code fired it. `login_message` was not fired either.
 
@@ -715,7 +715,7 @@ Status: Accepted, 2026-12-27. It changes "What a sensitive hook answers" of the 
 
 ## Amendment: a plugin whose start fails (2026-12-29)
 
-Status: Proposed.
+Status: Accepted (2026-12-30).
 
 ### Context
 
@@ -734,7 +734,7 @@ Status: Proposed.
 
 - `crates/hyscribe-ext/guest` adds the `start:<trap|spin|grow|err|only>[:<hook>,...]` state; `crates/hyscribe-ext/src/request/tests.rs` tests every dispatch path and `user_has_cap` with a failed start; `crates/hyscribe-ext/src/runtime/tests.rs` tests deciding-hook selection, before-first-start grants, monotonicity across requests, resets on update/activation/permission change, fault recording and inactive plugins; `crates/hyscribe-http/src/admin/saves/plugins/tests/unrun.rs` tests refused forms, comments, REST and Plugins screen display over HTTP with sign in open
 
-## Amendment (Proposed): longer calls for checked requests (2026-12-29)
+## Amendment (accepted 2026-12-30): longer calls for checked requests (2026-12-29)
 
 A form submission can take more time than a page view. Raising the limit for the whole hook would give every visit that time, even before the plugin checked the request.
 

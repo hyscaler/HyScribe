@@ -1,6 +1,6 @@
 # 0036: Posts of other types, written for the person using an extension
 
-- Status: Proposed
+- Status: Accepted (2026-12-30)
 - Date: 2026-12-24, amended 2026-12-25 (changes of such posts, and the terms of other extensions' taxonomies)
 
 ## Context
@@ -70,7 +70,7 @@ With `change_posts`, `posts::update`, `trash`, `untrash` and `delete` take a pos
 - A person's right is read live from the site at each call (roles, the post's author and status), so a role change takes effect on the next call
 - What the person could not open, the extension cannot copy
 
-## Amendment (2026-12-28, Proposed): a page needs a checked nonce
+## Amendment (2026-12-28, accepted 2026-12-30): a page needs a checked nonce
 
 A shop's setup form makes the pages the shop misses. `core_posts` gives pages to an activation and an upgrade only, and its words on the Permissions screen say so, so a form post is this ADR's case: `other_posts` names `page` and `post_writes` names `admin`.
 

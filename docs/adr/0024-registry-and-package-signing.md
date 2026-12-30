@@ -253,7 +253,7 @@ An upload from hs-admin was verified against the key list kept in `registry/` ho
 
 ## Amendment: deleting and updating from hs-admin (2026-12-24)
 
-Status: Proposed. Deleting a plugin, updating a plugin from the registry and deleting a theme are built; updating a plugin or a theme from a signed upload is the 2026-12-25 amendment below.
+Status: Accepted (2026-12-30). Deleting a plugin, updating a plugin from the registry and deleting a theme are built; updating a plugin or a theme from a signed upload is the 2026-12-25 amendment below.
 
 The Plugins screen printed no Delete link and no update link, as under WordPress's `DISALLOW_FILE_MODS`, so an administrator who may install from the browser still needed the command line to remove or update an extension (GitHub issue 97). The same switch now covers them, with gates that grow no wider than the install's.
 
@@ -296,7 +296,7 @@ The Themes screen prints a Delete link in an installed theme's overlay and `them
 
 ## Amendment: replacing a plugin or a theme with an upload (2026-12-25)
 
-Status: Proposed. Built.
+Status: Accepted (2026-12-30). Built.
 
 WordPress answers an uploaded package of something already installed with a comparison of the two and a link, "Replace current with uploaded". HyScribe answers with the same comparison, under the same switch as the installs, and replaces only on a second request with the password.
 

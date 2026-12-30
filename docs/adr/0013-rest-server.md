@@ -71,7 +71,7 @@ Proposed with the routes the admin and editors still met as 501; the namespace i
 
 The root index is served. Its `namespaces` are the core namespaces and those extensions register, and its `routes` are the core routes the router serves (`routes::served`, the table the dispatcher reads, so the two cannot drift) described as the namespace indexes describe them, then the extensions' routes. The routes HyScribe answers 501 are left out of the root index and of the namespace indexes, so a listed route works. `authentication` stays empty on HTTPS because the application passwords' authorization screen is not served. Oracle: `reference/rest/index.list` and `namespaces.list`, whose `listed` cases are compared with PHP's answer less the routes not served.
 
-## Amendment: the filters of collections and items (2026-12-28, Proposed)
+## Amendment: the filters of collections and items (2026-12-28, accepted 2026-12-30)
 
 - `rest_{$type}_query` and `rest_prepare_{$type}` run for posts of every type, terms, comments, users and revisions, under PHP's names. They are ordinary hooks: a query filter changes what the host looks for and not what the visitor may see, as statuses, passwords and rights stay the host's own conditions
 - An argument that is not served refuses the collection, and so does a callback that does not run to its end. Passing either over would show what a plugin meant to keep back
@@ -80,7 +80,7 @@ The root index is served. Its `namespaces` are the core namespaces and those ext
 
 ## Amendment: `context=edit` on the widgets' routes (2026-12-29)
 
-Status: Proposed.
+Status: Accepted (2026-12-30).
 
 ### Context
 

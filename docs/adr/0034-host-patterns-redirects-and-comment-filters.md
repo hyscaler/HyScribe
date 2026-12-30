@@ -1,6 +1,6 @@
 # 0034: Host patterns, redirect hosts and the comment filters of extensions
 
-- Status: Proposed
+- Status: Accepted (2026-12-30)
 - Date: 2026-12-24
 
 ## Context
@@ -81,15 +81,15 @@ Both filters are applied on every upload path of the host (the media library, th
 - Redirect hosts let an extension send visitors to a host with a phishing page if the extension is malicious; the item says so, and its host must be approved
 - An anti-spam extension with `[comments] client` and `pre_comment_approved` can read every new comment's IP address and decide its status, including approving spam
 
-### `comments.delete` (SDK 0.10, `[comments] delete`, 2026-12-26, Proposed)
+### `comments.delete` (SDK 0.10, `[comments] delete`, 2026-12-26, accepted 2026-12-30)
 
 The call is `wp_delete_comment()` of a comment of a type the manifest names under `[comments] types`, never `comment`, `pingback` or `trackback`. It is an item of its own, so an extension that keeps notes cannot delete them before the administrator approves it. The host checks the acting user as `comments.set-status` does and refuses a visitor and the cron, although PHP's function checks nothing: a plugin's background cleanup of its notes is not served.
 
-### `comments.spam`, `unspam`, `trash` and `untrash` (SDK 0.10, `[comments] status`, 2026-12-27, Proposed)
+### `comments.spam`, `unspam`, `trash` and `untrash` (SDK 0.10, `[comments] status`, 2026-12-27, accepted 2026-12-30)
 
 The calls are `wp_spam_comment()`, `wp_unspam_comment()`, `wp_trash_comment()` and `wp_untrash_comment()` of a comment of a type the manifest names under `[comments] types`, checked for the acting user as `comments.delete` is. They are no item of their own: `comments.set-status` under the same approval already gives a comment each of these statuses, and the calls add only WordPress's record of the status to go back to. Trashing deletes on a site without a trash, which `comments.status` never said, so there the call needs `[comments] delete` as well.
 
-### Redirect hosts the site's owner names: `[http] redirect_dynamic` (SDK 0.10, 2026-12-27, Proposed)
+### Redirect hosts the site's owner names: `[http] redirect_dynamic` (SDK 0.10, 2026-12-27, accepted 2026-12-30)
 
 A shop's owner decides after install which hosts its downloads are kept on, so no manifest can name them. In PHP a plugin adds them through `allowed_redirect_hosts` from an option of its own; here the option would let whatever writes it open a redirect, so the host keeps the list with the other permissions:
 

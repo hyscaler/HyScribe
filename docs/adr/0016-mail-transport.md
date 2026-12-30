@@ -126,7 +126,7 @@ PHP's comment notifications name the commenter's host from `gethostbyaddr()`; Ru
 - New dependencies and their audits enter `supply-chain/`; `cargo deny` already allows their licences
 - An SMTP reply parser is the library's, so it is covered by the library's tests and the audit rather than a fuzz target of ours; a client of our own would need one
 
-## Amendment (2026-12-26, Proposed): an extension's mail in a request does not wait
+## Amendment (2026-12-26, accepted 2026-12-30): an extension's mail in a request does not wait
 
 An extension's `wp_mail()` in a request waited for the relay, up to 30 seconds. With the 60 messages of the minute sent, a shop's order that was already placed answered 503 because its notice was waiting.
 
@@ -136,7 +136,7 @@ An extension's `wp_mail()` in a request waited for the relay, up to 30 seconds. 
 - A message somebody waits for (a password reset, a privacy request) has a queue of its own and leaves before the others, so a shop's notices do not hold it up. Each queue holds 1,000 messages, and those nobody waits for hold at most 32 MiB
 - The queue is in memory: a message still in it when the service stops is lost, as a comment's notice is
 
-## Amendment (2026-12-26, Proposed): an extension's List-Unsubscribe headers
+## Amendment (2026-12-26, accepted 2026-12-30): an extension's List-Unsubscribe headers
 
 An extension's newsletter lost its `List-Unsubscribe` and `List-Unsubscribe-Post` headers, which PHP's `wp_mail()` sends and mail apps need to show an unsubscribe button (RFC 2369, RFC 8058).
 
@@ -149,7 +149,7 @@ An extension's newsletter lost its `List-Unsubscribe` and `List-Unsubscribe-Post
 - A long address is never encoded. PHPMailer over `mail()` writes a value past 47 characters as RFC 2047 words, which mail apps do not read as an address; over SMTP it does not
 - HyScribe does not sign with DKIM. The relay must sign both headers for one click unsubscribe to work (docs/operators/configuration.md)
 
-## Amendment (2026-12-28, Proposed): attachments
+## Amendment (2026-12-28, accepted 2026-12-30): attachments
 
 A shop's invoice and a form's upload are attached to a message with the paths of `wp_mail()`'s `$attachments`. The transport sent none.
 

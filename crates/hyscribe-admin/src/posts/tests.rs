@@ -9,6 +9,20 @@ use crate::tests::{Role, first_difference};
 
 mod own;
 
+#[test]
+fn a_lock_compares_text_and_uses_the_filtered_window() {
+    let post = hello();
+    let holder = |role| lock_holder(&Role(role), &post).map(|user| user.id);
+    assert_eq!(holder("a8locktext:administrator"), Some(2));
+    assert_eq!(holder("a8lockold:administrator"), None);
+    let window = "wp_check_post_lock_window";
+    let (user, fired) = hyscribe_testkit::hooks::recorded(&[(window, Value::Int(151))], || {
+        holder("a8lockold:administrator")
+    });
+    assert_eq!(user, Some(2));
+    assert_eq!(fired, [(window.into(), Value::Int(150), vec![])]);
+}
+
 /// The PHP oracle's posts list for `role`, under hs-admin's URLs.
 fn golden(role: &str) -> String {
     crate::tests::page_golden(role, "edit.php")

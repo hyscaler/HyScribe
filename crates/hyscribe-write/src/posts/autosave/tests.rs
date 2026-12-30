@@ -7,6 +7,7 @@
 use hyscribe_phpser::Value;
 
 use super::*;
+use crate::Error;
 use crate::options::add_metadata;
 use crate::posts::{Context, wp_insert_post};
 use crate::tests::{admin, rolled_back};
@@ -63,7 +64,7 @@ async fn in_place(lock: Option<String>, last: Option<&str>) -> Result<bool> {
 
 /// `wp_check_post_lock()`: only another existing user's lock taken within
 /// 150 seconds holds, the user from `_edit_last` when the lock names none;
-/// a lock time that is not a number is not ported.
+/// PHP compares a nonnumeric time as text against the cutoff.
 #[tokio::test]
 async fn locks_are_checked_as_php_checks_them() {
     let now = NOW;
@@ -80,8 +81,32 @@ async fn locks_are_checked_as_php_checks_them() {
     assert!(in_place(Some("0:1".into()), None).await.unwrap());
     assert!(!in_place(Some(now.to_string()), Some("1")).await.unwrap());
     assert!(in_place(Some(now.to_string()), None).await.unwrap());
-    let unported = in_place(Some("soon:1".into()), None).await;
-    assert!(matches!(unported, Err(Error::Unported(_))));
+    assert!(!in_place(Some("soon:1".into()), None).await.unwrap());
+    assert!(in_place(Some("!soon:1".into()), None).await.unwrap());
+    assert!(!in_place(Some("1.8e9:1extra:2".into()), None).await.unwrap());
+    assert!(in_place(Some(":1".into()), None).await.unwrap());
+    assert!(in_place(lock(now, ""), Some("1")).await.unwrap());
+    assert!(in_place(Some("0".into()), Some("1")).await.unwrap());
+}
+
+/// `wp_check_post_lock_window` changes how long a lock holds, for the
+/// heartbeat and the autosaves as for the screens.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_changes_how_long_a_lock_holds() {
+    use hyscribe_model::hooks::within;
+    let hook = "wp_check_post_lock_window";
+    let held = async |age: i64, window: Value| {
+        let answers = hyscribe_testkit::hooks::Recorder::new(&[(hook, window)], &[]);
+        let lock = Some(format!("{}:1", NOW - age));
+        let own = within(Some(answers.clone()), in_place(lock, None)).await;
+        let fired = answers.fired();
+        let asked = fired.iter().find(|call| call.0 == hook).unwrap();
+        assert_eq!((&asked.1, asked.2.len()), (&Value::Int(150), 0));
+        !own.unwrap()
+    };
+    assert!(held(299, Value::Int(300)).await);
+    assert!(!held(300, Value::Int(300)).await);
+    assert!(!held(20, text("20")).await);
 }
 
 /// Another user's autosave of a published post: a new revision with the

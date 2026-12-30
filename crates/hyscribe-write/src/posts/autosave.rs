@@ -6,13 +6,13 @@
 //! autosave revision, written only when it changes something. The classic
 //! editor's autosaves and previews make the same revision.
 
-use hyscribe_db::Write;
-use hyscribe_phpser::addslashes;
+use hyscribe_db::{DbError, UserFields, Write};
+use hyscribe_phpser::{Value, addslashes};
 use hyscribe_render::formatting::normalize_whitespace;
 
 use super::{
-    Context, Error, PostArgs, PostType, Result, existing, hooks, insert, prepare, store,
-    update_args, wp_delete_post,
+    Context, PostArgs, PostType, Result, existing, hooks, insert, prepare, store, update_args,
+    wp_delete_post,
 };
 use crate::options::{Meta, get_metadata};
 
@@ -61,12 +61,16 @@ impl Revisioned {
     }
 }
 
-/// `wp_check_post_lock( $id )`: whether another existing user holds the
-/// post's `_edit_lock` taken within the last 150 seconds.
-pub(super) async fn locked(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
+/// The other editor holding the post, with the fields the heartbeat sends.
+pub async fn lock_holder(
+    write: &mut Write<'_>,
+    id: u64,
+    user: u64,
+    now: i64,
+) -> std::result::Result<Option<(u64, UserFields)>, DbError> {
     let first = async |write: &mut Write<'_>, key| {
         let values = get_metadata(write, Meta::Post, id, key).await?;
-        Ok::<_, Error>(
+        Ok::<_, DbError>(
             values
                 .into_iter()
                 .next()
@@ -74,31 +78,27 @@ pub(super) async fn locked(write: &mut Write<'_>, ctx: &Context, id: u64) -> Res
                 .to_php_string(),
         )
     };
-    let lock = first(write, "_edit_lock").await?;
-    if !super::truthy(&lock) {
-        return Ok(false);
-    }
-    let mut parts = lock.splitn(3, |&b| b == b':');
-    let time = parts.next().unwrap_or_default().to_vec();
-    let user = match parts.next() {
-        Some(user) => user.to_vec(),
-        None => first(write, "_edit_last").await?,
+    let raw = first(write, "_edit_lock").await?;
+    let Some(lock) = hyscribe_model::post_lock::PostLock::read(&raw) else {
+        return Ok(None);
     };
-    // `get_userdata()` takes a numeric ID only.
-    let user = std::str::from_utf8(&user)
-        .ok()
-        .and_then(|u| u.parse::<u64>().ok());
-    let Some(user) = user else {
-        return Ok(false);
+    let holder = match lock.holder {
+        Some(id) => id,
+        None => hyscribe_model::post_lock::user_id(&first(write, "_edit_last").await?),
     };
-    if write.user(user).await?.is_none() || !super::truthy(&time) {
-        return Ok(false);
+    let Some((_, fields)) = write.user(holder).await? else {
+        return Ok(None);
+    };
+    let (hook, mut window) = ("wp_check_post_lock_window", 150);
+    if crate::actions::fired(hook) {
+        window =
+            crate::actions::apply_filters(write, hook, Value::Int(window), Vec::new()).to_int();
     }
-    let time = std::str::from_utf8(&time)
-        .ok()
-        .and_then(|t| t.parse::<i64>().ok());
-    let time = time.ok_or(Error::Unported("a post lock time that is not a number"))?;
-    Ok(time > ctx.now - 150 && ctx.user != user)
+    Ok((lock.fresh(now, window) && holder != user).then_some((holder, fields)))
+}
+
+pub(super) async fn locked(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
+    Ok(lock_holder(write, id, ctx.user, ctx.now).await?.is_some())
 }
 
 /// `create_item()`'s write for the post `id`: the post itself, updated by

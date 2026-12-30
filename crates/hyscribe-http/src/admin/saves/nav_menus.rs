@@ -221,7 +221,11 @@ fn delete_menus<'a>(
         let theme = names(&menus.theme);
         let ids = asked.request("delete_menus").and_then(Value::as_array);
         for (_, id) in ids.unwrap_or_default() {
-            menus::wp_delete_nav_menu(menus.write, &menus.ctx, theme, id.to_int()).await?;
+            let Some(menu) = menus::selected_menu(menus.write, id).await? else {
+                continue;
+            };
+            let id = menu.term_id.cast_signed();
+            menus::wp_delete_nav_menu(menus.write, &menus.ctx, theme, id).await?;
         }
         let said = "Selected menus have been successfully deleted.";
         Ok(screen(

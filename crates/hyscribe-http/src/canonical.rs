@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::http::{StatusCode, Uri, header};
+use axum::http::{HeaderMap, StatusCode, Uri, header, uri::Authority};
 use axum::response::IntoResponse as _;
 use hyscribe_model::PostQuery;
 use hyscribe_model::hooks::apply_filters;
@@ -17,6 +17,67 @@ use hyscribe_render::site::{Archive, Taxonomy};
 
 use crate::query::{self, absint, clean_query};
 use crate::{Outcome, Site, lossy};
+
+/// Only the two spellings of the home host are interchangeable. The
+/// request selects a redirect, never its authority or port.
+pub(crate) fn alternate_host(home: &str, headers: &HeaderMap) -> bool {
+    let Some(host) = headers.get(header::HOST) else {
+        return false;
+    };
+    let Ok(asked) = Authority::try_from(host.as_bytes()) else {
+        return false;
+    };
+    if asked.as_str().contains('@') || (asked.as_str().contains(':') && asked.port().is_none()) {
+        return false;
+    }
+    let Some(home) = hyscribe_kses::url_host(home.as_bytes()) else {
+        return false;
+    };
+    let home = home.to_ascii_lowercase();
+    let asked = asked.host().to_ascii_lowercase();
+    let asked = asked.as_bytes();
+    asked.strip_prefix(b"www.") == Some(home.as_slice())
+        || home.strip_prefix(b"www.") == Some(asked)
+}
+
+/// Keep a feed's own redirect and its cache headers. Pretty feed links
+/// rebuilt without the home port fail PHP's second canonical check.
+pub(crate) fn home_host(
+    site: &Site,
+    uri: &Uri,
+    headers: &HeaderMap,
+    mut outcome: Outcome,
+) -> Outcome {
+    if let Some((_, page)) = crate::shown_page(&outcome)
+        && !page.hidden
+        && page.request.search.is_none()
+        && !crate::reserved(uri.path())
+        && alternate_host(&site.home, headers)
+    {
+        let location = || {
+            let base = format!("{}{}", site.origin(), uri.path());
+            crate::with_query(&base, uri.query().unwrap_or_default())
+        };
+        if let Outcome::Feed(_, feed) = &mut outcome {
+            if !site.permalinks().pretty() || !has_port(site.origin()) {
+                feed.redirect.get_or_insert_with(location);
+            }
+        } else {
+            return Outcome::Redirect(location());
+        }
+    }
+    outcome
+}
+
+/// PHP strips pasted nonbreaking spaces before checking the index file.
+pub(crate) fn trim_nbsp(mut path: &str) -> &str {
+    while let Some((head, tail)) = path.split_at_checked(path.len().saturating_sub(6))
+        && tail.eq_ignore_ascii_case("%C2%A0")
+    {
+        path = head;
+    }
+    path
+}
 
 /// Compare the final location with the original request. A guessed link
 /// has no page of its own, so cancelling it leaves the 404.
@@ -254,7 +315,7 @@ pub(crate) async fn pretty(
             Some(Archive::Term(..) | Archive::Custom(..))
         );
         let path = target.as_deref().filter(|_| term);
-        let path = path.map_or(original.path(), permalinks::home_path);
+        let path = path.map_or(trim_nbsp(original.path()), permalinks::home_path);
         let path = links.trailing(&unpaged(path));
         let path = match post.is_some_and(|p| p.post_type != "page") {
             false if paged > 1 => {
@@ -297,7 +358,7 @@ pub(crate) async fn pretty(
             crate::clean_location(&location, clean_query)
         }
         None => {
-            let path = original.path();
+            let path = trim_nbsp(original.path());
             let path = strip_index(path).unwrap_or_else(|| path.to_string());
             let mut path = query::strip_punctuation(&path).to_string();
             if !links.index() {

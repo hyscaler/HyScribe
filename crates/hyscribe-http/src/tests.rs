@@ -351,6 +351,7 @@ async fn database_errors_show_no_details() {
         // Sitemaps on, so their queries run.
         options: Arc::new(HashMap::from([
             ("blog_public".into(), b"1".to_vec()),
+            ("site_icon".into(), b"951".to_vec()),
             ("show_on_front".into(), b"posts".to_vec()),
         ])),
         home: String::new(),
@@ -415,8 +416,9 @@ async fn database_errors_show_no_details() {
         "/?subpost=x",
         "/?name=x&post_type=attachment",
         "/?attachment_id=1",
-        // Past a route that reads nothing, sitemaps fail.
+        // Past a route that reads nothing, sitemaps and the site icon fail.
         "/?author=1&sitemap=index",
+        "/?author=1&favicon=1",
     ] {
         let reply = request(&site, "GET", uri).await;
         assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
@@ -2186,7 +2188,36 @@ async fn feeds_with_a_site_icon_match_php() {
             hyscribe_testkit::writes::run_sql(&db, set).await.unwrap();
             let oracle = Some("http://127.0.0.1:8081".to_string());
             let loaded = Site::load(Db::connect(&db).await.unwrap(), oracle.clone(), oracle);
-            site = Some(Arc::new(loaded.await.unwrap()));
+            let mut loaded = loaded.await.unwrap();
+            if icon == "951" {
+                Arc::make_mut(&mut loaded.options)
+                    .insert("permalink_structure".into(), b"/%postname%/".to_vec());
+                loaded.build_rewriter();
+                let pretty = Arc::new(loaded);
+                let reply = request(&pretty, "GET", "/favicon.ico").await;
+                assert_eq!(reply.status, StatusCode::FOUND);
+                assert_eq!(
+                    reply.headers[header::LOCATION],
+                    "http://127.0.0.1:8081/wp-content/uploads/2026/11/icon-32x32.png"
+                );
+                loaded = Arc::into_inner(pretty).unwrap();
+                Arc::make_mut(&mut loaded.options).insert("permalink_structure".into(), Vec::new());
+                loaded.build_rewriter();
+            }
+            let loaded = Arc::new(loaded);
+            let favicon = request(&loaded, "GET", "/?favicon=1").await;
+            assert_eq!(favicon.status, StatusCode::FOUND);
+            let image = match icon {
+                "951" => "wp-content/uploads/2026/11/icon-32x32.png",
+                "952" => "wp-content/uploads/2026/11/tiny.png",
+                "953" => "wp-content/uploads/2026/11/doc-pdf-116x150.jpg",
+                _ => "wp-includes/images/w-logo-gray-white-bg.png",
+            };
+            assert_eq!(
+                favicon.headers[header::LOCATION],
+                format!("http://127.0.0.1:8081/{image}")
+            );
+            site = Some(loaded);
         }
         let php = String::from_utf8(hyscribe_testkit::unhex(fields[2])).unwrap();
         let ours = request(site.as_ref().unwrap(), "GET", fields[1]).await;
@@ -3626,7 +3657,8 @@ async fn sitemaps_append_the_index_to_filtered_robots_txt() {
         &[("robots_txt", Value::String(b"Custom\n".to_vec()))],
         || sitemaps::robots(&site),
     );
-    assert_eq!(fired[0].2, [Value::Bool(true)]);
+    assert_eq!(fired[0], ("do_robotstxt".into(), Value::Null, vec![]));
+    assert_eq!(fired[1].2, [Value::Bool(true)]);
     assert_eq!(
         String::from_utf8(answered).unwrap(),
         format!("Custom\n{line}")
@@ -3808,6 +3840,8 @@ async fn sitemap_addresses_answer_as_in_php() {
         (&pretty, "/?sitemap=users", 301, "/wp-sitemap-users-1.xml"),
         (&pretty, "/wp-sitemap-users-2.xml", 404, ""),
         (&pretty, "/wp-sitemap-users-x-1.xml", 404, ""),
+        (&pretty, "/wp-sitemap-taxonomies-category-1.xml", 200, ""),
+        (&pretty, "/wp-sitemap-taxonomies-post_tag-1.xml", 404, ""),
     ] {
         let reply = request(site, "GET", path).await;
         assert_eq!(reply.status.as_u16(), status, "{path}");
@@ -3816,6 +3850,9 @@ async fn sitemap_addresses_answer_as_in_php() {
         let home = if location.is_empty() { "" } else { &site.home };
         assert_eq!(sent, format!("{home}{location}"), "{path}");
     }
+    let terms = request(&pretty, "GET", "/wp-sitemap-taxonomies-category-1.xml").await;
+    let loc = format!("<loc>{}/category/uncategorized/</loc>", pretty.home);
+    assert!(terms.body.contains(&loc), "{}", terms.body);
 }
 
 /// The users provider's `has_published_posts` types: the core's public
@@ -4173,6 +4210,113 @@ async fn pretty_site(structure: &str, home: Option<&str>) -> Arc<Site> {
         .insert("permalink_structure".into(), structure.as_bytes().to_vec());
     site.build_rewriter();
     Arc::new(site)
+}
+
+#[tokio::test]
+async fn canonical_hosts_use_only_the_home_origin() {
+    use admin::tests::send_host;
+
+    let home = "https://example.com:8443/blog";
+    let site = fixture_site(Some(home)).await;
+    let path = "/blog/?p=1&ref=a%20b";
+    let alias = "WWW.Example.COM:8080";
+    for method in ["GET", "HEAD"] {
+        let moved = send_host(&site, method, path, "", None, alias).await;
+        assert_eq!(moved.status(), StatusCode::MOVED_PERMANENTLY);
+        assert_eq!(
+            moved.headers()[header::LOCATION],
+            "https://example.com:8443/blog/?p=1&ref=a%20b"
+        );
+    }
+    for host in [
+        "example.com:8443",
+        "EXAMPLE.com",
+        "proxy:8080",
+        "example.com.evil",
+        "bad@www.example.com",
+        "bad host",
+        "www.example.com:bad",
+    ] {
+        let reply = send_host(&site, "GET", path, "", None, host).await;
+        assert_eq!(reply.status(), StatusCode::OK, "{host}");
+    }
+    let uri = "/blog/?p=1".parse().unwrap();
+    let key = |host: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, host.parse().unwrap());
+        page_cache::key(home, &Method::GET, &uri, &headers)
+    };
+    assert!(key(alias).is_none());
+    assert!(key("example.com:8443").is_some());
+    let mut headers = HeaderMap::new();
+    headers.insert(header::HOST, alias.parse().unwrap());
+    assert!(!canonical::alternate_host("", &headers));
+
+    let feed = send_host(&site, "GET", "/blog/?feed=rss2", "", None, alias).await;
+    assert_eq!(feed.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        feed.headers()[header::LOCATION],
+        "https://example.com:8443/blog/?feed=rss2"
+    );
+    let site = pretty_site("/%postname%/", Some("https://example.com:8443")).await;
+    let feed = send_host(&site, "GET", "/feed/", "", None, alias).await;
+    assert_eq!(feed.status(), StatusCode::OK);
+
+    let site = pretty_site("/%postname%/", Some("https://www.example.com")).await;
+    for path in ["/hello-world/", "/hello-world", "/hello-world/%c2%A0%C2%a0"] {
+        let moved = send_host(&site, "GET", path, "", None, "example.COM:80").await;
+        assert_eq!(moved.status(), StatusCode::MOVED_PERMANENTLY);
+        assert_eq!(
+            moved.headers()[header::LOCATION],
+            "https://www.example.com/hello-world/"
+        );
+    }
+    for path in [
+        "/hello-world/",
+        "/?s=hello",
+        "/?preview=1",
+        "/?s=hello&feed=rss2",
+        "/hs-login",
+        "/hs-admin/",
+        "/wp-json/",
+    ] {
+        let host = if path == "/hello-world/" {
+            "www.example.com"
+        } else {
+            "example.com"
+        };
+        let reply = send_host(&site, "GET", path, "", None, host).await;
+        assert_ne!(reply.status(), StatusCode::MOVED_PERMANENTLY, "{path}");
+    }
+    let feed = send_host(&site, "GET", "/feed/", "", None, "example.com").await;
+    assert_eq!(feed.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        feed.headers()[header::LOCATION],
+        "https://www.example.com/feed/"
+    );
+    let post = send_host(&site, "POST", "/", "", None, "example.com").await;
+    assert_eq!(post.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn canonical_paths_drop_only_final_encoded_nonbreaking_spaces() {
+    let site = oracle_site().await;
+    let path = "/index.php%C2%A0%c2%a0?p=1&ref=%C2%A0";
+    let moved = request(&site, "GET", path).await;
+    assert_eq!(moved.status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        moved.headers[header::LOCATION],
+        "http://127.0.0.1:8081/?p=1&ref=%C2%A0"
+    );
+    let site = pretty_site("/%postname%/", Some("https://example.com")).await;
+    let moved = request(&site, "GET", "/hello-world/%c2%a0?ref=one").await;
+    assert_eq!(moved.status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        moved.headers[header::LOCATION],
+        "https://example.com/hello-world/?ref=one"
+    );
+    assert_eq!(canonical::trim_nbsp("/x%C2%A0/"), "/x%C2%A0/");
+    assert_eq!(canonical::trim_nbsp("/x%C2%A1"), "/x%C2%A1");
 }
 
 #[tokio::test]

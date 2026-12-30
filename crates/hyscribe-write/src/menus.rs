@@ -174,19 +174,34 @@ fn id_value(id: u64) -> Value {
 /// `wp_get_nav_menu_object( $menu )` of an ID: the menu with it, else one
 /// it is the slug or the name of.
 pub async fn menu_object(write: &mut Write<'_>, id: i64) -> Result<Option<TermRow>, DbError> {
-    if id == 0 {
+    selected_menu(write, &Value::Int(id)).await
+}
+
+/// Bulk deletion passes the original selection to is_nav_menu(). Only
+/// the ID lookup casts it to an integer. The slug and name keep the text.
+pub async fn selected_menu(
+    write: &mut Write<'_>,
+    selection: &Value,
+) -> Result<Option<TermRow>, DbError> {
+    if selection.is_empty() {
         return Ok(None);
     }
-    if let Ok(positive) = u64::try_from(id)
-        && let Some(menu) = write.term_in("nav_menu", positive).await?
+    if let Ok(id) = u64::try_from(selection.to_int())
+        && id != 0
+        && let Some(menu) = write.term_in("nav_menu", id).await?
     {
         return Ok(Some(menu));
     }
-    let text = id.to_string();
-    match write.term_by_slug("nav_menu", Some(&text)).await? {
-        Some(menu) => Ok(Some(menu)),
-        None => write.term_by_name("nav_menu", &text).await,
+    let text = selection.to_php_string();
+    let slug = hyscribe_render::formatting::sanitize_title(&text);
+    let slug = String::from_utf8_lossy(&slug);
+    if let Some(menu) = write.term_by_slug("nav_menu", Some(&slug)).await? {
+        return Ok(Some(menu));
     }
+    let name = crate::terms::sanitize_name(&text);
+    write
+        .term_by_name("nav_menu", &String::from_utf8_lossy(&name))
+        .await
 }
 
 /// The post `id` if it is a menu item, as `is_nav_menu_item()` asks.

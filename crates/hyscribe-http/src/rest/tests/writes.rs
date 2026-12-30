@@ -3240,6 +3240,49 @@ async fn term_and_settings_writes_are_php_s() {
     report.unwrap();
 }
 
+/// The posts controller ignores the error from handle_featured_media().
+/// Post 9606 already has attachment 9605 as its thumbnail.
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_and_unchanged_featured_images_leave_the_post_saved() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    fresh_with(include_str!(
+        "../../../../../reference/rest/editor-saves.sql"
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let (cookie, nonce) = log_in_as(&site, "admin", 1).await;
+    for (route, image, title) in [
+        ("/9606", 99999, "Missing"),
+        ("/9606", 9605, "Unchanged"),
+        ("", 99999, "Created"),
+    ] {
+        let request = axum::http::Request::post(format!("/?rest_route=/wp/v2/posts{route}"))
+            .header(header::HOST, "127.0.0.1:8081")
+            .header(header::COOKIE, &cookie)
+            .header("x-wp-nonce", &nonce)
+            .header(header::CONTENT_TYPE, "application/json");
+        let json = format!(r#"{{"featured_media":{image},"title":"{title}"}}"#);
+        let response = send(&site, request, &json).await;
+        let status = response.status();
+        let response = body(response).await;
+        let created = route.is_empty();
+        assert_eq!(
+            status.as_u16(),
+            if created { 201 } else { 200 },
+            "{response}"
+        );
+        let result = hyscribe_phpser::json_decode(response.as_bytes()).unwrap();
+        let id = result.get_str("id").unwrap().to_int().unsigned_abs();
+        let post = site.db.post(id).await.unwrap().unwrap();
+        assert_eq!(post.title, title.as_bytes());
+        let thumbnail = site.db.post_meta(id, "_thumbnail_id").await.unwrap();
+        assert_eq!(thumbnail, (!created).then(|| b"9605".to_vec()));
+        let shown = result.get_str("featured_media").unwrap().to_int();
+        assert_eq!(shown, if created { 0 } else { 9605 });
+    }
+}
+
 /// The block editor's saves leave the rows PHP's leave
 /// (`reference/writes/actions-editor.php`), each over
 /// `reference/rest/editor-saves.sql`.

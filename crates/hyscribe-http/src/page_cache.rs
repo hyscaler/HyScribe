@@ -190,7 +190,7 @@ impl Key {
 /// the path and the raw query, for a `GET` or `HEAD` with no cookie of
 /// WordPress's, no conditional header and only content selecting query vars.
 pub fn key(home: &str, method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Key> {
-    if !admitted(method, uri, headers) {
+    if !admitted(method, uri, headers) || crate::canonical::alternate_host(home, headers) {
         return None;
     }
     let query = uri.query();

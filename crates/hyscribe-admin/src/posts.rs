@@ -506,18 +506,15 @@ fn ancestors(lookup: &dyn Fn(u64) -> Option<Post>, post: &Post) -> Vec<u64> {
 /// `wp_check_post_lock()`: the other user whose edit lock on `post` is
 /// fresh.
 pub fn lock_holder(site: &dyn PostsSite, post: &Post) -> Option<User> {
-    let lock = site.meta(post, "_edit_lock").unwrap_or_default();
-    let int = |text: &[u8]| Value::String(text.to_vec()).to_int();
-    let mut parts = lock.split(|b| *b == b':');
-    let time = int(parts.next().unwrap_or_default());
-    let user = match parts.next() {
-        Some(user) => int(user),
-        None => int(&site.meta(post, "_edit_last").unwrap_or_default()),
-    };
-    let user = site.userdata(u64::try_from(user).unwrap_or_default())?;
-    let now = site.clock().1;
-    let window = hyscribe_model::hooks::apply_filters("wp_check_post_lock_window", 150_i64, &[]);
-    (time != 0 && time > now - window && user.id != site.user_id()).then_some(user)
+    let raw = site.meta(post, "_edit_lock")?;
+    let lock = hyscribe_model::post_lock::PostLock::read(&raw)?;
+    let holder = lock.holder.unwrap_or_else(|| {
+        let last = site.meta(post, "_edit_last").unwrap_or_default();
+        hyscribe_model::post_lock::user_id(&last)
+    });
+    let user = site.userdata(holder)?;
+    let window = hooks::apply_filters("wp_check_post_lock_window", 150_i64, &[]);
+    (lock.fresh(site.clock().1, window) && holder != site.user_id()).then_some(user)
 }
 
 /// `get_preview_post_link( $post, $args )` of `post`, linked at `permalink`,

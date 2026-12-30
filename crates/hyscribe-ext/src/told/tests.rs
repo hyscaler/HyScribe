@@ -144,6 +144,21 @@ fn a_login_tells_its_user_field_by_field() {
             properties: vec![(Key::String(b"data".to_vec()), Value::Array(data.into()))],
         }
     };
+    let redirect = [text("/next"), text("/asked"), object("WP_User")];
+    for grants in [grants(false, false, &[]), grants(true, true, &[])] {
+        let given = told(&grants, "login_redirect", &redirect).unwrap();
+        let login = [text("ann"), object("WP_User")];
+        let account = told(&grants, "wp_login", &login).unwrap();
+        assert_eq!(given[..2], redirect[..2]);
+        assert_eq!(given[2], account[1]);
+    }
+    let error = hyscribe_model::form_errors::wp_error(&[("invalid_username", "ann")]);
+    let failed = [text("/next"), text("/asked"), error.clone()];
+    let hidden = told(&grants(false, false, &[]), "login_redirect", &failed).unwrap();
+    assert_eq!(hidden[..2], failed[..2]);
+    assert_eq!(hidden[2], without_texts(&error));
+    let shown = told(&grants(true, true, &[]), "login_redirect", &failed).unwrap();
+    assert_eq!(shown[..], failed);
     let args = [text("ann"), object("WP_User")];
     let said = |grants: &Grants| {
         let told = told(grants, "wp_login", &args).unwrap();

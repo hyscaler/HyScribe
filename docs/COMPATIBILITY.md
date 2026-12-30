@@ -67,10 +67,20 @@ The page head names HyScribe in its generator tag (`<meta name="generator" conte
 | Query strings | `?p=`, `?page_id=`, `?cat=`, `?s=`, `?attachment_id=`, `?feed=` and other public query vars |
 | Redirects | canonical redirects, `_wp_old_slug` and `_wp_old_date` redirects, trailing slash rules |
 | Feeds | RSS2, Atom, RDF, comment feeds, per category/tag/author |
-| Sitemaps | `wp-sitemap.xml` and its sub-sitemaps |
+| Sitemaps | `wp-sitemap.xml` and its sub-sitemaps. A page beyond the provider’s count gets a 404. HyScribe checks the count before fetching rows to avoid deep offsets |
 | REST API | `/wp-json/` discovery and `wp/v2` routes with matching JSON shapes, `_embed`, `_fields`, pagination headers |
 | Other endpoints | `wp-admin/admin-ajax.php`, `robots.txt`, `favicon.ico` (`xmlrpc.php` and `wp-cron.php` are not served, the service runs the cron jobs); `wp-login.php` and `wp-admin/<screen>.php` redirect (307) to `/hs-login` and `/hs-admin/<screen>` with the query kept (ADR 0008) |
 | Static files | `/wp-content/...` and `/wp-includes/...` URLs stay exactly as they are: never redirected or rewritten |
+
+On canonical GET and HEAD requests, a host that differs from home only by a leading `www.` redirects to the configured home origin. Host case alone and a proxy's unrelated host do not trigger a redirect. The path and query follow the usual canonical rules, including removal of trailing encoded nonbreaking spaces from the path.
+
+`favicon.ico` redirects to the site's 32 pixel icon or the WordPress logo. On `robots.txt` the `do_robotstxt` action prints first, then PHP's string conversion applies to the `robots_txt` filter result.
+
+On a REST post create or update, a missing `featured_media` ID or the same thumbnail ID leaves the thumbnail unchanged. The posts controller saves the other fields and returns the post.
+
+The Menus screen skips unknown menus in bulk deletion and redirects a locations save without writing when the theme registers no locations. On creation it reads the editor's item fields in the first menu state or with automatic page addition enabled.
+
+The editor and autosaves compare a nonnumeric lock time as text against the cutoff. On the classic editor's heartbeat, an invalid date ends an edit of the user's own unlocked draft. On the revision path it returns `wp_autosave.success` false and an error message within the heartbeat.
 
 The redirect of a failed plugin activation carries two parameters more than PHP's `plugins.php?error=true&plugin=...&_error_nonce=...`: `reason`, the extension's fault in words, and `_reason_nonce`, a nonce made for that plugin and reason. The Plugins screen shows the reason, escaped, after PHP's notice only when the nonce verifies; a link without it, or with a changed reason, shows PHP's notice alone.
 
@@ -80,6 +90,7 @@ The redirect of a failed plugin activation carries two parameters more than PHP'
 | --- | --- |
 | Password hashes | Verify legacy MD5, phpass portable (`$P$`), and the bcrypt `$wp` format introduced in WordPress 6.8 (old hashes survive upgrades to 7.x until the user next logs in); new hashes in the format WordPress 7.x writes |
 | Cookies | WordPress's cookie format under HyScribe's own names (`hyscribe_*`), so a login does not carry over between PHP WordPress and HyScribe ([ADR 0011](adr/0011-login-sessions-in-files.md)) |
+| Login redirect | The login screen applies `login_redirect` after the cookie check. The destination still has to pass the allowed host check |
 | Sessions | Files in `sessions/`; the `session_tokens` user meta of PHP WordPress is left as it is |
 | Roles and caps | `{prefix}user_roles` option, per-user `{prefix}capabilities` and `{prefix}user_level` meta |
 | Application passwords | Not served; the stored ones are left as they are |

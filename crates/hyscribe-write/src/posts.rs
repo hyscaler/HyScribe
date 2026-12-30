@@ -37,7 +37,7 @@ mod site;
 mod slug;
 pub(crate) mod trash;
 
-pub use autosave::{Revisioned, wp_create_editor_autosave, wp_create_post_autosave};
+pub use autosave::{Revisioned, lock_holder, wp_create_editor_autosave, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
 pub use fired::wp_post;
 pub use hooks::upgrade_revisions;

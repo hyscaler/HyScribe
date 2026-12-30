@@ -129,7 +129,7 @@ fn shown(user: &Authenticated) -> Value {
 }
 
 /// `errors` as the `WP_Error` the extensions are handed.
-fn error_of(errors: &[Notice]) -> Value {
+pub fn error_of(errors: &[Notice]) -> Value {
     let pairs: Vec<(&str, &str)> = errors.iter().map(Notice::error).collect();
     wp_error(&pairs)
 }

@@ -373,6 +373,23 @@ async fn the_menus_screen_is_php_s() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn no_menu_locations_redirects_even_a_post_before_writing() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = site(dir.path(), ["m48sidebar", "content", "administrator"]).await;
+    let mods = "theme_mods_twentytwentyfive";
+    let before = site.db.option(mods).await.unwrap();
+    let target = "/hs-admin/nav-menus?action=locations";
+    let form = "menu-locations[primary]=903";
+    let request = ("POST", target.into(), form.into());
+    let (status, location, _) = asked(&site, &cookies, request).await;
+    assert_eq!(status, 302);
+    assert_eq!(location, "http://127.0.0.1:8081/hs-admin/nav-menus");
+    assert_eq!(site.db.option(mods).await.unwrap(), before);
+    assert!(kept_meta().await.is_empty());
+}
+
 /// What user 1 keeps of the screen: each meta's key and value, as added.
 async fn kept_meta() -> Vec<(String, String)> {
     let db = hyscribe_config::Database {

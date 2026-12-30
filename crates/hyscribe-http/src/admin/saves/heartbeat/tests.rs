@@ -130,8 +130,7 @@ async fn heartbeats_answer_as_php() {
 }
 
 /// A logged in user whose auth cookie expired within its grace is told
-/// to log in again; the classic editor's autosave is not ported; and
-/// without a writer, a heartbeat answers as shadow mode answers a write.
+/// to log in again. Without a writer the heartbeat refuses a write.
 #[tokio::test(flavor = "multi_thread")]
 async fn heartbeat_edges() {
     let _saves = SAVES.lock().await;
@@ -192,6 +191,35 @@ async fn heartbeat_edges() {
     let unwritten = Arc::new(Arc::try_unwrap(site).ok().unwrap().with_writer(None));
     let response = beat(&unwritten, &cookies, &body).await;
     assert_eq!(response.status().as_u16(), 403);
+}
+
+/// A date error dies in edit_post() but comes back as a WP_Error
+/// from the revision path of wp_autosave().
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_invalid_date_ends_only_the_own_draft_heartbeat() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded("").await;
+    let (site, cookies) = writing(&db, dir.path()).await;
+    let fresh = nonce(&site, &cookies, crate::now()).await;
+    for id in [1314, 1301] {
+        let action = format!("update-post_{id}");
+        let token = crate::admin::tests::session_nonce(&site, &cookies, &action).await;
+        let mut form = format!("action=heartbeat&_nonce={fresh}");
+        let date = "edit_date=1&aa=2026&mm=02&jj=31&hh=1&mn=1&ss=1";
+        let fields = format!("post_id={id}&post_type=post&_wpnonce={token}&{date}");
+        for pair in fields.split('&') {
+            let (key, value) = pair.split_once('=').unwrap();
+            form.push_str(&format!("&data[wp_autosave][{key}]={value}"));
+        }
+        let answer = page_of(beat(&site, &cookies, &form).await).await;
+        if id == 1314 {
+            assert_eq!(answer, "Invalid date.");
+        } else {
+            let start = r#"{"wp_autosave":{"success":false,"message":"Invalid date."},"wp-auth-check":true,"server_time":"#;
+            assert!(answer.starts_with(start), "{answer}");
+        }
+    }
 }
 
 /// A heartbeat on the fixture past each statement budget, rolled back:

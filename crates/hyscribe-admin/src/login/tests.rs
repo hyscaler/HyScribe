@@ -65,7 +65,8 @@ fn the_login_screen_is_php_s() {
             // Logged in, and sent on: the redirect is the host's.
             ("302", Login::LoggedIn { .. }) => continue,
             // The dialog's success page is the screen's to give.
-            ("200", Login::Page(page) | Login::Interim { page, .. }) => page,
+            ("200", Login::Page(page)) => page,
+            ("200", Login::Interim { secure, .. }) => interim_success(&oracle, &request, secure),
             _ => {
                 failures.push(format!("{} {} {} {state}: {}", f[0], f[1], f[2], f[4]));
                 continue;
@@ -305,18 +306,18 @@ fn the_dialog_logs_in_as_the_form_does() {
     for (query, form, session, logs_in) in cases {
         let (query, form) = (parse_str(query.as_bytes()), parse_str(form.as_bytes()));
         let form = Some(&form).filter(|form| !form.is_empty());
-        let outcome = login(&Oracle::default(), &request(&query, form, session));
+        let oracle = Oracle::default();
+        let asked = request(&query, form, session);
+        let outcome = login(&oracle, &asked);
         match (outcome, logs_in) {
             (
                 Login::Interim {
-                    remember,
-                    secure,
-                    page,
-                    ..
+                    remember, secure, ..
                 },
                 Some(expected),
             ) => {
                 assert_eq!((remember, secure), expected, "{query:?} {form:?}");
+                let page = interim_success(&oracle, &asked, secure);
                 let page = String::from_utf8(page).unwrap();
                 assert!(page.contains("interim-login interim-login-success"));
                 assert!(!page.contains("loginform"));
@@ -337,12 +338,12 @@ fn the_dialog_logs_in_as_the_form_does() {
         use_ssl: true,
         ..Oracle::default()
     };
-    let Login::Interim { secure, page, .. } =
-        login(&oracle, &request(&query, Some(&form), Session::None))
-    else {
+    let asked = request(&query, Some(&form), Session::None);
+    let Login::Interim { secure, .. } = login(&oracle, &asked) else {
         panic!("not logged in");
     };
     assert!(secure);
+    let page = interim_success(&oracle, &asked, secure);
     assert!(String::from_utf8(page).unwrap().contains("https://"));
     // Shadow mode logs nobody in, in the dialog as anywhere.
     let mut shadow = request(&query, Some(&form), Session::None);

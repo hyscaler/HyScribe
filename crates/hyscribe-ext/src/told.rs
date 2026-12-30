@@ -30,7 +30,8 @@ const USER_WRITES: [&str; 4] = [
 
 /// The hooks of a form's check that hand a user, whose `user_login` an
 /// extension reads under `[users] logins` only.
-const CHECKS: [&str; 4] = [
+const CHECKS: [&str; 5] = [
+    "login_redirect",
     "lostpassword_errors",
     "lostpassword_post",
     "lostpassword_user_data",
@@ -222,6 +223,9 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
     if CHECKS.contains(&hook) {
         let given = args.iter().map(|arg| match arg {
             Value::Object { .. } => user(grants, arg.clone(), false),
+            Value::Array(_) if hook == "login_redirect" && grants.users(true).is_err() => {
+                without_texts(arg)
+            }
             _ => arg.clone(),
         });
         return Some(Cow::Owned(given.collect()));

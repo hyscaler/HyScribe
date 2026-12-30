@@ -8,6 +8,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The cleanup of expired requests reads the site's zone as WordPress does. The export mail dates the deletion in UTC whatever the site's zone, as `date_i18n()` does with that moment, and `wp_privacy_export_expiration` is served there and in the cleanup of old export files. `wp_privacy_personal_data_export_page` and `wp_privacy_personal_data_erasure_page` are served and are sensitive hooks
 - Site Health recommends MySQL 8.4, and says in plain words which HyScribe version it is and which WordPress it stands in for
 - `wp_get_attachment_image()` keeps a numeric `width` or `height` it is given. The filters `wp_get_attachment_image_src`, `wp_calculate_image_srcset_meta`, `max_srcset_image_width`, `wp_calculate_image_srcset`, `wp_calculate_image_sizes` and `wp_img_tag_add_auto_sizes` are served on the images HyScribe builds
+## 2026-12-30: Front end requests and editing
+
+- Canonical redirects handle the home's `www.` spelling and trailing encoded nonbreaking spaces. The favicon uses the site icon
+- Extensions can print before `robots.txt` and filter the login destination. Sitemap requests check the page count before reading rows
+- The editor and autosaves share the post lock reader. Bulk menu deletion accepts slugs and names
 ## 2026-12-30: The designs of SDK 0.10 are accepted
 
 - ADRs [0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md), [0035](docs/adr/0035-extensions-extending-extensions.md), [0036](docs/adr/0036-posts-of-other-types.md), [0037](docs/adr/0037-customizer.md), [0040](docs/adr/0040-scripts-and-styles-of-other-sites.md) and [0042](docs/adr/0042-user-switching.md) are accepted, with the amendments of ADRs 0013, 0016, 0022 to 0027, 0032 and 0033 made for the same work

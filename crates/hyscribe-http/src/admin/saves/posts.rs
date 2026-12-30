@@ -10,7 +10,7 @@ use hyscribe_admin::posts::Answer;
 use hyscribe_admin::revisions::RevisionArgs;
 use hyscribe_auth::caps::taxonomy_cap;
 use hyscribe_config::Constants;
-use hyscribe_db::{DbError, Meta, PostFields, UserFields, Write};
+use hyscribe_db::{DbError, Meta, PostFields, Write};
 use hyscribe_phpser::{
     Key, Value, absint, add_query_arg, addslashes, lookup, remove_query_arg, wp_slash,
 };
@@ -18,6 +18,7 @@ use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_write::actions::{apply_filters, fired};
 use hyscribe_write::caps::Caps;
 use hyscribe_write::options::update_metadata;
+pub(super) use hyscribe_write::posts::lock_holder as locked;
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Prepared, Removal, set_post_format, stick_post, unstick_post,
     upgrade_revisions, wp_autosave_registered_post, wp_checkdate, wp_delete_post,
@@ -98,34 +99,6 @@ pub(super) fn mentions(url: &[u8], file: &str) -> bool {
         .position(|window| window == path.as_bytes());
     let ends = at.map(|at| url.get(at + path.len()));
     has(file.as_bytes()) || matches!(ends, Some(None | Some(b'?' | b'#')))
-}
-
-/// `wp_check_post_lock( $id )` for `user`: the other user whose lock is
-/// fresh, with their ID and fields.
-pub(super) async fn locked(
-    write: &mut Write<'_>,
-    id: u64,
-    user: u64,
-    now: i64,
-) -> Result<Option<(u64, UserFields)>, DbError> {
-    let lock = write.meta_value(Meta::Post, id, "_edit_lock").await?;
-    let lock = lock.unwrap_or_default();
-    let int = |text: &[u8]| Value::String(text.to_vec()).to_int();
-    let mut parts = lock.split(|&b| b == b':');
-    let time = int(parts.next().unwrap_or_default());
-    let holder = match parts.next() {
-        Some(holder) => int(holder),
-        None => {
-            let last = write.meta_value(Meta::Post, id, "_edit_last").await?;
-            int(&last.unwrap_or_default())
-        }
-    };
-    let holder = u64::try_from(holder).unwrap_or_default();
-    if time == 0 || time <= now - 150 || holder == user {
-        return Ok(None);
-    }
-    let fields = write.user(holder).await?;
-    Ok(fields.map(|(_, fields)| (holder, fields)))
 }
 
 /// `current_user_can( 'unfiltered_html' )` of `user` in the action, which

@@ -952,8 +952,26 @@ async fn use_ssl_users_get_the_secure_cookie() {
         let reads = LoginReads::new(&site, handle, now());
         reads.credentials(UserField::Login, b"admin").unwrap();
         let names = Names::new(&site);
-        let (cookies, _) =
-            logged_in(&reads, &names, &HeaderMap::new(), (1, false, true), b"/").unwrap();
+        let request = Request {
+            query: &Value::Null,
+            form: None,
+            test_cookie: false,
+            logged_in_cookie: false,
+            session: Session::None,
+            reset_cookie: None,
+            current_login: b"",
+            lang_cookie: b"",
+            read_only: false,
+        };
+        let (cookies, location) = logged_in(
+            &reads,
+            &names,
+            &HeaderMap::new(),
+            (1, false, true),
+            (b"/".to_vec(), &request),
+        )
+        .unwrap();
+        assert_eq!(location, "/");
         let hash = md5(b"http://127.0.0.1:8081");
         let expiration = reads.now + 2 * 86_400;
         assert!(cookies[0].starts_with(&format!("hyscribe_sec_{hash}=admin%7C{expiration}%7C")));
@@ -1276,6 +1294,70 @@ async fn a_changed_password_renews_the_cookies() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_redirect_sees_the_signon_and_cannot_bypass_the_host_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = login_site(Some(dir.path())).await;
+    let admin = "http://127.0.0.1:8081/hs-admin/";
+    let form = "log=admin&pwd=reference-only-password";
+    for (asked, answer, expected) in [
+        ("", "/welcome", "/welcome"),
+        ("/before", "https://other.test/away", admin),
+        ("0", "//other.test/away", admin),
+        ("/it's", "/after", "/after"),
+    ] {
+        let filters = [("login_redirect", Value::String(answer.into()))];
+        let recorder = hyscribe_testkit::hooks::Recorder::new(&filters, &[]);
+        let mut form = form.to_string();
+        if !asked.is_empty() {
+            form.push_str(&format!("&redirect_to={asked}"));
+        }
+        let login = send(&site, "POST", "/hs-login", "", &form);
+        let reply = hooks::within(Some(recorder.clone()), login).await;
+        assert_eq!(reply.status, StatusCode::FOUND);
+        assert_eq!(reply.headers[header::LOCATION], expected);
+        let fired = recorder.fired();
+        let at = |name: &str| fired.iter().position(|(hook, ..)| hook == name).unwrap();
+        let login = at("wp_login");
+        let redirect = at("login_redirect");
+        assert!(login < redirect);
+        let requested = addslashes(asked.as_bytes());
+        let to = if asked.is_empty() {
+            admin.as_bytes().to_vec()
+        } else {
+            requested.clone()
+        };
+        assert_eq!(fired[redirect].1, Value::String(to));
+        assert_eq!(
+            fired[redirect].2,
+            [Value::String(requested), fired[login].2[1].clone()]
+        );
+    }
+    for extra in ["&testcookie=1", "&reauth=1", "&interim-login=1"] {
+        let form = format!("{form}{extra}");
+        let filters = [("login_redirect", Value::String(b"/ignored".to_vec()))];
+        let recorder = hyscribe_testkit::hooks::Recorder::new(&filters, &[]);
+        let login = send(&site, "POST", "/hs-login", "", &form);
+        let reply = hooks::within(Some(recorder.clone()), login).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(!reply.headers.contains_key(header::LOCATION));
+        let fired = recorder.fired();
+        let mut redirects = fired.iter().filter(|(name, ..)| name == "login_redirect");
+        let args = &redirects.next().unwrap().2;
+        assert!(redirects.next().is_none());
+        let at = |name: &str| fired.iter().position(|(hook, ..)| hook == name).unwrap();
+        assert!(at("login_redirect") < at("login_head"));
+        if extra == "&interim-login=1" {
+            assert!(at("wp_login") < at("login_redirect"));
+        }
+        if extra == "&testcookie=1" {
+            assert!(args[1].get_path(&["errors", "test_cookie"]).is_some());
+        } else {
+            assert!(matches!(&args[1], Value::Object { class, .. } if class == b"WP_User"));
+        }
+    }
 }
 
 /// A dispatcher keeping the user actions it is given.

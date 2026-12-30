@@ -2065,10 +2065,22 @@ async fn page(
             (content_type, body).into_response()
         }
         Outcome::Favicon => {
-            let icon = format!(
-                "{}/wp-includes/images/w-logo-gray-white-bg.png",
-                site.option("siteurl")
-            );
+            let reading = site.clone();
+            let icon = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
+                let reads = login::LoginReads::new(&reading, tokio::runtime::Handle::current(), 0);
+                let url = admin::site_icon(&reads, 32);
+                reads.reads.finish().map(|()| url)
+            }))
+            .await
+            .unwrap_or(Ok(None));
+            let icon = match icon {
+                Ok(Some(url)) => sent_location(&lossy(&url)),
+                Ok(None) => format!(
+                    "{}/wp-includes/images/w-logo-gray-white-bg.png",
+                    site.option("siteurl")
+                ),
+                Err(err) => return html(database_error(&site, &err)),
+            };
             (StatusCode::FOUND, [(header::LOCATION, icon), redirect_by()]).into_response()
         }
         Outcome::Page(mut page) => {
@@ -2300,13 +2312,19 @@ async fn outcome(
         }
         None => match preview(query, &get, outcome, preview_nonce::asked(uri.query())) {
             ControlFlow::Break(outcome) => outcome,
-            ControlFlow::Continue(outcome) if site.permalinks().pretty() => {
-                canonical::pretty(site, original, query, viewer, outcome).await
-            }
             ControlFlow::Continue(outcome) => {
-                // A preview a visitor is not shown drops `preview` from redirects.
-                let strip = get.get_str("preview").is_some_and(|v| !v.is_empty());
-                cleaned(site, original, query, outcome, strip)
+                let outcome = if site.permalinks().pretty() {
+                    canonical::pretty(site, original, query, viewer, outcome).await
+                } else {
+                    // A preview a visitor is not shown drops preview from redirects.
+                    let strip = get.get_str("preview").is_some_and(|v| !v.is_empty());
+                    cleaned(site, original, query, outcome, strip)
+                };
+                if read {
+                    canonical::home_host(site, original, headers, outcome)
+                } else {
+                    outcome
+                }
             }
         },
     };
@@ -3550,7 +3568,8 @@ fn canonical_path(site: &Site, path: &str, raw_query: Option<&str>) -> Option<St
     let query = raw_query.map(|_| format!("?{}", rss2_query(raw_query)));
     let query = query.unwrap_or_default();
     let origin = site.origin();
-    let stripped = canonical::strip_index(path).unwrap_or_else(|| path.to_string());
+    let trimmed = canonical::trim_nbsp(path);
+    let stripped = canonical::strip_index(trimmed).unwrap_or_else(|| trimmed.to_string());
     let mut canonical = stripped.replace("/index.php/", "/");
     // The home page these paths show takes it only as `is_front_page()`.
     let front = site.posts_on_front() || site.front_page().is_some_and(|id| id != 0);

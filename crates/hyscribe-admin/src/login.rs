@@ -126,6 +126,16 @@ pub trait Site: Urls {
     fn wp_login_failed(&self, username: &[u8], error: &[Notice]);
     /// `do_action( 'wp_login', $user_login, $user )`.
     fn wp_login(&self, user_login: &[u8], user: &Account);
+    /// The login form filters the destination after the cookie check. A
+    /// successful signon runs this after the session has been kept.
+    fn login_redirect(
+        &self,
+        to: Vec<u8>,
+        _request: &Request,
+        _user: Result<u64, &[Notice]>,
+    ) -> Vec<u8> {
+        to
+    }
 }
 
 /// What the login screen answers.
@@ -152,8 +162,8 @@ pub enum Login {
         remember: bool,
         /// The user's `use_ssl` asks for a secure cookie.
         secure: bool,
-        /// The login screen's `interim-login-success` page.
-        page: Vec<u8>,
+        /// The destination handed to the filter even though the dialog closes.
+        redirect_to: Vec<u8>,
     },
 }
 
@@ -352,14 +362,14 @@ pub fn login(site: &dyn Site, request: &Request) -> Login {
             "<strong>Error:</strong> Cookies are blocked or not supported by your browser. You must <a href=\"https://developer.wordpress.org/advanced-administration/wordpress/cookies/#enable-cookies-in-your-browser\">enable cookies</a> to use HyScribe.".into(),
         )]);
     }
-    let mut errors = match user {
+    let (mut errors, redirect_to) = match user {
         Ok(user) if !reauth && !request.read_only => {
             if interim {
                 return Login::Interim {
                     user,
                     remember,
                     secure,
-                    page: success(site, request, &action, (customize, secure)),
+                    redirect_to,
                 };
             }
             return Login::LoggedIn {
@@ -369,8 +379,14 @@ pub fn login(site: &dyn Site, request: &Request) -> Login {
                 redirect_to,
             };
         }
-        Ok(_) => Vec::new(),
-        Err(errors) => errors,
+        Ok(id) => (
+            Vec::new(),
+            site.login_redirect(redirect_to, request, Ok(id)),
+        ),
+        Err(errors) => {
+            let to = site.login_redirect(redirect_to, request, Err(&errors));
+            (errors, to)
+        }
     };
     let loggedout = request.query.get_str("loggedout");
     if loggedout.is_some_and(|v| !v.is_empty()) || reauth {
@@ -726,19 +742,14 @@ impl Frame<'_> {
 /// The page the session expiry dialog gets once it logs in: `login_header()`
 /// with its message, and the customizer's message to its parent window when
 /// the dialog was opened from there.
-fn success(
-    site: &dyn Site,
-    request: &Request,
-    action: &str,
-    (customize, secure): (bool, bool),
-) -> Vec<u8> {
+pub fn interim_success(site: &dyn Site, request: &Request, secure: bool) -> Vec<u8> {
     Frame {
         title: "",
-        action,
+        action: &request.action(),
         lang: request.language(),
         interim: true,
         success: true,
-        customize,
+        customize: request.request("customize-login").is_some(),
         loggedout: false,
         secure,
         message: "<p class=\"message\">You have logged in successfully.</p>",

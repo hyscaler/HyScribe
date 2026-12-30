@@ -292,7 +292,7 @@ impl From<DbError> for TermError {
 }
 
 /// The `pre_term_name` filters of a slashed name, unslashed.
-fn sanitize_name(name: &[u8]) -> Vec<u8> {
+pub(crate) fn sanitize_name(name: &[u8]) -> Vec<u8> {
     stripslashes(&name_filters(name))
 }
 

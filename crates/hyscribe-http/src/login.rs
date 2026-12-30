@@ -612,6 +612,24 @@ impl LoginSite for LoginReads<'_> {
         let login = [(user.id, true)];
         self.site.limiter.record(self.address(), &login, self.now);
     }
+
+    fn login_redirect(
+        &self,
+        to: Vec<u8>,
+        request: &Request,
+        user: Result<u64, &[Notice]>,
+    ) -> Vec<u8> {
+        if !hooks::has_filter("login_redirect") {
+            return to;
+        }
+        let requested = request.request("redirect_to").and_then(Value::as_bytes);
+        let requested = addslashes(requested.unwrap_or_default());
+        let result = match user {
+            Ok(id) => login_user(self, id),
+            Err(errors) => login::authenticate::error_of(errors),
+        };
+        hooks::apply_filters("login_redirect", to, &[&requested, &result])
+    }
 }
 
 /// What the login's redirect and the REST API ask of a user's capabilities,
@@ -860,7 +878,7 @@ fn answer(site: &Site, asked: &Asked, now: i64, handle: Handle) -> Response {
             user,
             remember,
             secure,
-            page,
+            redirect_to,
         } => session(
             &reads,
             &names,
@@ -868,6 +886,8 @@ fn answer(site: &Site, asked: &Asked, now: i64, handle: Handle) -> Response {
             (user, remember, secure || https),
         )
         .map(|cookies| {
+            reads.login_redirect(redirect_to, &request, Ok(user));
+            let page = login::interim_success(&reads, &request, secure);
             headers.extend(cookies.into_iter().map(|c| (header::SET_COOKIE, c)));
             (StatusCode::OK, page)
         }),
@@ -881,7 +901,7 @@ fn answer(site: &Site, asked: &Asked, now: i64, handle: Handle) -> Response {
             &names,
             &asked.headers,
             (user, remember, secure || https),
-            &redirect_to,
+            (redirect_to, &request),
         )
         .map(|(cookies, location)| {
             headers.extend(cookies.into_iter().map(|c| (header::SET_COOKIE, c)));
@@ -1361,17 +1381,21 @@ fn fire_wp_login(reads: &LoginReads, user: &Credentials) {
     if !hooks::has_action("wp_login") {
         return;
     }
+    let account = login_user(reads, user.id);
+    hooks::do_action("wp_login", &[&user.login, &account]);
+}
+
+fn login_user(reads: &LoginReads, id: u64) -> Value {
     let db = &reads.site.db;
-    let found = reads.reads.wait(db.user(user.id)).unwrap_or_default();
+    let found = reads.reads.wait(db.user(id)).unwrap_or_default();
     let row = hyscribe_db::UserFields {
         nicename: found.nicename,
         url: found.url,
-        registered: reads.reads.wait(db.user_registered(user.id)),
+        registered: reads.reads.wait(db.user_registered(id)),
         display_name: found.display_name,
         ..Default::default()
     };
-    let account = wp_user(user.id, &user.login, &row);
-    hooks::do_action("wp_login", &[&user.login, &account]);
+    wp_user(id, &found.login, &row)
 }
 
 /// The `User-Agent` a session records.
@@ -1404,13 +1428,14 @@ fn logged_in(
     names: &Names,
     headers: &HeaderMap,
     (id, remember, secure): (u64, bool, bool),
-    redirect_to: &[u8],
+    (redirect_to, request): (Vec<u8>, &Request),
 ) -> Option<(Vec<String>, String)> {
     let cookies = session(reads, names, headers, (id, remember, secure));
     cookies.map(|cookies| {
+        let redirect_to = reads.login_redirect(redirect_to, request, Ok(id));
         let caps = Capabilities::load(reads, reads.site.db.prefix(), id);
         let can = |cap: &str| caps.has_cap(reads, cap, &[]);
-        (cookies, location(reads, &can, (id, secure), redirect_to))
+        (cookies, location(reads, &can, (id, secure), &redirect_to))
     })
 }
 

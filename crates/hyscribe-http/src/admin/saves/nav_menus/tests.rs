@@ -258,6 +258,16 @@ async fn new_menus_are_written_as_php() {
         assert!(redirect_to_menu(&outcome), "{outcome:?}");
     })
     .await;
+    // The nested menu-item is cast to an integer, and the editor fields
+    // are read only for the first menu or when auto-add is checked.
+    checked("create-use-location", as_is, async |writer, conn, _| {
+        let fields = posted(&[(0, "title=Extra&url=https://example.test/")]);
+        let boxes = boxes(&[0]);
+        let post = format!("menu=0&menu-name=Foot&use-location=footer&{boxes}{fields}");
+        let outcome = screen_action(writer, conn, ("update", "", &post)).await;
+        assert!(redirect_to_menu(&outcome), "{outcome:?}");
+    })
+    .await;
     checked("create-use-location", as_is, async |writer, conn, _| {
         let post = "menu=0&menu-name=Foot&use-location=footer";
         let outcome = screen_action(writer, conn, ("update", "", post)).await;
@@ -364,7 +374,15 @@ async fn deletions_and_locations_are_written_as_php() {
         let (side, main) = (state.side, state.main);
         let get = format!("delete_menus[]={side}&delete_menus[]=999&delete_menus[]={main}");
         let done = done(screen_action(writer, conn, ("delete_menus", &get, "")).await);
-        assert_eq!(done.messages.len(), 1);
+        let success = "Selected menus have been successfully deleted.";
+        assert_eq!(done.messages, [Message::Updated(success.into())]);
+    })
+    .await;
+    checked("delete-bulk", as_is, async |writer, conn, _| {
+        let get = "delete_menus[]=side&delete_menus[]=0&delete_menus[]=missing&delete_menus[]=Main&delete_menus[]=side";
+        let done = done(screen_action(writer, conn, ("delete_menus", get, "")).await);
+        let success = "Selected menus have been successfully deleted.";
+        assert_eq!(done.messages, [Message::Updated(success.into())]);
     })
     .await;
     checked("locations", as_is, async |writer, conn, state| {

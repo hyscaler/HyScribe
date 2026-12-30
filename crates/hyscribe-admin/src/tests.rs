@@ -420,6 +420,7 @@ impl Role {
             ("a8locklast", "_edit_last") => "2",
             (_, "_edit_last") | ("a8lockfree" | "a8lockfreecount", _) => return None,
             ("a8lockold", _) => "1794499850:2",
+            ("a8locktext", _) => "soon:2",
             ("a8locknew", _) => "1794499851:2",
             ("a8lockself", _) => "1794500000:1",
             ("a8locklast", _) => "1794500000",

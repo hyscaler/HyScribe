@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use hyscribe_db::DbError;
 use hyscribe_kses::esc_url;
-use hyscribe_model::hooks::{apply_filters, apply_filters_among, has_filter};
+use hyscribe_model::hooks::{
+    apply_filters, apply_filters_among_untyped_with, do_action_printing, has_action, has_filter,
+};
 use hyscribe_model::{OrderBy, PostQuery, UserQuery};
 use hyscribe_phpser::{Value, is_empty_string, lookup};
 use hyscribe_render::date::{self, Zone};
@@ -92,19 +94,17 @@ async fn route(
     let paged = absint(var("paged")).max(1);
     let subtype = sanitize_text_field(var("sitemap-subtype"));
     let subtype = subtype.as_str();
+    if !providers(site).any(|pair| pair == (map, subtype))
+        || paged > max_pages(site, map, subtype).await?
+    {
+        return Ok(missing());
+    }
     let entries = match map {
-        "posts" if POST_TYPES.contains(&subtype) => posts(site, subtype, paged).await?,
-        "taxonomies" if TAXONOMIES.contains(&subtype) => terms(site, subtype, paged).await?,
-        // Author archives name logins, so only where they are allowed. The
-        // provider has no subtypes: PHP answers 404 for one.
-        "users" if site.author_archives && subtype.is_empty() => users(site, paged).await?,
-        _ => Vec::new(),
+        "posts" => posts(site, subtype, paged).await?,
+        "taxonomies" => terms(site, subtype, paged).await?,
+        _ => users(site, paged).await?,
     };
-    Ok(if entries.is_empty() {
-        missing()
-    } else {
-        Some(Outcome::Xml(sitemap::urlset(&entries)))
-    })
+    Ok(Some(Outcome::Xml(sitemap::urlset(&entries))))
 }
 
 /// `sanitize_text_field()` of a query var.
@@ -115,6 +115,15 @@ fn sanitize_text_field(text: &str) -> String {
 /// `do_robots()`: the admin's paths under the site URL's, which redirect
 /// to hs-admin, and with sitemaps on, `WP_Sitemaps::add_robots()`'s line.
 pub(crate) fn robots(site: &Site) -> Vec<u8> {
+    let print = || do_action_printing("do_robotstxt", &[], Vec::new());
+    let mut output = if has_action("do_robotstxt") {
+        tokio::task::block_in_place(print)
+    } else {
+        print()
+    };
+    if output.len() > 64 * 1024 {
+        output.clear();
+    }
     let siteurl = site.option("siteurl");
     let after_scheme = siteurl.split_once("://").map_or("", |(_, rest)| rest);
     let path = after_scheme
@@ -130,63 +139,76 @@ pub(crate) fn robots(site: &Site) -> Vec<u8> {
     } else {
         String::new()
     };
-    if has_filter("robots_txt") {
+    let body = if has_filter("robots_txt") {
         tokio::task::block_in_place(|| robots_txt(text, &sitemap, public))
     } else {
         (text + &sitemap).into_bytes()
-    }
+    };
+    output.extend(body);
+    output
 }
 
 /// `WP_Sitemaps::add_robots()` joins at init, after plugins at priority
 /// zero and before priority one. An oversized answer leaves core's file.
 fn robots_txt(text: String, sitemap: &str, public: bool) -> Vec<u8> {
     let append = |value: Value| {
+        if sitemap.is_empty() {
+            return value;
+        }
         let mut bytes = value.to_php_string();
         bytes.extend_from_slice(sitemap.as_bytes());
         Value::String(bytes)
     };
-    let answer = apply_filters_among(
+    let answer = apply_filters_among_untyped_with(
         "robots_txt",
         Value::String(text.as_bytes().to_vec()),
-        &[&public],
+        || vec![Value::Bool(public)],
         vec![(1, Box::new(append))],
     );
-    match answer {
-        Value::String(bytes) if bytes.len() <= 64 * 1024 => bytes,
-        _ => (text + sitemap).into_bytes(),
+    let bytes = answer.to_php_string();
+    if bytes.len() <= 64 * 1024 {
+        bytes
+    } else {
+        (text + sitemap).into_bytes()
     }
 }
 
-/// `WP_Sitemaps_Index::get_sitemap_list()`: each page of each sitemap.
+fn providers(site: &Site) -> impl Iterator<Item = (&'static str, &'static str)> {
+    POST_TYPES
+        .into_iter()
+        .map(|t| ("posts", t))
+        .chain(TAXONOMIES.into_iter().map(|t| ("taxonomies", t)))
+        .chain(site.author_archives.then_some(("users", "")))
+}
+
+fn pages(found: u64, home: bool) -> u64 {
+    found.div_ceil(u64::from(MAX_URLS)).max(u64::from(home))
+}
+
+/// The index and the individual files use the same counts. Check the
+/// count before asking the database for a visitor's offset.
+async fn max_pages(site: &Site, map: &str, subtype: &str) -> Result<u64, DbError> {
+    let found = match map {
+        "posts" => site.db.count_posts(&of_type(subtype, 1)).await?,
+        "taxonomies" => site.db.count_terms_with_posts(subtype).await?,
+        _ => {
+            site.db
+                .count_user_query(&UserQuery {
+                    published: Some(post_types(site)),
+                    ..UserQuery::default()
+                })
+                .await?
+        }
+    };
+    Ok(pages(found, lists_home(site, subtype)))
+}
+
+/// Each page of each sitemap in registration order.
 async fn index(site: &Site) -> Result<Vec<Vec<u8>>, DbError> {
-    let sitemaps = POST_TYPES
-        .iter()
-        .map(|t| ("posts", *t))
-        .chain(TAXONOMIES.iter().map(|t| ("taxonomies", *t)));
     let mut locs = Vec::new();
-    for (map, subtype) in sitemaps {
-        let found = match map {
-            "posts" => site.db.count_posts(&of_type(subtype, 1)).await,
-            _ => site.db.count_terms_with_posts(subtype).await,
-        }?;
-        let least = u64::from(lists_home(site, subtype));
-        let pages = found.div_ceil(u64::from(MAX_URLS)).max(least);
+    for (map, subtype) in providers(site) {
+        let pages = max_pages(site, map, subtype).await?;
         locs.extend((1..=pages).map(|page| sitemap_url(site, map, subtype, page).into_bytes()));
-    }
-    // `WP_Sitemaps_Users` comes last, and only where author archives are
-    // allowed: with no such user PHP lists no page of it.
-    if site.author_archives {
-        let found = site
-            .db
-            .count_user_query(&UserQuery {
-                published: Some(post_types(site)),
-                ..UserQuery::default()
-            })
-            .await?;
-        locs.extend(
-            (1..=found.div_ceil(u64::from(MAX_URLS)))
-                .map(|page| sitemap_url(site, "users", "", page).into_bytes()),
-        );
     }
     Ok(locs)
 }

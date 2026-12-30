@@ -323,6 +323,10 @@ fn a_package_s_page_templates_are_accepted() {
     assert_eq!(templates(&site, b"own"), [b"page-wide.php"]);
     // A template saved for the theme counts only with block templates.
     assert!(templates(&site, b"post").is_empty());
+    // A block theme's own are for the public types.
+    let block = Oracle::over(super::content::default_install(), false);
+    assert_eq!(templates(&block, b"page"), [b"page-no-title"]);
+    assert!(templates(&block, b"own").is_empty());
 }
 
 /// `wp_is_block_theme()` decides whether a template part can be duplicated.

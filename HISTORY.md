@@ -2,6 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-31: v0.2.14
+
+- v0.2.13 with the fixes below and nothing else, each checked against pages and answers recorded from PHP 7.2
+- Fixed: the block editor answered 501 while a theme package was active. The editor, the themes route and what they read (`theme.json`, style variations, page templates, `add_editor_style()`) now follow the package. The Site Editor still answers 501 under a classic theme (docs/operators/not-supported.md)
+- The editor now loads the site's Additional CSS, as WordPress does, and an administrator's first view of it stores the theme's global styles post
+- Fixed: the Navigation Menu widget printed nothing on the front end
+- Fixed: under a classic theme, blocks in posts took the built-in block theme's layout and styles, and the page did not print the blocks' own (`core-block-supports`). Both are as in WordPress now, so a classic theme's pages can look slightly different: columns, gaps and link colours in blocks follow the theme, and a theme that turns layout styles off (`disable-layout-styles`) has none
+- Fixed: the block types a plugin registers were missing from the block types route, the block renderer and the editors
+
 ## 2026-12-30: Request lists, export dates and image filters
 
 - Export Personal Data and Erase Personal Data fail the pending requests past `user_request_key_expiration` before they show, as WordPress does, where the site can be written; a site that cannot be written shows the list as it is

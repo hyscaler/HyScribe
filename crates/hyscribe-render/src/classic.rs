@@ -15,12 +15,15 @@ use hyscribe_theme_json::GlobalStyles;
 
 use crate::attachment::ImageOptions;
 use crate::core_blocks::{custom_logo, logo};
+use crate::duotone::Duotone;
+use crate::layout::{Rule, stylesheet};
 use crate::link::rest_url;
 use crate::media::Loading;
 use crate::navigation::{NavMenu, NavMenuArgs, Printed, has_location, wp_nav_menu};
 use crate::pages::wp_page_menu;
 use crate::permalinks::Permalinks;
 use crate::post::{body_classes, page_template_slug};
+use crate::rest::Rendering;
 use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
 use crate::template::Renderer;
 use crate::theme::Theme;
@@ -83,9 +86,8 @@ pub struct Scope<'a> {
     pub menus: &'a [String],
     /// The sidebars `register_sidebar()` registered, in order.
     pub sidebars: &'a [Sidebar],
-    /// Whether the theme has a `theme.json`, `wp_theme_has_theme_json()`.
-    pub theme_json: bool,
-    /// The classic theme's global styles, once the page has them.
+    /// The classic theme's global styles, once the page has them; else the
+    /// theme's own.
     pub global: Option<&'a GlobalStyles>,
     /// Whether `locate_template( $file )` finds the theme's file.
     pub has_template: &'a dyn Fn(&str) -> bool,
@@ -130,12 +132,26 @@ pub struct Classic {
     body_opened: bool,
     /// The core blocks' styles the content enqueued, in order.
     block_styles: Vec<String>,
-    /// The block supports rules the content added, for `core-block-supports`.
-    block_rules: Vec<crate::layout::Rule>,
+    /// The rules the content's blocks added to the block supports store.
+    block_rules: Vec<Rule>,
+    /// The last number an elements class took.
+    elements_id: u64,
+    duotone: Duotone,
     /// The random header image picked, which stays for the request.
     random_header: OnceCell<Vec<(Key, Value)>>,
     /// The settings of each header video printed, for its script.
     header_videos: Vec<Value>,
+}
+
+/// What the block supports of a classic page's content leave for its footer.
+#[derive(Debug, Default)]
+pub struct BlockSupports {
+    /// The CSS of `core-block-supports`.
+    pub(crate) rules: String,
+    /// The CSS of `core-block-supports-duotone`: the presets, the filters.
+    pub(crate) duotone: Vec<String>,
+    /// The duotone filters' SVGs.
+    pub(crate) svgs: Vec<u8>,
 }
 
 impl Classic {
@@ -156,6 +172,8 @@ impl Classic {
             body_opened: false,
             block_styles: Vec::new(),
             block_rules: Vec::new(),
+            elements_id: 0,
+            duotone: Duotone::default(),
             random_header: OnceCell::new(),
             header_videos: Vec::new(),
         }
@@ -167,10 +185,29 @@ impl Classic {
         &self.block_styles
     }
 
-    /// The compiled block supports stylesheet for `core-block-supports`,
-    /// empty when no block added rules.
-    pub fn block_supports(&self) -> String {
-        crate::layout::stylesheet(&self.block_rules)
+    /// What the block supports of the content so far leave for the footer.
+    pub fn block_supports(&self) -> BlockSupports {
+        let duotone = [
+            self.duotone.global_styles(),
+            stylesheet(&self.duotone.rules()),
+        ];
+        BlockSupports {
+            rules: stylesheet(&self.block_rules),
+            duotone: duotone.into_iter().filter(|css| !css.is_empty()).collect(),
+            svgs: self.duotone.footer(),
+        }
+    }
+
+    /// `rendering` counts on from the page's tags so far, under `global`, the
+    /// classic theme's global styles.
+    pub fn resume<'a>(&self, rendering: &mut Rendering<'a>, global: &'a GlobalStyles) {
+        self.carry(&mut rendering.renderer);
+        rendering.renderer.style_as(global);
+    }
+
+    /// Keeps what `rendering` changed of the page's state.
+    pub fn keep(&mut self, rendering: &Rendering<'_>) {
+        self.kept(&rendering.renderer);
     }
 
     /// The settings of the header videos printed since last asked, each of

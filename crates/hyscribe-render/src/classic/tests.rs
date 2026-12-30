@@ -407,7 +407,6 @@ fn conditional(
         supports: &|_| false,
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         global: None,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
@@ -469,7 +468,6 @@ fn language_attributes_follow_the_document_type() {
             supports: &|_| false,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             global: None,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
@@ -510,7 +508,6 @@ fn unported_arguments_are_unserved() {
         supports: &|feature| feature == "responsive-embeds",
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         global: None,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
@@ -548,7 +545,6 @@ fn a_changed_background_is_a_body_class() {
             supports: &|_| true,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             global: None,
             has_template: &|_| true,
             custom_background: background,
@@ -588,7 +584,6 @@ fn the_page_context_answers_its_values() {
             supports: &|_| false,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             global: None,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
@@ -751,7 +746,6 @@ fn a_post_without_categories_is_uncategorized() {
         supports: &|_| false,
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         global: None,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
@@ -786,7 +780,6 @@ fn on_page<R>(
         supports,
         menus: &[],
         sidebars: &[],
-        theme_json: false,
         global: None,
         has_template: &|_| files,
         custom_background: &|| Ok(false),
@@ -1350,31 +1343,79 @@ fn the_content_s_core_block_styles_are_kept_once() {
     );
 }
 
-/// The block supports rules rendered for a classic theme's content are kept
-/// and compiled for `core-block-supports`.
+/// A classic theme's content takes that theme's layout, without the block
+/// theme's gap; its rules and filters are kept for the footer, and the next
+/// post's classes count on from them, in the loop or rendered on its own.
 #[test]
-fn the_content_s_block_support_rules_are_kept() {
+fn the_content_s_block_supports_are_kept_for_the_footer() {
+    let global = crate::theme::classic_global_styles((None, None), None, &|_| Value::Bool(false));
     let theme = crate::theme::load("twentytwentyfive", None);
+    let content = concat!(
+        "<!-- wp:columns --><div class=\"wp-block-columns\"><!-- wp:column -->",
+        "<div class=\"wp-block-column\"></div><!-- /wp:column --></div><!-- /wp:columns -->",
+        "<!-- wp:group {\"style\":{\"elements\":{\"link\":{\"color\":{\"text\":\"#ff0000\"}}}}} -->",
+        "<div class=\"wp-block-group\">x</div><!-- /wp:group -->",
+        "<!-- wp:image {\"style\":{\"color\":{\"duotone\":\"unset\"}}} -->",
+        "<figure class=\"wp-block-image\"><img src=\"a.png\" alt=\"\"/></figure><!-- /wp:image -->",
+    );
+    let written = Post {
+        content: content.into(),
+        ..post(1, "post")
+    };
     let site = Fixture::default();
-    let request = Request::default();
-    let none = |_: &str| Value::Bool(false);
-    let global = crate::theme::classic_global_styles((None, None), None, &none);
-    let mut renderer = Renderer::new(&theme, &site, &request);
-    renderer.without_theme_json = true;
-    renderer.classic_global = Some(&global);
-    let markup = b"<!-- wp:columns --><div class=\"wp-block-columns\"><!-- wp:column --><div class=\"wp-block-column\"><p>a</p></div><!-- /wp:column --></div><!-- /wp:columns -->";
-    let html = String::from_utf8(renderer.render(markup)).unwrap();
-    assert!(
-        html.contains("wp-container-core-columns-is-layout-8f761849"),
-        "{html}"
-    );
-    let mut classic = Classic::new(("t", "t"));
-    assert!(classic.block_supports().is_empty());
-    classic.kept(&renderer);
+    let request = Request {
+        posts: vec![written.clone()],
+        ..Request::default()
+    };
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        global: Some(&global),
+        has_template: &|_| false,
+        custom_background: &|| Ok(false),
+        header: &|| None,
+        default_headers: &[],
+        mods: &|_, default| Ok(default),
+    };
+    let mut page = classic();
+    let none = page.block_supports();
+    assert_eq!((none.rules, none.duotone), (String::new(), Vec::new()));
+    page.the_post();
+    let first = page.print(&scope, ("the_content", &[])).unwrap();
+    let mut rendering = Rendering::new(&theme, &site, &request);
+    page.resume(&mut rendering, &global);
+    let second = rendering.the_content(&written);
+    page.keep(&rendering);
+    for (at, html) in [(1, first), (2, second)] {
+        let html = String::from_utf8(html).unwrap();
+        for class in [
+            "wp-container-core-columns-is-layout-8f761849".to_string(),
+            format!("wp-elements-{at}"),
+            "wp-block-group__inner-container".into(),
+            format!("wp-duotone-unset-{at}"),
+        ] {
+            assert!(html.contains(&class), "{class} in {html}");
+        }
+    }
+    let kept = page.block_supports();
     assert_eq!(
-        classic.block_supports(),
-        ".wp-container-core-columns-is-layout-8f761849{flex-wrap:nowrap;}"
+        kept.rules,
+        ".wp-container-core-columns-is-layout-8f761849{flex-wrap:nowrap;}\
+         .wp-elements-1 a:where(:not(.wp-element-button)){color:#ff0000;}\
+         .wp-elements-2 a:where(:not(.wp-element-button)){color:#ff0000;}"
     );
+    let filters = [1, 2].map(|at| {
+        format!(
+            ".wp-duotone-unset-{at}.wp-block-image img, .wp-duotone-unset-{at}.wp-block-image \
+             .components-placeholder{{filter:unset;}}"
+        )
+    });
+    assert_eq!(kept.duotone, [filters.concat()]);
+    assert!(kept.svgs.is_empty());
 }
 
 /// What an extension's blocks enqueued as the content rendered goes to the
@@ -1697,7 +1738,6 @@ fn login_and_logout_tags_follow_the_viewer() {
             supports: &|_| false,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             global: None,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
@@ -1751,7 +1791,6 @@ fn login_and_logout_tags_follow_the_viewer() {
             supports: &|_| false,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| None,
@@ -1853,7 +1892,6 @@ fn login_and_logout_tags_follow_the_viewer() {
             supports: &|_| false,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             global: None,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
@@ -1934,7 +1972,6 @@ fn header_tags_read_the_library_and_the_preview() {
             supports: &|_| true,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
             header: &|| Some(support.clone()),
@@ -2086,7 +2123,6 @@ fn header_tags_follow_the_support_and_mods() {
             supports: &|_| false,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             global: None,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
@@ -2233,7 +2269,6 @@ fn header_tags_follow_the_support_and_mods() {
         supports: &|_| false,
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         global: None,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
@@ -2355,7 +2390,6 @@ fn with_headers<R>(
         supports: &|_| false,
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         global: None,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
@@ -2947,7 +2981,6 @@ fn on_site<R>(
         supports,
         menus: &[],
         sidebars: &[],
-        theme_json: false,
         global: None,
         has_template: &|_| false,
         custom_background: &|| Ok(false),
@@ -4190,7 +4223,6 @@ fn multi_author_follows_the_transient_then_the_posts() {
             supports: &|_| false,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             global: None,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
@@ -4245,7 +4277,6 @@ fn asked<R>(site: &dyn Site, request: &Request, ask: &dyn Fn(&Scope<'_>) -> R) -
         supports: &|_| false,
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         global: None,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
@@ -4641,7 +4672,6 @@ fn avatar_ids_and_title_displays_are_taken_as_php_does() {
         supports: &|_| false,
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         global: None,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
@@ -4728,7 +4758,6 @@ fn author_meta_follows_its_arguments_and_filters() {
         supports: &|_| false,
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         global: None,
         has_template: &|_| true,
         custom_background: &|| Ok(false),

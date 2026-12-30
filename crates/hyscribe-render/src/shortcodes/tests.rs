@@ -533,6 +533,7 @@ fn the_admin_shrinks_wide_videos() {
     let out = String::from_utf8(renderer.do_shortcode(text)).unwrap();
     assert!(out.contains("width=\"640\" height=\"360\""), "{out}");
     assert!(!Bare.is_admin());
+    assert!(!Bare.html5_supports("comment-list"));
 }
 
 /// A post with one image, which the viewer can read when `readable`.

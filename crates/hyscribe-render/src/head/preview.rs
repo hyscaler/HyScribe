@@ -76,7 +76,6 @@ impl WidgetPreview<'_> {
     /// block's attribute.
     pub fn page(&self, id_base: &[u8], instance: Option<&Value>) -> Vec<u8> {
         let mut renderer = Renderer::new(self.theme, self.site, self.request);
-        renderer.without_theme_json = !self.theme.has_theme_json();
         renderer.classic_global = self.classic;
         let charset = self.site.option("blog_charset").unwrap_or_default();
         let mut out = [

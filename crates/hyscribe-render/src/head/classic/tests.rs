@@ -161,7 +161,7 @@ fn the_toolbar_has_its_styles_in_the_head_and_its_place_in_the_footer() {
             hole: "<!-- hole -->",
             body_opened,
             content_styles: &[],
-            block_supports: "",
+            block_supports: &Default::default(),
             background: &[],
             own_file: &|_| false,
         };
@@ -331,7 +331,7 @@ fn the_footer_hoists_the_content_s_block_styles_after_the_library() {
         hole: "<!-- hole -->",
         body_opened: false,
         content_styles: &styles,
-        block_supports: "",
+        block_supports: &Default::default(),
         background: &[],
         own_file: &|_| false,
     };
@@ -431,7 +431,7 @@ fn a_classic_footer_prints_the_a11y_regions_when_loaded() {
             hole: "<!-- hole -->",
             body_opened: false,
             content_styles: &[],
-            block_supports: "",
+            block_supports: &Default::default(),
             background: &[],
             own_file: &|_| false,
         };
@@ -474,7 +474,7 @@ fn a_classic_theme_prints_the_font_faces_of_its_settings() {
             hole: "<!-- hole -->",
             body_opened: false,
             content_styles: &[],
-            block_supports: "",
+            block_supports: &Default::default(),
             background: &[],
             own_file: &|path| path == "fonts/own.woff2",
         };
@@ -490,26 +490,23 @@ fn a_classic_theme_prints_the_font_faces_of_its_settings() {
     assert!(!head(None).contains("wp-fonts-local"));
 }
 
-/// `wp_enqueue_stored_styles()` on `wp_footer` priority 1 enqueues
-/// `core-block-supports` when blocks added rules, hoisted before `</head>`,
-/// and prints nothing when there are none.
+/// The block supports styles are enqueued in the footer, the layout rules
+/// before and the duotone filters after its first styles, and move to the end
+/// of the head; the filters' SVGs stay in the footer. Without any, nothing.
 #[test]
-fn the_footer_hoists_core_block_supports_when_present() {
+fn the_footer_hoists_the_block_supports_styles() {
     let theme = crate::theme::load("twentytwentyfive", None);
-    let global = crate::theme::classic_global_styles((None, None), None, &|_| {
-        hyscribe_phpser::Value::Bool(false)
-    });
     let request = Request::default();
     let title = DocumentTitle {
         title: String::new(),
         page: None,
         context: crate::head::title::Context::Site(String::new()),
     };
-    let render = |block_supports: &str| {
+    let printed = |block_supports: &BlockSupports| {
         let queue = Mutex::new(Enqueued::default());
         let page = ClassicPage {
             theme: &theme,
-            global: &global,
+            global: theme.global_styles(),
             site: &Bar(false),
             request: &request,
             title: &title,
@@ -525,23 +522,20 @@ fn the_footer_hoists_core_block_supports_when_present() {
         };
         let head = page.wp_head();
         let footer = page.wp_footer();
-        let html = [
-            &b"<head>\n"[..],
-            &head,
-            b"</head>\n<body>\n",
-            &footer,
-            b"</body>",
-        ]
-        .concat();
-        String::from_utf8(hoist(&html, &queue, "<!-- hole -->")).unwrap()
+        let text = [&b"<head>\n"[..], &head, b"</head>\n", &footer].concat();
+        String::from_utf8(hoist(&text, &queue, "<!-- hole -->")).unwrap()
     };
-    let css = ".wp-container-core-columns-is-layout-8f761849{flex-wrap:nowrap;}";
-    let with = render(css);
-    let expected = format!(
-        "<style id=\"core-block-supports-inline-css\">\n{css}\n/*# sourceURL=core-block-supports-inline-css */\n</style>\n"
-    );
-    let style_at = with.find(&expected).expect(&with);
-    let head_end = with.find("</head>").unwrap();
-    assert!(style_at < head_end, "{with}");
-    assert!(!render("").contains("core-block-supports"));
+    let text = printed(&BlockSupports {
+        rules: ".a{b:c;}".into(),
+        duotone: vec![":root{d:e;}".into(), ".f{g:h;}".into()],
+        svgs: b"<svg></svg>".to_vec(),
+    });
+    let styles = "<style id=\"core-block-supports-inline-css\">\n.a{b:c;}\n\
+        /*# sourceURL=core-block-supports-inline-css */\n</style>\n\
+        <style id=\"core-block-supports-duotone-inline-css\">\n:root{d:e;}\n.f{g:h;}\n\
+        /*# sourceURL=core-block-supports-duotone-inline-css */\n</style>\n\n</head>";
+    assert!(text.contains(styles), "{text}");
+    let footer = text.split("</head>").nth(1).unwrap();
+    assert_eq!(footer.matches("<svg></svg>").count(), 1);
+    assert!(!printed(&BlockSupports::default()).contains("core-block-supports"));
 }

@@ -10,6 +10,7 @@ use hyscribe_phpser::{Value, json_decode};
 
 use super::discussion::{answered, extended, stored};
 use super::private_views::{execute, logged_in};
+use crate::Site;
 use crate::admin::tests::{SAVES, nonce_of};
 
 fn text(s: &str) -> Value {
@@ -170,4 +171,25 @@ async fn registered_blocks_and_their_previews_follow_the_editors_permissions() {
             assert_eq!(error.get_str("code"), Some(&text("block_invalid")));
         }
     }
+    // The editor's definitions hold them; once the extension is
+    // deactivated the same editor holds none of its blocks.
+    let cookie = logged_in(&site, "admin").await;
+    let editor = async |site: &Arc<Site>| {
+        let request = Request::get("/hs-admin/post?post=1&action=edit")
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let (status, page) = answered(site, request).await;
+        assert_eq!(status, 200);
+        page
+    };
+    let page = editor(&site).await;
+    let card = r#""hyscribe-test/card":{"apiVersion":3,"title":"Test card""#;
+    assert!(page.contains(card), "the editor lists the card");
+    assert!(page.contains(r#""hyscribe-test/assets":{"#));
+    let off = "UPDATE wp_options SET option_value = 'a:0:{}' WHERE option_name = 'active_plugins'";
+    execute(&db, off).await;
+    let site = Arc::new(extended(&db, dir.path()).await);
+    let page = editor(&site).await;
+    assert!(!page.contains("hyscribe-test/card"), "deactivated");
 }

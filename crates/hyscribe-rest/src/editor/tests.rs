@@ -479,7 +479,14 @@ impl hyscribe_model::hooks::Dispatch for Banner {
             args[0].get_str("align").and_then(Value::as_bytes),
             Some(&b"wide"[..])
         );
-        Some(Value::String(b"<b>3</b>".to_vec()))
+        // The post the preview is of is in the context the block uses.
+        let mut html = b"<b>3".to_vec();
+        if let Some(post) = args[2].get_path(&["context", "postId"]) {
+            html.push(b':');
+            html.extend(post.to_php_string());
+        }
+        html.extend(b"</b>");
+        Some(Value::String(html))
     }
 }
 
@@ -540,6 +547,18 @@ fn a_preview_checks_the_effective_attributes_and_sanitizes_them_for_the_callback
             hyscribe_phpser::json_decode(&served.body),
             hyscribe_phpser::json_decode(br#"{"rendered":"<b>3</b>"}"#)
         );
+        // No post has the ID 0, so a preview of it has none; one of post 1 has it.
+        let of = |id: &str| {
+            let served = get(
+                crate::tests::content::default_install(),
+                "administrator",
+                &format!("{route}{valid}&post_id={id}"),
+            );
+            let body = hyscribe_phpser::json_decode(&served.body).unwrap();
+            body.get_str("rendered").unwrap().to_php_string()
+        };
+        assert_eq!(of("0"), b"<b>3</b>");
+        assert_eq!(of("1"), b"<b>3:1</b>");
         assert_eq!(ask("&attributes[n]=3&attributes[align]=middle").status, 400);
         assert_eq!(
             ask("&attributes[n]=3&attributes[className]=test").status,
@@ -575,4 +594,9 @@ fn core_blocks_not_checked_against_php_are_refused_and_static_ones_are_invalid()
     let code = ask("core/code");
     assert_eq!(code.status, 404);
     assert!(String::from_utf8_lossy(&code.body).contains("block_invalid"));
+    // A block no one registered has no attribute schema to check the
+    // attributes against: the request goes on to the block's refusal.
+    let lost = ask("none/lost&attributes[a]=1");
+    assert_eq!(lost.status, 404);
+    assert!(String::from_utf8_lossy(&lost.body).contains("block_invalid"));
 }

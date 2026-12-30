@@ -2458,7 +2458,12 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup, count: usize) {
                     post_types: Vec::new(),
                 });
             }
-            theme.begin((&site, &request), &files, (&untitled(), None));
+            // Neither theme has a `theme.json`.
+            let global = hyscribe_render::theme::classic_global_styles((None, None), None, &|f| {
+                theme.theme_support(f)
+            });
+            let head = (&untitled(), Some(Arc::new(global)));
+            theme.begin((&site, &request), &files, head);
             let mut got = tags(&theme, &request, &replay);
             // As in PHP's one process, the mods and the logo come after
             // the page's other images used the first image's priority.
@@ -4266,6 +4271,57 @@ async fn script_modules_are_registered_and_enqueued_per_page() {
     .unwrap();
 }
 
+/// The Navigation Menu widget in a sidebar prints its menu, in a `nav`
+/// named by its title where the theme supports `html5` for
+/// `navigation-widgets` and in a plain list where it does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_navigation_menu_widget_follows_the_theme_s_html5_support() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let content = include_str!("../../../../../reference/theme-tags/content.sql");
+    let widgets = "a:1:{s:3:\"nav\";a:1:{i:0;s:10:\"nav_menu-2\";}}";
+    let instance = "a:2:{i:2;a:2:{s:5:\"title\";s:4:\"Menu\";s:8:\"nav_menu\";i:961;}s:12:\"_multiwidget\";i:1;}";
+    let db = content_db(&format!(
+        "{content}
+        UPDATE wp_options SET option_value = '{widgets}' WHERE option_name = 'sidebars_widgets';
+        UPDATE wp_options SET option_value = '{instance}' WHERE option_name = 'widget_nav_menu';"
+    ))
+    .await;
+    let options = "template=hello-elementor&stylesheet=hello-elementor";
+    let site = site_on(&db, options).await;
+    let own = array(&[("id", text("nav")), ("name", text("Nav"))]);
+    let shown = || {
+        vec![
+            ThemeCall::Sidebar(own.clone()),
+            print("dynamic_sidebar", &["nav"]),
+        ]
+    };
+    let plain = on_page(&site, "/?p=1", (true, true), shown()).await;
+    let plain = String::from_utf8_lossy(&plain[1]).into_owned();
+    assert!(
+        plain.contains("<h2 class=\"widgettitle\">Menu</h2>"),
+        "{plain}"
+    );
+    assert!(plain.contains("<div class=\"menu-"), "{plain}");
+    assert!(!plain.contains("<nav "), "{plain}");
+    let (request, _, _) = page_of(&site, "/?p=1").await.unwrap();
+    let calls_shown = shown();
+    let marked = tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.classic();
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        let mut calls = hello_setup().calls;
+        calls.extend(calls_shown);
+        let answers: Vec<Vec<u8>> = calls.into_iter().map(|call| told(&theme, call)).collect();
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+        answers
+    })
+    .await
+    .unwrap();
+    let marked = String::from_utf8_lossy(marked.last().unwrap()).into_owned();
+    assert!(marked.contains("aria-label=\"Menu\"><ul"), "{marked}");
+    assert!(!marked.contains("<div class=\"menu-"), "{marked}");
+}
+
 /// `get_theme_support( $feature )` after `calls`, each the JSON arguments of
 /// an `add_theme_support( $feature, ...$args )`, as JSON.
 fn supported(feature: &str, calls: &[&str]) -> Option<String> {
@@ -4297,6 +4353,7 @@ fn a_feature_s_calls_merge_as_core_merges_them() {
         r#"[["post","page","own"]]"#,
     );
     is("post-thumbnails", &[r#"[["post"]]"#, "[]"], "true");
+    is("post-thumbnails", &["[]", r#"[["post"]]"#], "true");
     is(
         "post-formats",
         &[r#"[["aside"]]"#, r#"[["standard","link","none"]]"#, "[]"],
@@ -5582,6 +5639,52 @@ async fn hello_s_pages_of_blocks_print_as_php() {
     heads_over(golden, content, own, (Some(port), 5)).await;
 }
 
+/// PHP's pages and feed of posts whose blocks leave block supports styles,
+/// `reference/classic-head/supports-golden.sh`.
+const SUPPORTS_GOLDEN: &str =
+    include_str!("../../../tests/golden/classic-supports-twentytwentyone.tsv");
+const SUPPORTS_SQL: &str = include_str!("../../../../../reference/classic-head/supports.sql");
+
+/// The layout classes of a classic theme's content and the block supports
+/// styles its head has are PHP's, whether the template prints the content,
+/// filters it itself, prints excerpts or a sidebar of blocks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_s_block_supports_print_as_php() {
+    let pages = SUPPORTS_GOLDEN.lines().filter(|l| l.starts_with("page\t"));
+    let pages: Vec<&str> = pages.collect();
+    heads_over(
+        &pages.join("\n"),
+        SUPPORTS_SQL,
+        (None, &TT1_SUPPORTS),
+        (None, 12),
+    )
+    .await;
+}
+
+/// The feed of a classic theme's site has its content as PHP's has it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_s_feed_has_its_content_as_php() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(&format!("{SUPPORTS_SQL}{active}")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let ours = crate::admin::tests::page_of(served(&site, "/?feed=rss2").await).await;
+    let php = SUPPORTS_GOLDEN
+        .lines()
+        .find_map(|l| l.strip_prefix("feed\t"));
+    let php = hyscribe_testkit::unhex(php.unwrap().split('\t').nth(3).unwrap());
+    let php = String::from_utf8(php).unwrap();
+    let contents = |feed: &str| -> Vec<String> {
+        let parts = feed.split("<content:encoded>").skip(1);
+        let ends = parts.map(|part| part.split("</content:encoded>").next().unwrap().to_string());
+        ends.collect()
+    };
+    assert_eq!(contents(&php).len(), 5);
+    assert_eq!(contents(&ours), contents(&php));
+}
+
 /// Core's head and footer for a classic theme without a `theme.json`:
 /// Twenty Twenty-One's without its own callbacks, with its supports.
 #[tokio::test(flavor = "multi_thread")]
@@ -6090,7 +6193,7 @@ async fn heads_over(
 ) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let content = content_db(content).await;
-    let calls: Vec<ThemeCall> = supports
+    let mut calls: Vec<ThemeCall> = supports
         .iter()
         .map(|(feature, json)| {
             let args = hyscribe_phpser::json_decode(json.as_bytes())
@@ -6099,6 +6202,20 @@ async fn heads_over(
             ThemeCall::AddSupport((*feature).into(), args)
         })
         .collect();
+    // Twenty Twenty-One's footer sidebar.
+    let footer = [
+        ("name", "Footer"),
+        ("id", "sidebar-1"),
+        (
+            "before_widget",
+            r#"<section id="%1$s" class="widget %2$s">"#,
+        ),
+        ("after_widget", "</section>"),
+        ("before_title", r#"<h2 class="widget-title">"#),
+        ("after_title", "</h2>"),
+    ];
+    let footer = footer.map(|(name, value)| (name, text(value)));
+    calls.push(ThemeCall::Sidebar(array(&footer)));
     let probe = Theme::default();
     for call in &calls {
         probe.answer(call).unwrap();
@@ -6120,10 +6237,14 @@ async fn heads_over(
         let site = match sites.get(fields[0]) {
             Some(site) => site.clone(),
             None => {
-                let config = if ["_head=content", "_blocks=1", "_head=background", "_css=1"]
-                    .iter()
-                    .any(|own| fields[0].starts_with(own))
-                {
+                let own = [
+                    "_head=content",
+                    "_blocks=1",
+                    "_head=background",
+                    "_css=1",
+                    "_print=",
+                ];
+                let config = if own.iter().any(|own| fields[0].starts_with(own)) {
                     content.clone()
                 } else {
                     hyscribe_testkit::fixture_database()
@@ -6138,10 +6259,18 @@ async fn heads_over(
             continue;
         };
         let (calls, global) = (calls.clone(), global.clone());
-        let blocks = fields[0].starts_with("_blocks=1");
+        // What the template prints of each post, `blocks.php` and `print.php`.
+        let prints = match fields[0].split('&').next() {
+            Some("_blocks=1" | "_print=content") => "the_content",
+            Some("_print=excerpt") => "the_excerpt",
+            Some("_print=filter") => "filter",
+            Some("_print=sidebar") => "sidebar",
+            _ => "",
+        };
         let ours = tokio::task::spawn_blocking(move || {
             let theme = Arc::new(Theme::default());
             theme.for_site(&site);
+            theme.read_from(&site);
             for call in &calls {
                 theme.answer(call).unwrap();
             }
@@ -6149,11 +6278,23 @@ async fn heads_over(
             let page = || {
                 let tag = |name: &str| told(&theme, ThemeCall::Print(name.into(), Vec::new()));
                 let head = tag("wp_head");
-                // The template's loop of `the_content()`, `blocks.php`.
                 let mut content = Vec::new();
-                while blocks && theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+                if prints == "sidebar" {
+                    content = told(&theme, print("dynamic_sidebar", &["sidebar-1"]));
+                }
+                while ["the_content", "the_excerpt", "filter"].contains(&prints)
+                    && theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true))
+                {
                     theme.answer(&ThemeCall::ThePost).unwrap();
-                    content.extend(tag("the_content"));
+                    content.extend(match prints {
+                        // `apply_filters( 'the_content', get_the_content() )`.
+                        "filter" => {
+                            let id = told(&theme, get("get_the_ID", &[]));
+                            let id = String::from_utf8(id).unwrap().parse().unwrap();
+                            theme.the_content(id).unwrap().unwrap()
+                        }
+                        _ => tag(prints),
+                    });
                 }
                 [
                     &b"<head>\n"[..],
@@ -8898,6 +9039,41 @@ async fn editor_styles_are_the_theme_s_files_as_php_gives_them() {
     assert!(Theme::default().editor_styles("%site%").is_empty());
 }
 
+/// The editor styles are bounded in number and together in bytes: the first
+/// past the bound ends the list.
+#[test]
+fn editor_styles_past_the_bounds_are_left_out() {
+    let themes = tempfile::tempdir().unwrap();
+    let public = themes.path().join("kite/public");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("most.css"), vec![b' '; EDITOR_STYLE_BYTES - 1]).unwrap();
+    std::fs::write(public.join("one.css"), "a").unwrap();
+    std::fs::write(public.join("none.css"), "").unwrap();
+    let sizes = |files: Vec<&str>| -> Vec<usize> {
+        let theme = Theme::default();
+        lock(&theme.0).themes = ["kite".into(), "kite".into()];
+        theme.in_folders(themes.path(), themes.path());
+        theme.support("editor-styles");
+        let files = files.into_iter().map(String::from).collect();
+        theme.answer(&ThemeCall::EditorStyle(files)).unwrap();
+        let styles = theme.editor_styles("");
+        styles.iter().map(|(css, _)| css.len()).collect()
+    };
+    let most = EDITOR_STYLE_BYTES - 1;
+    assert_eq!(
+        sizes(vec!["most.css", "gone.css", "one.css", "none.css"]),
+        [most, 1, 0]
+    );
+    assert_eq!(
+        sizes(vec!["most.css", "one.css", "one.css", "none.css"]),
+        [most, 1]
+    );
+    assert_eq!(
+        sizes(vec!["none.css"; EDITOR_STYLES + 1]).len(),
+        EDITOR_STYLES
+    );
+}
+
 /// `reference/block-styles/golden.sh`.
 const BLOCK_STYLES: &str = include_str!("../../../tests/golden/block-styles.tsv");
 
@@ -10451,13 +10627,18 @@ async fn a_panicking_request_frees_the_site_its_page_held() {
 }
 
 /// The editor is given the stylesheets a theme's `add_editor_style()` named,
-/// each with its address on the site.
+/// each with its address on the site, and the theme's Additional CSS.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_editor_is_given_the_theme_s_editor_styles() {
+async fn the_editor_is_given_the_theme_s_styles() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
-        WHERE option_name IN ('template', 'stylesheet');";
-    let db = content_db(active).await;
+    let content = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        INSERT INTO wp_posts (post_date, post_date_gmt, post_modified, post_modified_gmt, \
+        post_content, post_title, post_excerpt, to_ping, pinged, post_content_filtered, \
+        post_status, post_name, post_type) VALUES ('2026-11-02', '2026-11-02', '2026-11-02', \
+        '2026-11-02', 'a{b:c}', 'hyscribe-theme', '', '', '', '', 'publish', \
+        'hyscribe-theme', 'custom_css')";
+    let db = content_db(content).await;
     let dir = tempfile::tempdir().unwrap();
     let (site, folder) = with_test_theme(&db, dir.path()).await;
     std::fs::create_dir_all(folder.join("public")).unwrap();
@@ -10471,16 +10652,16 @@ async fn the_editor_is_given_the_theme_s_editor_styles() {
         running: Some(running),
         ..site
     };
-    let styles = tokio::task::spawn_blocking(move || {
+    let given = tokio::task::spawn_blocking(move || {
+        use hyscribe_admin::page::PageSite;
         let login = crate::login::LoginReads::new(&site, tokio::runtime::Handle::current(), 0);
         let admin = crate::admin::Admin::new(&login, &site, hyscribe_model::User::default());
-        hyscribe_admin::page::PageSite::extension_editor_styles(&admin)
+        (admin.extension_editor_styles(), admin.additional_css())
     });
+    let (styles, additional) = given.await.unwrap();
     let address = "http://127.0.0.1:8081/wp-content/themes/hyscribe-theme/own.css";
-    assert_eq!(
-        styles.await.unwrap(),
-        [(b"p{color:red}".to_vec(), address.to_string())]
-    );
+    assert_eq!(styles, [(b"p{color:red}".to_vec(), address.to_string())]);
+    assert_eq!(additional, b"a{b:c}");
 }
 
 /// A theme registers 100 default headers and no more.

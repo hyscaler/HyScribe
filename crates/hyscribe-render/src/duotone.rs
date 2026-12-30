@@ -41,7 +41,7 @@ struct Filter {
 }
 
 /// What the duotone support collected while a page rendered.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Duotone {
     /// `$block_css_declarations`: each rule's selector and `filter` value.
     css: Vec<(String, String)>,

@@ -1568,4 +1568,12 @@ fn block_hooks_follow_register_block_type_from_metadata() {
     );
     let none = hyscribe_phpser::json_decode(b"{}").unwrap();
     assert_eq!(hook_positions("a/self", &none).count(), 0);
+    let list = hyscribe_phpser::json_decode(br#"{"blockHooks":["before"]}"#).unwrap();
+    assert_eq!(hook_positions("a/self", &list).count(), 0);
+    let bytes = Value::Array(vec![(
+        Key::String(b"a/\xff".to_vec()),
+        Value::String(b"after".to_vec()),
+    )]);
+    let bytes = Value::Array(vec![(Key::String(b"blockHooks".to_vec()), bytes)]);
+    assert_eq!(hook_positions("a/self", &bytes).count(), 0);
 }

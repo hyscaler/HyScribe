@@ -3405,25 +3405,8 @@ fn packaged_theme(
     let global = classic_global_styles(site, reads, running);
     let (slug, template) = (site.option("stylesheet"), site.option("template"));
     let features = running.theme.features(!global.base_layout());
-    let formats = features.iter().find(|(name, _)| name == "post-formats");
-    let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0)));
-    let formats = formats.and_then(Value::as_array);
-    let formats: Vec<Vec<u8>> = formats
-        .unwrap_or_default()
-        .iter()
-        .map(|(_, format)| format.to_php_string())
-        .collect();
-    let known = hyscribe_render::post::POST_FORMATS.iter();
-    let known: Vec<&'static str> = known.map(|(format, _)| *format).collect();
-    let formats = formats
-        .iter()
-        .filter_map(|format| known.iter().find(|known| known.as_bytes() == format))
-        .copied()
-        .collect();
-    let named = files.iter().filter_map(|file| {
-        let name = file.name.clone()?;
-        Some((file.file.clone(), name, template_types(file)))
-    });
+    let formats = supported_formats(&features);
+    let named = files.iter().filter_map(page_template);
     let style = running.themes.join(&slug).join("public/style.css");
     let bytes = theme::headers::HEADER_BYTES as u64;
     let style = hyscribe_ext::installed::read_at_most(&style, bytes).unwrap_or_default();
@@ -3444,12 +3427,34 @@ fn packaged_theme(
     })
 }
 
-/// `Template Post Type` of a page template, pages where it names none.
-fn template_types(file: &hyscribe_ext::TemplateFile) -> Vec<String> {
-    match file.post_types.is_empty() {
-        true => vec!["page".into()],
-        false => file.post_types.clone(),
+/// The post formats a theme's `post-formats` support lists that WordPress
+/// knows: none where it has no first argument.
+fn supported_formats(features: &[(String, Value)]) -> Vec<&'static str> {
+    let formats = features.iter().find(|(name, _)| name == "post-formats");
+    let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0))?.as_array());
+    let formats: Vec<Vec<u8>> = formats
+        .unwrap_or_default()
+        .iter()
+        .map(|(_, format)| format.to_php_string())
+        .collect();
+    let known = hyscribe_render::post::POST_FORMATS.iter();
+    let known: Vec<&'static str> = known.map(|(format, _)| *format).collect();
+    formats
+        .iter()
+        .filter_map(|format| known.iter().find(|known| known.as_bytes() == format))
+        .copied()
+        .collect()
+}
+
+/// The file, name and post types of a template file that names itself a page
+/// template: pages where it has no `Template Post Type`.
+fn page_template(file: &hyscribe_ext::TemplateFile) -> Option<(String, String, Vec<String>)> {
+    let name = file.name.clone()?;
+    let mut types = file.post_types.clone();
+    if types.is_empty() {
+        types.push("page".into());
     }
+    Some((file.file.clone(), name, types))
 }
 
 /// The most style variations, and the most template parts, read of a

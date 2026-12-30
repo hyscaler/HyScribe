@@ -691,6 +691,9 @@ fn core_style_handles_follow_the_registry() {
     assert!(at("wp-block-paragraph") < at("wp-block-quote"));
     assert!(handles.iter().all(|handle| !handle.ends_with("-theme")));
     assert!(!handles.iter().any(|handle| handle == "wp-block-query"));
+    // The post comments form's block names the button's again.
+    let buttons = handles.iter().filter(|handle| *handle == "wp-block-button");
+    assert_eq!(buttons.count(), 1);
 }
 
 /// The theme of a package `kite`, a child of `string` when `child`, with

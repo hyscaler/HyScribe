@@ -1758,6 +1758,7 @@ fn deciding_hooks_exclude_sign_in_and_non_deciding_ones() {
         "post_password_required",
         "pre_update_option",
         "user_has_cap",
+        "get_usernumposts",
         "rest_pre_insert_post",
         "rest_prepare_post",
         "rest_post_query",

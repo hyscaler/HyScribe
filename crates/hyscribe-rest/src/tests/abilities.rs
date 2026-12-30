@@ -429,3 +429,42 @@ fn the_password_cookie_reaches_a_read_s_rendering() {
     assert!(!closed.contains("An excerpt"), "{closed}");
     assert!(closed.contains("There is no excerpt because this is a protected post."));
 }
+
+/// `core/content-query` checks author visibility with `count_user_posts()`,
+/// so `get_usernumposts` decides whether a subscriber sees another author's
+/// slug and fails closed when unrun.
+#[test]
+fn get_usernumposts_decides_visible_author_in_content_query() {
+    use std::sync::Arc;
+
+    use hyscribe_model::hooks::scoped;
+    use hyscribe_phpser::Value;
+
+    let site = content::default_install_more();
+    let target = run_of(
+        "content-query",
+        "&input[where][type]=post&input[fields][]=author.slug",
+    );
+    let by_slug = run_of(
+        "content-query",
+        "&input[where][type]=post&input[where][status][]=draft&input[fields][]=author.slug",
+    );
+    let run = |who: &str, path: &str| body(&asked(site, who, path, false));
+    assert!(run("subscriber", &target).contains(r#""slug":"admin""#));
+    let (hidden, _) = hyscribe_testkit::hooks::recorded(
+        &[("get_usernumposts", Value::String(b"0".to_vec()))],
+        || run("subscriber", &target),
+    );
+    assert!(!hidden.contains(r#""slug":"admin""#), "{hidden}");
+    assert!(hidden.contains(r#""slug":null"#), "{hidden}");
+    let broken: Arc<dyn hyscribe_model::hooks::Dispatch> =
+        hyscribe_testkit::hooks::unrun(&["get_usernumposts"], None);
+    let closed = scoped(&broken, || run("subscriber", &target));
+    assert!(!closed.contains(r#""slug":"admin""#), "{closed}");
+    assert!(run("editor", &by_slug).contains(r#""slug":null"#));
+    let (shown, _) = hyscribe_testkit::hooks::recorded(
+        &[("get_usernumposts", Value::String(b"1".to_vec()))],
+        || run("editor", &by_slug),
+    );
+    assert!(shown.contains(r#""slug":"contributor""#), "{shown}");
+}

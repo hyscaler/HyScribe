@@ -112,8 +112,8 @@ impl hyscribe_rest::Site for AsRole<'_> {
     fn author_link(&self, user: &User) -> String {
         self.rest.author_link(user)
     }
-    fn has_posts(&self, author: u64, types: &[(String, bool)]) -> bool {
-        self.rest.has_posts(author, types)
+    fn count_user_posts(&self, author: u64, types: &[(String, bool)]) -> u64 {
+        self.rest.count_user_posts(author, types)
     }
     fn wp_hash(&self, data: &[u8]) -> Option<String> {
         self.rest.wp_hash(data)

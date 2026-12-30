@@ -3986,3 +3986,60 @@ async fn a_failed_read_of_the_site_s_time_is_an_error() {
     )
     .await;
 }
+
+/// A `sanitize_title` filter's slug is stored when it fits `post_name`'s
+/// 200-character UTF-8 column, and refused otherwise before either `INSERT`
+/// or the post-insert slug update.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filtered_post_slug_is_checked_before_storing() {
+    use std::sync::Mutex;
+
+    struct Slugs(Mutex<std::collections::VecDeque<Vec<u8>>>);
+    impl Dispatch for Slugs {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "sanitize_title"
+        }
+
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            match self.0.lock().unwrap().pop_front() {
+                Some(slug) => Value::String(slug),
+                None => value,
+            }
+        }
+
+        fn filtering(
+            &self,
+            hook: &str,
+            value: Value,
+            args: &[Value],
+            core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+        ) -> Value {
+            let value = core(Some(10), value);
+            let value = self.filter(hook, value, args);
+            core(None, value)
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let _one = ONE_AT_A_TIME.lock().await;
+    let run = async |answers: Vec<Vec<u8>>| {
+        let dispatch: Arc<dyn Dispatch> = Arc::new(Slugs(Mutex::new(answers.into())));
+        rolled_back(async |w, ctx| {
+            let id = hyscribe_model::hooks::within(
+                Some(dispatch),
+                wp_insert_post(w, ctx, oracle_post("publish")),
+            )
+            .await?;
+            Ok(w.post(id).await?.unwrap().name)
+        })
+        .await
+    };
+    let max = vec![b'a'; 200];
+    assert_eq!(run(vec![max.clone()]).await.unwrap(), max);
+    let over = run(vec![vec![b'a'; 201]]).await;
+    assert!(matches!(over, Err(Error::InvalidText(ref m)) if m.contains("post_name")));
+    let invalid = run(vec![b"bad\xffslug".to_vec()]).await;
+    assert!(matches!(invalid, Err(Error::InvalidText(ref m)) if m.contains("post_name")));
+    let after_insert = run(vec![Vec::new(), vec![b'a'; 201]]).await;
+    assert!(matches!(after_insert, Err(Error::InvalidText(ref m)) if m.contains("post_name")));
+}

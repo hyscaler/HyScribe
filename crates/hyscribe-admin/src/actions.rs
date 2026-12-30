@@ -43,6 +43,8 @@ pub trait ActionSite: CapabilityData {
     /// The `customize_changeset` post of `uuid`, as `find_changeset_post_id()`
     /// finds it in any status: its ID and status.
     fn changeset(&self, uuid: &str) -> Option<(u64, String)>;
+    /// The UUID of the changeset the Customizer adopts where none is named.
+    fn adopted_changeset(&self) -> Option<String>;
     /// The post types the extensions registered, as the admin shows them.
     fn registered_types(&self) -> Vec<crate::own_types::OwnType>;
     /// `wp_is_post_autosave( $id )`.
@@ -1563,6 +1565,9 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
                 _,
             ) => customize_menu_items(site, asked),
             ("customize-nav-menus-insert-auto-draft", _) => customize_insert(site, asked),
+            ("customize_refresh_nonces", _) => customize_refresh_nonces(site, asked),
+            ("customize_trash", _) => customize_trash(site, asked),
+            ("customize_dismiss_autosave_or_lock", _) => customize_dismiss(site, asked),
             _ => Err(not_ported()),
         };
     }
@@ -1640,6 +1645,114 @@ fn manager_key(asked: &Asked, name: &str) -> String {
         Some(Value::String(bytes)) => sanitize_key(bytes),
         _ => String::new(),
     }
+}
+
+/// `_wp_customize_include()` and `setup_theme()` for an Ajax request whose
+/// action `WP_Customize_Manager` hooks: when neither `wp_customize=on` nor a
+/// non-empty `customize_changeset_uuid` is given, the manager is not loaded
+/// and `admin-ajax.php` answers `400 "0"`.
+fn customize_included(site: &dyn ActionSite, asked: &Asked) -> Result<bool, Refusal> {
+    let on = asked.request("wp_customize").and_then(Value::as_bytes) == Some(b"on");
+    let uuid = asked
+        .request("customize_changeset_uuid")
+        .filter(|given| !given.is_empty());
+    if !on && uuid.is_none() {
+        return Err(ajax(400, "0"));
+    }
+    let uuid = uuid.map(|_| manager_key(asked, "customize_changeset_uuid"));
+    customize_manager(site, asked, uuid.as_deref())
+}
+
+/// The changeset post `(id, status)` the request names or, when no UUID was
+/// given, the one `establish_loaded_changeset()` adopts.
+pub fn changeset_of(site: &dyn ActionSite, asked: &Asked) -> Option<(u64, String)> {
+    let given = asked
+        .request("customize_changeset_uuid")
+        .filter(|given| !given.is_empty());
+    let uuid = match given {
+        Some(_) => manager_key(asked, "customize_changeset_uuid"),
+        None => site.adopted_changeset()?,
+    };
+    site.changeset(&uuid)
+}
+
+/// `WP_Customize_Manager::refresh_nonces()`: requires the manager to be
+/// included and previewing (`is_preview()`); no nonce of its own, since
+/// renewing expired nonces is its purpose.
+fn customize_refresh_nonces(site: &dyn ActionSite, asked: &Asked) -> Checked {
+    customize_included(site, asked).map(drop)
+}
+
+/// `WP_Customize_Manager::handle_changeset_trash_request()`, up to the
+/// database lock and write.
+fn customize_trash(site: &dyn ActionSite, asked: &Asked) -> Checked {
+    let customize = customize_included(site, asked)?;
+    if ajax_referer(site, asked, "trash_customize_changeset", Some("nonce")).is_err() {
+        return Err(json_error(
+            200,
+            r#"{"success":false,"data":{"code":"invalid_nonce","message":"There was an authentication problem. Please reload and try again."}}"#,
+        ));
+    }
+    if changeset_of(site, asked).is_none() {
+        return Err(json_error(
+            200,
+            r#"{"success":false,"data":{"message":"No changes saved yet, so there is nothing to trash.","code":"non_existent_changeset"}}"#,
+        ));
+    }
+    // `customize_changeset` maps `delete_post` to `customize` (`edit_theme_options`).
+    if !customize {
+        return Err(json_error(
+            200,
+            r#"{"success":false,"data":{"code":"changeset_trash_unauthorized","message":"Unable to trash changes."}}"#,
+        ));
+    }
+    Ok(())
+}
+
+/// `WP_Customize_Manager::handle_dismiss_autosave_or_lock_request()`, up
+/// to the lock and auto-draft writes. Unlike PHP, a request naming both
+/// `dismiss_lock` and `dismiss_autosave` on a changeset still checks
+/// `edit_post` (`customize`) before touching its lock.
+fn customize_dismiss(site: &dyn ActionSite, asked: &Asked) -> Checked {
+    let customize = customize_included(site, asked)?;
+    if ajax_referer(
+        site,
+        asked,
+        "customize_dismiss_autosave_or_lock",
+        Some("nonce"),
+    )
+    .is_err()
+    {
+        return Err(json_error(
+            403,
+            r#"{"success":false,"data":"invalid_nonce"}"#,
+        ));
+    }
+    let dismiss_lock = asked.post("dismiss_lock").is_some_and(|v| !v.is_empty());
+    let dismiss_autosave = asked
+        .post("dismiss_autosave")
+        .is_some_and(|v| !v.is_empty());
+    if !dismiss_lock && !dismiss_autosave {
+        return Err(json_error(
+            500,
+            r#"{"success":false,"data":"unknown_error"}"#,
+        ));
+    }
+    if dismiss_lock {
+        if changeset_of(site, asked).is_none() && !dismiss_autosave {
+            return Err(json_error(
+                404,
+                r#"{"success":false,"data":"no_changeset_to_dismiss_lock"}"#,
+            ));
+        }
+        if !customize {
+            return Err(json_error(
+                403,
+                r#"{"success":false,"data":"cannot_remove_changeset_lock"}"#,
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `WP_Customize_Widgets::wp_ajax_update_widget()`, up to the hooks it fires.

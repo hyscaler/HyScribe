@@ -886,6 +886,108 @@ fn core_s_other_taxonomies_are_told() {
     }
 }
 
+/// A `sanitize_title` filter's term slug is stored when it fits the
+/// 200-character UTF-8 column, and refused before writing otherwise on both
+/// insert and update (including the fallback slug update).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filtered_term_slug_is_checked_before_storing() {
+    use std::sync::{Arc, Mutex};
+
+    struct Slugs(Mutex<std::collections::VecDeque<Vec<u8>>>);
+    impl hyscribe_model::hooks::Dispatch for Slugs {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "sanitize_title"
+        }
+
+        fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+            let named =
+                matches!(args.first(), Some(Value::String(raw)) if raw.starts_with(b"Trigger"));
+            let matches = named || value == Value::String(Vec::new());
+            if matches && let Some(slug) = self.0.lock().unwrap().pop_front() {
+                return Value::String(slug);
+            }
+            value
+        }
+
+        fn filtering(
+            &self,
+            hook: &str,
+            value: Value,
+            args: &[Value],
+            core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+        ) -> Value {
+            let value = core(Some(10), value);
+            let value = self.filter(hook, value, args);
+            core(None, value)
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let with = |answers: Vec<Vec<u8>>| -> Arc<dyn hyscribe_model::hooks::Dispatch> {
+        Arc::new(Slugs(Mutex::new(answers.into())))
+    };
+    rolled_back(async |write| {
+        let max = vec![b't'; 200];
+        let ok = hyscribe_model::hooks::within(
+            Some(with(vec![max.clone()])),
+            insert(write, Taxonomy::PostTag, b"Trigger", TermArgs::default()),
+        )
+        .await
+        .unwrap();
+        let stored = write
+            .term_in("post_tag", ok.term_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.slug, max);
+        let bad = [
+            (b"Trigger a".as_slice(), vec![vec![b't'; 201]]),
+            (b"Trigger b", vec![b"bad\xffslug".to_vec()]),
+            (b"Trigger c", vec![Vec::new(), vec![b't'; 201]]),
+        ];
+        for (name, bad) in bad {
+            let err = hyscribe_model::hooks::within(
+                Some(with(bad)),
+                insert(write, Taxonomy::PostTag, name, TermArgs::default()),
+            )
+            .await;
+            assert!(matches!(err, Err(TermError::Unported(_))), "{err:?}");
+        }
+        let base = tag(write, b"Base").await;
+        let over_update = hyscribe_model::hooks::within(
+            Some(with(vec![vec![b'u'; 201]])),
+            update(
+                write,
+                Taxonomy::PostTag,
+                base.term_id,
+                TermArgs {
+                    name: Some(b"Trigger d"),
+                    slug: Some(b""),
+                    ..TermArgs::default()
+                },
+            ),
+        )
+        .await;
+        assert!(matches!(over_update, Err(TermError::Unported(_))));
+        let fallback_update = hyscribe_model::hooks::within(
+            Some(with(vec![Vec::new(), Vec::new(), vec![b'u'; 201]])),
+            update(
+                write,
+                Taxonomy::PostTag,
+                base.term_id,
+                TermArgs {
+                    name: Some(b"Trigger e"),
+                    slug: Some(b""),
+                    ..TermArgs::default()
+                },
+            ),
+        )
+        .await;
+        assert!(matches!(fallback_update, Err(TermError::Unported(_))));
+    })
+    .await;
+}
+
 /// Registers an extension post type so `wp_update_term_count_now()` counts
 /// its terms as post terms rather than generic objects.
 struct OwnTypes;

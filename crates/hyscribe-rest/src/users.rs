@@ -516,7 +516,8 @@ fn item_permission(context: &Context, params: &Params) -> Result<(), RestError> 
 }
 
 /// `count_user_posts( $id, $types )`, of the post types shown in REST: a
-/// type's private posts count where the current user may read them.
+/// type's private posts count where the current user may read them, and
+/// `get_usernumposts` filters the count.
 fn has_posts(context: &Context, author: u64) -> bool {
     if authors_hidden(context) {
         return false;
@@ -534,7 +535,11 @@ fn has_posts(context: &Context, author: u64) -> bool {
             (name, context.can(&cap) || author == context.user)
         })
         .collect();
-    context.site.has_posts(author, &types)
+    let count = context.site.count_user_posts(author, &types);
+    let names: Vec<String> = types.into_iter().map(|(name, _)| name).collect();
+    let (filtered, ran) =
+        hyscribe_model::hooks::filter_user_num_posts(count, author, &names, false);
+    ran.is_ok() && !filtered.is_empty()
 }
 
 /// `get_item()`.
@@ -561,13 +566,24 @@ fn create_permission(context: &Context, _: &Params) -> Result<(), RestError> {
     Err(context.forbidden("rest_cannot_create_user", message))
 }
 
-/// `update_item_permissions_check()`: a request with roles to set, beside
-/// its context's default, asks for `edit_user` too.
+/// `update_item_permissions_check()`: a request with only `id` and
+/// `roles` asks for `promote_user` alone; anything else asks `edit_user`.
 fn update_permission(context: &Context, params: &Params) -> Result<(), RestError> {
     let user = get_user(context, params)?;
-    if set(params, "roles") && !context.can_for("promote_user", user.id) {
-        let message = "Sorry, you are not allowed to edit roles of this user.";
-        return Err(context.forbidden("rest_cannot_edit_roles", message));
+    if set(params, "roles") {
+        if !context.can_for("promote_user", user.id) {
+            let message = "Sorry, you are not allowed to edit roles of this user.";
+            return Err(context.forbidden("rest_cannot_edit_roles", message));
+        }
+        let mut names: Vec<Vec<u8>> = params
+            .told(context)
+            .into_iter()
+            .map(|(key, _)| key.to_php_string())
+            .collect();
+        names.sort();
+        if names == [b"id".as_slice(), b"roles".as_slice()] {
+            return Ok(());
+        }
     }
     if context.can_for("edit_user", user.id) {
         return Ok(());

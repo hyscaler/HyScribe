@@ -106,6 +106,9 @@ impl ActionSite for Unread {
     fn changeset(&self, _: &str) -> Option<(u64, String)> {
         unreachable!()
     }
+    fn adopted_changeset(&self) -> Option<String> {
+        unreachable!()
+    }
     fn classic_widgets_screen(&self) -> bool {
         unreachable!()
     }
@@ -125,9 +128,6 @@ impl ActionSite for Unread {
 }
 
 impl Acting for Unread {
-    fn adopted_changeset(&self) -> Option<String> {
-        unreachable!()
-    }
     fn widget_form(&self, _: &str, _: Option<(&str, &Value)>, _: &[u8]) -> Option<String> {
         unreachable!()
     }

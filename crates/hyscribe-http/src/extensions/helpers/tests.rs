@@ -122,7 +122,7 @@ struct Beside;
 
 impl hyscribe_model::hooks::Dispatch for Beside {
     fn attached(&self, hook: &str) -> bool {
-        hook == "wp_privacy_anonymize_data"
+        matches!(hook, "wp_privacy_anonymize_data" | "sanitize_title")
     }
 
     fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
@@ -131,11 +131,24 @@ impl hyscribe_model::hooks::Dispatch for Beside {
         Value::String(parts.join(&b'|'))
     }
 
+    fn filtering(
+        &self,
+        hook: &str,
+        value: Value,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        let value = core(Some(10), value);
+        let value = self.filter(hook, value, args);
+        core(None, value)
+    }
+
     fn action(&self, _: &str, _: &[Value]) {}
 }
 
 /// The `wp_privacy_anonymize_data` filter is given the anonymous data, the
-/// type and the data; a type core does not know is made empty.
+/// type and the data; a type core does not know is made empty. `sanitize_title`
+/// passes its real context to its filter.
 #[tokio::test(flavor = "multi_thread")]
 async fn anonymized_data_is_filtered() {
     let site = crate::tests::oracle_site().await;
@@ -148,6 +161,10 @@ async fn anonymized_data_is_filtered() {
     let beside: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Beside);
     let filtered = hyscribe_model::hooks::scoped(&beside, || of("text"));
     assert_eq!(filtered, Ok(text("[deleted]|text|a@b.test")));
+    let slug = hyscribe_model::hooks::scoped(&beside, || {
+        answer(&site, "sanitize_title", &[text("A B"), text("display")])
+    });
+    assert_eq!(slug, Ok(text("a-b|A B|display")));
 }
 
 /// The lists of `wp_kses()` are kept for the request: two lists in turn

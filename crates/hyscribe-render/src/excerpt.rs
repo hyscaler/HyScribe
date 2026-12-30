@@ -6,7 +6,9 @@
 use hyscribe_html::{TagProcessor, TextClass};
 use hyscribe_kses::wp_strip_all_tags;
 use hyscribe_model::Post;
-use hyscribe_model::hooks::{CoreFilter, apply_filters, apply_filters_among_untyped, has_filter};
+use hyscribe_model::hooks::{
+    CoreFilter, apply_filters, apply_filters_among_untyped, apply_filters_among_with, has_filter,
+};
 use hyscribe_phpser::{Value, php_trim};
 
 use crate::autop::wpautop;
@@ -17,7 +19,7 @@ use crate::core_blocks::{prepared, render};
 use crate::formatting::{contains, convert_chars, wptexturize};
 use crate::global::publishing;
 use crate::interactivity::list;
-use crate::shortcode::strip_shortcodes;
+use crate::shortcode::{shortcode_unautop, strip_shortcodes};
 use crate::shortcodes::Tags;
 use crate::site::{Request, Site};
 use crate::template::{Renderer, replace, site_smilies};
@@ -109,9 +111,12 @@ impl Renderer<'_> {
         };
         let excerpt = self.excerpt(post, &added);
         let site = self.context.site;
-        let excerpt = wptexturize(&excerpt, &Tags::now().all());
+        let tags = Tags::now();
+        let all = tags.all();
+        let excerpt = wptexturize(&excerpt, &all);
         let excerpt = convert_chars(&site_smilies(site, &excerpt));
-        let excerpt = replace_insecure_home_url(site, &wpautop(&excerpt, true));
+        let excerpt = shortcode_unautop(&wpautop(&excerpt, true), &all);
+        let excerpt = replace_insecure_home_url(site, &excerpt);
         wp_filter_content_tags(site, &self.context.loading, &excerpt)
     }
 
@@ -344,8 +349,8 @@ fn skip_whitespace(p: &mut TagProcessor) -> bool {
 /// `wp_trim_words( $text, $num_words, $more )` for a language that counts
 /// words.
 pub fn wp_trim_words(text: &[u8], num_words: i64, more: &[u8]) -> Vec<u8> {
-    let text = wp_strip_all_tags(text, false);
-    let words: Vec<&[u8]> = text
+    let stripped = wp_strip_all_tags(text, false);
+    let words: Vec<&[u8]> = stripped
         .split(|b| matches!(b, b'\n' | b'\r' | b'\t' | b' '))
         .filter(|word| !word.is_empty())
         .collect();
@@ -354,10 +359,22 @@ pub fn wp_trim_words(text: &[u8], num_words: i64, more: &[u8]) -> Vec<u8> {
         Ok(n) => words.get(..n).filter(|_| words.len() > n),
         Err(_) => words.get(..words.len().saturating_sub(1)),
     };
-    match kept {
+    let trimmed = match kept {
         Some(kept) => [&kept.join(&b' ')[..], more].concat(),
         None => words.join(&b' '),
+    };
+    if !has_filter("wp_trim_words") {
+        return trimmed;
     }
+    let args = || {
+        vec![
+            Value::Int(num_words),
+            Value::String(more.to_vec()),
+            Value::String(text.to_vec()),
+        ]
+    };
+    apply_filters_among_with("wp_trim_words", Value::String(trimmed), args, Vec::new())
+        .to_php_string()
 }
 
 #[cfg(test)]

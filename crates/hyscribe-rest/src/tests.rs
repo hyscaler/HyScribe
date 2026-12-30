@@ -441,8 +441,8 @@ impl Site for Oracle {
             format!("{SITE}/?author={}", user.id)
         }
     }
-    fn has_posts(&self, author: u64, types: &[(String, bool)]) -> bool {
-        self.content.has_posts(author, types)
+    fn count_user_posts(&self, author: u64, types: &[(String, bool)]) -> u64 {
+        self.content.count_user_posts(author, types)
     }
     /// The salt `reference/rest/widgets.php` gives the oracle.
     fn wp_hash(&self, data: &[u8]) -> Option<String> {

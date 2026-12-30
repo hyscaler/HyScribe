@@ -188,13 +188,20 @@ pub(super) fn answer(
         }
         // Published posts only, a query's default, as `$public_only` counts.
         ("count_user_posts", [id, types, Value::Bool(true)]) => {
+            let author = positive(id)?;
             let query = PostQuery {
                 post_types: post_types(types, readable)?,
-                authors: vec![positive(id)?],
+                authors: vec![author],
                 ..PostQuery::default()
             };
             let count = reads.wait(site.db.count_posts(&query));
-            Value::String(count.to_string().into_bytes())
+            let (filtered, _) = hyscribe_model::hooks::filter_user_num_posts(
+                count,
+                author,
+                &query.post_types,
+                true,
+            );
+            Value::String(filtered.to_php_string())
         }
         // `WP_User::get_data_by()`: no user for an ID below 1.
         ("get_user_by", [Value::String(field), Value::Int(..=0)])

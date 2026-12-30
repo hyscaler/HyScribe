@@ -9,6 +9,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension replaces or takes out its own block patterns and HyScribe's built-in ones, not a theme's or another extension's
 - `wp_insert_post_data` runs for posts, pages and extensions' types, not for templates, revisions, menu items or privacy requests
 - Extensions' blocks appear in the REST block registry and all three block editors, with previews for dynamic blocks
+- The Customizer pane's Ajax actions `customize_refresh_nonces`, `customize_trash` (for the user's own unlocked draft, pending or auto-draft changeset while trash is kept) and `customize_dismiss_autosave_or_lock` (for the user's own lock and auto-drafts) are served with PHP's nonce, capability and preview checks; lock takeover (`customize_override_changeset_lock`) stays 501 per [ADR 0037](docs/adr/0037-customizer.md)
+- `the_excerpt` runs `shortcode_unautop` between `wpautop` and `wp_replace_insecure_home_url`, as WordPress 7.2 does
+- The filters `sanitize_title`, `wp_trim_words`, `get_usernumposts` (deciding) and `customize_refresh_nonces` fire where WordPress fires them, at no cost when no callback is attached, and a slug from `sanitize_title` goes through UTF-8 and column-length checks before it is stored
+- `PUT wp/v2/users/<id>` with only `id` and `roles` asks `promote_user` alone, while any other field keeps asking `edit_user`
+- A plugin's `date_query` accepts week 53 with no year or in a 53-week ISO year, and takes `month` over `monthnum` and `week` over `w` instead of refusing both
+- In the Customizer's selective refresh answer, `nav_menu_instance_args` is added by a core filter of `customize_render_partials_response` at its WordPress priority rather than after all filters
 - Fixed: an `editable_roles` filter now limits the roles given in Edit User, the Users list's role change and the REST API's user writes; a filter that fails gives no role
 - Fixed: oEmbed answers an attachment (its own image as the thumbnail, a video with its poster) and a post with a featured image, and a post whose `/embed/` path a page named `embed` below it takes gets the query form of the frame's URL; the embed's answer loses its line breaks outside `<pre>` as `WP_oEmbed` does, and the default embed size follows the theme's content width
 - Fixed: a day archive's title is always "F j, Y"; a plugin's post type with a null `can_export` is not exported; the theme's global styles read with `edit_theme_options` alone; a template already on its theme file, reverted, answers the template

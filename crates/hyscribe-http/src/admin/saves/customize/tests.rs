@@ -2214,3 +2214,350 @@ async fn the_screen_and_the_save_read_the_same_user() {
         }
     }
 }
+
+/// `customize_trash` trashes the user's own draft, pending and auto-draft
+/// changesets (including an adopted one and any draft stubs made for its
+/// menus), reports already-trashed or missing changesets, and refuses
+/// another author's, a locked one, one with autosaves, `EMPTY_TRASH_DAYS=0`,
+/// or a published/scheduled changeset with 501 (ADR 0037).
+#[tokio::test(flavor = "multi_thread")]
+async fn trashing_a_changeset_trashes_own_draft_and_stubs_and_refuses_unported() {
+    let _saves = SAVES.lock().await;
+    for (n, status) in [(301, "draft"), (302, "pending"), (303, "auto-draft")] {
+        let rig = Rig::new(&changeset(n, status, 1)).await;
+        let mut conn = connect(&rig.db).await;
+        let post = vec![field("customize_changeset_uuid", &uuid(n))];
+        let routed = crate::admin::saves::ajax_handler(b"customize_trash").unwrap();
+        let sent = rig.sent(&mut conn, (routed, 1), &post).await.unwrap();
+        assert_eq!(
+            sent,
+            Ajax::Json(
+                r#"{"success":true,"data":{"message":"Changes trashed successfully."}}"#.into()
+            ),
+            "{status}"
+        );
+        let row: (String, String) = sqlx::query_as(
+            "SELECT p.post_status, m.meta_value FROM wp_posts p \
+             JOIN wp_postmeta m ON m.post_id = p.ID AND m.meta_key = '_wp_trash_meta_status' \
+             WHERE p.post_name = ?",
+        )
+        .bind(uuid(n))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(row, ("trash".into(), status.into()));
+    }
+
+    // Adopted draft changeset with a menu draft stub: trashing trashes the stub too,
+    // and trashing again answers `changeset_already_trashed`.
+    let draft = format!(
+        "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+         post_title, post_excerpt, post_status, comment_status, ping_status, post_password, \
+         post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, \
+         post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES \
+         (950, 1, NOW(), NOW(), '', 'Stub', '', 'draft', 'closed', 'closed', '', 'stub', \
+          '', '', NOW(), NOW(), '', 0, '', 0, 'page', '', 0), \
+         (951, 1, NOW(), NOW(), '{{\"nav_menus_created_posts\":{{\"value\":[950]}}}}', '', '', \
+          'draft', 'closed', 'closed', '', '{}', '', '', NOW(), NOW(), '', 0, '', 0, \
+          'customize_changeset', '', 0);",
+        uuid(304)
+    );
+    let rig = Rig::new(&draft).await;
+    let mut conn = connect(&rig.db).await;
+    let sent = rig.sent(&mut conn, (trash, 1), &[]).await.unwrap();
+    assert_eq!(
+        sent,
+        Ajax::Json(r#"{"success":true,"data":{"message":"Changes trashed successfully."}}"#.into())
+    );
+    let stub: (String,) = sqlx::query_as("SELECT post_status FROM wp_posts WHERE ID = 950")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(stub.0, "trash");
+    let again = rig
+        .sent(
+            &mut conn,
+            (trash, 1),
+            &[field("customize_changeset_uuid", &uuid(304))],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        again,
+        Ajax::Json(
+            r#"{"success":false,"data":{"message":"Changes have already been trashed.","code":"changeset_already_trashed"}}"#
+                .into()
+        )
+    );
+    // Missing changeset.
+    let missing = rig
+        .sent(
+            &mut conn,
+            (trash, 1),
+            &[field("customize_changeset_uuid", &uuid(399))],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        missing,
+        Ajax::Json(
+            r#"{"success":false,"data":{"message":"No changes saved yet, so there is nothing to trash.","code":"non_existent_changeset"}}"#
+                .into()
+        )
+    );
+
+    // Unported cases answer 501 (`Error::Unported`): another author, locked by another,
+    // autosave revision, `publish`, `future`, and `EMPTY_TRASH_DAYS = 0`.
+    let unported_sql = format!(
+        "{}{}{}{}{}
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value)
+         SELECT ID, '_edit_lock', CONCAT(UNIX_TIMESTAMP() + 60, ':900')
+         FROM wp_posts WHERE post_name = '{}';
+         INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, post_title, \
+          post_excerpt, post_status, comment_status, ping_status, post_password, post_name, \
+          to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, \
+          guid, menu_order, post_type, post_mime_type, comment_count)
+         SELECT 1, NOW(), NOW(), '{{}}', '', '', 'inherit', 'closed', 'closed', '', \
+          CONCAT(ID, '-autosave-v1'), '', '', NOW(), NOW(), '', ID, '', 0, 'revision', '', 0
+         FROM wp_posts WHERE post_name = '{}';",
+        changeset(310, "draft", DESIGNER),
+        changeset(311, "draft", 1),
+        changeset(312, "draft", 1),
+        changeset(313, "publish", 1),
+        changeset(314, "future", 1),
+        uuid(311),
+        uuid(312),
+    );
+    // One scratch database at a time: the last rig and its connection go first.
+    drop((conn, rig));
+    let rig = Rig::new(&unported_sql).await;
+    let mut conn = connect(&rig.db).await;
+    for n in [310, 311, 312, 313, 314] {
+        let post = vec![field("customize_changeset_uuid", &uuid(n))];
+        let err = rig.sent(&mut conn, (trash, 1), &post).await;
+        assert!(matches!(err, Err(Error::Unported(_))), "{n}: {err:?}");
+    }
+    // On a classic theme (`hyscribe-theme`), `customize_refresh_nonces`
+    // includes `update-widget` before `customize-menus`.
+    let reads = LoginReads::new(&rig.site, Handle::current(), 0);
+    let refreshed = read(|| {
+        let user = reads.reads.wait(rig.site.db.user(1)).unwrap();
+        let admin = Admin::new(&reads, &rig.site, user);
+        crate::admin::customize::refresh_nonces(&admin)
+    });
+    let refreshed = String::from_utf8(refreshed).unwrap();
+    let widget_at = refreshed.find("\"update-widget\":").unwrap();
+    let menus_at = refreshed.find("\"customize-menus\":").unwrap();
+    assert!(widget_at < menus_at, "{refreshed}");
+    drop((conn, rig));
+    let mut rig_no_trash = Rig::new(&changeset(315, "draft", 1)).await;
+    rig_no_trash.site.constants.empty_trash_days = 0;
+    let mut conn2 = connect(&rig_no_trash.db).await;
+    let err = rig_no_trash
+        .sent(
+            &mut conn2,
+            (trash, 1),
+            &[field("customize_changeset_uuid", &uuid(315))],
+        )
+        .await;
+    assert!(matches!(err, Err(Error::Unported(_))), "{err:?}");
+}
+
+/// `customize_dismiss_autosave_or_lock` clears the user's own lock and
+/// dismisses their auto-draft changesets, committing lock removal even when
+/// no autosave revision exists, and refuses another user's changeset, a lock
+/// held by another user, or autosave revisions with 501 (ADR 0037).
+#[tokio::test(flavor = "multi_thread")]
+async fn dismissing_own_lock_and_auto_drafts_works_and_refuses_unported() {
+    let _saves = SAVES.lock().await;
+    let sql = format!(
+        "{}{}{}{}{}{}
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value)
+         SELECT ID, '_edit_lock', CONCAT(UNIX_TIMESTAMP(), ':1')
+         FROM wp_posts WHERE post_name IN ('{}', '{}', '{}');
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value)
+         SELECT ID, '_edit_lock', CONCAT(UNIX_TIMESTAMP() + 60, ':900')
+         FROM wp_posts WHERE post_name = '{}';
+         INSERT INTO wp_posts (post_author, post_date, post_date_gmt, post_content, post_title, \
+          post_excerpt, post_status, comment_status, ping_status, post_password, post_name, \
+          to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, \
+          guid, menu_order, post_type, post_mime_type, comment_count)
+         SELECT 1, NOW(), NOW(), '{{}}', '', '', 'inherit', 'closed', 'closed', '', \
+          CONCAT(ID, '-autosave-v1'), '', '', NOW(), NOW(), '', ID, '', 0, 'revision', '', 0
+         FROM wp_posts WHERE post_name = '{}';",
+        changeset(320, "draft", 1),
+        changeset(321, "draft", 1),
+        changeset(322, "draft", 1),
+        changeset(323, "draft", 1),
+        changeset(324, "draft", DESIGNER),
+        changeset(325, "auto-draft", 1),
+        uuid(320),
+        uuid(321),
+        uuid(323),
+        uuid(322),
+        uuid(323),
+    );
+    let rig = Rig::new(&sql).await;
+    let mut conn = connect(&rig.db).await;
+    let lock_count = async |conn: &mut Connection, n: u32| -> i64 {
+        let (c,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM wp_postmeta m JOIN wp_posts p ON p.ID = m.post_id \
+             WHERE p.post_name = ? AND m.meta_key = '_edit_lock'",
+        )
+        .bind(uuid(n))
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+        c
+    };
+
+    // Dismiss own lock alone.
+    let routed = crate::admin::saves::ajax_handler(b"customize_dismiss_autosave_or_lock").unwrap();
+    let sent = rig
+        .sent(
+            &mut conn,
+            (routed, 1),
+            &[
+                field("customize_changeset_uuid", &uuid(320)),
+                field("dismiss_lock", "1"),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        sent,
+        Ajax::Json(r#"{"success":true,"data":"changeset_lock_dismissed"}"#.into())
+    );
+    assert_eq!(lock_count(&mut conn, 320).await, 0);
+
+    // Dismiss own lock AND autosave on a draft with no autosave revision:
+    // lock is removed (committed) and answer is 404 `no_autosave_revision_to_delete`.
+    let sent = rig
+        .sent(
+            &mut conn,
+            (dismiss, 1),
+            &[
+                field("customize_changeset_uuid", &uuid(321)),
+                field("dismiss_lock", "1"),
+                field("dismiss_autosave", "1"),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        sent,
+        Ajax::JsonStatus(
+            axum::http::StatusCode::NOT_FOUND,
+            r#"{"success":false,"data":"no_autosave_revision_to_delete"}"#.into()
+        )
+    );
+    assert_eq!(lock_count(&mut conn, 321).await, 0);
+
+    // Dismiss autosave alone on own draft locked by another user (no autosaves):
+    // returns 404 and leaves the lock untouched.
+    let sent = rig
+        .sent(
+            &mut conn,
+            (dismiss, 1),
+            &[
+                field("customize_changeset_uuid", &uuid(322)),
+                field("dismiss_autosave", "1"),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        sent,
+        Ajax::JsonStatus(
+            axum::http::StatusCode::NOT_FOUND,
+            r#"{"success":false,"data":"no_autosave_revision_to_delete"}"#.into()
+        )
+    );
+    assert_eq!(lock_count(&mut conn, 322).await, 1);
+
+    // Dismiss own lock on own draft that has an autosave revision (without `dismiss_autosave`).
+    let sent = rig
+        .sent(
+            &mut conn,
+            (dismiss, 1),
+            &[
+                field("customize_changeset_uuid", &uuid(323)),
+                field("dismiss_lock", "1"),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        sent,
+        Ajax::Json(r#"{"success":true,"data":"changeset_lock_dismissed"}"#.into())
+    );
+    assert_eq!(lock_count(&mut conn, 323).await, 0);
+
+    // Unported: another user's changeset, lock held by another user, autosave revision.
+    for post in [
+        vec![
+            field("customize_changeset_uuid", &uuid(324)),
+            field("dismiss_lock", "1"),
+        ],
+        vec![
+            field("customize_changeset_uuid", &uuid(322)),
+            field("dismiss_lock", "1"),
+        ],
+        vec![
+            field("customize_changeset_uuid", &uuid(323)),
+            field("dismiss_autosave", "1"),
+        ],
+    ] {
+        let err = rig.sent(&mut conn, (dismiss, 1), &post).await;
+        assert!(matches!(err, Err(Error::Unported(_))), "{post:?}: {err:?}");
+    }
+
+    // Dismissing auto-drafts: on an `auto-draft` keeps that one, then with no
+    // changeset dismisses the remaining auto-draft and a second call answers 404.
+    let auto_sql = format!(
+        "{}{}",
+        changeset(330, "auto-draft", 1),
+        changeset(331, "auto-draft", 1),
+    );
+    drop((conn, rig));
+    let rig = Rig::new(&auto_sql).await;
+    let mut conn = connect(&rig.db).await;
+    let keep_one = rig
+        .sent(
+            &mut conn,
+            (dismiss, 1),
+            &[
+                field("customize_changeset_uuid", &uuid(330)),
+                field("dismiss_autosave", "1"),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        keep_one,
+        Ajax::Json(r#"{"success":true,"data":"auto_draft_dismissed"}"#.into())
+    );
+    let rest = rig
+        .sent(
+            &mut conn,
+            (dismiss, 1),
+            &[field("dismiss_lock", "1"), field("dismiss_autosave", "1")],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rest,
+        Ajax::Json(r#"{"success":true,"data":"auto_draft_dismissed"}"#.into())
+    );
+    let none_left = rig
+        .sent(&mut conn, (dismiss, 1), &[field("dismiss_autosave", "1")])
+        .await
+        .unwrap();
+    assert_eq!(
+        none_left,
+        Ajax::JsonStatus(
+            axum::http::StatusCode::NOT_FOUND,
+            r#"{"success":false,"data":"no_auto_draft_to_delete"}"#.into()
+        )
+    );
+}

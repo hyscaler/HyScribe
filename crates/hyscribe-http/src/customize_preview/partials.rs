@@ -13,7 +13,9 @@ use std::sync::Arc;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hyscribe_ext::{CustomizeKind, ThemeCall};
-use hyscribe_model::hooks::{apply_filters_taking_any, do_action};
+use hyscribe_model::hooks::{
+    CoreFilter, apply_filters_among_untyped_with, apply_filters_taking_any, do_action,
+};
 use hyscribe_phpser::{
     Key, Value, hash_equals, json_decode, json_encode, json_encode_localized, wp_array_set,
 };
@@ -370,16 +372,36 @@ fn handle(
         let settings = running.theme.answer(&tag).ok();
         response.extend(settings.map(|settings| ("custom_header_settings", settings)));
     }
-    let hook = "customize_render_partials_response";
-    let args = || vec![Value::Null, partials.clone()];
-    let mut response = apply_filters_taking_any(hook, object(response), args);
     let menus = site.overlay.get().and_then(|overlay| overlay.page());
     let menus = menus.map_or(Value::Null, super::page::Page::menus);
-    wp_array_set(&mut response, &["nav_menu_instance_args"], menus);
+    // `WP_Customize_Nav_Menus` adds its filter only for who may edit theme options.
+    let can_edit = viewer.can_now(site, Handle::current(), "edit_theme_options", 0);
+    let response = filter_response(object(response), partials, can_edit.then_some(menus));
     let read = running.map_or(Ok(()), |running| running.theme.finish());
     read.and(begun)?;
     let data = vec![("success", Value::Bool(true)), ("data", response)];
     Ok((StatusCode::OK, object(data)))
+}
+
+/// `apply_filters( 'customize_render_partials_response', $response, $this, $partials )`
+/// with `export_partial_rendered_nav_menu_instances()`, which core adds at 10
+/// on `customize_preview_init`, after extensions' callbacks of 10 exist: so it
+/// stands at 11 among core's, before extensions' of 11 and later.
+fn filter_response(response: Value, partials: Value, menus: Option<Value>) -> Value {
+    let core: Vec<CoreFilter<'_>> = menus
+        .map(|menus| -> CoreFilter<'_> {
+            (
+                11,
+                Box::new(move |mut response| {
+                    wp_array_set(&mut response, &["nav_menu_instance_args"], menus);
+                    response
+                }),
+            )
+        })
+        .into_iter()
+        .collect();
+    let args = || vec![Value::Null, partials];
+    apply_filters_among_untyped_with("customize_render_partials_response", response, args, core)
 }
 
 /// The partials the JSON names and the containers of each, none for JSON

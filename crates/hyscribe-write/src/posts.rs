@@ -14,7 +14,7 @@ use hyscribe_db::{PostFields, Write};
 use hyscribe_kses::sanitize_key;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::custom_css::wp_strip_custom_css_from_blocks;
-use hyscribe_render::formatting::sanitize_title;
+use hyscribe_render::formatting::{sanitize_title, sanitize_title_with};
 use hyscribe_render::post::POST_FORMATS;
 
 use crate::caps::Caps;
@@ -964,7 +964,8 @@ fn sanitize_trackback_urls(to_ping: &[u8]) -> Vec<u8> {
 }
 
 /// `wpdb::process_fields()`'s check of a post row: each text column must be
-/// valid UTF-8, as `strip_invalid_text()` would leave it, else PHP writes nothing.
+/// valid UTF-8, as `strip_invalid_text()` would leave it, and `post_name`
+/// fits its 200-character column, else PHP writes nothing.
 fn valid_text(fields: &PostFields) -> Result<()> {
     let columns: [(&str, &[u8]); 9] = [
         ("post_content", &fields.content),
@@ -979,7 +980,10 @@ fn valid_text(fields: &PostFields) -> Result<()> {
     ];
     let invalid: Vec<&str> = columns
         .iter()
-        .filter(|(_, text)| std::str::from_utf8(text).is_err())
+        .filter(|(column, text)| {
+            !std::str::from_utf8(text)
+                .is_ok_and(|text| *column != "post_name" || text.chars().count() <= 200)
+        })
         .map(|(column, _)| *column)
         .collect();
     let last_error = match invalid.as_slice() {
@@ -1221,11 +1225,11 @@ async fn store(
         write.insert_post(&fields).await?
     };
     if !truthy(&fields.name) && !UNSLUGGED.contains(&fields.status.as_str()) {
-        let title = Some(sanitize_title(&fields.title))
-            .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| id.to_string().into_bytes());
+        let fallback = id.to_string();
+        let title = sanitize_title_with(&fields.title, fallback.as_bytes(), b"save");
         let status = (fields.status.as_str(), kind, fields.post_type.as_str());
         fields.name = slug::unique(write, title, id, status, parent).await?;
+        valid_text(&fields)?;
         write.set_post_name(id, &fields.name).await?;
         fired::clean_post_cache(write, id);
     }

@@ -181,8 +181,8 @@ impl Site for Oracle {
     fn author_link(&self, _: &hyscribe_model::User) -> String {
         String::new()
     }
-    fn has_posts(&self, _: u64, _: &[(String, bool)]) -> bool {
-        false
+    fn count_user_posts(&self, _: u64, _: &[(String, bool)]) -> u64 {
+        0
     }
     fn posts_of_type(&self, post_type: &str) -> Vec<Post> {
         let query = PostQuery {

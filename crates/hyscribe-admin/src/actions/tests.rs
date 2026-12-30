@@ -21,6 +21,8 @@ struct Oracle {
     /// The post types of the test extension's `ext_screens` state, over
     /// `reference/own-types/content.sql`.
     types: bool,
+    /// The UUID `adopted_changeset()` answers.
+    adopted: Option<&'static str>,
 }
 
 /// The test extension's `ext_screens` post types, as it registers them.
@@ -57,6 +59,7 @@ fn role(role: &'static str) -> Oracle {
         mode: Some("list"),
         settings: &[],
         types: false,
+        adopted: None,
     }
 }
 
@@ -180,6 +183,9 @@ impl ActionSite for Oracle {
             "44444444-4444-4444-8444-444444444444" => Some((813, "trash".into())),
             _ => None,
         }
+    }
+    fn adopted_changeset(&self) -> Option<String> {
+        self.adopted.map(str::to_string)
     }
     fn validate_redirect(&self, location: &[u8]) -> Vec<u8> {
         let local = location.starts_with(b"http://127.0.0.1:8081/");
@@ -2196,6 +2202,242 @@ fn a_uuid_is_five_groups_of_hexadecimal_digits() {
     ] {
         assert!(!is_uuid(not), "{not}");
     }
+}
+
+/// The Customizer pane's Ajax actions: `customize_refresh_nonces`,
+/// `customize_trash` and `customize_dismiss_autosave_or_lock` keep PHP's
+/// inclusion, preview, nonce and capability checks; lock takeover
+/// (`customize_override_changeset_lock`) stays 501 (ADR 0037).
+#[test]
+fn the_customizer_pane_actions_are_checked() {
+    let draft = "22222222-2222-4222-8222-222222222222";
+    let missing = "11111111-1111-4111-8111-111111111111";
+    let adopted = Oracle {
+        adopted: Some(draft),
+        ..role("administrator")
+    };
+    let post = |site: &Oracle, body: &str| check(site, "admin-ajax.php", Some(body), None).unwrap();
+    let get = |site: &Oracle, query: &str| {
+        check(site, &format!("admin-ajax.php?{query}"), None, None).unwrap()
+    };
+    let admin = role("administrator");
+    let sub = role("subscriber");
+
+    // `customize_refresh_nonces`: included via `wp_customize=on` or non-empty UUID.
+    assert_eq!(
+        post(&admin, "action=customize_refresh_nonces&wp_customize=on"),
+        Ok(())
+    );
+    assert_eq!(
+        get(&admin, "action=customize_refresh_nonces&wp_customize=on"),
+        Ok(())
+    );
+    assert_eq!(
+        post(
+            &sub,
+            &format!("action=customize_refresh_nonces&customize_changeset_uuid={draft}")
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        post(&sub, "action=customize_refresh_nonces&wp_customize=on"),
+        Err(ajax(200, "-1"))
+    );
+    assert_eq!(
+        post(
+            &sub,
+            "action=customize_refresh_nonces&wp_customize=on&customize_messenger_channel=preview-0"
+        ),
+        Err(ajax(200, "0"))
+    );
+    for unincluded in [
+        "action=customize_refresh_nonces",
+        "action=customize_refresh_nonces&wp_customize=off",
+        "action=customize_refresh_nonces&customize_changeset_uuid=",
+    ] {
+        assert_eq!(
+            post(&admin, unincluded),
+            Err(ajax(400, "0")),
+            "{unincluded}"
+        );
+    }
+    assert_eq!(
+        post(
+            &admin,
+            "action=customize_refresh_nonces&customize_changeset_uuid=bad"
+        ),
+        Err(ajax(200, "-1"))
+    );
+    assert_eq!(
+        post(
+            &admin,
+            "action=customize_refresh_nonces&wp_customize=on&customize_theme=twentytwentyfour"
+        ),
+        Err(not_ported())
+    );
+
+    // `customize_trash`: nonce, changeset existence (named or adopted), capability.
+    let trash_nonce = "nonce=%nonce:trash_customize_changeset%";
+    assert_eq!(
+        post(
+            &admin,
+            &format!("action=customize_trash&customize_changeset_uuid={draft}&{trash_nonce}")
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        post(
+            &adopted,
+            "action=customize_trash&wp_customize=on&_ajax_nonce=%nonce:trash_customize_changeset%"
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        post(&admin, "action=customize_trash&wp_customize=on"),
+        Err(json_error(
+            200,
+            r#"{"success":false,"data":{"code":"invalid_nonce","message":"There was an authentication problem. Please reload and try again."}}"#
+        ))
+    );
+    assert_eq!(
+        post(
+            &admin,
+            &format!("action=customize_trash&wp_customize=on&{trash_nonce}")
+        ),
+        Err(json_error(
+            200,
+            r#"{"success":false,"data":{"message":"No changes saved yet, so there is nothing to trash.","code":"non_existent_changeset"}}"#
+        ))
+    );
+    assert_eq!(
+        post(
+            &admin,
+            &format!("action=customize_trash&customize_changeset_uuid={missing}&{trash_nonce}")
+        ),
+        Err(json_error(
+            200,
+            r#"{"success":false,"data":{"message":"No changes saved yet, so there is nothing to trash.","code":"non_existent_changeset"}}"#
+        ))
+    );
+    assert_eq!(
+        post(
+            &sub,
+            &format!("action=customize_trash&customize_changeset_uuid={draft}&{trash_nonce}")
+        ),
+        Err(json_error(
+            200,
+            r#"{"success":false,"data":{"code":"changeset_trash_unauthorized","message":"Unable to trash changes."}}"#
+        ))
+    );
+    assert_eq!(
+        post(&admin, "action=customize_trash&wp_customize=off"),
+        Err(ajax(400, "0"))
+    );
+    assert_eq!(post(&admin, "action=customize_trash"), Err(ajax(400, "0")));
+
+    // `customize_dismiss_autosave_or_lock`: nonce, flags, lock existence and capability.
+    let dismiss_nonce = "nonce=%nonce:customize_dismiss_autosave_or_lock%";
+    assert_eq!(
+        post(
+            &admin,
+            "action=customize_dismiss_autosave_or_lock&wp_customize=on"
+        ),
+        Err(json_error(
+            403,
+            r#"{"success":false,"data":"invalid_nonce"}"#
+        ))
+    );
+    assert_eq!(
+        post(
+            &admin,
+            &format!("action=customize_dismiss_autosave_or_lock&wp_customize=on&{dismiss_nonce}")
+        ),
+        Err(json_error(
+            500,
+            r#"{"success":false,"data":"unknown_error"}"#
+        ))
+    );
+    assert_eq!(
+        post(
+            &admin,
+            &format!(
+                "action=customize_dismiss_autosave_or_lock&wp_customize=on&{dismiss_nonce}&dismiss_lock=1"
+            )
+        ),
+        Err(json_error(
+            404,
+            r#"{"success":false,"data":"no_changeset_to_dismiss_lock"}"#
+        ))
+    );
+    for flags in ["dismiss_lock=1", "dismiss_lock=1&dismiss_autosave=1"] {
+        assert_eq!(
+            post(
+                &sub,
+                &format!(
+                    "action=customize_dismiss_autosave_or_lock&customize_changeset_uuid={draft}&{dismiss_nonce}&{flags}"
+                )
+            ),
+            Err(json_error(
+                403,
+                r#"{"success":false,"data":"cannot_remove_changeset_lock"}"#
+            )),
+            "{flags}"
+        );
+    }
+    assert_eq!(
+        post(
+            &adopted,
+            &format!(
+                "action=customize_dismiss_autosave_or_lock&wp_customize=on&{dismiss_nonce}&dismiss_lock=1"
+            )
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        post(
+            &admin,
+            &format!(
+                "action=customize_dismiss_autosave_or_lock&wp_customize=on&{dismiss_nonce}&dismiss_lock=1&dismiss_autosave=1"
+            )
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        post(
+            &admin,
+            &format!(
+                "action=customize_dismiss_autosave_or_lock&wp_customize=on&{dismiss_nonce}&dismiss_autosave=1"
+            )
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        post(
+            &sub,
+            &format!(
+                "action=customize_dismiss_autosave_or_lock&customize_changeset_uuid={draft}&{dismiss_nonce}&dismiss_autosave=1"
+            )
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        post(
+            &admin,
+            "action=customize_dismiss_autosave_or_lock&wp_customize=off"
+        ),
+        Err(ajax(400, "0"))
+    );
+
+    // `customize_override_changeset_lock` stays refused (ADR 0037).
+    assert_eq!(
+        post(
+            &admin,
+            &format!(
+                "action=customize_override_changeset_lock&wp_customize=on&customize_changeset_uuid={draft}"
+            )
+        ),
+        Err(not_ported())
+    );
 }
 
 /// A plugin's `editable_roles` filter narrows the roles the Users list

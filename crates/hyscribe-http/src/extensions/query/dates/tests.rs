@@ -63,8 +63,30 @@ fn a_clause_of_units() {
         (r#"{"minute":59}"#, "Part(Minute, One(Equal, 59))"),
         (r#"{"second":59}"#, "Part(Second, One(Equal, 59))"),
         (r#"{"week":52}"#, "Part(Week(1), One(Equal, 52))"),
+        (r#"{"week":53}"#, "Part(Week(1), One(Equal, 53))"),
         (r#"{"w":1}"#, "Part(Week(1), One(Equal, 1))"),
         (r#"{"monthnum":12}"#, "Part(Month, One(Equal, 12))"),
+        (r#"{"month":3,"monthnum":5}"#, "Part(Month, One(Equal, 3))"),
+        (r#"{"monthnum":13}"#, "Part(Month, One(Equal, 13))"),
+        (r#"{"w":60}"#, "Part(Week(1), One(Equal, 60))"),
+        (
+            r#"{"monthnum":2,"day":30}"#,
+            "all(Part(Month, One(Equal, 2)), Part(Day, One(Equal, 30)))",
+        ),
+        (
+            r#"{"month":null,"monthnum":5}"#,
+            "Part(Month, One(Equal, 5))",
+        ),
+        (r#"{"week":4,"w":9}"#, "Part(Week(1), One(Equal, 4))"),
+        (r#"{"week":null,"w":9}"#, "Part(Week(1), One(Equal, 9))"),
+        (
+            r#"{"year":2026,"week":53}"#,
+            "all(Part(Year, One(Equal, 2026)), Part(Week(1), One(Equal, 53)))",
+        ),
+        (
+            r#"{"year":2020,"week":53}"#,
+            "all(Part(Year, One(Equal, 2020)), Part(Week(1), One(Equal, 53)))",
+        ),
         (r#"{"dayofyear":366}"#, "Part(DayOfYear, One(Equal, 366))"),
         (r#"{"dayofweek":7}"#, "Part(DayOfWeek, One(Equal, 7))"),
         (
@@ -243,8 +265,11 @@ fn what_is_not_served() {
         r#"{"year":2024.5}"#,
         r#"{"year":""}"#,
         r#"{"year":true}"#,
-        r#"{"month":1,"monthnum":1}"#,
-        r#"{"week":1,"w":1}"#,
+        r#"{"month":13,"monthnum":5}"#,
+        r#"{"week":54,"w":1}"#,
+        r#"{"monthnum":0}"#,
+        r#"{"w":0}"#,
+        r#"{"monthnum":4294967296}"#,
         r#"[{"year":2024,"x":1}]"#,
         r#"{"0":{"year":2024},"after":"2024"}"#,
         r#"{"after":"1 week ago"}"#,
@@ -279,7 +304,10 @@ fn what_is_not_served() {
         r#"{"minute":60}"#,
         r#"{"second":60}"#,
         r#"{"week":0}"#,
-        r#"{"week":53}"#,
+        r#"{"week":54}"#,
+        r#"{"year":2024,"week":53}"#,
+        r#"{"year":2025,"week":53}"#,
+        r#"{"year":[2025,2026],"week":53,"compare":"IN"}"#,
         r#"{"dayofweek":8}"#,
         r#"{"dayofweek_iso":0}"#,
         r#"{"dayofyear":367}"#,
@@ -297,6 +325,7 @@ fn what_is_not_served() {
     assert!(read(r#"{"year":2024,"month":2,"day":29,"dayofyear":366}"#).is_some());
     assert!(read(r#"{"month":[2],"day":[30],"compare":"IN"}"#).is_some());
     assert!(read(r#"{"year":[2024,2025],"dayofyear":366,"compare":"BETWEEN"}"#).is_some());
+    assert!(read(r#"{"year":[2026,2025],"week":53,"compare":"IN"}"#).is_some());
     let invalid = Value::Array(vec![(
         Key::String(b"after".to_vec()),
         Value::String(vec![0xff]),

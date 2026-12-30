@@ -208,8 +208,8 @@ impl Site for Fuzzed<'_> {
     fn author_link(&self, user: &User) -> String {
         format!("http://example.test/?author={}", user.id)
     }
-    fn has_posts(&self, author: u64, _: &[(String, bool)]) -> bool {
-        author == 1
+    fn count_user_posts(&self, author: u64, _: &[(String, bool)]) -> u64 {
+        u64::from(author == 1)
     }
     fn public_users(&self) -> bool {
         self.content.len() % 2 == 0

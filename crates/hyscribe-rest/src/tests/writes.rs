@@ -193,8 +193,8 @@ impl Site for Changed {
     fn author_link(&self, user: &User) -> String {
         self.oracle.author_link(user)
     }
-    fn has_posts(&self, author: u64, types: &[(String, bool)]) -> bool {
-        self.oracle.has_posts(author, types)
+    fn count_user_posts(&self, author: u64, types: &[(String, bool)]) -> u64 {
+        self.oracle.count_user_posts(author, types)
     }
     fn posts_of_type(&self, post_type: &str) -> Vec<Post> {
         self.oracle.posts_of_type(post_type)
@@ -1946,6 +1946,60 @@ fn roles_are_added_once_each() {
         panic!("not planned");
     };
     assert_eq!(save.roles, Some(vec![b"administrator".to_vec()]));
+}
+
+/// Updating a user with only `id` and `roles` asks only `promote_user`; any
+/// other parameter (or empty `roles`) still asks `edit_user`.
+#[test]
+fn role_only_user_update_needs_only_promote_user() {
+    let promote_only = oracle("administrator", &["edit_user"]);
+    let roles = r#"{"roles":["administrator"]}"#;
+    for target in [
+        "/wp/v2/users/1",
+        "/wp/v2/users/1&rest_route=/wp/v2/users/1",
+        "/wp/v2/users/me",
+    ] {
+        let asked = Asked::new("administrator", "PUT", target, roles);
+        let (plan, served) = on(&promote_only, &asked, Outcome::Written(1));
+        assert!(plan.is_some(), "{target}: {}", text_of(&served));
+    }
+    for (target, body) in [
+        (
+            "/wp/v2/users/1",
+            r#"{"roles":["administrator"],"name":"Ada"}"#,
+        ),
+        ("/wp/v2/users/1", r#"{"roles":["administrator"],"extra":1}"#),
+        ("/wp/v2/users/1", r#"{"roles":[]}"#),
+    ] {
+        let asked = Asked::new("administrator", "PUT", target, body);
+        let (plan, served) = on(&promote_only, &asked, Outcome::Written(1));
+        assert!(plan.is_none(), "{target} {body}");
+        assert_eq!(served.status, 403);
+        assert!(text_of(&served).contains("rest_cannot_edit\""));
+    }
+    let pretty = Oracle {
+        fixture: site::Fixture {
+            pretty: true,
+            ..promote_only.fixture
+        },
+        ..promote_only
+    };
+    let asked = Asked::new(
+        "administrator",
+        "PUT",
+        "/wp/v2/users/1&rest_route=/wp/v2/users/1",
+        roles,
+    );
+    let (plan, served) = on(&pretty, &asked, Outcome::Written(1));
+    assert!(plan.is_none());
+    assert_eq!(served.status, 403);
+    assert!(text_of(&served).contains("rest_cannot_edit\""));
+    let edit_only = oracle("administrator", &["promote_user"]);
+    let asked = Asked::new("administrator", "PUT", "/wp/v2/users/1", roles);
+    let (plan, served) = on(&edit_only, &asked, Outcome::Written(1));
+    assert!(plan.is_none());
+    assert_eq!(served.status, 403);
+    assert!(text_of(&served).contains("rest_cannot_edit_roles\""));
 }
 
 /// A plugin's `editable_roles` filter limits the roles a user is given: a role

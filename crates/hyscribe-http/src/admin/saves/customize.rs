@@ -632,11 +632,11 @@ pub(super) fn save<'a>(
         if status == Some("publish") {
             let theme = (&*stylesheet, &*theme);
             published = Some(publish(write, &ctx, (site, &chain), theme, &content).await?);
-            changeset::trash(write, &ctx, id).await?;
+            changeset::trash(write, &ctx, id, "publish").await?;
             changeset::keep_created(write, &ctx, id, &stubs).await?;
         }
         if kept.is_none() {
-            changeset::dismiss_auto_drafts(write, asked.user, id).await?;
+            let _ = changeset::dismiss_auto_drafts(write, asked.user, id).await?;
         }
         let current = status.map(str::to_string);
         let current = current.or_else(|| kept.map(|kept| kept.status));
@@ -700,6 +700,132 @@ pub(super) fn create_post<'a>(
         let json = json_encode(&Value::Array(body)).unwrap_or_default();
         Ok(Ajax::Json(String::from_utf8_lossy(&json).into_owned()))
     })
+}
+
+/// `WP_Customize_Manager::handle_changeset_trash_request()` past its checks:
+/// trashes the user's own draft, pending or auto-draft changeset and any
+/// draft posts made for its menus; another author's changeset, a locked one,
+/// one with autosaves, a scheduled or published one, or a site without Trash
+/// answers 501 before anything is written (ADR 0037).
+pub(super) fn trash<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    site: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let Some((id, _)) = read(|| actions::changeset_of(site, asked)) else {
+            return Err(Stop::Died(Ajax::Json(
+                r#"{"success":false,"data":{"message":"No changes saved yet, so there is nothing to trash.","code":"non_existent_changeset"}}"#
+                    .into(),
+            )));
+        };
+        let ctx = context(
+            asked.user,
+            asked.home,
+            &site.admin_url(""),
+            site.constants(),
+        );
+        let (author, status, content) = changeset::stored(write, id).await?;
+        let locked = changeset::locked_by_another(write, &ctx, id).await?;
+        let autosaves = changeset::has_autosaves(write, id).await?;
+        if author != ctx.user || locked || autosaves || site.constants().empty_trash_days == 0 {
+            return Err(Error::Unported("trashing this changeset").into());
+        }
+        if status == "trash" {
+            return Err(Stop::Died(Ajax::Json(
+                r#"{"success":false,"data":{"message":"Changes have already been trashed.","code":"changeset_already_trashed"}}"#
+                    .into(),
+            )));
+        }
+        if !matches!(status.as_str(), "draft" | "pending" | "auto-draft") {
+            return Err(Error::Unported("trashing a changeset in this status").into());
+        }
+        let reading = Reading(site, &ctx);
+        let decoded = json_decode(&content).unwrap_or(Value::Null);
+        let mut stubs = created(decoded.get_path(&[CREATED, "value"]));
+        read(|| stubs.retain(|&stub| reading.created_post(stub)));
+        changeset::trash(write, &ctx, id, &status).await?;
+        changeset::keep_created(write, &ctx, id, &stubs).await?;
+        Ok(Ajax::Json(
+            r#"{"success":true,"data":{"message":"Changes trashed successfully."}}"#.into(),
+        ))
+    })
+}
+
+/// `WP_Customize_Manager::handle_dismiss_autosave_or_lock_request()` past
+/// its checks: removes the user's own changeset lock and/or dismisses their
+/// auto-draft changesets; another user's changeset, a lock held by another
+/// user, or a changeset holding autosave revisions answers 501 before
+/// anything is written (ADR 0037).
+pub(super) fn dismiss<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    site: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let dismiss_lock = asked.post("dismiss_lock").is_some_and(|v| !v.is_empty());
+        let dismiss_autosave = asked
+            .post("dismiss_autosave")
+            .is_some_and(|v| !v.is_empty());
+        let ctx = context(
+            asked.user,
+            asked.home,
+            &site.admin_url(""),
+            site.constants(),
+        );
+        let id = read(|| actions::changeset_of(site, asked)).map(|(id, _)| id);
+        let loaded = match id {
+            Some(id) => {
+                let (author, status, _) = changeset::stored(write, id).await?;
+                let locked = changeset::locked_by_another(write, &ctx, id).await?;
+                let autosaves = changeset::has_autosaves(write, id).await?;
+                if author != ctx.user
+                    || (dismiss_lock && locked)
+                    || (dismiss_autosave && status != "auto-draft" && autosaves)
+                {
+                    return Err(Error::Unported("dismissing this changeset").into());
+                }
+                Some((id, status))
+            }
+            None => None,
+        };
+        if dismiss_lock {
+            if let Some((id, _)) = loaded {
+                changeset::clear_lock(write, id).await?;
+            }
+            if !dismiss_autosave {
+                return Ok(Ajax::Json(
+                    r#"{"success":true,"data":"changeset_lock_dismissed"}"#.into(),
+                ));
+            }
+        }
+        let keep = match loaded {
+            None => Some(0),
+            Some((id, status)) if status == "auto-draft" => Some(id),
+            Some(_) => None,
+        };
+        match keep {
+            Some(keep) => {
+                let dismissed = changeset::dismiss_auto_drafts(write, asked.user, keep).await?;
+                Ok(auto_draft_dismissed(dismissed))
+            }
+            None => Ok(Ajax::JsonStatus(
+                axum::http::StatusCode::NOT_FOUND,
+                r#"{"success":false,"data":"no_autosave_revision_to_delete"}"#.into(),
+            )),
+        }
+    })
+}
+
+fn auto_draft_dismissed(dismissed: usize) -> Ajax {
+    if dismissed > 0 {
+        Ajax::Json(r#"{"success":true,"data":"auto_draft_dismissed"}"#.into())
+    } else {
+        Ajax::JsonStatus(
+            axum::http::StatusCode::NOT_FOUND,
+            r#"{"success":false,"data":"no_auto_draft_to_delete"}"#.into(),
+        )
+    }
 }
 
 /// The IDs of the posts made for a changeset's menus.

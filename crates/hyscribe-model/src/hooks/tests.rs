@@ -1401,6 +1401,77 @@ fn capabilities_are_decided_where_a_callback_listens() {
     assert!(!decides_caps(&["ext_own".to_string()]));
 }
 
+/// `filter_user_num_posts()` fires `get_usernumposts` with the count as a
+/// numeric string, the user ID, the sorted deduplicated post types and
+/// `$public_only`, and reports `Err(Unrun)` when a callback fails to finish.
+#[test]
+fn filter_user_num_posts_sorts_types_and_reports_unrun() {
+    use std::sync::Mutex;
+
+    struct Capture {
+        answer: Value,
+        fail: bool,
+        unrun: Mutex<u64>,
+        seen: Mutex<Vec<(Value, Vec<Value>)>>,
+    }
+    impl Dispatch for Capture {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "get_usernumposts"
+        }
+
+        fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+            self.seen.lock().unwrap().push((value, args.to_vec()));
+            if self.fail {
+                *self.unrun.lock().unwrap() += 1;
+            }
+            self.answer.clone()
+        }
+
+        fn unrun(&self, _: &str) -> u64 {
+            *self.unrun.lock().unwrap()
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let types = vec!["post".to_string(), "page".to_string(), "post".to_string()];
+    assert_eq!(
+        filter_user_num_posts(3, 7, &types, true),
+        (text("3"), Ok(()))
+    );
+    let ok = Arc::new(Capture {
+        answer: text("9"),
+        fail: false,
+        unrun: Mutex::new(0),
+        seen: Mutex::default(),
+    });
+    let dispatch: Arc<dyn Dispatch> = ok.clone();
+    assert_eq!(
+        scoped(&dispatch, || filter_user_num_posts(3, 7, &types, true)),
+        (text("9"), Ok(()))
+    );
+    let expected_types = Value::Array(vec![
+        (Key::Int(0), text("page")),
+        (Key::Int(1), text("post")),
+    ]);
+    assert_eq!(
+        *ok.seen.lock().unwrap(),
+        [(
+            text("3"),
+            vec![Value::Int(7), expected_types, Value::Bool(true)],
+        )]
+    );
+    let broken: Arc<dyn Dispatch> = Arc::new(Capture {
+        answer: text("3"),
+        fail: true,
+        unrun: Mutex::new(0),
+        seen: Mutex::default(),
+    });
+    assert_eq!(
+        scoped(&broken, || filter_user_num_posts(3, 7, &types, false)),
+        (text("3"), Err(Unrun))
+    );
+}
+
 /// `editable_roles` lists the roles a role may be given from: an answer
 /// that drops one refuses it, a callback that did not run to its end refuses
 /// all, and an answer that is no array allows none.

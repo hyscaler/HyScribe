@@ -153,16 +153,24 @@ pub async fn set_lock(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<(
     Ok(())
 }
 
+/// `delete_post_meta( $id, '_edit_lock' )`.
+pub async fn clear_lock(write: &mut Write<'_>, id: u64) -> Result<()> {
+    let any = Value::String(Vec::new());
+    delete_metadata(write, Meta::Post, id, "_edit_lock", &any, false).await?;
+    Ok(())
+}
+
 /// `current_time( 'mysql', true )`.
 pub async fn gmt_now(write: &mut Write<'_>, ctx: &Context) -> Result<String> {
     Ok(date::Dates::read(write, ctx.now).await?.gmt_now())
 }
 
-/// `WP_Customize_Manager::trash_changeset_post()` of the published
-/// changeset `id`: its status is kept in the trash meta and the row set to
-/// `trash` directly, with no `__trashed` suffix on its name.
-pub async fn trash(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> {
-    let status = Value::String(b"publish".to_vec());
+/// `WP_Customize_Manager::trash_changeset_post()` of the changeset `id`
+/// whose status before trashing is `previous`: its status is kept in the
+/// trash meta and the row set to `trash` directly, with no `__trashed`
+/// suffix on its name.
+pub async fn trash(write: &mut Write<'_>, ctx: &Context, id: u64, previous: &str) -> Result<()> {
+    let status = Value::String(previous.as_bytes().to_vec());
     add_metadata(
         write,
         Meta::Post,
@@ -314,8 +322,9 @@ pub fn replaced(root: Value, keys: &[String], value: Value) -> Value {
 
 /// `WP_Customize_Manager::dismiss_user_auto_draft_changesets()`: the auto
 /// drafts of `user`, newest first, are marked dismissed so the Customizer
-/// does not offer to restore them, but for the changeset `keep` just saved.
-pub async fn dismiss_auto_drafts(write: &mut Write<'_>, user: u64, keep: u64) -> Result<()> {
+/// does not offer to restore them, but for the changeset `keep` just saved;
+/// returns how many were dismissed.
+pub async fn dismiss_auto_drafts(write: &mut Write<'_>, user: u64, keep: u64) -> Result<usize> {
     let key = "_customize_restore_dismissed";
     let mut offered = Vec::new();
     for id in write.status_post_ids(TYPE, "auto-draft").await? {
@@ -328,10 +337,11 @@ pub async fn dismiss_auto_drafts(write: &mut Write<'_>, user: u64, keep: u64) ->
         }
     }
     offered.sort_unstable_by(|a, b| b.cmp(a));
+    let dismissed = offered.len();
     for (_, id) in offered {
         update_metadata(write, Meta::Post, id, key, &Value::Bool(true), &Value::Null).await?;
     }
-    Ok(())
+    Ok(dismissed)
 }
 
 #[cfg(test)]

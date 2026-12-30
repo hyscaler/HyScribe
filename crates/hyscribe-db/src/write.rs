@@ -1395,7 +1395,8 @@ impl<'w> Write<'w> {
         let query = self.sql(
             "SELECT ID FROM {prefix}users WHERE user_nicename = ? AND user_login != ? LIMIT 1",
         );
-        let ids = self.ids(query.bind(nicename).bind(login)).await?;
+        let nicename = String::from_utf8_lossy(nicename);
+        let ids = self.ids(query.bind(nicename.as_ref()).bind(login)).await?;
         Ok(ids.into_iter().next())
     }
 

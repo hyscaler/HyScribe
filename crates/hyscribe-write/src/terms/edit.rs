@@ -5,7 +5,7 @@
 
 use hyscribe_db::{Meta, Write};
 use hyscribe_phpser::{Value, addslashes, is_empty_string, php_trim, stripslashes};
-use hyscribe_render::formatting::{sanitize_title, wp_truncate_slug};
+use hyscribe_render::formatting::{sanitize_title, sanitize_title_with, wp_truncate_slug};
 
 use super::fired;
 use super::objects::{TermRef, remove_object_terms, set_object_terms};
@@ -72,6 +72,16 @@ async fn alias_group(
     }
 }
 
+/// `wpdb::process_fields()` for `wp_terms.slug` (`varchar(200)`): valid
+/// UTF-8 of at most 200 characters, so a `sanitize_title` filter cannot
+/// store bytes the database refuses.
+fn valid_slug(slug: &[u8]) -> Result<(), TermError> {
+    if std::str::from_utf8(slug).is_ok_and(|s| s.chars().count() <= 200) {
+        return Ok(());
+    }
+    Err(TermError::Unported("a term slug the database refuses"))
+}
+
 pub(super) async fn insert(
     steps: &mut Steps<'_, '_, TermError>,
     taxonomy: TaxonomyRef<'_>,
@@ -135,6 +145,7 @@ pub(super) async fn insert(
     }
 
     let slug = unique_slug(steps, taxonomy, slug, (parent, 0)).await;
+    valid_slug(&slug)?;
     let term_id = step!(steps, insert_term(&name, &slug, term_group));
     let (name, description, slug_given) = &fields;
     let alias_of = args.alias_of.unwrap_or_default();
@@ -145,11 +156,10 @@ pub(super) async fn insert(
     );
     // A name of punctuation only has an empty slug: its ID stands in.
     let slug = if is_empty_string(&slug) {
+        let fallback = term_id.to_string();
+        let slug = sanitize_title_with(&slug, fallback.as_bytes(), b"save");
+        valid_slug(&slug)?;
         fired::row(steps, "edit_terms", term_id, taxonomy, &given).await;
-        let slug = match &slug[..] {
-            b"" => term_id.to_string().into_bytes(),
-            _ => slug,
-        };
         step!(steps, set_term_slug(term_id, &slug));
         fired::row(steps, "edited_terms", term_id, taxonomy, &given).await;
         slug
@@ -271,7 +281,7 @@ async fn update(
     };
     let name = sanitize_name(&merged(args.name, &term.name));
     let description = sanitize_description(&merged(args.description, &term.description));
-    let slug = sanitize_title(&merged(args.slug, &term.slug));
+    let raw_slug = sanitize_title(&merged(args.slug, &term.slug));
     let parent = args
         .parent
         .unwrap_or(term.parent as i64)
@@ -284,11 +294,11 @@ async fn update(
     if parent > 0 && !step!(steps, term_exists(parent)) {
         return Err(TermError::MissingParent);
     }
-    let empty_slug = is_empty_string(&slug);
+    let empty_slug = is_empty_string(&raw_slug);
     let mut slug = if empty_slug {
         sanitize_title(&name)
     } else {
-        slug
+        raw_slug.clone()
     };
     let term_group = alias_group(steps, taxonomy, args.alias_of, term_group).await;
     let new_parent = wp_check_term_hierarchy_for_loops(steps, taxonomy, parent, term_id).await;
@@ -308,19 +318,16 @@ async fn update(
     }
     let tt_id = term.term_taxonomy_id;
     let alias_of = args.alias_of.unwrap_or_default();
-    let fields = (
-        &name[..],
-        &description[..],
-        &sanitize_title(&merged(args.slug, &term.slug))[..],
-    );
+    let fields = (&name[..], &description[..], &raw_slug[..]);
     let given = fired::updated_args(&term, taxonomy, fields, (alias_of, parent, term_group));
+    valid_slug(&slug)?;
     fired::row(steps, "edit_terms", term_id, taxonomy, &given).await;
     step!(steps, update_term(term_id, &name, &slug, term_group));
     if slug.is_empty() {
-        step!(
-            steps,
-            set_term_slug(term_id, term_id.to_string().as_bytes())
-        );
+        let fallback = term_id.to_string();
+        let slug = sanitize_title_with(&name, fallback.as_bytes(), b"save");
+        valid_slug(&slug)?;
+        step!(steps, set_term_slug(term_id, &slug));
     }
     fired::row(steps, "edited_terms", term_id, taxonomy, &given).await;
     let row = (term_id, taxonomy.name());

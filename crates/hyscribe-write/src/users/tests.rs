@@ -1944,6 +1944,62 @@ async fn a_lost_password_request_that_was_not_checked_is_refused() {
     .await;
 }
 
+/// A `sanitize_title` filter's nicename is stored when valid, refused as too
+/// long over 50 characters, and refused by `stored_whole()` when invalid UTF-8.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filtered_nicename_is_checked_before_storing() {
+    use std::sync::Arc;
+
+    struct Slug(Vec<u8>);
+    impl hyscribe_model::hooks::Dispatch for Slug {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "sanitize_title"
+        }
+
+        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+            Value::String(self.0.clone())
+        }
+
+        fn filtering(
+            &self,
+            hook: &str,
+            value: Value,
+            args: &[Value],
+            core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+        ) -> Value {
+            let value = core(Some(10), value);
+            let value = self.filter(hook, value, args);
+            core(None, value)
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let with = |slug: Vec<u8>| -> Arc<dyn hyscribe_model::hooks::Dispatch> { Arc::new(Slug(slug)) };
+    rolled_back(async |write| {
+        let id = hyscribe_model::hooks::within(
+            Some(with(b"custom-nick".to_vec())),
+            wp_insert_user(write, &new_user("oracle-filt-ok")),
+        )
+        .await
+        .unwrap();
+        let (_, stored) = write.user(id).await.unwrap().unwrap();
+        assert_eq!(stored.nicename, b"custom-nick");
+        let long = hyscribe_model::hooks::within(
+            Some(with(vec![b'n'; 51])),
+            wp_insert_user(write, &new_user("oracle-filt-long")),
+        )
+        .await;
+        assert!(refused(long, "user_nicename_too_long"));
+        let invalid = hyscribe_model::hooks::within(
+            Some(with(b"bad\xffnick".to_vec())),
+            wp_insert_user(write, &new_user("oracle-filt-bad")),
+        )
+        .await;
+        assert!(refused(invalid, "user_not_stored"));
+    })
+    .await;
+}
+
 /// `get_password_reset_key()` of a missing user answers `invalidcombo`
 /// before firing any reset hook.
 #[tokio::test(flavor = "multi_thread")]

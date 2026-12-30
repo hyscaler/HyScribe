@@ -12,7 +12,7 @@ use hyscribe_model::{
     TimeCondition,
 };
 use hyscribe_phpser::{Key, Value, lookup};
-use hyscribe_render::date::{Zone, format_unix};
+use hyscribe_render::date::{Zone, days_from_civil, format_unix};
 use hyscribe_rest::site_time;
 use hyscribe_write::posts::wp_checkdate;
 
@@ -191,21 +191,39 @@ fn first_order(
             checks.push(DateCheck::Moment(compare, whole(moment, to_end, site)?));
         }
     }
-    // The two names of a month and of a week, of which PHP reads one.
-    let either = |one, other| match (get(one), get(other)) {
-        (Some(_), Some(_)) => None,
-        (one, other) => Some(one.or(other)),
-    };
     let year = numbers(get("year"), compare, (0, 9999))?;
-    let days = year.as_ref().map_or(366, |year| match first(year) {
-        year if wp_checkdate(2, 29, year) => 366,
-        _ => 365,
-    });
-    let month = numbers(either("month", "monthnum")?, compare, (1, 12))?;
-    let week = numbers(either("week", "w")?, compare, (1, 52))?;
+    // The year's day count and ISO week count (Dec 28's week, 53 when Jan 1
+    // is Thursday, or Wednesday in a leap year; 53 when no year is given).
+    let (days, weeks) = match &year {
+        None => (366, 53),
+        Some(year) => {
+            let year = first(year);
+            let leap = wp_checkdate(2, 29, year);
+            let jan1 = (days_from_civil(i64::from(year), 1, 1) + 4).rem_euclid(7);
+            let weeks = if jan1 == 4 || (jan1 == 3 && leap) {
+                53
+            } else {
+                52
+            };
+            (if leap { 366 } else { 365 }, weeks)
+        }
+    };
+    // PHP bounds only `month` and `week` as written; `monthnum` and `w` reach
+    // the query as given (a zero is no condition there, so it is not served).
+    let loose = (1, u64::from(u32::MAX));
+    let month_key = get("month").is_some();
+    let month = match get("month") {
+        Some(month) => numbers(Some(month), compare, (1, 12))?,
+        None => numbers(get("monthnum"), compare, loose)?,
+    };
+    let week = match get("week") {
+        Some(week) => numbers(Some(week), compare, (1, weeks))?,
+        None => numbers(get("w"), compare, loose)?,
+    };
     let year_day = numbers(get("dayofyear"), compare, (1, days))?;
     let day = numbers(get("day"), compare, (1, 31))?;
-    if let (Some(DateCompare::One(_, month)), Some(DateCompare::One(_, day))) = (&month, &day) {
+    let checked = month.as_ref().filter(|_| month_key);
+    if let (Some(DateCompare::One(_, month)), Some(DateCompare::One(_, day))) = (checked, &day) {
         let year = match &year {
             Some(DateCompare::One(_, year)) => part(*year),
             _ => 2012,

@@ -8,8 +8,8 @@ use hyscribe_kses::safecss_filter_attr;
 use hyscribe_model::hooks::apply_filters_among_with;
 use hyscribe_phpser::Value;
 use hyscribe_render::formatting::{
-    remove_accents, sanitize_email, sanitize_text_field, sanitize_title, sanitize_title_for_query,
-    sanitize_user, sanitize_user_strict,
+    remove_accents, sanitize_email, sanitize_text_field, sanitize_title_with, sanitize_user,
+    sanitize_user_strict,
 };
 use hyscribe_render::kses::{AllowedLists, wp_kses_json_kept, wp_kses_post};
 
@@ -65,10 +65,7 @@ pub(super) fn answer(
     Ok(Value::String(match (name, args) {
         ("sanitize_text_field", [_]) => sanitize_text_field(text),
         ("sanitize_email", [_]) => sanitize_email(text),
-        ("sanitize_title", [_, Value::String(context)]) => match context.as_slice() {
-            b"save" => sanitize_title(text),
-            _ => sanitize_title_for_query(text),
-        },
+        ("sanitize_title", [_, Value::String(context)]) => sanitize_title_with(text, b"", context),
         ("sanitize_user", [_]) => sanitize_user(text),
         ("sanitize_user", [_, Value::Bool(true)]) => sanitize_user_strict(text),
         ("remove_accents", [_]) => remove_accents(text).into_owned(),

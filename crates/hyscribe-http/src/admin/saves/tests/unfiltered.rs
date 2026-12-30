@@ -76,6 +76,9 @@ impl ActionSite for Unfiltered {
     fn changeset(&self, _: &str) -> Option<(u64, String)> {
         unreachable!()
     }
+    fn adopted_changeset(&self) -> Option<String> {
+        unreachable!()
+    }
     fn classic_widgets_screen(&self) -> bool {
         unreachable!()
     }
@@ -91,9 +94,6 @@ impl ActionSite for Unfiltered {
 }
 
 impl Acting for Unfiltered {
-    fn adopted_changeset(&self) -> Option<String> {
-        unreachable!()
-    }
     fn thumbnail(&self, _: &str, _: i64) -> Option<u64> {
         unreachable!()
     }

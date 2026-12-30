@@ -2835,6 +2835,18 @@ async fn authors_posts_are_found() {
             .map(|(ty, private)| ((*ty).into(), *private))
             .collect()
     };
+    assert_eq!(
+        db.count_user_posts(1, &types(&[("wp_block", false), ("post", false)]))
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.count_user_posts(1, &types(&[("post", false), ("page", false)]))
+            .await
+            .unwrap(),
+        2
+    );
     assert!(
         db.has_posts(1, &types(&[("wp_block", false), ("post", false)]))
             .await

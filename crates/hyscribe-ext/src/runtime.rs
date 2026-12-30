@@ -241,6 +241,7 @@ fn deciding(hook: &str) -> bool {
         "post_password_required",
         "pre_update_option",
         "user_has_cap",
+        "get_usernumposts",
     ];
     const PREFIXES: &[&str] = &[
         "rest_pre_insert_",

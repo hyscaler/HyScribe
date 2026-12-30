@@ -194,6 +194,73 @@ pub(super) fn menu_items(
     }))
 }
 
+/// `WP_Customize_Manager::refresh_nonces()`: `wp_send_json_success( $this->get_nonces() )`.
+pub(super) fn refresh_nonces(admin: &Admin) -> Vec<u8> {
+    let stylesheet = Env::stylesheet(admin);
+    let key = |name: &str| hyscribe_phpser::Key::String(name.as_bytes().to_vec());
+    let nonce = |action: &str| Value::String(Env::nonce(admin, action).into_bytes());
+    let base = Value::Array(vec![
+        (key("save"), nonce(&format!("save-customize_{stylesheet}"))),
+        (
+            key("preview"),
+            nonce(&format!("preview-customize_{stylesheet}")),
+        ),
+        (key("switch_themes"), nonce("switch_themes")),
+        (
+            key("dismiss_autosave_or_lock"),
+            nonce("customize_dismiss_autosave_or_lock"),
+        ),
+        (
+            key("override_lock"),
+            nonce("customize_override_changeset_lock"),
+        ),
+        (key("trash"), nonce("trash_customize_changeset")),
+    ]);
+    let can_edit = MenuUser::can(admin, "edit_theme_options");
+    let widgets = can_edit && !hyscribe_admin::page::has_block_theme(admin);
+    let update_widget = widgets.then(|| nonce("update-widget"));
+    let menus = can_edit.then(|| nonce("customize-menus"));
+    let nonces = filter_nonces(base, update_widget, menus);
+    let body = Value::Array(vec![
+        (key("success"), Value::Bool(true)),
+        (key("data"), nonces),
+    ]);
+    hyscribe_phpser::json_encode(&body).unwrap_or_default()
+}
+
+/// `apply_filters( 'customize_refresh_nonces', $nonces, $this )`:
+/// `WP_Customize_Widgets::refresh_nonces()` and
+/// `WP_Customize_Nav_Menus::filter_nonces()` are added at 10 on
+/// `plugins_loaded`, after the callbacks an extension attaches at load, so
+/// they stand at 11 among core's, after extensions' of 10.
+fn filter_nonces(nonces: Value, update_widget: Option<Value>, menus: Option<Value>) -> Value {
+    let mut core: Vec<hyscribe_model::hooks::CoreFilter<'_>> = Vec::new();
+    if let Some(widget) = update_widget {
+        core.push((
+            11,
+            Box::new(move |mut nonces| {
+                hyscribe_phpser::wp_array_set(&mut nonces, &["update-widget"], widget);
+                nonces
+            }),
+        ));
+    }
+    if let Some(menus) = menus {
+        core.push((
+            11,
+            Box::new(move |mut nonces| {
+                hyscribe_phpser::wp_array_set(&mut nonces, &["customize-menus"], menus);
+                nonces
+            }),
+        ));
+    }
+    hyscribe_model::hooks::apply_filters_among_untyped_with(
+        "customize_refresh_nonces",
+        nonces,
+        || vec![Value::Null],
+        core,
+    )
+}
+
 /// Whether a scheduled changeset's time has come, as `customize.php` finds
 /// it before it opens the changeset.
 fn lapsed(changeset: &Changeset, now: i64) -> bool {

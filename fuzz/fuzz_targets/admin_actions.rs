@@ -81,6 +81,10 @@ impl ActionSite for Open {
         let at = uuid.bytes().next().map_or(0, usize::from) % status.len();
         uuid.contains('-').then(|| (811 + at as u64, status[at].into()))
     }
+    fn adopted_changeset(&self) -> Option<String> {
+        // The changeset the Customizer adopts where none is named.
+        Some("0-0".into())
+    }
     fn registered_settings(&self) -> Vec<(String, String)> {
         vec![("hello_settings".into(), "hello_greeting".into())]
     }

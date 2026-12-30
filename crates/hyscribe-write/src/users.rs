@@ -460,10 +460,15 @@ async fn insert(
     Ok(id)
 }
 
-/// Whether `wpdb` takes the address and the display name of `fields` whole:
-/// it writes no row with a text that is not UTF-8 or that its column cuts.
+/// Whether `wpdb` takes the nicename, address and display name of `fields`
+/// whole: it writes no row with a text that is not UTF-8 or that its column
+/// cuts.
 fn stored_whole(fields: &UserFields) -> bool {
-    let texts = [(&fields.email, 100), (&fields.display_name, 250)];
+    let texts = [
+        (&fields.nicename, 50),
+        (&fields.email, 100),
+        (&fields.display_name, 250),
+    ];
     texts.into_iter().all(|(text, most)| {
         let text = std::str::from_utf8(text);
         text.is_ok_and(|text| text.chars().count() <= most)

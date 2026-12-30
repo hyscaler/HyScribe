@@ -131,7 +131,8 @@ impl Write<'_> {
         let query = self.sql(
             "SELECT COUNT(*) FROM {prefix}posts WHERE post_name = ? AND post_type = ? AND ID != ?",
         );
-        let query = query.bind(name).bind(post_type).bind(id);
+        let name = String::from_utf8_lossy(name);
+        let query = query.bind(name.as_ref()).bind(post_type).bind(id);
         Ok(self.count(query).await? > 0)
     }
 
@@ -142,7 +143,8 @@ impl Write<'_> {
             "SELECT ID FROM {prefix}posts WHERE post_name = ? AND post_type = 'custom_css' \
              ORDER BY post_date DESC LIMIT 1",
         );
-        Ok(self.ids(query.bind(name)).await?.first().copied())
+        let name = String::from_utf8_lossy(name);
+        Ok(self.ids(query.bind(name.as_ref())).await?.first().copied())
     }
 
     /// `wp_filter_wp_template_unique_post_slug()`'s query: whether another
@@ -161,7 +163,12 @@ impl Write<'_> {
              ON t.term_id = tt.term_id WHERE p.post_name = ? AND p.post_type = ? AND p.ID != ? \
              AND p.post_status IN ('publish', 'private') AND tt.taxonomy = 'wp_theme' AND t.name = ?",
         );
-        let query = query.bind(name).bind(post_type).bind(id).bind(theme);
+        let name = String::from_utf8_lossy(name);
+        let query = query
+            .bind(name.as_ref())
+            .bind(post_type)
+            .bind(id)
+            .bind(theme);
         Ok(self.count(query).await? > 0)
     }
 
@@ -169,7 +176,8 @@ impl Write<'_> {
     /// any type has the name.
     pub async fn any_post_name_used(&mut self, name: &[u8], id: u64) -> Result<bool, DbError> {
         let query = self.sql("SELECT COUNT(*) FROM {prefix}posts WHERE post_name = ? AND ID != ?");
-        Ok(self.count(query.bind(name).bind(id)).await? > 0)
+        let name = String::from_utf8_lossy(name);
+        Ok(self.count(query.bind(name.as_ref()).bind(id)).await? > 0)
     }
 
     /// `wp_unique_post_slug()` for a hierarchical type: whether another
@@ -184,7 +192,12 @@ impl Write<'_> {
             "SELECT COUNT(*) FROM {prefix}posts WHERE post_name = ? \
              AND post_type IN (?, 'attachment') AND ID != ? AND post_parent = ?",
         );
-        let query = query.bind(name).bind(post_type).bind(id).bind(parent);
+        let name = String::from_utf8_lossy(name);
+        let query = query
+            .bind(name.as_ref())
+            .bind(post_type)
+            .bind(id)
+            .bind(parent);
         Ok(self.count(query).await? > 0)
     }
 
@@ -201,7 +214,8 @@ impl Write<'_> {
              AND post_type IN ('post', 'page', 'attachment') AND post_status = 'trash' \
              ORDER BY post_date DESC",
         );
-        self.ids(query.bind(name).bind(id)).await
+        let name = String::from_utf8_lossy(name);
+        self.ids(query.bind(name.as_ref()).bind(id)).await
     }
 
     /// The posts of `post_type` with `status`, as Empty Trash in `edit.php`

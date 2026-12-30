@@ -83,8 +83,6 @@ pub(crate) trait Acting: ActionSite {
     fn user_can(&self, user: u64, cap: &str) -> bool;
     /// `wp_create_nonce( $action )` for the current user.
     fn create_nonce(&self, action: &str) -> String;
-    /// The UUID of the changeset the Customizer adopts where none is named.
-    fn adopted_changeset(&self) -> Option<String>;
     /// The extensions' request and the active theme's state, where the site
     /// has extensions.
     fn running(&self) -> Option<&crate::extensions::Running> {
@@ -206,9 +204,6 @@ pub(super) fn core_type(kind: &str) -> bool {
 }
 
 impl Acting for Admin<'_> {
-    fn adopted_changeset(&self) -> Option<String> {
-        crate::admin::customize::env::Changesets::adoptable_changeset(self)
-    }
     fn running(&self) -> Option<&crate::extensions::Running> {
         self.site.running.as_ref()
     }
@@ -418,6 +413,8 @@ pub(super) enum Ajax {
     Text(String),
     /// `wp_send_json()`'s JSON.
     Json(String),
+    /// `wp_send_json()`'s JSON with an explicit HTTP status.
+    JsonStatus(StatusCode, String),
     /// `WP_Ajax_Response::send()`'s XML.
     Xml(String),
     /// The terms list's row of a term saved (`single_row()`).
@@ -522,6 +519,8 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"dashboard-widgets" => Some(dashboard::primary_widget),
         b"get-community-events" => Some(dashboard::community_events),
         b"customize_save" => Some(customize::save),
+        b"customize_trash" => Some(customize::trash),
+        b"customize_dismiss_autosave_or_lock" => Some(customize::dismiss),
         b"customize-nav-menus-insert-auto-draft" => Some(customize::create_post),
         b"save-widget" => Some(widgets::save),
         b"update-widget" => Some(widgets::customize),
@@ -552,6 +551,7 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
     let (kind, body) = match answer {
         Ajax::Text(text) => (HTML, text),
         Ajax::Json(json) => (JSON, json),
+        Ajax::JsonStatus(status, json) => return ajax_text(status, JSON, json.into_bytes()),
         Ajax::Xml(xml) => (XML, xml),
         Ajax::TermRow(taxonomy, term) => (HTML, saved_row(admin, &taxonomy, &term, &referer())),
         Ajax::TermAdded(taxonomy, added) => (XML, term_added(admin, &taxonomy, &added, &referer())),

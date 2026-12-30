@@ -567,6 +567,9 @@ impl ActionSite for Admin<'_> {
     fn autosave(&self, id: u64) -> bool {
         PostsSite::post(self, id).is_some_and(|post| hyscribe_admin::revisions::is_autosave(&post))
     }
+    fn adopted_changeset(&self) -> Option<String> {
+        customize::env::Changesets::adoptable_changeset(self)
+    }
     fn revisions_enabled(&self, id: u64, supported: bool) -> bool {
         PostsSite::post(self, id).is_some_and(|post| {
             let handed = || hyscribe_admin::posts::hook_post(&post);
@@ -3674,6 +3677,10 @@ fn ajax_answer(
                 Ok(()) if action == b"rest-nonce" => {
                     let nonce = PageSite::nonce(&admin, "wp_rest").into_bytes();
                     return ajax_text(StatusCode::OK, HTML, nonce);
+                }
+                Ok(()) if action == b"customize_refresh_nonces" => {
+                    let json = customize::refresh_nonces(&admin);
+                    return ajax_text(StatusCode::OK, JSON, json);
                 }
                 Ok(()) if action == b"destroy-sessions" => {
                     let name = |id| {

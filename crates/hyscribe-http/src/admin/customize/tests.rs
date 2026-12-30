@@ -2281,3 +2281,143 @@ fn a_theme_s_json_for_a_core_control_reaches_the_pane() {
             .contains("own_marker")
     );
 }
+
+/// `customize_refresh_nonces` returns the 6 base nonces plus `update-widget`
+/// (on classic themes only) and `customize-menus` (when `edit_theme_options`),
+/// and runs extension callbacks on `customize_refresh_nonces` at their priority.
+#[tokio::test(flavor = "multi_thread")]
+async fn refresh_nonces_filters_core_and_extension_nonces() {
+    use std::sync::Mutex;
+
+    use hyscribe_model::hooks::{Dispatch, scoped};
+
+    use crate::admin::Admin;
+
+    struct Hook {
+        priority: i32,
+        seen: Mutex<Vec<(Vec<String>, Vec<Value>)>>,
+    }
+    impl Dispatch for Hook {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "customize_refresh_nonces"
+        }
+
+        fn filter(&self, _: &str, mut value: Value, args: &[Value]) -> Value {
+            let keys: Vec<String> = value
+                .as_array()
+                .unwrap_or_default()
+                .iter()
+                .map(|(k, _)| String::from_utf8(k.to_php_string()).unwrap())
+                .collect();
+            self.seen.lock().unwrap().push((keys, args.to_vec()));
+            hyscribe_phpser::wp_array_set(&mut value, &["ext"], text("ok"));
+            value
+        }
+
+        fn filtering(
+            &self,
+            hook: &str,
+            value: Value,
+            args: &[Value],
+            core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+        ) -> Value {
+            let value = core(Some(self.priority), value);
+            let value = self.filter(hook, value, args);
+            core(None, value)
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+
+    let keys_of = |value: &Value| -> Vec<String> {
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(k, _)| String::from_utf8(k.to_php_string()).unwrap())
+            .collect()
+    };
+    let base = || assoc(vec![("save", text("s"))]);
+    assert_eq!(keys_of(&super::filter_nonces(base(), None, None)), ["save"]);
+    assert_eq!(
+        keys_of(&super::filter_nonces(
+            base(),
+            Some(text("w")),
+            Some(text("m"))
+        )),
+        ["save", "update-widget", "customize-menus"]
+    );
+    for (priority, seen_keys, out_keys) in [
+        (
+            5,
+            vec!["save"],
+            vec!["save", "ext", "update-widget", "customize-menus"],
+        ),
+        (
+            10,
+            vec!["save"],
+            vec!["save", "ext", "update-widget", "customize-menus"],
+        ),
+        (
+            11,
+            vec!["save", "update-widget", "customize-menus"],
+            vec!["save", "update-widget", "customize-menus", "ext"],
+        ),
+    ] {
+        let hook = Arc::new(Hook {
+            priority,
+            seen: Mutex::default(),
+        });
+        let dispatch: Arc<dyn Dispatch> = hook.clone();
+        let out = scoped(&dispatch, || {
+            super::filter_nonces(base(), Some(text("w")), Some(text("m")))
+        });
+        assert_eq!(keys_of(&out), out_keys, "priority {priority}");
+        let seen = hook.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, seen_keys, "priority {priority}");
+        assert_eq!(seen[0].1, [Value::Null]);
+    }
+
+    let site = crate::tests::oracle_site().await;
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::block_in_place(|| {
+        let mut reads = crate::login::LoginReads::new(&site, handle.clone(), crate::now());
+        reads.act_as(1, b"tok".to_vec());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let admin = Admin::new(&reads, &site, user);
+        let json = super::refresh_nonces(&admin);
+        let parsed = hyscribe_phpser::json_decode(&json).unwrap();
+        assert_eq!(parsed.get_str("success"), Some(&Value::Bool(true)));
+        let data = parsed.get_str("data").unwrap();
+        assert_eq!(
+            keys_of(data),
+            [
+                "save",
+                "preview",
+                "switch_themes",
+                "dismiss_autosave_or_lock",
+                "override_lock",
+                "trash",
+                "customize-menus",
+            ]
+        );
+        // Without `edit_theme_options`, neither `update-widget` nor `customize-menus`.
+        let mut guest_reads = crate::login::LoginReads::new(&site, handle, crate::now());
+        guest_reads.act_as(0, Vec::new());
+        let guest = Admin::new(&guest_reads, &site, hyscribe_model::User::default());
+        let guest_json = super::refresh_nonces(&guest);
+        let guest_parsed = hyscribe_phpser::json_decode(&guest_json).unwrap();
+        assert_eq!(
+            keys_of(guest_parsed.get_str("data").unwrap()),
+            [
+                "save",
+                "preview",
+                "switch_themes",
+                "dismiss_autosave_or_lock",
+                "override_lock",
+                "trash",
+            ]
+        );
+    });
+}

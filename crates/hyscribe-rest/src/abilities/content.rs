@@ -80,7 +80,10 @@ fn visible_author(context: &Context, id: u64) -> Option<User> {
         authors: vec![id],
         ..PostQuery::default()
     };
-    (context.site.reads().count_posts(&counted) > 0).then_some(user)
+    let count = context.site.reads().count_posts(&counted);
+    let (filtered, ran) =
+        hyscribe_model::hooks::filter_user_num_posts(count, id, &counted.post_types, false);
+    (ran.is_ok() && filtered.to_int() > 0).then_some(user)
 }
 
 /// `format_date()` of the date of `field`: its stored local and GMT times.

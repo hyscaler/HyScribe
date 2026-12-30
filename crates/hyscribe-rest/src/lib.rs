@@ -204,9 +204,9 @@ pub trait Site {
     fn allcaps(&self, id: u64) -> Vec<(Key, Value)>;
     /// `get_author_posts_url( $id, $nicename )`.
     fn author_link(&self, user: &User) -> String;
-    /// Whether `author` has posts of `types`, published, or private too
+    /// How many posts `author` has of `types`, published, or private too
     /// where a type's flag is set.
-    fn has_posts(&self, author: u64, types: &[(String, bool)]) -> bool;
+    fn count_user_posts(&self, author: u64, types: &[(String, bool)]) -> u64;
     /// Every post of `post_type` whatever its status, newest first.
     fn posts_of_type(&self, post_type: &str) -> Vec<Post>;
     /// `get_the_terms( $post, $taxonomy )`, by name.

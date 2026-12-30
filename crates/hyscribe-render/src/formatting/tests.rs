@@ -875,3 +875,104 @@ fn a_long_value_is_named_once() {
     assert!(repeats(1, long.len()) && repeats(0, long.len()));
     assert!(!repeats(2, long.len()));
 }
+
+/// `sanitize_title()` runs `remove_accents()` in the `save` context, then
+/// `sanitize_title_with_dashes()` at priority 10 among extension callbacks
+/// on `sanitize_title`, and falls back when the answer is empty or `false`.
+#[test]
+fn sanitize_title_fires_its_filter_around_core() {
+    use std::sync::{Arc, Mutex};
+
+    use hyscribe_model::hooks::{Dispatch, scoped};
+
+    struct Hook {
+        priority: i32,
+        answer: Value,
+        seen: Mutex<Vec<(Value, Vec<Value>)>>,
+    }
+    impl Dispatch for Hook {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "sanitize_title"
+        }
+
+        fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+            self.seen.lock().unwrap().push((value, args.to_vec()));
+            self.answer.clone()
+        }
+
+        fn filtering(
+            &self,
+            hook: &str,
+            value: Value,
+            args: &[Value],
+            core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+        ) -> Value {
+            let value = core(Some(self.priority), value);
+            let value = self.filter(hook, value, args);
+            core(None, value)
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    // Without a filter: save removes accents, query does not, empty falls back.
+    assert_eq!(
+        sanitize_title_with("Caf\u{e9}".as_bytes(), b"fb", b"save"),
+        b"cafe"
+    );
+    assert_eq!(
+        sanitize_title_with("Caf\u{e9}".as_bytes(), b"fb", b"query"),
+        b"caf%c3%a9"
+    );
+    assert_eq!(sanitize_title_with(b"!!!", b"fb", b"save"), b"fb");
+    // Priority 5 runs before core's 10: receives accent-stripped value in save,
+    // raw value in query/display, and core sanitizes its answer.
+    let early = Arc::new(Hook {
+        priority: 5,
+        answer: text("A B"),
+        seen: Mutex::default(),
+    });
+    let dispatch: Arc<dyn Dispatch> = early.clone();
+    let save = scoped(&dispatch, || sanitize_title("Caf\u{e9}".as_bytes()));
+    let query = scoped(&dispatch, || {
+        sanitize_title_for_query("Caf\u{e9}".as_bytes())
+    });
+    let display = scoped(&dispatch, || {
+        sanitize_title_with("Caf\u{e9}".as_bytes(), b"fb", b"display")
+    });
+    assert_eq!(
+        (save, query, display),
+        (b"a-b".to_vec(), b"a-b".to_vec(), b"a-b".to_vec())
+    );
+    assert_eq!(
+        *early.seen.lock().unwrap(),
+        [
+            (text("Cafe"), vec![text("Caf\u{e9}"), text("save")]),
+            (text("Caf\u{e9}"), vec![text("Caf\u{e9}"), text("query")]),
+            (text("Caf\u{e9}"), vec![text("Caf\u{e9}"), text("display")]),
+        ]
+    );
+    // Priority 10 runs after core's 10: receives the dashed slug and can
+    // replace it, return empty or false for fallback, or return another scalar.
+    let run_after = |answer: Value| {
+        let late = Arc::new(Hook {
+            priority: 10,
+            answer,
+            seen: Mutex::default(),
+        });
+        let dispatch: Arc<dyn Dispatch> = late.clone();
+        let slug = scoped(&dispatch, || {
+            sanitize_title_with(b"Hello World", b"fb", b"save")
+        });
+        (slug, late.seen.lock().unwrap().clone())
+    };
+    let (custom, seen) = run_after(text("Custom_Slug"));
+    assert_eq!(custom, b"Custom_Slug");
+    assert_eq!(
+        seen,
+        [(text("hello-world"), vec![text("Hello World"), text("save")])]
+    );
+    assert_eq!(run_after(text("")).0, b"fb");
+    assert_eq!(run_after(Value::Bool(false)).0, b"fb");
+    assert_eq!(run_after(Value::Int(7)).0, b"7");
+}

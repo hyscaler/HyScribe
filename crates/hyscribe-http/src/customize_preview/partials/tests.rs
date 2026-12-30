@@ -74,3 +74,102 @@ fn a_menu_s_partial_is_named_by_its_hash() {
     assert!(!named(""));
     assert!(!is_menu(&"0f".repeat(16)));
 }
+
+/// `nav_menu_instance_args` is added by a core filter that stands after the
+/// extensions' callbacks of priority 10, so they do not see it and later
+/// ones see and may change it.
+#[test]
+fn nav_menu_instance_args_are_added_by_a_filter_of_their_own() {
+    use std::sync::Mutex;
+
+    use hyscribe_model::hooks::{Dispatch, scoped};
+
+    struct At {
+        priority: i32,
+        seen: Mutex<Vec<(Vec<String>, Vec<Value>)>>,
+        replace_menus: bool,
+    }
+    impl Dispatch for At {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "customize_render_partials_response"
+        }
+
+        fn filter(&self, _: &str, mut value: Value, args: &[Value]) -> Value {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((keys_of(&value), args.to_vec()));
+            if self.replace_menus {
+                wp_array_set(&mut value, &["nav_menu_instance_args"], text("changed"));
+            } else {
+                wp_array_set(&mut value, &["ext"], Value::Int(i64::from(self.priority)));
+            }
+            value
+        }
+
+        fn filtering(
+            &self,
+            hook: &str,
+            value: Value,
+            args: &[Value],
+            core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+        ) -> Value {
+            let value = core(Some(self.priority), value);
+            let value = self.filter(hook, value, args);
+            core(None, value)
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    fn keys_of(value: &Value) -> Vec<String> {
+        let array = value.as_array().unwrap_or_default();
+        let keys = array.iter();
+        keys.map(|(k, _)| String::from_utf8(k.to_php_string()).unwrap())
+            .collect()
+    }
+    let base = || object(vec![("contents", Value::Array(Vec::new()))]);
+    let partials = object(vec![("custom_header", Value::Array(Vec::new()))]);
+    let plain = filter_response(base(), partials.clone(), Some(text("menus")));
+    assert_eq!(keys_of(&plain), ["contents", "nav_menu_instance_args"]);
+    let without = filter_response(base(), partials.clone(), None);
+    assert_eq!(keys_of(&without), ["contents"]);
+    for (priority, seen_keys, out_keys) in [
+        (
+            10,
+            vec!["contents"],
+            vec!["contents", "ext", "nav_menu_instance_args"],
+        ),
+        (
+            11,
+            vec!["contents", "nav_menu_instance_args"],
+            vec!["contents", "nav_menu_instance_args", "ext"],
+        ),
+    ] {
+        let hook = Arc::new(At {
+            priority,
+            seen: Mutex::default(),
+            replace_menus: false,
+        });
+        let dispatch: Arc<dyn Dispatch> = hook.clone();
+        let out = scoped(&dispatch, || {
+            filter_response(base(), partials.clone(), Some(text("menus")))
+        });
+        assert_eq!(keys_of(&out), out_keys, "priority {priority}");
+        let seen = hook.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, seen_keys, "priority {priority}");
+        assert_eq!(seen[0].1, [Value::Null, partials.clone()]);
+    }
+    let later: Arc<dyn Dispatch> = Arc::new(At {
+        priority: 20,
+        seen: Mutex::default(),
+        replace_menus: true,
+    });
+    let out = scoped(&later, || {
+        filter_response(base(), partials, Some(text("menus")))
+    });
+    assert_eq!(
+        out.get_str("nav_menu_instance_args"),
+        Some(&text("changed"))
+    );
+}

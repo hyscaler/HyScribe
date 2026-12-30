@@ -429,9 +429,13 @@ impl Db {
         })
     }
 
-    /// Whether `author` has posts of any of `types`, published, or private
+    /// How many posts `author` has of any of `types`, published, or private
     /// too where a type's flag is set: `count_user_posts()`.
-    pub async fn has_posts(&self, author: u64, types: &[(String, bool)]) -> Result<bool, DbError> {
+    pub async fn count_user_posts(
+        &self,
+        author: u64,
+        types: &[(String, bool)],
+    ) -> Result<u64, DbError> {
         let mut sql = Sql::new(
             "SELECT COUNT(*) AS found FROM {prefix}posts WHERE post_author = ? AND (1 = 0",
         );
@@ -442,7 +446,15 @@ impl Db {
             sql.bind(Bind::Int(u64::from(*private)));
         }
         sql.push(")");
-        self.count(sql).await.map(|found| found > 0)
+        self.count(sql).await
+    }
+
+    /// Whether `author` has posts of any of `types`, published, or private
+    /// too where a type's flag is set: `count_user_posts() > 0`.
+    pub async fn has_posts(&self, author: u64, types: &[(String, bool)]) -> Result<bool, DbError> {
+        self.count_user_posts(author, types)
+            .await
+            .map(|found| found > 0)
     }
 
     /// The `found` of a `COUNT(*)`.

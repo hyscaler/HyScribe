@@ -419,3 +419,114 @@ fn an_extension_finds_the_post_the_excerpt_is_of() {
     });
     assert_eq!(made, b"One two three of 1");
 }
+
+/// `the_excerpt` runs `shortcode_unautop()` after `wpautop()`, so a
+/// standalone core shortcode loses its wrapping `<p>` and an unknown one
+/// keeps it.
+#[test]
+fn the_filtered_excerpt_unautops_shortcodes() {
+    let theme = twentytwentyfive();
+    let excerpt = |home: &[u8], text: &[u8]| {
+        let base = DefaultInstall {
+            home: home.to_vec(),
+        };
+        let post = Post {
+            content: Vec::new(),
+            excerpt: text.to_vec(),
+            password: Vec::new(),
+            ..base.post(1).unwrap()
+        };
+        let site = WithPost { base, post };
+        let request = Request::default();
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        renderer.context.post_id = Some(site.post.id);
+        String::from_utf8(renderer.the_excerpt_filtered(&site.post, None)).unwrap()
+    };
+    assert_eq!(
+        excerpt(b"http://127.0.0.1:8081", b"[gallery]"),
+        "[gallery]\n"
+    );
+    assert_eq!(
+        excerpt(b"http://127.0.0.1:8081", b"[unknown]"),
+        "<p>[unknown]</p>\n"
+    );
+    assert_eq!(
+        excerpt(
+            b"http://127.0.0.1:8081",
+            b"[caption]<a href=\"http://example.test/x\">x</a>[/caption]"
+        ),
+        "[caption]<a href=\"http://example.test/x\">x</a>[/caption]\n"
+    );
+}
+
+/// `wp_trim_words()` fires its `wp_trim_words` filter with the trimmed text,
+/// word count, more text and the original untrimmed HTML; calling it through
+/// the classic text helper fires the filter once, and a non-string answer
+/// leaves the trimmed text as it was.
+#[test]
+fn wp_trim_words_fires_its_filter() {
+    use std::sync::{Arc, Mutex};
+
+    use hyscribe_phpser::Value;
+
+    #[derive(Default)]
+    struct Trim {
+        calls: Mutex<Vec<(Value, Vec<Value>)>>,
+        answer: Option<Value>,
+    }
+    impl hyscribe_model::hooks::Dispatch for Trim {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "wp_trim_words"
+        }
+
+        fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((value.clone(), args.to_vec()));
+            self.answer.clone().unwrap_or(value)
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let raw = b"<p>One <b>two</b> three</p>";
+    assert_eq!(super::wp_trim_words(raw, 2, b"..."), b"One two...");
+    let trim = Arc::new(Trim {
+        calls: Mutex::default(),
+        answer: Some(Value::String(b"filtered".to_vec())),
+    });
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = trim.clone();
+    let got = hyscribe_model::hooks::scoped(&dispatch, || super::wp_trim_words(raw, 2, b"..."));
+    assert_eq!(got, b"filtered");
+    let calls = trim.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        [(
+            Value::String(b"One two...".to_vec()),
+            vec![
+                Value::Int(2),
+                Value::String(b"...".to_vec()),
+                Value::String(raw.to_vec()),
+            ],
+        )]
+    );
+    trim.calls.lock().unwrap().clear();
+    let through = hyscribe_model::hooks::scoped(&dispatch, || {
+        crate::classic::text_tag(
+            "wp_trim_words",
+            &[
+                Value::String(raw.to_vec()),
+                Value::Int(2),
+                Value::String(b"...".to_vec()),
+            ],
+        )
+    });
+    assert_eq!(through, Some(Ok(Value::String(b"filtered".to_vec()))));
+    assert_eq!(trim.calls.lock().unwrap().len(), 1);
+    let non_string: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Trim {
+        calls: Mutex::default(),
+        answer: Some(Value::Int(9)),
+    });
+    let kept = hyscribe_model::hooks::scoped(&non_string, || super::wp_trim_words(raw, 2, b"..."));
+    assert_eq!(kept, b"One two...");
+}

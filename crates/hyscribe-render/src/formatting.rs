@@ -10,6 +10,7 @@
 //! `\s` and `\b`). Each pass is linear in the input: no scan restarts from
 //! a position an earlier failed scan already covered.
 
+use hyscribe_model::hooks::{CoreFilter, apply_filters_among_untyped_with, has_filter};
 use hyscribe_phpser::{Value, php_trim, rawurlencode, urldecode};
 
 use crate::site::Site;
@@ -1148,15 +1149,57 @@ const TITLE_REPLACEMENTS: [(&[&[u8]], &[u8]); 6] = [
     (&[b"%c3%97"], b"x"),
 ];
 
+/// `sanitize_title( $title, $fallback_title, $context )`: runs
+/// `remove_accents()` in the `save` context, then the `sanitize_title`
+/// filter with core's `sanitize_title_with_dashes()` at priority 10, and
+/// falls back to `fallback` when the answer is empty or `false`.
+pub fn sanitize_title_with(title: &[u8], fallback: &[u8], context: &[u8]) -> Vec<u8> {
+    let save = context == b"save";
+    if !has_filter("sanitize_title") {
+        let slug = if save {
+            sanitize_title_with_dashes(&remove_accents(title), true)
+        } else {
+            sanitize_title_with_dashes(title, false)
+        };
+        return if slug.is_empty() {
+            fallback.to_vec()
+        } else {
+            slug
+        };
+    }
+    let initial = if save {
+        remove_accents(title).into_owned()
+    } else {
+        title.to_vec()
+    };
+    let core: Vec<CoreFilter<'_>> = vec![(
+        10,
+        Box::new(move |value| {
+            Value::String(sanitize_title_with_dashes(&value.to_php_string(), save))
+        }),
+    )];
+    let args = || {
+        vec![
+            Value::String(title.to_vec()),
+            Value::String(context.to_vec()),
+        ]
+    };
+    match apply_filters_among_untyped_with("sanitize_title", Value::String(initial), args, core) {
+        Value::String(slug) if !slug.is_empty() => slug,
+        Value::Bool(false) | Value::String(_) => fallback.to_vec(),
+        other => other.to_php_string(),
+    }
+}
+
 /// `sanitize_title( $title )`, in the save context.
 pub fn sanitize_title(title: &[u8]) -> Vec<u8> {
-    sanitize_title_with_dashes(&remove_accents(title), true)
+    sanitize_title_with(title, b"", b"save")
 }
 
 /// `sanitize_title_for_query( $title )`, as WordPress reads a slug from a
 /// request.
 pub fn sanitize_title_for_query(title: &[u8]) -> Vec<u8> {
-    sanitize_title_with_dashes(title, false)
+    sanitize_title_with(title, b"", b"query")
 }
 
 /// `sanitize_text_field( $text )`: invalid UTF-8 is dropped, tags are

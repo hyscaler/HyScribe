@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 
 use hyscribe_model::{CommentOrder, CommentQuery, CommentRow, User, UserOrder, UserQuery};
 
-use hyscribe_testkit::rest_cases;
+use hyscribe_testkit::{RestCase, rest_cases};
 
 use super::content::{Content, collate};
 
@@ -221,14 +221,17 @@ impl Content {
         self.user_selected(query).len() as u64
     }
 
-    pub(super) fn has_posts(&self, author: u64, types: &[(String, bool)]) -> bool {
-        self.posts.iter().any(|post| {
-            post.author == author
-                && types.iter().any(|(ty, private)| {
-                    *ty == post.post_type
-                        && (post.status == "publish" || (*private && post.status == "private"))
-                })
-        })
+    pub(super) fn count_user_posts(&self, author: u64, types: &[(String, bool)]) -> u64 {
+        self.posts
+            .iter()
+            .filter(|post| {
+                post.author == author
+                    && types.iter().any(|(ty, private)| {
+                        *ty == post.post_type
+                            && (post.status == "publish" || (*private && post.status == "private"))
+                    })
+            })
+            .count() as u64
     }
 }
 
@@ -710,6 +713,76 @@ fn statuses_are_listed_once_each() {
     assert_eq!(once.status, 200);
     assert_eq!((once.status, once.body), (many.status, many.body));
     assert_eq!(list("status[0][]=hold").status, 400);
+}
+
+/// `get_usernumposts` filters `count_user_posts()` where the users route
+/// decides whether a visitor may see a user: it can hide an author or reveal
+/// another, fails closed when unrun, and never overrides `REST_PUBLIC_USERS=off`.
+#[test]
+fn get_usernumposts_decides_whether_a_visitor_sees_a_user() {
+    use std::sync::{Arc, Mutex};
+
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    use hyscribe_phpser::Value;
+
+    struct Count {
+        answer: Value,
+        seen: Mutex<Vec<(Value, Vec<Value>)>>,
+    }
+    impl Dispatch for Count {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "get_usernumposts"
+        }
+
+        fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+            self.seen.lock().unwrap().push((value, args.to_vec()));
+            self.answer.clone()
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let content = super::content::default_install_more();
+    let ask = |public_users: bool, target: &str| {
+        let oracle = super::Oracle {
+            public_users,
+            ..super::Oracle::over(content, false)
+        };
+        let case = RestCase {
+            who: "visitor".into(),
+            method: "GET".into(),
+            target: target.into(),
+            flags: String::new(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: Vec::new(),
+        };
+        super::serve_with(&oracle, &case).status
+    };
+    let one = "/?rest_route=/wp/v2/users/1";
+    let none = "/?rest_route=/wp/v2/users/703";
+    assert_eq!(ask(true, one), 200);
+    assert_eq!(ask(true, none), 401);
+    let hide = Arc::new(Count {
+        answer: Value::String(b"0".to_vec()),
+        seen: Mutex::default(),
+    });
+    let dispatch: Arc<dyn Dispatch> = hide.clone();
+    assert_eq!(scoped(&dispatch, || ask(true, one)), 401);
+    let seen = hide.seen.lock().unwrap();
+    // Once for the dispatch and once for the `Allow` header, as in PHP.
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].0, Value::String(b"2".to_vec()));
+    assert_eq!(seen[0].1[0], Value::Int(1));
+    assert_eq!(seen[0].1[2], Value::Bool(false));
+    let show: Arc<dyn Dispatch> = Arc::new(Count {
+        answer: Value::String(b"1".to_vec()),
+        seen: Mutex::default(),
+    });
+    assert_eq!(scoped(&show, || ask(true, none)), 200);
+    assert_eq!(scoped(&show, || ask(false, one)), 401);
+    let broken = hyscribe_testkit::hooks::unrun(&["get_usernumposts"], None);
+    assert_eq!(scoped(&broken, || ask(true, one)), 401);
 }
 
 /// The theme's global styles are read by who may edit a post type shown in

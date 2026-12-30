@@ -36,13 +36,7 @@ pub fn text_tag(name: &str, args: &[Value]) -> Option<Result<Value, Unserved>> {
                 None | Some(Value::Null) => b"&hellip;".to_vec(),
                 Some(more) => more.to_php_string(),
             };
-            let trimmed = wp_trim_words(text, num, &more);
-            let args: [&dyn std::any::Any; 3] = [&num, &more, text];
-            Ok(Value::String(apply_filters(
-                "wp_trim_words",
-                trimmed,
-                &args,
-            )))
+            Ok(Value::String(wp_trim_words(text, num, &more)))
         }
         ("wpautop", [Value::String(text)] | [Value::String(text), _]) => {
             let br = args.get(1).is_none_or(|br| !br.is_empty());

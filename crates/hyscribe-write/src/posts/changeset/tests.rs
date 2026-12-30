@@ -176,6 +176,10 @@ async fn a_lock_is_taken_when_free_and_refreshed_when_ours() {
             set_lock(w, ctx, id).await?;
             locks.push(lock(w).await?);
         }
+        clear_lock(w, id).await?;
+        locks.push(lock(w).await?);
+        clear_lock(w, id).await?;
+        locks.push(lock(w).await?);
         Ok((format!("{}:1", ctx.now).into_bytes(), locks))
     })
     .await
@@ -185,6 +189,8 @@ async fn a_lock_is_taken_when_free_and_refreshed_when_ours() {
     assert_eq!(locks[2], Some(now));
     assert_eq!(locks[3], Some(b"1000:99".to_vec()));
     assert_eq!(locks[4], Some(b"1000".to_vec()));
+    assert_eq!(locks[5], None);
+    assert_eq!(locks[6], None);
 }
 
 /// What a save reads of a changeset: its status and content, its autosaves
@@ -359,7 +365,9 @@ async fn the_users_other_auto_drafts_are_dismissed_newest_first() {
             w.update_post(id, &post).await?;
             ids.push(id);
         }
-        dismiss_auto_drafts(w, 1, ids[2]).await?;
+        let first = dismiss_auto_drafts(w, 1, ids[2]).await?;
+        let second = dismiss_auto_drafts(w, 1, ids[2]).await?;
+        assert_eq!((first, second), (2, 0));
         let mut metas = Vec::new();
         for id in &ids {
             metas.push(w.object_meta_ids(Meta::Post, *id).await?);
@@ -376,24 +384,26 @@ async fn the_users_other_auto_drafts_are_dismissed_newest_first() {
     assert_eq!(kept, [Value::String(b"1".to_vec())]);
 }
 
-/// A publish's trash keeps the status and time PHP's trash keeps, and the
-/// row's name as it was.
+/// Trashing a changeset keeps its previous status and time in meta, and
+/// leaves its row's name as it was.
 #[tokio::test]
 async fn a_published_changeset_is_trashed_with_its_meta() {
     let _one = ONE_AT_A_TIME.lock().await;
-    let (post, status, time, now) = rolled_back(async |w, ctx| {
-        let id = insert(w, ctx, "publish", (UUID, b"", b"{}")).await?;
-        trash(w, ctx, id).await?;
-        let status = get_metadata(w, Meta::Post, id, "_wp_trash_meta_status").await?;
-        let time = get_metadata(w, Meta::Post, id, "_wp_trash_meta_time").await?;
-        Ok((row(w, id).await, status, time, ctx.now))
-    })
-    .await
-    .unwrap();
-    assert_eq!(post.status, "trash");
-    assert_eq!(post.name, UUID.as_bytes());
-    assert_eq!(status, [Value::String(b"publish".to_vec())]);
-    assert_eq!(time, [Value::String(now.to_string().into_bytes())]);
+    for previous in ["publish", "draft"] {
+        let (post, status, time, now) = rolled_back(async |w, ctx| {
+            let id = insert(w, ctx, previous, (UUID, b"", b"{}")).await?;
+            trash(w, ctx, id, previous).await?;
+            let status = get_metadata(w, Meta::Post, id, "_wp_trash_meta_status").await?;
+            let time = get_metadata(w, Meta::Post, id, "_wp_trash_meta_time").await?;
+            Ok((row(w, id).await, status, time, ctx.now))
+        })
+        .await
+        .unwrap();
+        assert_eq!(post.status, "trash");
+        assert_eq!(post.name, UUID.as_bytes());
+        assert_eq!(status, [Value::String(previous.as_bytes().to_vec())]);
+        assert_eq!(time, [Value::String(now.to_string().into_bytes())]);
+    }
 }
 
 /// An option setting's value is stored as its option; the GMT clock reads
@@ -426,6 +436,7 @@ async fn database_errors_end_every_changeset_step() {
         },
         async |w, id| {
             stored(w, id).await?;
+            clear_lock(w, id).await?;
             update(w, &admin(), id, Some("publish"), (b"Title", b"{}")).await?;
             let name = (Value::String(b"Name".to_vec()), Autoload::On);
             store_option(w, "blogname", name).await?;

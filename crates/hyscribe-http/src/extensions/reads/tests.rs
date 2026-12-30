@@ -267,6 +267,52 @@ async fn posts_are_read_of_readable_types_only() {
     assert_eq!(count, Ok("\"0\"".into()));
 }
 
+/// `count_user_posts` fires `get_usernumposts` with the numeric string count,
+/// user ID, sorted unique post types and `$public_only = true`.
+#[tokio::test(flavor = "multi_thread")]
+async fn count_user_posts_fires_get_usernumposts() {
+    use std::sync::Mutex;
+
+    use hyscribe_model::hooks::{Dispatch, scoped};
+
+    struct Count(Mutex<Vec<(Value, Vec<Value>)>>);
+    impl Dispatch for Count {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "get_usernumposts"
+        }
+
+        fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+            self.0.lock().unwrap().push((value, args.to_vec()));
+            Value::Int(42)
+        }
+
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading(true).await;
+    let hook = Arc::new(Count(Mutex::default()));
+    let dispatch: Arc<dyn Dispatch> = hook.clone();
+    let got = scoped(&dispatch, || {
+        told(
+            &theme,
+            "count_user_posts",
+            "[801, [\"post\", \"page\", \"post\"], true]",
+        )
+    });
+    assert_eq!(got, Ok("\"42\"".into()));
+    let seen = hook.0.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].1[0], Value::Int(801));
+    assert_eq!(
+        seen[0].1[1],
+        Value::Array(vec![
+            (Key::Int(0), Value::String(b"page".to_vec())),
+            (Key::Int(1), Value::String(b"post".to_vec())),
+        ])
+    );
+    assert_eq!(seen[0].1[2], Value::Bool(true));
+}
+
 /// Without author archives only authors of published posts are read, and
 /// none with the users endpoint closed too; with them, every user as PHP's.
 #[tokio::test(flavor = "multi_thread")]

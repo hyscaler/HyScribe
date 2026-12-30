@@ -2920,6 +2920,43 @@ async fn actions_read_the_site() {
     let rest = session_nonce(&site, &cookies, "wp_rest").await;
     let ours = page_of(response).await.replace(&rest, "%nonce:wp_rest%");
     assert_eq!(ours.as_bytes(), body);
+    // `customize_refresh_nonces` writes nothing and answers in shadow mode
+    // too; `customize_override_changeset_lock` stays 501 (ADR 0037); and
+    // `customize_dismiss_autosave_or_lock` refuses in shadow mode.
+    let refresh = Some((
+        "application/x-www-form-urlencoded",
+        "action=customize_refresh_nonces&wp_customize=on",
+    ));
+    let response = send(&site, "POST", "/hs-admin/admin-ajax", &cookies, refresh).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .unwrap(),
+        "application/json; charset=UTF-8"
+    );
+    let refreshed = page_of(response).await;
+    assert!(
+        refreshed.contains(&format!("\"save\":\"{saving}\"")),
+        "{refreshed}"
+    );
+    assert!(refreshed.contains("\"customize-menus\":"), "{refreshed}");
+    assert!(!refreshed.contains("\"update-widget\":"), "{refreshed}");
+    let take_lock = Some((
+        "application/x-www-form-urlencoded",
+        "action=customize_override_changeset_lock&wp_customize=on",
+    ));
+    let response = send(&site, "POST", "/hs-admin/admin-ajax", &cookies, take_lock).await;
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let dismiss_nonce = session_nonce(&site, &cookies, "customize_dismiss_autosave_or_lock").await;
+    let dismiss_body = format!(
+        "action=customize_dismiss_autosave_or_lock&wp_customize=on&nonce={dismiss_nonce}&dismiss_autosave=1"
+    );
+    let form = Some(("application/x-www-form-urlencoded", dismiss_body.as_str()));
+    let response = send(&site, "POST", "/hs-admin/admin-ajax", &cookies, form).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(page_of(response).await, READ_ONLY);
     let own = format!("/hs-admin/users?changeit=1&new_role=none&users[]=1&_wpnonce={nonce}");
     let response = send(&site, "GET", &own, &cookies, None).await;
     assert!(
@@ -2936,6 +2973,15 @@ async fn actions_read_the_site() {
     let missing = format!("/hs-admin/edit?action=trash&post[]=999&_wpnonce={posts}");
     let response = send(&site, "GET", &missing, &cookies, None).await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    // In primary mode (here unwritable, since no auto-draft exists to write),
+    // `Ajax::JsonStatus` sends the explicit 404 JSON status.
+    let primary = unwritable(site, "wp_").await;
+    let response = send(&primary, "POST", "/hs-admin/admin-ajax", &cookies, form).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        page_of(response).await,
+        r#"{"success":false,"data":"no_auto_draft_to_delete"}"#
+    );
 }
 
 /// A site icon from the database: in the admin bar and head, and on the

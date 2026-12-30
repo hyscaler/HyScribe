@@ -823,6 +823,32 @@ pub fn has_filter(hook: &str) -> bool {
     attached(hook).is_some()
 }
 
+/// `apply_filters( 'get_usernumposts', $count, $userid, $post_type, $public_only )`
+/// of `count_user_posts()`: sorts and deduplicates `post_types` as PHP does,
+/// passing `count` as a numeric string, and reports whether every callback ran.
+pub fn filter_user_num_posts(
+    count: u64,
+    userid: u64,
+    post_types: &[String],
+    public_only: bool,
+) -> (Value, Result<(), Unrun>) {
+    let initial = Value::String(count.to_string().into_bytes());
+    if !has_filter("get_usernumposts") {
+        return (initial, Ok(()));
+    }
+    let args = || {
+        let mut types: Vec<&str> = post_types.iter().map(String::as_str).collect();
+        types.sort_unstable();
+        types.dedup();
+        let types = list(&types, |ty| bytes(ty.as_bytes()));
+        let userid = i64::try_from(userid).unwrap_or(i64::MAX);
+        vec![Value::Int(userid), types, Value::Bool(public_only)]
+    };
+    checked("get_usernumposts", || {
+        apply_filters_among_untyped_with("get_usernumposts", initial, args, Vec::new())
+    })
+}
+
 /// `apply_filters( $hook, $value, ...$args )` where an answer of any type
 /// is taken, a `null` among them: a filter that may suppress what it is
 /// handed. The arguments are made only when an extension has a callback.

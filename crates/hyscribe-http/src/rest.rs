@@ -544,8 +544,10 @@ impl hyscribe_rest::Site for Rest<'_> {
         String::from_utf8_lossy(&link).into_owned()
     }
 
-    fn has_posts(&self, author: u64, types: &[(String, bool)]) -> bool {
-        self.reads.reads.wait(self.site.db.has_posts(author, types))
+    fn count_user_posts(&self, author: u64, types: &[(String, bool)]) -> u64 {
+        self.reads
+            .reads
+            .wait(self.site.db.count_user_posts(author, types))
     }
 
     fn posts_of_type(&self, post_type: &str) -> Vec<Post> {

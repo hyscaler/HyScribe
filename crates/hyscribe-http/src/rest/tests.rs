@@ -628,8 +628,8 @@ async fn authors_posts_are_read() {
     tokio::task::spawn_blocking(move || {
         let rest = Rest::new(LoginReads::new(&site, handle, now()), &site, 0, None);
         let types = [("post".to_string(), false)];
-        assert!(hyscribe_rest::Site::has_posts(&rest, 1, &types));
-        assert!(!hyscribe_rest::Site::has_posts(&rest, 2, &types));
+        assert_eq!(hyscribe_rest::Site::count_user_posts(&rest, 1, &types), 1);
+        assert_eq!(hyscribe_rest::Site::count_user_posts(&rest, 2, &types), 0);
         // `FIELD()` of no slugs, as PHP writes it, orders nothing.
         let slugs = UserQuery {
             order: (hyscribe_model::UserOrder::Nicenames, false),

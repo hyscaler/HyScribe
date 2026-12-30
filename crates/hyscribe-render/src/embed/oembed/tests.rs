@@ -3,6 +3,12 @@
 use super::*;
 use crate::embed::tests::Embeds;
 
+/// `wp_embed_defaults()` without a `$content_width`.
+const DEFAULTS: Size = Size {
+    width: 500,
+    height: 750,
+};
+
 /// `oembed_result` sees every embed and can drop one.
 #[derive(Debug)]
 struct Dropping;
@@ -30,11 +36,11 @@ fn hooks_change_results() {
     site.hooks = Box::new(Dropping);
     let page = |name: &str| format!("http://pages.test:8080/oembed/{name}.html").into_bytes();
     assert!(matches!(
-        wp_oembed_get(&site, &page("link"), crate::embed::DEFAULTS),
+        wp_oembed_get(&site, &page("link"), DEFAULTS),
         Got::Failed
     ));
     assert!(matches!(
-        wp_oembed_get(&site, &page("photo"), crate::embed::DEFAULTS),
+        wp_oembed_get(&site, &page("photo"), DEFAULTS),
         Got::Html(_)
     ));
     let theme = crate::theme::twentytwentyfive();
@@ -140,10 +146,7 @@ fn matches_providers_as_their_patterns_say() {
     let videopress = get_provider(&site, b"https://videopress.com/v/x").unwrap();
     assert!(videopress.ends_with(b"?for=http%3A%2F%2F127.0.0.1%3A8081"));
     let page = b"http://pages.test:8080/oembed/rich.html";
-    assert!(matches!(
-        wp_oembed_get(&site, page, crate::embed::DEFAULTS),
-        Got::Html(_)
-    ));
+    assert!(matches!(wp_oembed_get(&site, page, DEFAULTS), Got::Html(_)));
     assert_eq!(*site.limits.borrow(), [Some(153_600), None]);
 }
 
@@ -232,4 +235,46 @@ fn a_url_past_the_limit_has_no_provider() {
     assert!(get_provider(&site, &url(MAX_URL)).is_some());
     assert!(get_provider(&site, &url(MAX_URL + 1)).is_none());
     assert!(get_provider(&site, b"xhttp://youtu.be/a").is_some());
+}
+
+/// `_strip_newlines()` drops the line breaks of an answer that has any, keeps
+/// those inside `<pre>` blocks of any case, and leaves a lone carriage
+/// return.
+#[test]
+fn line_breaks_go_except_in_pre_blocks() {
+    let strip = |html: &str| String::from_utf8(strip_newlines(html.as_bytes().to_vec())).unwrap();
+    assert_eq!(strip("a <b>\r\nc</b>\nd\re"), "a <b>c</b>d\re");
+    assert_eq!(strip("<pre>a\nb</pre>"), "<pre>a\nb</pre>");
+    let pre = "<p>a\nb</p><PRE class=\"x\">l1\n  l2\r\n</Pre>\n<p>c</p>";
+    assert_eq!(
+        strip(pre),
+        "<p>ab</p><PRE class=\"x\">l1\n  l2\r\n</Pre><p>c</p>"
+    );
+    // Two blocks alike are both kept, and a block with nothing in it takes
+    // the next one's end.
+    let twice = "x\n<pre>a\nb</pre>\ny<pre>a\nb</pre>";
+    assert_eq!(strip(twice), "x<pre>a\nb</pre>y<pre>a\nb</pre>");
+    assert_eq!(
+        strip("<pre></pre>\n<pre>x\n</pre>\n"),
+        "<pre></pre>\n<pre>x\n</pre>"
+    );
+    // A tag that is never closed, or never ends, holds nothing.
+    assert_eq!(strip("a\n<pre>b\nc"), "a<pre>bc");
+    assert_eq!(strip("a\n<pre b\nc</pre>"), "a<pre bc</pre>");
+    // No line break, nothing to do.
+    assert_eq!(strip("a <pre>b</pre> c"), "a <pre>b</pre> c");
+    // Past the limit the answer keeps its breaks, whose cost it bounds.
+    let many = "<pre>a</pre>\n".repeat(MAX_PRE + 1);
+    assert_eq!(strip(&many), many);
+    let limit = "<pre>a</pre>\n".repeat(MAX_PRE);
+    assert_eq!(strip(&limit), "<pre>a</pre>".repeat(MAX_PRE));
+}
+
+/// The filter runs on the HTML of every type of answer, not only rich ones.
+#[test]
+fn every_type_of_answer_is_stripped() {
+    let site = Embeds::new();
+    let data = parse_json(br#"{"type":"link","title":"a\nb"}"#).unwrap();
+    let html = data2html(&site, &data, b"http://u.test/").unwrap();
+    assert_eq!(html, b"<a href=\"http://u.test/\">ab</a>");
 }

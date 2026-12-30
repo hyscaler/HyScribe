@@ -12,16 +12,10 @@ use crate::formatting::{CORE_SHORTCODE_TAGS, ent2ncr, wptexturize};
 use crate::site::{Archive, Taxonomy};
 
 /// `get_the_archive_title()` in `archive`. `posted` is the global post's
-/// date, which date archives show; `date_format` the option of that name.
+/// date, which date archives show; a day's is always `F j, Y`.
 /// Without `show_prefix`, the title alone, as with an empty
 /// `get_the_archive_title_prefix`.
-pub fn archive_title(
-    archive: &Archive,
-    posted: &str,
-    zone: Zone,
-    date_format: &[u8],
-    show_prefix: bool,
-) -> Vec<u8> {
+pub fn archive_title(archive: &Archive, posted: &str, zone: Zone, show_prefix: bool) -> Vec<u8> {
     let date = |format: &str| date::format(format, posted, zone).into_bytes();
     // The term's name through the `single_cat_title` or `single_tag_title` filters.
     let name = |term: &Option<Term>| {
@@ -44,7 +38,7 @@ pub fn archive_title(
         Archive::Date => (b"", b"Archives".to_vec()),
         Archive::Year => (b"Year:", date("Y")),
         Archive::Month => (b"Month:", date("F Y")),
-        Archive::Day => (b"Day:", date(&String::from_utf8_lossy(date_format))),
+        Archive::Day => (b"Day:", date("F j, Y")),
         // get_the_author() of `$authordata`, the queried user, through
         // the `the_author` filter's ent2ncr().
         Archive::Author(_, user) => (

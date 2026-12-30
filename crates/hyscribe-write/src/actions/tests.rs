@@ -26,8 +26,9 @@ use crate::menus::{
     wp_update_nav_menu_object,
 };
 use crate::options::{
-    Meta, add_metadata, add_option, delete_metadata, delete_option, get_option, update_metadata,
-    update_option,
+    Meta, add_metadata, add_option, delete_metadata, delete_metadata_by_mid, delete_option,
+    delete_site_transient, delete_transient, get_option, set_site_transient, set_transient,
+    update_metadata, update_metadata_by_mid, update_option,
 };
 use crate::posts::{
     Context, PostArgs, stick_post, wp_delete_post, wp_insert_post, wp_publish_post,
@@ -160,8 +161,42 @@ fn save_action(hook: &str) -> bool {
             .iter()
             .any(|done| hook == format!("{done}_{x}"))
     });
-    FIXED.contains(&hook) || meta || typed || moved || termed
+    FIXED.contains(&hook) || meta || typed || moved || termed || MORE.contains(&hook)
 }
+
+/// The actions the golden records for the cases named `hooks-` alone: the
+/// before actions of meta, the older post and comment ones and the
+/// transients', of the transient `ext_t`.
+const MORE: &[&str] = &[
+    "add_post_meta",
+    "update_post_meta",
+    "delete_post_meta",
+    "add_term_meta",
+    "update_term_meta",
+    "delete_term_meta",
+    "add_user_meta",
+    "update_user_meta",
+    "delete_user_meta",
+    "add_comment_meta",
+    "update_comment_meta",
+    "delete_comment_meta",
+    "update_postmeta",
+    "updated_postmeta",
+    "delete_postmeta",
+    "deleted_postmeta",
+    "update_commentmeta",
+    "updated_commentmeta",
+    "delete_commentmeta",
+    "deleted_commentmeta",
+    "set_transient",
+    "deleted_transient",
+    "set_site_transient",
+    "deleted_site_transient",
+    "set_transient_ext_t",
+    "delete_transient_ext_t",
+    "set_site_transient_ext_t",
+    "delete_site_transient_ext_t",
+];
 
 /// Records the save actions and filters fired, each with its arguments as
 /// JSON, and answers `preprocess_comment` with the golden's changes when told
@@ -399,6 +434,32 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
                 .await
                 .unwrap();
             0
+        }
+        "hooks-meta-add-unique"
+        | "hooks-meta-update-changed"
+        | "hooks-meta-update-unchanged"
+        | "hooks-meta-update-previous"
+        | "hooks-meta-update-previous-miss"
+        | "hooks-meta-update-previous-same"
+        | "hooks-meta-delete-key"
+        | "hooks-meta-delete-row"
+        | "hooks-meta-update-row" => add_metadata(write, Meta::Post, 1, "_ext", &text("a"), false)
+            .await
+            .unwrap()
+            .unwrap(),
+        "hooks-meta-update-two-rows" | "hooks-meta-delete-key-value" => {
+            for value in ["a", "b"] {
+                add_metadata(write, Meta::Post, 1, "_ext", &text(value), false)
+                    .await
+                    .unwrap();
+            }
+            0
+        }
+        "hooks-comment-meta-row" => {
+            add_metadata(write, Meta::Comment, 1, "_ext", &text("a"), false)
+                .await
+                .unwrap()
+                .unwrap()
         }
         "option-delete" => u64::from(
             add_option(write, "ext_new", &text("v"), None)
@@ -707,6 +768,120 @@ async fn other_case(
                 .await
                 .map_err(boxed)?;
         }
+        "hooks-meta-add" | "hooks-meta-update-new" => {
+            let value = text("a");
+            let done = match name {
+                "hooks-meta-add" => add_metadata(write, Meta::Post, 1, "_ext", &value, false)
+                    .await
+                    .map(drop),
+                _ => update_metadata(write, Meta::Post, 1, "_ext", &value, &any)
+                    .await
+                    .map(drop),
+            };
+            done.map_err(boxed)?;
+        }
+        "hooks-meta-add-unique" => {
+            let value = text("b");
+            let added = add_metadata(write, Meta::Post, 1, "_ext", &value, true);
+            assert!(added.await.map_err(boxed)?.is_none());
+        }
+        "hooks-meta-update-changed"
+        | "hooks-meta-update-unchanged"
+        | "hooks-meta-update-previous"
+        | "hooks-meta-update-previous-miss"
+        | "hooks-meta-update-previous-same"
+        | "hooks-meta-update-two-rows" => {
+            let (value, previous) = match name {
+                "hooks-meta-update-changed" => ("b", None),
+                "hooks-meta-update-unchanged" => ("a", None),
+                "hooks-meta-update-previous" => ("b", Some("a")),
+                "hooks-meta-update-previous-miss" => ("b", Some("zz")),
+                "hooks-meta-update-previous-same" => ("a", Some("a")),
+                _ => ("c", None),
+            };
+            let previous = previous.map_or_else(|| any.clone(), text);
+            update_metadata(write, Meta::Post, 1, "_ext", &text(value), &previous)
+                .await
+                .map_err(boxed)?;
+        }
+        "hooks-meta-delete-key" | "hooks-meta-delete-key-value" | "hooks-meta-delete-missing" => {
+            let value = if name == "hooks-meta-delete-key-value" {
+                text("b")
+            } else {
+                any.clone()
+            };
+            delete_metadata(write, Meta::Post, 1, "_ext", &value, false)
+                .await
+                .map_err(boxed)?;
+        }
+        "hooks-meta-delete-row" | "hooks-meta-delete-row-missing" => {
+            let id = if name == "hooks-meta-delete-row" {
+                state
+            } else {
+                999_999
+            };
+            delete_metadata_by_mid(write, Meta::Post, id)
+                .await
+                .map_err(boxed)?;
+        }
+        "hooks-meta-update-row" => {
+            for (id, key, value) in [
+                (state, "_ext", "a"),
+                (state, "_ext", "b"),
+                (state, "_ext2", "b"),
+                (999_999, "_ext", "b"),
+            ] {
+                update_metadata_by_mid(write, Meta::Post, id, key, text(value))
+                    .await
+                    .map_err(boxed)?;
+            }
+        }
+        "hooks-comment-meta-row" => {
+            update_metadata_by_mid(write, Meta::Comment, state, "_ext", text("b"))
+                .await
+                .map_err(boxed)?;
+            delete_metadata_by_mid(write, Meta::Comment, state)
+                .await
+                .map_err(boxed)?;
+        }
+        "hooks-comment-meta" | "hooks-term-meta" | "hooks-user-meta" => {
+            let meta = match name {
+                "hooks-comment-meta" => Meta::Comment,
+                "hooks-term-meta" => Meta::Term,
+                _ => Meta::User,
+            };
+            add_metadata(write, meta, 1, "_ext", &text("a"), false)
+                .await
+                .map_err(boxed)?;
+            for value in ["b", "b"] {
+                update_metadata(write, meta, 1, "_ext", &text(value), &any)
+                    .await
+                    .map_err(boxed)?;
+            }
+            delete_metadata(write, meta, 1, "_ext", &any, false)
+                .await
+                .map_err(boxed)?;
+        }
+        "hooks-transient" | "hooks-site-transient" => {
+            let site = name == "hooks-site-transient";
+            for value in ["v", "v", "w"] {
+                let value = text(value);
+                match site {
+                    false => set_transient(write, "ext_t", &value, 0).await.map(drop),
+                    true => set_site_transient(write, "ext_t", &value, 0)
+                        .await
+                        .map(drop),
+                }
+                .map_err(boxed)?;
+            }
+            for _ in 0..2 {
+                match site {
+                    false => delete_transient(write, "ext_t").await.map(drop),
+                    true => delete_site_transient(write, "ext_t").await.map(drop),
+                }
+                .map_err(boxed)?;
+            }
+        }
         "term-meta" | "user-meta" | "comment-meta" => {
             let meta = match name {
                 "term-meta" => Meta::Term,
@@ -989,6 +1164,13 @@ fn case_names() -> Vec<&'static str> {
             names.push(name);
         }
     }
+    // Cases that fire no action the golden records leave no line of their own.
+    names.extend([
+        "hooks-meta-add-unique",
+        "hooks-meta-update-unchanged",
+        "hooks-meta-delete-missing",
+        "hooks-meta-delete-row-missing",
+    ]);
     names
 }
 
@@ -1046,9 +1228,15 @@ async fn writes_fire_php_s_save_actions() {
         drop(write);
         let end = crate::now();
         let fired = recorder.0.lock().unwrap().clone();
+        // The golden records those only for its `hooks-` cases.
+        let wanted = |line: &&String| {
+            let hook = line.split('\t').next().unwrap_or_default();
+            name.starts_with("hooks-") || !MORE.contains(&hook)
+        };
         ours.extend(
             fired
                 .iter()
+                .filter(wanted)
                 .map(|line| format!("{name}\t{}", masked(line, (start, end)))),
         );
     }
@@ -1213,6 +1401,31 @@ fn secrets_never_reach_an_extension() {
         assert_eq!(meta(hook, "_export_data_raw"), None);
         assert_eq!(meta(hook, "_export_file_name"), None);
     }
+    // The old post meta actions name the key as the others do, and
+    // `add_{$type}_meta` is handed the object first and the key second.
+    for hook in ["update_postmeta", "updated_postmeta", "delete_postmeta"] {
+        assert_eq!(meta(hook, "_export_data_raw"), None, "{hook}");
+        assert!(meta(hook, "_edit_lock").is_some(), "{hook}");
+    }
+    let adding = |hook: &str, key: &str| redacted(hook, vec![Value::Int(1), text(key), text("x")]);
+    assert_eq!(adding("add_user_meta", "session_tokens"), None);
+    assert_eq!(adding("add_post_meta", "_export_file_path"), None);
+    assert!(adding("add_user_meta", "nickname").is_some());
+    // A secret transient is named by the first argument or by the hook.
+    for name in ["auth_key", "recovery_keys"] {
+        for hook in ["set_transient", "deleted_transient", "set_site_transient"] {
+            assert_eq!(redacted(hook, vec![text(name), text("x")]), None);
+        }
+        for hook in [
+            "set_transient_",
+            "delete_transient_",
+            "delete_site_transient_",
+        ] {
+            assert_eq!(redacted(&format!("{hook}{name}"), vec![text("x")]), None);
+        }
+    }
+    assert!(redacted("set_transient", vec![text("feed"), text("x")]).is_some());
+    assert!(redacted("set_transient_feed", vec![text("x")]).is_some());
     assert!(meta("added_post_meta", "_export_file").is_some());
     assert!(meta("added_term_meta", "_export_file_name").is_some());
     assert!(redacted("updated_option", vec![text("blogname")]).is_some());

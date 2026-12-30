@@ -52,7 +52,7 @@ fn term_archive_titles_match_php() {
             .split("</h1>")
             .next()
             .unwrap();
-        let ours = archive_title(&archive, "", Zone::Utc, b"", true);
+        let ours = archive_title(&archive, "", Zone::Utc, true);
         assert_eq!(String::from_utf8_lossy(&ours), php, "{path}");
     }
 }
@@ -63,8 +63,18 @@ fn term_archive_titles_match_php() {
 #[test]
 fn an_archive_of_no_queried_term_is_titled_archives() {
     let archive = Archive::Custom("ext_group".into(), b"Group".to_vec(), None);
-    let ours = archive_title(&archive, "", Zone::Utc, b"", true);
+    let ours = archive_title(&archive, "", Zone::Utc, true);
     assert_eq!(String::from_utf8_lossy(&ours), "Archives");
+}
+
+/// A day's archive is titled in `F j, Y` whatever the site's date format.
+#[test]
+fn a_day_archive_is_titled_in_its_own_format() {
+    let ours = archive_title(&Archive::Day, "2026-03-05 10:00:00", Zone::Utc, true);
+    assert_eq!(
+        String::from_utf8_lossy(&ours),
+        "Day: <span>March 5, 2026</span>"
+    );
 }
 
 /// `get_the_archive_title_prefix` and `get_the_archive_title` of an
@@ -84,7 +94,7 @@ fn an_extension_filters_the_prefix_and_the_title() {
     let archive = Archive::Term(Taxonomy::Tag, Some(term));
     let titled = |answers: &[(&str, Value)], show_prefix: bool| {
         let (title, fired) = hyscribe_testkit::hooks::recorded(answers, || {
-            archive_title(&archive, "", Zone::Utc, b"", show_prefix)
+            archive_title(&archive, "", Zone::Utc, show_prefix)
         });
         (String::from_utf8(title).unwrap(), fired)
     };

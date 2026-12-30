@@ -2197,3 +2197,43 @@ fn a_uuid_is_five_groups_of_hexadecimal_digits() {
         assert!(!is_uuid(not), "{not}");
     }
 }
+
+/// A plugin's `editable_roles` filter narrows the roles the Users list
+/// gives, and one that fails or answers no array leaves none: only the
+/// roles it keeps, and "none", are given.
+#[test]
+fn the_users_list_gives_the_roles_a_filter_leaves() {
+    let site = role("administrator");
+    let users = nonce("bulk-users");
+    let change = |role: &str| format!("users.php?changeit=1&new_role={role}&users[]=801&{users}");
+    for role in ["editor", "none"] {
+        assert_eq!(outcome(&site, &change(role), None), Some(501), "{role}");
+    }
+    assert_eq!(outcome(&site, &change("bogus"), None), Some(403));
+    let author = Value::Array(vec![(
+        hyscribe_phpser::Key::String(b"author".to_vec()),
+        Value::Array(vec![(
+            hyscribe_phpser::Key::String(b"name".to_vec()),
+            Value::String(b"Author".to_vec()),
+        )]),
+    )]);
+    let answers = [("editable_roles", author)];
+    let (results, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+        ["editor", "author", "none"].map(|role| outcome(&site, &change(role), None))
+    });
+    assert_eq!(results, [Some(403), Some(501), Some(501)]);
+    // Asked of each role given, not of "none".
+    let asked: Vec<_> = fired
+        .iter()
+        .filter(|(hook, _, _)| hook == "editable_roles")
+        .collect();
+    assert_eq!(asked.len(), 2);
+    let answers = [("editable_roles", Value::String(b"all".to_vec()))];
+    let (answered, _) =
+        hyscribe_testkit::hooks::recorded(&answers, || outcome(&site, &change("editor"), None));
+    assert_eq!(answered, Some(403));
+    let failing = hyscribe_testkit::hooks::unrun(&["editable_roles"], None);
+    let failed =
+        hyscribe_model::hooks::scoped(&failing, || outcome(&site, &change("editor"), None));
+    assert_eq!(failed, Some(403));
+}

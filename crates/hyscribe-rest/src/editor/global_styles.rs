@@ -207,10 +207,10 @@ fn post_response(context: &Context, params: &Params, post: &Post) -> Result<Resp
     Ok(response)
 }
 
-/// `get_theme_item_permissions_check()`: who may `edit_theme_options` may
-/// edit posts too.
+/// `get_theme_item_permissions_check()`: who may edit posts of a type shown
+/// in REST, or `edit_theme_options`.
 fn permission(context: &Context, _: &Params) -> Result<(), RestError> {
-    if can_edit_any(context) {
+    if can_edit_any(context) || context.can("edit_theme_options") {
         return Ok(());
     }
     let message = "Sorry, you are not allowed to access the global styles on this site.";

@@ -42,31 +42,37 @@ use oembed::{Got, wp_oembed_get};
 /// What a failed embed caches.
 const UNKNOWN: &[u8] = b"{{unknown}}";
 
-/// `wp_embed_defaults()` without a `$content_width`.
-const DEFAULTS: Size = Size {
-    width: 500,
-    height: 750,
-};
+/// `wp_embed_defaults()` before its filter: the theme's `$content_width`, or
+/// 500, wide, and one and a half times that high up to 1000.
+fn core_defaults(site: &dyn Site) -> Size {
+    let width = Some(site.content_width()).filter(|width| *width != 0);
+    let width = width.unwrap_or(500);
+    Size {
+        width,
+        height: (-(width.saturating_mul(-3)).div_euclid(2)).min(1000),
+    }
+}
 
 /// `wp_embed_defaults( $url )`: the size, `width` and `height` as the
 /// `embed_defaults` filter of the extensions leaves them. An answer that is
 /// not an array, or lacks a side, keeps core's.
-fn embed_defaults(url: &[u8]) -> Size {
+fn embed_defaults(site: &dyn Site, url: &[u8]) -> Size {
+    let core = core_defaults(site);
     if !has_filter("embed_defaults") {
-        return DEFAULTS;
+        return core;
     }
     let sides = Value::Array(vec![
-        (Key::String(b"width".to_vec()), Value::Int(DEFAULTS.width)),
-        (Key::String(b"height".to_vec()), Value::Int(DEFAULTS.height)),
+        (Key::String(b"width".to_vec()), Value::Int(core.width)),
+        (Key::String(b"height".to_vec()), Value::Int(core.height)),
     ]);
     let answer = apply_filters("embed_defaults", sides, &[&Value::String(url.to_vec())]);
     let Value::Array(entries) = &answer else {
-        return DEFAULTS;
+        return core;
     };
     let side = |name, core| given(entries, name).map_or(core, Value::to_int);
     Size {
-        width: side("width", DEFAULTS.width),
-        height: side("height", DEFAULTS.height),
+        width: side("width", core.width),
+        height: side("height", core.height),
     }
 }
 
@@ -86,7 +92,7 @@ pub(crate) fn oembed_html(
     fetched: &std::cell::Cell<u32>,
 ) -> Option<Vec<u8>> {
     let cache = site.oembed_cache();
-    let defaults = embed_defaults(url);
+    let defaults = embed_defaults(site, url);
     let key =
         cache.map(|_| OembedCache::key(&site.home_url(), url, defaults.width, defaults.height));
     let now = std::time::Instant::now();
@@ -283,11 +289,11 @@ fn handler(url: &[u8]) -> Option<Handler<'_>> {
 
 /// The size `$attr`, over `wp_embed_defaults()`, asks for, and
 /// `md5( $url . serialize( $attr ) )`, which names the embed's cache.
-fn cache_key(url: &[u8], attr: &[(Key, Value)]) -> (Size, String) {
+fn cache_key(site: &dyn Site, url: &[u8], attr: &[(Key, Value)]) -> (Size, String) {
     // `WP_Embed::shortcode()` asks for the defaults, and so does
     // `get_embed_handler_html()` after it, which the filter hears as well.
-    embed_defaults(url);
-    let defaults = embed_defaults(url);
+    embed_defaults(site, url);
+    let defaults = embed_defaults(site, url);
     let mut args = vec![
         (Key::String(b"width".to_vec()), Value::Int(defaults.width)),
         (Key::String(b"height".to_vec()), Value::Int(defaults.height)),
@@ -349,7 +355,7 @@ pub fn embeds_own_site(site: &dyn Site, post: u64, content: &[u8]) -> bool {
         own(site, &url)
             && handler(&url).is_none()
             && site
-                .post_meta(post, &format!("_oembed_{}", cache_key(&url, attr).1))
+                .post_meta(post, &format!("_oembed_{}", cache_key(site, &url, attr).1))
                 .is_none_or(|cache| is_empty_string(&cache))
     };
     let mut found = false;
@@ -452,7 +458,7 @@ impl Renderer<'_> {
         let Some(post) = self.context.post_id else {
             return Err(url);
         };
-        let (size, suffix) = cache_key(&url, attr);
+        let (size, suffix) = cache_key(site, &url, attr);
         let key = format!("_oembed_{suffix}");
         let cache = site.post_meta(post, &key).unwrap_or_default();
         if cache == UNKNOWN {

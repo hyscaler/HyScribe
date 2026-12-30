@@ -1024,13 +1024,27 @@ fn extension_templates_are_saved_and_reverted() {
     assert_eq!(save.meta_input, [("origin", origin)]);
     let revert = r#"{"source":"theme"}"#;
     let asked = |slug: &str| Asked::new("administrator", "POST", &target(slug), revert);
-    // Nothing saved to delete.
-    let unsaved = on(
+    // Nothing saved to delete: PHP deletes nothing and answers the template,
+    // whatever the outcome of the write of post 0 says.
+    let (unsaved, served) = on(
         &oracle("administrator", &[]),
         &asked("single-product"),
+        Outcome::Refused("rest_cannot_delete"),
+    );
+    assert!(matches!(
+        unsaved.map(|plan| plan.write),
+        Some(Write::Delete(0))
+    ));
+    assert_eq!(served.status, 200);
+    assert!(String::from_utf8_lossy(&served.body).contains(r#""source":"plugin""#));
+    // Nothing saved, and nothing to fall back to.
+    let (none, served) = on(
+        &oracle("administrator", &[]),
+        &Asked::new("administrator", "POST", &target("nowhere"), revert),
         Outcome::Written(1),
     );
-    assert_eq!(unsaved.1.status, 501);
+    assert!(none.is_none());
+    assert_eq!(served.status, 404);
     let saved = |slug: &str, id: u64| {
         format!(
             "INSERT INTO `wp_terms` VALUES (761,'twentytwentyfive','twentytwentyfive',0);\n\
@@ -1932,6 +1946,55 @@ fn roles_are_added_once_each() {
         panic!("not planned");
     };
     assert_eq!(save.roles, Some(vec![b"administrator".to_vec()]));
+}
+
+/// A plugin's `editable_roles` filter limits the roles a user is given: a role
+/// it drops, an answer that is no array and a callback that did not run to its
+/// end each refuse with 403, and one it keeps is planned.
+#[test]
+fn the_editable_roles_filter_limits_the_roles_given() {
+    let asked = |role: &str| {
+        let body = format!(r#"{{"roles":["{role}"]}}"#);
+        Asked::new("administrator", "POST", "/wp/v2/users/1", &body)
+    };
+    let given = |role: &str| {
+        on(
+            &oracle("administrator", &[]),
+            &asked(role),
+            Outcome::Written(1),
+        )
+    };
+    let role = |name: &str| {
+        let name = Value::String(name.as_bytes().to_vec());
+        let entry = Value::Array(vec![(Key::String(b"name".to_vec()), name.clone())]);
+        (
+            Key::String(name.as_bytes().map(<[u8]>::to_vec).unwrap_or_default()),
+            entry,
+        )
+    };
+    assert!(given("administrator").0.is_some());
+    let kept = Value::Array(vec![role("editor")]);
+    let (editor, fired) =
+        hyscribe_testkit::hooks::recorded(&[("editable_roles", kept.clone())], || {
+            given("administrator")
+        });
+    assert!(editor.0.is_none());
+    assert_eq!(editor.1.status, 403);
+    assert!(
+        String::from_utf8_lossy(&editor.1.body).contains("not allowed to give users that role")
+    );
+    assert!(fired.iter().any(|(hook, _, _)| hook == "editable_roles"));
+    let both = Value::Array(vec![role("editor"), role("administrator")]);
+    let (listed, _) =
+        hyscribe_testkit::hooks::recorded(&[("editable_roles", both)], || given("administrator"));
+    assert!(listed.0.is_some());
+    let none = Value::String(b"all".to_vec());
+    let (refused, _) =
+        hyscribe_testkit::hooks::recorded(&[("editable_roles", none)], || given("administrator"));
+    assert_eq!(refused.1.status, 403);
+    let failing = hyscribe_testkit::hooks::unrun(&["editable_roles"], None);
+    let failed = hyscribe_model::hooks::scoped(&failing, || given("administrator"));
+    assert_eq!(failed.1.status, 403);
 }
 
 /// `reference/rest/media.sql`'s attachments, as `role` sees the site.

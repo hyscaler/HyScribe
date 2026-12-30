@@ -353,6 +353,124 @@ return array(
 			delete_comment_meta( 1, '_ext' );
 		},
 	),
+	// Meta and transients with the actions before a write and the older ones
+	// (the `hooks-` cases record those too).
+	'hooks-meta-add'                  => array(
+		'action' => fn() => add_post_meta( 1, '_ext', 'a' ),
+	),
+	'hooks-meta-add-unique'           => array(
+		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
+		'action' => fn() => add_post_meta( 1, '_ext', 'b', true ),
+	),
+	'hooks-meta-update-changed'       => array(
+		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
+		'action' => fn() => update_post_meta( 1, '_ext', 'b' ),
+	),
+	'hooks-meta-update-unchanged'     => array(
+		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
+		'action' => fn() => update_post_meta( 1, '_ext', 'a' ),
+	),
+	'hooks-meta-update-previous'      => array(
+		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
+		'action' => fn() => update_post_meta( 1, '_ext', 'b', 'a' ),
+	),
+	'hooks-meta-update-previous-miss' => array(
+		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
+		'action' => fn() => update_post_meta( 1, '_ext', 'b', 'zz' ),
+	),
+	'hooks-meta-update-previous-same' => array(
+		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
+		'action' => fn() => update_post_meta( 1, '_ext', 'a', 'a' ),
+	),
+	'hooks-meta-update-two-rows'      => array(
+		'setup'  => function () {
+			add_post_meta( 1, '_ext', 'a' );
+			add_post_meta( 1, '_ext', 'b' );
+		},
+		'action' => fn() => update_post_meta( 1, '_ext', 'c' ),
+	),
+	'hooks-meta-update-new'           => array(
+		'action' => fn() => update_post_meta( 1, '_ext', 'a' ),
+	),
+	'hooks-meta-delete-key'           => array(
+		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
+		'action' => fn() => delete_post_meta( 1, '_ext' ),
+	),
+	'hooks-meta-delete-key-value'     => array(
+		'setup'  => function () {
+			add_post_meta( 1, '_ext', 'a' );
+			add_post_meta( 1, '_ext', 'b' );
+		},
+		'action' => fn() => delete_post_meta( 1, '_ext', 'b' ),
+	),
+	'hooks-meta-delete-missing'       => array(
+		'action' => fn() => delete_post_meta( 1, '_ext' ),
+	),
+	'hooks-meta-delete-row'           => array(
+		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
+		'action' => fn( $id ) => delete_metadata_by_mid( 'post', $id ),
+	),
+	'hooks-meta-delete-row-missing'   => array(
+		'action' => fn() => delete_metadata_by_mid( 'post', 999999 ),
+	),
+	'hooks-meta-update-row'           => array(
+		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
+		'action' => function ( $id ) {
+			update_metadata_by_mid( 'post', $id, 'a', '_ext' );
+			update_metadata_by_mid( 'post', $id, 'b', '_ext' );
+			update_metadata_by_mid( 'post', $id, 'b', '_ext2' );
+			update_metadata_by_mid( 'post', 999999, 'b', '_ext' );
+		},
+	),
+	'hooks-comment-meta'              => array(
+		'action' => function () {
+			add_comment_meta( 1, '_ext', 'a' );
+			update_comment_meta( 1, '_ext', 'b' );
+			update_comment_meta( 1, '_ext', 'b' );
+			delete_comment_meta( 1, '_ext' );
+		},
+	),
+	'hooks-comment-meta-row'          => array(
+		'setup'  => fn() => add_comment_meta( 1, '_ext', 'a' ),
+		'action' => function ( $id ) {
+			update_metadata_by_mid( 'comment', $id, 'b', '_ext' );
+			delete_metadata_by_mid( 'comment', $id );
+		},
+	),
+	'hooks-term-meta'                 => array(
+		'action' => function () {
+			add_term_meta( 1, '_ext', 'a' );
+			update_term_meta( 1, '_ext', 'b' );
+			update_term_meta( 1, '_ext', 'b' );
+			delete_term_meta( 1, '_ext' );
+		},
+	),
+	'hooks-user-meta'                 => array(
+		'action' => function () {
+			add_user_meta( 1, '_ext', 'a' );
+			update_user_meta( 1, '_ext', 'b' );
+			update_user_meta( 1, '_ext', 'b' );
+			delete_user_meta( 1, '_ext' );
+		},
+	),
+	'hooks-transient'                 => array(
+		'action' => function () {
+			set_transient( 'ext_t', 'v', 0 );
+			set_transient( 'ext_t', 'v', 0 );
+			set_transient( 'ext_t', 'w', 0 );
+			delete_transient( 'ext_t' );
+			delete_transient( 'ext_t' );
+		},
+	),
+	'hooks-site-transient'            => array(
+		'action' => function () {
+			set_site_transient( 'ext_t', 'v', 0 );
+			set_site_transient( 'ext_t', 'v', 0 );
+			set_site_transient( 'ext_t', 'w', 0 );
+			delete_site_transient( 'ext_t' );
+			delete_site_transient( 'ext_t' );
+		},
+	),
 	'option-add'            => array(
 		'action' => fn() => add_option( 'ext_new', array( 'a' => 1 ) ),
 	),

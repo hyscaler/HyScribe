@@ -3541,6 +3541,17 @@ async fn written_answers_past_the_goldens() {
             Outcome::Written(711),
             (200, r#""source":"custom""#),
         ),
+        // Reverting a template already on its theme file deletes nothing and
+        // answers the template, whatever the write says of post 0.
+        (
+            (
+                "POST",
+                templates("/twentytwentyfive//search"),
+                r#"{"source":"theme"}"#,
+            ),
+            Outcome::Refused("rest_cannot_delete"),
+            (200, r#""source":"theme""#),
+        ),
     ];
     for ((method, target, body), outcome, (status, code)) in cases {
         let (found, text) = answered(&site, (method, &target, body), outcome).await;
@@ -3555,12 +3566,7 @@ async fn written_answers_past_the_goldens() {
             templates(""),
             r#"{"slug":"page-sample-page","content":"x"}"#,
         ),
-        // Reverting a template with no customised post, or no theme file.
-        (
-            "POST",
-            templates("/twentytwentyfive//search"),
-            r#"{"source":"theme"}"#,
-        ),
+        // Reverting a template with no theme file.
         (
             "POST",
             templates("/twentytwentyfive//my-custom"),

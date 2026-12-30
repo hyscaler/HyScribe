@@ -5765,7 +5765,7 @@ async fn title_pages_match_php() {
     saves_changed();
     let golden = include_str!("../tests/golden/pages-titles.tsv");
     assert_listed_pages(hyscribe_testkit::saves::name(), golden, None, "").await;
-    assert_eq!(golden.lines().count(), 25);
+    assert_eq!(golden.lines().count(), 27);
 }
 
 /// Every option the host reads from the loaded set under a literal name

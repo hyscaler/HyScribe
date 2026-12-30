@@ -272,7 +272,7 @@ async fn meta_functions_return_each_database_error() {
         delete_metadata(write, Meta::Post, 0, "oracle_new", &none, true).await?;
         delete_metadata(write, Meta::Post, 1, "oracle_new", &none, false).await?;
         let row = write.add_meta(Meta::Post, 1, "oracle_mid", None).await?;
-        update_metadata_by_mid(write, Meta::Post, (row, 1), "oracle_mid", none).await?;
+        update_metadata_by_mid(write, Meta::Post, row, "oracle_mid", none).await?;
         delete_metadata_by_mid(write, Meta::Post, row).await?;
         Ok(())
     })
@@ -287,7 +287,7 @@ async fn a_row_changes_by_its_own_id() {
         let (meta, key) = (Meta::Post, "oracle_mid");
         let row = write.add_meta(meta, 1, key, Some(b"x")).await.unwrap();
         let value = text("a\\'b");
-        update_metadata_by_mid(write, meta, (row, 1), key, value.clone())
+        update_metadata_by_mid(write, meta, row, key, value.clone())
             .await
             .unwrap();
         assert_eq!(get_metadata(write, meta, 1, key).await.unwrap(), [value]);
@@ -326,6 +326,252 @@ async fn no_key_or_no_object_is_never_changed() {
             get_metadata(write, Meta::Post, 1, "").await.unwrap(),
             [text("x")]
         );
+    })
+    .await;
+}
+
+/// The names of the hooks `recorder` heard since `from`.
+fn heard(recorder: &hyscribe_testkit::hooks::Recorder, from: usize) -> Vec<String> {
+    let fired = recorder.fired();
+    fired[from..]
+        .iter()
+        .map(|(hook, _, _)| hook.clone())
+        .collect()
+}
+
+/// The meta actions as PHP fires them: the before action of each write,
+/// `update_*` for each row of a key even when nothing is changed and
+/// `updated_*` only when something is, the older `*_postmeta` actions for
+/// posts alone, and by meta ID only for a row that is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn meta_actions_follow_the_rows_that_change() {
+    use hyscribe_model::hooks::{Dispatch, within};
+    use hyscribe_testkit::hooks::Recorder;
+    use std::sync::Arc;
+
+    rolled_back(async |write| {
+        let recorder = Recorder::new(&[], &[]);
+        let dispatch: Arc<dyn Dispatch> = recorder.clone();
+        within(Some(dispatch), async {
+            let mut seen = 0;
+            let mut next = |now: &Recorder| {
+                let hooks = heard(now, seen);
+                seen += hooks.len();
+                hooks
+            };
+            let id = add_metadata(write, Meta::Post, 1, "oracle_key", &text("a"), false)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(next(&recorder), ["add_post_meta", "added_post_meta"]);
+            let added = recorder.fired();
+            assert_eq!(added[0].2, [Value::Int(1), text("oracle_key"), text("a")]);
+            // A row's hooks name it by a string, the older one's value as stored.
+            let value = entries(&[("k", Value::Int(1))]);
+            assert!(
+                update_metadata(write, Meta::Post, 1, "oracle_key", &value, &Value::Null)
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(
+                next(&recorder),
+                [
+                    "update_post_meta",
+                    "update_postmeta",
+                    "updated_post_meta",
+                    "updated_postmeta"
+                ]
+            );
+            let fired = recorder.fired();
+            let row = Value::String(id.to_string().into_bytes());
+            let stored = text("a:1:{s:1:\"k\";i:1;}");
+            let object = Value::Int(1);
+            assert_eq!(fired[2].2, [row, object, text("oracle_key"), value.clone()]);
+            assert_eq!(fired[3].2[3], stored);
+            assert_eq!(fired[4].2[3], value);
+            assert_eq!(fired[5].2[3], stored);
+            // The same value is no update at all, the same one with a
+            // previous value that is not there is one that changes nothing.
+            assert!(
+                !update_metadata(write, Meta::Post, 1, "oracle_key", &value, &Value::Null)
+                    .await
+                    .unwrap()
+            );
+            assert!(next(&recorder).is_empty());
+            let wrong = text("zz");
+            assert!(
+                !update_metadata(write, Meta::Post, 1, "oracle_key", &text("b"), &wrong)
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(next(&recorder), ["update_post_meta", "update_postmeta"]);
+            // A previous value that is the new one changes nothing either.
+            assert!(
+                !update_metadata(write, Meta::Post, 1, "oracle_key", &value, &value)
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(next(&recorder), ["update_post_meta", "update_postmeta"]);
+            // By ID: the same key and value is told before, not after.
+            let same = update_metadata_by_mid(write, Meta::Post, id, "oracle_key", value.clone());
+            assert!(!same.await.unwrap());
+            assert_eq!(next(&recorder), ["update_post_meta", "update_postmeta"]);
+            let renamed = update_metadata_by_mid(write, Meta::Post, id, "oracle_other", text("c"));
+            assert!(renamed.await.unwrap());
+            assert_eq!(
+                next(&recorder),
+                [
+                    "update_post_meta",
+                    "update_postmeta",
+                    "updated_post_meta",
+                    "updated_postmeta"
+                ]
+            );
+            // Only the value, or only the key, changed is a change.
+            let value_only =
+                update_metadata_by_mid(write, Meta::Post, id, "oracle_other", text("d"));
+            assert!(value_only.await.unwrap());
+            assert_eq!(next(&recorder).len(), 4);
+            let key_only = update_metadata_by_mid(write, Meta::Post, id, "oracle_third", text("d"));
+            assert!(key_only.await.unwrap());
+            assert_eq!(next(&recorder).len(), 4);
+            let renamed = update_metadata_by_mid(write, Meta::Post, id, "oracle_other", text("c"));
+            assert!(renamed.await.unwrap());
+            next(&recorder);
+            // The row's ID is an integer, its object's the row's, a string.
+            let fired = recorder.fired();
+            let last = &fired[fired.len() - 1].2;
+            assert_eq!(
+                (&last[0], &last[1]),
+                (&Value::Int(id.cast_signed()), &text("1"))
+            );
+            let missing =
+                update_metadata_by_mid(write, Meta::Post, crate::tests::MISSING, "k", text("v"));
+            assert!(!missing.await.unwrap());
+            assert!(next(&recorder).is_empty());
+            // A term's meta has no older action.
+            let a = text("a");
+            let term = add_metadata(write, Meta::Term, 1, "oracle_key", &a, false);
+            let term = term.await.unwrap().unwrap();
+            assert_eq!(next(&recorder), ["add_term_meta", "added_term_meta"]);
+            let b = text("b");
+            let changed = update_metadata(write, Meta::Term, 1, "oracle_key", &b, &Value::Null);
+            assert!(changed.await.unwrap());
+            assert_eq!(next(&recorder), ["update_term_meta", "updated_term_meta"]);
+            // A comment's row by ID has the older action, a term's has not.
+            assert!(
+                delete_metadata_by_mid(write, Meta::Term, term)
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(next(&recorder), ["delete_term_meta", "deleted_term_meta"]);
+            let comment = add_metadata(write, Meta::Comment, 1, "oracle_key", &a, false);
+            let comment = comment.await.unwrap().unwrap();
+            next(&recorder);
+            assert!(
+                delete_metadata_by_mid(write, Meta::Comment, comment)
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(
+                next(&recorder),
+                [
+                    "delete_comment_meta",
+                    "delete_commentmeta",
+                    "deleted_comment_meta",
+                    "deleted_commentmeta"
+                ]
+            );
+            assert!(
+                !delete_metadata_by_mid(write, Meta::Comment, comment)
+                    .await
+                    .unwrap()
+            );
+            assert!(next(&recorder).is_empty());
+            // Deleting by key tells the rows before, and a post's older action too.
+            let gone = delete_metadata(write, Meta::Post, 1, "oracle_key", &Value::Null, false);
+            assert!(!gone.await.unwrap());
+            assert!(next(&recorder).is_empty());
+            let gone = delete_metadata(write, Meta::Post, 1, "oracle_other", &Value::Null, false);
+            assert!(gone.await.unwrap());
+            assert_eq!(
+                next(&recorder),
+                [
+                    "delete_post_meta",
+                    "delete_postmeta",
+                    "deleted_post_meta",
+                    "deleted_postmeta"
+                ]
+            );
+            // A post's meta that goes with it is told by its row, before and after.
+            add_metadata(write, Meta::Post, 1, "oracle_gone", &text("a"), false)
+                .await
+                .unwrap();
+            next(&recorder);
+            delete_object_meta(write, Meta::Post, 1).await.unwrap();
+            let hooks = next(&recorder);
+            assert!(hooks.contains(&"delete_post_meta".to_string()), "{hooks:?}");
+            assert!(hooks.contains(&"deleted_postmeta".to_string()), "{hooks:?}");
+        })
+        .await;
+    })
+    .await;
+}
+
+/// A callback on one meta action alone hears it, the older post action
+/// too, and a term's meta has none of the older ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_callback_on_one_meta_action_hears_it() {
+    use super::Only;
+    use hyscribe_model::hooks::{Dispatch, within};
+    use hyscribe_testkit::hooks::Recorder;
+    use std::sync::Arc;
+
+    rolled_back(async |write| {
+        let (a, b) = (text("a"), text("b"));
+        let mut value = 0;
+        for (meta, only) in [
+            (Meta::Post, "update_post_meta"),
+            (Meta::Post, "update_postmeta"),
+            (Meta::Post, "updated_post_meta"),
+            (Meta::Post, "updated_postmeta"),
+            (Meta::Term, "update_term_meta"),
+            (Meta::Term, "updated_term_meta"),
+        ] {
+            value += 1;
+            let key = format!("oracle_only_{value}");
+            add_metadata(write, meta, 1, &key, &a, false).await.unwrap();
+            let recorder = Recorder::new(&[], &[]);
+            let names: &'static [&'static str] = Box::leak(Box::new([only]));
+            let dispatch: Arc<dyn Dispatch> = Arc::new(Only(names, recorder.clone()));
+            within(Some(dispatch), async {
+                update_metadata(write, meta, 1, &key, &b, &Value::Null)
+                    .await
+                    .unwrap();
+            })
+            .await;
+            assert_eq!(heard(&recorder, 0), [only]);
+        }
+        // A post's or comment's meta that goes with it is heard by a callback
+        // on either of the hooks of a row's deletion.
+        for (meta, only) in [
+            (Meta::Comment, "deleted_comment_meta"),
+            (Meta::Comment, "delete_commentmeta"),
+            (Meta::Post, "deleted_postmeta"),
+            (Meta::Post, "delete_post_meta"),
+        ] {
+            add_metadata(write, meta, 1, "oracle_with", &a, false)
+                .await
+                .unwrap();
+            let recorder = Recorder::new(&[], &[]);
+            let names: &'static [&'static str] = Box::leak(Box::new([only]));
+            let dispatch: Arc<dyn Dispatch> = Arc::new(Only(names, recorder.clone()));
+            within(Some(dispatch), async {
+                delete_object_meta(write, meta, 1).await.unwrap();
+            })
+            .await;
+            assert!(heard(&recorder, 0).contains(&only.to_string()), "{only}");
+        }
     })
     .await;
 }

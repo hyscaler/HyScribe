@@ -27,16 +27,42 @@ fn meta_action(
     write: &mut Write<'_>,
     hook: &str,
     ids: Value,
-    (object, key): (u64, &str),
+    (object, key): (Value, &str),
     value: Value,
 ) {
-    let args = vec![
-        ids,
-        Value::Int(object.cast_signed()),
-        Value::String(key.as_bytes().to_vec()),
-        value,
-    ];
+    let args = vec![ids, object, Value::String(key.as_bytes().to_vec()), value];
     do_action(write, hook, args);
+}
+
+/// An object's ID as the actions of `add_metadata()` and its kin are given
+/// it: an integer.
+fn int(id: u64) -> Value {
+    Value::Int(id.cast_signed())
+}
+
+/// `{$done}_{$meta_type}_meta` of each row `ids`, and for a post the older
+/// `{$done}_postmeta` after it, whose value is the serialized one
+/// (`values`). Nothing is built while no extension is on either.
+fn each_row(
+    write: &mut Write<'_>,
+    (done, meta): (&str, Meta),
+    ids: &[Value],
+    (object, key): (&Value, &str),
+    values: (&Value, &Value),
+) {
+    let hook = hook(done, meta);
+    let old = matches!(meta, Meta::Post).then(|| format!("{done}_postmeta"));
+    if !fired(&hook) && !old.as_deref().is_some_and(fired) {
+        return;
+    }
+    for id in ids {
+        let id = id.clone();
+        let args = (object.clone(), key);
+        meta_action(write, &hook, id.clone(), args.clone(), values.0.clone());
+        if let Some(old) = &old {
+            meta_action(write, old, id, args, values.1.clone());
+        }
+    }
 }
 
 /// IDs as `$wpdb->get_col()` gives them: strings.
@@ -145,11 +171,19 @@ pub async fn add_metadata(
     }
     let unslashed = unslash(value);
     let value = stored_value(&unslashed);
+    let adding = hook("add", meta);
+    if fired(&adding) {
+        let args = vec![
+            int(object),
+            Value::String(key.as_bytes().to_vec()),
+            unslashed.clone(),
+        ];
+        do_action(write, &adding, args);
+    }
     let id = write.add_meta(meta, object, &key, value.as_deref()).await?;
     let added = hook("added", meta);
     if fired(&added) {
-        let id = Value::Int(id.cast_signed());
-        meta_action(write, &added, id, (object, &key), unslashed);
+        meta_action(write, &added, int(id), (int(object), &key), unslashed);
     }
     Ok(Some(id))
 }
@@ -176,50 +210,53 @@ pub async fn update_metadata(
     if previous.is_empty() && old.as_slice() == [new.clone()] {
         return Ok(false);
     }
-    if write.meta_ids(meta, object, &name).await?.is_empty() {
+    let ids = write.meta_ids(meta, object, &name).await?;
+    if ids.is_empty() {
         let added = add_metadata(write, meta, object, key, value, false).await?;
         return Ok(added.is_some());
     }
-    let updated = hook("updated", meta);
     let unslashed = new;
+    let kept = maybe_serialize(&unslashed);
     let new = stored_value(&unslashed);
-    if previous.is_empty() {
-        let ids = match fired(&updated) {
-            true => write.meta_ids(meta, object, &name).await?,
-            false => Vec::new(),
-        };
+    let object_id = int(object);
+    let rows = (&object_id, name.as_str());
+    let row_ids: Vec<Value> = ids
+        .iter()
+        .map(|id| Value::String(id.to_string().into_bytes()))
+        .collect();
+    each_row(write, ("update", meta), &row_ids, rows, (&unslashed, &kept));
+    let changed = if previous.is_empty() {
         write
             .update_meta(meta, object, &name, new.as_deref())
             .await?;
-        updated_each(write, (&updated, &ids), (object, &name), &unslashed);
-        return Ok(old.iter().any(|old| stored_value(old) != new));
-    }
-    let previous = stored_bytes(previous);
-    let ids = match fired(&updated) {
-        true => {
-            write
-                .meta_ids_valued(meta, (object, &name), &previous)
-                .await?
-        }
-        false => Vec::new(),
+        old.iter().any(|old| stored_value(old) != new)
+    } else {
+        let previous = stored_bytes(previous);
+        let matched = write
+            .update_meta_from(meta, (object, &name), &previous, new.as_deref())
+            .await?;
+        matched > 0 && Some(previous) != new
     };
-    let matched = write
-        .update_meta_from(meta, (object, &name), &previous, new.as_deref())
-        .await?;
-    updated_each(write, (&updated, &ids), (object, &name), &unslashed);
-    Ok(matched > 0 && Some(previous) != new)
+    if changed {
+        each_row(
+            write,
+            ("updated", meta),
+            &row_ids,
+            rows,
+            (&unslashed, &kept),
+        );
+    }
+    Ok(changed)
 }
 
-/// `updated_{$meta_type}_meta` of each row an update found, its ID a string.
-fn updated_each(
-    write: &mut Write<'_>,
-    (hook, ids): (&str, &[u64]),
-    (object, key): (u64, &str),
-    value: &Value,
-) {
-    for id in ids {
-        let id = Value::String(id.to_string().into_bytes());
-        meta_action(write, hook, id, (object, key), value.clone());
+/// The name of a row's older action in `delete_metadata_by_mid()` and
+/// `deleted_...`: `{$done}_postmeta` or `{$done}_commentmeta`, for those
+/// two types alone.
+fn mid_old(done: &str, meta: Meta) -> Option<String> {
+    match meta {
+        Meta::Post => Some(format!("{done}_postmeta")),
+        Meta::Comment => Some(format!("{done}_commentmeta")),
+        _ => None,
     }
 }
 
@@ -231,8 +268,10 @@ pub(crate) async fn delete_object_meta(
     object: u64,
 ) -> Result<(), DbError> {
     let ids = write.object_meta_ids(meta, object).await?;
-    let deleted = hook("deleted", meta);
-    if !fired(&deleted) {
+    let watched = ["delete", "deleted"]
+        .into_iter()
+        .any(|done| fired(&hook(done, meta)) || mid_old(done, meta).as_deref().is_some_and(fired));
+    if !watched {
         write.delete_meta(meta, &ids).await?;
         return Ok(());
     }
@@ -243,7 +282,7 @@ pub(crate) async fn delete_object_meta(
 }
 
 /// `delete_metadata_by_mid( $type, $id )`: whether the row was there. Its
-/// action is given the ID as an integer.
+/// actions are given the ID as an integer.
 pub async fn delete_metadata_by_mid(
     write: &mut Write<'_>,
     meta: Meta,
@@ -252,28 +291,53 @@ pub async fn delete_metadata_by_mid(
     let Some((object, key, value)) = write.meta_row(meta, id).await? else {
         return Ok(false);
     };
-    write.delete_meta(meta, &[id]).await?;
-    let ids = Value::Array(vec![(Key::Int(0), Value::Int(id.cast_signed()))]);
+    let ids = Value::Array(vec![(Key::Int(0), int(id))]);
     let key = String::from_utf8_lossy(&key).into_owned();
     let value = value.map_or(Value::Null, |raw| stored(&raw));
-    meta_action(write, &hook("deleted", meta), ids, (object, &key), value);
+    let done = |write: &mut Write<'_>, done: &str| {
+        meta_action(
+            write,
+            &hook(done, meta),
+            ids.clone(),
+            (int(object), &key),
+            value.clone(),
+        );
+        if let Some(old) = mid_old(done, meta) {
+            do_action(write, &old, vec![int(id)]);
+        }
+    };
+    done(write, "delete");
+    write.delete_meta(meta, &[id]).await?;
+    done(write, "deleted");
     Ok(true)
 }
 
-/// `update_metadata_by_mid( $type, $id, $value, $key )` of a row there is,
-/// of `object`: neither is unslashed, as PHP's callers do it before.
+/// `update_metadata_by_mid( $type, $id, $value, $key )`: whether a row
+/// there is changed to `key` and `value`, neither unslashed, as PHP's
+/// callers do it before. The row's object is the one it belongs to.
 pub async fn update_metadata_by_mid(
     write: &mut Write<'_>,
     meta: Meta,
-    (id, object): (u64, u64),
+    id: u64,
     key: &str,
     value: Value,
-) -> Result<(), DbError> {
+) -> Result<bool, DbError> {
+    let Some((object, original, was)) = write.meta_row(meta, id).await? else {
+        return Ok(false);
+    };
+    let kept = maybe_serialize(&value);
     let stored = stored_value(&value);
+    // `update_metadata_by_mid()` is handed the object's ID as the row gives it.
+    let object_id = Value::String(object.to_string().into_bytes());
+    let rows = (&object_id, key);
+    let row_ids = [int(id)];
+    each_row(write, ("update", meta), &row_ids, rows, (&value, &kept));
     write.set_meta_row(meta, id, key, stored.as_deref()).await?;
-    let done = Value::Int(id.cast_signed());
-    meta_action(write, &hook("updated", meta), done, (object, key), value);
-    Ok(())
+    let changed = original != key.as_bytes() || was != stored;
+    if changed {
+        each_row(write, ("updated", meta), &row_ids, rows, (&value, &kept));
+    }
+    Ok(changed)
 }
 
 /// `delete_metadata( $type, $object, $key, $value, $delete_all )`: the rows
@@ -305,10 +369,20 @@ pub async fn delete_metadata(
     if ids.is_empty() {
         return Ok(false);
     }
+    let rows = id_strings(&ids);
+    let both = |write: &mut Write<'_>, done: &str| {
+        let hook = hook(done, meta);
+        if fired(&hook) {
+            let args = (int(object), key.as_str());
+            meta_action(write, &hook, rows.clone(), args, unslashed.clone());
+        }
+        let old = matches!(meta, Meta::Post).then(|| format!("{done}_postmeta"));
+        if let Some(old) = old.filter(|old| fired(old)) {
+            do_action(write, &old, vec![rows.clone()]);
+        }
+    };
+    both(write, "delete");
     write.delete_meta(meta, &ids).await?;
-    let deleted = hook("deleted", meta);
-    if fired(&deleted) {
-        meta_action(write, &deleted, id_strings(&ids), (object, &key), unslashed);
-    }
+    both(write, "deleted");
     Ok(true)
 }

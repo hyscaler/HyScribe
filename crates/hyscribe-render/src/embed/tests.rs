@@ -34,6 +34,8 @@ pub(crate) struct Embeds {
     pub(crate) cache: crate::embed::OembedCache,
     /// Whether the request's time is up.
     pub(crate) late: bool,
+    /// The theme's `$content_width`.
+    pub(crate) content_width: i64,
 }
 
 impl Embeds {
@@ -54,6 +56,7 @@ impl Embeds {
             revision: None,
             cache: Default::default(),
             late: false,
+            content_width: 0,
             allowed: EmbedHosts {
                 providers: true,
                 hosts: vec![
@@ -78,6 +81,10 @@ impl Embeds {
 impl Site for Embeds {
     fn out_of_time(&self) -> bool {
         self.late
+    }
+
+    fn content_width(&self) -> i64 {
+        self.content_width
     }
 
     fn oembed_cache(&self) -> Option<&crate::embed::OembedCache> {
@@ -574,7 +581,7 @@ fn the_embed_shortcode_embeds_or_links() {
 fn the_cache_is_named_after_the_url_and_its_attributes() {
     let key = |at| (Key::Int(at), Value::String(b"x".to_vec()));
     let url = b"http://a.test/";
-    let (size, name) = super::cache_key(url, &[key(4), key(9)]);
+    let (size, name) = super::cache_key(&Embeds::new(), url, &[key(4), key(9)]);
     assert_eq!((size.width, size.height), (500, 750));
     let args = "a:4:{s:5:\"width\";i:500;s:6:\"height\";i:750;i:0;s:1:\"x\";i:1;s:1:\"x\";}";
     let named = hyscribe_phpser::md5(&[url, args.as_bytes()].concat());
@@ -583,7 +590,7 @@ fn the_cache_is_named_after_the_url_and_its_attributes() {
         Key::String(b"width".to_vec()),
         Value::String(b"9px".to_vec()),
     )];
-    assert_eq!(super::cache_key(url, &wide).0.width, 9);
+    assert_eq!(super::cache_key(&Embeds::new(), url, &wide).0.width, 9);
 }
 
 /// The site's own pages are not embedded unless PHP cached the embed, which
@@ -611,7 +618,7 @@ fn embeds_of_the_site_s_own_pages_are_told() {
     }
     // A cached embed of one is served, and an empty cache is none.
     let url = b"http://127.0.0.1:8081/?p=1&a=b";
-    let key = format!("_oembed_{}", super::cache_key(url, &[]).1);
+    let key = format!("_oembed_{}", super::cache_key(&site, url, &[]).1);
     site.update_post_meta(1, &key, b"<b>one</b>");
     assert!(!tells(&site, own));
     assert_eq!(embedded(&site, Some(1), own), "<b>one</b>");
@@ -678,10 +685,12 @@ fn the_embed_defaults_filter_sets_the_size() {
         ])
     };
     let url = &b"https://a.test/x"[..];
-    let plain = cache_key(url, &[]);
+    let site = Embeds::new();
+    let plain = cache_key(&site, url, &[]);
     assert_eq!((plain.0.width, plain.0.height), (500, 750));
     let answers = [("embed_defaults", sized(300, 200))];
-    let (changed, fired) = hyscribe_testkit::hooks::recorded(&answers, || cache_key(url, &[]));
+    let (changed, fired) =
+        hyscribe_testkit::hooks::recorded(&answers, || cache_key(&site, url, &[]));
     assert_eq!((changed.0.width, changed.0.height), (300, 200));
     assert_ne!(changed.1, plain.1);
     assert_eq!(fired[0].0, "embed_defaults");
@@ -689,11 +698,11 @@ fn the_embed_defaults_filter_sets_the_size() {
     assert_eq!(fired[0].2, vec![Value::String(url.to_vec())]);
     // A size the shortcode names wins over the filter's.
     let named = [(Key::String(b"width".to_vec()), int(640))];
-    let (merged, _) = hyscribe_testkit::hooks::recorded(&answers, || cache_key(url, &named));
+    let (merged, _) = hyscribe_testkit::hooks::recorded(&answers, || cache_key(&site, url, &named));
     assert_eq!((merged.0.width, merged.0.height), (640, 200));
     for answer in [Value::String(b"x".to_vec()), Value::Array(Vec::new())] {
         let (kept, _) = hyscribe_testkit::hooks::recorded(&[("embed_defaults", answer)], || {
-            embed_defaults(url)
+            embed_defaults(&site, url)
         });
         assert_eq!((kept.width, kept.height), (500, 750));
     }
@@ -784,7 +793,7 @@ fn hostile_content_is_searched_for_urls_in_linear_time() {
     let named: Vec<_> = (0..many)
         .map(|n| (Key::String(format!("a{n}").into_bytes()), Value::Int(1)))
         .collect();
-    assert_eq!(cache_key(b"u", &named).0.width, 500);
+    assert_eq!(cache_key(&Embeds::new(), b"u", &named).0.width, 500);
 }
 
 /// A page nobody waits for any more asks no provider and renders no block.
@@ -822,4 +831,24 @@ fn a_paragraph_holds_a_whole_url() {
     assert_eq!(found("https://a.test</p>", 0), None);
     // The search goes on at the URL itself, past its paragraph's tag.
     assert_eq!(super::paragraph(b"<p>https://a.test</p>", 3, 3), None);
+}
+
+/// `wp_embed_defaults()` takes the theme's `$content_width` for the width and
+/// one and a half times it, at most 1000, for the height; 0 is none.
+#[test]
+fn the_content_width_sets_the_defaults() {
+    let sized = |content_width| {
+        let site = Embeds {
+            content_width,
+            ..Embeds::new()
+        };
+        let size = embed_defaults(&site, b"http://a.test/");
+        (size.width, size.height)
+    };
+    assert_eq!(sized(0), (500, 750));
+    assert_eq!(sized(640), (640, 960));
+    assert_eq!(sized(641), (641, 962));
+    assert_eq!(sized(900), (900, 1000));
+    assert_eq!(sized(-5), (-5, -7));
+    assert_eq!(sized(-6), (-6, -9));
 }

@@ -8,6 +8,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension that changes keys or drops tables of its own asks for `[database] alter`, a permission apart from `own`
 - An extension replaces or takes out its own block patterns and HyScribe's built-in ones, not a theme's or another extension's
 - `wp_insert_post_data` runs for posts, pages and extensions' types, not for templates, revisions, menu items or privacy requests
+- Fixed: an `editable_roles` filter now limits the roles given in Edit User, the Users list's role change and the REST API's user writes; a filter that fails gives no role
+- Fixed: oEmbed answers an attachment (its own image as the thumbnail, a video with its poster) and a post with a featured image, and a post whose `/embed/` path a page named `embed` below it takes gets the query form of the frame's URL; the embed's answer loses its line breaks outside `<pre>` as `WP_oEmbed` does, and the default embed size follows the theme's content width
+- Fixed: a day archive's title is always "F j, Y"; a plugin's post type with a null `can_export` is not exported; the theme's global styles read with `edit_theme_options` alone; a template already on its theme file, reverted, answers the template
+- Meta and transient writes fire the actions PHP does: `add_`, `update_` and `delete_` before the row, `updated_` only when a row changed, the older post meta actions, `set_transient`, `delete_transient_{name}` and their kin, none of them with a secret value
 - REST media: a `url` to sideload answers 501 and fetches nothing, and a `url` sent with a file answers PHP's 400; an `async-upload` without a file answers `_wp_handle_upload()`'s text after the capability checks
 - REST revisions: deleting a revision checks the parent, the right to delete it and the revision before it refuses, and an `offset` of 0 wins over `page`. An autosave is found with one query, not by reading every revision
 - Blocks: the Site Logo block labels only a first link whose `rel` is "home", and a Page List inside a navigation submenu prints no list of its own and gives each item the overlay colours

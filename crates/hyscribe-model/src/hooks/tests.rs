@@ -1400,3 +1400,71 @@ fn capabilities_are_decided_where_a_callback_listens() {
     assert!(!decided("map_meta_cap"));
     assert!(!decides_caps(&["ext_own".to_string()]));
 }
+
+/// `editable_roles` lists the roles a role may be given from: an answer
+/// that drops one refuses it, a callback that did not run to its end refuses
+/// all, and an answer that is no array allows none.
+#[test]
+fn the_editable_roles_filter_decides_which_roles_are_given() {
+    let role =
+        |name: &str, entries: Vec<(Key, Value)>| (Key::String(name.into()), Value::Array(entries));
+    let named = Value::String(b"Editor".to_vec());
+    let all = vec![
+        role(
+            "editor",
+            vec![(Key::String(b"name".to_vec()), named.clone())],
+        ),
+        role("empty", Vec::new()),
+        (
+            Key::Int(7),
+            Value::Array(vec![(Key::Int(0), Value::Int(1))]),
+        ),
+    ];
+    let editable = |name: &str| editable_role(&all, name.as_bytes());
+    assert_eq!(editable("editor"), Ok(true));
+    assert_eq!(editable("empty"), Ok(false));
+    assert_eq!(editable("7"), Ok(true));
+    assert_eq!(editable("author"), Ok(false));
+    let (fixed, dispatch) = fixed(Value::Array(vec![role(
+        "author",
+        vec![(Key::String(b"name".to_vec()), named)],
+    )]));
+    scoped(&dispatch, || {
+        assert_eq!(editable("editor"), Ok(false));
+        assert_eq!(editable("author"), Ok(true));
+    });
+    let handed = seen(&fixed);
+    assert_eq!(handed[0].0, "editable_roles");
+    assert_eq!(handed[0].1, Value::Array(all.clone()));
+    assert!(handed[0].2.is_empty());
+    let (_, dispatch) = self::fixed(Value::String(b"all".to_vec()));
+    scoped(&dispatch, || assert_eq!(editable("editor"), Ok(false)));
+    let never: Arc<dyn Dispatch> = Arc::new(Never::default());
+    scoped(&never, || assert_eq!(editable("editor"), Err(Unrun)));
+}
+
+/// A transient's action names the transient by its first argument, or by
+/// the hook's suffix.
+#[test]
+fn a_transient_action_names_its_transient() {
+    let name = Value::String(b"feed".to_vec());
+    let args = [name];
+    for hook in [
+        "set_transient",
+        "deleted_transient",
+        "set_site_transient",
+        "deleted_site_transient",
+    ] {
+        assert_eq!(saved_transient(hook, &args), Some(&b"feed"[..]), "{hook}");
+        assert_eq!(saved_transient(hook, &[]), None, "{hook}");
+    }
+    for hook in [
+        "set_transient_feed",
+        "delete_transient_feed",
+        "set_site_transient_feed",
+        "delete_site_transient_feed",
+    ] {
+        assert_eq!(saved_transient(hook, &[]), Some(&b"feed"[..]), "{hook}");
+    }
+    assert_eq!(saved_transient("save_post", &args), None);
+}

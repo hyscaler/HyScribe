@@ -556,6 +556,25 @@ pub fn saved_option<'a>(hook: &'a str, args: &'a [Value]) -> Option<&'a [u8]> {
     }
 }
 
+/// The transient named by an action of its writes: the first argument of
+/// `set_transient`, `deleted_transient` and the site ones, else the hook's
+/// own suffix.
+pub fn saved_transient<'a>(hook: &'a str, args: &'a [Value]) -> Option<&'a [u8]> {
+    match hook {
+        "set_transient" | "deleted_transient" | "set_site_transient" | "deleted_site_transient" => {
+            args.first()?.as_bytes()
+        }
+        _ => [
+            "set_transient_",
+            "delete_transient_",
+            "set_site_transient_",
+            "delete_site_transient_",
+        ]
+        .iter()
+        .find_map(|prefix| hook.strip_prefix(prefix).map(str::as_bytes)),
+    }
+}
+
 /// `apply_filters( $hook, $value, ...$args )`.
 pub fn apply_filters<T: 'static>(hook: &str, mut value: T, args: &[&dyn Any]) -> T {
     let Some(dispatch) = attached(hook) else {
@@ -745,6 +764,22 @@ pub fn policy_content() -> Vec<(String, String)> {
 /// its message, title and status.
 pub fn died() -> Option<(String, String, u16)> {
     current().and_then(|dispatch| dispatch.died())
+}
+
+/// `! empty( get_editable_roles()[ $role ] )` over the `all` roles stored:
+/// `apply_filters( 'editable_roles', $all_roles )` is run over them, and a
+/// callback that did not run to its end, or an answer that is no array,
+/// leaves the role not editable.
+pub fn editable_role(all: &[(Key, Value)], role: &[u8]) -> Result<bool, Unrun> {
+    let key = Key::from_php_string(role.to_vec());
+    let listed = |roles: &[(Key, Value)]| roles.iter().any(|(k, v)| *k == key && !v.is_empty());
+    if !has_filter("editable_roles") {
+        return Ok(listed(all));
+    }
+    let fire = || apply_filters_taking_any("editable_roles", Value::Array(all.to_vec()), Vec::new);
+    let (answer, ran) = checked("editable_roles", fire);
+    ran?;
+    Ok(matches!(answer, Value::Array(roles) if listed(&roles)))
 }
 
 /// `has_filter( $hook )` of the extensions' callbacks.

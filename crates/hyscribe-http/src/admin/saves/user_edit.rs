@@ -9,7 +9,7 @@ use hyscribe_admin::posts::Answer;
 use hyscribe_auth::sessions::Sessions;
 use hyscribe_db::{Meta, Write};
 use hyscribe_kses::{ALLOWED_PROTOCOLS, esc_url_raw, sanitize_key};
-use hyscribe_model::hooks::do_action;
+use hyscribe_model::hooks::{do_action, editable_role};
 use hyscribe_phpser::{
     Key, Maybe, Value, absint, add_query_arg, addslashes, is_empty_string, json_encode, lookup,
     maybe_unserialize, php_trim, remove_query_arg, stripslashes, urlencode,
@@ -169,10 +169,11 @@ async fn edit_user(
         let roles = write
             .option_value(&format!("{}user_roles", write.prefix()))
             .await?;
-        let editable = matches!(
-            maybe_unserialize(&roles.unwrap_or_default()),
-            Maybe::Value(roles) if roles.get(&Key::from_php_string(role.clone())).is_some()
-        );
+        let all = match maybe_unserialize(&roles.unwrap_or_default()) {
+            Maybe::Value(Value::Array(all)) => all,
+            _ => Vec::new(),
+        };
+        let editable = editable_role(&all, &role) == Ok(true);
         if !is_empty_string(&role) && !editable {
             let message = "Sorry, you are not allowed to give users that role.";
             return Err(Stop::Died(Answer::Denied(message)));

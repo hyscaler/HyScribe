@@ -85,13 +85,13 @@ const NOT_EXPORTABLE: &[&str] = &[
 ];
 
 /// A post type an extension registered: `can_export` is on unless the
-/// arguments turn it off.
+/// arguments turn it off, which a null does as `isset()` and `empty()` read it.
 fn can_export(args: &Value) -> bool {
     args.as_array()
         .unwrap_or_default()
         .iter()
         .find(|(key, _)| key.to_php_string() == b"can_export")
-        .is_none_or(|(_, value)| *value == Value::Null || !value.is_empty())
+        .is_none_or(|(_, value)| !value.is_empty())
 }
 
 /// What `export_wp()` exports for `content` and the post types extensions
@@ -748,10 +748,15 @@ mod tests {
                 Value::Bool(on),
             )]),
         };
+        let null = Value::Array(vec![(
+            hyscribe_phpser::Key::String(b"can_export".to_vec()),
+            Value::Null,
+        )]);
         let registered = vec![
             ("ext_item".to_string(), args(None)),
             ("ext_off".to_string(), args(Some(false))),
             ("ext_on".to_string(), args(Some(true))),
+            ("ext_null".to_string(), null),
         ];
         assert_eq!(
             export_types("ext_item", &registered),
@@ -765,6 +770,11 @@ mod tests {
         );
         let every = export_types("all", &registered).1;
         assert_eq!(every.len(), EXPORTABLE.len() + 2);
+        assert_eq!(
+            export_types("ext_null", &registered),
+            ("post", vec!["post"])
+        );
+        assert!(!every.contains(&"ext_null"));
         assert!(every.contains(&"ext_item") && every.contains(&"ext_on"));
         assert!(!every.contains(&"ext_off"));
         assert_eq!(export_types("nothing", &registered), ("nothing", every));

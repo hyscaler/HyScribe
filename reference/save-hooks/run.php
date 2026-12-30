@@ -37,6 +37,8 @@ require '/var/www/html/wp-load.php';
 		foreach ( $tables as $table ) {
 			$wpdb->query( "ALTER TABLE {$wpdb->$table} AUTO_INCREMENT = 1000" );
 		}
+		// The cases named hooks-... also record the before actions of meta and the transients'.
+		$GLOBALS['hyscribe_test_more_hooks'] = str_starts_with( $name, 'hooks-' );
 		$wpdb->query( 'START TRANSACTION' );
 		$start = time();
 		$state = isset( $case['setup'] ) ? $case['setup']() : null;

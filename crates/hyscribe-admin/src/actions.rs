@@ -10,11 +10,11 @@ use hyscribe_auth::caps::{
     CapPost, CapabilityData, own_taxonomy_caps, post_type_exists, taxonomy_cap, taxonomy_cap_of,
 };
 use hyscribe_kses::{esc_html, esc_url, esc_url_raw, sanitize_key};
-use hyscribe_model::hooks::apply_filters;
-use hyscribe_phpser::{Key, Value, absint, addslashes, lookup, php_trim, remove_query_arg};
+use hyscribe_model::hooks::{apply_filters, editable_role};
+use hyscribe_phpser::{
+    Key, Maybe, Value, absint, addslashes, lookup, maybe_unserialize, php_trim, remove_query_arg,
+};
 use hyscribe_render::formatting::sanitize_text_field;
-
-use crate::users::role_names;
 
 /// What the checks read of the site and the current user.
 pub trait ActionSite: CapabilityData {
@@ -1012,8 +1012,12 @@ fn promote(site: &dyn ActionSite, asked: &Asked, me: i64) -> Checked {
         // An array is a fatal error in PHP, which writes nothing.
         Some(_) => return Err(not_ported()),
     };
-    let roles = role_names(&site.user_roles().unwrap_or_default());
-    let editable = role == b"none" || roles.iter().any(|(slug, _)| slug.as_bytes() == role);
+    let stored = site.user_roles().unwrap_or_default();
+    let all = match maybe_unserialize(&stored) {
+        Maybe::Value(Value::Array(all)) => all,
+        _ => Vec::new(),
+    };
+    let editable = role == b"none" || editable_role(&all, &role) == Ok(true);
     if Value::String(role.clone()).is_empty() || !editable {
         return Err(died(
             403,

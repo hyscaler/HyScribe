@@ -1782,9 +1782,8 @@ fn query_title(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let show_prefix = block.attribute("showPrefix").is_none_or(|v| !v.is_empty());
     let mut title = Vec::new();
     if let Some(archive) = &request.archive {
-        let date_format = context.site.option("date_format").unwrap_or_default();
         let posted = request.posts.first().map_or("", |post| post.date.as_str());
-        title = archive_title(archive, posted, context.zone(), &date_format, show_prefix);
+        title = archive_title(archive, posted, context.zone(), show_prefix);
     }
     if let Some(search) = &request.search {
         title = b"Search results".to_vec();

@@ -207,6 +207,22 @@ async fn edited_users_are_php_s() {
         .await;
         let message = "Sorry, you are not allowed to give users that role.";
         assert!(matches!(died, Ok(Answer::Denied(died)) if died == message));
+        // A plugin's `editable_roles` that leaves no role, or that fails,
+        // refuses a role the site has.
+        let post = format!("{user}&role=editor");
+        let editor = request("user-edit", b"update", &post);
+        let recorder = hyscribe_testkit::hooks::Recorder::new(
+            &[("editable_roles", hyscribe_phpser::Value::Array(Vec::new()))],
+            &[],
+        );
+        let none: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = recorder;
+        let filtered = answered(&writer, conn, &editor);
+        let filtered = hyscribe_model::hooks::within(Some(none), filtered).await;
+        assert!(matches!(filtered, Ok(Answer::Denied(died)) if died == message));
+        let failing = hyscribe_testkit::hooks::unrun(&["editable_roles"], None);
+        let filtered = answered(&writer, conn, &editor);
+        let filtered = hyscribe_model::hooks::within(Some(failing), filtered).await;
+        assert!(matches!(filtered, Ok(Answer::Denied(died)) if died == message));
         let post = format!(
             "user_id={id}&wp_http_referer=%2Fhs-admin%2Fusers%3Frole%3Dauthor%26update%3Dx\
              &email=oracle-edited-2%40example.test&url=https%3A%2F%2Fexample.test%2F%22me%22\

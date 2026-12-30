@@ -461,11 +461,82 @@ fn data2html(site: &dyn Site, data: &Data, url: &[u8]) -> Option<Vec<u8>> {
         .into_bytes(),
         _ => return None,
     };
-    if !matches!(kind.as_slice(), b"rich" | b"video") {
-        return Some(html);
+    let filtered = if matches!(kind.as_slice(), b"rich" | b"video") {
+        let titled = iframe_title(html, data);
+        filter_oembed_result(site, titled, url)?
+    } else {
+        html
+    };
+    Some(strip_newlines(filtered))
+}
+
+/// The `<pre>` blocks `_strip_newlines()` keeps whole, at most: an answer
+/// with more keeps its newlines, whose cost would grow with its length
+/// times theirs.
+const MAX_PRE: usize = 64;
+
+/// `WP_oEmbed::_strip_newlines()`, the `oembed_dataparse` filter that runs
+/// last at priority 10: the line breaks of the HTML are dropped, those in
+/// `<pre>` blocks kept, each swapped for a `__PRE__` token meanwhile.
+fn strip_newlines(html: Vec<u8>) -> Vec<u8> {
+    if !html.contains(&b'\n') {
+        return html;
     }
-    let titled = iframe_title(html, data);
-    filter_oembed_result(site, titled, url)
+    let tokens: [(&[u8], &[u8]); 4] = [
+        (b"\t", b"__TAB__"),
+        (b"\n", b"__NL__"),
+        (b"\r", b"__CR__"),
+        (b" ", b"__SPACE__"),
+    ];
+    let tokenized = tokens
+        .iter()
+        .fold(html.clone(), |text, (from, to)| replace(&text, from, to));
+    let restore = |text: Vec<u8>| {
+        tokens
+            .iter()
+            .fold(text, |text, (from, to)| replace(&text, to, from))
+    };
+    let blocks = pre_blocks(&tokenized);
+    if blocks.len() > MAX_PRE {
+        return html;
+    }
+    let mut html = html;
+    let mut found = Vec::new();
+    for (i, block) in blocks.into_iter().enumerate() {
+        let tag_html = restore(block.to_vec());
+        let token = format!("__PRE__{i}").into_bytes();
+        html = replace(&html, &tag_html, &token);
+        found.push((token, tag_html));
+    }
+    let replaced = restore(html);
+    let stripped = replace(&replace(&replaced, b"\r\n", b""), b"\n", b"");
+    found.iter().fold(stripped, |text, (token, tag_html)| {
+        replace(&text, token, tag_html)
+    })
+}
+
+/// `preg_match_all( '#(<pre[^>]*>.+?</pre>)#i', $text )`'s matches, over
+/// a text with no line breaks left. One search for each end: when the
+/// text has no `</pre>` after a tag, none after it has one either.
+fn pre_blocks(text: &[u8]) -> Vec<&[u8]> {
+    let lower = text.to_ascii_lowercase();
+    let mut blocks = Vec::new();
+    let mut at = 0;
+    while let Some(start) = find(lower.get(at..).unwrap_or_default(), b"<pre").map(|n| n + at) {
+        let rest = lower.get(start + 4..).unwrap_or_default();
+        let Some(open) = rest.iter().position(|&b| b == b'>') else {
+            break;
+        };
+        // `.+?` takes a character before the closing tag.
+        let from = start + 4 + open + 2;
+        let Some(close) = find(lower.get(from..).unwrap_or_default(), b"</pre>") else {
+            break;
+        };
+        let end = from + close + 6;
+        blocks.push(text.get(start..end).unwrap_or_default());
+        at = end;
+    }
+    blocks
 }
 
 /// `wp_filter_oembed_iframe_title_attribute()`: the first iframe's title,

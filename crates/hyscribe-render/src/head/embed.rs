@@ -8,7 +8,7 @@
 //! install has none of, and the excerpt's `shortcode_unautop()` and
 //! attachment filters.
 
-use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url, esc_url_raw};
+use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url, esc_url_raw, str_replace};
 use hyscribe_model::{Post, PostQuery, StatusFilter};
 use hyscribe_phpser::add_query_arg;
 
@@ -21,6 +21,7 @@ use crate::excerpt::Added;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, untrailingslashit, wptexturize};
 use crate::permalinks::{self, Permalinks};
 use crate::post::{body_class, post_class, the_title};
+use crate::rewrite_rules::{page_by_path_of, page_path};
 use crate::site::{Request, Site};
 use crate::template::Renderer;
 use crate::theme::Theme;
@@ -256,45 +257,62 @@ fn sharing_dialog(renderer: &Renderer, blog: &Blog, post: &Post, share: &Share) 
 }
 
 /// `get_post_embed_html( $width, $height, $post )` with `secret` as its
-/// random secret, `None` where a post or page could sit at the embed URL,
-/// which `get_page_by_path()` would look for.
-pub fn post_embed_html(
-    site: &dyn Site,
-    post: &Post,
-    size: (u64, u64),
-    secret: &str,
-) -> Option<Vec<u8>> {
+/// random secret. The frame's URL is the query argument where
+/// `get_page_by_path()` finds a post, page or attachment at the `embed`
+/// path below the post.
+pub fn post_embed_html(site: &dyn Site, post: &Post, size: (u64, u64), secret: &str) -> Vec<u8> {
     let permalink = permalinks::permalink(site, post);
     let links = Permalinks::of(site);
+    let plain = add_query_arg(&[(b"embed", Some(b"true"))], &permalink);
     let url = if links.pretty() {
-        let named = PostQuery {
-            post_types: ["post", "page", "attachment"].map(String::from).to_vec(),
-            statuses: STATUSES
-                .map(|status| StatusFilter {
-                    status: status.into(),
-                    author: None,
-                    post_type: None,
-                })
-                .to_vec(),
-            names: vec!["embed".into()],
-            limit: 1,
-            ..PostQuery::default()
-        };
-        if !site.query(&named).is_empty() {
-            return None;
-        }
         let embed = links.trailing("embed");
-        [untrailingslashit(&permalink), b"/", embed.as_bytes()].concat()
+        let url = [untrailingslashit(&permalink), b"/", embed.as_bytes()].concat();
+        if path_conflict(site, &permalink, embed.as_bytes()) {
+            plain
+        } else {
+            url
+        }
     } else {
-        add_query_arg(&[(b"embed", Some(b"true"))], &permalink)
+        plain
     };
-    Some(embed_html(
+    embed_html(
         &Blog::of(site),
         post,
         (&permalink, &esc_url_raw(&url)),
         size,
         secret,
-    ))
+    )
+}
+
+/// How many posts named as a part of the embed path are read: the rows of
+/// `get_page_by_path()`'s query, bounded.
+const PATH_ROWS: u32 = 200;
+
+/// `get_page_by_path( str_replace( home_url(), '', $embed_url ), OBJECT,
+/// get_post_types( array( 'public' => true ) ) )` is a post: one named
+/// `embed` whose parents are named as the permalink's path does.
+fn path_conflict(site: &dyn Site, permalink: &[u8], embed: &[u8]) -> bool {
+    let url = [untrailingslashit(permalink), b"/", embed].concat();
+    let path = str_replace(&url, &site.home_url(), b"");
+    let path = String::from_utf8_lossy(&path);
+    let parts = page_path(&path);
+    let named = PostQuery {
+        post_types: ["post", "page", "attachment"].map(String::from).to_vec(),
+        statuses: STATUSES
+            .map(|status| StatusFilter {
+                status: status.into(),
+                author: None,
+                post_type: None,
+            })
+            .to_vec(),
+        names: parts
+            .iter()
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect(),
+        limit: PATH_ROWS,
+        ..PostQuery::default()
+    };
+    page_by_path_of(&parts, &site.query(&named), "").is_some()
 }
 
 /// Every status a row can have, which `get_page_by_path()` reads.

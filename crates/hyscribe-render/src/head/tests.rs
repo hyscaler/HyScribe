@@ -1032,7 +1032,7 @@ fn embed_code_matches_php() {
     let php = data.get_str("html").unwrap().to_php_string();
     let site = oracle_site();
     let post = site.post(1).unwrap();
-    let ours = post_embed_html(&site, &post, (600, 338), "0123456789").unwrap();
+    let ours = post_embed_html(&site, &post, (600, 338), "0123456789");
     assert_eq!(
         String::from_utf8(ours).unwrap(),
         String::from_utf8(php).unwrap()
@@ -1069,9 +1069,10 @@ impl Site for Named {
     }
 }
 
-/// With pretty permalinks the frame's URL ends in `/embed/`, unless a
-/// post, page or attachment of any status is named `embed`, which
-/// `get_page_by_path()` would find at that URL.
+/// With pretty permalinks the frame's URL ends in `/embed/`, unless
+/// `get_page_by_path()` finds a post, page or attachment of any status at
+/// that path: one named `embed` whose parents are named as the permalink's
+/// path is, up to a top level one.
 #[test]
 fn pretty_embed_urls_look_for_a_post_named_embed() {
     let named = |found| Named {
@@ -1082,10 +1083,13 @@ fn pretty_embed_urls_look_for_a_post_named_embed() {
         asked: std::cell::RefCell::default(),
         found,
     };
+    let src = |site: &Named| {
+        let post = site.post(1).unwrap();
+        let html = post_embed_html(site, &post, (600, 338), "0123456789");
+        String::from_utf8(html).unwrap()
+    };
     let site = named(Vec::new());
-    let post = site.post(1).unwrap();
-    let html = post_embed_html(&site, &post, (600, 338), "0123456789").unwrap();
-    let html = String::from_utf8(html).unwrap();
+    let html = src(&site);
     assert!(
         html.contains(" src=\"http://127.0.0.1:8081/hello-world/embed/#?secret=0123456789\" "),
         "{html}"
@@ -1111,13 +1115,32 @@ fn pretty_embed_urls_look_for_a_post_named_embed() {
                 post_type: None
             })
             .to_vec(),
-            names: vec!["embed".into()],
-            limit: 1,
+            names: vec!["hello-world".into(), "embed".into()],
+            limit: 200,
             ..hyscribe_model::PostQuery::default()
         }]
     );
-    let taken = named(vec![post.clone()]);
-    assert_eq!(post_embed_html(&taken, &post, (600, 338), "x"), None);
+    let row = |id, name: &str, parent| hyscribe_model::Post {
+        id,
+        name: name.as_bytes().to_vec(),
+        parent,
+        post_type: "page".into(),
+        status: "draft".into(),
+        ..hyscribe_model::Post::default()
+    };
+    // A page named `embed` at the top level is not below the post.
+    let top = named(vec![row(61, "embed", 0)]);
+    assert!(src(&top).contains("/hello-world/embed/#?secret="));
+    // Below the post, it takes the path, and the frame's URL is the query's.
+    let below = named(vec![row(61, "embed", 1), row(1, "hello-world", 0)]);
+    let html = src(&below);
+    assert!(
+        html.contains(" src=\"http://127.0.0.1:8081/hello-world/?embed=true#?secret=0123456789\" "),
+        "{html}"
+    );
+    // The parent has to be in the rows, as the post's name makes it.
+    let orphan = named(vec![row(61, "embed", 1)]);
+    assert!(src(&orphan).contains("/hello-world/embed/#?secret="));
 }
 
 /// A logged in user who shows the toolbar, over the fixture.

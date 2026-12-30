@@ -490,6 +490,13 @@ pub fn is_image(file: &[u8], mime: &str) -> bool {
         && (mime.starts_with("image/") || mime == "import" && image_extension(file))
 }
 
+/// `wp_attachment_is( 'video' )` of an attachment of type `mime` whose
+/// `_wp_attached_file` is `file`.
+pub fn is_video(file: &[u8], mime: &str) -> bool {
+    !is_empty_string(file)
+        && (mime.starts_with("video/") || mime == "import" && video_extension(file))
+}
+
 /// `wp_get_attachment_image_srcset( $id, $size )`: `None` for `false`.
 pub fn srcset_of(site: &dyn Site, id: u64, size: Size<'_>) -> Option<String> {
     let (url, width, height, _) = image_src(site, id, size)?;
@@ -836,17 +843,29 @@ fn relative_path(file: &[u8]) -> &[u8] {
     }
 }
 
+/// The extension of `file` after its last dot, as `wp_check_filetype()`
+/// keeps it.
+fn extension(file: &[u8]) -> Option<&[u8]> {
+    file.rsplit(|b| *b == b'.')
+        .next()
+        .filter(|e| e.len() < file.len())
+}
+
+/// A video extension `wp_attachment_is( 'video' )` accepts for an imported
+/// file, compared strictly as the image ones are.
+fn video_extension(file: &[u8]) -> bool {
+    ["mp4", "m4v", "webm", "ogv", "flv"]
+        .iter()
+        .any(|e| extension(file) == Some(e.as_bytes()))
+}
+
 /// An image extension `wp_attachment_is( 'image' )` accepts for an
 /// imported file: after a dot, in lower case, as `wp_check_filetype()`
 /// keeps the case it matched and `in_array()` compares it strictly.
 fn image_extension(file: &[u8]) -> bool {
-    let extension = file
-        .rsplit(|b| *b == b'.')
-        .next()
-        .filter(|e| e.len() < file.len());
     ["jpg", "jpeg", "jpe", "gif", "png", "webp", "avif", "heic"]
         .iter()
-        .any(|e| extension == Some(e.as_bytes()))
+        .any(|e| extension(file) == Some(e.as_bytes()))
 }
 
 pub mod prepend;

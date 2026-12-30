@@ -31,6 +31,23 @@ fn oembed_matches_php() {
     assert_eq!((rest_cases(golden).len(), not_served), (6 * 53, 3 * 6 + 4));
 }
 
+/// The oEmbed provider over `oembed-media.sql`, as PHP answers it: a post
+/// with a featured image and one with none or one without sizes, attachments
+/// of each kind and of posts of each status, and a page named `embed`.
+#[test]
+fn oembed_over_media_matches_php() {
+    let golden = include_str!("../../tests/golden/oembed-media.tsv");
+    let content = with(include_str!("../../../../reference/rest/oembed-media.sql"));
+    let (failures, not_served) = mismatches(&[(content, golden, false)], true, &|_| false);
+    assert!(
+        failures.is_empty(),
+        "{} failures\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert_eq!(not_served, 0);
+}
+
 /// The default install with `state`'s rows, leaked for the tests.
 fn with(state: &str) -> &'static Content {
     Box::leak(Box::new(default_install_with(state)))
@@ -82,20 +99,89 @@ fn the_front_page_is_its_page() {
     assert_eq!(pretty(gone, "http://127.0.0.1:8081/"), 501);
 }
 
-/// An attachment, whose thumbnail is the image itself, and a post with a
-/// thumbnail are not ported; nor is a post's embed URL where a post named
-/// `embed` could sit at it.
+/// An attachment is embedded with its own image as the thumbnail and a
+/// video with its poster's, at the width asked for; a post with a featured
+/// image has that image's, one with none or a missing one has none.
 #[test]
-fn thumbnails_and_embed_paths_are_not_served() {
-    let site = with(include_str!("../../../../reference/rest/index-site.sql"));
-    assert_eq!(embed(site, "%2F%3Fattachment_id%3D951").status, 501);
-    let thumbnail = with("INSERT INTO `wp_postmeta` VALUES (9931,1,'_thumbnail_id','951');");
-    assert_eq!(embed(thumbnail, "%2F%3Fp%3D1").status, 501);
-    let none = with("INSERT INTO `wp_postmeta` VALUES (9931,1,'_thumbnail_id','0');");
-    assert_eq!(embed(none, "%2F%3Fp%3D1").status, 200);
-    let named = with(
-        "INSERT INTO `wp_posts` VALUES (961,1,'2026-11-01 10:00:00','2026-11-01 10:00:00','','Embed','','draft','open','closed','','embed','','','2026-11-01 10:00:00','2026-11-01 10:00:00','',0,'http://127.0.0.1:8081/?page_id=961',0,'page','',0);",
+fn thumbnails_are_the_images_of_the_embed() {
+    let site_sql = include_str!("../../../../reference/rest/index-site.sql");
+    let video = "INSERT INTO `wp_posts` VALUES (962,1,'2026-11-01 10:00:00','2026-11-01 10:00:00','','clip','','inherit','open','closed','','clip','','','2026-11-01 10:00:00','2026-11-01 10:00:00','',0,'http://127.0.0.1:8081/wp-content/uploads/2026/11/clip.mp4',0,'attachment','video/mp4',0);\nINSERT INTO `wp_postmeta` VALUES (9941,962,'_wp_attached_file','2026/11/clip.mp4'),(9942,962,'_thumbnail_id','951');";
+    let site = with(&format!("{site_sql}\n{video}"));
+    let icon = "http://127.0.0.1:8081/wp-content/uploads/2026/11/icon.png";
+    let data = |content, url: &str| {
+        let served = embed(content, url);
+        assert_eq!(served.status, 200, "{url}");
+        hyscribe_phpser::json_decode(&served.body).unwrap()
+    };
+    let thumbnail = |data: &Value| {
+        let get = |name| data.get_str(name).cloned();
+        (
+            get("type"),
+            get("thumbnail_url"),
+            get("thumbnail_width"),
+            get("thumbnail_height"),
+        )
+    };
+    let image = data(site, "%2F%3Fattachment_id%3D951");
+    assert_eq!(image.get_str("title"), Some(&text("icon")));
+    assert_eq!(
+        thumbnail(&image),
+        (
+            Some(text("rich")),
+            Some(text(icon)),
+            Some(Value::Int(512)),
+            Some(Value::Int(512))
+        )
     );
+    let clip = data(site, "%2F%3Fattachment_id%3D962");
+    assert_eq!(thumbnail(&clip).0, Some(text("video")));
+    assert_eq!(thumbnail(&clip).1, Some(text(icon)));
+    // A video with no poster, and a file that is no image or video.
+    let bare = format!(
+        "{site_sql}\n{}",
+        video.replace(
+            "(9942,962,'_thumbnail_id','951')",
+            "(9942,962,'_thumbnail_id','0')"
+        )
+    );
+    let bare = data(with(&bare), "%2F%3Fattachment_id%3D962");
+    assert_eq!(thumbnail(&bare), (Some(text("video")), None, None, None));
+    let post = |meta: &str| {
+        let state = format!(
+            "{site_sql}\nINSERT INTO `wp_postmeta` VALUES (9931,1,'_thumbnail_id','{meta}');"
+        );
+        thumbnail(&data(with(&state), "%2F%3Fp%3D1"))
+    };
+    assert_eq!(
+        post("951"),
+        (
+            Some(text("rich")),
+            Some(text(icon)),
+            Some(Value::Int(512)),
+            Some(Value::Int(512))
+        )
+    );
+    assert_eq!(post("0"), (Some(text("rich")), None, None, None));
+    assert_eq!(post("999"), (Some(text("rich")), None, None, None));
+    // The default install has no image, so a thumbnail that is none.
+    let none = with("INSERT INTO `wp_postmeta` VALUES (9931,1,'_thumbnail_id','951');");
+    assert_eq!(thumbnail(&data(none, "%2F%3Fp%3D1")).1, None);
+    // An attachment of a trashed parent is not published, as its parent is.
+    let hidden = with(
+        "INSERT INTO `wp_posts` VALUES (963,1,'2026-11-01 10:00:00','2026-11-01 10:00:00','','secret','','inherit','open','closed','','secret','','','2026-11-01 10:00:00','2026-11-01 10:00:00','',961,'http://127.0.0.1:8081/wp-content/uploads/2026/11/s.png',0,'attachment','image/png',0),(961,1,'2026-11-01 10:00:00','2026-11-01 10:00:00','','Parent','','private','open','closed','','parent','','','2026-11-01 10:00:00','2026-11-01 10:00:00','',0,'http://127.0.0.1:8081/?p=961',0,'post','',0);",
+    );
+    assert_eq!(embed(hidden, "%2F%3Fattachment_id%3D963").status, 404);
+}
+
+/// A post's embed URL is the query argument where a page named `embed`
+/// below it takes the path, and still `/embed/` for one at the top level.
+#[test]
+fn a_page_named_embed_below_the_post_takes_its_embed_path() {
+    let page = |parent| {
+        format!(
+            "INSERT INTO `wp_posts` VALUES (961,1,'2026-11-01 10:00:00','2026-11-01 10:00:00','','Embed','','draft','open','closed','','embed','','','2026-11-01 10:00:00','2026-11-01 10:00:00','',{parent},'http://127.0.0.1:8081/?page_id=961',0,'page','',0);"
+        )
+    };
     let pretty = |content| {
         let case = RestCase {
             who: "visitor".into(),
@@ -107,15 +193,19 @@ fn thumbnails_and_embed_paths_are_not_served() {
             body: Vec::new(),
             sent: Vec::new(),
         };
-        serve_over(content, &case).status
+        let served = serve_over(content, &case);
+        assert_eq!(served.status, 200);
+        let data = hyscribe_phpser::json_decode(&served.body).unwrap();
+        String::from_utf8(data.get_str("html").unwrap().to_php_string()).unwrap()
     };
-    assert_eq!(pretty(named), 501);
-    assert_eq!(pretty(content::default_install()), 200);
-    // A synced pattern is no public post type's.
+    assert!(pretty(content::default_install()).contains("/embed/#?secret="));
+    assert!(pretty(with(&page(0))).contains("/embed/#?secret="));
+    assert!(pretty(with(&page(1))).contains("?embed=true#?secret="));
+    // A synced pattern is no post, page or attachment, which the path names.
     let pattern = with(
         "INSERT INTO `wp_posts` VALUES (961,1,'2026-11-01 10:00:00','2026-11-01 10:00:00','','Embed','','publish','closed','closed','','embed','','','2026-11-01 10:00:00','2026-11-01 10:00:00','',0,'http://127.0.0.1:8081/?p=961',0,'wp_block','',0);",
     );
-    assert_eq!(pretty(pattern), 200);
+    assert!(pretty(pattern).contains("/embed/#?secret="));
 }
 
 /// A proxy answer PHP cached for the same arguments is not ported.

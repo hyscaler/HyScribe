@@ -700,3 +700,21 @@ fn statuses_are_listed_once_each() {
     assert_eq!((once.status, once.body), (many.status, many.body));
     assert_eq!(list("status[0][]=hold").status, 400);
 }
+
+/// The theme's global styles are read by who may edit a post type shown in
+/// REST or `edit_theme_options` alone, as a user holding that right and no
+/// other has it.
+#[test]
+fn global_styles_of_the_theme_need_edit_theme_options() {
+    let target = "/?rest_route=/wp/v2/global-styles/themes/twentytwentyfive";
+    let themer = variant(|content| {
+        let caps = r#"a:2:{s:10:"subscriber";b:1;s:18:"edit_theme_options";b:1;}"#;
+        content
+            .usermeta
+            .push((704, "wp_capabilities".into(), caps.as_bytes().to_vec()));
+    });
+    assert_eq!(super::get(themer, "subscriber", target).status, 200);
+    assert_eq!(super::get(themer, "author", target).status, 200);
+    let plain = variant(|_| {});
+    assert_eq!(super::get(plain, "subscriber", target).status, 403);
+}

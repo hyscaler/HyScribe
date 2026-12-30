@@ -257,16 +257,17 @@ fn found(context: &Context, params: &Params, kind: Kind) -> Result<Template, Res
 /// `update_item()` up to its write: a theme file's or an extension's
 /// template inserted as the site's own, a customised one updated, or one
 /// deleted to revert to its theme file or the extension's template.
-/// Reverting what has no customised post, or nothing to fall back to, is
-/// not ported: PHP deletes nothing, or fails.
+/// Reverting what has nothing to fall back to is not ported: PHP fails. A
+/// template with no customised post is answered as it is.
 fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let kind = kind_of(params);
     let template = found(context, params, kind)?;
     if params.get("source") == Some(&text("theme")) {
         let fallback = template.has_theme_file || template.plugin.is_some();
-        if template.wp_id == 0 || !fallback {
+        if !fallback {
             return Err(RestError::not_ported());
         }
+        // A template with no customised post deletes nothing (id 0 is no post).
         return Ok(plan(context, Write::Delete(template.wp_id), None));
     }
     let save = changes(context, params, kind, Some(&template))?;
@@ -369,7 +370,10 @@ fn finish_update(
     outcome: Outcome,
 ) -> Result<Response, RestError> {
     let kind = kind_of(params);
-    let id = refused(outcome)?;
+    let id = match plan.write {
+        Write::Delete(0) => 0,
+        _ => refused(outcome)?,
+    };
     params.set("context", text("edit"));
     found(context, params, kind).and_then(|template| {
         if let Write::Save(_) = plan.write {

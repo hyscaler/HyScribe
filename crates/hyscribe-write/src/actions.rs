@@ -141,13 +141,21 @@ pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     {
         return None;
     }
-    let key = text(2);
+    // `add_{$meta_type}_meta` is handed the object and the key, the others the row first.
+    let adding = hook.starts_with("add_") && hook.ends_with("_meta");
+    if let Some(name) = hooks::saved_transient(hook, &args)
+        && hyscribe_sqlcheck::secret_option(std::str::from_utf8(name).ok()?)
+    {
+        return None;
+    }
+    let key = text(if adding { 1 } else { 2 });
     let user_meta = option.is_none() && hook.ends_with("_user_meta");
     let secret_key = key == b"session_tokens"
         || key == b"_application_passwords"
         || key.ends_with(b"capabilities")
         || key.ends_with(b"user_level");
-    let export = hook.ends_with("_post_meta") && EXPORT_META.contains(&key);
+    let post_meta = hook.ends_with("_post_meta") || hook.ends_with("_postmeta");
+    let export = post_meta && EXPORT_META.contains(&key);
     if user_meta && secret_key || export {
         return None;
     }

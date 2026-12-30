@@ -241,7 +241,9 @@ fn told_of_users<'a>(grants: &Grants, hook: &str, args: &'a [Value]) -> Option<C
         return Some(Cow::Owned(args.iter().map(without_ip).collect()));
     }
     if hook.ends_with("_user_meta") {
-        let key = args.get(2).and_then(Value::as_bytes).unwrap_or_default();
+        // `add_user_meta` is handed the user and the key; the others the row first.
+        let at = if hook.starts_with("add_") { 1 } else { 2 };
+        let key = args.get(at).and_then(Value::as_bytes).unwrap_or_default();
         grants.user_meta(&String::from_utf8_lossy(key)).ok()?;
     }
     Some(Cow::Borrowed(args))

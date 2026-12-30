@@ -128,7 +128,6 @@ pub(super) async fn change_fields(
                 && may(caps, "edit_post_meta", id, key)
             {
                 let value = sanitized((caps, site), key, value)?;
-                let row = (row, id);
                 update_metadata_by_mid(write, Meta::Post, row, &text(key), value).await?;
             }
         }
@@ -285,7 +284,6 @@ async fn changed_field(
     }
     if old != key || stored.as_deref() != value.as_bytes() {
         let value = sanitized((&caps, site), key, value)?;
-        let row = (row, post);
         update_metadata_by_mid(write, Meta::Post, row, &text(key), value).await?;
     }
     Ok(Ajax::Field(Field {

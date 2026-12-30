@@ -232,6 +232,14 @@ fn user_meta_is_told_as_it_is_read() {
         assert_eq!(told(&grants, hook, &args).as_deref(), expected, "{hook}");
     }
     assert_eq!(told(&grants, "updated_user_meta", &[]), None);
+    // `add_user_meta` names the user, then the key, then the value.
+    let adding = |key: &str, value: &str| [Value::Int(1), text(key), text(value)];
+    let (own, other) = (adding("ext_a", "first_name"), adding("first_name", "ext_a"));
+    assert_eq!(
+        told(&grants, "add_user_meta", &own).as_deref(),
+        Some(&own[..])
+    );
+    assert_eq!(told(&grants, "add_user_meta", &other), None);
     // A registration without the name it is of.
     for hook in ["register_post_type_args", "register_taxonomy_args"] {
         assert_eq!(told(&grants, hook, &[Value::Null]), None, "{hook}");

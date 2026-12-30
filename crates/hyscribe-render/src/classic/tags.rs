@@ -822,11 +822,10 @@ impl Classic {
             }
             _ => archive,
         };
-        let date_format = site.option("date_format").unwrap_or_default();
         let posted = request.posts.first().map_or("", |post| post.date.as_str());
         let post = Post::default();
         let zone = self.renderer(scope, &post).context.zone();
-        archive_title(archive, posted, zone, &date_format, true)
+        archive_title(archive, posted, zone, true)
     }
 
     /// `get_the_post_thumbnail( $post, $size, $attr )`:

@@ -4,18 +4,18 @@
 //! in JSON or, through `_oembed_rest_pre_serve_request()`, XML; and
 //! `/oembed/1.0/proxy` for this site's own posts, which fetches nothing.
 //! What the proxy would fetch waits on `WP_oEmbed` and is answered 501, as
-//! is a URL `url_to_postid()` would match against the rewrite rules, and
-//! an attachment, whose thumbnail is not ported.
+//! is a URL `url_to_postid()` would match against the rewrite rules.
 
 use hyscribe_kses::{esc_html, parse_url};
 use hyscribe_phpser::{Key, Value, absint, encode, md5, php_trim};
+use hyscribe_render::attachment::{Size, image_src, is_image, is_video, post_thumbnail_id};
 use hyscribe_render::head::post_embed_html;
 use hyscribe_render::post::the_title;
 
 use crate::request::{Arg, Params, Sanitize, arg, typed};
 use crate::response::{Response, RestError, object, text};
 use crate::schema::parse_list;
-use crate::{Context, Endpoint, hooks, types, unserialized};
+use crate::{Context, Endpoint, hooks, media, types, unserialized};
 
 /// The route `_oembed_rest_pre_serve_request()` serves as XML.
 pub(crate) const EMBED: &str = "/oembed/1.0/embed";
@@ -263,18 +263,11 @@ fn response_data(context: &Context, id: u64, width: i64) -> Result<Option<Value>
     let Some(post) = (id != 0).then(|| context.site.post(id)).flatten() else {
         return Ok(None);
     };
-    // Its thumbnail, an image's own or a video's, is not ported.
-    if post.post_type == "attachment" {
-        return Err(RestError::not_ported());
-    }
     // `is_post_publicly_viewable()` and `is_post_embeddable()`: of the
-    // types WordPress registers, posts and pages are both when published.
-    if !types::viewable(&post.post_type) || post.status != "publish" {
+    // types WordPress registers, posts, pages and attachments are both when
+    // published, an attachment as its parent is.
+    if !types::viewable(&post.post_type) || media::post_status(context, &post) != "publish" {
         return Ok(None);
-    }
-    let thumbnail = context.site.post_meta(post.id, "_thumbnail_id");
-    if thumbnail.is_some_and(|id| absint(&Value::String(id)) != 0) {
-        return Err(RestError::not_ported());
     }
     let width = width.unsigned_abs().clamp(200, 600);
     let height = (width * 9).div_ceil(16).max(200);
@@ -290,20 +283,48 @@ fn response_data(context: &Context, id: u64, width: i64) -> Result<Option<Value>
     });
     let secret = context.site.embed_secret();
     let html = post_embed_html(context.site.reads(), &post, (width, height), &secret);
-    let html = html.ok_or_else(RestError::not_ported)?;
     let int = |n: u64| Value::Int(i64::try_from(n).unwrap_or_default());
-    Ok(Some(object([
+    let reads = context.site.reads();
+    let mut kind = "rich";
+    let mut thumbnail_id = post_thumbnail_id(reads, Some(post.id));
+    if post.post_type == "attachment" {
+        let file = reads
+            .post_meta(post.id, "_wp_attached_file")
+            .unwrap_or_default();
+        if is_image(&file, &post.mime_type) {
+            thumbnail_id = post.id;
+        } else if is_video(&file, &post.mime_type) {
+            thumbnail_id = post_thumbnail_id(reads, Some(post.id));
+            kind = "video";
+        }
+    }
+    let mut data = object([
         ("version", text("1.0")),
         ("provider_name", text(name)),
         ("provider_url", text(home)),
         ("author_name", text(author_name)),
         ("author_url", text(author_url)),
         ("title", text(the_title(&post))),
-        ("type", text("rich")),
+        ("type", text(kind)),
         ("width", int(width)),
         ("height", int(height)),
         ("html", text(html)),
-    ])))
+    ]);
+    let size = Size::Dimensions {
+        width: i64::try_from(width).unwrap_or_default(),
+        height: 0,
+        original_ratio: true,
+    };
+    let thumbnail = (thumbnail_id != 0)
+        .then(|| image_src(reads, thumbnail_id, size))
+        .flatten();
+    if let (Some((url, w, h, _)), Value::Array(entries)) = (thumbnail, &mut data) {
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        entries.push((key("thumbnail_url"), text(url)));
+        entries.push((key("thumbnail_width"), Value::Int(w)));
+        entries.push((key("thumbnail_height"), Value::Int(h)));
+    }
+    Ok(Some(data))
 }
 
 /// `_oembed_create_xml()` of `data` as SimpleXML writes it: `None` where

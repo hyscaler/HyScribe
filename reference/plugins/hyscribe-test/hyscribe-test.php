@@ -7989,6 +7989,30 @@ function hyscribe_test_save_actions() {
 	return $names;
 }
 
+// The before actions of meta, the older post and comment actions and the
+// transients' actions, recorded for the cases of `hooks-` only (the global is
+// set by reference/save-hooks/run.php), so that the cases before them record
+// what they did.
+function hyscribe_test_more_save_actions() {
+	$names = array();
+	if ( empty( $GLOBALS['hyscribe_test_more_hooks'] ) ) {
+		return $names;
+	}
+	foreach ( array( 'post', 'term', 'user', 'comment' ) as $kind ) {
+		foreach ( array( 'add', 'update', 'delete' ) as $before ) {
+			$names[ "{$before}_{$kind}_meta" ] = true;
+		}
+	}
+	foreach ( array( 'update', 'updated', 'delete', 'deleted' ) as $old ) {
+		$names[ "{$old}_postmeta" ]    = true;
+		$names[ "{$old}_commentmeta" ] = true;
+	}
+	foreach ( array( 'set_transient', 'deleted_transient', 'set_site_transient', 'deleted_site_transient', 'set_transient_ext_t', 'delete_transient_ext_t', 'set_site_transient_ext_t', 'delete_site_transient_ext_t' ) as $name ) {
+		$names[ $name ] = true;
+	}
+	return $names;
+}
+
 // While `ext_hooks` is `saves` as the plugin loads: each save action fired,
 // as a row of its own table, its message the action and its arguments as JSON.
 if ( 'saves' === get_option( 'ext_hooks' ) ) {
@@ -7999,7 +8023,7 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 			static $busy = false;
 			$filters = array( 'preprocess_comment', 'update_post_term_count_statuses', 'pre_untrash_post', 'wp_untrash_post_status', 'wp_insert_attachment_data' );
 			// An action has been counted by now; a filter of the same name has not.
-			if ( $busy || ( ! did_action( $hook ) && ! in_array( $hook, $filters, true ) ) || ! isset( hyscribe_test_save_actions()[ $hook ] ) ) {
+			if ( $busy || ( ! did_action( $hook ) && ! in_array( $hook, $filters, true ) ) || ( ! isset( hyscribe_test_save_actions()[ $hook ] ) && ! isset( hyscribe_test_more_save_actions()[ $hook ] ) ) ) {
 				return;
 			}
 			$busy = true;

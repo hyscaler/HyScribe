@@ -886,3 +886,123 @@ async fn reading_a_transient_ends_with_the_databases_error() {
         assert!(format!("{err:?}").contains("missing_"), "{site}: {err:?}");
     }
 }
+
+/// A transient's actions: `set_transient_{name}` then `set_transient` once it
+/// is set, `delete_transient_{name}` before it goes and `deleted_transient`
+/// after it did, the site ones likewise, and no `deleted_` for one that was
+/// not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn transient_actions_follow_the_write() {
+    use hyscribe_model::hooks::{Dispatch, within};
+    use hyscribe_testkit::hooks::Recorder;
+    use std::sync::Arc;
+
+    rolled_back(async |write| {
+        let recorder = Recorder::new(&[], &[]);
+        let dispatch: Arc<dyn Dispatch> = recorder.clone();
+        within(Some(dispatch), async {
+            let value = text("v");
+            assert!(set_transient(write, "oracle_t", &value, 60).await.unwrap());
+            assert!(
+                set_site_transient(write, "oracle_s", &value, 0)
+                    .await
+                    .unwrap()
+            );
+            // An update of the same value is no set, and sets nothing to tell.
+            assert!(!set_transient(write, "oracle_t", &value, 60).await.unwrap());
+            assert!(
+                !set_site_transient(write, "oracle_s", &value, 0)
+                    .await
+                    .unwrap()
+            );
+            assert!(delete_transient(write, "oracle_t").await.unwrap());
+            assert!(delete_site_transient(write, "oracle_s").await.unwrap());
+            assert!(!delete_transient(write, "oracle_t").await.unwrap());
+            assert!(!delete_site_transient(write, "oracle_s").await.unwrap());
+        })
+        .await;
+        let mut fired = recorder.fired();
+        // The options the transients are kept in fire their own.
+        fired.retain(|(hook, _, _)| !hook.contains("option"));
+        let hooks: Vec<_> = fired.iter().map(|(hook, _, _)| hook.as_str()).collect();
+        let before = [
+            "delete_transient_oracle_t",
+            "delete_site_transient_oracle_s",
+        ];
+        assert_eq!(
+            hooks,
+            [
+                "set_transient_oracle_t",
+                "set_transient",
+                "set_site_transient_oracle_s",
+                "set_site_transient",
+                before[0],
+                "deleted_transient",
+                before[1],
+                "deleted_site_transient",
+                before[0],
+                before[1],
+            ]
+        );
+        let name = text("oracle_t");
+        let wait = Value::Int(60);
+        assert_eq!(fired[0].2, [text("v"), wait.clone(), name.clone()]);
+        assert_eq!(fired[1].2, [name.clone(), text("v"), wait]);
+        assert_eq!(fired[4].2, std::slice::from_ref(&name));
+        assert_eq!(fired[5].2, [name]);
+    })
+    .await;
+}
+
+/// A recorder that only the hooks it is given have a callback on.
+pub(super) struct Only(
+    pub(super) &'static [&'static str],
+    pub(super) std::sync::Arc<hyscribe_testkit::hooks::Recorder>,
+);
+
+impl hyscribe_model::hooks::Dispatch for Only {
+    fn attached(&self, hook: &str) -> bool {
+        self.0.contains(&hook)
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        self.1.filter(hook, value, args)
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        self.1.action(hook, args);
+    }
+}
+
+/// A transient's actions run for a callback on either of its two hooks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_callback_on_one_transient_action_hears_it() {
+    use hyscribe_model::hooks::{Dispatch, within};
+    use hyscribe_testkit::hooks::Recorder;
+    use std::sync::Arc;
+
+    rolled_back(async |write| {
+        for (site, name, only) in [
+            (false, "oracle_a", "set_transient_oracle_a"),
+            (false, "oracle_b", "set_transient"),
+            (true, "oracle_c", "set_site_transient_oracle_c"),
+            (true, "oracle_d", "set_site_transient"),
+        ] {
+            let recorder = Recorder::new(&[], &[]);
+            let only_it: &'static [&'static str] = Box::leak(Box::new([only]));
+            let dispatch: Arc<dyn Dispatch> = Arc::new(Only(only_it, recorder.clone()));
+            within(Some(dispatch), async {
+                let value = text("v");
+                match site {
+                    false => set_transient(write, name, &value, 60).await.unwrap(),
+                    true => set_site_transient(write, name, &value, 60).await.unwrap(),
+                }
+            })
+            .await;
+            let fired = recorder.fired();
+            let heard: Vec<_> = fired.iter().map(|(hook, _, _)| hook.as_str()).collect();
+            assert_eq!(heard, [only]);
+        }
+    })
+    .await;
+}

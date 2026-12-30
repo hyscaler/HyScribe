@@ -9,6 +9,7 @@
 //! the persisted preferences only, as core registers it.
 
 use hyscribe_model::UserQuery;
+use hyscribe_model::hooks::editable_role;
 use hyscribe_phpser::{Key, Value, json_decode, lookup};
 use hyscribe_render::formatting::{illegal_user_login, insert_error_message, sanitize_user_strict};
 
@@ -210,7 +211,7 @@ fn roles(params: &Params) -> Option<Vec<Vec<u8>>> {
 }
 
 /// `check_role_update()`: each role exists, and one's own roles keep
-/// `edit_users`; every role is editable.
+/// `edit_users`, and the `editable_roles` filter keeps it.
 fn check_roles(context: &Context, user: Option<u64>, roles: &[Vec<u8>]) -> Result<(), RestError> {
     let prefix = context.site.table_prefix();
     let stored = context.option(&format!("{prefix}user_roles"));
@@ -229,6 +230,11 @@ fn check_roles(context: &Context, user: Option<u64>, roles: &[Vec<u8>]) -> Resul
         if user == Some(context.user) && !edits {
             let message = "Sorry, you are not allowed to give users that role.";
             return Err(context.forbidden("rest_user_invalid_role", message));
+        }
+        let all = defined.as_array().unwrap_or_default();
+        if editable_role(all, role) != Ok(true) {
+            let message = "Sorry, you are not allowed to give users that role.";
+            return Err(RestError::status("rest_user_invalid_role", message, 403));
         }
     }
     Ok(())

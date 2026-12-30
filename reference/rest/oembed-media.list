@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The oEmbed provider over reference/rest/oembed-media.sql (method, target,
+# flags): a post with a featured image, with one that has no sizes, image,
+# video, audio and document attachments, attachments of posts of each status,
+# and a page named embed below a post under pretty permalinks; in JSON and XML
+# and at two maximum widths. The embed HTML's random secret is masked (secret).
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D981	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D981&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D981&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D981&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D982	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D982&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D982&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D982&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D983	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D983&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D983&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D983&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D984	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D984&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D984&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D984&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D989	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D989&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D989&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D989&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D971	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D971&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D971&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D971&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D972	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D972&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D972&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D972&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D973	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D973&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D973&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D973&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D974	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D974&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D974&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D974&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D975	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D975&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D975&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D975&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D976	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D976&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D976&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D976&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D985	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D985&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D985&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D985&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D986	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D986&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D986&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D986&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D987	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D987&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D987&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D987&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D988	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D988&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D988&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fattachment_id%3D988&maxwidth=1000&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fpage_id%3D990	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fpage_id%3D990&format=xml	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fpage_id%3D990&maxwidth=300	secret
+GET	/?rest_route=/oembed/1.0/embed&url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fpage_id%3D990&maxwidth=1000&format=xml	secret
+GET	/wp-json/oembed/1.0/embed?url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D981	pretty,secret
+GET	/wp-json/oembed/1.0/embed?url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D981&format=xml	pretty,secret
+GET	/wp-json/oembed/1.0/embed?url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D989	pretty,secret
+GET	/wp-json/oembed/1.0/embed?url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D989&format=xml	pretty,secret
+GET	/wp-json/oembed/1.0/embed?url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D982	pretty,secret
+GET	/wp-json/oembed/1.0/embed?url=http%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D982&format=xml	pretty,secret

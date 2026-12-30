@@ -484,6 +484,13 @@ fn php_paths() {
     assert!(image_extension(b"a.png"));
     assert!(!image_extension(b"a.PNG"));
     assert!(!image_extension(b"png"));
+    // A video is one by its type, or an imported file by a video extension.
+    assert!(is_video(b"a.bin", "video/mp4"));
+    assert!(!is_video(b"", "video/mp4"));
+    assert!(is_video(b"a.webm", "import"));
+    assert!(!is_video(b"a.WEBM", "import"));
+    assert!(!is_video(b"a.png", "import"));
+    assert!(!is_video(b"a.mp4", "image/png"));
     let base = |options| String::from_utf8(upload_baseurl(&site_options(&site(options)))).unwrap();
     let mut slashed = vec![("upload_path", " files ")];
     slashed.push(("siteurl", "http://t.test/"));

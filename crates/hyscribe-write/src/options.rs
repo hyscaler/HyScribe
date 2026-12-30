@@ -281,6 +281,41 @@ pub async fn set_transient(
     value: &Value,
     expiration: i64,
 ) -> Result<bool, Error> {
+    let result = set_transient_options(write, name, value, expiration).await?;
+    if result {
+        transient_set(write, ("set_transient", name), value, expiration);
+    }
+    Ok(result)
+}
+
+/// `set_transient_{$transient}` and `set_transient`, or the site transient's
+/// two, once it is set: no extension on them, nothing is built.
+fn transient_set(
+    write: &mut Write<'_>,
+    (hook, name): (&str, &str),
+    value: &Value,
+    expiration: i64,
+) {
+    let named = format!("{hook}_{name}");
+    if !fired(&named) && !fired(hook) {
+        return;
+    }
+    let text = Value::String(name.as_bytes().to_vec());
+    let wait = Value::Int(expiration);
+    do_action(
+        write,
+        &named,
+        vec![value.clone(), wait.clone(), text.clone()],
+    );
+    do_action(write, hook, vec![text, value.clone(), wait]);
+}
+
+async fn set_transient_options(
+    write: &mut Write<'_>,
+    name: &str,
+    value: &Value,
+    expiration: i64,
+) -> Result<bool, Error> {
     let (option, timeout) = transient_options(name, false);
     let expires = Value::Int(now() + expiration);
     if get_option(write, &option).await? == Value::Bool(false) {
@@ -322,21 +357,25 @@ pub async fn settings_errors_shown(write: &mut Write<'_>, now: i64) -> Result<()
 /// `delete_transient( $name )` without an object cache: the option, and
 /// its timeout when there was one.
 pub async fn delete_transient(write: &mut Write<'_>, name: &str) -> Result<bool, Error> {
-    delete_pair(write, transient_options(name, false)).await
+    delete_pair(write, name, false).await
 }
 
 /// `delete_site_transient( $name )` on a single site, as `delete_transient()`.
 pub async fn delete_site_transient(write: &mut Write<'_>, name: &str) -> Result<bool, Error> {
-    delete_pair(write, transient_options(name, true)).await
+    delete_pair(write, name, true).await
 }
 
-async fn delete_pair(
-    write: &mut Write<'_>,
-    (option, timeout): (String, String),
-) -> Result<bool, Error> {
+/// `delete_transient()`'s or `delete_site_transient()`'s `delete_..._{$name}`
+/// before the options go, and `deleted_...` when the transient's did.
+async fn delete_pair(write: &mut Write<'_>, name: &str, site: bool) -> Result<bool, Error> {
+    let (option, timeout) = transient_options(name, site);
+    let kind = if site { "site_transient" } else { "transient" };
+    let args = || vec![Value::String(name.as_bytes().to_vec())];
+    do_action(write, &format!("delete_{kind}_{name}"), args());
     let deleted = delete_option(write, &option).await?;
     if deleted {
         delete_option(write, &timeout).await?;
+        do_action(write, &format!("deleted_{kind}"), args());
     }
     Ok(deleted)
 }
@@ -447,16 +486,21 @@ pub async fn set_site_transient(
     let (option, timeout) = transient_options(name, true);
     let expires = Value::Int(now() + expiration);
     let off = Some(Autoload::Off);
-    if get_option(write, &option).await? == Value::Bool(false) {
+    let result = if get_option(write, &option).await? == Value::Bool(false) {
         if expiration != 0 {
             add_option(write, &timeout, &expires, off).await?;
         }
-        return add_option(write, &option, value, off).await;
+        add_option(write, &option, value, off).await?
+    } else {
+        if expiration != 0 {
+            update_option(write, &timeout, &expires, off).await?;
+        }
+        update_option(write, &option, value, off).await?
+    };
+    if result {
+        transient_set(write, ("set_site_transient", name), value, expiration);
     }
-    if expiration != 0 {
-        update_option(write, &timeout, &expires, off).await?;
-    }
-    update_option(write, &option, value, off).await
+    Ok(result)
 }
 
 /// What `get_site_transient( $name )` writes for a transient whose timeout

@@ -33,8 +33,8 @@ use crate::posts::{
     Context, PostArgs, stick_post, wp_delete_post, wp_insert_post, wp_publish_post,
 };
 use crate::posts::{
-    PostType, wp_after_insert_post, wp_insert_attachment, wp_insert_post_data,
-    wp_insert_registered_post, wp_trash_post, wp_untrash_post, wp_update_post,
+    PostType, wp_after_insert_post, wp_delete_attachment, wp_insert_attachment,
+    wp_insert_post_data, wp_insert_registered_post, wp_trash_post, wp_untrash_post, wp_update_post,
     wp_update_post_quietly,
 };
 use crate::terms::{

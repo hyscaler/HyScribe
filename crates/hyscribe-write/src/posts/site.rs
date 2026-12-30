@@ -6,7 +6,7 @@
 use hyscribe_db::Write;
 use hyscribe_phpser::Value;
 
-use super::{Error, Kind, Result};
+use super::{Kind, Result};
 use crate::terms::{Taxonomy, TermRef, wp_remove_object_terms};
 
 /// `(int) get_option( $name )`.

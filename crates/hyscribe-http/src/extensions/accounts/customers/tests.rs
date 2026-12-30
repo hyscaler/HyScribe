@@ -64,7 +64,12 @@ impl Shop {
 
 /// The shop with the customer `ann`, the administrator acting.
 async fn staffed() -> (Shop, u64) {
-    let shop = shop(|site| site).await;
+    staffed_with(|site| site).await
+}
+
+/// [`staffed`] over the site as `change` leaves it.
+async fn staffed_with(change: impl FnOnce(crate::Site) -> crate::Site) -> (Shop, u64) {
+    let shop = shop(change).await;
     shop.role(&[("read", true), ("level_0", true), ("edit_posts", false)])
         .await;
     let ann = shop.create("ann").await.unwrap().unwrap();
@@ -340,14 +345,10 @@ async fn a_customer_is_deleted_with_their_sessions() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_customer_s_files_go_with_them() {
     let _saves = SAVES.lock().await;
-    let (_, ann) = staffed().await;
     let uploads = tempfile::tempdir().unwrap();
     let limits = hyscribe_config::ImageLimits::default();
     let store = crate::Uploads::new(uploads.path().into(), 2 << 20, limits);
-    let shop = shop(|site| site.with_uploads(store)).await;
-    let again = shop.create("ann").await.unwrap().unwrap();
-    assert_eq!(again, ann);
-    shop.viewer.log_in(1, true);
+    let (shop, ann) = staffed_with(|site| site.with_uploads(store)).await;
     shop.sql(crate::tests::user_actions::picture(ann)).await;
     let file = uploads.path().join("ann.jpg");
     std::fs::write(&file, "ann").unwrap();

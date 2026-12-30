@@ -165,3 +165,43 @@ fn the_front_page_logo_can_be_unlinked() {
     let paged = Request { paged: 2, ..front };
     assert!(logo(&paged).starts_with("<a href="));
 }
+
+/// A link in the logo markup gets the new tab's label and target only when
+/// the first link's `rel` is "home", as a `get_custom_logo` filter may leave it.
+#[test]
+fn only_a_home_link_opens_in_a_new_tab() {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let site = crate::fixture::Fake {
+        options: Vec::new(),
+        posts: Vec::new(),
+        meta: Vec::new(),
+        sizes: Vec::new(),
+        content_width: 0,
+    };
+    let render = |logo: &str| {
+        let answers = [(
+            "get_custom_logo",
+            hyscribe_phpser::Value::String(logo.as_bytes().to_vec()),
+        )];
+        let (html, _) = hyscribe_testkit::hooks::recorded(&answers, || {
+            let markup = br#"<!-- wp:site-logo {"linkTarget":"_blank"} /-->"#;
+            Renderer::new(&theme, &site, &request).render(markup)
+        });
+        String::from_utf8(html).unwrap()
+    };
+    let home = render(r#"<a href="/" rel="home"><img></a>"#);
+    let opened = r#"aria-label="(Home link, opens in a new tab)" target="_blank""#;
+    assert!(home.contains(opened), "{home}");
+    for logo in [
+        r#"<a href="/" rel="nofollow"><img></a>"#,
+        r#"<a href="/"><img></a>"#,
+        r#"<a href="/" rel><img></a>"#,
+    ] {
+        let other = render(logo);
+        assert!(
+            !other.contains("target=") && !other.contains("aria-label"),
+            "{other}"
+        );
+    }
+}

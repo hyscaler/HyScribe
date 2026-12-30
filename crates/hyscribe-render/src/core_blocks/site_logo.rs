@@ -4,7 +4,7 @@
 //! `get_custom_logo()`: the logo image at its full size, or scaled to the
 //! block's width, linked home.
 
-use hyscribe_html::TagProcessor;
+use hyscribe_html::{Attribute, TagProcessor};
 use hyscribe_kses::{esc_html, esc_url};
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Maybe, Value, is_empty_string, maybe_unserialize};
@@ -46,11 +46,13 @@ pub(super) fn site_logo(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         .as_deref()
         == Some(b"_blank")
     {
-        // The link is ours, with `rel="home"`, as the block checks for.
+        // Only a first link whose `rel` is "home" is ours to label.
         let mut tags = TagProcessor::new(&logo);
         tags.next_tag(Some(b"a"), None);
-        tags.set_attribute(b"aria-label", b"(Home link, opens in a new tab)");
-        tags.set_attribute(b"target", b"_blank");
+        if tags.get_attribute(b"rel") == Some(Attribute::Value(b"home".to_vec())) {
+            tags.set_attribute(b"aria-label", b"(Home link, opens in a new tab)");
+            tags.set_attribute(b"target", b"_blank");
+        }
         tags.get_updated_html().to_vec()
     } else {
         logo

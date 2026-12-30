@@ -8,6 +8,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension that changes keys or drops tables of its own asks for `[database] alter`, a permission apart from `own`
 - An extension replaces or takes out its own block patterns and HyScribe's built-in ones, not a theme's or another extension's
 - `wp_insert_post_data` runs for posts, pages and extensions' types, not for templates, revisions, menu items or privacy requests
+- REST media: a `url` to sideload answers 501 and fetches nothing, and a `url` sent with a file answers PHP's 400; an `async-upload` without a file answers `_wp_handle_upload()`'s text after the capability checks
+- REST revisions: deleting a revision checks the parent, the right to delete it and the revision before it refuses, and an `offset` of 0 wins over `page`. An autosave is found with one query, not by reading every revision
+- Blocks: the Site Logo block labels only a first link whose `rel` is "home", and a Page List inside a navigation submenu prints no list of its own and gives each item the overlay colours
 
 ## 2026-12-29: Longer calls for a form, an Ajax action or a REST route
 

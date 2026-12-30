@@ -1190,3 +1190,76 @@ fn empty_date_clauses_leave_query_dates_none() {
     let params = crate::request::Params::default();
     assert!(crate::posts::date_clauses(&context, &params).is_none());
 }
+
+/// A revision's delete answers as PHP checks it: the parent's 404, the right
+/// to delete the parent, the revision's 404, the right to view it, then the
+/// refusal; and an offset of 0 wins over the page of a list of revisions.
+#[test]
+fn deleting_a_revision_checks_its_parts_in_order() {
+    let ask = |who: &'static str, deny: &'static [&'static str], method: &str, target: &str| {
+        let case = RestCase {
+            who: who.into(),
+            method: method.into(),
+            target: format!("/?rest_route={target}"),
+            flags: String::new(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: Vec::new(),
+        };
+        let oracle = Oracle {
+            role: who,
+            fixture: site::Fixture {
+                ttd: false,
+                pretty: false,
+                extra: false,
+                state: Some(site::with_media(false)),
+            },
+            deny,
+        };
+        let served = serve_with(&oracle, &case);
+        (served.status, body_of(served))
+    };
+    let delete = |who, deny, target: &str| ask(who, deny, "DELETE", target);
+    let code = |answer: (u16, String), code: &str, status: u16| {
+        assert_eq!(answer.0, status, "{}", answer.1);
+        assert!(answer.1.contains(code), "{}", answer.1);
+    };
+    let revision = "/wp/v2/posts/1/revisions/9111";
+    code(
+        delete("administrator", &[], "/wp/v2/posts/0/revisions/9111"),
+        "rest_post_invalid_parent",
+        404,
+    );
+    code(
+        delete("administrator", &[], "/wp/v2/posts/1/revisions/99999"),
+        "rest_post_invalid_id",
+        404,
+    );
+    let answer = delete("contributor", &[], revision);
+    assert!(
+        answer.1.contains("delete revisions of this post"),
+        "{}",
+        answer.1
+    );
+    code(answer, "rest_cannot_delete", 403);
+    let answer = delete("editor", &["edit_post"], revision);
+    assert!(
+        answer.1.contains("view revisions of this post"),
+        "{}",
+        answer.1
+    );
+    code(answer, "rest_cannot_read", 403);
+    let answer = delete("administrator", &[], revision);
+    assert!(answer.1.contains("delete this revision"), "{}", answer.1);
+    code(answer, "rest_cannot_delete", 403);
+
+    let ids = |query: &str| {
+        let target = format!("/wp/v2/posts/1/revisions&_fields=id&per_page=1{query}");
+        let (status, body) = ask("administrator", &[], "GET", &target);
+        assert_eq!(status, 200, "{body}");
+        body
+    };
+    assert_ne!(ids("&page=2"), ids("&page=1"));
+    assert_eq!(ids("&offset=0&page=2"), ids("&page=1"));
+}

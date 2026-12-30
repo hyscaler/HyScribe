@@ -89,3 +89,30 @@ fn antispambot_draws_each_character() {
     assert!(drawn.iter().any(|d| d.starts_with(b"a")));
     assert!(drawn.iter().any(|d| d.starts_with(b"&#97;")));
 }
+
+/// A `url`, `label`, `service` or `rel` that is no string is dropped as the
+/// block's schema drops it, so PHP's `is_string()` checks see none.
+#[test]
+fn values_that_are_no_strings_count_as_none() {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let site = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let render = |link: &str| {
+        let markup = format!("<!-- wp:social-links -->{link}<!-- /wp:social-links -->");
+        let html = Renderer::new(&theme, &site, &request).render(markup.as_bytes());
+        String::from_utf8(html).unwrap()
+    };
+    for url in ["5", "true", "[\"a.example\"]", "null", "\"0\""] {
+        let html = render(&format!("<!-- wp:social-link {{\"url\":{url}}} /-->"));
+        assert!(!html.contains("<li"), "{url}: {html}");
+    }
+    let html =
+        render(r#"<!-- wp:social-link {"url":"a.example","service":5,"label":5,"rel":5} /-->"#);
+    assert!(html.contains("wp-social-link-Icon"), "{html}");
+    assert!(
+        html.contains("href=\"https://a.example\"") && !html.contains("rel="),
+        "{html}"
+    );
+}

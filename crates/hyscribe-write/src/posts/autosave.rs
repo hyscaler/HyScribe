@@ -156,13 +156,7 @@ pub async fn wp_create_editor_autosave(
 /// `wp_get_post_autosave( $id, $user )`.
 async fn old_autosave(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<Option<u64>> {
     let name = format!("{id}-autosave-v1").into_bytes();
-    for revision in write.revision_ids(id).await? {
-        let fields = existing(write, revision).await?;
-        if fields.name == name && fields.author == ctx.user {
-            return Ok(Some(revision));
-        }
-    }
-    Ok(None)
+    Ok(write.autosave_id(id, &name, ctx.user).await?)
 }
 
 /// The user's autosave of the post `id` with the `fields` given, over the

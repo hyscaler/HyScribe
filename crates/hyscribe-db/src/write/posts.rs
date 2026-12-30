@@ -234,6 +234,23 @@ impl Write<'_> {
         self.ids(query.bind(parent)).await
     }
 
+    /// `wp_get_post_autosave( $parent, $user )`: the newest revision of
+    /// `parent` named `name` that `author` wrote.
+    pub async fn autosave_id(
+        &mut self,
+        parent: u64,
+        name: &[u8],
+        author: u64,
+    ) -> Result<Option<u64>, DbError> {
+        let query = self.sql(
+            "SELECT ID FROM {prefix}posts WHERE post_parent = ? AND post_type = 'revision' \
+             AND post_status = 'inherit' AND post_name = ? AND post_author = ? \
+             ORDER BY post_date DESC, ID DESC LIMIT 1",
+        );
+        let ids = self.ids(query.bind(parent).bind(name).bind(author)).await?;
+        Ok(ids.into_iter().next())
+    }
+
     /// The comments of `post` as `(comment_ID, comment_approved)`, in ID
     /// order, as `wp_trash_post_comments()` reads them.
     pub async fn post_comments(&mut self, post: u64) -> Result<Vec<(u64, String)>, DbError> {

@@ -445,3 +445,44 @@ fn page_list_chain_deeper_than_the_cut() {
         crate::pages::MAX_TREE_DEPTH
     );
 }
+
+/// A Page List inside a navigation submenu takes `core/isInsideSubmenu` from
+/// the submenu's `isParentSubmenu`, which is on unless saved off: no list of
+/// its own, and every item has the overlay's colours.
+#[test]
+fn a_page_list_in_a_submenu_has_no_list_of_its_own() {
+    let theme = twentytwentyfive();
+    let base = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let tree = Tree::new(&base);
+    let request = Request::default();
+    let render = |inner: &str| {
+        let markup = format!(
+            "<!-- wp:navigation {{\"overlayMenu\":\"never\",\"overlayBackgroundColor\":\"contrast\"}} -->{inner}<!-- /wp:navigation -->"
+        );
+        let html = Renderer::new(&theme, &tree, &request).render(markup.as_bytes());
+        String::from_utf8(html).unwrap()
+    };
+    let submenu = |attrs: &str, inner: &str| {
+        format!(
+            "<!-- wp:navigation-submenu {{\"label\":\"More\",\"url\":\"/m\"{attrs}}} -->{inner}<!-- /wp:navigation-submenu -->"
+        )
+    };
+    let list = "<!-- wp:page-list /-->";
+    let own = "<ul class=\"wp-block-page-list";
+    let on = render(&submenu("", list));
+    assert!(!on.contains(own), "{on}");
+    assert!(
+        on.contains("<li class=\"wp-block-pages-list__item wp-block-navigation-item")
+            && on.contains("has-contrast-background-color"),
+        "{on}"
+    );
+    let off = render(&submenu(r#","isParentSubmenu":false"#, list));
+    assert!(off.contains(own), "{off}");
+    // The inner submenu's own value is its list's, and the outer one comes back.
+    let inner = submenu(r#","isParentSubmenu":false"#, list);
+    let nested = render(&submenu("", &format!("{inner}{list}")));
+    assert_eq!(nested.matches(own).count(), 1, "{nested}");
+    assert!(render(list).contains(own));
+}

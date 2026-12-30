@@ -601,6 +601,41 @@ async fn reads_posts_inside_an_action() {
     write.insert_post(&other).await.unwrap();
     assert_eq!(write.revision_ids(1).await.unwrap(), [tie, new, old]);
 
+    let named = |name: &[u8], author: u64, date: &str| PostFields {
+        name: name.to_vec(),
+        author,
+        ..revision(date)
+    };
+    let mine_old = write
+        .insert_post(&named(b"1-autosave-v1", 7, "2026-04-01 00:00:00"))
+        .await
+        .unwrap();
+    let mine_new = write
+        .insert_post(&named(b"1-autosave-v1", 7, "2026-05-01 00:00:00"))
+        .await
+        .unwrap();
+    write
+        .insert_post(&named(b"1-autosave-v1", 8, "2026-06-01 00:00:00"))
+        .await
+        .unwrap();
+    write
+        .insert_post(&named(b"1-revision-v1", 7, "2026-07-01 00:00:00"))
+        .await
+        .unwrap();
+    assert_ne!(mine_old, mine_new);
+    assert_eq!(
+        write.autosave_id(1, b"1-autosave-v1", 7).await.unwrap(),
+        Some(mine_new)
+    );
+    assert_eq!(
+        write.autosave_id(1, b"1-autosave-v1", 9).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        write.autosave_id(2, b"1-autosave-v1", 7).await.unwrap(),
+        None
+    );
+
     assert_eq!(
         write.post_comments(1).await.unwrap(),
         [(1, "1".to_string())]
@@ -1613,6 +1648,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         alone!(w.status_post_ids("post", "trash").await.err()),
         alone!(w.custom_css_post_id(b"n").await.err()),
         alone!(w.revision_ids(1).await.err()),
+        alone!(w.autosave_id(1, b"n", 1).await.err()),
         alone!(w.object_meta(meta, 1).await.err()),
         alone!(w.user(1).await.err()),
         alone!(w.user_id_by_login(b"u").await.err()),

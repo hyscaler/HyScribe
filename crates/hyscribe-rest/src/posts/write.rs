@@ -121,6 +121,8 @@ pub struct Upload {
     /// What `prepare_item_for_database()` refuses, which PHP answers only
     /// once the file is written and read.
     pub refused: Option<Outcome>,
+    /// A `url` to sideload was given, which is not fetched.
+    pub url: bool,
 }
 
 impl Upload {
@@ -408,17 +410,25 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
 /// `create_item()` of the media collection up to its upload: the parent
 /// checked, and the fields `prepare_item_for_database()` takes.
 fn plan_upload(context: &Context, params: &Params) -> Result<Plan, RestError> {
-    // A `url` (7.2) names a file to sideload, or clashes with an upload
-    // (400): neither is ported, the outbound fetch included.
-    if params.get("url").is_some_and(|url| !url.is_empty()) {
-        return Err(RestError::not_ported());
-    }
     // The terms of a taxonomy an extension gives attachments are not ported.
     let taxonomies = context.catalog().rest_taxonomies("attachment");
     if taxonomies.iter().any(|(_, base)| set(params, base)) {
         return Err(RestError::not_ported());
     }
     let post = checked_parent(context, params)?;
+    // A `url` (7.2) names a file to sideload, which is not fetched.
+    let url = params.get("url").is_some_and(|url| !url.is_empty());
+    if url {
+        let upload = Upload {
+            url,
+            ..Upload::default()
+        };
+        return Ok(Plan::new(
+            context,
+            Write::Upload(Box::new(upload)),
+            Value::Null,
+        ));
+    }
     let (save, refused) = upload_fields(context, params);
     let featured_media = params.get("featured_media").map(|image| {
         let image = image.to_int().unsigned_abs();
@@ -434,6 +444,7 @@ fn plan_upload(context: &Context, params: &Params) -> Result<Plan, RestError> {
         save,
         featured_media,
         refused,
+        ..Upload::default()
     };
     let described = Save {
         content: upload.description.clone(),

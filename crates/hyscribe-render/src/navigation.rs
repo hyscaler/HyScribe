@@ -641,9 +641,15 @@ impl Renderer<'_> {
             return Vec::new();
         };
         let mut inner_html = Vec::new();
+        // The submenu provides `core/isInsideSubmenu` from `isParentSubmenu`.
+        let outer = self.inside_submenu;
+        if let Some(inside) = attributes.get_str("isParentSubmenu") {
+            self.inside_submenu = !inside.is_empty();
+        }
         for inner in &block.inner_blocks {
             inner_html.extend(self.block(inner));
         }
+        self.inside_submenu = outer;
         let has_submenu = !is_empty_string(php_trim(&inner_html));
         let is_active = self.is_active(&attributes);
         let none = Value::Null;
@@ -944,6 +950,7 @@ impl Renderer<'_> {
             },
             show_icons: showing.is_some_and(|v| !v.is_empty()),
             in_navigation: showing.is_some(),
+            nested: self.inside_submenu,
             children: &children,
             active_ancestors: &active_ancestors,
             overlay_classes: colors.overlay_classes.join(&b' '),
@@ -967,6 +974,9 @@ impl Renderer<'_> {
             &extra,
             &self.context.theme.global,
         );
+        if list.nested {
+            return items;
+        }
         [b"<ul ", wrapper.as_bytes(), b">", &items, b"</ul>"].concat()
     }
 }
@@ -985,6 +995,8 @@ struct PageList<'a> {
     visibility: Vec<u8>,
     show_icons: bool,
     in_navigation: bool,
+    /// `core/isInsideSubmenu`: no list of its own, every item the overlay's.
+    nested: bool,
     children: &'a [(u64, Vec<ListedPage>)],
     active_ancestors: &'a [u64],
     overlay_classes: Vec<u8>,
@@ -1031,7 +1043,7 @@ impl PageList<'_> {
                 b""
             };
             let mut style = Vec::new();
-            if depth > 0 {
+            if depth > 0 || self.nested {
                 class.push(b' ');
                 class.extend_from_slice(php_trim(&self.overlay_classes));
                 if !self.overlay_styles.is_empty() {

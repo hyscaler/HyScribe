@@ -95,17 +95,19 @@ fn upload_attachment(admin: &Admin, asked: &Asked, files: &[(Vec<u8>, Sent)]) ->
     if !verified {
         return plain(StatusCode::FORBIDDEN, b"-1".to_vec(), None);
     }
-    let Some(sent) = sent(files) else {
-        return not_ported();
-    };
+    // PHP reads `$_FILES['async-upload']['name']` as it finds it, null for none.
+    let sent = sent(files);
+    let filename = sent
+        .as_ref()
+        .map_or_else(Vec::new, |sent| sent.name.clone());
     if !admin.can("upload_files") {
-        return failed("Sorry, you are not allowed to upload files.", &sent.name);
+        return failed("Sorry, you are not allowed to upload files.", &filename);
     }
     let post_id = asked.request("post_id").map(Value::to_int);
     if post_id.is_some_and(|id| !admin.current_user_can("edit_post", &[Value::Int(id)])) {
         return failed(
             "Sorry, you are not allowed to attach files to this post.",
-            &sent.name,
+            &filename,
         );
     }
     if asked
@@ -114,6 +116,10 @@ fn upload_attachment(admin: &Admin, asked: &Asked, files: &[(Vec<u8>, Sent)]) ->
     {
         return not_ported();
     }
+    // `_wp_handle_upload()` finds no file to test.
+    let Some(sent) = sent else {
+        return failed("Specified file failed upload test.", &filename);
+    };
     let name = sent.name.clone();
     let post_id = post_id.map_or(0, i64::unsigned_abs);
     match media_handle_upload(admin, sent, post_id) {

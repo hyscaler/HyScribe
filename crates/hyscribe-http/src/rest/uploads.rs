@@ -5,7 +5,8 @@
 //! (`upload_from_data()`), or as a multipart form's `file`
 //! (`upload_from_file()`), then the attachment, its sizes and metadata,
 //! and the answer the attachments controller prepares. A `Content-MD5`
-//! answers 501, and so does an image type no editor here is known to take.
+//! answers 501, and so does an image type no editor here is known to take
+//! and a `url` to sideload.
 
 use std::sync::Arc;
 
@@ -105,6 +106,10 @@ pub(super) fn answer(
         return sent(hyscribe_rest::Served::not_ported());
     };
     let now = asker.2;
+    if upload.url {
+        let outcome = unported_source(upload, headers, files);
+        return attached(site, writer, request, pending, outcome, asker);
+    }
     let uploaded = file(headers, body, files, uploads.max_size()).map(|(sent, form)| {
         let who = Who {
             unfiltered_html: pending.plan.unfiltered_html,
@@ -145,6 +150,24 @@ pub(super) fn answer(
         Err(None) => Err(Error::Unported("an upload")),
     };
     attached(site, writer, request, pending, outcome, asker)
+}
+
+/// A `url` given with an uploaded file is refused as PHP refuses it; a `url`
+/// alone is not ported and fetches nothing.
+fn unported_source(
+    upload: &Upload,
+    headers: &HeaderMap,
+    files: &[(Vec<u8>, Sent)],
+) -> Result<Outcome, Error> {
+    let disposition = headers
+        .get("content-disposition")
+        .map(HeaderValue::as_bytes)
+        .and_then(crate::multipart::disposition_filename);
+    if upload.url && (!files.is_empty() || disposition.is_some()) {
+        let message = "The url parameter cannot be combined with an uploaded file.";
+        return Ok(Outcome::Failed("rest_invalid_param", message.into(), 400));
+    }
+    Err(Error::Unported("a sideload"))
 }
 
 /// The outcome of a write that stopped for `refused`: the text `wpdb`

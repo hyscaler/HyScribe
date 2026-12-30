@@ -768,7 +768,6 @@ async fn uploads_stop_short() {
     let media_new = "POST\t/wp-admin/media-new.php";
     let rest = "POST\t/?rest_route=/wp/v2/media";
     for line in [
-        format!("{async_upload}\tform,nonce,part=other\tsmall.jpg\taction=upload-attachment"),
         format!(
             "{async_upload}\tform,nonce\tsmall.jpg\taction=upload-attachment&post_data[context]=x"
         ),
@@ -782,11 +781,47 @@ async fn uploads_stop_short() {
         format!("{rest}\traw,type=audio/flac\ttone.flac\t-"),
         format!("{async_upload}\tform,nonce\ttone.flac\tshort=1"),
         format!("{media_new}\tform,nonce\ttone.flac\thtml-upload=Upload"),
+        // A sideload, and what a client turns off, are not done or fetched.
+        format!(
+            "{rest}\traw,type=image/jpeg,nodisposition\tsmall.jpg\turl=http://example.test/a.png"
+        ),
+        format!("{rest}\tform\t-\turl=http://example.test/a.png"),
     ] {
         let (status, _) = sent_case(&site, &line, admin).await;
         assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{line}");
         assert!(files(uploads.path()).is_empty(), "{line}");
     }
+    // A url with a file is PHP's 400, whichever way the file comes.
+    for flags in ["raw,type=image/jpeg", "restfile"] {
+        let line = format!("{rest}\t{flags}\tsmall.jpg\turl=http://example.test/a.png");
+        let (status, refused) = sent_case(&site, &line, admin).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{flags}");
+        assert!(refused.contains("rest_invalid_param"), "{refused}");
+        assert!(refused.contains("cannot be combined"), "{refused}");
+        assert!(files(uploads.path()).is_empty(), "{flags}");
+    }
+    // No file under `async-upload`: the checks first, then the upload test.
+    let nameless =
+        format!("{async_upload}\tform,nonce,part=other\tsmall.jpg\taction=upload-attachment");
+    let (status, json) = sent_case(&site, &nameless, admin).await;
+    assert_eq!(status, StatusCode::OK);
+    let failed = r#"{"success":false,"data":{"message":"Specified file failed upload test.","filename":""}}"#;
+    assert_eq!(json, failed);
+    let (status, json) = sent_case(&site, &nameless, &logins[4].1).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        json.contains("not allowed to upload files.\",\"filename\":\"\""),
+        "{json}"
+    );
+    let attach = nameless.replace(
+        "action=upload-attachment",
+        "action=upload-attachment&post_id=99999",
+    );
+    let (_, json) = sent_case(&site, &attach, admin).await;
+    assert!(
+        json.contains("attach files to this post.\",\"filename\":\"\""),
+        "{json}"
+    );
     // A GET is the screen, not an upload.
     let screen = axum::http::Request::builder()
         .uri("/hs-admin/media-new")
@@ -811,6 +846,13 @@ async fn uploads_stop_short() {
     // No attachment named, `fetch` asks for nothing: the short answer.
     let unnamed = format!("{async_upload}\tform,nonce\tsmall.jpg\tshort=1&attachment_id=0&fetch=3");
     assert_eq!(sent_case(&site, &unnamed, admin).await.0, StatusCode::OK);
+    // The block editor sends both off, and the upload still makes its sizes.
+    let editor = format!(
+        "{rest}\traw,type=image/jpeg\tphoto.jpg\tgenerate_sub_sizes=false&convert_format=false"
+    );
+    let (status, json) = sent_case(&site, &editor, admin).await;
+    assert_eq!(status, StatusCode::CREATED, "{json}");
+    assert!(json.contains("\"thumbnail\":{"), "{json}");
     emptied(uploads.path());
     reset().await;
     let small = format!("{async_upload}\tform,nonce\tsmall.jpg\taction=upload-attachment");

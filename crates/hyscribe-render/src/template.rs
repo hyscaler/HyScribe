@@ -240,6 +240,9 @@ pub(crate) struct Renderer<'a> {
     /// The attributes of the navigation block being rendered, its inner
     /// blocks' context.
     pub(crate) navigation: Option<Value>,
+    /// The `core/isInsideSubmenu` context: a navigation submenu is rendering
+    /// its inner blocks and its `isParentSubmenu` is on.
+    pub(crate) inside_submenu: bool,
     /// Whether a navigation block has had submenus; once set, it stays for
     /// the request, as PHP's static does.
     pub(crate) has_submenus: bool,
@@ -370,6 +373,7 @@ impl<'a> Renderer<'a> {
             elements_id: 0,
             navigation_names: HashMap::new(),
             navigation: None,
+            inside_submenu: false,
             has_submenus: false,
             in_interactive: false,
             comment_depth: 0,

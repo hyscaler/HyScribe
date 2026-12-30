@@ -207,9 +207,17 @@ fn get_revision(context: &Context, params: &Params) -> Result<Post, RestError> {
         .ok_or_else(|| RestError::status("rest_post_invalid_id", "Invalid revision ID.", 404))
 }
 
-/// `delete_item_permissions_check()`, which never passes: `map_meta_cap()`
-/// lets no one delete a revision.
-fn delete_permission(context: &Context, _: &Params) -> Result<(), RestError> {
+/// `delete_item_permissions_check()`: the parent, the right to delete it,
+/// the revision and the right to view it, then a refusal, as
+/// `map_meta_cap()` lets no one delete a revision.
+fn delete_permission(context: &Context, params: &Params) -> Result<(), RestError> {
+    let (_, parent) = get_parent(context, params, "parent")?;
+    if !context.can_for("delete_post", parent.id) {
+        let message = "Sorry, you are not allowed to delete revisions of this post.";
+        return Err(context.forbidden("rest_cannot_delete", message));
+    }
+    get_revision(context, params)?;
+    items_permission(context, params)?;
     let message = "Sorry, you are not allowed to delete this revision.";
     Err(context.forbidden("rest_cannot_delete", message))
 }
@@ -220,7 +228,9 @@ fn query(params: &Params, parent: &Post) -> PostQuery {
     let orderby = params.text("orderby");
     let per_page = params.get("per_page").map(Value::to_int);
     let page = params.get("page").map_or(1, Value::to_int).unsigned_abs();
-    let offset = params.get("offset").map_or(0, Value::to_int).unsigned_abs();
+    let offset = params
+        .get("offset")
+        .map(|offset| offset.to_int().unsigned_abs());
     let include = ids(params, "include");
     let mut query = PostQuery {
         post_types: vec!["revision".into()],
@@ -235,14 +245,11 @@ fn query(params: &Params, parent: &Post) -> PostQuery {
         limit: u32::MAX,
         ..PostQuery::default()
     };
-    // `posts_per_page` of -1 takes every revision, whatever the offset.
+    // `posts_per_page` of -1 takes every revision, whatever the offset; an
+    // offset given, 0 too, wins over the page.
     if let Some(per_page) = per_page {
         let per_page = per_page.unsigned_abs();
-        let skip = if offset > 0 {
-            offset
-        } else {
-            page.saturating_sub(1).saturating_mul(per_page)
-        };
+        let skip = offset.unwrap_or_else(|| page.saturating_sub(1).saturating_mul(per_page));
         query.limit = u32::try_from(per_page).unwrap_or(u32::MAX);
         query.offset = u32::try_from(skip).unwrap_or(u32::MAX);
     }

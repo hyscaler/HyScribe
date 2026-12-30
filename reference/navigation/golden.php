@@ -233,6 +233,17 @@ $add( nav( $never + array( 'style' => array( 'css' => 'color:red' ) + $mobile ),
 $add( nav( array( 'style' => array( 'css' => 'color:red' ) ), $links ) );
 $add( nav( $never + array( 'style' => array( 'css' => 'color:red' ) ), $links ) . nav( $never + array( 'style' => $hover ), $links ) );
 
+// A Page List inside a submenu: `isParentSubmenu` (on by default) gives it
+// `core/isInsideSubmenu`, so it prints no list of its own.
+$overlay = array( 'overlayTextColor' => 'contrast', 'overlayBackgroundColor' => 'base' );
+foreach ( array( array(), array( 'isParentSubmenu' => true ), array( 'isParentSubmenu' => false ) ) as $parent ) {
+	$page_list = submenu( array( 'label' => 'Pages', 'url' => '/p' ) + $parent, '<!-- wp:page-list /-->' );
+	$add( nav( $never, $page_list ), '', 'tree' );
+	$add( nav( $never + $overlay, $page_list ), '', 'tree' );
+	$add( nav( $never + array( 'submenuVisibility' => 'click' ) + $overlay, $page_list ), 'post:103', 'tree' );
+}
+$add( nav( $never + $overlay, submenu( array( 'label' => 'Outer' ), submenu( array( 'label' => 'Inner', 'isParentSubmenu' => false ), '<!-- wp:page-list /-->' ) . '<!-- wp:page-list /-->' ) ), '', 'tree' );
+
 $renderer = new ReflectionClass( 'WP_Navigation_Block_Renderer' );
 foreach ( $cases as list( $markup, $queried, $pages ) ) {
 	remove_all_filters( 'get_pages' );

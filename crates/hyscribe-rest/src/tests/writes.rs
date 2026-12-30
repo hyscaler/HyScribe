@@ -1744,7 +1744,6 @@ fn uploads_plan_their_fields() {
         );
     }
     for body in [
-        r#"{"url":"http://example.test/a.jpg"}"#,
         r#"{"title":{"raw":5}}"#,
         r#"{"caption":{"raw":5}}"#,
         r#"{"description":{"raw":5}}"#,
@@ -2808,18 +2807,36 @@ fn attachments_name_their_edit_root() {
     );
 }
 
-/// A media upload that names a `url` is not ported (7.2).
+/// A media upload that names a `url` plans only what the answer needs to
+/// refuse it (7.2); `generate_sub_sizes` and `convert_format` off plan as any
+/// upload, as the block editor sends them.
 #[test]
-fn an_upload_naming_a_url_is_not_ported() {
+fn an_upload_naming_a_url_is_planned_to_be_refused() {
     let site = changed(Vec::new(), Vec::new());
-    let (plan, status, _) = comes_to(
-        &site,
-        "administrator",
-        "POST",
-        "/wp/v2/media",
-        r#"{"url":"http://example.test/a.png"}"#,
+    let planned = |body: &str| {
+        let (plan, _, text) = comes_to(&site, "administrator", "POST", "/wp/v2/media", body);
+        let Some(Write::Upload(upload)) = plan else {
+            panic!("{body}: {text}");
+        };
+        *upload
+    };
+    let url = planned(r#"{"url":"http://example.test/a.png"}"#);
+    assert_eq!(
+        url,
+        Upload {
+            url: true,
+            ..Upload::default()
+        }
     );
-    assert_eq!((plan, status), (None, 501));
+    for body in [
+        r#"{"url":"","title":"T"}"#,
+        r#"{"generate_sub_sizes":false,"convert_format":false,"title":"T"}"#,
+        r#"{"title":"T"}"#,
+    ] {
+        let upload = planned(body);
+        assert!(!upload.url, "{body}");
+        assert_eq!(upload.title, Some(b"T".to_vec()), "{body}");
+    }
 }
 
 /// The methods CORS advertises (7.2): the response's own that are method

@@ -2824,20 +2824,7 @@ fn active_theme<'a>(site: &'a Site, reads: &Reads<'_>) -> &'a Theme {
         let global = Arc::clone(classic_theme(site, reads, running).global_styles());
         let (slug, template) = (site.option("stylesheet"), site.option("template"));
         let features = running.theme.features(!global.base_layout());
-        let formats = features.iter().find(|(name, _)| name == "post-formats");
-        let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0))?.as_array());
-        let formats: Vec<Vec<u8>> = formats
-            .unwrap_or_default()
-            .iter()
-            .map(|(_, format)| format.to_php_string())
-            .collect();
-        let known = hyscribe_render::post::POST_FORMATS.iter();
-        let known: Vec<&'static str> = known.map(|(format, _)| *format).collect();
-        let formats = formats
-            .iter()
-            .filter_map(|format| known.iter().find(|known| known.as_bytes() == format))
-            .copied()
-            .collect();
+        let formats = supported_formats(&features);
         let named = files.iter().filter_map(page_template);
         let style = running.themes.join(&slug).join("public/style.css");
         let bytes = theme::headers::HEADER_BYTES as u64;
@@ -2858,6 +2845,25 @@ fn active_theme<'a>(site: &'a Site, reads: &Reads<'_>) -> &'a Theme {
             template,
         })
     })
+}
+
+/// The post formats a theme's `post-formats` support lists that WordPress
+/// knows: none where it has no first argument.
+fn supported_formats(features: &[(String, Value)]) -> Vec<&'static str> {
+    let formats = features.iter().find(|(name, _)| name == "post-formats");
+    let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0))?.as_array());
+    let formats: Vec<Vec<u8>> = formats
+        .unwrap_or_default()
+        .iter()
+        .map(|(_, format)| format.to_php_string())
+        .collect();
+    let known = hyscribe_render::post::POST_FORMATS.iter();
+    let known: Vec<&'static str> = known.map(|(format, _)| *format).collect();
+    formats
+        .iter()
+        .filter_map(|format| known.iter().find(|known| known.as_bytes() == format))
+        .copied()
+        .collect()
 }
 
 /// The file, name and post types of a template file that names itself a page

@@ -20,10 +20,10 @@ fn migrate(supports: &mut Value) {
     ] {
         if let Some(value) = supports.get_str(name).filter(|v| **v != Value::Null) {
             let value = value.clone();
+            let others = supports.as_array().unwrap_or_default().iter();
+            let others = others.filter(|(key, _)| key.to_php_string() != name.as_bytes());
+            *supports = Value::Array(others.cloned().collect());
             wp_array_set(supports, &["typography", name], value);
-            if let Value::Array(fields) = supports {
-                fields.retain(|(key, _)| key.to_php_string() != name.as_bytes());
-            }
         }
     }
     let old = supports.get_path(&["color", "__experimentalDuotone"]);

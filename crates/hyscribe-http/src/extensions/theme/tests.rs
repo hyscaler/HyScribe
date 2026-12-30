@@ -4943,6 +4943,7 @@ fn a_feature_s_calls_merge_as_core_merges_them() {
         r#"[["link"]]"#,
     );
     assert_eq!(supported("post-formats", &["[]"]), None);
+    assert_eq!(supported("custom-header", &[]), None);
     is(
         "html5",
         &[r#"[["script"]]"#, r#"[["style"]]"#],

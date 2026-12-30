@@ -566,4 +566,9 @@ fn core_blocks_not_checked_against_php_are_refused_and_static_ones_are_invalid()
     let code = ask("core/code");
     assert_eq!(code.status, 404);
     assert!(String::from_utf8_lossy(&code.body).contains("block_invalid"));
+    // A block no one registered has no attribute schema to check the
+    // attributes against: the request goes on to the block's refusal.
+    let lost = ask("none/lost&attributes[a]=1");
+    assert_eq!(lost.status, 404);
+    assert!(String::from_utf8_lossy(&lost.body).contains("block_invalid"));
 }

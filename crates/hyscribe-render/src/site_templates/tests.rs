@@ -705,6 +705,33 @@ fn extension_templates_join_the_page_templates() {
     );
 }
 
+/// A classic theme without block templates lists only what it was given.
+#[test]
+fn a_theme_without_block_templates_adds_no_page_templates() {
+    let theme = crate::theme::packaged(crate::theme::Package {
+        slug: "kite".into(),
+        template: "kite".into(),
+        style: String::new(),
+        global: Arc::new(crate::theme::classic_global_styles(
+            (None, None),
+            None,
+            &|_| hyscribe_phpser::Value::Bool(false),
+        )),
+        features: Vec::new(),
+        formats: Vec::new(),
+        templates: Vec::new(),
+        variations: Box::new(|| (Vec::new(), Vec::new())),
+    });
+    assert!(!theme.has_block_templates());
+    let site = Listed(
+        Vec::new(),
+        vec![titled("ext-landing", "Landing", &["page"])],
+    );
+    let listed = vec![pair("wide.php", "Wide")];
+    let found = extension_page_templates(&theme, &site, listed.clone(), "page");
+    assert_eq!(found, listed);
+}
+
 #[test]
 fn saved_parts_need_the_active_theme_or_a_registered_plugin_theme() {
     let theme = twentytwentyfive();

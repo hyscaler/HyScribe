@@ -317,6 +317,23 @@ fn a_template_file_is_for_pages_unless_it_says_otherwise() {
     );
 }
 
+/// A theme's post formats are the known ones of its first `post-formats`
+/// argument: none without that support or without an argument.
+#[test]
+fn a_theme_s_post_formats_are_the_known_ones_it_lists() {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let feature = |args: Vec<(Key, Value)>| vec![("post-formats".to_string(), Value::Array(args))];
+    let listed = Value::Array(vec![
+        (Key::Int(0), text("aside")),
+        (Key::Int(1), text("own")),
+        (Key::Int(2), text("link")),
+    ]);
+    let features = feature(vec![(Key::Int(0), listed)]);
+    assert_eq!(crate::supported_formats(&features), ["aside", "link"]);
+    assert!(crate::supported_formats(&feature(Vec::new())).is_empty());
+    assert!(crate::supported_formats(&[]).is_empty());
+}
+
 /// The style variations are the JSON files of `styles` and its folders, by
 /// their path in the themes folder; a link is not followed, and no more
 /// than 200 files are read.

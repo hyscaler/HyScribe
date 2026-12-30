@@ -393,3 +393,274 @@ fn tags_are_found_in_linear_time() {
         assert_eq!(filter(&site, &content, false), content);
     }
 }
+
+fn text(s: &str) -> Value {
+    Value::String(s.as_bytes().to_vec())
+}
+
+#[test]
+fn filters_see_each_distinct_image_after_auto_sizes_and_gate_iframes_first() {
+    use hyscribe_testkit::hooks::recorded;
+    let site = crate::fixture::site(vec![]);
+    let img = r#"<img class="wp-image-8" src="a?1" width="2" height="3" sizes="2px">"#;
+    let frame = r#"<iframe width="1" height="2" src="b">"#;
+    let input = format!("{img}{frame}{img}");
+    let run = || filter(&site, input.as_bytes(), false);
+    let (html, fired) = recorded(&[("wp_content_img_tag", text("ok"))], run);
+    assert_eq!(
+        html,
+        br#"ok<iframe loading="lazy" width="1" height="2" src="b">ok"#
+    );
+    let lazy = "wp_lazy_loading_enabled";
+    let pre = "pre_wp_get_loading_optimization_attributes";
+    let post = "wp_get_loading_optimization_attributes";
+    let names: Vec<_> = fired.iter().map(|call| call.0.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            lazy,
+            pre,
+            lazy,
+            post,
+            lazy,
+            "wp_img_tag_add_auto_sizes",
+            "wp_content_img_tag",
+            pre,
+            lazy,
+            post
+        ]
+    );
+    let context = text("the_content");
+    for (at, tag) in [(0, "iframe"), (2, "img"), (4, "img"), (8, "iframe")] {
+        assert_eq!(fired[at].1, Value::Bool(true));
+        assert_eq!(fired[at].2, [text(tag), context.clone()]);
+    }
+    let attrs = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    let image = attrs(
+        r#"{"src":"a?1","width":2,"height":3,"loading":null,"fetchpriority":null,"decoding":null}"#,
+    );
+    assert_eq!(fired[1].1, Value::Bool(false));
+    assert_eq!(fired[1].2, [text("img"), image, context.clone()]);
+    assert_eq!(fired[3].2, fired[1].2);
+    assert_eq!(
+        fired[3].1,
+        attrs(r#"{"decoding":"async","loading":"lazy"}"#)
+    );
+    assert_eq!(fired[6].2, [context.clone(), Value::Int(8)]);
+    assert_eq!(
+        fired[6].1,
+        text(
+            r#"<img loading="lazy" decoding="async" class="wp-image-8" src="a?1" width="2" height="3" sizes="auto, 2px">"#
+        )
+    );
+    let sizes = attrs(r#"{"width":100,"height":100,"loading":null}"#);
+    assert_eq!(fired[7].2, [text("iframe"), sizes, context]);
+    assert_eq!(fired[9].1, attrs(r#"{"loading":"lazy"}"#));
+    let (html, fired) = recorded(&[(lazy, Value::Int(0))], run);
+    assert_eq!(
+        html,
+        input.replace("<img", r#"<img decoding="async""#).as_bytes()
+    );
+    assert_eq!(fired.iter().filter(|call| call.0 == pre).count(), 1);
+    let (_, fired) = recorded(&[], || filter(&site, b"none", false));
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].0, lazy);
+}
+
+#[test]
+fn short_circuits_skip_counts_and_post_filters_and_attributes_are_escaped() {
+    use hyscribe_testkit::hooks::recorded;
+    let site = crate::fixture::site(vec![]);
+    let img = br#"<img src="a" width="500" height="500">"#;
+    let loading = Loading::in_the_loop(true);
+    let run = || wp_filter_content_tags(&site, &loading, img);
+    let dirty = hyscribe_phpser::json_decode(
+        br#"{"loading":"a\"b","decoding":"<&","fetchpriority":"x>y","onclick":"x"}"#,
+    )
+    .unwrap();
+    let pre = "pre_wp_get_loading_optimization_attributes";
+    let post = "wp_get_loading_optimization_attributes";
+    let (html, fired) = recorded(&[(pre, dirty.clone())], run);
+    assert_eq!(html, br#"<img fetchpriority="x&gt;y" loading="a&quot;b" decoding="&lt;&amp;" src="a" width="500" height="500">"#);
+    assert!(!fired.iter().any(|call| call.0 == post));
+    let (overridden, counted) = recorded(&[(post, dirty.clone())], run);
+    assert_eq!(overridden, html);
+    assert!(
+        counted
+            .iter()
+            .any(|call| call.0 == "wp_min_priority_img_pixels")
+    );
+    assert!(
+        counted
+            .iter()
+            .any(|call| call.0 == "wp_omit_loading_attr_threshold")
+    );
+    let (_, fired) = recorded(&[], run);
+    assert!(
+        !fired
+            .iter()
+            .any(|call| call.0 == "wp_min_priority_img_pixels")
+    );
+    let (html, _) = recorded(
+        &[
+            (pre, dirty),
+            ("wp_lazy_loading_enabled", Value::Bool(false)),
+        ],
+        run,
+    );
+    assert_eq!(
+        html,
+        br#"<img fetchpriority="x&gt;y" decoding="&lt;&amp;" src="a" width="500" height="500">"#
+    );
+    let frame = br#"<iframe src="f" width="2" height="3">"#;
+    let run = || filter(&site, frame, false);
+    for (answer, expected) in [("eager", "eager"), ("invalid", "lazy")] {
+        let attr = Value::Array(vec![(
+            hyscribe_phpser::Key::String(b"loading".to_vec()),
+            text(answer),
+        )]);
+        let (html, _) = recorded(&[(pre, attr)], run);
+        assert!(
+            String::from_utf8(html)
+                .unwrap()
+                .contains(&format!("loading=\"{expected}\""))
+        );
+    }
+}
+
+#[test]
+fn the_omit_threshold_is_shared_and_priority_counts_only_images() {
+    let site = crate::fixture::site(vec![]);
+    let loading = Loading::in_the_loop(true);
+    let omit = "wp_omit_loading_attr_threshold";
+    let pixels = "wp_min_priority_img_pixels";
+    let answers = [(omit, Value::Int(2)), (pixels, Value::Int(6))];
+    let (html, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+        let first = br#"<iframe src="f" width="9" height="9"><img src="a" width="2" height="3">"#;
+        let mut html = wp_filter_content_tags(&site, &loading, first);
+        let last = br#"<img src="b" width="2" height="3">"#;
+        html.extend(wp_filter_content_tags(&site, &loading.clone(), last));
+        html
+    });
+    assert_eq!(html, br#"<iframe src="f" width="9" height="9"><img fetchpriority="high" decoding="async" src="a" width="2" height="3"><img loading="lazy" decoding="async" src="b" width="2" height="3">"#);
+    let thresholds: Vec<_> = fired
+        .into_iter()
+        .filter(|call| call.0 == omit || call.0 == pixels)
+        .collect();
+    assert_eq!(
+        thresholds,
+        [
+            (omit.into(), Value::Int(3), vec![]),
+            (pixels.into(), Value::Int(50_000), vec![]),
+        ]
+    );
+}
+
+#[test]
+fn even_ineligible_images_have_a_source_and_a_context_for_the_filters() {
+    let site = crate::fixture::site(vec![]);
+    let input = br#"<img ><img x><img SRC='single'><img src=bare><img src="x" decoding="sync">"#;
+    for (context, name) in [
+        (Filter::WidgetText, "widget_text_content"),
+        (Filter::WidgetBlock, "widget_block_content"),
+        (Filter::Part(b"footer"), "template_part_footer"),
+        (Filter::Other("the_excerpt"), "the_excerpt"),
+        (Filter::Template, "template"),
+    ] {
+        let (html, calls) = hyscribe_testkit::hooks::recorded(&[], || {
+            filter_content_tags(&site, &Loading::default(), input, context)
+        });
+        assert_eq!(html, input);
+        let posts: Vec<_> = calls.iter().filter(|call| call.0 == POST).collect();
+        let sources: Vec<_> = posts
+            .iter()
+            .map(|call| call.2[1].get_str("src").unwrap().clone())
+            .collect();
+        assert_eq!(
+            sources,
+            [Value::Null, text("single"), text("bare>"), text("x")]
+        );
+        assert_eq!(posts[3].2[2], text(name));
+        if context == Filter::Template {
+            assert_eq!(posts[3].1, Value::Array(vec![]));
+        } else {
+            assert_eq!(posts[3].1, attributes([("decoding", text("sync"))]));
+        }
+        let images: Vec<_> = calls.iter().filter(|call| call.0 == IMAGE).collect();
+        assert_eq!(images.len(), 4);
+        assert_eq!(images[0].2, [text(name), Value::Int(0)]);
+    }
+}
+
+#[test]
+fn image_answers_are_bounded_even_when_one_tag_is_repeated() {
+    let site = crate::fixture::site(vec![]);
+    let tag = b"<img x>";
+    let replace = |size, copies| {
+        let answer = Value::String(vec![b'x'; size]);
+        hyscribe_testkit::hooks::recorded(&[(IMAGE, answer)], || {
+            filter(&site, &tag.repeat(copies), false)
+        })
+        .0
+    };
+    assert_eq!(replace(65_536, 1), vec![b'x'; 65_536]);
+    assert_eq!(replace(tag.len(), 2), vec![b'x'; tag.len() * 2]);
+    assert_eq!(replace(65_537, 1), tag);
+    assert_eq!(replace(65_536, 129), tag.repeat(129));
+    let boundary = tag.len() + 32_768;
+    assert_eq!(replace(boundary, 256).len(), boundary * 256);
+    assert_eq!(replace(boundary + 1, 256), tag.repeat(256));
+    let (extension, _) = crate::recorder::Recorder::answering(&[IMAGE], "!");
+    let html = hyscribe_model::hooks::scoped(&extension, || {
+        template_tags(&site, &Loading::default(), tag.to_vec())
+    });
+    assert_eq!(html, b"<img x>!");
+}
+
+#[test]
+fn each_image_filter_alone_limits_growth_across_all_copies() {
+    let site = crate::fixture::site(vec![]);
+    let tag = br#"<img src="a">"#;
+    let decoding = attributes([("decoding", Value::String(vec![b'"'; 1024]))]);
+    for (hook, answer, copies) in [
+        (IMAGE, Value::String(vec![b'x'; 65_536]), 129),
+        (PRE, decoding.clone(), 1400),
+        (POST, decoding, 1400),
+    ] {
+        let extension = hyscribe_testkit::hooks::unrun(&[hook], Some(answer));
+        let input = tag.repeat(copies);
+        hyscribe_model::hooks::scoped(&extension, || {
+            let single = filter(&site, tag, false);
+            assert!(single.len() * copies > input.len() + 8_388_608, "{hook}");
+            assert!(filter(&site, &input, false) == input, "{hook}");
+        });
+    }
+}
+
+#[test]
+fn existing_loading_and_priority_survive_both_filters() {
+    let site = crate::fixture::site(vec![]);
+    for priority in ["high", "auto", "low"] {
+        let tag = format!(
+            r#"<img src="a" width="1" height="2" decoding="sync" loading="lazy" fetchpriority="{priority}">"#
+        );
+        let (html, calls) =
+            hyscribe_testkit::hooks::recorded(&[], || filter(&site, tag.as_bytes(), true));
+        assert_eq!(html, tag.as_bytes());
+        let post = calls.iter().find(|call| call.0 == POST).unwrap();
+        let mut attr = vec![
+            ("decoding", text("sync")),
+            ("fetchpriority", text(priority)),
+        ];
+        if priority != "low" {
+            attr.push(("loading", text("lazy")));
+        }
+        let expected: Vec<_> = attr
+            .into_iter()
+            .map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value))
+            .collect();
+        assert_eq!(post.1, Value::Array(expected));
+        let lazy = calls.iter().filter(|call| call.0 == LAZY).count();
+        assert_eq!(lazy, if priority == "low" { 2 } else { 3 });
+    }
+}

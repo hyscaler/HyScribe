@@ -828,6 +828,16 @@ fn image_attributes_are_filtered() {
         "<img width=\"1\" height=\"1\" src=\"{src}\" class=\"attachment-40x30 size-40x30 wp-post-image\" alt=\"\" decoding=\"async\" loading=\"lazy\" />"
     );
     assert_eq!(html, plain);
+    let pre = fired
+        .iter()
+        .find(|call| call.0 == "pre_wp_get_loading_optimization_attributes")
+        .unwrap();
+    assert_eq!(pre.2[2], Value::String(b"the_post_thumbnail".to_vec()));
+    assert_eq!(pre.2[1].get_str("height"), Some(&Value::Int(1)));
+    assert_eq!(
+        pre.2[1].get_str("src"),
+        Some(&Value::String(src.as_bytes().to_vec()))
+    );
     let own = fired
         .iter()
         .find(|f| f.0 == "wp_get_attachment_image_attributes");
@@ -1273,10 +1283,92 @@ fn the_template_pass_reads_the_metadata_it_would_add_from() {
     let stored = Value::Array(vec![(key("width"), Value::Int(1))]);
     let (_, fired) =
         hyscribe_testkit::hooks::recorded(&[("wp_get_attachment_metadata", stored)], || {
-            crate::content_tags::read_metadata(&site, &html);
+            crate::content_tags::template_tags(&site, &Loading::default(), html);
         });
-    let ids: Vec<_> = fired.iter().map(|call| call.2.clone()).collect();
+    use crate::media::{LAZY, POST, PRE};
+    let meta = "wp_get_attachment_metadata";
+    let auto = "wp_img_tag_add_auto_sizes";
+    let image = "wp_content_img_tag";
+    let names: Vec<_> = fired.iter().map(|call| call.0.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            LAZY, meta, meta, PRE, POST, auto, image, meta, PRE, POST, auto, image, meta, PRE,
+            POST, auto, image, PRE, POST, LAZY, auto, image, PRE, POST, PRE, POST, auto, image,
+        ]
+    );
+    assert_eq!(fired[0].2[1], Value::String(b"template".to_vec()));
+    let ids: Vec<_> = fired
+        .iter()
+        .filter(|call| call.0 == "wp_get_attachment_metadata")
+        .map(|call| call.2.clone())
+        .collect();
     assert_eq!(ids, vec![vec![Value::Int(10)]; 4]);
+}
+
+#[test]
+fn attachment_optimization_merges_only_loading_attributes_in_answer_order() {
+    let mut site = site(vec![]);
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    site.meta = vec![(20, "_wp_attached_file", b"a.jpg".to_vec())];
+    let image = || attachment_image_tag(&site, 20, Size::Named("full"), &[], true);
+    let hook = "wp_get_loading_optimization_attributes";
+    let answer = json_decode(
+        br#"{"loading":"a\"b","decoding":"auto","onload":"event","fetchpriority":false}"#,
+    )
+    .unwrap();
+    let (html, fired) = hyscribe_testkit::hooks::recorded(&[(hook, answer)], image);
+    let shown = String::from_utf8(html).unwrap();
+    assert!(
+        shown.ends_with(r#"loading="a&quot;b" decoding="auto" />"#),
+        "{shown}"
+    );
+    let (_, value, args) = fired.iter().find(|call| call.0 == hook).unwrap();
+    assert_eq!(*value, Value::Array(vec![]));
+    assert_eq!(args[2], Value::String(b"wp_get_attachment_image".to_vec()));
+    let answer = json_decode(br#"{"decoding":"other","loading":false}"#).unwrap();
+    assert_eq!(
+        hyscribe_testkit::hooks::recorded(&[(hook, answer)], image).0,
+        image()
+    );
+}
+
+#[test]
+fn forced_omissions_are_false_in_the_original_image_attributes() {
+    let mut site = site(vec![]);
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    site.meta = vec![(20, "_wp_attached_file", b"logo.jpg".to_vec())];
+    for key in ["loading", "fetchpriority"] {
+        let (extension, calls) = crate::recorder::Recorder::answering(&[crate::media::POST], "");
+        hyscribe_model::hooks::scoped(&extension, || {
+            attachment_image_tag(&site, 20, Size::Named("full"), &[(key, vec![])], false)
+        });
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[0].1[2].get_str(key), Some(&Value::Bool(false)));
+    }
+}
+
+#[test]
+fn lazy_loading_can_be_disabled_for_attachments() {
+    let mut site = site(vec![]);
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    site.meta = vec![(20, "_wp_attached_file", b"a.jpg".to_vec())];
+    let (html, fired) =
+        hyscribe_testkit::hooks::recorded(&[(crate::media::LAZY, Value::Bool(false))], || {
+            attachment_image_tag(&site, 20, Size::Named("full"), &[], false)
+        });
+    let lazy = fired
+        .iter()
+        .find(|call| call.0 == crate::media::LAZY)
+        .unwrap();
+    assert_eq!(
+        lazy.2,
+        [
+            Value::String(b"img".to_vec()),
+            Value::String(b"wp_get_attachment_image".to_vec())
+        ]
+    );
+    assert!(html.ends_with(br#"alt="" decoding="async" />"#));
 }
 
 /// The media list's attributes go through `wp_get_attachment_image_attributes`

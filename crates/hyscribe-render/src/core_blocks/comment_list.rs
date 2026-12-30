@@ -312,7 +312,7 @@ const CORE_TEXTS: [(&str, &[u8]); 4] = [
 ];
 
 /// The tags that print.
-const PRINTS: [&str; 10] = [
+const PRINTS: [&str; 11] = [
     "comment_ID",
     "comment_author",
     "comment_author_link",
@@ -320,13 +320,14 @@ const PRINTS: [&str; 10] = [
     "comment_date",
     "comment_time",
     "comment_text",
+    "comment_excerpt",
     "comment_class",
     "edit_comment_link",
     "comment_reply_link",
 ];
 
 /// The tags that answer a value.
-const GETS: [&str; 11] = [
+const GETS: [&str; 12] = [
     "get_comment_ID",
     "get_comment_author",
     "get_comment_author_link",
@@ -334,6 +335,7 @@ const GETS: [&str; 11] = [
     "get_comment_date",
     "get_comment_time",
     "get_comment_text",
+    "get_comment_excerpt",
     "get_comment_link",
     "get_comment_type",
     "get_comment_reply_link",
@@ -383,6 +385,19 @@ pub(crate) fn print(
         "comment_text" if args.len() <= 1 && names(args.first(), current) => {
             comment_text(context.site, &comment.content)
         }
+        "comment_excerpt" if args.len() <= 1 && names(args.first(), current) => {
+            let excerpt = super::latest_comments::comment_excerpt(context, comment);
+            let convert = |value: Value| {
+                Value::String(crate::formatting::convert_chars(&value.to_php_string()))
+            };
+            hyscribe_model::hooks::apply_filters_among_with(
+                "comment_excerpt",
+                Value::String(excerpt),
+                || vec![Value::String(comment.id.to_string().into_bytes())],
+                vec![(10, Box::new(convert))],
+            )
+            .to_php_string()
+        }
         "comment_class" if args.len() <= 4 => class(context, current, args)?,
         "edit_comment_link" if args.len() <= 3 => {
             let text = |at: usize, default: &str| {
@@ -424,6 +439,9 @@ pub(crate) fn get(
         }
         // Its GMT, translation and comment arguments are not ported.
         "get_comment_time" if args.len() <= 1 => text(when(context, comment, (true, args.first()))),
+        "get_comment_excerpt" if args.len() <= 1 && names(args.first(), current) => {
+            text(super::latest_comments::comment_excerpt(context, comment))
+        }
         "get_comment_text" if args.len() <= 1 && names(args.first(), current) => {
             text(comment.content.clone())
         }

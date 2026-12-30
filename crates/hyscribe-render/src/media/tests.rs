@@ -117,3 +117,74 @@ fn only_large_header_images_are_counted() {
         assert_eq!(loading, counted.then_some("lazy"), "{size}");
     }
 }
+
+#[test]
+fn optimization_builds_no_arguments_without_callbacks() {
+    assert!(!optimization_filters());
+    let given = Given {
+        width: Some(50),
+        height: Some(20),
+        ..Given::default()
+    };
+    let loading = Loading::default();
+    let attrs = loading.filtered(true, &given, Filter::None, || panic!());
+    assert_eq!(attrs.get("loading"), Some(b"lazy".as_slice()));
+    assert_eq!(attrs.get("decoding"), Some(b"async".as_slice()));
+    assert!(!attrs.overridden());
+}
+
+#[test]
+fn only_bounded_scalar_attributes_override_the_defaults() {
+    let answer = |value: Value, count| {
+        let mut entries = vec![(Key::Int(1), Value::Null); count];
+        entries.push((Key::String(b"loading".to_vec()), value));
+        Value::Array(entries)
+    };
+    let cases = [
+        answer(Value::Array(vec![]), 0),
+        answer(
+            Value::Object {
+                class: vec![],
+                properties: vec![],
+            },
+            0,
+        ),
+        answer(Value::String(vec![b'x'; 1025]), 0),
+        answer(Value::Bool(false), 64),
+        Value::Bool(false),
+    ];
+    for value in cases {
+        let (made, _) = hyscribe_testkit::hooks::recorded(&[(POST, value)], || {
+            Loading::default().filtered(true, &Given::default(), Filter::None, Value::default)
+        });
+        assert_eq!(made.decoding, Some("async"));
+        assert!(!made.overridden());
+    }
+    let value = answer(Value::String(vec![b'x'; 1024]), 63);
+    let made = Optimization::from_answer(value).unwrap();
+    assert_eq!(made.get("loading").unwrap(), vec![b'x'; 1024]);
+}
+
+#[test]
+fn an_empty_pre_filter_answer_leaves_the_first_priority_available() {
+    let loading = Loading::in_the_loop(true);
+    let given = Given {
+        width: Some(500),
+        height: Some(100),
+        ..Given::default()
+    };
+    let (early, fired) = hyscribe_testkit::hooks::recorded(&[(PRE, Value::Array(vec![]))], || {
+        loading.filtered(true, &given, Filter::Content, Value::default)
+    });
+    assert_eq!(fired.len(), 1);
+    assert!(early.overridden());
+    assert_eq!(early.iter().count(), 0);
+    assert_eq!(loading.img(500, 100).fetchpriority, Some("high"));
+    for limit in [-1, 0] {
+        let (first, _) = hyscribe_testkit::hooks::recorded(
+            &[("wp_omit_loading_attr_threshold", Value::Int(limit))],
+            || Loading::in_the_loop(true).img(500, 100),
+        );
+        assert_eq!(first.loading, Some("lazy"));
+    }
+}

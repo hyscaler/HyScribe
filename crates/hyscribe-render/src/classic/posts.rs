@@ -49,6 +49,15 @@ impl Stamp {
         matches!(self, Stamp::ModifiedDate | Stamp::ModifiedTime)
     }
 
+    fn missing(self, format: Option<&Value>) -> Value {
+        let missing = Value::Bool(false);
+        if !self.modified() || !hyscribe_model::hooks::has_filter(self.hook()) {
+            return missing;
+        }
+        let format = format.cloned().unwrap_or_else(|| Value::String(Vec::new()));
+        apply_filters(self.hook(), missing, &[&format, &Value::Null])
+    }
+
     /// The option holding the format an empty one takes.
     fn option(self) -> &'static str {
         match self {
@@ -285,12 +294,12 @@ impl Classic {
         if let Some(stamp) = Stamp::of(name).filter(|_| args.len() <= 2) {
             // No post at all has no date.
             let post = match self.post(scope.request) {
-                None if args.len() < 2 => None,
+                None if args.get(1).is_none_or(Value::is_empty) => None,
                 _ => self.named_post(scope, args.get(1))?,
             };
             return match post {
                 Some(post) => Ok(self.stamp(scope, &post, stamp, args.first())),
-                None => Ok(Value::Bool(false)),
+                None => Ok(stamp.missing(args.first())),
             };
         }
         let one = |at: usize| args.get(at);
@@ -642,7 +651,9 @@ impl Classic {
     fn own_stamp(&self, scope: &Scope<'_>, stamp: Stamp, format: Option<&Value>) -> Vec<u8> {
         let post = self.post(scope.request);
         let stamped = post.map(|post| self.stamp(scope, post, stamp, format));
-        stamped.map_or_else(Vec::new, |stamped| stamped.to_php_string())
+        stamped
+            .unwrap_or_else(|| stamp.missing(format))
+            .to_php_string()
     }
 
     /// `get_the_date( $format, $post )` and its kin: `get_post_time()` in the

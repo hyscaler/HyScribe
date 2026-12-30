@@ -4,6 +4,7 @@
 
 use hyscribe_kses::{esc_attr, esc_url};
 use hyscribe_model::Comment;
+use hyscribe_model::hooks::{apply_filters, has_filter};
 use hyscribe_phpser::{Value, absint, is_empty_string};
 
 use super::avatar::{Subject, get_avatar};
@@ -137,15 +138,26 @@ fn protected(context: &Context<'_>, comment: &Comment) -> bool {
         .is_some_and(|post| context.password_required(&post))
 }
 
-/// `get_comment_excerpt()`: the first 20 words of the comment's text
-/// without tags. Its line breaks to spaces change nothing, as
-/// `wp_trim_words()` joins the words with spaces.
-fn comment_excerpt(context: &Context<'_>, comment: &Comment) -> Vec<u8> {
-    if protected(context, comment) {
-        return b"Password protected".to_vec();
+pub(super) fn comment_excerpt(context: &Context<'_>, comment: &Comment) -> Vec<u8> {
+    let text = if protected(context, comment) {
+        b"Password protected".to_vec()
+    } else {
+        let mut text = comment.content.clone();
+        for byte in &mut text {
+            if matches!(*byte, b'\n' | b'\r') {
+                *byte = b' ';
+            }
+        }
+        hyscribe_kses::strip_tags(&text)
+    };
+    let length = apply_filters("comment_excerpt_length", 20i64, &[]);
+    let excerpt = wp_trim_words(&text, length, b"&hellip;");
+    if !has_filter("get_comment_excerpt") {
+        return excerpt;
     }
-    let text = hyscribe_kses::strip_tags(&comment.content);
-    wp_trim_words(&text, 20, b"&hellip;")
+    // As with get_comment_date, only the ID crosses in place of the comment.
+    let id = comment.id.to_string();
+    apply_filters("get_comment_excerpt", excerpt, &[&id, &comment.id])
 }
 
 #[cfg(test)]

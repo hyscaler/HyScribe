@@ -44,6 +44,7 @@ const SITE: &str = "http://127.0.0.1:8081";
 /// permalinks, with the public users endpoint and the Trash on or off, and
 /// with or without the salts `wp_hash()` signs with.
 pub(crate) struct Oracle {
+    embedded_child: bool,
     content: &'static Content,
     fixture: site::Fixture,
     public_users: bool,
@@ -90,6 +91,7 @@ impl Oracle {
             metas: Vec::new(),
             block_styles: Default::default(),
             package: None,
+            embedded_child: false,
             sidebars: Vec::new(),
             retrieved: None,
             registered_reads: Default::default(),
@@ -298,8 +300,17 @@ impl Site for Oracle {
         self.trash
     }
     fn packaged_themes(&self) -> Vec<crate::PackagedTheme> {
-        self.package
-            .map_or_else(Vec::new, |_| packages::installed())
+        let mut themes = self
+            .package
+            .map_or_else(Vec::new, |_| packages::installed());
+        if self.embedded_child {
+            themes.push(crate::PackagedTheme {
+                slug: "local-child".into(),
+                style: b"Theme Name: Local\nTemplate: twentytwentyfive".to_vec(),
+                screenshot: None,
+            });
+        }
+        themes
     }
     fn nav_menus(&self) -> Vec<(String, String)> {
         self.package

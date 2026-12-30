@@ -277,6 +277,23 @@ fn the_comment_page_tags_answer_as_php_does() {
             let answer = String::from_utf8(answer.unwrap()).unwrap();
             assert_eq!(answer, shown, "{uri} {tag} {args:?}");
         }
+        for tag in ["get_the_comments_navigation", "get_the_comments_pagination"] {
+            for (args, label) in [
+                ("screen_reader_text=Talk", "Talk"),
+                ("screen_reader_text=Talk&aria_label=", "Talk"),
+                ("screen_reader_text=Talk&aria_label=Own", "Own"),
+            ] {
+                let html = page
+                    .get(&scope, tag, &[query(args)])
+                    .unwrap()
+                    .to_php_string();
+                assert!(
+                    String::from_utf8(html)
+                        .unwrap()
+                        .contains(&format!("aria-label=\"{label}\""))
+                );
+            }
+        }
         // Arguments that are none of PHP's, or links past the bounds of a
         // page, are not served.
         let many = Value::Array(vec![

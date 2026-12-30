@@ -367,3 +367,19 @@ fn a_theme_s_uncategorized_patterns_keep_its_label() {
     let entry = r#"{"title":"Uncategorized","slug":"uncategorized"}"#;
     assert!(bare.contains(entry), "{bare}");
 }
+
+#[test]
+fn a_package_can_name_an_embedded_parent() {
+    let mut site = site("");
+    site.embedded_child = true;
+    let fields = "&_fields=stylesheet,template,is_block_theme";
+    let (status, listed) = asked(&site, "GET", &format!("themes{fields}"));
+    assert_eq!(status, 200);
+    let (status, child) = asked(&site, "GET", &format!("themes/local-child{fields}"));
+    assert_eq!(status, 200);
+    assert_eq!(
+        child,
+        r#"{"stylesheet":"local-child","template":"twentytwentyfive","is_block_theme":true}"#
+    );
+    assert!(listed.contains(&child));
+}

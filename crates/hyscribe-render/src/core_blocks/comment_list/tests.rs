@@ -170,12 +170,14 @@ fn the_tags_name_the_current_comment_only() {
         "comment_author_link",
         "comment_author_url",
         "comment_text",
+        "comment_excerpt",
     ];
     let gets = [
         "get_comment_author",
         "get_comment_author_link",
         "get_comment_author_url",
         "get_comment_text",
+        "get_comment_excerpt",
         "get_comment_type",
     ];
     listing(|context| {
@@ -323,4 +325,28 @@ fn the_reply_link_shows_its_text_and_escapes_its_element() {
         );
     }
     assert_eq!(count, 4);
+}
+
+#[test]
+fn comment_excerpts_are_filtered_again_only_when_printed() {
+    listing(|context| {
+        let mut own = comment();
+        own.content = b"One\rTwo\n<b>Three</b> & Four".to_vec();
+        start(&own, 1, 0);
+        assert!(printing("comment_excerpt").is_some());
+        assert!(answering("get_comment_excerpt", &[]).is_some());
+        assert_eq!(
+            answer_of(context, "get_comment_excerpt", &[Value::Int(1)]),
+            Ok(text("One Two Three & Four"))
+        );
+        let answers = [("get_comment_excerpt", text("One & Two"))];
+        let (html, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+            shown_by(context, "comment_excerpt", &[]).unwrap()
+        });
+        assert_eq!(html, b"One &#038; Two");
+        assert_eq!(
+            fired.last().unwrap(),
+            &("comment_excerpt".into(), text("One & Two"), vec![text("1")])
+        );
+    });
 }

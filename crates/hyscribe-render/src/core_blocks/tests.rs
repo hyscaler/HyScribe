@@ -1232,6 +1232,8 @@ fn avatar_filters_are_handed_the_id_or_the_hash_and_never_the_address() {
     let options = avatar_options("1");
     let user = avatar_user();
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || user_avatar(&options, &user, 28));
+    assert!(!format!("{fired:?}").to_lowercase().contains("secret"));
+    let fired = avatar_calls(fired);
     let names: Vec<&str> = fired.iter().map(|(hook, ..)| hook.as_str()).collect();
     let mut expected = vec!["pre_get_avatar"];
     for _ in 0..2 {
@@ -1239,7 +1241,6 @@ fn avatar_filters_are_handed_the_id_or_the_hash_and_never_the_address() {
     }
     expected.push("get_avatar");
     assert_eq!(names, expected);
-    assert!(!format!("{fired:?}").to_lowercase().contains("secret"));
     for (hook, _, args) in &fired {
         assert_eq!(args[0], Value::Int(7), "{hook}");
     }
@@ -1277,6 +1278,7 @@ fn avatar_filters_are_handed_the_id_or_the_hash_and_never_the_address() {
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
         comment_avatar(&options, (None, b" A@b.test"), 50)
     });
+    let fired = avatar_calls(fired);
     assert_eq!(fired[0].2[0], hash);
     assert_eq!(
         fired[0].2[1].get_str("default"),
@@ -1291,15 +1293,15 @@ fn avatar_filters_are_handed_the_id_or_the_hash_and_never_the_address() {
     );
     // The avatar block: a user's ID, a registered commenter's, or the hash.
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || avatar_block(None));
-    let fired = without_theme_json(fired);
+    let fired = avatar_calls(fired);
     assert_eq!(fired[0].2[0], Value::Int(1));
     let (_, fired) =
         hyscribe_testkit::hooks::recorded(&[], || avatar_block(Some(commenter("comment", 1))));
-    let fired = without_theme_json(fired);
+    let fired = avatar_calls(fired);
     assert_eq!(fired[0].2[0], Value::Int(1));
     let (_, fired) =
         hyscribe_testkit::hooks::recorded(&[], || avatar_block(Some(commenter("comment", 0))));
-    let fired = without_theme_json(fired);
+    let fired = avatar_calls(fired);
     assert_eq!(fired[0].2[0], hash);
 }
 
@@ -1441,7 +1443,7 @@ fn avatars_follow_show_avatars_with_filters_attached() {
     let (none, fired) =
         hyscribe_testkit::hooks::recorded(&[], || user_avatar(&avatar_options(""), &user, 28));
     assert!(none.is_empty());
-    assert_eq!(fired.len(), 1);
+    assert_eq!(avatar_calls(fired).len(), 1);
     let (shown, _) = hyscribe_testkit::hooks::recorded(&[], || {
         default_avatar(&avatar_options(""), b"nobody", "mystery", 32)
     });
@@ -1523,6 +1525,7 @@ fn a_default_avatar_is_not_told_to_be_displayed() {
     let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
         default_avatar(&options, b"nobody", "mystery", 32)
     });
+    let fired = avatar_calls(fired);
     let told = fired[0].2[1].get_str("force_display");
     assert_eq!(told, Some(&Value::Bool(false)));
 }
@@ -1547,7 +1550,7 @@ fn a_theme_s_avatar_is_an_image_of_the_id_it_names() {
     assert!(plain.contains(" face' height='48' width='48'"), "{plain}");
     let (hooked, fired) = hyscribe_testkit::hooks::recorded(&[], run);
     assert_eq!(hooked, plain);
-    assert_eq!(without_theme_json(fired)[0].2[0], Value::Int(99));
+    assert_eq!(avatar_calls(fired)[0].2[0], Value::Int(99));
 }
 
 /// `force_display` prints a theme's avatar where the site shows none.
@@ -1571,7 +1574,7 @@ fn the_avatar_block_tells_the_id_it_names() {
         let markup = format!(r#"<!-- wp:avatar {{"userId":{id},"size":48}} /-->"#);
         let run = || avatar_block_in(&markup, None);
         let (_, fired) = hyscribe_testkit::hooks::recorded(&[], run);
-        let fired = without_theme_json(fired);
+        let fired = avatar_calls(fired);
         assert_eq!(fired[0].2[0], Value::Int(id.parse().unwrap()));
     }
 }
@@ -1614,6 +1617,7 @@ fn avatar_hooks_attach_only_for_avatar_filters() {
         fn action(&self, _: &str, _: &[Value]) {}
     }
     assert!(!avatar_hooks::attached());
+    assert!(!avatar_hooks::image_filters());
     let has = |hook: &'static str| {
         let dispatch: Arc<dyn Dispatch> = Arc::new(Only(hook));
         scoped(&dispatch, avatar_hooks::attached)
@@ -1917,14 +1921,27 @@ fn a_block_without_a_query_keeps_the_previewed_post() {
     }
 }
 
-/// What a render fired but the theme JSON's own filters.
-fn without_theme_json(
-    fired: Vec<hyscribe_testkit::hooks::Fired>,
-) -> Vec<hyscribe_testkit::hooks::Fired> {
-    fired
+/// Loading optimization precedes the avatar filters, without an address.
+fn avatar_calls(fired: Vec<hyscribe_testkit::hooks::Fired>) -> Vec<hyscribe_testkit::hooks::Fired> {
+    let mut calls = fired
         .into_iter()
-        .filter(|(name, ..)| !name.starts_with("wp_theme_json_data_"))
-        .collect()
+        .filter(|(name, ..)| !name.starts_with("wp_theme_json_data_"));
+    let pre = calls.next().unwrap();
+    assert_eq!(pre.0, "pre_wp_get_loading_optimization_attributes");
+    assert_eq!(pre.1, Value::Bool(false));
+    assert_eq!(pre.2[0], Value::String(b"img".to_vec()));
+    assert_eq!(pre.2[2], Value::String(b"get_avatar".to_vec()));
+    assert_eq!(pre.2[1].get_str("loading"), Some(&Value::Null));
+    assert_eq!(pre.2[1].get_str("decoding"), Some(&Value::Null));
+    let lazy = calls.next().unwrap();
+    assert_eq!(lazy.0, "wp_lazy_loading_enabled");
+    assert_eq!(lazy.2, [pre.2[0].clone(), pre.2[2].clone()]);
+    let post = calls.next().unwrap();
+    assert_eq!(post.0, "wp_get_loading_optimization_attributes");
+    assert_eq!(post.2, pre.2);
+    let rest: Vec<_> = calls.collect();
+    assert_eq!(rest[0].0, "pre_get_avatar");
+    rest
 }
 
 /// A query title of an empty type prints nothing, on an archive too, and a
@@ -1950,4 +1967,50 @@ fn a_query_title_follows_its_type_and_level() {
         assert!(title.starts_with(&format!("<{tag} ")), "{level}: {title}");
     }
     assert!(titled(r#""type":"archive""#).starts_with("<h1 "));
+}
+
+#[test]
+fn avatar_loading_can_be_disabled_or_overridden() {
+    let lazy = [("wp_lazy_loading_enabled", Value::Bool(false))];
+    let shown = answered(&lazy, || avatar_block(None));
+    assert!(!shown.contains("loading="));
+    assert!(shown.contains("decoding='async'"));
+    let show = || {
+        with_avatars(None, |context| {
+            let args = vec![(
+                Key::String(b"decoding".to_vec()),
+                Value::String(b"sync".to_vec()),
+            )];
+            let look = (48, Value::String(Vec::new()), &b""[..]);
+            tag_avatar(context, &Value::Int(7), look, args)
+        })
+    };
+    assert!(show().contains("decoding='sync'"));
+    let answer = entries(&[("decoding", Value::String(b"auto".to_vec()))]);
+    let shown = answered(
+        &[("pre_wp_get_loading_optimization_attributes", answer)],
+        show,
+    );
+    assert!(shown.contains("decoding='auto'"));
+}
+
+#[test]
+fn avatar_optimization_runs_without_avatar_callbacks() {
+    const HOOKS: &[&[&str]] = &[
+        &[crate::media::PRE],
+        &[crate::media::POST],
+        &[crate::media::LAZY],
+    ];
+    for &hooks in HOOKS {
+        let (extension, calls) = crate::recorder::Recorder::answering(hooks, "");
+        let html = hyscribe_model::hooks::scoped(&extension, || avatar_block(None));
+        assert_eq!(html, avatar_block(None));
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, hooks[0]);
+        assert_eq!(
+            calls[0].1.last(),
+            Some(&Value::String(b"get_avatar".to_vec()))
+        );
+    }
 }

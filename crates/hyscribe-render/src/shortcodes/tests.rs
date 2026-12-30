@@ -956,3 +956,22 @@ fn extensions_answer_the_tags_they_added() {
     let out = renderer.the_content_filters(b"[ext] [mute]");
     assert_eq!(out.trim_ascii(), b"<p>[ext] [mute]</p>");
 }
+
+#[test]
+fn gallery_images_have_the_shortcode_context_before_the_content_pass() {
+    let (extension, calls) = crate::recorder::Recorder::answering(&[crate::media::POST], "");
+    hyscribe_model::hooks::scoped(&extension, || {
+        filtered(
+            &Plugin { library: "plain" },
+            555,
+            r#"[gallery ids="754" link="none"]"#,
+        )
+    });
+    let calls = calls.lock().unwrap();
+    let contexts: Vec<_> = calls
+        .iter()
+        .map(|(_, args)| args[3].as_bytes().unwrap())
+        .collect();
+    assert_eq!(contexts, [b"do_shortcode".as_slice(), b"the_content"]);
+    assert_eq!(calls[0].1[0], Value::Array(vec![]));
+}

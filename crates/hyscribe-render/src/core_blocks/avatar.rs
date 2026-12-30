@@ -164,7 +164,6 @@ pub(crate) fn tag_avatar(
         alt,
         class: "",
         extra: "",
-        loading: [None; 3],
         force_default: false,
     };
     avatar_hooks::get_avatar_given(&spec, args, default, &context.loading)
@@ -238,10 +237,10 @@ pub(super) fn get_avatar(
     extra: &str,
 ) -> Vec<u8> {
     let site = context.site;
-    let optimization = context.loading.img(size, size);
-    if avatar_hooks::attached() {
-        return filtered(context, subject, (size, alt, class, extra), &optimization);
+    if avatar_hooks::image_filters() {
+        return filtered(context, subject, (size, alt, class, extra));
     }
+    let optimization = context.loading.img(size, size);
     if !shows_avatars(&|name| site.option(name)) {
         return Vec::new();
     }
@@ -275,7 +274,6 @@ fn filtered(
     context: &Context<'_>,
     subject: &Subject<'_>,
     (size, alt, class, extra): (i64, &[u8], &str, &str),
-    optimization: &crate::media::Optimization,
 ) -> Vec<u8> {
     let site = context.site;
     let (user, has_avatars) = match subject {
@@ -299,7 +297,7 @@ fn filtered(
         ),
         (None, Subject::User(id, _)) => (Value::Int(*id), Vec::new(), Vec::new()),
     };
-    avatar_hooks::get_avatar(&Spec {
+    let spec = Spec {
         option: &|name| site.option(name),
         who,
         hash: &email_hash(&email),
@@ -310,13 +308,14 @@ fn filtered(
         alt,
         class,
         extra,
-        loading: [
-            optimization.loading,
-            optimization.fetchpriority,
-            optimization.decoding,
-        ],
         force_default: false,
-    })
+    };
+    avatar_hooks::get_avatar_given(
+        &spec,
+        Vec::new(),
+        Value::String(Vec::new()),
+        &context.loading,
+    )
 }
 
 /// A spec for the admin's avatars: lazy, with no alternative text or class.
@@ -337,7 +336,6 @@ fn admin_spec<'a>(
         alt: b"",
         class: "",
         extra: "",
-        loading: [Some("lazy"), None, Some("async")],
         force_default: false,
     }
 }
@@ -381,7 +379,7 @@ fn img(
 /// empty when the site shows none.
 pub fn user_avatar(option: &dyn Fn(&str) -> Option<Vec<u8>>, user: &User, size: i64) -> Vec<u8> {
     let name = user_name(user);
-    if avatar_hooks::attached() {
+    if avatar_hooks::image_filters() {
         let hash = email_hash(&user.email);
         let who = (who_user(user.id), hash.as_str(), &name[..]);
         return avatar_hooks::get_avatar(&admin_spec(option, who, size, ""));
@@ -407,7 +405,7 @@ pub fn comment_avatar(
     (user, email): (Option<&User>, &[u8]),
     size: i64,
 ) -> Vec<u8> {
-    if avatar_hooks::attached() {
+    if avatar_hooks::image_filters() {
         let who = user.map_or_else(|| who_email(email), |user| who_user(user.id));
         let hash = email_hash(email);
         let spec = admin_spec(option, (who, &hash, b""), size, "mystery");
@@ -444,7 +442,7 @@ pub fn default_avatar(
         name => option(name),
     };
     let name = address_name(email);
-    if avatar_hooks::attached() {
+    if avatar_hooks::image_filters() {
         // options-discussion.php filters `show_avatars` to true for these.
         let shown = |name: &str| match name {
             "show_avatars" => Some(b"1".to_vec()),

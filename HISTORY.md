@@ -15,6 +15,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The editor and autosaves share the post lock reader. Bulk menu deletion accepts slugs and names
 ## 2026-12-30: The designs of SDK 0.10 are accepted
 
+- Latest Posts shows featured images with the selected size, alignment, maximum dimensions and optional link
+- Extensions can filter image and iframe loading, content images and comment excerpts. Modified date and time filters also run for a missing post
+- The Themes screen and both REST theme routes include child packages of built-in themes
 - ADRs [0034](docs/adr/0034-host-patterns-redirects-and-comment-filters.md), [0035](docs/adr/0035-extensions-extending-extensions.md), [0036](docs/adr/0036-posts-of-other-types.md), [0037](docs/adr/0037-customizer.md), [0040](docs/adr/0040-scripts-and-styles-of-other-sites.md) and [0042](docs/adr/0042-user-switching.md) are accepted, with the amendments of ADRs 0013, 0016, 0022 to 0027, 0032 and 0033 made for the same work
 - An extension that changes keys or drops tables of its own asks for `[database] alter`, a permission apart from `own`
 - An extension replaces or takes out its own block patterns and HyScribe's built-in ones, not a theme's or another extension's

@@ -2477,6 +2477,22 @@ fn a_header_image_has_its_attachment_s_text_and_sizes_if_seen() {
         "alt=\" A &quot;b&quot; \" srcset=\"{uploads}/h1.jpg 90w, {uploads}/h-9.jpg 9w\" sizes=\"(max-width: 90px) 100vw, 90px\""
     ));
     assert_eq!(tag(Value::Int(1)), full);
+    let answer = map_of(&[("loading", Value::Bool(false)), ("decoding", text("async"))]);
+    let (html, fired) = hyscribe_testkit::hooks::recorded(
+        &[("wp_get_loading_optimization_attributes", answer)],
+        || tag(Value::Int(1)),
+    );
+    assert_eq!(html, full);
+    let calls = fired
+        .iter()
+        .filter(|call| call.0 == "wp_min_priority_img_pixels");
+    assert_eq!(calls.count(), 2);
+    let pre = fired
+        .iter()
+        .find(|call| call.0 == "pre_wp_get_loading_optimization_attributes")
+        .unwrap();
+    assert_eq!(pre.2[2], text("get_header_image_tag"));
+    assert_eq!(pre.2[1].get_str("height"), Some(&Value::Int(30)));
     assert_eq!(tag(Value::Int(9)), shown("alt=\"\""));
     assert_eq!(tag(Value::Int(-1)), shown("alt=\"\""));
 }
@@ -4954,4 +4970,48 @@ fn a_feed_of_comments_and_a_missing_post_are_known() {
         let archive = asked(&[(var, "9")], same);
         assert!(!is(&archive, "is_page", &[]) && !is(&archive, "is_single", &[]));
     }
+}
+
+#[test]
+fn missing_posts_go_through_only_the_modified_date_and_time_filters() {
+    for (name, args, format) in [
+        ("get_the_modified_date", vec![], text("")),
+        (
+            "get_the_modified_date",
+            vec![text("Y"), Value::Null],
+            text("Y"),
+        ),
+        (
+            "get_the_modified_time",
+            vec![text("H:i"), Value::Int(2)],
+            text("H:i"),
+        ),
+    ] {
+        let (answer, fired) = hyscribe_testkit::hooks::recorded(&[(name, text("missing"))], || {
+            on_shelf_page(&[], &|_| false, |page, scope| page.get(scope, name, &args))
+        });
+        assert_eq!(answer, Ok(text("missing")));
+        assert!(fired.contains(&(name.into(), Value::Bool(false), vec![format, Value::Null])));
+        assert!(!fired.iter().any(|call| call.0 == "get_post_modified_time"));
+    }
+}
+
+#[test]
+fn a_missing_modified_time_can_still_be_printed() {
+    on_shelf_page(&[], &|_| false, |page, scope| {
+        assert_eq!(
+            page.get(scope, "get_the_modified_time", &[]),
+            Ok(Value::Bool(false))
+        );
+        let (shown, fired) = hyscribe_testkit::hooks::recorded(
+            &[("get_the_modified_time", text("unknown"))],
+            || {
+                assert_eq!(page.get(scope, "get_the_time", &[]), Ok(Value::Bool(false)));
+                page.print(scope, ("the_modified_time", &[]))
+            },
+        );
+        assert_eq!(shown.unwrap(), b"unknown");
+        assert!(!fired.iter().any(|call| call.0 == "get_the_time"));
+        assert!(fired.contains(&("the_modified_time".into(), text("unknown"), vec![text("")])));
+    });
 }

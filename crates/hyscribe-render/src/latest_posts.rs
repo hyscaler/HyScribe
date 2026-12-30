@@ -8,6 +8,7 @@ use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::{Post, PostQuery, TermFilter};
 use hyscribe_phpser::{Key, Value, absint, is_empty_string, isset};
 
+use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
 use crate::blocks::Block;
 use crate::core_blocks::prepared;
 use crate::date;
@@ -41,7 +42,14 @@ impl Renderer<'_> {
         for post in posts {
             let link = esc_url(&permalink(site, &post));
             let title = listed_title(&post);
-            items.extend_from_slice(b"<li><a class=\"wp-block-latest-posts__post-title\" href=\"");
+            items.extend_from_slice(b"<li>");
+            if on("displayFeaturedImage") {
+                let thumbnail = post_thumbnail_id(site, Some(post.id));
+                if thumbnail != 0 {
+                    items.extend(self.latest_image(&attributes, thumbnail, &link, &title));
+                }
+            }
+            items.extend_from_slice(b"<a class=\"wp-block-latest-posts__post-title\" href=\"");
             items.extend_from_slice(&esc_url(&link));
             items.extend_from_slice(b"\">");
             items.extend_from_slice(&title);
@@ -119,6 +127,52 @@ impl Renderer<'_> {
         [format!("<ul {wrapper}>").as_bytes(), &items, b"</ul>"].concat()
     }
 
+    fn latest_image(&self, attrs: &Value, id: u64, link: &[u8], title: &[u8]) -> Vec<u8> {
+        let get = |name| attribute(attrs, name);
+        let mut style = Vec::new();
+        for (name, property) in [
+            ("featuredImageSizeWidth", "max-width:"),
+            ("featuredImageSizeHeight", "max-height:"),
+        ] {
+            if let Some(side) = get(name) {
+                style.extend_from_slice(property.as_bytes());
+                style.extend(side.to_php_string());
+                style.extend_from_slice(b"px;");
+            }
+        }
+        let mut class = b"wp-block-latest-posts__featured-image".to_vec();
+        if let Some(align) = get("featuredImageAlign") {
+            class.extend_from_slice(b" align");
+            class.extend(align.to_php_string());
+        }
+        let size = get("featuredImageSizeSlug")
+            .and_then(Value::as_bytes)
+            .unwrap_or_default();
+        let image = wp_get_attachment_image(
+            self.context.site,
+            &self.context.loading,
+            id,
+            &String::from_utf8_lossy(size),
+            &[("style", esc_attr(&style).into_bytes())],
+            &ImageOptions {
+                post_thumbnail: true,
+                ..ImageOptions::default()
+            },
+        );
+        let mut html = format!("<div class=\"{}\">", esc_attr(&class)).into_bytes();
+        if on(attrs, "addLinkToFeaturedImage") {
+            html.extend_from_slice(b"<a href=\"");
+            html.extend(esc_url(link));
+            html.extend(format!("\" aria-label=\"{}\">", esc_attr(title)).into_bytes());
+            html.extend(image);
+            html.extend_from_slice(b"</a>");
+        } else {
+            html.extend(image);
+        }
+        html.extend_from_slice(b"</div>");
+        html
+    }
+
     /// The block's `WP_Query`: published posts, as many as `postsToShow`
     /// in its order, of its categories and author, no sticky ones first.
     fn latest_posts_query(&self, attributes: &Value) -> PostQuery {
@@ -192,7 +246,13 @@ impl Renderer<'_> {
         self.context.post_id = outer;
         self.latest_posts_open.pop();
         let site = self.context.site;
-        site_smilies(site, &wptexturize(&rendered, &CORE_SHORTCODE_TAGS))
+        let content = site_smilies(site, &wptexturize(&rendered, &CORE_SHORTCODE_TAGS));
+        crate::content_tags::filter_content_tags(
+            site,
+            &self.context.loading,
+            &content,
+            crate::media::Filter::Other("latest-posts"),
+        )
     }
 }
 

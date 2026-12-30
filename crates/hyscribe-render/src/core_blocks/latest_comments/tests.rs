@@ -189,3 +189,49 @@ fn passwords_asked_for() {
     assert!(hidden(Passwords::Given(2), 2) && !hidden(Passwords::Given(2), 1));
     assert!(!hidden(Passwords::Given(1), 0));
 }
+
+#[test]
+fn comment_filters_run_after_password_protection_and_before_paragraphs() {
+    use hyscribe_phpser::Value;
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let site = Odd {
+        comments: vec![Comment {
+            id: 37,
+            post_id: 1,
+            author_email: b"private@example.org".to_vec(),
+            content: b"hidden text".to_vec(),
+            ..Comment::default()
+        }],
+        ..Odd::default()
+    };
+    let context = Renderer::new(&theme, &site, &request).context;
+    let attrs = br#"<!-- wp:latest-comments {"displayContent":null,"displayAvatar":false,"displayDate":false} /-->"#;
+    let parsed = parse_blocks(attrs);
+    let render = || {
+        let attrs = parsed[0].attrs.as_deref().unwrap();
+        render(&context, "core/latest-comments", attrs, b"").unwrap()
+    };
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let answers = [
+        ("comment_excerpt_length", Value::Int(1)),
+        ("get_comment_excerpt", text("Filtered")),
+    ];
+    let (html, fired) = hyscribe_testkit::hooks::recorded(&answers, render);
+    assert!(String::from_utf8(html).unwrap().contains("<p>Filtered</p>"));
+    let calls: Vec<_> = fired
+        .into_iter()
+        .filter(|f| f.0.contains("comment_excerpt"))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("comment_excerpt_length".into(), Value::Int(20), vec![]),
+            (
+                "get_comment_excerpt".into(),
+                text("Password&hellip;"),
+                vec![text("37"), Value::Int(37)]
+            ),
+        ]
+    );
+}

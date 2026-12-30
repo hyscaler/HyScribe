@@ -57,7 +57,6 @@ pub(crate) fn smilies(option: &dyn Fn(&str) -> Option<Vec<u8>>, text: &[u8]) -> 
 
 /// `get_the_block_template_html()`: the template's blocks rendered, the
 /// template filters run, inside `.wp-site-blocks`, with the skip link.
-/// Images are not yet given `wp_filter_content_tags()`' attributes.
 pub fn render_template(
     theme: &Theme,
     site: &dyn Site,
@@ -86,7 +85,7 @@ pub fn render_template(
     renderer.assets.global_presets = renderer.duotone.global_styles();
     renderer.assets.footer = renderer.duotone.footer();
     let content = site_smilies(site, &wptexturize(&rendered, &CORE_SHORTCODE_TAGS));
-    crate::content_tags::read_metadata(site, &content);
+    let content = crate::content_tags::template_tags(site, &renderer.context.loading, content);
     let html = [
         b"<div class=\"wp-site-blocks\">".as_slice(),
         &replace(&content, b"]]>", b"]]&gt;"),
@@ -986,7 +985,7 @@ impl Renderer<'_> {
         let html = site_smilies(site, &wptexturize(&html, &CORE_SHORTCODE_TAGS));
         // The context `template_part_<area>`.
         let loading = self.context.loading.in_area(&area);
-        let html = filter_content_tags(site, &loading, &html, Filter::None);
+        let html = filter_content_tags(site, &loading, &html, Filter::Part(&area));
         let html = replace(&self.autoembed(&html), b"]]>", b"]]&gt;");
         // Core renders the active theme's part with the area's tag by default.
         // WooCommerce's callback below uses div even for a saved override.

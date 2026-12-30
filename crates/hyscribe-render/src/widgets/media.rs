@@ -470,7 +470,6 @@ fn url_image(
         height: (!matches!(height, Value::Null)).then(|| height.to_int()),
         ..Given::default()
     };
-    let optimization = loading.optimization(true, &given, Filter::None);
     let mut attrs = vec![
         ("class", [&b"image "[..], &classes.to_php_string()].concat()),
         ("src", url.to_php_string()),
@@ -478,15 +477,24 @@ fn url_image(
         ("width", width.to_php_string()),
         ("height", height.to_php_string()),
     ];
-    for (name, value) in [
-        ("decoding", optimization.decoding),
-        ("fetchpriority", optimization.fetchpriority),
-        ("loading", optimization.loading),
-    ] {
-        if let Some(value) = value {
-            attrs.push((name, value.as_bytes().to_vec()));
-        }
-    }
+    let optimization = loading.filtered(true, &given, Filter::Other("widget_media_image"), || {
+        let entries = attrs.iter().map(|(name, value)| {
+            let value = match *name {
+                "src" => url.clone(),
+                "alt" => alt.clone(),
+                "width" => width.clone(),
+                "height" => height.clone(),
+                _ => Value::String(value.clone()),
+            };
+            (Key::String(name.as_bytes().to_vec()), value)
+        });
+        Value::Array(entries.collect())
+    });
+    attrs.extend(
+        optimization
+            .iter()
+            .map(|(name, value)| (name, value.to_vec())),
+    );
     let mut image = b"<img".to_vec();
     for (name, value) in attrs {
         image.extend(format!(" {name}=\"{}\"", esc_attr(&value)).into_bytes());
@@ -509,4 +517,54 @@ fn gallery_attributes(instance: &Value) -> Vec<(Key, Value)> {
         set_att(&mut attributes, "orderby", text_value("rand"));
     }
     attributes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_images_give_their_original_attributes_to_loading_filters() {
+        let text = |s: &str| Value::String(s.as_bytes().to_vec());
+        let (html, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+            url_image(
+                &Loading::default(),
+                &text("/x"),
+                &text("A"),
+                &text("small"),
+                &Value::Int(15),
+                &Value::Int(0),
+            )
+        });
+        assert_eq!(fired[0].2[2], text("widget_media_image"));
+        let attr = &fired[0].2[1];
+        assert_eq!(attr.get_str("class"), Some(&text("image small")));
+        assert_eq!(attr.get_str("src"), Some(&text("/x")));
+        assert_eq!(attr.get_str("alt"), Some(&text("A")));
+        assert_eq!(attr.get_str("width"), Some(&Value::Int(15)));
+        assert_eq!(attr.get_str("height"), Some(&text("")));
+        assert!(html.ends_with(br#"decoding="async" loading="lazy" />"#));
+    }
+
+    #[test]
+    fn url_images_keep_scalar_types_until_the_markup_is_escaped() {
+        let (html, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+            url_image(
+                &Loading::default(),
+                &Value::Int(42),
+                &Value::Bool(false),
+                &Value::String(b"a&b".to_vec()),
+                &Value::Int(0),
+                &Value::Int(24),
+            )
+        });
+        let attr = &fired[0].2[1];
+        assert_eq!(attr.get_str("src"), Some(&Value::Int(42)));
+        assert_eq!(attr.get_str("alt"), Some(&Value::Bool(false)));
+        assert_eq!(attr.get_str("height"), Some(&Value::Int(24)));
+        assert_eq!(
+            html,
+            br#"<img class="image a&amp;b" src="42" alt="" width="" height="24" decoding="async" loading="lazy" />"#
+        );
+    }
 }

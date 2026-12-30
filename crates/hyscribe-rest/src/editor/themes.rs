@@ -210,7 +210,11 @@ fn installed(context: &Context) -> Vec<Installed> {
     let packages: Vec<_> = packages
         .map(|theme| (Headers::read(&theme.slug, &theme.style), theme))
         .collect();
-    let slugs: Vec<String> = packages.iter().map(|(_, at)| at.slug.clone()).collect();
+    let slugs: Vec<String> = packages
+        .iter()
+        .map(|(_, at)| at.slug.clone())
+        .chain(theme::slugs().map(str::to_owned))
+        .collect();
     let whole = packages
         .into_iter()
         .filter(|(headers, _)| slugs.contains(&headers.template));
@@ -279,7 +283,10 @@ fn packaged_entry(
     ];
     fields.extend(active.map(|theme| ("theme_supports", theme_supports(theme))));
     fields.extend([
-        ("is_block_theme", Value::Bool(false)),
+        (
+            "is_block_theme",
+            Value::Bool(theme::template_of(&headers.template).is_some()),
+        ),
         ("stylesheet_uri", text(folder(&theme.slug))),
         ("template_uri", text(folder(&headers.template))),
     ]);

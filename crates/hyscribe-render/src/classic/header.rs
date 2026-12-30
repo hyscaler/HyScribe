@@ -21,6 +21,7 @@ use super::posts::visible;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{attachment_url, calculate_sizes, metadata, srcset, uploads_url};
 use crate::formatting::{set_url_scheme, sprintf};
+use crate::media::{Filter, Given};
 use crate::shortcodes::media::any_mime_of;
 
 /// `get_theme_support( 'custom-header', $key )`: `false` for a theme that
@@ -282,13 +283,19 @@ impl Classic {
         // The header image is in the viewport, as an image in a header.
         let mut loading = self.loop_loading();
         loading.in_header = true;
-        let optimization = loading.img(width, height);
-        for (name, value) in [
-            ("decoding", optimization.decoding),
-            ("loading", optimization.loading),
-            ("fetchpriority", optimization.fetchpriority),
-        ] {
-            attributes.extend(value.map(|value| (key(name), string(value.as_bytes()))));
+        let given = Given {
+            width: Some(width),
+            height: Some(height),
+            ..Given::default()
+        };
+        let optimization =
+            loading.filtered(true, &given, Filter::Other("get_header_image_tag"), || {
+                Value::Array(attributes.clone())
+            });
+        for (name, value) in optimization.iter() {
+            if !hyscribe_phpser::is_empty_string(value) {
+                attributes.push((key(name), string(value)));
+            }
         }
         let shown = Value::Array(attributes);
         put(&mut header, "url", url);

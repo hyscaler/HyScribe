@@ -2,9 +2,9 @@
 
 //! `get_avatar()`, `get_avatar_data()` and `get_avatar_url()` with the
 //! filters extensions attach to them: `pre_get_avatar`, `pre_get_avatar_data`,
-//! `get_avatar_url`, `get_avatar_data` and `get_avatar`. Run only while one
-//! has a callback; the plain port in [`super::avatar`] answers the same
-//! without.
+//! `get_avatar_url`, `get_avatar_data` and `get_avatar`. The image path also
+//! runs when only loading filters have callbacks. Otherwise [`super::avatar`]
+//! builds the image directly.
 //!
 //! An extension is never given an address: where WordPress hands
 //! `$id_or_email` it gets the user's ID, or for a person with no account the
@@ -31,6 +31,10 @@ const HOOKS: [&str; 5] = [
 /// Whether an extension has a callback on any avatar filter.
 pub(super) fn attached() -> bool {
     HOOKS.iter().any(|hook| has_filter(hook))
+}
+
+pub(super) fn image_filters() -> bool {
+    attached() || has_filter(crate::media::LAZY) || crate::media::optimization_filters()
 }
 
 /// What an extension is told of a user: the ID.
@@ -65,8 +69,6 @@ pub(super) struct Spec<'a> {
     pub alt: &'a [u8],
     pub class: &'a str,
     pub extra: &'a str,
-    /// `loading`, `fetchpriority` and `decoding`.
-    pub loading: [Option<&'a str>; 3],
     pub force_default: bool,
 }
 
@@ -107,10 +109,6 @@ fn parse_args(given: Args, defaults: Args) -> Args {
     args
 }
 
-fn optional(value: Option<&str>) -> Value {
-    value.map_or(Value::Null, text)
-}
-
 /// `get_avatar()`'s arguments as `pre_get_avatar` is handed them.
 fn arguments(spec: &Spec<'_>) -> Args {
     let rating = (spec.option)("avatar_rating").unwrap_or_default();
@@ -130,9 +128,9 @@ fn arguments(spec: &Spec<'_>) -> Args {
         (key("alt"), Value::String(spec.alt.to_vec())),
         (key("class"), class),
         (key("force_display"), Value::Bool(false)),
-        (key("loading"), optional(spec.loading[0])),
-        (key("fetchpriority"), optional(spec.loading[1])),
-        (key("decoding"), optional(spec.loading[2])),
+        (key("loading"), Value::Null),
+        (key("fetchpriority"), Value::Null),
+        (key("decoding"), Value::Null),
         (key("extra_attr"), text(spec.extra)),
     ]
 }
@@ -282,7 +280,7 @@ fn shown(html: Value, who: &Value, args: &Args) -> Vec<u8> {
 
 /// `get_avatar()`: empty where it returns `false`.
 pub(super) fn get_avatar(spec: &Spec<'_>) -> Vec<u8> {
-    avatar_with(spec, arguments(spec))
+    get_avatar_given(spec, Vec::new(), text(spec.default), &Loading::default())
 }
 
 /// `get_avatar( ..., $args )` with the arguments `given` over those of
@@ -308,7 +306,8 @@ pub(super) fn get_avatar_given(
         value => Some(value.to_php_string()),
     };
     let (lazy, priority) = (set("loading"), set("fetchpriority"));
-    let made = loading.optimization(
+    let decoding = set("decoding");
+    let made = loading.filtered(
         true,
         &Given {
             width: Some(field(&args, "width").to_int()),
@@ -316,16 +315,12 @@ pub(super) fn get_avatar_given(
             loading: lazy.as_deref(),
             fetchpriority: priority.as_deref(),
         },
-        Filter::None,
+        Filter::Other("get_avatar"),
+        || Value::Array(args.clone()),
     );
-    let decoding = made.decoding.filter(|_| set("decoding").is_none());
-    for (name, value) in [
-        ("loading", made.loading),
-        ("fetchpriority", made.fetchpriority),
-        ("decoding", decoding),
-    ] {
-        if let Some(value) = value {
-            put(&mut args, name, text(value));
+    for (name, value) in made.iter() {
+        if name != "decoding" || decoding.is_none() || made.overridden() {
+            put(&mut args, name, Value::String(value.to_vec()));
         }
     }
     avatar_with(spec, args)

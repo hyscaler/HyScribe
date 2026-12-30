@@ -351,6 +351,11 @@ fn listed_installed(installed: &[InstalledTheme]) -> Vec<Listed<'_>> {
             if template == theme.slug {
                 return Some(Listed::installed(theme, None));
             }
+            if let Some(slug) = theme::slugs().find(|slug| *slug == template) {
+                let mut child = Listed::installed(theme, Some(Listed::of(slug).name));
+                child.block = true;
+                return Some(child);
+            }
             let parent = installed.iter().find(|other| other.slug == template)?;
             let name = installed::shown(&parent.slug, &parent.style).name;
             Some(Listed::installed(theme, Some(name)))

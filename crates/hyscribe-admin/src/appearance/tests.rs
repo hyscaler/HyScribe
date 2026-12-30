@@ -310,3 +310,16 @@ fn the_delete_notices_are_php_s() {
     ));
     assert!(!child.contains("Theme deleted."));
 }
+
+#[test]
+fn a_package_with_an_embedded_parent_shows_its_name() {
+    let child = InstalledTheme {
+        slug: "local-child".into(),
+        style: b"Theme Name: Local\nTemplate: twentytwentyfive".to_vec(),
+        screenshot: None,
+        package: crate::plugins::Plugin::default(),
+    };
+    let listed = listed_installed(std::slice::from_ref(&child));
+    assert_eq!(listed[0].parent.as_deref(), Some("Twenty Twenty-Five"));
+    assert!(listed[0].block);
+}

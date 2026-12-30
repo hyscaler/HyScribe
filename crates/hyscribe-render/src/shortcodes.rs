@@ -129,7 +129,11 @@ impl Renderer<'_> {
 
     /// `do_shortcode( $content )`.
     pub(crate) fn do_shortcode(&mut self, content: &[u8]) -> Vec<u8> {
-        self.run_shortcodes(content, None)
+        let outer = self.context.loading.in_shortcode;
+        self.context.loading.in_shortcode = true;
+        let expanded = self.run_shortcodes(content, None);
+        self.context.loading.in_shortcode = outer;
+        expanded
     }
 
     /// `get_post_galleries( $post, $html )`: each `[gallery]` shortcode of

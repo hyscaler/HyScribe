@@ -14,7 +14,7 @@ use hyscribe_phpser::{Value, php_trim};
 use crate::autop::wpautop;
 use crate::blocks::{Block, parse_blocks};
 use crate::content::{get_the_content, replace_insecure_home_url};
-use crate::content_tags::wp_filter_content_tags;
+use crate::content_tags::filter_content_tags;
 use crate::core_blocks::{prepared, render};
 use crate::formatting::{contains, convert_chars, wptexturize};
 use crate::global::publishing;
@@ -117,7 +117,12 @@ impl Renderer<'_> {
         let excerpt = convert_chars(&site_smilies(site, &excerpt));
         let excerpt = shortcode_unautop(&wpautop(&excerpt, true), &all);
         let excerpt = replace_insecure_home_url(site, &excerpt);
-        wp_filter_content_tags(site, &self.context.loading, &excerpt)
+        filter_content_tags(
+            site,
+            &self.context.loading,
+            &excerpt,
+            crate::media::Filter::Other("the_excerpt"),
+        )
     }
 
     /// `render_block_core_post_excerpt()`: the excerpt, which the block's

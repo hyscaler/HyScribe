@@ -149,20 +149,24 @@ pub(crate) fn attachment_image(
         loading: get(&attrs, "loading"),
         fetchpriority: get(&attrs, "fetchpriority"),
     };
-    let optimization = loading.optimization(true, &given, Filter::None);
-    let extra = [
-        ("decoding", optimization.decoding),
-        ("fetchpriority", optimization.fetchpriority),
-        ("loading", optimization.loading),
-    ];
-    for (name, value) in extra {
-        if let Some(value) = value {
-            set(&mut attrs, name, value.as_bytes().to_vec());
-        }
+    let context = if options.post_thumbnail {
+        Filter::Other("the_post_thumbnail")
+    } else if loading.in_shortcode {
+        Filter::Other("do_shortcode")
+    } else {
+        Filter::None
+    };
+    let optimization = loading.filtered(true, &given, context, || {
+        attribute_array(&attrs, caller_own)
+    });
+    for (name, value) in optimization.iter() {
+        set(&mut attrs, name, value.to_vec());
     }
     // A `loading` or `fetchpriority` given as false is left out.
-    attrs.retain(|(name, value)| {
-        !(matches!(name.as_str(), "loading" | "fetchpriority") && is_empty_string(value))
+    attrs.retain(|(name, value)| match name.as_str() {
+        "decoding" => matches!(value.as_slice(), b"async" | b"sync" | b"auto"),
+        "loading" | "fetchpriority" => !is_empty_string(value),
+        _ => true,
     });
     if get(&attrs, "srcset").is_none_or(<[u8]>::is_empty) {
         let size = (
@@ -213,6 +217,22 @@ pub(crate) fn attachment_image(
     html.into_bytes()
 }
 
+/// `$attr` as an extension gets it. The image's own sides are integers; one
+/// the caller gave (`own`: the width, the height) is as it was given.
+fn attribute_array(attrs: &[(String, Vec<u8>)], own: (bool, bool)) -> Value {
+    let side = |value: &[u8]| Value::Int(Value::String(value.to_vec()).to_int());
+    let array = attrs.iter().map(|(name, value)| {
+        let value = match name.as_str() {
+            "width" if !own.0 => side(value),
+            "height" if !own.1 => side(value),
+            "loading" | "fetchpriority" if value.is_empty() => Value::Bool(false),
+            _ => Value::String(value.clone()),
+        };
+        (Key::String(name.as_bytes().to_vec()), value)
+    });
+    Value::Array(array.collect())
+}
+
 /// `wp_get_attachment_image_attributes`: the sides (`absint()` of a numeric
 /// one) and the other attributes. An answer holding a non scalar is not taken.
 fn image_attributes(
@@ -221,17 +241,7 @@ fn image_attributes(
     post_thumbnail: bool,
     (sides, own): ((i64, i64), (bool, bool)),
 ) -> (u64, u64, Vec<(String, Vec<u8>)>) {
-    // The image's own sides are integers; a given one is as it was given.
-    let side = |value: &[u8]| Value::Int(Value::String(value.to_vec()).to_int());
-    let array = attrs.iter().map(|(name, value)| {
-        let value = match name.as_str() {
-            "width" if !own.0 => side(value),
-            "height" if !own.1 => side(value),
-            _ => Value::String(value.clone()),
-        };
-        (Key::String(name.as_bytes().to_vec()), value)
-    });
-    let array = Value::Array(array.collect());
+    let array = attribute_array(attrs, own);
     let thumbnail = move |attr: Value| match attr {
         Value::Array(mut attr) if post_thumbnail => {
             let class = Key::String(b"class".to_vec());

@@ -6,17 +6,18 @@
 //! attachment a `wp-image-N` class names, and the loading attributes.
 
 use std::collections::HashSet;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU64, NonZeroUsize};
 
 use hyscribe_html::{Attribute, TagProcessor};
 use hyscribe_kses::esc_attr;
-use hyscribe_phpser::{Value, is_empty_string, isset, wp_basename};
+use hyscribe_model::hooks::{apply_filters, has_filter};
+use hyscribe_phpser::{Key, Value, is_empty_string, isset, wp_basename};
 
 use crate::attachment::{
     add_auto_sizes, calculate_sizes, edit_hash, metadata, srcset, upload_baseurl,
 };
 use crate::formatting::find;
-use crate::media::{Filter, Given, Loading};
+use crate::media::{Filter, Given, LAZY, Loading, POST, PRE};
 use crate::site::Site;
 use crate::template::replace;
 
@@ -26,8 +27,7 @@ pub fn filter(site: &dyn Site, content: &[u8], in_the_loop: bool) -> Vec<u8> {
     wp_filter_content_tags(site, &Loading::in_the_loop(in_the_loop), content)
 }
 
-/// `wp_filter_content_tags( $content, 'the_content' )`, which the excerpts
-/// here share.
+/// `wp_filter_content_tags( $content, 'the_content' )`.
 pub(crate) fn wp_filter_content_tags(
     site: &dyn Site,
     loading: &Loading,
@@ -42,9 +42,12 @@ pub(crate) fn filter_content_tags(
     site: &dyn Site,
     loading: &Loading,
     content: &[u8],
-    filter: Filter,
+    filter: Filter<'_>,
 ) -> Vec<u8> {
+    let frames = filter.lazy("iframe");
     let matches = tags(content);
+    const MAX_GROWTH: usize = 8_388_608;
+    let limit = content.len().saturating_add(MAX_GROWTH);
     let mut content = content.to_vec();
     let mut done: HashSet<&[u8]> = HashSet::new();
     for (tag, img) in matches {
@@ -58,12 +61,28 @@ pub(crate) fn filter_content_tags(
         }
         let filtered = if img {
             image(site, loading, tag, filter)
-        } else {
+        } else if frames {
             iframe(loading, tag, filter)
+        } else {
+            continue;
         };
-        if filtered != tag {
-            content = replace(&content, tag, &filtered);
+        if filtered == tag {
+            continue;
         }
+        // A single answer can replace many copies of the same tag.
+        if let Some(extra) = NonZeroUsize::new(filtered.len().saturating_sub(tag.len()))
+            && (has_filter(IMAGE) || crate::media::optimization_filters())
+        {
+            let copies = content
+                .windows(tag.len())
+                .filter(|part| *part == tag)
+                .count();
+            let growth = extra.get().saturating_mul(copies);
+            if growth > limit.saturating_sub(content.len()) {
+                continue;
+            }
+        }
+        content = replace(&content, tag, &filtered);
     }
     content
 }
@@ -93,7 +112,9 @@ fn tags(content: &[u8]) -> Vec<(&[u8], bool)> {
             break;
         };
         let end = start + 1 + after + len + 1;
-        found.push((content.get(start..end).unwrap_or_default(), name == b"img"));
+        if len != 0 {
+            found.push((content.get(start..end).unwrap_or_default(), name == b"img"));
+        }
         at = end;
     }
     found
@@ -134,31 +155,23 @@ fn source(tag: &[u8]) -> &[u8] {
     src.split(|b| *b == b'?').next().unwrap_or_default()
 }
 
-/// What `wp_filter_content_tags( $content, 'template' )` reads of a template's
-/// whole output, whose images the post content's own pass already made: for
-/// each image of an attachment, the metadata that adds its size where it has
-/// none and its `srcset` where it has none, which the extensions' filter on
-/// `wp_get_attachment_metadata` hears.
-pub(crate) fn read_metadata(site: &dyn Site, content: &[u8]) {
-    if !hyscribe_model::hooks::has_filter("wp_get_attachment_metadata") {
-        return;
-    }
-    for (tag, is_image) in tags(content) {
-        let Some(id) = image_id(tag).map(NonZeroU64::get).filter(|_| is_image) else {
-            continue;
-        };
-        if find(tag, 0, b" width=").is_none() && find(tag, 0, b" height=").is_none() {
-            metadata(site, id);
-        }
-        if find(tag, 0, b" srcset=").is_none() {
-            metadata(site, id);
-        }
+const IMAGE: &str = "wp_content_img_tag";
+
+pub(crate) fn template_tags(site: &dyn Site, loading: &Loading, content: Vec<u8>) -> Vec<u8> {
+    if [LAZY, PRE, POST, IMAGE, "wp_get_attachment_metadata"]
+        .into_iter()
+        .any(has_filter)
+    {
+        filter_content_tags(site, loading, &content, Filter::Template)
+    } else {
+        content
     }
 }
 
-fn image(site: &dyn Site, loading: &Loading, tag: &[u8], filter: Filter) -> Vec<u8> {
+fn image(site: &dyn Site, loading: &Loading, tag: &[u8], filter: Filter<'_>) -> Vec<u8> {
     let mut image = tag.to_vec();
-    if let Some(id) = image_id(tag).map(NonZeroU64::get) {
+    let attachment = image_id(tag).map(NonZeroU64::get);
+    if let Some(id) = attachment {
         if find(&image, 0, b" width=").is_none() && find(&image, 0, b" height=").is_none() {
             image = add_width_and_height(site, &image, id);
         }
@@ -167,7 +180,13 @@ fn image(site: &dyn Site, loading: &Loading, tag: &[u8], filter: Filter) -> Vec<
         }
     }
     let image = add_loading(loading, &image, filter);
-    auto_sizes(&image)
+    let image = auto_sizes(&image);
+    if !has_filter(IMAGE) {
+        return image;
+    }
+    let id = i64::try_from(attachment.unwrap_or_default()).unwrap_or(i64::MAX);
+    let answer = apply_filters(IMAGE, image.clone(), &[&filter.context(), &id]);
+    if answer.len() > 65_536 { image } else { answer }
 }
 
 /// The attachment `wp-image-N`, in any case, names.
@@ -326,8 +345,33 @@ fn add_srcset_and_sizes(site: &dyn Site, image: &[u8], id: u64) -> Vec<u8> {
     .concat()
 }
 
+fn image_source(tag: &[u8]) -> Value {
+    let Some(start) = find(&tag.to_ascii_lowercase(), 0, b" src=") else {
+        return Value::Null;
+    };
+    let rest = tag.get(start + 5..).unwrap_or_default();
+    let src = rest
+        .strip_prefix(b"\"")
+        .or_else(|| rest.strip_prefix(b"'"))
+        .unwrap_or(rest);
+    let value = src
+        .split(|b| matches!(b, b'"' | b'\''))
+        .next()
+        .unwrap_or_default();
+    Value::String(value.to_vec())
+}
+
+fn attributes<const N: usize>(entries: [(&str, Value); N]) -> Value {
+    Value::Array(
+        entries
+            .into_iter()
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value))
+            .collect(),
+    )
+}
+
 /// `wp_img_tag_add_loading_optimization_attrs()`.
-fn add_loading(loading: &Loading, image: &[u8], filter: Filter) -> Vec<u8> {
+fn add_loading(loading: &Loading, image: &[u8], filter: Filter<'_>) -> Vec<u8> {
     let letters = |prefix: &[u8]| attribute(image, prefix, b"\"'", u8::is_ascii_alphabetic);
     let (loading_value, fetchpriority, decoding) = (
         letters(b" loading="),
@@ -340,30 +384,41 @@ fn add_loading(loading: &Loading, image: &[u8], filter: Filter) -> Vec<u8> {
         loading: loading_value,
         fetchpriority,
     };
-    let optimization = loading.optimization(true, &given, filter);
+    let optimization = loading.filtered(true, &given, filter, || {
+        let string =
+            |value: Option<&[u8]>| value.map_or(Value::Null, |v| Value::String(v.to_vec()));
+        attributes([
+            ("src", image_source(image)),
+            ("width", given.width.map_or(Value::Null, Value::Int)),
+            ("height", given.height.map_or(Value::Null, Value::Int)),
+            ("loading", string(loading_value)),
+            ("fetchpriority", string(fetchpriority)),
+            ("decoding", string(decoding)),
+        ])
+    });
     if find(image, 0, b" src=\"").is_none() {
         return image.to_vec();
     }
-    let insert = |image: Vec<u8>, name: &str, value: Option<&str>| match value {
+    let insert = |image: Vec<u8>, name: &str| match optimization.get(name) {
         Some(value) => replace(
             &image,
             b"<img",
-            format!("<img {name}=\"{value}\"").as_bytes(),
+            format!("<img {name}=\"{}\"", esc_attr(value)).as_bytes(),
         ),
         None => image,
     };
     let mut image = image.to_vec();
     if decoding.is_none() {
-        image = insert(image, "decoding", optimization.decoding);
+        image = insert(image, "decoding");
     }
     if find(&image, 0, b" width=\"").is_none() || find(&image, 0, b" height=\"").is_none() {
         return image;
     }
-    if loading_value.is_none() {
-        image = insert(image, "loading", optimization.loading);
+    if filter.lazy("img") && loading_value.is_none() {
+        image = insert(image, "loading");
     }
     if fetchpriority.is_none() {
-        image = insert(image, "fetchpriority", optimization.fetchpriority);
+        image = insert(image, "fetchpriority");
     }
     image
 }
@@ -397,7 +452,7 @@ fn auto_sizes(image: &[u8]) -> Vec<u8> {
 }
 
 /// `wp_iframe_tag_add_loading_attr()` for an iframe without `loading`.
-fn iframe(loading: &Loading, tag: &[u8], filter: Filter) -> Vec<u8> {
+fn iframe(loading: &Loading, tag: &[u8], filter: Filter<'_>) -> Vec<u8> {
     if find(tag, 0, b" loading=").is_some() {
         return tag.to_vec();
     }
@@ -408,16 +463,19 @@ fn iframe(loading: &Loading, tag: &[u8], filter: Filter) -> Vec<u8> {
         height: known(b" height=\""),
         ..Given::default()
     };
-    let optimization = loading.optimization(false, &given, filter);
+    let optimization = loading.filtered(false, &given, filter, || {
+        attributes([
+            ("width", given.width.map_or(Value::Null, Value::Int)),
+            ("height", given.height.map_or(Value::Null, Value::Int)),
+            ("loading", Value::Null),
+        ])
+    });
     let complete = [&b" src=\""[..], b" width=\"", b" height=\""]
         .iter()
         .all(|n| find(tag, 0, n).is_some());
-    match optimization.loading.filter(|_| complete) {
-        Some(value) => replace(
-            tag,
-            b"<iframe",
-            format!("<iframe loading=\"{value}\"").as_bytes(),
-        ),
+    match optimization.get("loading").filter(|_| complete) {
+        Some(b"eager") => replace(tag, b"<iframe", b"<iframe loading=\"eager\""),
+        Some(_) => replace(tag, b"<iframe", b"<iframe loading=\"lazy\""),
         None => tag.to_vec(),
     }
 }

@@ -7908,6 +7908,10 @@ function hyscribe_test_save_actions() {
 			'wp_after_insert_post',
 			'post_updated',
 			'transition_post_status',
+			'pre_post_insert',
+			'pre_post_update',
+			'post_stuck',
+			'post_unstuck',
 			'edit_post',
 			'before_delete_post',
 			'delete_post',
@@ -7951,6 +7955,16 @@ function hyscribe_test_save_actions() {
 			'transition_comment_status',
 			'comment_post',
 			'preprocess_comment',
+			'wp_set_comment_status',
+			'trash_comment',
+			'trashed_comment',
+			'untrash_comment',
+			'untrashed_comment',
+			'spam_comment',
+			'spammed_comment',
+			'unspam_comment',
+			'unspammed_comment',
+			'delete_comment',
 			'deleted_comment',
 			'updated_option',
 			'added_option',
@@ -7972,6 +7986,7 @@ function hyscribe_test_save_actions() {
 	}
 	foreach ( $types as $type ) {
 		$names[ "save_post_$type" ] = true;
+		$names[ "edit_post_$type" ] = true;
 		foreach ( $statuses as $status ) {
 			$names[ "{$status}_$type" ] = true;
 		}

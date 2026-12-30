@@ -63,7 +63,7 @@ pub(super) async fn edit_comment(
         None => renamed(asked, "comment_status", "comment_approved")?,
     };
     let comment = match u64::try_from(id) {
-        Ok(id) => write.comment(id).await?,
+        Ok(id) => write.comment_for_update(id).await?,
         Err(_) => None,
     };
     let Some(comment) = comment else {
@@ -137,6 +137,8 @@ pub(super) async fn edit_comment(
         !(site.current_user_can("unfiltered_html", &[]) & theirs)
     });
     // The comment and its post were found above, so it is updated.
+    // An approval made here mails nobody: PHP's notice hangs on
+    // `wp_set_comment_status()`, which this screen never calls.
     update_comment(write, context, &edit, kses).await?;
     Ok(Ok(()))
 }

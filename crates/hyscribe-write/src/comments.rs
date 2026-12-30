@@ -405,7 +405,7 @@ async fn update(
     edit: &CommentEdit,
     kses: bool,
 ) -> Option<bool> {
-    let old = step!(steps, comment(edit.id))?;
+    let old = step!(steps, comment_for_update(edit.id))?;
     let post = edit.post_id.filter(|&post| post != 0);
     if let Some(post) = post
         && step!(steps, post_author(post)).is_none()
@@ -471,25 +471,102 @@ pub async fn set_comment_status(
     id: u64,
     status: &str,
 ) -> Result<bool, DbError> {
+    moderate(write, id, Moderation::Status(status), no_notice).await
+}
+
+/// The comment changes that can approve a comment, including restoring
+/// the status kept before it went to spam or the trash.
+pub enum Moderation<'a> {
+    /// `wp_set_comment_status()` with the caller's status word.
+    Status(&'a str),
+    /// `wp_unspam_comment()`.
+    Unspam,
+    /// `wp_untrash_comment()`.
+    Untrash,
+}
+
+/// Runs `notify` where PHP added `wp_new_comment_notify_postauthor` to
+/// `wp_set_comment_status`, including for a restored status of `1`.
+pub async fn moderate(
+    write: &mut Write<'_>,
+    id: u64,
+    change: Moderation<'_>,
+    notify: impl AsyncFn(&mut Write<'_>, u64) -> Result<(), DbError>,
+) -> Result<bool, DbError> {
     let mut steps = Steps::new(write);
-    let changed = set_status(&mut steps, id, status).await;
+    let changed = match change {
+        Moderation::Status(word) => set_status(&mut steps, id, word, &notify).await,
+        Moderation::Unspam => restore(&mut steps, id, false, &notify).await.is_some(),
+        Moderation::Untrash => untrash(&mut steps, id, &notify).await,
+    };
     steps.finish(Ok(changed))
 }
 
-async fn set_status(steps: &mut Steps<'_, '_, DbError>, id: u64, status: &str) -> bool {
-    let status = match status {
+async fn no_notice(_: &mut Write<'_>, _: u64) -> Result<(), DbError> {
+    Ok(())
+}
+
+/// Status actions take the string ID from `WP_Comment` and the caller's
+/// status word, even when several words mean the same stored status.
+async fn status_action(
+    steps: &mut Steps<'_, '_, DbError>,
+    id: u64,
+    word: &str,
+    notify: &impl AsyncFn(&mut Write<'_>, u64) -> Result<(), DbError>,
+) {
+    const HOOK: &str = "wp_set_comment_status";
+    let number = Value::String(id.to_string().into_bytes());
+    let args = vec![number, Value::String(word.as_bytes().to_vec())];
+    if matches!(word, "approve" | "1") {
+        // The callback was added after the extensions already at priority 10.
+        steps
+            .run(async |write| {
+                crate::actions::do_action_between(write, HOOK, args.clone(), (i32::MIN, 10));
+                notify(write, id).await?;
+                crate::actions::do_action_between(write, HOOK, args, (11, i32::MAX));
+                Ok::<(), DbError>(())
+            })
+            .await;
+    } else {
+        fire(steps, HOOK, args).await;
+    }
+}
+
+async fn comment_action(
+    steps: &mut Steps<'_, '_, DbError>,
+    hook: &str,
+    id: u64,
+    comment: &CommentFields,
+) {
+    if fired(hook) {
+        let args = vec![
+            Value::String(id.to_string().into_bytes()),
+            wp_comment(id, comment),
+        ];
+        fire(steps, hook, args).await;
+    }
+}
+
+async fn set_status(
+    steps: &mut Steps<'_, '_, DbError>,
+    id: u64,
+    word: &str,
+    notify: &impl AsyncFn(&mut Write<'_>, u64) -> Result<(), DbError>,
+) -> bool {
+    let status = match word {
         "hold" | "0" => "0",
         "approve" | "1" => "1",
-        "spam" | "trash" => status,
+        "spam" | "trash" => word,
         _ => return false,
     };
-    let Some(comment) = step!(steps, comment(id)) else {
+    let Some(comment) = step!(steps, comment_for_update(id)) else {
         return false;
     };
     if comment.approved == status {
         return false;
     }
     step!(steps, set_comment_status(id, status));
+    status_action(steps, id, word, notify).await;
     if fired("transition_comment_status") {
         let changed = CommentFields {
             approved: status.into(),
@@ -580,7 +657,12 @@ async fn put_away(
     status: &str,
 ) -> Option<CommentFields> {
     let comment = step!(steps, comment(id))?;
-    if !set_status(steps, id, status).await {
+    let (before, after) = match status {
+        "spam" => ("spam_comment", "spammed_comment"),
+        _ => ("trash_comment", "trashed_comment"),
+    };
+    comment_action(steps, before, id, &comment).await;
+    if !set_status(steps, id, status, &no_notice).await {
         return None;
     }
     delete_meta(steps, id, TRASH_STATUS).await;
@@ -592,44 +674,64 @@ async fn put_away(
             async |w: &mut Write<'_>| add_metadata(w, Meta::Comment, id, key, value, false).await;
         steps.run(add).await;
     }
+    comment_action(steps, after, id, &comment).await;
     Some(comment)
 }
 
 /// `wp_unspam_comment()`: the status kept in meta back, held if none, and
 /// the meta deleted.
 pub async fn restore_comment(write: &mut Write<'_>, id: u64) -> Result<bool, DbError> {
-    let mut steps = Steps::new(write);
-    let restored = restore(&mut steps, id).await;
-    steps.finish(Ok(restored))
+    moderate(write, id, Moderation::Unspam, no_notice).await
 }
 
 /// `wp_untrash_comment()`: as [`restore_comment`], then a top level note's
 /// replying notes trashed with it come back too.
 pub async fn untrash_comment(write: &mut Write<'_>, id: u64) -> Result<bool, DbError> {
-    let mut steps = Steps::new(write);
-    let restored = untrash(&mut steps, id).await;
-    steps.finish(Ok(restored))
+    moderate(write, id, Moderation::Untrash, no_notice).await
 }
 
-async fn restore(steps: &mut Steps<'_, '_, DbError>, id: u64) -> bool {
+async fn restore(
+    steps: &mut Steps<'_, '_, DbError>,
+    id: u64,
+    trash: bool,
+    notify: &impl AsyncFn(&mut Write<'_>, u64) -> Result<(), DbError>,
+) -> Option<CommentFields> {
+    let comment = step!(steps, comment(id))?;
+    let (before, after, keys) = if trash {
+        (
+            "untrash_comment",
+            "untrashed_comment",
+            [TRASH_TIME, TRASH_STATUS],
+        )
+    } else {
+        (
+            "unspam_comment",
+            "unspammed_comment",
+            [TRASH_STATUS, TRASH_TIME],
+        )
+    };
+    comment_action(steps, before, id, &comment).await;
     let kept = step!(steps, meta_value(Meta::Comment, id, TRASH_STATUS));
     let status = kept.filter(|status| !is_empty_string(status));
     let status = String::from_utf8_lossy(status.as_deref().unwrap_or(b"0")).into_owned();
-    let restored = set_status(steps, id, &status).await;
-    if restored {
-        delete_meta(steps, id, TRASH_TIME).await;
-        delete_meta(steps, id, TRASH_STATUS).await;
+    if !set_status(steps, id, &status, notify).await {
+        return None;
     }
-    restored
+    for key in keys {
+        delete_meta(steps, id, key).await;
+    }
+    comment_action(steps, after, id, &comment).await;
+    Some(comment)
 }
 
-async fn untrash(steps: &mut Steps<'_, '_, DbError>, id: u64) -> bool {
-    let Some(comment) = step!(steps, comment(id)) else {
+async fn untrash(
+    steps: &mut Steps<'_, '_, DbError>,
+    id: u64,
+    notify: &impl AsyncFn(&mut Write<'_>, u64) -> Result<(), DbError>,
+) -> bool {
+    let Some(comment) = restore(steps, id, true, notify).await else {
         return false;
     };
-    if !restore(steps, id).await {
-        return false;
-    }
     if comment.comment_type != "note" || comment.parent != 0 {
         return true;
     }
@@ -647,7 +749,7 @@ async fn untrash(steps: &mut Steps<'_, '_, DbError>, id: u64) -> bool {
             kept.comment_type == "note" && kept.parent == id && kept.approved == "trash"
         });
         if kept {
-            success &= Box::pin(untrash(steps, child)).await;
+            success &= Box::pin(untrash(steps, child, notify)).await;
         }
     }
     success
@@ -705,6 +807,7 @@ async fn delete(
     if to_trash && !matches!(comment.approved.as_str(), "trash" | "spam") {
         return trash(steps, context, id).await;
     }
+    comment_action(steps, "delete_comment", id, &comment).await;
     // A note's reactions go with it, whatever their status, not up a level.
     if comment.comment_type == "note" {
         for reaction in step!(steps, reaction_ids(id, false)) {
@@ -716,17 +819,13 @@ async fn delete(
         .run(async |w| delete_object_meta(w, Meta::Comment, id).await)
         .await;
     step!(steps, delete_comment(id));
-    let value = (fired("deleted_comment") || fired("transition_comment_status"))
-        .then(|| wp_comment(id, &comment));
-    if let Some(value) = &value {
-        let comment_id = Value::String(id.to_string().into_bytes());
-        fire(steps, "deleted_comment", vec![comment_id, value.clone()]).await;
-    }
+    comment_action(steps, "deleted_comment", id, &comment).await;
     if comment.approved == "1" && counted {
         update_count(steps, comment.post_id).await;
     }
-    if let Some(value) = value {
-        let args = fired::transition("delete", &comment.approved, value);
+    status_action(steps, id, "delete", &no_notice).await;
+    if fired("transition_comment_status") {
+        let args = fired::transition("delete", &comment.approved, wp_comment(id, &comment));
         fire(steps, "transition_comment_status", args).await;
     }
     true

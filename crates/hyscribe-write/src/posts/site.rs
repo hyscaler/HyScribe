@@ -10,7 +10,10 @@ use super::{Kind, Result};
 use crate::terms::{Taxonomy, TermRef, wp_remove_object_terms};
 
 /// `(int) get_option( $name )`.
-pub(super) async fn option_int(write: &mut Write<'_>, name: &str) -> Result<u64> {
+pub(super) async fn option_int(
+    write: &mut Write<'_>,
+    name: &str,
+) -> std::result::Result<u64, hyscribe_db::DbError> {
     let value = write.option_value(name).await?.unwrap_or_default();
     Ok(u64::try_from(Value::String(value).to_int()).unwrap_or(0))
 }

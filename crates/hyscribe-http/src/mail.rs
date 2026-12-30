@@ -9,13 +9,14 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use hyscribe_config::Constants;
-use hyscribe_db::{DbError, Write};
+use hyscribe_db::{CommentFields, DbError, Unapproved, Write};
 use hyscribe_mail::{
     Comment, Mail, Mailer, Post, PostAuthor, User, email_changed, notify_moderator,
     notify_postauthor, password_changed,
 };
 use hyscribe_phpser::Value;
 use hyscribe_write::caps::Caps;
+use hyscribe_write::posts::{Context, permalink};
 use hyscribe_write::users::Updated;
 
 /// `retrieve_password()`'s error when `wp_mail()` fails.
@@ -39,7 +40,7 @@ pub(crate) enum Queued {
 /// The mails an action has queued, and the transport that sends them.
 pub(crate) struct Outbox {
     queued: RefCell<Vec<Queued>>,
-    mailer: Arc<Mailer>,
+    pub(crate) mailer: Arc<Mailer>,
 }
 
 impl Outbox {
@@ -157,6 +158,16 @@ async fn option_on(write: &mut Write<'_>, name: &str) -> Result<bool, DbError> {
     Ok(value.is_some_and(|value| !Value::String(value).is_empty()))
 }
 
+/// Whether the settings let `wp_new_comment_notify_postauthor()` mail the
+/// author about `row`: `wp_notes_notify`, on until it is stored, for a note.
+async fn author_notified(write: &mut Write<'_>, row: &CommentFields) -> Result<bool, DbError> {
+    if row.comment_type != "note" {
+        return option_on(write, "comments_notify").await;
+    }
+    let stored = write.option_value("wp_notes_notify").await?;
+    Ok(stored.is_none_or(|value| !Value::String(value).is_empty()))
+}
+
 /// A comment just saved: its ID, the current user, the post's permalink
 /// and the comment's link.
 pub(crate) struct Commented<'a> {
@@ -164,6 +175,49 @@ pub(crate) struct Commented<'a> {
     pub(crate) user: u64,
     pub(crate) permalink: &'a [u8],
     pub(crate) link: &'a [u8],
+}
+
+/// An approval can be part of a larger write, including an extension's
+/// open transaction. Build the notice here and send it only on commit.
+pub(crate) async fn queue_approval(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    mailer: &Arc<Mailer>,
+) -> Result<(), DbError> {
+    let row = write.comment(id).await?.unwrap_or_default();
+    if row.approved != "1" {
+        return Ok(());
+    }
+    let Some(post) = write.post(row.post_id).await? else {
+        return Ok(());
+    };
+    let url = permalink(write, ctx, row.post_id, &post).await?;
+    let who = Some(Unapproved::User(ctx.user));
+    let link = crate::comment_post::comment_link(write, &url, id, who).await?;
+    let site = MailSite::read(write, &String::from_utf8_lossy(&ctx.home)).await?;
+    let saved = Commented {
+        id,
+        user: ctx.user,
+        permalink: &url,
+        link: link.as_bytes(),
+    };
+    let notices = notices_for(
+        write,
+        &site,
+        &saved,
+        ctx.constants,
+        &row,
+        (&post.title, post.author),
+    )
+    .await?;
+    for (kind, mail) in notices {
+        let mailer = Arc::clone(mailer);
+        write.after_commit(async move {
+            mailer.wp_mail(mail, kind, false).await;
+        });
+    }
+    Ok(())
 }
 
 /// `comment_post`'s notices of the comment `saved`, each with its kind:
@@ -179,9 +233,20 @@ pub(crate) async fn comment_notices(
     // The action has just written both.
     let row = write.comment(saved.id).await?.unwrap_or_default();
     let post = write.post(row.post_id).await?;
-    let (title, post_author) = post
+    let (title, author) = post
         .map(|post| (post.title, post.author))
         .unwrap_or_default();
+    notices_for(write, site, saved, constants, &row, (&title, author)).await
+}
+
+async fn notices_for(
+    write: &mut Write<'_>,
+    site: &MailSite,
+    saved: &Commented<'_>,
+    constants: Constants,
+    row: &CommentFields,
+    (title, post_author): (&[u8], u64),
+) -> Result<Vec<(&'static str, Mail)>, DbError> {
     let author = match write.user(post_author).await? {
         Some((_, user)) => {
             let caps = Caps::load(write, post_author, Some(row.post_id), constants).await?;
@@ -213,7 +278,7 @@ pub(crate) async fn comment_notices(
         user_id: row.user_id,
     };
     let post = Post {
-        title: &title,
+        title,
         author: post_author,
         permalink: saved.permalink,
     };
@@ -231,7 +296,7 @@ pub(crate) async fn comment_notices(
         );
         notices.extend(mails.into_iter().map(|mail| ("wp_notify_moderator", mail)));
     }
-    if row.approved == "1" && option_on(write, "comments_notify").await? {
+    if row.approved == "1" && author_notified(write, row).await? {
         let (user, link) = (saved.user, saved.link);
         let mail = site.site();
         let notice = notify_postauthor(

@@ -2931,6 +2931,43 @@ async fn refused_writes_are_answered_as_php_answers_them() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_new_rest_approval_mails_the_post_author() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    fresh().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let writer = site.writer.as_ref().unwrap();
+    let uri = "/?rest_route=/wp/v2/comments/1";
+    let _ = mailed();
+    for (status, count) in [
+        ("hold", 0),
+        ("approved", 1),
+        ("approved", 0),
+        ("approve", 0),
+    ] {
+        let body = format!(r#"{{"status":"{status}"}}"#);
+        let mut plan = planned(&site, "PUT", uri, &body).await.plan;
+        plan.user = 701;
+        let ctx = crate::rest::writes::context(&site, &plan, now());
+        let saved =
+            crate::rest::writes::act(writer.begin().await, &plan, (&ctx, &[], &[]), outbox())
+                .await
+                .unwrap();
+        assert_eq!(saved, Outcome::Written(1));
+        let notices = mailed();
+        assert_eq!(notices.len(), count, "{status}");
+        for mail in notices {
+            assert_eq!(mail.to, b"admin@default-install.test");
+            assert!(
+                String::from_utf8(mail.message)
+                    .unwrap()
+                    .contains("?p=1#comment-1")
+            );
+        }
+    }
+}
+
 /// What the write functions refuse past the checks, as another request
 /// gets in first, and each status a comment's write may ask for.
 #[tokio::test(flavor = "multi_thread")]

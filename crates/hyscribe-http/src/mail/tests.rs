@@ -218,6 +218,85 @@ async fn comment_notices_follow_the_status_and_the_options() {
     tx.rollback().await.unwrap();
 }
 
+#[tokio::test]
+async fn approval_queues_the_same_notice_as_a_new_approved_comment() {
+    use hyscribe_config::Mode;
+    use sqlx::Connection as _;
+
+    let _alone = hyscribe_testkit::writes::turn().await;
+    let db = hyscribe_testkit::fixture_database();
+    let writer = hyscribe_db::Writer::open(&db, Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let mut tx = conn.begin().await.unwrap();
+    let home = "https://example.test";
+    let ctx = Context {
+        user: 701,
+        can_publish: false,
+        home: home.as_bytes().to_vec(),
+        upload_host: Vec::new(),
+        unfiltered_html: false,
+        is_admin: true,
+        constants: Constants::default(),
+        now: 0,
+    };
+    let mut write = writer.begin_on(&mut tx).await.unwrap();
+    write
+        .update_option("permalink_structure", b"/%postname%/")
+        .await
+        .unwrap();
+    write.update_option("page_comments", b"0").await.unwrap();
+    let site = MailSite::read(&mut write, home).await.unwrap();
+    let saved = Commented {
+        id: 1,
+        user: ctx.user,
+        permalink: b"https://example.test/hello-world/",
+        link: b"https://example.test/hello-world/#comment-1",
+    };
+    let expected = comment_notices(&mut write, &site, &saved, ctx.constants)
+        .await
+        .unwrap();
+    assert_eq!(expected.len(), 1);
+    write.commit().await.unwrap();
+    let mailer = &outbox().mailer;
+    for budget in 0.. {
+        let mut write = writer.begin_on(&mut tx).await.unwrap();
+        write.fail_after(budget);
+        match queue_approval(&mut write, &ctx, 1, mailer).await {
+            Err(err) => {
+                assert!(err.to_string().contains("budget is spent"));
+                write.rollback().await;
+            }
+            Ok(()) => {
+                assert!(mailed().is_empty());
+                write.commit().await.unwrap();
+                break;
+            }
+        }
+    }
+    assert_eq!(mailed(), [expected[0].1.clone()]);
+    let mut write = writer.begin_on(&mut tx).await.unwrap();
+    let mut comment = write.comment(1).await.unwrap().unwrap();
+    comment.approved = "0".into();
+    write.update_comment(1, &comment).await.unwrap();
+    queue_approval(&mut write, &ctx, 1, mailer).await.unwrap();
+    comment.approved = "1".into();
+    comment.post_id = 1 << 40;
+    write.update_comment(1, &comment).await.unwrap();
+    queue_approval(&mut write, &ctx, 1, mailer).await.unwrap();
+    write.commit().await.unwrap();
+    assert!(mailed().is_empty());
+    tx.rollback().await.unwrap();
+}
+
 /// The mail hooks of the extensions, with a stand-in for the transport that
 /// takes each message, or refuses it, and counts them.
 pub(crate) struct Transport {

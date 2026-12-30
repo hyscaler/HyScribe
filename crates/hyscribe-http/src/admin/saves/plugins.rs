@@ -59,6 +59,7 @@ fn posting(asked: &Asked, site: &dyn Acting) -> Posting {
         shown: site.shown(),
         uploads: site.uploads(),
         sessions: site.sessions(),
+        mailer: Some(site.outbox().mailer.clone()),
     }
 }
 

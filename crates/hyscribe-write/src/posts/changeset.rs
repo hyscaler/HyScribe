@@ -64,6 +64,7 @@ pub async fn insert(
         guid: Vec::new(),
     };
     valid_text(&fields)?;
+    super::fired::before_insert(write, &fields, None);
     let id = write.insert_post(&fields).await?;
     // A built-in type's link is a post's: pretty only once published.
     let guid = super::link::permalink(write, ctx, id, &fields).await?;
@@ -134,6 +135,7 @@ pub async fn update(
     fields.modified_gmt = gmt;
     fields.guid = super::kept_guid(ctx, &fields.guid);
     valid_text(&fields)?;
+    super::fired::before_update(write, id, &fields, fields.author);
     write.update_post(id, &fields).await?;
     Ok(())
 }

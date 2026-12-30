@@ -78,6 +78,25 @@ pub struct Context {
     pub now: i64,
 }
 
+/// The current permalink for a comment notice, including the rewrite
+/// registered by the extension that owns the post type.
+pub async fn permalink(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    post: &PostFields,
+) -> std::result::Result<Vec<u8>, hyscribe_db::DbError> {
+    if !is_core_type(&post.post_type) {
+        for (name, args) in hyscribe_model::hooks::post_types() {
+            if name == post.post_type {
+                let kind = PostType::from_args(&name, &args);
+                return registered::guid(write, ctx, (id, post), &kind).await;
+            }
+        }
+    }
+    link::permalink(write, ctx, id, post).await
+}
+
 /// `get_post_field( 'guid', $post_id )` in the display context, which an
 /// update writes back: `is_admin()` strips its tags and passes it through
 /// kses too.
@@ -897,7 +916,7 @@ pub async fn wp_publish_post(
         &own,
     )
     .await?;
-    fired::post_action(write, "edit_post", (id, &value), &[]);
+    fired::edited(write, id, &value, &post.post_type);
     fired::saved(write, (id, &value), &post.post_type, true);
     fired::after_insert(write, (id, &value), true, Some(&post)).await?;
     hooks::save_revision(write, ctx, kind, id).await
@@ -1216,12 +1235,15 @@ async fn store(
     } = prepared;
     let (post_id, parent) = (args.id, fields.parent);
     valid_text(&fields)?;
-    let id = if before.is_some() {
+    let id = if let Some(old) = &before {
+        fired::before_update(write, post_id, &fields, old.author);
         write.update_post(post_id, &fields).await?;
         post_id
     } else if args.import_id != 0 && write.post(args.import_id).await?.is_none() {
+        fired::before_insert(write, &fields, Some(args.import_id));
         write.insert_post_with_id(args.import_id, &fields).await?
     } else {
+        fired::before_insert(write, &fields, None);
         write.insert_post(&fields).await?
     };
     if !truthy(&fields.name) && !UNSLUGGED.contains(&fields.status.as_str()) {
@@ -1324,7 +1346,7 @@ async fn store(
     hooks::transition(write, ctx, kind, status, (id, &post), &own).await?;
     let update = before.is_some();
     if let Some(before) = &before {
-        fired::post_action(write, "edit_post", (id, &post), &[]);
+        fired::edited(write, id, &post, &fields.post_type);
         if crate::actions::fired("post_updated") {
             let after = fired::get_post(write, id).await?;
             let comments = write.post_comment_count(id).await?;

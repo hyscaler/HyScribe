@@ -47,6 +47,36 @@ pub fn wp_post(id: u64, row: &PostFields, comment_count: u64) -> Value {
     }
 }
 
+/// `wp_insert_post()` hands the unslashed row to the action just before
+/// writing it. The author copied from the old row is text. A new author
+/// supplied by the caller is a number.
+pub(super) fn before_update(write: &mut Write<'_>, id: u64, row: &PostFields, old_author: u64) {
+    if fired("pre_post_update") {
+        let author = if row.author == old_author {
+            Value::String(row.author.to_string().into_bytes())
+        } else {
+            Value::Int(row.author.cast_signed())
+        };
+        let data = Value::Array(super::registered::columns(row, author));
+        do_action(
+            write,
+            "pre_post_update",
+            vec![Value::Int(id.cast_signed()), data],
+        );
+    }
+}
+
+pub(super) fn before_insert(write: &mut Write<'_>, row: &PostFields, import: Option<u64>) {
+    if fired("pre_post_insert") {
+        let author = Value::Int(row.author.cast_signed());
+        let mut data = super::registered::columns(row, author);
+        if let Some(id) = import {
+            data.push((Key::String(b"ID".to_vec()), Value::Int(id.cast_signed())));
+        }
+        do_action(write, "pre_post_insert", vec![Value::Array(data)]);
+    }
+}
+
 /// `get_post( $id )` of a post as it is now in the write.
 pub(crate) async fn get_post(write: &mut Write<'_>, id: u64) -> Result<Value> {
     let row = super::existing(write, id).await?;
@@ -133,11 +163,13 @@ pub(super) async fn saved_post(
 ) -> Result<Value> {
     let [moved, to, typed] = transition_hooks(new, old, post_type);
     let saves = format!("save_post_{post_type}");
+    let edits = format!("edit_post_{post_type}");
     let hooks = [
         &moved,
         &to,
         &typed,
         &saves,
+        &edits,
         "save_post",
         "wp_insert_post",
         "edit_post",
@@ -151,6 +183,12 @@ pub(super) async fn saved_post(
         ));
     }
     Ok(post)
+}
+
+/// The type's edit action comes first, including on a comment recount.
+pub(super) fn edited(write: &mut Write<'_>, id: u64, post: &Value, post_type: &str) {
+    post_action(write, &format!("edit_post_{post_type}"), (id, post), &[]);
+    post_action(write, "edit_post", (id, post), &[]);
 }
 
 /// `wp_insert_post()`'s closing actions: `save_post_{$post_type}`,
@@ -194,27 +232,35 @@ pub(super) async fn after_insert(
 }
 
 /// The post `wp_update_comment_count_now()` reads before it stores a
-/// count, from the cache or as it is now: none without an extension on
-/// `clean_post_cache` or `edit_post`, or for a missing post.
+/// count: none without an extension on an action the count fires, or for a
+/// missing post. Comments are kept on posts, pages, attachments and the
+/// extensions' types.
 pub(crate) async fn counted_post(
     write: &mut Write<'_>,
     id: u64,
-) -> std::result::Result<Option<Value>, DbError> {
-    if !fired("clean_post_cache") && !fired("edit_post") {
+) -> std::result::Result<Option<(String, Value)>, DbError> {
+    let typed = |kind: &str| fired(&format!("edit_post_{kind}"));
+    if !fired("clean_post_cache")
+        && !fired("edit_post")
+        && !["post", "page", "attachment"].into_iter().any(typed)
+        && !hyscribe_model::hooks::post_types()
+            .iter()
+            .any(|(kind, _)| typed(kind))
+    {
         return Ok(None);
     }
     cache(write, id).await?;
     let cached = write.cached_post(id);
-    Ok(cached.map(|(row, comments)| wp_post(id, row, *comments)))
+    Ok(cached.map(|(row, comments)| (row.post_type.clone(), wp_post(id, row, *comments))))
 }
 
 /// What `wp_update_comment_count_now()` fires once it stored the count:
-/// `clean_post_cache( $post )`, then `edit_post`, given the post it read.
-pub(crate) fn count_stored(write: &mut Write<'_>, id: u64, post: Option<Value>) {
-    let Some(post) = post else {
+/// `clean_post_cache`, then the typed and general edit actions with the post it read.
+pub(crate) fn count_stored(write: &mut Write<'_>, id: u64, post: Option<(String, Value)>) {
+    let Some((post_type, post)) = post else {
         return;
     };
     write.uncache_post(id);
     post_action(write, "clean_post_cache", (id, &post), &[]);
-    post_action(write, "edit_post", (id, &post), &[]);
+    edited(write, id, &post, &post_type);
 }

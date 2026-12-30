@@ -10,7 +10,7 @@ use hyscribe_phpser::Value;
 use hyscribe_render::link::{front_page, permalink as plain_link};
 use hyscribe_render::permalinks::{Permalinks, PostParts};
 
-use super::{Context, Result, site, truthy};
+use super::{Context, site, truthy};
 use crate::caps::Caps;
 
 /// `get_permalink( $id )` of post `id`, saved as `post`.
@@ -19,7 +19,7 @@ pub(super) async fn permalink(
     ctx: &Context,
     id: u64,
     post: &PostFields,
-) -> Result<Vec<u8>> {
+) -> Result<Vec<u8>, DbError> {
     let option = async |write: &mut Write<'_>, name| {
         let value = write.option_value(name).await?.unwrap_or_default();
         Ok::<_, DbError>(String::from_utf8_lossy(&value).into_owned())
@@ -50,9 +50,8 @@ pub(super) async fn permalink(
         page_uri: page_uri(write, id, post).await?,
     };
     let home = String::from_utf8_lossy(&ctx.home);
-    // Only types core registers are saved, and each has a pretty link.
     let pretty = links.post_link(&home, front, &link, &parts);
-    Ok(pretty.map(String::into_bytes).unwrap_or_default())
+    Ok(pretty.map_or_else(|| plain_link(&ctx.home, front, &link), String::into_bytes))
 }
 
 /// `wp_force_plain_post_permalink( $post )`: only a published post, or a
@@ -62,7 +61,7 @@ async fn force_plain(
     ctx: &Context,
     id: u64,
     post: &PostFields,
-) -> Result<bool> {
+) -> Result<bool, DbError> {
     match post.status.as_str() {
         "publish" => Ok(false),
         "private" => {
@@ -75,7 +74,7 @@ async fn force_plain(
 
 /// `%category%`: the slugs from the top of the post's category with the
 /// lowest ID, or the default category's slug when that leaves none.
-async fn category(write: &mut Write<'_>, id: u64) -> Result<String> {
+async fn category(write: &mut Write<'_>, id: u64) -> Result<String, DbError> {
     let terms = write.object_terms(id, "category").await?;
     let mut category = Vec::new();
     if let Some(lowest) = terms.iter().map(|&(term, _)| term).min()
@@ -96,7 +95,7 @@ async fn category(write: &mut Write<'_>, id: u64) -> Result<String> {
 
 /// `get_category_parents( $id, false, '/', true )`: each slug from the top
 /// down to `id`'s, followed by `/`. A missing term has an empty slug.
-async fn category_parents(write: &mut Write<'_>, id: u64) -> Result<Vec<u8>> {
+async fn category_parents(write: &mut Write<'_>, id: u64) -> Result<Vec<u8>, DbError> {
     let Some(term) = write.term_in("category", id).await? else {
         return Ok(Vec::new());
     };
@@ -119,7 +118,11 @@ async fn category_parents(write: &mut Write<'_>, id: u64) -> Result<Vec<u8>> {
 
 /// `get_page_uri()`: the page's name after those of its ancestors that
 /// have one, as `get_post_ancestors()` finds them, the page ending a loop.
-pub(super) async fn page_uri(write: &mut Write<'_>, id: u64, page: &PostFields) -> Result<String> {
+pub(super) async fn page_uri(
+    write: &mut Write<'_>,
+    id: u64,
+    page: &PostFields,
+) -> Result<String, DbError> {
     let (mut ancestors, mut parent) = (vec![0, id], page.parent);
     let mut names = Vec::new();
     while !ancestors.contains(&parent) {

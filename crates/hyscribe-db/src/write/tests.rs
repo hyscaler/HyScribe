@@ -241,6 +241,39 @@ async fn the_writer_and_the_reader_take_wordpress_sql_modes() {
 }
 
 #[tokio::test]
+async fn only_committed_work_leaves_the_action() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let send = |n| {
+        let sent = sent.clone();
+        async move { sent.lock().unwrap().push(n) }
+    };
+    let mut write = writer.begin().await.unwrap();
+    write.after_commit(send(1));
+    write.savepoint().await.unwrap();
+    write.after_commit(send(2));
+    write.savepoint().await.unwrap();
+    write.after_commit(send(3));
+    write.release().await.unwrap();
+    write.rollback_to().await.unwrap();
+    write.savepoint().await.unwrap();
+    write.after_commit(send(4));
+    write.release().await.unwrap();
+    assert!(sent.lock().unwrap().is_empty());
+    write.commit().await.unwrap();
+    let mut write = writer.begin().await.unwrap();
+    write.after_commit(send(5));
+    write.rollback().await;
+    let mut write = writer.begin().await.unwrap();
+    write.after_commit(send(6));
+    write.fail_after(0);
+    assert!(write.comment(1).await.is_err());
+    assert!(write.commit().await.is_err());
+    assert_eq!(*sent.lock().unwrap(), [1, 4]);
+}
+
+#[tokio::test]
 async fn an_action_commits_or_rolls_back_as_a_whole() {
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = writer().await;
@@ -684,6 +717,13 @@ async fn writes_comments() {
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
     assert_eq!(write.approved_comment_count(1).await.unwrap(), 1);
+    assert!(write.comment_for_update(0).await.unwrap().is_none());
+    assert!(!write.held);
+    let first = write.comment_for_update(1).await.unwrap().unwrap();
+    assert_eq!(first.approved, "1");
+    assert!(write.held);
+    assert!(write.comment_for_update(0).await.unwrap().is_none());
+    assert!(write.held);
     let id = write.insert_comment(&commenter()).await.unwrap();
     assert!(id > 1);
     assert_eq!(
@@ -1675,6 +1715,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
     let mut w = Write {
         writer: Held::Borrowed(&writer),
         savepoints: Vec::new(),
+        after_commit: Vec::new(),
         tx: Tx::Own(writer.pool.begin().await.unwrap()),
         budget: None,
         failed: None,

@@ -604,6 +604,84 @@ async fn approving_without_a_referer_returns_to_the_posts_comments() {
     );
 }
 
+/// Approval from the list or Ajax mails another user's post author once,
+/// the edit screen's nobody. A note asks `wp_notes_notify`, on by default,
+/// not `comments_notify`.
+#[tokio::test(flavor = "multi_thread")]
+async fn approving_a_comment_mails_the_author_once() {
+    let saves = Scratch::load().await;
+    let site = oracle_site().await;
+    let reads = LoginReads::new(&site, Handle::current(), 0);
+    let mut admin = admin(&site, &reads);
+    let recorder = std::sync::Arc::new(crate::mail::tests::Recorder::default());
+    let (mailer, _) = hyscribe_mail::Mailer::new(
+        &hyscribe_config::Mail::default(),
+        SITE.as_bytes(),
+        recorder.clone(),
+    );
+    admin.outbox = crate::mail::Outbox::new(std::sync::Arc::new(mailer));
+    let author = saves.user("writer").await;
+    let mut write = saves.writer.begin().await.unwrap();
+    let mut post = write.post(1).await.unwrap().unwrap();
+    post.author = author;
+    write.update_post(1, &post).await.unwrap();
+    write.commit().await.unwrap();
+    let hold = handler("comment", b"unapprovecomment").unwrap();
+    let list = handler("edit-comments", b"approve").unwrap();
+    let dim = ajax_handler(b"dim-comment").unwrap();
+    let edit = handler("comment", b"editedcomment").unwrap();
+    for action in ["list", "ajax", "edit", "off", "note", "note-off"] {
+        saves
+            .run((hold, &admin), ("action=unapprovecomment&c=1", ""))
+            .await;
+        assert!(recorder.taken().is_empty());
+        let mut write = saves.writer.begin().await.unwrap();
+        let off = match action {
+            "off" => Some("comments_notify"),
+            "note-off" => Some("wp_notes_notify"),
+            _ => None,
+        };
+        if let Some(name) = off {
+            hyscribe_write::options::update_option(&mut write, name, &Value::Int(0), None)
+                .await
+                .unwrap();
+        }
+        if action == "note" {
+            hyscribe_write::options::delete_option(&mut write, "wp_notes_notify")
+                .await
+                .unwrap();
+            let mut note = write.comment(1).await.unwrap().unwrap();
+            note.comment_type = "note".into();
+            write.update_comment(1, &note).await.unwrap();
+        }
+        write.commit().await.unwrap();
+        for _ in 0..2 {
+            match action {
+                "ajax" => {
+                    saves
+                        .run((dim, &admin), ("", "action=dim-comment&id=1&new=approved"))
+                        .await;
+                }
+                "edit" => {
+                    let data = "action=editedcomment&comment_ID=1&comment_post_ID=1&comment_status=1&content=Edited";
+                    saves.run((edit, &admin), ("", data)).await;
+                }
+                _ => {
+                    saves
+                        .run((list, &admin), ("action=approve&ids=1", ""))
+                        .await;
+                }
+            }
+        }
+        let mails = recorder.taken();
+        let sent = !matches!(action, "edit" | "off" | "note-off");
+        assert_eq!(mails.len(), usize::from(sent), "{action}");
+        for mail in mails {
+            assert_eq!(mail.to, b"writer@example.test");
+        }
+    }
+}
+
 /// A moderation shows to the next read of the comment.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_moderation_shows_to_the_next_read() {

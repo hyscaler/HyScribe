@@ -1659,6 +1659,7 @@ pub(super) fn posting() -> Posting {
         shown: Shown::default(),
         uploads: None,
         sessions: None,
+        mailer: None,
     }
 }
 
@@ -2494,6 +2495,27 @@ async fn a_comment_s_status_is_changed_by_who_may_edit_it() {
         status(&live, 9001, "spam").await,
         denied("a note or a reaction is not served")
     );
+    let recorder = Arc::new(crate::mail::tests::Recorder::default());
+    let (mailer, _) = Mailer::new(
+        &hyscribe_config::Mail::default(),
+        b"http://example.test",
+        recorder.clone(),
+    );
+    Arc::get_mut(&mut live).unwrap().6 = Some(Posting {
+        user: 701,
+        mailer: Some(Arc::new(mailer)),
+        ..posting()
+    });
+    let begun = asked(&live, |live| live.begin("ext")).await.unwrap();
+    assert_eq!(status(&live, 1, "approve").await, Ok(true));
+    assert!(recorder.taken().is_empty());
+    asked(&live, move |live| live.rollback(begun)).await;
+    assert!(recorder.taken().is_empty());
+    assert_eq!(status(&live, 1, "approve").await, Ok(true));
+    assert_eq!(status(&live, 1, "approve").await, Ok(false));
+    let mails = recorder.taken();
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0].to, b"admin@default-install.test");
     let subscriber = Posting {
         user: 704,
         ..posting()

@@ -13,8 +13,7 @@ use crate::date::{self, Zone, days_from_civil, weekday};
 use crate::permalinks::date_archive_link;
 use crate::style::get_styles;
 
-/// `render_block_core_calendar()`: nothing on a site with no published
-/// posts, which tells a visitor nothing either.
+/// `render_block_core_calendar()` explains a hidden calendar to signed in users.
 pub(super) fn calendar(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let site = context.site;
     // block_core_calendar_has_published_posts(), which the option caches;
@@ -24,6 +23,13 @@ pub(super) fn calendar(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         None => site.has_published_posts(),
     };
     if !published {
+        if site
+            .logged_in(context.post_id.unwrap_or_default())
+            .is_some()
+        {
+            return b"<div>The calendar block is hidden because there are no published posts.</div>"
+                .to_vec();
+        }
         return Vec::new();
     }
     let structure = site.option("permalink_structure").unwrap_or_default();

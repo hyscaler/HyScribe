@@ -277,9 +277,9 @@ pub struct Write<'w> {
     /// The posts PHP's object cache would hold in this action, each with
     /// its comment count, as `clean_post_cache` hands them to extensions.
     posts: Cached,
-    /// The post cache as each open savepoint of an extension's found it,
-    /// the innermost last.
-    pub(crate) savepoints: Vec<Cached>,
+    /// Each savepoint keeps the post cache and the length of the queue.
+    pub(crate) savepoints: Vec<(Cached, usize)>,
+    after_commit: Vec<Pin<Box<dyn Future<Output = ()> + Send>>>,
     /// What the action's statements wrote, which its commit announces.
     pub(crate) changes: Changes,
     /// The core tables it wrote, without those an extension's statement on
@@ -509,6 +509,7 @@ impl<'w> Write<'w> {
                 core: Wrote::default(),
                 posts: Cached::new(),
                 savepoints: Vec::new(),
+                after_commit: Vec::new(),
                 server: None,
                 by: None,
             }),
@@ -565,6 +566,12 @@ impl<'w> Write<'w> {
         self.posts.remove(&id)
     }
 
+    /// Runs `work` only after this action commits. Rolling back to a
+    /// savepoint discards the work queued since it was made.
+    pub fn after_commit(&mut self, work: impl Future<Output = ()> + Send + 'static) {
+        self.after_commit.push(Box::pin(work));
+    }
+
     /// Commits every write of the action, unless a statement failed. Once
     /// the commit has ended, even with an error, as it may have reached the
     /// server, the site hears what the action wrote (ADR 0026).
@@ -583,7 +590,11 @@ impl<'w> Write<'w> {
             }
             Tx::Own(tx) => tx.commit().await.map_err(db_error),
             Tx::On(tx) => tx.commit().await.map_err(db_error),
+        }?;
+        for work in self.after_commit {
+            work.await;
         }
+        Ok(())
     }
 
     /// Undoes every write of the action before it returns, so nothing waits
@@ -598,7 +609,8 @@ impl<'w> Write<'w> {
     /// Marks a point in the action that [`Write::rollback_to`] returns to:
     /// the transaction of an extension within the action (ADR 0025).
     pub async fn savepoint(&mut self) -> Result<(), DbError> {
-        self.savepoints.push(self.posts.clone());
+        self.savepoints
+            .push((self.posts.clone(), self.after_commit.len()));
         self.on_savepoint("SAVEPOINT").await
     }
 
@@ -615,7 +627,9 @@ impl<'w> Write<'w> {
     /// still announces it, as a reread costs less than a stale read.
     pub async fn rollback_to(&mut self) -> Result<(), DbError> {
         self.on_savepoint("ROLLBACK TO SAVEPOINT").await?;
-        self.posts = self.savepoints.pop().unwrap_or_default();
+        let (posts, queued) = self.savepoints.pop().unwrap_or_default();
+        self.posts = posts;
+        self.after_commit.truncate(queued);
         Ok(())
     }
 
@@ -1055,6 +1069,22 @@ impl<'w> Write<'w> {
 
     /// `get_comment()`: the comment `id`, as the action sees it.
     pub async fn comment(&mut self, id: u64) -> Result<Option<CommentFields>, DbError> {
+        self.comment_row(id, "").await
+    }
+
+    /// Read the last committed status under the row lock so two moderators
+    /// cannot both announce the same approval.
+    pub async fn comment_for_update(&mut self, id: u64) -> Result<Option<CommentFields>, DbError> {
+        let comment = self.comment_row(id, " FOR UPDATE").await?;
+        self.held |= comment.is_some();
+        Ok(comment)
+    }
+
+    async fn comment_row(
+        &mut self,
+        id: u64,
+        lock: &'static str,
+    ) -> Result<Option<CommentFields>, DbError> {
         let mut sql = Sql::new(
             "SELECT comment_post_ID, comment_author, comment_author_email, comment_author_url, \
              comment_author_IP, comment_content, comment_karma, comment_approved, comment_agent, \
@@ -1064,6 +1094,7 @@ impl<'w> Write<'w> {
         crate::date_column(&mut sql, "comment_date_gmt");
         sql.push(" FROM {prefix}comments WHERE comment_ID = ?");
         sql.bind(Bind::Int(id));
+        sql.push(lock);
         let row = self.optional(sql.query(&self.writer.prefix)).await?;
         Ok(row.map(|row| CommentFields::read(&row)))
     }

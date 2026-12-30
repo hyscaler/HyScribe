@@ -5,6 +5,7 @@ Last updated: 2026-12-30
 ## Current phase
 
 **Registered blocks (2026-12-30).** The post editor, Site Editor, Widgets editor and REST API share the block types that extensions register. The block renderer checks the user's editing rights and the block's attributes before it calls the extension ([docs/EXTENSIONS.md](docs/EXTENSIONS.md)).
+**Comment approvals and save actions (2026-12-29).** Comment approvals queue the post author's notice until commit. Extensions receive the post and comment actions listed in [Save actions](docs/EXTENSIONS.md#save-actions). A hidden calendar explains the absence of published posts to signed in users.
 
 **Longer calls (2026-12-29).** A form, an Ajax action or a REST route an extension names, approved by the administrator, may take up to 2 seconds once its nonce was checked, four at once on a site ([ADR 0022](docs/adr/0022-extension-host.md)).
 

@@ -304,36 +304,41 @@ fn int(n: u64) -> Value {
     Value::Int(n.cast_signed())
 }
 
+/// The unslashed columns of `wp_insert_post()`, in PHP's compact order.
+pub(super) fn columns(f: &PostFields, author: Value) -> Vec<(Key, Value)> {
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    let values = [
+        author,
+        text(f.date.as_bytes()),
+        text(f.date_gmt.as_bytes()),
+        text(&f.content),
+        text(&f.content_filtered),
+        text(&f.title),
+        text(&f.excerpt),
+        text(f.status.as_bytes()),
+        text(f.post_type.as_bytes()),
+        text(f.comment_status.as_bytes()),
+        text(f.ping_status.as_bytes()),
+        text(&f.password),
+        text(&f.name),
+        text(&f.to_ping),
+        text(&f.pinged),
+        text(f.modified.as_bytes()),
+        text(f.modified_gmt.as_bytes()),
+        int(f.parent),
+        Value::Int(f.menu_order),
+        text(f.mime_type.as_bytes()),
+        text(&f.guid),
+    ];
+    let keys = DATA.iter().map(|key| Key::String(key.as_bytes().to_vec()));
+    keys.zip(values).collect()
+}
+
 impl Prepared {
     /// `$data` as `wp_insert_post_data` is given it: the row, slashed.
     pub fn data(&self) -> Value {
-        let f = &self.fields;
-        let text = |text: &[u8]| Value::String(text.to_vec());
-        let values = [
-            int(f.author),
-            text(f.date.as_bytes()),
-            text(f.date_gmt.as_bytes()),
-            text(&f.content),
-            text(&f.content_filtered),
-            text(&f.title),
-            text(&f.excerpt),
-            text(f.status.as_bytes()),
-            text(f.post_type.as_bytes()),
-            text(f.comment_status.as_bytes()),
-            text(f.ping_status.as_bytes()),
-            text(&f.password),
-            text(&f.name),
-            text(&f.to_ping),
-            text(&f.pinged),
-            text(f.modified.as_bytes()),
-            text(f.modified_gmt.as_bytes()),
-            int(f.parent),
-            Value::Int(f.menu_order),
-            text(f.mime_type.as_bytes()),
-            text(&f.guid),
-        ];
-        let keys = DATA.iter().map(|key| Key::String(key.as_bytes().to_vec()));
-        wp_slash(Value::Array(keys.zip(values).collect()))
+        let fields = columns(&self.fields, int(self.fields.author));
+        wp_slash(Value::Array(fields))
     }
 
     /// `apply_filters( 'wp_insert_post_data', $data, $postarr,
@@ -575,7 +580,7 @@ pub(super) async fn guid(
     ctx: &Context,
     (id, post): (u64, &PostFields),
     post_type: &PostType,
-) -> Result<Vec<u8>> {
+) -> std::result::Result<Vec<u8>, hyscribe_db::DbError> {
     let structure = write.option_value("permalink_structure").await?;
     let structure = String::from_utf8_lossy(&structure.unwrap_or_default()).into_owned();
     // `wp_force_plain_post_permalink()`.

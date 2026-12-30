@@ -357,7 +357,25 @@ async fn pretty_links_follow_the_type_s_rewrite() {
         let prepared = wp_insert_post_data(w, ctx, item(status, b"A"), post_type).await?;
         wp_insert_registered_post(w, ctx, prepared, &[]).await
     };
-    let shown = rolled_back(async |w, ctx| pretty(w, ctx, "publish", &rewritten).await);
+    let shown = rolled_back(async |w, ctx| {
+        let (id, row) = pretty(w, ctx, "publish", &rewritten).await?;
+        let types = vec![
+            ("other".into(), args("{}")),
+            ("ext_item".into(), args("{}")),
+        ];
+        let registered = hyscribe_testkit::hooks::registered(types, Vec::new());
+        let link = crate::posts::permalink(w, ctx, id, &row);
+        assert_eq!(
+            hyscribe_model::hooks::within(Some(registered), link).await?,
+            row.guid
+        );
+        let plain = format!("http://127.0.0.1:8081/?post_type=ext_item&p={id}");
+        assert_eq!(
+            crate::posts::permalink(w, ctx, id, &row).await?,
+            plain.as_bytes()
+        );
+        Ok((id, row))
+    });
     assert_eq!(
         shown.await.unwrap().1.guid,
         b"http://127.0.0.1:8081/ext_item/a/"

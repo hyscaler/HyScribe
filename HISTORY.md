@@ -49,6 +49,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-29: Lists that filters narrow, and deleted users' posts
 
+- Approving a comment in hs-admin, over REST or through an extension mails the post author once the write commits, subject to the site's notification settings
+- Extensions hear the actions before a post is written, when its type is edited or its sticky status changes, and when a comment changes status, goes to spam or the trash, returns or is deleted
+- On a site with no published posts the calendar block tells signed in users why it is hidden
 - A REST list whose query filter fails in an extension (it traps, runs out of time, returns an error or no array) ends the request with the extension's 500, an embedded list too, and an editor's preload of it is left out. The list was shown as if the filter had not been there
 - A user deleted without someone to pass their posts to takes along their posts of an extension's types as PHP does, by `delete_with_user` and the support for authors, after the filter `post_types_to_delete_with_user`, and their links. An account with links was answered 501
 - Fixed: Trash, Restore and Delete Permanently on several files at once did nothing in the media library's list, as its form names the view and the check took that for the grid's. The library also keeps the view a person chooses as their own (`media_library_mode`), and every list table names the view chosen for the posts list

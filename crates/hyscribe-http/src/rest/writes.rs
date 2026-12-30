@@ -20,9 +20,8 @@ use hyscribe_rest::{
 };
 use hyscribe_write::Error;
 use hyscribe_write::comments::{
-    CommentEdit, Commenter, NewComment, allow_and_insert_comment, delete_comment, insert_note,
-    restore_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
-    update_comment,
+    CommentEdit, Commenter, Moderation, NewComment, allow_and_insert_comment, delete_comment,
+    insert_note, moderate, spam_comment, trash_comment, update_comment,
 };
 use hyscribe_write::options::{
     add_metadata, add_option, delete_metadata, delete_option, get_option, sanitize_update,
@@ -338,7 +337,7 @@ async fn written(
             Ok(done(term_kept(deleted)? == Ok(Deletion::Deleted), *id))
         }
         hyscribe_rest::Write::Settings(save) => settings_saved(write, save).await,
-        hyscribe_rest::Write::Comment(save) => comment_saved(write, save, plan, ctx).await,
+        hyscribe_rest::Write::Comment(save) => comment_saved(write, save, plan, ctx, outbox).await,
         hyscribe_rest::Write::TrashComment(id) => {
             let trashed = trash_comment(write, comments_context(ctx), *id).await?;
             Ok(done(trashed, *id))
@@ -448,6 +447,7 @@ async fn comment_saved(
     save: &CommentSave,
     plan: &Plan,
     ctx: &Context,
+    outbox: &Outbox,
 ) -> Result<Outcome, Error> {
     let context = comments_context(ctx);
     let text = |field: &Option<Vec<u8>>| field.clone().unwrap_or_default();
@@ -508,7 +508,7 @@ async fn comment_saved(
         save.id
     };
     if let Some(status) = &save.status {
-        status_changed(write, context, id, status).await?;
+        status_changed(write, ctx, id, status, outbox).await?;
     }
     for (key, value) in &save.meta {
         let any = Value::String(Vec::new());
@@ -528,10 +528,11 @@ async fn comment_saved(
 /// `handle_status_param()`: the comment given `status`, unless it has it.
 async fn status_changed(
     write: &mut Write<'_>,
-    context: hyscribe_write::comments::Context<'_>,
+    ctx: &Context,
     id: u64,
     status: &[u8],
-) -> Result<(), Error> {
+    outbox: &Outbox,
+) -> Result<(), DbError> {
     // `wp_get_comment_status()`; the comment was just written.
     let approved = write.comment(id).await?.unwrap_or_default().approved;
     let old: &[u8] = match approved.as_str() {
@@ -542,16 +543,27 @@ async fn status_changed(
     if old == status {
         return Ok(());
     }
-    let changed = match status {
-        b"approved" | b"approve" | b"1" => set_comment_status(write, id, "approve").await,
-        b"hold" | b"0" => set_comment_status(write, id, "hold").await,
-        b"spam" => spam_comment(write, context, id).await,
-        b"trash" => trash_comment(write, context, id).await,
-        b"unspam" => restore_comment(write, id).await,
-        b"untrash" => untrash_comment(write, id).await,
-        _ => Ok(false),
+    let change = match status {
+        b"approved" | b"approve" | b"1" => Moderation::Status("approve"),
+        b"hold" | b"0" => Moderation::Status("hold"),
+        b"spam" => {
+            return spam_comment(write, comments_context(ctx), id)
+                .await
+                .map(drop);
+        }
+        b"trash" => {
+            return trash_comment(write, comments_context(ctx), id)
+                .await
+                .map(drop);
+        }
+        b"unspam" => Moderation::Unspam,
+        b"untrash" => Moderation::Untrash,
+        _ => return Ok(()),
     };
-    changed.map(|_| ()).map_err(Error::Db)
+    let notify = async |write: &mut Write<'_>, id| {
+        crate::mail::queue_approval(write, ctx, id, &outbox.mailer).await
+    };
+    moderate(write, id, change, notify).await.map(drop)
 }
 
 /// The taxonomy named `name`, of those whose terms are written: core's, or

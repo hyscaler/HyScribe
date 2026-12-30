@@ -38,8 +38,8 @@ use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::Read;
 use hyscribe_write::caps::Caps as UserCaps;
 use hyscribe_write::comments::{
-    Commenter, NewComment, delete_comment, insert_comment, new_comment, restore_comment,
-    set_comment_status, spam_comment, trash_comment, untrash_comment,
+    Commenter, Moderation, NewComment, delete_comment, insert_comment, moderate, new_comment,
+    spam_comment, trash_comment,
 };
 use hyscribe_write::cron;
 use hyscribe_write::options::{
@@ -513,6 +513,8 @@ pub(crate) struct Posting {
     pub(crate) uploads: Option<Arc<crate::Uploads>>,
     /// The login sessions, which a sign in name's change ends.
     pub(crate) sessions: Option<Arc<Sessions>>,
+    /// Core's transport for the acting user's comment approvals.
+    pub(crate) mailer: Option<Arc<Mailer>>,
 }
 
 impl Posting {
@@ -530,6 +532,7 @@ impl Posting {
             shown: site.shown(),
             uploads: site.uploads.clone(),
             sessions: site.sessions.clone(),
+            mailer: Some(site.mailer.clone()),
         }
     }
 }
@@ -3789,16 +3792,25 @@ impl Live {
                     home: posting.home.as_bytes(),
                     empty_trash_days: constants.empty_trash_days,
                 };
+                let notify = async |write: &mut Write<'_>, id| {
+                    if let Some(mailer) = &posting.mailer {
+                        let ctx = posting.context(write, false).await?;
+                        crate::mail::queue_approval(write, &ctx, id, mailer).await?;
+                    }
+                    Ok::<(), DbError>(())
+                };
                 let changed = match change {
-                    CommentChange::Status(status) => set_comment_status(write, id, &status).await?,
+                    CommentChange::Status(status) => {
+                        moderate(write, id, Moderation::Status(&status), notify).await?
+                    }
                     CommentChange::Delete(force, _) => {
                         delete_comment(write, context, id, force).await?
                     }
                     CommentChange::Mark(mark, ..) => match mark {
                         Mark::Spam => spam_comment(write, context, id).await?,
-                        Mark::Unspam => restore_comment(write, id).await?,
+                        Mark::Unspam => moderate(write, id, Moderation::Unspam, notify).await?,
                         Mark::Trash => trash_comment(write, context, id).await?,
-                        Mark::Untrash => untrash_comment(write, id).await?,
+                        Mark::Untrash => moderate(write, id, Moderation::Untrash, notify).await?,
                     },
                 };
                 Ok(Ok(Some(changed)))
@@ -4261,6 +4273,7 @@ pub async fn uninstall(
         shown: Shown::default(),
         uploads: None,
         sessions: None,
+        mailer: None,
     };
     let made = Acted::new(
         &mut write,
@@ -4331,6 +4344,7 @@ pub async fn cron_extensions(
         shown: Shown::default(),
         uploads: None,
         sessions: None,
+        mailer: None,
     };
     Ok(Cron {
         hooks: runtime.cron_hooks(&active),

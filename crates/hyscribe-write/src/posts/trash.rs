@@ -47,13 +47,15 @@ async fn stickies(write: &mut Write<'_>) -> Result<Option<Vec<i64>>> {
 }
 
 /// Stores `ids` as the `sticky_posts` option.
-async fn set_stickies(write: &mut Write<'_>, ids: Vec<i64>) -> Result<()> {
+async fn set_stickies(write: &mut Write<'_>, ids: Vec<i64>, hook: &str, id: i64) -> Result<()> {
     let list = ids
         .into_iter()
         .zip(0..)
         .map(|(sticky, n)| (Key::Int(n), Value::Int(sticky)))
         .collect();
-    update_option(write, "sticky_posts", &Value::Array(list), None).await?;
+    if update_option(write, "sticky_posts", &Value::Array(list), None).await? {
+        actions::do_action(write, hook, vec![Value::Int(id)]);
+    }
     Ok(())
 }
 
@@ -65,7 +67,7 @@ pub async fn stick_post(write: &mut Write<'_>, id: u64) -> Result<()> {
         return Ok(());
     }
     ids.push(id);
-    set_stickies(write, ids).await
+    set_stickies(write, ids, "post_stuck", id).await
 }
 
 /// `unstick_post( $id )`.
@@ -79,8 +81,8 @@ pub async fn unstick_post(write: &mut Write<'_>, id: u64) -> Result<()> {
     else {
         return Ok(());
     };
-    ids.remove(at);
-    set_stickies(write, ids).await
+    let removed = ids.remove(at);
+    set_stickies(write, ids, "post_unstuck", removed).await
 }
 
 /// `_reset_front_page_settings_for_post( $id )`.

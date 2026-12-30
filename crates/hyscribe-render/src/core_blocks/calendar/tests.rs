@@ -7,7 +7,7 @@ use hyscribe_testkit::unhex;
 use crate::blocks::parse_blocks;
 use crate::core_blocks::render;
 use crate::fixture::DefaultInstall;
-use crate::site::{Request, Site};
+use crate::site::{LoggedIn, Request, Site};
 use crate::template::Renderer;
 use crate::theme::twentytwentyfive;
 
@@ -167,9 +167,13 @@ fn matches_php() {
 }
 
 /// No post data, and the published posts option as given.
-struct Cached(Option<&'static [u8]>);
+struct Cached(Option<&'static [u8]>, bool);
 
 impl Site for Cached {
+    fn logged_in(&self, _: u64) -> Option<LoggedIn> {
+        self.1.then(LoggedIn::default)
+    }
+
     fn option(&self, name: &str) -> Option<Vec<u8>> {
         self.0
             .filter(|_| name == "wp_calendar_block_has_published_posts")
@@ -207,9 +211,13 @@ fn published_posts_option() {
         let context = Renderer::new(&theme, site, &request).context;
         String::from_utf8(render(&context, "core/calendar", &[], b"").unwrap()).unwrap()
     };
-    assert_eq!(show(&Cached(None)), "");
-    assert_eq!(show(&Cached(Some(b"0"))), "");
-    let calendar = show(&Cached(Some(b"1")));
+    assert_eq!(show(&Cached(None, false)), "");
+    assert_eq!(show(&Cached(Some(b"0"), false)), "");
+    let hidden = "<div>The calendar block is hidden because there are no published posts.</div>";
+    assert_eq!(show(&Cached(None, true)), hidden);
+    assert_eq!(show(&Cached(Some(b"0"), true)), hidden);
+    let calendar = show(&Cached(Some(b"1"), false));
+    assert_eq!(show(&Cached(Some(b"1"), true)), calendar);
     assert!(
         calendar.contains("<caption>January 1970</caption>") && !calendar.contains("<a "),
         "{calendar}"
@@ -222,7 +230,7 @@ fn published_posts_option() {
 fn an_extension_filters_the_calendar() {
     let theme = twentytwentyfive();
     let request = Request::default();
-    let context = Renderer::new(&theme, &Cached(Some(b"1")), &request).context;
+    let context = Renderer::new(&theme, &Cached(Some(b"1"), false), &request).context;
     let answer = Value::String(b"<p>mine</p>".to_vec());
     let (shown, fired) = hyscribe_testkit::hooks::recorded(&[("get_calendar", answer)], || {
         render(&context, "core/calendar", &[], b"").unwrap()

@@ -976,18 +976,33 @@ impl hyscribe_model::hooks::Dispatch for Only {
         let mut fired = self.1.lock().unwrap_or_else(|e| e.into_inner());
         fired.push(hook.into());
     }
+
+    fn post_types(&self) -> Vec<(String, hyscribe_phpser::Value)> {
+        vec![("book".into(), hyscribe_phpser::Value::Null)]
+    }
 }
 
-/// A stored comment count is told to a callback on either of the two
-/// actions that follow it, alone.
+/// A callback on any one of the actions after a recount hears it, one for a
+/// post type of an extension too.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_comment_count_is_told_to_either_action() {
-    for hook in ["edit_post", "clean_post_cache"] {
+    for hook in [
+        "edit_post_post",
+        "edit_post",
+        "clean_post_cache",
+        "edit_post_book",
+    ] {
         let seen = std::sync::Arc::new(Only(hook, Default::default()));
         let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
         rolled_back(async |write| {
+            let mut comment = reader("1");
+            if hook == "edit_post_book" {
+                let mut book = write.post(1).await.unwrap().unwrap();
+                book.post_type = "book".into();
+                comment.post_id = write.insert_post(&book).await.unwrap();
+            }
             hyscribe_model::hooks::within(Some(dispatch), async {
-                insert(write, reader("1")).await;
+                insert(write, comment).await;
             })
             .await;
         })

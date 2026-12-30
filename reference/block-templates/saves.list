@@ -12,7 +12,7 @@
 # the step; `ours501` marks a step PHP answers and HyScribe does not port.
 # Every step records the rows of rows.sql after it.
 editor-refused	editor	rest	POST	/wp/v2/templates/twentytwentyfive//single-ext_product	{"content":"Not by an editor."}	-
-revert-unsaved	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//archive-ext_product	{"source":"theme"}	ours501
+revert-unsaved	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//archive-ext_product	{"source":"theme"}	-
 save	administrator	rest	POST	/wp/v2/templates/twentytwentyfive//single-ext_product	{"content":"<!-- wp:paragraph -->\n<p>Saved single.</p>\n<!-- /wp:paragraph -->"}	pages
 choices-saved-page	administrator	choices	GET	page	-	-
 choices-saved-product	administrator	choices	GET	ext_product	-	-

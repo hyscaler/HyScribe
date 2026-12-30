@@ -19,7 +19,8 @@ use super::{
 
 use crate::comments::{
     CommentEdit, Commenter, NewComment, delete_comment, insert_comment, new_comment,
-    set_comment_status, spam_comment, trash_comment, untrash_comment, update_comment,
+    restore_comment, set_comment_status, spam_comment, trash_comment, untrash_comment,
+    update_comment,
 };
 use crate::menus::{
     MenuItem, wp_delete_nav_menu, wp_save_nav_menu_items, wp_update_nav_menu_item,
@@ -31,7 +32,7 @@ use crate::options::{
     update_metadata, update_metadata_by_mid, update_option,
 };
 use crate::posts::{
-    Context, PostArgs, stick_post, wp_delete_post, wp_insert_post, wp_publish_post,
+    Context, PostArgs, stick_post, unstick_post, wp_delete_post, wp_insert_post, wp_publish_post,
 };
 use crate::posts::{
     PostType, wp_after_insert_post, wp_delete_attachment, wp_insert_attachment,
@@ -53,6 +54,10 @@ fn save_action(hook: &str) -> bool {
         "wp_after_insert_post",
         "post_updated",
         "transition_post_status",
+        "pre_post_insert",
+        "pre_post_update",
+        "post_stuck",
+        "post_unstuck",
         "edit_post",
         "before_delete_post",
         "delete_post",
@@ -96,6 +101,16 @@ fn save_action(hook: &str) -> bool {
         "transition_comment_status",
         "comment_post",
         "preprocess_comment",
+        "wp_set_comment_status",
+        "trash_comment",
+        "trashed_comment",
+        "untrash_comment",
+        "untrashed_comment",
+        "spam_comment",
+        "spammed_comment",
+        "unspam_comment",
+        "unspammed_comment",
+        "delete_comment",
         "deleted_comment",
         "updated_option",
         "added_option",
@@ -151,7 +166,9 @@ fn save_action(hook: &str) -> bool {
             .any(|done| hook == format!("{done}_{kind}_meta"))
     });
     let typed = TYPES.iter().any(|t| {
-        hook == format!("save_post_{t}") || STATUSES.iter().any(|s| hook == format!("{s}_{t}"))
+        hook == format!("save_post_{t}")
+            || hook == format!("edit_post_{t}")
+            || STATUSES.iter().any(|s| hook == format!("{s}_{t}"))
     });
     let moved = STATUSES
         .iter()
@@ -516,8 +533,12 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
             0
         }
         "comment-untrash" => u64::from(trash_comment(write, comments, 1).await.unwrap()),
-        "comment-delete-held" => u64::from(set_comment_status(write, 1, "hold").await.unwrap()),
-        "comment-delete-spam" => u64::from(spam_comment(write, comments, 1).await.unwrap()),
+        "comment-approve" | "comment-delete-held" => {
+            u64::from(set_comment_status(write, 1, "hold").await.unwrap())
+        }
+        "comment-unspam" | "comment-delete-spam" => {
+            u64::from(spam_comment(write, comments, 1).await.unwrap())
+        }
         _ => 0,
     }
 }
@@ -616,6 +637,10 @@ async fn act(
                 let change = |args: &mut PostArgs| args.title = b"Changed".to_vec();
                 wp_update_post(write, ctx, 1, &change).await.map(drop)
             }
+            "post-update-author" => {
+                let change = |args: &mut PostArgs| args.author = Some(2);
+                wp_update_post(write, ctx, 1, &change).await.map(drop)
+            }
             "post-update-quiet" => {
                 let change = |args: &mut PostArgs| args.title = b"Quiet".to_vec();
                 let (id, before) = wp_update_post_quietly(write, ctx, 1, &change, None)
@@ -702,6 +727,21 @@ async fn act(
             "post-trash" => wp_trash_post(write, ctx, 1).await.map(drop),
             "post-delete" => wp_delete_post(write, ctx, 1, true).await.map(drop),
             "post-stick" => stick_post(write, 1).await,
+            "post-unstick" => {
+                stick_post(write, 1).await.map_err(boxed)?;
+                stick_post(write, 1).await.map_err(boxed)?;
+                unstick_post(write, 1).await.map_err(boxed)?;
+                unstick_post(write, 1).await
+            }
+            "post-import" => {
+                let args = PostArgs {
+                    import_id: 950,
+                    title: b"Ann's post".to_vec(),
+                    password: b"secret".to_vec(),
+                    ..PostArgs::default()
+                };
+                wp_insert_post(write, ctx, args).await.map(drop)
+            }
             "post-format" => {
                 let aside = TermList::Text(b"post-format-aside");
                 let set = wp_set_post_terms(write, 1, aside, Taxonomy::PostFormat, false);
@@ -1050,7 +1090,21 @@ async fn other_case(
                 .map_err(boxed)?;
         }
         "comment-hold" => {
+            set_comment_status(write, 1, "hold").await.map_err(boxed)?;
+        }
+        "comment-hold-zero" => {
             set_comment_status(write, 1, "0").await.map_err(boxed)?;
+        }
+        "comment-approve" => {
+            set_comment_status(write, 1, "approve")
+                .await
+                .map_err(boxed)?;
+            set_comment_status(write, 1, "approve")
+                .await
+                .map_err(boxed)?;
+        }
+        "comment-unspam" => {
+            restore_comment(write, 1).await.map_err(boxed)?;
         }
         "comment-trash" => {
             trash_comment(write, comments, 1).await.map_err(boxed)?;
@@ -1516,7 +1570,35 @@ impl Dispatch for Single {
         self.1.clone().unwrap_or(value)
     }
 
-    fn action(&self, _: &str, _: &[Value]) {}
+    fn action(&self, _: &str, args: &[Value]) {
+        self.2.lock().unwrap().push(args.to_vec());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listener_on_just_the_typed_edit_receives_the_saved_page() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let single = Arc::new(Single("edit_post_page", None, Mutex::default()));
+    let ctx = admin();
+    let change = |args: &mut PostArgs| {
+        args.title = b"Edited page".to_vec();
+        args.password = b"secret".to_vec();
+    };
+    let update = wp_update_post(&mut write, &ctx, 2, &change);
+    hooks::within(Some(single.clone()), update).await.unwrap();
+    let given = single.2.lock().unwrap();
+    assert_eq!(given.len(), 1);
+    let [Value::Int(2), Value::Object { class, properties }] = given[0].as_slice() else {
+        panic!("{given:?}");
+    };
+    assert_eq!(class, b"WP_Post");
+    assert_eq!(
+        lookup(properties, "post_title"),
+        Some(&text_value("Edited page"))
+    );
+    assert_eq!(lookup(properties, "post_password"), None);
 }
 
 /// `wp_insert_attachment_data` is handed the file with the rest of
@@ -1730,7 +1812,7 @@ struct OptionHooks {
 
 impl Dispatch for OptionHooks {
     fn attached(&self, hook: &str) -> bool {
-        hook.contains("_option")
+        hook.contains("_option") || matches!(hook, "post_stuck" | "post_unstuck")
     }
 
     fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
@@ -1744,6 +1826,33 @@ impl Dispatch for OptionHooks {
             assert!(matches!(hook, "add_option" | "update_option"));
             assert!(run_in_firing_write(job).is_ok());
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_sticky_action_when_a_callback_has_already_stored_the_list() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let hooks = Arc::new(OptionHooks::default());
+    for list in ["a:1:{i:0;i:1;}", "a:0:{}"] {
+        *hooks.change.lock().unwrap() = Some(Box::new(move |w| {
+            Box::pin(async move {
+                w.update_option("sticky_posts", list.as_bytes())
+                    .await
+                    .unwrap();
+            })
+        }));
+        hooks::within(Some(hooks.clone()), async {
+            if list == "a:0:{}" {
+                unstick_post(&mut write, 1).await.unwrap();
+            } else {
+                stick_post(&mut write, 1).await.unwrap();
+            }
+        })
+        .await;
+        assert_eq!(*hooks.seen.lock().unwrap(), ["update_option"]);
+        hooks.seen.lock().unwrap().clear();
     }
 }
 
@@ -2299,6 +2408,91 @@ async fn do_action_around_runs_both_without_callbacks() {
     .await;
     assert!(matches!(both, Err(crate::Error::Refused("stop"))));
     assert_eq!(*ran.lock().unwrap(), [5, 10]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_approval_notice_runs_after_existing_priority_ten_callbacks() {
+    use crate::comments::{Moderation, moderate};
+
+    #[derive(Default)]
+    struct Approval(Mutex<Vec<String>>);
+
+    impl Dispatch for Approval {
+        fn attached(&self, hook: &str) -> bool {
+            matches!(
+                hook,
+                "wp_set_comment_status" | "transition_comment_status" | "edit_post_post"
+            )
+        }
+
+        fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+            value
+        }
+
+        fn action(&self, hook: &str, _: &[Value]) {
+            self.0.lock().unwrap().push(hook.into());
+        }
+
+        fn action_between(&self, hook: &str, args: &[Value], range: (i32, i32)) {
+            assert_eq!(hook, "wp_set_comment_status");
+            assert_eq!(args, [text_value("1"), text_value("1")]);
+            self.0.lock().unwrap().push(format!("{range:?}"));
+        }
+    }
+
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    assert!(set_comment_status(&mut write, 1, "hold").await.unwrap());
+    let seen = Arc::new(Approval::default());
+    let notice = async |w: &mut Write<'_>, id| {
+        assert_eq!(w.comment(id).await?.unwrap().approved, "1");
+        seen.0.lock().unwrap().push("notice".into());
+        Ok(())
+    };
+    hooks::within(Some(seen.clone()), async {
+        for changed in [true, false] {
+            let approved = moderate(&mut write, 1, Moderation::Status("1"), notice).await;
+            assert_eq!(approved.unwrap(), changed);
+        }
+    })
+    .await;
+    assert_eq!(
+        *seen.0.lock().unwrap(),
+        [
+            "(-2147483648, 10)",
+            "notice",
+            "(11, 2147483647)",
+            "transition_comment_status",
+            "edit_post_post",
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changeset_fires_the_pre_write_actions_with_its_json() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let ctx = admin();
+    let recorder = Arc::new(Recorder::default());
+    let id = hooks::within(Some(recorder.clone()), async {
+        use crate::posts::changeset;
+        let id = changeset::insert(&mut write, &ctx, "draft", ("uuid", b"Draft", b"{}"))
+            .await
+            .unwrap();
+        changeset::update(&mut write, &ctx, id, None, (b"", br#"{"title":"A"}"#))
+            .await
+            .unwrap();
+        id
+    })
+    .await;
+    let actions = recorder.0.lock().unwrap();
+    assert_eq!(actions.len(), 2);
+    assert!(actions[0].starts_with("pre_post_insert\t[{"));
+    assert!(actions[0].contains(r#""post_content":"{}""#));
+    assert!(actions[1].starts_with(&format!("pre_post_update\t[{id},{{")));
+    assert!(actions[1].contains(r#""post_content":"{\"title\":\"A\"}""#));
 }
 
 /// Counts what `did_action()` is told of hooks nobody hooks.

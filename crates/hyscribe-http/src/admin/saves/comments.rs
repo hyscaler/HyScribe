@@ -2,7 +2,7 @@
 
 //! The comments' moderation: `edit-comments.php`'s bulk actions,
 //! `comment.php`'s row actions and the list's Ajax actions, from
-//! `wp-admin/includes/ajax-actions.php`. WordPress mails nothing here.
+//! `wp-admin/includes/ajax-actions.php`.
 
 use hyscribe_admin::actions::{Asked, action, ajax_response, post_int, wp_ajax};
 use hyscribe_admin::posts::Answer;
@@ -12,8 +12,8 @@ use hyscribe_phpser::{Value, absint, add_query_arg, parse_str, php_trim, remove_
 use hyscribe_render::number_format;
 use hyscribe_write::Error;
 use hyscribe_write::comments::{
-    Commenter, Context, NewComment, delete_comment, new_comment, restore_comment,
-    set_comment_status, spam_comment, trash_comment, untrash_comment,
+    Commenter, Context, Moderation as Change, NewComment, delete_comment, new_comment,
+    set_comment_status, spam_comment, trash_comment,
 };
 
 use super::super::Admin;
@@ -76,16 +76,29 @@ impl Moderation {
             home: asked.home.as_bytes(),
             empty_trash_days: site.constants().empty_trash_days,
         };
-        match self {
-            Approve => set_comment_status(write, id, "approve").await,
-            Unapprove => set_comment_status(write, id, "hold").await,
-            Spam => spam_comment(write, context, id).await,
-            Unspam => restore_comment(write, id).await,
-            Untrash => untrash_comment(write, id).await,
-            Trash => trash_comment(write, context, id).await,
-            Delete => delete_comment(write, context, id, false).await,
-        }
+        let change = match self {
+            Approve => Change::Status("approve"),
+            Unapprove => return set_comment_status(write, id, "hold").await,
+            Spam => return spam_comment(write, context, id).await,
+            Unspam => Change::Unspam,
+            Untrash => Change::Untrash,
+            Trash => return trash_comment(write, context, id).await,
+            Delete => return delete_comment(write, context, id, false).await,
+        };
+        let notify = async |write: &mut Write<'_>, id| approved(write, asked, site, id).await;
+        hyscribe_write::comments::moderate(write, id, change, notify).await
     }
+}
+
+async fn approved(
+    write: &mut Write<'_>,
+    asked: &Asked<'_>,
+    site: &dyn Acting,
+    id: u64,
+) -> Result<(), DbError> {
+    let admin = read(|| site.admin_url(""));
+    let ctx = super::dashboard::context(asked.user, asked.home, &admin, site.constants());
+    crate::mail::queue_approval(write, &ctx, id, &site.outbox().mailer).await
 }
 
 /// The redirect counts both lists clear first.
@@ -285,11 +298,11 @@ pub(super) fn dim<'a>(
             return Ok(now(asked));
         }
         let id = id.unsigned_abs();
-        let status = match current {
-            Some("unapproved" | "spam") => "approve",
-            _ => "hold",
+        let moderation = match current {
+            Some("unapproved" | "spam") => Approve,
+            _ => Unapprove,
         };
-        set_comment_status(write, id, status).await?;
+        moderation.apply(write, (asked, site), id).await?;
         Ok(delete_response(write, asked, site, id, -1).await?)
     })
 }
@@ -662,7 +675,7 @@ pub(super) fn reply<'a>(
             if !can_edit(site, &Value::Int(parent.cast_signed())) {
                 return Ok(Ajax::Text("-1".into()));
             }
-            let approved = set_comment_status(write, parent, "approve").await?;
+            let approved = Approve.apply(write, (asked, site), parent).await?;
             approved_parent = approved.then_some(found.post_id);
         }
         let comment = NewComment {

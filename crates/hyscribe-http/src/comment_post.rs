@@ -314,12 +314,12 @@ fn save<'w>(
 /// `get_comment_link()` of comment `id` on the post at `permalink`, from the
 /// action's own options and comments. On paged comments it names the page
 /// from `get_page_of_comment()`, which counts the held comments of `who`.
-async fn comment_link(
+pub(crate) async fn comment_link(
     write: &mut Write<'_>,
     permalink: &[u8],
     id: u64,
     who: Option<Unapproved<'_>>,
-) -> Result<String, hyscribe_write::Error> {
+) -> Result<String, DbError> {
     let names = [
         "page_comments",
         "comments_per_page",
@@ -356,7 +356,7 @@ async fn page_of_comment(
     id: u64,
     (per_page, threaded): (i64, bool),
     who: Option<Unapproved<'_>>,
-) -> Result<Option<i64>, hyscribe_write::Error> {
+) -> Result<Option<i64>, DbError> {
     if per_page < 1 {
         return Ok(Some(1));
     }

@@ -119,6 +119,14 @@ return array(
 			)
 		),
 	),
+	'post-update-author'  => array(
+		'action' => fn() => wp_update_post(
+			array(
+				'ID'          => 1,
+				'post_author' => 2,
+			)
+		),
+	),
 	'post-update-quiet'   => array(
 		'action' => function () {
 			$before = get_post( 1 );
@@ -293,6 +301,23 @@ return array(
 	),
 	'post-stick'          => array(
 		'action' => fn() => stick_post( 1 ),
+	),
+	'post-unstick'        => array(
+		'action' => function () {
+			stick_post( 1 );
+			stick_post( 1 );
+			unstick_post( 1 );
+			unstick_post( 1 );
+		},
+	),
+	'post-import'         => array(
+		'action' => fn() => wp_insert_post(
+			array(
+				'import_id'     => 950,
+				'post_title'    => wp_slash( "Ann's post" ),
+				'post_password' => 'secret',
+			)
+		),
 	),
 	'post-insert-tags'      => array(
 		'action' => fn() => wp_insert_post(
@@ -600,6 +625,20 @@ return array(
 	),
 	'comment-hold'          => array(
 		'action' => fn() => wp_set_comment_status( 1, 'hold' ),
+	),
+	'comment-hold-zero'     => array(
+		'action' => fn() => wp_set_comment_status( 1, '0' ),
+	),
+	'comment-approve'       => array(
+		'setup'  => fn() => wp_set_comment_status( 1, 'hold' ),
+		'action' => function () {
+			wp_set_comment_status( 1, 'approve' );
+			wp_set_comment_status( 1, 'approve' );
+		},
+	),
+	'comment-unspam'        => array(
+		'setup'  => fn() => wp_spam_comment( 1 ),
+		'action' => fn() => wp_unspam_comment( 1 ),
 	),
 	'comment-trash'         => array(
 		'action' => fn() => wp_trash_comment( 1 ),

@@ -806,6 +806,7 @@ impl Renderer<'_> {
         let html = self.position(block, &block_type, html);
         let html = crate::dimensions::dimensions(html, block, &block_type);
         let html = self.duotone(block, &block_type, html);
+        let html = crate::background::render(html, block, &block_type);
         let html = self.fit_text(block, html);
         // The block visibility support hides a block set not to show.
         let html = if visible(block) { html } else { Vec::new() };

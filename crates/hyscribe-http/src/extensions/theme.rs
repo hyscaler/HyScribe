@@ -2737,18 +2737,22 @@ impl Theme {
         if let Some(viewer) = &viewer {
             urls.act_as(user, viewer.token.clone());
         }
-        // Printed from a copy: a `script_loader_tag` callback may call back
-        // here. A script it enqueues is not printed.
-        let mut scripts = lock(&self.0).scripts.clone();
-        scripts.filter_tags();
-        scripts.set_current_user(user);
-        scripts.scripts_done(printed);
+        // Printed from a copy, as a `script_loader_tag` callback may call back
+        // here: what it registers, enqueues or localizes is kept, and the
+        // copy only hands back what it printed.
+        let mut scripts = {
+            let mut state = lock(&self.0);
+            state.scripts.filter_tags();
+            state.scripts.set_current_user(user);
+            state.scripts.scripts_done(printed);
+            state.scripts.clone()
+        };
         let tags = if footer {
             scripts.print_footer_scripts(&urls)
         } else {
             scripts.print_head_scripts(&urls)
         };
-        lock(&self.0).scripts = scripts;
+        lock(&self.0).scripts.adopt_printed(&scripts);
         tags
     }
 
@@ -2916,7 +2920,9 @@ impl Theme {
         let mut links = Vec::new();
         for handle in &handles {
             for link in style_links(&state, &page, handle).unwrap_or_default() {
-                let new = !lock(&page.printed).contains(&link.handle);
+                // A style the head printed is done, as `WP_Styles` keeps it.
+                let new = !lock(&page.printed).contains(&link.handle)
+                    && !lock(&page.enqueued).is_printed(&link.handle);
                 if new {
                     lock(&page.printed).push(link.handle.clone());
                     links.push(link);
@@ -3633,8 +3639,11 @@ fn part(
     files: &[TemplateFile],
     (kind, slug, name, args): (Part, &str, &Option<String>, &[Value]),
 ) -> Value {
-    let name = name.as_deref().filter(|name| !name.is_empty());
-    let named = name.map_or(Value::Null, |name| Value::String(name.into()));
+    // The actions of `get_header()` and the first of `get_template_part()`
+    // are given the name as it was passed, null for none.
+    let passed = name.as_deref();
+    let given_name = passed.map_or(Value::Null, |name| Value::String(name.into()));
+    let name = passed.filter(|name| !name.is_empty());
     let list = args
         .iter()
         .enumerate()
@@ -3656,12 +3665,14 @@ fn part(
             let given = Value::String(slug.into());
             do_action(
                 &format!("get_template_part_{slug}"),
-                &[&given, &named, &args],
+                &[&given, &given_name, &args],
             );
             let templates: Vec<String> = candidates.iter().map(|c| format!("{c}.php")).collect();
+            // `$name = (string) $name`: the second action has an empty string.
+            let named = Value::String(name.unwrap_or_default().into());
             do_action("get_template_part", &[&given, &named, &templates, &args]);
         }
-        _ => do_action(action, &[&named, &args]),
+        _ => do_action(action, &[&given_name, &args]),
     }
     let found = locate(&candidates, files);
     found.map_or(Value::Null, |file| Value::String(file.into()))

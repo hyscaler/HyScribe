@@ -779,8 +779,22 @@ impl RenderSite for Reads<'_> {
         self.wait(self.site.db.has_published_posts("post"))
     }
 
-    fn calendar_month(&self, year: i64, month: u64, last_day: u64) -> CalendarMonth {
-        self.wait(self.site.db.calendar_month(year, month, last_day))
+    fn has_published_type(&self, post_type: &str) -> bool {
+        self.wait(self.site.db.has_published_posts(post_type))
+    }
+
+    fn calendar_month(
+        &self,
+        post_type: &str,
+        year: i64,
+        month: u64,
+        last_day: u64,
+    ) -> CalendarMonth {
+        self.wait(
+            self.site
+                .db
+                .calendar_month(post_type, year, month, last_day),
+        )
     }
 
     fn recent_comments(&self, limit: u64) -> Vec<Comment> {

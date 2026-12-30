@@ -2060,7 +2060,15 @@ async fn reads_come_from_the_database_once() {
         assert_eq!(reads.term_posts("category"), [(1, 1)]);
         assert!(reads.term_posts("post_tag").is_empty());
         assert!(reads.has_published_posts());
-        assert_eq!(reads.calendar_month(2026, 10, 31).days, [27]);
+        assert_eq!(reads.calendar_month("post", 2026, 10, 31).days, [27]);
+        assert!(
+            reads
+                .calendar_month("attachment", 2026, 10, 31)
+                .days
+                .is_empty()
+        );
+        assert!(reads.has_published_type("post"));
+        assert!(!reads.has_published_type("attachment"));
         let category = &reads.cloud_terms("category", 45)[0];
         assert_eq!(
             (&category.slug[..], category.count),

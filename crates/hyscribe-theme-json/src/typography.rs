@@ -100,6 +100,17 @@ pub(crate) fn font_size_value(preset: &Value, settings: &Value, global: &Value) 
     if *fluid_size == Value::Bool(false) || php::empty(Some(size)) {
         return Some(size.clone());
     }
+    // A boolean `$settings` (deprecated since 6.6) switches fluid typography
+    // on or off.
+    let switch;
+    let settings = match settings {
+        Value::Bool(_) => {
+            let fluid = Value::Array(vec![(php::key("fluid"), settings.clone())]);
+            switch = Value::Array(vec![(php::key("typography"), fluid)]);
+            &switch
+        }
+        other => other,
+    };
     // wp_parse_args( $settings, $global ): the node's top-level keys win.
     let lookup = |path: &[&str]| {
         let top = path.first().copied().unwrap_or_default();

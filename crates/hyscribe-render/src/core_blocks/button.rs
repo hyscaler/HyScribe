@@ -84,19 +84,14 @@ fn background(block: &Block<'_>, tag: &[u8]) -> Option<Vec<u8>> {
         .get_path(&["style", "background"])
         .filter(|background| background.as_array().is_some())?;
     let get = |name: &str| background.get_str(name).filter(|v| **v != Value::Null);
-    let image = get("backgroundImage").is_some_and(|image| !image.is_empty());
-    let size = get("backgroundSize")
-        .cloned()
-        .or_else(|| image.then(|| Value::String(b"cover".to_vec())));
-    let contain = size
-        .as_ref()
-        .is_some_and(|size| size.to_php_string() == b"contain");
-    let position = get("backgroundPosition").cloned();
-    let position = if image && contain && position.as_ref().is_none_or(Value::is_empty) {
-        Some(Value::String(b"50% 50%".to_vec()))
-    } else {
-        position
-    };
+    let image = get("backgroundImage").cloned().unwrap_or_default();
+    let (size, position) = crate::background::defaults(
+        &image,
+        get("backgroundSize").cloned().unwrap_or_default(),
+        get("backgroundPosition").cloned().unwrap_or_default(),
+    );
+    let (size, position) = (Some(size), Some(position));
+    let image = !image.is_empty();
     let entry = |name: &str, value: Option<Value>| {
         (
             Key::String(name.as_bytes().to_vec()),

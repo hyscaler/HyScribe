@@ -326,9 +326,22 @@ pub trait Site {
         false
     }
 
-    /// `get_calendar()`'s reads of a month with `last_day` days. Sites
-    /// without post data have no posts in it or around it.
-    fn calendar_month(&self, _year: i64, _month: u64, _last_day: u64) -> CalendarMonth {
+    /// Whether a post of `post_type` is published, for a type other than
+    /// `post`. Sites without post data have none.
+    fn has_published_type(&self, _post_type: &str) -> bool {
+        false
+    }
+
+    /// `get_calendar()`'s reads of the posts of `post_type` in a month with
+    /// `last_day` days. Sites without post data have no posts in it or
+    /// around it.
+    fn calendar_month(
+        &self,
+        _post_type: &str,
+        _year: i64,
+        _month: u64,
+        _last_day: u64,
+    ) -> CalendarMonth {
         Default::default()
     }
 

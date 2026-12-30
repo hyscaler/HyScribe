@@ -1081,7 +1081,7 @@ async fn every_query() -> Vec<DbError> {
         db.object_terms(&TermQuery::default()).await.unwrap_err(),
         db.has_published_posts("post").await.unwrap_err(),
         db.multi_author().await.unwrap_err(),
-        db.calendar_month(2026, 10, 31).await.unwrap_err(),
+        db.calendar_month("post", 2026, 10, 31).await.unwrap_err(),
         db.term_posts("category").await.unwrap_err(),
         db.archive_feed_comments(
             &PostQuery {
@@ -1798,23 +1798,29 @@ async fn date_counts_group_published_posts() {
     assert!(db.has_published_posts("post").await.unwrap());
     assert!(!db.has_published_posts("attachment").await.unwrap());
     assert!(!db.multi_author().await.unwrap());
-    let october = db.calendar_month(2026, 10, 31).await.unwrap();
+    let october = db.calendar_month("post", 2026, 10, 31).await.unwrap();
     assert_eq!(
         (october.previous, october.next, &october.days[..]),
         (None, None, &[27, 28][..])
     );
-    let november = db.calendar_month(2026, 11, 30).await.unwrap();
+    // The same month of another type has none of the posts' days or months.
+    let other = db.calendar_month("attachment", 2026, 10, 31).await.unwrap();
+    assert_eq!(
+        (other.previous, other.next, other.days.len()),
+        (None, None, 0)
+    );
+    let november = db.calendar_month("post", 2026, 11, 30).await.unwrap();
     assert_eq!((november.previous, november.next), (Some((2026, 10)), None));
     // A month past 12 makes MariaDB's dates the zero date, as get_calendar()'s
     // literals do in PHP: nothing before, the first post after. MySQL refuses
     // such a literal, so PHP finds no post either side.
-    let thirteenth = db.calendar_month(2026, 13, 31).await.unwrap();
+    let thirteenth = db.calendar_month("post", 2026, 13, 31).await.unwrap();
     let after = [Some((2026, 10)), None][usize::from(hyscribe_testkit::mysql())];
     assert_eq!(
         (thirteenth.previous, thirteenth.next, thirteenth.days.len()),
         (None, after, 0)
     );
-    let september = db.calendar_month(2026, 9, 30).await.unwrap();
+    let september = db.calendar_month("post", 2026, 9, 30).await.unwrap();
     assert_eq!(
         (september.next, september.days.is_empty()),
         (Some((2026, 10)), true)

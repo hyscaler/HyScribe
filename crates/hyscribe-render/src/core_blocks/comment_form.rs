@@ -32,11 +32,12 @@ const BUTTON: &str = "<input name=\"%1$s\" type=\"submit\" id=\"%2$s\" class=\"w
 const LEGACY_BUTTON: &str = "<input name=\"%1$s\" type=\"submit\" id=\"%2$s\" class=\"%3$s wp-block-button__link wp-element-button\" value=\"%4$s\" />";
 const BLOCK_FIELD: &str = "<p class=\"form-submit wp-block-button\">%1$s %2$s</p>";
 
-/// The post comments form block's call.
-fn block() -> Look {
+/// The post comments form block's call: the button block's classes are a
+/// block theme's alone, a classic theme keeps `comment_form()`'s own button.
+fn block(context: &Context<'_>) -> Look {
     Look {
         args: Vec::new(),
-        block: Some((BUTTON, BLOCK_FIELD)),
+        block: context.site.block_theme().then_some((BUTTON, BLOCK_FIELD)),
     }
 }
 
@@ -55,7 +56,7 @@ pub(super) fn post_comments_form(context: &Context<'_>, block_: &Block<'_>) -> V
     }
     let classes = align_link_classes(block_, vec![b"comment-respond".to_vec()]);
     let wrapper = block_.wrapper(context, &classes);
-    let form = open_comment_form(context, post.as_ref(), &block());
+    let form = open_comment_form(context, post.as_ref(), &block(context));
     // An extension's texts in the form may name the class as well.
     expand(&form, b"class=\"comment-respond\"", wrapper.as_bytes()).unwrap_or(form)
 }
@@ -64,7 +65,10 @@ pub(super) fn post_comments_form(context: &Context<'_>, block_: &Block<'_>) -> V
 pub(super) fn legacy_comment_form(context: &Context<'_>, post: &Post) -> Vec<u8> {
     let look = Look {
         args: Vec::new(),
-        block: Some((LEGACY_BUTTON, BLOCK_FIELD)),
+        block: context
+            .site
+            .block_theme()
+            .then_some((LEGACY_BUTTON, BLOCK_FIELD)),
     };
     open_comment_form(context, Some(post), &look)
 }

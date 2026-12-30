@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use hyscribe_phpser::json_decode;
+use hyscribe_phpser::{json_decode, json_encode};
 use hyscribe_testkit::unhex;
 use sha2::{Digest, Sha256};
 
@@ -343,7 +343,10 @@ fn image_attributes_are_filtered() {
         "<img width=\"1\" height=\"1\" src=\"{src}\" class=\"attachment-40x30 size-40x30 wp-post-image\" alt=\"\" decoding=\"async\" loading=\"lazy\" />"
     );
     assert_eq!(html, plain);
-    let (_, attr, args) = &fired[0];
+    let (_, attr, args) = fired
+        .iter()
+        .find(|(hook, _, _)| hook == "wp_get_attachment_image_attributes")
+        .unwrap();
     assert_eq!(attr.get_str("width"), Some(&Value::Int(1)));
     let Value::Object { properties, .. } = &args[0] else {
         panic!("{args:?}");
@@ -789,6 +792,211 @@ fn the_template_pass_reads_the_metadata_it_would_add_from() {
         });
     let ids: Vec<_> = fired.iter().map(|call| call.2.clone()).collect();
     assert_eq!(ids, vec![vec![Value::Int(10)]; 4]);
+}
+
+/// An added size is narrowed to the content width on an admin screen, where
+/// `image_constrain_size_for_editor()` is in the `edit` context.
+#[test]
+fn an_admin_screen_constrains_images_in_the_edit_context() {
+    use hyscribe_model::image_sizes::AddedSize;
+    let mut site = site(vec![]);
+    site.sizes = vec![AddedSize {
+        name: "wide".into(),
+        width: 1200,
+        height: 0,
+        crop: Value::Bool(false),
+    }];
+    site.content_width = 600;
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    let stored = r#"{"file":"2020/a.jpg","width":3000,"height":2000,"sizes":{}}"#;
+    site.meta = vec![
+        (20, "_wp_attached_file", b"2020/a.jpg".to_vec()),
+        (20, "_wp_attachment_metadata", meta(stored)),
+    ];
+    let shown = |site: &Fake| {
+        let (_, width, height, _) = image_src(site, 20, Size::Named("wide")).unwrap();
+        (width, height)
+    };
+    assert_eq!(shown(&site), (1200, 800));
+    site.admin = true;
+    assert_eq!(shown(&site), (600, 400));
+}
+
+fn pair(width: i64, height: i64) -> Value {
+    Value::Array(vec![
+        (Key::Int(0), Value::Int(width)),
+        (Key::Int(1), Value::Int(height)),
+    ])
+}
+
+/// `editor_max_image_size` is handed the maximum, the size asked for and the
+/// context, and its answer is the maximum used.
+#[test]
+fn an_extension_changes_the_editor_s_maximum() {
+    let site = site(vec![("medium_size_w", "300"), ("medium_size_h", "300")]);
+    let (constrained, fired) =
+        hyscribe_testkit::hooks::recorded(&[("editor_max_image_size", pair(100, 100))], || {
+            [
+                constrain_for_editor(&site, (2000, 1000), Size::Named("medium"), false),
+                constrain_for_editor(
+                    &site,
+                    (2000, 1000),
+                    Size::Dimensions {
+                        width: 500,
+                        height: 500,
+                        original_ratio: false,
+                    },
+                    true,
+                ),
+            ]
+        });
+    assert_eq!(constrained, [(100, 50), (100, 50)]);
+    let fired: Vec<_> = fired
+        .into_iter()
+        .filter(|(hook, _, _)| hook == "editor_max_image_size")
+        .collect();
+    let seen = |at: usize| {
+        let (hook, max, args) = &fired[at];
+        let encoded = |value: &Value| String::from_utf8(json_encode(value).unwrap()).unwrap();
+        (
+            hook.clone(),
+            encoded(max),
+            args.iter().map(encoded).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        seen(0),
+        (
+            "editor_max_image_size".to_owned(),
+            "[300,300]".to_owned(),
+            vec!["\"medium\"".to_owned(), "\"display\"".to_owned()]
+        )
+    );
+    assert_eq!(
+        seen(1),
+        (
+            "editor_max_image_size".to_owned(),
+            "[500,500]".to_owned(),
+            vec!["[500,500]".to_owned(), "\"edit\"".to_owned()]
+        )
+    );
+}
+
+/// `wp_constrain_dimensions` is handed the result and the four numbers, and
+/// not asked when there is no maximum.
+#[test]
+fn an_extension_changes_the_constrained_dimensions() {
+    let (changed, fired) =
+        hyscribe_testkit::hooks::recorded(&[("wp_constrain_dimensions", pair(7, 9))], || {
+            [
+                constrain_dimensions(1000, 500, 100, 100),
+                constrain_dimensions(1000, 500, 0, 0),
+            ]
+        });
+    assert_eq!(changed, [(7, 9), (1000, 500)]);
+    assert_eq!(fired.len(), 1);
+    let (hook, result, args) = &fired[0];
+    assert_eq!(hook, "wp_constrain_dimensions");
+    assert_eq!(result, &pair(100, 50));
+    assert_eq!(args, &[1000, 500, 100, 100].map(Value::Int));
+}
+
+/// `max_srcset_image_width` moves the width past which a size is left out of
+/// a `srcset`, 0 for no limit.
+#[test]
+fn an_extension_changes_the_srcset_width_limit() {
+    let sizes = r#"{"file":"a.jpg","width":3000,"height":1500,"sizes":{"s":{"file":"a-600x300.jpg","width":600,"height":300},"t":{"file":"a-900x450.jpg","width":900,"height":450},"m":{"file":"a-1500x750.jpg","width":1500,"height":750},"l":{"file":"a-2500x1250.jpg","width":2500,"height":1250}}}"#;
+    let made = || {
+        srcset(
+            (600, 300),
+            b"http://s.test/u/a-600x300.jpg",
+            &json_decode(sizes.as_bytes()).unwrap(),
+            b"http://s.test/u/",
+        )
+        .unwrap()
+    };
+    let default = made();
+    assert!(
+        default.contains("1500w") && !default.contains("2500w"),
+        "{default}"
+    );
+    let (narrow, fired) =
+        hyscribe_testkit::hooks::recorded(&[("max_srcset_image_width", Value::Int(1000))], made);
+    assert!(
+        narrow.contains("900w") && !narrow.contains("1500w"),
+        "{narrow}"
+    );
+    let asked = fired
+        .iter()
+        .find(|(hook, _, _)| hook == "max_srcset_image_width")
+        .unwrap();
+    assert_eq!(asked.1, Value::Int(2048));
+    assert_eq!(asked.2, [pair(600, 300)]);
+    let (open, _) =
+        hyscribe_testkit::hooks::recorded(&[("max_srcset_image_width", Value::Int(0))], made);
+    assert!(open.contains("2500w") && open.contains("3000w"), "{open}");
+}
+
+/// `image_get_intermediate_size` is handed the stored size with its path and
+/// URL, and what it answers is the size used; a falsy answer is none.
+#[test]
+fn an_extension_changes_the_intermediate_size() {
+    let mut site = site(vec![("medium_size_w", "300"), ("medium_size_h", "300")]);
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    let stored = r#"{"file":"2020/a.jpg","width":1000,"height":500,"sizes":{"medium":{"file":"a-300x150.jpg","width":300,"height":150,"mime-type":"image/jpeg"}}}"#;
+    site.meta = vec![
+        (20, "_wp_attached_file", b"2020/a.jpg".to_vec()),
+        (20, "_wp_attachment_metadata", meta(stored)),
+    ];
+    let shown = |site: &Fake| {
+        let (url, width, height, stored) = image_src(site, 20, Size::Named("medium")).unwrap();
+        (String::from_utf8(url).unwrap(), width, height, stored)
+    };
+    let own = |entries: &str| json_decode(entries.as_bytes()).unwrap();
+    let (replaced, fired) = hyscribe_testkit::hooks::recorded(
+        &[(
+            "image_get_intermediate_size",
+            own(r#"{"file":"b-9x9.jpg","width":9,"height":8}"#),
+        )],
+        || shown(&site),
+    );
+    assert_eq!(
+        replaced,
+        (
+            "http://s.test/wp-content/uploads/2020/b-9x9.jpg".to_owned(),
+            9,
+            8,
+            true
+        )
+    );
+    let (_, given, args) = fired
+        .iter()
+        .find(|(hook, _, _)| hook == "image_get_intermediate_size")
+        .unwrap();
+    assert_eq!(
+        given.get_str("path"),
+        Some(&Value::String(b"2020/a-300x150.jpg".to_vec()))
+    );
+    assert_eq!(
+        given.get_str("url"),
+        Some(&Value::String(
+            b"http://s.test/wp-content/uploads/2020/a-300x150.jpg".to_vec()
+        ))
+    );
+    assert_eq!(args, &[Value::Int(20), Value::String(b"medium".to_vec())]);
+    let (none, _) = hyscribe_testkit::hooks::recorded(
+        &[("image_get_intermediate_size", Value::Bool(false))],
+        || shown(&site),
+    );
+    assert_eq!(
+        none,
+        (
+            "http://s.test/wp-content/uploads/2020/a.jpg".to_owned(),
+            300,
+            150,
+            false
+        )
+    );
 }
 
 /// A numeric `width` or `height` the caller gives is printed in place of

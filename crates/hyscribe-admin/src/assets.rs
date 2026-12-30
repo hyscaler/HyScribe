@@ -670,6 +670,21 @@ impl Assets {
         out
     }
 
+    /// What `printed`, a copy of these scripts that printed, has done:
+    /// the scripts and the groups. What was registered, enqueued or
+    /// localized here since the copy was made stays.
+    pub fn adopt_printed(&mut self, printed: &Assets) {
+        let known = &mut self.scripts;
+        for handle in &printed.scripts.done {
+            if !known.done.contains(handle) {
+                known.done.push(handle.clone());
+            }
+        }
+        for (handle, group) in &printed.scripts.groups {
+            known.groups.insert(handle.clone(), *group);
+        }
+    }
+
     /// `print_head_scripts()`.
     pub fn print_head_scripts(&mut self, urls: &dyn Urls) -> Vec<u8> {
         self.print_scripts(urls, 0)

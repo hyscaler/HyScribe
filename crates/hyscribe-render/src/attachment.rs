@@ -8,7 +8,7 @@ use hyscribe_kses::{esc_attr, strip_tags};
 use hyscribe_model::hooks::{self, CoreFilter, apply_filters_among_with};
 use hyscribe_phpser::{
     Key, Maybe, Value, float_to_string, is_empty_string, isset, maybe_unserialize, php_trim,
-    wp_basename,
+    wp_array_set, wp_basename,
 };
 
 use crate::formatting::{contains, dirname, find, untrailingslashit};
@@ -556,15 +556,19 @@ pub fn image_src(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<u8>, i
             .filter(|full| !full.is_empty())?;
         (width, height) = use_size(full, &mut url, &mut name);
     }
+    let edit = site.is_admin();
     match size {
-        Size::Named(size) => {
-            if let Some(sized) = meta
-                .get_path(&["sizes", size])
-                .filter(|sized| !sized.is_empty())
+        Size::Named(named) => {
+            let stored = meta
+                .get_path(&["sizes", named])
+                .filter(|sized| !sized.is_empty());
+            let given = Value::String(named.as_bytes().to_vec());
+            if let Some(sized) = stored
+                .and_then(|sized| filtered_intermediate(sized.clone(), (id, &meta, &url), &given))
             {
-                (width, height) = use_size(sized, &mut url, &mut name);
+                (width, height) = use_size(&sized, &mut url, &mut name);
                 intermediate = true;
-            } else if let Some(thumb) = old_thumbnail(site, id, size, &meta) {
+            } else if let Some(thumb) = old_thumbnail(site, id, named, &meta) {
                 let (file, sides) = thumb;
                 url = replace(&url, &name, &file);
                 (width, height) = sides;
@@ -577,9 +581,19 @@ pub fn image_src(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<u8>, i
             original_ratio,
         } => {
             if let Some(sized) = best_size(&meta, max_width, max_height, original_ratio) {
-                let (w, h) = use_size(sized, &mut url, &mut name);
-                (width, height) = constrain_dimensions(w, h, max_width, max_height);
-                intermediate = true;
+                let (w, h) = dimensions(sized);
+                let (w, h) = constrain_for_editor(site, (w, h), size, edit);
+                let mut data = sized.clone();
+                wp_array_set(&mut data, &["width"], Value::Int(w));
+                wp_array_set(&mut data, &["height"], Value::Int(h));
+                let given = Value::Array(vec![
+                    (Key::Int(0), Value::Int(max_width)),
+                    (Key::Int(1), Value::Int(max_height)),
+                ]);
+                if let Some(sized) = filtered_intermediate(data, (id, &meta, &url), &given) {
+                    (width, height) = use_size(&sized, &mut url, &mut name);
+                    intermediate = true;
+                }
             }
         }
     }
@@ -587,8 +601,39 @@ pub fn image_src(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<u8>, i
     if width == 0 && height == 0 && isset("width") && isset("height") {
         (width, height) = dimensions(&meta);
     }
-    let (width, height) = constrain_for_editor(site, (width, height), size, false);
+    let (width, height) = constrain_for_editor(site, (width, height), size, edit);
     Some((url, width, height, intermediate))
+}
+
+/// What `image_get_intermediate_size()` ends with: the stored size `data`
+/// with its `path` and `url`, through the `image_get_intermediate_size`
+/// filter, `None` where that answers a falsy value.
+fn filtered_intermediate(
+    data: Value,
+    (id, meta, attachment_url): (u64, &Value, &[u8]),
+    size: &Value,
+) -> Option<Value> {
+    if !hooks::has_filter("image_get_intermediate_size") {
+        return Some(data);
+    }
+    let mut data = data;
+    let file = data.get_str("file").map(Value::to_php_string);
+    let attached = meta.get_str("file").map(Value::to_php_string);
+    let path = data.get_str("path");
+    if let (true, Some(file), Some(attached)) = (
+        path.is_none_or(Value::is_empty),
+        file.filter(|file| !file.is_empty()),
+        attached.filter(|attached| !attached.is_empty()),
+    ) {
+        let join = |base: &[u8], file: &[u8]| [untrailingslashit(base), b"/", file].concat();
+        let path = join(dirname(&attached), &file);
+        let url = join(dirname(attachment_url), &file);
+        wp_array_set(&mut data, &["path"], Value::String(path));
+        wp_array_set(&mut data, &["url"], Value::String(url));
+    }
+    let id = Value::Int(i64::try_from(id).unwrap_or_default());
+    let data = hooks::apply_filters("image_get_intermediate_size", data, &[&id, size]);
+    (!data.is_empty()).then_some(data)
 }
 
 /// The old `thumb` of the metadata, which `image_downsize()` falls back to
@@ -678,18 +723,51 @@ fn constrain_for_editor(
     size: Size<'_>,
     edit: bool,
 ) -> (i64, i64) {
-    let size = match size {
-        Size::Named(size) => size,
+    let (max_width, max_height) = match size {
+        Size::Named(size) => named_maximum(site, (width, height), size, edit),
         Size::Dimensions {
             width: max_width,
             height: max_height,
             ..
-        } => {
-            return constrain_dimensions(width, height, max_width, max_height);
-        }
+        } => (max_width, max_height),
     };
+    let max = Value::Array(vec![
+        (Key::Int(0), Value::Int(max_width)),
+        (Key::Int(1), Value::Int(max_height)),
+    ]);
+    let wanted = match size {
+        Size::Named(size) => Value::String(size.as_bytes().to_vec()),
+        Size::Dimensions { width, height, .. } => Value::Array(vec![
+            (Key::Int(0), Value::Int(width)),
+            (Key::Int(1), Value::Int(height)),
+        ]),
+    };
+    let context = Value::String(if edit {
+        b"edit".to_vec()
+    } else {
+        b"display".to_vec()
+    });
+    let max = hooks::apply_filters("editor_max_image_size", max, &[&wanted, &context]);
+    let (max_width, max_height) = pair(&max);
+    constrain_dimensions(width, height, max_width, max_height)
+}
+
+/// `list( $a, $b ) = $value`: the integers at 0 and 1, 0 where missing.
+fn pair(value: &Value) -> (i64, i64) {
+    let at = |at| value.get(&Key::Int(at)).map_or(0, Value::to_int);
+    (at(0), at(1))
+}
+
+/// The width and height `image_constrain_size_for_editor()` allows a named
+/// size, before `editor_max_image_size`.
+fn named_maximum(
+    site: &dyn Site,
+    (width, height): (i64, i64),
+    size: &str,
+    edit: bool,
+) -> (i64, i64) {
     let option = |name: &str| Value::String(site.option(name).unwrap_or_default()).to_int();
-    let (max_width, max_height) = match size {
+    match size {
         "thumb" | "thumbnail" => match (option("thumbnail_size_w"), option("thumbnail_size_h")) {
             (0, 0) => (128, 96),
             max => max,
@@ -720,8 +798,7 @@ fn constrain_for_editor(
                 _ => (width, height),
             },
         },
-    };
-    constrain_dimensions(width, height, max_width, max_height)
+    }
 }
 
 /// `wp_constrain_dimensions()`.
@@ -734,6 +811,22 @@ pub fn constrain_dimensions(
     if max_width == 0 && max_height == 0 {
         return (width, height);
     }
+    let (w, h) = constrained(width, height, max_width, max_height);
+    let given = Value::Array(vec![
+        (Key::Int(0), Value::Int(w)),
+        (Key::Int(1), Value::Int(h)),
+    ]);
+    let args = [width, height, max_width, max_height].map(Value::Int);
+    let args: Vec<&dyn std::any::Any> = args.iter().map(|arg| arg as &dyn std::any::Any).collect();
+    pair(&hooks::apply_filters(
+        "wp_constrain_dimensions",
+        given,
+        &args,
+    ))
+}
+
+/// `wp_constrain_dimensions()` before its filter.
+fn constrained(width: i64, height: i64, max_width: i64, max_height: i64) -> (i64, i64) {
     let ratio =
         |current: i64, max: i64| (max > 0 && current > max).then(|| max as f64 / current as f64);
     let (width_ratio, height_ratio) = (ratio(width, max_width), ratio(height, max_height));
@@ -768,7 +861,8 @@ pub fn matches_ratio(width: i64, height: i64, other_width: i64, other_height: i6
     scaled_width.abs_diff(small_width) <= 1 && scaled_height.abs_diff(small_height) <= 1
 }
 
-/// `wp_calculate_image_srcset()`, with the default 2048 pixel limit.
+/// `wp_calculate_image_srcset()`, with the 2048 pixel limit the
+/// `max_srcset_image_width` filter may change.
 pub fn srcset(size: (i64, i64), src: &[u8], meta: &Value, baseurl: &[u8]) -> Option<String> {
     let file = meta
         .get_str("file")
@@ -781,6 +875,11 @@ pub fn srcset(size: (i64, i64), src: &[u8], meta: &Value, baseurl: &[u8]) -> Opt
     if width < 1 {
         return None;
     }
+    let wanted = Value::Array(vec![
+        (Key::Int(0), Value::Int(width)),
+        (Key::Int(1), Value::Int(height)),
+    ]);
+    let max_width = hooks::apply_filters("max_srcset_image_width", 2048_i64, &[&wanted]);
     let mut candidates: Vec<(i64, i64, Vec<u8>, Vec<u8>)> = sizes
         .iter()
         .filter_map(|(_, image)| {
@@ -832,7 +931,7 @@ pub fn srcset(size: (i64, i64), src: &[u8], meta: &Value, baseurl: &[u8]) -> Opt
         matched |= is_src;
         // `! strpos()`: a hash at the start counts as missing.
         let edited_away = edit.is_some_and(|hash| find(&file, 0, hash).is_none_or(|at| at == 0));
-        if edited_away || (image_width > 2048 && !is_src) {
+        if edited_away || (max_width != 0 && image_width > max_width && !is_src) {
             continue;
         }
         if matches_ratio(width, height, image_width, image_height) {

@@ -19,6 +19,7 @@ struct Logins {
     user: Option<LoggedIn>,
     asked: Cell<Option<u64>>,
     edit: Option<&'static [u8]>,
+    classic: bool,
 }
 
 impl Site for Logins {
@@ -53,9 +54,21 @@ impl Site for Logins {
         self.edit.map(<[u8]>::to_vec)
     }
 
+    fn block_theme(&self) -> bool {
+        !self.classic
+    }
+
     fn logged_in(&self, post_id: u64) -> Option<LoggedIn> {
         self.asked.set(Some(post_id));
         self.user.clone()
+    }
+}
+
+/// The post comments form block's call on a block theme.
+fn block() -> Look {
+    Look {
+        args: Vec::new(),
+        block: Some((BUTTON, BLOCK_FIELD)),
     }
 }
 
@@ -114,6 +127,7 @@ fn a_logged_in_user_is_greeted() {
             registration,
             user: Some(user.clone()),
             asked: Cell::new(None),
+            classic: false,
             edit: None,
         };
         assert_eq!(form(&site), format!("{HEAD}{greeting}{SUBMIT}{end}"));
@@ -129,6 +143,7 @@ fn a_logged_in_user_is_greeted() {
             ..user
         }),
         asked: Cell::new(None),
+        classic: false,
         edit: None,
     };
     let nonce = "<input type=\"hidden\" id=\"_wp_unfiltered_html_comment_disabled\" name=\"_wp_unfiltered_html_comment_disabled\" value=\"abcdef0123\" /><script>\n(function(){if(window===window.parent){document.getElementById('_wp_unfiltered_html_comment_disabled').name='_wp_unfiltered_html_comment';}})();\n//# sourceURL=wp_comment_form_unfiltered_html_nonce\n</script>\n";
@@ -146,6 +161,7 @@ fn visitor_site() -> Logins {
         registration: b"0",
         user: None,
         asked: Cell::new(None),
+        classic: false,
         edit: None,
     }
 }
@@ -603,4 +619,53 @@ fn a_theme_s_own_consent_field_is_kept() {
         other.contains("<p>mine</p>") && other.contains(consent),
         "{other}"
     );
+}
+
+/// The button block's classes are a block theme's alone: under a classic
+/// theme the post comments form block and the legacy comments block keep the
+/// submit button `comment_form()` has by default.
+#[test]
+fn a_classic_theme_keeps_the_submit_button_of_comment_form() {
+    let theme = twentytwentyfive();
+    let own = "<p class=\"form-submit\"><input name=\"submit\" type=\"submit\" id=\"submit\" class=\"submit\" value=\"Post Comment\" />";
+    for classic in [true, false] {
+        let site = Logins {
+            classic,
+            ..visitor_site()
+        };
+        let request: Request = site.base.request("p=1");
+        let context = Context {
+            theme: &theme,
+            site: &site,
+            request: &request,
+            post_id: Some(1),
+            query: None,
+            comment: None,
+            comment_depth: 0,
+            comment_held: false,
+            terms: Default::default(),
+            loading: Default::default(),
+            oembeds: Default::default(),
+            alternation: Default::default(),
+            passwords: Default::default(),
+            cookie_checks: Default::default(),
+        };
+        let name = "core/post-comments-form";
+        let block = super::super::Block {
+            name,
+            parsed: &[],
+            attributes: super::super::merged(super::super::prepared(name, &[]), &[]),
+            content: b"",
+        };
+        let post = site.post(1).unwrap();
+        let printed = [
+            post_comments_form(&context, &block),
+            legacy_comment_form(&context, &post),
+        ];
+        for page in printed {
+            let page = String::from_utf8(page).unwrap();
+            assert_eq!(page.contains(own), classic, "{page}");
+            assert_eq!(page.contains("wp-block-button"), !classic, "{page}");
+        }
+    }
 }

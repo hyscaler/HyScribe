@@ -69,17 +69,11 @@ pub(super) fn support_styles(block: &Block<'_>) -> (String, Vec<u8>) {
     }
     let background = |name: &str| style(&["background", name]);
     let image = background("backgroundImage");
-    let mut size = background("backgroundSize");
-    let mut position = background("backgroundPosition");
-    // The defaults of the background support.
-    if !image.is_empty() {
-        if size == Value::Null {
-            size = Value::String(b"cover".to_vec());
-        }
-        if size == Value::String(b"contain".to_vec()) && position.is_empty() {
-            position = Value::String(b"50% 50%".to_vec());
-        }
-    }
+    let (size, position) = crate::background::defaults(
+        &image,
+        background("backgroundSize"),
+        background("backgroundPosition"),
+    );
     let styles = get_styles(
         &array(vec![
             (

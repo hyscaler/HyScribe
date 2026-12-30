@@ -631,6 +631,8 @@ pub(crate) struct Fake {
     pub(crate) meta: Vec<(u64, &'static str, Vec<u8>)>,
     pub(crate) sizes: Vec<hyscribe_model::image_sizes::AddedSize>,
     pub(crate) content_width: i64,
+    /// `is_admin()`.
+    pub(crate) admin: bool,
     /// The uploaded image files and their sides.
     pub(crate) files: Vec<(&'static str, (u32, u32))>,
 }
@@ -647,6 +649,10 @@ impl Site for Fake {
 
     fn content_width(&self) -> i64 {
         self.content_width
+    }
+
+    fn is_admin(&self) -> bool {
+        self.admin
     }
 
     fn option(&self, name: &str) -> Option<Vec<u8>> {
@@ -704,6 +710,7 @@ pub(crate) fn site(options: Vec<(&'static str, &'static str)>) -> Fake {
         meta: Vec::new(),
         sizes: Vec::new(),
         content_width: 0,
+        admin: false,
         files: Vec::new(),
     }
 }

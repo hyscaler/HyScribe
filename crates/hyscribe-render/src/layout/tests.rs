@@ -161,6 +161,7 @@ fn group_inner_containers_are_restored() {
         meta: Vec::new(),
         sizes: Vec::new(),
         content_width: 0,
+        admin: false,
         files: Vec::new(),
     };
     let (theme, request) = (twentytwentyfive(), crate::site::Request::default());
@@ -188,6 +189,7 @@ fn layouts_follow_the_classic_theme_s_own_global_styles() {
         meta: Vec::new(),
         sizes: Vec::new(),
         content_width: 0,
+        admin: false,
         files: Vec::new(),
     };
     let (theme, request) = (twentytwentyfive(), crate::site::Request::default());

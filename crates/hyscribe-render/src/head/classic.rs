@@ -109,6 +109,14 @@ impl Enqueued {
         });
     }
 
+    /// Whether the head printed the extension style `handle`.
+    pub fn is_printed(&self, handle: &str) -> bool {
+        self.styles
+            .iter()
+            .take(self.printed)
+            .any(|queued| matches!(queued, Queued::Link(link) if link.handle == handle))
+    }
+
     /// Whether the style `handle` is in the queue, printed or not.
     pub fn is_enqueued(&self, handle: &str) -> bool {
         self.blocks.iter().any(|block| block == handle)

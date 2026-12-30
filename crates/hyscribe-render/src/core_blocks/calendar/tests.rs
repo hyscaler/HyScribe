@@ -10,6 +10,7 @@ use crate::fixture::DefaultInstall;
 use crate::site::{LoggedIn, Request, Site};
 use crate::template::Renderer;
 use crate::theme::twentytwentyfive;
+use crate::types::PostType;
 
 /// The default install under a permalink structure and week start, with
 /// the oracle's published post dates.
@@ -61,7 +62,7 @@ impl Site for Dated {
     /// The month's reads over the dates, compared as strings as MySQL
     /// compares them with `get_calendar()`'s, which turns a date in a month
     /// past 12 into the zero date.
-    fn calendar_month(&self, year: i64, month: u64, last_day: u64) -> CalendarMonth {
+    fn calendar_month(&self, _: &str, year: i64, month: u64, last_day: u64) -> CalendarMonth {
         let zero = "0000-00-00 00:00:00".to_string();
         let valid = (1..=12).contains(&month);
         let first = if valid {
@@ -236,7 +237,10 @@ fn an_extension_filters_the_calendar() {
         render(&context, "core/calendar", &[], b"").unwrap()
     });
     assert!(String::from_utf8(shown).unwrap().contains("<p>mine</p>"));
-    let (hook, markup, args) = &fired[0];
+    let (hook, markup, args) = fired
+        .iter()
+        .find(|(hook, ..)| hook == "get_calendar")
+        .unwrap();
     assert_eq!(hook, "get_calendar");
     assert!(markup.to_php_string().starts_with(b"<table"));
     let args = json_encode(&args[0]).unwrap();
@@ -285,4 +289,150 @@ fn a_month_far_away_is_a_month() {
         };
         assert!((28..=31).contains(&days(&week, &[])), "{a}");
     }
+}
+
+/// A site with posts of its own post type, a viewer who is logged in or not.
+struct Typed {
+    member: bool,
+    cached: &'static [u8],
+    published: Vec<&'static str>,
+    viewable: Vec<PostType>,
+}
+
+impl Site for Typed {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        (name == "wp_calendar_block_has_published_posts").then(|| self.cached.to_vec())
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn post(&self, _: u64) -> Option<Post> {
+        None
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn query(&self, _: &PostQuery) -> Vec<Post> {
+        Vec::new()
+    }
+
+    fn has_published_posts(&self) -> bool {
+        self.cached == b"1"
+    }
+
+    fn has_published_type(&self, post_type: &str) -> bool {
+        self.published.contains(&post_type)
+    }
+
+    fn post_types(&self) -> &[PostType] {
+        &self.viewable
+    }
+
+    fn calendar_month(&self, post_type: &str, _: i64, _: u64, _: u64) -> CalendarMonth {
+        let days = if post_type == "ext_item" {
+            vec![3]
+        } else {
+            Vec::new()
+        };
+        CalendarMonth {
+            previous: None,
+            next: None,
+            days,
+        }
+    }
+
+    fn logged_in(&self, _: u64) -> Option<LoggedIn> {
+        self.member.then(LoggedIn::default)
+    }
+}
+
+/// The calendar block on `site`, `get_calendar_args` answered as `answer`.
+fn typed_calendar(site: &Typed, answer: Option<Value>) -> String {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let context = Renderer::new(&theme, site, &request).context;
+    let answers: Vec<(&str, Value)> = answer
+        .map(|answer| ("get_calendar_args", answer))
+        .into_iter()
+        .collect();
+    let (shown, _) = hyscribe_testkit::hooks::recorded(&answers, || {
+        render(&context, "core/calendar", &[], b"").unwrap()
+    });
+    String::from_utf8(shown).unwrap()
+}
+
+fn args(initial: bool, display: bool, post_type: &str) -> Value {
+    let entry = |key: &str, value: Value| (Key::String(key.as_bytes().to_vec()), value);
+    Value::Array(vec![
+        entry("initial", Value::Bool(initial)),
+        entry("display", Value::Bool(display)),
+        entry("post_type", Value::String(post_type.as_bytes().to_vec())),
+    ])
+}
+
+/// A site with no published posts tells a logged in viewer why the block is
+/// hidden, and a visitor nothing.
+#[test]
+fn a_logged_in_viewer_is_told_why_the_calendar_is_hidden() {
+    for (member, expected) in [
+        (
+            true,
+            "<div>The calendar block is hidden because there are no published posts.</div>",
+        ),
+        (false, ""),
+    ] {
+        let site = Typed {
+            member,
+            cached: b"0",
+            published: Vec::new(),
+            viewable: Vec::new(),
+        };
+        assert_eq!(typed_calendar(&site, None), expected);
+    }
+}
+
+/// `get_calendar_args` changes the weekday names, the type of the posts and
+/// whether the calendar is printed; a type no visitor may see is the posts'.
+#[test]
+fn get_calendar_args_are_honoured() {
+    let own = |public: &str| {
+        let args = json_decode(format!(r#"{{"public":{public}}}"#).as_bytes()).unwrap();
+        PostType::registered("ext_item", &args)
+    };
+    let site = |public: &str, published: Vec<&'static str>| Typed {
+        member: false,
+        cached: b"1",
+        published,
+        viewable: vec![own(public)],
+    };
+    let visible = site("true", vec!["ext_item"]);
+    // Weekday abbreviations, not initials.
+    let long = typed_calendar(&visible, Some(args(false, false, "post")));
+    assert!(long.contains(r#"aria-label="Sunday">Sun</th>"#), "{long}");
+    let short = typed_calendar(&visible, None);
+    assert!(short.contains(r#"aria-label="Sunday">S</th>"#), "{short}");
+    assert!(!short.contains(">3</a>"), "{short}");
+    // A type of the site's own that a visitor may see shows its days.
+    let wanted = || Some(args(true, false, "ext_item"));
+    let days = typed_calendar(&visible, wanted());
+    assert!(days.contains(">3</a>"), "{days}");
+    // A type no visitor may see, or none registered, is the posts'.
+    let hidden = typed_calendar(&site("false", vec!["ext_item"]), wanted());
+    assert!(!hidden.contains(">3</a>"), "{hidden}");
+    let unknown = typed_calendar(&visible, Some(args(true, false, "nothing")));
+    assert!(!unknown.contains(">3</a>"), "{unknown}");
+    // A type with no published post shows no calendar at all.
+    let empty = typed_calendar(&site("true", Vec::new()), wanted());
+    assert_eq!(empty, r#"<div class="wp-block-calendar"></div>"#);
+    // A calendar the filter has printed is not returned.
+    let printed = typed_calendar(&visible, Some(args(true, true, "post")));
+    assert_eq!(printed, r#"<div class="wp-block-calendar"></div>"#);
 }

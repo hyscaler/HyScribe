@@ -168,19 +168,12 @@ fn background(attributes: &Value) -> Value {
             .get_str(name)
             .filter(|value| **value != Value::Null)
     };
-    let text = |value: &str| Value::String(value.as_bytes().to_vec());
-    let image = set("backgroundImage").is_some_and(|image| !image.is_empty());
-    let size = set("backgroundSize").cloned();
-    let size = size.or_else(|| image.then(|| text("cover")));
-    let contain = size
-        .as_ref()
-        .is_some_and(|size| size.to_php_string() == b"contain");
-    let position = set("backgroundPosition").cloned();
-    let position = if image && contain && position.as_ref().is_none_or(Value::is_empty) {
-        Some(text("50% 50%"))
-    } else {
-        position
-    };
+    let (size, position) = crate::background::defaults(
+        set("backgroundImage").unwrap_or(&Value::Null),
+        set("backgroundSize").cloned().unwrap_or_default(),
+        set("backgroundPosition").cloned().unwrap_or_default(),
+    );
+    let (size, position) = (Some(size), Some(position));
     let others = [
         "backgroundImage",
         "backgroundRepeat",

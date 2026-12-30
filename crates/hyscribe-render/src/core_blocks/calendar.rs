@@ -6,14 +6,16 @@
 
 use hyscribe_kses::esc_attr;
 use hyscribe_model::hooks;
-use hyscribe_phpser::{Key, Value, absint, is_empty_string};
+use hyscribe_phpser::{Key, Value, absint, is_empty_string, wp_array_set};
 
 use super::{Block, Context};
 use crate::date::{self, Zone, days_from_civil, weekday};
 use crate::permalinks::date_archive_link;
+use crate::site::Site;
 use crate::style::get_styles;
 
-/// `render_block_core_calendar()` explains a hidden calendar to signed in users.
+/// `render_block_core_calendar()`: on a site with no published posts, a
+/// note to a logged in viewer and nothing to a visitor.
 pub(super) fn calendar(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let site = context.site;
     // block_core_calendar_has_published_posts(), which the option caches;
@@ -23,14 +25,15 @@ pub(super) fn calendar(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         None => site.has_published_posts(),
     };
     if !published {
-        if site
+        let logged_in = site
             .logged_in(context.post_id.unwrap_or_default())
-            .is_some()
-        {
-            return b"<div>The calendar block is hidden because there are no published posts.</div>"
-                .to_vec();
-        }
-        return Vec::new();
+            .is_some();
+        return if logged_in {
+            b"<div>The calendar block is hidden because there are no published posts.</div>"
+                .to_vec()
+        } else {
+            Vec::new()
+        };
     }
     let structure = site.option("permalink_structure").unwrap_or_default();
     let has = |tag: &[u8]| structure.windows(tag.len()).any(|w| w == tag);
@@ -41,7 +44,12 @@ pub(super) fn calendar(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
         _ => None,
     };
     let (year, month) = shown_month(context, chosen);
-    let table = get_calendar(context, year, month, false);
+    // `display` turned on by `get_calendar_args` echoes the table, which the
+    // block then does not have to wrap.
+    let table = get_calendar(context, year, month, false)
+        .filter(|calendar| !calendar.display)
+        .map(|calendar| calendar.html)
+        .unwrap_or_default();
     let (styles, classes) = color_styles(block);
     let table = table
         .replacen("<table", &format!("<table{styles}"), 1)
@@ -56,11 +64,13 @@ pub(super) fn calendar(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
 /// `get_calendar()` as the calendar widget calls it: the request's month,
 /// or nothing when neither the main query nor the site has a post.
 pub(crate) fn request_calendar(context: &Context<'_>) -> String {
-    if context.request.posts.is_empty() && !context.site.has_published_posts() {
-        return String::new();
-    }
     let (year, month) = shown_month(context, None);
+    // Without `display` the filter turned off, PHP returns the markup and
+    // the widget prints nothing.
     get_calendar(context, year, month, true)
+        .filter(|calendar| calendar.display)
+        .map(|calendar| calendar.html)
+        .unwrap_or_default()
 }
 
 /// A number of a visitor or an author, near enough for date arithmetic.
@@ -114,21 +124,75 @@ fn shown_month(context: &Context<'_>, chosen: Option<(i64, i64)>) -> (i64, i64) 
     )
 }
 
-/// `get_calendar( true, $display )` for `month` of `year`, through the
-/// `get_calendar` filter: the block asks for the markup, the widget prints it.
-fn get_calendar(context: &Context<'_>, year: i64, month: i64, display: bool) -> String {
-    let table = calendar_table(context, year, month);
+/// What `get_calendar()` makes: its markup, and whether its arguments, as
+/// `get_calendar_args` left them, have it printed rather than returned.
+struct Calendar {
+    html: String,
+    display: bool,
+}
+
+/// `get_calendar( $args )` for `month` of `year`, through the
+/// `get_calendar_args` and `get_calendar` filters: the block asks for the
+/// markup, the widget prints it. `None` for no markup at all, where no post
+/// of the type is published.
+fn get_calendar(context: &Context<'_>, year: i64, month: i64, printing: bool) -> Option<Calendar> {
     let name = |name: &str| Key::String(name.as_bytes().to_vec());
-    let args = Value::Array(vec![
+    let defaults = Value::Array(vec![
         (name("initial"), Value::Bool(true)),
-        (name("display"), Value::Bool(display)),
+        (name("display"), Value::Bool(printing)),
         (name("post_type"), Value::String(b"post".to_vec())),
     ]);
-    hooks::apply_filters("get_calendar", table, &[&args])
+    let mut args = hooks::apply_filters("get_calendar_args", defaults, &[]);
+    let flag = |args: &Value, key: &str| args.get_str(key).is_some_and(|flag| !flag.is_empty());
+    let post_type = args
+        .get_str("post_type")
+        .and_then(Value::as_bytes)
+        .map(|kind| String::from_utf8_lossy(kind).into_owned())
+        .filter(|kind| viewable(context.site, kind))
+        .unwrap_or_else(|| "post".to_owned());
+    wp_array_set(
+        &mut args,
+        &["post_type"],
+        Value::String(post_type.clone().into_bytes()),
+    );
+    let (initial, display) = (flag(&args, "initial"), flag(&args, "display"));
+    // Quick check: no post of the type at all, and no posts on the page. The
+    // block has asked about its posts already.
+    let asked = post_type == "post" && !printing;
+    let any = asked || !context.request.posts.is_empty() || has_published(context.site, &post_type);
+    if !any {
+        return None;
+    }
+    let table = calendar_table(context, (&post_type, initial), year, month);
+    let html = hooks::apply_filters("get_calendar", table, &[&args]);
+    Some(Calendar { html, display })
+}
+
+/// Whether a visitor may see the posts of `post_type`: the core posts and
+/// pages, and the types an extension made public.
+fn viewable(site: &dyn Site, post_type: &str) -> bool {
+    matches!(post_type, "post" | "page")
+        || site
+            .post_types()
+            .iter()
+            .any(|kind| kind.name == post_type && kind.viewable())
+}
+
+/// Whether a post of `post_type` is published.
+fn has_published(site: &dyn Site, post_type: &str) -> bool {
+    match post_type {
+        "post" => site.has_published_posts(),
+        other => site.has_published_type(other),
+    }
 }
 
 /// The calendar's markup for `month` of `year`.
-fn calendar_table(context: &Context<'_>, year: i64, month: i64) -> String {
+fn calendar_table(
+    context: &Context<'_>,
+    (post_type, initial): (&str, bool),
+    year: i64,
+    month: i64,
+) -> String {
     let site = context.site;
     // `absint( get_option( 'start_of_week' ) ) % 7`: Sunday is 0; every use
     // below takes the weeks modulo 7, so the remainder is left to them.
@@ -144,15 +208,22 @@ fn calendar_table(context: &Context<'_>, year: i64, month: i64) -> String {
     let first = days_from_civil(first_year, first_month, 1);
     let next_first = days_from_civil(first_year + first_month / 12, first_month % 12 + 1, 1);
     let days_in_month = next_first - first;
-    let data = site.calendar_month(year, month.unsigned_abs(), days_in_month.unsigned_abs());
+    let data = site.calendar_month(
+        post_type,
+        year,
+        month.unsigned_abs(),
+        days_in_month.unsigned_abs(),
+    );
     let mut out = format!(
         "<table id=\"wp-calendar\" class=\"wp-calendar-table\">\n\t<caption>{} {:04}</caption>\n\t<thead>\n\t<tr>",
         month_name(month),
         first_year
     );
     for count in 0..7 {
-        let name = weekday_name((count + week_begins) % 7);
-        let initial = name.get(..1).unwrap_or_default();
+        // The day names repeat every seven days, so no wrap past Saturday.
+        let name = weekday_name(count + week_begins);
+        // The initial, or the abbreviation of three letters.
+        let initial = name.get(..if initial { 1 } else { 3 }).unwrap_or_default();
         out.push_str(&format!(
             "\n\t\t<th scope=\"col\" aria-label=\"{}\">{initial}</th>",
             esc_attr(name.as_bytes())

@@ -214,6 +214,21 @@ fn a_dequeued_style_leaves_the_queue_unless_printed() {
     assert!(!enqueued.is_enqueued("b"));
 }
 
+/// Only the extension styles the head printed are printed.
+#[test]
+fn the_head_has_printed_the_styles_before_its_mark() {
+    let mut enqueued = Enqueued::default();
+    enqueued.style(Queued::Core("core"));
+    enqueued.enqueue_style(link("a"));
+    enqueued.enqueue_style(link("b"));
+    assert!(!enqueued.is_printed("a"));
+    enqueued.printed = 2;
+    assert!(enqueued.is_printed("a"));
+    assert!(!enqueued.is_printed("b"));
+    assert!(!enqueued.is_printed("core"));
+    assert!(!enqueued.is_printed("absent"));
+}
+
 #[test]
 fn the_core_block_styles_follow_the_block_library_or_come_late() {
     let kept = |late: &[u8]| {

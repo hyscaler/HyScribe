@@ -7,6 +7,7 @@ mod accordion;
 mod archives;
 pub mod attachment;
 pub mod autop;
+mod background;
 pub mod balance;
 mod bindings;
 pub mod block_hooks;

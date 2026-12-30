@@ -4678,7 +4678,9 @@ async fn parts_are_found_as_locate_template_finds_them() {
     );
     let args = Value::Array(vec![(Key::Int(0), Value::Int(1))]);
     assert_eq!(fired[1].2, [text("wide"), args.clone()]);
-    assert_eq!(fired[3].2, [Value::Null, args.clone()]);
+    // A name of `''` is passed as it is, none is null.
+    assert_eq!(fired[3].2, [text(""), args.clone()]);
+    assert_eq!(fired[0].2, [Value::Null, args.clone()]);
     let templates = ["template-parts/single-x.php", "template-parts/single.php"];
     let templates = templates
         .iter()
@@ -4688,7 +4690,34 @@ async fn parts_are_found_as_locate_template_finds_them() {
     assert_eq!(fired[5].2, [slug.clone(), text("x"), args.clone()]);
     assert_eq!(
         fired[6].2,
-        [slug, text("x"), Value::Array(templates.collect()), args]
+        [
+            slug,
+            text("x"),
+            Value::Array(templates.collect()),
+            args.clone()
+        ]
+    );
+    // Without a name `get_template_part()` has null for its own action and
+    // `(string) $name` for the filter of the templates.
+    let none = text("template-parts/none");
+    let list = |names: &[&str]| {
+        Value::Array(
+            names
+                .iter()
+                .enumerate()
+                .map(|(at, t)| (Key::Int(at as i64), text(t)))
+                .collect(),
+        )
+    };
+    assert_eq!(fired[7].2, [none.clone(), Value::Null, args.clone()]);
+    assert_eq!(
+        fired[8].2,
+        [
+            none,
+            text(""),
+            list(&["template-parts/none.php"]),
+            args.clone()
+        ]
     );
     let file = |name: &str| Ok(text(name));
     assert_eq!(
@@ -6159,6 +6188,54 @@ async fn heads_over(
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A style the head printed is done: `wp_print_styles( $handles )` prints
+/// it no more, and a style the head did not print is its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn wp_print_styles_leaves_out_what_the_head_printed() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        for handle in ["a", "b"] {
+            let style = Asset {
+                kind: AssetKind::Style,
+                handle: handle.into(),
+                src: format!("{handle}.css"),
+                deps: Vec::new(),
+                version: None,
+                placement: String::new(),
+            };
+            theme.register_asset("a-plugin", &style).unwrap();
+        }
+        let global = hyscribe_render::theme::classic_global_styles(
+            (Some(HELLO_THEME_JSON), None),
+            None,
+            &no_supports,
+        );
+        theme.begin(
+            (&site, &request),
+            &[],
+            (&untitled(), Some(Arc::new(global))),
+        );
+        theme.enqueue(AssetKind::Style, "a").unwrap();
+        let head = ThemeCall::Print("wp_head".into(), Vec::new());
+        let Ok(Value::String(printed)) = theme.answer(&head) else {
+            panic!("no head");
+        };
+        assert!(String::from_utf8(printed).unwrap().contains("a.css"));
+        let print = |handle: &str| {
+            let call = ThemeCall::Print("wp_print_styles".into(), vec![text(handle)]);
+            let Ok(Value::String(printed)) = theme.answer(&call) else {
+                panic!("not printed");
+            };
+            String::from_utf8(printed).unwrap()
+        };
+        assert_eq!(print("a"), "");
+        assert!(print("b").contains("b.css"));
+    })
+    .await
+    .unwrap();
+}
+
 /// A stylesheet for every medium is registered, and one with no
 /// dependencies served, from the folder of the extension that registered
 /// it; a handle no one registered prints nothing, as in PHP.
@@ -6780,6 +6857,69 @@ async fn a_script_s_tag_filter_calls_back() {
         assert!(tag.contains("a-plugin/lib.js"), "{tag}");
         assert!(tag.ends_with("<!--Ok(Bool(true))-->"), "{tag}");
         assert_eq!(printed(), "");
+    })
+    .await
+    .unwrap();
+}
+
+/// Marks the registered scripts' queue when the tag filter runs: a script a
+/// callback registers and enqueues for the footer while the head prints.
+struct LateScript(Arc<Theme>);
+
+impl hyscribe_model::hooks::Dispatch for LateScript {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "script_loader_tag"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        let late = Asset {
+            kind: AssetKind::Script,
+            handle: "late".into(),
+            src: "late.js".into(),
+            deps: Vec::new(),
+            version: None,
+            placement: "true".into(),
+        };
+        self.0.register_asset("a-plugin", &late).ok();
+        self.0.enqueue(AssetKind::Script, "late").ok();
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// What a `script_loader_tag` callback registers and enqueues while the
+/// scripts print is still queued for the footer afterwards, as it is in PHP.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_registered_while_printing_is_kept() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Arc::new(Theme::default());
+        theme.for_site(&site);
+        let first = Asset {
+            kind: AssetKind::Script,
+            handle: "first".into(),
+            src: "first.js".into(),
+            deps: Vec::new(),
+            version: None,
+            placement: "true".into(),
+        };
+        theme.register_asset("a-plugin", &first).unwrap();
+        theme.begin_blocks((&site, &request));
+        theme.enqueue(AssetKind::Script, "first").unwrap();
+        let asks: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(LateScript(theme.clone()));
+        let first = hyscribe_model::hooks::scoped(&asks, || theme.print_scripts(true, &[]));
+        let first = String::from_utf8(first).unwrap();
+        assert!(
+            first.contains("first.js") && !first.contains("late.js"),
+            "{first}"
+        );
+        let footer = theme.print_scripts(true, &[]);
+        let footer = String::from_utf8(footer).unwrap();
+        assert!(
+            footer.contains("late.js") && !footer.contains("first.js"),
+            "{footer}"
+        );
     })
     .await
     .unwrap();

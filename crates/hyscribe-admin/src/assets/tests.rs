@@ -680,3 +680,34 @@ fn a_registered_style_prints_after_what_it_needs() {
     let held = &assets.styles.added["ext-a"];
     assert_eq!(held.deps, ["wp-components"]);
 }
+
+/// A copy that printed hands back what it printed: the scripts once each
+/// and their groups, and the original keeps what it gained meanwhile.
+#[test]
+fn what_a_copy_printed_is_adopted_once() {
+    let mut assets = Assets::new();
+    assets.register_script("a", "/a.js", &[], "");
+    assets.register_script("b", "/b.js", &[], "");
+    assets.enqueue_script("a");
+    assets.enqueue_script("b");
+    let mut copy = assets.clone();
+    let printed = String::from_utf8(copy.print_footer_scripts(&Oracle::default())).unwrap();
+    assert!(
+        printed.contains("/a.js") && printed.contains("/b.js"),
+        "{printed}"
+    );
+    assets.register_script("late", "/late.js", &[], "");
+    assets.enqueue_script("late");
+    assets.scripts_done(&["a".to_string()]);
+    assets.adopt_printed(&copy);
+    assets.adopt_printed(&copy);
+    assert_eq!(assets.scripts.done.iter().filter(|h| *h == "a").count(), 1);
+    assert_eq!(assets.is(true, "b", "done"), Some(true));
+    assert_eq!(assets.scripts.groups, copy.scripts.groups);
+    let printed = String::from_utf8(assets.print_footer_scripts(&Oracle::default())).unwrap();
+    assert!(
+        printed.contains("/late.js") && !printed.contains("/a.js"),
+        "{printed}"
+    );
+    assert!(!printed.contains("/b.js"), "{printed}");
+}

@@ -2453,9 +2453,11 @@ impl Db {
     }
 
     /// `get_calendar()`'s reads of the month `month` of `year`, which has
-    /// `last_day` days: the published posts' months around it and its days.
+    /// `last_day` days: the published posts of `post_type` in the months
+    /// around it and its days.
     pub async fn calendar_month(
         &self,
+        post_type: &str,
         year: i64,
         month: u64,
         last_day: u64,
@@ -2465,20 +2467,20 @@ impl Db {
         let last = format!("{year}-{month:02}-{last_day} 23:59:59");
         let previous = self
             .month_with_posts(
-                " FROM {prefix}posts WHERE post_date < ? AND post_type = 'post' \
+                " FROM {prefix}posts WHERE post_date < ? AND post_type = ? \
                  AND post_status = 'publish' ORDER BY post_date DESC LIMIT 1",
-                &first,
+                (&first, post_type),
             )
             .await;
         let next = self
             .month_with_posts(
-                " FROM {prefix}posts WHERE post_date > ? AND post_type = 'post' \
+                " FROM {prefix}posts WHERE post_date > ? AND post_type = ? \
                  AND post_status = 'publish' ORDER BY post_date ASC LIMIT 1",
-                &last,
+                (&last, post_type),
             )
             .await;
         let days = self
-            .days_with_posts(&format!("{first} 00:00:00"), &last)
+            .days_with_posts(&format!("{first} 00:00:00"), &last, post_type)
             .await;
         previous.and_then(|previous| {
             next.and_then(|next| {
@@ -2491,11 +2493,12 @@ impl Db {
         })
     }
 
-    /// The `(year, month)` of the post `from` finds by `date`, if any.
+    /// The `(year, month)` of the post `from` finds by `date` among those of
+    /// a type, if any.
     async fn month_with_posts(
         &self,
         from: &'static str,
-        date: &str,
+        (date, post_type): (&str, &str),
     ) -> Result<Option<(u64, u64)>, DbError> {
         let mut sql = Sql::new("SELECT ");
         Engine::integer(&mut sql, |sql| {
@@ -2508,6 +2511,7 @@ impl Db {
         sql.push(" AS m");
         sql.push(from);
         sql.bind(Bind::Text(date.into()));
+        sql.bind(Bind::Text(post_type.into()));
         let row = self.optional(sql).await?;
         row.map(|row| {
             let mut c = Columns::new(&row);
@@ -2517,18 +2521,24 @@ impl Db {
         .transpose()
     }
 
-    /// The days of published posts from `from` to `to`.
-    async fn days_with_posts(&self, from: &str, to: &str) -> Result<Vec<u64>, DbError> {
+    /// The days of published posts of `post_type` from `from` to `to`.
+    async fn days_with_posts(
+        &self,
+        from: &str,
+        to: &str,
+        post_type: &str,
+    ) -> Result<Vec<u64>, DbError> {
         let mut sql = Sql::new("SELECT DISTINCT ");
         Engine::integer(&mut sql, |sql| {
             Engine::date_part(sql, DatePart::Day, "post_date");
         });
         sql.push(
             " AS d FROM {prefix}posts \
-             WHERE post_date >= ? AND post_type = 'post' AND post_status = 'publish' \
+             WHERE post_date >= ? AND post_type = ? AND post_status = 'publish' \
              AND post_date <= ?",
         );
         sql.bind(Bind::Text(from.into()));
+        sql.bind(Bind::Text(post_type.into()));
         sql.bind(Bind::Text(to.into()));
         let rows = self.all(sql).await?;
         rows.iter()

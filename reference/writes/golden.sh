@@ -31,6 +31,7 @@ done
 "$DOCKER" exec "$NAME" mkdir -p "$DIR/corpus"
 # Through tar: `docker cp` fails on a rootless daemon beside read-only mounts.
 tar -C "$ROOT/crates/hyscribe-image/tests/corpus" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$DIR/corpus" -xf -
+tar -C "$ROOT/crates/hyscribe-image/tests" -cf - media | "$DOCKER" exec -i "$NAME" tar -C "$DIR" -xf -
 # The front end comment posts' cases and answers (actions-comment-post.php).
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/comment-post-cases.list" < "$ROOT/reference/comment-post/cases.list"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/comment-post.tsv" < "$ROOT/crates/hyscribe-http/tests/golden/comment-post.tsv"

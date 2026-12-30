@@ -197,7 +197,11 @@ fn reads_time_tables_in_order() {
 fn reads_a_cover_box_of_its_header_alone() {
     let mut movie = Movie::new(b"");
     movie.cover(&atom(b"data", b"")).unwrap();
-    assert_eq!(movie.picture, Some((Vec::new(), None)));
+    assert!(
+        movie
+            .picture
+            .is_some_and(|cover| cover.data.is_empty() && cover.mime.is_empty())
+    );
 }
 
 /// `str_replace()` takes every match, left to right, and what removing one
@@ -306,4 +310,63 @@ fn reads_numbered_atoms_as_lists() {
             .atom(b"\0\0\0\x01", &left, b"ilst", 1, 0, None)
             .is_err()
     );
+}
+
+/// QuickTime files may begin with any of its top-level atoms of any size,
+/// including a first size byte of 2 or above, while files matching any
+/// format getID3 checks earlier in `GetFileFormatArray()` stay rejected.
+#[test]
+fn accepts_non_ftyp_large_first_atoms_and_rejects_earlier_formats() {
+    // Non-`ftyp` first atoms with `b[0] >= 2` (32 MiB+ declared size).
+    for name in [
+        &b"mdat"[..],
+        b"moov",
+        b"free",
+        b"wide",
+        b"skip",
+        b"pnot",
+        b"cmov",
+        b"ftyp",
+    ] {
+        let mut head = vec![0x02, 0x00, 0x00, 0x10];
+        head.extend_from_slice(name);
+        head.resize(64, 0);
+        assert!(quicktime(&head), "{name:?}");
+        let meta = video(&head).unwrap();
+        assert!(meta.contains(&(key("filesize"), Value::Int(64))));
+        assert!(meta.contains(&(key("fileformat"), text("quicktime"))));
+    }
+    // `mdat` first with a normal size followed by `moov`.
+    let base = mp4("mp4-video.mp4");
+    let moov_at = base.windows(4).position(|w| w == b"moov").unwrap() - 4;
+    let mdat_first = [atom(b"mdat", &[0u8; 32]), base[moov_at..].to_vec()].concat();
+    assert!(quicktime(&mdat_first));
+    let meta = video(&mdat_first).unwrap();
+    assert!(meta.contains(&(key("width"), Value::Int(160))));
+    assert!(meta.contains(&(key("height"), Value::Int(120))));
+    // Formats tested before `quicktime` in `GetFileFormatArray()`.
+    for earlier in [
+        &b"\x0b\x77\0\0ftyp"[..],
+        b"ADIFftyp",
+        b"fLaCftyp",
+        b"OggSftyp",
+        b"\x1a\x45\xdf\xa3ftyp",
+        b"\xff\xf1\0\0ftyp",
+        b"\xff\xf9\0\0ftyp",
+        b"\x02dssftyp",
+        b"\x08ds2ftyp",
+        b"LA02ftyp",
+        b"LA04ftyp",
+        b"\0\0\x01\xb3ftyp",
+        b"\0\0\x01\xbaftyp",
+        b"NSVsftyp",
+        b"NSVfftyp",
+        b"\xff\xfb\x1b\0ftyp",
+        b"\xff\xfb\x00\0ftyp",
+    ] {
+        assert!(!quicktime(earlier), "{earlier:?}");
+    }
+    // `0xff 0xfb 0x1c` has low nibble `0x0c > 0x0b`, so it is not MP3.
+    assert!(quicktime(b"\xff\xfb\x1c\0ftyp"));
+    assert!(!quicktime(b"\0\0\0\x08xxxx"));
 }

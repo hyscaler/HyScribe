@@ -16,7 +16,7 @@
 use hyscribe_phpser::{Float, Value, is_empty_string};
 
 use super::mp3::{Audio, Num};
-use super::{Entry, key, playtime_string, text, zlib};
+use super::{Cover, Entry, Rates, append_cover, key, text, zero, zlib};
 use crate::meta::Unported;
 
 /// getID3's read buffer of an atom, a quarter of PHP's memory limit, for
@@ -78,19 +78,6 @@ fn descr_length(data: &[u8], at: &mut usize) -> u64 {
         }
     }
     length
-}
-
-/// Whether PHP's `empty()` holds of a number.
-fn zero(n: Option<Num>) -> bool {
-    n.is_none_or(|n| n.float() == 0.0)
-}
-
-/// A number of the audio array, which holds no other values where read.
-fn number(value: &Value) -> Num {
-    match value {
-        Value::Float(f) => Num::Float(f.to_f64()),
-        value => Num::Int(value.to_int()),
-    }
 }
 
 /// The formats getID3 reads a video sample description of as MP4's.
@@ -236,7 +223,7 @@ struct Movie<'a> {
     created: Option<i64>,
     /// The first picture, with its type where it is one of the three the
     /// cover attachment takes.
-    picture: Option<(Vec<u8>, Option<&'static str>)>,
+    picture: Option<Cover>,
     atoms: usize,
     held: usize,
 }
@@ -267,22 +254,6 @@ impl<'a> Movie<'a> {
 
     fn video(&mut self) -> &mut Video {
         self.video.get_or_insert_with(Video::default)
-    }
-
-    fn audio_number(&self, name: &str) -> Option<Num> {
-        self.audio
-            .0
-            .iter()
-            .find(|(k, _)| *k == key(name))
-            .map(|(_, v)| number(v))
-    }
-
-    fn audio_empty(&self, name: &str) -> bool {
-        let found = self.audio.0.iter().find(|(k, _)| *k == key(name));
-        found.is_none_or(|(_, value)| match value {
-            Value::String(s) => is_empty_string(s),
-            value => zero(Some(number(value))),
-        })
     }
 
     /// The bytes from the media data to the end, in bits.
@@ -666,7 +637,10 @@ impl<'a> Movie<'a> {
             let picture = body.get(8..).unwrap_or_default();
             let flagged = matches!(be(body, 1, 3), None | Some(0 | 21));
             if (flagged || !is_empty_string(picture)) && self.picture.is_none() {
-                self.picture = Some((picture.to_vec(), picture_type(picture)));
+                self.picture = Some(Cover {
+                    data: picture.to_vec(),
+                    mime: picture_type(picture).unwrap_or_default().into(),
+                });
             }
         }
         Ok(())
@@ -679,11 +653,11 @@ impl<'a> Movie<'a> {
         if let Some(seconds) = self.seconds.filter(|seconds| !zero(Some(*seconds))) {
             self.bitrate = Some(self.data_bits().div(seconds));
         }
-        let audio_bitrate = self.audio_number("bitrate");
+        let audio_bitrate = self.audio.number("bitrate");
         if let (Some(bitrate), None, false) = (self.bitrate, audio_bitrate, self.quicktime_video) {
             self.audio.set("bitrate", bitrate.value());
         }
-        let audio_bitrate = self.audio_number("bitrate");
+        let audio_bitrate = self.audio.number("bitrate");
         let bitrate = self.bitrate;
         // An audio bitrate is never 0, and no video bitrate is set before.
         if let (Some(video), Some(total), Some(audio)) = (&mut self.video, bitrate, audio_bitrate) {
@@ -704,7 +678,7 @@ impl<'a> Movie<'a> {
                 self.mime = "video/mp4";
             }
         }
-        if self.audio_empty("dataformat") && self.quicktime_audio {
+        if self.audio.is_empty("dataformat") && self.quicktime_audio {
             self.audio.set("dataformat", text("quicktime"));
         }
         let quicktime_video = self.quicktime_video;
@@ -719,87 +693,32 @@ impl<'a> Movie<'a> {
         }
     }
 
-    /// `ChannelsBitratePlaytimeCalculations()`,
-    /// `CalculateCompressionRatioAudio()` and `CleanUp()` of the audio.
+    /// What `analyze()` works out once the module has read the file.
     fn sums(&mut self) {
-        // No channel mode is set before.
-        match self.audio_number("channels") {
-            Some(Num::Int(1)) => self.audio.set("channelmode", text("mono")),
-            Some(Num::Int(2)) => self.audio.set("channelmode", text("stereo")),
-            _ => {}
-        }
-        let audio_bitrate = self.audio_number("bitrate");
-        let video_bitrate = self.video.as_ref().and_then(|video| video.bitrate);
-        let combined = [audio_bitrate, video_bitrate]
-            .into_iter()
-            .flatten()
-            .fold(Num::Int(0), Num::add);
-        if combined.float() > 0.0 && zero(self.bitrate) {
-            self.bitrate = Some(combined);
-        }
         let bits = self.data_bits();
-        let (bitrate, seconds) = (self.bitrate, self.seconds);
-        if let Some(video) = &mut self.video {
-            let undetermined = video.dataformat.is_some_and(|format| !format.is_empty());
-            // An audio bitrate is never 0.
-            let same = audio_bitrate
-                .zip(bitrate)
-                .filter(|(audio, total)| audio.float() == total.float());
-            let timed = seconds.filter(|seconds| seconds.float() > 0.0);
-            if let (true, true, Some((audio, _)), Some(seconds)) =
-                (undetermined, zero(video.bitrate), same, timed)
-            {
-                let total = Num::Float(bits.div(seconds).float().round());
-                self.bitrate = Some(total);
-                video.bitrate = Some(total.sub(audio));
-            }
-        }
-        if self.seconds.is_none_or(|seconds| seconds.float() <= 0.0) && !zero(self.bitrate) {
-            self.seconds = self.bitrate.map(|bitrate| bits.div(bitrate));
-        }
-        let seconds = self.seconds.filter(|seconds| !zero(Some(*seconds)));
-        if let (None, Some(seconds)) = (self.bitrate, seconds) {
-            self.bitrate = Some(bits.div(seconds));
-        }
-        let video_bitrate = self.video.as_ref().and_then(|video| video.bitrate);
-        if let (Some(bitrate), true, true) = (
-            self.bitrate,
-            self.audio_empty("bitrate"),
-            zero(video_bitrate),
-        ) {
-            let wide = self.video.as_ref().is_some_and(|video| !zero(width(video)));
-            let silent = self.audio_empty("dataformat");
-            if !wide {
-                self.audio.set("bitrate", bitrate.value());
-            } else if let (Some(video), true) = (&mut self.video, silent) {
-                video.bitrate = Some(bitrate);
-            }
+        let video = self.video.as_mut();
+        let mut rates = Rates {
+            named: video
+                .as_ref()
+                .and_then(|video| video.dataformat)
+                .is_some_and(|format| !format.is_empty()),
+            wide: video.as_deref().is_some_and(|video| !zero(width(video))),
+            video: video.as_ref().and_then(|video| video.bitrate),
+            total: self.bitrate,
+            seconds: self.seconds,
+        };
+        rates.work_out(&mut self.audio, bits);
+        self.seconds = rates.seconds;
+        if let Some(video) = video {
+            video.bitrate = rates.video;
         }
         if let Some(video) = &mut self.video
             && let (Some(fourcc), None) = (&video.fourcc, &video.codec)
         {
             video.codec = Some(codec_name(fourcc).into());
         }
-        let rate = self.audio_number("sample_rate");
-        let channels = self.audio_number("channels");
-        let audio_bitrate = self.audio_number("bitrate");
-        if let (Some(bitrate), Some(channels), Some(rate)) = (audio_bitrate, channels, rate)
-            && !zero(Some(bitrate))
-            && !zero(Some(channels))
-            && !zero(Some(rate))
-        {
-            let bits = self
-                .audio_number("bits_per_sample")
-                .filter(|bits| !zero(Some(*bits)));
-            let divisor = channels.mul(rate).mul(bits.unwrap_or(Num::Int(16)));
-            self.audio
-                .set("compression_ratio", bitrate.div(divisor).value());
-        }
-        for name in ["dataformat", "bits_per_sample", "bitrate"] {
-            if self.audio_empty(name) {
-                self.audio.0.retain(|(k, _)| *k != key(name));
-            }
-        }
+        self.audio.set_compression_ratio();
+        self.audio.clean_up();
     }
 }
 
@@ -896,18 +815,62 @@ fn picture_type(data: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Whether `b` matches a format getID3 checks before `quicktime` in
+/// `GetFileFormatArray()` (omitting patterns whose bytes 4..8 cannot be a
+/// QuickTime atom name).
+fn before_quicktime(b: &[u8]) -> bool {
+    const PREFIXES: &[&[u8]] = &[
+        b"\x0b\x77",
+        b"ADIF",
+        b".snd",
+        b"2BIT",
+        b"DSD ",
+        b"FRM8",
+        b"\x7f\xfe\x80\x01",
+        b"fLaC",
+        b"LPAC",
+        b"MThd",
+        b"MAC ",
+        b"IMPM",
+        b"MPCK",
+        b"MP+",
+        b"OFR",
+        b"RKA",
+        b"ajkg",
+        b"tBaK",
+        b"TTA",
+        b"TWIN",
+        b"wvpk",
+        b"BIK",
+        b"SMK",
+        b"FLV\x01",
+        b"DKIF",
+        b"\x1a\x45\xdf\xa3",
+        b"OggS",
+    ];
+    PREFIXES.iter().any(|prefix| b.starts_with(prefix))
+        || matches!(
+            b,
+            [0xff, 0xe2..=0xe7 | 0xf2..=0xf7 | 0xfa..=0xff, third, ..] if third & 0x0f <= 0x0b
+        )
+        || matches!(
+            b,
+            [0xff, 0xf0 | 0xf1 | 0xf8 | 0xf9, ..]
+                | [0x02..=0x08, b'd', b's', b's' | b'2', ..]
+                | [b'L', b'A', b'0', b'2'..=b'4', ..]
+                | [0, 0, 1, 0xb3 | 0xba, ..]
+                | [b'N', b'S', b'V', b's' | b'f', ..]
+        )
+}
+
 /// Whether getID3 reads `b` with this module: one of its atoms first, and
-/// none of the formats it tests before (a first atom of 32 MiB or more
-/// could start like one, and is left).
+/// none of the formats it tests before.
 pub(super) fn quicktime(b: &[u8]) -> bool {
     let atom = matches!(
         b.get(4..8),
         Some(b"cmov" | b"free" | b"ftyp" | b"mdat" | b"moov" | b"pnot" | b"skip" | b"wide")
     );
-    atom && b.first().is_some_and(|&first| first <= 1)
-        && !matches!(b, [0, 0, 1, 0xb3 | 0xba, ..])
-        && b.get(44..48) != Some(b"SCRM")
-        && b.get(1080..1084) != Some(b"M.K.")
+    atom && !before_quicktime(b)
 }
 
 /// The file `b` read: the module, then `analyze()`'s sums.
@@ -981,30 +944,13 @@ fn file_entries(
     entries: &mut Vec<Entry>,
     middle: Vec<Entry>,
 ) -> Result<(), Unported> {
-    entries.push((key("filesize"), Value::Int(movie.file.len() as i64)));
-    entries.push((key("mime_type"), text(movie.mime)));
-    if let Some(seconds) = movie.seconds.filter(|seconds| !zero(Some(*seconds))) {
-        let seconds = seconds.float();
-        entries.push((key("length"), Value::Int(seconds.round() as i64)));
-        entries.push((key("length_formatted"), text(&playtime_string(seconds))));
-    }
+    let seconds = movie.seconds.map_or(0.0, Num::float);
+    super::file_entries(entries, movie.file.len(), Some(movie.mime), seconds);
     entries.extend(middle);
     if let Some(created) = movie.created {
         entries.push((key("created_timestamp"), Value::Int(created)));
     }
-    if let Some((data, mime)) = movie
-        .picture
-        .as_ref()
-        .filter(|(data, _)| !is_empty_string(data))
-    {
-        let mime = mime.ok_or(Unported)?;
-        let image = vec![
-            (key("data"), Value::String(data.clone())),
-            (key("mime"), text(mime)),
-        ];
-        entries.push((key("image"), Value::Array(image)));
-    }
-    Ok(())
+    append_cover(entries, movie.picture.clone())
 }
 
 /// `wp_read_video_metadata()` of a QuickTime or MP4 file.

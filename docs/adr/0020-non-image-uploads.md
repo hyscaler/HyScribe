@@ -122,3 +122,13 @@ Where `DISALLOW_UNFILTERED_HTML` is false, a user with `unfiltered_html` may upl
 - A file whose first line is `#!/usr/bin/env node`, `#!/usr/bin/node`, `#!/usr/bin/nodejs` or `#!/usr/bin/env nodejs` is `application/javascript`. Other JavaScript libmagic names that way is left; plain text with its markers (`"use strict"`, `import`, `export`, `require(`, `jQuery(`) is no longer decided as `text/plain`, so a `.txt` file holding such a line answers 501 (libmagic gives it another type, which PHP refuses for a `.txt` name) where it was stored
 - Matched to libmagic by about 1,900 more samples of `reference/fileinfo/samples.py` (openers in each case and after each blank, what ends an opener, the distance from the start, foreign content before, after and beside the opener), and the upload routes to PHP by `HYSCRIBE_UPLOAD_UNFILTERED=1 reference/upload-routes/golden.sh` over `cases-unfiltered.list` into `uploads-unfiltered.tsv`
 - Serving is unchanged: HTML and scripts are sent as `application/octet-stream` with `Content-Disposition: attachment` and `nosniff`, which is stricter than PHP's host, which shows them as pages and runs them
+
+## Amendment: FLAC, Ogg, Matroska, WebM and more WAVE (2026-12-30)
+
+Matched to PHP by `reference/getid3/golden.sh` over the files `reference/getid3/media-samples.py` builds.
+
+- FLAC, Ogg Vorbis, Ogg Opus, Matroska and WebM read as getID3 reads them, with the first cover picture and Matroska's creation time; WAVE in any format of `fmt `, with chunks getID3 passes over, `LIST INFO` and an ID3v2 chunk. A QuickTime file may start with an atom of 32 MiB or more, and a tag at a file's end is looked for where getID3 looks
+- Answers 501, for another reader of getID3: Ogg of a codec other than Vorbis and Opus; Matroska with blocks of AC-3, DTS or MPEG audio; WAVE whose data starts as MPEG audio, AC-3, DTS or WavPack
+- Answers 501, for a shape not ported: a second `STREAMINFO` or `VORBIS_COMMENT` in FLAC, a second `Info` or `EBML` header in Matroska, a tag or comment named `picture`, a cluster without blocks (PHP stops with a fatal error), a time scale of whole seconds with no duration, a Vorbis quality halfway between two tenths, a cover that is not a GIF, JPEG, PNG or WebP (in MP3 and MP4 a WebP too, which getID3 gives no type there)
+- Answers 501, over a limit: Matroska of more than 1 MiB with no duration, of more than 1,000 tracks or tags, or nested deeper than 16; Ogg comments of more than 4,096 pages; WAVE of more than 4,096 chunks
+- Security: the readers take slices of the upload only, sizes are compared before any slice, and each file is read once, so time and memory stay linear in it. Fuzz target `upload_getid3`

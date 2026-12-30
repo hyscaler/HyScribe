@@ -332,13 +332,15 @@ jobs:
         run: |
           for target in $(cargo +nightly fuzz list); do
             # Each target starts from its seeds; the image targets from the
-            # review's hostile cases too, the QuickTime one from the MP4 samples.
+            # review's hostile cases too, the QuickTime one from the MP4 samples
+            # and getID3's from the media samples.
             mkdir -p "corpus/$target"
             seeds=("corpus/$target")
             [ ! -d "seeds/$target" ] || seeds+=("seeds/$target")
             case $target in
               image_*) seeds+=(../crates/hyscribe-image/tests/hostile) ;;
               upload_quicktime) seeds+=(../crates/hyscribe-image/tests/mp4) ;;
+              upload_getid3) seeds+=(../crates/hyscribe-image/tests/media) ;;
             esac
             cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" "${seeds[@]}" -- -max_total_time=30
           done

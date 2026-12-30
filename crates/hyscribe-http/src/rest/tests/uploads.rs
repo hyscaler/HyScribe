@@ -35,13 +35,10 @@ const WHO: [(&str, &str, u64); 6] = [
 /// The cases that answer 501 once the checks before them pass: audio and
 /// video getID3 reads in ways not ported, bytes libmagic gives no type, and
 /// a Word file named as a ZIP, where libmagic may give either.
-const UNPORTED: [&str; 7] = [
+const UNPORTED: [&str; 4] = [
     "random.bin:random.mp3",
     "sample.docx:sample.zip",
-    "tone.flac",
-    "tone.ogg",
     "clip.avi",
-    "clip.webm",
     "clip.flv",
 ];
 
@@ -438,7 +435,7 @@ async fn added(month: &str, fields: bool) -> Vec<u8> {
 async fn upload_routes_match_php() {
     let golden = include_str!("../../../tests/golden/uploads.tsv");
     let counts = routes_match_php(golden, cases(), (true, Over::Plain)).await;
-    assert_eq!(counts, (6 * 195 - 27, 27));
+    assert_eq!(counts, (6 * 195 - 18, 18));
 }
 
 /// `uploads-unfiltered.tsv`: the same routes where PHP ran with
@@ -778,9 +775,9 @@ async fn uploads_stop_short() {
         format!("{rest}\traw,type=image/jpeg,md5\tsmall.jpg\t-"),
         format!("{rest}\trestfile,part=other\tsmall.jpg\t-"),
         format!("{rest}\trestfile,kind=image/x-unknown\tsmall.jpg\t-"),
-        format!("{rest}\traw,type=audio/flac\ttone.flac\t-"),
-        format!("{async_upload}\tform,nonce\ttone.flac\tshort=1"),
-        format!("{media_new}\tform,nonce\ttone.flac\thtml-upload=Upload"),
+        format!("{rest}\traw,type=video/avi\tclip.avi\t-"),
+        format!("{async_upload}\tform,nonce\tclip.avi\tshort=1"),
+        format!("{media_new}\tform,nonce\tclip.avi\thtml-upload=Upload"),
         // A sideload, and what a client turns off, are not done or fetched.
         format!(
             "{rest}\traw,type=image/jpeg,nodisposition\tsmall.jpg\turl=http://example.test/a.png"

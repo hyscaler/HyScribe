@@ -448,6 +448,11 @@ async fn uploads_write_php_s_rows() {
             How::Media(1),
         ),
         (
+            "upload-async-flac-webp-cover",
+            ("../media/flac-picture-webp.flac", "covered.flac"),
+            How::Media(1),
+        ),
+        (
             "upload-rest-raw-mov",
             ("clip-audio.mov", "clip-audio.mov"),
             rest(
@@ -795,10 +800,13 @@ async fn uploads_are_titled_and_hooked_as_php_s() {
 async fn unported_types_leave_no_file() {
     let site = crate::tests::oracle_site().await;
     let time = (upload_time(&site, None, now()), WHO);
-    for name in ["tone.flac", "clip.webm"] {
+    let mut tagged_wav = corpus("tone.wav");
+    tagged_wav.extend_from_slice(b"TAG");
+    tagged_wav.resize(tagged_wav.len() + 125, 0);
+    for (name, bytes) in [("tagged.wav", tagged_wav), ("clip.avi", corpus("clip.avi"))] {
         let dir = tempfile::tempdir().unwrap();
         let uploads = Uploads::new(dir.path().into(), 64 << 20, ImageLimits::default());
-        let sent = sent(name, name);
+        let sent = Sent::new(name.into(), Vec::new(), bytes.into(), 64 << 20);
         let media = uploads.media_handle_upload(&site, sent.clone(), 0, (&time.0, WHO));
         assert_eq!(media.unwrap_err(), Refused::Unported, "{name}");
         let rest = uploads.rest_upload(&site, (sent, true), &Upload::default(), (&time.0, WHO));

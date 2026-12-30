@@ -242,6 +242,7 @@ impl Frames {
             b"TXXX" => self.user_text(short, data),
             b"COMM" => self.comment(short, data),
             b"APIC" => self.attached_picture(data, size),
+            // `USER` needs the `Cop` wp_add_id3_tag_data() puts before a value.
             b"IPLS" | b"MCDI" | b"USLT" | b"LINK" | b"USER" => Err(Unported),
             _ if first == b'T' => self.text(short, data),
             _ if first == b'W' => Err(Unported),

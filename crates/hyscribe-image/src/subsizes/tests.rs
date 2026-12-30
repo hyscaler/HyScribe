@@ -358,15 +358,15 @@ fn reads_audio_and_video_as_getid3_does() {
         &SiteText::default(),
     );
     assert_eq!(unported, Err(crate::meta::Unported));
-    let video = corpus("clip.webm");
+    let video = corpus("clip.avi");
     let upload = Upload {
         bytes: &video,
-        file: "x.webm",
+        file: "x.avi",
         attachment: 1,
     };
     let unported = wp_generate_attachment_metadata(
         upload,
-        "video/webm",
+        "video/avi",
         sizes(),
         &limits,
         &NoHooks,

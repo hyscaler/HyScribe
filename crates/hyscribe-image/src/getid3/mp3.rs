@@ -8,7 +8,7 @@
 //! file getID3 would rescan, warn about or read as variable bitrate without
 //! a header is [`Unported`].
 
-use hyscribe_phpser::{Float, Value};
+use hyscribe_phpser::{Float, Value, lookup};
 
 use super::encoder::{Lame, Stream, encoder_options};
 use super::id3::{self, Tag, V2};
@@ -31,14 +31,13 @@ impl Num {
         }
     }
 
-    /// PHP's `$a * $b`.
+    /// PHP's `$a * $b`, a float where the integers overflow.
     pub(super) fn mul(self, other: Self) -> Self {
-        match (self, other) {
-            // The counts multiplied stay far below 2^63: a 32 bit byte
-            // count by a sample rate and a channel count.
-            (Self::Int(a), Self::Int(b)) => Self::Int(a * b),
-            _ => Self::Float(self.float() * other.float()),
-        }
+        let product = match (self, other) {
+            (Self::Int(a), Self::Int(b)) => a.checked_mul(b).map(Self::Int),
+            _ => None,
+        };
+        product.unwrap_or_else(|| Self::Float(self.float() * other.float()))
     }
 
     /// PHP's `$a + $b` of counts far below 2^63.
@@ -76,15 +75,61 @@ impl Num {
 
 /// The audio array of getID3's `$info`: keys in the order they were first
 /// set.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Audio(pub(super) Vec<Entry>);
 
 impl Audio {
     pub(super) fn set(&mut self, name: &str, value: Value) {
-        match self.0.iter_mut().find(|(have, _)| *have == key(name)) {
-            Some(entry) => entry.1 = value,
-            None => self.0.push((key(name), value)),
+        self.put((key(name), value));
+    }
+
+    pub(super) fn put(&mut self, entry: Entry) {
+        match self.0.iter_mut().find(|(have, _)| *have == entry.0) {
+            Some(slot) => *slot = entry,
+            None => self.0.push(entry),
         }
+    }
+
+    /// The number under `name`, where that holds no other values.
+    pub(super) fn number(&self, name: &str) -> Option<Num> {
+        lookup(&self.0, name).map(|value| match value {
+            Value::Float(f) => Num::Float(f.to_f64()),
+            value => Num::Int(value.to_int()),
+        })
+    }
+
+    /// PHP's `empty()` of the value under `name`.
+    pub(super) fn is_empty(&self, name: &str) -> bool {
+        lookup(&self.0, name).is_none_or(Value::is_empty)
+    }
+
+    /// The `channelmode` of `ChannelsBitratePlaytimeCalculations()`, where
+    /// none is set before.
+    pub(super) fn set_channel_mode(&mut self) {
+        match self.number("channels") {
+            Some(Num::Int(1)) => self.set("channelmode", text("mono")),
+            Some(Num::Int(2)) => self.set("channelmode", text("stereo")),
+            _ => {}
+        }
+    }
+
+    /// `CalculateCompressionRatioAudio()`.
+    pub(super) fn set_compression_ratio(&mut self) {
+        let given = |name| self.number(name).filter(|n| n.float() != 0.0);
+        if let (Some(bitrate), Some(channels), Some(rate)) =
+            (given("bitrate"), given("channels"), given("sample_rate"))
+        {
+            let bits = given("bits_per_sample").unwrap_or(Num::Int(16));
+            let ratio = bitrate.div(channels.mul(rate).mul(bits));
+            self.set("compression_ratio", ratio.value());
+        }
+    }
+
+    /// `CleanUp()` of the audio's possibly empty keys.
+    pub(super) fn clean_up(&mut self) {
+        let dropped = ["dataformat", "bits_per_sample", "bitrate"].map(key);
+        self.0
+            .retain(|(name, value)| !(dropped.contains(name) && value.is_empty()));
     }
 }
 
@@ -581,10 +626,7 @@ pub(super) fn analyze(b: &[u8]) -> Result<Mp3, Unported> {
     }
     let bytes = Num::Int(audio_bytes).mul(Num::Int(8));
     let seconds = bytes.div(bitrate);
-    let divisor = Num::Int(header.channels())
-        .mul(Num::Int(header.rate))
-        .mul(Num::Int(16));
-    audio.set("compression_ratio", bitrate.div(divisor).value());
+    audio.set_compression_ratio();
     Ok(Mp3 {
         audio: audio.0,
         format: data_format(header.layer),

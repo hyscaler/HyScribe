@@ -132,7 +132,7 @@ impl Renderer<'_> {
                  metadata,
                  dynamic,
              }| {
-                let block = BlockType::from_metadata(&filtered_metadata(metadata));
+                let block = crate::supports::registered_type(&filtered_metadata(metadata));
                 Rc::new(ExtType {
                     name,
                     block,

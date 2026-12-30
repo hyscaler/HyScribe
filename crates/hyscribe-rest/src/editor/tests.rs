@@ -397,3 +397,178 @@ fn a_missing_theme_is_not_ported() {
         assert_eq!(serve_over(content, &case).status, 501, "{target}");
     }
 }
+
+struct Banner;
+
+impl hyscribe_model::hooks::Dispatch for Banner {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn block_names(&self) -> Vec<String> {
+        vec!["ext/banner".into()]
+    }
+
+    fn block_type(&self, name: &str) -> Option<hyscribe_model::hooks::ExtBlock> {
+        if name != "ext/banner" {
+            return None;
+        }
+        let json = br#"{
+            "apiVersion":"3","title":"Banner","icon":"star","description":"A banner",
+            "category":"widgets","keywords":["hello"],"textdomain":"ext",
+            "parent":["core/group"],"ancestor":["core/columns"],"allowedBlocks":["core/image"],
+            "attributes":{"n":{"type":"integer","required":true},"url":{"type":"string","format":"unknown"}},
+            "providesContext":{"ext/count":"n"},"usesContext":["postId"],
+            "selectors":{"root":".banner"},"supports":{"align":["wide"],"customClassName":false},
+            "styles":[{"name":"line","label":"Line"},{}],"example":{"attributes":{"n":2}},
+            "variations":[{"name":"three","title":"Three","isDefault":"true"}],
+            "blockHooks":{"core/group":"lastChild","core/post-title":"before","ext/banner":"after"}
+        }"#;
+        Some(hyscribe_model::hooks::ExtBlock {
+            name: name.into(),
+            metadata: hyscribe_phpser::json_decode(json).unwrap(),
+            dynamic: true,
+        })
+    }
+
+    fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
+        assert_eq!(name, "ext/banner");
+        assert_eq!(args[0].get_str("n"), Some(&Value::Int(3)));
+        assert_eq!(
+            args[0].get_str("align").and_then(Value::as_bytes),
+            Some(&b"wide"[..])
+        );
+        // The post the preview is of is in the context the block uses.
+        let mut html = b"<b>3".to_vec();
+        if let Some(post) = args[2].get_path(&["context", "postId"]) {
+            html.push(b':');
+            html.extend(post.to_php_string());
+        }
+        html.extend(b"</b>");
+        Some(Value::String(html))
+    }
+}
+
+#[test]
+fn block_type_fields_follow_the_controller_s_order_and_schema() {
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Banner);
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        let target = "/?rest_route=/wp/v2/block-types/ext/banner&context=edit";
+        let served = get(crate::tests::content::default_install(), "author", target);
+        assert_eq!(served.status, 200);
+        let Some(Value::Array(mut fields)) = hyscribe_phpser::json_decode(&served.body) else {
+            panic!("expected block type");
+        };
+        let (links, data) = fields.pop().unwrap();
+        assert_eq!(links.to_php_string(), b"_links");
+        let link = data.get_path(&["wp:render-block", "0", "href"]).unwrap();
+        assert!(link.to_php_string().ends_with(b"context=edit"));
+        let expected = br#"{
+            "attributes":{"n":{"type":"integer","required":true},"url":{"type":"string","format":"unknown"},
+                "lock":{"type":"object"},"metadata":{"type":"object"},
+                "align":{"type":"string","enum":["left","center","right","wide","full",""]},"style":{"type":"object"}},
+            "is_dynamic":true,"api_version":3,"name":"ext/banner","title":"Banner",
+            "description":"A banner","icon":"star","category":"widgets","keywords":["hello"],
+            "parent":["core/group"],"ancestor":["core/columns"],"allowed_blocks":["core/image"],
+            "provides_context":{"ext/count":"n"},"uses_context":["postId"],"selectors":{"root":".banner"},
+            "supports":{"align":["wide"],"customClassName":false},"styles":[{"name":"line","label":"Line"}],
+            "textdomain":null,"example":{"attributes":{"n":2}},"editor_script_handles":[],
+            "script_handles":[],"view_script_handles":[],"view_script_module_ids":[],
+            "editor_style_handles":[],"style_handles":[],"view_style_handles":[],
+            "variations":[{"name":"three","title":"Three","isDefault":true}],
+            "block_hooks":{"core/group":"last_child","core/post-title":"before"},
+            "editor_script":null,"script":null,"view_script":null,"editor_style":null,"style":null
+        }"#;
+        assert_eq!(
+            Value::Array(fields),
+            hyscribe_phpser::json_decode(expected).unwrap()
+        );
+    });
+}
+
+#[test]
+fn a_preview_checks_the_effective_attributes_and_sanitizes_them_for_the_callback() {
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Banner);
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        let route = "/?rest_route=/wp/v2/block-renderer/ext/banner&context=edit";
+        let ask = |args: &str| {
+            get(
+                crate::tests::content::default_install(),
+                "author",
+                &format!("{route}{args}"),
+            )
+        };
+        assert_eq!(ask("").status, 400);
+        let valid = "&attributes[n]=3&attributes[align]=wide";
+        let served = ask(valid);
+        assert_eq!(
+            served.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&served.body)
+        );
+        assert_eq!(
+            hyscribe_phpser::json_decode(&served.body),
+            hyscribe_phpser::json_decode(br#"{"rendered":"<b>3</b>"}"#)
+        );
+        // No post has the ID 0, so a preview of it has none; one of post 1 has it.
+        let of = |id: &str| {
+            let target = format!("{route}&attributes[n]=3&attributes[align]=wide&post_id={id}");
+            let served = get(
+                crate::tests::content::default_install(),
+                "administrator",
+                &target,
+            );
+            hyscribe_phpser::json_decode(&served.body)
+        };
+        let page = |html: &str| {
+            let rendered = (
+                Key::String(b"rendered".to_vec()),
+                Value::String(html.into()),
+            );
+            Some(Value::Array(vec![rendered]))
+        };
+        assert_eq!(of("0"), page("<b>3</b>"));
+        assert_eq!(of("1"), page("<b>3:1</b>"));
+        assert_eq!(ask("&attributes[n]=3&attributes[align]=middle").status, 400);
+        assert_eq!(
+            ask("&attributes[n]=3&attributes[className]=test").status,
+            400
+        );
+        assert_eq!(ask("&attributes[n]=3&attributes[url]=x").status, 501);
+        let mut case = RestCase {
+            who: "administrator".into(),
+            method: "POST".into(),
+            target: route.into(),
+            flags: "json".into(),
+            status: 0,
+            headers: Vec::new(),
+            body: Vec::new(),
+            sent: br#"{"attributes":{"n":3,"align":"wide"}}"#.to_vec(),
+        };
+        assert_eq!(serve_case(&case).body, served.body);
+        case.flags = "json,nononce".into();
+        assert_eq!(serve_case(&case).status, 401);
+        case.target.push_str("&_wpnonce=0123456789");
+        assert_eq!(serve_case(&case).status, 403);
+    });
+}
+
+#[test]
+fn core_blocks_not_checked_against_php_are_refused_and_static_ones_are_invalid() {
+    let ask = |block: &str| {
+        let target = format!("/?rest_route=/wp/v2/block-renderer/{block}&context=edit");
+        get(crate::tests::content::default_install(), "author", &target)
+    };
+    assert_eq!(ask("core/avatar").status, 501);
+    assert_eq!(ask("core/archives").status, 200);
+    let code = ask("core/code");
+    assert_eq!(code.status, 404);
+    assert!(String::from_utf8_lossy(&code.body).contains("block_invalid"));
+}

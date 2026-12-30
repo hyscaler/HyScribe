@@ -1062,3 +1062,58 @@ fn unhooked_actions_are_counted_by_every_way_of_firing_them() {
         .collect();
     assert_eq!(told, expected);
 }
+
+/// `register_block_type_from_metadata()`: block.json's positions in snake
+/// case, a hook on the block itself, an unknown position and a name that
+/// is not text left out.
+#[test]
+fn block_hooks_follow_register_block_type_from_metadata() {
+    let json = br#"{"blockHooks":{"a/before":"before","a/after":"after","a/first":"firstChild","a/last":"lastChild","a/self":"after","a/bad":"middle","a/num":3}}"#;
+    let metadata = hyscribe_phpser::json_decode(json).unwrap();
+    let all: Vec<_> = hook_positions("a/self", &metadata).collect();
+    assert_eq!(
+        all,
+        [
+            ("a/before", "before"),
+            ("a/after", "after"),
+            ("a/first", "first_child"),
+            ("a/last", "last_child"),
+        ]
+    );
+    let none = hyscribe_phpser::json_decode(b"{}").unwrap();
+    assert_eq!(hook_positions("a/self", &none).count(), 0);
+}
+
+/// Names two block types.
+struct Named;
+
+impl Dispatch for Named {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn block_names(&self) -> Vec<String> {
+        vec!["ext/a".into(), "ext/b".into()]
+    }
+}
+
+/// No dispatcher and a dispatcher that names none give no block names; one
+/// that names some gives them in its order.
+#[test]
+fn block_names_are_the_dispatchers() {
+    assert!(block_names().is_empty());
+    let none: Arc<dyn Dispatch> = Arc::new(Fixed {
+        answer: Value::Null,
+        seen: Mutex::new(Vec::new()),
+    });
+    assert!(Dispatch::block_names(&*none).is_empty());
+    assert!(scoped(&none, block_names).is_empty());
+    let named: Arc<dyn Dispatch> = Arc::new(Named);
+    assert_eq!(scoped(&named, block_names), ["ext/a", "ext/b"]);
+}

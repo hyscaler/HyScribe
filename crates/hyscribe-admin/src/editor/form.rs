@@ -3,6 +3,8 @@
 //! `edit-form-blocks.php`: the editor's own settings, its initial edits, its
 //! markup with the meta boxes area, and the styles and scripts it enqueues.
 
+use std::borrow::Cow;
+
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::template_types::PART_AREAS;
@@ -168,23 +170,33 @@ pub const SCRIPTS: [&str; 15] = [
 
 /// The editors' inline scripts of `wp-blocks`: the block categories, the
 /// server's block definitions and the bindings sources.
-pub(crate) fn block_scripts(theme: &Theme) -> &[String; 3] {
-    theme.block_scripts(|| {
-        [
-            format!(
-                "wp.blocks.setCategories( {} );",
-                json(&super::blocks::block_categories())
-            ),
-            format!(
-                "wp.blocks.unstable__bootstrapServerSideBlockDefinitions({});",
-                json(&super::blocks::server_block_settings(theme))
-            ),
-            format!(
-                "for ( const source of {} ) {{ wp.blocks.registerBlockBindingsSource( source ); }}",
-                json(&super::blocks::bindings_sources(theme))
-            ),
-        ]
-    })
+///
+/// Core's alone are kept with the theme; with extension blocks registered
+/// they are made for the request, so a block never outlives its extension
+/// and an extension just activated is not missed.
+pub(crate) fn block_scripts(theme: &Theme) -> Cow<'_, [String; 3]> {
+    if hyscribe_model::hooks::block_names().is_empty() {
+        Cow::Borrowed(theme.block_scripts(|| built_scripts(theme)))
+    } else {
+        Cow::Owned(built_scripts(theme))
+    }
+}
+
+fn built_scripts(theme: &Theme) -> [String; 3] {
+    [
+        format!(
+            "wp.blocks.setCategories( {} );",
+            json(&super::blocks::block_categories())
+        ),
+        format!(
+            "wp.blocks.unstable__bootstrapServerSideBlockDefinitions({});",
+            json(&super::blocks::server_block_settings(theme))
+        ),
+        format!(
+            "for ( const source of {} ) {{ wp.blocks.registerBlockBindingsSource( source ); }}",
+            json(&super::blocks::bindings_sources(theme))
+        ),
+    ]
 }
 
 /// The inline scripts the page adds after registered scripts', by handle.

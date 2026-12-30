@@ -3,6 +3,7 @@
 //! The block editor page's pieces against `reference/post-edit/editor-golden.sh`.
 
 use hyscribe_model::Post;
+use hyscribe_model::hooks;
 use hyscribe_phpser::{Value, bin2hex};
 use hyscribe_render::head::json_hex_tag;
 use sha2::{Digest, Sha256};
@@ -413,4 +414,93 @@ fn entity_paths_follow_php_7_2() {
             "/wp/v2/entity-fields?kind=postType&name=page",
         ]
     );
+}
+
+struct Cards;
+
+impl hooks::Dispatch for Cards {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn block_names(&self) -> Vec<String> {
+        ["core/code", "ext/card", "ext/bare", "ext/disabled"]
+            .map(String::from)
+            .into()
+    }
+
+    fn block_type(&self, name: &str) -> Option<hooks::ExtBlock> {
+        let json: &[u8] = match name {
+            "ext/disabled" => return None,
+            "ext/bare" => br#"{"name":"ext/bare","textdomain":"ext"}"#,
+            _ => br#"{
+                "apiVersion":3,"title":"</script>","description":"<Card>","icon":"admin-post",
+                "category":"widgets","parent":["core/group"],"ancestor":["core/columns"],
+                "allowedBlocks":["core/image"],"attributes":{"label":{"type":"string"}},
+                "supports":{"customCSS":false},"providesContext":{},"usesContext":["postId"],
+                "selectors":{"root":".card"},"keywords":["card"],"styles":[{"name":"neat"}],
+                "blockHooks":{"core/group":"firstChild","ext/card":"after","core/bad":"bad"},
+                "variations":[{"name":"red","title":"Red"}],"example":{"attributes":{"label":"demo"}}
+            }"#,
+        };
+        Some(hooks::ExtBlock {
+            name: name.into(),
+            metadata: hyscribe_phpser::json_decode(json).unwrap(),
+            dynamic: true,
+        })
+    }
+}
+
+#[test]
+fn each_editor_gets_only_this_request_s_blocks_with_script_tags_escaped() {
+    let site = Role("default:administrator");
+    let theme = site.active_theme();
+    // A site with no extension block shares the theme's cached scripts.
+    assert!(matches!(
+        form::block_scripts(theme),
+        std::borrow::Cow::Borrowed(_)
+    ));
+    let plain = form::block_scripts(theme).into_owned();
+    let dispatch: std::sync::Arc<dyn hooks::Dispatch> = std::sync::Arc::new(Cards);
+    hooks::scoped(&dispatch, || {
+        let fields = blocks::server_block_settings(theme);
+        let bare = br#"{"apiVersion":1,"title":"","description":"","attributes":{"lock":{"type":"object"},"metadata":{"type":"object"},"className":{"type":"string"},"style":{"type":"object"}},"usesContext":[],"blockHooks":[],"selectors":[],"styles":[],"keywords":[],"variations":[]}"#;
+        assert_eq!(
+            fields.get_str("ext/bare"),
+            hyscribe_phpser::json_decode(bare).as_ref()
+        );
+        let card = br#"{
+            "apiVersion":3,"title":"</script>","description":"<Card>","icon":"admin-post",
+            "attributes":{"label":{"type":"string"},"lock":{"type":"object"},"metadata":{"type":"object"},"className":{"type":"string"}},
+            "providesContext":[],"usesContext":["postId"],"blockHooks":{"core/group":"first_child"},
+            "selectors":{"root":".card"},"supports":{"customCSS":false},"category":"widgets",
+            "styles":[{"name":"neat"}],"parent":["core/group"],"ancestor":["core/columns"],
+            "keywords":["card"],"example":{"attributes":{"label":"demo"}},
+            "variations":[{"name":"red","title":"Red"}],"allowedBlocks":["core/image"]
+        }"#;
+        assert_eq!(
+            fields.get_str("ext/card"),
+            hyscribe_phpser::json_decode(card).as_ref()
+        );
+        assert!(fields.get_str("ext/disabled").is_none());
+        assert_eq!(
+            fields.get_path(&["core/code", "title"]),
+            Some(&text("Code"))
+        );
+        let scripts = form::block_scripts(theme);
+        assert!(matches!(scripts, std::borrow::Cow::Owned(_)));
+        let definitions = &scripts[1];
+        assert!(
+            definitions.contains(r#""ext/card":{"apiVersion":3,"title":"\u003C/script\u003E""#)
+        );
+        assert!(!definitions.contains("</script>"));
+    });
+    assert_eq!(form::block_scripts(theme).as_ref(), &plain);
+    assert!(!plain[1].contains("ext/card"));
 }

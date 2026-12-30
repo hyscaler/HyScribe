@@ -5234,11 +5234,19 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let card = format!(
         r#"{{"name":"hyscribe-test/card","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
     );
+    // A deep example and a long list of choices are read as any other.
+    let long = format!(
+        r#"{{"name":"hyscribe-test/long","example":{}1{},"attributes":{{"country":{{"enum":[{}]}}}}}}"#,
+        "[".repeat(20),
+        "]".repeat(20),
+        vec!["\"x\""; 300].join(",")
+    );
     let files = [
         ("blocks/card", card.as_str()),
         ("blocks/static", r#"{"name":"BAD name"}"#),
         ("blocks/ctx", "not json"),
         ("blocks/hooked", r#"{"name":"hyscribe-test/card"}"#),
+        ("blocks/live", long.as_str()),
     ];
     // A second extension holds the same files: its types are the first's.
     let second = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
@@ -5274,8 +5282,8 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let site: Arc<dyn Site> = TestSite::new();
     let request = Request::new(&host, &extensions, site);
     // A name another folder took, and one that is not a name, are no type.
-    assert_eq!(extension.block_types.len(), 1);
-    assert_eq!(other.block_types.len(), 1);
+    assert_eq!(extension.block_types.len(), 2);
+    assert_eq!(other.block_types.len(), 2);
     let found = request.block_type("hyscribe-test/card").unwrap();
     assert!(found.dynamic);
     assert_eq!(found.name, "hyscribe-test/card");
@@ -5283,6 +5291,10 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     for name in ["BAD name", "core/paragraph", ""] {
         assert!(request.block_type(name).is_none(), "{name}");
     }
+    assert_eq!(
+        request.block_names(),
+        ["hyscribe-test/card", "hyscribe-test/long"]
+    );
     // The type of the first folder that names it wins; a self hook, a
     // position that does not exist and a hook onto a hidden type are left out.
     let card = "hyscribe-test/card".to_string();

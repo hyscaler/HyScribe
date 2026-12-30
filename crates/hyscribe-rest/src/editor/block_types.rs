@@ -3,11 +3,15 @@
 //! `WP_REST_Block_Types_Controller`: `/wp/v2/block-types`, by namespace
 //! and by name.
 
+use std::borrow::Cow;
+
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string};
+use hyscribe_render::registry::{ExtensionBlock, extension_block, extension_blocks};
 
 use crate::fields::{Properties, fields_for_response, is_field_included, links_wanted};
 use crate::request::{Params, string_arg};
 use crate::response::{Response, RestError, list};
+use crate::schema::sanitize_value_from_schema;
 use crate::types::{can_edit_any, context_arg};
 use crate::{Context, Endpoint};
 
@@ -96,13 +100,39 @@ fn field<'a>(block: &'a Value, name: &str) -> &'a [u8] {
 }
 
 /// `get_block()`: the registered block type named by the request.
-fn block(params: &Params) -> Result<&'static Value, RestError> {
+fn block(params: &Params) -> Result<Cow<'static, Value>, RestError> {
     let name = [params.text("namespace"), params.text("name")].join(&b'/');
-    core("block_types")
+    let core = core("block_types")
         .iter()
         .map(|(_, block)| block)
-        .find(|block| field(block, "name") == name)
+        .find(|block| field(block, "name") == name);
+    let own = || extension_block(&String::from_utf8_lossy(&name));
+    core.map(Cow::Borrowed)
+        .or_else(|| own().map(|own| Cow::Owned(response_fields(&own))))
         .ok_or_else(|| RestError::status("rest_block_type_invalid", "Invalid block type.", 404))
+}
+
+/// The fields of an extension's block as the controller's schema leaves
+/// them: a property not set takes its default, and each is sanitized by its
+/// schema. Core's export already went through both.
+fn response_fields(block: &ExtensionBlock) -> Value {
+    let path = ["/wp/v2/block-types", "schema", "properties"];
+    let properties = crate::descriptions().get_path(&path);
+    let fields = block.fields().as_array().unwrap_or_default().iter();
+    let fields = fields.map(|(key, value)| {
+        let name = key.to_php_string();
+        if matches!(name.as_slice(), b"attributes" | b"is_dynamic") {
+            return (key.clone(), value.clone());
+        }
+        let schema = properties.and_then(|p| p.get(key)).unwrap_or(&Value::Null);
+        let mut value = value.clone();
+        if value == Value::Null {
+            value = schema.get_str("default").cloned().unwrap_or_default();
+        }
+        let clean = sanitize_value_from_schema(&value, schema, "");
+        (key.clone(), clean.unwrap_or(value))
+    });
+    Value::Array(fields.collect())
 }
 
 /// `get_item_permissions_check()`.
@@ -118,7 +148,12 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     let namespace = params.text("namespace");
     let mut partials = false;
     let mut data = Vec::new();
-    for (_, block) in core("block_types") {
+    let own = extension_blocks().map(|own| Cow::Owned(response_fields(&own)));
+    let core = core("block_types")
+        .iter()
+        .map(|(_, block)| Cow::Borrowed(block));
+    for block in core.chain(own) {
+        let block = block.as_ref();
         let name = field(block, "name");
         let prefix = name.split(|&b| b == b'/').next().unwrap_or_default();
         if !is_empty_string(&namespace) && prefix != namespace {
@@ -133,7 +168,7 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
 
 /// `get_item()`.
 fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
-    block(params).map(|block| prepare(context, params, block, false).0)
+    block(params).map(|block| prepare(context, params, &block, false).0)
 }
 
 /// The block styles registered for `name`: the theme's, then its partials'
@@ -195,7 +230,10 @@ fn prepare(context: &Context, params: &Params, block: &Value, partials: bool) ->
                 name,
                 partials,
             ));
-            (key.clone(), list(styles.collect()))
+            // `array_filter()` keeps the keys of the styles it keeps.
+            let styles = (0..).map(Key::Int).zip(styles);
+            let styles = styles.filter(|(_, style)| !style.is_empty());
+            (key.clone(), Value::Array(styles.collect()))
         })
         .collect();
     let reads = name == READS_THEME_DATA && included(b"variations");

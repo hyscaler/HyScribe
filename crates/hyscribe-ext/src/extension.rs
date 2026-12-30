@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use hyscribe_model::block_templates::{RegisteredPart, RegisteredTemplate};
 use hyscribe_model::image_sizes::AddedSize;
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::Value;
 use wasmtime::Engine;
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre};
 
@@ -1025,29 +1025,9 @@ impl Extensions {
                     continue;
                 }
                 block_names.insert(block.name.clone(), (ext, n));
-                let hooks = block
-                    .metadata
-                    .get_str("blockHooks")
-                    .and_then(Value::as_array);
-                for (anchor, position) in hooks.unwrap_or_default() {
-                    let (Key::String(anchor), Some(position)) = (anchor, position.as_bytes())
-                    else {
-                        continue;
-                    };
-                    let (anchor, position) = (utf8(anchor), utf8(position));
-                    // `register_block_type_from_metadata()`: block.json's
-                    // camel cased positions, none of which hooks a block
-                    // to itself.
-                    let position = position.as_deref().and_then(|position| match position {
-                        "before" | "after" => Some(position),
-                        "firstChild" => Some("first_child"),
-                        "lastChild" => Some("last_child"),
-                        _ => None,
-                    });
-                    let own = anchor.as_ref() == Some(&block.name);
-                    if let (Some(anchor), Some(position), false) = (anchor, position, own) {
-                        block_hooks.push((anchor, position.to_string(), block.name.clone()));
-                    }
+                let hooks = hyscribe_model::hooks::hook_positions(&block.name, &block.metadata);
+                for (anchor, position) in hooks {
+                    block_hooks.push((anchor.to_owned(), position.to_owned(), block.name.clone()));
                 }
             }
         }
@@ -1078,8 +1058,4 @@ impl Extensions {
         let extension = self.list.get(ext);
         extension.and_then(|extension| extension.registered.hooks.get(n))
     }
-}
-
-fn utf8(bytes: &[u8]) -> Option<String> {
-    String::from_utf8(bytes.to_vec()).ok()
 }

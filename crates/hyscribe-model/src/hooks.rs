@@ -100,6 +100,12 @@ pub trait Dispatch: Send + Sync {
     fn block_type(&self, _name: &str) -> Option<ExtBlock> {
         None
     }
+    /// The names of the block types extensions registered, in the order
+    /// they were registered; a block of a disabled extension is named but
+    /// has no [`Dispatch::block_type`].
+    fn block_names(&self) -> Vec<String> {
+        vec![]
+    }
     /// The `block_hooks` of the extensions' blocks, as `get_hooked_blocks()`
     /// groups them: each anchor, relative position and hooked block type,
     /// in the order the blocks were registered.
@@ -149,6 +155,33 @@ pub struct ExtBlock {
     pub metadata: Value,
     /// Whether it has a render callback.
     pub dynamic: bool,
+}
+
+/// The anchors and positions of `blockHooks` as
+/// `register_block_type_from_metadata()` registers them: block.json's camel
+/// cased positions, none of which hooks a block to itself.
+pub fn hook_positions<'a>(
+    name: &'a str,
+    metadata: &'a Value,
+) -> impl Iterator<Item = (&'a str, &'static str)> {
+    let hooks = metadata.get_str("blockHooks").and_then(Value::as_array);
+    hooks
+        .unwrap_or_default()
+        .iter()
+        .filter_map(move |(key, value)| {
+            let Key::String(anchor) = key else {
+                return None;
+            };
+            let anchor = std::str::from_utf8(anchor).ok()?;
+            let position = match value.as_bytes()? {
+                b"before" => "before",
+                b"after" => "after",
+                b"firstChild" => "first_child",
+                b"lastChild" => "last_child",
+                _ => return None,
+            };
+            (anchor != name).then_some((anchor, position))
+        })
 }
 
 /// A callback core adds to an action that prints, at its priority, before
@@ -462,6 +495,11 @@ pub fn has_dispatch() -> bool {
 /// The block type an extension registered as `name`.
 pub fn block_type(name: &str) -> Option<ExtBlock> {
     current().and_then(|dispatch| dispatch.block_type(name))
+}
+
+/// The extensions' block types' names, as [`Dispatch::block_names`] says.
+pub fn block_names() -> Vec<String> {
+    current().map_or_else(Vec::new, |dispatch| dispatch.block_names())
 }
 
 /// Whether any extension's block hooks name a block: the hooked blocks

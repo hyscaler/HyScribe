@@ -5836,6 +5836,7 @@ mod own_meta_keys;
 pub(crate) mod postpass;
 mod private_comments;
 pub(crate) mod private_views;
+mod rest_blocks;
 pub(crate) mod toolbar;
 mod user_actions;
 pub(crate) mod users_sitemap;

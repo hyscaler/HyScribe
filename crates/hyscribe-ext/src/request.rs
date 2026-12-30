@@ -1102,6 +1102,13 @@ impl hyscribe_model::hooks::Dispatch for Request {
         })
     }
 
+    fn block_names(&self) -> Vec<String> {
+        let names = &self.0.extensions.block_names;
+        let mut names: Vec<_> = names.iter().map(|(name, at)| (*at, name.clone())).collect();
+        names.sort();
+        names.into_iter().map(|(_, name)| name).collect()
+    }
+
     fn widget_type(&self, id_base: &str) -> Option<ExtWidget> {
         let &(ext, n) = self.0.extensions.widget_names.get(id_base)?;
         let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled());

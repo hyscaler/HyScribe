@@ -9,6 +9,7 @@
 use std::sync::OnceLock;
 
 use hyscribe_phpser::{Key, Value, json_decode};
+use hyscribe_render::registry::extension_blocks;
 use hyscribe_render::theme::Theme;
 
 use crate::page::{object, text};
@@ -132,12 +133,16 @@ pub fn server_block_settings(theme: &Theme) -> Value {
         ("variations", "variations"),
         ("allowed_blocks", "allowedBlocks"),
     ];
-    let blocks = block_types().iter().map(|(_, block)| {
+    // The extensions' blocks follow core's, as the registry holds them.
+    let own: Vec<Value> = extension_blocks().map(|own| own.fields().clone()).collect();
+    let core = block_types().iter().map(|(_, block)| (true, block));
+    let blocks = core.chain(own.iter().map(|block| (false, block)));
+    let blocks = blocks.map(|(core, block)| {
         // A property left `null` is not set, which the route gives as `null`,
-        // or as an empty list for the context a block provides.
+        // or as an empty list for the context a core block provides.
         let set = FIELDS.iter().filter_map(|(field, key)| {
             let unset = |v: &Value| match *field {
-                "provides_context" => v.as_array().is_some_and(<[_]>::is_empty),
+                "provides_context" if core => v.as_array().is_some_and(<[_]>::is_empty),
                 _ => *v == Value::Null,
             };
             let value = block.get_str(field).filter(|v| !unset(v))?;

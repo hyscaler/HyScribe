@@ -7,13 +7,13 @@
 //! against PHP's are answered 501.
 
 use hyscribe_phpser::Value;
-use hyscribe_render::registry::block_type;
+use hyscribe_render::registry::{block_type, extension_block};
 use hyscribe_render::rest::Rendering;
 
 use crate::posts::render_request;
 use crate::request::{Arg, Params, Sanitize, arg, typed};
 use crate::response::{Response, RestError, object, text};
-use crate::schema::{Checked, sanitize_value_from_schema, validate_value_from_schema};
+use crate::schema::{Checked, Refusal, sanitize_value_from_schema, validate_value_from_schema};
 use crate::{Context, Endpoint};
 
 /// The route's regex.
@@ -72,10 +72,13 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
 /// argument's callbacks build it; none for a block not registered.
 fn schema(params: &Params) -> Option<Value> {
     let name = String::from_utf8_lossy(&params.text("name")).into_owned();
-    let block = block_type(&name)?;
+    let attributes = match block_type(&name) {
+        Some(block) => block.attributes.clone(),
+        None => extension_block(&name)?.attributes,
+    };
     Some(object([
         ("type", text("object")),
-        ("properties", Value::Array(block.attributes.clone())),
+        ("properties", Value::Array(attributes)),
         ("additionalProperties", Value::Bool(false)),
     ]))
 }
@@ -86,8 +89,11 @@ fn attributes(params: &Params, value: &Value) -> Checked<Value> {
     let Some(schema) = schema(params) else {
         return Ok(Value::Bool(true));
     };
+    // `has_valid_params()` validates the merged parameter, once, and the
+    // sanitizing visits each source, the default `[]` of a block with a
+    // required attribute among them.
     // The callbacks name no parameter.
-    validate_value_from_schema(value, &schema, "")?;
+    validate_value_from_schema(params.get("attributes").unwrap_or(value), &schema, "")?;
     sanitize_value_from_schema(value, &schema, "")
 }
 
@@ -99,7 +105,10 @@ fn post_id(params: &Params) -> i64 {
 /// `get_item_permissions_check()`, for a block rendered here.
 fn permission(context: &Context, params: &Params) -> Result<(), RestError> {
     let name = String::from_utf8_lossy(&params.text("name")).into_owned();
-    if crate::editor::is_dynamic(&name) && !RENDERED.contains(&name.as_str()) {
+    if extension_block(&name).is_none()
+        && crate::editor::is_dynamic(&name)
+        && !RENDERED.contains(&name.as_str())
+    {
         return Err(RestError::not_ported());
     }
     let id = post_id(params);
@@ -125,11 +134,18 @@ fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
     if !crate::editor::is_dynamic(&name) {
         return Err(RestError::status("block_invalid", "Invalid block.", 404));
     }
+    // A schema keyword not ported leaves the value as it came, which a
+    // block of an extension may use: not answered rather than guessed.
+    if let Some(value) = params.get("attributes")
+        && matches!(attributes(params, value), Err(Refusal(None)))
+    {
+        return Err(RestError::not_ported());
+    }
     // Sanitized as an object, an array.
     let attributes = params.get("attributes").and_then(Value::as_array);
     let attributes = attributes.unwrap_or_default().to_vec();
-    // No post has the ID 0, so it renders as none.
-    let post = u64::try_from(post_id(params)).ok();
+    // No post has the ID 0, and PHP sets up no post for it.
+    let post = u64::try_from(post_id(params)).ok().filter(|id| *id > 0);
     let request = render_request(context);
     let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);
     let rendered = rendering.render_block(&name, attributes, post);

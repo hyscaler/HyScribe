@@ -11,6 +11,10 @@ use std::sync::OnceLock;
 
 use hyscribe_phpser::{Float, Key, Value, json_decode};
 
+mod registered;
+
+pub use registered::{ExtensionBlock, extension_block, extension_blocks};
+
 const REGISTRY: &[u8] = include_bytes!("../../../wordpress/wp-includes/blocks/registry.json");
 
 /// A registered block type.

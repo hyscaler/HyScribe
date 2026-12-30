@@ -8,13 +8,14 @@
 
 use hyscribe_model::hooks;
 use hyscribe_phpser::{
-    Key, Value, base64_decode, hash_equals, is_empty_string, parse_str, unserialize,
+    Key, Value, base64_decode, hash_equals, is_empty_string, parse_str, php_trim, unserialize,
 };
+use hyscribe_render::classic::Sidebar;
 use hyscribe_render::core_widgets;
 use hyscribe_render::rest::Rendering;
 
 use super::{ENCODE, INACTIVE, SIDEBAR, WIDGET, WIDGET_PROPERTIES, WIDGETS};
-use super::{encoded, form, found, link_widget, not_found, prepare_sidebar, prepared, trimmed};
+use super::{encoded, form, found, link_widget, not_found, prepare_sidebar, prepared};
 use crate::fields::{fields_for_response, links_wanted};
 use crate::posts::render_request;
 use crate::posts::write::{Outcome, Plan, Write, Writing};
@@ -255,8 +256,7 @@ fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
         false => None,
     };
     let asked = params.has("sidebar").then(|| params.text("sidebar"));
-    let moved = asked.clone().filter(|asked| *asked != held);
-    let sidebar = asked.unwrap_or(held);
+    let moved = asked.filter(|asked| *asked != held);
     let changes = fields.is_some() || moved.is_some();
     let save = changes.then_some(WidgetWrite::Save(WidgetSave {
         base,
@@ -264,7 +264,7 @@ fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
         fields,
         sidebar: moved,
     }));
-    Ok(plan(context, save, text(sidebar)))
+    Ok(plan(context, save, text(held)))
 }
 
 /// The answer to a widget made or changed, in the sidebar it is in now.
@@ -281,9 +281,17 @@ fn finish_save(
         }
         _ => params.text("id"),
     };
-    let sidebar = plan.previous.to_php_string();
-    if plan.write != Write::Widget(None) {
-        crate::hooks::do_action("rest_after_save_widget", &[&id, &sidebar, &creates]);
+    let mut sidebar = plan.previous.to_php_string();
+    if let Write::Widget(Some(write)) = plan.write
+        && let WidgetWrite::Save(save) = *write
+    {
+        // `save_widget()`, before the widget is assigned to its sidebar.
+        if save.fields.is_some() {
+            let request = crate::filters::request(context, params);
+            let args: [&dyn std::any::Any; 4] = [&id, &sidebar, &request, &creates];
+            crate::hooks::do_action("rest_after_save_widget", &args);
+        }
+        sidebar = save.sidebar.unwrap_or(sidebar);
     }
     params.set("context", text("edit"));
     let mut response = prepared(context, params, (&id, &sidebar))?;
@@ -297,7 +305,7 @@ fn finish_save(
 fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let id = params.text("id");
     let sidebar = held(context, &id).ok_or_else(not_found)?;
-    let force = params.get("force").is_some_and(|force| !force.is_empty());
+    let force = forced(params);
     let mut edited = params.clone();
     edited.set("context", text("edit"));
     let shown = prepared(context, &edited, (&id, &sidebar))?;
@@ -308,11 +316,12 @@ fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
         sidebar: sidebar.clone(),
         force,
     };
-    let previous = match force {
-        true => shown.data,
-        false => Value::Null,
-    };
-    Ok(plan(context, Some(write), previous))
+    Ok(plan(context, Some(write), shown.data))
+}
+
+/// Whether the request deletes for good.
+fn forced(params: &Params) -> bool {
+    params.get("force").is_some_and(|force| !force.is_empty())
 }
 
 fn finish_delete(
@@ -323,21 +332,24 @@ fn finish_delete(
 ) -> Result<Response, RestError> {
     params.set("context", text("edit"));
     let id = params.text("id");
-    let forced = plan.previous != Value::Null;
+    let held = plan.previous.get_str("sidebar").map(Value::to_php_string);
+    let held = held.unwrap_or_default();
+    let forced = forced(params);
     let mut response = if forced {
-        let sidebar = plan.previous.get_str("sidebar").map(Value::to_php_string);
-        let sidebar = sidebar.unwrap_or_default();
         let mut response = plan.deleted();
         if links_wanted(&fields_for_response(params, WIDGET_PROPERTIES)) {
             let (base, _) = parsed(&id);
-            link_widget(context, &mut response, (&id, &base), &sidebar);
+            link_widget(context, &mut response, (&id, &base), &held);
         }
         response
     } else {
         prepared(context, params, (&id, INACTIVE.as_bytes()))?
     };
     response.status = 200;
-    crate::hooks::do_action("rest_delete_widget", &[&id, &forced]);
+    let shown = response.as_object(response.data.clone());
+    let request = crate::filters::request(context, params);
+    let args: [&dyn std::any::Any; 4] = [&id, &held, &shown, &request];
+    crate::hooks::do_action("rest_delete_widget", &args);
     Ok(response)
 }
 
@@ -372,9 +384,19 @@ fn finish_sidebar(
     let mut listed = listed.filter(|(known, _)| known.to_php_string() == id);
     let widgets = listed.next().map(|(_, widgets)| widgets.clone());
     let sidebar = found(context, &id).flatten();
-    crate::hooks::do_action("rest_save_sidebar", &[&id]);
+    let request = crate::filters::request(context, params);
+    let named = sidebar_args(sidebar.as_ref());
+    crate::hooks::do_action("rest_save_sidebar", &[&named, &request]);
     let widgets = widgets.unwrap_or_default();
     Ok(prepare_sidebar(context, params, sidebar.as_ref(), &widgets))
+}
+
+/// `wp_get_sidebar()`'s answer for `sidebar`, or for the inactive widgets.
+fn sidebar_args(sidebar: Option<&Sidebar>) -> Value {
+    match sidebar {
+        Some(sidebar) => Value::Array(sidebar.args.clone()),
+        None => object([("id", text(INACTIVE)), ("name", text("Inactive widgets"))]),
+    }
 }
 
 /// `encode_form_data()`; the permission check found the type.
@@ -417,7 +439,7 @@ fn finish_encode(
     let preview = rendering.render_block("core/legacy-widget", attributes, None);
     let data = object([
         ("form", printed),
-        ("preview", text(trimmed(&preview))),
+        ("preview", text(php_trim(&preview))),
         ("instance", encoded),
     ]);
     Ok(Response::new(data, 200))

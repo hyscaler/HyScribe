@@ -13,7 +13,7 @@
 use std::sync::OnceLock;
 
 use hyscribe_model::hooks;
-use hyscribe_phpser::{Key, Value, add_query_arg, base64_encode, encode, json_decode};
+use hyscribe_phpser::{Key, Value, add_query_arg, base64_encode, encode, json_decode, php_trim};
 use hyscribe_render::classic::Sidebar;
 use hyscribe_render::formatting::html_entity_decode_quotes;
 use hyscribe_render::kses::wp_kses_data;
@@ -497,7 +497,7 @@ fn prepare_widget(
         ("id", Value::String(widget.id.clone())),
         ("id_base", text(widget.base.as_bytes())),
         ("sidebar", Value::String(sidebar.to_vec())),
-        ("rendered", text(trimmed(&rendered))),
+        ("rendered", text(php_trim(&rendered))),
     ];
     // Left out of any other context, whatever is asked for.
     if edits && wanted("rendered_form") {
@@ -541,16 +541,6 @@ fn link_widget(
     response.add_link(rel, context.rest_url(&format!("{SIDEBARS}/{sidebar}/")));
 }
 
-/// `trim()`.
-fn trimmed(text: &[u8]) -> &[u8] {
-    let space = |byte: &u8| b" \t\n\r\0\x0b".contains(byte);
-    let from = text.iter().position(|byte| !space(byte));
-    let to = text.iter().rposition(|byte| !space(byte));
-    from.zip(to)
-        .and_then(|(from, to)| text.get(from..=to))
-        .unwrap_or_default()
-}
-
 /// The form of the widget `base` numbered `number` with `instance`, trimmed;
 /// 501 for one the site does not print.
 fn form(
@@ -561,7 +551,7 @@ fn form(
     let agent = context.user_agent.unwrap_or_default();
     let form = context.site.widget_form(base, (number, instance), agent);
     let form = form.ok_or_else(RestError::not_ported)?;
-    Ok(text(trimmed(form.as_bytes())))
+    Ok(text(php_trim(form.as_bytes())))
 }
 
 /// `$prepared['instance']`: `instance` of the class `base` encoded and

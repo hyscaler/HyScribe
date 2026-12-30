@@ -58,7 +58,7 @@ pub(crate) fn entry(name: &str, value: Value) -> (Key, Value) {
 }
 
 /// The `WP_REST_Request` of `params`, without what is withheld.
-fn request(context: &Context, params: &Params) -> Value {
+pub(crate) fn request(context: &Context, params: &Params) -> Value {
     let mut given = params.told(context);
     given.retain(|(key, _)| !withheld(key));
     Value::Object {

@@ -3,6 +3,7 @@
 //! A theme's `style.css` headers, as `WP_Theme` reads and marks them up.
 
 use hyscribe_kses::{esc_html, esc_url, esc_url_raw, strip_tags};
+use hyscribe_phpser::php_trim;
 
 use crate::formatting::{CORE_SHORTCODE_TAGS, wptexturize};
 use crate::kses::wp_kses_plugin_data;
@@ -186,17 +187,6 @@ fn cleanup_header_comment(value: &[u8]) -> Vec<u8> {
         None => value,
     };
     php_trim(value).to_vec()
-}
-
-/// PHP's `trim()`.
-fn php_trim(value: &[u8]) -> &[u8] {
-    let space = |b: &u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0 | 0x0b);
-    let first = value.iter().position(|b| !space(b)).unwrap_or(value.len());
-    let last = value
-        .iter()
-        .rposition(|b| !space(b))
-        .map_or(first, |last| last + 1);
-    value.get(first..last).unwrap_or_default()
 }
 
 #[cfg(test)]

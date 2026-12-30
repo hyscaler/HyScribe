@@ -62,11 +62,7 @@ pub(crate) fn text_of(args: &[(Key, Value)], name: &str) -> Vec<u8> {
 
 /// `$args[ $name ] = $value`.
 pub(crate) fn put(args: &mut Vec<(Key, Value)>, name: &str, value: Value) {
-    let key = Key::String(name.as_bytes().to_vec());
-    match args.iter_mut().find(|(known, _)| *known == key) {
-        Some((_, slot)) => *slot = value,
-        None => args.push((key, value)),
-    }
+    crate::head::set(args, Key::String(name.as_bytes().to_vec()), value);
 }
 
 /// `wp_parse_args( $given, $defaults )`: the defaults, then the arguments.

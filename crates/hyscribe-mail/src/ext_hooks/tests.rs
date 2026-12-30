@@ -644,7 +644,10 @@ fn a_name_no_header_holds_is_not_sent() {
         crate::transport::message(&out, "<1@example.test>").is_some()
     };
     assert!(named("cv.pdf"));
-    assert!(!named("c v.pdf"));
+    // PHP quotes one with a space; the others are the disposition's alone.
+    assert!(named("c v.pdf"));
+    assert!(named("c\"v.pdf") && named("cv\u{e9}.pdf"));
+    assert!(!named("c\nv.pdf"));
 }
 
 /// A file the message did not attach is never added by a filter, nor one

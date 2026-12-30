@@ -350,7 +350,7 @@ pub(super) fn listing() -> Oracle {
         after_title: Vec::new(),
         before_sidebar: Vec::new(),
         after_sidebar: Vec::new(),
-        args: Vec::new(),
+        args: vec![(key("id"), text("sidebar-1"))],
     };
     Oracle {
         sidebars: vec![sidebar],
@@ -428,6 +428,53 @@ fn a_widget_s_form_deletes_changes_or_leaves_it() {
     assert_eq!(put(r#"{"form_data":"delete_widget="}"#), (200, false));
     let changed = r#"{"form_data":"widget-block[2][content]=x"}"#;
     assert_eq!(put(changed), (200, true));
+}
+
+/// The actions of the widgets' writes are handed WordPress's arguments: a
+/// saved widget with the sidebar it was in, one only moved none at all.
+#[test]
+fn the_actions_of_a_widget_s_writes_name_its_sidebar() {
+    let site = listing();
+    let told = |hook: &str, route: (&str, &str), body: &str| {
+        let ask = || answered(&site, route, body, (&site, Outcome::Written(2)));
+        let (served, fired) = hyscribe_testkit::hooks::recorded(&[], ask);
+        assert!(served.status < 300, "{route:?}");
+        let mut fired = fired.into_iter().filter(|fired| fired.0 == hook);
+        fired.next().map(|(_, _, args)| args)
+    };
+    let inactive = || text("wp_inactive_widgets");
+    let method = |request: &Value| {
+        let Value::Object { class, properties } = request else {
+            panic!("{request:?}");
+        };
+        assert_eq!(class, b"WP_REST_Request");
+        hyscribe_phpser::lookup(properties, "method").cloned()
+    };
+    let hook = "rest_after_save_widget";
+    let route = ("PUT", "widgets/block-2");
+    assert_eq!(told(hook, route, r#"{"sidebar":"sidebar-1"}"#), None);
+    let both = r#"{"sidebar":"sidebar-1","form_data":"widget-block[2][content]=x"}"#;
+    let args = told(hook, route, both).unwrap();
+    assert_eq!(args[..2], [text("block-2"), inactive()]);
+    assert_eq!(method(&args[2]), Some(text("PUT")));
+    assert_eq!(args[3], Value::Bool(false));
+
+    for body in ["{}", r#"{"force":true}"#] {
+        let route = ("DELETE", "widgets/block-2");
+        let args = told("rest_delete_widget", route, body).unwrap();
+        assert_eq!(args[..2], [text("block-2"), inactive()], "{body}");
+        assert!(matches!(&args[2], Value::Object { class, .. } if class == b"WP_REST_Response"));
+        assert_eq!(method(&args[3]), Some(text("DELETE")));
+    }
+
+    let hook = "rest_save_sidebar";
+    let body = r#"{"widgets":["block-2"]}"#;
+    let args = told(hook, ("PUT", "sidebars/wp_inactive_widgets"), body).unwrap();
+    let named = object([("id", inactive()), ("name", text("Inactive widgets"))]);
+    assert_eq!(args[0], named);
+    assert_eq!(method(&args[1]), Some(text("PUT")));
+    let args = told(hook, ("PUT", "sidebars/sidebar-1"), body).unwrap();
+    assert_eq!(args[0], Value::Array(site.sidebars[0].args.clone()));
 }
 
 /// A preview is the site's page for the widget and the instance it is sent.

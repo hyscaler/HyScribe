@@ -138,7 +138,12 @@ pub(crate) fn message(out: &Outgoing, id: &str) -> Option<Message> {
     }
     let mut parts = MultiPart::mixed().singlepart(part);
     for (file, bytes) in files {
-        let kind = ContentType::parse(&format!("{}; name={}", file.kind(), file.name())).ok()?;
+        let (mut kind, name) = (file.kind().to_string(), file.name());
+        // The disposition holds a name this one has no quoting for.
+        if name.is_ascii() && !name.contains(['"', '\\']) {
+            kind.push_str(&format!("; name=\"{name}\""));
+        }
+        let kind = ContentType::parse(&kind).ok()?;
         let attached = SinglePart::builder()
             .header(kind)
             .header(ContentTransferEncoding::Base64)

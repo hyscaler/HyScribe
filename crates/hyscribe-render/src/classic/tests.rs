@@ -380,7 +380,7 @@ fn an_author_archive_is_asked_by_name() {
 #[test]
 fn body_classes_are_split_at_blanks() {
     let of = |given: &Value| -> Vec<String> {
-        let classes = body_class_given(Some(given)).into_iter();
+        let classes = given_classes(Some(given)).into_iter();
         classes
             .map(|class| String::from_utf8(class).unwrap())
             .collect()
@@ -389,7 +389,7 @@ fn body_classes_are_split_at_blanks() {
     assert_eq!(of(&text("  a ")), ["", "a", ""]);
     assert_eq!(of(&array_of(vec![text("a b"), text("c")])), ["a b", "c"]);
     assert_eq!(of(&text("0")), [""; 0]);
-    assert!(body_class_given(None).is_empty());
+    assert!(given_classes(None).is_empty());
 }
 
 /// What the conditional tag `name` answers over `site` and `request`.

@@ -733,6 +733,7 @@ fn query_args(params: &Params, (per_page, page): (u64, u64)) -> Vec<(Key, Value)
     let mapped = [
         ("author", "author__in"),
         ("author_exclude", "author__not_in"),
+        ("author_email", "author_email"),
         ("exclude", "comment__not_in"),
         ("include", "comment__in"),
         ("offset", "offset"),
@@ -745,10 +746,13 @@ fn query_args(params: &Params, (per_page, page): (u64, u64)) -> Vec<(Key, Value)
         ("status", "status"),
         ("type", "type"),
     ];
-    let given = |(name, var): &(&str, &str)| Some(entry(var, params.get(name)?.clone()));
+    let set = |name: &str| params.get(name).filter(|value| **value != Value::Null);
+    let given = |(name, var): &(&str, &str)| Some(entry(var, set(name)?.clone()));
     let mut args: Vec<(Key, Value)> = mapped.iter().filter_map(given).collect();
-    if params.get("search").is_none() {
-        args.push(entry("search", text("")));
+    for name in ["author_email", "search"] {
+        if set(name).is_none() {
+            args.push(entry(name, text("")));
+        }
     }
     let orderby = match params.text("orderby").as_slice() {
         b"id" => b"comment_ID".to_vec(),
@@ -798,6 +802,14 @@ fn changed(
                 query.order = ordered(by, args.descending()?);
             }
             "type__not_in" => query.excluded_types.extend(args.texts(name)?),
+            "author_email" => {
+                let email = args.get(name)?.as_bytes()?;
+                query.author_email = (!email.is_empty()).then(|| email.to_vec());
+            }
+            "search" => {
+                let search = args.texts(name)?.concat();
+                query.search = (!search.is_empty()).then_some(search);
+            }
             "number" => per_page = args.per_page(name)?,
             "offset" => offset = args.number(name)?,
             _ => return None,

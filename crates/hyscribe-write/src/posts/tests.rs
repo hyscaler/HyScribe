@@ -2750,19 +2750,22 @@ async fn database_errors_end_the_rarer_paths() {
 }
 
 #[tokio::test]
-async fn post_formats_are_not_ported() {
+async fn a_post_with_a_format_is_deleted_with_its_link_to_it() {
     let _one = ONE_AT_A_TIME.lock().await;
-    let deleted = rolled_back(async |w, ctx| {
+    let left = rolled_back(async |w, ctx| {
         let term = w.insert_term(b"Aside", b"post-format-aside", 0).await?;
         let format = w
             .insert_term_taxonomy((term, "post_format"), b"", 0)
             .await?;
         let id = wp_insert_post(w, ctx, oracle_post("publish")).await?;
         w.add_relationship(id, format).await?;
-        wp_delete_post(w, ctx, id, true).await
+        let before = w.object_terms(id, "post_format").await?.len();
+        wp_delete_post(w, ctx, id, true).await?;
+        let after = w.object_terms(id, "post_format").await?.len();
+        Ok((before, after))
     })
     .await;
-    assert!(unported(deleted));
+    assert_eq!(left.unwrap(), (1, 0));
 }
 
 #[test]

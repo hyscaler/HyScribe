@@ -42,7 +42,6 @@ mod terms;
 mod text;
 
 pub use mods::Mods;
-pub use posts::split_term_ids;
 pub(crate) use posts::visible;
 pub(crate) use search_form::markup as search_form;
 pub(crate) use session::{loginout, register_link};
@@ -338,7 +337,7 @@ impl Classic {
             "body_class" => {
                 let background = (scope.custom_background)()?;
                 let embeds = supports("responsive-embeds");
-                let given = body_class_given(args.first());
+                let given = given_classes(args.first());
                 let classes = body_classes(site, request, theme, (embeds, background), &given);
                 [&b"class=\""[..], &classes, b"\""].concat()
             }
@@ -529,9 +528,10 @@ fn strings(arg: &Value) -> Vec<Vec<u8>> {
     }
 }
 
-/// `get_body_class()`'s `$css_class`: an array's values, or a text split
-/// at its blanks, where a leading one leaves an empty class as in PHP.
-fn body_class_given(given: Option<&Value>) -> Vec<Vec<u8>> {
+/// The `$css_class` of `get_body_class()` and `get_post_class()`: an array's
+/// values, or a text split at its blanks, where a leading one leaves an
+/// empty class as in PHP.
+fn given_classes(given: Option<&Value>) -> Vec<Vec<u8>> {
     match given.filter(|given| !given.is_empty()) {
         None => Vec::new(),
         Some(classes @ Value::Array(_)) => strings(classes),

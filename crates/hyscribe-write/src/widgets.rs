@@ -9,7 +9,7 @@ use hyscribe_phpser::{Key, Value, array_merge, is_empty_string};
 
 use crate::Error;
 use crate::options::{get_option, update_option};
-use crate::themes::{key, retrieve_widgets, set, sidebars_widgets, text};
+use crate::themes::{key, lists, retrieve_widgets, set, sidebars_widgets, text};
 
 pub use crate::themes::{RegisteredWidget, registered_widgets, set_sidebars_widgets};
 
@@ -88,15 +88,6 @@ fn next_key(list: &[(Key, Value)]) -> Result<i64, Error> {
     next.ok_or(Error::Unported("a sidebar's list past the integers"))
 }
 
-/// The widgets of each sidebar of `sidebars`, which PHP loops over.
-fn listed(sidebars: &Entries) -> Result<Vec<(Key, Entries)>, Error> {
-    let lists = sidebars.iter().map(|(sidebar, widgets)| match widgets {
-        Value::Array(widgets) => Ok((sidebar.clone(), widgets.clone())),
-        _ => Err(Error::Unported("a sidebar that is not a list of widgets")),
-    });
-    lists.collect()
-}
-
 /// `wp_set_sidebars_widgets()` of `lists`.
 async fn set_lists(write: &mut Write<'_>, lists: Vec<(Key, Entries)>) -> Result<(), Error> {
     let sidebars = lists.into_iter();
@@ -119,7 +110,7 @@ fn change(lists: &mut Vec<(Key, Entries)>, sidebar: &Key, change: impl FnOnce(&m
 /// `wp_assign_widget_to_sidebar()`: the widget `id` taken out of the other
 /// sidebars and added to the end of `sidebar`'s, or to none where it is empty.
 pub async fn assign(write: &mut Write<'_>, id: &[u8], sidebar: &[u8]) -> Result<(), Error> {
-    let mut lists = listed(&sidebars_widgets(write).await?)?;
+    let mut lists = lists(&sidebars_widgets(write).await?)?;
     // An integer key is never the string PHP compares it with.
     let target = Key::String(sidebar.to_vec());
     let id = Value::String(id.to_vec());
@@ -146,7 +137,7 @@ pub async fn set_sidebar(
     sidebar: &[u8],
     widgets: Vec<Value>,
 ) -> Result<(), Error> {
-    let original = listed(&sidebars_widgets(write).await?)?;
+    let original = lists(&sidebars_widgets(write).await?)?;
     let mut lists = original.clone();
     let target = Key::String(sidebar.to_vec());
     let inactive = key(INACTIVE);

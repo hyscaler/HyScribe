@@ -102,7 +102,7 @@ enum Adjacent {
 
 /// `explode( ' and ' or ',', $excluded_terms )` of a string, each part as
 /// `intval()` reads it: the IDs, none checked.
-pub fn split_term_ids(list: &[u8]) -> Vec<i64> {
+fn split_term_ids(list: &[u8]) -> Vec<i64> {
     let split: &[u8] = if contains(list, b" and ") {
         b" and "
     } else {
@@ -404,7 +404,7 @@ impl Classic {
                             .map(<[u8]>::to_vec),
                     ),
                     None => list(
-                        given_classes(one(0))
+                        super::given_classes(one(0))
                             .into_iter()
                             .map(|c| esc_attr(&c).into_bytes()),
                     ),
@@ -686,7 +686,7 @@ impl Classic {
     /// `get_post_class( $class, $post )` joined by spaces, as the theme's
     /// support for thumbnails decides the `has-post-thumbnail` class.
     pub(super) fn classes(&self, scope: &Scope<'_>, post: &Post, first: Option<&Value>) -> Vec<u8> {
-        let given = given_classes(first).join(&b' ');
+        let given = super::given_classes(first).join(&b' ');
         let given = String::from_utf8_lossy(&given);
         let classes = post_class(scope.site, Some(scope.request), &given, post);
         // Only a theme that supports thumbnails marks a post with one.
@@ -698,19 +698,5 @@ impl Classic {
             .split(|&b| b == b' ')
             .filter(|c| *c != b"has-post-thumbnail");
         kept.collect::<Vec<_>>().join(&b' ')
-    }
-}
-
-/// The classes `post_class()` is given: an array's values or one string's.
-fn given_classes(first: Option<&Value>) -> Vec<Vec<u8>> {
-    match first {
-        Some(Value::Array(classes)) => classes.iter().map(|(_, c)| c.to_php_string()).collect(),
-        Some(class) => class
-            .to_php_string()
-            .split(u8::is_ascii_whitespace)
-            .filter(|c| !c.is_empty())
-            .map(<[u8]>::to_vec)
-            .collect(),
-        None => Vec::new(),
     }
 }

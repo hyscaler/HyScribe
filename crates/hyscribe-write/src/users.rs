@@ -827,7 +827,14 @@ pub async fn retrieve_password(
     }
     let hook = "lostpassword_user_data";
     let (user, found) = checked(hook, || apply_filters(hook, user, &[&errors]));
-    let (shown_errors, shown_user) = (shown_error(errors.as_ref()), shown_user(user));
+    let shown_user = match user {
+        Some(id) => {
+            let login = write.user(id).await?.map(|(login, _)| login);
+            checked_user(id, login.as_deref())
+        }
+        None => Value::Bool(false),
+    };
+    let shown_errors = shown_error(errors.as_ref());
     let hook = "lostpassword_post";
     let ((), posted) = checked(hook, || do_action(hook, &[&shown_errors, &shown_user]));
     let hook = "lostpassword_errors";
@@ -857,12 +864,6 @@ pub async fn retrieve_password(
 fn shown_error(errors: Option<&Refusal>) -> Value {
     let errors = errors.map(|e| [(e.code, e.message.as_str())]);
     wp_error(errors.as_ref().map_or(&[], |e| e.as_slice()))
-}
-
-/// The `WP_User` of `retrieve_password()` as the hooks are handed it, none
-/// as `false`.
-fn shown_user(user: Option<u64>) -> Value {
-    user.map_or(Value::Bool(false), |id| checked_user(id, None))
 }
 
 /// The refusal an extension's answer to `lostpassword_errors` makes: its

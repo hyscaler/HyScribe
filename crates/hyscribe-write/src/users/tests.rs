@@ -1823,7 +1823,8 @@ async fn an_extension_can_refuse_a_lost_password_request() {
         assert_eq!(refusal.message, "<b>No</b>");
         let seen = hooks.seen.lock().unwrap().clone();
         assert_eq!(seen[0][0], wp_error(&[]));
-        assert_eq!(seen[0][1], hyscribe_model::form_errors::wp_user(id, None));
+        let user = hyscribe_model::form_errors::wp_user(id, Some(b"oracle-lost"));
+        assert_eq!(seen[0][1], user);
 
         // Core's own error stays, and an unknown account is handed as false.
         let hooks = refusing(wp_error(&[("any", "Ext")]));

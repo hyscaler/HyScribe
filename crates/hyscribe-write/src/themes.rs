@@ -375,7 +375,7 @@ type Sidebars = Vec<(Key, Widgets)>;
 
 /// The sidebars of an option's array, each a list of widgets, else not
 /// ported.
-fn lists(entries: &[(Key, Value)]) -> Result<Sidebars, Error> {
+pub(crate) fn lists(entries: &[(Key, Value)]) -> Result<Sidebars, Error> {
     entries
         .iter()
         .map(|(sidebar, widgets)| match widgets {

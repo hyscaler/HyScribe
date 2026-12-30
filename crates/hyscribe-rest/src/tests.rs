@@ -990,6 +990,45 @@ fn a_collection_filter_can_restore_an_excluded_item_but_must_finish() {
     }
 }
 
+/// The comments filter is always told an address and a search, and narrows
+/// the list by either.
+#[test]
+fn a_comment_filter_can_ask_for_an_address_or_a_search() {
+    use hyscribe_testkit::hooks::recorded;
+
+    let hook = "rest_comment_query";
+    let target = "/?rest_route=/wp/v2/comments&_fields=id";
+    let ask = || get(content::default_install(), "visitor", target);
+    let (before, fired) = recorded(&[], ask);
+    let (_, args, _) = fired.into_iter().find(|(name, ..)| name == hook).unwrap();
+    let one = br#"[{"id":1}]"#;
+    assert_eq!(before.body, one);
+    for (name, value, body) in [
+        ("author_email", "wapuu@wordpress.example", &one[..]),
+        ("author_email", "other@wordpress.example", b"[]"),
+        ("search", "Gravatar", one),
+        ("search", "not in any comment", b"[]"),
+    ] {
+        assert_eq!(args.get_str(name), Some(&text("")), "{name}");
+        let mut args = args.clone();
+        hyscribe_phpser::wp_array_set(&mut args, &[name], text(value));
+        let served = recorded(&[(hook, args)], ask).0;
+        assert_eq!(
+            (served.status, &*served.body),
+            (200, body),
+            "{name} {value}"
+        );
+    }
+    // One asked for and taken back lists them all again.
+    let narrowed = format!("{target}&search=not+in+any+comment");
+    let ask = || get(content::default_install(), "visitor", &narrowed);
+    let (none, fired) = recorded(&[], ask);
+    assert_eq!(none.body, b"[]");
+    let (_, mut args, _) = fired.into_iter().find(|(name, ..)| name == hook).unwrap();
+    hyscribe_phpser::wp_array_set(&mut args, &["search"], text(""));
+    assert_eq!(recorded(&[(hook, args)], ask).0.body, one);
+}
+
 #[test]
 fn the_post_filter_gets_sticky_ids_and_the_taxonomy_clause() {
     use crate::response::{int, list};

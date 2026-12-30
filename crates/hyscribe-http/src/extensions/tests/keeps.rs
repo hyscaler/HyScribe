@@ -503,7 +503,10 @@ async fn an_argument_of_another_type_refuses_the_collection() {
     asked[0].1.push(nine);
     let excluded = "posts&search=-words&orderby=relevance";
     asked.push((excluded, vec![r#""post__not_in":[1]"#.into()]));
-    asked[2].1.push(r#""type__not_in":[1]"#.into());
+    let more = ["type__not_in", "author_email", "search"];
+    asked[2]
+        .1
+        .extend(more.map(|name| format!(r#""{name}":[1]"#)));
     asked.push(("comments&parent=5", vec![r#""parent":1"#.into()]));
     let mut served = Vec::new();
     for (path, all) in asked {

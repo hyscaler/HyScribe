@@ -115,11 +115,14 @@ pub(crate) enum CommentsOf {
     Posts(Box<PostQuery>),
 }
 
-/// The feed of `page`, with `comments` for a comment feed.
+/// The feed of `page`, with `comments` for a comment feed. A feed that
+/// lists no comments still takes the last comment's change into its
+/// `Last-Modified` and `ETag` with `comment_time`, as `WP::send_headers()`
+/// does for the feed of a single request.
 pub(crate) async fn outcome(
     site: &Site,
     page: impl Future<Output = Result<Page, DbError>>,
-    comments: Option<CommentsOf>,
+    (comments, comment_time): (Option<CommentsOf>, bool),
     format: Format,
     redirect: Option<String>,
     not_found: bool,
@@ -131,38 +134,48 @@ pub(crate) async fn outcome(
         .filter(|kind| kind.public)
         .map(|kind| kind.name.as_str())
         .collect();
-    let (page, last_post, comments) = tokio::join!(
+    let comment_time = comment_time && comments.is_none();
+    let (page, last_post, comments, last_comment) = tokio::join!(
         page,
         site.db.last_post_modified(&public),
-        listed(site, comments)
+        listed(site, comments),
+        async {
+            if comment_time {
+                site.db.last_comment_modified().await
+            } else {
+                Ok(None)
+            }
+        }
     );
     // Each read's error, if any, as `?` would give it.
     page.and_then(|page| {
         last_post.and_then(|last_post| {
-            comments.map(|comments| {
-                let changed = match &comments {
-                    Some(comments) => last_post.clone().max(comments.last.clone()),
-                    None => last_post.clone(),
-                };
-                let last_modified = last_modified(changed.as_deref(), page.request.now);
-                let etag = format!("\"{}\"", md5(last_modified.as_bytes()));
-                let charset = site.option("blog_charset");
-                let content_type = format!("{}; charset={charset}", format.content_type());
-                let feed = Feed {
-                    last_post,
-                    comments,
-                    format,
-                    redirect,
-                    not_found,
-                    sent: [
-                        ("Content-Type", content_type),
-                        ("Last-Modified", last_modified),
-                        ("ETag", etag),
-                    ],
-                    current: false,
-                };
-                feed_outcome(page, feed)
-            })
+            comments
+                .and_then(|comments| last_comment.map(|last| (comments, last)))
+                .map(|(comments, last_comment)| {
+                    let changed = match &comments {
+                        Some(comments) => last_post.clone().max(comments.last.clone()),
+                        None => last_post.clone().max(last_comment),
+                    };
+                    let last_modified = last_modified(changed.as_deref(), page.request.now);
+                    let etag = format!("\"{}\"", md5(last_modified.as_bytes()));
+                    let charset = site.option("blog_charset");
+                    let content_type = format!("{}; charset={charset}", format.content_type());
+                    let feed = Feed {
+                        last_post,
+                        comments,
+                        format,
+                        redirect,
+                        not_found,
+                        sent: [
+                            ("Content-Type", content_type),
+                            ("Last-Modified", last_modified),
+                            ("ETag", etag),
+                        ],
+                        current: false,
+                    };
+                    feed_outcome(page, feed)
+                })
         })
     })
 }

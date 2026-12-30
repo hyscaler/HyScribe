@@ -965,3 +965,25 @@ fn styles_enqueued_in_a_template_are_queued() {
     assert_eq!(assets.styles, ["last"]);
     assert_eq!(site.phases.take(), [true, false]);
 }
+
+/// A block with fit text keeps the static font size of its markup, which
+/// the script sizes, while another block's custom size becomes the fluid
+/// one of the theme.
+#[test]
+fn fit_text_keeps_the_static_font_size() {
+    let theme = twentytwentyfive();
+    let heading = |attrs: &str| {
+        render(
+            &theme,
+            &format!(
+                "<!-- wp:heading {{{attrs}\"style\":{{\"typography\":{{\"fontSize\":\"2.5rem\"}}}}}} --><h2 class=\"wp-block-heading\" style=\"font-size:2.5rem\">Hi</h2><!-- /wp:heading -->"
+            ),
+        )
+    };
+    let fits = heading("\"fitText\":true,");
+    assert!(fits.contains("font-size:2.5rem\""), "{fits}");
+    assert!(!fits.contains("clamp("), "{fits}");
+    let fluid = heading("");
+    assert!(fluid.contains("font-size:clamp("), "{fluid}");
+    assert!(!fluid.contains("font-size:2.5rem"), "{fluid}");
+}

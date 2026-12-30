@@ -50,6 +50,7 @@ mod file_block;
 #[cfg(test)]
 #[path = "tests/fixture.rs"]
 mod fixture;
+mod fluid_font;
 pub mod formatting;
 mod gallery;
 pub mod global;
@@ -98,6 +99,7 @@ pub mod theme;
 mod title;
 pub mod types;
 mod variations;
+mod visibility;
 mod widgets;
 pub mod xml;
 

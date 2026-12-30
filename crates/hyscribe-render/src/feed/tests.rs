@@ -258,6 +258,34 @@ fn icon_titles() {
     assert!(atom.contains("</generator>\n<icon>http://127.0.0.1:8081/i.png</icon>\n"));
 }
 
+/// `bloginfo_rss()` turns a named entity of the description into a numeric
+/// one, in each feed that prints it, where `get_bloginfo_rss()` leaves it.
+#[test]
+fn the_description_is_printed_with_numeric_entities() {
+    let theme = twentytwentyfive();
+    let site = Changed {
+        base: DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        state: json_decode(br#"{"options":{"blogdescription":"Caf&eacute; &amp; more"}}"#).unwrap(),
+    };
+    let request = Request {
+        feed: true,
+        ..Request::default()
+    };
+    let rss = String::from_utf8(rss2(&theme, &site, &request, b"T", None, None)).unwrap();
+    assert!(
+        rss.contains("<description>Caf&#233; &#38; more</description>"),
+        "{rss}"
+    );
+    let atom = String::from_utf8(atom(&theme, &site, &request, b"T", None, None)).unwrap();
+    assert!(
+        atom.contains("<subtitle type=\"text\">Caf&#233; &#38; more</subtitle>"),
+        "{atom}"
+    );
+    assert_eq!(bloginfo(b"Caf&eacute;"), b"Caf&eacute;");
+}
+
 /// The comments of a case, as the oracle's feed query found them.
 fn feed_comments(state: &Value) -> Vec<Comment> {
     let text = |row: &Value, name| row.get_str(name).unwrap().to_php_string();

@@ -6,6 +6,7 @@
 //! (docs/SECURITY_MODEL.md), so its sitemaps are served only where
 //! AUTHOR_ARCHIVES allows author archives.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use hyscribe_model::hooks::{
     apply_filters, apply_filters_among_untyped_with, do_action_printing, has_action, has_filter,
 };
 use hyscribe_model::{OrderBy, PostQuery, UserQuery};
-use hyscribe_phpser::{Value, is_empty_string, lookup};
+use hyscribe_phpser::{Key, Value, is_empty_string, lookup};
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting;
 use hyscribe_render::sitemap::{self, Entry};
@@ -23,10 +24,15 @@ use hyscribe_render::sitemap::{self, Entry};
 use crate::query::absint;
 use crate::{Outcome, Site, not_found};
 
-/// `wp_sitemaps_get_max_urls()`.
-const MAX_URLS: u32 = 2000;
+/// `wp_sitemaps_get_max_urls()` before its filter.
+const MAX_URLS: i64 = 2000;
 
-/// The post types and taxonomies with sitemaps, in registration order.
+/// The most URLs a sitemap may list, as the sitemaps protocol has it: an
+/// answer of `wp_sitemaps_max_urls` outside 1 to this leaves core's value.
+const PROTOCOL_MAX_URLS: i64 = 50_000;
+
+/// The post types and taxonomies of core with sitemaps, in registration
+/// order; the extensions' public, viewable ones follow.
 const POST_TYPES: [&str; 2] = ["post", "page"];
 const TAXONOMIES: [&str; 3] = ["category", "post_tag", "post_format"];
 
@@ -64,11 +70,90 @@ pub(crate) fn asked(query: &HashMap<String, String>) -> bool {
 /// index, as the `wp_sitemaps_enabled` filter answers.
 fn enabled(site: &Site) -> bool {
     let public = !is_empty_string(site.option("blog_public").as_bytes());
-    let running = site.running.as_ref();
-    if !running.is_some_and(|running| running.request.attached("wp_sitemaps_enabled")) {
-        return public;
+    filtered("wp_sitemaps_enabled", public, &[])
+}
+
+/// `apply_filters()` where an extension has a callback on `hook`, which may
+/// block; the value as it was otherwise.
+fn filtered<T: 'static>(hook: &str, value: T, args: &[&dyn Any]) -> T {
+    if has_filter(hook) {
+        tokio::task::block_in_place(|| apply_filters(hook, value, args))
+    } else {
+        value
     }
-    tokio::task::block_in_place(|| apply_filters("wp_sitemaps_enabled", public, &[]))
+}
+
+/// `wp_sitemaps_get_max_urls( $object_type )`.
+fn max_urls(object_type: &'static str) -> u32 {
+    let given = filtered("wp_sitemaps_max_urls", MAX_URLS, &[&object_type]);
+    let bounded = (1..=PROTOCOL_MAX_URLS).contains(&given);
+    u32::try_from(if bounded { given } else { MAX_URLS }).unwrap_or(2000)
+}
+
+/// Whether the provider `name` stays registered through the
+/// `wp_sitemaps_add_provider` filter. The provider itself, an object in
+/// PHP, stands as `true`; any other answer is no provider and leaves it out.
+fn provider(name: &'static str) -> bool {
+    let answer = filtered("wp_sitemaps_add_provider", Value::Bool(true), &[&name]);
+    answer == Value::Bool(true)
+}
+
+/// `get_object_subtypes()` of the posts provider: the public post types
+/// that are viewable but the attachment, core's first, then the
+/// extensions' in the order registered, as the `wp_sitemaps_post_types`
+/// filter leaves them.
+fn post_subtypes(site: &Site) -> Vec<String> {
+    let own = site
+        .rewriter
+        .post_types
+        .iter()
+        .filter(|kind| kind.public && kind.viewable() && kind.name != "attachment")
+        .map(|kind| kind.name.clone());
+    subtypes("wp_sitemaps_post_types", &POST_TYPES, own)
+}
+
+/// `get_object_subtypes()` of the taxonomies provider: the public, viewable
+/// taxonomies, as the `wp_sitemaps_taxonomies` filter leaves them.
+fn taxonomy_subtypes(site: &Site) -> Vec<String> {
+    let own = site
+        .rewriter
+        .taxonomies
+        .iter()
+        .filter(|kind| kind.public && kind.queryable)
+        .map(|kind| kind.name.clone());
+    subtypes("wp_sitemaps_taxonomies", &TAXONOMIES, own)
+}
+
+/// The core subtypes and the extensions' (each once) given to `hook`, as an
+/// array keyed by name where PHP has the type objects. The list is those of
+/// an answered array's keys that are such names, in its order: no subtype
+/// can be made up. An answer that is no array leaves the list as it is.
+fn subtypes(hook: &str, core: &[&str], own: impl Iterator<Item = String>) -> Vec<String> {
+    let mut names: Vec<String> = core.iter().map(|name| (*name).to_owned()).collect();
+    for name in own {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let entry = |name: &String| {
+        let fields = vec![(
+            Key::String(b"name".to_vec()),
+            Value::String(name.clone().into_bytes()),
+        )];
+        (
+            Key::from_php_string(name.clone().into_bytes()),
+            Value::Array(fields),
+        )
+    };
+    let offered = Value::Array(names.iter().map(entry).collect());
+    let Value::Array(answer) = filtered(hook, offered, &[]) else {
+        return names;
+    };
+    answer
+        .iter()
+        .filter_map(|(key, _)| String::from_utf8(key.to_php_string()).ok())
+        .filter(|name| names.contains(name))
+        .collect()
 }
 
 /// The sitemap or 404 of the sitemap query var; `None` without it.
@@ -94,7 +179,7 @@ async fn route(
     let paged = absint(var("paged")).max(1);
     let subtype = sanitize_text_field(var("sitemap-subtype"));
     let subtype = subtype.as_str();
-    if !providers(site).any(|pair| pair == (map, subtype))
+    if !listed(site, map).iter().any(|listed| listed == subtype)
         || paged > max_pages(site, map, subtype).await?
     {
         return Ok(missing());
@@ -173,42 +258,50 @@ fn robots_txt(text: String, sitemap: &str, public: bool) -> Vec<u8> {
     }
 }
 
-fn providers(site: &Site) -> impl Iterator<Item = (&'static str, &'static str)> {
-    POST_TYPES
-        .into_iter()
-        .map(|t| ("posts", t))
-        .chain(TAXONOMIES.into_iter().map(|t| ("taxonomies", t)))
-        .chain(site.author_archives.then_some(("users", "")))
+/// The subtypes of the provider `map` that have a sitemap; the users
+/// provider has one without a subtype. Author archives name logins, so its
+/// sitemap is there only where they are allowed.
+fn listed(site: &Site, map: &str) -> Vec<String> {
+    match map {
+        "posts" if provider("posts") => post_subtypes(site),
+        "taxonomies" if provider("taxonomies") => taxonomy_subtypes(site),
+        "users" if site.author_archives && provider("users") => vec![String::new()],
+        _ => Vec::new(),
+    }
 }
 
-fn pages(found: u64, home: bool) -> u64 {
-    found.div_ceil(u64::from(MAX_URLS)).max(u64::from(home))
+fn pages(found: u64, max: u32, home: bool) -> u64 {
+    found.div_ceil(u64::from(max)).max(u64::from(home))
 }
 
 /// The index and the individual files use the same counts. Check the
 /// count before asking the database for a visitor's offset.
 async fn max_pages(site: &Site, map: &str, subtype: &str) -> Result<u64, DbError> {
-    let found = match map {
-        "posts" => site.db.count_posts(&of_type(subtype, 1)).await?,
-        "taxonomies" => site.db.count_terms_with_posts(subtype).await?,
+    let (found, object_type) = match map {
+        "posts" => (site.db.count_posts(&of_type(subtype, 1, 1)).await?, "post"),
+        "taxonomies" => (site.db.count_terms_with_posts(subtype).await?, "term"),
         _ => {
-            site.db
-                .count_user_query(&UserQuery {
-                    published: Some(post_types(site)),
-                    ..UserQuery::default()
-                })
-                .await?
+            let authors = UserQuery {
+                published: Some(post_types(site)),
+                ..UserQuery::default()
+            };
+            (site.db.count_user_query(&authors).await?, "user")
         }
     };
-    Ok(pages(found, lists_home(site, subtype)))
+    let max = max_urls(object_type);
+    Ok(pages(found, max, lists_home(site, subtype)))
 }
 
 /// Each page of each sitemap in registration order.
 async fn index(site: &Site) -> Result<Vec<Vec<u8>>, DbError> {
     let mut locs = Vec::new();
-    for (map, subtype) in providers(site) {
-        let pages = max_pages(site, map, subtype).await?;
-        locs.extend((1..=pages).map(|page| sitemap_url(site, map, subtype, page).into_bytes()));
+    for map in ["posts", "taxonomies", "users"] {
+        for subtype in listed(site, map) {
+            let pages = max_pages(site, map, &subtype).await?;
+            locs.extend(
+                (1..=pages).map(|page| sitemap_url(site, map, &subtype, page).into_bytes()),
+            );
+        }
     }
     Ok(locs)
 }
@@ -235,12 +328,12 @@ fn lists_home(site: &Site, post_type: &str) -> bool {
 }
 
 /// Page `paged` of the published posts of `post_type`, by ID.
-fn of_type(post_type: &str, paged: u64) -> PostQuery {
+fn of_type(post_type: &str, paged: u64, max: u32) -> PostQuery {
     PostQuery {
         post_types: vec![post_type.into()],
         order: vec![(OrderBy::Id, true)],
-        limit: MAX_URLS,
-        offset: u32::try_from((paged - 1).saturating_mul(u64::from(MAX_URLS))).unwrap_or(u32::MAX),
+        limit: max,
+        offset: u32::try_from((paged - 1).saturating_mul(u64::from(max))).unwrap_or(u32::MAX),
         ..PostQuery::default()
     }
 }
@@ -264,7 +357,10 @@ async fn posts(site: &Arc<Site>, post_type: &str, paged: u64) -> Result<Vec<Entr
             lastmod: modified.and_then(|gmt| w3c(gmt, site.zone())),
         });
     }
-    let posts = site.db.posts(&of_type(post_type, paged)).await?;
+    let posts = site
+        .db
+        .posts(&of_type(post_type, paged, max_urls("post")))
+        .await?;
     let dates: Vec<Option<String>> = posts
         .iter()
         .map(|p| w3c(&p.modified_gmt, site.zone()))
@@ -281,11 +377,9 @@ async fn posts(site: &Arc<Site>, post_type: &str, paged: u64) -> Result<Vec<Entr
 /// `WP_Sitemaps_Taxonomies::get_url_list()`: the terms with posts, linked
 /// as get_term_link() links them.
 async fn terms(site: &Arc<Site>, taxonomy: &str, paged: u64) -> Result<Vec<Entry>, DbError> {
-    let offset = (paged - 1).saturating_mul(u64::from(MAX_URLS));
-    let terms = site
-        .db
-        .terms_with_posts(taxonomy, MAX_URLS.into(), offset)
-        .await?;
+    let max = u64::from(max_urls("term"));
+    let offset = (paged - 1).saturating_mul(max);
+    let terms = site.db.terms_with_posts(taxonomy, max, offset).await?;
     Ok(site
         .term_links(taxonomy, terms)
         .await
@@ -302,12 +396,13 @@ async fn terms(site: &Arc<Site>, taxonomy: &str, paged: u64) -> Result<Vec<Entry
 /// as `get_author_posts_url()` links them, with no lastmod, which PHP
 /// leaves out.
 async fn users(site: &Arc<Site>, paged: u64) -> Result<Vec<Entry>, DbError> {
-    let offset = (paged - 1).saturating_mul(u64::from(MAX_URLS));
+    let max = u64::from(max_urls("user"));
+    let offset = (paged - 1).saturating_mul(max);
     let found = site
         .db
         .user_query(&UserQuery {
             published: Some(post_types(site)),
-            limit: Some(u64::from(MAX_URLS)),
+            limit: Some(max),
             offset,
             ..UserQuery::default()
         })

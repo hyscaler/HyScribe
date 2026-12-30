@@ -3917,7 +3917,11 @@ async fn found(
         let missing = page.request.not_found && Paging::of(query).is_paged();
         let comments = comments.filter(|_| !missing && !error);
         let missing = missing || explicit;
+        // The posts page, asked for by `page_id` or `pagename`, lists no
+        // comments but its headers count their last change.
+        let comment_time = posts_page.is_some() && !flag("withoutcomments");
         let page = std::future::ready(Ok(page));
+        let comments = (comments, comment_time);
         return feed::outcome(site, page, comments, format, redirect, missing).await;
     }
     match single {
@@ -4066,7 +4070,15 @@ async fn found(
                             },
                         ))
                     };
-                    return feed::outcome(site, page, comments, format, redirect, feed_404).await;
+                    return feed::outcome(
+                        site,
+                        page,
+                        (comments, false),
+                        format,
+                        redirect,
+                        feed_404,
+                    )
+                    .await;
                 }
                 (None, Some(post)) => match elsewhere(&post) {
                     Some(location) => Outcome::Redirect(location),
@@ -5036,7 +5048,7 @@ async fn error_404_feed(
     feed::outcome(
         site,
         std::future::ready(Ok(page)),
-        None,
+        (None, false),
         format,
         None,
         explicit,

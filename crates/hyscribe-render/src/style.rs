@@ -415,7 +415,8 @@ fn classnames(value: &Value, definition: &Definition) -> Vec<String> {
             None => Some((*class).to_string()),
             Some(property_key) => {
                 let slug = preset_slug(value, property_key);
-                (!slug.is_empty()).then(|| class.replace("$slug", &slug))
+                // PHP tests the slug as a boolean, which `0` is not.
+                (!slug.is_empty() && slug != "0").then(|| class.replace("$slug", &slug))
             }
         })
         .collect()

@@ -83,6 +83,7 @@ fn statuses_never_widen_what_is_seen() {
     }
     let user = Viewer {
         user: 3,
+        read: true,
         read_private: vec!["product".into()],
         toolbar: false,
     };

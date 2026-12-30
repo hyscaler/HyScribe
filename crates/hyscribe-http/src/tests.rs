@@ -3657,8 +3657,9 @@ async fn sitemaps_append_the_index_to_filtered_robots_txt() {
         &[("robots_txt", Value::String(b"Custom\n".to_vec()))],
         || sitemaps::robots(&site),
     );
-    assert_eq!(fired[0], ("do_robotstxt".into(), Value::Null, vec![]));
-    assert_eq!(fired[1].2, [Value::Bool(true)]);
+    let hook = |name: &str| fired.iter().find(|f| f.0 == name).unwrap();
+    assert_eq!(hook("do_robotstxt").2, []);
+    assert_eq!(hook("robots_txt").2, [Value::Bool(true)]);
     assert_eq!(
         String::from_utf8(answered).unwrap(),
         format!("Custom\n{line}")
@@ -6810,6 +6811,7 @@ mod admin_callbacks;
 pub(crate) mod classic;
 pub(crate) mod comment_form;
 mod discussion;
+mod feed_headers;
 pub(crate) mod old_slug;
 mod pagination_links;
 mod password_required;

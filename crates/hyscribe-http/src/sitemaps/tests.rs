@@ -55,6 +55,209 @@ async fn an_extension_s_public_type_makes_its_authors_listed() {
     assert_eq!(with, ["http://127.0.0.1:8081/?author=1", author]);
 }
 
+/// Answers what `answer` makes of each `wp_sitemaps_*` filter.
+struct Answers(Answer);
+
+type Answer = Box<dyn Fn(&str, Value, &[Value]) -> Value + Send + Sync>;
+
+impl hyscribe_model::hooks::Dispatch for Answers {
+    fn attached(&self, hook: &str) -> bool {
+        hook.starts_with("wp_sitemaps_")
+    }
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        (self.0)(hook, value, args)
+    }
+    fn action(&self, _hook: &str, _args: &[Value]) {}
+}
+
+/// Where `future` runs with the extensions answering as `answer` does.
+async fn answering<F: std::future::Future>(
+    answer: impl Fn(&str, Value, &[Value]) -> Value + Send + Sync + 'static,
+    future: F,
+) -> F::Output {
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(Answers(Box::new(answer)));
+    hyscribe_model::hooks::within(Some(dispatch), future).await
+}
+
+fn keyed(names: &[&str]) -> Value {
+    let entry = |name: &&str| {
+        (
+            Key::String(name.as_bytes().to_vec()),
+            Value::Array(Vec::new()),
+        )
+    };
+    Value::Array(names.iter().map(entry).collect())
+}
+
+/// The types and taxonomies an extension registers public and viewable are
+/// in the index and have their sitemaps, in registration order after core's;
+/// a private one has none. The filters of the max URLs, the post types, the
+/// taxonomies and the providers shape them, and an answer out of bounds
+/// leaves core's value.
+#[tokio::test(flavor = "multi_thread")]
+async fn extensions_types_and_the_sitemap_filters() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: hyscribe_testkit::saves::name().into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let post = |id: u32, name: &str| {
+        format!(
+            "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES ({id}, 1, '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', '{name}', '', 'publish', 'closed', 'closed', '', '{name}', '', '', '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', 0, '', 0, 'ext_product', '', 0);"
+        )
+    };
+    let sql = [
+        post(9910, "boots"),
+        post(9911, "shoes"),
+        "INSERT INTO wp_terms (term_id, name, slug, term_group) VALUES (9920, 'Footwear', 'footwear', 0);".into(),
+        "INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, parent, count) VALUES (9920, 9920, 'ext_product_cat', '', 0, 2);".into(),
+        "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';".into(),
+        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_catalog', '1', 'auto');".into(),
+    ];
+    execute(&db, &sql.join("\n")).await;
+    hyscribe_db::cache::flush(&db);
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = dir.path().join("plugins");
+    crate::extensions::tests::install(&plugins);
+    let site = Arc::into_inner(site(&db, dir.path(), "").await)
+        .unwrap()
+        .with_extensions(&plugins, &plugins);
+    let running = crate::extensions::request(&site, "/").unwrap();
+    let mut site = Site {
+        running: Some(running),
+        ..site
+    };
+    site.build_rewriter();
+    let site = Arc::new(site);
+    let text = |locs: Vec<Vec<u8>>| -> Vec<String> {
+        locs.into_iter()
+            .map(|loc| String::from_utf8(loc).unwrap())
+            .collect()
+    };
+    let home = "http://127.0.0.1:8081/?sitemap=";
+    let product = format!("{home}posts&sitemap-subtype=ext_product&paged=");
+    let category = format!("{home}taxonomies&sitemap-subtype=ext_product_cat&paged=1");
+
+    let plain = text(index(&site).await.unwrap());
+    assert!(plain.contains(&format!("{product}1")), "{plain:?}");
+    assert!(plain.contains(&category), "{plain:?}");
+    let types = post_subtypes(&site);
+    assert_eq!(types[..2], ["post", "page"]);
+    assert!(types.contains(&"ext_product".to_string()), "{types:?}");
+    assert!(!types.contains(&"ext_coupon".to_string()), "{types:?}");
+    assert!(!types.contains(&"attachment".to_string()), "{types:?}");
+    assert_eq!(posts(&site, "ext_product", 1).await.unwrap().len(), 2);
+    assert_eq!(terms(&site, "ext_product_cat", 1).await.unwrap().len(), 1);
+
+    // Each page holds as many URLs as the filter allows, per object type.
+    let one = |hook: &str, value: Value, args: &[Value]| match (hook, args) {
+        ("wp_sitemaps_max_urls", [Value::String(kind)]) if kind == b"post" => Value::Int(1),
+        _ => value,
+    };
+    let paged = answering(one, async { text(index(&site).await.unwrap()) }).await;
+    assert!(paged.contains(&format!("{product}2")), "{paged:?}");
+    assert!(!paged.contains(&format!("{product}3")), "{paged:?}");
+    assert!(paged.contains(&category), "{paged:?}");
+    let first = answering(one, async { posts(&site, "ext_product", 2).await.unwrap() }).await;
+    assert_eq!(first.len(), 1);
+
+    // An answer outside 1 to 50000, or not an integer, leaves 2000.
+    for bad in [
+        Value::Int(0),
+        Value::Int(-5),
+        Value::Int(50_001),
+        Value::Null,
+    ] {
+        let answer = move |_: &str, _: Value, _: &[Value]| bad.clone();
+        let kept = answering(answer, async { max_urls("post") }).await;
+        assert_eq!(kept, 2000);
+    }
+    let wide = |_: &str, _: Value, _: &[Value]| Value::Int(50_000);
+    assert_eq!(answering(wide, async { max_urls("user") }).await, 50_000);
+
+    // A page past the last, or a sitemap of a provider left out, is a 404.
+    let asked = |map: &str, subtype: &str, page: &str| {
+        HashMap::from([
+            ("sitemap".to_string(), map.to_string()),
+            ("sitemap-subtype".to_string(), subtype.to_string()),
+            ("paged".to_string(), page.to_string()),
+        ])
+    };
+    let missing = |outcome: &Outcome| matches!(outcome, Outcome::Page(p) if p.request.not_found);
+    for (page, gone) in [("2", false), ("3", true)] {
+        let query = asked("posts", "ext_product", page);
+        let on = move |hook: &str, value: Value, args: &[Value]| match hook {
+            "wp_sitemaps_enabled" => Value::Bool(true),
+            _ => one(hook, value, args),
+        };
+        let shown = answering(on, async { route(&site, &query).await.unwrap().unwrap() }).await;
+        assert_eq!(missing(&shown), gone, "{page}");
+    }
+    let query = asked("taxonomies", "category", "1");
+    for (left_out, gone) in [(b"posts".as_slice(), false), (b"taxonomies", true)] {
+        let on = move |hook: &str, value: Value, args: &[Value]| match (hook, args) {
+            ("wp_sitemaps_enabled", _) => Value::Bool(true),
+            ("wp_sitemaps_add_provider", [Value::String(name)]) => Value::Bool(name != left_out),
+            _ => value,
+        };
+        let shown = answering(on, async { route(&site, &query).await.unwrap().unwrap() }).await;
+        assert_eq!(missing(&shown), gone);
+    }
+
+    // The post types and taxonomies an answer names, in its order.
+    let narrow = |hook: &str, value: Value, _: &[Value]| match hook {
+        "wp_sitemaps_post_types" => keyed(&["ext_product", "post"]),
+        "wp_sitemaps_taxonomies" => keyed(&["category"]),
+        _ => value,
+    };
+    let listed = answering(narrow, async { text(index(&site).await.unwrap()) }).await;
+    let first_posts: Vec<&String> = listed.iter().filter(|loc| loc.contains("posts")).collect();
+    assert_eq!(first_posts.len(), 2, "{listed:?}");
+    assert!(first_posts[0].contains("ext_product"), "{listed:?}");
+    assert!(first_posts[1].contains("subtype=post&"), "{listed:?}");
+    assert!(listed.iter().any(|loc| loc.contains("subtype=category")));
+    assert!(
+        !listed.iter().any(|loc| loc.contains("post_tag")),
+        "{listed:?}"
+    );
+    // A name no type has is left out; no array leaves the list as it is.
+    let made_up = |hook: &str, value: Value, _: &[Value]| match hook {
+        "wp_sitemaps_post_types" => keyed(&["post", "ghost"]),
+        "wp_sitemaps_taxonomies" => Value::Bool(false),
+        _ => value,
+    };
+    let lists = async {
+        (
+            super::listed(&site, "posts"),
+            super::listed(&site, "taxonomies"),
+        )
+    };
+    let (types, taxonomies) = answering(made_up, lists).await;
+    assert_eq!(types, ["post"]);
+    assert_eq!(taxonomies, taxonomy_subtypes(&site));
+
+    // A provider an extension answers `false`, or no provider, for is out of
+    // the index.
+    let without = |hook: &str, value: Value, args: &[Value]| match (hook, args) {
+        ("wp_sitemaps_add_provider", [Value::String(name)]) if name == b"taxonomies" => {
+            Value::Bool(false)
+        }
+        _ => value,
+    };
+    let listed = answering(without, async { text(index(&site).await.unwrap()) }).await;
+    assert!(!listed.iter().any(|loc| loc.contains("sitemap=taxonomies")));
+    assert!(listed.contains(&format!("{product}1")));
+    let other = |hook: &str, value: Value, _: &[Value]| match hook {
+        "wp_sitemaps_add_provider" => Value::String(b"x".to_vec()),
+        _ => value,
+    };
+    let kept = answering(other, async { text(index(&site).await.unwrap()) }).await;
+    assert!(kept.is_empty(), "{kept:?}");
+}
+
 /// Users with no published post fill no page of the users sitemap.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_users_sitemap_counts_authors_only() {
@@ -93,10 +296,10 @@ async fn sitemap_pages_stop_at_the_count() {
             }
         }
     }
-    assert_eq!(pages(0, true), 1);
-    assert_eq!(pages(0, false), 0);
-    assert_eq!(pages(2000, true), 1);
-    assert_eq!(pages(2001, false), 2);
+    assert_eq!(pages(0, 2000, true), 1);
+    assert_eq!(pages(0, 2000, false), 0);
+    assert_eq!(pages(2000, 2000, true), 1);
+    assert_eq!(pages(2001, 2000, false), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -152,7 +355,7 @@ async fn robots_prints_the_action_then_echoes_the_filter_result() {
                 robots(&site)
             });
         assert_eq!(fired[0].0, "do_robotstxt");
-        assert_eq!(fired[1].0, "robots_txt");
+        assert_eq!(fired[fired.len() - 1].0, "robots_txt");
         let kept = if size == 65536 {
             prefix.as_bytes()
         } else {

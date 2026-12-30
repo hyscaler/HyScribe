@@ -293,6 +293,12 @@ impl GlobalStyles {
         viewport::media_queries(self.setting(&["viewport"]))
     }
 
+    /// `get_viewport_media_queries()` with `include_desktop`: the viewport
+    /// queries and `@desktop`.
+    pub fn viewport_media_queries_with_desktop(&self) -> Vec<(String, String)> {
+        viewport::media_queries_with_desktop(self.setting(&["viewport"]))
+    }
+
     /// A global style, e.g. `["spacing", "blockGap"]`.
     pub fn style(&self, path: &[&str]) -> Option<&Value> {
         php::get(self.styles(), path)

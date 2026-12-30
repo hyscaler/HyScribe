@@ -311,11 +311,11 @@ impl Classic {
             ("the_comments_navigation", 0 | 1) => self.comments_navigation(scope, args.first())?,
             ("the_comments_pagination", 0 | 1) => self.comments_pagination(scope, args.first())?,
             ("previous_comments_link", 0 | 1) => self
-                .previous_comments_link(scope, args)
+                .previous_comments_link(scope, args, None)
                 .unwrap_or_default()
                 .into_bytes(),
             ("next_comments_link", 0..=2) => self
-                .next_comments_link(scope, args)
+                .next_comments_link(scope, args, None)
                 .unwrap_or_default()
                 .into_bytes(),
             ("paginate_comments_links", 0 | 1) => {
@@ -532,11 +532,11 @@ impl Classic {
                 if display { Value::Null } else { string(link) }
             }
             ("get_comment_pages_count", []) => Value::Int(self.comment_pages_count()),
-            ("get_previous_comments_link", [] | [_]) => self
-                .previous_comments_link(scope, args)
+            ("get_previous_comments_link", [] | [_] | [_, _]) => self
+                .previous_comments_link(scope, args, args.get(1))
                 .map_or(Value::Null, |link| string(link.into_bytes())),
-            ("get_next_comments_link", [] | [_] | [_, _]) => self
-                .next_comments_link(scope, args)
+            ("get_next_comments_link", [] | [_] | [_, _] | [_, _, _]) => self
+                .next_comments_link(scope, args, args.get(2))
                 .map_or(Value::Null, |link| string(link.into_bytes())),
             ("paginate_comments_links", [] | [_]) => {
                 let (links, echo) = self.paginate_comments_links(scope, args.first())?;

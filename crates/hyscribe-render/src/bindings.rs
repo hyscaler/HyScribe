@@ -14,6 +14,7 @@ use crate::kses::wp_kses_post;
 use crate::permalinks::term_link;
 use crate::post::the_title;
 use crate::registry::block_type;
+use crate::site::taxonomy_viewable;
 
 /// `get_block_bindings_supported_attributes()`.
 fn supported_attributes(name: &str) -> &'static [&'static str] {
@@ -23,6 +24,7 @@ fn supported_attributes(name: &str) -> &'static [&'static str] {
         "core/button" => &["url", "text", "linkTarget", "rel"],
         "core/post-date" => &["datetime"],
         "core/navigation-link" | "core/navigation-submenu" => &["url"],
+        "core/icon" => &["icon"],
         _ => &[],
     }
 }
@@ -238,7 +240,8 @@ fn post_meta(context: &Context<'_>, args: &Value) -> Option<Value> {
 }
 
 /// `_block_bindings_term_data_get_value()`: a navigation link's own term,
-/// or the term template's, in a publicly queryable taxonomy.
+/// or the term template's, in a publicly queryable taxonomy or, for a user
+/// who can read, any.
 fn term_data(context: &Context<'_>, name: &str, attributes: &Value, args: &Value) -> Option<Value> {
     let field = field(args, &["field"])?;
     let (taxonomy, id) = if is_navigation(name) {
@@ -259,10 +262,13 @@ fn term_data(context: &Context<'_>, name: &str, attributes: &Value, args: &Value
     } else {
         context.terms.term.clone()?
     };
-    if id == 0 || !matches!(taxonomy.as_str(), "category" | "post_tag" | "post_format") {
+    if id == 0 || taxonomy.is_empty() {
         return None;
     }
     let term = context.site.term(id, &taxonomy)?;
+    if !taxonomy_viewable(context.site, taxonomy.as_bytes()) && !context.site.viewer().read {
+        return None;
+    }
     let text = |text: String| Some(Value::String(text.into_bytes()));
     match field.as_slice() {
         b"id" => text(esc_html(id.to_string().as_bytes())),

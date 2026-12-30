@@ -20,7 +20,6 @@ use crate::blocks::{Block, parse_blocks};
 use crate::content_tags::filter_content_tags;
 use crate::core_blocks::{self, Context, prepared};
 use crate::elements::elements_class;
-use crate::excerpt::visible;
 use crate::ext_blocks::parent_entry;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_smilies, wptexturize};
 use crate::head::Assets;
@@ -807,17 +806,18 @@ impl Renderer<'_> {
         let html = self.duotone(block, &block_type, html);
         let html = crate::background::render(html, block, &block_type);
         let html = self.fit_text(block, html);
-        // The block visibility support hides a block set not to show.
-        let html = if visible(block) { html } else { Vec::new() };
         let html = variation_class(html, block);
+        let html = self.visibility(block, &block_type, html);
         let html = self.custom_css_class(block, html);
         let html = self.states(block, &block_type, html);
         self.navigation_containers(block, html)
     }
 
-    /// The fit text of `wp_render_typography_support()`: the block's first
-    /// tag gets the class and the directives that size its text, and the
-    /// script module that does it is enqueued.
+    /// `wp_render_typography_support()`: a block with fit text gets the
+    /// class and the directives that size its text on its first tag, the
+    /// script module that does it is enqueued, and its static font size
+    /// stays, as fit text supersedes the other typography features; any
+    /// other block's custom font size becomes the fluid one.
     fn fit_text(&mut self, block: &Block, html: Vec<u8>) -> Vec<u8> {
         let fits = block
             .attrs
@@ -825,7 +825,8 @@ impl Renderer<'_> {
             .and_then(|attrs| lookup(attrs, "fitText"))
             .is_some_and(|fit| !fit.is_empty());
         if !fits {
-            return html;
+            let global = &self.context.theme.global;
+            return crate::fluid_font::fluid_font_size(html, block, global);
         }
         self.assets
             .enqueue_module("@wordpress/block-editor/utils/fit-text-frontend");
@@ -919,6 +920,14 @@ impl Renderer<'_> {
         let attributes = Value::Array(block.attrs.clone().unwrap_or_default());
         let (html, rules) =
             crate::states::render(html, &attributes, name, block_type, self.own_styles());
+        self.assets.rules.extend(rules);
+        html
+    }
+
+    /// The block visibility support's `render_block` filter.
+    fn visibility(&mut self, block: &Block, block_type: &BlockType, html: Vec<u8>) -> Vec<u8> {
+        let global = &self.context.theme.global;
+        let (html, rules) = crate::visibility::render(html, block, block_type, global);
         self.assets.rules.extend(rules);
         html
     }

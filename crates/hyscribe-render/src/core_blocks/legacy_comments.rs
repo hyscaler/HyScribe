@@ -270,20 +270,32 @@ impl Thread {
         if self.top.is_empty() { 0 } else { self.pages() }
     }
 
-    /// `get_previous_comments_link( $label )`.
-    pub(crate) fn older(&self, context: &Context<'_>, label: &str) -> Option<String> {
-        previous_link(context, self.page.page, label)
+    /// `get_previous_comments_link( $label, $page )`: from `page` if given,
+    /// else from the query var.
+    pub(crate) fn older(
+        &self,
+        context: &Context<'_>,
+        label: &str,
+        page: Option<i64>,
+    ) -> Option<String> {
+        previous_link(context, page.unwrap_or(self.page.page), label)
     }
 
-    /// `get_next_comments_link( $label, $max_page )`: a page count the
-    /// comment query did not make is 1, of a post with comments.
+    /// `get_next_comments_link( $label, $max_page, $page )`: a page count the
+    /// comment query did not make is 1, of a post with comments, and a page
+    /// that is none is the first.
     pub(crate) fn newer(
         &self,
         context: &Context<'_>,
         label: &str,
         max_page: i64,
+        page: Option<i64>,
     ) -> Option<String> {
-        let next = self.cpage_or_first() + 1;
+        let page = page.map_or(
+            self.cpage_or_first(),
+            |page| if page == 0 { 1 } else { page },
+        );
+        let next = page + 1;
         let max = if max_page != 0 {
             max_page
         } else {
@@ -346,8 +358,8 @@ fn comments_template(context: &Context<'_>, post: &Post) -> Vec<u8> {
             "\n\t\t\t<!-- If comments are closed. -->\n\t\t<p class=\"nocomments\">Comments are closed.</p>\n\n\t\n"
         });
     } else {
-        let previous = thread.older(context, "&laquo; Older Comments");
-        let next = thread.newer(context, "Newer Comments &raquo;", 0);
+        let previous = thread.older(context, "&laquo; Older Comments", None);
+        let next = thread.newer(context, "Newer Comments &raquo;", 0, None);
         let nav = format!(
             "\t<div class=\"navigation\">\n\t\t<div class=\"alignleft\">{}</div>\n\t\t<div class=\"alignright\">{}</div>\n\t</div>",
             previous.unwrap_or_default(),

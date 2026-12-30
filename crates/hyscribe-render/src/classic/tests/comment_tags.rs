@@ -46,6 +46,32 @@ fn recorded() -> Vec<(
                     "s:81:\"<a href=\"http://127.0.0.1:8081/?p=1&#038;cpage=3#comments\" >Back &#038; forth</a>\";",
                 ),
                 ('S', "get_next_comments_link", vec![], "N;"),
+                // A page given stands for the query var's: these are the
+                // answers recorded for the first page and the newest.
+                (
+                    'S',
+                    "get_next_comments_link",
+                    vec![text(""), Value::Int(0), Value::Int(1)],
+                    "s:86:\"<a href=\"http://127.0.0.1:8081/?p=1&#038;cpage=2#comments\" >Newer Comments &raquo;</a>\";",
+                ),
+                (
+                    'S',
+                    "get_next_comments_link",
+                    vec![text(""), Value::Int(0), Value::Null],
+                    "N;",
+                ),
+                (
+                    'S',
+                    "get_previous_comments_link",
+                    vec![text(""), Value::Int(1)],
+                    "N;",
+                ),
+                (
+                    'S',
+                    "get_previous_comments_link",
+                    vec![text(""), Value::Int(4)],
+                    "s:86:\"<a href=\"http://127.0.0.1:8081/?p=1&#038;cpage=3#comments\" >&laquo; Older Comments</a>\";",
+                ),
                 (
                     'S',
                     "get_next_comments_link",
@@ -125,6 +151,25 @@ fn recorded() -> Vec<(
                 ),
                 ('G', "get_comment_pages_count", vec![], "4"),
                 ('S', "get_previous_comments_link", vec![], "N;"),
+                (
+                    'S',
+                    "get_previous_comments_link",
+                    vec![text(""), Value::Int(4)],
+                    "s:86:\"<a href=\"http://127.0.0.1:8081/?p=1&#038;cpage=3#comments\" >&laquo; Older Comments</a>\";",
+                ),
+                (
+                    'S',
+                    "get_next_comments_link",
+                    vec![text(""), Value::Int(0), Value::Int(4)],
+                    "N;",
+                ),
+                // A page that is none is the first.
+                (
+                    'S',
+                    "get_next_comments_link",
+                    vec![text(""), Value::Int(0), text("x")],
+                    "s:86:\"<a href=\"http://127.0.0.1:8081/?p=1&#038;cpage=2#comments\" >Newer Comments &raquo;</a>\";",
+                ),
                 (
                     'S',
                     "get_previous_comments_link",

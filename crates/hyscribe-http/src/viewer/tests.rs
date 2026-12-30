@@ -43,6 +43,7 @@ async fn a_status_an_extension_registered_shows_a_post_to_nobody() {
         let site = |viewer: &Viewer| viewer.logged_in(&reading, handle.clone(), Vec::new(), 1);
         let (member, stranger) = (site(&admin).unwrap(), site(&nobody).unwrap());
         assert!(member.read && !stranger.read);
+        assert!(admin.seen.read && !nobody.seen.read);
         assert!(member.admin.ends_with(b"/hs-admin/"), "{:?}", member.admin);
         assert!(!member.logout_nonce.is_empty());
         (admin, nobody)

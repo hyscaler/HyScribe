@@ -130,6 +130,7 @@ impl Viewer {
         Viewer {
             seen: hyscribe_model::Viewer {
                 user: id,
+                read: caps.has_cap(reads, "read", &[]),
                 read_private,
                 ..hyscribe_model::Viewer::default()
             },

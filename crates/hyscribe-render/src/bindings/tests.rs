@@ -268,3 +268,112 @@ fn ipsum_comments_cta_matches_php() {
     assert!(String::from_utf8_lossy(&ours).contains(">Original<"));
     assert_eq!(lines.len(), 42);
 }
+
+/// The default install with one term, a taxonomy that a plugin registered
+/// and a visitor or a user who can read.
+struct Shop {
+    install: crate::fixture::DefaultInstall,
+    taxonomies: Vec<crate::types::Taxonomy>,
+    read: bool,
+}
+
+impl crate::site::Site for Shop {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.install.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.install.home_url()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.install.post(id)
+    }
+    fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.install.post_terms(post_id, taxonomy)
+    }
+    fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
+        self.install.post_meta(post_id, key)
+    }
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        self.install.query(query)
+    }
+    fn term(&self, id: u64, taxonomy: &str) -> Option<hyscribe_model::Term> {
+        let known = matches!(taxonomy, "product_cat" | "nav_menu" | "hidden_tax" | "");
+        known.then(|| hyscribe_model::Term {
+            id,
+            name: b"Boots".to_vec(),
+            slug: b"boots".to_vec(),
+            ..Default::default()
+        })
+    }
+    fn taxonomies(&self) -> &[crate::types::Taxonomy] {
+        &self.taxonomies
+    }
+    fn viewer(&self) -> hyscribe_model::Viewer {
+        hyscribe_model::Viewer {
+            read: self.read,
+            ..Default::default()
+        }
+    }
+}
+
+/// `core/term-data` reads a term of any publicly queryable taxonomy a
+/// plugin registered, and of one that is not only for a user who can read.
+#[test]
+fn term_data_follows_the_taxonomy_registry() {
+    use crate::site::Request;
+    use crate::template::Renderer;
+    use crate::theme::twentytwentyfive;
+    use hyscribe_phpser::{Value, json_decode};
+
+    let taxonomy = |name: &str, queryable| crate::types::Taxonomy {
+        name: name.to_owned(),
+        object_types: Vec::new(),
+        public: false,
+        queryable,
+        hierarchical: false,
+        query_var: None,
+        rewrite: None,
+        rewrite_hierarchical: false,
+        label: Vec::new(),
+        singular: Vec::new(),
+    };
+    let theme = twentytwentyfive();
+    let value_of = |read: bool, taxonomy_name: &str, term: u64| {
+        let site = Shop {
+            install: crate::fixture::DefaultInstall {
+                home: b"http://127.0.0.1:8081".to_vec(),
+            },
+            taxonomies: vec![taxonomy("product_cat", true), taxonomy("hidden_tax", false)],
+            read,
+        };
+        let request = Request::default();
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        renderer.context.terms.term = Some((taxonomy_name.to_owned(), term));
+        let args = json_decode(br#"{"field":"name"}"#).unwrap();
+        super::source_value(
+            &renderer.context,
+            b"core/term-data",
+            "core/paragraph",
+            &Value::Null,
+            None,
+            &args,
+            "content",
+        )
+    };
+    let value = |read, name: &str| value_of(read, name, 7);
+    let boots = Some(Value::String(b"Boots".to_vec()));
+    assert_eq!(value_of(true, "product_cat", 0), None);
+    assert_eq!(value(false, "product_cat"), boots);
+    assert_eq!(value(false, "hidden_tax"), None);
+    assert_eq!(value(false, "nav_menu"), None);
+    assert_eq!(value(true, "hidden_tax"), boots);
+    assert_eq!(value(true, "nav_menu"), boots);
+    assert_eq!(value(true, "missing"), None);
+    assert_eq!(value(true, ""), None);
+}
+
+/// An Icon block's `icon` takes a binding, as in WordPress 7.2.
+#[test]
+fn the_icon_block_supports_binding_its_icon() {
+    assert_eq!(super::supported_attributes("core/icon"), ["icon"]);
+}

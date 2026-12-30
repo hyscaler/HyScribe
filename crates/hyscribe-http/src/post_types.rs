@@ -151,7 +151,7 @@ pub(crate) async fn outcome(
     Ok(Some(match (served, format) {
         (Served::Feed(page, comments, missing), Some(format)) => {
             let page = std::future::ready(Ok(*page));
-            feed::outcome(site, page, comments, format, redirect, missing).await?
+            feed::outcome(site, page, (comments, false), format, redirect, missing).await?
         }
         (Served::Feed(page, ..), None) => Outcome::Page(page),
         (Served::Done(outcome), _) => *outcome,

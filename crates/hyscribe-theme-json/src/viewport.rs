@@ -83,5 +83,22 @@ pub(crate) fn media_queries(settings: Option<&Value>) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `get_viewport_media_queries( $settings, array( 'include_desktop' => true ) )`:
+/// the same and `@desktop`, wider than the tablet breakpoint (the mobile one
+/// without a tablet).
+pub(crate) fn media_queries_with_desktop(settings: Option<&Value>) -> Vec<(String, String)> {
+    let points = breakpoints(settings);
+    let wide = points
+        .iter()
+        .find(|(k, _)| *k == "tablet")
+        .or_else(|| points.first())
+        .map(|(_, v)| v.clone());
+    let mut queries = media_queries(settings);
+    if let Some(wide) = wide {
+        queries.push(("@desktop".to_owned(), format!("@media (width > {wide})")));
+    }
+    queries
+}
+
 #[cfg(test)]
 mod tests;

@@ -30,6 +30,12 @@ fn label_or(given: Option<&Value>, default: &str) -> String {
     }
 }
 
+/// The `$page` of a comments link, `(int)` of it; none for `null`, which
+/// takes the `cpage` query var.
+fn given_page(page: Option<&Value>) -> Option<i64> {
+    page.filter(|page| **page != Value::Null).map(Value::to_int)
+}
+
 impl Classic {
     /// The post the comment tags read, when the request is a singular one.
     fn comment_post<'r>(&self, scope: &Scope<'r>) -> Option<&'r Post> {
@@ -43,28 +49,42 @@ impl Classic {
             .map_or(0, |thread| thread.comment_pages())
     }
 
-    /// `get_previous_comments_link( $label )`.
+    /// `get_previous_comments_link( $label, $page )`: `page` is the one the
+    /// call gave, none for `null`.
     pub(super) fn previous_comments_link(
         &self,
         scope: &Scope<'_>,
         args: &[Value],
+        page: Option<&Value>,
     ) -> Option<String> {
         let post = self.comment_post(scope)?;
         let context = &self.renderer(scope, post).context;
         let label = label_or(args.first(), "&laquo; Older Comments");
+        let page = given_page(page);
         match &self.comments {
-            Some(thread) => thread.older(context, &label),
-            None => previous_link(context, request_cpage(context), &label),
+            Some(thread) => thread.older(context, &label, page),
+            None => previous_link(
+                context,
+                page.unwrap_or_else(|| request_cpage(context)),
+                &label,
+            ),
         }
     }
 
-    /// `get_next_comments_link( $label, $max_page )`.
-    pub(super) fn next_comments_link(&self, scope: &Scope<'_>, args: &[Value]) -> Option<String> {
+    /// `get_next_comments_link( $label, $max_page, $page )`.
+    pub(super) fn next_comments_link(
+        &self,
+        scope: &Scope<'_>,
+        args: &[Value],
+        page: Option<&Value>,
+    ) -> Option<String> {
         let post = self.comment_post(scope)?;
         let context = &self.renderer(scope, post).context;
         let label = label_or(args.first(), "Newer Comments &raquo;");
         let max = args.get(1).map_or(0, Value::to_int);
-        self.comments.as_ref()?.newer(context, &label, max)
+        self.comments
+            .as_ref()?
+            .newer(context, &label, max, given_page(page))
     }
 
     /// `paginate_comments_links( $args )`: the links of the comment pages,
@@ -132,8 +152,8 @@ impl Classic {
         let args = parsed(labelled(given).as_ref(), &defaults)?;
         let text = |name| arg(&args, name).to_php_string();
         let one = |label: &[u8]| Value::String(label.to_vec());
-        let previous = self.previous_comments_link(scope, &[one(&text("prev_text"))]);
-        let next = self.next_comments_link(scope, &[one(&text("next_text"))]);
+        let previous = self.previous_comments_link(scope, &[one(&text("prev_text"))], None);
+        let next = self.next_comments_link(scope, &[one(&text("next_text"))], None);
         let mut links = String::new();
         if let Some(previous) = previous {
             links.push_str(&format!("<div class=\"nav-previous\">{previous}</div>"));

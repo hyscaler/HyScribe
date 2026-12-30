@@ -44,6 +44,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension's `wp_kses()` lists are parsed once for a request: up to four lists of 64 KiB at most, each found by its whole text, so a changed list is never taken for another
 - Activating a theme works when the active theme's folder is gone: `theme_switched` holds its stylesheet, as `switch_theme()` stores it, and the next load runs `after_switch_theme` with that name
 - Deactivating a plugin finds it by `plugin_basename( trim() )`, so a name with spaces around it no longer leaves it active, and `recently_activated` keeps the name as the request wrote it
+- Blocks hidden for a viewport in the editor (`metadata.blockVisibility.viewport`) are hidden there: a class `wp-block-hidden-<size>`, its `display: none !important` rule in that viewport's media query and `fetchpriority="auto"` on their images, for block and classic themes
+- A custom font size in saved markup becomes the theme's fluid size as `wp_render_typography_support()` makes it, and a block with fit text keeps its static size
+- Bindings: the Icon block's `icon` can be bound, and `core/term-data` reads the terms of every publicly queryable taxonomy, and those of others for a logged in user
+- Sitemaps list the public, viewable post types and taxonomies of extensions, and `wp_sitemaps_max_urls`, `wp_sitemaps_post_types`, `wp_sitemaps_taxonomies` and `wp_sitemaps_add_provider` reach extensions within bounds
+- The posts page's feed (`page_id` or `pagename`) takes the last comment's change into its `Last-Modified` and `ETag` unless `withoutcomments` is set
+- `get_previous_comments_link()` and `get_next_comments_link()` take the `$page` argument
+- A preset slug of `0` gets its variable but no class, as in PHP
 - Blocks: the background support prints a block's background image, gradient, size, position, repeat, attachment and clip on its first tag with `has-background`, as `wp_render_background_support()` does; the Calendar block tells a logged in viewer when it is hidden for lack of posts, and honours `get_calendar_args` for the weekday names and the post type; the post comments form and comments blocks keep `comment_form()`'s own submit button under a classic theme
 - Image filters `editor_max_image_size`, `wp_constrain_dimensions`, `image_get_intermediate_size` and `max_srcset_image_width` are applied, and an hs-admin screen constrains an added size to the content width as PHP's edit context does; `wp_get_typography_font_size_value()` takes a boolean second argument
 - A theme's `get_template_part` action is given `''` for no name, `wp_print_styles( $handles )` leaves out a style the head printed, and a script a callback registers while the scripts print stays queued

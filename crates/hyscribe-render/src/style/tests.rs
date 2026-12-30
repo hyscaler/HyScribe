@@ -61,3 +61,24 @@ fn values_that_are_no_strings_give_no_declarations() {
     ];
     assert_eq!(declarations_string(&declarations), b"margin:1px;");
 }
+
+/// A preset whose slug is `0` has its variable, but no class of its own, as
+/// PHP tests the slug as a boolean where it tests the variable's for empty.
+#[test]
+fn a_preset_slug_of_zero_has_no_class() {
+    let style = json_decode(br#"{"color":{"text":"var:preset|color|0"}}"#).unwrap();
+    let parsed = parse_block_styles(&style, false);
+    assert_eq!(parsed.classnames, ["has-text-color"]);
+    assert_eq!(
+        parsed.declarations,
+        [(
+            "color".to_string(),
+            Value::String(b"var(--wp--preset--color--0)".to_vec())
+        )]
+    );
+    let style = json_decode(br#"{"color":{"text":"var:preset|color|01"}}"#).unwrap();
+    assert_eq!(
+        parse_block_styles(&style, false).classnames,
+        ["has-text-color", "has-01-color"]
+    );
+}

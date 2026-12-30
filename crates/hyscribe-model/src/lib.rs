@@ -507,6 +507,8 @@ pub struct StatusFilter {
 pub struct Viewer {
     /// The user's ID, 0 for a visitor.
     pub user: u64,
+    /// `current_user_can( 'read' )`, which a user without a role cannot.
+    pub read: bool,
     /// The post types whose `read_private_posts` capability the user has.
     pub read_private: Vec<String>,
     /// `is_admin_bar_showing()` on the page.

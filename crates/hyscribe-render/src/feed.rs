@@ -57,9 +57,9 @@ pub fn rss2(
         b"</title>\n\t<atom:link href=\"",
         &esc_url(&self_link(site, request)),
         b"\" rel=\"self\" type=\"application/rss+xml\" />\n\t<link>",
-        &bloginfo(&site.home_url()),
+        &bloginfo_rss(&site.home_url()),
         b"</link>\n\t<description>",
-        &bloginfo(&option("blogdescription")),
+        &bloginfo_rss(&option("blogdescription")),
         b"</description>\n\t<lastBuildDate>",
         built.as_bytes(),
         b"</lastBuildDate>\n\t<language>en-US</language>\n\
@@ -140,7 +140,7 @@ pub fn rss2_comments(
         post.map(|post| esc_url(&renderer.context.permalink(post)))
             .unwrap_or_default()
     } else {
-        bloginfo(&site.home_url())
+        bloginfo_rss(&site.home_url())
     };
     let built = build_date(request, comments, last_modified, "r");
     let mut out = [
@@ -155,7 +155,7 @@ pub fn rss2_comments(
         b"\" rel=\"self\" type=\"application/rss+xml\" />\n\t<link>",
         &link,
         b"</link>\n\t<description>",
-        &bloginfo(&option("blogdescription")),
+        &bloginfo_rss(&option("blogdescription")),
         b"</description>\n\t<lastBuildDate>",
         built.as_bytes(),
         b"</lastBuildDate>\n\
@@ -239,6 +239,12 @@ pub(crate) fn bloginfo(text: &[u8]) -> Vec<u8> {
     convert_chars(&strip_tags(text))
 }
 
+/// `bloginfo_rss()` of a value: `get_bloginfo_rss()` with the `bloginfo_rss`
+/// filter's `ent2ncr()`, which turns named entities into numeric ones.
+pub(crate) fn bloginfo_rss(text: &[u8]) -> Vec<u8> {
+    ent2ncr(&bloginfo(text))
+}
+
 /// `get_the_title_rss()`.
 fn title_rss(post: &Post) -> Vec<u8> {
     esc_html(&strip_tags(&ent2ncr(&the_title(post)))).into_bytes()
@@ -264,7 +270,7 @@ pub fn rdf(
     last_modified: Option<&str>,
 ) -> Vec<u8> {
     let option = |name| site.option(name).unwrap_or_default();
-    let home = bloginfo(&site.home_url());
+    let home = bloginfo_rss(&site.home_url());
     let request = &in_feed(request);
     let mut renderer = Renderer::new(theme, site, request);
     let permalinks: Vec<Vec<u8>> = request
@@ -284,7 +290,7 @@ pub fn rdf(
         b"</title>\n\t<link>",
         &home,
         b"</link>\n\t<description>",
-        &bloginfo(&option("blogdescription")),
+        &bloginfo_rss(&option("blogdescription")),
         b"</description>\n\t<dc:date>",
         build_date(request, &[], last_modified, ATOM_DATE).as_bytes(),
         b"\t</dc:date>\n\t<sy:updatePeriod>\n\thourly\t</sy:updatePeriod>\n\
@@ -382,9 +388,9 @@ pub fn rss092(
         b"\"?><rss version=\"0.92\">\n<channel>\n\t<title>",
         title,
         b"</title>\n\t<link>",
-        &bloginfo(&site.home_url()),
+        &bloginfo_rss(&site.home_url()),
         b"</link>\n\t<description>",
-        &bloginfo(&option("blogdescription")),
+        &bloginfo_rss(&option("blogdescription")),
         b"</description>\n\t<lastBuildDate>",
         build_date(request, &[], last_modified, "D, d M Y H:i:s +0000").as_bytes(),
         b"</lastBuildDate>\n\t<docs>http://backend.userland.com/rss092</docs>\n\
@@ -425,7 +431,7 @@ pub fn atom_comments(
     last_modified: Option<&str>,
 ) -> Vec<u8> {
     let option = |name| site.option(name).unwrap_or_default();
-    let html_type = bloginfo(&option("html_type"));
+    let html_type = bloginfo_rss(&option("html_type"));
     let renderer = Renderer::new(theme, site, request);
     let context = &renderer.context;
     let post = request.posts.first();
@@ -455,8 +461,8 @@ pub fn atom_comments(
     } else {
         (
             [b"Comments for ".as_slice(), title].concat(),
-            bloginfo(&site.home_url()),
-            bloginfo(&permalinks::feed_link(site, "comments_atom")),
+            bloginfo_rss(&site.home_url()),
+            bloginfo_rss(&permalinks::feed_link(site, "comments_atom")),
         )
     };
     let links = [
@@ -479,7 +485,7 @@ pub fn atom_comments(
         b">\n\t<title type=\"text\">\n\t",
         &channel_title,
         b"\t</title>\n\t<subtitle type=\"text\">",
-        &bloginfo(&option("blogdescription")),
+        &bloginfo_rss(&option("blogdescription")),
         b"</subtitle>\n\n\t<updated>",
         build_date(request, comments, last_modified, ATOM_DATE).as_bytes(),
         b"</updated>\n\n",
@@ -670,13 +676,13 @@ pub fn atom(
         b">\n\t<title type=\"text\">",
         title,
         b"</title>\n\t<subtitle type=\"text\">",
-        &bloginfo(&option("blogdescription")),
+        &bloginfo_rss(&option("blogdescription")),
         b"</subtitle>\n\n\t<updated>",
         updated.as_bytes(),
         b"</updated>\n\n\t<link rel=\"alternate\" type=\"",
-        &bloginfo(&option("html_type")),
+        &bloginfo_rss(&option("html_type")),
         b"\" href=\"",
-        &bloginfo(&site.home_url()),
+        &bloginfo_rss(&site.home_url()),
         b"\" />\n\t<id>",
         &permalinks::feed_link(site, "atom"),
         b"</id>\n\t<link rel=\"self\" type=\"application/atom+xml\" href=\"",
@@ -711,7 +717,7 @@ fn entry(renderer: &mut Renderer<'_>, post: &Post) -> Vec<u8> {
     } else {
         b"html"
     };
-    let html_type = bloginfo(&raw_type);
+    let html_type = bloginfo_rss(&raw_type);
     let permalink = esc_url(&context.permalink(post));
     let user = site.user(post.author).unwrap_or_default();
     let uri = if user.url.is_empty() {

@@ -271,7 +271,12 @@ async fn keeps_an_unknown_role_as_a_capability() {
 async fn deletes_a_user() {
     let setup = async |write: &mut Write<'_>| setup_user(write, new_user("oracle-delete")).await;
     check("user-delete", setup, async |write, id| {
-        assert!(wp_delete_user(write, id, None, &admin()).await.unwrap());
+        assert!(
+            wp_delete_user(write, id, None, &admin())
+                .await
+                .unwrap()
+                .is_some()
+        );
     })
     .await;
 }
@@ -284,6 +289,7 @@ async fn deletes_a_user_passing_its_posts_on() {
             wp_delete_user(write, 1, Some(heir), &admin())
                 .await
                 .unwrap()
+                .is_some()
         );
     })
     .await;
@@ -330,9 +336,10 @@ async fn refuses_what_php_refuses() {
             "user_url_too_long"
         ));
         assert!(
-            !wp_delete_user(write, 999_999, None, &admin())
+            wp_delete_user(write, 999_999, None, &admin())
                 .await
                 .unwrap()
+                .is_none()
         );
     })
     .await;
@@ -541,7 +548,7 @@ async fn a_users_registered_posts_follow_their_types_or_pass_to_the_heir() {
             let hooks = std::sync::Arc::new(Deletion(heard.clone()));
             let ctx = admin();
             let deleting = wp_delete_user(write, id, heir, &ctx);
-            assert!(within(Some(hooks), deleting).await.unwrap());
+            assert!(within(Some(hooks), deleting).await.unwrap().is_some());
             assert_eq!(write.post_author(other).await.unwrap(), Some(1));
             let events = heard.fired();
             assert_eq!(events.first().unwrap().0, "delete_user");
@@ -595,7 +602,7 @@ async fn the_deletion_filter_can_replace_or_empty_the_list() {
             let hooks = std::sync::Arc::new(Deletion(heard));
             let ctx = admin();
             let deleting = wp_delete_user(write, id, None, &ctx);
-            assert!(within(Some(hooks), deleting).await.unwrap());
+            assert!(within(Some(hooks), deleting).await.unwrap().is_some());
             assert!(write.user(id).await.unwrap().is_none());
             assert_eq!(write.post_author(story).await.unwrap(), Some(id));
             assert_eq!(write.post(post).await.unwrap().unwrap().status, "publish");
@@ -666,7 +673,7 @@ async fn links_and_their_categories_go_with_the_user() {
     let ctx = admin();
     let deleting = wp_delete_user(&mut write, author, None, &ctx);
     let deleted = hyscribe_model::hooks::within(Some(heard.clone()), deleting).await;
-    assert!(deleted.unwrap());
+    assert!(deleted.unwrap().is_some());
     assert!(write.user(author).await.unwrap().is_none());
     assert!(write.owner_link_ids(author).await.unwrap().is_empty());
     assert!(categories(&mut write).await.is_empty());
@@ -692,7 +699,12 @@ async fn the_user_count_stops_at_ten_thousand() {
             let id = insert_ok(write, new_user(&format!("oracle-count-{known}"))).await;
             let count = write.option_value("user_count").await.unwrap().unwrap();
             assert_eq!(count, expected.as_bytes(), "{known}");
-            assert!(wp_delete_user(write, id, None, &admin()).await.unwrap());
+            assert!(
+                wp_delete_user(write, id, None, &admin())
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
         }
         delete_option(write, "user_count").await.unwrap();
         insert_ok(write, new_user("oracle-uncounted")).await;
@@ -1677,7 +1689,12 @@ async fn user_counts_run_at_ten_before_plugins_of_the_same_priority() {
             write.update_option("user_count", b"1").await.unwrap();
             within(Some(hooks.clone()), async {
                 let id = insert_ok(write, new_user("oracle-count")).await;
-                assert!(wp_delete_user(write, id, None, &admin()).await.unwrap());
+                assert!(
+                    wp_delete_user(write, id, None, &admin())
+                        .await
+                        .unwrap()
+                        .is_some()
+                );
             })
             .await;
         })
@@ -1739,8 +1756,14 @@ async fn user_actions_are_handed_their_arguments() {
                 wp_delete_user(write, first, Some(heir), &admin())
                     .await
                     .unwrap()
+                    .is_some()
             );
-            assert!(wp_delete_user(write, heir, None, &admin()).await.unwrap());
+            assert!(
+                wp_delete_user(write, heir, None, &admin())
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
             let heard = heard.0.lock().unwrap();
             let hooks: Vec<_> = heard.iter().map(|(hook, _)| hook.as_str()).collect();
             assert_eq!(

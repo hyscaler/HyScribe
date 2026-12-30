@@ -772,6 +772,24 @@ return array(
 			wp_delete_user( $id );
 		},
 	),
+	'user-delete-with-media'                 => array(
+		'setup'  => function () use ( $oracle_user ) {
+			$id    = $oracle_user( 'oracle-poster' );
+			$media = wp_insert_attachment(
+				array(
+					'post_author'    => $id,
+					'post_title'     => 'Picture',
+					'post_mime_type' => 'image/jpeg',
+				),
+				'2026/12/picture.jpg'
+			);
+			update_post_meta( 1, '_thumbnail_id', $media );
+			return $id;
+		},
+		'action' => function ( $id ) {
+			wp_delete_user( $id );
+		},
+	),
 	'update-categorized-post'                => array(
 		'setup'  => function () use ( $posts_insert ) {
 			global $wpdb;

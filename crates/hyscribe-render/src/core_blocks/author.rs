@@ -17,6 +17,12 @@ fn authored(context: &Context<'_>) -> Option<Post> {
     context.post().filter(|post| post.author != 0)
 }
 
+/// Whether an extension registered `post_type` with authors.
+fn registered(context: &Context<'_>, post_type: &str) -> bool {
+    let mut types = context.site.post_types().iter();
+    types.any(|kind| kind.name == post_type && kind.supports.iter().any(|f| f == b"author"))
+}
+
 /// The authored post in context, if its type has authors:
 /// `post_type_supports( $post_type, 'author' )`.
 fn supported(context: &Context<'_>) -> Option<Post> {
@@ -30,7 +36,7 @@ fn supported(context: &Context<'_>) -> Option<Post> {
                 | "wp_block"
                 | "wp_template"
                 | "wp_template_part"
-        )
+        ) || registered(context, &post.post_type)
     })
 }
 

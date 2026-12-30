@@ -691,18 +691,37 @@ pub async fn wp_delete_attachment(
     let file = single.next().unwrap_or_default().to_php_string();
     let (meta, backups) = (meta.unwrap_or_default(), backups.unwrap_or_default());
     let files = attachment_files(&file, &meta, &backups)?;
-    // delete_attachment: _delete_attachment_theme_mod().
-    delete_attachment_theme_mod(write, id, (&file, &post.guid)).await?;
+    let hooks = [
+        "delete_attachment",
+        "delete_post",
+        "deleted_post",
+        "clean_post_cache",
+    ];
+    let value = match hooks.iter().any(|hook| actions::fired(hook)) {
+        true => fired::wp_post(id, &post, write.post_comment_count(id).await?),
+        false => Value::Null,
+    };
+    let args = || vec![Value::Int(id.cast_signed()), value.clone()];
+    let named = Value::String(id.to_string().into_bytes());
+    // _delete_attachment_theme_mod(), _wp_delete_edit_root_attachment_id().
+    let core = async |write: &mut Write<'_>| {
+        delete_attachment_theme_mod(write, id, (&file, &post.guid)).await?;
+        let root = "_wp_attachment_edit_root_id";
+        delete_metadata(write, Meta::Post, 0, root, &named, true).await?;
+        Ok(())
+    };
+    actions::do_action_at(write, "delete_attachment", args, 10, core).await?;
     site::delete_object_terms(write, id, &[Taxonomy::Category, Taxonomy::PostTag]).await?;
-    let thumbnail = Value::String(id.to_string().into_bytes());
-    delete_metadata(write, Meta::Post, 0, "_thumbnail_id", &thumbnail, true).await?;
-    // `_wp_delete_edit_root_attachment_id()`, on `delete_attachment`.
-    let root = "_wp_attachment_edit_root_id";
-    delete_metadata(write, Meta::Post, 0, root, &thumbnail, true).await?;
+    delete_relationships(write, id, &Registered::linked("attachment")).await?;
+    delete_metadata(write, Meta::Post, 0, "_thumbnail_id", &named, true).await?;
     delete_comments(write, ctx, id).await?;
     delete_object_meta(write, Meta::Post, id).await?;
-    delete_menu_items(write, ctx, id).await?;
+    let core = async |write: &mut Write<'_>| delete_menu_items(write, ctx, id).await;
+    actions::do_action_at(write, "delete_post", args, 10, core).await?;
     write.delete_post(id).await?;
+    fired::post_action(write, "deleted_post", (id, &value), &[]);
+    write.uncache_post(id);
+    fired::post_action(write, "clean_post_cache", (id, &value), &[]);
     Ok(Some(AttachmentDeleted::Deleted(files)))
 }
 

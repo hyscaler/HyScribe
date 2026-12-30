@@ -149,14 +149,15 @@ impl Live {
         reassign: Option<u64>,
         roles: &BTreeSet<String>,
     ) -> Result<bool, NotDone> {
-        let posting = self.staff(id)?.1;
+        let (site, posting) = self.staff(id)?;
         let roles = roles.clone();
-        let delete: Work<Refused<bool>, hyscribe_write::Error> = Box::new(move |write| {
+        let delete: Work<Refused<Option<_>>, hyscribe_write::Error> = Box::new(move |write| {
             Box::pin(async move {
                 let may = ("delete_user", "delete_users");
                 match customer(write, &posting, may, (id, &roles)).await? {
+                    Err(why) => return Ok(Err(why)),
+                    Ok(false) => return Ok(Ok(None)),
                     Ok(true) => {}
-                    other => return Ok(other),
                 }
                 if let Some(why) = no_heir(write, id, reassign).await? {
                     return Ok(Err(why));
@@ -167,10 +168,14 @@ impl Live {
         });
         let deleted = self.ask(delete).map_err(NotDone::Failed)?;
         let deleted = deleted.map_err(NotDone::Denied)?;
-        if deleted {
+        if let Some(files) = &deleted {
             self.end_sessions(id);
+            // Only once the rows are committed.
+            if let Some(uploads) = &site.uploads {
+                uploads.delete(files);
+            }
         }
-        Ok(deleted)
+        Ok(deleted.is_some())
     }
 
     /// The sessions of user `id` ended; one that cannot be removed names a

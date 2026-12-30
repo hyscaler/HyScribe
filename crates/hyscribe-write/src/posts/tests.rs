@@ -2954,6 +2954,101 @@ async fn a_users_posts_go_with_it_as_in_php() {
     .await;
 }
 
+/// A user with a picture, which is post 1's featured image.
+async fn photographer(w: &mut Write<'_>, ctx: &Context) -> Result<u64> {
+    let data = crate::users::UserData {
+        user_login: Some(b"oracle-poster".to_vec()),
+        user_pass: Some(b"A pass phrase".to_vec()),
+        user_email: Some(b"oracle-poster@example.test".to_vec()),
+        ..crate::users::UserData::default()
+    };
+    let id = crate::users::wp_insert_user(w, &data).await?;
+    let picture = PostArgs {
+        author: Some(id),
+        title: b"Picture".to_vec(),
+        mime_type: "image/jpeg".into(),
+        ..PostArgs::default()
+    };
+    let media = wp_insert_attachment(w, ctx, picture, "2026/12/picture.jpg").await?;
+    let media = Value::Int(media.cast_signed());
+    update_metadata(w, Meta::Post, 1, "_thumbnail_id", &media, &Value::Null).await?;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn a_users_media_goes_with_it_as_in_php() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = &writer().await;
+    let setup = async |w: &mut Write<'_>, ctx: &Context| photographer(w, ctx).await;
+    check(
+        "user-delete-with-media",
+        async |conn| act(writer, conn, &admin(), setup).await,
+        async |conn, id| {
+            act(writer, conn, &admin(), async |w, ctx| {
+                let files = crate::users::wp_delete_user(w, id, None, ctx).await?;
+                let picture = (b"2026/12/picture.jpg".to_vec(), Vec::new());
+                assert_eq!(files, Some(vec![picture]));
+                Ok(())
+            })
+            .await
+        },
+    )
+    .await;
+}
+
+/// `delete_attachment` is told of the attachment before its rows go, the
+/// post actions around them, each with its ID and post.
+#[tokio::test]
+async fn an_attachment_s_deletion_is_told() {
+    let heard = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
+    let hooks = heard.clone();
+    rolled_back(async |w, ctx| {
+        let id = photographer(w, ctx).await?;
+        let media = w.author_post_ids_of_types(id, &["attachment"]).await?[0];
+        let deleting = wp_delete_attachment(w, ctx, media, true);
+        let deleted = hyscribe_model::hooks::within(Some(hooks), deleting).await?;
+        assert!(deleted.is_some());
+        let told = heard.fired().into_iter().filter(|(hook, ..)| {
+            [
+                "delete_attachment",
+                "delete_post",
+                "deleted_post",
+                "clean_post_cache",
+            ]
+            .contains(&hook.as_str())
+        });
+        let told: Vec<_> = told.collect();
+        let names: Vec<_> = told.iter().map(|(hook, ..)| hook.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "delete_attachment",
+                "delete_post",
+                "deleted_post",
+                "clean_post_cache"
+            ]
+        );
+        for (hook, _, args) in &told {
+            assert_eq!(args[0], Value::Int(media.cast_signed()), "{hook}");
+            let title = args[1].get_str("post_title").map(Value::to_php_string);
+            assert_eq!(title.as_deref(), Some(&b"Picture"[..]), "{hook}");
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn database_errors_end_a_users_media_deletion() {
+    every_cut(photographer, async |w, ctx, id| {
+        crate::users::wp_delete_user(w, id, None, ctx)
+            .await
+            .map(drop)
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn database_errors_end_a_users_post_deletion() {
     every_cut(poster, async |w, ctx, id| {

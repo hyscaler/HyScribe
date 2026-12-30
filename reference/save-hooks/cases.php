@@ -232,6 +232,10 @@ return array(
 		},
 		'action' => fn( $id ) => wp_untrash_post( $id ),
 	),
+	'attachment-delete'   => array(
+		'setup'  => fn() => wp_insert_attachment( $attachment, 'picture.jpg' ),
+		'action' => fn( $id ) => wp_delete_attachment( $id, true ),
+	),
 	'type-shown-status'   => array(
 		'action' => fn() => $registered( true, '' ),
 	),

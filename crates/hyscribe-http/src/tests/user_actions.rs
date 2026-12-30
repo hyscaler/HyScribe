@@ -40,6 +40,17 @@ impl Dispatch for Heard {
     }
 }
 
+/// The rows of a picture `ann.jpg` user `author` uploaded.
+pub(crate) fn picture(author: u64) -> String {
+    format!(
+        "INSERT INTO wp_posts (ID, post_author, post_content, post_title, post_excerpt, \
+         post_status, to_ping, pinged, post_content_filtered, post_type, post_mime_type) \
+         VALUES (9301, {author}, '', 'Ann', '', 'inherit', '', '', '', 'attachment', 'image/jpeg'); \
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         VALUES (9301, '_wp_attached_file', 'ann.jpg')"
+    )
+}
+
 /// The user actions the request `method` `uri` with `form` fires, each by
 /// its name and the ID it is of; the request answers `status`.
 async fn heard(
@@ -88,7 +99,12 @@ async fn every_request_that_writes_a_user_fires_its_actions() {
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies) = logged_in(&db.name, dir.path()).await;
     let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
-    let mut site = Arc::into_inner(site).unwrap().with_writer(writer.unwrap());
+    let site = Arc::into_inner(site).unwrap().with_writer(writer.unwrap());
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = dir.path().join("uploads");
+    std::fs::create_dir(&uploads).unwrap();
+    let store = crate::Uploads::new(uploads.clone(), 2 << 20, limits);
+    let mut site = site.with_uploads(store);
     Arc::make_mut(&mut site.options).insert("users_can_register".into(), b"1".to_vec());
     let site = Arc::new(site);
     let on = (&site, cookies.as_str());
@@ -149,12 +165,19 @@ async fn every_request_that_writes_a_user_fires_its_actions() {
         assert_eq!(fired, one("profile_update", id), "{path}");
     }
 
-    // The deletion the users list confirms, and the REST API's.
+    // The deletion the users list confirms, with the picture the user
+    // uploaded and its file, and the REST API's.
+    hyscribe_testkit::writes::run_sql(&db, picture(screen))
+        .await
+        .unwrap();
+    let file = uploads.join("ann.jpg");
+    std::fs::write(&file, "ann").unwrap();
     let nonce = session_nonce(&site, &cookies, "delete-users").await;
     let form =
         format!("action=dodelete&_wpnonce={nonce}&users[]={screen}&delete_option[{screen}]=delete");
     let fired = heard(on, ("POST", "/hs-admin/users"), (FORM, &form), found).await;
     assert_eq!(fired, gone(screen));
+    assert!(!file.exists());
     let uri = route(&format!("/{by_rest}"));
     let body = r#"{"force":true,"reassign":1}"#;
     let fired = heard(on, ("DELETE", &uri), (JSON, body), ok).await;

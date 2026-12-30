@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::sync::LazyLock;
+
 use hyscribe_model::{Post, PostQuery, Term, User};
+use hyscribe_phpser::json_decode;
 use hyscribe_testkit::unhex;
 
 use crate::blocks::parse_blocks;
@@ -9,6 +12,7 @@ use crate::fixture::DefaultInstall;
 use crate::site::{Request, Site};
 use crate::template::Renderer;
 use crate::theme::twentytwentyfive;
+use crate::types::PostType;
 
 /// The default install, its admin with a biography.
 struct Described {
@@ -107,6 +111,17 @@ fn matches_php() {
 struct Typed;
 
 impl Site for Typed {
+    fn post_types(&self) -> &[PostType] {
+        static TYPES: LazyLock<Vec<PostType>> = LazyLock::new(|| {
+            let kind = |name, args: &[u8]| PostType::registered(name, &json_decode(args).unwrap());
+            vec![
+                kind("note", br#"{"supports":["title"]}"#),
+                kind("book", br#"{"supports":["title","author"]}"#),
+            ]
+        });
+        &TYPES
+    }
+
     fn option(&self, _: &str) -> Option<Vec<u8>> {
         None
     }
@@ -122,6 +137,8 @@ impl Site for Typed {
             3 => "wp_block",
             4 => "wp_template",
             5 => "wp_template_part",
+            7 => "book",
+            8 => "note",
             _ => "wp_navigation",
         };
         Some(Post {
@@ -155,7 +172,8 @@ impl Site for Typed {
 
 /// `post_type_supports( $type, 'author' )`: attachments, revisions and the
 /// types of patterns and templates have authors (7.2 adds the last three),
-/// navigation menus do not; with no post, nothing shows.
+/// navigation menus do not, an extension's types as they were registered;
+/// with no post, nothing shows.
 #[test]
 fn post_types_and_no_post() {
     let theme = twentytwentyfive();
@@ -171,8 +189,8 @@ fn post_types_and_no_post() {
         !author.is_empty()
     };
     assert_eq!(
-        [1, 2, 3, 4, 5, 6].map(|id| shows(Some(id))),
-        [true, true, true, true, true, false]
+        [1, 2, 3, 4, 5, 6, 7, 8].map(|id| shows(Some(id))),
+        [true, true, true, true, true, false, true, false]
     );
     assert!(!shows(None));
 }

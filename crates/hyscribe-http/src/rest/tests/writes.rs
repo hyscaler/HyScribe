@@ -1027,6 +1027,40 @@ async fn as_administrator(site: &Arc<Site>, method: &str, target: &str) -> (Stat
     (response.status(), body(response).await)
 }
 
+/// A user deleted without an heir takes their media along, the files once
+/// the rows are committed; on a site with no uploads folder the rows alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_delete_removes_their_media_s_files() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let state = include_str!("../../../../../reference/rest/media-writes.sql");
+    let (sessions, uploads) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folder = uploads.path().join("2026/11");
+    std::fs::create_dir_all(&folder).unwrap();
+    let names = ["oracle-one.jpg", "oracle-one-300x200.jpg", "unrelated.jpg"];
+    for name in names {
+        std::fs::write(folder.join(name), name).unwrap();
+    }
+    for stored in [false, true] {
+        fresh_with(state).await;
+        sqlx::raw_sql("UPDATE wp_posts SET post_author = 702 WHERE ID = 9301")
+            .execute(&mut saves_conn().await)
+            .await
+            .unwrap();
+        let site = match stored {
+            true => uploading(sessions.path(), uploads.path()).await,
+            false => saves_site(sessions.path()).await,
+        };
+        let target = "/?rest_route=/wp/v2/users/702&force=true&reassign=false";
+        let (status, text) = as_administrator(&site, "DELETE", target).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(posts_with(9301).await, 0);
+        assert_eq!(
+            names.map(|name| folder.join(name).exists()),
+            [!stored, !stored, true]
+        );
+    }
+}
+
 /// How many posts of `wordpress_saves` have the ID `id`.
 async fn posts_with(id: u64) -> i64 {
     let sql = "SELECT COUNT(*) FROM wp_posts WHERE ID = ?";

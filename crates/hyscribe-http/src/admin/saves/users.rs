@@ -115,7 +115,9 @@ pub(super) fn dodelete<'a>(
                     continue;
                 }
                 (Some(b"delete"), _) => {
-                    wp_delete_user(write, id, None, &request).await?;
+                    let deleted = wp_delete_user(write, id, None, &request).await?;
+                    // A site without an uploads store has no files.
+                    site.delete_files(deleted.unwrap_or_default());
                 }
                 (Some(b"reassign"), Some(heir)) => {
                     // Content passed to no user is not ported.

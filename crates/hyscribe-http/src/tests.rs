@@ -6645,7 +6645,7 @@ mod rest_content;
 mod search_order;
 mod shop_admin;
 pub(crate) mod toolbar;
-mod user_actions;
+pub(crate) mod user_actions;
 pub(crate) mod users_sitemap;
 
 /// `AUTHOR_ARCHIVES` off, the default: every author-shaped request answers

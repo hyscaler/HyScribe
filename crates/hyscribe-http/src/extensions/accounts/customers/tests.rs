@@ -336,6 +336,25 @@ async fn a_customer_is_deleted_with_their_sessions() {
     assert!(shop.mails.taken().is_empty());
 }
 
+/// A customer deleted without an heir takes their pictures' files along.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_customer_s_files_go_with_them() {
+    let _saves = SAVES.lock().await;
+    let (_, ann) = staffed().await;
+    let uploads = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let store = crate::Uploads::new(uploads.path().into(), 2 << 20, limits);
+    let shop = shop(|site| site.with_uploads(store)).await;
+    let again = shop.create("ann").await.unwrap().unwrap();
+    assert_eq!(again, ann);
+    shop.viewer.log_in(1, true);
+    shop.sql(crate::tests::user_actions::picture(ann)).await;
+    let file = uploads.path().join("ann.jpg");
+    std::fs::write(&file, "ann").unwrap();
+    assert_eq!(shop.delete(ann, None).await, Ok(true));
+    assert!(!file.exists());
+}
+
 /// A deletion that cannot be stored whole leaves the customer.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_customer_s_failed_deletion_keeps_them() {

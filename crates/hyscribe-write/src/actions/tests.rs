@@ -380,7 +380,7 @@ async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
         "post-counted-draft" | "post-counted-mixed" => {
             wp_insert_post(write, ctx, draft()).await.unwrap()
         }
-        "attachment-update" | "attachment-untrash" => {
+        "attachment-update" | "attachment-untrash" | "attachment-delete" => {
             let id = wp_insert_attachment(write, ctx, picture(), "picture.jpg");
             let id = id.await.unwrap();
             if name == "attachment-untrash" {
@@ -606,6 +606,9 @@ async fn act(
                 wp_update_post(write, ctx, state, &change).await.map(drop)
             }
             "attachment-untrash" => wp_untrash_post(write, ctx, state, false).await.map(drop),
+            "attachment-delete" => wp_delete_attachment(write, ctx, state, true)
+                .await
+                .map(drop),
             "type-shown-status" | "type-shown-status-pretty" | "type-hidden-status" => {
                 let args = hyscribe_phpser::json_decode(br#"{"public":true}"#).unwrap();
                 let own = PostType::registered("ext_item", &args).map_err(boxed)?;

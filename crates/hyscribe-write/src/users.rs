@@ -33,6 +33,9 @@ mod roles;
 pub use register::{Rejected, create_account, register_new_user, registration_failed};
 pub use roles::{add_role, set_role};
 
+/// The files of deleted attachments, each with the folder it must be within.
+type Files = Vec<(Vec<u8>, Vec<u8>)>;
+
 /// The core post types whose posts `wp_delete_user()` deletes with their author,
 /// those with `delete_with_user`, or with it unset and supporting authors.
 const DELETED_WITH_USER: [&str; 6] = [
@@ -971,13 +974,14 @@ pub async fn request_email_change(
 
 /// `wp_delete_user( $id, $reassign )`: the user and its meta, its posts and
 /// links passed to `reassign`, or deleted with it as `request` deletes them
-/// (posts and pages to the trash). False for no such user.
+/// (posts and pages to the trash). The files of the attachments deleted, as
+/// [`trash::wp_delete_attachment`] gives them, or `None` for no such user.
 pub async fn wp_delete_user(
     write: &mut Write<'_>,
     id: u64,
     reassign: Option<u64>,
     request: &Context,
-) -> Result<bool, Error> {
+) -> Result<Option<Files>, Error> {
     let mut steps = Steps::new(write);
     let deleted = delete(&mut steps, id, reassign, request).await;
     steps.finish(deleted)
@@ -988,9 +992,10 @@ async fn delete(
     id: u64,
     reassign: Option<u64>,
     request: &Context,
-) -> Result<bool, Error> {
+) -> Result<Option<Files>, Error> {
+    let mut files = Files::new();
     let Some((login, row)) = step!(steps, user(id)) else {
-        return Ok(false);
+        return Ok(None);
     };
     let args = || {
         vec![
@@ -1007,7 +1012,7 @@ async fn delete(
         step!(steps, reassign_links(id, heir));
     } else {
         steps
-            .run(async |w| delete_content(w, id, request).await)
+            .run(async |w| delete_content(w, id, request, &mut files).await)
             .await;
     }
     steps
@@ -1015,7 +1020,7 @@ async fn delete(
         .await;
     step!(steps, delete_user(id));
     counted(steps, "deleted_user", args).await;
-    Ok(true)
+    Ok(Some(files))
 }
 
 /// `post_types_to_delete_with_user` runs after `delete_user`, with core's
@@ -1041,7 +1046,12 @@ fn types_to_delete(write: &mut Write<'_>, id: u64, own: &[PostType]) -> Result<V
         .collect())
 }
 
-async fn delete_content(write: &mut Write<'_>, id: u64, request: &Context) -> Result<(), Error> {
+async fn delete_content(
+    write: &mut Write<'_>,
+    id: u64,
+    request: &Context,
+    files: &mut Files,
+) -> Result<(), Error> {
     let own = hyscribe_model::hooks::post_types().into_iter();
     let own: Vec<_> = own
         .map(|(name, args)| {
@@ -1052,7 +1062,12 @@ async fn delete_content(write: &mut Write<'_>, id: u64, request: &Context) -> Re
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     if !names.is_empty() {
         for post in write.author_post_ids_of_types(id, &names).await? {
-            trash::delete_from(write, request, (post, false), &own).await?;
+            match trash::wp_delete_attachment(write, request, post, false).await? {
+                Some(deleted) => files.extend(deleted.files()),
+                None => {
+                    trash::delete_from(write, request, (post, false), &own).await?;
+                }
+            }
         }
     }
     for link in write.owner_link_ids(id).await? {

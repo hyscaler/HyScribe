@@ -103,13 +103,13 @@ fn made(
     let acting = (&ctx, &own[..], &taxonomies[..]);
     let done = handle.block_on(async { act(writer.begin().await, plan, acting, &outbox).await })?;
     // Only once the rows are committed: a file never goes with a row that stays.
-    match (done, uploads) {
-        (Outcome::Deleted(id, files), Some(uploads)) => {
-            uploads.delete(&files);
-            Ok(Outcome::Written(id))
-        }
-        (done, _) => Ok(done),
+    let Outcome::Deleted(id, files) = done else {
+        return Ok(done);
+    };
+    if let Some(uploads) = uploads {
+        uploads.delete(&files);
     }
+    Ok(Outcome::Written(id))
 }
 
 /// The answer to a write that came to `outcome`: made from the site
@@ -349,7 +349,10 @@ async fn written(
         }
         hyscribe_rest::Write::User(save) => user_saved(write, save, ctx, outbox).await,
         hyscribe_rest::Write::DeleteUser(id, reassign) => {
-            Ok(done(wp_delete_user(write, *id, *reassign, ctx).await?, *id))
+            Ok(match wp_delete_user(write, *id, *reassign, ctx).await? {
+                Some(files) => Outcome::Deleted(*id, files),
+                None => Outcome::Refused("rest_cannot_delete"),
+            })
         }
         hyscribe_rest::Write::StylesPost(stylesheet) => {
             let stylesheet = stylesheet.as_deref().unwrap_or_default();

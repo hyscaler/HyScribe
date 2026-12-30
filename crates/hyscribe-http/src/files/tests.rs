@@ -84,6 +84,26 @@ fn dates_answer_as_apache_does() {
     }
 }
 
+/// `If-Match` sends a file only while one of its tags is the file's own, a
+/// weak one never.
+#[test]
+fn a_file_is_sent_while_its_tag_matches() {
+    let status = |tags: &str| {
+        let headers = HeaderMap::from_iter([(header::IF_MATCH, tags.parse().unwrap())]);
+        let file = (Some(1), "\"tag\"".to_string());
+        conditional(&headers, ("text/css", "a{}"), file, 2).status()
+    };
+    for (tags, answer) in [
+        ("\"tag\"", StatusCode::OK),
+        ("\"old\", \"tag\"", StatusCode::OK),
+        ("*", StatusCode::OK),
+        ("\"old\"", StatusCode::PRECONDITION_FAILED),
+        ("W/\"tag\"", StatusCode::PRECONDITION_FAILED),
+    ] {
+        assert_eq!(status(tags), answer, "{tags}");
+    }
+}
+
 /// HyScribe's own files under `/hs-admin/` (ADR 0008): an `ETag` from their
 /// SHA-256 and no `Last-Modified`, so only the tag answers a revalidation.
 #[test]

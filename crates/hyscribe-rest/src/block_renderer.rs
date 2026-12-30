@@ -13,7 +13,7 @@ use hyscribe_render::rest::Rendering;
 use crate::posts::render_request;
 use crate::request::{Arg, Params, Sanitize, arg, typed};
 use crate::response::{Response, RestError, object, text};
-use crate::schema::{Checked, Refusal, sanitize_value_from_schema, validate_value_from_schema};
+use crate::schema::{Checked, sanitize_value_from_schema};
 use crate::{Context, Endpoint};
 
 /// The route's regex.
@@ -58,7 +58,7 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
                         ("default", Value::Array(Vec::new())),
                     ]),
                     validate: false,
-                    sanitize: Sanitize::Params(attributes),
+                    sanitize: Sanitize::BlockAttributes,
                 },
                 typed("post_id", r#"{"type":"integer"}"#),
             ],
@@ -70,7 +70,7 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
 
 /// The schema of the attributes of the block `params` names, as the
 /// argument's callbacks build it; none for a block not registered.
-fn schema(params: &Params) -> Option<Value> {
+pub(crate) fn schema(params: &Params) -> Option<Value> {
     let name = String::from_utf8_lossy(&params.text("name")).into_owned();
     let attributes = match block_type(&name) {
         Some(block) => block.attributes.clone(),
@@ -83,17 +83,13 @@ fn schema(params: &Params) -> Option<Value> {
     ]))
 }
 
-/// The argument's `validate_callback`, then its `sanitize_callback`: a
+/// The argument's `sanitize_callback`: a
 /// block not registered takes any value, which the callback refuses.
-fn attributes(params: &Params, value: &Value) -> Checked<Value> {
+pub(crate) fn attributes(params: &Params, value: &Value) -> Checked<Value> {
     let Some(schema) = schema(params) else {
         return Ok(Value::Bool(true));
     };
-    // `has_valid_params()` validates the merged parameter, once, and the
-    // sanitizing visits each source, the default `[]` of a block with a
-    // required attribute among them.
     // The callbacks name no parameter.
-    validate_value_from_schema(params.get("attributes").unwrap_or(value), &schema, "")?;
     sanitize_value_from_schema(value, &schema, "")
 }
 
@@ -133,13 +129,6 @@ fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
     let name = String::from_utf8_lossy(&params.text("name")).into_owned();
     if !crate::editor::is_dynamic(&name) {
         return Err(RestError::status("block_invalid", "Invalid block.", 404));
-    }
-    // A schema keyword not ported leaves the value as it came, which a
-    // block of an extension may use: not answered rather than guessed.
-    if let Some(value) = params.get("attributes")
-        && matches!(attributes(params, value), Err(Refusal(None)))
-    {
-        return Err(RestError::not_ported());
     }
     // Sanitized as an object, an array.
     let attributes = params.get("attributes").and_then(Value::as_array);

@@ -137,6 +137,9 @@ pub(crate) enum Sanitize {
     /// The endpoint's own sanitizer, which reads the other parameters as
     /// they were before sanitizing.
     Params(fn(&Params, &Value) -> Checked<Value>),
+    /// The block renderer validates the effective attributes once, then
+    /// sanitizes each source against the registered block's schema.
+    BlockAttributes,
     /// A `validate_callback` returning false (`Invalid parameter.`) or the
     /// value its `sanitize_callback` gives, reading the site.
     Callback(fn(&Context, &Value) -> Option<Value>),
@@ -291,6 +294,15 @@ pub(crate) fn has_valid_params(
                 }
                 continue;
             }
+            Sanitize::BlockAttributes => {
+                let Some(schema) = crate::block_renderer::schema(params) else {
+                    continue;
+                };
+                match validate_value_from_schema(value, &schema, "") {
+                    Err(Refusal(None)) => return Err(RestError::not_ported()),
+                    checked => checked,
+                }
+            }
             Sanitize::Validated(check) => match check(context, params, value) {
                 Err(error) if error.code == NOT_PORTED => return Err(error),
                 checked => checked.map_err(|error| Refusal(Some(error))),
@@ -329,6 +341,7 @@ pub(crate) fn sanitize_params(
                 Sanitize::Nullable if *value == Value::Null => Ok(Value::Null),
                 Sanitize::Site(sanitize) => sanitize(context, value),
                 Sanitize::Params(sanitize) => sanitize(&given, value),
+                Sanitize::BlockAttributes => crate::block_renderer::attributes(&given, value),
                 Sanitize::Schema | Sanitize::Nullable => {
                     validate_value_from_schema(value, &arg.schema, arg.name)
                         .and_then(|()| sanitize_value_from_schema(&*value, &arg.schema, arg.name))

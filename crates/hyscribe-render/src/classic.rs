@@ -42,6 +42,7 @@ mod terms;
 mod text;
 
 pub use mods::Mods;
+pub use posts::split_term_ids;
 pub(crate) use posts::visible;
 pub(crate) use search_form::markup as search_form;
 pub(crate) use session::{loginout, register_link};

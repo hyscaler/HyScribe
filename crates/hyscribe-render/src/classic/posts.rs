@@ -102,7 +102,7 @@ enum Adjacent {
 
 /// `explode( ' and ' or ',', $excluded_terms )` of a string, each part as
 /// `intval()` reads it: the IDs, none checked.
-fn split_term_ids(list: &[u8]) -> Vec<i64> {
+pub fn split_term_ids(list: &[u8]) -> Vec<i64> {
     let split: &[u8] = if contains(list, b" and ") {
         b" and "
     } else {

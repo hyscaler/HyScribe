@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `WP_REST_Themes_Controller`: `/wp/v2/themes`, which lists the embedded
-//! themes (the installed ones), and `/wp/v2/themes/<stylesheet>`, served for
-//! the active theme, one of the embedded ones, as
-//! `reference/rest/registered.php` exports it. The active theme's links name
-//! its `wp_global_styles` post, which reading them creates when there is
-//! none, as a write plan the answer is made after; an inactive theme's link
-//! names the post it has, and it has no theme supports, template types or
-//! part areas. The item route of an inactive theme is not ported.
+//! themes, as `reference/rest/registered.php` exports them, and the classic
+//! themes installed as packages, read from their files; and
+//! `/wp/v2/themes/<stylesheet>`. The active theme's links name its
+//! `wp_global_styles` post, which reading them creates when there is none,
+//! as a write plan the answer is made after; an inactive theme's link names
+//! the post it has, and it has no theme supports, template types or part
+//! areas.
 
-use hyscribe_phpser::{Key, Value, strnatcasecmp};
-use hyscribe_render::theme;
+use hyscribe_phpser::{Key, Value};
+use hyscribe_render::template_types::PART_AREAS;
+use hyscribe_render::theme::headers::Headers;
+use hyscribe_render::theme::{self, Theme};
 
 use crate::fields::{is_field_included, links_wanted, narrowed};
 use crate::posts::write::{Outcome, Plan, Write, Writing};
 use crate::request::{Arg, Params, Sanitize};
 use crate::response::{Response, RestError, list, object, text};
+use crate::schema::sanitize_value_from_schema;
 use crate::types::can_edit_any;
-use crate::{Context, Endpoint, placed, self_link};
+use crate::{Context, Endpoint, PackagedTheme, descriptions, placed, self_link};
 
 pub(super) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
     match regex {
@@ -64,7 +67,7 @@ pub(crate) fn writing(regex: &str, _: usize) -> Option<Writing> {
     (regex == "/wp/v2/themes" || regex == ITEM_ROUTE).then_some(Writing::plain(plan, finish))
 }
 
-/// The plan of a read: the post it creates, for the bundled active theme
+/// The plan of a read: the post it creates, for the active theme served
 /// when its links are wanted and the site has none, else nothing.
 fn plan(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let asked = if params.route == ITEM_ROUTE {
@@ -73,7 +76,7 @@ fn plan(context: &Context, params: &Params) -> Result<Plan, RestError> {
         statuses(params).is_none_or(|listed| listed.iter().any(|status| status == b"active"))
     };
     let creates = asked
-        && bundled(context)
+        && served(context)
         && !context.site.theme_fallback()
         && links_wanted(&narrowed(params, Vec::new()))
         && styles_post(context, context.site.theme().slug()).is_none();
@@ -139,8 +142,9 @@ fn item_permission(context: &Context, params: &Params) -> Result<(), RestError> 
     Err(cannot_view(context))
 }
 
-/// Whether the site's theme is an embedded one.
-pub(crate) fn bundled(context: &Context) -> bool {
+/// Whether the site's theme is the one read here, an embedded theme or the
+/// active package, and not one the site does not have.
+pub(crate) fn served(context: &Context) -> bool {
     context.option("stylesheet").as_deref() == Some(context.site.theme().slug().as_bytes())
 }
 
@@ -157,16 +161,14 @@ fn statuses(params: &Params) -> Option<Vec<Vec<u8>>> {
     )
 }
 
-/// `get_items()`: the embedded themes by name, those whose status
-/// (`active` or `inactive`) `status` lists, or all when it is not given.
+/// `get_items()`: the themes, those whose status (`active` or
+/// `inactive`) `status` lists, or all when it is not given.
 fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     let active = context.site.theme().slug();
-    let mut slugs: Vec<(&str, Vec<u8>)> = theme::slugs().map(|slug| (slug, name(slug))).collect();
-    slugs.sort_by(|a, b| strnatcasecmp(&a.1, &b.1));
     let listed = statuses(params);
     let mut themes = Vec::new();
-    for (slug, _) in slugs {
-        let status: &[u8] = if slug == active {
+    for theme in installed(context) {
+        let status: &[u8] = if theme.slug() == active {
             b"active"
         } else {
             b"inactive"
@@ -177,7 +179,7 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
         {
             continue;
         }
-        themes.push(prepared(context, params, slug)?.into_data());
+        themes.push(prepared(context, params, &theme)?.into_data());
     }
     let total = themes.len().to_string();
     let mut response = Response::new(list(themes), 200);
@@ -186,20 +188,158 @@ fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
     Ok(response)
 }
 
-/// The `Name` header of the embedded theme `slug`, as `WP_Theme::_name_sort()` reads it.
-fn name(slug: &str) -> Vec<u8> {
-    let entry = theme::rest_entry(slug).unwrap_or_default();
-    let name = entry.iter().find(|(key, _)| key.to_php_string() == b"name");
-    let raw = name.and_then(|(_, name)| name.get_str("raw"));
-    raw.map(Value::to_php_string).unwrap_or_default()
+/// An installed theme.
+enum Installed {
+    Embedded(&'static str),
+    Packaged(PackagedTheme, Box<Headers>),
+}
+
+impl Installed {
+    fn slug(&self) -> &str {
+        match self {
+            Installed::Embedded(slug) => slug,
+            Installed::Packaged(theme, _) => &theme.slug,
+        }
+    }
+}
+
+/// `wp_get_themes()`, in the order of their `style.css`'s paths: the embedded
+/// themes, and the packages but a child whose parent is not installed.
+fn installed(context: &Context) -> Vec<Installed> {
+    let packages = context.site.packaged_themes().into_iter();
+    let packages: Vec<_> = packages
+        .map(|theme| (Headers::read(&theme.slug, &theme.style), theme))
+        .collect();
+    let slugs: Vec<String> = packages.iter().map(|(_, at)| at.slug.clone()).collect();
+    let whole = packages
+        .into_iter()
+        .filter(|(headers, _)| slugs.contains(&headers.template));
+    let whole = whole.map(|(headers, theme)| Installed::Packaged(theme, Box::new(headers)));
+    let mut themes: Vec<Installed> = theme::slugs()
+        .map(Installed::Embedded)
+        .chain(whole)
+        .collect();
+    themes.sort_by_key(|theme| format!("{}/", theme.slug()));
+    themes
 }
 
 /// `get_item()`.
 fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
-    if params.text("stylesheet") != context.site.theme().slug().as_bytes() {
-        return Err(RestError::not_ported());
+    let asked = params.text("stylesheet");
+    let mut themes = installed(context).into_iter();
+    let found = themes.find(|theme| theme.slug().as_bytes() == asked);
+    let theme =
+        found.ok_or_else(|| RestError::status("rest_theme_not_found", "Theme not found.", 404))?;
+    prepared(context, params, &theme)
+}
+
+/// The fields of the package `theme`, those of the active theme read from
+/// `active`, its setup run.
+fn packaged_entry(
+    theme: &PackagedTheme,
+    headers: &Headers,
+    active: Option<&Theme>,
+) -> Vec<(Key, Value)> {
+    let marked = |raw: Value, rendered: Vec<u8>| {
+        object([("raw", raw), ("rendered", Value::String(rendered))])
+    };
+    let string = |bytes: &[u8]| Value::String(bytes.to_vec());
+    let folder = |slug: &str| format!("%siteurl%/wp-content/themes/{slug}");
+    let screenshot = theme.screenshot.map_or_else(String::new, |extension| {
+        format!("{}/screenshot.{extension}", folder(&theme.slug))
+    });
+    let uri = |uri: &[u8]| marked(string(uri), hyscribe_kses::esc_url(uri));
+    let tags = headers.tags.iter();
+    let tags = tags.map(|(at, tag)| (Key::Int(*at), text(tag.as_str())));
+    let names: Vec<&str> = headers.tags.iter().map(|(_, tag)| tag.as_str()).collect();
+    let mut fields = vec![
+        ("stylesheet", text(theme.slug.as_str())),
+        ("template", text(headers.template.as_str())),
+        ("requires_php", string(&headers.requires_php)),
+        ("requires_wp", string(&headers.requires_wp)),
+        ("textdomain", string(&headers.text_domain)),
+        ("version", string(&headers.version)),
+        ("screenshot", text(screenshot)),
+        (
+            "author",
+            marked(string(&headers.author), headers.shown_author()),
+        ),
+        ("author_uri", uri(&headers.author_uri)),
+        (
+            "description",
+            marked(string(&headers.description), headers.shown_description()),
+        ),
+        ("name", marked(string(&headers.name), headers.shown_name())),
+        (
+            "tags",
+            marked(Value::Array(tags.collect()), names.join(", ").into_bytes()),
+        ),
+        ("theme_uri", uri(&headers.theme_uri)),
+        ("status", text("active")),
+    ];
+    fields.extend(active.map(|theme| ("theme_supports", theme_supports(theme))));
+    fields.extend([
+        ("is_block_theme", Value::Bool(false)),
+        ("stylesheet_uri", text(folder(&theme.slug))),
+        ("template_uri", text(folder(&headers.template))),
+    ]);
+    if let Some(theme) = active {
+        let rest = theme.registered("rest").iter();
+        let types = rest.map(|(_, types)| ("default_template_types", types.clone()));
+        fields.extend(types);
+        let areas = PART_AREAS.iter().map(|area| {
+            object([
+                ("area", text(area.area)),
+                ("label", text(area.label)),
+                ("description", text(area.description)),
+                ("icon", text(area.icon)),
+                ("area_tag", text(area.tag)),
+            ])
+        });
+        fields.push(("default_template_part_areas", list(areas.collect())));
     }
-    prepared(context, params, context.site.theme().slug())
+    let named = |(name, value): (&str, Value)| (Key::String(name.as_bytes().to_vec()), value);
+    fields.into_iter().map(named).collect()
+}
+
+/// `theme_supports`: each feature registered for REST as its schema takes
+/// what the theme declares, or its default.
+fn theme_supports(theme: &Theme) -> Value {
+    let path = [
+        "/wp/v2/themes",
+        "schema",
+        "properties",
+        "theme_supports",
+        "properties",
+    ];
+    let features = descriptions().get_path(&path).and_then(Value::as_array);
+    let features = features.unwrap_or_default().iter();
+    let prepared = features.filter_map(|(name, schema)| {
+        let formats = name.to_php_string() == b"formats";
+        let feature = if formats {
+            "post-formats".into()
+        } else {
+            String::from_utf8_lossy(&name.to_php_string()).into_owned()
+        };
+        let Some(support) = theme.support(&feature) else {
+            let default = schema.get_str("default");
+            return default.map(|default| (name.clone(), default.clone()));
+        };
+        let first = support.get(&Key::Int(0)).unwrap_or(support);
+        let value = if formats {
+            let declared = first.as_array().unwrap_or_default().iter();
+            let declared = declared.map(|(_, format)| format.clone());
+            let formats = std::iter::once(text("standard")).chain(declared);
+            Some(list(formats.collect()))
+        } else if schema.get_str("type").and_then(Value::as_bytes) == Some(b"boolean") {
+            Some(Value::Bool(true))
+        } else {
+            // One the schema refuses is left out.
+            sanitize_value_from_schema(first, schema, &feature).ok()
+        };
+        value.map(|value| (name.clone(), value))
+    });
+    Value::Array(prepared.collect())
 }
 
 /// The fields given part by part: the headers' `raw` and `rendered`, and
@@ -221,18 +361,21 @@ const ACTIVE_ONLY: [&[u8]; 3] = [
     b"default_template_part_areas",
 ];
 
-/// `prepare_item_for_response()` of the embedded theme `slug`: the fields
-/// wanted, and of those given part by part, the parts wanted.
-fn prepared(context: &Context, params: &Params, slug: &str) -> Result<Response, RestError> {
-    if !bundled(context) {
+/// `prepare_item_for_response()` of the theme `of`: the fields wanted, and
+/// of those given part by part, the parts wanted.
+fn prepared(context: &Context, params: &Params, of: &Installed) -> Result<Response, RestError> {
+    if !served(context) {
         return Err(RestError::not_ported());
     }
-    let active = slug == context.site.theme().slug();
-    let theme = if active {
-        context.site.theme().registered("rest").to_vec()
-    } else {
-        theme::rest_entry(slug).unwrap_or_default()
+    let slug = of.slug();
+    let active = Some(context.site.theme()).filter(|theme| theme.slug() == slug);
+    let theme = match (of, active) {
+        (Installed::Packaged(theme, headers), active) => packaged_entry(theme, headers, active),
+        (Installed::Embedded(_), Some(active)) => active.registered("rest").to_vec(),
+        (Installed::Embedded(slug), None) => theme::rest_entry(slug).unwrap_or_default(),
     };
+    let block_theme = active.is_some_and(Theme::is_block_theme);
+    let active = active.is_some();
     let fields = narrowed(
         params,
         theme.iter().map(|(key, _)| key.to_php_string()).collect(),
@@ -270,7 +413,7 @@ fn prepared(context: &Context, params: &Params, slug: &str) -> Result<Response, 
             let styles = context.rest_url(&format!("/wp/v2/global-styles/{id}"));
             response.add_link("https://api.w.org/user-global-styles", styles);
         }
-        if active {
+        if block_theme {
             let allow = if context.can("export") {
                 vec![text("GET")]
             } else {

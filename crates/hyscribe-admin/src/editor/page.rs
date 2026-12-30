@@ -231,8 +231,10 @@ pub fn editor_page(
     let settings = settings::get_block_editor_settings(site, custom, settings::Editor::Post(post));
     let edits = form::initial_edits(post);
     let after = form::scripts_after(site.active_theme(), &settings, &edits, post);
+    let thumbnails = site.active_theme().thumbnails_for(&post.post_type);
+    let featured = thumbnails.then_some(Value::Int(-1));
     let (templates, media) =
-        crate::media::enqueue_media(site, request.browser, Some((post.id, Value::Int(-1))));
+        crate::media::enqueue_media(site, request.browser, Some((post.id, featured)));
     // `wp_heartbeat_set_suspension()`: the editors keep the heartbeat.
     let heartbeat = format!(
         "var heartbeatSettings = {{\"nonce\":\"{}\",\"suspension\":\"disable\"}};",

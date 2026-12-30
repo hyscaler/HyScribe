@@ -52,18 +52,24 @@ fn folder(themes: &[String; 2], slug: &str) -> &'static str {
     }
 }
 
-/// The path under `/wp-content/` of `src`, a file of the `public/` of the
-/// package of the extension `slug`. A child theme's component holds its
-/// parent's code, whose files are the parent's package's, so the child's
-/// name serves the file only if the child has it.
-fn asset_path(state: &State, slug: &str, src: &str) -> String {
+/// The package that serves `src`, a file of the `public/` of the extension
+/// `slug`. A child theme's component holds its parent's code, whose files are
+/// the parent's package's, so the child's name serves the file only if the
+/// child has it.
+fn asset_package<'a>(state: &'a State, slug: &'a str, src: &str) -> &'a str {
     let [stylesheet, template] = &state.themes;
     let own = |folder: &std::path::Path| folder.join(slug).join("public").join(src).is_file();
     let parents = slug == stylesheet && stylesheet != template && !src.is_empty();
-    let slug = match &state.folder {
+    match &state.folder {
         Some(folder) if parents && !own(folder) => template,
         _ => slug,
-    };
+    }
+}
+
+/// The path under `/wp-content/` of `src`, a file of the `public/` of the
+/// package of the extension `slug`.
+fn asset_path(state: &State, slug: &str, src: &str) -> String {
+    let slug = asset_package(state, slug, src);
     format!("{}/{slug}/{src}", folder(&state.themes, slug))
 }
 
@@ -119,6 +125,11 @@ fn unread(why: impl std::fmt::Display) -> Unread {
 const NO_PAGE: &str = "no page is being rendered";
 /// What `wp_enqueue_media()` answers off an hs-admin screen.
 const NO_SCREEN: &str = "the media modal is enqueued on an hs-admin screen only";
+
+/// The most of the theme's editor styles the block editor is given, and
+/// their most bytes together.
+const EDITOR_STYLES: usize = 256;
+const EDITOR_STYLE_BYTES: usize = 4 << 20;
 
 /// The most script modules a request registers, and the most it enqueues.
 const MODULES: usize = 512;
@@ -250,6 +261,71 @@ impl State {
         }
     }
 
+    /// Sets in `args` what the theme's calls give `feature`: the first
+    /// value a theme gave an argument wins.
+    fn merged_support(&self, feature: &str, args: &mut Vec<(Key, Value)>) {
+        let added = self.support_args.iter();
+        let added = added.filter(|(known, _)| known == feature);
+        for (_, given) in added.rev() {
+            for (name, value) in given.first().and_then(Value::as_array).unwrap_or_default() {
+                match args.iter_mut().find(|(known, _)| known == name) {
+                    Some((_, kept)) => *kept = value.clone(),
+                    None => args.push((name.clone(), value.clone())),
+                }
+            }
+        }
+    }
+
+    /// `get_theme_support( 'custom-header' )`'s first array, once core's
+    /// `_custom_header_background_just_in_time()` has added the defaults:
+    /// the first value a theme gave an argument wins. None for a theme
+    /// that has no custom header.
+    fn header_support(&self) -> Option<Vec<(Key, Value)>> {
+        if !self.supports.iter().any(|known| known == "custom-header") {
+            return None;
+        }
+        let key = |name: &str| Key::from_php_string(name.as_bytes().to_vec());
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        let defaults = [
+            ("default-image", text("")),
+            ("random-default", Value::Bool(false)),
+            ("width", Value::Int(0)),
+            ("height", Value::Int(0)),
+            ("flex-height", Value::Bool(false)),
+            ("flex-width", Value::Bool(false)),
+            ("default-text-color", text("")),
+            ("header-text", Value::Bool(true)),
+            ("uploads", Value::Bool(true)),
+            ("wp-head-callback", text("")),
+            ("admin-head-callback", text("")),
+            ("admin-preview-callback", text("")),
+            ("video", Value::Bool(false)),
+            ("video-active-callback", text("is_front_page")),
+        ];
+        let defaults = defaults.into_iter();
+        let mut args: Vec<(Key, Value)> =
+            defaults.map(|(name, value)| (key(name), value)).collect();
+        self.merged_support("custom-header", &mut args);
+        args.retain(|(name, _)| *name != key("__jit"));
+        let set = |args: &mut [(Key, Value)], name: &str, value: Value| {
+            let known = args.iter_mut().filter(|(known, _)| *known == key(name));
+            known.for_each(|(_, held)| *held = value.clone());
+        };
+        let empty = |args: &[(Key, Value)], name: &str| {
+            hyscribe_phpser::lookup(args, name).is_none_or(Value::is_empty)
+        };
+        if !empty(&args, "default-image") {
+            set(&mut args, "random-default", Value::Bool(false));
+        }
+        if empty(&args, "width") && empty(&args, "flex-width") {
+            set(&mut args, "flex-width", Value::Bool(true));
+        }
+        if empty(&args, "height") && empty(&args, "flex-height") {
+            set(&mut args, "flex-height", Value::Bool(true));
+        }
+        Some(args)
+    }
+
     /// `get_theme_support( 'custom-background', $key )`: the first value
     /// the theme gave the argument, `''` for one not given, as the defaults
     /// core adds after the theme's setup leave it.
@@ -260,6 +336,20 @@ impl State {
             .filter(|(feature, _)| feature == "custom-background");
         let mut given = added.filter_map(|(_, args)| args.first()?.get_str(key));
         given.next().cloned().unwrap_or(Value::String(Vec::new()))
+    }
+
+    /// `get_theme_support( 'custom-background' )`'s first array, once core's
+    /// `_custom_header_background_just_in_time()` has added the defaults:
+    /// the first value a theme gave an argument wins.
+    fn background_support(&self) -> Vec<(Key, Value)> {
+        let defaults = BACKGROUND_DEFAULTS.iter();
+        let defaults = defaults.map(|(name, value)| {
+            let value = Value::String(value.as_bytes().to_vec());
+            (Key::String(name.as_bytes().to_vec()), value)
+        });
+        let mut args: Vec<(Key, Value)> = defaults.collect();
+        self.merged_support("custom-background", &mut args);
+        args
     }
 
     /// Whether core's own support of `feature` stands: not taken off
@@ -273,6 +363,21 @@ fn lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// The defaults `add_theme_support()` gives a custom background.
+const BACKGROUND_DEFAULTS: [(&str, &str); 11] = [
+    ("default-image", ""),
+    ("default-preset", "default"),
+    ("default-position-x", "left"),
+    ("default-position-y", "top"),
+    ("default-size", "auto"),
+    ("default-repeat", "repeat"),
+    ("default-attachment", "scroll"),
+    ("default-color", ""),
+    ("wp-head-callback", "_custom_background_cb"),
+    ("admin-head-callback", ""),
+    ("admin-preview-callback", ""),
+];
+
 /// A classic theme's state in one request.
 #[derive(Default)]
 pub(crate) struct Theme(Mutex<State>);
@@ -285,6 +390,8 @@ struct State {
     form: bool,
     /// `add_theme_support()`'s features, in the order added.
     supports: Vec<String>,
+    /// `$editor_styles`: the files `add_editor_style()` named, in order.
+    editor_styles: Vec<String>,
     /// The active theme's stylesheet and template, whose packages are
     /// served under `themes/`.
     themes: [String; 2],
@@ -465,6 +572,35 @@ impl Theme {
     /// The folder the themes' packages are installed in.
     pub(crate) fn in_folder(&self, folder: &std::path::Path) {
         lock(&self.0).folder = Some(folder.to_path_buf());
+    }
+
+    /// `get_block_editor_theme_styles()` of the files `add_editor_style()`
+    /// named, where the theme supports `editor-styles`: each file of the
+    /// theme or its parent that exists, with its contents and its address
+    /// under `site_url`. The first that would take them past
+    /// [`EDITOR_STYLE_BYTES`] and those after it are left out.
+    pub(crate) fn editor_styles(&self, site_url: &str) -> Vec<(Vec<u8>, String)> {
+        let state = lock(&self.0);
+        let Some(root) = state.folder.as_ref() else {
+            return Vec::new();
+        };
+        let supported = state.supports.iter().any(|known| known == "editor-styles");
+        let styles = state.editor_styles.iter().filter(|_| supported);
+        let mut room = EDITOR_STYLE_BYTES;
+        let mut found = Vec::new();
+        for style in styles {
+            let slug = asset_package(&state, &state.themes[0], style);
+            let at = root.join(slug).join("public").join(style);
+            let Ok(css) = hyscribe_ext::installed::read_at_most(&at, room as u64) else {
+                continue;
+            };
+            let Some(left) = room.checked_sub(css.len()) else {
+                break;
+            };
+            room = left;
+            found.push((css, format!("{site_url}/wp-content/themes/{slug}/{style}")));
+        }
+        found
     }
 
     /// The `posts_per_page` option as the request's site stores it.
@@ -807,10 +943,131 @@ impl Theme {
         }
     }
 
+    /// `$_wp_theme_features` once the site is loaded: each feature the theme
+    /// and core support, with what `get_theme_support()` answers for it.
+    /// `theme_json` is whether the theme has one, for which core adds
+    /// `block-templates`.
+    pub(crate) fn features(&self, theme_json: bool) -> Vec<(String, Value)> {
+        let own = {
+            let state = lock(&self.0);
+            let core = CORE_SUPPORTS.into_iter();
+            let core = core.filter(|feature| state.core_support(feature));
+            let mut own: Vec<String> = core.map(String::from).collect();
+            // `feature/value` names what the arguments of a feature list.
+            let added = state.supports.iter().filter(|name| !name.contains('/'));
+            for name in added {
+                if !own.contains(name) {
+                    own.push(name.clone());
+                }
+            }
+            if theme_json && !own.iter().any(|name| name == "block-templates") {
+                own.push("block-templates".into());
+            }
+            own
+        };
+        let answered = own.into_iter().filter_map(|name| {
+            let value = self.feature(&name)?;
+            Some((name, value))
+        });
+        answered.collect()
+    }
+
+    /// `get_theme_support( $feature )` of a supported `feature`, its calls
+    /// merged and core's defaults added as `add_theme_support()` does; none
+    /// where it refuses the arguments.
+    fn feature(&self, feature: &str) -> Option<Value> {
+        let given = {
+            let state = lock(&self.0);
+            let of = |(known, args): &(String, Vec<Value>)| {
+                (known == feature).then(|| args.first().cloned())
+            };
+            state.support_args.iter().filter_map(of).collect::<Vec<_>>()
+        };
+        let listed = |value: &Option<Value>| {
+            let items = value.as_ref().and_then(Value::as_array);
+            items.map(|items| {
+                items
+                    .iter()
+                    .map(|(_, item)| item.clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let first = |entries: Vec<(Key, Value)>| {
+            Some(Value::Array(vec![(Key::Int(0), Value::Array(entries))]))
+        };
+        let list = |items: Vec<Value>| first((0..).map(Key::Int).zip(items).collect());
+        let text = |text: &str| Value::String(text.as_bytes().to_vec());
+        match feature {
+            "post-thumbnails" if given.iter().all(Option::is_some) && !given.is_empty() => {
+                let mut types: Vec<Value> = Vec::new();
+                for item in given.iter().filter_map(listed).flatten() {
+                    if !types.contains(&item) {
+                        types.push(item);
+                    }
+                }
+                list(types)
+            }
+            "post-thumbnails" => Some(Value::Bool(true)),
+            "post-formats" => {
+                let declared = given.iter().rev().find_map(listed)?.into_iter();
+                let known = |format: &Value| {
+                    let format = lossy(&format.to_php_string());
+                    format != "standard" && POST_FORMATS.contains(&format.as_str())
+                };
+                list(declared.filter(known).collect())
+            }
+            "html5" => {
+                let mut types = Vec::new();
+                for call in &given {
+                    match call {
+                        Some(value) if !value.is_empty() => {
+                            types.extend(listed(call).unwrap_or_default());
+                        }
+                        _ => {
+                            types.extend(["comment-list", "comment-form", "search-form"].map(text))
+                        }
+                    }
+                }
+                (!types.is_empty()).then(|| list(types))?
+            }
+            "custom-logo" => {
+                let args = given.last().cloned().flatten();
+                let args = args.unwrap_or_else(|| Value::Array(Vec::new()));
+                let own = |name: &str| args.get_str(name).cloned();
+                let sized = [own("width"), own("height")];
+                let flexible = sized
+                    .iter()
+                    .all(|size| size.as_ref().is_none_or(|size| *size == Value::Null));
+                let [width, height] = sized.map(Option::unwrap_or_default);
+                let flex = |name: &str| {
+                    let given = own(name).filter(|_| !flexible);
+                    given.unwrap_or(Value::Bool(flexible))
+                };
+                let unlink = own("unlink-homepage-logo").unwrap_or(Value::Bool(false));
+                let named = |(name, value): (&str, Value)| (Key::String(name.into()), value);
+                let args = [
+                    ("width", width),
+                    ("height", height),
+                    ("flex-width", flex("flex-width")),
+                    ("flex-height", flex("flex-height")),
+                    (
+                        "header-text",
+                        own("header-text").unwrap_or_else(|| text("")),
+                    ),
+                    ("unlink-homepage-logo", unlink),
+                ];
+                first(args.map(named).to_vec())
+            }
+            "custom-header" => first(lock(&self.0).header_support()?),
+            "custom-background" => first(lock(&self.0).background_support()),
+            _ => Some(self.theme_support(feature)),
+        }
+    }
+
     /// The active theme's `call`, answered from the request's state. The
     /// menu locations, editor styles and content width are taken as PHP
-    /// takes them, adding the features PHP adds; what reads them (the
-    /// Menus screen, the block editor, embeds) follows with its port.
+    /// takes them, adding the features PHP adds; what reads the content
+    /// width (embeds) follows with its port.
     pub(crate) fn answer(&self, call: &ThemeCall) -> Result<Value, String> {
         let page = lock(&self.0).page.clone();
         let printing = matches!(call, ThemeCall::Print(..) | ThemeCall::Part(..));
@@ -829,8 +1086,11 @@ impl Theme {
             ThemeCall::ThumbnailSize(width, height, crop) => {
                 self.image_size("post-thumbnail", (*width, *height), crop)
             }
-            ThemeCall::EditorStyle(_) => {
+            ThemeCall::EditorStyle(files) => {
                 self.support("editor-style");
+                let named = &mut lock(&self.0).editor_styles;
+                let room = EDITOR_STYLES.saturating_sub(named.len());
+                named.extend(files.iter().take(room).cloned());
                 Ok(Value::Null)
             }
             ThemeCall::ContentWidth(_) => Ok(Value::Null),

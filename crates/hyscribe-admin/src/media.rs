@@ -184,7 +184,7 @@ fn option(site: &dyn PostsSite, name: &str) -> String {
 /// `wp_enqueue_media()`'s `_wpMediaViewsL10n`, its settings from the
 /// site: the months with attachments newest first among them, and the
 /// `post` it is given.
-fn media_views(site: &dyn PostsSite, post: Option<(u64, Value)>) -> String {
+fn media_views(site: &dyn PostsSite, post: Option<(u64, Option<Value>)>) -> String {
     let mut months = site.months("attachment", false);
     months.extend(site.months("attachment", true));
     months.sort_by(|a, b| b.cmp(a));
@@ -213,11 +213,12 @@ fn media_views(site: &dyn PostsSite, post: Option<(u64, Value)>) -> String {
     let scrolling = site.user_option("infinite_scrolling").as_deref() != Some(b"false");
     let post = match post {
         None => object(vec![("id", Value::Int(0))]),
-        Some((id, featured)) => object(vec![
-            ("id", Value::Int(id.cast_signed())),
-            ("nonce", text(&site.nonce(&format!("update-post_{id}")))),
-            ("featuredImageId", featured),
-        ]),
+        Some((id, featured)) => {
+            let nonce = text(&site.nonce(&format!("update-post_{id}")));
+            let mut data = vec![("id", Value::Int(id.cast_signed())), ("nonce", nonce)];
+            data.extend(featured.map(|image| ("featuredImageId", image)));
+            object(data)
+        }
     };
     fill(
         MEDIA_VIEWS,
@@ -335,12 +336,12 @@ pub const MEDIA_SCRIPTS: [&str; 4] = ["media-editor", "media-audiovideo", "mce-v
 /// The styles `wp_enqueue_media()` adds.
 pub const MEDIA_STYLES: [&str; 2] = ["media-views", "imgareaselect"];
 
-/// `wp_enqueue_media()` for a `post` with featured images (ID and image):
+/// `wp_enqueue_media()` for a `post` (ID, and image where it may have one):
 /// the footer's media templates and the data of the scripts it adds.
 pub fn enqueue_media(
     site: &dyn PostsSite,
     browser: &Browser,
-    post: Option<(u64, Value)>,
+    post: Option<(u64, Option<Value>)>,
 ) -> (String, [(&'static str, String); 3]) {
     let upload = if can_upload(browser) {
         UPLOAD.replace("%max_upload%", &max_upload_line(site))

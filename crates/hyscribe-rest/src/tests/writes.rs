@@ -62,6 +62,12 @@ fn selects(query: &CommentQuery, row: &CommentRow) -> bool {
 }
 
 impl Site for Changed {
+    fn packaged_themes(&self) -> Vec<crate::PackagedTheme> {
+        self.oracle.packaged_themes()
+    }
+    fn nav_menus(&self) -> Vec<(String, String)> {
+        self.oracle.nav_menus()
+    }
     fn wp_hash(&self, data: &[u8]) -> Option<String> {
         self.oracle.wp_hash(data)
     }

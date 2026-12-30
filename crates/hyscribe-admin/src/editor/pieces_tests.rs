@@ -35,10 +35,13 @@ fn kept(value: &[u8]) -> String {
 }
 
 /// The site and browser of a case, named after its role or browser, and
-/// `-tt4` or `-tt3` for another embedded theme active.
+/// `-tt4` or `-tt3` for another embedded theme active, and `-pkplain`,
+/// `-pkjson`, `-pkchild` or `-pktt1` for a classic theme's package.
 fn site_of(case: &str) -> (Role, &'static Browser<'static>) {
     let (case, theme) = match case.rsplit_once('-') {
-        Some((case, theme @ ("tt4" | "tt3"))) => (case, theme),
+        Some((case, theme @ ("tt4" | "tt3" | "pkplain" | "pkjson" | "pkchild" | "pktt1"))) => {
+            (case, theme)
+        }
         _ => (case, ""),
     };
     let (role, browser) = match case.rsplit('-').next().unwrap_or_default() {
@@ -94,10 +97,12 @@ fn editor_parts(case: &str, post: &Post) -> Vec<(String, String)> {
     parts
 }
 
-/// The golden's cases, each with its parts but the page's handles.
-fn golden_cases() -> Vec<(&'static str, Vec<(String, String)>)> {
-    let golden = include_str!("../../tests/golden/post-editor.tsv");
-    let mut cases: Vec<(&str, Vec<(String, String)>)> = Vec::new();
+/// A case's parts and their values.
+type Parts = Vec<(String, String)>;
+
+/// The cases of `golden`, each with its parts but the page's handles.
+fn cases_of(golden: &'static str) -> Vec<(&'static str, Parts)> {
+    let mut cases: Vec<(&str, Parts)> = Vec::new();
     for line in golden.lines() {
         let f: Vec<&str> = line.splitn(3, '\t').collect();
         match cases.last_mut() {
@@ -106,6 +111,16 @@ fn golden_cases() -> Vec<(&'static str, Vec<(String, String)>)> {
         }
     }
     cases
+}
+
+/// The cases of both goldens. Twenty Twenty-One enqueues and registers block
+/// styles in PHP, which a package has no call for.
+fn golden_cases() -> Vec<(&'static str, Parts)> {
+    let packages = cases_of(include_str!("../../tests/golden/post-editor-packages.tsv"));
+    let packages = packages.into_iter();
+    let packages = packages.filter(|(case, _)| !case.ends_with("-pktt1"));
+    let core = cases_of(include_str!("../../tests/golden/post-editor.tsv"));
+    core.into_iter().chain(packages).collect()
 }
 
 /// The post of a case: its type and ID, new or published.
@@ -181,7 +196,7 @@ fn editor_pieces_are_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(cases.len(), 16);
+    assert_eq!(cases.len(), 16 + 3 * 4);
 }
 
 /// The page of each case of `post-editor.tsv`, its preloads' data left
@@ -243,6 +258,35 @@ fn editor_pages_are_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The stylesheets of a theme with block styles and editor styles, as Twenty
+/// Twenty-One's page has them.
+#[test]
+fn block_styles_of_the_theme_are_enqueued() {
+    let case = "edit-post-administrator-pktt1";
+    let packages = cases_of(include_str!("../../tests/golden/post-editor-packages.tsv"));
+    let (_, php) = packages.iter().find(|(name, _)| *name == case).unwrap();
+    let html = php.iter().find(|(part, _)| part == "html").unwrap();
+    let php_page = String::from_utf8(unhex(&html.1)).unwrap();
+    let post = post_of(case, &php[0].1);
+    let (site, browser) = site_of(case);
+    let uri = uri_of(&post);
+    let editing = form::Editing {
+        post: &post,
+        lock: "%time%:1",
+        browser,
+        uri: &uri,
+    };
+    let canonical = format!("{}{uri}", crate::tests::SITE);
+    let request = crate::tests::request(&canonical, &uri, browser);
+    let ours = page::editor_page(&site, &editing, &Value::Null, &request).unwrap();
+    let styles = |page: &str| -> Vec<String> {
+        let links = page.split("<link rel='stylesheet' id='").skip(1);
+        let ids = links.map(|link| link.split('\'').next().unwrap().to_string());
+        ids.filter(|id| !id.starts_with("twenty")).collect()
+    };
+    assert_eq!(styles(&ours), styles(&php_page));
 }
 
 /// `rest_preload_api_request()`'s memo: 200 answers kept by path, the

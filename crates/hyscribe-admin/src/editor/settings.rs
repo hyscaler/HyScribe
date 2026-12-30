@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `get_block_editor_settings()` for the post and site editors, over the
-//! bundled block theme and what a default install hooks to it.
+//! active theme and what a default install hooks to it.
 
 use std::sync::OnceLock;
 
@@ -67,7 +67,41 @@ pub(crate) fn allowed_mime_types(unfiltered: bool) -> Value {
     Value::Array(entries.collect())
 }
 
-/// `get_default_block_editor_settings()` with the bundled theme's supports.
+/// `get_theme_support( $feature )`, which an embedded theme has none of
+/// the editor's for.
+fn support(theme: &Theme, feature: &str) -> Value {
+    theme
+        .support(feature)
+        .cloned()
+        .unwrap_or(Value::Bool(false))
+}
+
+/// `get_classic_theme_supports_block_editor_settings()`.
+fn classic_supports(theme: &Theme) -> Vec<(&'static str, Value)> {
+    let own = [
+        ("disableCustomColors", "disable-custom-colors"),
+        ("disableCustomFontSizes", "disable-custom-font-sizes"),
+        ("disableCustomGradients", "disable-custom-gradients"),
+        ("disableLayoutStyles", "disable-layout-styles"),
+        ("enableCustomLineHeight", "custom-line-height"),
+        ("enableCustomSpacing", "custom-spacing"),
+        ("enableCustomUnits", "custom-units"),
+    ];
+    let own = own.map(|(key, feature)| (key, support(theme, feature)));
+    let presets = [
+        ("colors", "editor-color-palette"),
+        ("fontSizes", "editor-font-sizes"),
+        ("gradients", "editor-gradient-presets"),
+        ("spacingSizes", "editor-spacing-sizes"),
+    ];
+    let presets = presets.iter().filter_map(|(key, feature)| {
+        let value = theme.support(feature)?;
+        Some((*key, value.get(&Key::Int(0)).unwrap_or(value).clone()))
+    });
+    own.into_iter().chain(presets).collect()
+}
+
+/// `get_default_block_editor_settings()` with the theme's supports.
 fn defaults(site: &dyn PostsSite) -> Settings {
     let option = |name: &str| site.option(name).unwrap_or_default();
     let names = [
@@ -102,7 +136,7 @@ fn defaults(site: &dyn PostsSite) -> Settings {
     };
     let mut settings = Settings::default();
     for (key, value) in [
-        ("alignWide", Value::Bool(false)),
+        ("alignWide", support(site.active_theme(), "align-wide")),
         ("allowedBlockTypes", Value::Bool(true)),
         (
             "allowedMimeTypes",
@@ -131,15 +165,10 @@ fn defaults(site: &dyn PostsSite) -> Settings {
             text(&crate::admin_bar::BarSite::admin_url(site, "")),
         ),
         ("__unstableGalleryWithImageBlocks", Value::Bool(true)),
-        // `get_classic_theme_supports_block_editor_settings()`.
-        ("disableCustomColors", Value::Bool(false)),
-        ("disableCustomFontSizes", Value::Bool(false)),
-        ("disableCustomGradients", Value::Bool(false)),
-        ("disableLayoutStyles", Value::Bool(false)),
-        ("enableCustomLineHeight", Value::Bool(false)),
-        ("enableCustomSpacing", Value::Bool(false)),
-        ("enableCustomUnits", Value::Bool(false)),
-    ] {
+    ]
+    .into_iter()
+    .chain(classic_supports(site.active_theme()))
+    {
         settings.set(key, value);
     }
     settings
@@ -168,8 +197,8 @@ fn styles(site: &dyn PostsSite) -> Value {
         .map(|(part, kind)| (global.stylesheet_of(part), kind));
     let parts = parts.filter(|(css, _)| !css.is_empty());
     styles.extend(parts.map(|(css, kind)| style(text(&css), kind, true)));
-    // The Customizer's CSS, which the site has none of.
-    styles.push(style(text(""), "user", false));
+    let additional = Value::String(site.additional_css());
+    styles.push(style(additional, "user", false));
     styles.push(style(
         text(&global.stylesheet_of("custom-css")),
         "user",
@@ -191,6 +220,18 @@ fn styles(site: &dyn PostsSite) -> Value {
             ("isGlobalStyles", Value::Bool(false)),
         ]));
     }
+    styles.extend(
+        site.extension_editor_styles()
+            .into_iter()
+            .map(|(css, base)| {
+                object(vec![
+                    ("css", Value::String(css)),
+                    ("baseURL", text(&base)),
+                    ("__unstableType", text("theme")),
+                    ("isGlobalStyles", Value::Bool(false)),
+                ])
+            }),
+    );
     styles.extend(duotone_styles(global.settings()));
     list(styles)
 }
@@ -457,9 +498,14 @@ pub fn get_block_editor_settings(site: &dyn PostsSite, custom: Settings, editor:
         "__unstableResolvedAssets",
         super::assets::resolved_assets(site),
     );
-    settings.set("__unstableIsBlockBasedTheme", Value::Bool(true));
+    let theme = site.active_theme();
+    settings.set(
+        "__unstableIsBlockBasedTheme",
+        Value::Bool(theme.is_block_theme()),
+    );
     settings.set("localAutosaveInterval", Value::Int(15));
-    settings.set("disableLayoutStyles", Value::Bool(false));
+    let unlaid = theme.support("disable-layout-styles").is_some();
+    settings.set("disableLayoutStyles", Value::Bool(unlaid));
     let option = |name: &str| Value::String(site.option(name).unwrap_or_default());
     let avatar = hyscribe_render::forced_avatar_url(&|name| site.option(name), 96);
     let discussion = object(vec![

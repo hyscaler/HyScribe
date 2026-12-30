@@ -17,13 +17,17 @@
 # theme's global styles post): start from a fresh db.sh up and php.sh up,
 # and take both down after. A case ending in -tt4 or -tt3 is recorded with Twenty
 # Twenty-Four or Twenty Twenty-Three active (reference/admin-menu/as-role.php).
+# With the argument `packages` it records the editor with each classic theme of
+# reference/package-themes active, which that folder's golden.sh puts in the
+# container first and runs it for, as post-editor-packages.tsv.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 MU=/var/www/html/wp-content/mu-plugins
-OUT="$ROOT/crates/hyscribe-admin/tests/golden/post-editor.tsv"
+SET="${1:-}"
+OUT="$ROOT/crates/hyscribe-admin/tests/golden/post-editor${SET:+-$SET}.tsv"
 TMP=$(mktemp -d)
 cleanup() {
   rm -rf "$TMP"
@@ -50,6 +54,16 @@ record() {
     screen-options-nonce "image_editor-$id" "set_post_thumbnail-$id" > "$TMP/nonces"
   php "$ROOT/reference/post-edit/editor-parts.php" "$TMP/page" "$TMP/nonces" "$case" ${RAW:+"$RAW"} >> "$OUT"
 }
+if [ "$SET" = packages ]; then
+  for variant in pkplain pkjson pkchild pktt1; do
+    record "new-post-administrator-$variant" post-new.php administrator "$DESKTOP" "$variant"
+    record "edit-post-administrator-$variant" 'post.php?post=1&action=edit' administrator "$DESKTOP" "$variant"
+    record "edit-post-author-$variant" 'post.php?post=1&action=edit' author "$DESKTOP" "$variant"
+    record "edit-page-editor-$variant" 'post.php?post=2&action=edit' editor "$DESKTOP" "$variant"
+  done
+  wc -l "$OUT"
+  exit 0
+fi
 for role in administrator editor author contributor; do
   record "new-post-$role" post-new.php "$role" "$DESKTOP"
 done

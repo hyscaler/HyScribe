@@ -658,20 +658,28 @@ pub(crate) async fn logged_in_at(
     let site = Site::load(db, url.clone(), url).await.unwrap();
     let site = site.with_install(oracle_install());
     let site = Arc::new(salted(site).with_sessions(hyscribe_auth::sessions::Sessions::new(dir)));
+    let cookies = cookies_of(&site, &path, "admin").await;
+    (site, cookies)
+}
+
+/// The cookies `site` sets for the user `login` at `path`, its login form.
+pub(crate) async fn cookies_of(site: &Arc<Site>, path: &str, login: &str) -> String {
     let login = axum::http::Request::builder()
         .method("POST")
         .uri(path)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from("log=admin&pwd=reference-only-password"))
+        .body(Body::from(format!(
+            "log={login}&pwd=reference-only-password"
+        )))
         .unwrap();
-    let response = router(Arc::clone(&site)).oneshot(login).await.unwrap();
+    let response = router(Arc::clone(site)).oneshot(login).await.unwrap();
     let cookies: Vec<String> = response
         .headers()
         .get_all(header::SET_COOKIE)
         .iter()
         .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_string())
         .collect();
-    (site, cookies.join("; "))
+    cookies.join("; ")
 }
 
 /// The administrator's Media screens of `reference/media/golden.sh` over

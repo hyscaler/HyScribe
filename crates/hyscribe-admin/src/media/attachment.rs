@@ -1278,7 +1278,7 @@ impl Form<'_> {
         // `wp_enqueue_media()` for songs and videos, with their featured image.
         let library = state.kind.plays().then(|| {
             let featured = thumbnail_id(site, post).map_or(Value::Int(-1), Value::String);
-            enqueue_media(site, self.request.browser, Some((post.id, featured)))
+            enqueue_media(site, self.request.browser, Some((post.id, Some(featured))))
         });
         let data = library.map(|(templates, data)| {
             footer.push_str(&templates);

@@ -199,6 +199,39 @@ fn a_theme_without_theme_json_has_base_layout_styles() {
     assert!(with_json.contains(".is-layout-flow > .alignleft"));
 }
 
+/// A theme that supports `disable-layout-styles` has no layout styles, with
+/// the other root rules kept.
+#[test]
+fn a_theme_disables_the_layout_styles() {
+    let fixture = fixture();
+    let unlaid = |feature: &str| Value::Bool(feature == "disable-layout-styles");
+    let styles = GlobalStyles::resolve_classic(&fixture.sources(), &unlaid);
+    for css in [styles.stylesheet(), styles.stylesheet_of("styles")] {
+        assert!(!css.contains(".is-layout-flow > "));
+        assert!(!css.contains(".is-layout-flex{"));
+        assert!(css.contains(":where(body) { margin: 0; }"));
+        assert!(css.contains(".wp-site-blocks > .alignleft"));
+    }
+    // A caller tells the themes apart by these features.
+    assert!(resolver::THEME_SUPPORTS.contains(&"disable-layout-styles"));
+}
+
+/// The admin's stylesheet of a theme without a `theme.json` has no
+/// alignment rules either.
+#[test]
+fn a_part_of_the_stylesheet_has_the_base_layout_styles_too() {
+    let fixture = fixture();
+    let sources = Sources {
+        theme: None,
+        theme_styles: &[],
+        ..fixture.sources()
+    };
+    let none = |_: &str| Value::Bool(false);
+    let css = GlobalStyles::resolve_classic(&sources, &none).stylesheet_of("styles");
+    assert!(!css.contains(".wp-site-blocks > .alignleft"));
+    assert!(css.contains("body .is-layout-flex{display: flex;}"));
+}
+
 #[test]
 fn default_install_matches_php() {
     let fixture = fixture();
@@ -295,6 +328,7 @@ fn lookups() {
             .unwrap(),
         blocks: blocks::Blocks::default(),
         base_layout: false,
+        unlaid: false,
         memo: Memo::default(),
     };
     assert_eq!(odd.presets(&["color", "palette"]), [("custom", &[][..])]);
@@ -327,6 +361,7 @@ fn empty_sources() {
         data: php::array(),
         blocks: blocks::Blocks::default(),
         base_layout: false,
+        unlaid: false,
         memo: Memo::default(),
     };
     assert_eq!(empty.settings(), &Value::Null);

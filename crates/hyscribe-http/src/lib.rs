@@ -2811,6 +2811,96 @@ fn classic_theme(site: &Site, reads: &Reads<'_>, running: &extensions::Running) 
     theme
 }
 
+/// The active theme as the REST API and hs-admin read it: the package a
+/// request serves, its setup run, else the embedded theme.
+fn active_theme<'a>(site: &'a Site, reads: &Reads<'_>) -> &'a Theme {
+    let running = site.running.as_ref();
+    let Some((running, files)) =
+        running.and_then(|running| Some((running, running.request.templates()?)))
+    else {
+        return &site.theme;
+    };
+    running.packaged.get_or_init(|| {
+        let global = classic_global_styles(site, reads, running);
+        let (slug, template) = (site.option("stylesheet"), site.option("template"));
+        let features = running.theme.features(!global.base_layout());
+        let formats = features.iter().find(|(name, _)| name == "post-formats");
+        let formats = formats.and_then(|(_, formats)| formats.get(&Key::Int(0))?.as_array());
+        let formats: Vec<Vec<u8>> = formats
+            .unwrap_or_default()
+            .iter()
+            .map(|(_, format)| format.to_php_string())
+            .collect();
+        let known = hyscribe_render::post::POST_FORMATS.iter();
+        let known: Vec<&'static str> = known.map(|(format, _)| *format).collect();
+        let formats = formats
+            .iter()
+            .filter_map(|format| known.iter().find(|known| known.as_bytes() == format))
+            .copied()
+            .collect();
+        let named = files.iter().filter_map(|file| {
+            let name = file.name.clone()?;
+            // `Template Post Type`, pages without it.
+            let types = if file.post_types.is_empty() {
+                vec!["page".to_string()]
+            } else {
+                file.post_types.clone()
+            };
+            Some((file.file.clone(), name, types))
+        });
+        let style = running.themes.join(&slug).join("public/style.css");
+        let bytes = theme::headers::HEADER_BYTES as u64;
+        let style = hyscribe_ext::installed::read_at_most(&style, bytes).unwrap_or_default();
+        let themes = running.themes.clone();
+        let of = (slug.clone(), template.clone());
+        theme::packaged(theme::Package {
+            style: lossy(&style),
+            global,
+            features,
+            formats,
+            templates: named.collect(),
+            variations: Box::new(move || {
+                let parent = (of.0 != of.1).then(|| variation_files(&themes, &of.1));
+                (variation_files(&themes, &of.0), parent.unwrap_or_default())
+            }),
+            slug,
+            template,
+        })
+    })
+}
+
+/// The most style variations read of a package, and the most bytes of each.
+const VARIATIONS: usize = 200;
+const VARIATION_BYTES: u64 = 1 << 20;
+
+/// The JSON files of the package `slug`'s `styles` folder and the folders in
+/// it, by path from the themes folder, at most [`VARIATIONS`] of them.
+fn variation_files(themes: &std::path::Path, slug: &str) -> Vec<(String, Vec<u8>)> {
+    let mut found = Vec::new();
+    let root = themes.join(slug).join("public/styles");
+    let mut folders = vec![(root, format!("{slug}/styles"))];
+    while let Some((folder, at)) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let path = format!("{at}/{name}");
+            // A link is neither: `file_type()` does not follow it.
+            let kind = entry.file_type();
+            if kind.as_ref().is_ok_and(std::fs::FileType::is_dir) {
+                folders.push((entry.path(), path));
+            } else if kind.is_ok_and(|kind| kind.is_file()) && name.ends_with(".json") {
+                if found.len() == VARIATIONS {
+                    return found;
+                }
+                let read = hyscribe_ext::installed::read_at_most(&entry.path(), VARIATION_BYTES);
+                found.extend(read.ok().map(|bytes| (path, bytes)));
+            }
+        }
+    }
+    found
+}
+
 /// The embed sharing dialog's secret and ID suffix, as large as
 /// `wp_rand()`'s: drawn from the standard library's randomly keyed hasher,
 /// as they guard nothing.

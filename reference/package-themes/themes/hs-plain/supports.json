@@ -1,0 +1,124 @@
+[
+	[
+		"automatic-feed-links"
+	],
+	[
+		"title-tag"
+	],
+	[
+		"align-wide"
+	],
+	[
+		"responsive-embeds"
+	],
+	[
+		"editor-styles"
+	],
+	[
+		"post-thumbnails",
+		[
+			"post"
+		]
+	],
+	[
+		"post-formats",
+		[
+			"aside",
+			"quote",
+			"nonsense",
+			"gallery"
+		]
+	],
+	[
+		"html5",
+		[
+			"comment-form",
+			"search-form"
+		]
+	],
+	[
+		"html5",
+		[
+			"gallery"
+		]
+	],
+	[
+		"custom-logo",
+		{
+			"height": 100,
+			"width": 300,
+			"flex-width": true,
+			"unknown": 1
+		}
+	],
+	[
+		"custom-background",
+		{
+			"default-color": "d1e4dd"
+		}
+	],
+	[
+		"custom-header",
+		{
+			"width": 1200,
+			"height": 300,
+			"default-text-color": "000000"
+		}
+	],
+	[
+		"custom-line-height"
+	],
+	[
+		"custom-spacing"
+	],
+	[
+		"custom-units"
+	],
+	[
+		"disable-custom-gradients"
+	],
+	[
+		"editor-color-palette",
+		[
+			{
+				"name": "Ink",
+				"slug": "ink",
+				"color": "#111111"
+			},
+			{
+				"name": "Paper",
+				"slug": "paper",
+				"color": "#ffffff"
+			}
+		]
+	],
+	[
+		"editor-font-sizes",
+		[
+			{
+				"name": "Small",
+				"shortName": "S",
+				"size": 14,
+				"slug": "small"
+			},
+			{
+				"name": "Large",
+				"size": "2.5rem",
+				"slug": "large"
+			}
+		]
+	],
+	[
+		"editor-gradient-presets",
+		[
+			{
+				"name": "Dusk",
+				"slug": "dusk",
+				"gradient": "linear-gradient(#000,#fff)"
+			}
+		]
+	],
+	[
+		"customize-selective-refresh-widgets"
+	]
+]

@@ -144,6 +144,11 @@ impl WidgetsSite for Role {
                 _ => false,
             };
         }
+        if self.variant().starts_with("e5pk") {
+            return crate::page::PageSite::active_theme(self)
+                .support(feature)
+                .is_some();
+        }
         let classic = self.variant().starts_with("w84");
         match feature {
             "widgets" => classic,

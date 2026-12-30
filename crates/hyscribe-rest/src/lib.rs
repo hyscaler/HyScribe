@@ -71,6 +71,16 @@ pub use terms::write::TermSave;
 pub use users::write::{Preferences, UserSave};
 pub use widgets::update::{Updating, update_widget, widget_feed_url};
 
+/// A classic theme installed as a package.
+pub struct PackagedTheme {
+    /// Its stylesheet.
+    pub slug: String,
+    /// Its `style.css`, or as much as `get_file_data()` reads.
+    pub style: Vec<u8>,
+    /// The extension of its screenshot's file.
+    pub screenshot: Option<&'static str>,
+}
+
 /// What the REST API reads from the site.
 pub trait Site {
     /// `get_option( $name )`.
@@ -81,6 +91,10 @@ pub trait Site {
     fn theme_fallback(&self) -> bool {
         false
     }
+    /// The classic themes installed as packages, beside the embedded themes.
+    fn packaged_themes(&self) -> Vec<PackagedTheme>;
+    /// `get_registered_nav_menus()`: each location with its description.
+    fn nav_menus(&self) -> Vec<(String, String)>;
     /// `rest_url( $path )`, `path` starting with `/`.
     fn rest_url(&self, path: &str) -> String;
     /// `wp_verify_nonce( $nonce, $action )` for the logged in cookie's

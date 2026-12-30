@@ -261,7 +261,7 @@ fn title_tag(title: &DocumentTitle, function: &str) -> Vec<u8> {
 /// the theme `stylesheet`, looked up as `wp_get_custom_css_post()` looks it
 /// up, with its home URL made HTTPS where `wp_replace_insecure_home_url()`
 /// does.
-pub(crate) fn wp_get_custom_css(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
+pub fn wp_get_custom_css(site: &dyn Site, stylesheet: &str) -> Vec<u8> {
     site.custom_css_post_lookup(stylesheet);
     let css = site.custom_css_post(stylesheet);
     crate::content::replace_insecure_home_url(site, &css)
@@ -521,7 +521,7 @@ impl Head<'_> {
         };
         // A block theme's `wp_enqueue_global_styles()` puts the Additional
         // CSS, trimmed, before the global styles' own custom CSS.
-        let additional = wp_get_custom_css(self.site, self.theme.slug);
+        let additional = wp_get_custom_css(self.site, self.theme.slug());
         let additional = String::from_utf8_lossy(&additional);
         let additional = additional.trim_matches([' ', '\n', '\r', '\t', '\x0b', '\0']);
         let global = self.theme.global.inline_css_with(&on_page, additional);

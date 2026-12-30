@@ -101,6 +101,12 @@ impl Urls for Fake {
 }
 
 impl PageSite for Fake {
+    fn additional_css(&self) -> Vec<u8> {
+        Vec::new()
+    }
+    fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)> {
+        Vec::new()
+    }
     fn extension_media(&self, _: &mut Assets, _: &Browser) -> String {
         self.media.into()
     }

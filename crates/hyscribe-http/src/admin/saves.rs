@@ -168,7 +168,7 @@ impl Acting for Admin<'_> {
         added.into_iter().map(|size| size.name).collect()
     }
     fn theme_name(&self) -> String {
-        self.site.theme.name()
+        hyscribe_admin::page::PageSite::active_theme(self).name()
     }
     fn registered_menus(&self) -> Vec<(String, String)> {
         hyscribe_admin::nav_menus::MenusSite::registered_menus(self)

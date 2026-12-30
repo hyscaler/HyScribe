@@ -57,7 +57,7 @@ async fn stored(sql: &'static str, id: u64) -> String {
 }
 
 /// [`fresh`] with a list's `state`, its statements before `-- cleanup`.
-async fn fresh_with(state: &str) {
+pub(super) async fn fresh_with(state: &str) {
     load_default_install(&saves()).await.unwrap();
     let mut conn = saves_conn().await;
     let users = include_str!("../../../../../reference/rest/users.sql");

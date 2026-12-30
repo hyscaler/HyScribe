@@ -25,13 +25,36 @@ pub(crate) fn block_style_css(theme: &Theme) -> Vec<(Key, Value)> {
     inline.zip(0..).map(|(css, i)| (Key::Int(i), css)).collect()
 }
 
-/// `__unstableResolvedAssets`: `wp-edit-blocks` and what it needs, the
-/// theme's fonts, and `wp-polyfill`.
+/// What `wp_default_styles()` adds to `wp-edit-blocks` for `theme`: the
+/// classic layout where the site's theme has no `theme_json`, and the block
+/// library's theme styles where the theme supports them and names no editor
+/// styles.
+pub(crate) fn editor_dependencies(assets: &mut Assets, theme: &Theme, theme_json: bool) {
+    if !theme_json {
+        assets.style_needs("wp-edit-blocks", "wp-editor-classic-layout-styles");
+    }
+    if theme.support("wp-block-styles").is_some() && theme.support("editor-style").is_none() {
+        assets.style_needs("wp-edit-blocks", "wp-block-library-theme");
+    }
+}
+
+/// `__unstableResolvedAssets`: `wp-edit-blocks` and what it needs, what the
+/// theme enqueues for blocks, its fonts, and `wp-polyfill`.
 pub(crate) fn resolved_assets(site: &dyn PostsSite) -> Value {
     let mut styles = Assets::new();
+    let theme = site.active_theme();
     // A theme with `theme.json` has its own reset.
-    styles.style_done("wp-reset-editor-styles");
+    if theme.has_theme_json() {
+        styles.style_done("wp-reset-editor-styles");
+    }
+    editor_dependencies(&mut styles, theme, theme.has_theme_json());
     styles.enqueue_style("wp-edit-blocks");
+    if theme.support("wp-block-styles").is_some() {
+        styles.enqueue_style("wp-block-library-theme");
+    }
+    if !theme.has_theme_json() {
+        styles.enqueue_style("classic-theme-styles");
+    }
     for (handle, src, ver) in site.active_theme().editor_styles() {
         styles.register_style(handle, &src, ver);
         styles.enqueue_style(handle);

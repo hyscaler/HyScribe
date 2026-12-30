@@ -16,7 +16,7 @@ use crate::types::can_edit_any;
 use crate::{Context, Endpoint};
 
 use super::core;
-use super::themes::bundled;
+use super::themes::served;
 
 /// A pattern's keys as registered, in the order `prepare_item_for_response()`
 /// adds them, and as the route names them below (every one in every context).
@@ -156,21 +156,21 @@ pub(super) fn migrated(categories: &Value) -> Value {
 
 /// `get_items()`: the patterns core and then the theme register.
 fn patterns(context: &Context, params: &Params) -> Result<Response, RestError> {
-    if !bundled(context) {
+    if !served(context) {
         return Err(RestError::not_ported());
     }
     if context.head {
         return Ok(Response::new(Value::Array(Vec::new()), 200));
     }
     let wanted = fields_for_response(params, PATTERN_PROPERTIES);
-    let registered: Vec<&Value> = (core("patterns")
-        .iter()
-        .chain(context.site.theme().registered("patterns")))
-    .map(|(_, item)| item)
-    .collect();
+    let theme = context.site.theme();
+    // A classic theme can take core's off.
+    let cores = theme.is_block_theme() || theme.support("core-block-patterns").is_some();
+    let registered = core("patterns").iter().filter(|_| cores);
+    let registered = registered.chain(theme.registered("patterns"));
+    let registered: Vec<&Value> = registered.map(|(_, item)| item).collect();
     let siteurl = context.option("siteurl").unwrap_or_default();
-    prepared(context.site.theme(), &registered, &wanted, &siteurl)
-        .map(|data| Response::new(list(data), 200))
+    prepared(theme, &registered, &wanted, &siteurl).map(|data| Response::new(list(data), 200))
 }
 
 /// `prepare_item_for_response()` of each registered pattern, with its pattern

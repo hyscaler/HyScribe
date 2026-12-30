@@ -22,6 +22,7 @@ mod index;
 mod media;
 mod oembed;
 mod own_types;
+mod packages;
 mod pagination;
 mod people;
 mod plugins;
@@ -50,6 +51,8 @@ pub(crate) struct Oracle {
     plugins: Option<&'static dyn Plugins>,
     /// The active extensions' post types and taxonomies, if any.
     registered: Vec<Registered>,
+    /// The theme package it serves, if any.
+    package: Option<&'static packages::Served>,
     /// How many times the registrations were read.
     registered_reads: std::sync::atomic::AtomicUsize,
 }
@@ -72,6 +75,7 @@ impl Oracle {
             salts: true,
             plugins: None,
             registered: Vec::new(),
+            package: None,
             registered_reads: Default::default(),
         }
     }
@@ -197,7 +201,18 @@ impl Site for Oracle {
     fn uses_trash(&self) -> bool {
         self.trash
     }
+    fn packaged_themes(&self) -> Vec<crate::PackagedTheme> {
+        self.package
+            .map_or_else(Vec::new, |_| packages::installed())
+    }
+    fn nav_menus(&self) -> Vec<(String, String)> {
+        self.package
+            .map_or_else(Vec::new, |package| package.menus.clone())
+    }
     fn theme(&self) -> &Theme {
+        if let Some(package) = self.package {
+            return &package.theme;
+        }
         // The embedded theme the site's stylesheet names, else the default.
         static THEMES: std::sync::OnceLock<Vec<Theme>> = std::sync::OnceLock::new();
         let themes = THEMES.get_or_init(|| {

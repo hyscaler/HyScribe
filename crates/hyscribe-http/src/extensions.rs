@@ -2931,6 +2931,9 @@ pub(crate) struct Running {
     pub(crate) themes: std::path::PathBuf,
     /// The image sizes left out of the request's site, each logged once.
     pub(crate) left_out: Arc<std::sync::Mutex<BTreeSet<String>>>,
+    /// The active package's theme as the REST API and hs-admin read it,
+    /// built once one of them asks.
+    pub(crate) packaged: Arc<std::sync::OnceLock<hyscribe_render::theme::Theme>>,
 }
 
 impl std::fmt::Debug for Running {
@@ -2998,6 +3001,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             superglobals,
             themes: runtime.themes().to_path_buf(),
             left_out: Arc::default(),
+            packaged: Arc::default(),
         })
     })
 }

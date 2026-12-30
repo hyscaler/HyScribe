@@ -103,12 +103,13 @@ pub fn custom_settings(site: &dyn PostsSite, editing: &Editing) -> Settings {
     ]);
     let custom_fields = site.user_option("enable_custom_fields");
     let rich = rich_editing(site, editing.browser);
+    let theme = site.active_theme();
     let mut settings = Settings::default();
     for (key, value) in [
         ("availableTemplates", templates),
         (
             "disablePostFormats",
-            Value::Bool(site.active_theme().post_formats().is_empty()),
+            Value::Bool(theme.post_formats().is_empty()),
         ),
         ("titlePlaceholder", text("Add title")),
         ("bodyPlaceholder", text("Type / to choose a block")),
@@ -116,8 +117,11 @@ pub fn custom_settings(site: &dyn PostsSite, editing: &Editing) -> Settings {
         ("richEditingEnabled", Value::Bool(rich)),
         ("postLock", lock),
         ("postLockUtils", utils),
-        ("supportsLayout", Value::Bool(true)),
-        ("supportsTemplateMode", Value::Bool(true)),
+        ("supportsLayout", Value::Bool(theme.has_theme_json())),
+        (
+            "supportsTemplateMode",
+            Value::Bool(theme.has_block_templates()),
+        ),
         (
             "enableCustomFields",
             Value::Bool(!Value::String(custom_fields.unwrap_or_default()).is_empty()),
@@ -130,9 +134,11 @@ pub fn custom_settings(site: &dyn PostsSite, editing: &Editing) -> Settings {
             "__experimentalAdditionalBlockPatternCategories",
             Value::Array(Vec::new()),
         ),
-        ("defaultTemplatePartAreas", part_areas()),
     ] {
         settings.set(key, value);
+    }
+    if theme.is_block_theme() {
+        settings.set("defaultTemplatePartAreas", part_areas());
     }
     settings
 }

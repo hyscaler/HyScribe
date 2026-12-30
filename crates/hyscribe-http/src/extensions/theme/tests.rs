@@ -4906,3 +4906,333 @@ async fn the_navigation_menu_widget_follows_the_theme_s_html5_support() {
     assert!(marked.contains("aria-label=\"Menu\"><ul"), "{marked}");
     assert!(!marked.contains("<div class=\"menu-"), "{marked}");
 }
+
+/// `get_theme_support( $feature )` after `calls`, each the JSON arguments of
+/// an `add_theme_support( $feature, ...$args )`, as JSON.
+fn supported(feature: &str, calls: &[&str]) -> Option<String> {
+    let theme = Theme::default();
+    for call in calls {
+        let args = hyscribe_phpser::json_decode(call.as_bytes()).unwrap();
+        let args = args.as_array().unwrap().iter().map(|(_, arg)| arg.clone());
+        let call = ThemeCall::AddSupport(feature.into(), args.collect());
+        theme.answer(&call).unwrap();
+    }
+    let value = theme.feature(feature)?;
+    let json = hyscribe_phpser::json_encode_unescaped(&value).unwrap();
+    Some(String::from_utf8(json).unwrap())
+}
+
+/// Each feature's calls merged as `add_theme_support()` merges them.
+#[test]
+fn a_feature_s_calls_merge_as_core_merges_them() {
+    let is = |feature, calls: &[&str], expected: &str| {
+        let answer = supported(feature, calls);
+        assert_eq!(answer.as_deref(), Some(expected), "{feature} {calls:?}");
+    };
+    is("post-thumbnails", &["[]"], "true");
+    is(
+        "post-thumbnails",
+        &[r#"[["post","page"]]"#, r#"[["page","own"]]"#],
+        r#"[["post","page","own"]]"#,
+    );
+    is("post-thumbnails", &[r#"[["post"]]"#, "[]"], "true");
+    is("post-thumbnails", &["[]", r#"[["post"]]"#], "true");
+    is(
+        "post-formats",
+        &[r#"[["aside"]]"#, r#"[["standard","link","none"]]"#, "[]"],
+        r#"[["link"]]"#,
+    );
+    assert_eq!(supported("post-formats", &["[]"]), None);
+    is(
+        "html5",
+        &[r#"[["script"]]"#, r#"[["style"]]"#],
+        r#"[["script","style"]]"#,
+    );
+    is(
+        "html5",
+        &["[]", r#"["script"]"#, r#"[["style"]]"#],
+        r#"[["comment-list","comment-form","search-form","style"]]"#,
+    );
+    is(
+        "html5",
+        &["[[]]"],
+        r#"[["comment-list","comment-form","search-form"]]"#,
+    );
+    assert_eq!(supported("html5", &[r#"["script"]"#]), None);
+    let logo = |width: &str, height: &str, flex: [bool; 2], text: &str, unlink: bool| {
+        format!(
+            r#"[{{"width":{width},"height":{height},"flex-width":{},"flex-height":{},"header-text":{text},"unlink-homepage-logo":{unlink}}}]"#,
+            flex[0], flex[1]
+        )
+    };
+    is(
+        "custom-logo",
+        &["[]"],
+        &logo("null", "null", [true; 2], r#""""#, false),
+    );
+    is(
+        "custom-logo",
+        &[
+            r#"[{"width":9,"height":8}]"#,
+            r#"[{"height":5,"flex-width":true,"header-text":["a"],"unlink-homepage-logo":true,"x":1}]"#,
+        ],
+        &logo("null", "5", [true, false], r#"["a"]"#, true),
+    );
+    is(
+        "custom-logo",
+        &[r#"[{"width":5}]"#],
+        &logo("5", "null", [false; 2], r#""""#, false),
+    );
+    is("custom-spacing", &["[]"], "true");
+    // The first value of a background's argument wins, in the defaults' place.
+    let background = supported(
+        "custom-background",
+        &[
+            r#"[{"default-color":"fff","own":1}]"#,
+            r#"[{"default-color":"000","default-size":"cover"}]"#,
+        ],
+    );
+    let expected = r#"[{"default-image":"","default-preset":"default","default-position-x":"left","default-position-y":"top","default-size":"cover","default-repeat":"repeat","default-attachment":"scroll","default-color":"fff","wp-head-callback":"_custom_background_cb","admin-head-callback":"","admin-preview-callback":"","own":1}]"#;
+    assert_eq!(background.as_deref(), Some(expected));
+    let header = supported("custom-header", &[r#"[{"height":3}]"#]).unwrap();
+    assert!(
+        header.starts_with(r#"[{"default-image":"","random-default":false,"width":0,"height":3,"#)
+    );
+}
+
+/// `$_wp_theme_features`: core's own unless taken off, what the theme adds
+/// once each, and `block-templates` for a `theme.json`.
+#[test]
+fn the_features_are_core_s_and_the_theme_s() {
+    let names = |theme: &Theme, json: bool| -> Vec<String> {
+        let features = theme.features(json).into_iter();
+        features.map(|(name, _)| name).collect()
+    };
+    let theme = Theme::default();
+    let core = names(&theme, false);
+    assert_eq!(core, CORE_SUPPORTS);
+    let calls = [
+        ThemeCall::AddSupport("align-wide".into(), Vec::new()),
+        html5(&["script"]),
+        ThemeCall::AddSupport("post-formats".into(), Vec::new()),
+        ThemeCall::RemoveSupport(CORE_SUPPORTS[0].into()),
+        ThemeCall::AddSupport(CORE_SUPPORTS[1].into(), Vec::new()),
+    ];
+    for call in &calls {
+        theme.answer(call).unwrap();
+    }
+    let mut expected: Vec<&str> = CORE_SUPPORTS[1..].to_vec();
+    expected.extend(["align-wide", "html5"]);
+    assert_eq!(names(&theme, false), expected);
+    expected.push("block-templates");
+    assert_eq!(names(&theme, true), expected);
+    theme
+        .answer(&ThemeCall::AddSupport("block-templates".into(), Vec::new()))
+        .unwrap();
+    assert_eq!(names(&theme, true), expected);
+}
+
+/// A theme's custom header support as `get_theme_support()` gives it once
+/// core's just in time pass has run: the first value of an argument wins,
+/// the defaults fill the rest, a default image turns off the random header
+/// and a header with no size is flexible.
+#[test]
+fn header_support_merges_as_core_does() {
+    let theme = Theme::default();
+    theme.support("custom-logo");
+    assert_eq!(lock(&theme.0).header_support(), None);
+    let add = |args: Value| {
+        let call = ThemeCall::AddSupport("custom-header".into(), vec![args]);
+        theme.answer(&call).unwrap();
+    };
+    add(array(&[
+        ("width", Value::Int(300)),
+        ("random-default", Value::Bool(true)),
+        ("default-image", text("http://x.test/a.jpg")),
+        ("__jit", Value::Bool(true)),
+    ]));
+    add(array(&[
+        ("width", Value::Int(1)),
+        ("video", Value::Bool(true)),
+    ]));
+    let args = lock(&theme.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("width"), Some(Value::Int(300)));
+    assert_eq!(get("video"), Some(Value::Bool(true)));
+    assert_eq!(get("random-default"), Some(Value::Bool(false)));
+    assert_eq!(get("flex-width"), Some(Value::Bool(false)));
+    assert_eq!(get("height"), Some(Value::Int(0)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(true)));
+    assert_eq!(get("header-text"), Some(Value::Bool(true)));
+    assert_eq!(get("video-active-callback"), Some(text("is_front_page")));
+    assert_eq!(get("__jit"), None);
+    // A header with a height and no width is flexible in the width only,
+    // and one that says so is left as it is.
+    let sized = Theme::default();
+    let call = ThemeCall::AddSupport(
+        "custom-header".into(),
+        vec![array(&[("height", Value::Int(200))])],
+    );
+    sized.answer(&call).unwrap();
+    let args = lock(&sized.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("flex-width"), Some(Value::Bool(true)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(false)));
+    let flexible = Theme::default();
+    let call = ThemeCall::AddSupport(
+        "custom-header".into(),
+        vec![array(&[
+            ("width", Value::Int(5)),
+            ("flex-width", Value::Bool(true)),
+            ("flex-height", Value::Bool(true)),
+        ])],
+    );
+    flexible.answer(&call).unwrap();
+    let args = lock(&flexible.0).header_support().unwrap();
+    let get = |name: &str| hyscribe_phpser::lookup(&args, name).cloned();
+    assert_eq!(get("flex-width"), Some(Value::Bool(true)));
+    assert_eq!(get("height"), Some(Value::Int(0)));
+    assert_eq!(get("flex-height"), Some(Value::Bool(true)));
+}
+
+/// `reference/editor-style/golden.sh`.
+const EDITOR_STYLE: &str = include_str!("../../../tests/golden/editor-style.tsv");
+
+/// Copies the folder `from` into `to`.
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        match entry.file_type().unwrap().is_dir() {
+            true => copy_folder(&entry.path(), &target),
+            false => drop(std::fs::copy(entry.path(), target).unwrap()),
+        }
+    }
+}
+
+/// The stylesheets of `add_editor_style()` reach the block editor as
+/// `get_block_editor_theme_styles()` gives them: files of the theme or its
+/// parent that exist, in order, with the theme's support `editor-styles`
+/// and none from another site.
+#[tokio::test(flavor = "multi_thread")]
+async fn editor_styles_are_the_theme_s_files_as_php_gives_them() {
+    let themes = tempfile::tempdir().unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = source.join("../../reference/editor-style/themes");
+    for slug in ["hs-editor", "hs-editor-child"] {
+        copy_folder(&source.join(slug), &themes.path().join(slug).join("public"));
+    }
+    let mut cases = 0;
+    for stylesheet in ["hs-editor", "hs-editor-child"] {
+        let options = format!("template=hs-editor&stylesheet={stylesheet}");
+        let site = site_on(&hyscribe_testkit::fixture_database(), &options).await;
+        let folder = themes.path().to_path_buf();
+        cases += tokio::task::spawn_blocking(move || {
+            let mut cases = 0;
+            for line in EDITOR_STYLE.lines() {
+                let fields: Vec<&str> = line.split('\t').collect();
+                let &[name, sheet, _, supports, styles, php] = fields.as_slice() else {
+                    panic!("{line}");
+                };
+                if sheet != site.option("stylesheet") {
+                    continue;
+                }
+                let theme = Theme::default();
+                theme.for_site(&site);
+                theme.in_folder(&folder);
+                if supports == "1" {
+                    theme.support("editor-styles");
+                }
+                let files = styles.split(',').filter(|file| !file.is_empty());
+                let files: Vec<String> = files.map(String::from).collect();
+                theme.answer(&ThemeCall::EditorStyle(files)).unwrap();
+                let made: Vec<String> = theme
+                    .editor_styles("%site%")
+                    .iter()
+                    .map(|(css, base)| format!("{}@{base}", hyscribe_phpser::bin2hex(css)))
+                    .collect();
+                assert_eq!(made.join(";"), php, "{name}");
+                cases += 1;
+            }
+            cases
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(cases, 8);
+    assert!(Theme::default().editor_styles("%site%").is_empty());
+}
+
+/// The editor styles are bounded in number and together in bytes: the first
+/// past the bound ends the list.
+#[test]
+fn editor_styles_past_the_bounds_are_left_out() {
+    let themes = tempfile::tempdir().unwrap();
+    let public = themes.path().join("kite/public");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("most.css"), vec![b' '; EDITOR_STYLE_BYTES - 1]).unwrap();
+    std::fs::write(public.join("one.css"), "a").unwrap();
+    std::fs::write(public.join("none.css"), "").unwrap();
+    let sizes = |files: Vec<&str>| -> Vec<usize> {
+        let theme = Theme::default();
+        lock(&theme.0).themes = ["kite".into(), "kite".into()];
+        theme.in_folder(themes.path());
+        theme.support("editor-styles");
+        let files = files.into_iter().map(String::from).collect();
+        theme.answer(&ThemeCall::EditorStyle(files)).unwrap();
+        let styles = theme.editor_styles("");
+        styles.iter().map(|(css, _)| css.len()).collect()
+    };
+    let most = EDITOR_STYLE_BYTES - 1;
+    assert_eq!(
+        sizes(vec!["most.css", "gone.css", "one.css", "none.css"]),
+        [most, 1, 0]
+    );
+    assert_eq!(
+        sizes(vec!["most.css", "one.css", "one.css", "none.css"]),
+        [most, 1]
+    );
+    assert_eq!(
+        sizes(vec!["none.css"; EDITOR_STYLES + 1]).len(),
+        EDITOR_STYLES
+    );
+}
+
+/// The editor is given the stylesheets a theme's `add_editor_style()` named,
+/// each with its address on the site, and the theme's Additional CSS.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_is_given_the_theme_s_styles() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let content = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        INSERT INTO wp_posts (post_date, post_date_gmt, post_modified, post_modified_gmt, \
+        post_content, post_title, post_excerpt, to_ping, pinged, post_content_filtered, \
+        post_status, post_name, post_type) VALUES ('2026-11-02', '2026-11-02', '2026-11-02', \
+        '2026-11-02', 'a{b:c}', 'hyscribe-theme', '', '', '', '', 'publish', \
+        'hyscribe-theme', 'custom_css')";
+    let db = content_db(content).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, folder) = with_test_theme(&db, dir.path()).await;
+    std::fs::create_dir_all(folder.join("public")).unwrap();
+    std::fs::write(folder.join("public/own.css"), "p{color:red}").unwrap();
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let running = crate::extensions::request(&site, true).unwrap();
+    running.theme.support("editor-styles");
+    let named = ThemeCall::EditorStyle(vec!["own.css".into()]);
+    running.theme.answer(&named).unwrap();
+    let site = Site {
+        running: Some(running),
+        ..site
+    };
+    let given = tokio::task::spawn_blocking(move || {
+        use hyscribe_admin::page::PageSite;
+        let login = crate::login::LoginReads::new(&site, tokio::runtime::Handle::current(), 0);
+        let admin = crate::admin::Admin::new(&login, &site, hyscribe_model::User::default());
+        (admin.extension_editor_styles(), admin.additional_css())
+    });
+    let (styles, additional) = given.await.unwrap();
+    let address = "http://127.0.0.1:8081/wp-content/themes/hyscribe-theme/own.css";
+    assert_eq!(styles, [(b"p{color:red}".to_vec(), address.to_string())]);
+    assert_eq!(additional, b"a{b:c}");
+}

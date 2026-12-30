@@ -5,7 +5,7 @@
 //! editor's page (`edit-form-blocks.php`) that need no REST response. The
 //! page itself waits on its preloads.
 
-mod assets;
+pub(crate) mod assets;
 pub mod blocks;
 pub mod form;
 pub mod page;

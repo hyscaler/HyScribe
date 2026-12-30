@@ -52,7 +52,7 @@ fn entity_modules_follow_the_user() {
     }
 }
 
-/// The actions of a classic theme's site are not ported.
+/// The actions of a site whose theme HyScribe does not have are not ported.
 #[test]
 fn entity_actions_follow_the_theme() {
     let classic = super::changed(&[

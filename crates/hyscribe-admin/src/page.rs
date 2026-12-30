@@ -148,6 +148,11 @@ pub trait PageSite: BarSite + Urls {
     /// What the extensions' `admin_enqueue_scripts` callbacks registered
     /// and enqueued, added to `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
+    /// `wp_get_custom_css()`: the active theme's Additional CSS.
+    fn additional_css(&self) -> Vec<u8>;
+    /// The stylesheets an extension theme's `add_editor_style()` named that
+    /// the block editor loads, each the CSS and the address it is served at.
+    fn extension_editor_styles(&self) -> Vec<(Vec<u8>, String)>;
     /// What an extension's `wp_enqueue_media()` (SDK 0.9) adds: the data of
     /// the media scripts it enqueued, set on `assets`, and the media
     /// templates the footer prints; empty when none called it.
@@ -175,9 +180,10 @@ pub(crate) fn meta_box_reordering(site: &dyn PageSite) -> bool {
 }
 
 /// Whether the site's active theme is one of the embedded block themes, and
-/// not one it does not have, which is classic.
+/// not a package or one it does not have, which are classic.
 pub fn has_block_theme(site: &dyn PageSite) -> bool {
-    site.stylesheet() == site.active_theme().slug()
+    let theme = site.active_theme();
+    theme.is_block_theme() && site.stylesheet() == theme.slug()
 }
 
 /// A help tab: ID, title and content.
@@ -478,12 +484,17 @@ pub(crate) struct PageMenu {
 }
 
 pub(crate) fn page_menu(site: &dyn PageSite, screen: &Screen) -> Option<PageMenu> {
+    let theme = site.active_theme();
     // A missing child of an embedded theme has its parent's `theme.json`.
-    let parent = site.template() == site.active_theme().slug();
+    let theme_json = if theme.is_block_theme() {
+        site.template() == theme.slug()
+    } else {
+        theme.has_theme_json()
+    };
     let look = if has_block_theme(site) {
         Look::Block
     } else {
-        Look::Classic(parent)
+        Look::Classic(theme_json)
     };
     let html = admin_menu(site, screen, look)?;
     Some(PageMenu { look, html })
@@ -500,9 +511,8 @@ pub(crate) fn page_with_menu(
     let scheme = scheme(&site.admin_color().unwrap_or_default());
     let mut assets = Assets::new();
     // Only a theme without a `theme.json` gets the classic layout styles.
-    if matches!(look, Look::Classic(false)) {
-        assets.style_needs("wp-edit-blocks", "wp-editor-classic-layout-styles");
-    }
+    let theme_json = !matches!(look, Look::Classic(false));
+    crate::editor::assets::editor_dependencies(&mut assets, site.active_theme(), theme_json);
     enqueue(
         &mut assets,
         site,
@@ -676,12 +686,7 @@ fn enqueue(
         assets.enqueue_style(style);
     }
     let checked = auth_checked(page);
-    for style in [
-        "colors",
-        "wp-view-transitions-admin",
-        "wp-auth-check",
-        "wp-commands",
-    ] {
+    for style in ["colors", "wp-view-transitions-admin", "wp-auth-check"] {
         if checked || style != "wp-auth-check" {
             assets.enqueue_style(style);
         }
@@ -690,7 +695,15 @@ fn enqueue(
     // `admin-header.php` does `admin_enqueue_scripts`.
     if block_editor {
         do_action("enqueue_block_editor_assets", &[]);
+        // `wp_common_block_scripts_and_styles()` on `admin_enqueue_scripts`.
+        if site.active_theme().support("wp-block-styles").is_some() {
+            assets.enqueue_style("wp-block-library-theme");
+        }
+        if !site.active_theme().has_theme_json() {
+            assets.enqueue_style("classic-theme-styles");
+        }
     }
+    assets.enqueue_style("wp-commands");
     // The extensions' callbacks run after those of `default-filters.php`
     // and before those of `admin-filters.php`, which load after them.
     do_action("admin_enqueue_scripts", &[&hook_suffix(page).to_string()]);

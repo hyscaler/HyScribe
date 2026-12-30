@@ -319,8 +319,8 @@ pub fn privacy_copy(php: &str, ours: &str) -> String {
 }
 
 /// `page` without its links to the screens hs-admin answers 501 for and
-/// leaves out: the Customizer, and a classic theme's site editor
-/// (Design or Patterns), in the Appearance menu, its commands, the Themes
+/// leaves out: the Customizer (with a theme's Header and Background), and a
+/// classic theme's site editor (Design or Patterns), in the Appearance menu, its commands, the Themes
 /// screen's buttons, a classic theme's Live Preview, which PHP prints without
 /// its link, the welcome panel, and the Widgets screen's Live Preview.
 pub fn unbuilt_links(page: &str) -> String {
@@ -340,6 +340,8 @@ pub fn unbuilt_links(page: &str) -> String {
         (",{\"label\":\"Appearance \\u003E Patterns\",", "}"),
         (",{\"label\":\"Appearance \\u003E Design\",", "}"),
         (",{\"label\":\"Appearance \\u003E Customize\",", "}"),
+        (",{\"label\":\"Appearance \\u003E Header\",", "}"),
+        (",{\"label\":\"Appearance \\u003E Background\",", "}"),
         (
             "<a class=\"load-customize hide-if-no-customize\" href=\"",
             ">Open the Customizer</a>",
@@ -893,7 +895,7 @@ mod tests {
             hs_admin_page(menu),
             "<li><a href='themes'>Themes </a></li></ul>"
         );
-        let commands = "[{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes.php\"},{\"label\":\"Appearance \\u003E Patterns\",\"url\":\"site-editor.php?p=/pattern\"},{\"label\":\"Appearance \\u003E Customize\",\"url\":\"customize.php\"}]";
+        let commands = "[{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes.php\"},{\"label\":\"Appearance \\u003E Patterns\",\"url\":\"site-editor.php?p=/pattern\"},{\"label\":\"Appearance \\u003E Customize\",\"url\":\"customize.php\"},{\"label\":\"Appearance \\u003E Header\",\"url\":\"customize.php\"},{\"label\":\"Appearance \\u003E Background\",\"url\":\"customize.php\"}]";
         assert_eq!(
             hs_admin_page(commands),
             "[{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes\"}]"

@@ -628,7 +628,7 @@ impl Theme for Child {
 | Theme support | `theme::add_support( feature, args )`, `remove_support` | `remove_support` of `custom-header` and `custom-background` is not served |
 | Menu locations | `theme::register_nav_menus` | `wp_nav_menu` and `has_nav_menu` read them |
 | Widget areas | `theme::register_sidebar( json )` | `is_active_sidebar` and `dynamic_sidebar` read them |
-| Editor styles | `theme::add_editor_style( files )` | Files of `public/`; marks the support, and nothing reads the files yet |
+| Editor styles | `theme::add_editor_style( files )` | Files of `public/`; the block editor loads them where the theme supports `editor-styles`, at most 256 files and 4 MiB together |
 | Content width | `theme::set_content_width` | Accepted; nothing reads it yet |
 | Styles and scripts | `assets::register`, `assets::enqueue`, `add_inline`, `add_data`, `localize` | Printed in WordPress's order |
 | Image sizes | `theme::add_image_size`, `set_post_thumbnail_size` | Used by uploads, the REST media routes and the media screen |

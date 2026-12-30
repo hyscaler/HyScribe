@@ -164,20 +164,30 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
     }
 }
 
-/// The block templates `get_post_templates()` gives `post_type`: for a
-/// public type, the custom ones of `get_block_templates()`, by slug.
+/// What `get_post_templates()` gives `post_type`: a classic theme's files
+/// that name themselves templates, then, for a public type and a theme with
+/// block templates, the custom ones of `get_block_templates()`, by slug.
 pub(crate) fn post_templates(
     context: &Context,
     post_type: &[u8],
 ) -> Result<Vec<Vec<u8>>, RestError> {
-    if !matches!(post_type, b"post" | b"page" | b"attachment") {
-        return Ok(Vec::new());
+    let theme = context.site.theme();
+    let mut files: Vec<Vec<u8>> = Vec::new();
+    if !theme.is_block_theme() {
+        let named = theme.page_templates(&String::from_utf8_lossy(post_type));
+        files.extend(named.into_iter().map(|(file, _)| file.into_bytes()));
+        files.sort();
+    }
+    let public = matches!(post_type, b"post" | b"page" | b"attachment");
+    if !public || !theme.has_block_templates() {
+        return Ok(files);
     }
     let all = templates(context, &Query::default(), Kind::Template)?;
     let custom = all
         .into_iter()
         .filter(|template| template.custom_for(post_type));
-    Ok(custom.map(|template| template.slug).collect())
+    files.extend(custom.map(|template| template.slug));
+    Ok(files)
 }
 
 fn cannot_manage(context: &Context) -> RestError {

@@ -176,6 +176,7 @@ fn unwritten_answered(mut paths: Vec<(&'static str, String)>, preloads: &Preload
 fn site_editor_before(admin: &Admin, query: &str, preloads: &Preloads) -> bool {
     if !admin.can("edit_theme_options")
         || admin.site.theme_fallback()
+        || !hyscribe_admin::page::PageSite::active_theme(admin).is_block_theme()
         || site_editor::site_editor(query, "").is_some()
     {
         return false;
@@ -361,7 +362,10 @@ pub(super) fn viewed(
         )
     };
     // The editors' views write before their pages read what they wrote.
-    let theme = (admin.site.option("stylesheet"), admin.site.theme.name());
+    let theme = (
+        admin.site.option("stylesheet"),
+        hyscribe_admin::page::PageSite::active_theme(admin).name(),
+    );
     let theme = (theme.0.as_str(), theme.1.as_str());
     // A site served with the fallback theme gets no global styles post or
     // theme mods for it.

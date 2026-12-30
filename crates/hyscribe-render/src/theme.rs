@@ -6,14 +6,17 @@
 //! theme (`Template:` in its `style.css`) has only its own files: lookups go
 //! to it first and then to its parent, as PHP's do.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use hyscribe_phpser::{Key, Value, json_decode};
 use hyscribe_theme_json::{BlockType as Metadata, Sources};
 
 use crate::registry::BlockType;
 pub use hyscribe_theme_json::{GlobalStyles, THEME_SUPPORTS, ThemeSupport};
+
+pub mod headers;
 
 /// A theme port's data, embedded at build time from its folder in
 /// `themes/` (build.rs).
@@ -127,33 +130,101 @@ pub fn theme_file(slug: &str, path: &str) -> Option<(&'static str, &'static [u8]
         .and_then(|data| data.file(path))
 }
 
-/// The theme's style variations, `WP_Theme_JSON_Resolver::get_style_variations()`
-/// in path order: its `styles/` files that are not for a block type, and
-/// those of its parent's that a child has no file of the same name for. A
-/// path starts with the theme's slug, as PHP's start with its folder.
-pub(crate) fn style_variations(theme: &Theme) -> impl Iterator<Item = Value> {
-    let files = |data: &'static Data| {
-        data.files
-            .iter()
-            .filter(|(name, _, _)| name.starts_with("styles/") && name.ends_with(".json"))
-            .map(move |(name, _, bytes)| {
-                let base = name.rsplit('/').next().unwrap_or(name);
-                (base, format!("{}/{name}", data.slug), *bytes)
-            })
-    };
-    let mut found: Vec<(&str, String, &[u8])> = files(theme.data).collect();
-    if let Some(parent) = theme.parent {
-        let own: Vec<&str> = found.iter().map(|(base, _, _)| *base).collect();
-        let inherited: Vec<_> = files(parent)
-            .filter(|(base, _, _)| !own.contains(base))
-            .collect();
-        found.extend(inherited);
+/// The theme's style variations, `WP_Theme_JSON_Resolver::get_style_variations()`:
+/// a package's as its folders hold them, an embedded theme's as compiled in.
+pub(crate) fn style_variations(theme: &Theme) -> Vec<Value> {
+    if let Some(package) = &theme.package {
+        return variations_of((package.variations)());
     }
-    found.sort_by(|a, b| a.1.cmp(&b.1));
-    found
-        .into_iter()
-        .filter_map(|(_, _, bytes)| json_decode(bytes))
+    let files = |data: &'static Data| {
+        let styles = data.files.iter().filter(|(name, _, _)| is_variation(name));
+        let styles = styles.map(|(name, _, bytes)| (format!("{}/{name}", data.slug), *bytes));
+        styles.collect::<Vec<(String, &[u8])>>()
+    };
+    variations_of((files(theme.data), theme.parent.map_or_else(Vec::new, files)))
+}
+
+/// Whether `path`, in a theme's folder, is one of its style variations.
+fn is_variation(path: &str) -> bool {
+    path.starts_with("styles/") && path.ends_with(".json")
+}
+
+/// The variations of a theme's files that are not for a block type, and those
+/// of its parent's that a child has no file of the same name for, in path
+/// order, one without a title named for its file. A path starts with the
+/// theme's slug, as PHP's start with its folder.
+fn variations_of<B: AsRef<[u8]>>((mut found, parent): Files<B>) -> Vec<Value> {
+    let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+    let own: Vec<String> = found.iter().map(|(path, _)| base(path)).collect();
+    let inherited = parent.into_iter();
+    found.extend(inherited.filter(|(path, _)| !own.contains(&base(path))));
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    let titled = |(path, bytes): (String, B)| {
+        let mut variation = json_decode(bytes.as_ref())?;
+        let untitled = variation.get_str("title").is_none_or(Value::is_empty);
+        if let (true, Value::Array(fields)) = (untitled, &mut variation) {
+            let title = base(&path);
+            let title = title.strip_suffix(".json").unwrap_or(&title).into();
+            fields.retain(|(key, _)| key.to_php_string() != b"title");
+            fields.push((Key::String(b"title".to_vec()), Value::String(title)));
+        }
+        Some(variation)
+    };
+    let variations = found.into_iter().filter_map(titled);
+    variations
         .filter(|variation| variation.get_str("blockTypes").is_none())
+        .collect()
+}
+
+/// The scope of a block variation the inserter lists.
+fn inserter() -> Value {
+    let scope = Value::String(b"inserter".to_vec());
+    Value::Array(vec![(Key::Int(0), scope)])
+}
+
+/// The files of a theme and those of its parent, by path from the themes
+/// folder.
+pub type Files<B> = (Vec<(String, B)>, Vec<(String, B)>);
+
+/// What a theme package gives of the classic theme it serves (ADR 0023),
+/// for the REST API and the editors to read as an embedded theme's.
+pub struct Package {
+    /// Its stylesheet.
+    pub slug: String,
+    /// Its template, its parent's stylesheet for a child theme.
+    pub template: String,
+    /// Its `style.css`, or as much of it as holds the headers.
+    pub style: String,
+    /// Its global styles, as [`classic_global_styles`] builds them.
+    pub global: Arc<GlobalStyles>,
+    /// `$_wp_theme_features`: what `get_theme_support()` answers of each
+    /// feature it and core support.
+    pub features: Vec<(String, Value)>,
+    /// The post formats it supports.
+    pub formats: Vec<&'static str>,
+    /// Its page templates: each file, name and the post types it is for.
+    pub templates: Vec<(String, String, Vec<String>)>,
+    /// Reads the JSON files of its `styles` folder and its parent's.
+    pub variations: Variations,
+}
+
+/// What reads a package's style variations once they are asked for.
+pub type Variations = Box<dyn Fn() -> Files<Vec<u8>> + Send + Sync>;
+
+/// What a [`Theme`] keeps of its package.
+pub(crate) struct Packaged {
+    style: String,
+    features: Vec<(String, Value)>,
+    templates: Vec<(String, String, Vec<String>)>,
+    variations: Variations,
+}
+
+impl std::fmt::Debug for Packaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Packaged")
+            .field("templates", &self.templates)
+            .finish_non_exhaustive()
+    }
 }
 
 const CORE_THEME_JSON: &[u8] = include_bytes!("../../../wordpress/wp-includes/theme.json");
@@ -194,13 +265,15 @@ pub(crate) struct OwnStyle {
     pub(crate) version: Option<String>,
 }
 
-/// A block theme.
+/// A block theme, or the classic theme of a package.
 #[derive(Debug)]
 pub struct Theme {
     /// The theme's stylesheet, a child theme's own slug.
-    pub(crate) slug: &'static str,
+    pub(crate) slug: Cow<'static, str>,
     /// The theme's template, its parent's slug for a child theme.
-    pub(crate) template: &'static str,
+    pub(crate) template: Cow<'static, str>,
+    /// The package of a classic theme, which has no embedded data.
+    pub(crate) package: Option<Packaged>,
     pub(crate) data: &'static Data,
     /// The theme this one is a child of.
     pub(crate) parent: Option<&'static Data>,
@@ -211,7 +284,7 @@ pub struct Theme {
     pub(crate) patterns: HashMap<Vec<u8>, Vec<u8>>,
     /// Core and theme `theme.json` merged, as `wp_get_global_settings()`
     /// and `wp_get_global_styles()` read them.
-    pub(crate) global: GlobalStyles,
+    pub(crate) global: Arc<GlobalStyles>,
     /// The style handles each core block's `block.json` names, which
     /// rendering the block enqueues, then the theme's own for the block.
     pub(crate) style_handles: HashMap<String, Vec<String>>,
@@ -328,15 +401,7 @@ fn with_user_styles(slug: &str, user: Option<&[u8]>, styles: &[(String, String)]
         .collect();
     let own = own_styles(data, parent);
     let theme_styles = block_styles_support(data.registered);
-    let mut style_handles: HashMap<String, Vec<String>> = blocks
-        .iter()
-        .map(|block| {
-            (
-                block.name.clone(),
-                style_handles(&block.name, &block.metadata, theme_styles),
-            )
-        })
-        .collect();
+    let mut style_handles = handles_of(&blocks, theme_styles);
     for style in &own {
         if let Some(block) = &style.block {
             style_handles
@@ -361,8 +426,9 @@ fn with_user_styles(slug: &str, user: Option<&[u8]>, styles: &[(String, String)]
         user,
     });
     Theme {
-        slug: data.slug,
-        template: parent.map_or(data.slug, |parent| parent.slug),
+        slug: data.slug.into(),
+        template: parent.map_or(data.slug, |parent| parent.slug).into(),
+        package: None,
         data,
         parent,
         templates: inherited("templates")
@@ -373,7 +439,7 @@ fn with_user_styles(slug: &str, user: Option<&[u8]>, styles: &[(String, String)]
             .collect(),
         areas: part_areas(global.list("templateParts")),
         patterns: patterns(data.patterns),
-        global,
+        global: Arc::new(global),
         style_handles,
         inline_block_styles,
         styles: own,
@@ -385,6 +451,87 @@ fn with_user_styles(slug: &str, user: Option<&[u8]>, styles: &[(String, String)]
         variations: OnceLock::new(),
         block_scripts: OnceLock::new(),
         admin_fonts: Mutex::default(),
+    }
+}
+
+/// The style handles of each of `blocks`, with their `-theme` handles where
+/// the theme supports `wp-block-styles`.
+fn handles_of(blocks: &[Metadata], theme_styles: bool) -> HashMap<String, Vec<String>> {
+    let handles = blocks.iter().map(|block| {
+        let handles = style_handles(&block.name, &block.metadata, theme_styles);
+        (block.name.clone(), handles)
+    });
+    handles.collect()
+}
+
+/// The data of a theme that has none embedded.
+static NONE: Data = Data {
+    slug: "",
+    files: &[],
+    patterns: b"",
+    registered: b"",
+    styles: b"",
+};
+
+/// The classic theme of `package`: no templates, parts, patterns or block
+/// styles, and core's block template types and part areas.
+pub fn packaged(package: Package) -> Theme {
+    static HANDLES: [OnceLock<HashMap<String, Vec<String>>>; 2] =
+        [OnceLock::new(), OnceLock::new()];
+    let theme_styles = package
+        .features
+        .iter()
+        .any(|(known, _)| known == "wp-block-styles");
+    let [plain, themed] = &HANDLES;
+    let handles = if theme_styles { themed } else { plain };
+    let handles =
+        handles.get_or_init(|| handles_of(&registered_blocks(REGISTERED_BLOCKS), theme_styles));
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let list = |items: Vec<Value>| Value::Array((0..).map(Key::Int).zip(items).collect());
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let types = crate::template_types::default_slugs().map(|slug| {
+        let (title, description) =
+            crate::template_types::default_type(slug.as_bytes()).unwrap_or_default();
+        Value::Array(vec![
+            (key("title"), Value::String(title)),
+            (key("description"), Value::String(description)),
+            (key("slug"), text(&slug)),
+        ])
+    });
+    let features = package.features.iter().map(|(feature, _)| text(feature));
+    Theme {
+        slug: package.slug.into(),
+        template: package.template.into(),
+        data: &NONE,
+        parent: None,
+        templates: HashMap::new(),
+        parts: HashMap::new(),
+        areas: HashMap::new(),
+        patterns: HashMap::new(),
+        global: package.global,
+        style_handles: handles.clone(),
+        inline_block_styles: Vec::new(),
+        styles: Vec::new(),
+        post_formats: package.formats,
+        registered: Value::Array(vec![
+            (key("theme_features"), list(features.collect())),
+            (
+                key("rest"),
+                Value::Array(vec![(key("default_template_types"), list(types.collect()))]),
+            ),
+        ]),
+        block_types: HashMap::new(),
+        pattern_data: Value::Null,
+        raw_variations: OnceLock::new(),
+        variations: OnceLock::new(),
+        block_scripts: OnceLock::new(),
+        admin_fonts: Mutex::default(),
+        package: Some(Packaged {
+            style: package.style,
+            features: package.features,
+            templates: package.templates,
+            variations: package.variations,
+        }),
     }
 }
 
@@ -523,8 +670,83 @@ impl Theme {
 
     /// The variations as the theme's files give them.
     pub(crate) fn raw_variations(&self) -> &[Value] {
-        self.raw_variations
-            .get_or_init(|| style_variations(self).collect())
+        self.raw_variations.get_or_init(|| style_variations(self))
+    }
+
+    /// `wp_is_block_theme()`: an embedded theme is one, a package's is not.
+    pub fn is_block_theme(&self) -> bool {
+        self.package.is_none()
+    }
+
+    /// `get_theme_support( $feature )` of a package's theme, an embedded one's
+    /// being known by name only.
+    pub fn support(&self, feature: &str) -> Option<&Value> {
+        let package = self.package.as_ref()?;
+        let found = package.features.iter().find(|(known, _)| known == feature);
+        found.map(|(_, value)| value)
+    }
+
+    /// `current_theme_supports( 'block-templates' )`.
+    pub fn has_block_templates(&self) -> bool {
+        self.is_block_theme() || self.support("block-templates").is_some()
+    }
+
+    /// `current_theme_supports( 'post-thumbnails', $type )`: a list names
+    /// the post types it is for, and every embedded theme has it for all.
+    pub fn thumbnails_for(&self, post_type: &str) -> bool {
+        if self.is_block_theme() {
+            return true;
+        }
+        let Some(support) = self.support("post-thumbnails") else {
+            return false;
+        };
+        let types = support.get(&Key::Int(0)).and_then(Value::as_array);
+        types.is_none_or(|types| {
+            let mut types = types.iter();
+            types.any(|(_, known)| known.as_bytes() == Some(post_type.as_bytes()))
+        })
+    }
+
+    /// The variations of the block type `name`, `core` those core registers
+    /// under the default theme: the theme's own where it changes them. A
+    /// classic theme has no template parts to insert, only their areas, and
+    /// a post format link where it supports formats.
+    pub fn block_variations(&self, name: &[u8], core: &Value) -> Value {
+        if self.is_block_theme() {
+            let mut themed = self.registered("block_variations").iter();
+            let own = themed.find(|(block, _)| block.to_php_string() == name);
+            return own.map_or(core, |(_, own)| own).clone();
+        }
+        let named = |variation: &Value| {
+            let name = variation.get_str("name").map(Value::to_php_string);
+            name.unwrap_or_default()
+        };
+        let listed = core.as_array().unwrap_or_default().iter();
+        let listed = listed.map(|(_, variation)| variation);
+        let kept: Vec<Value> = match name {
+            b"core/template-part" => listed
+                .filter(|variation| named(variation).starts_with(b"area_"))
+                .map(|area| {
+                    let fields = area.as_array().unwrap_or_default().iter();
+                    let fields = fields.map(|(key, value)| match key.to_php_string().as_slice() {
+                        b"scope" => (key.clone(), inserter()),
+                        _ => (key.clone(), value.clone()),
+                    });
+                    Value::Array(fields.collect())
+                })
+                .collect(),
+            b"core/navigation-link" if self.post_formats.is_empty() => listed
+                .filter(|variation| named(variation) != b"post_format")
+                .cloned()
+                .collect(),
+            _ => return core.clone(),
+        };
+        Value::Array((0..).map(Key::Int).zip(kept).collect())
+    }
+
+    /// `wp_theme_has_theme_json()`.
+    pub fn has_theme_json(&self) -> bool {
+        !self.global.base_layout()
     }
 
     /// The list `name` of what the theme registers, as
@@ -618,6 +840,15 @@ impl Theme {
     /// `get_page_templates( null, $post_type )`: the slug and title of each
     /// of `theme.json`'s custom templates for `post_type`, by title.
     pub fn page_templates(&self, post_type: &str) -> Vec<(String, String)> {
+        // A classic theme's are the files that name themselves templates.
+        if let Some(package) = &self.package {
+            let own = package.templates.iter();
+            let own = own.filter(|(_, _, types)| types.iter().any(|named| named == post_type));
+            return by_title(
+                own.map(|(file, name, _)| (file.clone(), name.clone()))
+                    .collect(),
+            );
+        }
         custom_templates(self.global.list("customTemplates"), post_type)
     }
 
@@ -645,19 +876,20 @@ impl Theme {
     }
 
     /// The text of the theme's `style.css`.
-    fn style_css(&self) -> &'static str {
-        self.data.style_css()
+    fn style_css(&self) -> &str {
+        let package = self.package.as_ref();
+        package.map_or_else(|| self.data.style_css(), |package| &package.style)
     }
 
     /// The theme's slug, its `stylesheet`.
     pub fn slug(&self) -> &str {
-        self.slug
+        &self.slug
     }
 
     /// The theme's `template`, `get_template()`: its parent's slug when it
     /// is a child theme, else its own.
     pub fn template_slug(&self) -> &str {
-        self.template
+        &self.template
     }
 
     /// The URL of a file of the theme under the site at `siteurl`,
@@ -665,8 +897,8 @@ impl Theme {
     /// template's.
     pub fn file_uri(&self, siteurl: &str, path: &str) -> String {
         let folder = match self.data.file(path) {
-            Some(_) => self.slug,
-            None => self.template,
+            Some(_) => &self.slug,
+            None => &self.template,
         };
         format!("{siteurl}/wp-content/themes/{folder}/{path}")
     }

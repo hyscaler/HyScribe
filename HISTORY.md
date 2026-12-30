@@ -11,6 +11,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - REST media: a `url` to sideload answers 501 and fetches nothing, and a `url` sent with a file answers PHP's 400; an `async-upload` without a file answers `_wp_handle_upload()`'s text after the capability checks
 - REST revisions: deleting a revision checks the parent, the right to delete it and the revision before it refuses, and an `offset` of 0 wins over `page`. An autosave is found with one query, not by reading every revision
 - Blocks: the Site Logo block labels only a first link whose `rel` is "home", and a Page List inside a navigation submenu prints no list of its own and gives each item the overlay colours
+- An extension's `wp_kses()` lists are parsed once for a request: up to four lists of 64 KiB at most, each found by its whole text, so a changed list is never taken for another
+- Activating a theme works when the active theme's folder is gone: `theme_switched` holds its stylesheet, as `switch_theme()` stores it, and the next load runs `after_switch_theme` with that name
+- Deactivating a plugin finds it by `plugin_basename( trim() )`, so a name with spaces around it no longer leaves it active, and `recently_activated` keeps the name as the request wrote it
 
 ## 2026-12-29: Longer calls for a form, an Ajax action or a REST route
 

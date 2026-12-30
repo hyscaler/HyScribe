@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &'static str> {
+    super::answer(site, &AllowedLists::default(), name, args)
+}
+
 fn text(s: &str) -> Value {
     Value::String(s.as_bytes().to_vec())
 }
@@ -144,4 +148,22 @@ async fn anonymized_data_is_filtered() {
     let beside: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Beside);
     let filtered = hyscribe_model::hooks::scoped(&beside, || of("text"));
     assert_eq!(filtered, Ok(text("[deleted]|text|a@b.test")));
+}
+
+/// The lists of `wp_kses()` are kept for the request: two lists in turn
+/// each sanitize as their own, and a list changed in one byte is not the
+/// one before.
+#[tokio::test(flavor = "multi_thread")]
+async fn wp_kses_lists_are_kept_by_their_text() {
+    let site = crate::tests::oracle_site().await;
+    let lists = AllowedLists::default();
+    let kses =
+        |html: &str, list: &str| super::answer(&site, &lists, "wp_kses", &[text(html), text(list)]);
+    let html = "<a href=\"/x\">a</a><b>b</b>";
+    let links = "{\"a\":{\"href\":true}}";
+    let bold = "{\"b\":{}}";
+    assert_eq!(kses(html, links), Ok(text("<a href=\"/x\">a</a>b")));
+    assert_eq!(kses(html, bold), Ok(text("a<b>b</b>")));
+    assert_eq!(kses(html, links), Ok(text("<a href=\"/x\">a</a>b")));
+    assert_eq!(kses(html, "{\"a\":{\"id\":true}}"), Ok(text("<a>a</a>b")));
 }

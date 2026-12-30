@@ -487,3 +487,56 @@ fn footnotes_are_filtered_as_php_filters_them() {
     }
     assert_eq!(filtered(br#"[{"id":"a","content":["b"]}]"#), None);
 }
+
+/// A list is parsed once while it is held; another list, or the same list
+/// changed by one byte, is its own and sanitizes as itself.
+#[test]
+fn kept_lists_are_found_by_their_whole_text() {
+    let lists = AllowedLists::default();
+    let a: &[u8] = br#"{"a":{"href":true}}"#;
+    let b: &[u8] = br#"{"b":{}}"#;
+    let c: &[u8] = br#"{"a":{"href":true},"b":{}}"#;
+    let html = b"<a href=\"x\" id=\"y\">t</a><b>u</b>";
+    let first = lists.get(a);
+    assert!(std::sync::Arc::ptr_eq(&first, &lists.get(a)));
+    assert_eq!(
+        wp_kses_json_kept(html, a, b"", &lists),
+        b"<a href=\"x\">t</a>u"
+    );
+    assert_eq!(wp_kses_json_kept(html, b, b"", &lists), b"t<b>u</b>");
+    assert_eq!(
+        wp_kses_json_kept(html, c, b"", &lists),
+        b"<a href=\"x\">t</a><b>u</b>"
+    );
+    assert_eq!(
+        wp_kses_json_kept(html, a, b"", &lists),
+        b"<a href=\"x\">t</a>u"
+    );
+    assert!(std::sync::Arc::ptr_eq(&first, &lists.get(a)));
+}
+
+/// Four lists are held, the oldest goes first, and a list over 64 KiB is
+/// never held.
+#[test]
+fn kept_lists_are_bounded() {
+    let lists = AllowedLists::default();
+    let json = |n: usize| format!("{{\"t{n}\":{{}}}}").into_bytes();
+    let first = lists.get(&json(0));
+    for n in 1..4 {
+        lists.get(&json(n));
+    }
+    assert!(std::sync::Arc::ptr_eq(&first, &lists.get(&json(0))));
+    lists.get(&json(4));
+    assert!(!std::sync::Arc::ptr_eq(&first, &lists.get(&json(0))));
+    let sized = |length: usize| {
+        let mut list = b"{\"a\":{},\"pad\":\"".to_vec();
+        list.resize(length - 2, b'x');
+        list.extend_from_slice(b"\"}");
+        list
+    };
+    let (fits, over) = (sized(65_536), sized(65_537));
+    let kept = lists.get(&fits);
+    assert!(std::sync::Arc::ptr_eq(&kept, &lists.get(&fits)));
+    let once = lists.get(&over);
+    assert!(!std::sync::Arc::ptr_eq(&once, &lists.get(&over)));
+}

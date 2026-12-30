@@ -83,6 +83,24 @@ fn known(themes: Option<&Path>, stylesheet: &[u8]) -> Option<Known> {
     })
 }
 
+/// `wp_get_theme( $stylesheet )` of a theme the site has no folder for: its
+/// name is its stylesheet, as `WP_Theme` gives a theme it did not find. None
+/// for an empty or odd stylesheet, or one that has a folder `known()` could
+/// not read, whose name PHP would take from its header.
+fn gone(themes: Option<&Path>, stylesheet: &[u8]) -> Option<Known> {
+    let slug = std::str::from_utf8(stylesheet).ok()?;
+    let plain = !slug.is_empty() && !slug.starts_with('.') && !slug.contains(['/', '\\']);
+    if !plain || themes.is_some_and(|themes| themes.join(slug).exists()) {
+        return None;
+    }
+    Some(Known {
+        slug: slug.into(),
+        name: slug.into(),
+        template: slug.into(),
+        installed: None,
+    })
+}
+
 /// `$wp_registered_sidebars` of the request's active theme, as a block
 /// theme keeps them in `wp_classic_sidebars`.
 fn registered_sidebars(sidebars: Vec<Sidebar>) -> Value {
@@ -133,8 +151,8 @@ pub(super) fn activate<'a>(
             }
         }
         let old = get_option(write, "stylesheet").await?.to_php_string();
-        let Some(old) = known(themes, &old) else {
-            return Err(Error::Unported("a switch from a theme the site does not have").into());
+        let Some(old) = known(themes, &old).or_else(|| gone(themes, &old)) else {
+            return Err(Error::Unported("a switch from a theme the site cannot read").into());
         };
         // A block theme keeps the sidebars registered when it replaces the active theme.
         let classic = new

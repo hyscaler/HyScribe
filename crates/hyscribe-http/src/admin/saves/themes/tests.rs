@@ -297,8 +297,7 @@ async fn the_activation_writes_php_s_rows() {
     report.unwrap();
 }
 
-/// A theme the site does not have is refused as PHP refuses it, a switch
-/// from one is not ported.
+/// A theme the site does not have is refused as PHP refuses it.
 #[tokio::test(flavor = "multi_thread")]
 async fn themes_that_do_not_exist_are_refused() {
     use hyscribe_admin::posts::Answer;
@@ -320,23 +319,118 @@ async fn themes_that_do_not_exist_are_refused() {
             assert!(
                 matches!(died, Ok(Answer::Denied(message)) if message.contains("does not exist"))
             );
-            // The site's own theme is not one it has.
-            let mut write = writer.begin_on(conn).await.unwrap();
-            update_option(
-                &mut write,
-                "stylesheet",
-                &Value::String(b"gone".to_vec()),
-                None,
-            )
-            .await
-            .unwrap();
-            write.commit().await.unwrap();
-            let request = Request {
-                get: "action=activate&stylesheet=twentytwentyfour",
-                ..missing
+            Ok(())
+        },
+    )
+    .await;
+}
+
+/// A value of `option` as `conn` reads it inside its transaction.
+async fn stored(conn: &mut Connection, option: &str) -> Option<(String, String)> {
+    let read = "SELECT option_value, autoload FROM wp_options WHERE option_name = ?";
+    sqlx::query_as(read)
+        .bind(option)
+        .fetch_optional(conn)
+        .await
+        .unwrap()
+}
+
+/// A switch from a theme the site does not have completes as PHP's
+/// `switch_theme()` does for an `$old_theme` whose name is its stylesheet:
+/// `theme_switched` holds the slug, its mods stay out of the autoload, and
+/// the next load runs `after_switch_theme` with the slug as the old name.
+/// One whose stylesheet is empty, odd, or a folder the site cannot read is
+/// not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_from_a_missing_theme_completes() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let _ = check_writes(
+        &fixture_database(),
+        "admin-themes-activate-twentytwentyfour",
+        async |_: &mut Connection| Ok::<(), String>(()),
+        async |conn: &mut Connection, ()| {
+            let from = async |conn: &mut Connection, old: &str| {
+                let mut write = writer.begin_on(conn).await.unwrap();
+                let old = Value::String(old.as_bytes().to_vec());
+                update_option(&mut write, "stylesheet", &old, None)
+                    .await
+                    .unwrap();
+                write.commit().await.unwrap();
+                let request = Request {
+                    screen: "themes",
+                    action: b"activate",
+                    get: "action=activate&stylesheet=twentytwentyfour",
+                    post: "",
+                    user: 1,
+                };
+                answered(&writer, conn, &request).await
             };
-            let refused = answered(&writer, conn, &request).await;
-            assert!(matches!(refused, Err(hyscribe_write::Error::Unported(_))));
+            for odd in ["", ".hidden", "a/b", "a\\b"] {
+                let refused = from(conn, odd).await;
+                assert!(matches!(refused, Err(hyscribe_write::Error::Unported(_))));
+            }
+            let done = from(conn, "gone").await;
+            assert!(matches!(
+                done,
+                Ok(hyscribe_admin::posts::Answer::Redirect(_))
+            ));
+            assert_eq!(active(conn).await, "twentytwentyfour");
+            let switched = stored(conn, "theme_switched").await;
+            assert_eq!(switched.unwrap().0, "gone");
+            let (mods, autoload) = stored(conn, "theme_mods_gone").await.unwrap();
+            assert!(mods.contains("sidebars_widgets"));
+            assert_eq!(autoload, "off");
+            let current = stored(conn, "current_theme").await;
+            assert_eq!(current.unwrap().0, "Twenty Twenty-Four");
+            Ok(())
+        },
+    )
+    .await;
+}
+
+/// A folder under `themes/` that is not a theme the site can run is a
+/// theme PHP may know by its header, so a switch from it is not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_from_an_unreadable_folder_is_not_ported() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("themes/broken")).unwrap();
+    std::fs::create_dir_all(dir.path().join("plugins")).unwrap();
+    let runtime =
+        hyscribe_ext::Runtime::new(&dir.path().join("plugins"), &dir.path().join("themes"));
+    let site = crate::admin::saves::tests::unread::Unread(
+        hyscribe_config::Constants::default(),
+        false,
+        Some(runtime),
+        None,
+    );
+    let handler = crate::admin::saves::handler("themes", b"activate").unwrap();
+    let _ = check_writes(
+        &fixture_database(),
+        "admin-themes-activate-twentytwentyfour",
+        async |_: &mut Connection| Ok::<(), String>(()),
+        async |conn: &mut Connection, ()| {
+            for (old, ported) in [("broken", false), ("absent", true)] {
+                let mut write = writer.begin_on(conn).await.unwrap();
+                let old = Value::String(old.as_bytes().to_vec());
+                update_option(&mut write, "stylesheet", &old, None)
+                    .await
+                    .unwrap();
+                write.commit().await.unwrap();
+                let get = "action=activate&stylesheet=twentytwentyfour";
+                let get = crate::admin::saves::tests::fields(get);
+                let asked = hyscribe_admin::actions::Asked {
+                    user: 1,
+                    form: None,
+                    ..crate::admin::saves::tests::asked("/hs-admin/", &get, &[])
+                };
+                let answer =
+                    crate::admin::saves::tests::acted(&writer, conn, (handler, &site), &asked)
+                        .await;
+                assert_eq!(answer.is_ok(), ported, "{old:?}");
+            }
             Ok(())
         },
     )

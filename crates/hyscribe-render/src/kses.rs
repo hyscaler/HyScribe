@@ -383,6 +383,47 @@ pub fn wp_kses_json(content: &[u8], allowed: &[u8], upload_host: &[u8]) -> Vec<u
     wp_kses(content, &AllowedHtml::from_json(allowed), upload_host)
 }
 
+/// The most lists [`AllowedLists`] keeps, and the longest it keeps (bytes).
+const KEPT_LISTS: usize = 4;
+const KEPT_LIST_BYTES: usize = 64 * 1024;
+
+/// The lists `wp_kses_json()` parsed for one request, so a page that
+/// sanitizes many strings against the same list parses it once. A list is
+/// found only by its whole text, never by a hash of it, so a changed list
+/// cannot be taken for another and let through markup its caller forbids.
+/// Four lists at most, none longer than 64 KiB, the oldest dropped first;
+/// made with a request's state and dropped with it.
+#[derive(Default)]
+pub struct AllowedLists(std::sync::Mutex<Vec<(Vec<u8>, std::sync::Arc<AllowedHtml>)>>);
+
+impl AllowedLists {
+    /// The list `json` spells, parsed now only if it is not held.
+    fn get(&self, json: &[u8]) -> std::sync::Arc<AllowedHtml> {
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, list)) = held.iter().find(|(text, _)| text == json) {
+            return list.clone();
+        }
+        let list = std::sync::Arc::new(AllowedHtml::from_json(json));
+        if json.len() <= KEPT_LIST_BYTES {
+            if held.len() == KEPT_LISTS {
+                held.remove(0);
+            }
+            held.push((json.to_vec(), list.clone()));
+        }
+        list
+    }
+}
+
+/// [`wp_kses_json`] with the lists of the request kept in `lists`.
+pub fn wp_kses_json_kept(
+    content: &[u8],
+    allowed: &[u8],
+    upload_host: &[u8],
+    lists: &AllowedLists,
+) -> Vec<u8> {
+    wp_kses(content, &lists.get(allowed), upload_host)
+}
+
 /// `wp_kses_data( $data )`: only the tags of `$allowedtags`.
 pub fn wp_kses_data(content: &[u8]) -> Vec<u8> {
     wp_kses(content, &DATA, b"")

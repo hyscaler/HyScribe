@@ -325,17 +325,20 @@ async fn deactivation(
     log(&acted.reports(), &mut std::io::stderr());
 }
 
-/// `deactivate_plugins()` of `$_REQUEST['plugin']`, then the plugin put
-/// first in `recently_activated` at the time of the request, and an
-/// installed extension's database account dropped; its decided permissions
-/// stay for its next activation.
+/// `deactivate_plugins()` of `$_REQUEST['plugin']`, which looks the plugin up
+/// by its [`basename`], then the plugin as the request wrote it put first in
+/// `recently_activated` (`plugins.php` keeps `$plugin` itself, as a key
+/// does: a whole number becomes an integer one), and an installed
+/// extension's database account dropped; its decided permissions stay for
+/// its next activation.
 pub(super) fn deactivate<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
     site: &'a dyn Acting,
 ) -> Saving<'a> {
     Box::pin(async move {
-        let file = asked.plugin();
+        let requested = asked.plugin();
+        let file = text(&basename(requested.as_bytes()));
         let mut current = active(write).await?;
         let at = current.iter().position(|(_, entry)| *entry == named(&file));
         if let Some(at) = at {
@@ -343,15 +346,10 @@ pub(super) fn deactivate<'a>(
             current.remove(at);
             update_option(write, "active_plugins", &Value::Array(current), None).await?;
         }
+        let key = Key::from_php_string(requested.clone().into_bytes());
         let mut recent = recent(write).await?;
-        recent.retain(|(key, _)| key.to_php_string() != file.as_bytes());
-        recent.insert(
-            0,
-            (
-                Key::String(file.clone().into_bytes()),
-                Value::Int(asked.now),
-            ),
-        );
+        recent.retain(|(known, _)| *known != key);
+        recent.insert(0, (key, Value::Int(asked.now)));
         update_option(
             write,
             "recently_activated",

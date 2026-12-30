@@ -769,6 +769,59 @@ async fn refusals_write_nothing() {
     assert!(checked.unwrap_err().contains("recently_activated"));
 }
 
+/// `deactivate_plugins()` looks a plugin up by `plugin_basename( trim() )`,
+/// so a request with spaces around the name deactivates it, and
+/// `plugins.php` keeps the name as the request wrote it in
+/// `recently_activated`, a whole number as an integer key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deactivation_finds_the_plugin_by_its_basename() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let _ = check_writes(
+        &fixture_database(),
+        "admin-plugins-deactivate",
+        async |_: &mut Connection| Ok::<(), String>(()),
+        async |conn: &mut Connection, ()| {
+            let option = async |conn: &mut Connection, name: &str| -> String {
+                let read = "SELECT option_value FROM wp_options WHERE option_name = ?";
+                sqlx::query_scalar(read)
+                    .bind(name)
+                    .fetch_one(conn)
+                    .await
+                    .unwrap()
+            };
+            let other = "wordfence/wordfence.php";
+            let mut write = writer.begin_on(conn).await.unwrap();
+            update_option(&mut write, "active_plugins", &list(&[FILE, other]), None)
+                .await
+                .unwrap();
+            write.commit().await.unwrap();
+            let get = format!("plugin=%20/{FILE}%20");
+            let done = answer(
+                (&writer, &mut *conn),
+                b"deactivate",
+                &get,
+                Some(dir.path().into()),
+            );
+            assert!(matches!(done.await, Ok(Answer::Redirect(_))));
+            let active = option(conn, "active_plugins").await;
+            assert_eq!(
+                active,
+                format!("a:1:{{i:1;s:{}:\"{other}\";}}", other.len())
+            );
+            let recent = option(conn, "recently_activated").await;
+            assert!(recent.contains(&format!("\" /{FILE} \"")), "{recent}");
+            let done = answer((&writer, &mut *conn), b"deactivate", "plugin=5", None);
+            assert!(matches!(done.await, Ok(Answer::Redirect(_))));
+            let recent = option(conn, "recently_activated").await;
+            assert!(recent.starts_with("a:3:{i:5;i:"), "{recent}");
+            Ok(())
+        },
+    )
+    .await;
+}
+
 /// A view keeps the plugins of the last week, as PHP's does; every
 /// statement of it can fail, and nothing is kept then.
 #[tokio::test(flavor = "multi_thread")]

@@ -11,7 +11,7 @@ use hyscribe_render::formatting::{
     remove_accents, sanitize_email, sanitize_text_field, sanitize_title, sanitize_title_for_query,
     sanitize_user, sanitize_user_strict,
 };
-use hyscribe_render::kses::{wp_kses_json, wp_kses_post};
+use hyscribe_render::kses::{AllowedLists, wp_kses_json_kept, wp_kses_post};
 
 use super::UNSERVED;
 use crate::Site;
@@ -40,8 +40,13 @@ pub(super) const NAMES: &[&str] = &[
 ];
 
 /// `name( ...$args )` of [`NAMES`], text in and text out; `wp_kses()` takes
-/// its allowed list as JSON.
-pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &'static str> {
+/// its allowed list as JSON, parsed once for the request in `lists`.
+pub(super) fn answer(
+    site: &Site,
+    lists: &AllowedLists,
+    name: &str,
+    args: &[Value],
+) -> Result<Value, &'static str> {
     // The page of a request HyScribe does not handle, which no text asks for.
     if matches!((name, args), ("not_handled_page", [])) {
         return Ok(Value::String(crate::not_handled_page()));
@@ -77,7 +82,9 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
         }
         ("safecss_filter_attr", [_]) => safecss_filter_attr(text),
         ("wp_kses_post", [_]) => wp_kses_post(text, &upload_host()),
-        ("wp_kses", [_, Value::String(allowed)]) => wp_kses_json(text, allowed, &upload_host()),
+        ("wp_kses", [_, Value::String(allowed)]) => {
+            wp_kses_json_kept(text, allowed, &upload_host(), lists)
+        }
         _ => return Err(UNSERVED),
     }))
 }

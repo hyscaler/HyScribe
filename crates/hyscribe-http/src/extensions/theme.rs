@@ -644,6 +644,8 @@ pub(crate) struct Theme(Mutex<State>);
 
 #[derive(Default)]
 struct State {
+    /// The lists the extensions' `wp_kses()` calls named, parsed once.
+    kses: Arc<hyscribe_render::kses::AllowedLists>,
     /// Whether the request is the admin's, where `is_admin()` is true.
     admin: bool,
     /// `add_theme_support()`'s features, in the order added.
@@ -3129,7 +3131,8 @@ impl Theme {
             }
             ContextCall::Get(name, args) if helpers::NAMES.contains(&name.as_str()) => {
                 let site = self.site().ok_or(NO_SITE)?;
-                helpers::answer(&site, name, args).map_err(String::from)
+                let lists = lock(&self.0).kses.clone();
+                helpers::answer(&site, &lists, name, args).map_err(String::from)
             }
             ContextCall::Get(name, args) if urls::NAMES.contains(&name.as_str()) => {
                 let site = self.site().ok_or(NO_SITE)?;

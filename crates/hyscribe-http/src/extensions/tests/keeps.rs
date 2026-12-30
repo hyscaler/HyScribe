@@ -521,6 +521,36 @@ async fn an_argument_of_another_type_refuses_the_collection() {
     assert!(served.is_empty(), "{served:?}");
 }
 
+/// A plugin's address or search narrows the comments a visitor is listed,
+/// and one it takes back does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_or_a_search_narrows_the_comments() {
+    let _saves = SAVES.lock().await;
+    let kept = Kept::new().await;
+    let listed = async |state: &str, more: &str| {
+        kept.state(state).await;
+        let response = kept
+            .get(&route(&format!("comments&_fields=id{more}")))
+            .await;
+        assert_eq!(response.status(), 200, "{state}");
+        page_of(response).await
+    };
+    let all = listed("", "").await;
+    assert!(all.contains(r#"{"id":1}"#), "{all}");
+    let one = r#"[{"id":1}]"#;
+    for (asked, expected) in [
+        (r#""author_email":"wapuu@wordpress.example""#, one),
+        (r#""author_email":"nobody@wordpress.example""#, "[]"),
+        (r#""search":"Gravatar""#, one),
+        (r#""search":"not in any comment""#, "[]"),
+    ] {
+        let state = format!("keep-args {{{asked}}}");
+        assert_eq!(listed(&state, "").await, expected, "{asked}");
+    }
+    let back = r#"keep-args {"search":""}"#;
+    assert_eq!(listed(back, "&search=not+in+any+comment").await, all);
+}
+
 /// What the query found beneath a redirect is asked for only where one is
 /// sent and an extension hears it.
 #[tokio::test(flavor = "multi_thread")]

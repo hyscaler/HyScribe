@@ -803,7 +803,7 @@ fn changed(
             }
             "type__not_in" => query.excluded_types.extend(args.texts(name)?),
             "author_email" => {
-                let email = args.get(name)?.as_bytes()?;
+                let email = args.get(name).and_then(Value::as_bytes)?;
                 query.author_email = (!email.is_empty()).then(|| email.to_vec());
             }
             "search" => {

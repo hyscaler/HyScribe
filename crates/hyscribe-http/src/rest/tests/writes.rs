@@ -2620,7 +2620,12 @@ async fn user_writes_are_php_s() {
                 true => hyscribe_rest::Write::DeleteUser(id, Some(1)),
             };
             let ctx = crate::rest::writes::context(&site, &plan, now());
-            assert_eq!(acted(conn, &plan, &ctx).await, Outcome::Written(id));
+            // No files: the person uploaded none.
+            let done = match post {
+                false => Outcome::Written(id),
+                true => Outcome::Deleted(id, Vec::new()),
+            };
+            assert_eq!(acted(conn, &plan, &ctx).await, done);
             Ok(())
         };
         let setup = async |conn: &mut hyscribe_db::Connection| author(conn, post).await;

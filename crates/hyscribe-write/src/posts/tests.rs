@@ -2998,7 +2998,7 @@ async fn a_users_media_goes_with_it_as_in_php() {
 
 /// `delete_attachment` is told of the attachment before its rows go, the
 /// post actions around them, each with its ID and post.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn an_attachment_s_deletion_is_told() {
     let heard = hyscribe_testkit::hooks::Recorder::new(&[], &[]);
     let hooks = heard.clone();

@@ -1289,16 +1289,17 @@ fn items(context: &Context, params: &Params, kind: Kind) -> Result<Response, Res
     let data: Result<Vec<Value>, RestError> = shown
         .map(|post| prepared(post).map(Response::into_data))
         .collect();
-    let data = data?;
-    let mut response = Response::new(crate::response::list(data), 200);
-    let collection = context.rest_url(&kind.items_route());
-    paginate(
-        &mut response,
-        (total, pages, page),
-        &params.get,
-        &collection,
-    );
-    Ok(response)
+    data.map(|data| {
+        let mut response = Response::new(crate::response::list(data), 200);
+        let collection = context.rest_url(&kind.items_route());
+        paginate(
+            &mut response,
+            (total, pages, page),
+            &params.get,
+            &collection,
+        );
+        response
+    })
 }
 
 /// The request as rendering reads it: its URI, which links keep, and no

@@ -1279,6 +1279,35 @@ fn extension_widgets_print_in_a_sidebar() {
     });
 }
 
+/// A Legacy Widget block of a widget class an extension registered prints
+/// it between the block's own wrappers, one that prints no text nothing.
+#[test]
+fn extension_widgets_print_in_a_legacy_widget_block() {
+    let site = Widgets {
+        install: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: Vec::new(),
+    };
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let render = |base: &str| {
+        let block = format!("<!-- wp:legacy-widget {{\"idBase\":\"{base}\"}} /-->");
+        let printed = Renderer::new(&theme, &site, &request).render(block.as_bytes());
+        String::from_utf8(printed).unwrap()
+    };
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Classes);
+    let running = |base: &str| hyscribe_model::hooks::scoped(&dispatch, || render(base));
+    assert_eq!(
+        running("ext_widget"),
+        "<div class=\"widget widget_ext\">ext_widget-1|Ext Widget|\
+            <h2 class=\"widgettitle\">|</h2>|</div>"
+    );
+    assert_eq!(running("ext_mute"), "");
+    assert_eq!(render("ext_widget"), "");
+}
+
 /// The media widgets' fields and defaults are those of the schemas PHP
 /// exports to the Widgets screen's scripts, in their order.
 #[test]

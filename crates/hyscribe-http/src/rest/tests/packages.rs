@@ -294,6 +294,29 @@ async fn twenty_twenty_one_answers_as_php() {
     replay("twentytwentyone", golden, state, left).await;
 }
 
+/// A template file is a page template once it names itself one, for pages
+/// unless it says otherwise.
+#[test]
+fn a_template_file_is_for_pages_unless_it_says_otherwise() {
+    let template = |name: Option<&str>, types: &[&str]| {
+        crate::page_template(&hyscribe_ext::TemplateFile {
+            file: "wide.php".into(),
+            name: name.map(Into::into),
+            post_types: types.iter().map(|name| name.to_string()).collect(),
+        })
+    };
+    let wide = |types: &[&str]| {
+        let types = types.iter().map(|name| name.to_string()).collect();
+        Some(("wide.php".to_string(), "Wide".to_string(), types))
+    };
+    assert_eq!(template(None, &["post"]), None);
+    assert_eq!(template(Some("Wide"), &[]), wide(&["page"]));
+    assert_eq!(
+        template(Some("Wide"), &["post", "own"]),
+        wide(&["post", "own"])
+    );
+}
+
 /// The style variations are the JSON files of `styles` and its folders, by
 /// their path in the themes folder; a link is not followed, and no more
 /// than 200 files are read.
@@ -310,6 +333,8 @@ fn a_package_s_variation_files_are_bounded() {
     std::fs::write(styles.join("blocks/deep/b.json"), "{}").unwrap();
     std::os::unix::fs::symlink(&outside, styles.join("link.json")).unwrap();
     std::os::unix::fs::symlink(dir.path(), styles.join("up")).unwrap();
+    let unreadable = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff.json");
+    std::fs::write(styles.join(unreadable), "{}").unwrap();
     let mut found = crate::variation_files(dir.path(), "kite");
     found.sort();
     let named = |path: &str, json: &str| (path.to_string(), json.as_bytes().to_vec());

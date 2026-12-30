@@ -2838,16 +2838,7 @@ fn active_theme<'a>(site: &'a Site, reads: &Reads<'_>) -> &'a Theme {
             .filter_map(|format| known.iter().find(|known| known.as_bytes() == format))
             .copied()
             .collect();
-        let named = files.iter().filter_map(|file| {
-            let name = file.name.clone()?;
-            // `Template Post Type`, pages without it.
-            let types = if file.post_types.is_empty() {
-                vec!["page".to_string()]
-            } else {
-                file.post_types.clone()
-            };
-            Some((file.file.clone(), name, types))
-        });
+        let named = files.iter().filter_map(page_template);
         let style = running.themes.join(&slug).join("public/style.css");
         let bytes = theme::headers::HEADER_BYTES as u64;
         let style = hyscribe_ext::installed::read_at_most(&style, bytes).unwrap_or_default();
@@ -2867,6 +2858,17 @@ fn active_theme<'a>(site: &'a Site, reads: &Reads<'_>) -> &'a Theme {
             template,
         })
     })
+}
+
+/// The file, name and post types of a template file that names itself a page
+/// template: pages where it has no `Template Post Type`.
+fn page_template(file: &hyscribe_ext::TemplateFile) -> Option<(String, String, Vec<String>)> {
+    let name = file.name.clone()?;
+    let mut types = file.post_types.clone();
+    if types.is_empty() {
+        types.push("page".into());
+    }
+    Some((file.file.clone(), name, types))
 }
 
 /// The most style variations read of a package, and the most bytes of each.

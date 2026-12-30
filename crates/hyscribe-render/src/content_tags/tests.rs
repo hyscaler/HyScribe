@@ -219,6 +219,57 @@ fn sizes_set_aside() {
     );
 }
 
+/// The `sizes` that `wp_calculate_image_sizes` answers is the one added
+/// where the image has none, with no `sizes` for an answer that is no
+/// string and none at all for an empty one; `wp_img_tag_add_auto_sizes`
+/// can keep a lazy image from sizing itself.
+#[test]
+fn the_sizes_filters_change_the_tag() {
+    use crate::fixture::{attachment, meta, site};
+    let mut site = site(vec![]);
+    site.posts = vec![attachment(45, "image/jpeg", "")];
+    let stored = r#"{"file":"2020/s.jpg","width":100,"height":50,"sizes":{"m":{"file":"s-50x25.jpg","width":50,"height":25}}}"#;
+    site.meta = vec![(45, "_wp_attachment_metadata", meta(stored))];
+    let u = "http://s.test/wp-content/uploads";
+    let srcset = format!(r#" srcset="{u}/2020/s.jpg 100w, {u}/2020/s-50x25.jpg 50w""#);
+    let tag = |extra: &str| {
+        format!(r#"<img src="{u}/2020/s.jpg" class="wp-image-45" width="100" height="50"{extra}>"#)
+    };
+    let filtered = |content: &str, answers: &[(&str, Value)]| {
+        let (html, fired) = hyscribe_testkit::hooks::recorded(answers, || {
+            wp_filter_content_tags(&site, &Loading::default(), content.as_bytes())
+        });
+        (String::from_utf8(html).unwrap(), fired)
+    };
+    let lazy = r#"<img loading="lazy" decoding="async" "#;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let (html, fired) = filtered(&tag(""), &[("wp_calculate_image_sizes", text("9vw"))]);
+    let wanted = format!(
+        r#"{lazy}src="{u}/2020/s.jpg" class="wp-image-45" width="100" height="50"{srcset} sizes="auto, 9vw" />"#
+    );
+    assert_eq!(html, wanted);
+    let asked = fired
+        .iter()
+        .find(|f| f.0 == "wp_calculate_image_sizes")
+        .unwrap();
+    assert_eq!(asked.2[3], Value::Int(45));
+    // A tag with a `sizes` is not asked for one.
+    let (_, fired) = filtered(&tag(r#" sizes="1vw""#), &[]);
+    assert!(fired.iter().all(|f| f.0 != "wp_calculate_image_sizes"));
+    let (html, _) = filtered(&tag(""), &[("wp_calculate_image_sizes", Value::Int(7))]);
+    assert!(html.contains(&format!("{srcset} />")), "{html}");
+    for none in [Value::Bool(false), text(""), text("0")] {
+        let (html, _) = filtered(&tag(""), &[("wp_calculate_image_sizes", none)]);
+        assert!(!html.contains("srcset"), "{html}");
+    }
+    let off = [("wp_img_tag_add_auto_sizes", Value::Bool(false))];
+    let (html, _) = filtered(&tag(""), &off);
+    assert!(
+        html.ends_with(r#" sizes="(max-width: 100px) 100vw, 100px" />"#),
+        "{html}"
+    );
+}
+
 #[test]
 fn filters_on_its_own() {
     let site = crate::fixture::site(vec![]);

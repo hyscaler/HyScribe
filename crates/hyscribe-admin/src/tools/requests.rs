@@ -88,24 +88,6 @@ pub(super) struct Listing {
     pub(super) filter: String,
 }
 
-/// Whether a pending request is older than a day, which
-/// `_wp_personal_data_cleanup_requests()` marks failed with a write.
-pub(super) fn stale(site: &dyn ToolsSite) -> bool {
-    let query = PostQuery {
-        post_types: vec!["user_request".into()],
-        statuses: vec![StatusFilter {
-            status: "request-pending".into(),
-            author: None,
-            post_type: None,
-        }],
-        limit: u32::MAX,
-        ..PostQuery::default()
-    };
-    let before = format_unix("Y-m-d H:i:s", site.clock().1 - 86_400, Zone::Utc);
-    let (pending, _) = site.list_posts(&query);
-    pending.iter().any(|post| post.modified_gmt < before)
-}
-
 /// The statuses of `present` `WP_Query` lists for `filter-status`: the named
 /// registered ones, or all but `any` and none leave out the Trash and drafts.
 pub(super) fn statuses(filter: &str, present: &[(String, u64)]) -> Vec<String> {

@@ -19,12 +19,15 @@ use hyscribe_admin::media::AttachmentArgs;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::posts::{PostsSite, lock_holder};
 use hyscribe_admin::site_editor;
+use hyscribe_admin::tools::RequestsArgs;
 use hyscribe_admin::widgets::{classic_screen, to_retrieve};
 use hyscribe_db::{DbError, Write, Writer};
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_write::Error;
-use hyscribe_write::cron::{admin_events_scheduled, schedule_admin_events};
+use hyscribe_write::cron::{
+    admin_events_scheduled, schedule_admin_events, wp_privacy_personal_data_cleanup_requests,
+};
 use hyscribe_write::options::settings_errors_shown;
 use hyscribe_write::posts::{
     Context, Edited, PostType, block_editor_view, default_registered_post,
@@ -458,6 +461,46 @@ async fn widgets_retrieved(
     write.commit().await.map(|()| sidebars).map_err(Error::from)
 }
 
+/// One time for the view's writes and its page, as PHP's `post.php` prints
+/// the lock `wp_set_post_lock()` stored.
+fn view_context(admin: &Admin) -> Context {
+    Context {
+        unfiltered_html: admin.can("unfiltered_html"),
+        now: admin.reads.now,
+        ..context(
+            admin.user.id,
+            &admin.site.home,
+            &admin.site.option("siteurl"),
+            admin.site.constants,
+        )
+    }
+}
+
+/// Whether the view of `path` with `query` is a list of the Export or Erase
+/// Personal Data screens, past their capability checks, whose page marks the
+/// pending requests of a day failed before it lists them.
+pub(super) fn cleans_requests(admin: &Admin, path: &str, query: &str) -> bool {
+    let allowed = match path {
+        "/hs-admin/export-personal-data" => admin.can("export_others_personal_data"),
+        "/hs-admin/erase-personal-data" => {
+            admin.can("erase_others_personal_data") && admin.can("delete_users")
+        }
+        _ => false,
+    };
+    allowed && RequestsArgs::parse(query).is_some()
+}
+
+/// `_wp_personal_data_cleanup_requests()`, committed, as the screens run it
+/// before their list.
+pub(super) fn requests_cleaned(admin: &Admin, writer: &Writer) -> Result<(), Error> {
+    let ctx = view_context(admin);
+    Handle::current().block_on(async {
+        let mut write = writer.begin().await?;
+        wp_privacy_personal_data_cleanup_requests(&mut write, &ctx).await?;
+        write.commit().await.map_err(Error::from)
+    })
+}
+
 /// The page `render` answers with the view's writes: the dashboard's
 /// first, as the page shows its auto-draft, the others' after it.
 pub(super) fn viewed(
@@ -467,18 +510,7 @@ pub(super) fn viewed(
     render: &dyn Fn(&Admin) -> Response,
 ) -> Response {
     let handle = Handle::current();
-    // One time for the view's writes and its page, as PHP's `post.php` prints
-    // the lock `wp_set_post_lock()` stored.
-    let ctx = Context {
-        unfiltered_html: admin.can("unfiltered_html"),
-        now: admin.reads.now,
-        ..context(
-            admin.user.id,
-            &admin.site.home,
-            &admin.site.option("siteurl"),
-            admin.site.constants,
-        )
-    };
+    let ctx = view_context(admin);
     // The editors' views write before their pages read what they wrote.
     let theme = (
         admin.site.option("stylesheet"),

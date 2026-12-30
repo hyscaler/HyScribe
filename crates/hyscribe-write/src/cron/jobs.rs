@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use hyscribe_db::Write;
+use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::Value;
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 
@@ -139,12 +140,14 @@ pub async fn wp_delete_auto_drafts(
 }
 
 /// `_wp_personal_data_cleanup_requests()`: the pending privacy requests
-/// unchanged for the day a confirmation key lasts marked failed.
+/// unchanged for the time `user_request_key_expiration` allows (a day) marked
+/// failed, by their `post_modified` in the site's zone.
 pub async fn wp_privacy_personal_data_cleanup_requests(
     write: &mut Write<'_>,
     ctx: &Context,
 ) -> Result<()> {
-    let before = format_unix(MYSQL, ctx.now - DAY, wp_timezone(write).await?);
+    let expires = apply_filters("user_request_key_expiration", Value::Int(DAY), &[]).to_int();
+    let before = format_unix(MYSQL, ctx.now - expires, wp_timezone(write).await?);
     for id in write.pending_requests_before(&before).await? {
         let fail = |args: &mut crate::posts::PostArgs| {
             args.status = "request-failed".into();
@@ -156,18 +159,20 @@ pub async fn wp_privacy_personal_data_cleanup_requests(
 }
 
 /// `wp_privacy_delete_old_export_files()`: the files under the uploads
-/// folder's `wp-personal-data-exports` older than three days deleted,
+/// folder's `wp-personal-data-exports` older than `wp_privacy_export_expiration`
+/// (three days) deleted,
 /// its `index.php` kept. Symbolic links are neither followed nor deleted,
 /// so nothing outside the folder is reached; a file that cannot be read or
 /// deleted is skipped, as PHP warns and goes on.
 pub fn wp_privacy_delete_old_export_files(uploads: &Path, now: i64) {
+    let kept = apply_filters("wp_privacy_export_expiration", Value::Int(3 * DAY), &[]).to_int();
     let exports = uploads.join("wp-personal-data-exports");
     for file in list_files(&exports, 100, &["index.php"]) {
         let modified = std::fs::symlink_metadata(&file).and_then(|meta| meta.modified());
         let since = modified
             .ok()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-        if since.is_some_and(|since| now - since.as_secs() as i64 > 3 * DAY) {
+        if since.is_some_and(|since| now - since.as_secs() as i64 > kept) {
             // PHP's unlink() only warns when it fails.
             let _ = std::fs::remove_file(file);
         }

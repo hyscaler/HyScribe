@@ -50,7 +50,8 @@ fn the_sql_server_is_graded_as_php_s() {
         "<p><a href=\"https://wordpress.org/about/requirements/\" target=\"_blank\">Learn more about what HyScribe requires to run.<span class=\"screen-reader-text\"> (opens in a new tab)</span><span aria-hidden=\"true\" class=\"dashicons dashicons-external\"></span></a></p>"
     );
     assert_eq!(level(&sql_server("10.11.0-MariaDB")), "good");
-    assert_eq!(level(&sql_server("8.0.36-0ubuntu0.22.04.1")), "good");
+    assert_eq!(level(&sql_server("8.4.0-0ubuntu0.24.04.1")), "good");
+    assert_eq!(level(&sql_server("8.0.36-0ubuntu0.22.04.1")), "recommended");
     let old = sql_server("10.6.18-MariaDB");
     assert_eq!((level(&old), old.badge), ("recommended", "Performance"));
     assert_eq!(old.label, "Outdated SQL server");
@@ -60,7 +61,7 @@ fn the_sql_server_is_graded_as_php_s() {
     assert!(
         mysql
             .description
-            .contains("running MySQL version 8.0 or higher")
+            .contains("running MySQL version 8.4 or higher")
     );
     assert_eq!(level(&sql_server("5.5.0")), "recommended");
     let ancient = sql_server("5.1.73");
@@ -69,7 +70,7 @@ fn the_sql_server_is_graded_as_php_s() {
     assert!(
         ancient
             .description
-            .contains("running MySQL version 8.0 or higher")
+            .contains("running MySQL version 8.4 or higher")
     );
     assert!(ancient.description.ends_with("<p>HyScribe requires MySQL version 5.5 or higher. Contact your web hosting company to correct this.</p>"));
     let maria = sql_server("5.1.0-MariaDB");
@@ -237,11 +238,9 @@ fn the_version_check_names_both_versions() {
     let version = env!("CARGO_PKG_VERSION");
     assert_eq!(check.label, format!("Your version of HyScribe ({version})"));
     assert_eq!((level(&check), check.badge), ("good", "Performance"));
-    assert!(
-        check
-            .description
-            .contains(&format!("HyScribe {version} on a database of version 7.2."))
-    );
+    assert!(check.description.contains(&format!(
+        "HyScribe {version}, which stands in for WordPress 7.2."
+    )));
     assert_eq!(check.test, "hyscribe_version");
 }
 

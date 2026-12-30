@@ -371,6 +371,24 @@ fn the_head_hooks_run_among_core_s() {
         "ext-off",
     ];
     assert_eq!(names, expected.map(|name| name.as_bytes().to_vec()));
+    // A core callback that halts, as PHP's exit does, ends the chain: the
+    // callbacks after it do not run.
+    let mut halting = |upto: Option<i32>, value: Value| {
+        if upto == Some(20) {
+            hyscribe_model::hooks::halt();
+        }
+        value
+    };
+    let halted = request.filtering("wp_robots", Value::Array(Vec::new()), &[], &mut halting);
+    let names: Vec<Vec<u8>> = halted
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|(name, _)| name.to_php_string())
+        .collect();
+    let expected = ["max-image-preview", "ext-first"];
+    assert_eq!(names, expected.map(|name| name.as_bytes().to_vec()));
+    assert!(!hyscribe_model::hooks::halted());
     assert_eq!(
         request.filter("pre_get_document_title", text(""), &[]),
         text("")

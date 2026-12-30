@@ -1975,6 +1975,24 @@ fn header_tags_read_the_library_and_the_preview() {
         run(&stored, &photo(5), tag),
         Ok(text(&image(sizes, quoted)))
     );
+    // The `sizes` is what `wp_calculate_image_sizes` answers, and none leaves
+    // the image without a `srcset`.
+    let sized = |answer: Value| {
+        let answers = [("wp_calculate_image_sizes", answer)];
+        let (html, fired) =
+            hyscribe_testkit::hooks::recorded(&answers, || run(&stored, &photo(5), tag));
+        let args = fired
+            .into_iter()
+            .find(|f| f.0 == "wp_calculate_image_sizes");
+        (html, args.map(|args| args.2[3].clone()))
+    };
+    let (html, id) = sized(text("50vw"));
+    let wanted = sizes.replace("(max-width: 900px) 100vw, 900px", "50vw");
+    assert_eq!(
+        (html, id),
+        (Ok(text(&image(&wanted, quoted))), Some(Value::Int(5)))
+    );
+    assert_eq!(sized(Value::Bool(false)).0, Ok(text(&image("", quoted))));
     // No sizes, no metadata that reads, and no attachment.
     for meta in [&b"a:1:{s:4:\"file\";s:5:\"a.jpg\";}"[..], b"a:broken"] {
         let site = library(false, meta);

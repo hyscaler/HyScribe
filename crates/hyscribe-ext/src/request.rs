@@ -665,7 +665,8 @@ impl Request {
 
     /// [`Request::filter`] of a filter core has callbacks on: before the
     /// callbacks of each priority, `core( Some( $priority ), $value )` runs
-    /// core's up to it, then `core( None, $value )` the rest.
+    /// core's up to it, then `core( None, $value )` the rest; when core's
+    /// callbacks `halt()`, no callback after them runs.
     pub fn filtering(
         &self,
         hook: &str,
@@ -677,6 +678,9 @@ impl Request {
         for entries in self.0.chain(hook).chunk_by(|a, b| at(a) == at(b)) {
             let priority = entries.first().and_then(at).unwrap_or_default();
             value = core(Some(priority), value);
+            if hyscribe_model::hooks::halted() {
+                break;
+            }
             let mut all = vec![value];
             all.extend_from_slice(args);
             self.0.fire(hook, entries, &mut all, Fired::Filter);

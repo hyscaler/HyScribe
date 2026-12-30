@@ -17,7 +17,7 @@
 //! value whose answer is of another type, an array's that is not an array.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -329,6 +329,19 @@ pub type CoreFilter<'a> = (i32, Box<dyn FnOnce(Value) -> Value + 'a>);
 
 thread_local! {
     static DISPATCH: RefCell<Option<Arc<dyn Dispatch>>> = const { RefCell::new(None) };
+    static HALTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Ends the filter a core callback runs in, as PHP's exit does: the
+/// extensions' callbacks after it do not run.
+pub fn halt() {
+    HALTED.with(|halted| halted.set(true));
+}
+
+/// Whether a core callback halted the filter being run, which this reads
+/// and clears.
+pub fn halted() -> bool {
+    HALTED.with(|halted| halted.replace(false))
 }
 
 /// Puts the previous dispatcher back, also when the scope panics.

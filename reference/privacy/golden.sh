@@ -15,6 +15,9 @@
 # addresses, wp_privacy_anonymize_ip() into
 # crates/hyscribe-write/tests/golden/anonymize-ip.tsv:
 #   address<TAB>anonymized, or `error` where PHP stops
+# With `gaps` as its argument, gaps.list goes into privacy-gaps.tsv: lists over
+# requests that expired, an export mailed in a named zone and under a changed
+# expiry, and callbacks around core's on the two page filters (gaps.php).
 # With `extension` as its argument, the plugin the test extension stands in
 # for is active in its `personal` state (reference/plugins/hyscribe-test):
 # the requests of extension.list go into privacy-extension.tsv, its `page`
@@ -38,6 +41,12 @@ if [ "$MODE" = extension ]; then
   OUT="$ROOT/crates/hyscribe-http/tests/golden/privacy-extension.tsv"
   RAW="$ROOT/target/pages/privacy-extension.tsv"
 fi
+if [ "$MODE" = gaps ]; then
+  LIST="$HERE/gaps.list"
+  OUT="$ROOT/crates/hyscribe-http/tests/golden/privacy-gaps.tsv"
+  RAW="$ROOT/target/pages/privacy-gaps.tsv"
+fi
+OUT="${HYSCRIBE_GOLDEN_OUT:-$OUT}"
 PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
 MU=/var/www/html/wp-content/mu-plugins
 HOST='Host: 127.0.0.1:8081'
@@ -46,13 +55,16 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; 
 cleanup() {
   rm -rf "$TMP"
   "$DOCKER" exec "$NAME" rm -rf "$PLUGIN"
-  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-capture.php" /tmp/hyscribe-mails /tmp/hyscribe-seen \
+  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-capture.php" "$MU/hyscribe-gaps.php" /tmp/hyscribe-mails /tmp/hyscribe-seen \
     /var/www/html/wp-content/uploads/wp-personal-data-exports
 }
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" sh -c "mkdir -p $MU /var/www/html/wp-content/uploads && chown www-data /var/www/html/wp-content/uploads"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-capture.php" < "$HERE/capture.php"
 cat "$ROOT/reference/rest/users.sql" "$HERE/content.sql" | sql
+if [ "$MODE" = gaps ]; then
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-gaps.php" < "$HERE/gaps.php"
+fi
 if [ "$MODE" = extension ]; then
   "$DOCKER" exec "$NAME" mkdir -p "$PLUGIN"
   "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGIN/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
@@ -77,12 +89,25 @@ kept() {
   if [ "${#1}" -gt 40000 ]; then echo "sha256:$(printf '%s' "$1" | sha256sum | cut -c1-64)"; else printf '%s' "$1"; fi
 }
 while IFS=$'\t' read -r who flags body; do
-  case $who in '#'*|'') continue ;; esac
+  case $who in
+    '#'*|'') continue ;;
+    '!sql') printf '%s\n' "$body" | sql; state > "$TMP/before"; printf '%s\t%s\t%s\n' "$who" "$flags" "$body" >> "$OUT"; continue ;;
+    '!expiry'|'!pages')
+      opt=gaps_${who#!}
+      printf "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('%s', '%s', 'auto') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value);\n" "$opt" "$body" | sql
+      printf '%s\t%s\t%s\n' "$who" "$flags" "$body" >> "$OUT"; continue ;;
+  esac
   if [ "$flags" = page ]; then
     curl -s -o "$TMP/body" -H "$HOST" -H "Cookie: $(cat "$TMP/$who.jar")" "$BASE/wp-admin/$body"
     answer=$(php -r 'preg_match_all( "#data-(?:exporters|erasers)-count=\"[0-9]+\"|<h4 class=\"privacy-settings-accordion-heading\">.*?</button>\s*</div>\s*</div>#s", file_get_contents( $argv[1] ), $m );
       echo implode( "\n", array_filter( $m[0], fn( $part ) => ! str_contains( $part, "accordion-block-1\"" ) ) );' "$TMP/body" | xxd -p | tr -d '\n')
-    printf '%s\t%s\t%s\t200\t0\t%s\t\n' "$who" "$flags" "$body" "$answer" | tee -a "$RAW" >> "$OUT"
+    did=
+    if [ "$MODE" = gaps ]; then
+      state > "$TMP/after"
+      did=$({ LC_ALL=C comm -23 "$TMP/before" "$TMP/after" | sed 's/^/-/'; LC_ALL=C comm -13 "$TMP/before" "$TMP/after" | sed 's/^/+/'; } | xxd -p | tr -d '\n')
+      mv "$TMP/after" "$TMP/before"
+    fi
+    printf '%s\t%s\t%s\t200\t0\t%s\t%s\n' "$who" "$flags" "$body" "$answer" "$did" | tee -a "$RAW" >> "$OUT"
     continue
   fi
   kind=$(sed -E 's/^action=(wp-privacy-[a-z]+-personal-data).*/\1/' <<< "$body")

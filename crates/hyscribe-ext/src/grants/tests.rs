@@ -291,6 +291,10 @@ fn hooks_around_the_checks_are_sensitive() {
         "script_loader_tag",
         // Its answer is printed on a login screen as markup.
         "user_request_action_confirmed_message",
+        // A page of a person's exported or erased data, as the exporters
+        // and erasers answer it.
+        "wp_privacy_personal_data_export_page",
+        "wp_privacy_personal_data_erasure_page",
     ];
     for hook in around {
         let mut named = grants();

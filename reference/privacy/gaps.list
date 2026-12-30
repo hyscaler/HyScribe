@@ -1,0 +1,21 @@
+# who<TAB>flags<TAB>body, as cases.list, after a fresh db.sh up: the requests that expired, in the site zone Pacific/Kiritimati too, a mail, the expiry and the page filters
+# A line of `!sql` runs the SQL of its third column, `!expiry` and `!pages` set the option of gaps.php; a `page` row also records the rows it changed
+administrator	page	export-personal-data.php
+!sql	-	UPDATE wp_posts SET post_status = 'request-pending', post_password = 'key', post_modified = '2026-10-28 08:00:00', post_modified_gmt = '2026-10-28 08:00:00' WHERE ID IN (7704, 7712)
+editor	page	erase-personal-data.php
+administrator	page	erase-personal-data.php
+!sql	-	UPDATE wp_options SET option_value = 'Pacific/Kiritimati' WHERE option_name = 'timezone_string'
+!sql	-	UPDATE wp_posts SET post_status = 'request-pending', post_password = 'key', post_modified = DATE_FORMAT(UTC_TIMESTAMP() + INTERVAL 14 HOUR - INTERVAL 30 HOUR, '%Y-%m-%d %H:%i:%s') WHERE ID = 7704
+!sql	-	UPDATE wp_posts SET post_status = 'request-pending', post_password = 'key', post_modified = DATE_FORMAT(UTC_TIMESTAMP() + INTERVAL 14 HOUR - INTERVAL 20 HOUR, '%Y-%m-%d %H:%i:%s') WHERE ID = 7712
+administrator	page	export-personal-data.php
+administrator	-	action=wp-privacy-export-personal-data&id=7702&exporter=1&page=1&sendAsEmail=true&security=%nonce%
+administrator	-	action=wp-privacy-export-personal-data&id=7702&exporter=2&page=1&sendAsEmail=true&security=%nonce%
+administrator	-	action=wp-privacy-export-personal-data&id=7702&exporter=3&page=1&sendAsEmail=true&security=%nonce%
+!expiry	-	86400
+administrator	-	action=wp-privacy-export-personal-data&id=7703&exporter=1&page=1&sendAsEmail=true&security=%nonce%
+administrator	-	action=wp-privacy-export-personal-data&id=7703&exporter=2&page=1&sendAsEmail=true&security=%nonce%
+administrator	-	action=wp-privacy-export-personal-data&id=7703&exporter=3&page=1&sendAsEmail=true&security=%nonce%
+!pages	-	on
+administrator	-	action=wp-privacy-export-personal-data&id=7701&exporter=1&page=1&sendAsEmail=false&security=%nonce%
+administrator	-	action=wp-privacy-export-personal-data&id=7701&exporter=3&page=1&sendAsEmail=false&security=%nonce%
+administrator	-	action=wp-privacy-erase-personal-data&id=7711&eraser=1&page=1&security=%nonce%

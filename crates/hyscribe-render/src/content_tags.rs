@@ -10,9 +10,11 @@ use std::num::NonZeroU64;
 
 use hyscribe_html::{Attribute, TagProcessor};
 use hyscribe_kses::esc_attr;
-use hyscribe_phpser::{Value, isset, wp_basename};
+use hyscribe_phpser::{Value, is_empty_string, isset, wp_basename};
 
-use crate::attachment::{edit_hash, metadata, srcset, upload_baseurl};
+use crate::attachment::{
+    add_auto_sizes, calculate_sizes, edit_hash, metadata, srcset, upload_baseurl,
+};
 use crate::formatting::find;
 use crate::media::{Filter, Given, Loading};
 use crate::site::Site;
@@ -282,16 +284,22 @@ fn add_srcset_and_sizes(site: &dyn Site, image: &[u8], id: u64) -> Vec<u8> {
         src,
         &meta,
         &upload_baseurl(&|name| site.option(name).unwrap_or_default()),
+        id,
     );
     let has_sizes = find(image, 0, b" sizes=").is_some();
     let attr = match made {
         Some(srcset) if has_sizes => format!(" srcset=\"{}\"", esc_attr(srcset.as_bytes())),
-        // A `srcset` means a width, so `sizes` has one.
-        Some(srcset) => format!(
-            " srcset=\"{0}\" sizes=\"(max-width: {1}px) 100vw, {1}px\"",
-            esc_attr(srcset.as_bytes()),
-            width.unsigned_abs()
-        ),
+        Some(srcset) => {
+            let sizes = calculate_sizes((width, height), src, &meta, id);
+            let srcset = format!(" srcset=\"{}\"", esc_attr(srcset.as_bytes()));
+            match sizes {
+                Value::String(sizes) if !is_empty_string(&sizes) => {
+                    format!("{srcset} sizes=\"{}\"", esc_attr(&sizes))
+                }
+                sizes if !sizes.is_empty() => srcset,
+                _ => return image.to_vec(),
+            }
+        }
         _ => return image.to_vec(),
     };
     // `/<img ([^>]+?)[\/ ]*>/`
@@ -363,6 +371,9 @@ fn add_loading(loading: &Loading, image: &[u8], filter: Filter) -> Vec<u8> {
 /// `wp_img_tag_add_auto_sizes()`: a lazy image with a width and sizes
 /// sizes itself first.
 fn auto_sizes(image: &[u8]) -> Vec<u8> {
+    if !add_auto_sizes() {
+        return image.to_vec();
+    }
     let mut tags = TagProcessor::new(image);
     if !tags.next_tag(Some(b"IMG"), None) {
         return image.to_vec();

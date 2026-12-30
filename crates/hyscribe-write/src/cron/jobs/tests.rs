@@ -4,8 +4,12 @@
 //! (`reference/writes/actions-cron.php`): each setup writes what PHP's
 //! does, and the job, run with no user, must write PHP's rows.
 
+use std::sync::Arc;
+
 use super::*;
 use hyscribe_db::{Connection, Writer};
+use hyscribe_model::hooks::{Dispatch, within};
+use hyscribe_testkit::hooks::Recorder;
 use std::result::Result as StdResult;
 
 use crate::options::{Autoload, add_metadata, add_option, set_transient, update_metadata};
@@ -332,6 +336,56 @@ async fn stale_privacy_requests_fail_as_php_s_do() {
         .await
     })
     .await;
+}
+
+/// `user_request_key_expiration` sets how long a pending request may wait,
+/// read as `(int)` reads it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_key_expiration_filter_sets_when_a_request_fails() {
+    rolled_back(async |w| {
+        let ctx = cron();
+        let request = PostArgs {
+            title: b"reader@example.test".to_vec(),
+            content: b"[]".to_vec(),
+            status: "request-pending".into(),
+            post_type: "user_request".into(),
+            ..PostArgs::default()
+        };
+        let id = crate::posts::wp_insert_post(w, &ctx, request)
+            .await
+            .unwrap();
+        wp_privacy_personal_data_cleanup_requests(w, &ctx)
+            .await
+            .unwrap();
+        let status = async |w: &mut Write<'_>| w.post(id).await.unwrap().unwrap().status;
+        assert_eq!(status(w).await, "request-pending");
+        let recorder = Recorder::new(&[("user_request_key_expiration", text("-3600"))], &[]);
+        let dispatch: Arc<dyn Dispatch> = recorder.clone();
+        let cleaned = wp_privacy_personal_data_cleanup_requests(w, &ctx);
+        within(Some(dispatch), cleaned).await.unwrap();
+        assert_eq!(status(w).await, "request-failed");
+        let asked = recorder.fired();
+        assert_eq!(asked[0].0, "user_request_key_expiration");
+        assert_eq!(asked[0].1, Value::Int(DAY));
+    })
+    .await;
+}
+
+/// `wp_privacy_export_expiration` sets how old an export file may be.
+#[test]
+fn the_export_expiration_filter_sets_how_long_files_are_kept() {
+    let uploads = folder("expiration");
+    let exports = uploads.join("wp-personal-data-exports");
+    let now = crate::now();
+    file(&exports.join("older.zip"), now, 11);
+    file(&exports.join("newer.zip"), now, 9);
+    let answers = [("wp_privacy_export_expiration", Value::Int(10))];
+    let (_, asked) = hyscribe_testkit::hooks::recorded(&answers, || {
+        wp_privacy_delete_old_export_files(&uploads, now);
+    });
+    assert!(!exports.join("older.zip").exists() && exports.join("newer.zip").exists());
+    assert_eq!(asked[0].1, Value::Int(3 * DAY));
+    std::fs::remove_dir_all(&uploads).unwrap();
 }
 
 #[tokio::test]

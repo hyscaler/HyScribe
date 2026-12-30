@@ -1401,6 +1401,15 @@ fn capabilities_are_decided_where_a_callback_listens() {
     assert!(!decides_caps(&["ext_own".to_string()]));
 }
 
+/// A halt is read once by the filter that runs the core callback, then gone.
+#[test]
+fn a_halt_is_read_once() {
+    assert!(!halted());
+    halt();
+    assert!(halted());
+    assert!(!halted());
+}
+
 /// `filter_user_num_posts()` fires `get_usernumposts` with the count as a
 /// numeric string, the user ID, the sorted deduplicated post types and
 /// `$public_only`, and reports `Err(Unrun)` when a callback fails to finish.

@@ -232,7 +232,7 @@ fn unzipped(bytes: &[u8]) -> Vec<(String, String)> {
 
 /// The exports folder as `reference/privacy/files.php` prints it, `seen`
 /// the files it printed before.
-fn files(dir: &std::path::Path, seen: &mut Vec<(String, Vec<u8>)>, now: i64) -> String {
+fn files(dir: &std::path::Path, seen: &mut Vec<(String, Vec<u8>)>) -> String {
     let folder = dir.join("uploads/wp-personal-data-exports");
     let found = std::fs::read_dir(folder).into_iter().flatten();
     let mut found: Vec<(String, Vec<u8>)> = found
@@ -246,7 +246,6 @@ fn files(dir: &std::path::Path, seen: &mut Vec<(String, Vec<u8>)>, now: i64) -> 
     let mut names: Vec<String> = found.iter().map(|(name, _)| masked(name)).collect();
     names.sort();
     let mut out = format!("files|{}\n", names.join("|"));
-    let time = format_unix("Y-m-d H:i:s", now, Zone::Utc);
     for file in &found {
         if seen.contains(file) {
             continue;
@@ -257,16 +256,34 @@ fn files(dir: &std::path::Path, seen: &mut Vec<(String, Vec<u8>)>, now: i64) -> 
             continue;
         }
         for (name, body) in unzipped(bytes) {
-            let body = body
-                .replace(
-                    &format!("\"On\",\"value\":\"{time}"),
-                    "\"On\",\"value\":\"%now%",
-                )
-                .replace(&format!("On</th><td>{time}"), "On</th><td>%now%");
+            let body = mask_on(&mask_on(&body, "\"On\",\"value\":\""), "On</th><td>");
             out.push_str(&format!("entry|{name}\n{body}\n"));
         }
     }
     *seen = found;
+    out
+}
+
+/// `body` with the 19 characters after each `marker` `%now%`, as `files.php`
+/// masks the report's time, in whatever zone the site is.
+fn mask_on(body: &str, marker: &str) -> String {
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some(at) = rest.find(marker) {
+        let (head, tail) = rest.split_at(at + marker.len());
+        out.push_str(head);
+        let time = tail.get(..19).filter(|time| {
+            time.bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b':' | b' '))
+        });
+        out.push_str(if time.is_some() { "%now%" } else { "" });
+        rest = if time.is_some() {
+            tail.get(19..).unwrap_or_default()
+        } else {
+            tail
+        };
+    }
+    out.push_str(rest);
     out
 }
 
@@ -324,6 +341,92 @@ async fn an_extension_s_exporters_and_erasers_answer_as_php() {
     assert_eq!(golden.lines().count(), 33);
 }
 
+/// `reference/privacy/gaps.php`: the export expiry its option gives and,
+/// with its pages option, callbacks at 9 and 11 around core's on the page
+/// filters.
+#[derive(Default)]
+struct Gaps {
+    expiry: std::sync::atomic::AtomicI64,
+    pages: std::sync::atomic::AtomicBool,
+    reached: std::sync::Mutex<Vec<&'static str>>,
+}
+
+impl Gaps {
+    fn page_hook(hook: &str) -> bool {
+        hook == EXPORT_PAGE || hook == ERASURE_PAGE
+    }
+
+    fn pages(&self) -> bool {
+        self.pages.load(Ordering::SeqCst)
+    }
+}
+
+impl hyscribe_model::hooks::Dispatch for Gaps {
+    fn attached(&self, hook: &str) -> bool {
+        match hook {
+            "wp_privacy_export_expiration" => self.expiry.load(Ordering::SeqCst) != 0,
+            _ => Self::page_hook(hook) && self.pages(),
+        }
+    }
+
+    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+        Value::Int(self.expiry.load(Ordering::SeqCst))
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn filtering(
+        &self,
+        hook: &str,
+        value: Value,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        if !Self::page_hook(hook) {
+            return core(None, self.filter(hook, value, args));
+        }
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        let mut response = value;
+        if let Value::Array(parts) = &mut response {
+            let json = hyscribe_phpser::json_encode(&Value::Array(
+                args.iter()
+                    .enumerate()
+                    .map(|(at, arg)| (Key::Int(at as i64), arg.clone()))
+                    .collect(),
+            ));
+            parts.push((key("before"), Value::String(json.unwrap())));
+        }
+        let mut response = core(Some(10), response);
+        if hyscribe_model::hooks::halted() {
+            self.reached.lock().unwrap().push("halted");
+            return core(None, response);
+        }
+        self.reached.lock().unwrap().push("after");
+        if let Value::Array(parts) = &mut response {
+            let names: Vec<String> = parts
+                .iter()
+                .map(|(name, _)| String::from_utf8_lossy(&name.to_php_string()).into_owned())
+                .collect();
+            parts.push((key("after"), Value::String(names.join(",").into_bytes())));
+        }
+        core(None, response)
+    }
+}
+
+/// Every request of `reference/privacy/gaps.list`, in order: the lists over
+/// requests that expired and the rows they change, an export mailed in a
+/// zone of the site and under a changed expiry, and callbacks around core's
+/// on the page filters, as PHP answers them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_gaps_are_answered_as_php_does() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let made = writing(&db, dir.path()).await;
+    let golden = include_str!("../../../tests/golden/privacy-gaps.tsv");
+    carried_out(&db, dir.path(), made, golden, "privacy-gaps").await;
+}
+
 /// What an admin page has of personal data, as `golden.sh` keeps it: the
 /// counts of exporters and erasers, and the policy guide's sections but
 /// core's.
@@ -372,66 +475,366 @@ async fn carried_out(
     let state = include_str!("../../../../../reference/privacy/state.sql");
     // PHP's long fields, when recorded here, to show where ours differ.
     let raw = std::fs::read_to_string(format!("../../target/pages/{name}.tsv")).unwrap_or_default();
+    let gaps = Arc::new(Gaps::default());
+    let dispatch: Option<Arc<dyn hyscribe_model::hooks::Dispatch>> =
+        (name == "privacy-gaps").then(|| gaps.clone() as Arc<_>);
     let (mut before, mut seen) = (rows(db, state).await, Vec::new());
     let mut failures = Vec::new();
-    for (at, line) in golden.lines().enumerate() {
-        let [who, flags, body, status, time, answer, did] =
-            line.split('\t').collect::<Vec<_>>()[..]
-        else {
-            panic!("{line}");
-        };
-        let now: i64 = time.parse().unwrap();
-        let (_, cookie) = jars.iter().find(|(known, _)| *known == who).unwrap();
-        if flags == "page" {
-            // PHP's first view of the list fails the requests that expired.
-            let failed = "UPDATE wp_posts SET post_status = 'request-failed', post_password = '',
-                post_modified = UTC_TIMESTAMP() WHERE ID IN (7704, 7712)";
-            execute(db, failed).await;
-            let uri = format!("/hs-admin/{}", body.replacen(".php", "", 1));
-            let page = page_of(send(&site, "GET", &uri, cookie, None).await).await;
-            let php = String::from_utf8(hyscribe_testkit::unhex(answer)).unwrap();
-            assert_eq!(page_parts(&page), php, "{uri}: {page:.900}");
-            continue;
-        }
-        mails.fail(flags == "nomail");
-        let (ours, page) = asked(&site, cookie, body, now).await;
-        let after = rows(db, state).await;
-        let mut done = only(&before, &after, '-') + &only(&after, &before, '+');
-        for mail in mails.taken() {
-            let fields = [&mail.to, &mail.subject, &mail.message].map(|field| text_of(field));
-            done.push_str(&masked(&format!("mail|{}\n", fields.join("|"))));
-        }
-        done.push_str(&files(dir, &mut seen, now));
-        before = after;
-        if body.contains("id=7712&eraser=1&page=2") {
-            let php = String::from_utf8(hyscribe_testkit::unhex(did)).unwrap();
-            assert!(!php.contains("bulk|"), "PHP leaves the rest: {php}");
-            assert!(done.contains("-bulk|Bulk|bulk@example.test|198.51.100.23|Bulk/1.0|3\n"));
-            assert!(
-                done.contains("+bulk|Anonymous||198.51.100.0||503\n"),
-                "{done}"
-            );
-            assert!(page.contains("\"items_removed\":true"), "{page}");
-            continue;
-        }
-        let fields = [
-            ("status", ours.to_string(), status, 3),
-            ("answer", golden_field(&masked(&page)), answer, 5),
-            ("did", golden_field(&done), did, 6),
-        ];
-        for (name, ours, php, column) in fields {
-            if ours == php {
+    let run = async {
+        let mut skipped = 0;
+        for (at, line) in golden.lines().enumerate() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            if let [who @ ("!sql" | "!expiry" | "!pages"), _, arg] = fields[..] {
+                match who {
+                    "!sql" => {
+                        execute(db, arg).await;
+                        hyscribe_db::cache::flush(db);
+                        before = rows(db, state).await;
+                    }
+                    "!expiry" => gaps.expiry.store(arg.parse().unwrap(), Ordering::SeqCst),
+                    _ => gaps.pages.store(true, Ordering::SeqCst),
+                }
+                skipped += 1;
                 continue;
             }
-            let php = raw.lines().nth(at).and_then(|l| l.split('\t').nth(column));
-            let php = php.filter(|_| column > 3).map(hyscribe_testkit::unhex);
-            let php = php.map(|php| String::from_utf8(php).unwrap());
-            let shown = if name == "did" { &done } else { &page };
-            let differ = php.map(|php| crate::tests::first_difference(&php, shown));
-            failures.push(format!("{at} {who} {body} {name}: {ours:.200} {differ:?}"));
+            let [who, flags, body, status, time, answer, did] = fields[..] else {
+                panic!("{line}");
+            };
+            let now: i64 = time.parse().unwrap();
+            let (_, cookie) = jars.iter().find(|(known, _)| *known == who).unwrap();
+            if flags == "page" {
+                // The list's view fails the requests that expired, as PHP's does.
+                let uri = format!("/hs-admin/{}", body.replacen(".php", "", 1));
+                let page = page_of(send(&site, "GET", &uri, cookie, None).await).await;
+                let php = String::from_utf8(hyscribe_testkit::unhex(answer)).unwrap();
+                assert_eq!(page_parts(&page), php, "{uri}: {page:.900}");
+                if !did.is_empty() || name == "privacy-gaps" {
+                    let after = rows(db, state).await;
+                    let done = only(&before, &after, '-') + &only(&after, &before, '+');
+                    let php = String::from_utf8(hyscribe_testkit::unhex(did)).unwrap();
+                    let mut php: Vec<_> = php.lines().collect();
+                    let mut done: Vec<_> = done.lines().collect();
+                    php.sort();
+                    done.sort();
+                    assert_eq!(done, php, "{uri}");
+                    before = after;
+                }
+                continue;
+            }
+            mails.fail(flags == "nomail");
+            let (ours, page) = asked(&site, cookie, body, now).await;
+            let after = rows(db, state).await;
+            let mut done = only(&before, &after, '-') + &only(&after, &before, '+');
+            for mail in mails.taken() {
+                let fields = [&mail.to, &mail.subject, &mail.message].map(|field| text_of(field));
+                done.push_str(&masked(&format!("mail|{}\n", fields.join("|"))));
+            }
+            done.push_str(&files(dir, &mut seen));
+            before = after;
+            if body.contains("id=7712&eraser=1&page=2") {
+                let php = String::from_utf8(hyscribe_testkit::unhex(did)).unwrap();
+                assert!(!php.contains("bulk|"), "PHP leaves the rest: {php}");
+                assert!(done.contains("-bulk|Bulk|bulk@example.test|198.51.100.23|Bulk/1.0|3\n"));
+                assert!(
+                    done.contains("+bulk|Anonymous||198.51.100.0||503\n"),
+                    "{done}"
+                );
+                assert!(page.contains("\"items_removed\":true"), "{page}");
+                continue;
+            }
+            let fields = [
+                ("status", ours.to_string(), status, 3),
+                ("answer", golden_field(&masked(&page)), answer, 5),
+                ("did", golden_field(&done), did, 6),
+            ];
+            for (name, ours, php, column) in fields {
+                if ours == php {
+                    continue;
+                }
+                let mut recorded = raw.lines().filter(|l| !l.starts_with('!'));
+                let php = recorded
+                    .nth(at - skipped)
+                    .and_then(|l| l.split('\t').nth(column));
+                let php = php.filter(|_| column > 3).map(hyscribe_testkit::unhex);
+                let php = php.map(|php| String::from_utf8(php).unwrap());
+                let shown = if name == "did" { &done } else { &page };
+                let differ = php.map(|php| crate::tests::first_difference(&php, shown));
+                failures.push(format!("{at} {who} {body} {name}: {ours:.200} {differ:?}"));
+            }
         }
-    }
+    };
+    hyscribe_model::hooks::within(dispatch, run).await;
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The status of requests 7704 and 7712, pending and past the day a
+/// confirmation key lasts.
+const EXPIRED: &str = "SELECT CONCAT_WS('|', ID, post_status, post_password) FROM wp_posts \
+                       WHERE ID IN (7704, 7712) ORDER BY ID";
+
+/// The lists of requests mark the pending ones over a day old failed before
+/// they show, as `_wp_personal_data_cleanup_requests()` does, for who may
+/// see them and on a view of the list alone; a site that writes nothing
+/// shows them as they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lists_fail_the_requests_that_expired_before_they_show() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let shadow = self::site(&db, dir.path(), "").await;
+    let (site, _) = writing(&db, dir.path()).await;
+    let (admin, editor) = (
+        logged_in(&site, "admin").await,
+        logged_in(&site, "editor").await,
+    );
+    let pending = ["7704|request-pending|key", "7712|request-pending|key"];
+    assert_eq!(rows(&db, EXPIRED).await, pending);
+    let get = async |path: &str, cookie: &str| {
+        let sent = send(&site, "GET", path, cookie, None).await;
+        let status = sent.status().as_u16();
+        (status, page_of(sent).await)
+    };
+    // Who may not see the list, a form that is not a view and an
+    // argument that is not ported leave them pending.
+    for (path, cookie) in [
+        ("/hs-admin/export-personal-data", &editor),
+        ("/hs-admin/export-personal-data?action=delete", &admin),
+        ("/hs-admin/erase-personal-data?action=delete", &admin),
+    ] {
+        let (status, _) = get(path, cookie).await;
+        assert_ne!(status, 200, "{path}");
+        assert_eq!(rows(&db, EXPIRED).await, pending, "{path}");
+    }
+    let posted = send(
+        &site,
+        "POST",
+        "/hs-admin/export-personal-data",
+        &admin,
+        None,
+    )
+    .await;
+    assert_ne!(posted.status().as_u16(), 200);
+    assert_eq!(rows(&db, EXPIRED).await, pending);
+    let sent = send(
+        &shadow,
+        "GET",
+        "/hs-admin/erase-personal-data",
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(sent.status().as_u16(), 200);
+    assert_eq!(rows(&db, EXPIRED).await, pending);
+    let (status, page) = get("/hs-admin/erase-personal-data", &admin).await;
+    assert_eq!(status, 200, "{page:.300}");
+    let failed = ["7704|request-failed|", "7712|request-failed|"];
+    assert_eq!(rows(&db, EXPIRED).await, failed);
+    // The list then shows them failed.
+    assert!(page.contains("Failed"), "{page:.300}");
+    // The export screen cleans them as well.
+    execute(&db, "UPDATE wp_posts SET post_status = 'request-pending', post_password = 'key', post_modified = '2020-01-01 00:00:00', post_modified_gmt = '2020-01-01 00:00:00' WHERE ID IN (7704, 7712)").await;
+    let (status, _) = get("/hs-admin/export-personal-data", &admin).await;
+    assert_eq!(status, 200);
+    assert_eq!(rows(&db, EXPIRED).await, failed);
+}
+
+/// The date the export mail gives is the time in UTC whatever the site's
+/// zone, as `date_i18n()` of a time that is its own offset reads it, and the
+/// time the file is kept is `wp_privacy_export_expiration`'s.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_export_mail_dates_the_deletion_as_date_i18n_does() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    // 23:00 UTC on 30 December 2026; the site's zone is 14 hours on.
+    let now = 1_798_671_600;
+    execute(
+        &db,
+        "UPDATE wp_options SET option_value = '14' WHERE option_name = 'gmt_offset'",
+    )
+    .await;
+    let (site, mails) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    let dated = async |expiration: Option<i64>| {
+        let mut last = String::new();
+        for exporter in 1..=3 {
+            let body = format!(
+                "action=wp-privacy-export-personal-data&id=7702&exporter={exporter}&page=1&sendAsEmail=true&security=%nonce%"
+            );
+            let asking = asked(&site, &admin, &body, now);
+            let answers = [(
+                "wp_privacy_export_expiration",
+                Value::Int(expiration.unwrap_or(0)),
+            )];
+            let recorder = hyscribe_testkit::hooks::Recorder::new(&answers, &[]);
+            let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+            let within = expiration.map(|_| dispatch);
+            let (status, page) = hyscribe_model::hooks::within(within, asking).await;
+            assert_eq!(status, 200, "{page}");
+            assert!(page.starts_with("{\"success\":true"), "{page}");
+            last = page;
+        }
+        let sent = mails.taken();
+        assert_eq!(sent.len(), 1, "{last}");
+        text_of(&sent[0].message)
+    };
+    let plain = dated(None).await;
+    assert!(plain.contains("on January 2, 2027,"), "{plain}");
+    let shorter = dated(Some(86_400)).await;
+    assert!(shorter.contains("on December 31, 2026,"), "{shorter}");
+}
+
+/// The filters of a page of an exporter and of an eraser are given PHP's
+/// arguments and what core's callback at 10 makes of what they answer: a
+/// response that is no exporter's page passes untouched, and the answer is
+/// what the page sends.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_filters_of_a_page_see_it_and_may_replace_it() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let through = async |hook: &str, answer: Option<Value>, body: &str| {
+        let answers: Vec<(&str, Value)> = answer.into_iter().map(|a| (hook, a)).collect();
+        let recorder = hyscribe_testkit::hooks::Recorder::new(&answers, &[]);
+        let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = recorder.clone();
+        let asking = asked(&site, &admin, body, crate::now());
+        let (_, page) = hyscribe_model::hooks::within(Some(dispatch), asking).await;
+        let fired: Vec<_> = recorder
+            .fired()
+            .into_iter()
+            .filter(|f| f.0 == hook)
+            .collect();
+        (page, fired)
+    };
+    let export = "action=wp-privacy-export-personal-data&id=7701&exporter=1&page=1&sendAsEmail=true&security=%nonce%";
+    let (page, fired) = through("wp_privacy_personal_data_export_page", None, export).await;
+    assert!(
+        page.starts_with("{\"success\":true,\"data\":{\"data\":["),
+        "{page}"
+    );
+    let (response, args) = (&fired[0].1, &fired[0].2);
+    assert_eq!(response.get_str("done"), Some(&Value::Bool(true)));
+    let email = Value::String(b"subject@example.test".to_vec());
+    let wanted = [Value::Int(1), email, Value::Int(1), Value::Int(7701)];
+    assert_eq!(args[..4], wanted);
+    assert_eq!(args[4], Value::Bool(true));
+    assert_eq!(args[5], Value::String(b"wordpress-user".to_vec()));
+    // An answer that is no page of an exporter is what the page sends.
+    let strange = Value::Array(vec![(key("note"), Value::String(b"kept".to_vec()))]);
+    let (page, _) = through(
+        "wp_privacy_personal_data_export_page",
+        Some(strange),
+        export,
+    )
+    .await;
+    assert_eq!(page, "{\"success\":true,\"data\":{\"note\":\"kept\"}}");
+    let (page, _) = through(
+        "wp_privacy_personal_data_export_page",
+        Some(Value::Bool(false)),
+        export,
+    )
+    .await;
+    assert_eq!(page, "{\"success\":true,\"data\":false}");
+    // Core's callback follows an answer that is a page, as it does a
+    // page of the exporter's own.
+    let page = Value::Array(vec![
+        (key("data"), Value::Array(vec![])),
+        (key("done"), Value::Bool(false)),
+        (key("extra"), Value::Int(1)),
+    ]);
+    let (page, _) = through("wp_privacy_personal_data_export_page", Some(page), export).await;
+    assert_eq!(
+        page,
+        "{\"success\":true,\"data\":{\"data\":[],\"done\":false,\"extra\":1}}"
+    );
+    // An erasure is completed only by a page that says it is the last, and
+    // only when its answer is one of an eraser's.
+    let erase = "action=wp-privacy-erase-personal-data&id=7711&eraser=1&page=1&security=%nonce%";
+    let status = "SELECT CONCAT_WS('|', post_status) FROM wp_posts WHERE ID = 7711";
+    let hook = "wp_privacy_personal_data_erasure_page";
+    let cut = Value::Array(vec![
+        (key("items_removed"), Value::Bool(false)),
+        (key("done"), Value::Bool(true)),
+    ]);
+    let (page, fired) = through(hook, Some(cut), erase).await;
+    assert_eq!(
+        page,
+        "{\"success\":true,\"data\":{\"items_removed\":false,\"done\":true}}"
+    );
+    assert_eq!(rows(&db, status).await, ["request-confirmed"]);
+    let args = &fired[0].2;
+    assert_eq!(
+        args[..3],
+        [
+            Value::Int(1),
+            Value::String(b"subject@example.test".to_vec()),
+            Value::Int(1)
+        ]
+    );
+    assert_eq!(
+        (&args[3], &args[4]),
+        (
+            &Value::Int(7711),
+            &Value::String(b"wordpress-comments".to_vec())
+        )
+    );
+    let open = Value::Array(vec![
+        (key("items_removed"), Value::Bool(false)),
+        (key("items_retained"), Value::Bool(false)),
+        (key("messages"), Value::Array(vec![])),
+        (key("done"), Value::Bool(false)),
+    ]);
+    let (_, _) = through(hook, Some(open), erase).await;
+    assert_eq!(rows(&db, status).await, ["request-confirmed"]);
+    let (page, _) = through(hook, None, erase).await;
+    assert!(page.contains("\"done\":true"), "{page}");
+    assert_eq!(rows(&db, status).await, ["request-completed"]);
+}
+
+/// A user who may erase others' data but not delete users is refused the
+/// erase list, and the requests stay as they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_eraser_who_may_not_delete_users_leaves_the_requests_alone() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = writing(&db, dir.path()).await;
+    let caps = "UPDATE wp_usermeta SET meta_value = \
+        'a:2:{s:4:\"read\";b:1;s:14:\"manage_options\";b:1;}' \
+        WHERE user_id = 1 AND meta_key = 'wp_capabilities'";
+    execute(&db, caps).await;
+    hyscribe_db::cache::flush(&db);
+    let admin = logged_in(&site, "admin").await;
+    let sent = send(&site, "GET", "/hs-admin/erase-personal-data", &admin, None).await;
+    let (status, page) = (sent.status().as_u16(), page_of(sent).await);
+    assert_eq!(status, 500);
+    assert!(
+        page.contains("not allowed to erase personal data"),
+        "{page:.300}"
+    );
+    let pending = ["7704|request-pending|key", "7712|request-pending|key"];
+    assert_eq!(rows(&db, EXPIRED).await, pending);
+}
+
+/// A write that cannot be made stops the view before its list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cleanup_that_fails_ends_the_view() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = writing(&db, dir.path()).await;
+    let admin = logged_in(&site, "admin").await;
+    execute(&db, "RENAME TABLE wp_posts TO wp_posts_kept").await;
+    let sent = send(&site, "GET", "/hs-admin/export-personal-data", &admin, None).await;
+    let page = page_of(sent).await;
+    execute(&db, "RENAME TABLE wp_posts_kept TO wp_posts").await;
+    assert!(
+        page.contains("Error establishing a database connection"),
+        "{page:.300}"
+    );
 }
 
 /// The pages of the export of the request `id`, and the last one's answer.
@@ -771,6 +1174,15 @@ async fn an_export_that_cannot_be_encoded_is_not_written() {
         "{\"success\":false,\"data\":\"Unable to encode the personal data for export.\"}"
     );
     assert!(exports(dir.path()).is_empty());
+    // The callbacks after core's stop are not run, as PHP's exit allows.
+    let gaps = Arc::new(Gaps::default());
+    gaps.pages.store(true, Ordering::SeqCst);
+    let dispatch: Option<Arc<dyn hyscribe_model::hooks::Dispatch>> = Some(gaps.clone());
+    let body = "action=wp-privacy-export-personal-data&id=7701&exporter=3&page=1&security=%nonce%";
+    let ask = asked(&site, &admin, body, crate::now());
+    let (_, answer) = hyscribe_model::hooks::within(dispatch, ask).await;
+    assert!(answer.contains("Unable to encode"), "{answer}");
+    assert_eq!(*gaps.reached.lock().unwrap(), ["halted"]);
 }
 
 /// The key a plugin files its exporter under is text in the error the screen

@@ -4022,6 +4022,14 @@ fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Resp
                 };
                 match &site.writer {
                     Some(writer) => {
+                        let query = uri.query().unwrap_or_default();
+                        // `export-personal-data.php` runs it before its list.
+                        if !post
+                            && views::cleans_requests(&admin, uri.path(), query)
+                            && let Err(err) = views::requests_cleaned(&admin, writer)
+                        {
+                            return failed(&admin, err);
+                        }
                         let view = views::plan(
                             &mut admin,
                             &cookies,

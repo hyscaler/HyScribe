@@ -9,7 +9,8 @@ use hyscribe_kses::{esc_attr, strip_tags};
 use hyscribe_model::Post;
 use hyscribe_phpser::{Maybe, Value, isset, maybe_unserialize, wp_basename};
 use hyscribe_render::attachment::{
-    constrain_dimensions, file_url, icon_name, is_image, matches_ratio, srcset, upload_baseurl,
+    add_auto_sizes, calculate_sizes, constrain_dimensions, file_url, filtered_attributes,
+    filtered_image_src, icon_name, is_image, matches_ratio, srcset, upload_baseurl, with_auto,
 };
 use hyscribe_render::template::replace;
 
@@ -199,38 +200,80 @@ pub(super) fn attachment_image(site: &dyn PostsSite, post: &Post, size: (i64, i6
 
 /// The `img` of `post` for the box `size`, with `alt`.
 fn boxed(site: &dyn PostsSite, post: &Post, size: (i64, i64), alt: &[u8]) -> String {
-    let (src, width, height) = image_src(site, post, size);
+    let found = {
+        let own = attachment_url(site, post);
+        let stored = stored_src(site, post, size);
+        let icon = stored.is_none();
+        let (src, width, height) = stored.unwrap_or_else(|| image_src(site, post, size));
+        let intermediate = !icon && own.as_deref() != Some(src.as_slice());
+        filtered_image_src(
+            post.id,
+            size,
+            icon,
+            Some((src, width, height, intermediate)),
+        )
+    };
+    let Some((src, width, height)) = found else {
+        return String::new();
+    };
     let options = |name: &str| site.option(name).unwrap_or_default();
     let class = format!("{}x{}", size.0, size.1);
     let meta = metadata(site, post);
     img(
-        &src,
+        (post, &src, size),
         (width, height),
         &meta,
         &upload_baseurl(&options),
-        &class,
-        alt,
+        (&class, alt),
     )
 }
 
 /// The `img` of `src` sized `size`, lazy as every image of the admin is,
-/// with a `srcset` of the sizes in `meta` under the uploads' `base` URL.
-fn img(src: &[u8], size: (i64, i64), meta: &Value, base: &[u8], class: &str, alt: &[u8]) -> String {
+/// with a `srcset` of the sizes in `meta` under the uploads' `base` URL, its
+/// attributes as `wp_get_attachment_image_attributes` leaves them.
+fn img(
+    (post, src, area): (&Post, &[u8], (i64, i64)),
+    size: (i64, i64),
+    meta: &Value,
+    base: &[u8],
+    (class, alt): (&str, &[u8]),
+) -> String {
     let (width, height) = size;
-    let mut html = format!(
-        "<img width=\"{width}\" height=\"{height}\" src=\"{}\" class=\"attachment-{class} size-{class}\" alt=\"{}\" decoding=\"async\" loading=\"lazy\"",
-        esc_attr(src),
-        esc_attr(alt)
-    );
-    let size = (width.abs(), height.abs());
-    if let Some(set) = meta.as_array().and_then(|_| srcset(size, src, meta, base)) {
+    let own = |name: &str, value: &[u8]| (name.to_string(), value.to_vec());
+    let class = format!("attachment-{class} size-{class}");
+    let mut attrs = vec![
+        own("src", src),
+        own("class", class.as_bytes()),
+        own("alt", alt),
+        own("decoding", b"async"),
+        own("loading", b"lazy"),
+    ];
+    let sides = (width.abs(), height.abs());
+    let id = post.id;
+    let set = meta
+        .as_array()
+        .and_then(|_| srcset(sides, src, meta, base, id));
+    let sizes = calculate_sizes(sides, src, meta, id);
+    if let Some(set) = set.filter(|_| !sizes.is_empty()) {
         // `wp_img_tag_add_auto_sizes`: lazy images size themselves.
-        html.push_str(&format!(
-            " srcset=\"{}\" sizes=\"auto, (max-width: {}px) 100vw, {}px\"",
-            esc_attr(set.as_bytes()),
-            size.0,
-            size.0
-        ));
+        let sizes = sizes.to_php_string();
+        let sizes = if add_auto_sizes() {
+            with_auto(&sizes)
+        } else {
+            sizes
+        };
+        attrs.push(own("srcset", set.as_bytes()));
+        attrs.push(own("sizes", &sizes));
+    }
+    let (width, height, attrs) = filtered_attributes(post, area, &attrs, size);
+    let mut html = String::from("<img");
+    for (name, value) in [("width", width), ("height", height)] {
+        if value != 0 {
+            html.push_str(&format!(" {name}=\"{value}\""));
+        }
+    }
+    for (name, value) in attrs {
+        html.push_str(&format!(" {name}=\"{}\"", esc_attr(&value)));
     }
     html.push_str(" />");
     html

@@ -113,12 +113,8 @@ pub(crate) fn attachment_image(
     attr: &[(&str, Vec<u8>)],
     options: &ImageOptions<'_>,
 ) -> Vec<u8> {
-    let Some((src, width, height)) = downsize(site, id, size) else {
+    let Some((src, width, height)) = src_filtered(site, id, size, options.resize) else {
         return Vec::new();
-    };
-    let (width, height) = match options.resize {
-        Some(resize) if width != 0 && height != 0 => resize(width, height),
-        _ => (width, height),
     };
     let mut attrs: Vec<(String, Vec<u8>)> = vec![
         ("src".into(), src.clone()),
@@ -138,6 +134,10 @@ pub(crate) fn attachment_image(
             .filter(Value::is_numeric)
             .map(|value| value.to_int())
     };
+    let caller_own = (
+        own(&attrs, "width").is_some(),
+        own(&attrs, "height").is_some(),
+    );
     for (name, side) in [("width", width), ("height", height)] {
         if own(&attrs, name).is_none() {
             set(&mut attrs, name, side.to_string().into_bytes());
@@ -169,34 +169,36 @@ pub(crate) fn attachment_image(
             i64::try_from(width.unsigned_abs()).unwrap_or(i64::MAX),
             i64::try_from(height.unsigned_abs()).unwrap_or(i64::MAX),
         );
-        let made =
-            metadata(site, id).and_then(|meta| srcset(size, &src, &meta, &uploads_url(site)));
-        // A `srcset` means a width, so `sizes` too.
-        if let Some(srcset) = made {
-            set(&mut attrs, "srcset", srcset.into_bytes());
-            if get(&attrs, "sizes").is_none_or(<[u8]>::is_empty) {
-                let sizes = format!("(max-width: {0}px) 100vw, {0}px", size.0);
-                set(&mut attrs, "sizes", sizes.into_bytes());
+        if let Some(meta) = metadata(site, id) {
+            let made = srcset(size, &src, &meta, &uploads_url(site), id);
+            let sizes = calculate_sizes(size, &src, &meta, id);
+            let kept = get(&attrs, "sizes").is_some_and(|sizes| !is_empty_string(sizes));
+            if let Some(srcset) = made.filter(|_| !sizes.is_empty() || kept) {
+                set(&mut attrs, "srcset", srcset.into_bytes());
+                if !kept {
+                    set(&mut attrs, "sizes", sizes.to_php_string());
+                }
             }
         }
     }
     // `wp_img_tag_add_auto_sizes`: lazy images size themselves.
+    let auto = add_auto_sizes();
     let lazy = get(&attrs, "loading") == Some(b"lazy");
-    if let Some(sizes) = get(&attrs, "sizes").filter(|_| lazy) {
-        let first = sizes.split(|b| *b == b',').next().unwrap_or_default();
-        let first = first.trim_ascii().to_ascii_lowercase();
-        if first != b"auto" {
-            let sizes = [b"auto, ", sizes].concat();
-            set(&mut attrs, "sizes", sizes);
-        }
+    if let Some(sizes) = get(&attrs, "sizes").filter(|_| auto && lazy) {
+        let sizes = with_auto(sizes);
+        set(&mut attrs, "sizes", sizes);
     }
+    let args = || {
+        vec![
+            site.post(id).as_ref().map_or(Value::Null, wp_post),
+            size_value(size),
+        ]
+    };
     let (width, height, attrs) = image_attributes(
-        site,
-        id,
-        size,
+        args,
         &attrs,
         options.post_thumbnail,
-        (width, height),
+        ((width, height), caller_own),
     );
     let mut html = String::from("<img");
     for (name, value) in [("width", width), ("height", height)] {
@@ -214,17 +216,17 @@ pub(crate) fn attachment_image(
 /// `wp_get_attachment_image_attributes`: the sides (`absint()` of a numeric
 /// one) and the other attributes. An answer holding a non scalar is not taken.
 fn image_attributes(
-    site: &dyn Site,
-    id: u64,
-    size: Size<'_>,
+    args: impl FnOnce() -> Vec<Value>,
     attrs: &[(String, Vec<u8>)],
     post_thumbnail: bool,
-    sides: (i64, i64),
+    (sides, own): ((i64, i64), (bool, bool)),
 ) -> (u64, u64, Vec<(String, Vec<u8>)>) {
+    // The image's own sides are integers; a given one is as it was given.
     let side = |value: &[u8]| Value::Int(Value::String(value.to_vec()).to_int());
     let array = attrs.iter().map(|(name, value)| {
         let value = match name.as_str() {
-            "width" | "height" => side(value),
+            "width" if !own.0 => side(value),
+            "height" if !own.1 => side(value),
             _ => Value::String(value.clone()),
         };
         (Key::String(name.as_bytes().to_vec()), value)
@@ -245,16 +247,6 @@ fn image_attributes(
     };
     // Added at 10 as the thumbnail is fetched, after the extensions' at 10.
     let core: Vec<CoreFilter<'_>> = vec![(11, Box::new(thumbnail))];
-    let args = || {
-        let size = match size {
-            Size::Named(name) => Value::String(name.as_bytes().to_vec()),
-            Size::Dimensions { width, height, .. } => Value::Array(vec![
-                (Key::Int(0), Value::Int(width)),
-                (Key::Int(1), Value::Int(height)),
-            ]),
-        };
-        vec![site.post(id).as_ref().map_or(Value::Null, wp_post), size]
-    };
     let filtered = apply_filters_among_with(
         "wp_get_attachment_image_attributes",
         array.clone(),
@@ -500,6 +492,159 @@ pub fn is_image(file: &[u8], mime: &str) -> bool {
         && (mime.starts_with("image/") || mime == "import" && image_extension(file))
 }
 
+/// `wp_calculate_image_sizes( $size_array, $src, $meta, $id )`: `false` for
+/// no width, else the `sizes` answered to `wp_calculate_image_sizes`, which
+/// is not taken where longer than [`MAX_FILTERED`].
+pub fn calculate_sizes(size: (i64, i64), src: &[u8], meta: &Value, id: u64) -> Value {
+    if size.0 == 0 {
+        return Value::Bool(false);
+    }
+    let sizes = format!("(max-width: {0}px) 100vw, {0}px", size.0.unsigned_abs());
+    let sizes = Value::String(sizes.into_bytes());
+    if !hooks::has_filter("wp_calculate_image_sizes") {
+        return sizes;
+    }
+    let args = || {
+        let id = Value::Int(i64::try_from(id).unwrap_or_default());
+        vec![
+            size_array(size),
+            Value::String(src.to_vec()),
+            meta.clone(),
+            id,
+        ]
+    };
+    let answer = hooks::apply_filters_taking_any("wp_calculate_image_sizes", sizes.clone(), args);
+    if bounded(&answer) { answer } else { sizes }
+}
+
+/// `$sizes` led by `auto, ` unless it starts with a valid `auto`.
+pub fn with_auto(sizes: &[u8]) -> Vec<u8> {
+    let first = sizes.split(|b| *b == b',').next().unwrap_or_default();
+    match first.trim_ascii().eq_ignore_ascii_case(b"auto") {
+        true => sizes.to_vec(),
+        false => [b"auto, ", sizes].concat(),
+    }
+}
+
+/// `apply_filters( 'wp_img_tag_add_auto_sizes', true )`.
+pub fn add_auto_sizes() -> bool {
+    hooks::apply_filters_truthy("wp_img_tag_add_auto_sizes", true, &[])
+}
+
+/// `$size` as the filters of `wp_get_attachment_image_src` and
+/// `wp_get_attachment_image_attributes` are given it.
+fn size_value(size: Size<'_>) -> Value {
+    match size {
+        Size::Named(name) => Value::String(name.as_bytes().to_vec()),
+        Size::Dimensions { width, height, .. } => size_array((width, height)),
+    }
+}
+
+/// `wp_get_attachment_image_src( $id, $size )` with its filter, the URL,
+/// width and height as `(int)` reads them, `resize` being the site logo
+/// block's callback at 10. An answer that is no array with a string URL is
+/// `false`; one longer than [`MAX_FILTERED`] is not taken.
+fn src_filtered(
+    site: &dyn Site,
+    id: u64,
+    size: Size<'_>,
+    resize: Option<&dyn Fn(i64, i64) -> (i64, i64)>,
+) -> Option<(Vec<u8>, i64, i64)> {
+    let found = image_src(site, id, size);
+    filter_src(found, (id, size_value(size), false), resize)
+}
+
+/// `wp_get_attachment_image_attributes` over the attributes `attrs` of the
+/// media list's image of `post` for the box `size`, `sides` its own: the
+/// sides and the other attributes.
+pub fn filtered_attributes(
+    post: &hyscribe_model::Post,
+    size: (i64, i64),
+    attrs: &[(String, Vec<u8>)],
+    sides: (i64, i64),
+) -> (u64, u64, Vec<(String, Vec<u8>)>) {
+    let args = || vec![wp_post(post), size_array(size)];
+    image_attributes(args, attrs, false, (sides, (true, true)))
+}
+
+/// `wp_get_attachment_image_src` over `found`, an image or, with `icon`, a
+/// type's icon, for a box `size`: the filter of the admin's lists.
+pub fn filtered_image_src(
+    id: u64,
+    size: (i64, i64),
+    icon: bool,
+    found: Option<(Vec<u8>, i64, i64, bool)>,
+) -> Option<(Vec<u8>, i64, i64)> {
+    filter_src(found, (id, size_array(size), icon), None)
+}
+
+fn filter_src(
+    found: Option<(Vec<u8>, i64, i64, bool)>,
+    (id, size, icon): (u64, Value, bool),
+    resize: Option<&dyn Fn(i64, i64) -> (i64, i64)>,
+) -> Option<(Vec<u8>, i64, i64)> {
+    if resize.is_none() && !hooks::has_filter("wp_get_attachment_image_src") {
+        return found.map(|(url, width, height, _)| (url, width, height));
+    }
+    let image = found.map_or(Value::Bool(false), |(url, width, height, resized)| {
+        Value::Array(vec![
+            (Key::Int(0), Value::String(url)),
+            (Key::Int(1), Value::Int(width)),
+            (Key::Int(2), Value::Int(height)),
+            (Key::Int(3), Value::Bool(resized)),
+        ])
+    });
+    let resized = |image: Value| match (resize, &image) {
+        (Some(resize), Value::Array(parts)) => {
+            let side = |at| parts.iter().find(|(key, _)| *key == Key::Int(at));
+            let (Some((_, url)), Some((_, width)), Some((_, height))) = (side(0), side(1), side(2))
+            else {
+                return image;
+            };
+            let (width, height) = (width.to_int(), height.to_int());
+            if width == 0 || height == 0 {
+                return image;
+            }
+            let (width, height) = resize(width, height);
+            Value::Array(vec![
+                (Key::Int(0), url.clone()),
+                (Key::Int(1), Value::Int(width)),
+                (Key::Int(2), Value::Int(height)),
+            ])
+        }
+        _ => image,
+    };
+    let args = || {
+        let id = Value::Int(i64::try_from(id).unwrap_or_default());
+        vec![id, size, Value::Bool(icon)]
+    };
+    let core: Vec<CoreFilter<'_>> = vec![(10, Box::new(&resized))];
+    let answer = hooks::apply_filters_among_untyped_with(
+        "wp_get_attachment_image_src",
+        image.clone(),
+        args,
+        core,
+    );
+    let answer = if bounded(&answer) {
+        answer
+    } else {
+        resized(image)
+    };
+    let source = answer.as_array()?;
+    let part = |at| {
+        source
+            .iter()
+            .find(|(key, _)| *key == Key::Int(at))
+            .map(|(_, v)| v)
+    };
+    let url = match part(0) {
+        Some(Value::String(url)) => url.clone(),
+        _ => return None,
+    };
+    let side = |at| part(at).map_or(0, Value::to_int);
+    Some((url, side(1), side(2)))
+}
+
 /// `wp_attachment_is( 'video' )` of an attachment of type `mime` whose
 /// `_wp_attached_file` is `file`.
 pub fn is_video(file: &[u8], mime: &str) -> bool {
@@ -509,10 +654,16 @@ pub fn is_video(file: &[u8], mime: &str) -> bool {
 
 /// `wp_get_attachment_image_srcset( $id, $size )`: `None` for `false`.
 pub fn srcset_of(site: &dyn Site, id: u64, size: Size<'_>) -> Option<String> {
-    let (url, width, height, _) = image_src(site, id, size)?;
+    let (url, width, height) = src_filtered(site, id, size, None)?;
     let side = |side: i64| i64::try_from(side.unsigned_abs()).unwrap_or(i64::MAX);
     let meta = metadata(site, id)?;
-    srcset((side(width), side(height)), &url, &meta, &uploads_url(site))
+    srcset(
+        (side(width), side(height)),
+        &url,
+        &meta,
+        &uploads_url(site),
+        id,
+    )
 }
 
 /// `image_downsize()` for a named size: the URL, width and height.
@@ -861,9 +1012,52 @@ pub fn matches_ratio(width: i64, height: i64, other_width: i64, other_height: i6
     scaled_width.abs_diff(small_width) <= 1 && scaled_height.abs_diff(small_height) <= 1
 }
 
-/// `wp_calculate_image_srcset()`, with the 2048 pixel limit the
-/// `max_srcset_image_width` filter may change.
-pub fn srcset(size: (i64, i64), src: &[u8], meta: &Value, baseurl: &[u8]) -> Option<String> {
+/// What an extension's answer to a `wp_calculate_image_*` or
+/// `wp_get_attachment_image_src` filter may hold, as encoded: a longer one is
+/// not taken and the value goes on as core made it.
+const MAX_FILTERED: usize = 64 << 10;
+
+/// Whether `answer` is within [`MAX_FILTERED`].
+fn bounded(answer: &Value) -> bool {
+    hyscribe_phpser::encode(answer).len() <= MAX_FILTERED
+}
+
+/// `array( $width, $height )` as the srcset and sizes filters are given it.
+fn size_array((width, height): (i64, i64)) -> Value {
+    Value::Array(vec![
+        (Key::Int(0), Value::Int(width)),
+        (Key::Int(1), Value::Int(height)),
+    ])
+}
+
+/// The limit `max_srcset_image_width` answers as `$image['width'] > $max`
+/// compares: none for an answer that is false, 0 or empty, and for one that
+/// is no number, which no width exceeds.
+fn width_limit(answer: &Value) -> Option<f64> {
+    (answer.is_numeric() && !answer.is_empty()).then(|| answer.to_float())
+}
+
+/// `wp_calculate_image_srcset( $size_array, $src, $meta, $id )`, with the
+/// 2048 pixel limit and the filters of `wp_calculate_image_srcset_meta`,
+/// `max_srcset_image_width` and `wp_calculate_image_srcset`, where `id` is
+/// the attachment's or 0.
+pub fn srcset(
+    size: (i64, i64),
+    src: &[u8],
+    meta: &Value,
+    baseurl: &[u8],
+    id: u64,
+) -> Option<String> {
+    let id = i64::try_from(id).unwrap_or_default();
+    let requested = || size_array(size);
+    let given = || vec![requested(), Value::String(src.to_vec()), Value::Int(id)];
+    let mut own = None;
+    if hooks::has_filter("wp_calculate_image_srcset_meta") {
+        let answer =
+            hooks::apply_filters_taking_any("wp_calculate_image_srcset_meta", meta.clone(), given);
+        own = Some(answer).filter(bounded);
+    }
+    let meta = own.as_ref().unwrap_or(meta);
     let file = meta
         .get_str("file")
         .map(Value::to_php_string)
@@ -875,11 +1069,6 @@ pub fn srcset(size: (i64, i64), src: &[u8], meta: &Value, baseurl: &[u8]) -> Opt
     if width < 1 {
         return None;
     }
-    let wanted = Value::Array(vec![
-        (Key::Int(0), Value::Int(width)),
-        (Key::Int(1), Value::Int(height)),
-    ]);
-    let max_width = hooks::apply_filters("max_srcset_image_width", 2048_i64, &[&wanted]);
     let mut candidates: Vec<(i64, i64, Vec<u8>, Vec<u8>)> = sizes
         .iter()
         .filter_map(|(_, image)| {
@@ -924,6 +1113,14 @@ pub fn srcset(size: (i64, i64), src: &[u8], meta: &Value, baseurl: &[u8]) -> Opt
     let base = [untrailingslashit(baseurl), b"/", &dirname].concat();
     let name = wp_basename(src);
     let edit = edit_hash(&name);
+    let limit = hooks::has_filter("max_srcset_image_width").then(|| {
+        let limit =
+            hooks::apply_filters_taking_any("max_srcset_image_width", Value::Int(2048), || {
+                vec![requested()]
+            });
+        width_limit(&limit)
+    });
+    let limit = limit.unwrap_or(Some(2048.0));
     let mut sources: Vec<(i64, Vec<u8>, Vec<u8>)> = Vec::new();
     let mut matched = false;
     for (image_width, image_height, file, value) in candidates {
@@ -931,7 +1128,8 @@ pub fn srcset(size: (i64, i64), src: &[u8], meta: &Value, baseurl: &[u8]) -> Opt
         matched |= is_src;
         // `! strpos()`: a hash at the start counts as missing.
         let edited_away = edit.is_some_and(|hash| find(&file, 0, hash).is_none_or(|at| at == 0));
-        if edited_away || (max_width != 0 && image_width > max_width && !is_src) {
+        let too_wide = limit.is_some_and(|limit| image_width as f64 > limit);
+        if edited_away || (too_wide && !is_src) {
             continue;
         }
         if matches_ratio(width, height, image_width, image_height) {
@@ -946,17 +1144,78 @@ pub fn srcset(size: (i64, i64), src: &[u8], meta: &Value, baseurl: &[u8]) -> Opt
             }
         }
     }
+    let mut sources: Vec<Source> = sources
+        .into_iter()
+        .map(|(_, url, value)| (url, value, b"w".to_vec()))
+        .collect();
+    if hooks::has_filter("wp_calculate_image_srcset") {
+        let listed = sources_value(&sources);
+        let answer = hooks::apply_filters_taking_any("wp_calculate_image_srcset", listed, || {
+            let mut args = given();
+            args.insert(2, meta.clone());
+            args
+        });
+        // What is no array is `false`: no `srcset`.
+        if !matches!(answer, Value::Array(_)) {
+            return None;
+        }
+        sources = taken_sources(&answer).unwrap_or(sources);
+    }
     if !matched || sources.len() < 2 {
         return None;
     }
-    let listed: Vec<String> = sources
-        .iter()
-        .map(|(_, url, value)| {
-            let url = String::from_utf8_lossy(url).replace(' ', "%20");
-            format!("{url} {}w", String::from_utf8_lossy(value))
-        })
-        .collect();
-    Some(listed.join(", "))
+    let mut srcset = String::new();
+    for (url, value, descriptor) in &sources {
+        let url = String::from_utf8_lossy(url).replace(' ', "%20");
+        let (value, descriptor) = (
+            String::from_utf8_lossy(value),
+            String::from_utf8_lossy(descriptor),
+        );
+        srcset.push_str(&format!("{url} {value}{descriptor}, "));
+    }
+    // `rtrim( $srcset, ', ' )`.
+    Some(srcset.trim_end_matches([',', ' ']).to_string())
+}
+
+/// The sources as `wp_calculate_image_srcset` is given them: by width, each
+/// with its `url`, `descriptor` and `value`.
+fn sources_value(sources: &[(Vec<u8>, Vec<u8>, Vec<u8>)]) -> Value {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let listed = sources.iter().map(|(url, value, descriptor)| {
+        let width = Value::String(value.clone()).to_int();
+        let value = match value.iter().all(u8::is_ascii_digit) {
+            true => Value::Int(width),
+            false => Value::String(value.clone()),
+        };
+        let source = Value::Array(vec![
+            (key("url"), Value::String(url.clone())),
+            (key("descriptor"), Value::String(descriptor.clone())),
+            (key("value"), value),
+        ]);
+        (Key::Int(width), source)
+    });
+    Value::Array(listed.collect())
+}
+
+/// A source's URL, value and descriptor.
+type Source = (Vec<u8>, Vec<u8>, Vec<u8>);
+
+/// The sources of an array answered to `wp_calculate_image_srcset`: its
+/// first 256 entries that are arrays, none where it is longer than
+/// [`MAX_FILTERED`]. A part a source lacks is empty, as PHP prints a missing
+/// one.
+fn taken_sources(answer: &Value) -> Option<Vec<Source>> {
+    if !bounded(answer) {
+        return None;
+    }
+    let part = |source: &Value, name: &str| source.get_str(name).map(Value::to_php_string);
+    let sources = answer.as_array()?.iter().filter_map(|(_, source)| {
+        source.as_array()?;
+        let url = part(source, "url").unwrap_or_default();
+        let value = part(source, "value").unwrap_or_default();
+        Some((url, value, part(source, "descriptor").unwrap_or_default()))
+    });
+    Some(sources.take(256).collect())
 }
 
 /// The `-e` and thirteen digits an edited image's file name carries.

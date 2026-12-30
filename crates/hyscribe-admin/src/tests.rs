@@ -2724,6 +2724,9 @@ impl crate::posts::PostsSite for Role {
         }]
     }
     fn meta(&self, post: &hyscribe_model::Post, key: &str) -> Option<Vec<u8>> {
+        if self.variant() == "n1images" {
+            return image_gap_meta(post.id, key);
+        }
         if let Some(menus) = self.menus() {
             return menus.meta(post, key);
         }
@@ -2893,6 +2896,15 @@ impl crate::posts::PostsSite for Role {
         crate::posts::content::months(self.posts(), post_type, trash)
     }
     fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        if self.variant() == "n1images" {
+            return (id == 830).then(|| hyscribe_model::Post {
+                id,
+                post_type: "attachment".into(),
+                mime_type: "image/jpeg".into(),
+                status: "inherit".into(),
+                ..hyscribe_model::Post::default()
+            });
+        }
         if self.variant().starts_with("h9icon") && (951..=955).contains(&id) {
             return Some(hyscribe_model::Post {
                 id,
@@ -3110,4 +3122,15 @@ impl crate::nav_menus::MenusSite for Role {
         let menus = self.menus().filter(|menus| menus.previews());
         menus.and_then(|_| crate::nav_menus::tests::previewed(id))
     }
+}
+
+/// The image of `reference/front-gaps/images.php`: 1000 by 500 with a medium
+/// size of 300 by 150.
+fn image_gap_meta(id: u64, key: &str) -> Option<Vec<u8>> {
+    let value: &[u8] = match (id, key) {
+        (830, "_wp_attached_file") => b"2020/a.jpg",
+        (830, "_wp_attachment_metadata") => b"a:4:{s:4:\"file\";s:10:\"2020/a.jpg\";s:5:\"width\";i:1000;s:6:\"height\";i:500;s:5:\"sizes\";a:1:{s:6:\"medium\";a:4:{s:4:\"file\";s:13:\"a-300x150.jpg\";s:5:\"width\";i:300;s:6:\"height\";i:150;s:9:\"mime-type\";s:10:\"image/jpeg\";}}}",
+        _ => return None,
+    };
+    Some(value.to_vec())
 }

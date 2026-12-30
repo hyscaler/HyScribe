@@ -212,6 +212,60 @@ pub fn theme(feature: Option<&'static str>) -> Arc<dyn Dispatch> {
     Arc::new(Registered(Vec::new(), Vec::new(), feature))
 }
 
+/// What the callbacks of `reference/front-gaps/images.php` answer on each
+/// image filter, for its `change`, `false` and `nonsense` cases.
+pub fn image_filter_answer(hook: &str, case: &str) -> Value {
+    use hyscribe_phpser::Key;
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let name = |name: &str| Key::String(name.as_bytes().to_vec());
+    let list = |parts: Vec<(Key, Value)>| Value::Array(parts);
+    let sized = |file: &str, width: i64, height: i64| {
+        let mut parts = vec![(name("file"), text(file))];
+        parts.extend([
+            (name("width"), Value::Int(width)),
+            (name("height"), Value::Int(height)),
+        ]);
+        list(parts)
+    };
+    let source = |url: &str, descriptor: &str, value: i64| {
+        list(vec![
+            (name("url"), text(url)),
+            (name("descriptor"), text(descriptor)),
+            (name("value"), Value::Int(value)),
+        ])
+    };
+    match (hook, case) {
+        (_, "false") => Value::Bool(false),
+        ("wp_get_attachment_image_src", "change") => list(vec![
+            (Key::Int(0), text("http://o.test/x.jpg")),
+            (Key::Int(1), Value::Int(50)),
+            (Key::Int(2), Value::Int(40)),
+            (Key::Int(3), Value::Bool(true)),
+        ]),
+        ("wp_calculate_image_srcset_meta", "change") => list(vec![
+            (name("file"), text("2020/a.jpg")),
+            (name("width"), Value::Int(1000)),
+            (name("height"), Value::Int(500)),
+            (
+                name("sizes"),
+                list(vec![(name("m"), sized("a-300x150.jpg", 300, 150))]),
+            ),
+        ]),
+        ("max_srcset_image_width", "change") => Value::Int(999),
+        ("max_srcset_image_width", "nonsense") => text("wide"),
+        ("wp_calculate_image_srcset", "change") => list(vec![
+            (Key::Int(500), source("http://o.test/a b.jpg", "w", 500)),
+            (Key::Int(250), source("http://o.test/c.jpg", "x", 2)),
+        ]),
+        ("wp_calculate_image_sizes", "change") => text("50vw"),
+        ("wp_calculate_image_sizes", "nonsense") => Value::Int(7),
+        ("wp_img_tag_add_auto_sizes", "change") => Value::Int(1),
+        ("wp_img_tag_add_auto_sizes", "nonsense") => list(vec![]),
+        (_, "nonsense") => text("zzz"),
+        _ => unreachable!("{hook} {case}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use hyscribe_model::hooks::{apply_filters, do_action};

@@ -472,7 +472,7 @@ impl RequestsForm<'_> {
 }
 
 /// The screen of `requests` with `args`; `None` for a request of another
-/// status, or a pending one over a day old, which PHP marks failed.
+/// status.
 pub fn privacy_requests(
     site: &dyn ToolsSite,
     requests: Requests,
@@ -488,9 +488,6 @@ pub fn privacy_requests(
         return Some(Answer::Died(
             "Sorry, you are not allowed to erase personal data on this site.",
         ));
-    }
-    if requests::stale(site) {
-        return None;
     }
     let screen = requests.screen();
     let hidden = hidden_columns(site, screen.file.trim_end_matches(".php"));

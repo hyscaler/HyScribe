@@ -18,7 +18,9 @@ use hyscribe_admin::tools::personal_data::{
 use hyscribe_db::{Meta, Write, Writer};
 use hyscribe_kses::{esc_html, esc_url};
 use hyscribe_model::UserField;
-use hyscribe_model::hooks::{do_action, personal_data};
+use hyscribe_model::hooks::{
+    CoreFilter, apply_filters, apply_filters_among_untyped_with, do_action, personal_data,
+};
 use hyscribe_model::{CommentOrder, CommentQuery, CommentRow, OrderBy, PostQuery};
 use hyscribe_phpser::{Key, Maybe, Value, json_encode, maybe_unserialize, php_trim};
 use hyscribe_render::attachment::{attachment_url, upload_baseurl};
@@ -37,7 +39,8 @@ const COMMENTS: u64 = 500;
 /// The attachments a page of core's exporter takes.
 const ATTACHMENTS: u32 = 50;
 
-/// How long an export file is kept, in seconds (`DAY_IN_SECONDS` thrice).
+/// How long an export file is kept by default, in seconds (`DAY_IN_SECONDS`
+/// thrice).
 const KEPT: i64 = 3 * 86_400;
 
 /// Why a page stops.
@@ -87,6 +90,8 @@ struct Turn {
     index: usize,
     page: u64,
     called: Called,
+    /// The key of the exporter or eraser in its list, `$exporter_key`.
+    key: Value,
     /// Whether it is the last of the list.
     last: bool,
 }
@@ -181,6 +186,10 @@ fn turn(admin: &Admin, asked: &Asked, (action, field): (&str, &str)) -> Result<T
         index,
         page,
         called: called(key, entry, index, export)?,
+        key: match key {
+            Key::Int(n) => Value::Int(*n),
+            Key::String(text) => Value::String(text.clone()),
+        },
         last: index == all.len(),
     })
 }
@@ -260,17 +269,80 @@ fn exported(admin: &Admin, turn: &Turn) -> Result<Exported, Stop> {
     })
 }
 
+/// The filter of a page of an exporter, which core's callback at 10 turns
+/// into the export file.
+const EXPORT_PAGE: &str = "wp_privacy_personal_data_export_page";
+
+/// The filter of a page of an eraser, which core's callback at 10 completes
+/// the request by.
+const ERASURE_PAGE: &str = "wp_privacy_personal_data_erasure_page";
+
+/// `$response` as the filter of `hook` is given it with core's callback at
+/// 10 among the extensions' callbacks: the arguments after the response are
+/// the places, address and page of `turn` (`$send_as_email` after them for an
+/// export). A stop of `core` ends the page, as `wp_send_json_error()` does.
+fn filtered(
+    hook: &str,
+    response: Value,
+    (turn, mail): (&Turn, Option<bool>),
+    core: impl FnOnce(Value) -> Result<Value, Stop>,
+) -> Result<Value, Stop> {
+    let stopped = std::cell::RefCell::new(None);
+    let run = |response: Value| match core(response.clone()) {
+        Ok(response) => response,
+        Err(stop) => {
+            *stopped.borrow_mut() = Some(stop);
+            hyscribe_model::hooks::halt();
+            response
+        }
+    };
+    let index = i64::try_from(turn.index).unwrap_or(i64::MAX);
+    let page = i64::try_from(turn.page).unwrap_or(i64::MAX);
+    let args = || {
+        let mut args = vec![
+            Value::Int(index),
+            text(turn.email.as_slice()),
+            Value::Int(page),
+            Value::Int(i64::try_from(turn.request).unwrap_or(i64::MAX)),
+        ];
+        args.extend(mail.map(Value::Bool));
+        args.push(turn.key.clone());
+        args
+    };
+    let core: Vec<CoreFilter<'_>> = vec![(10, Box::new(run))];
+    let answer = apply_filters_among_untyped_with(hook, response, args, core);
+    let _ = hyscribe_model::hooks::halted();
+    stopped.into_inner().map_or(Ok(answer), Err)
+}
+
 fn export_page(admin: &Admin, writer: &Writer, asked: &Asked) -> Result<Value, Stop> {
     let turn = turn(admin, asked, ("export_personal_data", "exporter"))?;
     let page = exported(admin, &turn)?;
     read(admin)?;
     let mail = asked.post("sendAsEmail").and_then(Value::as_bytes) == Some(b"true");
-    let done = !page.done.is_empty();
-    let data = page.data;
-    let mut response = vec![("data", data.clone()), ("done", page.done)];
+    let response = object(vec![("data", page.data), ("done", page.done)]);
+    let core = |response| process_export(admin, writer, (&turn, mail), response);
+    filtered(EXPORT_PAGE, response, (&turn, Some(mail)), core)
+}
+
+/// `wp_privacy_process_personal_data_export_page()`: `response` as it is for
+/// one that is not an exporter's page, else the file written at the last page
+/// and mailed or its URL added.
+fn process_export(
+    admin: &Admin,
+    writer: &Writer,
+    (turn, mail): (&Turn, bool),
+    mut response: Value,
+) -> Result<Value, Stop> {
+    let (Some(done), Some(data)) = (response.get_str("done"), response.get_str("data")) else {
+        return Ok(response);
+    };
+    let Some(given) = data.as_array() else {
+        return Ok(response);
+    };
     let first = turn.index == 1 && turn.page == 1;
-    let last = turn.last && done;
-    let given = data.as_array().unwrap_or_default().to_vec();
+    let last = turn.last && !done.is_empty();
+    let given = given.to_vec();
     let id = turn.request;
     let kept = written(admin, writer, async |write| {
         let raw = privacy::add_export_page(write, id, (first, last), given).await?;
@@ -280,16 +352,20 @@ fn export_page(admin: &Admin, writer: &Writer, asked: &Asked) -> Result<Value, S
         })
     })?;
     let Some((raw, name)) = kept else {
-        return Ok(object(response));
+        return Ok(response);
     };
-    write_file(admin, &turn, &raw, &name)?;
+    write_file(admin, turn, &raw, &name)?;
     let url = export_url(admin, &name);
     if mail {
-        send_export(admin, writer, &turn, &url)?;
-    } else {
-        response.push(("url", text(url)));
+        send_export(admin, writer, turn, &url)?;
+    } else if let Value::Array(entries) = &mut response {
+        let key = Key::String(b"url".to_vec());
+        match entries.iter_mut().find(|(known, _)| *known == key) {
+            Some(entry) => entry.1 = text(url),
+            None => entries.push((key, text(url))),
+        }
     }
-    Ok(object(response))
+    Ok(response)
 }
 
 /// Whether every read of the page so far was answered.
@@ -373,9 +449,10 @@ fn send_export(admin: &Admin, writer: &Writer, turn: &Turn, url: &[u8]) -> Resul
             "Invalid request status when sending personal data export email.",
         ));
     }
-    let until = admin.reads.now + KEPT;
+    let kept = apply_filters("wp_privacy_export_expiration", Value::Int(KEPT), &[]).to_int();
     let format = admin.site.option("date_format");
-    let until = format_unix(&format, until, Zone::Utc);
+    // `date_i18n()` takes the moment as a time already in the site's zone.
+    let until = format_unix(&format, admin.reads.now + kept, Zone::Utc);
     let kind = "wp_privacy_send_personal_data_export_email";
     let mail = |site: &hyscribe_mail::Site<'_>| {
         hyscribe_mail::export_ready(site, &turn.email, until.as_bytes(), url)
@@ -664,15 +741,36 @@ fn erased_comments(admin: &Admin, writer: &Writer, turn: &Turn) -> Result<Erased
 fn erase_page(admin: &Admin, writer: &Writer, asked: &Asked) -> Result<Value, Stop> {
     let turn = turn(admin, asked, ("remove_personal_data", "eraser"))?;
     let page = erased(admin, writer, &turn)?;
-    if turn.last && !page.done.is_empty() {
-        complete_erasure(admin, writer, &turn)?;
-    }
-    Ok(object(vec![
+    let response = object(vec![
         ("items_removed", page.removed),
         ("items_retained", page.retained),
         ("messages", page.messages),
         ("done", page.done),
-    ]))
+    ]);
+    let core = |response| process_erasure(admin, writer, &turn, response);
+    filtered(ERASURE_PAGE, response, (&turn, None), core)
+}
+
+/// `wp_privacy_process_personal_data_erasure_page()`: `response` as it is for
+/// one that is not an eraser's page, else the request completed at the last
+/// page of the last eraser.
+fn process_erasure(
+    admin: &Admin,
+    writer: &Writer,
+    turn: &Turn,
+    response: Value,
+) -> Result<Value, Stop> {
+    let keys = ["items_removed", "items_retained", "messages"];
+    let Some(done) = response.get_str("done") else {
+        return Ok(response);
+    };
+    if keys.iter().any(|key| response.get_str(key).is_none()) {
+        return Ok(response);
+    }
+    if turn.last && !done.is_empty() {
+        complete_erasure(admin, writer, turn)?;
+    }
+    Ok(response)
 }
 
 /// The request completed, then `wp_privacy_personal_data_erased`: the

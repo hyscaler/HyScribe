@@ -19,7 +19,7 @@ use hyscribe_phpser::{Key, Value, absint, lookup};
 use super::mods::directory_uri;
 use super::posts::visible;
 use super::{Classic, Scope, Unserved};
-use crate::attachment::{attachment_url, metadata, srcset, uploads_url};
+use crate::attachment::{attachment_url, calculate_sizes, metadata, srcset, uploads_url};
 use crate::formatting::{set_url_scheme, sprintf};
 use crate::shortcodes::media::any_mime_of;
 
@@ -270,12 +270,14 @@ impl Classic {
         let sources = image.and_then(|image| {
             let meta = metadata(scope.site, image.id)?;
             let base = uploads_url(scope.site);
-            srcset((width, height), &url.to_php_string(), &meta, &base)
+            let url = url.to_php_string();
+            let sources = srcset((width, height), &url, &meta, &base, image.id)?;
+            let sizes = calculate_sizes((width, height), &url, &meta, image.id);
+            Some((sources, sizes)).filter(|(_, sizes)| !sizes.is_empty())
         });
-        if let Some(sources) = sources {
-            let sizes = format!("(max-width: {width}px) 100vw, {width}px");
+        if let Some((sources, sizes)) = sources {
             attributes.push((key("srcset"), string(sources.as_bytes())));
-            attributes.push((key("sizes"), string(sizes.as_bytes())));
+            attributes.push((key("sizes"), string(&sizes.to_php_string())));
         }
         // The header image is in the viewport, as an image in a header.
         let mut loading = self.loop_loading();

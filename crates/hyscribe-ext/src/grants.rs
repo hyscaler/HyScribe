@@ -1266,6 +1266,8 @@ const SENSITIVE: &[&str] = &[
     "wp_set_password",
     "wp_untrash_post_status",
     "wp_privacy_personal_data_erasers",
+    "wp_privacy_personal_data_erasure_page",
+    "wp_privacy_personal_data_export_page",
     "wp_privacy_personal_data_exporters",
 ];
 
@@ -1274,7 +1276,7 @@ const SENSITIVE: &[&str] = &[
 /// ([`Grants::made_sensitive`]).
 const MADE_SENSITIVE: [(&str, &[&str]); 2] =
     [("0.9", &MADE_SENSITIVE_9), ("0.10", &MADE_SENSITIVE_10)];
-const MADE_SENSITIVE_10: [&str; 28] = [
+const MADE_SENSITIVE_10: [&str; 30] = [
     "customize_changeset_save_data",
     "login_enqueue_scripts",
     "login_errors",
@@ -1302,6 +1304,8 @@ const MADE_SENSITIVE_10: [&str; 28] = [
     "wp_login_failed",
     "wp_untrash_post_status",
     "wp_privacy_personal_data_erasers",
+    "wp_privacy_personal_data_erasure_page",
+    "wp_privacy_personal_data_export_page",
     "wp_privacy_personal_data_exporters",
 ];
 const MADE_SENSITIVE_9: [&str; 9] = [

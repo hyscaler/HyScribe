@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use hyscribe_phpser::{Maybe, maybe_unserialize};
+use hyscribe_phpser::{Key, Maybe, maybe_unserialize};
 
 use super::*;
 use crate::tests::Role;
@@ -130,6 +130,13 @@ fn files_downsize_to_their_preview() {
     );
 }
 
+/// An attachment whose ID is 7.
+fn post_seven() -> Post {
+    let mut post = Role("n1images:administrator").post(830).unwrap();
+    post.id = 7;
+    post
+}
+
 /// A square image with square sizes lists them in a `srcset`.
 #[test]
 fn square_sizes_make_a_srcset() {
@@ -138,15 +145,144 @@ fn square_sizes_make_a_srcset() {
         size("medium", "a-300x300.jpg", 300, 300),
     ]);
     let base = b"http://x.test/wp-content/uploads";
+    let src = [base.as_slice(), b"/2026/a-150x150.jpg"].concat();
     let html = img(
-        &[base.as_slice(), b"/2026/a-150x150.jpg"].concat(),
+        (&post_seven(), &src, (60, 60)),
         (60, 60),
         &square,
         base,
-        "60x60",
-        b"",
+        ("60x60", b""),
     );
     assert!(html.contains(" srcset=\"http://x.test/wp-content/uploads/2026/a-150x150.jpg 150w, http://x.test/wp-content/uploads/2026/a-300x300.jpg 300w, http://x.test/wp-content/uploads/2026/a.jpg 600w\" sizes=\"auto, (max-width: 60px) 100vw, 60px\" />"), "{html}");
+}
+
+/// The `sizes` of a box is what `wp_calculate_image_sizes` answers, led by
+/// `auto` unless `wp_img_tag_add_auto_sizes` is false, and a false one
+/// leaves the image without a `srcset`.
+#[test]
+fn the_box_sizes_follow_their_filters() {
+    let square = sizes(&[
+        size("thumbnail", "a-150x150.jpg", 150, 150),
+        size("medium", "a-300x300.jpg", 300, 300),
+    ]);
+    let base = b"http://x.test/wp-content/uploads";
+    let src = [base.as_slice(), b"/2026/a-150x150.jpg"].concat();
+    let boxed = |answers: &[(&str, Value)]| {
+        hyscribe_testkit::hooks::recorded(answers, || {
+            img(
+                (&post_seven(), &src, (60, 60)),
+                (60, 60),
+                &square,
+                base,
+                ("60x60", b""),
+            )
+        })
+    };
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let (html, fired) = boxed(&[("wp_calculate_image_sizes", text("50vw"))]);
+    assert!(html.contains(" sizes=\"auto, 50vw\" />"), "{html}");
+    let sizes_args = fired
+        .iter()
+        .find(|f| f.0 == "wp_calculate_image_sizes")
+        .unwrap();
+    assert_eq!(sizes_args.2[0].get(&Key::Int(0)), Some(&Value::Int(60)));
+    assert_eq!(sizes_args.2[3], Value::Int(7));
+    let (html, _) = boxed(&[("wp_calculate_image_sizes", text("AUTO, 50vw"))]);
+    assert!(html.contains(" sizes=\"AUTO, 50vw\" />"), "{html}");
+    let (html, _) = boxed(&[("wp_img_tag_add_auto_sizes", Value::Bool(false))]);
+    assert!(
+        html.contains(" sizes=\"(max-width: 60px) 100vw, 60px\" />"),
+        "{html}"
+    );
+    let (html, _) = boxed(&[("wp_calculate_image_sizes", Value::Bool(false))]);
+    assert!(!html.contains("srcset"), "{html}");
+    let (html, _) = boxed(&[("wp_calculate_image_srcset", text("none"))]);
+    assert!(!html.contains("srcset"), "{html}");
+}
+
+/// The media list's thumbnail of the image of `reference/front-gaps/images.php`
+/// under each of its filter callbacks, as PHP prints it.
+#[test]
+fn the_image_filters_answer_as_php_does_in_the_list() {
+    let golden = include_str!("../../../../hyscribe-render/tests/golden/attachment-filters.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let [context, hook, case, php] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        if context != "list" {
+            continue;
+        }
+        let answers = match hook {
+            "-" => vec![],
+            _ => vec![(
+                hook,
+                hyscribe_testkit::hooks::image_filter_answer(hook, case),
+            )],
+        };
+        let (html, _) = hyscribe_testkit::hooks::recorded(&answers, || {
+            thumbnail(&Role("n1images:administrator"), 830)
+        });
+        let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+        let php = php.replace("http://s.test", crate::tests::SITE);
+        assert_eq!(html, php, "{hook} {case}");
+        seen += 1;
+    }
+    assert_eq!(seen, 19);
+}
+
+/// `wp_get_attachment_image_src` is told whether the image is a stored size
+/// (the full file is not).
+#[test]
+fn the_src_filter_is_told_whether_a_size_stands_in() {
+    let site = Role("n1images:administrator");
+    let post = site.post(830).unwrap();
+    let told = |size: (i64, i64)| {
+        let (_, fired) =
+            hyscribe_testkit::hooks::recorded(&[], || attachment_image(&site, &post, size));
+        let found = fired.iter().find(|f| f.0 == "wp_get_attachment_image_src");
+        found.unwrap().1.get(&Key::Int(3)).cloned()
+    };
+    assert_eq!(told((60, 60)), Some(Value::Bool(false)));
+    assert_eq!(told((300, 150)), Some(Value::Bool(true)));
+}
+
+/// `wp_get_attachment_image_attributes` is given the attributes, the post
+/// and the box, and what it answers is printed; an answer holding an array
+/// leaves them as they were.
+#[test]
+fn the_attributes_filter_shapes_the_list_image() {
+    let site = Role("n1images:administrator");
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let hook = "wp_get_attachment_image_attributes";
+    let answered = Value::Array(vec![
+        (key("src"), Value::String(b"http://o.test/x.jpg".to_vec())),
+        (key("data-x"), Value::Int(5)),
+    ]);
+    let (html, fired) =
+        hyscribe_testkit::hooks::recorded(&[(hook, answered)], || thumbnail(&site, 830));
+    assert!(
+        html.starts_with(
+            "<img width=\"60\" height=\"30\" src=\"http://o.test/x.jpg\" data-x=\"5\" />"
+        ),
+        "{html}"
+    );
+    let (_, attr, args) = fired.iter().find(|f| f.0 == hook).unwrap();
+    assert_eq!(
+        attr.get_str("loading"),
+        Some(&Value::String(b"lazy".to_vec()))
+    );
+    assert_eq!(args.len(), 2);
+    assert_eq!(
+        args[1],
+        Value::Array(vec![
+            (Key::Int(0), Value::Int(60)),
+            (Key::Int(1), Value::Int(60))
+        ])
+    );
+    let bad = Value::Array(vec![(key("data-x"), Value::Array(Vec::new()))]);
+    let (plain, _) = hyscribe_testkit::hooks::recorded(&[(hook, bad)], || thumbnail(&site, 830));
+    assert_eq!(plain, thumbnail(&site, 830));
 }
 
 /// The address and the icon of attachments without a file.

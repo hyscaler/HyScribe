@@ -21,7 +21,7 @@ const MB: u64 = 1 << 20;
 
 /// The versions `WP_Site_Health` requires and recommends.
 const MYSQL_REQUIRED: &str = "5.5";
-const MYSQL_RECOMMENDED: &str = "8.0";
+const MYSQL_RECOMMENDED: &str = "8.4";
 const MARIADB_RECOMMENDED: &str = "10.11";
 
 const DISK_LABEL: &str = "Disk space available to safely perform updates";
@@ -134,7 +134,7 @@ pub(crate) fn hyscribe_version() -> Check {
         format!("Your version of HyScribe ({version})"),
     )
     .describe(format!(
-        "<p>This site runs HyScribe {version} on a database of version {}. HyScribe does not look for new versions by itself: to update, replace the binary with the new release and restart the service.</p>",
+        "<p>This site runs HyScribe {version}, which stands in for WordPress {}. HyScribe does not look for new versions by itself: to update, replace the binary with the new release and restart the service.</p>",
         VERSION.trim()
     ))
 }

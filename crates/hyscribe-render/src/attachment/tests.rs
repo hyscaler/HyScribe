@@ -227,6 +227,7 @@ fn srcsets() {
             src.as_bytes(),
             &json_decode(json.as_bytes()).unwrap(),
             b"http://s.test/u/",
+            0,
         )
     };
     let sized = r#"{"file":"a.jpg","width":1000,"height":500,"sizes":{"bad":"x","m":{"file":"a-300x150.jpg","width":300,"height":150},"m2":{"file":"a-300x150b.jpg","width":300,"height":150},"big":{"file":"a-4000x2000.jpg","width":4000,"height":2000}}}"#;
@@ -319,6 +320,490 @@ fn given_attributes() {
     );
 }
 
+/// The attachment 20 of `a_numeric_side_given_stays`, whose medium size is
+/// `300x150` and whose original is `1000x500`.
+fn medium_site() -> Fake {
+    let mut site = site(vec![("medium_size_w", "300"), ("medium_size_h", "300")]);
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    let stored = r#"{"file":"2020/a.jpg","width":1000,"height":500,"sizes":{"medium":{"file":"a-300x150.jpg","width":300,"height":150,"mime-type":"image/jpeg"}}}"#;
+    site.meta = vec![
+        (20, "_wp_attached_file", b"2020/a.jpg".to_vec()),
+        (20, "_wp_attachment_metadata", meta(stored)),
+    ];
+    site
+}
+
+/// The image of attachment 20 at `medium` with the filters answering
+/// `answers`, and the hooks fired.
+fn filtered_image(
+    site: &Fake,
+    answers: &[(&str, Value)],
+    options: &ImageOptions<'_>,
+) -> (String, Vec<hyscribe_testkit::hooks::Fired>) {
+    let (html, fired) = hyscribe_testkit::hooks::recorded(answers, || {
+        let loading = Loading::default();
+        attachment_image(site, &loading, 20, Size::Named("medium"), &[], options)
+    });
+    (String::from_utf8(html).unwrap(), fired)
+}
+
+fn text_value(text: &str) -> Value {
+    Value::String(text.as_bytes().to_vec())
+}
+
+/// The image of `reference/front-gaps/images.php` under each of its filter
+/// callbacks, as PHP prints it: `wp_get_attachment_image()` at `medium`.
+#[test]
+fn the_image_filters_answer_as_php_does_on_the_front_end() {
+    let site = medium_site();
+    let golden = include_str!("../../tests/golden/attachment-filters.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let [context, hook, case, php] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        if context != "front" {
+            continue;
+        }
+        let answers = match hook {
+            "-" => vec![],
+            _ => vec![(
+                hook,
+                hyscribe_testkit::hooks::image_filter_answer(hook, case),
+            )],
+        };
+        let (html, _) = filtered_image(&site, &answers, &ImageOptions::default());
+        let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+        assert_eq!(html, php, "{hook} {case}");
+        seen += 1;
+    }
+    assert_eq!(seen, 19);
+}
+
+/// The media list's `wp_get_attachment_image_src`: the filter is given the
+/// image, the ID, the box and whether it is an icon, and what it answers
+/// is the image, `false` for none.
+#[test]
+fn the_list_s_image_src_goes_through_its_filter() {
+    let found = || Some((b"http://s.test/a.jpg".to_vec(), 60, 30, true));
+    let none = filtered_image_src(7, (60, 60), false, found());
+    assert_eq!(none, Some((b"http://s.test/a.jpg".to_vec(), 60, 30)));
+    let hook = "wp_get_attachment_image_src";
+    let change = hyscribe_testkit::hooks::image_filter_answer(hook, "change");
+    let (got, fired) = hyscribe_testkit::hooks::recorded(&[(hook, change)], || {
+        filtered_image_src(7, (60, 50), true, found())
+    });
+    assert_eq!(got, Some((b"http://o.test/x.jpg".to_vec(), 50, 40)));
+    let image = Value::Array(vec![
+        (Key::Int(0), text_value("http://s.test/a.jpg")),
+        (Key::Int(1), Value::Int(60)),
+        (Key::Int(2), Value::Int(30)),
+        (Key::Int(3), Value::Bool(true)),
+    ]);
+    let sides = Value::Array(vec![
+        (Key::Int(0), Value::Int(60)),
+        (Key::Int(1), Value::Int(50)),
+    ]);
+    assert_eq!(fired[0].1, image);
+    assert_eq!(fired[0].2, [Value::Int(7), sides, Value::Bool(true)]);
+    let (got, _) = hyscribe_testkit::hooks::recorded(&[(hook, Value::Bool(false))], || {
+        filtered_image_src(7, (60, 60), false, found())
+    });
+    assert_eq!(got, None);
+    assert_eq!(filtered_image_src(7, (60, 60), false, None), None);
+}
+
+/// `wp_get_attachment_image_src` is given the image, the ID, the size and
+/// `false`; an answer that is no array with a string URL is `false`, and
+/// the sides are `(int)` of what it holds.
+#[test]
+fn the_image_src_filter_changes_what_the_image_is() {
+    let site = medium_site();
+    let hook = "wp_get_attachment_image_src";
+    let options = ImageOptions::default();
+    let (html, fired) = filtered_image(&site, &[], &options);
+    let found = fired.iter().find(|f| f.0 == hook).unwrap();
+    let u = "http://s.test/wp-content/uploads/2020";
+    let image = Value::Array(vec![
+        (Key::Int(0), text_value(&format!("{u}/a-300x150.jpg"))),
+        (Key::Int(1), Value::Int(300)),
+        (Key::Int(2), Value::Int(150)),
+        (Key::Int(3), Value::Bool(true)),
+    ]);
+    assert_eq!(found.1, image);
+    assert_eq!(
+        found.2,
+        [Value::Int(20), text_value("medium"), Value::Bool(false)]
+    );
+    assert!(html.starts_with(&format!(
+        "<img width=\"300\" height=\"150\" src=\"{u}/a-300x150.jpg\""
+    )));
+    let given = |parts: Vec<(i64, Value)>| {
+        let parts = parts.into_iter().map(|(at, value)| (Key::Int(at), value));
+        (hook, Value::Array(parts.collect()))
+    };
+    let other = given(vec![
+        (0, text_value("http://o.test/x.jpg")),
+        (1, text_value("50.9")),
+        (2, Value::Null),
+    ]);
+    let (html, _) = filtered_image(&site, &[other], &options);
+    assert!(
+        html.starts_with("<img width=\"50\" src=\"http://o.test/x.jpg\""),
+        "{html}"
+    );
+    // The size of the answer is also the size the `srcset` is made for.
+    assert!(!html.contains("srcset"), "{html}");
+    for wrong in [
+        Value::Bool(false),
+        Value::Int(1),
+        text_value("http://o.test/x.jpg"),
+        Value::Array(vec![]),
+        Value::Array(vec![(Key::Int(0), Value::Int(5))]),
+        Value::Array(vec![(Key::Int(1), Value::Int(5))]),
+        Value::Array(vec![(Key::Int(0), Value::Null)]),
+    ] {
+        let (html, _) = filtered_image(&site, &[(hook, wrong)], &options);
+        assert_eq!(html, "");
+    }
+    // One too long to be held is not taken.
+    let long = given(vec![(0, Value::String(vec![b'x'; MAX_FILTERED + 1]))]);
+    let (html, _) = filtered_image(&site, &[long], &options);
+    assert!(html.contains("a-300x150.jpg"), "{html:.200}");
+    // The site logo's callback at 10 resizes what the filters before it left,
+    // and the one beyond the bound too.
+    let resize = |width: i64, height: i64| (width / 2, height / 2);
+    let options = ImageOptions {
+        resize: Some(&resize),
+        ..ImageOptions::default()
+    };
+    let bigger = given(vec![
+        (0, text_value("http://o.test/x.jpg")),
+        (1, Value::Int(400)),
+        (2, Value::Int(200)),
+    ]);
+    let (html, _) = filtered_image(&site, &[bigger], &options);
+    assert!(
+        html.starts_with("<img width=\"200\" height=\"100\" src=\"http://o.test/x.jpg\""),
+        "{html}"
+    );
+    let long = given(vec![(0, Value::String(vec![b'x'; MAX_FILTERED + 1]))]);
+    let (html, _) = filtered_image(&site, &[long], &options);
+    assert!(
+        html.starts_with("<img width=\"150\" height=\"75\" src="),
+        "{html:.200}"
+    );
+    let flat = given(vec![
+        (0, text_value("http://o.test/x.jpg")),
+        (1, Value::Int(0)),
+    ]);
+    let (html, _) = filtered_image(&site, &[flat], &options);
+    assert!(
+        html.starts_with("<img src=\"http://o.test/x.jpg\""),
+        "{html}"
+    );
+}
+
+/// The filters of the `srcset`: the meta before it, the widest source it
+/// lists, and the sources before they are printed.
+#[test]
+fn the_srcset_filters_change_what_it_lists() {
+    let site = medium_site();
+    let options = ImageOptions::default();
+    let u = "http://s.test/wp-content/uploads/2020";
+    let plain = format!("{u}/a-300x150.jpg 300w, {u}/a.jpg 1000w");
+    let srcset_of = |answers: &[(&str, Value)]| {
+        let (html, fired) = filtered_image(&site, answers, &options);
+        let found = html
+            .split(" srcset=\"")
+            .nth(1)
+            .map(|rest| rest.split('"').next().unwrap().to_string());
+        (found, fired)
+    };
+    let (found, fired) = srcset_of(&[]);
+    assert_eq!(found.as_deref(), Some(plain.as_str()));
+    let args = |hook: &str| fired.iter().find(|f| f.0 == hook).unwrap().clone();
+    let size = Value::Array(vec![
+        (Key::Int(0), Value::Int(300)),
+        (Key::Int(1), Value::Int(150)),
+    ]);
+    let src = text_value(&format!("{u}/a-300x150.jpg"));
+    let meta = args("wp_calculate_image_srcset_meta");
+    assert_eq!(meta.2, [size.clone(), src.clone(), Value::Int(20)]);
+    assert_eq!(args("max_srcset_image_width").1, Value::Int(2048));
+    assert_eq!(
+        args("max_srcset_image_width").2,
+        std::slice::from_ref(&size)
+    );
+    let sources = args("wp_calculate_image_srcset");
+    assert_eq!(sources.2[..2], [size, src]);
+    assert_eq!(sources.2[2], meta.1);
+    assert_eq!(sources.2[3], Value::Int(20));
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let first = sources.1.as_array().unwrap()[0].clone();
+    assert_eq!(first.0, Key::Int(300));
+    assert_eq!(first.1.get_str("descriptor"), Some(&text_value("w")));
+    assert_eq!(first.1.get_str("value"), Some(&Value::Int(300)));
+    // The meta an extension answers is the one the sources are made from.
+    let cut = Value::Array(vec![(key("file"), text_value("2020/a.jpg"))]);
+    let (found, _) = srcset_of(&[("wp_calculate_image_srcset_meta", cut)]);
+    assert_eq!(found, None);
+    let (found, _) = srcset_of(&[("wp_calculate_image_srcset_meta", Value::Bool(false))]);
+    assert_eq!(found, None);
+    let long = Value::Array(vec![(key("file"), Value::String(vec![b'x'; MAX_FILTERED]))]);
+    let (found, _) = srcset_of(&[("wp_calculate_image_srcset_meta", long)]);
+    assert_eq!(found.as_deref(), Some(plain.as_str()));
+    // The widest source: a number, or none for what is empty or no number.
+    let wide = |limit: Value| srcset_of(&[("max_srcset_image_width", limit)]).0;
+    assert_eq!(wide(Value::Int(999)), None);
+    assert_eq!(
+        wide(Value::Float(hyscribe_phpser::Float::from_f64(1000.5))).as_deref(),
+        Some(plain.as_str())
+    );
+    assert_eq!(wide(text_value("999.5")), None);
+    for none in [
+        Value::Int(0),
+        Value::Bool(false),
+        Value::Null,
+        text_value(""),
+        text_value("wide"),
+        Value::Array(vec![(Key::Int(0), Value::Int(1))]),
+        Value::Bool(true),
+    ] {
+        assert_eq!(wide(none).as_deref(), Some(plain.as_str()));
+    }
+    // The sources an extension answers are printed as they come.
+    let source = |url: &str, descriptor: &str, value: Value| {
+        Value::Array(vec![
+            (key("url"), text_value(url)),
+            (key("descriptor"), text_value(descriptor)),
+            (key("value"), value),
+        ])
+    };
+    let listed = Value::Array(vec![
+        (
+            Key::Int(1),
+            source("http://o.test/a b.jpg", "x", Value::Int(2)),
+        ),
+        (
+            Key::Int(2),
+            Value::Array(vec![(key("url"), text_value("http://o.test/c.jpg"))]),
+        ),
+    ]);
+    let (found, _) = srcset_of(&[("wp_calculate_image_srcset", listed)]);
+    assert_eq!(
+        found.as_deref(),
+        Some("http://o.test/a%20b.jpg 2x, http://o.test/c.jpg")
+    );
+    let one = Value::Array(vec![(
+        Key::Int(1),
+        source("http://o.test/a.jpg", "w", Value::Int(2)),
+    )]);
+    assert_eq!(srcset_of(&[("wp_calculate_image_srcset", one)]).0, None);
+    assert_eq!(
+        srcset_of(&[("wp_calculate_image_srcset", Value::Bool(false))]).0,
+        None
+    );
+    // An entry that is no source is skipped, and none are left without a
+    // `srcset`.
+    let word = Value::Array(vec![
+        (Key::Int(1), text_value("x")),
+        (
+            Key::Int(2),
+            source("http://o.test/a.jpg", "w", Value::Int(2)),
+        ),
+        (Key::Int(3), text_value("y")),
+        (
+            Key::Int(4),
+            source("http://o.test/b.jpg", "w", Value::Int(3)),
+        ),
+    ]);
+    let (found, _) = srcset_of(&[("wp_calculate_image_srcset", word)]);
+    assert_eq!(
+        found.as_deref(),
+        Some("http://o.test/a.jpg 2w, http://o.test/b.jpg 3w")
+    );
+    let words = Value::Array(vec![
+        (Key::Int(1), text_value("x")),
+        (Key::Int(2), text_value("y")),
+    ]);
+    assert_eq!(srcset_of(&[("wp_calculate_image_srcset", words)]).0, None);
+    // Past 256 sources the first 256 are kept.
+    let many: Vec<_> = (0..257)
+        .map(|at| {
+            (
+                Key::Int(at),
+                source("http://o.test/a.jpg", "w", Value::Int(at)),
+            )
+        })
+        .collect();
+    let (found, _) = srcset_of(&[("wp_calculate_image_srcset", Value::Array(many))]);
+    let found = found.unwrap();
+    assert_eq!(found.matches("http://o.test/a.jpg").count(), 256);
+    assert!(found.ends_with("http://o.test/a.jpg 255w"), "{found}");
+    let fat = Value::Array(vec![
+        (
+            Key::Int(1),
+            source(&"u".repeat(MAX_FILTERED), "w", Value::Int(1)),
+        ),
+        (
+            Key::Int(2),
+            source("http://o.test/a.jpg", "w", Value::Int(2)),
+        ),
+    ]);
+    assert_eq!(
+        srcset_of(&[("wp_calculate_image_srcset", fat)])
+            .0
+            .as_deref(),
+        Some(plain.as_str())
+    );
+}
+
+/// `sizes` is what `wp_calculate_image_sizes` answers, kept where any is
+/// given, the `auto` that a lazy image gets unless
+/// `wp_img_tag_add_auto_sizes` says no.
+#[test]
+fn the_sizes_filters_change_the_attribute() {
+    let site = medium_site();
+    let options = ImageOptions::default();
+    let sizes_of = |answers: &[(&str, Value)]| {
+        let (html, fired) = filtered_image(&site, answers, &options);
+        let found = html
+            .split(" sizes=\"")
+            .nth(1)
+            .map(|rest| rest.split('"').next().unwrap().to_string());
+        (found, html.contains(" srcset="), fired)
+    };
+    let (found, srcset, fired) = sizes_of(&[]);
+    assert_eq!(
+        (found.as_deref(), srcset),
+        (Some("auto, (max-width: 300px) 100vw, 300px"), true)
+    );
+    let asked = fired
+        .iter()
+        .find(|f| f.0 == "wp_calculate_image_sizes")
+        .unwrap();
+    assert_eq!(asked.1, text_value("(max-width: 300px) 100vw, 300px"));
+    assert_eq!(asked.2[0].get(&Key::Int(0)), Some(&Value::Int(300)));
+    assert_eq!(asked.2[3], Value::Int(20));
+    let answer = |value| sizes_of(&[("wp_calculate_image_sizes", value)]);
+    assert_eq!(answer(text_value("50vw")).0.as_deref(), Some("auto, 50vw"));
+    assert_eq!(
+        answer(text_value("AUTO, 50vw")).0.as_deref(),
+        Some("AUTO, 50vw")
+    );
+    assert_eq!(answer(Value::Int(5)).0.as_deref(), Some("auto, 5"));
+    assert_eq!(
+        answer(Value::Array(vec![(Key::Int(0), Value::Int(1))]))
+            .0
+            .as_deref(),
+        Some("auto, Array")
+    );
+    for none in [
+        Value::Bool(false),
+        text_value(""),
+        text_value("0"),
+        Value::Null,
+    ] {
+        let (found, srcset, _) = answer(none);
+        assert_eq!((found, srcset), (None, false));
+    }
+    let long = text_value(&"s".repeat(MAX_FILTERED));
+    assert_eq!(
+        answer(long).0.as_deref(),
+        Some("auto, (max-width: 300px) 100vw, 300px")
+    );
+    let off = ("wp_img_tag_add_auto_sizes", Value::Bool(false));
+    let (found, ..) = sizes_of(&[off]);
+    assert_eq!(found.as_deref(), Some("(max-width: 300px) 100vw, 300px"));
+    // A `sizes` given is kept, and with it the `srcset`, whatever the filter says.
+    let given = [("sizes", b"10vw".to_vec())];
+    let (html, _) = hyscribe_testkit::hooks::recorded(
+        &[("wp_calculate_image_sizes", Value::Bool(false))],
+        || {
+            let loading = Loading::default();
+            attachment_image(&site, &loading, 20, Size::Named("medium"), &given, &options)
+        },
+    );
+    let html = String::from_utf8(html).unwrap();
+    assert!(
+        html.contains(" sizes=\"auto, 10vw\"") && html.contains(" srcset="),
+        "{html}"
+    );
+    // The `sizes` of a width of 0 is `false`.
+    let meta = Value::Array(vec![]);
+    assert_eq!(calculate_sizes((0, 5), b"", &meta, 0), Value::Bool(false));
+}
+
+/// A numeric `width` or `height` given stays and prints `absint()` of it, a
+/// zero printing nothing; one that is not numeric is the image's own.
+#[test]
+fn a_numeric_side_given_stays() {
+    let mut site = site(vec![("medium_size_w", "300"), ("medium_size_h", "300")]);
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    let stored = r#"{"file":"2020/a.jpg","width":1000,"height":500,"sizes":{"medium":{"file":"a-300x150.jpg","width":300,"height":150,"mime-type":"image/jpeg"}}}"#;
+    site.meta = vec![
+        (20, "_wp_attached_file", b"2020/a.jpg".to_vec()),
+        (20, "_wp_attachment_metadata", meta(stored)),
+    ];
+    let image = |attr: &[(&str, Vec<u8>)]| {
+        let html = attachment_image_tag(&site, 20, Size::Named("medium"), attr, true);
+        let html = String::from_utf8(html).unwrap();
+        html.split(" src=").next().unwrap().to_string()
+    };
+    let side = |name: &'static str, value: &str| (name, value.as_bytes().to_vec());
+    assert_eq!(
+        image(&[side("width", "120")]),
+        "<img width=\"120\" height=\"150\""
+    );
+    assert_eq!(
+        image(&[side("height", "-40.5")]),
+        "<img width=\"300\" height=\"40\""
+    );
+    assert_eq!(
+        image(&[side("width", "0"), side("height", "1e2")]),
+        "<img height=\"100\""
+    );
+    assert_eq!(
+        image(&[side("width", "wide"), side("height", "")]),
+        "<img width=\"300\" height=\"150\""
+    );
+    // The filter is given a side as it was given, and the image's as an integer.
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+        attachment_image_tag(
+            &site,
+            20,
+            Size::Named("medium"),
+            &[side("width", "120")],
+            true,
+        )
+    });
+    let named = fired
+        .iter()
+        .find(|(hook, ..)| hook == "wp_get_attachment_image_attributes");
+    let attr = &named.unwrap().1;
+    assert_eq!(attr.get_str("width"), Some(&Value::String(b"120".to_vec())));
+    assert_eq!(attr.get_str("height"), Some(&Value::Int(150)));
+    let (_, fired) = hyscribe_testkit::hooks::recorded(&[], || {
+        let given = [side("height", "-40.5")];
+        attachment_image_tag(&site, 20, Size::Named("medium"), &given, true)
+    });
+    let named = fired
+        .iter()
+        .find(|(hook, ..)| hook == "wp_get_attachment_image_attributes");
+    let attr = &named.unwrap().1;
+    assert_eq!(
+        attr.get_str("height"),
+        Some(&Value::String(b"-40.5".to_vec()))
+    );
+    assert_eq!(attr.get_str("width"), Some(&Value::Int(300)));
+    // The `srcset` of an attachment by its ID is that of its size.
+    let u = "http://s.test/wp-content/uploads/2020";
+    let wanted = format!("{u}/a-300x150.jpg 300w, {u}/a.jpg 1000w");
+    assert_eq!(srcset_of(&site, 20, Size::Named("medium")), Some(wanted));
+    assert_eq!(srcset_of(&site, 21, Size::Named("medium")), None);
+}
+
 /// The filter runs before a post thumbnail's class with the sides as
 /// integers; an answer holding an array, or that is no array, is not taken.
 #[test]
@@ -343,10 +828,10 @@ fn image_attributes_are_filtered() {
         "<img width=\"1\" height=\"1\" src=\"{src}\" class=\"attachment-40x30 size-40x30 wp-post-image\" alt=\"\" decoding=\"async\" loading=\"lazy\" />"
     );
     assert_eq!(html, plain);
-    let (_, attr, args) = fired
+    let own = fired
         .iter()
-        .find(|(hook, _, _)| hook == "wp_get_attachment_image_attributes")
-        .unwrap();
+        .find(|f| f.0 == "wp_get_attachment_image_attributes");
+    let (_, attr, args) = own.unwrap();
     assert_eq!(attr.get_str("width"), Some(&Value::Int(1)));
     let Value::Object { properties, .. } = &args[0] else {
         panic!("{args:?}");
@@ -794,6 +1279,40 @@ fn the_template_pass_reads_the_metadata_it_would_add_from() {
     assert_eq!(ids, vec![vec![Value::Int(10)]; 4]);
 }
 
+/// The media list's attributes go through `wp_get_attachment_image_attributes`
+/// with the post and the box, its own sides kept as integers.
+#[test]
+fn the_list_s_attributes_go_through_their_filter() {
+    let post = attachment(20, "image/jpeg", "");
+    let attrs = vec![
+        ("src".to_string(), b"http://s.test/a.jpg".to_vec()),
+        ("alt".to_string(), b"A".to_vec()),
+    ];
+    let hook = "wp_get_attachment_image_attributes";
+    let (plain, _) = hyscribe_testkit::hooks::recorded(&[], || {
+        filtered_attributes(&post, (60, 60), &attrs, (60, 30))
+    });
+    assert_eq!(plain, (60, 30, attrs.clone()));
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let answered = Value::Array(vec![
+        (key("width"), Value::Int(-7)),
+        (key("data-x"), Value::Int(5)),
+    ]);
+    let (got, fired) = hyscribe_testkit::hooks::recorded(&[(hook, answered)], || {
+        filtered_attributes(&post, (60, 50), &attrs, (60, 30))
+    });
+    assert_eq!(got, (7, 30, vec![("data-x".to_string(), b"5".to_vec())]));
+    let sides = Value::Array(vec![
+        (Key::Int(0), Value::Int(60)),
+        (Key::Int(1), Value::Int(50)),
+    ]);
+    assert_eq!(fired[0].2[1], sides);
+    assert_eq!(
+        fired[0].1.get_str("alt"),
+        Some(&Value::String(b"A".to_vec()))
+    );
+}
+
 /// An added size is narrowed to the content width on an admin screen, where
 /// `image_constrain_size_for_editor()` is in the `edit` context.
 #[test]
@@ -912,6 +1431,7 @@ fn an_extension_changes_the_srcset_width_limit() {
             b"http://s.test/u/a-600x300.jpg",
             &json_decode(sizes.as_bytes()).unwrap(),
             b"http://s.test/u/",
+            0,
         )
         .unwrap()
     };

@@ -168,28 +168,21 @@ fn addresses_are_escaped_as_php_escapes_them() {
     assert_eq!(golden.lines().count(), 2);
 }
 
-/// A pending request older than a day, which PHP marks failed as the list
-/// shows, is not ported, nor is an action's argument.
+/// A pending request of any age is listed as it is (the write that marks it
+/// failed is the host's, before the view); an action's argument is not
+/// ported.
 #[test]
-fn stale_requests_and_actions_are_not_ported() {
+fn old_requests_are_listed_and_actions_are_not_ported() {
     let path = "/hs-admin/export-personal-data";
     let canonical = format!("{SITE}{path}");
     let request = request(&canonical, path, &BROWSER);
-    let page = privacy_requests(
-        &Role("a5requests:administrator"),
-        Requests::Export,
-        &RequestsArgs::default(),
-        &request,
-    );
-    assert!(page.is_none());
-    let stale = |variant: &'static str| {
+    for variant in ["a5requests", "j9stale", "j9edge"] {
         let role = Role(Box::leak(
             format!("{variant}:administrator").into_boxed_str(),
         ));
-        privacy_requests(&role, Requests::Export, &RequestsArgs::default(), &request).is_none()
-    };
-    // Older than a day, not a day old.
-    assert!(stale("j9stale") && !stale("j9edge"));
+        let page = privacy_requests(&role, Requests::Export, &RequestsArgs::default(), &request);
+        assert!(matches!(page, Some(Answer::Page(_))), "{variant}");
+    }
     assert!(RequestsArgs::parse("action=delete&request_id[]=861").is_none());
     assert!(RequestsArgs::parse("s[]=x").is_none());
 }

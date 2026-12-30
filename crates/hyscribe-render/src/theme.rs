@@ -364,7 +364,7 @@ pub fn classic_global_styles(
 /// classic theme's own global styles, `global`.
 pub fn with_global_styles(slug: &str, global: GlobalStyles) -> Theme {
     Theme {
-        global,
+        global: Arc::new(global),
         ..load(slug, None)
     }
 }
@@ -653,7 +653,7 @@ fn style_handles(name: &str, metadata: &Value, theme_styles: bool) -> Vec<String
 impl Theme {
     /// The theme's global settings and styles, without the site's own:
     /// `WP_Theme_JSON_Resolver::get_merged_data( 'theme' )`.
-    pub fn global_styles(&self) -> &GlobalStyles {
+    pub fn global_styles(&self) -> &Arc<GlobalStyles> {
         &self.global
     }
 

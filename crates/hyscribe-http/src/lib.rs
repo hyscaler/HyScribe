@@ -2821,7 +2821,7 @@ fn active_theme<'a>(site: &'a Site, reads: &Reads<'_>) -> &'a Theme {
         return &site.theme;
     };
     running.packaged.get_or_init(|| {
-        let global = classic_global_styles(site, reads, running);
+        let global = Arc::clone(classic_theme(site, reads, running).global_styles());
         let (slug, template) = (site.option("stylesheet"), site.option("template"));
         let features = running.theme.features(!global.base_layout());
         let formats = features.iter().find(|(name, _)| name == "post-formats");

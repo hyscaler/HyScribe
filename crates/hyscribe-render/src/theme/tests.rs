@@ -121,7 +121,7 @@ fn style_variations_are_read() {
         .collect();
     assert_eq!(titles.len(), 23);
     assert_eq!(titles[0], b"Evening");
-    assert!(std::ptr::eq(theme.global_styles(), &*theme.global));
+    assert!(std::ptr::eq(theme.global_styles(), &theme.global));
     // Built once per theme: the same slice answers every call.
     assert!(std::ptr::eq(
         theme.style_variations(),

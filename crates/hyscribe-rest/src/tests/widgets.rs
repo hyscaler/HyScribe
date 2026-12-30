@@ -434,7 +434,8 @@ fn a_widget_s_form_deletes_changes_or_leaves_it() {
 /// saved widget with the sidebar it was in, one only moved none at all.
 #[test]
 fn the_actions_of_a_widget_s_writes_name_its_sidebar() {
-    let site = listing();
+    let mut site = listing();
+    site.sidebars[0].before_widget = b"<div>".to_vec();
     let told = |hook: &str, route: (&str, &str), body: &str| {
         let ask = || answered(&site, route, body, (&site, Outcome::Written(2)));
         let (served, fired) = hyscribe_testkit::hooks::recorded(&[], ask);

@@ -3298,8 +3298,8 @@ async fn a_read_while_an_action_fires_is_made_in_the_write() {
     assert_eq!(*probing.1.lock().unwrap(), Some(1));
 }
 
-/// A page view, with no writer to ask, reads on the read session: rows
-/// and columns.
+/// A page view, with no writer to ask, reads on the read session: rows,
+/// columns, tables and indexes.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_view_reads_on_the_read_session() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -3342,13 +3342,22 @@ async fn a_page_view_reads_on_the_read_session() {
         rows: 10,
         bytes: 1000,
     };
-    let (rows, columns) = asked(&Arc::new(live), move |live| {
+    let (rows, columns, tables, indexes) = asked(&Arc::new(live), move |live| {
         (
             live.statement("hyscribe-test", &checked, bounds),
             live.columns("wp_options"),
+            ["wp_options", "wp_nope"].map(|table| live.has_table(table)),
+            live.indexes("wp_options"),
         )
     })
     .await;
+    assert_eq!(tables, [Ok(true), Ok(false)]);
+    let name = (
+        "option_name".to_string(),
+        vec!["option_name".to_string()],
+        true,
+    );
+    assert!(indexes.unwrap().contains(&name));
     assert_eq!(rows.unwrap().rows.len(), 1);
     assert!(
         columns

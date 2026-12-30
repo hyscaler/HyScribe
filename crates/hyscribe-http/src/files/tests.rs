@@ -52,6 +52,38 @@ fn reads_dates_as_apache_does() {
     }
 }
 
+/// A file's dates answer a request without tags as Apache's: 412 when it
+/// changed after `If-Unmodified-Since`, 304 when it did not change after
+/// `If-Modified-Since`, which counts only up to the present.
+#[test]
+fn dates_answer_as_apache_does() {
+    let (modified, now) = (1_700_000_000, 1_800_000_000);
+    let status = |name: header::HeaderName, unix: u64| {
+        let date = httpdate::fmt_http_date(std::time::UNIX_EPOCH + Duration::from_secs(unix));
+        let headers = HeaderMap::from_iter([(name, date.parse().unwrap())]);
+        let file = (Some(modified), "\"tag\"".to_string());
+        conditional(&headers, ("text/css", "a{}"), file, now).status()
+    };
+    for (unix, unmodified, since) in [
+        (
+            modified - 1,
+            StatusCode::PRECONDITION_FAILED,
+            StatusCode::OK,
+        ),
+        (modified, StatusCode::OK, StatusCode::NOT_MODIFIED),
+        (modified + 1, StatusCode::OK, StatusCode::NOT_MODIFIED),
+        (now, StatusCode::OK, StatusCode::NOT_MODIFIED),
+        (now + 1, StatusCode::OK, StatusCode::OK),
+    ] {
+        assert_eq!(
+            status(header::IF_UNMODIFIED_SINCE, unix),
+            unmodified,
+            "{unix}"
+        );
+        assert_eq!(status(header::IF_MODIFIED_SINCE, unix), since, "{unix}");
+    }
+}
+
 /// HyScribe's own files under `/hs-admin/` (ADR 0008): an `ETag` from their
 /// SHA-256 and no `Last-Modified`, so only the tag answers a revalidation.
 #[test]

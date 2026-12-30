@@ -1120,6 +1120,13 @@ fn extension_widgets_print_in_a_sidebar() {
         shown(renderer.sidebar_widget(b"ext_widget-2", &wrapped)),
         "unregistered"
     );
+    // Core's own widget: an instance that is `false` prints nothing, and a
+    // `before_widget` PHP's `sprintf()` refuses is not ported.
+    assert_eq!(shown(renderer.sidebar_widget(b"search-3", &wrapped)), "");
+    assert_eq!(
+        shown(renderer.sidebar_widget(b"search-2", &args(b"%d"))),
+        "not ported"
+    );
     let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
         std::sync::Arc::new(Classes);
     hyscribe_model::hooks::scoped(&dispatch, || {

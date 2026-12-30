@@ -498,6 +498,12 @@ impl Theme {
         answer.map(Value::Bool).ok_or(UNSERVED.into())
     }
 
+    /// `current_theme_supports( 'html5', $kind )`.
+    pub(crate) fn html5_supports(&self, kind: &str) -> bool {
+        let asked = [Value::String(b"html5".to_vec()), Value::String(kind.into())];
+        self.supports(&asked) == Ok(Value::Bool(true))
+    }
+
     /// The request's links and reads (SDK 0.6) come from `site`.
     pub(crate) fn read_from(&self, site: &Arc<Site>) {
         lock(&self.0).site = Some((Arc::downgrade(site), Handle::current()));

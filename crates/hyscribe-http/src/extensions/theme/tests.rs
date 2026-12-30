@@ -4800,3 +4800,54 @@ async fn tags_past_the_request_s_time_fail_the_page() {
         assert_eq!(ended.await.unwrap(), ends, "{limit:?}");
     }
 }
+
+/// The Navigation Menu widget in a sidebar prints its menu, in a `nav`
+/// named by its title where the theme supports `html5` for
+/// `navigation-widgets` and in a plain list where it does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_navigation_menu_widget_follows_the_theme_s_html5_support() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let content = include_str!("../../../../../reference/theme-tags/content.sql");
+    let widgets = "a:1:{s:3:\"nav\";a:1:{i:0;s:10:\"nav_menu-2\";}}";
+    let instance = "a:2:{i:2;a:2:{s:5:\"title\";s:4:\"Menu\";s:8:\"nav_menu\";i:961;}s:12:\"_multiwidget\";i:1;}";
+    let db = content_db(&format!(
+        "{content}
+        UPDATE wp_options SET option_value = '{widgets}' WHERE option_name = 'sidebars_widgets';
+        UPDATE wp_options SET option_value = '{instance}' WHERE option_name = 'widget_nav_menu';"
+    ))
+    .await;
+    let options = "template=hello-elementor&stylesheet=hello-elementor";
+    let site = site_on(&db, options).await;
+    let own = array(&[("id", text("nav")), ("name", text("Nav"))]);
+    let shown = || {
+        vec![
+            ThemeCall::Sidebar(own.clone()),
+            print("dynamic_sidebar", &["nav"]),
+        ]
+    };
+    let plain = on_page(&site, "/?p=1", (true, true), shown()).await;
+    let plain = String::from_utf8_lossy(&plain[1]).into_owned();
+    assert!(
+        plain.contains("<h2 class=\"widgettitle\">Menu</h2>"),
+        "{plain}"
+    );
+    assert!(plain.contains("<div class=\"menu-"), "{plain}");
+    assert!(!plain.contains("<nav "), "{plain}");
+    let (request, _, _) = page_of(&site, "/?p=1").await.unwrap();
+    let calls_shown = shown();
+    let marked = tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.classic();
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        let mut calls = hello_setup().calls;
+        calls.extend(calls_shown);
+        let answers: Vec<Vec<u8>> = calls.into_iter().map(|call| told(&theme, call)).collect();
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+        answers
+    })
+    .await
+    .unwrap();
+    let marked = String::from_utf8_lossy(marked.last().unwrap()).into_owned();
+    assert!(marked.contains("aria-label=\"Menu\"><ul"), "{marked}");
+    assert!(!marked.contains("<div class=\"menu-"), "{marked}");
+}

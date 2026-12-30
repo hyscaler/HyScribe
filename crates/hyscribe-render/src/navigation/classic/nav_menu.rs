@@ -188,7 +188,7 @@ impl NavMenuArgs {
 }
 
 /// A menu as `WP_Term`, but `term_group` and `term_taxonomy_id`, not read.
-fn wp_term(menu: &Term) -> Value {
+pub(crate) fn wp_term(menu: &Term) -> Value {
     let text = |text: &[u8]| Value::String(text.to_vec());
     let properties = [
         ("term_id", Value::Int(menu.id.cast_signed())),

@@ -277,6 +277,7 @@ impl Renderer<'_> {
         };
         // `the_widget()` numbers its widget -1.
         self.widget(widget, b"-1", &args, &instance)
+            .unwrap_or_default()
     }
 
     /// `wp_render_widget()` for a widget stored in a sidebar. A block theme
@@ -300,6 +301,7 @@ impl Renderer<'_> {
             Some((widget, instance)) if !matches!(instance, Value::Null | Value::Bool(false)) => {
                 let number = id.get(widget.id_base.len() + 1..).unwrap_or_default();
                 self.widget(widget, number, &Args::default(), &instance)
+                    .unwrap_or_default()
             }
             _ => Vec::new(),
         }
@@ -322,7 +324,7 @@ impl Renderer<'_> {
         let Some((widget, instance)) = found else {
             return self.extension_widget(id, args);
         };
-        let unported = ["media_audio", "media_video", "rss", "nav_menu"];
+        let unported = ["media_audio", "media_video", "rss"];
         let id_attr = replace(id, b"\\", b"_");
         let wrapped = sprintf(
             &args.before_widget,
@@ -341,7 +343,10 @@ impl Renderer<'_> {
             after_title: args.after_title.clone(),
         };
         let number = id.get(widget.id_base.len() + 1..).unwrap_or_default();
-        Placed::Shown(self.widget(widget, number, &args, &instance))
+        match self.widget(widget, number, &args, &instance) {
+            Some(shown) => Placed::Shown(shown),
+            None => Placed::NotPorted,
+        }
     }
 
     /// `display_callback()` of a widget an extension registered with
@@ -386,24 +391,32 @@ impl Renderer<'_> {
         }
     }
 
-    /// The widget's `widget()` output, for the instance `number`.
-    fn widget(&mut self, widget: &Widget, number: &[u8], args: &Args, instance: &Value) -> Vec<u8> {
+    /// The widget's `widget()` output, for the instance `number`; `None` for
+    /// one whose output is not ported.
+    fn widget(
+        &mut self,
+        widget: &Widget,
+        number: &[u8],
+        args: &Args,
+        instance: &Value,
+    ) -> Option<Vec<u8>> {
         match widget.id_base {
-            "archives" => self.archives_widget(number, args, instance),
-            "categories" => self.categories_widget(number, args, instance),
-            "calendar" => self.calendar_widget(args, instance),
-            "recent-posts" => self.recent_posts_widget(args, instance),
-            "recent-comments" => self.recent_comments_widget(number, args, instance),
-            "tag_cloud" => self.tag_cloud_widget(args, instance),
-            "pages" => self.pages_widget(args, instance),
-            "search" => self.search_widget(args, instance),
-            "custom_html" => self.custom_html_widget(args, instance),
-            "meta" => self.meta_widget(args, instance),
-            "text" => self.text_widget(args, instance),
-            "media_image" => self.media_image_widget(args, instance),
-            "media_gallery" => self.media_gallery_widget(args, instance),
-            "block" => self.block_widget(args, instance),
-            _ => Vec::new(),
+            "archives" => Some(self.archives_widget(number, args, instance)),
+            "categories" => Some(self.categories_widget(number, args, instance)),
+            "calendar" => Some(self.calendar_widget(args, instance)),
+            "recent-posts" => Some(self.recent_posts_widget(args, instance)),
+            "recent-comments" => Some(self.recent_comments_widget(number, args, instance)),
+            "tag_cloud" => Some(self.tag_cloud_widget(args, instance)),
+            "nav_menu" => self.nav_menu_widget(number, args, instance),
+            "pages" => Some(self.pages_widget(args, instance)),
+            "search" => Some(self.search_widget(args, instance)),
+            "custom_html" => Some(self.custom_html_widget(args, instance)),
+            "meta" => Some(self.meta_widget(args, instance)),
+            "text" => Some(self.text_widget(args, instance)),
+            "media_image" => Some(self.media_image_widget(args, instance)),
+            "media_gallery" => Some(self.media_gallery_widget(args, instance)),
+            "block" => Some(self.block_widget(args, instance)),
+            _ => Some(Vec::new()),
         }
     }
 
@@ -1094,6 +1107,7 @@ fn titled(args: &Args, title: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) mod media;
+mod nav_menu;
 pub use media::{IMAGE_SIZES, media_schema};
 
 #[cfg(test)]

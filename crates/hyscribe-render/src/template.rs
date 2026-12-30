@@ -208,6 +208,9 @@ pub(crate) struct Renderer<'a> {
     /// `WP_Widget_Recent_Comments::widget()`'s `static $first_instance`,
     /// spent once a recent comments widget has printed `#recentcomments`.
     pub(crate) recent_comments_shown: bool,
+    /// What `wp_nav_menu()` has printed in the request, which the Navigation
+    /// Menu widgets and the theme's menus share.
+    pub(crate) nav_printed: crate::navigation::Printed,
     /// `gallery_shortcode()`'s `static $instance`, counting its galleries.
     pub(crate) gallery_instances: u64,
     /// The `layout` attribute of the block being rendered, `parentLayout`
@@ -335,6 +338,7 @@ impl<'a> Renderer<'a> {
             categories_dropdown_used: false,
             calendar_widget_shown: false,
             recent_comments_shown: false,
+            nav_printed: Default::default(),
             gallery_instances: 0,
             parent_layout: None,
             unique_id: 0,

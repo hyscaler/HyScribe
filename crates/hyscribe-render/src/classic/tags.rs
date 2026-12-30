@@ -71,6 +71,7 @@ impl Classic {
         renderer.context.loading = self.loop_loading();
         renderer.autop_restored = self.autop_restored;
         renderer.unique_id = self.unique_id;
+        renderer.nav_printed = self.printed.clone();
         renderer.without_theme_json = !scope.theme_json;
         renderer
     }
@@ -79,6 +80,7 @@ impl Classic {
     pub(super) fn kept(&mut self, renderer: &Renderer<'_>) {
         self.autop_restored = renderer.autop_restored;
         self.unique_id = renderer.unique_id;
+        self.printed = renderer.nav_printed.clone();
         // Only the core blocks' own: the loaded block theme's `-theme`
         // handles and its blocks' stylesheets are not a classic theme's.
         let core = crate::theme::core_style_handles();

@@ -439,6 +439,11 @@ impl RenderSite for Reads<'_> {
         self.admin
     }
 
+    fn html5_supports(&self, kind: &str) -> bool {
+        let theme = self.extension_theme();
+        theme.is_some_and(|theme| theme.html5_supports(kind))
+    }
+
     fn viewer(&self) -> hyscribe_model::Viewer {
         let seen = |viewer: &crate::viewer::Viewer| viewer.seen.clone();
         let seen = self.viewer.as_deref().map(seen).unwrap_or_default();

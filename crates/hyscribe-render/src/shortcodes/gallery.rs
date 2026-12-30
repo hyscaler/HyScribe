@@ -78,6 +78,11 @@ impl Renderer<'_> {
         let attachments = if !att(&atts, "include").is_empty() {
             self.attached("image", &atts, None, att(&atts, "include"))
         } else {
+            // `WP_Widget_Text::_filter_gallery_shortcode_attrs()`: no `id` of an
+            // archive's Text widget is the id -1, which has no children.
+            if self.in_archive_text_widget && att(&atts, "id").is_empty() {
+                return Vec::new();
+            }
             // The children of the post, who must be readable.
             let Ok(parent) = u64::try_from(id) else {
                 return Vec::new();

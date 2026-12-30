@@ -16,15 +16,15 @@
 //! strings that are no numbers as strings.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
-use hyscribe_model::Post;
+use hyscribe_model::{Post, hooks};
 use hyscribe_phpser::{Key, Value, absint, is_empty_string, php_trim, wp_parse_id_list};
 
-use super::{Args, titled, widget_title};
+use super::{Args, display_args, text_value, title_filter, titled, widget_object, with_defaults};
 use crate::attachment::{
     ImageOptions, Size, attachment_image, attachment_is_image, attachment_url, metadata,
 };
 use crate::media::{Filter, Given, Loading};
-use crate::shortcodes::{given, set_att, set_key};
+use crate::shortcodes::{given, set_att};
 use crate::site::Site;
 use crate::template::Renderer;
 
@@ -97,25 +97,83 @@ pub fn media_schema(base: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+fn media_defaults(base: &str, instance: &Value) -> Value {
+    let defaults = media_schema(base).iter().map(|&(name, default)| {
+        let value = match name {
+            "width" | "height" | "attachment_id" => Value::Int(0),
+            "columns" => Value::Int(3),
+            "link_target_blank" | "orderby_random" => Value::Bool(false),
+            _ => text_value(default),
+        };
+        (name, value)
+    });
+    with_defaults(defaults.collect(), instance)
+}
+
+/// PHP checks the selection and prints the title before filtering the media.
+fn media_start(
+    args: &Args,
+    instance: &Value,
+    number: &[u8],
+    base: &str,
+    name: &str,
+    hook: &str,
+) -> (Vec<u8>, Option<Value>) {
+    let title = instance
+        .get_str("title")
+        .map(Value::to_php_string)
+        .unwrap_or_default();
+    let title = title_filter(title, || {
+        vec![media_defaults(base, instance), text_value(base)]
+    });
+    let mut out = args.before_widget.clone();
+    out.extend(titled(args, &title));
+    let filtered = hooks::has_filter(hook).then(|| {
+        let id = [base.as_bytes(), b"-", number].concat();
+        let display = display_args(args, (number != b"-1").then_some((&id, name)));
+        hooks::apply_filters(
+            hook,
+            media_defaults(base, instance),
+            &[&display, &widget_object(base, number)],
+        )
+    });
+    (out, filtered)
+}
+
 impl Renderer<'_> {
     /// `WP_Widget_Media_Image::widget()`: nothing without an attachment or
     /// a URL; the wrapper and title alone for an attachment that is no
     /// image and no URL; else the title and the image, linked and
     /// captioned as the instance asks.
-    pub(super) fn media_image_widget(&mut self, args: &Args, instance: &Value) -> Vec<u8> {
+    pub(super) fn media_image_widget(
+        &mut self,
+        number: &[u8],
+        args: &Args,
+        instance: &Value,
+    ) -> Vec<u8> {
         let site = self.context.site;
-        // `wp_parse_args()` of the schema's defaults: a key given keeps
-        // its value, even null.
-        let field = |name: &str, default: Value| instance.get_str(name).cloned().unwrap_or(default);
-        let text = |name: &str| field(name, Value::String(Vec::new()));
-        let attachment_id = field("attachment_id", Value::Int(0));
-        let url = text("url");
-        let attachment = attachment_post(site, &attachment_id);
-        if attachment.is_none() && url.is_empty() {
+        let attachment = |instance: &Value| {
+            instance
+                .get_str("attachment_id")
+                .and_then(|id| attachment_post(site, id))
+        };
+        let stored = attachment(instance);
+        if stored.is_none() && !super::checked(instance, "url") {
             return Vec::new();
         }
-        let mut out = args.before_widget.clone();
-        out.extend(titled(args, &widget_title(instance, b"")));
+        let (mut out, filtered) = media_start(
+            args,
+            instance,
+            number,
+            "media_image",
+            "Image",
+            "widget_media_image_instance",
+        );
+        let attachment = filtered.as_ref().map_or(stored, attachment);
+        let instance = filtered.as_ref().unwrap_or(instance);
+        let field = |name: &str, default: Value| instance.get_str(name).cloned().unwrap_or(default);
+        let text = |name: &str| field(name, Value::String(Vec::new()));
+        let url = text("url");
         let image = attachment.filter(|post| attachment_is_image(site, post));
         let (width, height) = (
             field("width", Value::Int(0)),
@@ -238,27 +296,46 @@ impl Renderer<'_> {
     /// attachments only (ID 0 is the global post, which `get_post_type( 0 )`
     /// reads), else the title and `gallery_shortcode()` of the instance,
     /// linked as `link_type` asks and in random order for `orderby_random`.
-    pub(super) fn media_gallery_widget(&mut self, args: &Args, instance: &Value) -> Vec<u8> {
+    pub(super) fn media_gallery_widget(
+        &mut self,
+        number: &[u8],
+        args: &Args,
+        instance: &Value,
+    ) -> Vec<u8> {
         let site = self.context.site;
-        let ids = instance.get_str("ids").filter(|ids| !ids.is_empty());
-        let Some(ids) = ids else {
-            return Vec::new();
-        };
-        // `get_post_type( 0 )` is the global post's.
-        let is_attachment = |id: u64| {
+        let valid = |id: u64| {
             match id {
                 0 => self.context.global_post(),
                 id => site.post(id),
             }
             .is_some_and(|post| post.post_type == "attachment")
         };
-        let ids = wp_parse_id_list(ids);
-        if !ids.iter().copied().all(is_attachment) {
+        let Some(ids) = instance.get_str("ids").filter(|ids| !ids.is_empty()) else {
+            return Vec::new();
+        };
+        if !wp_parse_id_list(ids).into_iter().all(valid) {
             return Vec::new();
         }
-        let mut out = args.before_widget.clone();
-        out.extend(titled(args, &widget_title(instance, b"")));
-        out.extend(self.gallery_shortcode(gallery_attributes(instance)));
+        let (mut out, filtered) = media_start(
+            args,
+            instance,
+            number,
+            "media_gallery",
+            "Gallery",
+            "widget_media_gallery_instance",
+        );
+        let allowed = filtered.as_ref().is_none_or(|answer| {
+            let ids = answer
+                .get_str("ids")
+                .map(wp_parse_id_list)
+                .unwrap_or_default();
+            !ids.is_empty() && ids.len() <= 100 && ids.into_iter().all(valid)
+        });
+        if allowed {
+            out.extend(
+                self.gallery_shortcode(gallery_attributes(filtered.as_ref().unwrap_or(instance))),
+            );
+        }
         out.extend_from_slice(&args.after_widget);
         out
     }
@@ -422,25 +499,14 @@ fn url_image(
 /// instance over the schema's defaults, with `link` from `link_type`, and
 /// `rand` for `orderby` when `orderby_random` is set.
 fn gallery_attributes(instance: &Value) -> Vec<(Key, Value)> {
-    let text = |value: &str| Value::String(value.as_bytes().to_vec());
-    let mut attributes: Vec<(Key, Value)> = [
-        ("title", text("")),
-        ("ids", Value::Array(Vec::new())),
-        ("columns", Value::Int(3)),
-        ("size", text("thumbnail")),
-        ("link_type", text("post")),
-        ("orderby_random", Value::Bool(false)),
-    ]
-    .into_iter()
-    .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value))
-    .collect();
-    for (key, value) in instance.as_array().unwrap_or_default() {
-        set_key(&mut attributes, key.clone(), value.clone());
-    }
+    let mut attributes = media_defaults("media_gallery", instance)
+        .as_array()
+        .unwrap_or_default()
+        .to_vec();
     let link = given(&attributes, "link_type").cloned().unwrap_or_default();
     set_att(&mut attributes, "link", link);
     if given(&attributes, "orderby_random").is_some_and(|random| !random.is_empty()) {
-        set_att(&mut attributes, "orderby", text("rand"));
+        set_att(&mut attributes, "orderby", text_value("rand"));
     }
     attributes
 }

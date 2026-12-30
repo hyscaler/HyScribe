@@ -58,15 +58,15 @@ impl Renderer<'_> {
         let flag = |name| attributes.get_str(name).is_some_and(|v| !v.is_empty());
         let kind = attributes
             .get_str("type")
-            .map(Value::to_php_string)
-            .unwrap_or_default();
+            .map_or_else(|| b"monthly".to_vec(), Value::to_php_string);
         let dropdown = flag("displayAsDropdown");
-        let format = if dropdown {
-            Format::Option
-        } else {
-            Format::Html
+        let Some((args, _)) = self.filtered_archives(&kind, flag("showPostCounts"), dropdown, None)
+        else {
+            return Vec::new();
         };
-        let archives = self.archive_links(&kind, format, flag("showPostCounts"));
+        let kind = args.kind.clone();
+        // The block forces `echo` to 0: the list is returned, whatever the filter says.
+        let archives = self.archive_links_with(&args).unwrap_or_default();
         let class = if dropdown {
             "wp-block-archives-dropdown"
         } else {
@@ -109,13 +109,12 @@ impl Renderer<'_> {
         [format!("<ul {wrapper}>").as_bytes(), &archives, b"</ul>"].concat()
     }
 
-    /// `wp_get_archives()` of `kind` in `format`, `''` as monthly.
-    pub(crate) fn archive_links(
+    pub(crate) fn archive_arguments(
         &self,
         kind: &[u8],
         format: Format,
         show_post_count: bool,
-    ) -> Vec<u8> {
+    ) -> ArchiveArgs {
         let request = self.context.request;
         let var = |name| {
             request
@@ -125,7 +124,7 @@ impl Renderer<'_> {
                 .to_string()
                 .into_bytes()
         };
-        let args = ArchiveArgs {
+        ArchiveArgs {
             post_type: "post".into(),
             kind: kind.to_vec(),
             format,
@@ -141,8 +140,7 @@ impl Renderer<'_> {
             week: var("w"),
             // `get_the_ID()`: the post of the loop the block is in.
             current: self.context.post_id.or(request.post),
-        };
-        self.archive_links_with(&args).unwrap_or_default()
+        }
     }
 
     /// `wp_get_archives( $args )`, `echo` aside; `None` where what is

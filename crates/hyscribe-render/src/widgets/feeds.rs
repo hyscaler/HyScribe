@@ -45,7 +45,7 @@ fn navigation_label(title: &[u8], unnamed: &str) -> Vec<u8> {
 impl Renderer<'_> {
     /// Whether `navigation_widgets_format` leaves the format at `html5`,
     /// which a theme that supports `html5` for `navigation-widgets` gets.
-    fn html5_navigation(&self) -> bool {
+    pub(super) fn html5_navigation(&self) -> bool {
         let supported = self.html5("navigation-widgets");
         let format = Value::String(if supported { "html5" } else { "xhtml" }.into());
         let format = apply_filters_among_untyped_with(
@@ -64,7 +64,15 @@ impl Renderer<'_> {
         (title, unnamed): (&[u8], &str),
         list: Vec<u8>,
     ) -> Vec<u8> {
-        if !self.html5_navigation() {
+        Self::wrap_navigation(self.html5_navigation(), (title, unnamed), list)
+    }
+
+    pub(super) fn wrap_navigation(
+        html5: bool,
+        (title, unnamed): (&[u8], &str),
+        list: Vec<u8>,
+    ) -> Vec<u8> {
+        if !html5 {
             return list;
         }
         let label = navigation_label(title, unnamed);
@@ -117,7 +125,7 @@ impl Renderer<'_> {
                 b"Unknown Feed".to_vec()
             };
         }
-        let mut title = filtered_title(&title);
+        let mut title = filtered_title(title, instance, "rss");
         if !is_empty_string(&title) {
             title = self.rss_title(&title, (&url, &link), instance);
         }
@@ -266,7 +274,7 @@ impl Renderer<'_> {
         let Some(menu) = found.and_then(|found| menu_object(&menus, found)) else {
             return Some(Vec::new());
         };
-        let title = widget_title(instance, b"");
+        let title = widget_title(instance, b"", "nav_menu");
         let text = |text: &[u8]| Value::String(text.to_vec());
         let key = |name: &str| Key::String(name.as_bytes().to_vec());
         let mut given = vec![
@@ -294,24 +302,30 @@ impl Renderer<'_> {
                 (key("widget_name"), text(b"Navigation Menu")),
             ])
         };
-        let given = apply_filters_among_with(
+        let core = Value::Array(given.clone());
+        let answered = apply_filters_among_with(
             "widget_nav_menu_args",
             Value::Array(given),
             || vec![wp_term("nav_menu", &menu), wrappers(), instance.clone()],
             Vec::new(),
         );
-        let args_of = NavMenuArgs::parse(site, &given);
-        let echo = args_of
-            .array
-            .iter()
-            .find(|(name, _)| name.to_php_string() == b"echo");
-        let echo = echo.is_some_and(|(_, echo)| !echo.is_empty());
-        let printed = match wp_nav_menu(site, request, &args_of, &mut self.nav_printed) {
-            NavMenu::Printed(markup) => markup,
-            NavMenu::False => Vec::new(),
-            NavMenu::PageMenu(array) => wp_page_menu(&self.context, &array)?,
-            NavMenu::NotPorted => return None,
+        // An answer `wp_nav_menu()` does not port leaves core's own arguments.
+        let mut run = |given: &Value| {
+            let args_of = NavMenuArgs::parse(site, given);
+            let echo = args_of
+                .array
+                .iter()
+                .find(|(name, _)| name.to_php_string() == b"echo");
+            let echo = echo.is_some_and(|(_, echo)| !echo.is_empty());
+            let printed = match wp_nav_menu(site, request, &args_of, &mut self.nav_printed) {
+                NavMenu::Printed(markup) => markup,
+                NavMenu::False => Vec::new(),
+                NavMenu::PageMenu(array) => wp_page_menu(&self.context, &array)?,
+                NavMenu::NotPorted => return None,
+            };
+            Some((printed, echo))
         };
+        let (printed, echo) = run(&answered).or_else(|| run(&core))?;
         let mut out = args.before_widget.clone();
         out.extend(titled(args, &title));
         if echo {

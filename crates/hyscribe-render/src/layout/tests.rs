@@ -228,3 +228,159 @@ fn float_gaps_are_zero_or_rejected() {
     assert_eq!(gap(-0.0), string("0"));
     assert_eq!(gap(1.5), Value::Null);
 }
+
+#[test]
+fn grid_numbers_are_cast_only_for_css() {
+    let css = |json: &str| {
+        let layout = json_decode(json.as_bytes()).unwrap();
+        let gap = Gap {
+            supported: false,
+            value: &Value::Null,
+            skip: false,
+            fallback: &Value::Null,
+            spacing: None,
+        };
+        stylesheet(&layout_style(".g", &layout, &gap))
+    };
+    assert_eq!(
+        css(r#"{"type":"grid","columnCount":" 2.9 ","rowCount":3.7}"#),
+        ".g{grid-template-columns:repeat(2, minmax(0, 1fr));grid-template-rows:repeat(3, minmax(1rem, auto));}"
+    );
+    for bad in ["true", "[]", r#""2px""#, "0.8", r#""0.0""#] {
+        let layout = format!(r#"{{"type":"grid","columnCount":{bad},"rowCount":5}}"#);
+        assert_eq!(css(&layout), css(r#"{"type":"grid"}"#));
+        let layout = format!(r#"{{"type":"grid","columnCount":2,"rowCount":{bad}}}"#);
+        assert_eq!(css(&layout), css(r#"{"type":"grid","columnCount":2}"#));
+    }
+    assert_eq!(
+        css(r#"{"type":"constrained","contentSize":12,"wideSize":true,"justifyContent":[]}"#),
+        ""
+    );
+    let child = |json: &str| {
+        let values = child_values(json_decode(json.as_bytes()).as_ref());
+        stylesheet(&child_layout_style(".x", &values, None))
+    };
+    assert_eq!(
+        child(r#"{"columnSpan":"2px","columnStart":0.9,"rowStart":true,"rowSpan":[]}"#),
+        ""
+    );
+    assert_eq!(
+        child(r#"{"columnStart":"2e0","columnSpan":3.7,"rowStart":-2.5,"rowSpan":"4.2"}"#),
+        child(r#"{"columnStart":2,"columnSpan":3,"rowStart":-2,"rowSpan":4}"#)
+    );
+    assert_eq!(
+        child(r#"{"rowSpan":"4.2","rowStart":"0.1"}"#),
+        ".x{grid-row:span 4;}"
+    );
+}
+
+#[test]
+fn layouts_use_the_first_safe_registered_gap() {
+    let user = br#"{"version":3,"isGlobalStylesUserThemeJSON":true,"styles":{"spacing":{"blockGap":"7px"},"blocks":{"core/group":{"spacing":{"blockGap":"5px"},"variations":{"airy":{"spacing":{"blockGap":{"left":0,"top":"bad("}}},"bad":{"spacing":{"blockGap":"bad("}}}}}}}"#;
+    let styles = ["airy", "bad", "plain"].map(|name| ("core/group".into(), name.into()));
+    let global = crate::theme::twentytwentyfive_with(user, &styles).global;
+    let types = load(br#"{"x":{"supports":{"layout":{"default":{}},"__experimentalLayout":{"default":{"type":"flex"}},"spacing":{"blockGap":{"__experimentalDefault":"bad("}}}}}"#);
+    let render = |global: &GlobalStyles, json: &str| {
+        let attributes = json_decode(json.as_bytes()).unwrap();
+        let block = LayoutBlock {
+            name: "core/group",
+            block_type: &types[b"x".as_slice()],
+            attributes: &attributes,
+            parent_layout: None,
+            first_chunk: None,
+            disable_styles: false,
+        };
+        let (html, rules) = render_layout(&block, global, b"<div></div>".to_vec());
+        (String::from_utf8(html).unwrap(), stylesheet(&rules))
+    };
+    let gap = |global: &GlobalStyles, classes: &str| {
+        let attrs = format!(
+            r#"{{"className":"{classes}","style":{{"spacing":{{"blockGap":{{"top":"2px"}}}}}}}}"#
+        );
+        let (html, css) = render(global, &attrs);
+        assert!(html.contains("is-layout-flex"), "{html}");
+        css
+    };
+    assert!(
+        gap(
+            &global,
+            "x-is-style-plain is-style-default is-style-unknown is-style-airy"
+        )
+        .ends_with("{gap:2px 0;}")
+    );
+    for classes in [
+        "is-style-bad is-style-airy",
+        "is-style-plain is-style-airy",
+        "is-style-airy\\tother",
+        "",
+    ] {
+        assert!(
+            gap(&global, classes).ends_with("{gap:2px 5px;}"),
+            "{classes}"
+        );
+    }
+    let classic = |root: &str| {
+        let json = format!(
+            r#"{{"version":3,"settings":{{"spacing":{{"blockGap":true}}}},"styles":{{"spacing":{{"blockGap":"{root}"}},"blocks":{{"core/group":{{"spacing":{{"blockGap":"bad("}}}}}}}}}}"#
+        );
+        crate::theme::classic_global_styles((Some(json.as_bytes()), None), None, &|_| {
+            Value::Bool(false)
+        })
+    };
+    assert!(gap(&classic("7px"), "").ends_with("{gap:2px 7px;}"));
+    assert!(gap(&classic("bad("), "").ends_with("{gap:2px 0.5em;}"));
+    let (html, _) = render(
+        &global,
+        r#"{"className":1,"layout":{"type":"flex","orientation":true,"justifyContent":42}}"#,
+    );
+    assert!(
+        !html.contains("is-1") && !html.contains("is-content-justification"),
+        "{html}"
+    );
+}
+
+/// Every case of `reference/layout/extra.sh`: grid values and sizes of
+/// other types, and the gap of a registered style variation.
+#[test]
+fn extra_cases_match_php() {
+    let user = br#"{"version":3,"isGlobalStylesUserThemeJSON":true,"styles":{"spacing":{"blockGap":"7px"},"blocks":{"core/group":{"spacing":{"blockGap":"5px"},"variations":{"airy":{"spacing":{"blockGap":"3px"}},"plain":{"spacing":{"blockGap":"bad("}}}}}}}"#;
+    let styles = ["airy", "plain"].map(|name| ("core/group".into(), name.into()));
+    let global = crate::theme::twentytwentyfive_with(user, &styles).global;
+    let golden = include_str!("../../tests/golden/layout-extra.tsv");
+    let mut failures = Vec::new();
+    for line in golden.lines() {
+        let mut fields = line.split('\t').map(unhex);
+        let mut field = || fields.next().unwrap();
+        let (name, attrs, parent, content, php, php_css) =
+            (field(), field(), field(), field(), field(), field());
+        let name = String::from_utf8(name).unwrap();
+        let attributes = json_decode(&attrs).unwrap();
+        let parent = json_decode(&parent).filter(|p| *p != Value::Null);
+        let block = LayoutBlock {
+            name: &name,
+            block_type: block_type(&name).unwrap(),
+            attributes: &attributes,
+            parent_layout: parent.as_ref(),
+            first_chunk: None,
+            disable_styles: false,
+        };
+        let (html, rules) = render_layout(&block, &global, content.clone());
+        let css = stylesheet(&rules);
+        if html != php || css.as_bytes() != php_css {
+            failures.push(format!(
+                "{name} {}\n  php:  {}\n  ours: {}\n  php css:  {}\n  ours css: {css}",
+                String::from_utf8_lossy(&attrs),
+                String::from_utf8_lossy(&php),
+                String::from_utf8_lossy(&html),
+                String::from_utf8_lossy(&php_css)
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} differ:\n{}",
+        failures.len(),
+        failures[..failures.len().min(5)].join("\n")
+    );
+    assert_eq!(golden.lines().count(), 30);
+}

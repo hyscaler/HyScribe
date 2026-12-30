@@ -215,6 +215,8 @@ pub(crate) struct Renderer<'a> {
     /// `WP_Widget_Categories::widget()`'s `static $first_dropdown`, spent
     /// once a categories widget has printed its dropdown.
     pub(crate) categories_dropdown_used: bool,
+    /// An archive's Text widget must not list the whole gallery.
+    pub(crate) in_archive_text_widget: bool,
     /// `WP_Widget_Calendar::$instance`: whether a calendar widget has
     /// printed, after which none is `#calendar_wrap`.
     pub(crate) calendar_widget_shown: bool,
@@ -363,6 +365,7 @@ impl<'a> Renderer<'a> {
             latest_posts_open: Vec::new(),
             categories_blocks: 0,
             categories_dropdown_used: false,
+            in_archive_text_widget: false,
             calendar_widget_shown: false,
             recent_comments_shown: false,
             nav_printed: Default::default(),

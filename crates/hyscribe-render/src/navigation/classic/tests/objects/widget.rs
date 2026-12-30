@@ -195,17 +195,18 @@ fn widget_prints_as_php_prints_it() {
     assert_eq!((blocks, sidebars), (27, 4));
 }
 
-/// A fallback the host does not port keeps the sidebar from being served.
+/// A fallback the host does not port in an extension's answer leaves
+/// core's arguments, and the widget is served.
 #[test]
-fn a_fallback_not_ported_is_not_served() {
+fn a_fallback_not_ported_leaves_core_arguments() {
     let theme = twentytwentyfive();
     let mut site = golden_site_of(GOLDEN);
     let stored = "a:2:{i:2;a:1:{s:8:\"nav_menu\";i:4;}s:12:\"_multiwidget\";i:1;}";
     site.options.push(("widget_nav_menu", stored.into()));
     let request = home();
     for (flags, served) in [
-        ("args-pages", false),
-        ("args-callback", false),
+        ("args-pages", true),
+        ("args-callback", true),
         ("args-fallback", true),
     ] {
         let placed = hooks::scoped(&dispatch(flags), || {

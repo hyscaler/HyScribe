@@ -1651,3 +1651,746 @@ fn wp_meta_prints_in_the_meta_widget() {
         "{html}"
     );
 }
+
+fn data(json: &str) -> Value {
+    hyscribe_phpser::json_decode(json.as_bytes()).unwrap()
+}
+
+fn sample_widget(site: &dyn Site, base: &str, settings: &str) -> Option<String> {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let widget = super::WIDGETS.iter().find(|w| w.id_base == base).unwrap();
+    let args = super::Args {
+        before_widget: b"<div class=\"widget_block\">".to_vec(),
+        after_widget: b"</div>".to_vec(),
+        before_title: b"<h2>".to_vec(),
+        after_title: b"</h2>".to_vec(),
+    };
+    let mut renderer = Renderer::new(&theme, site, &request);
+    renderer
+        .widget(widget, b"3", &args, &data(settings))
+        .map(|html| String::from_utf8(html).unwrap())
+}
+
+struct WidgetPriorities;
+
+impl hyscribe_model::hooks::Dispatch for WidgetPriorities {
+    fn attached(&self, name: &str) -> bool {
+        matches!(
+            name,
+            "widget_title" | "widget_text" | "widget_text_content" | "widget_block_content"
+        )
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn filtering(
+        &self,
+        hook: &str,
+        value: Value,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        let text = |bytes: &[u8]| Value::String(bytes.to_vec());
+        assert_eq!(args.len(), 2);
+        assert_eq!(core(Some(7), value.clone()), value);
+        let at_ten = core(Some(10), value);
+        match hook {
+            "widget_title" => {
+                assert_eq!(args[1], text(b"text"));
+                assert_eq!(args[0].get_str("filter"), Some(&text(b"content")));
+                assert_eq!(at_ten, text(b"&lt;x&gt;"));
+                core(None, text(b"<b>Title</b>"))
+            }
+            "widget_text" | "widget_text_content" => {
+                assert_eq!(
+                    args[0],
+                    data(r#"{"title":"<x>","text":"[demo]","filter":true,"visual":true}"#)
+                );
+                assert_eq!(args[1], data(r#"{"id_base":"text","number":3}"#));
+                assert_eq!(at_ten.to_php_string().trim_ascii(), b"[demo]");
+                let done = core(Some(11), at_ten);
+                let expected = if hook == "widget_text" {
+                    "[demo]"
+                } else {
+                    "expanded"
+                };
+                assert_eq!(done.to_php_string().trim_ascii(), expected.as_bytes());
+                core(None, done)
+            }
+            _ => {
+                assert_eq!(args[1], data(r#"{"id_base":"block","number":3}"#));
+                assert_eq!(at_ten, text(b"<p class=\"wp-block-paragraph\">x</p>"));
+                core(None, text(b"[demo]"))
+            }
+        }
+    }
+
+    fn shortcode_tags(&self) -> Vec<String> {
+        vec!["demo".into()]
+    }
+
+    fn shortcode(&self, _: &str, _: Value, _: Value) -> Option<Value> {
+        Some(Value::String(b"expanded".to_vec()))
+    }
+}
+
+#[test]
+fn text_and_block_callbacks_run_among_core_filters() {
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://wp.test".to_vec(),
+    };
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(WidgetPriorities);
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        let text = sample_widget(
+            &site,
+            "text",
+            r#"{"title":"<x>","text":"[demo]","filter":"content"}"#,
+        )
+        .unwrap();
+        assert!(text.contains("<h2><b>Title</b></h2>"), "{text}");
+        assert!(text.contains("expanded") && !text.contains("<p>"), "{text}");
+        let block = sample_widget(
+            &site,
+            "block",
+            r#"{"content":"<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            block,
+            r#"<div class="widget_block widget_text">expanded</div>"#
+        );
+    });
+    for filter in [true, false] {
+        let settings = format!(r#"{{"text":"[gallery]","filter":{filter}}}"#);
+        let shown = sample_widget(&site, "text", &settings).unwrap();
+        assert!(
+            !shown.contains("[gallery]") && !shown.contains("<p>"),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn custom_html_simulates_text_and_block_defaults_cross_the_hooks() {
+    use hyscribe_testkit::hooks::recorded;
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://wp.test".to_vec(),
+    };
+    let answers = [("widget_text", Value::String(b"changed".to_vec()))];
+    let (html, fired) = recorded(&answers, || {
+        sample_widget(&site, "custom_html", r#"{"content":"old","extra":1}"#)
+    });
+    assert!(html.unwrap().contains("changed"));
+    let calls: Vec<_> = fired
+        .iter()
+        .filter(|(hook, ..)| hook.starts_with("widget_"))
+        .collect();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(
+        calls[0].2,
+        vec![
+            data(r#"{"title":"","content":"old","extra":1}"#),
+            data(r#""custom_html""#)
+        ]
+    );
+    assert_eq!(
+        calls[1].2,
+        vec![
+            data(r#"{"title":"","extra":1,"text":"old","filter":false,"visual":false}"#),
+            data(r#"{"id_base":"custom_html","number":3}"#)
+        ]
+    );
+    assert_eq!(calls[2].1, answers[0].1);
+    let (html, fired) = recorded(&[], || sample_widget(&site, "block", "{}"));
+    assert_eq!(html.unwrap(), r#"<div class="widget_block"></div>"#);
+    let (named, renamed) = recorded(
+        &[("widget_block_dynamic_classname", data(r#""a\"b""#))],
+        || sample_widget(&site, "block", r#"{"content":"<!-- wp:search /-->"}"#),
+    );
+    assert!(named.unwrap().starts_with(r#"<div class="a&quot;b">"#));
+    let class = renamed
+        .iter()
+        .find(|f| f.0 == "widget_block_dynamic_classname")
+        .unwrap();
+    assert_eq!(class.1, super::text_value("widget_block widget_search"));
+    assert_eq!(class.2, [super::text_value("core/search")]);
+    let block = fired
+        .iter()
+        .find(|f| f.0 == "widget_block_content")
+        .unwrap();
+    assert_eq!(block.2[0], data(r#"{"content":""}"#));
+}
+
+#[test]
+fn media_filters_get_typed_defaults_after_the_title_and_cannot_bypass_checks() {
+    use hyscribe_testkit::hooks::recorded;
+    let site = attached(&data(
+        r#"{"attachments":[[20,"image/jpeg","","http://wp.test/photo.jpg",{}]]}"#,
+    ));
+    let image = r#"{"url":"http://wp.test/old","title":"First","extra":1}"#;
+    let answer = data(r#"{"url":"http://wp.test/new","title":"Last","alt":"a\"b"}"#);
+    let (html, calls) = recorded(&[("widget_media_image_instance", answer)], || {
+        sample_widget(&site, "media_image", image)
+    });
+    let html = html.unwrap();
+    assert!(
+        html.contains("<h2>First</h2><img")
+            && html.contains("http://wp.test/new")
+            && html.contains("a&quot;b"),
+        "{html}"
+    );
+    let widgets: Vec<_> = calls
+        .iter()
+        .filter(|f| f.0.starts_with("widget_"))
+        .collect();
+    assert_eq!(widgets[0].0, "widget_title");
+    assert_eq!(widgets[0].2[1], data(r#""media_image""#));
+    assert_eq!(widgets[1].0, "widget_media_image_instance");
+    assert_eq!(widgets[1].1, widgets[0].2[0]);
+    assert_eq!(
+        widgets[1].1,
+        data(
+            r#"{"size":"medium","width":0,"height":0,"caption":"","alt":"","link_type":"custom","link_url":"","image_classes":"","link_classes":"","link_rel":"","link_target_blank":false,"image_title":"","attachment_id":0,"url":"http://wp.test/old","title":"First","extra":1}"#
+        )
+    );
+    assert_eq!(
+        widgets[1].2[0].get_str("widget_id"),
+        Some(&data(r#""media_image-3""#))
+    );
+    assert_eq!(
+        widgets[1].2[1],
+        data(r#"{"id_base":"media_image","number":3}"#)
+    );
+    let (html, _) = recorded(
+        &[(
+            "widget_media_image_instance",
+            data(r#"{"attachment_id":1}"#),
+        )],
+        || sample_widget(&site, "media_image", image),
+    );
+    assert!(!html.unwrap().contains("<img"));
+    let gallery = r#"{"ids":[20],"title":"Photos"}"#;
+    for ids in ["[1]", "[]", r#"", ""#] {
+        let answer = data(&format!(r#"{{"ids":{ids}}}"#));
+        let (html, calls) = recorded(&[("widget_media_gallery_instance", answer)], || {
+            sample_widget(&site, "media_gallery", gallery)
+        });
+        assert!(html.unwrap().ends_with("<h2>Photos</h2></div>"));
+        let call = calls
+            .iter()
+            .find(|f| f.0 == "widget_media_gallery_instance")
+            .unwrap();
+        assert_eq!(
+            call.1,
+            data(
+                r#"{"title":"Photos","ids":[20],"columns":3,"size":"thumbnail","link_type":"post","orderby_random":false}"#
+            )
+        );
+        assert_eq!(
+            call.2[0].get_str("widget_name"),
+            Some(&data(r#""Gallery""#))
+        );
+        assert_eq!(call.2[1], data(r#"{"id_base":"media_gallery","number":3}"#));
+    }
+    let (html, calls) = recorded(&[], || {
+        sample_widget(&site, "media_gallery", r#"{"ids":[1]}"#)
+    });
+    assert_eq!(html.unwrap(), "");
+    assert!(calls.iter().all(|call| !call.0.starts_with("widget_")));
+    let markup = signed("media_image", &hyscribe_phpser::encode(&data(image)));
+    let signed_site = Widgets {
+        install: site.install,
+        options: vec![],
+    };
+    let (_, calls) = recorded(&[], || {
+        Renderer::new(&twentytwentyfive(), &signed_site, &Request::default())
+            .render(markup.as_bytes())
+    });
+    let call = calls
+        .iter()
+        .find(|f| f.0 == "widget_media_image_instance")
+        .unwrap();
+    assert_eq!(call.2[0].as_array().unwrap().len(), 4);
+    assert_eq!(call.2[1], data(r#"{"id_base":"media_image","number":-1}"#));
+}
+
+#[test]
+fn list_filters_take_php_arguments_after_the_title() {
+    use hyscribe_testkit::hooks::recorded;
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://wp.test".to_vec(),
+    };
+    for (base, hook, expected) in [
+        (
+            "recent-posts",
+            "widget_posts_args",
+            r#"{"posts_per_page":2,"no_found_rows":true,"post_status":"publish","ignore_sticky_posts":true}"#,
+        ),
+        (
+            "recent-comments",
+            "widget_comments_args",
+            r#"{"number":2,"status":"approve","post_status":"publish"}"#,
+        ),
+        (
+            "pages",
+            "widget_pages_args",
+            r#"{"title_li":"","echo":0,"sort_column":"menu_order, post_title","exclude":"4"}"#,
+        ),
+        (
+            "archives",
+            "widget_archives_args",
+            r#"{"type":"monthly","show_post_count":"1"}"#,
+        ),
+        (
+            "archives",
+            "widget_archives_dropdown_args",
+            r#"{"type":"monthly","format":"option","show_post_count":"1"}"#,
+        ),
+        (
+            "categories",
+            "widget_categories_args",
+            r#"{"orderby":"name","show_count":true,"hierarchical":false,"title_li":""}"#,
+        ),
+        (
+            "categories",
+            "widget_categories_dropdown_args",
+            r#"{"orderby":"name","show_count":true,"hierarchical":false,"show_option_none":"Select Category","id":"cat"}"#,
+        ),
+    ] {
+        let dropdown = hook.contains("dropdown");
+        let instance = format!(r#"{{"number":-2,"count":1,"exclude":"4","dropdown":{dropdown}}}"#);
+        let (html, calls) = recorded(&[], || sample_widget(&site, base, &instance));
+        assert!(html.is_some(), "{hook}");
+        let position = |name| calls.iter().position(|call| call.0 == name).unwrap();
+        let title = position("widget_title");
+        let query = position(hook);
+        assert!(title < query);
+        assert_eq!(calls[title].2, [data(&instance), super::text_value(base)]);
+        assert_eq!(calls[query].1, data(expected), "{hook}");
+        assert_eq!(calls[query].2, [data(&instance)]);
+        if !dropdown && matches!(base, "archives" | "categories") {
+            assert!(position("navigation_widgets_format") < query);
+        }
+    }
+    let (html, calls) = recorded(
+        &[("widget_meta_poweredby", super::text_value("<li>New</li>"))],
+        || sample_widget(&site, "meta", "{}"),
+    );
+    let html = html.unwrap();
+    assert!(html.contains("<li>New</li>") && !html.contains("WordPress.org"));
+    let powered = calls
+        .iter()
+        .position(|call| call.0 == "widget_meta_poweredby")
+        .unwrap();
+    assert_eq!(calls[powered].2, [data("{}")]);
+    assert_eq!(
+        calls[powered].1,
+        super::text_value(r#"<li><a href="https://wordpress.org/">WordPress.org</a></li>"#)
+    );
+    assert!(powered < calls.iter().position(|call| call.0 == "wp_meta").unwrap());
+}
+
+#[test]
+fn widget_queries_take_bounded_changes_and_refuse_other_lists() {
+    use hyscribe_testkit::hooks::recorded;
+    let install = || crate::fixture::DefaultInstall {
+        home: b"http://wp.test".to_vec(),
+    };
+    let site = install();
+    let answer = |site: &dyn Site, base: &str, hook: &str, json: &str| {
+        let settings = if hook.contains("dropdown") {
+            r#"{"dropdown":true}"#
+        } else {
+            "{}"
+        };
+        recorded(&[(hook, data(json))], || {
+            sample_widget(site, base, settings)
+        })
+        .0
+    };
+    for (base, hook, json) in [
+        (
+            "recent-posts",
+            "widget_posts_args",
+            r#"{"posts_per_page":-1}"#,
+        ),
+        (
+            "recent-posts",
+            "widget_posts_args",
+            r#"{"posts_per_page":101}"#,
+        ),
+        (
+            "recent-posts",
+            "widget_posts_args",
+            r#"{"posts_per_page":"bad"}"#,
+        ),
+        (
+            "recent-posts",
+            "widget_posts_args",
+            r#"{"posts_per_page":1,"nopaging":true}"#,
+        ),
+        (
+            "recent-comments",
+            "widget_comments_args",
+            r#"{"number":1,"status":"hold"}"#,
+        ),
+        (
+            "recent-comments",
+            "widget_comments_args",
+            r#"{"number":1,"post_status":"draft"}"#,
+        ),
+        (
+            "recent-comments",
+            "widget_comments_args",
+            r#"{"number":1,"user_id":1}"#,
+        ),
+        ("recent-comments", "widget_comments_args", r#"{"number":0}"#),
+        ("pages", "widget_pages_args", r#"{"post_status":"private"}"#),
+        ("pages", "widget_pages_args", r#"{"number":101}"#),
+        (
+            "archives",
+            "widget_archives_args",
+            r#"{"post_type":"wp_template"}"#,
+        ),
+        ("archives", "widget_archives_args", r#"{"limit":101}"#),
+        (
+            "categories",
+            "widget_categories_args",
+            r#"{"taxonomy":"nav_menu"}"#,
+        ),
+        (
+            "categories",
+            "widget_categories_args",
+            r#"{"orderby":"unknown"}"#,
+        ),
+        (
+            "categories",
+            "widget_categories_dropdown_args",
+            r#"{"walker":"other"}"#,
+        ),
+    ] {
+        // A refused answer leaves core's own arguments, so the widget still prints.
+        let settings = if hook.contains("dropdown") {
+            r#"{"dropdown":true}"#
+        } else {
+            "{}"
+        };
+        let core = sample_widget(&site, base, settings);
+        assert!(core.is_some(), "{hook} {json}");
+        assert_eq!(answer(&site, base, hook, json), core, "{hook} {json}");
+    }
+    let recent = Recent {
+        install: install(),
+        posts: (1..=2)
+            .map(|id| hyscribe_model::Post {
+                id,
+                post_type: "post".into(),
+                title: format!("Post {id}").into_bytes(),
+                status: "publish".into(),
+                ..Default::default()
+            })
+            .collect(),
+    };
+    let posts = |json| answer(&recent, "recent-posts", "widget_posts_args", json).unwrap();
+    let one = posts(r#"{"posts_per_page":1}"#);
+    assert!(one.contains("Post 1") && !one.contains("Post 2"), "{one}");
+    assert_eq!(posts(r#"{"posts_per_page":1,"post_status":"draft"}"#), "");
+    let counted = |number: u32, posts_per_page: u32| {
+        recorded(
+            &[(
+                "widget_posts_args",
+                data(&format!(r#"{{"posts_per_page":{posts_per_page}}}"#)),
+            )],
+            || {
+                sample_widget(
+                    &recent,
+                    "recent-posts",
+                    &format!(r#"{{"number":{number}}}"#),
+                )
+            },
+        )
+        .0
+    };
+    assert!(counted(150, 150).is_some());
+    let core = |number: u32| {
+        sample_widget(
+            &recent,
+            "recent-posts",
+            &format!(r#"{{"number":{number}}}"#),
+        )
+    };
+    assert_eq!(counted(150, 151), core(150));
+    assert_eq!(counted(5, 101), core(5));
+    let with_page = Recent {
+        install: install(),
+        posts: vec![hyscribe_model::Post {
+            id: 3,
+            post_type: "page".into(),
+            title: b"About".to_vec(),
+            name: b"about".to_vec(),
+            status: "publish".into(),
+            ..Default::default()
+        }],
+    };
+    let pages = |json| answer(&with_page, "pages", "widget_pages_args", json).unwrap();
+    let shown = pages(r#"{"title_li":"","echo":0}"#);
+    assert!(
+        shown.starts_with("<div") && shown.contains("About"),
+        "{shown}"
+    );
+    let echoed = pages(r#"{"title_li":"","echo":1}"#);
+    assert!(
+        echoed.len() > shown.len() && echoed.ends_with(&shown),
+        "{echoed}"
+    );
+    let silent = answer(&site, "archives", "widget_archives_args", r#"{"echo":0}"#);
+    assert!(silent.is_some());
+    for count in [100, 101] {
+        let ids: Vec<String> = (1..=count).map(|id| id.to_string()).collect();
+        let json = format!(r#"{{"include":"{}"}}"#, ids.join(","));
+        let shown = answer(&site, "pages", "widget_pages_args", &json);
+        assert!(shown.is_some(), "{count}");
+    }
+    for number in [100, 101] {
+        let json = format!(r#"{{"number":{number}}}"#);
+        let shown = answer(&site, "pages", "widget_pages_args", &json);
+        assert!(shown.is_some(), "{number}");
+    }
+    let archives = |kind: &str| {
+        let json = format!(
+            r#"{{"type":"{kind}","limit":1,"order":"ASC","format":"option","show_post_count":1}}"#
+        );
+        answer(&site, "archives", "widget_archives_dropdown_args", &json).unwrap()
+    };
+    for (kind, label) in [
+        ("yearly", "Year"),
+        ("monthly", "Month"),
+        ("weekly", "Week"),
+        ("daily", "Day"),
+        ("alpha", "Post"),
+    ] {
+        let html = archives(kind);
+        assert!(html.contains(&format!("Select {label}")), "{html}");
+    }
+    let dropdown = answer(
+        &site,
+        "categories",
+        "widget_categories_dropdown_args",
+        r#"{"id":"new","name":"cats","show_option_none":"<Pick>","selected":1}"#,
+    )
+    .unwrap();
+    assert!(
+        dropdown.contains("name='cats' id='new'") && dropdown.contains("&lt;Pick&gt;"),
+        "{dropdown}"
+    );
+    let args = data(r#"{"show_count":true,"hierarchical":true,"title_li":"","hide_empty":false}"#);
+    let (_, calls) = recorded(&[("widget_categories_args", args.clone())], || {
+        sample_widget(&site, "categories", "{}")
+    });
+    assert_eq!(
+        calls
+            .iter()
+            .find(|call| call.0 == "wp_list_categories")
+            .unwrap()
+            .2,
+        [args]
+    );
+}
+
+/// A default install with two categories, one of them unused.
+struct Termed(crate::fixture::DefaultInstall);
+
+impl Site for Termed {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, _: u64) -> Option<hyscribe_model::Post> {
+        None
+    }
+    fn post_terms(&self, _: u64, _: &str) -> Vec<hyscribe_model::Term> {
+        Vec::new()
+    }
+    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        Vec::new()
+    }
+    fn taxonomy_terms(&self, _: &str) -> Vec<hyscribe_model::Term> {
+        [(2, "Used", 2), (3, "Empty", 0)]
+            .map(|(id, name, count)| hyscribe_model::Term {
+                id,
+                name: name.into(),
+                slug: name.to_lowercase().into(),
+                count,
+                ..Default::default()
+            })
+            .into()
+    }
+}
+
+#[test]
+fn category_arguments_of_an_extension_choose_the_flags() {
+    use hyscribe_testkit::hooks::recorded;
+    let site = Termed(crate::fixture::DefaultInstall {
+        home: b"http://wp.test".to_vec(),
+    });
+    let (plain, _) = recorded(&[], || sample_widget(&site, "categories", "{}"));
+    let plain = plain.unwrap();
+    assert!(plain.contains("Used") && !plain.contains("Empty") && !plain.contains("(2)"));
+    let answer = data(r#"{"show_count":true,"hide_empty":false,"title_li":""}"#);
+    let (html, _) = recorded(&[("widget_categories_args", answer)], || {
+        sample_widget(&site, "categories", "{}")
+    });
+    let html = html.unwrap();
+    assert!(html.contains("Empty") && html.contains("(2)"), "{html}");
+    // An answer that is not served leaves core's arguments, counts and all.
+    for (json, counted) in [
+        (
+            r#"{"show_count":true,"orderby":"name","taxonomy":"category"}"#,
+            true,
+        ),
+        (r#"{"show_count":true,"walker":"x"}"#, false),
+        (r#"{"show_count":true,"orderby":"count"}"#, false),
+        (r#"{"show_count":true,"taxonomy":"nav_menu"}"#, false),
+        (r#"{"show_count":true,"title_li":"x"}"#, false),
+    ] {
+        let (html, _) = recorded(&[("widget_categories_args", data(json))], || {
+            sample_widget(&site, "categories", "{}")
+        });
+        assert_eq!(html.unwrap().contains("(2)"), counted, "{json}");
+    }
+}
+
+#[test]
+fn calendar_and_menu_widgets_are_served_with_their_titles() {
+    use hyscribe_testkit::hooks::recorded;
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://wp.test".to_vec(),
+    };
+    let (html, calls) = recorded(&[], || sample_widget(&site, "calendar", "{}"));
+    assert!(html.unwrap().contains("calendar_wrap"));
+    let title = calls.iter().find(|call| call.0 == "widget_title").unwrap();
+    assert_eq!(title.2, [data("{}"), super::text_value("calendar")]);
+    // A menu that is gone prints nothing, not even the title.
+    assert_eq!(sample_widget(&site, "nav_menu", "{}").as_deref(), Some(""));
+    let site = Termed(site);
+    let menu = sample_widget(&site, "nav_menu", r#"{"nav_menu":2,"title":"Menus"}"#).unwrap();
+    assert_eq!(menu, r#"<div class="widget_block"><h2>Menus</h2></div>"#);
+}
+
+#[test]
+fn a_text_widget_on_an_archive_lists_no_unattached_gallery() {
+    use hyscribe_testkit::hooks::recorded;
+    let site = Galleried {
+        attached: attached(&data(
+            r#"{"attachments":[[20,"image/jpeg","","http://wp.test/photo.jpg",{}]]}"#,
+        )),
+        per_page: None,
+    };
+    let shown = |text: &str| {
+        let settings = format!(r#"{{"text":"{text}"}}"#);
+        sample_widget(&site, "text", &settings).unwrap()
+    };
+    assert!(!shown("[gallery]").contains("<figure"));
+    let html = sample_widget(&site, "custom_html", r#"{"content":"[gallery]"}"#).unwrap();
+    assert!(!html.contains("<figure"), "{html}");
+    let rows: Vec<String> = (1..=101)
+        .map(|id| format!(r#"[{id},"image/jpeg","","http://wp.test/p{id}.jpg",{{}}]"#))
+        .collect();
+    let many = Galleried {
+        attached: attached(&data(&format!(r#"{{"attachments":[{}]}}"#, rows.join(",")))),
+        per_page: None,
+    };
+    let answered = |ids: &str| {
+        let answer = data(&format!(r#"{{"ids":{ids},"orderby":"post__in"}}"#));
+        recorded(&[("widget_media_gallery_instance", answer)], || {
+            sample_widget(&many, "media_gallery", r#"{"ids":[1]}"#).unwrap()
+        })
+        .0
+    };
+    let all: Vec<String> = (1..=101).map(|id| id.to_string()).collect();
+    for refused in ["[]", "[500]", r#"", ""#, &format!("[{}]", all.join(","))] {
+        assert!(!answered(refused).contains("<figure"), "{refused}");
+    }
+    assert!(answered("[2,3]").contains("<figure"));
+    assert!(shown(r#"[gallery include=\"20\" orderby=\"post__in\"]"#).contains("<figure"));
+}
+
+/// Every case of `reference/widget-shortcodes/golden.sh`: shortcodes in the
+/// Text and Block widgets, with the global post of PHP's main query and the
+/// gallery count of its whole run.
+#[test]
+fn widget_shortcodes_match_php() {
+    let golden = include_str!("../../tests/golden/widget-shortcodes.tsv");
+    let theme = twentytwentyfive();
+    let (mut failures, mut galleries) = (Vec::new(), 0);
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let state = data(std::str::from_utf8(&unhex(f[2])).unwrap());
+        let site = Galleried {
+            attached: attached(&state),
+            per_page: None,
+        };
+        let mode = unhex(f[1]);
+        let request = Request {
+            singular: !mode.is_empty(),
+            queried_object_id: u64::from(!mode.is_empty()),
+            ..Default::default()
+        };
+        let (markup, php) = (unhex(f[0]), unhex(f[3]));
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        renderer.context.post_id = Some(1);
+        renderer.context.loading.in_the_loop = !mode.is_empty();
+        renderer.gallery_instances = galleries;
+        let ours = renderer.render(&markup);
+        galleries = renderer.gallery_instances;
+        if ours != php {
+            failures.push(format!(
+                "{} {}\n  php:  {:?}\n  ours: {:?}",
+                String::from_utf8_lossy(&markup),
+                f[1],
+                String::from_utf8_lossy(&php),
+                String::from_utf8_lossy(&ours)
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} differ:\n{}",
+        failures.len(),
+        failures[..failures.len().min(3)].join("\n")
+    );
+    assert_eq!(golden.lines().count(), 20);
+}
+
+#[test]
+fn widget_embeds_without_a_post_stay_links() {
+    let site = crate::fixture::DefaultInstall {
+        home: b"http://wp.test".to_vec(),
+    };
+    let link = r#"<a href="http://example.test/v">http://example.test/v</a>"#;
+    let visual = sample_widget(
+        &site,
+        "text",
+        r#"{"text":"[embed]http://example.test/v[/embed]","filter":true,"visual":true}"#,
+    )
+    .unwrap();
+    assert!(visual.contains(link), "{visual}");
+    let block = sample_widget(
+        &site,
+        "block",
+        r#"{"content":"<!-- wp:paragraph --><p>[embed]http://example.test/v[/embed]</p><!-- /wp:paragraph -->"}"#,
+    )
+    .unwrap();
+    assert!(block.contains(link), "{block}");
+}

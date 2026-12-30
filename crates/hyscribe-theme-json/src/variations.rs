@@ -13,6 +13,21 @@ use crate::theme_json::{self, Origin};
 use crate::{GlobalStyles, schema};
 
 impl GlobalStyles {
+    /// The first registered style class used by layout, even if it has no gap.
+    pub fn layout_variation(&self, block: &str, classes: &[u8]) -> Option<&str> {
+        let styles = &self.blocks.get(block)?.style_variations;
+        classes.split(|&b| b == b' ').find_map(|class| {
+            let name = class.strip_prefix(b"is-style-")?;
+            if matches!(name, b"default" | b"" | b"0") {
+                return None;
+            }
+            styles
+                .iter()
+                .find(|(style, _)| style.as_bytes() == name)
+                .map(|(style, _)| style.as_str())
+        })
+    }
+
     /// The variation the support picks for a block with `class_name`: the
     /// first `is-style-<name>` class, other than `is-style-default`, whose
     /// variation has styles.

@@ -24,21 +24,6 @@ mod dropdown;
 
 pub use dropdown::dropdown_pages;
 
-/// `wp_list_pages( array( 'title_li' => '', 'echo' => 0, 'sort_column' =>
-/// $sort_column, 'exclude' => $exclude ) )`: the published pages as nested
-/// list items, sorted by the columns of `sort_column`; nothing without
-/// pages.
-pub(crate) fn wp_list_pages(context: &Context<'_>, sort_column: &[u8], exclude: &[u8]) -> Vec<u8> {
-    let text = |text: &[u8]| Value::String(text.to_vec());
-    let given = named(vec![
-        ("title_li", text(b"")),
-        ("echo", Value::Int(0)),
-        ("sort_column", text(sort_column)),
-        ("exclude", text(exclude)),
-    ]);
-    list_pages(context, &given).unwrap_or_default()
-}
-
 /// An array of named values.
 pub(crate) fn named(entries: Vec<(&str, Value)>) -> Vec<(Key, Value)> {
     entries

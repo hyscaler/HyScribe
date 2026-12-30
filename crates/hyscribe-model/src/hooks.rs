@@ -655,6 +655,16 @@ pub fn apply_filters_core(
     value: Vec<u8>,
     core: &mut dyn FnMut(Option<i32>, Vec<u8>) -> Vec<u8>,
 ) -> Vec<u8> {
+    apply_filters_core_with(hook, value, Vec::new, core)
+}
+
+/// [`apply_filters_core`] with arguments built only for an attached filter.
+pub fn apply_filters_core_with(
+    hook: &str,
+    value: Vec<u8>,
+    args: impl FnOnce() -> Vec<Value>,
+    core: &mut dyn FnMut(Option<i32>, Vec<u8>) -> Vec<u8>,
+) -> Vec<u8> {
     let Some(dispatch) = attached(hook) else {
         return core(None, value);
     };
@@ -667,7 +677,7 @@ pub fn apply_filters_core(
         last = core(upto, std::mem::take(&mut last));
         bytes(&last)
     };
-    let answer = dispatch.filtering(hook, bytes(&value), &[], &mut run);
+    let answer = dispatch.filtering(hook, bytes(&value), &args(), &mut run);
     text(&answer).map(<[u8]>::to_vec).unwrap_or(value)
 }
 

@@ -3,14 +3,13 @@
 //! The legacy widget block and the classic core widgets it renders.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
+use hyscribe_model::Term;
 use hyscribe_model::hooks::{self, apply_filters_among, do_action_printing};
-use hyscribe_model::{PostQuery, Term};
 use hyscribe_phpser::{
-    Key, Maybe, Value, base64_decode, hash_equals, is_empty_string, isset, maybe_unserialize,
-    parse_str, unserialize,
+    Key, Maybe, Value, array_merge, base64_decode, hash_equals, is_empty_string, isset,
+    maybe_unserialize, parse_str, unserialize,
 };
 
-use crate::archives::Format;
 use crate::autop::wpautop;
 use crate::balance::force_balance_tags;
 use crate::blocks::{Block, is_pcre_space, parse_blocks};
@@ -27,9 +26,11 @@ use crate::formatting::{
 };
 use crate::head::json_hex_tag;
 use crate::media::Filter;
-use crate::pages::wp_list_pages;
+use crate::pages::{named, put};
 use crate::permalinks;
 use crate::post::{listed_title, the_title};
+use crate::shortcode::shortcode_unautop;
+use crate::shortcodes::Tags;
 use crate::site::{Archive, Taxonomy};
 use crate::template::{Renderer, replace, site_smilies};
 
@@ -238,15 +239,21 @@ pub(crate) struct Args {
 /// `$args` as the callback of an extension's `widget` takes them, for the
 /// widget `id`.
 fn own_args(args: &Args, id: &[u8], widget: &hooks::ExtWidget) -> Value {
-    let text = |name: &str, bytes: &[u8]| (Key::String(name.into()), Value::String(bytes.to_vec()));
-    Value::Array(vec![
-        text("before_widget", &args.before_widget),
-        text("after_widget", &args.after_widget),
-        text("before_title", &args.before_title),
-        text("after_title", &args.after_title),
-        text("widget_id", id),
-        text("widget_name", widget.name.as_bytes()),
-    ])
+    display_args(args, Some((id, &widget.name)))
+}
+
+fn display_args(args: &Args, widget: Option<(&[u8], &str)>) -> Value {
+    let mut given = named(vec![
+        ("before_widget", Value::String(args.before_widget.clone())),
+        ("after_widget", Value::String(args.after_widget.clone())),
+        ("before_title", Value::String(args.before_title.clone())),
+        ("after_title", Value::String(args.after_title.clone())),
+    ]);
+    if let Some((id, name)) = widget {
+        put(&mut given, "widget_id", Value::String(id.to_vec()));
+        put(&mut given, "widget_name", text_value(name));
+    }
+    Value::Array(given)
 }
 
 /// `$widget_object->id` once `WP_Widget::_register()` registered the class
@@ -443,22 +450,22 @@ impl Renderer<'_> {
         instance: &Value,
     ) -> Option<Vec<u8>> {
         match widget.id_base {
-            "archives" => Some(self.archives_widget(number, args, instance)),
-            "categories" => Some(self.categories_widget(number, args, instance)),
+            "archives" => self.archives_widget(number, args, instance),
+            "categories" => self.categories_widget(number, args, instance),
             "calendar" => Some(self.calendar_widget(args, instance)),
-            "recent-posts" => Some(self.recent_posts_widget(args, instance)),
-            "recent-comments" => Some(self.recent_comments_widget(number, args, instance)),
+            "recent-posts" => self.recent_posts_widget(args, instance),
+            "recent-comments" => self.recent_comments_widget(number, args, instance),
             "tag_cloud" => Some(self.tag_cloud_widget(args, instance)),
             "rss" => Some(self.rss_widget(args, instance)),
             "nav_menu" => self.nav_menu_widget(number, args, instance),
-            "pages" => Some(self.pages_widget(args, instance)),
+            "pages" => self.pages_widget(args, instance),
             "search" => Some(self.search_widget(args, instance)),
             "custom_html" => Some(self.custom_html_widget(number, args, instance)),
             "meta" => Some(self.meta_widget(args, instance)),
-            "text" => Some(self.text_widget(args, instance)),
-            "media_image" => Some(self.media_image_widget(args, instance)),
-            "media_gallery" => Some(self.media_gallery_widget(args, instance)),
-            "block" => Some(self.block_widget(args, instance)),
+            "text" => Some(self.text_widget(number, args, instance)),
+            "media_image" => Some(self.media_image_widget(number, args, instance)),
+            "media_gallery" => Some(self.media_gallery_widget(number, args, instance)),
+            "block" => Some(self.block_widget(number, args, instance)),
             // The audio and video players of the media widgets.
             _ => None,
         }
@@ -466,12 +473,31 @@ impl Renderer<'_> {
 
     /// `WP_Widget_Archives::widget()`: the monthly archives as a list, or
     /// as a dropdown that goes to the one picked.
-    fn archives_widget(&self, number: &[u8], args: &Args, instance: &Value) -> Vec<u8> {
-        let title = widget_title(instance, b"Archives");
-        let count = checked(instance, "count");
-        let body = if checked(instance, "dropdown") {
+    fn archives_widget(&self, number: &[u8], args: &Args, instance: &Value) -> Option<Vec<u8>> {
+        let title = widget_title(instance, b"Archives", "archives");
+        let dropdown = checked(instance, "dropdown");
+        let html5 = !dropdown && self.html5_navigation();
+        let (archive, echo) = self.filtered_archives(
+            b"monthly",
+            checked(instance, "count"),
+            dropdown,
+            Some(instance),
+        )?;
+        // Without `echo` the list is returned and nothing prints it.
+        let links = if echo {
+            self.archive_links_with(&archive)?
+        } else {
+            Vec::new()
+        };
+        let body = if dropdown {
             let id = Value::String([b"archives-dropdown-", number].concat());
-            let options = self.archive_links(b"monthly", Format::Option, count);
+            let label = match archive.kind.as_slice() {
+                b"yearly" => "Year",
+                b"monthly" => "Month",
+                b"daily" => "Day",
+                b"weekly" => "Week",
+                _ => "Post",
+            };
             let attr = esc_attr(&id.to_php_string()).into_bytes();
             [
                 &b"\t\t<label class=\"screen-reader-text\" for=\""[..],
@@ -480,8 +506,10 @@ impl Renderer<'_> {
                 &title,
                 b"</label>\n\t\t<select id=\"",
                 &attr,
-                b"\" name=\"archive-dropdown\">\n\t\t\t\n\t\t\t<option value=\"\">Select Month</option>\n\t\t\t",
-                &options,
+                b"\" name=\"archive-dropdown\">\n\t\t\t\n\t\t\t<option value=\"\">Select ",
+                label.as_bytes(),
+                b"</option>\n\t\t\t",
+                &links,
                 b"\n\t\t</select>\n\n\t\t\t",
                 &dropdown_script(
                     "\t\t\tif ( dropdown.value ) {\n\t\t\t\tdocument.location.href = dropdown.value;\n\t\t\t}\n",
@@ -491,38 +519,59 @@ impl Renderer<'_> {
             ]
             .concat()
         } else {
-            let links = self.archive_links(b"monthly", Format::Html, count);
             let list = [
                 b"\n\t\t\t<ul>\n\t\t\t\t",
                 &links[..],
                 b"\t\t\t</ul>\n\n\t\t\t",
             ];
-            self.navigation_list((&title, "Archives"), list.concat())
+            Self::wrap_navigation(html5, (&title, "Archives"), list.concat())
         };
-        [
-            &args.before_widget[..],
-            &titled(args, &title),
-            &body,
-            &args.after_widget,
-        ]
-        .concat()
+        Some(
+            [
+                &args.before_widget[..],
+                &titled(args, &title),
+                &body,
+                &args.after_widget,
+            ]
+            .concat(),
+        )
     }
 
     /// `WP_Widget_Categories::widget()`: the categories by name as a list,
     /// or as a dropdown that submits the one picked. The first dropdown of
     /// a request is `cat`, after the query var it sets.
-    fn categories_widget(&mut self, number: &[u8], args: &Args, instance: &Value) -> Vec<u8> {
+    fn categories_widget(
+        &mut self,
+        number: &[u8],
+        args: &Args,
+        instance: &Value,
+    ) -> Option<Vec<u8>> {
         let site = self.context.site;
-        let title = widget_title(instance, b"Categories");
-        let count = checked(instance, "count");
-        let hierarchical = checked(instance, "hierarchical");
-        let listing = terms(site, "category", hierarchical, true, false, count);
-        let body = if checked(instance, "dropdown") {
-            let id = if std::mem::replace(&mut self.categories_dropdown_used, true) {
-                [b"categories-dropdown-", number].concat()
-            } else {
-                b"cat".to_vec()
-            };
+        let title = widget_title(instance, b"Categories", "categories");
+        let dropdown = checked(instance, "dropdown");
+        let html5 = !dropdown && self.html5_navigation();
+        let id = dropdown.then(|| {
+            Value::String(
+                if std::mem::replace(&mut self.categories_dropdown_used, true) {
+                    [b"categories-dropdown-", number].concat()
+                } else {
+                    b"cat".to_vec()
+                },
+            )
+        });
+        let filtered = queries::categories(instance, id.as_ref());
+        let flag = |name, default| filtered.get_str(name).map_or(default, |v| !v.is_empty());
+        let count = flag("show_count", checked(instance, "count"));
+        let hierarchical = flag("hierarchical", checked(instance, "hierarchical"));
+        let listing = terms(
+            site,
+            "category",
+            hierarchical,
+            flag("hide_empty", true),
+            false,
+            count,
+        );
+        let body = if let Some(id) = id {
             // `is_category() ? get_query_var( 'cat' ) : 0`: a category
             // archive always has its term, whose ID `cat` then holds.
             let selected = match &self.context.request.archive {
@@ -532,12 +581,22 @@ impl Renderer<'_> {
                 _ => b"0".to_vec(),
             };
             let term_id = |term: &Term| term.id.to_string().into_bytes();
-            let id = Value::String(id);
-            let id_text = String::from_utf8_lossy(&id.to_php_string()).into_owned();
+            let selected = filtered
+                .get_str("selected")
+                .map_or(selected, Value::to_php_string);
+            let id_text = id.to_php_string();
+            let select_id = filtered.get_str("id").unwrap_or(&id).to_php_string();
+            let name = filtered
+                .get_str("name")
+                .map_or_else(|| "cat".into(), |v| esc_attr(&v.to_php_string()));
+            let none = filtered.get_str("show_option_none").map_or_else(
+                || "Select Category".into(),
+                |v| esc_html(&v.to_php_string()),
+            );
             let select = dropdown_select(
-                &id_text,
-                "cat",
-                "Select Category",
+                &String::from_utf8_lossy(&select_id),
+                &name,
+                &none,
                 &listing,
                 count,
                 &term_id,
@@ -547,7 +606,7 @@ impl Renderer<'_> {
                 &b"<form action=\""[..],
                 &esc_url(&site.home_url()),
                 b"\" method=\"get\"><label class=\"screen-reader-text\" for=\"",
-                esc_attr(id_text.as_bytes()).as_bytes(),
+                esc_attr(&id_text).as_bytes(),
                 b"\">",
                 &title,
                 b"</label>",
@@ -561,15 +620,9 @@ impl Renderer<'_> {
             ]
             .concat()
         } else {
-            // WordPress 7.2 keeps the two flags as booleans.
-            let args = || {
-                let key = |name: &str| Key::String(name.as_bytes().to_vec());
-                Value::Array(vec![
-                    (key("orderby"), Value::String(b"name".to_vec())),
-                    (key("show_count"), Value::Bool(count)),
-                    (key("hierarchical"), Value::Bool(hierarchical)),
-                    (key("title_li"), Value::String(Vec::new())),
-                ])
+            let args = || match &filtered {
+                Value::Null => queries::category_args(instance, None),
+                args => args.clone(),
             };
             let items = self.category_list("category", "No categories", &listing, count, &args);
             let list = [
@@ -577,21 +630,23 @@ impl Renderer<'_> {
                 &items,
                 b"\t\t\t</ul>\n\n\t\t\t",
             ];
-            self.navigation_list((&title, "Categories"), list.concat())
+            Self::wrap_navigation(html5, (&title, "Categories"), list.concat())
         };
-        [
-            &args.before_widget[..],
-            &titled(args, &title),
-            &body,
-            &args.after_widget,
-        ]
-        .concat()
+        Some(
+            [
+                &args.before_widget[..],
+                &titled(args, &title),
+                &body,
+                &args.after_widget,
+            ]
+            .concat(),
+        )
     }
 
     /// `WP_Widget_Calendar::widget()`: the request's month in a wrapper
     /// that only the first calendar widget of a request names.
     fn calendar_widget(&mut self, args: &Args, instance: &Value) -> Vec<u8> {
-        let title = widget_title(instance, b"");
+        let title = widget_title(instance, b"", "calendar");
         let wrap = if std::mem::replace(&mut self.calendar_widget_shown, true) {
             &b"<div class=\"calendar_wrap\">"[..]
         } else {
@@ -611,19 +666,14 @@ impl Renderer<'_> {
     /// `WP_Widget_Recent_Posts::widget()`: the newest published posts,
     /// sticky or not, five unless the instance asks for another number;
     /// nothing at all without one.
-    fn recent_posts_widget(&self, args: &Args, instance: &Value) -> Vec<u8> {
+    fn recent_posts_widget(&self, args: &Args, instance: &Value) -> Option<Vec<u8>> {
+        let title = widget_title(instance, b"Recent Posts", "recent-posts");
         let context = &self.context;
         let site = context.site;
-        let query = PostQuery {
-            post_types: vec!["post".into()],
-            limit: u32::try_from(listed(instance)).unwrap_or(u32::MAX),
-            ..PostQuery::default()
-        };
-        let posts = site.query(&query);
+        let posts = queries::posts(site, instance);
         if posts.is_empty() {
-            return Vec::new();
+            return Some(Vec::new());
         }
-        let title = widget_title(instance, b"Recent Posts");
         let date_format =
             String::from_utf8_lossy(&site.option("date_format").unwrap_or_default()).into_owned();
         let mut items = Vec::new();
@@ -651,21 +701,33 @@ impl Renderer<'_> {
             items.extend_from_slice(b"\t\t\t\t\t\t\t\t\t</li>\n");
         }
         let list = [&b"\n\t\t<ul>\n"[..], &items, b"\t\t\t\t\t</ul>\n\n\t\t"];
-        [
-            &b"\n\t\t"[..],
-            &args.before_widget,
-            b"\n\t\t",
-            &titled(args, &title),
-            &self.navigation_list((&title, "Recent Posts"), list.concat()),
-            &args.after_widget,
-        ]
-        .concat()
+        Some(
+            [
+                &b"\n\t\t"[..],
+                &args.before_widget,
+                b"\n\t\t",
+                &titled(args, &title),
+                &self.navigation_list((&title, "Recent Posts"), list.concat()),
+                &args.after_widget,
+            ]
+            .concat(),
+        )
     }
 
     /// `WP_Widget_Recent_Comments::widget()`: the newest approved comments
     /// on published posts, five unless `number` asks otherwise, the first
     /// list of a request as `#recentcomments`.
-    fn recent_comments_widget(&mut self, number: &[u8], args: &Args, instance: &Value) -> Vec<u8> {
+    fn recent_comments_widget(
+        &mut self,
+        number: &[u8],
+        args: &Args,
+        instance: &Value,
+    ) -> Option<Vec<u8>> {
+        let title = widget_title(instance, b"Recent Comments", "recent-comments");
+        let comments = self
+            .context
+            .site
+            .recent_comments(queries::comments(instance));
         let id = if std::mem::replace(&mut self.recent_comments_shown, true) {
             [&b"recentcomments-"[..], number].concat()
         } else {
@@ -673,7 +735,7 @@ impl Renderer<'_> {
         };
         let context = &self.context;
         let mut items = Vec::new();
-        for comment in context.site.recent_comments(listed(instance)) {
+        for comment in comments {
             let title = context
                 .site
                 .post(comment.post_id)
@@ -691,14 +753,15 @@ impl Renderer<'_> {
         }
         let id = esc_attr(&id);
         let list = [&b"<ul id=\""[..], id.as_bytes(), b"\">", &items, b"</ul>"];
-        let title = widget_title(instance, b"Recent Comments");
-        [
-            &args.before_widget[..],
-            &titled(args, &title),
-            &self.navigation_list((&title, "Recent Comments"), list.concat()),
-            &args.after_widget,
-        ]
-        .concat()
+        Some(
+            [
+                &args.before_widget[..],
+                &titled(args, &title),
+                &self.navigation_list((&title, "Recent Comments"), list.concat()),
+                &args.after_widget,
+            ]
+            .concat(),
+        )
     }
 
     /// `WP_Widget_Tag_Cloud::widget()`: the cloud of the instance's
@@ -762,7 +825,7 @@ impl Renderer<'_> {
         if cloud.is_empty() {
             return Vec::new();
         }
-        let title = widget_title(instance, label.as_bytes());
+        let title = widget_title(instance, label.as_bytes(), "tag_cloud");
         let list = [&b"<div class=\"tagcloud\">"[..], &cloud, b"</div>\n"];
         [
             &args.before_widget[..],
@@ -776,39 +839,29 @@ impl Renderer<'_> {
     /// `WP_Widget_Pages::widget()`: the published pages, by menu order and
     /// title unless the instance sorts otherwise, less those it excludes;
     /// nothing without pages.
-    fn pages_widget(&self, args: &Args, instance: &Value) -> Vec<u8> {
-        let text = |name| {
-            instance
-                .get_str(name)
-                .filter(|value| !value.is_empty())
-                .map(Value::to_php_string)
-        };
-        let sort_column = match text("sortby") {
-            None => b"menu_order, post_title".to_vec(),
-            Some(sortby) if sortby == b"menu_order" => b"menu_order, post_title".to_vec(),
-            Some(sortby) => sortby,
-        };
-        let list = wp_list_pages(
-            &self.context,
-            &sort_column,
-            &text("exclude").unwrap_or_default(),
-        );
+    fn pages_widget(&self, args: &Args, instance: &Value) -> Option<Vec<u8>> {
+        let title = widget_title(instance, b"Pages", "pages");
+        let (list, echo) = self.widget_pages(instance)?;
+        // `wp_list_pages()` with `echo` prints the list before the widget does.
+        let mut out = if echo { list.clone() } else { Vec::new() };
         if list.is_empty() {
-            return Vec::new();
+            return Some(out);
         }
-        let title = widget_title(instance, b"Pages");
         let list = [
             &b"\n\t\t\t<ul>\n\t\t\t\t"[..],
             &list,
             b"\t\t\t</ul>\n\n\t\t\t",
         ];
-        [
-            &args.before_widget[..],
-            &titled(args, &title),
-            &self.navigation_list((&title, "Pages"), list.concat()),
-            &args.after_widget,
-        ]
-        .concat()
+        out.extend(
+            [
+                &args.before_widget[..],
+                &titled(args, &title),
+                &self.navigation_list((&title, "Pages"), list.concat()),
+                &args.after_widget,
+            ]
+            .concat(),
+        );
+        Some(out)
     }
 
     /// `current_theme_supports( 'html5', $kind )`.
@@ -820,7 +873,7 @@ impl Renderer<'_> {
 
     /// `WP_Widget_Search::widget()`.
     fn search_widget(&mut self, args: &Args, instance: &Value) -> Vec<u8> {
-        let title = widget_title(instance, b"");
+        let title = widget_title(instance, b"", "search");
         let home = [&self.context.site.home_url()[..], b"/"].concat();
         let html5 = self.html5("search-form");
         let form = search_form(html5, "", &home, &self.context.request.search_query);
@@ -867,38 +920,103 @@ const BLOCK_WIDGET_CLASSES: [(&str, &str); 14] = [
 
 /// `WP_Widget_Block::get_dynamic_classname()`: by the content's first
 /// block, which is no block when the content starts with anything else.
-fn block_widget_class(content: &[u8]) -> &'static str {
+fn block_widget_class(content: &[u8]) -> String {
     let blocks = parse_blocks(content);
     let first = blocks.first().and_then(|block| block.name.as_deref());
-    BLOCK_WIDGET_CLASSES
+    let class = BLOCK_WIDGET_CLASSES
         .iter()
         .find(|(name, _)| first == Some(*name))
-        .map_or("widget_block", |(_, class)| class)
+        .map_or("widget_block", |(_, class)| class);
+    if !hooks::has_filter("widget_block_dynamic_classname") {
+        return class.into();
+    }
+    let name = first.map_or(Value::Null, text_value);
+    // PHP prints the answer as it is; an extension's answer is escaped here.
+    esc_attr(&hooks::apply_filters(
+        "widget_block_dynamic_classname",
+        class.as_bytes().to_vec(),
+        &[&name],
+    ))
+}
+
+/// A PHP string of `text`.
+fn text_value(text: &str) -> Value {
+    Value::String(text.into())
+}
+
+/// The `$widget` argument of a widget filter: its `id_base` and `number`.
+fn widget_object(base: &str, number: &[u8]) -> Value {
+    Value::Array(named(vec![
+        ("id_base", text_value(base)),
+        (
+            "number",
+            Value::Int(Value::String(number.to_vec()).to_int()),
+        ),
+    ]))
+}
+
+fn with_defaults(defaults: Vec<(&str, Value)>, instance: &Value) -> Value {
+    Value::Array(array_merge(
+        named(defaults),
+        instance.as_array().unwrap_or_default().to_vec(),
+    ))
+}
+
+/// `apply_filters( $hook, $value, ...)` over core's callbacks at `priorities`,
+/// run by `stage` before an extension's at the same priority; nothing
+/// is built for `args` while no extension is on the hook.
+fn widget_filter(
+    hook: &str,
+    value: Vec<u8>,
+    args: impl FnOnce() -> Vec<Value>,
+    priorities: &[i32],
+    mut stage: impl FnMut(i32, Vec<u8>) -> Vec<u8>,
+) -> Vec<u8> {
+    let mut remaining = priorities.iter().copied().peekable();
+    hooks::apply_filters_core_with(hook, value, args, &mut |upto, mut text| {
+        while let Some(priority) = remaining.next_if(|p| upto.is_none_or(|end| *p <= end)) {
+            text = stage(priority, text);
+        }
+        text
+    })
 }
 
 impl Renderer<'_> {
     /// `WP_Widget_Block::widget()`: the instance through `wp_parse_args()`,
-    /// its content through the `widget_block_content` filters, `do_blocks()`
-    /// and `wp_filter_content_tags()` (neither `WP_Embed`'s `[embed]` and
-    /// autoembed at priority 8 nor other shortcodes are run), in the wrapper
-    /// with the class of its first block. A `content` that is an array, which
-    /// `parse_blocks()` refuses with a `TypeError`, renders as `Array`.
-    fn block_widget(&mut self, args: &Args, instance: &Value) -> Vec<u8> {
-        // A stored instance comes as it was saved, an object or a string.
+    /// its content through the `widget_block_content` filters (`WP_Embed` at
+    /// 8, `do_blocks()` at 9, `do_shortcode()` at 11 and
+    /// `wp_filter_content_tags()` at 12), in the wrapper with the class of
+    /// its first block. A `content` that is an array, which `parse_blocks()`
+    /// refuses with a `TypeError`, renders as `Array`.
+    fn block_widget(&mut self, number: &[u8], args: &Args, instance: &Value) -> Vec<u8> {
         let instance = parse_args(instance.clone());
         let content = instance
             .get_str("content")
             .map(Value::to_php_string)
             .unwrap_or_default();
         let class = block_widget_class(&content);
-        let outer = self.context.loading.in_widget_block_content;
-        self.context.loading.in_widget_block_content = true;
-        let html = self.render_top_level(&content);
-        let html = filter_content_tags(
-            self.context.site,
-            &self.context.loading,
-            &html,
-            Filter::WidgetBlock,
+        let outer = std::mem::replace(&mut self.context.loading.in_widget_block_content, true);
+        let html = widget_filter(
+            "widget_block_content",
+            content,
+            || {
+                vec![
+                    with_defaults(vec![("content", text_value(""))], &instance),
+                    widget_object("block", number),
+                ]
+            },
+            &[8, 9, 11, 12],
+            |priority, text| match priority {
+                8 => self.embeds(&text),
+                9 => self.render_top_level(&text),
+                11 => self.do_shortcode(&text),
+                _ => filter_content_tags(
+                    self.context.site,
+                    &self.context.loading,
+                    &text,
+                    Filter::WidgetBlock,
+                ),
+            },
         );
         self.context.loading.in_widget_block_content = outer;
         [
@@ -910,50 +1028,99 @@ impl Renderer<'_> {
     }
 
     /// The `widget_text_content` filters: `the_content`'s without
-    /// `do_blocks()` and `prepend_attachment()`, with `wpautop()` always in
-    /// its place at priority 10 and `wp_filter_content_tags()` in their own
-    /// context. `WP_Embed`'s `[embed]` and autoembed, `shortcode_unautop()`
-    /// and `do_shortcode()` are not ported.
-    fn widget_text_content(&self, text: &[u8]) -> Vec<u8> {
+    /// `do_blocks()` and `prepend_attachment()`, `wpautop()` and
+    /// `shortcode_unautop()` at 10, `do_shortcode()` at 11, and
+    /// `wp_filter_content_tags()` in their own context, after `WP_Embed`'s
+    /// `[embed]` and autoembed at 8.
+    fn widget_text_content(&mut self, text: Vec<u8>, args: impl FnOnce() -> Vec<Value>) -> Vec<u8> {
         let site = self.context.site;
-        let text = wpautop(&wptexturize(text, &CORE_SHORTCODE_TAGS), true);
-        let text = capital_p_dangit(&replace_insecure_home_url(site, &text));
-        let text = filter_content_tags(site, &self.context.loading, &text, Filter::WidgetText);
-        site_smilies(site, &text)
+        let outer = std::mem::replace(&mut self.context.loading.in_widget_text_content, true);
+        let filtered = widget_filter(
+            "widget_text_content",
+            text,
+            args,
+            &[8, 10, 11, 12, 20],
+            |priority, text| match priority {
+                8 => self.embeds(&text),
+                10 => {
+                    let registered = Tags::now();
+                    let tags = registered.all();
+                    let text = wpautop(&wptexturize(&text, &tags), true);
+                    replace_insecure_home_url(site, &shortcode_unautop(&text, &tags))
+                }
+                11 => self.do_shortcode(&capital_p_dangit(&text)),
+                12 => filter_content_tags(site, &self.context.loading, &text, Filter::WidgetText),
+                _ => site_smilies(site, &text),
+            },
+        );
+        self.context.loading.in_widget_text_content = outer;
+        filtered
     }
 
-    /// `WP_Widget_Custom_HTML::widget()`.
-    ///
-    /// The content goes through the `widget_custom_html_content` filter of
-    /// the extensions, handed the instance as `array_merge()` of the
-    /// widget's defaults and its settings, and the widget as an array of
-    /// its `id_base` and `number`.
-    fn custom_html_widget(&self, number: &[u8], args: &Args, instance: &Value) -> Vec<u8> {
-        let title = widget_title(instance, b"");
-        let content = instance.get_str("content").map(Value::to_php_string);
-        let mut content = self.balance_tags(&content.unwrap_or_default());
-        if hooks::has_filter("widget_custom_html_content") {
-            let text = |bytes: &[u8]| Value::String(bytes.to_vec());
-            let key = |name: &str| Key::String(name.as_bytes().to_vec());
-            let mut merged = vec![(key("title"), text(b"")), (key("content"), text(b""))];
-            for (name, value) in instance.as_array().unwrap_or_default() {
-                match merged.iter_mut().find(|(have, _)| have == name) {
-                    Some(found) => found.1 = value.clone(),
-                    None => merged.push((name.clone(), value.clone())),
-                }
-            }
-            // `$number`, an integer: -1 for a widget no instance is saved for.
-            let number = Value::String(number.to_vec()).to_int();
-            let widget = Value::Array(vec![
-                (key("id_base"), text(b"custom_html")),
-                (key("number"), Value::Int(number)),
-            ]);
-            content = hooks::apply_filters(
+    /// The `widget_text` filters: `balanceTags()` at 10.
+    fn widget_text(&self, text: Vec<u8>, args: impl FnOnce() -> Vec<Value>) -> Vec<u8> {
+        widget_filter("widget_text", text, args, &[10], |_, text| {
+            self.balance_tags(&text)
+        })
+    }
+
+    /// `WP_Widget_Custom_HTML::widget()`: the title through `widget_title`,
+    /// the content through `widget_text` as a simulated Text widget's
+    /// instance and then `widget_custom_html_content`, handed the instance
+    /// as `array_merge()` of the widget's defaults and its settings, and the
+    /// widget as an array of its `id_base` and `number` (`-1` for a widget no
+    /// instance is saved for).
+    fn custom_html_widget(&mut self, number: &[u8], args: &Args, instance: &Value) -> Vec<u8> {
+        let merged = || {
+            with_defaults(
+                vec![("title", text_value("")), ("content", text_value(""))],
+                instance,
+            )
+        };
+        let title = instance
+            .get_str("title")
+            .map(Value::to_php_string)
+            .unwrap_or_default();
+        let content = instance
+            .get_str("content")
+            .map(Value::to_php_string)
+            .unwrap_or_default();
+        let mut global = self.global();
+        global.post = self
+            .context
+            .request
+            .singular
+            .then_some(self.context.request.queried_object_id);
+        // The Text widget's guard: an archive's `[gallery]` lists no unattached media.
+        let archive = std::mem::replace(
+            &mut self.in_archive_text_widget,
+            !self.context.request.singular,
+        );
+        let (title, content) = crate::global::publishing(global, || {
+            let title = title_filter(title, || vec![merged(), text_value("custom_html")]);
+            let widget = || widget_object("custom_html", number);
+            let content = self.widget_text(content, || {
+                let mut simulated = merged().as_array().unwrap_or_default().to_vec();
+                simulated.retain(|(key, _)| *key != Key::String(b"content".to_vec()));
+                let text = instance
+                    .get_str("content")
+                    .filter(|v| **v != Value::Null)
+                    .cloned()
+                    .unwrap_or_else(|| text_value(""));
+                put(&mut simulated, "text", text);
+                put(&mut simulated, "filter", Value::Bool(false));
+                put(&mut simulated, "visual", Value::Bool(false));
+                vec![Value::Array(simulated), widget()]
+            });
+            let content = hooks::apply_filters_among_with(
                 "widget_custom_html_content",
-                content,
-                &[&Value::Array(merged), &widget],
+                Value::String(content),
+                || vec![merged(), widget()],
+                Vec::new(),
             );
-        }
+            (title, content.to_php_string())
+        });
+        self.in_archive_text_widget = archive;
         [
             &with_text_class(&args.before_widget)[..],
             &titled(args, &title),
@@ -968,10 +1135,16 @@ impl Renderer<'_> {
     /// `WP_Widget_Meta::widget()`.
     fn meta_widget(&self, args: &Args, instance: &Value) -> Vec<u8> {
         let site = self.context.site;
-        let title = widget_title(instance, b"Meta");
+        let title = widget_title(instance, b"Meta", "meta");
+        let html5 = self.html5_navigation();
         let (register, _) = register_link(site, &[]);
         let (login, _) = loginout(site, &[]);
         let feed = |name| esc_url(&permalinks::feed_link(site, name));
+        let powered = hooks::apply_filters(
+            "widget_meta_poweredby",
+            br#"<li><a href="https://wordpress.org/">WordPress.org</a></li>"#.to_vec(),
+            &[instance],
+        );
         let wp_meta = do_action_printing("wp_meta", &[], Vec::new());
         let list = [
             &b"\n\t\t<ul>\n\t\t\t"[..],
@@ -982,14 +1155,15 @@ impl Renderer<'_> {
             &feed("rss2"),
             b"\">Entries feed</a></li>\n\t\t\t<li><a href=\"",
             &feed("comments_rss2"),
-            b"\">Comments feed</a></li>\n\n\t\t\t<li><a href=\"https://wordpress.org/\">WordPress.org</a></li>",
+            b"\">Comments feed</a></li>\n\n\t\t\t",
+            &powered,
             &wp_meta,
             b"\n\t\t</ul>\n\n\t\t",
         ];
         [
             &args.before_widget[..],
             &titled(args, &title),
-            &self.navigation_list((&title, "Meta"), list.concat()),
+            &Self::wrap_navigation(html5, (&title, "Meta"), list.concat()),
             &args.after_widget,
         ]
         .concat()
@@ -997,22 +1171,41 @@ impl Renderer<'_> {
 
     /// `WP_Widget_Text::widget()`: a visual widget's text gets the
     /// `widget_text_content` filters, a legacy one `wpautop()` when it asks
-    /// for it (its `shortcode_unautop()` and `do_shortcode()` are not
-    /// ported).
-    fn text_widget(&self, args: &Args, instance: &Value) -> Vec<u8> {
-        let title = widget_title(instance, b"");
-        let set = |name| checked(instance, name);
-        let visual = set("visual") && set("filter")
+    /// for it, then `shortcode_unautop()` and `do_shortcode()`, with the
+    /// global post the queried object on a singular page and none elsewhere.
+    fn text_widget(&mut self, number: &[u8], args: &Args, instance: &Value) -> Vec<u8> {
+        let title = widget_title(instance, b"", "text");
+        let filter = checked(instance, "filter");
+        let visual = checked(instance, "visual") && filter
             || matches!(instance.get_str("filter"), Some(Value::String(s)) if s == b"content");
-        let text = instance.get_str("text").filter(|text| !text.is_empty());
-        let text = self.balance_tags(&text.map(Value::to_php_string).unwrap_or_default());
-        let text = if visual {
-            self.widget_text_content(&text)
-        } else if set("filter") {
-            wpautop(&text, true)
-        } else {
-            text
+        let given = || {
+            let mut settings = instance.clone();
+            if visual && let Value::Array(entries) = &mut settings {
+                put(entries, "filter", Value::Bool(true));
+                put(entries, "visual", Value::Bool(true));
+            }
+            vec![settings, widget_object("text", number)]
         };
+        let text = instance.get_str("text").filter(|text| !text.is_empty());
+        let text = text.map(Value::to_php_string).unwrap_or_default();
+        let request = self.context.request;
+        let queried = request.singular.then_some(request.queried_object_id);
+        let outer = std::mem::replace(&mut self.context.post_id, queried);
+        let archive = std::mem::replace(&mut self.in_archive_text_widget, !request.singular);
+        let text = crate::global::publishing(self.global(), || {
+            let text = self.widget_text(text, given);
+            if visual {
+                return self.widget_text_content(text, given);
+            }
+            let text = if filter {
+                shortcode_unautop(&wpautop(&text, true), &Tags::now().all())
+            } else {
+                text
+            };
+            self.do_shortcode(&text)
+        });
+        self.in_archive_text_widget = archive;
+        self.context.post_id = outer;
         [
             &args.before_widget[..],
             &titled(args, &title),
@@ -1170,14 +1363,24 @@ fn parse_args(instance: Value) -> Value {
 
 /// The `title` instance setting, or the widget's `default` when it is
 /// `empty()`, through the `widget_title` filters.
-fn widget_title(instance: &Value, default: &[u8]) -> Vec<u8> {
+fn widget_title(instance: &Value, default: &[u8], base: &str) -> Vec<u8> {
     let title = instance.get_str("title").filter(|title| !title.is_empty());
-    filtered_title(&title.map_or(default.to_vec(), Value::to_php_string))
+    filtered_title(
+        title.map_or_else(|| default.to_vec(), Value::to_php_string),
+        instance,
+        base,
+    )
 }
 
-/// `apply_filters( 'widget_title', $title )` as core's callbacks leave it.
-fn filtered_title(title: &[u8]) -> Vec<u8> {
-    esc_html(&convert_chars(&wptexturize(title, &CORE_SHORTCODE_TAGS))).into_bytes()
+fn filtered_title(title: Vec<u8>, instance: &Value, base: &str) -> Vec<u8> {
+    title_filter(title, || vec![instance.clone(), text_value(base)])
+}
+
+/// `apply_filters( 'widget_title', $title, ... )` as core's callbacks leave it.
+fn title_filter(title: Vec<u8>, args: impl FnOnce() -> Vec<Value>) -> Vec<u8> {
+    widget_filter("widget_title", title, args, &[10], |_, title| {
+        esc_html(&convert_chars(&wptexturize(&title, &CORE_SHORTCODE_TAGS))).into_bytes()
+    })
 }
 
 /// A classic widget's inline dropdown script, as `wp_print_inline_script_tag()`
@@ -1225,6 +1428,7 @@ fn titled(args: &Args, title: &[u8]) -> Vec<u8> {
 
 mod feeds;
 pub(crate) mod media;
+mod queries;
 pub use media::{IMAGE_SIZES, media_schema};
 
 #[cfg(test)]

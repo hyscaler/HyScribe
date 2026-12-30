@@ -4,8 +4,7 @@
 //! container and child styles, and the style engine's stylesheet for them.
 //!
 //! Not ported yet: viewport overrides (`style.<breakpoint>`, which
-//! WordPress 7 reads from `settings.viewport`) and block gaps set by block
-//! style variations.
+//! WordPress 7 reads from `settings.viewport`).
 
 use hyscribe_html::{TagProcessor, is_void};
 use hyscribe_phpser::{Key, Value, is_empty_string, json_encode, md5};
@@ -148,10 +147,12 @@ fn sanitize_gap(gap: Option<&Value>) -> Value {
         Some(Value::Int(0)) => string("0"),
         Some(float @ Value::Float(_)) if float.to_float() == 0.0 => string("0"),
         Some(Value::String(text)) => {
-            if text.iter().all(u8::is_ascii_whitespace) {
+            if hyscribe_phpser::php_trim(text).is_empty() {
                 return Value::Null;
             }
             let custom_property = text
+                .strip_suffix(b"\n")
+                .unwrap_or(text)
                 .strip_prefix(b"var(--")
                 .and_then(|t| t.strip_suffix(b")"));
             let plain = custom_property.is_some_and(|name| {
@@ -234,6 +235,13 @@ fn grid_column_gap(gap: &Value, fallback: &Value) -> String {
     gap_side(gap, fallback, side)
 }
 
+fn grid_number(layout: &Value, name: &str) -> i64 {
+    layout
+        .get_str(name)
+        .filter(|v| v.is_numeric())
+        .map_or(0, Value::to_int)
+}
+
 /// What `wp_get_layout_style()` reads besides the selector and layout.
 struct Gap<'a> {
     supported: bool,
@@ -277,8 +285,11 @@ fn layout_style(selector: &str, layout: &Value, gap: &Gap<'_>) -> Vec<Rule> {
     match kind.as_slice() {
         b"default" => flow_gap(&mut rules),
         b"constrained" => {
-            let (content, wide) = (text("contentSize"), text("wideSize"));
-            let justify = field("justifyContent").map_or(b"center".to_vec(), Value::to_php_string);
+            let size = |name| field(name).and_then(Value::as_bytes).unwrap_or_default();
+            let (content, wide) = (size("contentSize"), size("wideSize"));
+            let justify = field("justifyContent")
+                .and_then(Value::as_bytes)
+                .unwrap_or(b"center");
             let width = |own: &[u8], other: &[u8], global: &str| -> Value {
                 let value = if !is_empty_string(own) {
                     own.to_vec()
@@ -290,8 +301,8 @@ fn layout_style(selector: &str, layout: &Value, gap: &Gap<'_>) -> Vec<Rule> {
                 let first = value.split(|&b| b == b';').next().unwrap_or_default();
                 string(hyscribe_kses::safecss_filter_attr(first))
             };
-            let all_width = width(&content, &wide, "content");
-            let wide_width = width(&wide, &content, "wide");
+            let all_width = width(content, wide, "content");
+            let wide_width = width(wide, content, "wide");
             let left = if justify == b"left" {
                 "0 !important"
             } else {
@@ -304,7 +315,7 @@ fn layout_style(selector: &str, layout: &Value, gap: &Gap<'_>) -> Vec<Rule> {
             };
             let main =
                 format!("{selector} > :where(:not(.alignleft):not(.alignright):not(.alignfull))");
-            if !is_empty_string(&content) || !is_empty_string(&wide) {
+            if !is_empty_string(content) || !is_empty_string(wide) {
                 rules.push(rule(
                     main.clone(),
                     &[
@@ -348,7 +359,7 @@ fn layout_style(selector: &str, layout: &Value, gap: &Gap<'_>) -> Vec<Rule> {
                     }
                 }
             }
-            match justify.as_slice() {
+            match justify {
                 b"left" => rules.push(rule(main, &[("margin-left", string("0 !important"))])),
                 b"right" => rules.push(rule(main, &[("margin-right", string("0 !important"))])),
                 _ => {}
@@ -433,10 +444,11 @@ fn layout_style(selector: &str, layout: &Value, gap: &Gap<'_>) -> Vec<Rule> {
             } else {
                 "auto-fill"
             };
-            let count = String::from_utf8_lossy(&text("columnCount")).into_owned();
+            let count = grid_number(layout, "columnCount");
+            let rows = grid_number(layout, "rowCount");
             let minimum = String::from_utf8_lossy(&text("minimumColumnWidth")).into_owned();
             let mut declarations: Vec<(&str, Value)> = Vec::new();
-            let columns = match (filled("columnCount"), filled("minimumColumnWidth")) {
+            let columns = match (count != 0, filled("minimumColumnWidth")) {
                 (true, true) => format!(
                     "repeat({auto}, minmax(max(min({minimum}, 100%), (100% - ({responsive_gap} * ({count} - 1))) /{count}), 1fr))"
                 ),
@@ -451,15 +463,12 @@ fn layout_style(selector: &str, layout: &Value, gap: &Gap<'_>) -> Vec<Rule> {
                 }
             };
             declarations.push(("grid-template-columns", string(columns)));
-            if !filled("columnCount") || filled("minimumColumnWidth") {
+            if count == 0 || filled("minimumColumnWidth") {
                 declarations.push(("container-type", string("inline-size")));
             }
             rules.push(rule(selector.into(), &declarations));
-            if filled("columnCount") && filled("rowCount") {
-                let rows = format!(
-                    "repeat({}, minmax(1rem, auto))",
-                    String::from_utf8_lossy(&text("rowCount"))
-                );
+            if count != 0 && rows != 0 {
+                let rows = format!("repeat({rows}, minmax(1rem, auto))");
                 rules.push(rule(
                     selector.into(),
                     &[("grid-template-rows", string(rows))],
@@ -477,13 +486,8 @@ fn layout_style(selector: &str, layout: &Value, gap: &Gap<'_>) -> Vec<Rule> {
 /// `wp_get_child_layout_style_rules()` without viewport overrides.
 fn child_layout_style(selector: &str, child: &[(Key, Value)], parent: Option<&Value>) -> Vec<Rule> {
     let child = Value::Array(child.to_vec());
-    let field = |name: &str| {
-        child
-            .get_str(name)
-            .filter(|v| **v != Value::Null && !v.is_empty())
-    };
-    let text =
-        |name: &str| field(name).map(|v| String::from_utf8_lossy(&v.to_php_string()).into_owned());
+    let start = grid_number(&child, "columnStart");
+    let span = grid_number(&child, "columnSpan");
     let mut declarations: Vec<(&str, Value)> = Vec::new();
     let stretch = child.get_str("selfStretch").map(Value::to_php_string);
     let flex_size = child.get_str("flexSize").filter(|v| **v != Value::Null);
@@ -498,16 +502,19 @@ fn child_layout_style(selector: &str, child: &[(Key, Value)], parent: Option<&Va
         (Some(b"fill"), _) => declarations.push(("flex-grow", string("1"))),
         _ => {}
     }
-    let place = |start: Option<String>, span: Option<String>| match (start, span) {
-        (Some(start), Some(span)) => Some(format!("{start} / span {span}")),
-        (Some(start), None) => Some(start),
-        (None, Some(span)) => Some(format!("span {span}")),
-        (None, None) => None,
+    let place = |start: i64, span: i64| match (start, span) {
+        (0, 0) => None,
+        (0, _) => Some(format!("span {span}")),
+        (_, 0) => Some(start.to_string()),
+        _ => Some(format!("{start} / span {span}")),
     };
-    if let Some(column) = place(text("columnStart"), text("columnSpan")) {
+    if let Some(column) = place(start, span) {
         declarations.push(("grid-column", string(column)));
     }
-    if let Some(row) = place(text("rowStart"), text("rowSpan")) {
+    if let Some(row) = place(
+        grid_number(&child, "rowStart"),
+        grid_number(&child, "rowSpan"),
+    ) {
         declarations.push(("grid-row", string(row)));
     }
     let mut rules = Vec::new();
@@ -517,13 +524,12 @@ fn child_layout_style(selector: &str, child: &[(Key, Value)], parent: Option<&Va
     let parent = parent.cloned().unwrap_or_default();
     let minimum = parent
         .get_str("minimumColumnWidth")
-        .filter(|v| !v.is_empty());
+        .and_then(Value::as_bytes)
+        .filter(|v| !is_empty_string(v));
     let count = parent.get_str("columnCount").filter(|v| !v.is_empty());
-    let (span, start) = (field("columnSpan"), field("columnStart"));
-    if (span.is_some() || start.is_some()) && (minimum.is_some() || count.is_none()) {
-        let number = |v: Option<&Value>| v.map_or(0.0, Value::to_float);
-        let (span_number, start_number) = (number(span), number(start));
-        let width = minimum.map_or(b"12rem".to_vec(), Value::to_php_string);
+    if (span != 0 || start != 0) && (minimum.is_some() || count.is_none()) {
+        let (span_number, start_number) = (span as f64, start as f64);
+        let width = minimum.unwrap_or(b"12rem").to_vec();
         let mut value = Value::String(width.clone()).to_float();
         // `explode( $value, $width )[1]`: what follows the number as PHP
         // prints it, up to its next occurrence.
@@ -550,11 +556,7 @@ fn child_layout_style(selector: &str, child: &[(Key, Value)], parent: Option<&Va
         let default_gap = if unit == "px" { 24.0 } else { 1.5 };
         let query =
             (columns * value + (columns - 1.0) * default_gap).max(value * 2.0 + default_gap - 1.0);
-        let grid_column = if span.is_some_and(|s| s.to_float() > 1.0) {
-            "1/-1"
-        } else {
-            "auto"
-        };
+        let grid_column = if span > 1 { "1/-1" } else { "auto" };
         rules.push(Rule {
             group: Some(format!(
                 "@container (max-width: {}{unit} )",
@@ -678,6 +680,7 @@ pub(crate) fn render_layout(
     let fallback = block_type
         .supports
         .get_path(&["layout", "default"])
+        .filter(|value| !value.is_empty())
         .or_else(|| {
             block_type
                 .supports
@@ -719,16 +722,16 @@ pub(crate) fn render_layout(
     let filled = |name: &str| {
         layout
             .get_str(name)
-            .filter(|v| !v.is_empty())
-            .map(Value::to_php_string)
+            .and_then(Value::as_bytes)
+            .filter(|v| !is_empty_string(v))
     };
     if let Some(orientation) = filled("orientation") {
-        classes.push([b"is-", &sanitize_title(&orientation)[..]].concat());
+        classes.push([b"is-", &sanitize_title(orientation)[..]].concat());
     }
     if let Some(justify) = filled("justifyContent") {
-        classes.push([b"is-content-justification-", &sanitize_title(&justify)[..]].concat());
+        classes.push([b"is-content-justification-", &sanitize_title(justify)[..]].concat());
     }
-    if filled("flexWrap").as_deref() == Some(b"nowrap") {
+    if filled("flexWrap") == Some(b"nowrap") {
         classes.push(b"is-nowrap".to_vec());
     }
     let layout_classname = layout_class(used.get_str("type").filter(|v| **v != Value::Null));
@@ -739,11 +742,6 @@ pub(crate) fn render_layout(
     // classes of the attributes are added in every case.
     if !block.disable_styles {
         let gap_value = sanitize_gap(style.get_path(&["spacing", "blockGap"]));
-        let fallback_gap = block_type
-            .supports
-            .get_path(&["spacing", "blockGap", "__experimentalDefault"])
-            .cloned()
-            .unwrap_or_else(|| string("0.5em"));
         let spacing = style.get_str("spacing").filter(|v| **v != Value::Null);
         let skip = match block_type
             .supports
@@ -753,16 +751,25 @@ pub(crate) fn render_layout(
             skip => skip.is_some_and(|v| !v.is_empty()),
         };
         let has_gap_support = global.has_block_gap_support();
-        // `??` passes over nulls as well as missing keys.
-        let global_gap = global
-            .block_style(block.name, &["spacing", "blockGap"])
-            .filter(|v| **v != Value::Null)
-            .or_else(|| {
-                global
-                    .style(&["spacing", "blockGap"])
-                    .filter(|v| **v != Value::Null)
-            });
-        let fallback_gap = global_gap.cloned().unwrap_or(fallback_gap);
+        let variation = block
+            .attributes
+            .get_str("className")
+            .and_then(Value::as_bytes)
+            .and_then(|classes| global.layout_variation(block.name, classes));
+        let fallback_gap = [
+            variation.and_then(|name| {
+                global.block_style(block.name, &["variations", name, "spacing", "blockGap"])
+            }),
+            global.block_style(block.name, &["spacing", "blockGap"]),
+            global.style(&["spacing", "blockGap"]),
+            block_type
+                .supports
+                .get_path(&["spacing", "blockGap", "__experimentalDefault"]),
+        ]
+        .into_iter()
+        .map(sanitize_gap)
+        .find(|gap| *gap != Value::Null)
+        .unwrap_or_else(|| string("0.5em"));
         let input = Value::Array(
             [
                 used.clone(),

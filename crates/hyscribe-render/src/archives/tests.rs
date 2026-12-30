@@ -301,3 +301,73 @@ fn the_list_of_posts_marks_the_post_of_the_loop() {
     assert!(list.contains("aria-current=\"page\">Post 8</a>"), "{list}");
     assert!(!list.contains("aria-current=\"page\">Post 7</a>"), "{list}");
 }
+
+#[test]
+fn the_block_takes_the_widget_argument_filters_without_an_instance() {
+    use hyscribe_testkit::hooks::recorded;
+    let theme = twentytwentyfive();
+    let site = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let request = Request::default();
+    let block = |markup: &[u8], hook: &str, answer: &str| {
+        let answer = hyscribe_phpser::json_decode(answer.as_bytes()).unwrap();
+        recorded(&[(hook, answer)], || {
+            let html = Renderer::new(&theme, &site, &request).render(markup);
+            String::from_utf8(html).unwrap()
+        })
+    };
+    let (html, calls) = block(
+        br#"<!-- wp:archives {"displayAsDropdown":true,"showPostCounts":true} /-->"#,
+        "widget_archives_dropdown_args",
+        r#"{"type":"yearly","format":"option","show_post_count":true,"echo":1}"#,
+    );
+    assert!(html.contains("Select Year"), "{html}");
+    let call = calls
+        .iter()
+        .find(|call| call.0 == "widget_archives_dropdown_args")
+        .unwrap();
+    assert!(call.2.is_empty());
+    assert_eq!(
+        call.1,
+        hyscribe_phpser::json_decode(
+            br#"{"type":"monthly","format":"option","show_post_count":true}"#
+        )
+        .unwrap()
+    );
+    let (html, calls) = block(
+        br#"<!-- wp:archives /-->"#,
+        "widget_archives_args",
+        r#"{"type":"daily","post_type":"page"}"#,
+    );
+    // An answer that is not served leaves core's own arguments.
+    assert!(html.contains("October 2026"), "{html}");
+    let call = calls
+        .iter()
+        .find(|call| call.0 == "widget_archives_args")
+        .unwrap();
+    assert!(call.2.is_empty());
+}
+
+#[test]
+fn archives_arguments_say_whether_the_call_echoes() {
+    use hyscribe_testkit::hooks::recorded;
+    let theme = twentytwentyfive();
+    let site = DefaultInstall {
+        home: b"http://127.0.0.1:8081".to_vec(),
+    };
+    let request = Request::default();
+    let echoes = |answer: &str| {
+        let answer = hyscribe_phpser::json_decode(answer.as_bytes()).unwrap();
+        recorded(&[("widget_archives_args", answer)], || {
+            let renderer = Renderer::new(&theme, &site, &request);
+            renderer
+                .filtered_archives(b"monthly", false, false, None)
+                .map(|(_, echo)| echo)
+        })
+        .0
+    };
+    assert_eq!(echoes(r#"{"type":"monthly"}"#), Some(true));
+    assert_eq!(echoes(r#"{"type":"monthly","echo":0}"#), Some(false));
+    assert_eq!(echoes(r#"{"type":"monthly","echo":1}"#), Some(true));
+}

@@ -18,6 +18,8 @@ pub(crate) struct Loading {
     pub(crate) in_the_content: bool,
     /// `doing_filter( 'widget_block_content' )`: a block widget's content.
     pub(crate) in_widget_block_content: bool,
+    /// `doing_filter( 'widget_text_content' )`: a visual Text widget's text.
+    pub(crate) in_widget_text_content: bool,
     /// The context `template_part_header`, whose elements count as in the
     /// viewport.
     pub(crate) in_header: bool,
@@ -117,6 +119,7 @@ impl Loading {
         let mut attributes = Optimization::default();
         if (self.in_the_content && filter != Filter::Content)
             || (self.in_widget_block_content && filter != Filter::WidgetBlock)
+            || (self.in_widget_text_content && filter != Filter::WidgetText)
         {
             return attributes;
         }

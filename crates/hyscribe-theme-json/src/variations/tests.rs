@@ -64,3 +64,31 @@ fn style_variations_match_php() {
     assert!(golden.lines().count() == 83, "case count");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn the_layout_variation_is_the_first_registered_style_class() {
+    let mut fixture = fixture();
+    for name in ["default", "0", "airy", "wide"] {
+        fixture.styles.push(("core/group".into(), name.into()));
+    }
+    let global = GlobalStyles::resolve(&fixture.sources());
+    let pick = |classes: &[u8]| global.layout_variation("core/group", classes);
+    assert_eq!(
+        pick(b"a is-style-nope is-style-wide is-style-airy"),
+        Some("wide")
+    );
+    for none in [
+        &b"is-style-default"[..],
+        b"is-style-",
+        b"is-style-0",
+        b"x-is-style-airy",
+        b"airy",
+        b"",
+    ] {
+        assert_eq!(pick(none), None, "{none:?}");
+    }
+    assert_eq!(
+        global.layout_variation("core/paragraph", b"is-style-airy"),
+        None
+    );
+}

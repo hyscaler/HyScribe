@@ -3005,6 +3005,8 @@ async fn an_attachment_s_deletion_is_told() {
     rolled_back(async |w, ctx| {
         let id = photographer(w, ctx).await?;
         let media = w.author_post_ids_of_types(id, &["attachment"]).await?[0];
+        let row = existing(w, media).await?;
+        let post = fired::wp_post(media, &row, 0);
         let deleting = wp_delete_attachment(w, ctx, media, true);
         let deleted = hyscribe_model::hooks::within(Some(hooks), deleting).await?;
         assert!(deleted.is_some());
@@ -3028,10 +3030,9 @@ async fn an_attachment_s_deletion_is_told() {
                 "clean_post_cache"
             ]
         );
+        let given = [Value::Int(media.cast_signed()), post];
         for (hook, _, args) in &told {
-            assert_eq!(args[0], Value::Int(media.cast_signed()), "{hook}");
-            let title = args[1].get_str("post_title").map(Value::to_php_string);
-            assert_eq!(title.as_deref(), Some(&b"Picture"[..]), "{hook}");
+            assert_eq!(args[..], given, "{hook}");
         }
         Ok(())
     })

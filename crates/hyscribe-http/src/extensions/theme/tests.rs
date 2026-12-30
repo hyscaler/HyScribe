@@ -171,6 +171,17 @@ pub(in crate::extensions) async fn content_db(content: &str) -> Database {
     db
 }
 
+/// The theme a classic theme's pages render over: its `theme.json`, if it
+/// has one, and its supports.
+fn classic(
+    json: Option<&[u8]>,
+    support: hyscribe_render::theme::ThemeSupport<'_>,
+) -> Arc<BlockTheme> {
+    let global = hyscribe_render::theme::classic_global_styles((json, None), None, support);
+    let slug = "twentytwentyfive";
+    Arc::new(hyscribe_render::theme::with_global_styles(slug, global))
+}
+
 /// What `call` answers, as `tags.php` records it.
 fn told(theme: &Theme, call: ThemeCall) -> Vec<u8> {
     match theme.answer(&call) {
@@ -908,7 +919,8 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
                     post_types: Vec::new(),
                 });
             }
-            theme.begin((&site, &request), &files, (&untitled(), None));
+            let content = classic(None, &|_| Value::Bool(false));
+            theme.begin((&site, &request), &files, (&untitled(), Some(content)));
             let mut got = tags(&theme, &request, &replay);
             // As in PHP's one process, the mods and the logo come after
             // the page's other images used the first image's priority.
@@ -1572,16 +1584,8 @@ async fn a_page_fails_with_its_first_database_error() {
     let broken = Arc::new(broken);
     let (printed, unserved, ended) = tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
-        let global = hyscribe_render::theme::classic_global_styles(
-            (Some(HELLO_THEME_JSON), None),
-            None,
-            &no_supports,
-        );
-        theme.begin(
-            (&broken, &request),
-            &[],
-            (&untitled(), Some(Arc::new(global))),
-        );
+        let global = classic(Some(HELLO_THEME_JSON), &no_supports);
+        theme.begin((&broken, &request), &[], (&untitled(), Some(global)));
         // The head reads `current_theme`, which the site has not loaded.
         let head = theme.answer(&ThemeCall::Print("wp_head".into(), Vec::new()));
         assert!(matches!(head, Ok(Value::String(_))));
@@ -2265,6 +2269,52 @@ async fn hello_s_pages_of_blocks_print_as_php() {
     heads_over(golden, content, own, (Some(port), 5)).await;
 }
 
+/// PHP's pages and feed of posts whose blocks leave block supports styles,
+/// `reference/classic-head/supports-golden.sh`.
+const SUPPORTS_GOLDEN: &str =
+    include_str!("../../../tests/golden/classic-supports-twentytwentyone.tsv");
+const SUPPORTS_SQL: &str = include_str!("../../../../../reference/classic-head/supports.sql");
+
+/// The layout classes of a classic theme's content and the block supports
+/// styles its head has are PHP's, whether the template prints the content,
+/// filters it itself, prints excerpts or a sidebar of blocks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_s_block_supports_print_as_php() {
+    let pages = SUPPORTS_GOLDEN.lines().filter(|l| l.starts_with("page\t"));
+    let pages: Vec<&str> = pages.collect();
+    heads_over(
+        &pages.join("\n"),
+        SUPPORTS_SQL,
+        (None, &TT1_SUPPORTS),
+        (None, 12),
+    )
+    .await;
+}
+
+/// The feed of a classic theme's site has its content as PHP's has it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_s_feed_has_its_content_as_php() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet');";
+    let db = content_db(&format!("{SUPPORTS_SQL}{active}")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let ours = crate::admin::tests::page_of(served(&site, "/?feed=rss2").await).await;
+    let php = SUPPORTS_GOLDEN
+        .lines()
+        .find_map(|l| l.strip_prefix("feed\t"));
+    let php = hyscribe_testkit::unhex(php.unwrap().split('\t').nth(3).unwrap());
+    let php = String::from_utf8(php).unwrap();
+    let contents = |feed: &str| -> Vec<String> {
+        let parts = feed.split("<content:encoded>").skip(1);
+        let ends = parts.map(|part| part.split("</content:encoded>").next().unwrap().to_string());
+        ends.collect()
+    };
+    assert_eq!(contents(&php).len(), 5);
+    assert_eq!(contents(&ours), contents(&php));
+}
+
 /// Core's head and footer for a classic theme without a `theme.json`:
 /// Twenty Twenty-One's without its own callbacks, with its supports.
 #[tokio::test(flavor = "multi_thread")]
@@ -2503,19 +2553,14 @@ async fn toolbars_print_as_php(
                 probe.answer(call).unwrap();
             }
             let support = |feature: &str| probe.theme_support(feature);
-            let global =
-                hyscribe_render::theme::classic_global_styles((json, None), None, &support);
+            let global = classic(json, &support);
             let theme = Arc::new(Theme::default());
             theme.for_site(&site);
             theme.view_as(viewer);
             for call in &calls {
                 theme.answer(call).unwrap();
             }
-            theme.begin(
-                (&site, &request),
-                &hello_files(),
-                (&title, Some(Arc::new(global))),
-            );
+            theme.begin((&site, &request), &hello_files(), (&title, Some(global)));
             let tag = |name: &str| told(&theme, ThemeCall::Print(name.into(), Vec::new()));
             let start = if body {
                 [
@@ -2626,7 +2671,7 @@ async fn heads_over(
 ) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let content = content_db(content).await;
-    let calls: Vec<ThemeCall> = supports
+    let mut calls: Vec<ThemeCall> = supports
         .iter()
         .map(|(feature, json)| {
             let args = hyscribe_phpser::json_decode(json.as_bytes())
@@ -2635,16 +2680,26 @@ async fn heads_over(
             ThemeCall::AddSupport((*feature).into(), args)
         })
         .collect();
+    // Twenty Twenty-One's footer sidebar.
+    let footer = [
+        ("name", "Footer"),
+        ("id", "sidebar-1"),
+        (
+            "before_widget",
+            r#"<section id="%1$s" class="widget %2$s">"#,
+        ),
+        ("after_widget", "</section>"),
+        ("before_title", r#"<h2 class="widget-title">"#),
+        ("after_title", "</h2>"),
+    ];
+    let footer = footer.map(|(name, value)| (name, text(value)));
+    calls.push(ThemeCall::Sidebar(array(&footer)));
     let probe = Theme::default();
     for call in &calls {
         probe.answer(call).unwrap();
     }
     let support = |feature: &str| probe.theme_support(feature);
-    let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-        (json, None),
-        None,
-        &support,
-    ));
+    let global = classic(json, &support);
     let mut sites: HashMap<String, Arc<Site>> = HashMap::new();
     let (mut failures, mut pages) = (Vec::new(), 0);
     for line in golden.lines() {
@@ -2656,7 +2711,7 @@ async fn heads_over(
         let site = match sites.get(fields[0]) {
             Some(site) => site.clone(),
             None => {
-                let config = if ["_head=content", "_blocks=1", "_css=1"]
+                let config = if ["_head=content", "_blocks=1", "_css=1", "_print="]
                     .iter()
                     .any(|own| fields[0].starts_with(own))
                 {
@@ -2673,10 +2728,18 @@ async fn heads_over(
             continue;
         };
         let (calls, global) = (calls.clone(), global.clone());
-        let blocks = fields[0].starts_with("_blocks=1");
+        // What the template prints of each post, `blocks.php` and `print.php`.
+        let prints = match fields[0].split('&').next() {
+            Some("_blocks=1" | "_print=content") => "the_content",
+            Some("_print=excerpt") => "the_excerpt",
+            Some("_print=filter") => "filter",
+            Some("_print=sidebar") => "sidebar",
+            _ => "",
+        };
         let ours = tokio::task::spawn_blocking(move || {
             let theme = Arc::new(Theme::default());
             theme.for_site(&site);
+            theme.read_from(&site);
             for call in &calls {
                 theme.answer(call).unwrap();
             }
@@ -2684,11 +2747,23 @@ async fn heads_over(
             let page = || {
                 let tag = |name: &str| told(&theme, ThemeCall::Print(name.into(), Vec::new()));
                 let head = tag("wp_head");
-                // The template's loop of `the_content()`, `blocks.php`.
                 let mut content = Vec::new();
-                while blocks && theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+                if prints == "sidebar" {
+                    content = told(&theme, print("dynamic_sidebar", &["sidebar-1"]));
+                }
+                while ["the_content", "the_excerpt", "filter"].contains(&prints)
+                    && theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true))
+                {
                     theme.answer(&ThemeCall::ThePost).unwrap();
-                    content.extend(tag("the_content"));
+                    content.extend(match prints {
+                        // `apply_filters( 'the_content', get_the_content() )`.
+                        "filter" => {
+                            let id = told(&theme, get("get_the_ID", &[]));
+                            let id = String::from_utf8(id).unwrap().parse().unwrap();
+                            theme.the_content(id).unwrap().unwrap()
+                        }
+                        _ => tag(prints),
+                    });
                 }
                 [
                     &b"<head>\n"[..],
@@ -2771,16 +2846,8 @@ async fn styles_are_served_as_far_as_ported() {
         theme.begin((&site, &request), &[], (&untitled(), None));
         // Without the theme's `theme.json`, its head is not served.
         assert_eq!(theme.answer(&head), Err(UNSERVED.into()));
-        let global = hyscribe_render::theme::classic_global_styles(
-            (Some(HELLO_THEME_JSON), None),
-            None,
-            &no_supports,
-        );
-        theme.begin(
-            (&site, &request),
-            &[],
-            (&untitled(), Some(Arc::new(global))),
-        );
+        let global = classic(Some(HELLO_THEME_JSON), &no_supports);
+        theme.begin((&site, &request), &[], (&untitled(), Some(global)));
         theme.enqueue(AssetKind::Style, "a").unwrap();
         theme.enqueue(AssetKind::Style, "unknown").unwrap();
         // One that needs what no extension registered is left out, as in PHP.
@@ -2826,11 +2893,7 @@ const INLINE: &str = include_str!("../../../tests/golden/inline-styles.tsv");
 async fn inline_styles_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
-        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-            (Some(HELLO_THEME_JSON), None),
-            None,
-            &no_supports,
-        ));
+        let global = classic(Some(HELLO_THEME_JSON), &no_supports);
         let mut cases = 0;
         for line in INLINE.lines() {
             let fields: Vec<&str> = line.split('\t').collect();
@@ -2894,11 +2957,7 @@ const MEDIA: &str = include_str!("../../../tests/golden/style-media.tsv");
 async fn style_media_and_rtl_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
-        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-            (Some(HELLO_THEME_JSON), None),
-            None,
-            &no_supports,
-        ));
+        let global = classic(Some(HELLO_THEME_JSON), &no_supports);
         let rows = MEDIA
             .lines()
             .map(|line| line.split('\t').collect::<Vec<_>>());
@@ -2956,11 +3015,7 @@ const DEPS: &str = include_str!("../../../tests/golden/style-deps.tsv");
 async fn styles_with_dependencies_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
-        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-            (Some(HELLO_THEME_JSON), None),
-            None,
-            &no_supports,
-        ));
+        let global = classic(Some(HELLO_THEME_JSON), &no_supports);
         let mut cases = 0;
         for row in DEPS
             .lines()

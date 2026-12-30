@@ -227,7 +227,6 @@ fn conditional(
         supports: &|_| false,
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
     };
@@ -254,7 +253,6 @@ fn language_attributes_follow_the_document_type() {
             supports: &|_| false,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
         };
@@ -291,7 +289,6 @@ fn unported_arguments_are_unserved() {
         supports: &|feature| feature == "responsive-embeds",
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
     };
@@ -323,7 +320,6 @@ fn a_changed_background_is_a_body_class() {
             supports: &|_| true,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             has_template: &|_| true,
             custom_background: background,
         };
@@ -371,7 +367,6 @@ fn the_page_context_answers_its_values() {
             supports: &|_| false,
             menus: &[],
             sidebars: &[],
-            theme_json: true,
             has_template: &|_| true,
             custom_background: &|| Ok(false),
         };
@@ -511,7 +506,6 @@ fn a_post_without_categories_is_uncategorized() {
         supports: &|_| false,
         menus: &[],
         sidebars: &[],
-        theme_json: true,
         has_template: &|_| true,
         custom_background: &|| Ok(false),
     };
@@ -542,7 +536,6 @@ fn on_page<R>(
         supports,
         menus: &[],
         sidebars: &[],
-        theme_json: false,
         has_template: &|_| files,
         custom_background: &|| Ok(false),
     };
@@ -1094,6 +1087,77 @@ fn the_content_s_core_block_styles_are_kept_once() {
         classic.block_styles(),
         ["wp-block-quote", "wp-block-paragraph"]
     );
+}
+
+/// A classic theme's content takes that theme's layout, without the block
+/// theme's gap; its rules and filters are kept for the footer, and the next
+/// post's classes count on from them, in the loop or rendered on its own.
+#[test]
+fn the_content_s_block_supports_are_kept_for_the_footer() {
+    let global = crate::theme::classic_global_styles((None, None), None, &|_| Value::Bool(false));
+    let theme = crate::theme::with_global_styles("twentytwentyfive", global);
+    let content = concat!(
+        "<!-- wp:columns --><div class=\"wp-block-columns\"><!-- wp:column -->",
+        "<div class=\"wp-block-column\"></div><!-- /wp:column --></div><!-- /wp:columns -->",
+        "<!-- wp:group {\"style\":{\"elements\":{\"link\":{\"color\":{\"text\":\"#ff0000\"}}}}} -->",
+        "<div class=\"wp-block-group\">x</div><!-- /wp:group -->",
+        "<!-- wp:image {\"style\":{\"color\":{\"duotone\":\"unset\"}}} -->",
+        "<figure class=\"wp-block-image\"><img src=\"a.png\" alt=\"\"/></figure><!-- /wp:image -->",
+    );
+    let written = Post {
+        content: content.into(),
+        ..post(1, "post")
+    };
+    let site = Fixture::default();
+    let request = Request {
+        posts: vec![written.clone()],
+        ..Request::default()
+    };
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        has_template: &|_| false,
+        custom_background: &|| Ok(false),
+    };
+    let mut page = classic();
+    let none = page.block_supports();
+    assert_eq!((none.rules, none.duotone), (String::new(), Vec::new()));
+    page.the_post();
+    let first = page.print(&scope, ("the_content", &[])).unwrap();
+    let mut rendering = Rendering::new(&theme, &site, &request);
+    page.resume(&mut rendering);
+    let second = rendering.the_content(&written);
+    page.keep(&rendering);
+    for (at, html) in [(1, first), (2, second)] {
+        let html = String::from_utf8(html).unwrap();
+        for class in [
+            "wp-container-core-columns-is-layout-8f761849".to_string(),
+            format!("wp-elements-{at}"),
+            "wp-block-group__inner-container".into(),
+            format!("wp-duotone-unset-{at}"),
+        ] {
+            assert!(html.contains(&class), "{class} in {html}");
+        }
+    }
+    let kept = page.block_supports();
+    assert_eq!(
+        kept.rules,
+        ".wp-container-core-columns-is-layout-8f761849{flex-wrap:nowrap;}\
+         .wp-elements-1 a:where(:not(.wp-element-button)){color:#ff0000;}\
+         .wp-elements-2 a:where(:not(.wp-element-button)){color:#ff0000;}"
+    );
+    let filters = [1, 2].map(|at| {
+        format!(
+            ".wp-duotone-unset-{at}.wp-block-image img, .wp-duotone-unset-{at}.wp-block-image \
+             .components-placeholder{{filter:unset;}}"
+        )
+    });
+    assert_eq!(kept.duotone, [filters.concat()]);
+    assert!(kept.svgs.is_empty());
 }
 
 /// `is_single()`, `is_page()`, `is_category()` and `is_tag()` naming a post

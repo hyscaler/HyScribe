@@ -368,7 +368,7 @@ impl<'a> Renderer<'a> {
             making_excerpt: false,
             shortcode_depth: 0,
             autop_restored: false,
-            without_theme_json: false,
+            without_theme_json: theme.global.base_layout(),
             lightbox: false,
             gallery: None,
             ext_types: HashMap::new(),

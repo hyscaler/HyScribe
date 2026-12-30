@@ -6,7 +6,7 @@
 //! theme (`Template:` in its `style.css`) has only its own files: lookups go
 //! to it first and then to its parent, as PHP's do.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use hyscribe_phpser::{Key, Value, json_decode};
@@ -162,7 +162,7 @@ const REGISTERED_BLOCKS: &[u8] =
 
 /// The style handles of the core blocks in the order the registry holds
 /// them (dynamic blocks first), as a classic theme's late block styles are
-/// printed, with no `-theme` handles.
+/// printed, with no `-theme` handles; each once, where it is first named.
 pub(crate) fn core_style_handles() -> &'static [String] {
     static HANDLES: OnceLock<Vec<String>> = OnceLock::new();
     HANDLES.get_or_init(|| {
@@ -170,8 +170,11 @@ pub(crate) fn core_style_handles() -> &'static [String] {
         let core = blocks
             .iter()
             .filter(|block| block.name.starts_with("core/"));
+        let mut seen = HashSet::new();
         let handles = core.flat_map(|block| style_handles(&block.name, &block.metadata, false));
-        handles.collect()
+        handles
+            .filter(|handle| seen.insert(handle.clone()))
+            .collect()
     })
 }
 
@@ -282,6 +285,15 @@ pub fn classic_global_styles(
         user,
     };
     GlobalStyles::resolve_classic(&sources, support)
+}
+
+/// The embedded theme `slug` a classic theme's content renders over, with the
+/// classic theme's own global styles, `global`.
+pub fn with_global_styles(slug: &str, global: GlobalStyles) -> Theme {
+    Theme {
+        global,
+        ..load(slug, None)
+    }
 }
 
 /// Twenty Twenty-Five with `user` as the site's global styles and `styles`

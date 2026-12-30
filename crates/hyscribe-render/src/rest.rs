@@ -17,7 +17,7 @@ use crate::theme::Theme;
 
 /// The rendering of one REST request.
 pub struct Rendering<'a> {
-    renderer: Renderer<'a>,
+    pub(crate) renderer: Renderer<'a>,
 }
 
 impl<'a> Rendering<'a> {

@@ -12,11 +12,14 @@ use hyscribe_phpser::{Key, Value, is_empty_string, rawurlencode};
 
 use crate::attachment::ImageOptions;
 use crate::core_blocks::{custom_logo, logo};
+use crate::duotone::Duotone;
+use crate::layout::{Rule, stylesheet};
 use crate::link::rest_url;
 use crate::media::Loading;
 use crate::navigation::{NavMenu, NavMenuArgs, Printed, has_location, wp_nav_menu};
 use crate::permalinks::Permalinks;
 use crate::post::{body_classes, page_template_slug};
+use crate::rest::Rendering;
 use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
@@ -39,7 +42,7 @@ pub struct Unserved;
 /// the site, the page's request, `current_theme_supports()` and what the
 /// classic theme registered.
 pub struct Scope<'a> {
-    /// The block theme loaded.
+    /// The block theme loaded, with the classic theme's global styles.
     pub theme: &'a Theme,
     /// The site's reads.
     pub site: &'a dyn Site,
@@ -51,8 +54,6 @@ pub struct Scope<'a> {
     pub menus: &'a [String],
     /// The sidebars `register_sidebar()` registered, in order.
     pub sidebars: &'a [Sidebar],
-    /// Whether the theme has a `theme.json`, `wp_theme_has_theme_json()`.
-    pub theme_json: bool,
     /// Whether `locate_template( $file )` finds the theme's file.
     pub has_template: &'a dyn Fn(&str) -> bool,
     /// Whether the theme supports a custom background that is not its
@@ -86,6 +87,22 @@ pub struct Classic {
     body_opened: bool,
     /// The core blocks' styles the content enqueued, in order.
     block_styles: Vec<String>,
+    /// The rules the content's blocks added to the block supports store.
+    block_rules: Vec<Rule>,
+    /// The last number an elements class took.
+    elements_id: u64,
+    duotone: Duotone,
+}
+
+/// What the block supports of a classic page's content leave for its footer.
+#[derive(Debug, Default)]
+pub struct BlockSupports {
+    /// The CSS of `core-block-supports`.
+    pub(crate) rules: String,
+    /// The CSS of `core-block-supports-duotone`: the presets, the filters.
+    pub(crate) duotone: Vec<String>,
+    /// The duotone filters' SVGs.
+    pub(crate) svgs: Vec<u8>,
 }
 
 impl Classic {
@@ -104,6 +121,9 @@ impl Classic {
             unique_id: 0,
             body_opened: false,
             block_styles: Vec::new(),
+            block_rules: Vec::new(),
+            elements_id: 0,
+            duotone: Duotone::default(),
         }
     }
 
@@ -111,6 +131,29 @@ impl Classic {
     /// footer prints late.
     pub fn block_styles(&self) -> &[String] {
         &self.block_styles
+    }
+
+    /// What the block supports of the content so far leave for the footer.
+    pub fn block_supports(&self) -> BlockSupports {
+        let duotone = [
+            self.duotone.global_styles(),
+            stylesheet(&self.duotone.rules()),
+        ];
+        BlockSupports {
+            rules: stylesheet(&self.block_rules),
+            duotone: duotone.into_iter().filter(|css| !css.is_empty()).collect(),
+            svgs: self.duotone.footer(),
+        }
+    }
+
+    /// `rendering` counts on from the page's tags so far.
+    pub fn resume(&self, rendering: &mut Rendering<'_>) {
+        self.carry(&mut rendering.renderer);
+    }
+
+    /// Keeps what `rendering` changed of the page's state.
+    pub fn keep(&mut self, rendering: &Rendering<'_>) {
+        self.kept(&rendering.renderer);
     }
 
     /// `did_action( 'wp_body_open' )` is not zero.

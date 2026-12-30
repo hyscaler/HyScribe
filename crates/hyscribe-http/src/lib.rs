@@ -168,8 +168,8 @@ pub struct Site {
     /// The theme as built for the site's global styles post's content,
     /// shared by the site as reloaded, so a change rebuilds it once.
     styled: Arc<tokio::sync::Mutex<Styled>>,
-    /// The global styles of the active classic theme's `theme.json` and
-    /// the site's own, as built for them, shared as `styled` is.
+    /// The theme the active classic theme's content renders over, as built
+    /// for its `theme.json` and the site's own styles, shared as `styled` is.
     classic_styled: Arc<std::sync::Mutex<Option<ClassicStyled>>>,
     /// The rewrite rules of the permalink options.
     rewriter: Arc<rewrite::Rewriter>,
@@ -267,13 +267,13 @@ type Styled = (String, Option<Vec<u8>>, Arc<Theme>);
 type ThemeJsons = (Option<Vec<u8>>, Option<Vec<u8>>);
 
 /// A classic theme's `theme.json` if it has one and its parent's, the
-/// site's global styles and its theme supports, and the global styles
-/// built from them.
+/// site's global styles and its theme supports, and the theme its content
+/// renders over, with the global styles built from them.
 type ClassicStyled = (
     ThemeJsons,
     Option<Vec<u8>>,
     Vec<hyscribe_phpser::Value>,
-    Arc<theme::GlobalStyles>,
+    Arc<Theme>,
 );
 
 /// The address a connection comes from.
@@ -2664,11 +2664,11 @@ fn render_page(
         // theme has `index.php`, the last of every request's candidates.
         let candidates = with_page_template(&reads, request, candidates);
         let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
-        let global = classic_global_styles(site, &reads, running);
+        let theme = classic_theme(site, &reads, running);
         running.theme.view_as(viewer);
         running
             .theme
-            .begin((site, request), files, (title, Some(global)));
+            .begin((site, request), files, (title, Some(theme)));
         // `template_include`: an extension's own template for a request of
         // its own post type or taxonomy, or of the page the administrator
         // approved for one of its options, read as the request stands.
@@ -2776,13 +2776,20 @@ fn theme_jsons(themes: &std::path::Path, (stylesheet, template): (&str, &str)) -
     (read(stylesheet), parent)
 }
 
-/// The global styles of the active classic theme: its `theme.json`, if its
-/// package's `public/` has one, the site's own for it and its supports.
-fn classic_global_styles(
-    site: &Site,
-    reads: &Reads<'_>,
-    running: &extensions::Running,
-) -> Arc<theme::GlobalStyles> {
+/// The theme posts' content renders over: the active classic theme's, else
+/// the block theme.
+fn content_theme(site: &Site, reads: &Reads<'_>) -> Arc<Theme> {
+    let running = site.running.as_ref();
+    match running.filter(|running| running.request.templates().is_some()) {
+        Some(running) => classic_theme(site, reads, running),
+        None => Arc::clone(&site.theme),
+    }
+}
+
+/// The block theme loaded with the global styles of the active classic
+/// theme: its `theme.json`, if its package's `public/` has one, the site's
+/// own for it and its supports.
+fn classic_theme(site: &Site, reads: &Reads<'_>, running: &extensions::Running) -> Arc<Theme> {
     let stylesheet = site.option("stylesheet");
     let json = theme_jsons(&running.themes, (&stylesheet, &site.option("template")));
     let posts = reads.wait(site.db.theme_posts("wp_global_styles", &stylesheet));
@@ -2793,15 +2800,15 @@ fn classic_global_styles(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let same = |(j, u, s, _): &&ClassicStyled| (j, u, &s[..]) == (&json, &user, &supports[..]);
-    if let Some((_, _, _, global)) = built.as_ref().filter(same) {
-        return global.clone();
+    if let Some((_, _, _, theme)) = built.as_ref().filter(same) {
+        return theme.clone();
     }
     let support = |feature: &str| running.theme.theme_support(feature);
     let files = (json.0.as_deref(), json.1.as_deref());
     let global = theme::classic_global_styles(files, user.as_deref(), &support);
-    let global = Arc::new(global);
-    *built = Some((json, user, supports.to_vec(), global.clone()));
-    global
+    let theme = Arc::new(theme::with_global_styles(site.theme.slug(), global));
+    *built = Some((json, user, supports.to_vec(), theme.clone()));
+    theme
 }
 
 /// The embed sharing dialog's secret and ID suffix, as large as

@@ -31,7 +31,7 @@ use hyscribe_render::rest::Rendering;
 use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Site as _;
 use hyscribe_render::site::{ExtensionModules, Interactivity, Request};
-use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
+use hyscribe_render::theme::{POST_FORMATS, Theme as BlockTheme};
 use hyscribe_render::{avatar_url, the_excerpt, user_avatar_url};
 use tokio::runtime::Handle;
 
@@ -381,9 +381,10 @@ struct Page {
     files: Vec<TemplateFile>,
     handle: Handle,
     progress: Mutex<Progress>,
-    /// The global styles of the theme's `theme.json` and
-    /// `wp_get_document_title()`, which its head prints; none without one.
-    head: Option<(Arc<GlobalStyles>, DocumentTitle)>,
+    /// The block theme loaded, with the global styles of the classic one, and
+    /// `wp_get_document_title()`, which its head prints; none on a page
+    /// that is no classic theme's.
+    head: Option<(Arc<BlockTheme>, DocumentTitle)>,
     enqueued: Mutex<Enqueued>,
     /// Where the head leaves the global styles, unique to the page.
     hole: String,
@@ -395,6 +396,16 @@ struct Page {
     request_only: bool,
     /// When the page is no longer waited for.
     until: Instant,
+}
+
+impl Page {
+    /// The theme the page's content renders over.
+    fn theme(&self) -> &BlockTheme {
+        match &self.head {
+            Some((theme, _)) => theme,
+            None => &self.site.theme,
+        }
+    }
 }
 
 struct Progress {
@@ -539,8 +550,23 @@ impl Theme {
                 return Err(Unread::Hidden(format!("a visitor does not see post {id}")));
             }
             let request = Request::default();
-            let mut rendering = Rendering::new(&site.theme, reading, &request);
+            // On a classic theme's page the content is one more of the page's.
+            let page = lock(&self.0).page.clone();
+            let of = page
+                .as_deref()
+                .and_then(|page| Some((page, page.head.as_ref()?)));
+            let theme = match of {
+                Some((_, (theme, _))) => theme.clone(),
+                None => crate::content_theme(site, reading),
+            };
+            let mut rendering = Rendering::new(&theme, reading, &request);
+            if let Some((page, _)) = of {
+                lock(&page.progress).classic.resume(&mut rendering);
+            }
             let rendered = hyscribe_render::global::kept(|| rendering.the_content(&post));
+            if let Some((page, _)) = of {
+                lock(&page.progress).classic.keep(&rendering);
+            }
             Ok(Some(rendered))
         })
     }
@@ -992,13 +1018,12 @@ impl Theme {
                 mods.custom_background(reads, (color, image))
             };
             let scope = Scope {
-                theme: &shared.site.theme,
+                theme: shared.theme(),
                 site: reads,
                 request: &shared.request,
                 supports: &supported,
                 menus: &menus,
                 sidebars: &sidebars,
-                theme_json: shared.head.as_ref().is_some_and(|(g, _)| !g.base_layout()),
                 has_template: &has_template,
                 custom_background: &background,
             };
@@ -1010,7 +1035,7 @@ impl Theme {
     /// `theme.json`; no lock is held while it runs.
     fn printed(&self, head: bool) -> Result<Value, String> {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
-        let (global, title) = page.head.clone().ok_or(UNSERVED)?;
+        let (theme, title) = page.head.as_ref().ok_or(UNSERVED)?;
         let supports = lock(&self.0).supports.clone();
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         let mut reads = Reads::new(&page.site, page.handle.clone());
@@ -1018,19 +1043,23 @@ impl Theme {
         reads.read_page_as(page.viewer.clone());
         reads.with_theme(self);
         let stylesheet = page.site.option("stylesheet");
-        let content_styles = lock(&page.progress).classic.block_styles().to_vec();
+        let (content_styles, block_supports) = {
+            let classic = &lock(&page.progress).classic;
+            (classic.block_styles().to_vec(), classic.block_supports())
+        };
         let classic = ClassicPage {
-            theme: &page.site.theme,
-            global: &global,
+            theme,
+            global: theme.global_styles(),
             site: &reads,
             request: &page.request,
-            title: &title,
+            title,
             supports: &supported,
             stylesheet: &stylesheet,
             enqueued: &page.enqueued,
             hole: &page.hole,
             body_opened: lock(&page.progress).classic.body_opened(),
             content_styles: &content_styles,
+            block_supports: &block_supports,
         };
         let printed = if head {
             classic.wp_head()
@@ -1657,10 +1686,10 @@ impl Theme {
         &self,
         page: (&Arc<Site>, &Request),
         files: &[TemplateFile],
-        (title, global): (&DocumentTitle, Option<Arc<GlobalStyles>>),
+        (title, theme): (&DocumentTitle, Option<Arc<BlockTheme>>),
     ) {
         let viewer = lock(&self.0).viewer.clone();
-        let head = global.map(|global| (global, title.clone()));
+        let head = theme.map(|theme| (theme, title.clone()));
         self.open(page, (files, head), (viewer, false));
     }
 
@@ -1680,7 +1709,7 @@ impl Theme {
     fn open(
         &self,
         (site, request): (&Arc<Site>, &Request),
-        (files, head): (&[TemplateFile], Option<(Arc<GlobalStyles>, DocumentTitle)>),
+        (files, head): (&[TemplateFile], Option<(Arc<BlockTheme>, DocumentTitle)>),
         (viewer, request_only): (Option<Arc<Viewer>>, bool),
     ) {
         let theme = (site.option("template"), site.option("stylesheet"));

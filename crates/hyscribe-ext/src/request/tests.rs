@@ -522,6 +522,21 @@ fn a_taxonomy_object_reads_hierarchical_as_php_truthiness() {
     }
 }
 
+/// Where an extension prints an action, another's callback added as an action
+/// prints its answer, and one added as a filter prints nothing.
+#[test]
+fn a_printed_step_prints_an_action_s_answer_alone() {
+    let loaded = load(&["ext"], Limits::default()).unwrap();
+    let request = loaded.request(&TestSite::new());
+    let step = |hook: &str| {
+        let entries = request.0.chain(hook).to_vec();
+        let mut args = [Value::String(b"w".to_vec())];
+        request.0.fire(hook, &entries, &mut args, Fired::PrintStep)
+    };
+    assert_eq!(step("ext_action"), b"seen:w");
+    assert_eq!(step("ext_chain"), b"");
+}
+
 /// What the test extension is told of `args` on `hook`, loaded with `grants`:
 /// its `ext_echo` callback answers its first argument, none when not called.
 fn told(grants: crate::Grants, hook: &str, first: Value, rest: &[Value]) -> Option<Value> {

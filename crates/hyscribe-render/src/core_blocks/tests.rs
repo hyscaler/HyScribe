@@ -1952,10 +1952,10 @@ fn a_query_title_of_no_type_prints_nothing() {
         home: b"http://127.0.0.1:8081".to_vec(),
     };
     let request = Request {
-        archive: Some(crate::Archive::Date),
+        archive: Some(Archive::Date),
         ..Request::default()
     };
-    let renderer = crate::Renderer::new(&theme, &site, &request);
+    let renderer = crate::template::Renderer::new(&theme, &site, &request);
     let titled = |kind: &str| {
         let markup = format!("<!-- wp:query-title {{\"type\":\"{kind}\"}} /-->");
         render_markup(&renderer.context, markup.as_bytes())

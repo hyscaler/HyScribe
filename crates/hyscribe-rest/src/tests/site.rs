@@ -672,6 +672,17 @@ fn order(query: &PostQuery, a: &Post, b: &Post) -> std::cmp::Ordering {
     a.id.cmp(&b.id)
 }
 
+/// The default install with `reference/rest/filesize.sql`'s attachments.
+pub(super) fn with_sizes() -> &'static Dump {
+    static SIZES: OnceLock<Dump> = OnceLock::new();
+    SIZES.get_or_init(|| {
+        let mut rows = default_install().rows.clone();
+        let state = include_str!("../../../../reference/rest/filesize.sql");
+        rows.extend(Dump::parse(state.as_bytes()).unwrap().rows);
+        Dump { rows }
+    })
+}
+
 /// The default install, or the Theme Test Data fixture when `ttd`, with
 /// `reference/rest/media.sql`'s rows.
 pub(super) fn with_media(ttd: bool) -> &'static Dump {

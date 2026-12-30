@@ -186,23 +186,6 @@ fn revisions_routes_are_their_own() {
     assert!(crate::revisions::endpoints("/wp/v2/users").is_none());
 }
 
-/// What only those who may edit them see and is not ported: a file size
-/// missing from the metadata.
-const UNPORTED: [(&str, &str); 6] = [
-    ("administrator", "/?rest_route=/wp/v2/media/9141"),
-    (
-        "administrator",
-        "/?rest_route=/wp/v2/media/9152&_fields=filesize",
-    ),
-    (
-        "administrator",
-        "/?rest_route=/wp/v2/media/9153&_fields=filesize",
-    ),
-    ("editor", "/?rest_route=/wp/v2/media/9141"),
-    ("editor", "/?rest_route=/wp/v2/media/9152&_fields=filesize"),
-    ("editor", "/?rest_route=/wp/v2/media/9153&_fields=filesize"),
-];
-
 /// The routes over the default install: `reference/rest/media.tsv`.
 #[test]
 fn media_match_php() {
@@ -213,7 +196,7 @@ fn media_match_php() {
         .split_inclusive('\n')
         .filter(|line| !line.contains(media_9157) || line.contains("\t40"))
         .collect();
-    replay(&golden, (false, true), 6 * 152 - 3, &UNPORTED);
+    replay(&golden, (false, true), 6 * 152 - 3, &[]);
 }
 
 /// The media routes over the Theme Test Data fixture:
@@ -691,4 +674,96 @@ fn an_output_entry_that_is_no_text_is_not_the_posts_own_type() {
     let body = r#"{"image_quality":{"default":82,"sizes":[]}}"#;
     assert_eq!(quality(Value::Int(5)), (body.into(), false));
     assert_eq!(quality(Value::Null), (body.into(), true));
+}
+
+/// A file size the metadata lacks, read from the file as PHP reads it:
+/// `reference/rest/filesize.tsv`.
+#[test]
+fn file_sizes_match_php() {
+    let cases = hyscribe_testkit::rest_cases(include_str!("../../tests/golden/filesize.tsv"));
+    assert_eq!(cases.len(), 6 * 18);
+    for case in &cases {
+        let oracle = Oracle {
+            role: super::role(&case.who).0,
+            fixture: site::Fixture {
+                ttd: false,
+                pretty: false,
+                extra: false,
+                state: Some(site::with_sizes()),
+            },
+            deny: &[],
+        };
+        let served = super::serve_with(&oracle, case);
+        let what = format!("{} {}", case.who, case.target);
+        assert_eq!(served.status, case.status, "{what}");
+        assert_eq!(
+            String::from_utf8_lossy(&served.body),
+            String::from_utf8_lossy(&case.body),
+            "{what}"
+        );
+    }
+}
+
+/// A file size that cannot be asked for is null, and fails neither the
+/// item nor the list holding it: a site that does not read its uploads, or
+/// an original image outside the attachment's folder.
+#[test]
+fn file_sizes_that_cannot_be_asked_for_are_null() {
+    let get = |deny: &'static [&'static str], route: &str, query: &str| {
+        let oracle = Oracle {
+            role: "administrator",
+            fixture: site::Fixture {
+                ttd: false,
+                pretty: false,
+                extra: false,
+                state: Some(site::with_sizes()),
+            },
+            deny,
+        };
+        let query = hyscribe_phpser::parse_str(query.as_bytes());
+        let request = crate::Request {
+            method: "GET",
+            route: route.as_bytes(),
+            uri: b"/",
+            get: query.as_array().unwrap_or_default(),
+            post: &[],
+            cookie_user: 1,
+            origin: None,
+            nonce: Some(b"%nonce%"),
+            own_nonce: None,
+            remote_addr: b"",
+            postpass: None,
+            user_agent: None,
+            method_override: None,
+            content_type: None,
+            body: b"",
+            host: None,
+            now: 0,
+            client: None,
+        };
+        let served = crate::serve(&oracle, &request);
+        (served.status, String::from_utf8(served.body).unwrap())
+    };
+    let item = |deny, id: u32| get(deny, &format!("/wp/v2/media/{id}"), "_fields=id,filesize");
+    assert_eq!(
+        item(&[], 9201),
+        (200, r#"{"id":9201,"filesize":2048}"#.into())
+    );
+    let none = |id: u32| (200, format!(r#"{{"id":{id},"filesize":null}}"#));
+    assert_eq!(item(&["no_uploads"], 9201), none(9201));
+    assert_eq!(item(&[], 9211), none(9211));
+    assert_eq!(
+        item(&["no_uploads"], 9207).1,
+        r#"{"id":9207,"filesize":4096}"#
+    );
+    let list = "include=9201,9211,9205&orderby=include&_fields=id,filesize";
+    let good =
+        r#"[{"id":9201,"filesize":2048},{"id":9211,"filesize":null},{"id":9205,"filesize":3072}]"#;
+    assert_eq!(get(&[], "/wp/v2/media", list), (200, good.into()));
+    let none =
+        r#"[{"id":9201,"filesize":null},{"id":9211,"filesize":null},{"id":9205,"filesize":null}]"#;
+    assert_eq!(
+        get(&["no_uploads"], "/wp/v2/media", list),
+        (200, none.into())
+    );
 }

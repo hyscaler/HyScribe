@@ -137,7 +137,7 @@ fn ours(file: &str, query: &str, role: &'static str, request: &Request) -> Optio
             let update = update.map(|(_, value)| value);
             crate::user_new::user_new(&site, (update.as_deref(), None), request, None)
         }
-        "options-general.php" => crate::settings::general(&site, request).unwrap(),
+        "options-general.php" => crate::settings::general(&site, request),
         "options-writing.php" => crate::settings::writing(&site, request),
         "options-reading.php" => crate::settings::reading(&site, request).unwrap(),
         "options-discussion.php" => crate::settings_more::discussion(&site, request),

@@ -224,6 +224,32 @@ pub(crate) fn original_image_size(
     size.ok_or_else(RestError::not_ported)
 }
 
+/// `get_attachment_filesize()`: the metadata's `filesize` when it is a
+/// number above 0, else the size of the original image's file or the
+/// attached file when it is readable, else none. A name that is not text, or
+/// leaves the uploads folder, and a site that does not read its uploads, give
+/// none too: nothing outside the uploads is read.
+fn attachment_filesize(
+    context: &Context,
+    (file, original): (&[u8], Option<&[u8]>),
+    meta: Option<&Value>,
+) -> Option<i64> {
+    let stored = meta.and_then(|meta| meta.get_str("filesize"));
+    if let Some(size) = stored.filter(|size| size.is_numeric() && size.to_float() > 0.0) {
+        return Some(size.to_int());
+    }
+    let attached = std::str::from_utf8(file).ok()?;
+    let path = match original {
+        Some(original) => original_path(attached, std::str::from_utf8(original).ok()?)?,
+        None => attached.to_string(),
+    };
+    if path.is_empty() {
+        return None;
+    }
+    let size = context.site.file_size(&path)?;
+    Some(i64::try_from(size).unwrap_or(i64::MAX))
+}
+
 /// `path_join( dirname( $attached ), $original )` within the uploads
 /// folder, `None` where `path_join()` would leave it: an absolute name,
 /// or one with `..`.
@@ -420,24 +446,8 @@ pub(crate) fn fields(
         put("filename", name.unwrap_or(Value::Null));
     }
     if wants("filesize") {
-        // A size the metadata lacks is the original's file's, else its own.
-        let size = meta.as_ref().and_then(|meta| meta.get_str("filesize"));
-        let size = size.filter(|size| size.is_numeric() && size.to_float() > 0.0);
-        let size = match size {
-            Some(size) => Value::Int(size.to_int()),
-            None if is_empty_string(&file) => Value::Null,
-            None => {
-                let attached = String::from_utf8_lossy(&file).into_owned();
-                let path = match &original {
-                    Some(name) => original_path(&attached, &String::from_utf8_lossy(name)),
-                    None => Some(attached),
-                };
-                let size = path.and_then(|path| context.site.file_size(&path));
-                size.ok_or_else(RestError::not_ported)?
-                    .map_or(Value::Null, int)
-            }
-        };
-        put("filesize", size);
+        let size = attachment_filesize(context, (&file, original.as_deref()), meta.as_ref());
+        put("filesize", size.map_or(Value::Null, Value::Int));
     }
     if image {
         if wants("exif_orientation") {

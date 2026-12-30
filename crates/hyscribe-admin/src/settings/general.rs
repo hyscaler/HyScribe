@@ -3,8 +3,8 @@
 //! `options-general.php`, with the media library `wp_enqueue_media()`
 //! brings for the Site Icon.
 
-use hyscribe_kses::{esc_attr, esc_html};
-use hyscribe_phpser::{Value, is_empty_string, parse_str};
+use hyscribe_kses::{esc_attr, esc_html, esc_url};
+use hyscribe_phpser::{Value, is_empty_string, parse_str, wp_basename};
 use hyscribe_render::date::{DAYS, Zone, format_unix, site_zone};
 use hyscribe_render::formatting::{convert_chars, wptexturize};
 
@@ -14,12 +14,13 @@ use super::{
 };
 use crate::admin_bar::BarSite;
 use crate::list_table::{checked, fill};
-use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media};
+use crate::media::{MEDIA_SCRIPTS, MEDIA_STYLES, enqueue_media, site_icon_url};
 use crate::page::{HelpTab, Request, json, text as value_text, wp_admin_notice};
 use crate::posts::Answer;
 use crate::users::{dropdown_roles, role_names};
 
 const CONTENT: &str = include_str!("general.html");
+const ICON_ROW: &str = include_str!("general-icon.html");
 const HEAD: &str = include_str!("general-head.html");
 const ZONES: &str = include_str!("zones.html");
 const HELP: [HelpTab; 1] = [HelpTab {
@@ -232,11 +233,77 @@ fn weekdays(site: &dyn SettingsSite) -> String {
         .collect()
 }
 
-/// `options-general.php`; `None` with a Site Icon, not ported.
-pub fn general(site: &dyn SettingsSite, request: &Request) -> Option<Answer> {
-    if Value::String(option(site, "site_icon").into_bytes()).to_int() != 0 {
-        return None;
+/// The Site Icon row's values: `has_site_icon()` sets the wrapper's and
+/// the buttons' classes, and `$site_icon_id`, which stays set for an icon
+/// whose URL is not found, the alternative texts.
+fn site_icon(site: &dyn SettingsSite) -> Vec<(&'static str, String)> {
+    let id = Value::String(option(site, "site_icon").into_bytes()).to_int();
+    let icon = site_icon_url(site, 512);
+    let (wrapper, button, on_change) = if icon.is_some() {
+        (
+            " has-site-icon",
+            "button",
+            "upload-button button-hero button",
+        )
+    } else {
+        (" hidden", "upload-button button-hero button", "button")
+    };
+    let (mut app, mut browser) = (String::new(), String::new());
+    if id != 0 {
+        let name =
+            String::from_utf8_lossy(&wp_basename(icon.as_deref().unwrap_or_default())).into_owned();
+        let alt = u64::try_from(id)
+            .ok()
+            .and_then(|id| site.post(id))
+            .and_then(|post| site.meta(&post, "_wp_attachment_image_alt"))
+            .filter(|alt| !is_empty_string(alt));
+        (app, browser) = match alt {
+            Some(alt) => {
+                let alt = String::from_utf8_lossy(&alt);
+                (
+                    format!("App icon preview: Current image: {alt}"),
+                    format!("Browser icon preview: Current image: {alt}"),
+                )
+            }
+            None => (
+                format!(
+                    "App icon preview: The current image has no alternative text. The file name is: {name}"
+                ),
+                format!(
+                    "Browser icon preview: The current image has no alternative text. The file name is: {name}"
+                ),
+            ),
+        };
     }
+    let remove = if icon.is_some() {
+        "class=\"button button-secondary reset remove-site-icon\""
+    } else {
+        "class=\"button button-secondary reset remove-site-icon hidden\""
+    };
+    let url = String::from_utf8_lossy(&esc_url(icon.as_deref().unwrap_or_default())).into_owned();
+    vec![
+        ("icon_url", url),
+        ("wrapper", esc_attr(wrapper.as_bytes())),
+        ("button", esc_attr(button.as_bytes())),
+        ("button_on_change", esc_attr(on_change.as_bytes())),
+        ("state", if icon.is_some() { "1" } else { "" }.into()),
+        (
+            "button_text",
+            if icon.is_some() {
+                "Change Site Icon"
+            } else {
+                "Choose a Site Icon"
+            }
+            .into(),
+        ),
+        ("remove_class", remove.into()),
+        ("app_alt", esc_attr(app.as_bytes())),
+        ("browser_alt", esc_attr(browser.as_bytes())),
+    ]
+}
+
+/// `options-general.php`.
+pub fn general(site: &dyn SettingsSite, request: &Request) -> Answer {
     let pending = pending(site);
     let name = option(site, "blogname");
     let title = esc_html(&convert_chars(&wptexturize(name.as_bytes(), &[])));
@@ -287,30 +354,53 @@ pub fn general(site: &dyn SettingsSite, request: &Request) -> Option<Answer> {
         ("weekdays", weekdays(site)),
     ];
     values.extend(timezone(site));
+    // The Site Icon row, its media scripts and templates are for those who
+    // may upload files.
+    let icon = site.can("upload_files");
+    let row = if icon {
+        values.extend(site_icon(site));
+        fill(ICON_ROW, &values)
+    } else {
+        String::new()
+    };
+    values.push(("icon_row", row));
     let content = fill(CONTENT, &values);
     let home = BarSite::home_url(site);
     let head = HEAD.replace(
         "%home%",
         &json(&value_text(home.strip_suffix('/').unwrap_or(&home))),
     );
-    let (templates, script_data) = enqueue_media(site, request.browser, None);
+    let (templates, script_data) = if icon {
+        let (templates, data) = enqueue_media(site, request.browser, None);
+        (templates, data.to_vec())
+    } else {
+        (String::new(), Vec::new())
+    };
+    let (late_scripts, late_styles): (&[&str], &[&str]) = if icon {
+        (
+            &[
+                MEDIA_SCRIPTS[0],
+                MEDIA_SCRIPTS[1],
+                MEDIA_SCRIPTS[2],
+                MEDIA_SCRIPTS[3],
+                "site-icon",
+            ],
+            &MEDIA_STYLES,
+        )
+    } else {
+        (&[], &[])
+    };
     let form = Form {
         file: "options-general.php",
         title: "General Settings",
         help: &HELP,
         content: &content,
         admin_head: &head,
-        late_scripts: &[
-            MEDIA_SCRIPTS[0],
-            MEDIA_SCRIPTS[1],
-            MEDIA_SCRIPTS[2],
-            MEDIA_SCRIPTS[3],
-            "site-icon",
-        ],
-        late_styles: &MEDIA_STYLES,
+        late_scripts,
+        late_styles,
         script_data: &script_data,
         admin_footer: &templates,
         ..Form::default()
     };
-    Some(settings_page(site, &form, request))
+    settings_page(site, &form, request)
 }

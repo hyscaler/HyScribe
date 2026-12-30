@@ -201,6 +201,27 @@ return array(
 			);
 		},
 	),
+	// A Site Icon chosen, posted as the hidden field holds it, with leading
+	// zeros that absint() drops.
+	'admin-options-general-icon'   => array(
+		'action' => function () use ( $save ) {
+			$save(
+				'general',
+				array(
+					'blogname'        => 'HyScribe Default Install',
+					'siteurl'         => 'http://default-install.test',
+					'home'            => 'http://default-install.test',
+					'new_admin_email' => get_option( 'admin_email' ),
+					'timezone_string' => 'UTC',
+					'date_format'     => 'F j, Y',
+					'time_format'     => 'g:i a',
+					'start_of_week'   => '1',
+					'default_role'    => 'subscriber',
+					'site_icon'       => '00961',
+				)
+			);
+		},
+	),
 	// Post via email off, as hs-admin's look turns it off: its mail server
 	// fields are posted and ignored.
 	'admin-options-writing'        => array(

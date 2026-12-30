@@ -40,6 +40,10 @@ pub trait MediaSite: PostsSite {
     fn attachment_mime_types(&self) -> Vec<String>;
     /// Whether a post other than `id` has the slug `slug`.
     fn slug_taken(&self, slug: &[u8], id: u64) -> bool;
+    /// `wp_filesize()` of an attachment's `_wp_attached_file` when it is
+    /// readable, else none: also for a file outside the uploads, which is
+    /// never read, and for a site without them.
+    fn attached_file_size(&self, file: &[u8]) -> Option<u64>;
 }
 
 const MEDIA_TEMPLATES: &str = include_str!("media/media.html");

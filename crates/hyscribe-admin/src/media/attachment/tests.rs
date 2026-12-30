@@ -157,6 +157,43 @@ fn theme_test_data_pages_are_php_s() {
     assert_eq!(pages, 9);
 }
 
+/// Attachments whose metadata holds no usable `filesize`, which PHP's
+/// `attachment_submitbox_metadata()` reads from the file, or leaves out
+/// where it is gone or empty, of `reference/attachment-edit/size-golden.sh`.
+#[test]
+fn sizes_read_from_files_are_php_s() {
+    let golden = include_str!("../../../tests/golden/attachment-edit-size.tsv");
+    let (failures, pages) = compare(golden, false);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(pages, 8);
+    let page = |id: u64| {
+        let screen = format!("post.php?post={id}&action=edit");
+        answer("a8lock", "administrator", &screen, None).unwrap()
+    };
+    // The file's size, and no line for a file that is gone or empty.
+    assert!(page(841).contains("File size: <strong>2 KB</strong>"));
+    assert!(page(848).contains("File size: <strong>2 KB</strong>"));
+    assert!(page(844).contains("File size: <strong>2 KB</strong>"));
+    assert!(page(845).contains("File size: <strong>3 KB</strong>"));
+    assert!(page(846).contains("File size: <strong>4 KB</strong>"));
+    for id in [842, 843] {
+        assert!(!page(id).contains("misc-pub-filesize"), "{id}");
+    }
+}
+
+/// A file outside the uploads is never read: its screen has no line for
+/// the size, as for a file that is gone.
+#[test]
+fn files_outside_the_uploads_have_no_size_line() {
+    let site = Role("a8lock:administrator");
+    assert_eq!(file_size(&site, &Value::Null, b"/etc/passwd"), 0);
+    assert_eq!(file_size(&site, &Value::Null, b""), 0);
+    let screen = "post.php?post=849&action=edit";
+    let page = answer("a8lock", "administrator", screen, None).unwrap();
+    assert!(page.contains("post-body-content"));
+    assert!(!page.contains("misc-pub-filesize"));
+}
+
 /// Only `post` and `action=edit`, with the notice of a save, are ported.
 #[test]
 fn other_arguments_are_not_ported() {
@@ -181,7 +218,6 @@ fn unported_states_answer_nothing() {
         ("a8lock", "1"),
         ("a8lock", "903"),
         ("a8lock", "904"),
-        ("a8lock", "905"),
         ("j9pretty", "902"),
         ("j9pretty", "906"),
         ("j9pretty", "907"),

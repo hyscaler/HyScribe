@@ -250,6 +250,41 @@ async fn the_api_signs_and_draws_as_the_site_does() {
     .unwrap();
 }
 
+/// The API reads the size of an uploads file as `wp_filesize()` does: its
+/// size, and none for a file that is not there, a name outside the uploads
+/// or a site without them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_api_reads_file_sizes_from_the_uploads() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("uploads/2026/07")).unwrap();
+    std::fs::write(dir.path().join("uploads/2026/07/a.png"), b"12345").unwrap();
+    let uploads = crate::uploads::Uploads::new(
+        dir.path().join("uploads"),
+        1 << 20,
+        hyscribe_config::ImageLimits::default(),
+    );
+    let bare = site(false, dir.path()).await;
+    let mut with = Arc::into_inner(site(false, dir.path()).await).unwrap();
+    with = with.with_uploads(uploads);
+    let with = Arc::new(with);
+    let handle = Handle::current();
+    let sizes = tokio::task::spawn_blocking(move || {
+        let size = |site: &Arc<Site>, file: &str| {
+            let rest = Rest::new(LoginReads::new(site, handle.clone(), now()), site, 0, None);
+            hyscribe_rest::Site::file_size(&rest, file)
+        };
+        [
+            size(&with, "2026/07/a.png"),
+            size(&with, "2026/07/none.png"),
+            size(&with, "/etc/passwd"),
+            size(&bare, "2026/07/a.png"),
+        ]
+    })
+    .await
+    .unwrap();
+    assert_eq!(sizes, [Some(5), None, None, None]);
+}
+
 /// A visitor has the capability `exist`, as `WP_User::has_cap()` gives
 /// everyone, and no other.
 #[tokio::test(flavor = "multi_thread")]

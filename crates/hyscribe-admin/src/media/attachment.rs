@@ -636,11 +636,11 @@ fn file_details(site: &dyn AttachmentSite, post: &Post, meta: &Value, size: i64)
         None => post.mime_type.replace("image/", "").to_ascii_uppercase(),
     };
     out.push_str(&format!(
-        "\n\t<div class=\"misc-pub-section misc-pub-attachment\">\n\t\t<label for=\"attachment_url\">File URL:</label>\n\t\t<input type=\"text\" class=\"widefat urlfield ltr\" readonly=\"readonly\" name=\"attachment_url\" id=\"attachment_url\" value=\"{}\" />\n\t\t<span class=\"copy-to-clipboard-container\">\n\t\t\t<button type=\"button\" class=\"button copy-attachment-url edit-media\" data-clipboard-target=\"#attachment_url\">Copy URL to clipboard</button>\n\t\t\t<span class=\"success hidden\" aria-hidden=\"true\">Copied!</span>\n\t\t</span>\n\t</div>\n\t<div class=\"misc-pub-section misc-pub-download\">\n\t\t<a href=\"{}\" download>Download file</a>\n\t</div>\n\t<div class=\"misc-pub-section misc-pub-filename\">\n\t\tFile name: <strong>{}</strong>\n\t</div>\n\t<div class=\"misc-pub-section misc-pub-filetype\">\n\t\tFile type:\t\t<strong>\n\t\t{kind}\t\t</strong>\n\t</div>\n\n\t\t\t<div class=\"misc-pub-section misc-pub-filesize\">\n\t\t\tFile size: <strong>{}</strong>\n\t\t</div>\n\t\t",
+        "\n\t<div class=\"misc-pub-section misc-pub-attachment\">\n\t\t<label for=\"attachment_url\">File URL:</label>\n\t\t<input type=\"text\" class=\"widefat urlfield ltr\" readonly=\"readonly\" name=\"attachment_url\" id=\"attachment_url\" value=\"{}\" />\n\t\t<span class=\"copy-to-clipboard-container\">\n\t\t\t<button type=\"button\" class=\"button copy-attachment-url edit-media\" data-clipboard-target=\"#attachment_url\">Copy URL to clipboard</button>\n\t\t\t<span class=\"success hidden\" aria-hidden=\"true\">Copied!</span>\n\t\t</span>\n\t</div>\n\t<div class=\"misc-pub-section misc-pub-download\">\n\t\t<a href=\"{}\" download>Download file</a>\n\t</div>\n\t<div class=\"misc-pub-section misc-pub-filename\">\n\t\tFile name: <strong>{}</strong>\n\t</div>\n\t<div class=\"misc-pub-section misc-pub-filetype\">\n\t\tFile type:\t\t<strong>\n\t\t{kind}\t\t</strong>\n\t</div>\n\n\t{}",
         esc_attr(&url),
         String::from_utf8_lossy(&esc_url(&url)),
         esc_html(&name),
-        size_format(size)
+        size_line(size)
     ));
     if plays_by_type(post) {
         out.push_str(&media_details(meta));
@@ -664,6 +664,17 @@ fn file_details(site: &dyn AttachmentSite, post: &Post, meta: &Value, size: i64)
         ));
     }
     out
+}
+
+/// The file size's section, none for a size that is empty.
+fn size_line(size: i64) -> String {
+    if size == 0 {
+        return String::new();
+    }
+    format!(
+        "\t\t<div class=\"misc-pub-section misc-pub-filesize\">\n\t\t\tFile size: <strong>{}</strong>\n\t\t</div>\n\t\t",
+        size_format(size)
+    )
 }
 
 /// `attachment_submit_meta_box()`.
@@ -922,17 +933,16 @@ pub fn attachment_edit(
         return None;
     }
     let meta = metadata(site, &post);
-    let size = meta.get_str("filesize").map_or(0, Value::to_int);
-    // Not ported: a file size read from disk, a status but inherit or
-    // private, and a scaled original of a file that is not an image.
     let file = site.meta(&post, "_wp_attached_file").unwrap_or_default();
+    let size = file_size(site, &meta, &file);
+    // Not ported: a status but inherit or private, and a scaled original of
+    // a file that is not an image.
     let kind = Kind::of(&file, &post.mime_type);
     let original = meta
         .get_str("original_image")
         .is_some_and(|o| !o.is_empty());
-    let unported = !["inherit", "private"].contains(&post.status.as_str())
-        || original && kind != Kind::Image
-        || size <= 0;
+    let unported =
+        !["inherit", "private"].contains(&post.status.as_str()) || original && kind != Kind::Image;
     if unported {
         return None;
     }
@@ -949,6 +959,19 @@ pub fn attachment_edit(
         sample,
     };
     page(site, args, request, &post, &state)
+}
+
+/// The size `attachment_submitbox_metadata()` shows: the metadata's
+/// `filesize` when it is a positive number, else the file's own when it
+/// can be read, and none (0) for a missing or empty file, or one the site
+/// does not read.
+fn file_size(site: &dyn AttachmentSite, meta: &Value, file: &[u8]) -> i64 {
+    let stored = meta.get_str("filesize").filter(|size| size.is_numeric());
+    if let Some(size) = stored.map(Value::to_int).filter(|size| *size > 0) {
+        return size;
+    }
+    let size = site.attached_file_size(file).filter(|_| !file.is_empty());
+    size.map_or(0, |size| i64::try_from(size).unwrap_or(i64::MAX))
 }
 
 /// What the screen shows of an attachment beyond its post: metadata, size,

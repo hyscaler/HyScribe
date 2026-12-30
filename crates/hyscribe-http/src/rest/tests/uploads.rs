@@ -949,8 +949,11 @@ async fn uploads_stop_short() {
         assert_eq!(json.unwrap(), format!("{{\"filesize\":{size}}}"));
         std::fs::remove_file(&original).unwrap_or_default();
     }
+    // Without uploads there is no file to read: no size, and no failure.
     let without = field(&bare, "filesize").await.unwrap();
-    assert_eq!(without.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(without.status(), StatusCode::OK);
+    let json = axum::body::to_bytes(without.into_body(), usize::MAX).await;
+    assert_eq!(json.unwrap(), "{\"filesize\":null}");
     emptied(uploads.path());
     reset().await;
     // An insert, then the metadata, that the database refuses.

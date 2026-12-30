@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The requests reference/rest/filesize-golden.sh records over reference/rest/filesize.sql's
+# attachments: method<TAB>target<TAB>flags, the file size of an item and of lists.
+GET	/?rest_route=/wp/v2/media/9201&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9202&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9203&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9204&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9205&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9206&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9207&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9208&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9209&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9210&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9201&context=edit&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9202&context=edit&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9203&context=edit&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9204&context=edit&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9205&context=edit&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media/9206&context=edit&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media&include=9201,9202,9203,9204,9205,9206,9207,9208,9209,9210&orderby=include&_fields=id,filesize	default
+GET	/?rest_route=/wp/v2/media&include=9201,9202,9203,9204,9205,9206,9207,9208,9209,9210&orderby=include&context=edit&_fields=id,filesize,filename	default

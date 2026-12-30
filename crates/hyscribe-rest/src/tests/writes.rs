@@ -2146,10 +2146,10 @@ fn what_a_media_update_does_not_port_is_refused_before_it_writes() {
     let (plan, served) = sent(r#"{"post":9132}"#);
     assert!(plan.is_none() && served.status == 400, "{served:?}");
     assert!(text_of(&served).contains("Invalid parent type."));
-    // An answer the file's metadata would make unported: 9152 has no file size.
+    // An attachment with no file size is answered with the size of its file.
     let asked = Asked::new(who, "POST", "/wp/v2/media/9152", r#"{"title":"T"}"#);
     let (plan, served) = on(&media(who), &asked, Outcome::Written(9152));
-    assert!(plan.is_none() && served.status == 501 && served.body.is_empty());
+    assert!(plan.is_some() && served.status == 200, "{served:?}");
 }
 
 /// A media delete is forced, or refused as `MEDIA_TRASH` is off; with it on,

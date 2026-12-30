@@ -564,8 +564,8 @@ impl hyscribe_rest::Site for Rest<'_> {
         Some(uploads.image_size(file))
     }
 
-    fn file_size(&self, file: &str) -> Option<Option<u64>> {
-        self.site.uploads.as_ref()?.file_size(file.as_bytes())
+    fn file_size(&self, file: &str) -> Option<u64> {
+        self.site.uploads.as_ref()?.file_size(file.as_bytes())?
     }
 
     fn uploads_basedir(&self) -> Option<Vec<u8>> {

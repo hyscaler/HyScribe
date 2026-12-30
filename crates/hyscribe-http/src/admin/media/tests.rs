@@ -429,6 +429,7 @@ async fn the_library_keeps_the_mode_asked_for() {
     };
     assert!(!view("/hs-admin/upload").await);
     assert!(!view("/hs-admin/upload?mode=table").await);
+    assert!(!view("/hs-admin/upload?mode[]=list").await);
     view("/hs-admin/index?mode=list").await;
     assert_eq!(kept().await, None);
     assert!(view("/hs-admin/upload?mode=list").await);

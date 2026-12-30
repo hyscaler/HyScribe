@@ -2049,6 +2049,42 @@ async fn a_post_without_a_term_has_the_default_one() {
     .await;
 }
 
+/// A deleted attachment leaves the terms of an extension's taxonomy too, or
+/// the database's error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_attachment_leaves_an_extension_s_terms() {
+    let own = hyscribe_model::hooks::RegisteredTaxonomy {
+        name: "ext_shelf".into(),
+        object_types: vec!["attachment".into()],
+        args: Value::Array(Vec::new()),
+    };
+    let shelf = Registered::of(&own);
+    let hooks = hyscribe_testkit::hooks::registered(Vec::new(), vec![own]);
+    let filed = async |w: &mut Write<'_>, ctx: &Context| {
+        let args = crate::terms::TermArgs::default();
+        let term = crate::terms::wp_insert_term(w, &shelf, b"Prints", &args).await?;
+        let file = PostArgs {
+            title: b"A print".to_vec(),
+            mime_type: "image/png".into(),
+            ..PostArgs::default()
+        };
+        let id = wp_insert_attachment(w, ctx, file, "2026/05/a.png").await?;
+        let terms = [crate::terms::TermRef::Id(term.term_id)];
+        wp_set_object_terms(w, id, &terms, &shelf, false).await?;
+        assert_eq!(w.object_terms(id, "ext_shelf").await?.len(), 1);
+        Ok(id)
+    };
+    hyscribe_model::hooks::within(Some(hooks), async {
+        every_cut(filed, async |w, ctx, id| {
+            assert!(wp_delete_attachment(w, ctx, id, true).await?.is_some());
+            assert_eq!(w.object_terms(id, "ext_shelf").await?, []);
+            Ok(())
+        })
+        .await;
+    })
+    .await;
+}
+
 /// The default term is for a post with none: a chosen term or one it has
 /// stays, and an empty choice counts as none.
 #[tokio::test]

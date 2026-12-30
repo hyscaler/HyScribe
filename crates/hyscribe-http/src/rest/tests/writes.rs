@@ -2612,6 +2612,14 @@ async fn user_writes_are_php_s() {
         roles: Some(vec![b"subscriber".to_vec()]),
         ..hyscribe_rest::UserSave::default()
     };
+    // Another request deleted the person first.
+    let mut gone = pending.plan.clone();
+    gone.write = hyscribe_rest::Write::DeleteUser(99_999, None);
+    let ctx = crate::rest::writes::context(&site, &gone, now());
+    let mut conn = saves_conn().await;
+    let refused = Outcome::Refused("rest_cannot_delete");
+    assert_eq!(acted(&mut conn, &gone, &ctx).await, refused);
+    drop(conn);
     for (golden, post) in [("rest-users-update", false), ("rest-users-delete", true)] {
         let mut plan = pending.plan.clone();
         let action = async |conn: &mut hyscribe_db::Connection, id| {
